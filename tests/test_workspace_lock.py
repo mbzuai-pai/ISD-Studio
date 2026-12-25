@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -234,17 +235,18 @@ def test_a_lock_file_that_is_a_pipe_is_refused_at_once_and_does_not_hang(
     # By the message, so that the check is what refuses it on every system: on macOS a
     # ``flock`` on a pipe fails too, and any ``OSError`` would pass without the check.
     assert isinstance(outcome[0], LockFileRefused)
-    assert "not a regular file" in str(outcome[0])
-    with pytest.raises(LockFileRefused, match="not a regular file"):
+    assert outcome[0].code == "lock_not_a_file"
+    with pytest.raises(LockFileRefused) as refused:
         OwnerLock(folder).acquire()
+    assert refused.value.code == "lock_not_a_file"
 
 
 @pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
 def test_a_lock_file_that_is_a_hard_link_is_refused_and_the_other_name_is_untouched(
     folder: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    """``O_NOFOLLOW`` does not see a hard link: it is the file. A snapshot made with hard
-    links (``rsync --link-dest``) shares ``.isd/lock`` with the original folder, and an
+    """``O_NOFOLLOW`` does not see a hard link: it is the file. A copy of the folder made
+    with hard links, or a tool that links identical files, shares ``.isd/lock``, and an
     agent can link any file of the person's on the same disk."""
     outside = tmp_path_factory.mktemp("elsewhere") / "persons-file.txt"
     outside.write_text("the person's file")
@@ -256,8 +258,9 @@ def test_a_lock_file_that_is_a_hard_link_is_refused_and_the_other_name_is_untouc
     with pytest.raises(LockFileRefused) as refused:
         lock.acquire(port=1)
     message = str(refused.value)
-    assert "other names" in message and "another copy of this folder" in message
-    assert "delete .isd/lock in this folder" in message  # what the person does
+    assert refused.value.code == "lock_shared"  # nobody holds it
+    assert "Delete .isd/lock in this folder, and open it again" in message
+    assert refused.value.shared and refused.value.holder is None
     with pytest.raises(LockFileRefused):
         read_owner(folder)
     assert not lock.held
@@ -268,6 +271,66 @@ def test_a_lock_file_that_is_a_hard_link_is_refused_and_the_other_name_is_untouc
     assert read_owner(folder) is not None
     fresh.release()
     assert outside.read_text() == "the person's file"
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+def test_a_shared_lock_file_that_a_service_holds_names_the_process_and_the_port(
+    folder: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """The text is read through the descriptor that was opened and checked, and only when
+    the lock cannot be taken: the person is told which process to close the project in."""
+    other = tmp_path_factory.mktemp("copy")
+    create_layout(other)
+    child = hold_in_another_process(folder, 4711)
+    try:
+        try:
+            os.link(folder / ".isd" / "lock", other / ".isd" / "lock")
+        except OSError as exc:
+            pytest.skip(f"hard links are not available here: {exc}")
+        before = (folder / ".isd" / "lock").read_bytes()
+        attempts: list[Callable[[], object]] = [
+            lambda: OwnerLock(other).acquire(port=1),
+            lambda: read_owner(other),
+        ]
+        for attempt in attempts:
+            with pytest.raises(LockFileRefused) as refused:
+                attempt()
+            message = str(refused.value)
+            assert refused.value.shared
+            assert refused.value.holder is not None
+            assert (refused.value.holder.pid, refused.value.holder.port) == (
+                child.pid,
+                4711,
+            )
+            assert refused.value.code == "lock_shared_held"
+            assert f"process {child.pid}" in message
+            assert "close the project there, then delete .isd/lock" in message
+        assert (folder / ".isd" / "lock").read_bytes() == before  # nothing written
+        (
+            other / ".isd" / "lock"
+        ).unlink()  # the other name goes: the owner's own folder
+        holder = read_owner(folder)  # is readable again, and it still holds
+        assert holder is not None and holder.pid == child.pid
+    finally:
+        child.kill()
+        child.wait()
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+def test_a_shared_lock_file_that_no_one_holds_has_no_holder_whatever_it_says(
+    folder: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """A text in the file is only an owner's while the lock is held: a file that an agent
+    linked, with a process and a port in it, names no one."""
+    outside = tmp_path_factory.mktemp("elsewhere") / "persons-file.json"
+    outside.write_text(json.dumps({"pid": 1, "port": 1}))
+    try:
+        os.link(outside, folder / ".isd" / "lock")
+    except OSError as exc:
+        pytest.skip(f"hard links are not available here: {exc}")
+    with pytest.raises(LockFileRefused) as refused:
+        OwnerLock(folder).acquire(port=1)
+    assert refused.value.holder is None and "process 1" not in str(refused.value)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")

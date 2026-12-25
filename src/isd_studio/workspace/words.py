@@ -1,0 +1,269 @@
+"""Every sentence Studio says to a person about a project folder, each with a code.
+
+A sentence is in one place, so that the window and the command line show the same one, and a
+test compares codes and not words. A sentence names the project, says whether anything changed
+and what to do next, and has no reason code, error number or parser message in it: those go to
+the log, or into an exception's ``detail``, which an interface does not show first.
+
+An error that reaches a person is a :class:`Said`, and a warning on an open project is a
+:class:`Notice`, which is a ``str``. Both carry ``code``, ``name``, ``folder`` and ``detail``.
+"""
+
+import socket
+from pathlib import Path
+from typing import Final, Self
+
+__all__ = [
+    "SENTENCES",
+    "WHY_NOT_ADDED",
+    "Notice",
+    "Said",
+    "say",
+    "this_computer",
+    "who",
+]
+
+SENTENCES: Final[dict[str, str]] = {
+    # A folder, and Studio's list of projects
+    "folder_gone": "There is no folder at {folder}. It may have been moved or renamed, or its "
+    "drive is not connected.",
+    "folder_is_a_file": "{folder} is a file. Choose a folder.",
+    "parent_missing": "There is no folder at {folder}. Choose another place, or create that "
+    "folder first. Nothing was created.",
+    "parent_not_writable": "Studio cannot make a folder in {folder}: your account may not "
+    "write there. Choose a folder you own. Nothing was created.",
+    "no_new_folder": "Studio could not make a new folder for '{name}' in {folder}. Choose "
+    "another name or place. Nothing was created.",
+    "unknown_project": "Studio has no project {project_id} in its list. If you removed it, its "
+    "folder and files were not touched: open the folder to add it again.",
+    "project_missing": "'{name}' is not at {folder}. It may have been moved or renamed, or its "
+    "drive is not connected. Nothing was deleted by Studio. Connect the drive, or choose where "
+    "the folder is now.",
+    "wrong_folder": "{folder} is not '{name}'. Choose the folder that holds it. Nothing was "
+    "changed.",
+    "still_at_its_folder": "'{name}' is still at {old}. To use {folder} instead, rename or "
+    "move the old folder first, then choose the new one again. Nothing was changed.",
+    "folder_taken": "Studio's list still has '{name}' at {folder}. If '{name}' is no longer "
+    "there, remove it from the project list, then choose this folder again. Nothing was "
+    "changed.",
+    "other_project_here": "{folder} now holds a different project from '{name}', which used to "
+    "be here. Nothing was changed. If you moved '{name}', open it where it is now. If you "
+    "deleted or replaced it, remove '{name}' from the project list, then open this folder "
+    "again.",
+    # Who has it
+    "open_elsewhere": "'{name}' is {who}. You can look at it here. To change it, close it "
+    "there first.",
+    "add_open_elsewhere": "'{name}' is {who}. Close it there first, then open it here. Nothing "
+    "was changed.",
+    "locate_open_elsewhere": "'{name}' is {who}. Close it there first, then choose the folder "
+    "again. Nothing was changed.",
+    "older_elsewhere": "'{name}' is open in an older version of Studio. Close it there, then "
+    "open it here. Nothing was changed.",
+    "needs_update": "'{name}' was saved by an older version of Studio and has to be updated "
+    "before it can be shown, which Studio cannot do here. Open it where Studio may change "
+    "it. Nothing was changed.",
+    # Why a project cannot be changed
+    "no_lock": "'{name}' can be read but not changed: the disk it is on cannot tell Studio "
+    "whether someone else is using it. Move the folder to a local disk to work on it.",
+    "no_lock_data": "'{name}' can be read but not changed: Studio cannot lock a file in its "
+    "own data folder ({data_folder}), so it cannot tell whether someone else has the project "
+    "open. Check that your account may write there. If it is on a network drive, move it to "
+    "a local disk and set ISD_STUDIO_DATA_DIR to the new place.",
+    "no_lock_data_linked": "'{name}' can be read but not changed: a copy or backup tool has "
+    "linked Studio's lock file {file} to another. Close every Studio, delete that file and "
+    "open the project again. Your work is not in it.",
+    "read_only_folder": "Your account may not write in this folder. Ask for write access, or "
+    "open it with the account that owns it.",
+    "read_only_disk": "'{name}' can be read but not changed: the disk it is on is "
+    "read-only. Make the disk writable, or copy the folder to another disk and open the "
+    "copy, which Studio adds as a project of its own.",
+    "read_only_here": "'{name}' can be read here but not changed.",
+    "newer": "This project was saved by a newer version of Studio. You can read it here; "
+    "update Studio to change it. Nothing was changed.",
+    "newer_used_here": "A newer version of Studio has been used here. Update Studio to make "
+    "changes. Your work is safe.",
+    "registry_newer": "A newer version of Studio has been used on this computer, so this older "
+    "one can open projects but cannot add or change them. Update Studio. Nothing is lost.",
+    "changed_underneath": "Something else changed this project's files while it was open (a "
+    "restored backup or a sync tool). Close the project and open it again.",
+    "unreadable_now": "Studio could not read the database of '{name}', so it has stopped "
+    "writing to it. Close the project and open it again.",
+    "closed": "'{name}' is closed. Open it again.",
+    # A newer Studio's folder
+    "newer_folder": "{folder} was saved by a newer version of Studio. Update Studio, then open "
+    "it again. Nothing was changed.",
+    "newer_no_identity": "{folder} holds project data saved by a newer version of Studio, and "
+    "one of its files (.isd/project.json) is missing. Update Studio, or restore that file from "
+    "a backup. Nothing was changed.",
+    "newer_copy": "{folder} is a copy of '{name}', saved by a newer version of Studio. Update "
+    "Studio to open the copy. The original is not affected.",
+    "identity_newer": "{folder} was saved by a newer version of Studio. Update Studio to "
+    "change it.",
+    # A folder that cannot be made a project, or added
+    "cannot_write_folder": "Studio cannot make {folder} a project: your account may not write "
+    "in it. Choose a folder you own. Nothing was changed.",
+    "cannot_add": "Studio could not add {folder} to your projects. {why} Your files were not "
+    "changed.",
+    "shared_files": "{folder} shares some files with another copy of itself (hard links, as "
+    "`cp -al` and some backup tools make). Changing one would change both, so Studio has "
+    "changed nothing. Rename this folder (for example add ' linked'), copy it back under its "
+    "old name, and open that. Keep the renamed one until you have checked your work.",
+    "cannot_write_disk": "Studio could not write in {folder}: the disk may be full or "
+    "read-only. Your files were not changed.",
+    # The lock file
+    "lock_shared": "Another copy of this folder shares its .isd/lock file. Your work is not in "
+    "that file. Delete .isd/lock in this folder, and open it again.",
+    "lock_shared_held": "Another copy of this folder shares its .isd/lock file. Your work is "
+    "not in that file. It is {who}: close the project there, then delete .isd/lock in this "
+    "folder, and open it again.",
+    "lock_not_a_file": ".isd/lock in {folder} is not an ordinary file, so it is not Studio's "
+    "lock file. Delete .isd/lock and open the folder again.",
+    "lock_is_a_link": "Studio cannot open this project: .isd/lock is a link, not an ordinary "
+    "file. Delete .isd/lock and open the folder again. Your work is not in that file.",
+    "lock_unusable": "Studio cannot open this project: it cannot use the file .isd/lock in "
+    "{folder}. Your files were not changed. Check that the disk is connected and has free "
+    "space, then open the folder again.",
+    "isd_not_a_folder": "{folder}/.isd is a link or a file, not a folder. Move it aside and "
+    "open the folder again. Nothing was changed.",
+    # project.json
+    "identity_damaged": "The file that identifies this project (.isd/project.json) is damaged.",
+    "identity_damaged_keep": "The small file that identifies this project (.isd/project.json) "
+    "is damaged. Your work is still there. Restore that one file from a backup. Do not delete "
+    "it: Studio would treat the folder as a new project, and links to the project would stop "
+    "working.",
+    "identity_damaged_listed": "The small file that identifies '{name}' (.isd/project.json) "
+    "is damaged. Your work is still there. Restore that file from a backup. If you have "
+    "none, delete that one file and open the folder again: Studio writes it anew.",
+    "setup_unfinished": "Setting up this project did not finish. Your files are not affected. "
+    "Delete the hidden .isd folder inside {folder}, then open the folder again.",
+    "identity_gone": "The file that identifies this project (.isd/project.json) is gone. Your "
+    "work is still there. Restore it from a backup, then rename again.",
+    "identity_no_access": "Studio may not read what is in {folder}/.isd, so it cannot tell "
+    "whether this is a project. Give your account access to the folder, or open it with the "
+    "account that made it. Nothing was changed.",
+    "identity_unread": "Studio could not read .isd/project.json in {folder}. Nothing was "
+    "changed. Check that the disk is connected and has free space, then open the folder "
+    "again.",
+    "identity_exists": "{folder} already has a .isd/project.json. Choose another name or "
+    "place. Nothing was changed.",
+    # The database
+    "copy_damaged": "{folder} is a copy of '{name}', and its database is damaged, as a copy "
+    "made while the project was open can be. Close the original and copy it again. The "
+    "original is not affected.",
+    "database_damaged": "The database in {folder} is damaged, so Studio has not added the "
+    "folder. Nothing was changed. If this is a copy, close the original and make the copy "
+    "again. If it is your only one, move its .isd folder aside, keep it, and put the .isd "
+    "folder from a backup in its place.",
+    "store_damaged": "The database in {folder} (.isd/studio.sqlite3) is damaged or is not a "
+    "Studio database, so Studio has not opened the project. Nothing was changed. Move the "
+    ".isd folder aside, keep it, and put the .isd folder from a backup in its place.",
+    "store_interrupted": "A change to '{name}' was interrupted, and only the Studio that owns "
+    "the project can finish undoing it. Close it in any other Studio, or get write access to "
+    "its folder, then open it again. Nothing was changed.",
+    "store_unusable": "Studio could not read the database in {folder} (.isd/studio.sqlite3), "
+    "so it has not opened the project. Nothing was changed. Close other programs that use the "
+    "folder, and open it again.",
+    # Said when a project is opened
+    "log_kept": "When Studio closed this project earlier, its database had been replaced or "
+    "could not be read, so Studio set the latest changes aside in .isd/{file}. If something is "
+    "missing, close the project before you change anything and follow 'Getting back what a "
+    "close set aside' on the Troubleshooting page of ISD Studio's documentation. If nothing "
+    "is missing, you can delete that file.",
+    "synced": "This folder is synced by {sync}, which can copy the project's database while "
+    "Studio is writing it and leave damaged or 'conflicted' copies. To be safe: close the "
+    "project, move the folder somewhere {sync} does not sync, and open it "
+    "there. Studio will not move it for you.",
+    "network": "This folder is on a network drive. Open this project on one computer at a "
+    "time: two at once can lose work.",
+}
+
+WHY_NOT_ADDED: Final[dict[str, str]] = {
+    "no_lock": "The disk it is on cannot tell Studio whether someone else is using it; choose "
+    "a folder on a local disk.",
+    "no_lock_data": "Studio cannot lock a file in its own data folder ({data_folder}), so it "
+    "cannot tell whether someone else has it open; check that your account may write there.",
+    "no_lock_data_linked": "A copy or backup tool has linked Studio's lock file {file} to "
+    "another; close every Studio, delete that file and try again.",
+    "read_only_folder": "Your account may not write in it; choose a folder you own.",
+    "read_only_disk": "The disk it is on is read-only; make the disk writable, or copy the "
+    "folder to another disk and add the copy.",
+    "registry_newer": "A newer version of Studio has been used on this computer; update "
+    "Studio.",
+    "at_the_same_moment": "Another Studio was adding it at the same moment; open the folder "
+    "again.",
+}
+"""What goes in ``{why}`` of ``cannot_add``."""
+
+
+def say(
+    code: str, *, name: str = "", folder: Path | None = None, **fields: object
+) -> str:
+    """The sentence of ``code``. A project whose name is not known is called by its folder's."""
+    if not name:
+        name = folder.name if folder is not None else "this project"
+    return SENTENCES[code].format(name=name, folder=folder, **fields)
+
+
+def this_computer() -> str:
+    return socket.gethostname()
+
+
+def who(pid: int | None, host: str | None) -> str:
+    """Who has a project open, as a person is told it: the process only when it is one of this
+    computer's, and the other computer's name when it is not."""
+    if host is None:
+        return "open in another Studio"
+    if host != this_computer():
+        return f"open in Studio on another computer ({host})"
+    if pid:
+        return f"open in another Studio on this computer (process {pid})"
+    return "open in another Studio on this computer"
+
+
+class Notice(str):
+    """A sentence on an open project, with its code."""
+
+    code: str
+    name: str
+    folder: Path | None
+    detail: str | None
+    fields: dict[str, object]
+
+    def __new__(
+        cls,
+        code: str,
+        *,
+        name: str = "",
+        folder: Path | None = None,
+        detail: str | None = None,
+        **fields: object,
+    ) -> Self:
+        notice = super().__new__(cls, say(code, name=name, folder=folder, **fields))
+        notice.code, notice.folder = code, folder
+        notice.name = name or (folder.name if folder is not None else "")
+        notice.detail = detail
+        notice.fields = fields
+        return notice
+
+    def __reduce__(self) -> tuple[type[str], tuple[str]]:
+        return str, (str(self),)  # a copy that was pickled is the sentence alone
+
+
+class Said(Exception):
+    """An error whose text is a sentence for a person, with a code that does not change."""
+
+    def __init__(
+        self,
+        code: str,
+        *,
+        name: str = "",
+        folder: Path | None = None,
+        detail: str | None = None,
+        **fields: object,
+    ) -> None:
+        super().__init__(say(code, name=name, folder=folder, **fields))
+        self.code = code
+        self.name = name or (folder.name if folder is not None else "")
+        self.folder = folder
+        self.detail = detail
+        self.fields = fields

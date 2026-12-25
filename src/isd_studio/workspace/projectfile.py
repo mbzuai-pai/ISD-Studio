@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from isd_studio.workspace.durable import sync_file, sync_folder
+from isd_studio.workspace.words import Said
 
 __all__ = [
     "FORMAT",
@@ -33,6 +34,7 @@ __all__ = [
     "create_layout",
     "is_link_or_junction",
     "isd_folder",
+    "leftover_names",
     "project_json",
     "read_info",
     "remove_leftovers",
@@ -46,10 +48,12 @@ FORMAT: Final = 1
 GITIGNORE: Final = "*\n"
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _TEMPORARY = ".project-*.tmp"
+_NAME_SURROGATE: Final = 0x20000000
+"""Bit 29 of a reparse tag: the object is another name for a file or folder elsewhere."""
 _WINDOWS: Final = sys.platform == "win32"  # a name of its own, so a test can say it is
 
 
-class ProjectFileError(RuntimeError):
+class ProjectFileError(Said, RuntimeError):
     """``.isd/`` or ``project.json`` cannot be used, and is left as it is."""
 
 
@@ -90,7 +94,7 @@ def create_layout(folder: Path) -> Path:
     try:
         root.mkdir(parents=True, exist_ok=True)
     except FileExistsError as exc:
-        raise ProjectFileError(f"{root} exists and is not a folder") from exc
+        raise ProjectFileError("isd_not_a_folder", folder=folder) from exc
     _require_folder(root)
     ignore = root / ".gitignore"
     try:
@@ -102,15 +106,20 @@ def create_layout(folder: Path) -> Path:
 
 
 def is_link_or_junction(status: os.stat_result) -> bool:
-    """Whether an ``lstat`` result is a symbolic link, or on Windows a junction.
+    """Whether an ``lstat`` result is a symbolic link, or on Windows another name for a
+    folder: a junction, or any reparse point that is a name surrogate.
 
-    Python 3.11 reports a junction as a folder: ``S_ISLNK`` is false for it. On Windows the
-    tag of the reparse point says what it is (``st_reparse_tag``, which is there when
-    ``st_file_attributes`` has ``FILE_ATTRIBUTE_REPARSE_POINT``; the ``stat`` names
-    ``IO_REPARSE_TAG_SYMLINK`` and ``IO_REPARSE_TAG_MOUNT_POINT``, new in 3.8). Only these two
-    tags are refused: a cloud folder's placeholders are reparse points too, and a project in
-    one must stay usable. The Windows branch is written to Python's documentation and has not
-    been executed; the tests give it a stand-in for the result.
+    Python 3.11 reports a junction as a folder: ``S_ISLNK`` is false for it, and that test
+    stays first so that the function is right whichever way a Python version reports one.
+    On Windows the tag of the reparse point says what it is (``st_reparse_tag``, which is
+    there when ``st_file_attributes`` has ``FILE_ATTRIBUTE_REPARSE_POINT``). Bit 29 of a tag
+    (``0x20000000``) says that the object is another name for something else in the system,
+    which is what a symbolic link, a junction and a WSL link are, and what ``os.lstat`` itself
+    treats as a link since Python 3.8. A cloud folder's placeholders and an app execution
+    alias are reparse points too, with tags that lack the bit, and a project in a cloud
+    folder must stay usable. This branch is written to Python's documentation and Microsoft's
+    for reparse tags, and has not been executed on Windows: the tests give it a stand-in for
+    the result.
     """
     if stat.S_ISLNK(status.st_mode):
         return True
@@ -119,17 +128,14 @@ def is_link_or_junction(status: os.stat_result) -> bool:
     attributes = getattr(status, "st_file_attributes", 0)
     if not attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
         return False
-    tags = {
-        getattr(stat, "IO_REPARSE_TAG_SYMLINK", None),
-        getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None),
-    } - {None}
-    return getattr(status, "st_reparse_tag", None) in tags
+    tag = getattr(status, "st_reparse_tag", None)
+    return tag is not None and bool(tag & _NAME_SURROGATE)
 
 
 def _require_folder(root: Path) -> None:
     status = root.lstat()
     if not stat.S_ISDIR(status.st_mode) or is_link_or_junction(status):
-        raise ProjectFileError(f"{root} is a link or a file, not a folder")
+        raise ProjectFileError("isd_not_a_folder", folder=root.parent)
 
 
 def read_info(folder: Path) -> ProjectInfo | None:
@@ -139,18 +145,35 @@ def read_info(folder: Path) -> ProjectInfo | None:
         mode = path.lstat().st_mode
     except FileNotFoundError:
         return None
+    except OSError as exc:  # an ``.isd/`` this account may not look into, say
+        raise ProjectFileError(
+            "identity_unread", folder=folder, detail=f"{path}: {exc}"
+        ) from exc
     if not stat.S_ISREG(mode):
-        raise ProjectFileError(f"{path} is not a regular file")
+        raise ProjectFileError(
+            "identity_damaged", folder=folder, detail=f"{path} is not a regular file"
+        )
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ProjectFileError(f"{path} cannot be read: {exc}") from exc
+    except OSError as exc:
+        raise ProjectFileError(
+            "identity_unread", folder=folder, detail=f"{path}: {exc}"
+        ) from exc
+    except ValueError as exc:
+        raise ProjectFileError(
+            "identity_damaged", folder=folder, detail=f"{path}: {exc}"
+        ) from exc
     return _info(path, document)
 
 
 def _info(path: Path, document: object) -> ProjectInfo:
+    def damaged(what: str) -> ProjectFileError:
+        return ProjectFileError(
+            "identity_damaged", folder=path.parent.parent, detail=f"{path}: {what}"
+        )
+
     if not isinstance(document, dict):
-        raise ProjectFileError(f"{path} does not hold a JSON object")
+        raise damaged("does not hold a JSON object")
     uuid = document.get("uuid")
     name = document.get("name")
     version = document.get("format")
@@ -158,19 +181,19 @@ def _info(path: Path, document: object) -> ProjectInfo:
     legacy = document.get("legacy_id")
     copied = document.get("copied_from")
     if not (isinstance(uuid, str) and _UUID_RE.fullmatch(uuid)):
-        raise ProjectFileError(f"{path}: uuid is not a lowercase UUID")
+        raise damaged("uuid is not a lowercase UUID")
     if not isinstance(name, str):
-        raise ProjectFileError(f"{path}: name is not text")
+        raise damaged("name is not text")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
-        raise ProjectFileError(f"{path}: format is not a version number")
+        raise damaged("format is not a version number")
     if not isinstance(installation, str):
-        raise ProjectFileError(f"{path}: installation is not text")
+        raise damaged("installation is not text")
     if legacy is not None and (not isinstance(legacy, int) or isinstance(legacy, bool)):
-        raise ProjectFileError(f"{path}: legacy_id is not an integer")
+        raise damaged("legacy_id is not an integer")
     if copied is not None and not (
         isinstance(copied, str) and _UUID_RE.fullmatch(copied)
     ):
-        raise ProjectFileError(f"{path}: copied_from is not a lowercase UUID")
+        raise damaged("copied_from is not a lowercase UUID")
     return ProjectInfo(uuid, name, version, installation, legacy, copied, document)
 
 
@@ -199,7 +222,7 @@ def write_info(
     }
     info = _info(project_json(folder), document)
     if project_json(folder).exists():
-        raise ProjectFileError(f"{project_json(folder)} already exists")
+        raise ProjectFileError("identity_exists", folder=folder)
     _replace(folder, document, replace=False)
     return info
 
@@ -208,11 +231,10 @@ def update_info(folder: Path, **keys: Any) -> ProjectInfo:
     """Set the named keys of ``project.json`` and keep every other key as it was."""
     current = read_info(folder)
     if current is None:
-        raise ProjectFileError(f"{project_json(folder)} does not exist")
+        raise ProjectFileError("identity_gone", folder=folder)
     if current.newer:
         raise ProjectFileError(
-            f"{project_json(folder)} was made by a newer Studio (format {current.format}) "
-            "and is not changed by this one"
+            "identity_newer", folder=folder, detail=f"format {current.format}"
         )
     document = {**current.raw, **keys}
     info = _info(project_json(folder), document)
@@ -254,7 +276,7 @@ def _link(temporary: Path, target: Path, text: str) -> None:
     try:
         os.link(temporary, target)
     except FileExistsError as exc:
-        raise ProjectFileError(f"{target} already exists") from exc
+        raise ProjectFileError("identity_exists", folder=target.parent.parent) from exc
     except OSError:
         # A file system without hard links: create the file exclusively. A reader that
         # sees it half written reports it and leaves it alone.
@@ -264,7 +286,18 @@ def _link(temporary: Path, target: Path, text: str) -> None:
                 file.flush()
                 sync_file(file.fileno())
         except FileExistsError as exc:
-            raise ProjectFileError(f"{target} already exists") from exc
+            raise ProjectFileError(
+                "identity_exists", folder=target.parent.parent
+            ) from exc
+
+
+def leftover_names(folder: Path) -> list[Path]:
+    """The temporary names in ``.isd/`` that a write of ``project.json`` has made.
+
+    A first ``project.json`` is a link to one of them, so for a moment, or for good when the
+    writer was killed between the link and the removal, the file has two names.
+    """
+    return list(isd_folder(folder).glob(_TEMPORARY))
 
 
 def remove_leftovers(folder: Path) -> list[Path]:
@@ -274,7 +307,7 @@ def remove_leftovers(folder: Path) -> list[Path]:
     temporary file the owner is writing, and the owner's rename then fails.
     """
     removed = []
-    for path in isd_folder(folder).glob(_TEMPORARY):
+    for path in leftover_names(folder):
         path.unlink(missing_ok=True)
         removed.append(path)
     return removed

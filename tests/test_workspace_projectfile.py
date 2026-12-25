@@ -64,8 +64,9 @@ def test_the_first_write_is_read_back(tmp_path: Path) -> None:
 def test_the_first_write_never_replaces_a_file(tmp_path: Path) -> None:
     make(tmp_path)
     before = project_json(tmp_path).read_bytes()
-    with pytest.raises(ProjectFileError, match="already exists"):
+    with pytest.raises(ProjectFileError) as refused:
         write_info(tmp_path, uuid=OTHER, name="Beta", installation=INSTALLATION)
+    assert refused.value.code == "identity_exists"
     assert project_json(tmp_path).read_bytes() == before
 
 
@@ -92,8 +93,9 @@ def test_a_folder_a_newer_studio_made_is_read_and_not_changed(tmp_path: Path) ->
     info = read_info(tmp_path)
     assert info is not None and info.newer
     before = project_json(tmp_path).read_bytes()
-    with pytest.raises(ProjectFileError, match="newer Studio"):
+    with pytest.raises(ProjectFileError) as refused:
         update_info(tmp_path, name="Gamma")
+    assert refused.value.code == "identity_newer"
     assert project_json(tmp_path).read_bytes() == before
 
 
@@ -118,8 +120,10 @@ def test_a_file_that_is_not_what_it_says_is_reported_and_left_alone(
     document = {**json.loads(project_json(tmp_path).read_text()), **change}
     project_json(tmp_path).write_text(json.dumps(document))
     before = project_json(tmp_path).read_bytes()
-    with pytest.raises(ProjectFileError, match=message):
+    with pytest.raises(ProjectFileError) as refused:
         read_info(tmp_path)
+    assert refused.value.code == "identity_damaged"
+    assert message in (refused.value.detail or "")  # what was found, for the log
     with pytest.raises(ProjectFileError):
         update_info(tmp_path, name="Gamma")
     assert project_json(tmp_path).read_bytes() == before
@@ -139,8 +143,9 @@ def test_text_that_is_not_a_json_object_is_reported(
 def test_a_change_that_would_make_the_file_invalid_is_refused(tmp_path: Path) -> None:
     make(tmp_path)
     before = project_json(tmp_path).read_bytes()
-    with pytest.raises(ProjectFileError, match="uuid"):
+    with pytest.raises(ProjectFileError) as refused:
         update_info(tmp_path, uuid="not-a-uuid")
+    assert "uuid" in (refused.value.detail or "")
     assert project_json(tmp_path).read_bytes() == before
 
 
@@ -176,18 +181,21 @@ def test_a_link_in_place_of_the_folder_or_the_file_is_refused(tmp_path: Path) ->
     project = tmp_path / "project"
     project.mkdir()
     (project / ".isd").symlink_to(outside, target_is_directory=True)
-    with pytest.raises(ProjectFileError, match="not a folder"):
+    with pytest.raises(ProjectFileError) as refused:
         create_layout(project)
-    with pytest.raises(ProjectFileError, match="not a folder"):
+    assert refused.value.code == "isd_not_a_folder"
+    with pytest.raises(ProjectFileError) as refused:
         write_info(project, uuid=UUID, name="A", installation=INSTALLATION)
+    assert refused.value.code == "isd_not_a_folder"
     assert list(outside.iterdir()) == []
     other = tmp_path / "other"
     create_layout(other)
     real = tmp_path / "real.json"
     real.write_text("{}")
     project_json(other).symlink_to(real)
-    with pytest.raises(ProjectFileError, match="not a regular file"):
+    with pytest.raises(ProjectFileError) as refused:
         read_info(other)
+    assert "not a regular file" in (refused.value.detail or "")
     assert real.read_text() == "{}"
 
 
@@ -208,23 +216,19 @@ class FakeStatus:
 # and IO_REPARSE_TAG_APPEXECLINK, and FILE_ATTRIBUTE_REPARSE_POINT); a Windows run gives the
 # real values, and here they are only distinct numbers.
 REPARSE = 0x400
-SYMLINK_TAG, MOUNT_POINT_TAG, APPEXEC_TAG, CLOUD_TAG = (
+SYMLINK_TAG, MOUNT_POINT_TAG, APPEXEC_TAG, CLOUD_TAG, WSL_LINK_TAG = (
     0xA000000C,
     0xA0000003,
     0x8000001B,
     0x9000001A,
+    0xA000001D,
 )
 
 
 @pytest.fixture
 def windows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(projectfile, "_WINDOWS", True)
-    for name, value in (
-        ("FILE_ATTRIBUTE_REPARSE_POINT", REPARSE),
-        ("IO_REPARSE_TAG_SYMLINK", SYMLINK_TAG),
-        ("IO_REPARSE_TAG_MOUNT_POINT", MOUNT_POINT_TAG),
-    ):
-        monkeypatch.setattr(stat, name, value, raising=False)
+    monkeypatch.setattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", REPARSE, raising=False)
 
 
 @pytest.mark.parametrize(
@@ -232,6 +236,8 @@ def windows(monkeypatch: pytest.MonkeyPatch) -> None:
     [
         (FakeStatus(attributes=REPARSE, tag=MOUNT_POINT_TAG), True),  # a junction
         (FakeStatus(attributes=REPARSE, tag=SYMLINK_TAG), True),  # a link to a folder
+        (FakeStatus(attributes=REPARSE, tag=WSL_LINK_TAG), True),  # a WSL link
+        (FakeStatus(attributes=REPARSE, tag=0x2000FFFF), True),  # any name surrogate
         (FakeStatus(attributes=REPARSE, tag=CLOUD_TAG), False),  # a cloud placeholder
         (
             FakeStatus(attributes=REPARSE, tag=APPEXEC_TAG),
@@ -243,6 +249,8 @@ def windows(monkeypatch: pytest.MonkeyPatch) -> None:
             False,
         ),  # a tag without the flag
         (FakeStatus(), False),  # an ordinary folder
+        (FakeStatus(attributes=REPARSE, tag=0x1FFFFFFF), False),  # no bit 29: any other
+        (FakeStatus(attributes=REPARSE, tag=0xDFFFFFFF), False),  # every bit but 29
     ],
 )
 def test_on_windows_only_a_junction_or_a_link_is_not_a_folder_to_use(
@@ -250,6 +258,25 @@ def test_on_windows_only_a_junction_or_a_link_is_not_a_folder_to_use(
 ) -> None:
     """A cloud folder's placeholders are reparse points too: a project in one stays usable."""
     assert projectfile.is_link_or_junction(status) is refused  # type: ignore[arg-type]
+
+
+def test_the_link_test_comes_first_whatever_the_platform_says_of_the_rest(
+    windows: None,
+) -> None:
+    """``S_ISLNK`` is true for a link whether or not a reparse tag can be read."""
+    link = FakeStatus()
+    link.st_mode = stat.S_IFLNK | 0o777
+    assert projectfile.is_link_or_junction(link) is True  # type: ignore[arg-type]
+
+
+def test_a_name_surrogate_is_the_bit_that_lstat_itself_refuses() -> None:
+    """Python opens a reparse point that is a name surrogate itself (3.8 on): the bit is 29,
+    and the tags of the two kinds the code knew of have it."""
+    assert projectfile._NAME_SURROGATE == 1 << 29 == 0x20000000
+    for tag in (SYMLINK_TAG, MOUNT_POINT_TAG, WSL_LINK_TAG):
+        assert tag & projectfile._NAME_SURROGATE
+    for tag in (CLOUD_TAG, APPEXEC_TAG):
+        assert not tag & projectfile._NAME_SURROGATE
 
 
 def test_off_windows_a_reparse_point_means_nothing(
@@ -267,16 +294,19 @@ def test_a_junction_where_the_isd_folder_belongs_is_refused_by_the_writer(
 ) -> None:
     (tmp_path / ".isd").mkdir()  # a folder to ``S_ISDIR``, as a junction is
     monkeypatch.setattr(projectfile, "is_link_or_junction", lambda status: True)
-    with pytest.raises(ProjectFileError, match="not a folder"):
+    with pytest.raises(ProjectFileError) as refused:
         create_layout(tmp_path)
-    with pytest.raises(ProjectFileError, match="not a folder"):
+    assert refused.value.code == "isd_not_a_folder"
+    with pytest.raises(ProjectFileError) as refused:
         write_info(tmp_path, uuid=UUID, name="A", installation=INSTALLATION)
+    assert refused.value.code == "isd_not_a_folder"
 
 
 def test_a_file_where_the_folder_should_be_is_refused(tmp_path: Path) -> None:
     (tmp_path / ".isd").write_text("not a folder")
-    with pytest.raises(ProjectFileError, match="not a folder"):
+    with pytest.raises(ProjectFileError) as refused:
         create_layout(tmp_path)
+    assert refused.value.code == "isd_not_a_folder"
     assert (tmp_path / ".isd").read_text() == "not a folder"
 
 
@@ -293,8 +323,9 @@ def test_a_second_first_write_between_the_check_and_the_rename_is_not_overwritte
             project_json(tmp_path).write_bytes(other)
 
     monkeypatch.setattr(os, "fsync", a_second_writer_gets_in)
-    with pytest.raises(ProjectFileError, match="already exists"):
+    with pytest.raises(ProjectFileError) as refused:
         make(tmp_path)
+    assert refused.value.code == "identity_exists"
     assert project_json(tmp_path).read_bytes() == other
     assert not list((tmp_path / ".isd").glob(".project-*.tmp"))
 
@@ -319,8 +350,9 @@ def test_a_file_system_without_hard_links_still_writes_the_first_file_exclusivel
         lambda self: False if self == project_json(tmp_path) else real_exists(self),
     )
     project_json(tmp_path).write_bytes(before)
-    with pytest.raises(ProjectFileError, match="already exists"):
+    with pytest.raises(ProjectFileError) as refused:
         make(tmp_path)
+    assert refused.value.code == "identity_exists"
     assert project_json(tmp_path).read_bytes() == before
 
 
@@ -345,3 +377,21 @@ def test_a_write_syncs_the_new_file_and_then_the_folder_that_names_it(
         kinds = [(kind, ino) for kind, dev, ino in events if dev == folder.st_dev]
         assert ("file", file.st_ino) in kinds
         assert kinds.index(("folder", folder.st_ino)) > kinds.index((step, file.st_ino))
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs an account that permissions apply to",
+)
+def test_an_isd_that_cannot_be_looked_into_is_a_project_file_error(
+    tmp_path: Path,
+) -> None:
+    make(tmp_path)
+    (tmp_path / ".isd").chmod(0o000)
+    try:
+        with pytest.raises(ProjectFileError) as refused:
+            read_info(tmp_path)
+        assert refused.value.code == "identity_unread"
+    finally:
+        (tmp_path / ".isd").chmod(0o755)
+    assert read_info(tmp_path) is not None

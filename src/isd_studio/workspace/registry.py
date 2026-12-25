@@ -5,6 +5,10 @@ module adds to the same database:
 
 * ``registry_meta``: the high-water mark. The table has no ``AUTOINCREMENT``, and an
   integer must never be reused, because a reused integer would inherit old jobs.
+* ``project_lineages``: each lineage the registry followed and left, with the last revision
+  it saw there. A lineage this table has never heard of was started by someone else (another
+  installation sharing the folder), and is followed as it is; one it has heard of coming
+  back is a restore.
 * ``project_registry``: for each integer, the project's UUID, its folder, its lineage
   and the last revision seen. The registry's ``last_rev`` is written after the project
   store commits and never before, so it is never ahead of the store; a store whose
@@ -38,6 +42,7 @@ from pathlib import Path
 from typing import Final
 
 from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
+from isd_studio.workspace.words import Said
 
 __all__ = [
     "REGISTRY_STEPS",
@@ -64,7 +69,15 @@ class RegistryStep:
     """SQL statements, each ended by a semicolon, which must not appear anywhere else."""
     writers_from: int
     """The lowest schema that may write once this step is applied: an older writer is safe
-    when the step only adds tables, or columns with defaults, that it never looks at."""
+    when the step only adds tables, or columns with defaults, that it never looks at.
+
+    That is half of the rule. The other half is that the newer Studio must also accept what
+    an older writer leaves behind: rows with no match in a table the step added, a new
+    column's default in the rows the older one inserts, and values the older one does not
+    keep up to date. A step that cannot say so for each of those gives itself a
+    ``writers_from`` of its own version. And an older Studio's own statements must not undo
+    what a newer one has filled in: it updates a row (``ON CONFLICT … DO UPDATE``) and does
+    not replace it, because a replace deletes the row and inserts one with the defaults."""
 
 
 # ``state`` has no CHECK: SQLite cannot add a state to one without rebuilding the table, and
@@ -89,7 +102,22 @@ CREATE TABLE IF NOT EXISTS project_registry (
 );
 """
 
-REGISTRY_STEPS: Final = (RegistryStep(1, _REGISTRY_1, 1),)
+# Step 2 is a table that every writer has to keep: a Studio without it that changes a
+# project's lineage leaves the left lineage unrecorded, and a later restore of it would be
+# followed as a stranger's. So an older writer may read the registry and not write it.
+_REGISTRY_2 = """
+CREATE TABLE IF NOT EXISTS project_lineages (
+    project_id INTEGER NOT NULL REFERENCES project_registry(project_id),
+    lineage TEXT NOT NULL,
+    last_rev INTEGER NOT NULL,
+    PRIMARY KEY (project_id, lineage)
+);
+"""
+
+REGISTRY_STEPS: Final = (
+    RegistryStep(1, _REGISTRY_1, 1),
+    RegistryStep(2, _REGISTRY_2, 2),
+)
 """The registry's schema, step by step. Append; never edit a step that has been released."""
 
 
@@ -123,12 +151,23 @@ class RegistryReadOnly(RegistryError):
         self.have = have
 
 
-class UnknownProject(RegistryError, LookupError):
-    """No registered project has this integer or UUID."""
+class UnknownProject(Said, RegistryError, LookupError):
+    """No registered project has this integer."""
+
+    def __init__(self, project_id: int) -> None:
+        super().__init__("unknown_project", project_id=project_id)
 
 
-class FolderTaken(RegistryError):
-    """Another project is registered at this folder."""
+class FolderTaken(Said, RegistryError):
+    """Another project, ``name``, is registered at this folder."""
+
+    def __init__(self, folder: Path, name: str, project_id: int) -> None:
+        super().__init__(
+            "folder_taken",
+            folder=folder,
+            name=name,
+            detail=f"registered for project {project_id}",
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,10 +220,20 @@ class Registry:
                 yield db
                 return
             db.execute("BEGIN IMMEDIATE")
+            # The check above was made before the write lock was held, and a newer Studio can
+            # upgrade the registry between the two: it is made again, with the lock, and
+            # nothing is written if the registry has just been closed to this Studio.
+            _, writers_from = self._versions(db)
+            if writers_from > registry_schema_version():
+                db.execute("ROLLBACK")
+                raise RegistryReadOnly(writers_from, registry_schema_version())
             try:
                 yield db
             except BaseException:
-                db.execute("ROLLBACK")
+                # SQLite may have rolled back already, as when the disk is full: a ROLLBACK
+                # then fails, and its error would take the place of the one that says why.
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
                 raise
             db.execute("COMMIT")
 
@@ -320,6 +369,16 @@ class Registry:
             rows = db.execute(self._SELECT + " ORDER BY r.project_id").fetchall()
         return [e for e in map(self._entry, rows) if forgotten or not e.forgotten]
 
+    def read_only(self) -> RegistryReadOnly | None:
+        """What every write would be told, or None when this Studio may write the registry.
+
+        A newer Studio that upgraded it past this Studio's schema leaves it to read.
+        """
+        with self._connect(write=False) as db:
+            _, writers_from = self._versions(db)
+        ours = registry_schema_version()
+        return RegistryReadOnly(writers_from, ours) if writers_from > ours else None
+
     def high_water(self) -> int:
         """The largest integer ever issued, or 0."""
         with self._connect(write=False) as db:
@@ -353,9 +412,9 @@ class Registry:
             db.execute(
                 "INSERT INTO projects(id, name) VALUES (?, ?)", (project_id, name)
             )
-            db.execute(
-                "INSERT OR REPLACE INTO registry_meta(key, value) VALUES "
-                "('id_high_water', ?)",
+            db.execute(  # an update, not a replace: a replace drops a newer column's value
+                "INSERT INTO registry_meta(key, value) VALUES ('id_high_water', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (str(project_id),),
             )
             self._insert(db, project_id, uuid, folder, lineage, last_rev)
@@ -373,7 +432,7 @@ class Registry:
                 ).fetchone()
                 is None
             ):
-                raise UnknownProject(f"Project {project_id} does not exist")
+                raise UnknownProject(project_id)
             self._require_free(db, folder, project_id)
             self._insert(db, project_id, uuid, folder, lineage, last_rev)
         return self._required(project_id)
@@ -403,20 +462,20 @@ class Registry:
     ) -> None:
         """Refuse a folder that another registered project already has."""
         rows = db.execute(
-            "SELECT project_id, folder FROM project_registry WHERE state = 'registered'"
+            "SELECT r.project_id, r.folder, COALESCE(r.name, p.name) AS name "
+            "FROM project_registry r JOIN projects p ON p.id = r.project_id "
+            "WHERE r.state = 'registered'"
         ).fetchall()
         for row in rows:
             if row["project_id"] != project_id and same_folder(
                 Path(row["folder"]), folder
             ):
-                raise FolderTaken(
-                    f"Project {row['project_id']} is already registered at {folder}"
-                )
+                raise FolderTaken(folder, row["name"], row["project_id"])
 
     def _required(self, project_id: int) -> Entry:
         entry = self.entry(project_id)
         if entry is None:
-            raise UnknownProject(f"Project {project_id} is not registered")
+            raise UnknownProject(project_id)
         return entry
 
     def relocate(self, project_id: int, folder: Path) -> Entry:
@@ -444,9 +503,32 @@ class Registry:
             self._update(db, project_id, "name = ?", (name.strip(),))
         return self._required(project_id)
 
+    def followed(self, project_id: int, lineage: str) -> bool:
+        """Whether this registry followed ``lineage`` for the project, now or before."""
+        with self._connect(write=False) as db:
+            return (
+                db.execute(
+                    "SELECT 1 FROM project_registry WHERE project_id = ? AND lineage = ? "
+                    "UNION SELECT 1 FROM project_lineages "
+                    "WHERE project_id = ? AND lineage = ?",
+                    (project_id, lineage, project_id, lineage),
+                ).fetchone()
+                is not None
+            )
+
     def set_lineage(self, project_id: int, lineage: str, last_rev: int) -> Entry:
-        """Start following a new lineage: a copy, or a restored ``.isd/``."""
+        """Start following another lineage: a restored ``.isd/``, or one that another
+        installation started. The lineage left is remembered, so that its coming back is
+        found out."""
         with self._connect(write=True) as db:
+            self._required_row(db, project_id)
+            db.execute(  # an update, not a replace: see ``new_project``
+                "INSERT INTO project_lineages(project_id, lineage, last_rev) "
+                "SELECT project_id, lineage, last_rev FROM project_registry "
+                "WHERE project_id = ? "
+                "ON CONFLICT(project_id, lineage) DO UPDATE SET last_rev = excluded.last_rev",
+                (project_id,),
+            )
             self._update(
                 db, project_id, "lineage = ?, last_rev = ?", (lineage, last_rev)
             )
@@ -475,7 +557,7 @@ class Registry:
             "SELECT 1 FROM project_registry WHERE project_id = ?", (project_id,)
         ).fetchone()
         if row is None:
-            raise UnknownProject(f"Project {project_id} is not registered")
+            raise UnknownProject(project_id)
 
     def _update(
         self,

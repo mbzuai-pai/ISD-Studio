@@ -1,5 +1,6 @@
 """The project store, studio.sqlite3 (ADR 0003, sections 2, 3 and 5)."""
 
+import errno
 import hashlib
 import json
 import os
@@ -32,6 +33,7 @@ from isd_studio.workspace.store import (
     StoreError,
     StoreHasOtherNames,
     StoreInterrupted,
+    StoreLeftHalfClosed,
     StoreReadOnly,
     how_to_make_a_real_copy,
     peek,
@@ -43,6 +45,16 @@ LINEAGE = re.compile(r"[0-9a-hjkmnp-tv-z]{8}")
 ULID = "01JF5ABCDEFGHJKMNPQRSTVWXY"
 OTHER_ULID = "01JF5ZZZZZZZZZZZZZZZZZZZZZ"
 PROJECT = "isd://6f1e2a40-3c5b-4d7e-8a19-0b2c4d6e8f10"
+
+
+_PAUSE_BETWEEN_LOOKS = store_module._LOOK_PAUSE
+
+
+@pytest.fixture(autouse=True)
+def looks_without_a_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A close that cannot read its file waits between its looks; the tests of what it finds
+    do not need the second, and the test of the second puts it back."""
+    monkeypatch.setattr(store_module, "_LOOK_PAUSE", 0)
 
 
 @pytest.fixture
@@ -66,6 +78,12 @@ def store(folder: Path, lock: OwnerLock) -> Iterator[ProjectStore]:
     owned = ProjectStore.open_owner(folder, lock)
     yield owned
     owned.close()
+
+
+def state_of(store: ProjectStore) -> tuple[int, dict[str, Any]]:
+    """``state_rev`` and the workspace state, from one snapshot (which names its lineage)."""
+    snap = store.snapshot()
+    return snap.state_rev, snap.state
 
 
 def db_path(folder: Path) -> Path:
@@ -167,7 +185,7 @@ def test_a_block_that_fails_makes_nothing(store: ProjectStore) -> None:
     ):
         tx.db.execute("INSERT INTO state(key, value) VALUES ('x', '1')")
         raise RuntimeError("boom")
-    assert store.rev == 0 and store.state() == (0, {})
+    assert store.rev == 0 and state_of(store) == (0, {})
     commit_one(store)
     assert store.rev == 1  # the failed attempt used no number
 
@@ -376,7 +394,7 @@ def test_the_state_changes_by_key_and_leaves_the_others_byte_for_byte(
     assert json.loads(after["focus"]) == {"uri": "isd:cell/10"}
     assert json.loads(after["open"]) == [{**opened[0], "viewer": "table"}]  # split kept
     assert store.rev == 0  # a view operation makes no revision
-    counter, parsed = store.state()
+    counter, parsed = state_of(store)
     assert (
         counter == 2 and parsed["selection"] == selection and parsed["marks"] == marks
     )
@@ -397,7 +415,7 @@ def test_a_failed_state_change_leaves_the_counter(store: ProjectStore) -> None:
     with pytest.raises(RuntimeError), store.change_state() as change:
         change.put("focus", 1)
         raise RuntimeError("no")
-    assert store.state() == (0, {})
+    assert state_of(store) == (0, {})
 
 
 def test_the_state_methods_work_on_any_json(store: ProjectStore) -> None:
@@ -405,7 +423,7 @@ def test_the_state_methods_work_on_any_json(store: ProjectStore) -> None:
     with store.change_state() as change:
         for key, value in values.items():
             change.put(key, value)
-    assert store.state() == (1, values)
+    assert state_of(store) == (1, values)
 
 
 def test_a_reader_sees_what_the_owner_committed_and_writes_nothing(
@@ -417,7 +435,7 @@ def test_a_reader_sees_what_the_owner_committed_and_writes_nothing(
     with store.change_state() as change:
         change.put("focus", {"uri": "x"})
     assert reader.rev == 1 and reader.lineage == store.lineage
-    assert reader.state() == (1, {"focus": {"uri": "x"}})
+    assert state_of(reader) == (1, {"focus": {"uri": "x"}})
     assert [r.op for r in reader.revisions()] == ["files.changed"]
     attempts: list[Callable[[], object]] = [
         lambda: reader.transaction(STUDIO, "files.changed").__enter__(),
@@ -716,9 +734,35 @@ def test_a_copy_of_a_closed_project_is_a_whole_project(
     copy = tmp_path / "copy"
     shutil.copytree(folder, copy)
     reader = ProjectStore.open_reader(copy)
-    assert reader.rev == 1 and reader.state() == (1, {"focus": {"uri": "x"}})
+    assert reader.rev == 1 and state_of(reader) == (1, {"focus": {"uri": "x"}})
     original = peek(folder)
     assert original is not None and reader.lineage == original.lineage
+
+
+def test_a_snapshot_hands_the_lineage_out_with_the_state(
+    folder: Path, store: ProjectStore
+) -> None:
+    empty = store.snapshot()
+    assert (empty.lineage, empty.rev, empty.state_rev, empty.state, empty.version) == (
+        store.lineage,
+        0,
+        0,
+        {},
+        None,
+    )
+    commit_one(store)
+    with store.change_state() as change:
+        change.put("focus", {"uri": "x"})
+    snapshot = store.snapshot()
+    assert snapshot.rev == 1 and snapshot.state_rev == 1
+    assert snapshot.state == {"focus": {"uri": "x"}}
+    assert snapshot.version == f"r1.{store.lineage}"
+    store.set_lineage("k7m2q9xd")  # a restore: the same revision now names another log
+    after = store.snapshot()
+    assert (after.rev, after.lineage, after.state) == (1, "k7m2q9xd", snapshot.state)
+    assert after.version == "r1.k7m2q9xd" != snapshot.version
+    reader = ProjectStore.open_reader(folder)
+    assert reader.snapshot() == after
 
 
 # Findings of the review of part 2 ------------------------------------------------------------
@@ -806,7 +850,7 @@ def test_an_owner_killed_in_a_write_on_a_network_folder_does_not_lock_the_projec
     lock.acquire(port=2)
     try:
         store = ProjectStore.open_owner(folder, lock, network=True)
-        assert store.rev == 1 and store.state()[1] == {}
+        assert store.rev == 1 and state_of(store)[1] == {}
         assert not journal.exists()
         assert peek(folder) is not None
         store.close()
@@ -825,7 +869,7 @@ def test_an_owner_killed_in_a_write_with_a_wal_leaves_every_commit_readable(
     info = peek(folder)
     assert info is not None and info.rev == 1
     reader = ProjectStore.open_reader(folder)
-    assert reader.rev == 1 and reader.state()[1] == {}
+    assert reader.rev == 1 and state_of(reader)[1] == {}
 
 
 @pytest.mark.skipif(
@@ -861,7 +905,7 @@ def test_an_interrupted_write_that_cannot_be_undone_says_so_and_is_undone_later(
             assert digest(folder) == before  # nothing was changed
         target.chmod(0o644 if where == "file" else 0o755)  # the account can write again
         store = ProjectStore.open_owner(folder, lock, network=True)
-        assert store.rev == 1 and store.state()[1] == {}
+        assert store.rev == 1 and state_of(store)[1] == {}
         assert not journal.exists()
         store.close()
     finally:
@@ -1392,14 +1436,14 @@ def count_checkpoints(store: ProjectStore) -> list[str]:
     return asked
 
 
-def count_hashes(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+def count_hashes(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """Each read of a whole file for its hash that the store makes, from now on."""
     real = store_module._sha256
-    made: list[Path] = []
+    made: list[int] = []
 
-    def counting(path: Path) -> str:
-        made.append(path)
-        return real(path)
+    def counting(descriptor: int) -> str:
+        made.append(descriptor)
+        return real(descriptor)
 
     monkeypatch.setattr(store_module, "_sha256", counting)
     return made
@@ -1490,9 +1534,8 @@ def test_a_checkpoint_that_does_not_move_the_stamp_is_still_known_to_the_owner(
     again = OwnerLock(folder)
     again.acquire()
     reopened = ProjectStore.open_owner(folder, again)
-    assert reopened.state_rev == number and reopened.state()[1]["k"]["v"].startswith(
-        f"{number:06}"
-    )
+    kept = reopened.snapshot()
+    assert kept.state_rev == number and kept.state["k"]["v"].startswith(f"{number:06}")
     reopened.close()
     again.release()
 
@@ -1779,8 +1822,8 @@ def test_a_rollback_journal_reads_a_page_at_a_commit_and_never_the_whole_file(
         put_a_value(store, number)
         commit_one(store)
     assert hashes == []  # not at open, and not at a commit
-    path = db_path(folder)
-    assert store._seal == store_module._header_fingerprint(path)
+    assert store._file is not None
+    assert store._seal == store_module._header_fingerprint(store._file)
     assert store._stamp == store._stat_stamp()
     assert store.check() is None and store.rev == 30
     store.close()
@@ -1949,19 +1992,43 @@ def test_a_data_version_that_cannot_be_read_is_a_file_that_cannot_be_read(
     store.close()
 
 
+CHECKS_THAT_RAISE = [
+    pytest.param(
+        sqlite3.DatabaseError("database disk image is malformed"), id="DatabaseError"
+    ),
+    pytest.param(sqlite3.OperationalError("database is locked"), id="OperationalError"),
+    pytest.param(sqlite3.ProgrammingError("a closed database"), id="ProgrammingError"),
+    pytest.param(OSError(errno.EIO, "Input/output error"), id="OSError"),
+    pytest.param(
+        PermissionError(errno.EACCES, "Permission denied"), id="PermissionError"
+    ),
+    pytest.param(RuntimeError("something else"), id="RuntimeError"),
+    pytest.param(ValueError("not a number"), id="ValueError"),
+    pytest.param(MemoryError(), id="MemoryError"),
+]
+"""What a look at the file can raise, as far as an ``Exception`` goes: SQLite's own errors
+(one of them a ``DatabaseError`` and not the others), the operating system's, and whatever
+else. ``close`` must close the connection for each."""
+
+
+@pytest.mark.parametrize("failure", CHECKS_THAT_RAISE)
 def test_close_closes_the_connection_whatever_the_check_raises(
-    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, failure: Exception
 ) -> None:
     """R4-2, third part: ``close`` ran the check before its ``try``, so an exception from it
-    left the connection open, and every later ``close`` raised again."""
+    left the connection open, and every later ``close`` raised again. Round 5, break 6: the
+    test raised only ``DatabaseError``, and a catch narrowed to it passed; so each of the
+    exceptions that a look can raise is tried, and a check that always raises leaves the
+    owner's log kept apart, as a file that cannot be read has it."""
     store = ProjectStore.open_owner(folder, lock)
     commit_one(store)
     connection = store._db
     path = db_path(folder)
     before = hashlib.sha256(path.read_bytes()).hexdigest()
+    owners_log = the_log(folder).read_bytes()
 
     def broken() -> str:
-        raise sqlite3.DatabaseError("database disk image is malformed")
+        raise failure
 
     monkeypatch.setattr(store, "_find_replacement", broken)
     store.close()  # does not raise
@@ -1972,6 +2039,16 @@ def test_close_closes_the_connection_whatever_the_check_raises(
     assert (
         hashlib.sha256(path.read_bytes()).hexdigest() == before
     )  # nothing was written
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log
+    assert not the_log(folder).exists()
+
+
+def fingerprint_of(path: Path) -> str:
+    """The fingerprint of a file that no connection has open: it is opened and closed here,
+    which an owner must not do to its own database."""
+    with path.open("rb") as file:
+        return store_module._header_fingerprint(file.fileno())
 
 
 def test_the_header_fingerprint_is_the_counter_the_page_count_and_the_hash_of_page_1(
@@ -1984,32 +2061,32 @@ def test_the_header_fingerprint_is_the_counter_the_page_count_and_the_hash_of_pa
     header[28:32] = (3).to_bytes(4, "big")
     path = tmp_path / "file"
     path.write_bytes(header)
-    fingerprint = store_module._header_fingerprint(path)
+    fingerprint = fingerprint_of(path)
     assert fingerprint == (
         f"7:3:{page * 3}:{hashlib.sha256(bytes(header[:page])).hexdigest()}"
     )
     counter = bytearray(header)
     counter[27] = 8  # the counter alone
     path.write_bytes(counter)
-    assert store_module._header_fingerprint(path) != fingerprint
+    assert fingerprint_of(path) != fingerprint
     pages = bytearray(header)
     pages[31] = 4  # the page count alone
     path.write_bytes(pages)
-    assert store_module._header_fingerprint(path) != fingerprint
+    assert fingerprint_of(path) != fingerprint
     first = bytearray(header)
     first[page - 1] = 1  # the last byte of page 1
     path.write_bytes(first)
-    assert store_module._header_fingerprint(path) != fingerprint
+    assert fingerprint_of(path) != fingerprint
     second = bytearray(header)
     second[page] = 1  # page 2: not read, and the limit that the docstring names
     path.write_bytes(second)
-    assert store_module._header_fingerprint(path) == fingerprint
+    assert fingerprint_of(path) == fingerprint
     cut = header[: page * 2]  # the same pages, one fewer
     path.write_bytes(cut)
-    assert store_module._header_fingerprint(path) != fingerprint
+    assert fingerprint_of(path) != fingerprint
     extended = header + bytes(page)  # and one more, of zeros
     path.write_bytes(extended)
-    assert store_module._header_fingerprint(path) != fingerprint
+    assert fingerprint_of(path) != fingerprint
 
 
 def test_the_header_fingerprint_reads_a_page_of_65536_bytes_when_the_header_says_1(
@@ -2019,15 +2096,15 @@ def test_the_header_fingerprint_reads_a_page_of_65536_bytes_when_the_header_says
     header[16:18] = (1).to_bytes(2, "big")  # SQLite writes 65536 as 1
     path = tmp_path / "file"
     path.write_bytes(header)
-    fingerprint = store_module._header_fingerprint(path)
+    fingerprint = fingerprint_of(path)
     inside = bytearray(header)
     inside[65_000] = 1
     path.write_bytes(inside)
-    assert store_module._header_fingerprint(path) != fingerprint
+    assert fingerprint_of(path) != fingerprint
     beyond = bytearray(header)
     beyond[66_000] = 1
     path.write_bytes(beyond)
-    assert store_module._header_fingerprint(path) == fingerprint
+    assert fingerprint_of(path) == fingerprint
 
 
 # The retry that reads the file again, and the file that cannot be read -----------------------
@@ -2084,13 +2161,14 @@ def test_a_file_that_cannot_be_read_is_taken_for_a_replaced_one(
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
 
-    def unreadable(path: Path) -> str:
-        raise PermissionError(13, "Permission denied", str(path))
+    def unreadable(descriptor: int) -> str:
+        raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(store_module, "_sha256", unreadable)
     assert store.check() == "replaced"
-    with pytest.raises(StoreReadOnly, match="cannot be read"):
+    with pytest.raises(StoreReadOnly) as refused:
         commit_one(store)
+    assert refused.value.code == "unreadable_now"
 
 
 @pytest.mark.parametrize("gone", ["at_the_identity", "at_the_stamp"])
@@ -2105,8 +2183,10 @@ def test_a_file_that_is_gone_is_taken_for_a_replaced_one(
             store, "_stat_stamp", lambda: (_ for _ in ()).throw(FileNotFoundError())
         )
     assert store.check() == "replaced"
-    with pytest.raises(StoreReadOnly, match="the file is gone"):
+    with pytest.raises(StoreReadOnly) as refused:
         commit_one(store)
+    assert refused.value.code == "changed_underneath"
+    assert "the file is gone" in (refused.value.detail or "")
 
 
 # Notes: what is synced, in what order, and the extended Windows forms ---------------------
@@ -2121,16 +2201,18 @@ def test_the_folder_is_synced_after_the_log_is_set_aside(
     owner = live_owner(folder, lock, checkpoint_midway=False)
     restore_by_rename(backup, folder, tmp_path)
     events: list[str] = []
-    real_replace = os.replace
+    real_unlink = Path.unlink
 
-    def replace(source: Any, target: Any) -> None:
-        events.append("replace")
-        real_replace(source, target)
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.name == "studio.sqlite3-wal":
+            events.append("the log's name removed")
+        real_unlink(self, missing_ok=missing_ok)
 
-    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(Path, "unlink", unlink)
     monkeypatch.setattr(store_module, "sync_folder", lambda f: events.append(f.name))
     owner.close()
-    assert events == ["replace", ".isd"]
+    # The copy is made safe first, then the old name goes, and the folder is synced after it.
+    assert events == [".isd", "the log's name removed", ".isd"]
 
 
 def test_the_kept_log_is_synced_before_the_open_one_is_emptied(
@@ -2217,8 +2299,8 @@ def test_a_file_that_cannot_be_read_after_a_checkpoint_stops_the_owner(
     store = ProjectStore.open_owner(folder, lock)
     put_a_value(store, 1)
 
-    def unreadable(path: Path) -> str:
-        raise PermissionError(13, "Permission denied", str(path))
+    def unreadable(descriptor: int) -> str:
+        raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(store_module, "_sha256", unreadable)
     put_a_value(store, 2)
@@ -2297,7 +2379,7 @@ def live_owner(
 
 def values(folder: Path) -> dict[str, int]:
     seen: dict[str, int] = {}
-    for value in ProjectStore.open_reader(folder).state()[1].values():
+    for value in state_of(ProjectStore.open_reader(folder))[1].values():
         seen[value["v"][0]] = seen.get(value["v"][0], 0) + 1
     return seen
 
@@ -2312,6 +2394,41 @@ def restore_in_place(backup: Path, folder: Path) -> None:
     with backup.open("rb") as source, db_path(folder).open("r+b") as target:
         target.write(source.read())
         target.truncate()
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows does not remove a file that is open"
+)
+@pytest.mark.parametrize("larger", ["the_backup", "the_owners_file"])
+@pytest.mark.parametrize("how", ["removed", "another_in_its_place"])
+def test_a_database_restored_after_the_log_was_found_lost_is_not_written_into(
+    folder: Path, lock: OwnerLock, tmp_path: Path, how: str, larger: str
+) -> None:
+    """Round 2, F2. Removing the log before copying a backup over is what people are often
+    told to do. An owner that had seen its log go did not look again, and its close wrote
+    the log that it still had open into the restored file."""
+    backup, lineage, rev = make_backup(tmp_path, "B")
+    owner = ProjectStore.open_owner(folder, lock)
+    with owner.change_state() as change:
+        for number in range(600 if larger == "the_owners_file" else 3):
+            change.put(f"own{number:03}", {"v": "x" * 300})
+    commit_one(owner)
+    log_file = the_log(folder)
+    if how == "removed":
+        log_file.unlink()
+    else:
+        other = folder / "other-log"
+        other.write_bytes(log_file.read_bytes())
+        os.replace(other, log_file)
+    assert owner.check() == "replaced"  # found, and remembered
+    restore_in_place(backup, folder)
+    owner.close()
+    assert db_path(folder).read_bytes() == backup.read_bytes()
+    # A log that is not the owner's stays where it is (the person may have restored it
+    # with the file), and whoever reads next reads it with the file.
+    if how == "removed":
+        info = peek(folder)
+        assert info is not None and (info.lineage, info.rev) == (lineage, rev)
 
 
 @pytest.mark.parametrize("checkpoint_midway", [False, True])
@@ -2341,7 +2458,7 @@ def test_a_restored_backup_is_not_undone_or_mixed_by_the_owners_leftover_wal(
     again = ProjectStore.open_owner(
         folder, lock
     )  # the next owner sees the backup, whole
-    assert again.lineage == lineage and again.state()[1]["k000"]["v"][0] == "B"
+    assert again.lineage == lineage and state_of(again)[1]["k000"]["v"][0] == "B"
     again.close()
 
 
@@ -2422,6 +2539,543 @@ def test_a_log_that_is_not_the_owners_is_left_alone_when_no_snapshot_can_be_held
     assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
 
 
+# R4-3: a file with no content under an owner ---------------------------------------------
+
+
+def the_log(folder: Path) -> Path:
+    return folder / ".isd" / "studio.sqlite3-wal"
+
+
+def make_the_file_empty(folder: Path, tmp_path: Path, how: str) -> None:
+    """What an interrupted copy over it leaves: in place, or a new empty file at the path."""
+    if how == "in_place":
+        os.truncate(db_path(folder), 0)
+    else:
+        empty = tmp_path / "empty"
+        empty.write_bytes(b"")
+        os.replace(empty, db_path(folder))
+
+
+@pytest.mark.parametrize("read_first", [False, True])
+@pytest.mark.parametrize("how", ["in_place", "rename"])
+def test_a_file_emptied_under_the_owner_does_not_cost_it_its_log(
+    folder: Path, lock: OwnerLock, tmp_path: Path, how: str, read_first: bool
+) -> None:
+    """R4-3. When a connection begins its first read of a database with no pages, SQLite
+    deletes the ``-wal`` beside it, even from a read-only connection. A read through the
+    owner (a GET of the service) did, and the close then had nothing to keep: the commits
+    that were acknowledged and were only in the log were gone, and nothing said so."""
+    owner = live_owner(folder, lock, checkpoint_midway=False)
+    wal = the_log(folder)
+    owners_log = wal.read_bytes()
+    assert owners_log
+    make_the_file_empty(folder, tmp_path, how)
+    if read_first:
+        with pytest.raises(StoreError, match="has no content"):
+            _ = owner.rev  # as a GET of the service reads it
+        assert wal.read_bytes() == owners_log  # the read did not delete it
+    assert owner.check() == "replaced"
+    owner.close()
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log  # what it had, whole
+    assert not wal.exists()
+    assert db_path(folder).stat().st_size == 0  # and the file is as the person left it
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        lambda s: s.rev,
+        lambda s: s.lineage,
+        lambda s: s.state_rev,
+        lambda s: s.revisions(),
+        lambda s: s.snapshot(),
+        lambda s: s.command("x"),
+        lambda s: s.journal_mode,
+    ],
+)
+def test_no_read_through_an_owner_connects_to_an_empty_file(
+    folder: Path,
+    lock: OwnerLock,
+    read: Callable[[ProjectStore], object],
+) -> None:
+    owner = live_owner(folder, lock, checkpoint_midway=False)
+    wal = the_log(folder)
+    owners_log = wal.read_bytes()
+    os.truncate(db_path(folder), 0)
+    with pytest.raises(StoreError, match="has no content"):
+        read(owner)
+    assert wal.read_bytes() == owners_log
+    owner.close()
+
+
+def test_a_file_that_is_not_empty_is_read_through_an_owner_as_before(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """The guard is for a file with no bytes, and for an owner. A reader has no log of its own."""
+    owner = live_owner(folder, lock, checkpoint_midway=False)
+    assert owner.rev == 1 and owner.check() is None
+    reader = ProjectStore.open_reader(folder)
+    assert reader.rev == 1
+    owner.close()
+
+
+def test_the_close_copies_the_log_before_any_read_connection_is_made(
+    folder: Path, lock: OwnerLock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard leaves a gap between its look at the size and the connection. The copy is
+    what keeps the commits whatever deletes the log after it, as a connection that SQLite
+    finds a database of no pages at does."""
+    owner = live_owner(folder, lock, checkpoint_midway=False)
+    wal = the_log(folder)
+    owners_log = wal.read_bytes()
+    restore_by_rename(make_backup(tmp_path, "B")[0], folder, tmp_path)
+
+    def holding_it_deletes_the_log(self: ProjectStore) -> None:
+        wal.unlink()  # what SQLite does to it
+
+    monkeypatch.setattr(ProjectStore, "_hold_a_snapshot", holding_it_deletes_the_log)
+    owner.close()
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log
+
+
+# R4-4: a file that cannot be read for a moment is not a replaced one -----------------------
+
+
+def an_owner_whose_file_could_not_be_read(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> tuple[ProjectStore, dict[str, bool]]:
+    """Five acknowledged commits, all in the log. The file is touched, so that the owner
+    reads it, and the read fails: the write is refused."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    path = db_path(folder)
+    stat = path.stat()
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    real = store_module._sha256
+    state = {"fail": True}
+
+    def unreadable(descriptor: int) -> str:
+        if state["fail"]:
+            raise PermissionError(13, "Permission denied")
+        return real(descriptor)
+
+    monkeypatch.setattr(store_module, "_sha256", unreadable)
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(owner)
+    assert refused.value.code == "unreadable_now"
+    assert refused.value.reason == "replaced"
+    return owner, state
+
+
+def test_a_file_that_could_be_read_again_by_the_close_is_closed_as_normal(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R4-4. "Cannot be read" is a reason to stop writing and not proof of a replacement.
+    The close set the log aside for it, and the five acknowledged commits were outside the
+    project."""
+    owner, state = an_owner_whose_file_could_not_be_read(folder, lock, monkeypatch)
+    state["fail"] = False
+    assert owner.check() == "replaced"  # the first reason is kept: it writes no more
+    owner.close()
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert store_files(folder) == [
+        "studio.sqlite3"
+    ]  # checkpointed, and out of WAL mode
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 5  # every one
+    reopened.close()
+
+
+def test_a_file_that_still_cannot_be_read_at_the_close_is_set_aside_as_before(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner, _ = an_owner_whose_file_could_not_be_read(folder, lock, monkeypatch)
+    owners_log = the_log(folder).read_bytes()
+    owner.close()
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log
+    assert not the_log(folder).exists()
+
+
+def test_a_file_found_replaced_at_the_close_is_set_aside_though_it_could_be_read(
+    folder: Path, lock: OwnerLock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backup, lineage, rev = make_backup(tmp_path, "B")
+    owner, state = an_owner_whose_file_could_not_be_read(folder, lock, monkeypatch)
+    owners_log = the_log(folder).read_bytes()
+    restore_in_place(backup, folder)
+    state["fail"] = False
+    owner.close()
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log
+    assert db_path(folder).read_bytes() == backup.read_bytes()  # the backup, as it was
+    info = peek(folder)
+    assert info is not None and (info.lineage, info.rev) == (lineage, rev)
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs an account that permissions bind",
+)
+def test_a_file_that_is_unreadable_by_permission_for_a_moment_costs_nothing(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """The reviewer's case: ``chmod 000``, a write, ``chmod 644``, close. The owner reads its
+    file through the descriptor it opened, so what the account may open meanwhile does not
+    matter to it: the write is made and the close is as normal."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    path = db_path(folder)
+    path.chmod(0o000)
+    try:
+        commit_one(owner)
+        assert owner.check() is None
+    finally:
+        path.chmod(0o644)
+    owner.close()
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 6
+    reopened.close()
+
+
+# Round 5, note 2: a check that raises is looked at again at close -------------------------
+
+
+def the_close_warning(caplog: pytest.LogCaptureFixture) -> str:
+    messages = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("The store of")
+    ]
+    assert len(messages) == 1, messages
+    return messages[0]
+
+
+@pytest.mark.parametrize("failure", CHECKS_THAT_RAISE)
+def test_a_look_at_the_close_that_raises_once_is_made_again(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    """Round 5, note 2. A look at the file that raises was taken for a replacement, and the
+    log was set aside with a warning that the store was replaced, though nothing was: R4-4's
+    class, by way of an exception and not of a file that cannot be read. The look is made
+    again, for any exception, and the close is as normal when it then finds the file the
+    owner's."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    real = owner._find_replacement
+    looks: list[None] = []
+
+    def once() -> str | None:
+        looks.append(None)
+        if len(looks) == 1:
+            raise failure
+        return real()
+
+    monkeypatch.setattr(owner, "_find_replacement", once)
+    owner.close()
+    assert len(looks) == 2
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert store_files(folder) == [
+        "studio.sqlite3"
+    ]  # checkpointed, and out of WAL mode
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 5  # every one
+    reopened.close()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(sqlite3.OperationalError("database is locked"), id="locked"),
+        pytest.param(sqlite3.OperationalError("disk I/O error"), id="io"),
+        pytest.param(
+            sqlite3.DatabaseError("database disk image is malformed"), id="malformed"
+        ),
+    ],
+)
+def test_a_data_version_that_fails_once_at_the_close_is_read_again(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    """The way in that the review named: ``PRAGMA data_version`` raising an
+    ``OperationalError`` ("database is locked", "disk I/O error") is "cannot be read" for
+    ``_find_replacement``, which returns and does not raise, and the close then set the log
+    aside on its first look."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    real = owner._read_data_version
+    reads: list[None] = []
+
+    def once() -> int:
+        reads.append(None)
+        if len(reads) == 1:
+            raise failure
+        return real()
+
+    monkeypatch.setattr(owner, "_read_data_version", once)
+    owner.close()
+    assert len(reads) == 2
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 5
+    reopened.close()
+
+
+def test_a_file_whose_data_version_could_not_be_read_is_closed_as_normal_when_it_can_be(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner stopped on a data version that raised; at the close the version reads, and
+    the file is the owner's: the log is not set aside."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+
+    def locked() -> int:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(owner, "_read_data_version", locked)
+    assert owner.check() == "replaced"
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(owner)
+    assert refused.value.code == "unreadable_now"
+    monkeypatch.undo()
+    owner.close()
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 5
+    reopened.close()
+
+
+@pytest.mark.parametrize("failure", CHECKS_THAT_RAISE)
+def test_a_file_that_cannot_be_looked_at_three_times_is_set_aside_and_the_warning_says_so(
+    folder: Path,
+    lock: OwnerLock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failure: Exception,
+) -> None:
+    """Three looks, and no more. What was found is that the file could not be read, and the
+    warning said "was replaced while it was open" though nothing was."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    owners_log = the_log(folder).read_bytes()
+    looks: list[None] = []
+
+    def always() -> str:
+        looks.append(None)
+        raise failure
+
+    monkeypatch.setattr(owner, "_find_replacement", always)
+    with caplog.at_level("WARNING"):
+        owner.close()
+    assert len(looks) == 3
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log
+    warning = the_close_warning(caplog)
+    assert "could not be read when it was closed" in warning
+    assert "was replaced while it was open" not in warning
+    assert kept[0].name in warning
+
+
+def test_a_file_found_replaced_at_the_close_says_it_was_replaced(
+    folder: Path,
+    lock: OwnerLock,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    backup, _, _ = make_backup(tmp_path, "B")
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    restore_in_place(backup, folder)
+    with caplog.at_level("WARNING"):
+        owner.close()
+    warning = the_close_warning(caplog)
+    assert "was replaced while it was open" in warning
+    assert "could not be read" not in warning
+
+
+# Note 3: a log that could not be copied -------------------------------------------------
+
+
+def a_copy_that_runs_out_of_room(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+    Path(dst).write_bytes(b"a part of it")  # what a full disk leaves
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def test_a_log_that_cannot_be_copied_for_want_of_room_is_said_to_be_lost(
+    folder: Path,
+    lock: OwnerLock,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The warning said what the owner had not written "is kept in" a file that was empty,
+    or a part of the copy. It says the commits could not be kept, and leaves no file that
+    looks like a copy."""
+    backup, _, _ = make_backup(tmp_path, "B")
+    owner = owner_whose_log_has_no_page_1(folder, lock)
+    restore_in_place(backup, folder)  # larger: no snapshot can be held
+    monkeypatch.setattr(shutil, "copyfile", a_copy_that_runs_out_of_room)
+    with caplog.at_level("WARNING"):
+        owner.close()
+    warning = [
+        r.getMessage() for r in caplog.records if "was replaced" in r.getMessage()
+    ]
+    assert len(warning) == 1
+    assert "could not be kept" in warning[0] and "in no file" in warning[0]
+    assert "is kept in" not in warning[0]
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert not the_log(folder).exists()
+    assert db_path(folder).read_bytes() == backup.read_bytes()
+
+
+def test_a_log_that_cannot_be_copied_is_kept_whole_when_a_snapshot_can_be_held(
+    folder: Path,
+    lock: OwnerLock,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Nothing was emptied, so the log is moved aside whole, and "is kept in" is true."""
+    owner = live_owner(folder, lock, checkpoint_midway=False)
+    owners_log = the_log(folder).read_bytes()
+    restore_by_rename(make_backup(tmp_path, "B")[0], folder, tmp_path)
+    monkeypatch.setattr(shutil, "copyfile", a_copy_that_runs_out_of_room)
+    with caplog.at_level("WARNING"):
+        owner.close()
+    kept = list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    assert len(kept) == 1 and kept[0].read_bytes() == owners_log
+    assert "is kept in" in caplog.text and "could not be kept" not in caplog.text
+
+
+def test_a_read_connection_that_fails_on_its_first_read_is_closed(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A database that SQLite finds damaged ("malformed") raised a ``DatabaseError`` that is
+    not an ``OperationalError``, and the handle was left open until the garbage collector
+    came: the owner's switch to WAL, in the same process, then failed with "database is
+    locked". Found by the case of note 4."""
+    ProjectStore.open_owner(folder, lock).close()
+    opened: list[sqlite3.Connection] = []
+
+    class Failing(sqlite3.Connection):
+        def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+            if sql == "PRAGMA schema_version":
+                raise sqlite3.DatabaseError("database disk image is malformed")
+            return super().execute(sql, *args)
+
+    def connect(uri: str) -> sqlite3.Connection:
+        db = sqlite3.connect(
+            uri, uri=True, timeout=10, isolation_level=None, factory=Failing
+        )
+        opened.append(db)
+        return db
+
+    monkeypatch.setattr(store_module, "_connect_read", connect)
+    with pytest.raises(sqlite3.DatabaseError):
+        store_module._read_connection(db_path(folder))
+    assert len(opened) == 1
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        opened[0].cursor()
+
+
+# Note 4: killed after the copy and before the emptying ----------------------------------
+
+KILLED_AFTER_THE_COPY = r"""
+import os, signal, sys
+from pathlib import Path
+from isd_studio.workspace.lock import OwnerLock
+from isd_studio.workspace.store import ProjectStore
+folder, backup = Path(sys.argv[1]), Path(sys.argv[2])
+lock = OwnerLock(folder); lock.acquire(port=1)
+owner = ProjectStore.open_owner(folder, lock)
+with owner.change_state() as change:
+    change.put("k", {"v": "a" * 100})
+owner._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+owner._remember_the_file()
+with owner.change_state() as change:
+    change.put("k", {"v": "b" * 100})
+with backup.open("rb") as source, (folder / ".isd" / "studio.sqlite3").open("r+b") as target:
+    target.write(source.read())
+    target.truncate()
+os.truncate = lambda *a, **k: os.kill(os.getpid(), signal.SIGKILL)
+owner.close()
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs SIGKILL")
+def test_a_log_left_by_a_close_that_was_killed_after_the_copy_is_set_aside_by_the_next_owner(
+    folder: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The restored file is intact. The owner's log and ``-shm`` stay beside it with the kept
+    copy, and the next open refused the folder as "not a Studio project store"."""
+    backup, lineage, rev = make_backup(tmp_path, "B")
+    killed = subprocess.run(
+        [sys.executable, "-c", KILLED_AFTER_THE_COPY, str(folder), str(backup)],
+        check=False,
+    )
+    assert killed.returncode == -9
+    wal = the_log(folder)
+    (kept,) = (folder / ".isd").glob("studio.sqlite3-wal.replaced-*")
+    left = wal.read_bytes()
+    assert (
+        left and kept.read_bytes() == left
+    )  # the copy was made, and the log is still there
+    assert db_path(folder).read_bytes() == backup.read_bytes()
+    for read in (lambda: peek(folder), lambda: ProjectStore.open_reader(folder)):
+        with pytest.raises(StoreLeftHalfClosed) as refused:
+            read()
+        assert not isinstance(refused.value, NotAStore)
+        assert kept.name in str(refused.value)
+        assert "next owner" in str(refused.value)
+    assert wal.read_bytes() == left  # a reader changed nothing
+    lock = OwnerLock(folder)
+    lock.acquire(port=2)
+    try:
+        with caplog.at_level("WARNING"):
+            owner = ProjectStore.open_owner(folder, lock)
+        assert "was left beside a file that was restored" in caplog.text
+        assert (owner.lineage, owner.rev) == (lineage, rev)
+        assert values(folder) == {"B": 200}  # the backup, whole
+        owner.close()
+    finally:
+        lock.release()
+    assert store_files(folder) == ["studio.sqlite3", kept.name]
+    assert kept.read_bytes() == left  # and the copy still has what the log held
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs SIGKILL")
+def test_a_log_that_is_not_the_same_as_a_kept_copy_is_not_removed(
+    folder: Path, tmp_path: Path
+) -> None:
+    backup, _, _ = make_backup(tmp_path, "B")
+    subprocess.run(
+        [sys.executable, "-c", KILLED_AFTER_THE_COPY, str(folder), str(backup)],
+        check=False,
+    )
+    (kept,) = (folder / ".isd").glob("studio.sqlite3-wal.replaced-*")
+    changed = bytearray(kept.read_bytes())
+    changed[-1] ^= 1  # one byte
+    kept.write_bytes(bytes(changed))
+    left = the_log(folder).read_bytes()
+    lock = OwnerLock(folder)
+    lock.acquire(port=2)
+    try:
+        with pytest.raises(NotAStore):  # as before: the log is not one a copy keeps
+            ProjectStore.open_owner(folder, lock)
+    finally:
+        lock.release()
+    assert the_log(folder).read_bytes() == left  # and nothing was removed
+
+
 def test_a_commit_is_synced_before_it_is_acknowledged_in_either_journal_mode(
     folder: Path, tmp_path: Path, lock: OwnerLock
 ) -> None:
@@ -2457,7 +3111,7 @@ def test_reading_a_closed_project_leaves_nothing_behind(
     for _ in range(2):
         assert peek(folder) is not None
         reader = ProjectStore.open_reader(folder)
-        assert reader.rev == 1 and reader.state()[0] == 0
+        assert reader.rev == 1 and state_of(reader)[0] == 0
     # A cloud client syncs these files and a copy carries them: a closed project's state
     # is studio.sqlite3 alone, whoever has looked at it.
     assert store_files(folder) == ["studio.sqlite3"]
@@ -2653,11 +3307,11 @@ def test_a_value_that_is_not_json_is_refused_and_changes_nothing(
 ) -> None:
     with store.change_state() as change:
         change.put("layout", {"zoom": 1})
-    before = store.state()
+    before = state_of(store)
     with pytest.raises(ValueError, match="JSON"), store.change_state() as change:
         change.put("layout", {"zoom": 2})
         change.put("view", {"zoom": bad})
-    assert store.state() == before
+    assert state_of(store) == before
     with (
         pytest.raises(ValueError, match="JSON"),
         store.transaction(PERSON, "workspace.label") as tx,
@@ -2764,4 +3418,524 @@ def test_a_reader_cannot_write(folder: Path, lock: OwnerLock) -> None:
             db.execute("INSERT INTO state(key, value) VALUES ('k', '1')")
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
             db.execute("UPDATE meta SET value = 'x' WHERE key = 'lineage'")
-    assert reader.state() == (0, {})
+    assert state_of(reader) == (0, {})
+
+
+# A folder this account cannot write --------------------------------------------------------
+
+_CANNOT_WRITE = pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs an account that permissions apply to",
+)
+
+
+def left_in_wal_mode(folder: Path) -> None:
+    """A store file that says it is a WAL database, with no ``-wal`` or ``-shm`` beside it."""
+    with closing(sqlite3.connect(db_path(folder))) as db:
+        assert db.execute("PRAGMA journal_mode = wal").fetchone()[0] == "wal"
+    assert sorted(p.name for p in (folder / ".isd").glob("studio.sqlite3*")) == [
+        "studio.sqlite3"
+    ]
+
+
+@_CANNOT_WRITE
+def test_a_store_in_a_folder_nobody_here_can_write_is_read_as_it_is(
+    folder: Path, store: ProjectStore
+) -> None:
+    with store.transaction(STUDIO, "files.changed"):
+        pass
+    store.close()
+    left_in_wal_mode(folder)
+    before = sorted(p.name for p in (folder / ".isd").iterdir())
+    (folder / ".isd").chmod(0o555)
+    try:
+        info = peek(folder)
+        reader = ProjectStore.open_reader(folder)
+        assert info is not None and info.rev == 1
+        assert reader.rev == 1 and reader.snapshot().rev == 1
+        assert sorted(p.name for p in (folder / ".isd").iterdir()) == before
+    finally:
+        (folder / ".isd").chmod(0o755)
+
+
+@_CANNOT_WRITE
+def test_a_log_with_content_is_never_ignored_by_a_read_that_cannot_make_the_shm_file(
+    folder: Path, tmp_path: Path
+) -> None:
+    owner_lock = OwnerLock(folder)
+    owner_lock.acquire(port=4000)
+    owned = ProjectStore.open_owner(folder, owner_lock)
+    try:
+        with owned.transaction(STUDIO, "files.changed"):
+            pass
+        copy = tmp_path / "copy"
+        (copy / ".isd").mkdir(parents=True)
+        # The main file and a log that holds a commit the main file does not: no -shm.
+        for name in ("studio.sqlite3", "studio.sqlite3-wal"):
+            shutil.copy(folder / ".isd" / name, copy / ".isd" / name)
+    finally:
+        owned.close()
+        owner_lock.release()
+    assert (copy / ".isd" / "studio.sqlite3-wal").stat().st_size > 0
+    (copy / ".isd").chmod(0o555)
+    try:
+        with pytest.raises(StoreError, match="cannot be read"):
+            ProjectStore.open_reader(copy)
+    finally:
+        (copy / ".isd").chmod(0o755)
+
+
+def test_a_snapshot_is_one_moment_even_when_the_owner_writes_during_it(
+    store: ProjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with store.change_state() as state:
+        state.put("focus", {"uri": "a"})
+    real = store_module._state_rev
+    done: list[bool] = []
+
+    def write_in_between(db: sqlite3.Connection) -> int:
+        if not done:
+            done.append(True)
+            with store.change_state() as state:  # the owner commits between two reads
+                state.put("focus", {"uri": "b"})
+        return real(db)
+
+    monkeypatch.setattr(store_module, "_state_rev", write_in_between)
+    snap = store.snapshot()
+    assert done and (snap.state_rev, snap.state["focus"]) == (1, {"uri": "a"})
+    monkeypatch.undo()
+    assert store.snapshot().state["focus"] == {"uri": "b"}  # and the next one has it
+
+
+def test_the_state_is_only_handed_out_with_its_lineage(store: ProjectStore) -> None:
+    """A client that kept the state without the lineage would go on from the wrong place
+    after a copy or a restore: the one way to read it is the snapshot, which names it."""
+    assert not hasattr(ProjectStore, "state")
+    snap = store.snapshot()
+    assert LINEAGE.fullmatch(snap.lineage) and snap.lineage == store.lineage
+
+
+# SQLite's own lock on the file (part 3 review, M1) ----------------------------------------
+
+_PROBE_THE_LOCK = r"""
+import fcntl, sys
+with open(sys.argv[1], "rb+") as file:
+    try:  # the range SQLite locks SHARED: the 510 bytes after its pending byte
+        fcntl.lockf(file, fcntl.LOCK_EX | fcntl.LOCK_NB, 510, 0x40000002)
+    except OSError:
+        print("locked")
+    else:
+        print("unlocked")
+"""
+
+
+def sqlite_holds_a_lock_on(path: Path) -> bool:
+    """Asked from another process, which is the only one that can tell."""
+    out = subprocess.run(
+        [sys.executable, "-c", _PROBE_THE_LOCK, str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    ).stdout.strip()
+    assert out in ("locked", "unlocked")
+    return out == "locked"
+
+
+def touch(path: Path) -> None:
+    status = path.stat()
+    os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns + 5_000_000_000))
+
+
+posix_locks = pytest.mark.skipif(
+    os.name == "nt", reason="POSIX locks: Windows' belong to the handle"
+)
+
+
+@posix_locks
+def test_the_owner_of_a_wal_store_keeps_sqlites_lock_through_every_look_at_the_file(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closing any descriptor of a file drops every POSIX lock the process holds on it. The
+    owner hashed its database by opening and closing it, so it held no lock from the moment
+    the project opened, and another program's last close then deleted the log that the owner
+    went on writing into."""
+    monkeypatch.setattr(store_module, "_CHECKPOINT_PAGES", 1)
+    owner = ProjectStore.open_owner(folder, lock)
+    path = db_path(folder)
+    assert sqlite_holds_a_lock_on(path), "after the open"
+    hashes = count_hashes(monkeypatch)
+    put_a_value(owner, 1)  # a checkpoint, and the file hashed again
+    assert hashes and sqlite_holds_a_lock_on(path), "after a commit that checkpoints"
+    touch(path)
+    before = len(hashes)
+    assert owner.check() is None
+    assert len(hashes) > before and sqlite_holds_a_lock_on(path), "after check()"
+    owner.close()
+    assert not sqlite_holds_a_lock_on(path)  # and the probe can say so
+
+
+@posix_locks
+def test_the_owner_of_a_rollback_store_keeps_sqlites_lock_inside_a_write(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """With a rollback journal an idle connection holds no lock. Inside a write it does, and
+    a touched file is read there."""
+    owner = ProjectStore.open_owner(folder, lock, network=True)
+    path = db_path(folder)
+    commit_one(owner)
+    touch(path)
+    with owner.transaction(STUDIO, "files.changed"):
+        assert sqlite_holds_a_lock_on(path)
+    owner.close()
+
+
+OWNER_BESIDE_A_PROGRAM_THAT_READS = r"""
+import os, signal, subprocess, sys
+from pathlib import Path
+from isd_studio.workspace.lock import OwnerLock
+from isd_studio.workspace.store import ProjectStore
+folder = Path(sys.argv[1]); lock = OwnerLock(folder); lock.acquire(port=1)
+store = ProjectStore.open_owner(folder, lock)
+read = (
+    "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); "
+    "db.execute('SELECT COUNT(*) FROM state').fetchone(); db.close()"
+)
+subprocess.run([sys.executable, "-c", read, str(store.path)], check=True)
+for number in range(3):
+    with store.change_state() as change:
+        change.put(f"k{number}", {"v": number})
+print("acknowledged", flush=True)
+os.kill(os.getpid(), signal.SIGKILL)
+"""
+
+
+@posix_locks
+def test_another_programs_read_costs_no_acknowledged_commit(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """The reviewer's case. A script that opens the database, reads and closes believes it is
+    the last connection when the owner holds no lock: it checkpoints and deletes the log,
+    the owner writes into the deleted file, and a kill then loses what was acknowledged."""
+    first = ProjectStore.open_owner(folder, lock)
+    commit_one(first)
+    first.close()
+    lock.release()
+    owner = subprocess.run(
+        [sys.executable, "-c", OWNER_BESIDE_A_PROGRAM_THAT_READS, str(folder)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert (owner.returncode, owner.stdout.strip()) == (-9, "acknowledged"), (
+        owner.stderr
+    )
+    lock.acquire(port=2)
+    again = ProjectStore.open_owner(folder, lock)
+    assert sorted(again.snapshot().state) == ["k0", "k1", "k2"]
+    again.close()
+
+
+def test_the_looks_of_a_close_are_spread_over_about_a_second(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two looks with no pause were 130 microseconds apart, and a failure that lasted longer
+    than that failed both."""
+    monkeypatch.setattr(store_module, "_LOOK_PAUSE", _PAUSE_BETWEEN_LOOKS)
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(5):
+        commit_one(owner)
+    real = owner._find_replacement
+    failing_until: list[float] = []
+
+    def a_moment() -> str | None:
+        if not failing_until:
+            failing_until.append(time.monotonic() + 0.7)
+        if time.monotonic() < failing_until[0]:
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real()
+
+    monkeypatch.setattr(owner, "_find_replacement", a_moment)
+    owner.close()
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 5
+    reopened.close()
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="Windows does not remove a file that is open"
+)
+@pytest.mark.parametrize("how", ["removed", "another_in_its_place"])
+def test_a_log_that_is_not_the_owners_stops_the_owner_and_costs_no_commit(
+    folder: Path, lock: OwnerLock, how: str
+) -> None:
+    """The second review of part 3, note 1. With another log at the path (an older one that a
+    sync client put back) or none, writes were acknowledged into a file that nothing else
+    could find, and a kill lost them."""
+    owner = ProjectStore.open_owner(folder, lock)
+    for _ in range(2):
+        commit_one(owner)
+    log_file = the_log(folder)
+    older = log_file.read_bytes()  # as a sync client keeps it
+    for _ in range(3):
+        commit_one(owner)
+    if how == "removed":
+        log_file.unlink()
+    else:
+        other = folder / "other-log"
+        other.write_bytes(older)
+        os.replace(other, log_file)
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(owner)
+    assert refused.value.reason == "replaced" and owner.check() == "replaced"
+    owner.close()
+    assert not list((folder / ".isd").glob("studio.sqlite3-wal.replaced-*"))
+    reopened = ProjectStore.open_owner(folder, lock)
+    assert reopened.rev == 5  # every acknowledged commit, and not the refused one
+    reopened.close()
+
+
+def test_a_lost_log_beside_an_overwritten_file_is_the_files_case(
+    folder: Path, lock: OwnerLock, tmp_path: Path
+) -> None:
+    """The file is looked at first: a restored file must not be written into."""
+    backup, lineage, rev = make_backup(tmp_path, "B")
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    restore_in_place(backup, folder)
+    the_log(folder).unlink(missing_ok=True)
+    with pytest.raises(StoreReadOnly) as refused:
+        commit_one(owner)
+    assert "overwritten" in (refused.value.detail or "")
+    owner.close()
+    assert db_path(folder).read_bytes() == backup.read_bytes()
+    info = peek(folder)
+    assert info is not None and (info.lineage, info.rev) == (lineage, rev)
+
+
+@posix_locks
+def test_a_read_that_is_under_way_at_close_keeps_its_lock(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """A client's thread reads through a connection of its own. Closing the owner's
+    descriptor under it would drop that connection's lock."""
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    path = db_path(folder)
+    with owner._reading() as db:
+        db.execute("BEGIN")
+        db.execute("SELECT COUNT(*) FROM state").fetchone()
+        owner.close()
+        assert sqlite_holds_a_lock_on(path)
+        db.execute("COMMIT")
+    assert owner._file is None and not sqlite_holds_a_lock_on(path)
+
+
+@posix_locks
+def test_a_read_that_outlives_its_store_leaves_the_next_owners_lock(
+    folder: Path, lock: OwnerLock
+) -> None:
+    """Round 2, F1. A POSIX lock belongs to the file and the process, not to a descriptor:
+    the first store's descriptor, closed when its last read ended, dropped the lock of the
+    store that had been opened on the same file meanwhile, and another program's read then
+    cost that owner its acknowledged commits."""
+    first = ProjectStore.open_owner(folder, lock)
+    commit_one(first)
+    path = db_path(folder)
+    with first._reading() as db:
+        db.execute("SELECT COUNT(*) FROM state").fetchone()
+        first.close()
+        second = ProjectStore.open_owner(folder, lock)
+        assert sqlite_holds_a_lock_on(path)
+    assert sqlite_holds_a_lock_on(path), (
+        "the second owner's, when the first's read ends"
+    )
+    status = path.stat()
+    key = (status.st_dev, status.st_ino)
+    assert len(store_module._HELD_FILES[key].descriptors) == 1  # one, for both
+    commit_one(second)
+    second.close()
+    assert not sqlite_holds_a_lock_on(path)
+    assert key not in store_module._HELD_FILES  # and closed with the last of them
+
+
+# A closed store, and the lock (round 5, L1) -----------------------------------------------
+
+ANOTHER_PROGRAM_READS = (
+    "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); "
+    "db.execute('SELECT COUNT(*) FROM revisions').fetchall(); db.close()"
+)
+
+
+@posix_locks
+def test_a_read_asked_of_a_closed_store_costs_the_next_owner_nothing(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller kept a store across its close and read it late, while the project was open
+    again. The read held nothing, so the close of that owner took the descriptor away under
+    it, SQLite went on counting its lock, and the next owner asked the system for none:
+    another program's read then deleted the log, with an acknowledged write in it."""
+    old = ProjectStore.open_owner(folder, lock)
+    commit_one(old)
+    old.close()
+    path = db_path(folder)
+    second = ProjectStore.open_owner(folder, lock)
+    go, inside = threading.Event(), threading.Event()
+    refused: list[StoreReadOnly] = []
+
+    def read_late() -> None:
+        try:
+            old.snapshot()
+        except StoreReadOnly as error:
+            refused.append(error)
+        finally:
+            inside.set()
+
+    thread = threading.Thread(target=read_late)
+    real = store_module._lineage
+
+    def slow(db: sqlite3.Connection) -> str:
+        found = real(db)
+        if threading.current_thread() is thread:
+            inside.set()
+            go.wait(30)
+        return found
+
+    monkeypatch.setattr(store_module, "_lineage", slow)
+    thread.start()
+    assert inside.wait(30)
+    second.close()  # while the late read runs, if it was let start
+    third = ProjectStore.open_owner(folder, lock)
+    go.set()
+    thread.join(30)
+    assert sqlite_holds_a_lock_on(path)
+    with third.change_state() as change:
+        change.put("during", 1)
+        subprocess.run(
+            [sys.executable, "-c", ANOTHER_PROGRAM_READS, str(path)],
+            check=True,
+            timeout=60,
+        )
+    put_a_value(third, 2)
+    assert third.check() is None and the_log(folder).exists()
+    assert "during" in third.snapshot().state
+    assert [error.code for error in refused] == ["closed"]
+    third.close()
+
+
+READS: list[tuple[str, Callable[[ProjectStore], object]]] = [
+    ("snapshot", lambda store: store.snapshot()),
+    ("lineage", lambda store: store.lineage),
+    ("rev", lambda store: store.rev),
+    ("version", lambda store: store.version),
+    ("state_rev", lambda store: store.state_rev),
+    ("revisions", lambda store: store.revisions()),
+    ("command", lambda store: store.command("none")),
+    ("journal_mode", lambda store: store.journal_mode),
+]
+
+
+@pytest.mark.parametrize("whose", ["an_owners", "a_readers"])
+@pytest.mark.parametrize("read", [read for _, read in READS], ids=[n for n, _ in READS])
+def test_a_closed_store_starts_no_read(
+    folder: Path,
+    lock: OwnerLock,
+    whose: str,
+    read: Callable[[ProjectStore], object],
+) -> None:
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    store = owner if whose == "an_owners" else ProjectStore.open_reader(folder)
+    read(store)
+    store.close()
+    with pytest.raises(StoreReadOnly) as refused:
+        read(store)
+    assert refused.value.code == "closed" and "is closed" in str(refused.value)
+    owner.close()
+
+
+@pytest.mark.parametrize("whose", ["an_owners", "a_readers"])
+def test_a_read_that_is_under_way_at_the_close_finishes(
+    folder: Path, lock: OwnerLock, whose: str
+) -> None:
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    store = owner if whose == "an_owners" else ProjectStore.open_reader(folder)
+    with store._snapshot() as db:
+        store.close()
+        assert db.execute("SELECT COUNT(*) FROM revisions").fetchone()[0] == 1
+    owner.close()
+
+
+@posix_locks
+@pytest.mark.parametrize(
+    "what", ["a_readers_read", "a_look_at_the_folder", "a_check_of_the_database"]
+)
+def test_every_read_under_way_holds_the_file(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """A connection that holds nothing has the descriptor closed under it by whoever lets go
+    meanwhile, and the lock SQLite counts for it is gone: the next owner then asks the system
+    for none. A reader's read and a ``peek`` are connections of this process as much as an
+    owner's are."""
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    path = db_path(folder)
+    go, inside = threading.Event(), threading.Event()
+    real = store_module._read_connection
+    late: list[threading.Thread] = []
+
+    def slow(file: Path, *, needs_content: bool = False) -> sqlite3.Connection:
+        db = real(file, needs_content=needs_content)
+        if threading.current_thread() in late:
+            db.execute("BEGIN")
+            db.execute("SELECT COUNT(*) FROM meta").fetchone()
+            inside.set()
+            go.wait(30)
+            db.execute("COMMIT")
+        return db
+
+    reader = ProjectStore.open_reader(folder)
+    looks: dict[str, Callable[[], object]] = {
+        "a_readers_read": lambda: reader.rev,
+        "a_look_at_the_folder": lambda: peek(folder),
+        "a_check_of_the_database": lambda: store_module.damaged(folder),
+    }
+    late.append(threading.Thread(target=looks[what]))
+    monkeypatch.setattr(store_module, "_read_connection", slow)
+    late[0].start()
+    assert inside.wait(30)
+    owner.close()  # lets go while the read is on
+    assert sqlite_holds_a_lock_on(path), "the read's"
+    second = ProjectStore.open_owner(folder, lock)
+    go.set()
+    late[0].join(30)
+    assert sqlite_holds_a_lock_on(path), "the next owner's"
+    second.close()
+    reader.close()
+    assert not sqlite_holds_a_lock_on(path)
+
+
+def test_a_close_cannot_come_between_a_reads_look_and_its_hold(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Were they two steps, a close in between would let a read start on a closed store."""
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    real = store_module._hold_for_a_read
+    closer = threading.Thread(target=owner.close)
+    waited: list[bool] = []
+
+    def hold(path: Path) -> tuple[object, int] | None:
+        if not waited:
+            closer.start()
+            closer.join(1)
+            waited.append(closer.is_alive())
+        return real(path)
+
+    monkeypatch.setattr(store_module, "_hold_for_a_read", hold)
+    assert owner.rev == 1
+    closer.join(30)
+    assert waited == [True] and not closer.is_alive()

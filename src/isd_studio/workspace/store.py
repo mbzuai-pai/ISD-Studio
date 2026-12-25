@@ -58,11 +58,16 @@ which a write does not change, and there it is no help.) Other bytes, another fi
 path, or none, and a lock that is no longer
 held make the owner write nothing more and report the project read-only
 (:class:`StoreReadOnly`); it can still read. When a file that was replaced is closed, the
-owner's ``-wal`` is moved aside (``studio.sqlite3-wal.replaced-<UTC time>``) and never
-checkpointed into it: a snapshot is held across the close so that SQLite, which checkpoints
-when its last connection closes, does not; where the restored file and the log cannot be
-read together (it has more pages than the owner's) no snapshot can be held, and the log is
-copied aside and emptied instead. An owner that is killed after a restore cannot do this. A reader of
+owner's ``-wal`` is copied aside first (``studio.sqlite3-wal.replaced-<UTC time>``, before
+any other connection is made: SQLite deletes the log when a new connection first reads a
+database of no pages, which an owner's reads do not do, as they refuse a file with no
+content) and never checkpointed into it: a snapshot is held across the close so that SQLite,
+which checkpoints when its last connection closes, does not; where the restored file and the
+log cannot be read together (it has more pages than the owner's) no snapshot can be held, and
+the log is emptied instead. A file that could not be read is looked at again at the close,
+and closes as normal if it can be read and is the owner's. An owner that is killed after a
+restore cannot do this, and the next one sets the log aside if a kept copy has its bytes
+(:class:`StoreLeftHalfClosed`). A reader of
 another process that has the deleted ``-shm`` mapped keeps a stale index until it connects again
 (``ProjectStore``'s readers connect for each call).
 
@@ -102,6 +107,7 @@ truncation and leaves WAL mode (a reader of a closed WAL store would leave ``-sh
 owner asks for WAL again.
 """
 
+import filecmp
 import hashlib
 import json
 import logging
@@ -125,6 +131,7 @@ from urllib.parse import quote
 from isd_studio.workspace.durable import sync_file, sync_folder
 from isd_studio.workspace.lock import OwnerLock
 from isd_studio.workspace.projectfile import ISD_FOLDER
+from isd_studio.workspace.words import Said
 from isd_workspace_protocol import format_revision
 from isd_workspace_protocol.refs import LINEAGE_PATTERN
 
@@ -141,6 +148,7 @@ __all__ = [
     "NeedsMigration",
     "NotAStore",
     "ProjectStore",
+    "Snapshot",
     "StateChange",
     "StoreError",
     "StoreHasOtherNames",
@@ -150,6 +158,8 @@ __all__ = [
     "StoredCommand",
     "StoredRevision",
     "Transaction",
+    "damaged",
+    "kept_logs",
     "new_lineage",
     "peek",
     "schema_version",
@@ -186,6 +196,14 @@ class StoreHasOtherNames(StoreError):
     through one is a change to the other."""
 
 
+class StoreLeftHalfClosed(StoreError):
+    """The store's file cannot be read with the ``-wal`` beside it, and that log has the same
+    bytes as a copy that a close of a replaced file kept. An owner that was killed after it
+    copied the log and before it emptied it left it, beside the file that was restored. The
+    next owner of the project removes the log (the copy keeps what it held); a reader only
+    says this."""
+
+
 class StoreInterrupted(StoreError):
     """An owner was interrupted in the middle of a write, and only an owner can undo it.
 
@@ -220,16 +238,25 @@ class NeedsMigration(StoreError):
     """The store's schema is older than this Studio's, and only its owner upgrades it."""
 
 
-class StoreReadOnly(StoreError):
+class StoreReadOnly(Said, StoreError):
     """The store is open for reading only, and ``reason`` says why.
 
     ``not_owner``: another service owns the project. ``newer``: a newer Studio made the
     schema, and this one may not write it. ``replaced``: the file at the path is not the
     one that was opened. ``modified``: another connection committed to it. ``closed``.
+    ``code`` and the text are what a person is told; ``detail`` is what was found.
     """
 
-    def __init__(self, reason: str, message: str) -> None:
-        super().__init__(message)
+    def __init__(
+        self,
+        reason: str,
+        code: str,
+        *,
+        folder: Path,
+        name: str = "",
+        detail: str | None = None,
+    ) -> None:
+        super().__init__(code, name=name, folder=folder, detail=detail)
         self.reason = reason
 
 
@@ -351,6 +378,21 @@ class StoredCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class Snapshot:
+    """The project's state at one moment, with the lineage that says which log it is of."""
+
+    lineage: str
+    rev: int
+    state_rev: int
+    state: dict[str, Any]
+
+    @property
+    def version(self) -> str | None:
+        """``r<rev>.<lineage>``, or None before the first revision."""
+        return None if self.rev == 0 else format_revision(self.rev, self.lineage)
+
+
+@dataclass(frozen=True, slots=True)
 class StoreInfo:
     """What a store file says about itself, read without opening it for writing."""
 
@@ -360,16 +402,135 @@ class StoreInfo:
     writers_from: int
 
 
-def _sha256(path: Path) -> str:
-    """The SHA-256 of a file's bytes."""
+class _HeldFile:
+    """The process's own descriptor of one database file, and who holds it."""
+
+    __slots__ = ("descriptors", "holders")
+
+    def __init__(self) -> None:
+        self.descriptors: list[int] = []
+        """One, except where the file at a path changed between the look and the open: a
+        second descriptor of a file cannot be closed before the first."""
+        self.holders = 0
+
+
+_HELD_FILES: dict[object, _HeldFile] = {}
+"""By device and inode (:func:`_hold_the_file`)."""
+_HELD_FILES_LOCK = threading.Lock()
+
+
+def _file_key(status: os.stat_result) -> object:
+    # A file system that has no numbers for its files gives 0, and then nothing says that
+    # two looks met one file.
+    return (status.st_dev, status.st_ino) if status.st_ino else object()
+
+
+def _hold_the_file(path: Path) -> tuple[object, int]:
+    """A descriptor of the database file at ``path`` for an owner's own reads, and the key
+    to give it back by (:func:`_let_the_file_go`).
+
+    There is **one for each file in the process**, whoever asked. A POSIX lock belongs to
+    the file and the process, so closing any descriptor of the file drops every lock that
+    SQLite holds on it here: a store's own descriptor, closed when the last read of that
+    store ended, took the lock of the store that had been opened on the file since. It is
+    closed when the last holder lets go, and a holder lets go after its connections.
+    """
+    with _HELD_FILES_LOCK:
+        key = _file_key(os.stat(path))
+        held = _HELD_FILES.get(key)
+        if held is None:
+            descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+            key = _file_key(os.fstat(descriptor))  # another may have taken the path
+            held = _HELD_FILES.setdefault(key, _HeldFile())
+            held.descriptors.append(descriptor)
+        held.holders += 1
+        return key, held.descriptors[0]
+
+
+def _let_the_file_go(key: object) -> None:
+    with _HELD_FILES_LOCK:
+        held = _HELD_FILES.get(key)
+        if held is None:
+            return  # a forked child's, which forgot them
+        held.holders -= 1
+        if not held.holders:
+            del _HELD_FILES[key]
+            for descriptor in held.descriptors:
+                os.close(descriptor)
+
+
+def _hold_for_a_read(path: Path) -> tuple[object, int] | None:
+    """The hold of one read connection on the file at ``path`` (:func:`_hold_the_file`), or
+    None where there is no file that can be held: the connection then says what is wrong."""
+    try:
+        return _hold_the_file(path) if path.is_file() else None
+    except OSError:
+        return None
+
+
+@contextmanager
+def _read_through(
+    path: Path, held: tuple[object, int] | None, **how: bool
+) -> Iterator[sqlite3.Connection]:
+    """A connection that only reads (:func:`_read_connection`), closed before the read lets go
+    of ``held``. While a read holds the file, the process's descriptor of it is not closed,
+    whoever else lets go: closing it would drop the lock of this connection, and SQLite would
+    go on counting it as held."""
+    try:
+        with closing(_read_connection(path, **how)) as db:
+            yield db
+    finally:
+        if held is not None:
+            _let_the_file_go(held[0])
+
+
+def _forget_held_files_in_child() -> None:
+    """A forked child holds no locks, and another thread may have held this one at the
+    fork: it starts with an empty table and a lock of its own."""
+    global _HELD_FILES_LOCK
+    _HELD_FILES_LOCK = threading.Lock()
+    _HELD_FILES.clear()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_forget_held_files_in_child)
+
+
+def _read_at(descriptor: int, count: int, offset: int) -> bytes:
+    """``count`` bytes of an open file from ``offset``; fewer only where the file ends.
+
+    The owner reads its database through the one descriptor it keeps for that
+    (:attr:`ProjectStore._file`) and never by opening the file again: on macOS and Linux,
+    closing **any** descriptor of a file drops **every** POSIX lock the process holds on it,
+    SQLite's included (SQLite, "How To Corrupt", 2.2). Windows has no ``pread``, and no such
+    locks: its locks belong to the handle.
+    """
+    parts = []
+    while count > 0:
+        if hasattr(os, "pread"):
+            part = os.pread(descriptor, count, offset)
+        else:
+            os.lseek(descriptor, offset, os.SEEK_SET)
+            part = os.read(descriptor, count)
+        if not part:
+            break
+        parts.append(part)
+        offset += len(part)
+        count -= len(part)
+    return b"".join(parts)
+
+
+def _sha256(descriptor: int) -> str:
+    """The SHA-256 of an open file's bytes."""
     digest = hashlib.sha256()
-    with path.open("rb") as file:
-        for block in iter(lambda: file.read(1 << 20), b""):
-            digest.update(block)
+    offset = 0
+    while block := _read_at(descriptor, 1 << 20, offset):
+        digest.update(block)
+        offset += len(block)
     return digest.hexdigest()
 
 
-def _header_fingerprint(path: Path) -> str:
+def _header_fingerprint(descriptor: int) -> str:
     """What a rollback journal's owner keeps of its file instead of a hash of all of it: the
     file change counter (bytes 24 to 27 of the header), the page count (28 to 31), the size
     of the file and the SHA-256 of page 1. SQLite raises the counter at every commit, so
@@ -392,12 +553,12 @@ def _header_fingerprint(path: Path) -> str:
     prevent; a hash of all of the file would see them, at the price this function was made to
     avoid.
     """
-    with path.open("rb") as file:
-        header = file.read(100)
-        page_size = int.from_bytes(header[16:18], "big")
-        file.seek(0)
-        first = file.read(65536 if page_size == 1 else max(page_size, len(header)))
-        size = os.fstat(file.fileno()).st_size
+    header = _read_at(descriptor, 100, 0)
+    page_size = int.from_bytes(header[16:18], "big")
+    first = _read_at(
+        descriptor, 65536 if page_size == 1 else max(page_size, len(header)), 0
+    )
+    size = os.fstat(descriptor).st_size
     counter = int.from_bytes(header[24:28], "big")
     pages = int.from_bytes(header[28:32], "big")
     return f"{counter}:{pages}:{size}:{hashlib.sha256(first).hexdigest()}"
@@ -449,8 +610,60 @@ def _uri(path: Path, mode: str) -> str:
     return f"{_file_uri(path.resolve())}?mode={mode}"
 
 
-def _read_connection(path: Path) -> sqlite3.Connection:
-    db = sqlite3.connect(_uri(path, "ro"), uri=True, timeout=10, isolation_level=None)
+_CANNOT_SHARE_THE_LOG: Final = frozenset(
+    {"SQLITE_CANTOPEN", "SQLITE_READONLY", "SQLITE_READONLY_DIRECTORY"}
+)
+
+
+def _read_connection(path: Path, *, needs_content: bool = False) -> sqlite3.Connection:
+    """A connection that only reads.
+
+    ``needs_content`` is for a connection made while an owner has the store open: a file with
+    no bytes is refused (:class:`StoreError`), and no connection is made. SQLite deletes the
+    ``-wal`` beside a database of no pages when a new connection begins its first read, even
+    a read-only one, and the owner's log holds the commits that were acknowledged and are
+    not in the file yet. The file of an owner is emptied by an interrupted copy over it, as
+    the reviewer's case did. (The gap between the check and the connection remains, and it
+    is short; the close copies the log aside before any read connection for that.)
+
+    In a folder that this account may not write, SQLite cannot make the ``-shm`` file that
+    reading a WAL database needs, and gives up. If there is no log with anything in it, the
+    file alone is the whole database, and it is read as it is (``immutable``): no file is
+    made and nothing waits. Such a view does not follow what another account writes while
+    it is open. A log with content is never ignored, because the file without it can be
+    an older state of the project, or none: that stays the error SQLite gave.
+    """
+    if needs_content:
+        try:
+            empty = os.stat(path).st_size == 0
+        except OSError:
+            empty = False  # a file that is gone gives the error SQLite gives
+        if empty:
+            raise StoreError(
+                f"{path} has no content: it was emptied while its owner had it open. "
+                "Nothing is read from it, because SQLite deletes the write-ahead log "
+                "beside a database with no pages when it is first read, and that log "
+                "holds the owner's last commits"
+            )
+    db = _connect_read(_uri(path, "ro"))
+    try:
+        db.execute("PRAGMA schema_version").fetchone()
+    except sqlite3.OperationalError as exc:
+        db.close()
+        if getattr(exc, "sqlite_errorname", "") not in _CANNOT_SHARE_THE_LOG:
+            raise
+        log_file = path.with_name(path.name + "-wal")
+        if log_file.exists() and log_file.stat().st_size > 0:
+            raise
+        return _connect_read(_uri(path, "ro") + "&immutable=1")
+    except BaseException:
+        db.close()  # "malformed" is not an OperationalError: the handle must not outlive it
+        raise
+    return db
+
+
+def _connect_read(uri: str) -> sqlite3.Connection:
+    db = sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None)
     db.row_factory = sqlite3.Row
     return db
 
@@ -485,7 +698,7 @@ def _inspect(path: Path) -> StoreInfo | None:
             "the other copy."
         )
     try:
-        with closing(_read_connection(path)) as db:
+        with _read_through(path, _hold_for_a_read(path)) as db:
             tables = {
                 row[0]
                 for row in db.execute(
@@ -515,6 +728,24 @@ def _inspect(path: Path) -> StoreInfo | None:
 
 _CHECKPOINT_PAGES: Final = 1000
 """How far the log may grow before the owner checkpoints: SQLite's own number."""
+_UNREADABLE: Final = "replaced: the file cannot be read"
+"""The reason for a file that could not be read when the owner looked: the file, or SQLite's
+read of it, failed, or the look itself raised. It is a reason to stop writing and not proof of
+a replacement: the close looks again, and sets the log aside only if it is still so."""
+_LOG_REPLACED: Final = (
+    "replaced: its write-ahead log was removed or changed for another"
+)
+"""The log at the path is not the one the owner writes into, so what it wrote next would be
+in no file another process can find. Another program, or a sync client that put an older log
+back. If the file is still the owner's, the close is the ordinary one and nothing is set
+aside: SQLite moves the owner's log, which the owner still has open, into the file when the
+owner's is the last connection to it. With another program attached at that moment it does
+not, and what the owner wrote since its last checkpoint is lost."""
+_LOOKS_AT_CLOSE: Final = 3
+_LOOK_PAUSE: Final = 0.5
+"""The looks of a close are this far apart, so that they span a second. Two looks with nothing
+between them were about 130 microseconds apart, and whatever lasted longer than that (too many
+open files, a sharing violation, another tool's permission change) failed both."""
 _WAL_HEADER: Final = 32
 _FRAME_HEADER: Final = 24
 _CLOSE_BUSY_MS: Final = 50
@@ -527,7 +758,19 @@ each checkpoint that a reader catches adds ``_CHECKPOINT_PAGES`` to the next int
 over 8,000 commits under a reader that polls as a client of the service does. SQLite waits
 only for the readers that are already in the log, and a reader that starts in the meantime
 reads from the file. A reader on an older snapshot still makes the checkpoint busy, and the
-back-off applies."""
+back-off applies.
+
+A reader that stays inside the log longer than the wait is not helped by it either, and it
+need not be on an older snapshot: it began just before the checkpoint, at the latest one,
+and is still reading when the wait ends. Reads that last longer than this and come one after
+another (a client that polls a long ``revisions()`` or a large ``snapshot()``, two clients
+whose reads overlap, a tool that reads in a loop) leave one inside the log at every moment,
+and then no checkpoint of any mode can finish: SQLite calls this checkpoint starvation. The
+log then grows with everything that is written until the readers leave a gap, and the store
+cannot do anything about it. Measured over 8,000 commits, with 80 ms reads and a pause of
+1 ms between them the log was never truncated and reached 99 MB; with a pause of 20 ms it
+stayed at 3,007 pages, and with 30 ms reads and a pause of 1 ms at 2,001. The wait covers
+the short reads that a client that polls makes."""
 _CLOSE_TRIES: Final = 10
 _CLOSE_PAUSE: Final = 0.05
 _MODE_ATTEMPTS: Final = 10
@@ -559,12 +802,68 @@ _HOT_JOURNAL: Final = frozenset(
 )
 
 
+def _kept_copy_of(log_file: Path) -> Path | None:
+    """The copy that a close of a replaced file kept of this log, if one is beside it: a file
+    named like it with ``.replaced-`` and a time, with the same bytes. A log has salts of its
+    own, so the same bytes are the same log."""
+    try:
+        size = log_file.stat().st_size
+        if size == 0:
+            return None
+        copies = sorted(log_file.parent.glob(log_file.name + ".replaced-*"))
+    except OSError:
+        return None
+    for copy in copies:
+        try:
+            if copy.stat().st_size == size and filecmp.cmp(
+                copy, log_file, shallow=False
+            ):
+                return copy
+        except OSError:
+            continue
+    return None
+
+
+def _set_aside_a_log_that_is_kept(path: Path) -> None:
+    """Remove the ``-wal`` (and ``-shm``) beside ``path`` when a kept copy has the same
+    bytes. An owner that was killed after it copied the log and before it emptied it leaves
+    the log beside the restored file, which SQLite then reads as that file's, and finds
+    damaged ("malformed") or, where the pages happen to fit, mixes. The copy holds what the
+    log held, so nothing is lost. Called by an owner, which holds the project's lock."""
+    log_file = path.with_name(path.name + "-wal")
+    kept = _kept_copy_of(log_file)
+    if kept is None:
+        return
+    try:
+        log_file.unlink()
+        path.with_name(path.name + "-shm").unlink(missing_ok=True)
+        sync_folder(path.parent)
+    except OSError:
+        log.exception("Could not remove %s, which %s keeps", log_file, kept.name)
+        return
+    log.warning(
+        "The write-ahead log of %s was left beside a file that was restored, by an owner "
+        "that was killed while it set the log aside. %s keeps what it held, so the log is "
+        "removed; those commits are not part of the project",
+        path.parent.parent,
+        kept.name,
+    )
+
+
 def _unreadable(path: Path, exc: sqlite3.DatabaseError) -> StoreError:
     """What a failed read of the store means. Only a file SQLite says is not a database,
     or is damaged, is "not a store"; a file that is locked or cannot be opened is another
     problem, and says what SQLite said. A hot journal is a third thing again."""
     name = getattr(exc, "sqlite_errorname", "")
     if name in _NOT_A_DATABASE:
+        kept = _kept_copy_of(path.with_name(path.name + "-wal"))
+        if kept is not None:
+            return StoreLeftHalfClosed(
+                f"{path} cannot be read with the write-ahead log beside it ({exc}). An "
+                "owner that was killed while it set the log aside left it, and "
+                f"{kept.name} beside it has the same bytes and keeps what it held. The "
+                "next owner of the project removes the log when it opens it"
+            )
         return NotAStore(f"{path} is not a Studio project store ({exc})")
     if name in _HOT_JOURNAL:
         return StoreInterrupted(
@@ -590,6 +889,7 @@ def _roll_back(path: Path) -> None:
 
     Raises :class:`StoreError` when it cannot be done (a read-only file or folder, a disk
     that is full): the journal stays, and the next owner that can write will roll it back."""
+    held = _hold_for_a_read(path)  # this connection locks the file too
     try:
         with closing(
             sqlite3.connect(
@@ -606,7 +906,71 @@ def _roll_back(path: Path) -> None:
             "next owner that can write finishes it: the project can be opened for writing "
             "once this account can write the file and its folder."
         ) from exc
+    finally:
+        if held is not None:
+            _let_the_file_go(held[0])
     log.warning("Rolled back a write that an owner of %s did not finish", path)
+
+
+def _holds_something(path: Path) -> bool:
+    try:
+        return path.stat().st_size > 0
+    except OSError:
+        return True  # it cannot be told, so it is counted
+
+
+def kept_logs(folder: Path) -> list[Path]:
+    """The logs that a close set aside in ``folder``, the oldest first
+    (:meth:`ProjectStore.close`)."""
+    found = (folder / ISD_FOLDER).glob(STORE_FILE + "-wal.replaced-*")
+    return sorted(path for path in found if _holds_something(path))
+
+
+def _has_a_log(path: Path) -> bool:
+    """Whether a ``-wal`` that holds something is beside the database ``path``."""
+    try:
+        return path.with_name(path.name + "-wal").stat().st_size > 0
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True  # it cannot be told, so it is checked as if one were there
+
+
+def damaged(folder: Path) -> bool:
+    """Whether the database of ``folder`` fails SQLite's check of it.
+
+    Asked of a folder whose database is new at its path to this installation: a copy, one
+    that was moved or brought from another computer, or one without its ``project.json``. A
+    copy made while the owner wrote can hold a file and a log that do not belong together,
+    and such a project opened, could be written and failed at its first read. With a
+    ``-wal`` that holds something, the check is ``integrity_check``: a log put beside a
+    database that it does not fit, as the recovery of a set-aside log can do after more work,
+    can leave rows that existed before out of their index while ``quick_check`` says ``ok``.
+    Without a log it is ``quick_check``. It reads the whole database, once. The caller holds
+    the folder's lock. Raises :class:`StoreError` when it cannot be told, and False for a
+    folder with no database.
+    """
+    path = folder / ISD_FOLDER / STORE_FILE
+    try:
+        if os.stat(path).st_size == 0:
+            return False
+    except FileNotFoundError:
+        return False
+    pragma = "integrity_check" if _has_a_log(path) else "quick_check"
+    for attempt in (1, 2):
+        try:
+            with _read_through(path, _hold_for_a_read(path)) as db:
+                found = [row[0] for row in db.execute(f"PRAGMA {pragma}")]
+            return found != ["ok"]
+        except sqlite3.DatabaseError as exc:
+            if getattr(exc, "sqlite_errorname", "") in _HOT_JOURNAL and attempt == 1:
+                _roll_back(path)
+                continue
+            if isinstance(exc, sqlite3.OperationalError):
+                raise StoreError(f"{path} cannot be read ({exc})") from exc
+            log.warning("%s fails its check: %s", path, exc)
+            return True
+    raise AssertionError("unreachable")
 
 
 def peek(folder: Path) -> StoreInfo | None:
@@ -703,6 +1067,7 @@ class ProjectStore:
         read_only: str | None,
         on_commit: Callable[[StoredRevision], None] | None,
         lock: OwnerLock | None = None,
+        held: tuple[object, int] | None = None,
     ) -> None:
         self.folder = folder
         self._owner_lock = lock
@@ -724,18 +1089,35 @@ class ProjectStore:
         self._log_seen: tuple[bytes, int] | None = (
             None  # which log, how far it was moved
         )
+        self._file: int | None = None
+        """The owner's descriptor of the database file, for its own reads of it. It is the
+        process's one for that file (:func:`_hold_the_file`), and this store lets go of it
+        after its own last connection and never before (:func:`_read_at`)."""
+        self._file_key: object = None
+        if held is not None:
+            self._file_key, self._file = held
+        self._closed = False  # no read starts once it is (:meth:`_reading`)
+        self._reads_lock = threading.Lock()
         if db is not None:
-            self._wal_mode = (
-                str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
-            )
-            self._frame_bytes = (
-                int(db.execute("PRAGMA page_size").fetchone()[0]) + _FRAME_HEADER
-            )
-            self._identity = self._stat_identity()
-            self._remember_the_file()
-            self._wal_identity = self._stat_wal()
-            self._wal_floor = self._wal_size()
-            self._data_version = self._read_data_version()
+            try:
+                if self._file is None:  # a file that this connection made
+                    self._file_key, self._file = _hold_the_file(self.path)
+                self._wal_mode = (
+                    str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+                    == "wal"
+                )
+                self._frame_bytes = (
+                    int(db.execute("PRAGMA page_size").fetchone()[0]) + _FRAME_HEADER
+                )
+                self._identity = self._stat_identity()
+                self._remember_the_file()
+                self._wal_identity = self._stat_wal()
+                self._wal_floor = self._wal_size()
+                self._data_version = self._read_data_version()
+            except BaseException:
+                db.close()  # first: see ``_file``
+                self._let_go_of_the_file()
+                raise
 
     # Opening -------------------------------------------------------------------------
 
@@ -758,6 +1140,8 @@ class ProjectStore:
         if not lock.held or lock.folder != folder:
             raise StoreError(f"The lock of {folder} is not held by this process")
         path = folder / ISD_FOLDER / STORE_FILE
+        # A log that a close killed after it copied the log left beside a restored file.
+        _set_aside_a_log_that_is_kept(path)
         try:
             info = _inspect(path)
         except StoreInterrupted:
@@ -775,21 +1159,31 @@ class ProjectStore:
                 read_only=f"newer: schema {info.schema_version}",
                 on_commit=on_commit,
             )
-        db = sqlite3.connect(
-            _uri(path, "rwc"),
-            uri=True,
-            timeout=10,
-            isolation_level=None,
-            check_same_thread=False,
-        )
-        db.row_factory = sqlite3.Row
+        # Held before the first connection: the last read of an earlier store of this file,
+        # ending now, would otherwise close the descriptor and drop this one's lock with it.
+        held = _hold_the_file(path) if path.is_file() else None
         try:
-            cls._configure(db, network=network)
-            cls._upgrade(db)
+            db = sqlite3.connect(
+                _uri(path, "rwc"),
+                uri=True,
+                timeout=10,
+                isolation_level=None,
+                check_same_thread=False,
+            )
+            db.row_factory = sqlite3.Row
+            try:
+                cls._configure(db, network=network)
+                cls._upgrade(db)
+            except BaseException:
+                db.close()
+                raise
         except BaseException:
-            db.close()
+            if held is not None:
+                _let_the_file_go(held[0])
             raise
-        return cls(folder, db, read_only=None, on_commit=on_commit, lock=lock)
+        return cls(
+            folder, db, read_only=None, on_commit=on_commit, lock=lock, held=held
+        )
 
     @classmethod
     def open_reader(cls, folder: Path) -> "ProjectStore":
@@ -872,6 +1266,11 @@ class ProjectStore:
         return None if self._reason is None else self._reason.partition(":")[0]
 
     @property
+    def unreadable(self) -> bool:
+        """Whether it stopped writing because its file could not be read."""
+        return self._reason == _UNREADABLE
+
+    @property
     def journal_mode(self) -> str:
         with self._reading() as db:
             return str(db.execute("PRAGMA journal_mode").fetchone()[0])
@@ -886,7 +1285,16 @@ class ProjectStore:
 
     @contextmanager
     def _reading(self) -> Iterator[sqlite3.Connection]:
-        with closing(_read_connection(self.path)) as db:
+        """A connection for one read. A read takes its own hold on the file or it is refused:
+        a store that was closed starts no read, and one that is under way at the close
+        finishes. The look and the hold are one step, so no read slips in between."""
+        with self._reads_lock:
+            if self._closed:
+                raise self._refused("closed")
+            # An owner's log is its own while it has the store open (``needs_content``).
+            needs_content = self._db is not None
+            held = _hold_for_a_read(self.path)
+        with _read_through(self.path, held, needs_content=needs_content) as db:
             yield db
 
     @contextmanager
@@ -936,18 +1344,30 @@ class ProjectStore:
             ).fetchall()
         return [_revision(row, lineage) for row in rows]
 
-    def state(self) -> tuple[int, dict[str, Any]]:
-        """``state_rev`` and every key of the workspace state, parsed, in one snapshot."""
+    def snapshot(self) -> Snapshot:
+        """Lineage, revision, ``state_rev`` and the workspace state from one moment.
+
+        A client that is handed the state is handed the lineage with it: after a copy or a
+        restore the same revision number names another state, and the client must read
+        again rather than go on from its old position.
+        """
         with self._reading() as db:
             db.execute("BEGIN")
             try:
+                lineage = _lineage(db)
+                top = db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0] or 0
                 counter = _state_rev(db)
                 rows = db.execute(
                     "SELECT key, value FROM state ORDER BY key"
                 ).fetchall()
             finally:
                 db.execute("COMMIT")
-        return counter, {row["key"]: json.loads(row["value"]) for row in rows}
+        return Snapshot(
+            lineage,
+            top,
+            counter,
+            {row["key"]: json.loads(row["value"]) for row in rows},
+        )
 
     def command(self, command_id: str) -> StoredCommand | None:
         with self._reading() as db:
@@ -1002,7 +1422,17 @@ class ProjectStore:
         self._stamp, self._seal = before, seal
 
     def _read_seal(self) -> str:
-        return _sha256(self.path) if self._wal_mode else _header_fingerprint(self.path)
+        assert self._file is not None  # an owner's
+        return (
+            _sha256(self._file) if self._wal_mode else _header_fingerprint(self._file)
+        )
+
+    def _let_go_of_the_file(self) -> None:
+        """Let go of the owner's hold on its file, after its own last connection. A read that
+        is under way has a hold of its own."""
+        if self._file is not None:
+            self._file = None
+            _let_the_file_go(self._file_key)
 
     def _stat_wal(self) -> tuple[int, int] | None:
         """Device and inode of the write-ahead log, which is the owner's while it is open."""
@@ -1041,8 +1471,11 @@ class ProjectStore:
             # What it knows of the file is then older than the file, and a later look at the
             # times could take that for the same file.
             log.exception("The file of %s could not be read after a commit", self.path)
-            self._reason = "replaced: the file cannot be read"
-        self._wal_identity = self._stat_wal() or self._wal_identity
+            self._reason = _UNREADABLE
+        if self._wal_identity is None:
+            self._wal_identity = (
+                self._stat_wal()
+            )  # made by this commit, if it was not there
 
     def _checkpoint_when_due(self, db: sqlite3.Connection) -> None:
         """Move the log into the file once it has grown by ``_CHECKPOINT_PAGES``, and take
@@ -1125,21 +1558,40 @@ class ProjectStore:
         except FileNotFoundError:
             return "replaced: the file is gone"
         except OSError:
-            return "replaced: the file cannot be read"
+            return _UNREADABLE
+        # After the file: a file that was replaced or overwritten is not to be written into,
+        # which is what the close of a lost log alone lets SQLite do.
+        if self._wal_mode and self._wal_identity is not None:
+            try:
+                log_identity = self._stat_wal()
+            except OSError:
+                return _UNREADABLE
+            if log_identity != self._wal_identity:
+                return _LOG_REPLACED
         try:
             version = self._read_data_version()
         except sqlite3.DatabaseError:
             # A file cut to fewer pages than its header says, or written over with pages
             # that are not this database's: SQLite's own "malformed" or "I/O error" would
             # otherwise come out of ``check``, of every write and of ``close``.
-            return "replaced: the file cannot be read"
+            return _UNREADABLE
         if version != self._data_version:
             return "modified: another connection wrote to it"
         return None
 
     def _refused(self, reason: str) -> StoreReadOnly:
-        name, _, detail = reason.partition(":")
-        return StoreReadOnly(name, f"{self.folder} is read-only ({name}){detail}")
+        name = reason.partition(":")[0]
+        if reason == _UNREADABLE:
+            code = "unreadable_now"
+        elif name in ("replaced", "modified"):
+            code = "changed_underneath"
+        elif name == "newer":
+            code = "newer_used_here"
+        elif reason == "not_owner":  # a reader's
+            code = "read_only_here"
+        else:
+            code = "closed"
+        return StoreReadOnly(name, code, folder=self.folder, detail=reason)
 
     @contextmanager
     def _writing(self) -> Iterator[sqlite3.Connection]:
@@ -1314,31 +1766,42 @@ class ProjectStore:
         alone, and close.
 
         It does not wait for readers: a reader that holds an older snapshot keeps the WAL
-        from being truncated, which is logged, and the next owner's close tries again.
+        from being truncated, which is logged, and the next owner's close tries again. From
+        here on the store starts no read; one that is under way finishes.
 
         A file that was replaced, or overwritten in place, is not the one this WAL belongs
         to, and the WAL must not be written into it, which SQLite does when the last
-        connection closes. Another read transaction is held while the connection closes,
-        so that SQLite does not take its connection for the last one, and then the WAL is
-        moved aside (kept, under a name SQLite does not use) so that no reader pairs it
-        with the restored file. Where no snapshot can be held (the restored file has more
-        pages than the log says the owner's has, and a read then finds the pair damaged),
-        the log is copied aside and emptied first (:meth:`_empty_the_wal`).
+        connection closes. The owner's log is copied aside first, before any other
+        connection is made: a new connection to a file of no pages deletes the log, and the
+        copy is what keeps the commits whatever happens after it. Then another read
+        transaction is held while the connection closes, so that SQLite does not take its
+        connection for the last one, and the log is set aside (under a name SQLite does not
+        use) so that no reader pairs it with the restored file. Where no snapshot can be
+        held (the restored file has more pages than the log says the owner's has, and a read
+        then finds the pair damaged, or it has no content), the log is emptied instead
+        (:meth:`_empty_the_wal`).
+
+        A file that could not be read when the owner looked is not taken for a replaced one
+        because of that: the close looks again, and closes as normal if the file can be read
+        and is the owner's.
         """
+        with self._reads_lock:
+            self._closed = True
         with self._lock:
             db = self._db
             if db is None:
                 return
-            try:
-                reason = self._reason or self._find_replacement()
-            except Exception:
-                # Whatever the check raised, the connection is closed and the log is kept
-                # (and not written into the file, which may be another one).
-                log.exception("The file of %s could not be checked at close", self.path)
-                reason = "replaced: the file cannot be read"
-            replaced = reason is not None and reason.startswith("replaced")
+            reason = self._the_file_at_close()
+            replaced = (
+                reason is not None
+                and reason.startswith("replaced")
+                and reason != _LOG_REPLACED
+            )
+            wal = self._the_owners_log() if replaced else None
+            empty = wal is not None and not _holds_something(wal)
+            kept = self._copy_the_log(wal) if wal is not None and not empty else None
             holder = self._hold_a_snapshot() if replaced else None
-            kept = self._empty_the_wal() if replaced and holder is None else None
+            emptied = wal is not None and holder is None and self._empty_the_wal(wal)
             try:
                 if reason is None and self._truncate_wal(db):
                     self._leave_wal_mode(db)
@@ -1348,17 +1811,60 @@ class ProjectStore:
                 try:
                     db.close()
                 finally:
-                    if holder is not None:
-                        holder.close()
+                    try:
+                        if holder is not None:
+                            holder.close()
+                    finally:
+                        self._let_go_of_the_file()  # after the last connection
             if replaced:
-                self._set_the_wal_aside(kept)
+                self._set_the_wal_aside(
+                    kept,
+                    lost=emptied and kept is None and not empty,
+                    empty=empty,
+                    reason=reason,
+                )
+
+    def _the_file_at_close(self) -> str | None:
+        """What is wrong with the file, as far as the close can tell, or None.
+
+        A replacement or an overwrite of the file that was found while the store was open
+        stands. A log that was found lost does not say what the file is now: a person may
+        remove the log and then copy a backup over the file, and the file is looked at. A
+        file that could not be read is looked at again, and the same for a look that
+        failed: the first look of the close raising, whatever it raised (``OSError``, SQLite's
+        "database is locked" or "disk I/O error", anything else), is not proof either. It
+        was a reason to stop writing (a permission or an access list changed for a moment,
+        too many open files, a sharing violation) and setting the log aside for it put five
+        acknowledged commits outside the project. The file is looked at up to
+        ``_LOOKS_AT_CLOSE`` times, ``_LOOK_PAUSE`` apart (a close can afford a second), and
+        what is not found by then is a file that cannot be read: it is not the owner's to
+        write into. A failure that lasts through every look is not told apart from a
+        replacement, and nor is a file that
+        the owner's own checkpoint wrote and that could not be read after it, which has a
+        stamp and a digest older than itself and is found overwritten.
+        """
+        if self._reason not in (None, _UNREADABLE, _LOG_REPLACED):
+            return self._reason
+        for look in range(_LOOKS_AT_CLOSE):
+            if look:
+                time.sleep(_LOOK_PAUSE)  # what fails for a moment is given one
+            try:
+                reason = self._find_replacement()
+            except Exception:
+                # Whatever the look raised, the close goes on and closes the connection.
+                log.exception("The file of %s could not be checked at close", self.path)
+                reason = _UNREADABLE
+            if reason != _UNREADABLE:
+                return reason
+        return _UNREADABLE
 
     def _hold_a_snapshot(self) -> sqlite3.Connection | None:
         """A read-only connection inside a read transaction, or None if there is none to
-        have. Whoever holds one keeps another connection's close from checkpointing."""
+        have. Whoever holds one keeps another connection's close from checkpointing. None
+        for a file of no pages too: a connection to it deletes the log."""
         try:
-            db = _read_connection(self.path)
-        except sqlite3.Error:
+            db = _read_connection(self.path, needs_content=True)
+        except (sqlite3.Error, StoreError):
             return None
         try:
             db.execute("BEGIN")
@@ -1368,46 +1874,62 @@ class ProjectStore:
             return None
         return db
 
-    def _empty_the_wal(self) -> Path | None:
-        """Keep the owner's log under the name it is set aside by, and empty the open one.
-
-        When the last connection closes, SQLite reads the log's frames and writes them into
-        the file. For a file that was replaced that must not happen, and a held snapshot
-        prevents it only where the pair of file and log can be read. An empty log has no
-        frames: the checkpoint finds nothing to read and writes nothing. Returns where the
-        log was kept, or None if there was none of the owner's to keep.
-        """
+    def _the_owners_log(self) -> Path | None:
+        """The ``-wal`` at the path if it is the one this owner has had open, and None if
+        there is none or it is another (the person restored the log with the file)."""
         wal = self.path.with_name(STORE_FILE + "-wal")
         try:
             info = os.stat(wal)
         except OSError:
             return None
-        if self._wal_identity != (info.st_dev, info.st_ino):
-            # Not the owner's own: the person restored the log with the file.
-            return None
+        return wal if self._wal_identity == (info.st_dev, info.st_ino) else None
+
+    def _copy_the_log(self, wal: Path) -> Path | None:
+        """Copy the owner's log to the name it is set aside by, and make the copy safe on the
+        drive before anything is done to the log. Returns the copy, or None if it could not
+        be made (a full disk is the one that happens), without a part of one left behind."""
         aside = self._aside_name(wal)
-        kept: Path | None = aside
         try:
             shutil.copyfile(wal, aside)
             with aside.open("rb") as copy:
                 sync_file(copy.fileno())
-            sync_folder(aside.parent)  # the copy is safe before the log is emptied
+            sync_folder(aside.parent)
         except OSError:
-            # The restored file comes before the owner's last commits: they are lost.
             log.exception("Could not keep a copy of %s", wal)
-            kept = None
+            try:
+                aside.unlink(missing_ok=True)  # a part of the log is not the log
+            except OSError:
+                log.exception("Could not remove the part of a copy at %s", aside)
+            return None
+        return aside
+
+    def _empty_the_wal(self, wal: Path) -> bool:
+        """Empty the owner's open log. When the last connection closes, SQLite reads the log's
+        frames and writes them into the file. For a file that was replaced that must not
+        happen, and a held snapshot prevents it only where the pair of file and log can be
+        read. An empty log has no frames: the checkpoint finds nothing to read and writes
+        nothing. Whether it was emptied."""
         try:
             os.truncate(wal, 0)
         except OSError:
             log.exception("Could not empty %s", wal)
-        return kept
+            return False
+        return True
 
     @staticmethod
     def _aside_name(wal: Path) -> Path:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         return wal.with_name(f"{wal.name}.replaced-{stamp}")
 
-    def _set_the_wal_aside(self, kept: Path | None = None) -> None:
+    def _set_the_wal_aside(
+        self, kept: Path | None, *, lost: bool, empty: bool, reason: str | None
+    ) -> None:
+        """Take the owner's log away from the restored file. ``kept`` is the copy that was
+        made first, and the log is then only removed. With no copy the log is moved aside
+        whole, unless it was emptied (``lost``): the copy could not be made, and the
+        commits are in no file at all. An ``empty`` log held nothing: it is removed, and
+        nothing is kept or said. ``reason`` is what the close found, and the warning says
+        that: a file that was replaced, or one that could not be read, twice."""
         wal = self.path.with_name(STORE_FILE + "-wal")
         try:
             info = os.stat(wal)
@@ -1415,12 +1937,13 @@ class ProjectStore:
             return
         if self._wal_identity != (info.st_dev, info.st_ino):
             return  # not the owner's own: the person restored the log with the file
-        aside = kept or self._aside_name(wal)
+        aside: Path | None = kept
         try:
-            if kept is None:
+            if kept is None and not lost and not empty:
+                aside = self._aside_name(wal)
                 os.replace(wal, aside)
             else:
-                wal.unlink()  # what is left is empty: its frames are in ``kept``
+                wal.unlink()  # empty, or its frames are in ``kept``
             wal.with_name(STORE_FILE + "-shm").unlink(missing_ok=True)
             # The new name must outlive a power cut: the next owner would otherwise find
             # the old log beside the restored file, which is round 1's finding 2.
@@ -1428,10 +1951,30 @@ class ProjectStore:
         except OSError:
             log.exception("Could not move %s aside", wal)
             return
+        if empty:
+            return
+        if reason == _UNREADABLE:
+            # Nothing was found to be replaced: the file could not be read, twice.
+            what = (
+                "could not be read when it was closed, and was taken for a replaced one"
+            )
+        else:
+            what = "was replaced while it was open"
+        if aside is None:
+            log.warning(
+                "The store of %s %s. What its owner had not yet written to the file could "
+                "not be kept: a copy of its write-ahead log could not be made (the error "
+                "before this one says why), so those commits are in no file and are not "
+                "part of the project",
+                self.folder,
+                what,
+            )
+            return
         log.warning(
-            "The store of %s was replaced while it was open. What its owner had not yet "
-            "written to the file is kept in %s and is not part of the project",
+            "The store of %s %s. What its owner had not yet written to the file is kept "
+            "in %s and is not part of the project",
             self.folder,
+            what,
             aside.name,
         )
 
