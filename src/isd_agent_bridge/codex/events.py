@@ -29,7 +29,8 @@ kind                   data
 ``usage``              ``tokens`` (``total``, ``last``, ``context_window``); or ``rate_limits``
                        (``window``, ``used_percent``, ``window_minutes``, ``resets_at``)
 ``notice``             ``code``, ``message``; and by ``code``: ``commands-left`` has
-                       ``commands``, ``helpers``, ``not_ended``; ``events-left-out`` has ``left_out``
+                       ``commands``, ``helpers``, ``not_ended``; ``events-left-out`` has
+                       ``left_out_events``
 ``error``              ``message``, ``will_retry``, ``info``
 ``provider``           ``method``
 =====================  ====================================================================================

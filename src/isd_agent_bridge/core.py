@@ -18,6 +18,7 @@ Everything runs on one event loop.
 import asyncio
 import bisect
 import contextlib
+import logging
 import uuid
 from collections import deque
 from collections.abc import (
@@ -46,6 +47,8 @@ from isd_agent_bridge.interface import (
     UserTurn,
 )
 from isd_agent_bridge.payloads import DELTA_KINDS
+
+_log = logging.getLogger(__name__)
 
 ITEM_CAP = 262_144
 """Characters the core holds of one item that has not completed (ADR 0007, point 3)."""
@@ -196,8 +199,11 @@ class _Item:
             "content": [content] if content else [],
         }
         if left_summary or left_content:
-            data.update((self.summary if left_summary else self.content).held())
             data["left_out"] = left_summary + left_content
+            if left_summary:
+                data["summary_left_out_at"] = self.summary.held()["left_out_at"]
+            if left_content:
+                data["content_left_out_at"] = self.content.held()["left_out_at"]
         return data
 
 
@@ -601,8 +607,24 @@ class Core:
                 turn_id=turn_id,
             )
             if missed:
-                with _stopped_by_person(s):
-                    await s.adapter.interrupt(s.native_session)
+                try:
+                    with _stopped_by_person(s):
+                        await s.adapter.interrupt(s.native_session)
+                except Exception as error:  # noqa: BLE001 - whatever the stop raises
+                    # The message is sent and recorded, so an error of this call would
+                    # read as the message's: the person is told of the turn instead
+                    _log.warning(
+                        "a Stop did not reach a new turn: %s", type(error).__name__
+                    )
+                    s.publish(
+                        "notice",
+                        {
+                            "code": "stop-failed",
+                            "message": "Stop did not reach the turn that your message "
+                            "started, and it runs on. Press Stop again.",
+                        },
+                        turn_id=turn_id,
+                    )
         return turn_id
 
     async def interrupt(self, session_id: str) -> None:
@@ -614,9 +636,17 @@ class Core:
 
     async def reply(self, session_id: str, reply: ApprovalReply) -> None:
         s = self._live(session_id)
-        stops = reply.option == "deny-and-stop"  # a Stop too (ADR 0002, section 8)
-        with _stopped_by_person(s) if stops else contextlib.nullcontext():
+        if reply.option != "deny-and-stop":
             await s.adapter.reply(reply)
+            return
+        # a Stop too (ADR 0002, section 8), also for a message that is on its way
+        s.stops += 1
+        try:
+            with _stopped_by_person(s):
+                await s.adapter.reply(reply)
+        except BaseException:
+            s.stops -= 1
+            raise
 
     async def configure(
         self,

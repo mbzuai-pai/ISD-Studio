@@ -675,7 +675,7 @@ async def test_a_network_request_says_its_host_and_whether_the_command_runs_agai
         assert (request.item_id == started.item_id) is again
         detail = request.data["detail"]
         assert detail["network"] == {"host": "example.invalid", "protocol": "https"}
-        assert detail["retry"] is again
+        assert detail["about"] == ("rerun" if again else "connection")
         asked = "Run again with access to " if again else "Allow access to "
         assert request.data["title"] == asked + "example.invalid"
     finally:
@@ -714,6 +714,38 @@ async def test_a_request_to_type_into_a_command_leaves_it_a_running_one(
     finally:
         with contextlib.suppress(AdapterError):
             await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_request_to_start_a_command_says_so(tmp_path: Path) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        fake.next_turn_asks("command")
+        await adapter.send(info.session_id, turn("run it"))
+        request = await stream.kind("approval.requested")
+        assert request.data["detail"]["about"] == "start"
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+@POSIX_ONLY
+@pytest.mark.parametrize(
+    ("asks", "about"), [("asks_stdin", "input"), ("asks_sub_command", "sub-command")]
+)
+async def test_a_request_within_a_command_says_what_it_is_about(
+    tmp_path: Path, asks: str, about: str
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        started = await running_command(fake, stream, info.session_id, **{asks: True})
+        request = await stream.kind("approval.requested")
+        assert request.item_id == started.item_id
+        assert request.data["detail"]["about"] == about
+    finally:
+        await adapter.close(info.session_id)
         cleanup(fake)
 
 

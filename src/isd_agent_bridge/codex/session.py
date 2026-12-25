@@ -284,7 +284,7 @@ class CodexSession:
                             f"before anyone listened were left out; the other events are "
                             f"all here"
                         ),
-                        "left_out": self._backlog_dropped,
+                        "left_out_events": self._backlog_dropped,
                     },
                 )
             for event in self._backlog:
@@ -1920,31 +1920,38 @@ def _title(kind: ApprovalKind, params: Json, item: "_Item | None") -> str:
     return "Codex asks a question"
 
 
+def _about(params: Json, item: "_Item | None") -> str:
+    """What a command request is about (``payloads.CommandDetail.about``)."""
+    if params.get("kind") == "writeStdin":
+        return "input"
+    if params.get("approvalId"):
+        return "sub-command"
+    if _network(params) is not None:
+        # Codex 0.160.1 names a command's own item in such a request only to run the
+        # command again; the network proxy's prompt has an ID of its own
+        return "connection" if item is None else "rerun"
+    return "start"
+
+
 def _asks_to_start(request: ApprovalRequest) -> bool:
     """Whether its item starts only if the request is allowed.
 
-    Two kinds of request are about a command that has started: one with
-    ``networkApprovalContext``, about a host that the command tried to reach, and one with
-    an ``approvalId``, about input typed into the command (``write_stdin``) or about a
-    sub-command of it. Neither leaving such a request open nor refusing it means that the
-    command never ran (ADR 0007, point 6).
+    A command request about anything else is about a command that has started: neither
+    leaving it open nor refusing it means that the command never ran (ADR 0007, point 6).
     """
-    params = request.raw.get("params") or {}
-    return request.detail.get("network") is None and not params.get("approvalId")
+    return str(request.detail.get("about", "start")) == "start"
 
 
 def _detail(kind: ApprovalKind, params: Json, item: "_Item | None") -> Json:
     if kind == "command":
         network = _network(params)
         return {
+            "about": _about(params, item),
             "command": params.get("command"),
             "cwd": params.get("cwd"),
             "reason": params.get("reason"),
             "actions": params.get("commandActions"),
             "network": network,
-            # Codex 0.160.1 names a command's own item in such a request only to run
-            # the command again; the network proxy's prompt has an ID of its own
-            "retry": network is not None and item is not None,
         }
     if kind == "file-change":
         return {"reason": params.get("reason"), "grant_root": params.get("grantRoot")}
