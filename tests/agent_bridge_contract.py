@@ -10,7 +10,9 @@ The fake adapter passes it in ``test_agent_bridge_fake.py``, and the Codex adapt
 pass it against a fake ``codex`` executable. Each test states the sentence of the ADR it
 holds the adapter to. Nothing here depends on what an event's ``data`` holds beyond what
 the ADR names (``approval.requested`` carries its request; ``turn.ended`` its status),
-because the ADR leaves the rest to the adapters.
+because the ADR leaves the rest to the adapters. Beside those it reads what an adapter
+owes a panel without a runtime's help: the ``code`` of the notice of the runtime
+configuration, and ``ended_by`` of a command that Studio ended.
 """
 
 import asyncio
@@ -19,7 +21,7 @@ import json
 from collections.abc import Callable, Coroutine
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Protocol, TypeVar, get_args
+from typing import Any, Protocol, get_args
 
 import pytest
 from pydantic import SecretStr
@@ -44,8 +46,6 @@ from isd_workspace_protocol import ResourceRef
 PROJECT = "isd://6f1e2a40-3c5b-4d7e-8a19-0b2c4d6e8f10/"
 SECRETS = ("contract-session-token", "contract-api-key", "contract-server-secret")
 
-Owner = TypeVar("Owner")
-
 
 class Harness(Protocol):
     """An adapter, and the means to say what its next turn does."""
@@ -62,15 +62,25 @@ class Harness(Protocol):
     def next_turn_does_not_end(self) -> None:
         """The next turn goes on until it is interrupted."""
 
+    def next_turn_runs_a_command(self) -> None:
+        """The next turn starts a command and waits for it.
+
+        The command ends only when the runtime's process does: the runtime reports
+        neither its end nor the turn's, so that a stop has to close the process.
+        """
+
+    def next_turn_leaves_a_command_running(self) -> None:
+        """The next turn starts such a command and ends with it still running."""
+
 
 def contract(
-    test: Callable[[Owner, Path], Coroutine[Any, Any, None]],
-) -> Callable[[Owner, Path], None]:
+    test: Callable[..., Coroutine[Any, Any, None]],
+) -> Callable[..., None]:
     """Run an async test body to its end, the way every test of the bridge does."""
 
     @functools.wraps(test)
-    def run(self: Owner, tmp_path: Path) -> None:
-        asyncio.run(test(self, tmp_path))
+    def run(self: Any, tmp_path: Path, **parameters: str) -> None:
+        asyncio.run(test(self, tmp_path, **parameters))
 
     return run
 
@@ -142,6 +152,19 @@ def secrets() -> SessionSecrets:
     )
 
 
+def made_by(event: BridgeEvent, provider: str) -> bool:
+    """True if ``raw`` carries the marker of the adapter (ADR 0005, point 7)."""
+    return any(entry.get("adapter") == provider for entry in event.raw)
+
+
+def ends_of(stream: "Stream", started: BridgeEvent) -> list[BridgeEvent]:
+    return [
+        e
+        for e in stream.seen
+        if e.kind == "command.ended" and e.item_id == started.item_id
+    ]
+
+
 def turn(text: str, message_id: str = "m1") -> PreparedTurn:
     return PreparedTurn(
         message_id=message_id,
@@ -208,7 +231,12 @@ class AdapterContract:
     async def test_a_session_resumes_and_forks_what_the_runtime_holds(
         self, tmp_path: Path
     ) -> None:
-        _, adapter, info, _ = await self.open(tmp_path)
+        harness, adapter, info, stream = await self.open(tmp_path)
+        # a runtime keeps a session that has had a turn (Codex writes the thread's record
+        # at the first one): a session that had none has nothing to resume
+        harness.next_turn_says("something to keep")
+        await adapter.send(info.session_id, turn("hello"))
+        await stream.whole_turn()
         await adapter.close(info.session_id)
         resumed = await adapter.resume(info.native_id, spec(tmp_path), secrets())
         assert resumed.native_id == info.native_id
@@ -406,6 +434,9 @@ class AdapterContract:
         self, tmp_path: Path
     ) -> None:
         _, adapter, info, stream = await self.open(tmp_path)
+        # What the start itself emitted (section 6: the runtime-config notice) is not
+        # the interrupt's; let the stream take it before the interrupt.
+        await stream.quiet_for(0.05)
         await adapter.interrupt(info.session_id)
         assert await stream.quiet_for(0.05) == []
 
@@ -509,6 +540,124 @@ class AdapterContract:
             await adapter.reply(
                 ApprovalReply(approval_id=request.approval_id, option="allow-once")
             )
+
+    # ---- what only the adapter can tell (ADR 0005, point 7) -----------------------
+
+    @contract
+    async def test_a_session_starts_with_the_notice_of_the_runtime_configuration(
+        self, tmp_path: Path
+    ) -> None:
+        # "The notice with code "runtime-config", at session start", with the marker,
+        # "so neither is taken for an event of the core's"
+        harness, adapter, info, stream = await self.open(tmp_path)
+        harness.next_turn_says("one")
+        await adapter.send(info.session_id, turn("a"))
+        first_turn = await stream.whole_turn()
+        notices = [
+            e
+            for e in stream.seen
+            if e.kind == "notice" and e.data.get("code") == "runtime-config"
+        ]
+        (notice,) = notices  # once, however many turns follow
+        assert notice.seq < first_turn[0].seq
+        assert made_by(notice, adapter.provider)
+        # and again for a session that is taken up later
+        await adapter.close(info.session_id)
+        again = await adapter.resume(info.native_id, spec(tmp_path), secrets())
+        resumed = Stream(adapter, again.session_id)
+        told = await resumed.until(
+            lambda e: e.kind == "notice" and e.data.get("code") == "runtime-config"
+        )
+        assert made_by(told, adapter.provider)
+
+    @contract
+    async def test_a_stop_that_closes_the_process_ends_the_command_and_the_turn(
+        self, tmp_path: Path
+    ) -> None:
+        harness, adapter, info, stream = await self.open(tmp_path)
+        harness.next_turn_runs_a_command()
+        turn_id = await adapter.send(info.session_id, turn("run it"))
+        started = await stream.kind("command.started")
+        await adapter.interrupt(info.session_id)
+        ended = await stream.kind("turn.ended")
+        assert (ended.turn_id, ended.data["status"]) == (turn_id, "interrupted")
+        # "The turn.ended with status interrupted after a planned exit: ... the runtime
+        # did not report the turn's end", so the adapter did
+        assert made_by(ended, adapter.provider)
+        (command,) = ends_of(stream, started)
+        assert command.data["ended_by"] == "studio"
+        assert command.turn_id == turn_id
+        assert command.seq < ended.seq  # a turn's work comes before its end
+        assert made_by(command, adapter.provider)
+        await adapter.close(info.session_id)
+        async with asyncio.timeout(5):
+            while not stream.ended:
+                await asyncio.sleep(0.001)
+        assert ends_of(stream, started) == [command]  # and the close adds no other
+
+    @contract
+    async def test_a_close_ends_a_command_of_an_earlier_turn_once(
+        self, tmp_path: Path
+    ) -> None:
+        harness, adapter, info, stream = await self.open(tmp_path)
+        harness.next_turn_leaves_a_command_running()
+        turn_id = await adapter.send(info.session_id, turn("run it"))
+        started = await stream.kind("command.started")
+        await stream.kind("turn.ended")
+        assert ends_of(stream, started) == []
+        await adapter.close(info.session_id)
+        async with asyncio.timeout(5):
+            while not stream.ended:
+                await asyncio.sleep(0.001)
+        (command,) = ends_of(stream, started)
+        assert command.data["ended_by"] == "studio"
+        assert command.turn_id == turn_id
+        assert made_by(command, adapter.provider)
+
+    @contract
+    @pytest.mark.parametrize("how", ["stop", "close"])
+    async def test_a_command_that_never_ran_is_declined(
+        self, tmp_path: Path, how: str
+    ) -> None:
+        # it still waited for the person when its turn was stopped or its session closed
+        harness, adapter, info, stream = await self.open(tmp_path)
+        harness.next_turn_asks("command")
+        await adapter.send(info.session_id, turn("run it"))
+        await stream.kind("approval.requested")
+        (started,) = [e for e in stream.seen if e.kind == "command.started"]
+        if how == "stop":
+            await adapter.interrupt(info.session_id)
+            await stream.kind("turn.ended")
+        await adapter.close(info.session_id)
+        async with asyncio.timeout(5):
+            while not stream.ended:
+                await asyncio.sleep(0.001)
+        (command,) = ends_of(stream, started)
+        assert command.data["status"] == "declined"
+
+    @contract
+    async def test_a_change_of_network_and_a_close_end_a_command_once(
+        self, tmp_path: Path
+    ) -> None:
+        # Whether the adapter restarts its runtime for the change or keeps it until the
+        # close, the command ends by Studio's doing, and is told so once.
+        harness, adapter, info, stream = await self.open(tmp_path)
+        harness.next_turn_leaves_a_command_running()
+        await adapter.send(info.session_id, turn("run it", "m1"))
+        started = await stream.kind("command.started")
+        await stream.kind("turn.ended")
+        await adapter.configure(
+            info.session_id, policy=ExecutionPolicy(preset="ask", network="on")
+        )
+        harness.next_turn_says("with the network")
+        await adapter.send(info.session_id, turn("again", "m2"))
+        await stream.whole_turn()
+        await adapter.close(info.session_id)
+        async with asyncio.timeout(5):
+            while not stream.ended:
+                await asyncio.sleep(0.001)
+        (command,) = ends_of(stream, started)
+        assert command.data["ended_by"] == "studio"
 
     # ---- secrets -----------------------------------------------------------------
 

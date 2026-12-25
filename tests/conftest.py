@@ -1,4 +1,5 @@
 import secrets
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,14 @@ def private_data_directory(
     # A test that removes the variable fails here instead of using the account's own
     # data. Only the function in isd_studio.paths is replaced.
     monkeypatch.setattr("isd_studio.paths.default_data_directory", refuse)
+
+    def refuse_projects() -> Path:
+        raise AssertionError(
+            "A test reached the account's own projects folder. Give the registry a "
+            "migration parent, or the test a temporary one."
+        )
+
+    monkeypatch.setattr("isd_studio.paths.default_projects_directory", refuse_projects)
     return data
 
 
@@ -43,3 +52,94 @@ def private_data_directory(
 def launch_secret() -> str:
     """A secret for a service a test starts, as the desktop shell would send it."""
     return secrets.token_hex(32)
+
+
+CODEX_TEST_MODULES = "test_agent_bridge_codex"
+
+
+def _is_codex_module(name: str) -> bool:
+    return name.startswith(CODEX_TEST_MODULES)
+
+
+def _module_name(item: pytest.Item) -> str:
+    return str(getattr(getattr(item, "module", None), "__name__", ""))
+
+
+def _has_codex_tests(session: pytest.Session) -> bool:
+    return any(_is_codex_module(_module_name(item)) for item in session.items)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def codex_run_has_a_home_of_its_own(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[None]:
+    """A test run that includes a test of the Codex adapter has a stand-in home throughout.
+
+    ``HOME``, ``USERPROFILE`` and ``CODEX_HOME`` are folders of the tests from the run's
+    first test to its last, not for the length of each Codex test: a fixture of a wider
+    scope, or a thread that a test left behind and that runs after it, would otherwise have
+    the runner's. The review of pull request 174 found both starting a program with the
+    runner's home.
+    """
+    from agent_bridge_codex_support import HOME_VARIABLES
+
+    if not _has_codex_tests(request.session):
+        yield
+        return
+    home = tmp_path_factory.mktemp("process-home")
+    with pytest.MonkeyPatch.context() as patch:
+        for name in HOME_VARIABLES:
+            patch.setenv(name, str(home))
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def codex_tests_start_only_the_fake(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[None]:
+    """The tests of the Codex adapter can neither find nor start a program of the runner's.
+
+    Every route by which this interpreter starts a program checks it first
+    (``refuse_other_starts``, which lists the routes): the test interpreter, a file under the
+    tests' temporary folder, or one of the two system tools the process layer reads the
+    process table with. The real ``codex`` on a developer's ``PATH`` or in an installer's
+    folder is none of those, so a test that would run it fails instead. It is in place for the
+    whole of a run that includes such a test, and applies to what belongs to one (the hook
+    below): a fixture of a wider scope and a thread that a test left behind are refused too,
+    which the review of pull request 174 found they were not. Two corners stay open, which the
+    support module lists: a done-callback on work in a pool whose thread other code made, and
+    the teardown of a session-scoped or package-scoped fixture of a Codex module when the last
+    test of the run is another module's. A child of the test interpreter
+    is not checked; it has the stand-in home of ``codex_run_has_a_home_of_its_own`` and
+    nothing more. The review also saw a test run the real ``codex`` under a deliberate break,
+    writing into the home it was given.
+
+    The tests of the Codex adapter are the modules whose names begin
+    ``test_agent_bridge_codex``.
+    """
+    if not _has_codex_tests(request.session):
+        yield
+        return
+    from agent_bridge_codex_support import refuse_other_starts
+
+    with pytest.MonkeyPatch.context() as patch:
+        refuse_other_starts(patch, tmp_path_factory.getbasetemp())
+        yield
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(
+    item: pytest.Item, nextitem: pytest.Item | None
+) -> Iterator[None]:
+    """Say that what runs for a test of the Codex adapter is that test's.
+
+    Its setup, body and teardown, with the fixtures of every scope that are built or torn
+    down there.
+    """
+    if not _is_codex_module(_module_name(item)):
+        yield
+        return
+    from agent_bridge_codex_support import running_a_codex_test
+
+    with running_a_codex_test():
+        yield

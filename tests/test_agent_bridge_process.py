@@ -14,7 +14,9 @@ import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -176,6 +178,29 @@ async def test_the_layer_closes_its_ends_of_the_pipes_when_they_end(
             and bool(popen.stdin and popen.stdin.closed)
         ),
         what="the pipes' close",
+    )
+
+
+@scenario
+async def test_a_runtime_that_has_ended_keeps_none_of_its_threads(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    # From Python 3.13 a thread object that is kept keeps its stack too, and a service
+    # that runs for weeks starts many runtimes. Nothing here asks a thread is_alive(),
+    # which would give the stack back and hide the fault.
+    before = set(threading.enumerate())
+    fake = await start_fake(tmp_path, cleanup)
+    threads = [
+        weakref.ref(thread)
+        for thread in set(threading.enumerate()) - before
+        if thread.name.startswith(("isd-out-", "isd-err-", "isd-in-", "isd-wait-"))
+    ]
+    assert len(threads) == 4
+    await fake.process.stop()
+    assert await fake.process.output_ended()
+    # the runtime's object is still here; its threads are not
+    await wait_until(
+        lambda: all(thread() is None for thread in threads), what="the threads' end"
     )
 
 
@@ -551,6 +576,8 @@ async def test_a_runtime_that_exits_at_once_is_a_runtime_that_exited_not_a_job_e
     # assigned to it. It is not an error of the job: the caller reads the exit code and
     # what it wrote, as for any other exit. Elsewhere this holds anyway; the Windows job is
     # where it shows which way the system goes.
+    # what the wrapper saw just before it put the runtime in its job, for the line below
+    saw_exit: list[bool] = []
     if ON_WINDOWS:
         real = runtime_module._put_in_job
 
@@ -561,6 +588,7 @@ async def test_a_runtime_that_exits_at_once_is_a_runtime_that_exited_not_a_job_e
             deadline = time.monotonic() + 10
             while _windows.process_is_running(pid) and time.monotonic() < deadline:
                 time.sleep(0.01)
+            saw_exit.append(not _windows.process_is_running(pid))
             return real(pid)
 
         monkeypatch.setattr(runtime_module, "_put_in_job", after_its_exit)
@@ -577,16 +605,19 @@ async def test_a_runtime_that_exits_at_once_is_a_runtime_that_exited_not_a_job_e
     assert await process.wait() == 3
     await wait_until(lambda: "bad option" in process.stderr_tail(), what="its message")
     # Only Windows has jobs, so only its log gets the line (it passes either way); elsewhere
-    # the answer is always False and says nothing. On Windows the runtime had exited before
-    # it was put in its job: True means Windows put an exited process in a job, False means
-    # it refused and start() returned the exit.
+    # the answer is always False and says nothing. On Windows, if the runtime had exited
+    # before it was put in its job, True means Windows put an exited process in a job and
+    # False means it refused and start() returned the exit. If the wait ended at its
+    # deadline instead, the line says that and shows nothing about an exited process.
     if ON_WINDOWS:
+        if saw_exit == [True]:
+            seen = "had exited before it was put in its job"
+        elif saw_exit == [False]:
+            seen = "had NOT exited when the 10 s wait ended, so this shows nothing about one that had"
+        else:
+            seen = "was not put in a job by the wrapper (it never ran)"
         with capsys.disabled():
-            print(
-                "\na runtime that had exited before it was put in its job is in it: "
-                f"{process.in_job}",
-                flush=True,
-            )
+            print(f"\na runtime that {seen}; in its job: {process.in_job}", flush=True)
 
 
 @scenario
@@ -769,11 +800,13 @@ async def test_a_turn_that_does_not_end_after_the_interrupt_closes_the_runtime(
     assert not process_is_alive(fake.process.pid)
 
 
-def test_the_exit_grace_is_the_one_the_prototype_used() -> None:
-    # 3 s is the prototype's (ADR 0002, section 3). INTERRUPT_GRACE is a guess that the
-    # Codex adapter measures; nothing here depends on how it compares with EXIT_GRACE.
+def test_the_default_grace_periods_say_which_one_is_measured() -> None:
+    # EXIT_GRACE is the prototype's 3 s, and A04 measured Codex inside it (ADR 0002, section
+    # 3). INTERRUPT_GRACE is a guess of 5 s that belongs to no runtime: a runtime that has
+    # measured its own passes it (the Codex adapter's is 1 s, in ``codex/adapter.py``). A
+    # change of either is a change of what docs/development/agent-runtimes.md says.
     assert EXIT_GRACE == 3.0
-    assert INTERRUPT_GRACE > 0
+    assert INTERRUPT_GRACE == 5.0
 
 
 # ---- the parent-death signal that cannot be set ----------------------------------

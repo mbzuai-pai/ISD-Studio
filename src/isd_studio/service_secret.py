@@ -10,6 +10,7 @@ send it with every request. Standard library only, like the SDK that uses it.
 
 import hashlib
 import hmac
+import http.client
 import json
 import logging
 import os
@@ -20,6 +21,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import BinaryIO
@@ -32,6 +34,14 @@ _SECRET = re.compile(r"[0-9a-f]{64}")
 _CHALLENGE = re.compile(r"[0-9a-f]{32,128}")
 _PROOF_CONTEXT = b"isd-studio service proof v1\x00"
 _RECORD_LIMIT = 4096
+WORKSPACE_GENERATION = 2
+"""The ``workspace`` field of a record: which generation of project storage the service
+uses. A service of version 1.0 writes none, and neither does one of version 2.0 that still
+writes version 1.0's tables. Migration of version 1.0's projects refuses to start while a
+running service has no such field, because a job that finished there would write tables that
+version 2.0 no longer reads. The service writes the field once it serves its routes from the
+project store, and not before: a build that wrote it while it still wrote version 1.0's
+tables would let a migration run beside a service that writes what the migration copies."""
 
 
 class RecordError(RuntimeError):
@@ -385,6 +395,95 @@ def _group_writable(folder: Path, gid: int) -> str:
 
 
 # Client side ------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RecordedService:
+    """A service record, as far as it can be read, for those who ask who is running."""
+
+    name: str
+    pid: int | None
+    """None when the record could not be read."""
+    workspace: int | None
+    """The record's ``workspace`` field. None for version 1.0, which wrote none."""
+
+
+_HEALTH_ANSWER_LIMIT = (
+    4096  # bytes of a /health answer read to tell Studio from another
+)
+
+
+def studio_answers(port: int, timeout: float = 2.0) -> bool:
+    """Whether an ISD Studio service of any version answers on ``127.0.0.1:port``.
+
+    It asks ``GET /health``, the one route served without the secret, and sends nothing
+    else. Nothing listening, a refused connection or an answer that is not Studio's (not
+    HTTP, not JSON, another ``service``) is no. A connection that is taken and then not
+    answered in time is yes: a service busy with a request is still a service.
+    """
+    if not 0 < port < 65536:  # a record named so cannot belong to a service
+        return False
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        connection.request("GET", "/health")
+        reply = connection.getresponse()
+        raw = reply.read(_HEALTH_ANSWER_LIMIT + 1)
+    except TimeoutError:
+        return True
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        connection.close()
+    if reply.status != 200 or len(raw) > _HEALTH_ANSWER_LIMIT:
+        return False
+    try:
+        document = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(document, dict) and document.get("service") == "isd-studio"
+
+
+def running_services(
+    answers: Callable[[int], bool] = studio_answers,
+) -> list[RecordedService]:
+    """The records in the data folder whose service is running, whoever's version it is.
+
+    Nothing is changed or removed. A record counts when its process exists (a first filter:
+    process IDs are reused, so it proves little) **and** an ISD Studio service answers on
+    the port in its name (``answers``): a record that a crash, a forced quit or a power cut
+    left, whose process ID some other program has taken since, is stale and not listed. A
+    record that cannot be read as private, or whose content cannot be understood, is
+    listed with no process ID when a service answers on its port, because it may belong to
+    a running service, and the caller decides what that means; with nothing there it is
+    stale too.
+    """
+    try:
+        names = sorted(
+            entry.name
+            for entry in run_directory().iterdir()
+            if _RECORD_NAME.fullmatch(entry.name)
+        )
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    services = []
+    for name in names:
+        port = int(name.removeprefix("service-").removesuffix(".json"))
+        try:
+            record = json.loads(_read_private_file(name))
+            pid, generation = record["pid"], record.get("workspace")
+            if type(pid) is not int or (
+                generation is not None and type(generation) is not int
+            ):
+                raise ValueError(name)
+        except FileNotFoundError:
+            continue  # it was removed meanwhile
+        except (OSError, ValueError, KeyError, TypeError):
+            if answers(port):
+                services.append(RecordedService(name, None, None))
+            continue
+        if process_alive(pid) and answers(port):
+            services.append(RecordedService(name, pid, generation))
+    return services
 
 
 def read_secret(port: int) -> str:

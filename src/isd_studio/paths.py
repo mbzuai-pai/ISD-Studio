@@ -22,3 +22,8 @@ def default_data_directory() -> Path:
         Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
         / "isd-studio"
     )
+
+
+def default_projects_directory() -> Path:
+    """The folder that version 1.0 projects are migrated into when the person chose none."""
+    return Path.home() / "ISD Studio Projects"

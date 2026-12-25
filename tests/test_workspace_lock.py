@@ -7,12 +7,15 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from isd_studio.workspace import lock as lock_module
 from isd_studio.workspace.lock import (
+    FileLock,
+    FileLockRefused,
     LockFileRefused,
     LockUnavailable,
     NotOwner,
@@ -179,6 +182,58 @@ def test_a_worker_the_owner_started_does_not_keep_the_lock_alive(folder: Path) -
             pass
 
 
+FILE_HOLD = (
+    "import sys, time\n"
+    "from pathlib import Path\n"
+    "from isd_studio.workspace.lock import FileLock\n"
+    "lock = FileLock(Path(sys.argv[1]))\n"
+    "lock.acquire()\n"
+    "print('held', flush=True)\n"
+    "time.sleep(120)\n"
+)
+
+
+def test_a_file_lock_excludes_another_handle_until_it_is_released(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "a" / "b" / "work.lock"  # the folders are made
+    first, second = FileLock(path), FileLock(path)
+    first.acquire()
+    assert first.held and not second.held
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="locked"):
+        second.acquire(timeout=0.2)
+    assert time.monotonic() - started >= 0.2 and not second.held
+    with pytest.raises(RuntimeError, match="already holds"):
+        first.acquire()
+    first.release()
+    first.release()  # twice is fine
+    second.acquire()
+    assert second.held
+    second.release()
+    assert path.exists() and path.read_bytes() == b""
+
+
+def test_a_file_lock_waits_for_its_holder_and_a_killed_holder_frees_it(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "work.lock"
+    child = subprocess.Popen(
+        [sys.executable, "-c", FILE_HOLD, str(path)], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert child.stdout is not None and child.stdout.readline().strip() == "held"
+        with pytest.raises(TimeoutError):
+            FileLock(path).acquire(timeout=0.1)
+        child.send_signal(signal.SIGKILL)
+        child.wait(timeout=30)
+        with FileLock(path) as lock:  # the system released it with the process
+            assert lock.held
+    finally:
+        child.kill()
+        child.wait()
+
+
 # The lock file is Studio's own, not whatever `.isd/lock` points at ------------------------
 
 
@@ -234,17 +289,18 @@ def test_a_lock_file_that_is_a_pipe_is_refused_at_once_and_does_not_hang(
     # By the message, so that the check is what refuses it on every system: on macOS a
     # ``flock`` on a pipe fails too, and any ``OSError`` would pass without the check.
     assert isinstance(outcome[0], LockFileRefused)
-    assert "not a regular file" in str(outcome[0])
-    with pytest.raises(LockFileRefused, match="not a regular file"):
+    assert outcome[0].code == "lock_not_a_file"
+    with pytest.raises(LockFileRefused) as refused:
         OwnerLock(folder).acquire()
+    assert refused.value.code == "lock_not_a_file"
 
 
 @pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
 def test_a_lock_file_that_is_a_hard_link_is_refused_and_the_other_name_is_untouched(
     folder: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    """``O_NOFOLLOW`` does not see a hard link: it is the file. A snapshot made with hard
-    links (``rsync --link-dest``) shares ``.isd/lock`` with the original folder, and an
+    """``O_NOFOLLOW`` does not see a hard link: it is the file. A copy of the folder made
+    with hard links, or a tool that links identical files, shares ``.isd/lock``, and an
     agent can link any file of the person's on the same disk."""
     outside = tmp_path_factory.mktemp("elsewhere") / "persons-file.txt"
     outside.write_text("the person's file")
@@ -256,8 +312,9 @@ def test_a_lock_file_that_is_a_hard_link_is_refused_and_the_other_name_is_untouc
     with pytest.raises(LockFileRefused) as refused:
         lock.acquire(port=1)
     message = str(refused.value)
-    assert "other names" in message and "another copy of this folder" in message
-    assert "delete .isd/lock in this folder" in message  # what the person does
+    assert refused.value.code == "lock_shared"  # nobody holds it
+    assert "Delete .isd/lock in this folder, and open it again" in message
+    assert refused.value.shared and refused.value.holder is None
     with pytest.raises(LockFileRefused):
         read_owner(folder)
     assert not lock.held
@@ -268,6 +325,66 @@ def test_a_lock_file_that_is_a_hard_link_is_refused_and_the_other_name_is_untouc
     assert read_owner(folder) is not None
     fresh.release()
     assert outside.read_text() == "the person's file"
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+def test_a_shared_lock_file_that_a_service_holds_names_the_process_and_the_port(
+    folder: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """The text is read through the descriptor that was opened and checked, and only when
+    the lock cannot be taken: the person is told which process to close the project in."""
+    other = tmp_path_factory.mktemp("copy")
+    create_layout(other)
+    child = hold_in_another_process(folder, 4711)
+    try:
+        try:
+            os.link(folder / ".isd" / "lock", other / ".isd" / "lock")
+        except OSError as exc:
+            pytest.skip(f"hard links are not available here: {exc}")
+        before = (folder / ".isd" / "lock").read_bytes()
+        attempts: list[Callable[[], object]] = [
+            lambda: OwnerLock(other).acquire(port=1),
+            lambda: read_owner(other),
+        ]
+        for attempt in attempts:
+            with pytest.raises(LockFileRefused) as refused:
+                attempt()
+            message = str(refused.value)
+            assert refused.value.shared
+            assert refused.value.holder is not None
+            assert (refused.value.holder.pid, refused.value.holder.port) == (
+                child.pid,
+                4711,
+            )
+            assert refused.value.code == "lock_shared_held"
+            assert f"process {child.pid}" in message
+            assert "close the project there, then delete .isd/lock" in message
+        assert (folder / ".isd" / "lock").read_bytes() == before  # nothing written
+        (
+            other / ".isd" / "lock"
+        ).unlink()  # the other name goes: the owner's own folder
+        holder = read_owner(folder)  # is readable again, and it still holds
+        assert holder is not None and holder.pid == child.pid
+    finally:
+        child.kill()
+        child.wait()
+
+
+@pytest.mark.skipif(not hasattr(os, "link"), reason="needs hard links")
+def test_a_shared_lock_file_that_no_one_holds_has_no_holder_whatever_it_says(
+    folder: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """A text in the file is only an owner's while the lock is held: a file that an agent
+    linked, with a process and a port in it, names no one."""
+    outside = tmp_path_factory.mktemp("elsewhere") / "persons-file.json"
+    outside.write_text(json.dumps({"pid": 1, "port": 1}))
+    try:
+        os.link(outside, folder / ".isd" / "lock")
+    except OSError as exc:
+        pytest.skip(f"hard links are not available here: {exc}")
+    with pytest.raises(LockFileRefused) as refused:
+        OwnerLock(folder).acquire(port=1)
+    assert refused.value.holder is None and "process 1" not in str(refused.value)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
@@ -457,3 +574,172 @@ def test_a_junction_where_the_isd_folder_belongs_is_refused_by_the_lock(
         OwnerLock(folder).acquire()
     with pytest.raises(NotADirectoryError, match="link or a file"):
         read_owner(folder)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_forked_child_of_a_file_lock_holder_does_not_keep_the_lock_alive(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "work.lock"
+    script = (
+        "import os, sys, time\n"
+        "from pathlib import Path\n"
+        "from isd_studio.workspace.lock import FileLock\n"
+        "lock = FileLock(Path(sys.argv[1]))\n"
+        "lock.acquire()\n"
+        "child = os.fork()\n"
+        "if child == 0:\n"
+        "    time.sleep(60)\n"
+        "    os._exit(0)\n"
+        "print(child, flush=True)\n"
+        "time.sleep(120)\n"
+    )
+    holder = subprocess.Popen(
+        [sys.executable, "-c", script, str(path)], stdout=subprocess.PIPE, text=True
+    )
+    assert holder.stdout is not None
+    forked = int(holder.stdout.readline())
+    try:
+        with pytest.raises(TimeoutError):  # the holder has it
+            FileLock(path).acquire(timeout=0.1)
+        os.kill(holder.pid, signal.SIGKILL)
+        holder.wait()
+        os.kill(forked, 0)  # the forked child is still running
+        lock = FileLock(path)
+        lock.acquire(timeout=5)  # a copy of the descriptor does not hold it
+        lock.release()
+    finally:
+        try:
+            os.kill(forked, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_forked_child_that_releases_a_file_lock_does_not_touch_a_file_of_its_own(
+    tmp_path: Path,
+) -> None:
+    """As for the owner's lock: the child forgot its copy of the lock with its descriptor, and
+    a ``release()`` that it reaches must not unlock or close what now has that number."""
+    lock = FileLock(tmp_path / "work.lock")
+    lock.acquire()
+    number = lock._descriptor
+    assert number is not None
+    mine = tmp_path / "childs-file.txt"
+    child = os.fork()
+    if child == 0:
+        code = 1
+        try:
+            descriptor = os.open(mine, os.O_RDWR | os.O_CREAT, 0o600)
+            os.dup2(descriptor, number)
+            os.write(number, b"the child's data")
+            lock.release()
+            os.write(number, b" and more")  # the number is still the child's file
+            code = 0
+        finally:
+            os._exit(code)
+    _, status = os.waitpid(child, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
+    assert mine.read_text() == "the child's data and more"
+    assert lock.held
+    with pytest.raises(TimeoutError):  # the parent still has it
+        FileLock(tmp_path / "work.lock").acquire(timeout=0.1)
+    lock.release()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the POSIX lock")
+@pytest.mark.parametrize("code", [errno.ENOTSUP, errno.ENOLCK])
+def test_a_file_lock_on_a_file_system_without_locks_says_so_and_does_not_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    import fcntl
+
+    def refuse(descriptor: int, operation: int) -> None:
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    lock = FileLock(tmp_path / "work.lock")
+    started = time.monotonic()
+    with pytest.raises(LockUnavailable, match=os.strerror(code)):
+        lock.acquire(timeout=30)
+    assert time.monotonic() - started < 5 and not lock.held
+
+
+# A lock file of the data folder is never followed, waited for or taken for a folder -------
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs links")
+def test_a_file_lock_does_not_follow_a_link_and_makes_nothing_at_its_end(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    target = outside / "target"
+    target.write_text("keep", encoding="utf-8")
+    dangling = outside / "not-there"
+    folder = tmp_path / "data" / "migration"
+    folder.mkdir(parents=True)
+    (folder / "a.lock").symlink_to(target)
+    (folder / "b.lock").symlink_to(dangling)
+    for name in ("a.lock", "b.lock"):
+        lock = FileLock(folder / name)
+        with pytest.raises(FileLockRefused) as refused:
+            lock.acquire()
+        assert refused.value.code == "data_lock_is_a_link" and not lock.held
+    assert target.read_text(encoding="utf-8") == "keep"  # not opened, not truncated
+    assert not dangling.exists()  # no file made at the end of a dangling link
+    assert sorted(p.name for p in outside.iterdir()) == ["target"]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_file_lock_on_a_pipe_is_refused_and_does_not_wait(tmp_path: Path) -> None:
+    pipe = tmp_path / "work.lock"
+    os.mkfifo(pipe)
+    started = time.monotonic()
+    with pytest.raises(FileLockRefused) as refused:
+        FileLock(pipe).acquire(timeout=5)
+    assert refused.value.code == "data_lock_not_a_file"
+    assert time.monotonic() - started < 2
+
+
+def test_a_file_lock_where_a_folder_is_says_so(tmp_path: Path) -> None:
+    (tmp_path / "work.lock").mkdir()
+    with pytest.raises(FileLockRefused) as refused:
+        FileLock(tmp_path / "work.lock").acquire()
+    assert refused.value.code == "data_lock_is_a_folder"
+    (tmp_path / "plain").write_text("x", encoding="utf-8")
+    with pytest.raises(FileLockRefused) as refused:
+        FileLock(tmp_path / "plain" / "work.lock").acquire()
+    assert refused.value.code == "data_folder_not_a_folder"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="permissions do not apply to root, and the test is POSIX",
+)
+def test_a_file_lock_in_a_folder_the_account_cannot_write_says_so(
+    tmp_path: Path,
+) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    data.chmod(0o500)
+    try:
+        for path in (data / "work.lock", data / "migration" / "work.lock"):
+            with pytest.raises(FileLockRefused) as refused:
+                FileLock(path).acquire()  # the second would have to make the folder
+            assert refused.value.code == "data_folder_not_writable"
+    finally:
+        data.chmod(0o700)
+    assert list(data.iterdir()) == []
+
+
+def test_a_hard_linked_file_lock_is_still_taken_because_nothing_is_written(
+    tmp_path: Path,
+) -> None:
+    first = tmp_path / "a.lock"
+    first.write_bytes(b"")
+    second = tmp_path / "b.lock"
+    os.link(first, second)
+    with FileLock(second) as lock:
+        assert lock.held
+    assert first.read_bytes() == b""
