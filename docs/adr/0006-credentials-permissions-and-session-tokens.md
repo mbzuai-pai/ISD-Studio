@@ -1,7 +1,7 @@
 # ADR 0006: Credentials, permissions and session tokens
 
-- **Status:** Proposed
-- **Date:** 2026-12-12
+- **Status:** Accepted
+- **Date:** 2026-12-25
 - **Issue:** F02 (#140)
 - **Supersedes:** nine texts of two accepted records, one item each and in the form of `docs/adr/README.md`. Each item says what takes the text's place; what still holds of a text is restated there, and everything not quoted stands.
   - [ADR 0003](0003-workspace-protocol.md), section 5, where the `workspace.view` grant is kept: "It is kept with the session in `agent_sessions` and checked on every call, and a withdrawal takes effect at once on streams already open, which get a new `state` event without those fields." Section 5 below keeps the grant in the data directory. The check on every call still holds; when a withdrawal reaches an open stream is in sections 5 and 8.
