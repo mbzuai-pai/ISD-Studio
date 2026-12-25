@@ -477,6 +477,20 @@ class FakeAdapter:
             )
         s.running.clear()
 
+    def _never_ran(self, s: _Session, request: ApprovalRequest) -> None:
+        """A command still waiting when its turn was stopped, or its session closed."""
+        data: Json = {"status": "declined"}
+        if s.process_ends:
+            data["ended_by"] = "studio"
+        self._emit(
+            s,
+            "command.ended",
+            turn_id=request.turn_id,
+            item_id=request.item_id,
+            data=data,
+            raw=self._marker("command-ended-by-studio") if s.process_ends else None,
+        )
+
     def _emit(
         self,
         s: _Session,
@@ -547,9 +561,11 @@ class FakeAdapter:
         except _Failed as failure:
             status, error = "failed", str(failure)
             self._emit(s, "error", turn_id=turn_id, data={"message": error})
-        for approval_id, (_, future) in s.pending.items():
+        for approval_id, (request, future) in s.pending.items():
             future.cancel()
             self.refused.append(approval_id)
+            if request.kind == "command":
+                self._never_ran(s, request)
         s.pending.clear()
         ended_by_studio = s.process_ends and status == "interrupted"
         if ended_by_studio:
@@ -661,6 +677,16 @@ class FakeAdapter:
             asyncio.get_running_loop().create_future()
         )
         s.pending[request.approval_id] = (request, future)
+        if kind == "command":
+            # a runtime reports the command before it asks about it
+            cwd = str(s.spec.working_directory)
+            self._emit(
+                s,
+                "command.started",
+                turn_id=turn_id,
+                item_id=item_id,
+                data={"command": detail.get("command", title), "cwd": cwd},
+            )
         self._emit(
             s,
             "approval.requested",
@@ -671,5 +697,14 @@ class FakeAdapter:
         self._state(s, "awaiting-approval")
         answer = await future
         self._state(s, "running")
+        if kind == "command":
+            refused = answer.option in ("deny", "deny-and-stop")
+            self._emit(
+                s,
+                "command.ended",
+                turn_id=turn_id,
+                item_id=item_id,
+                data={"status": "declined"} if refused else {"exit_code": 0},
+            )
         if answer.option == "deny-and-stop":
             raise _Stopped

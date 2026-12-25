@@ -21,7 +21,7 @@ import json
 from collections.abc import Callable, Coroutine
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Protocol, TypeVar, get_args
+from typing import Any, Protocol, get_args
 
 import pytest
 from pydantic import SecretStr
@@ -45,8 +45,6 @@ from isd_workspace_protocol import ResourceRef
 
 PROJECT = "isd://6f1e2a40-3c5b-4d7e-8a19-0b2c4d6e8f10/"
 SECRETS = ("contract-session-token", "contract-api-key", "contract-server-secret")
-
-Owner = TypeVar("Owner")
 
 
 class Harness(Protocol):
@@ -76,13 +74,13 @@ class Harness(Protocol):
 
 
 def contract(
-    test: Callable[[Owner, Path], Coroutine[Any, Any, None]],
-) -> Callable[[Owner, Path], None]:
+    test: Callable[..., Coroutine[Any, Any, None]],
+) -> Callable[..., None]:
     """Run an async test body to its end, the way every test of the bridge does."""
 
     @functools.wraps(test)
-    def run(self: Owner, tmp_path: Path) -> None:
-        asyncio.run(test(self, tmp_path))
+    def run(self: Any, tmp_path: Path, **parameters: str) -> None:
+        asyncio.run(test(self, tmp_path, **parameters))
 
     return run
 
@@ -615,6 +613,27 @@ class AdapterContract:
         assert command.data["ended_by"] == "studio"
         assert command.turn_id == turn_id
         assert made_by(command, adapter.provider)
+
+    @contract
+    @pytest.mark.parametrize("how", ["stop", "close"])
+    async def test_a_command_that_never_ran_is_declined(
+        self, tmp_path: Path, how: str
+    ) -> None:
+        # it still waited for the person when its turn was stopped or its session closed
+        harness, adapter, info, stream = await self.open(tmp_path)
+        harness.next_turn_asks("command")
+        await adapter.send(info.session_id, turn("run it"))
+        await stream.kind("approval.requested")
+        (started,) = [e for e in stream.seen if e.kind == "command.started"]
+        if how == "stop":
+            await adapter.interrupt(info.session_id)
+            await stream.kind("turn.ended")
+        await adapter.close(info.session_id)
+        async with asyncio.timeout(5):
+            while not stream.ended:
+                await asyncio.sleep(0.001)
+        (command,) = ends_of(stream, started)
+        assert command.data["status"] == "declined"
 
     @contract
     async def test_a_change_of_network_and_a_close_end_a_command_once(

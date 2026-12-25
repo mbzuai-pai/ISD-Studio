@@ -32,6 +32,7 @@ from isd_agent_bridge.process.commands import (
     GONE,
     UNREADABLE,
     CommandGroup,
+    may_run,
     why_not,
 )
 from isd_agent_bridge.process.runtime import EXIT_GRACE, ProcessError, RuntimeProcess
@@ -165,9 +166,9 @@ class ProcessRegistry:
 
         Each group is ended only if it passes ``commands.why_not``, as at a stop and at a
         restart. The record of one that was ended, or is gone, or whose ID is another
-        process's now, is removed; a group that could not be checked or is alive after
-        the end stays recorded. Nothing is ended on Windows, where the job of each runtime
-        did it.
+        process's now, is removed; a group that is alive after the end, or that was
+        refused and may still be running (``commands.may_run``), stays recorded. Nothing
+        is ended on Windows, where the job of each runtime did it.
         """
         report = GroupsEnded()
         if sys.platform == "win32":
@@ -180,11 +181,10 @@ class ProcessRegistry:
                 else:
                     report.left.append(group)
                     continue
-            elif reason == UNREADABLE:
-                report.skipped.append((group, reason))
-                continue
             elif reason != GONE:
                 report.skipped.append((group, reason))
+                if may_run(reason):
+                    continue
             with contextlib.suppress(ProcessError):
                 self.command_ended(session_id, group.pgid)
         return report

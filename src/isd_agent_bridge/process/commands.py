@@ -39,9 +39,13 @@ from isd_agent_bridge.process import _posix
 CLOCK_SLACK = 2.0
 # The reason that says nothing is left to end, which is not a refusal.
 GONE = "no process is in the group"
-# The refusal that says the check could not be made. A group refused for this reason may
-# still be there and still the one that was recorded, so its record is kept.
+# The refusal that says the check could not be made.
 UNREADABLE = "the process table could not be read"
+# The refusals that say the recorded group is not at that number: it is another process's
+# now, or a number this service never signals. See :func:`may_run`.
+REUSED = "its ID belongs to another process now"
+NOT_OURS = "not a group this service may signal"
+NO_GROUPS = "there are no process groups on Windows"
 
 # What a recorded group is. A command is what the person's agent ran; a helper is a process
 # group that the runtime started for itself below it (an MCP server, say). A record written
@@ -115,9 +119,9 @@ def why_not(group: CommandGroup, *, slack: float = CLOCK_SLACK) -> str | None:
     the process table, which on macOS runs ``ps``, so an async caller runs it in a thread.
     """
     if sys.platform == "win32":
-        return "there are no process groups on Windows"
+        return NO_GROUPS
     if not _posix.may_signal(group.pgid):
-        return "not a group this service may signal"
+        return NOT_OURS
     leader_now = _posix.start_token(group.pgid)
     if leader_now is not None:
         # a process has the group's ID. A group recorded with a leader's token is the
@@ -128,7 +132,7 @@ def why_not(group: CommandGroup, *, slack: float = CLOCK_SLACK) -> str | None:
             return None
         if group.leader is None:
             return "a process has its ID, and no leader was recorded"
-        return "its ID belongs to another process now"
+        return REUSED
     try:
         members = _posix.group_members(group.pgid)
         if not members:
@@ -142,6 +146,16 @@ def why_not(group: CommandGroup, *, slack: float = CLOCK_SLACK) -> str | None:
     return "no member started before the group was recorded"
 
 
+def may_run(reason: str) -> bool:
+    """Whether a group that :func:`why_not` gave ``reason`` for may still be running.
+
+    False where the reason says the recorded group is not there. Any other refusal means
+    that nothing can vouch that it ended (ADR 0005, point 6): it is not ended, its record
+    is kept, and no command is told ended on the strength of it.
+    """
+    return reason not in (GONE, REUSED, NOT_OURS, NO_GROUPS)
+
+
 def is_alive(group: CommandGroup, *, slack: float = CLOCK_SLACK) -> bool | None:
     """Whether ``group`` still has a live member, by the rule of :func:`why_not`.
 
@@ -153,6 +167,6 @@ def is_alive(group: CommandGroup, *, slack: float = CLOCK_SLACK) -> bool | None:
     reason = why_not(group, slack=slack)
     if reason is None:
         return True
-    if reason == UNREADABLE:
+    if may_run(reason):
         return None
     return False

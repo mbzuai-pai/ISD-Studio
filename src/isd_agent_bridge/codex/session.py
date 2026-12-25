@@ -67,7 +67,7 @@ from isd_agent_bridge.process import (
     is_alive,
     own_group,
 )
-from isd_agent_bridge.process.commands import UNREADABLE
+from isd_agent_bridge.process.commands import may_run
 
 log = logging.getLogger(__name__)
 
@@ -251,7 +251,7 @@ class CodexSession:
         self.pending: dict[str, _Pending] = {}
         # by item ID, across turns and processes; and the IDs whose end Studio told
         self._open_commands: dict[str, _OpenCommand] = {}
-        self._ended_by_studio: set[str] = set()
+        self._told_ended: set[str] = set()  # commands whose end the adapter told
         # the groups recorded for this session and what each is (a command or a helper),
         # as the registry holds them: a group stays here until a scan shows no member alive
         self._groups: dict[int, CommandGroup] = {}
@@ -1016,7 +1016,7 @@ class CodexSession:
         turn_id = _turn_of(params) or (tracked.turn_id if tracked else None)
         turn_id = turn_id or self.turn_id
         if type_ == "commandExecution" and method == "item/completed":
-            if item_id in self._ended_by_studio:
+            if item_id in self._told_ended:
                 # its end has been told: one command never ends twice
                 self._provider(method, message, params)
                 return
@@ -1503,6 +1503,9 @@ class CodexSession:
             report = await server.process.stop(grace=grace, command_groups=recorded)
             link.report = report
             await self._after_stop(link, report, recorded)
+        except BaseException:
+            link.stopping = None  # the fault may pass: the next caller stops again
+            raise
         finally:
             if link.ended:  # a stop that failed says of no command that it ended
                 self._settle_end(link)
@@ -1518,35 +1521,50 @@ class CodexSession:
             await asyncio.wait_for(server.closed(), OUTPUT_WAIT + 1.0)
         if not link.ended:
             self._on_end(link)
-        # a group that could not be read may be running: it is left, and stays recorded
-        unread = [p for p, why in report.commands_skipped if why == UNREADABLE]
-        left = [*report.commands_left, *unread]
+        # a group that may be running stays recorded, whatever it was refused for
+        left = [
+            *report.commands_left,
+            *(p for p, why in report.commands_skipped if may_run(why)),
+        ]
         with contextlib.suppress(Exception):
             self.ctx.registry.runtime_ended(self.session_id, commands_left=left)
         self._resync_groups()
         self._settle_end(link, report, recorded)
         self._say_what_was_left(
-            [g for g in recorded if g.pgid in left],
+            [g for g in recorded if g.pgid in report.commands_left],
             [
                 (g, why)
                 for g in recorded
                 for p, why in report.commands_skipped
-                if g.pgid == p and why != UNREADABLE
+                if g.pgid == p
             ],
             "a stop of the Codex process",
+            unconfirmed=[
+                item_id
+                for item_id, command in self._open_commands.items()
+                if command.generation == link.generation
+            ],
         )
 
     def _say_what_was_left(
         self,
         left: list[CommandGroup],
-        refused: list[tuple[CommandGroup, str]],
+        skipped: list[tuple[CommandGroup, str]],
         what: str,
+        *,
+        unconfirmed: list[str] | None = None,
     ) -> None:
         """A notice naming the commands and the helpers that ``what`` did not end.
 
-        A helper (an MCP server, say) left running is not called a command left running.
+        ``left`` were alive after the attempt; ``skipped`` were refused, each with why.
+        ``unconfirmed`` are the items of the commands that are not told ended because of
+        this: which group is whose is not known. A helper (an MCP server, say) left
+        running is not called a command left running.
         """
-        if not left and not refused:
+        doubted = [(g, why) for g, why in skipped if may_run(why)]
+        elsewhere = [g for g, why in skipped if not may_run(why)]
+        left = [*left, *(g for g, _ in doubted)]
+        if not left and not elsewhere:
             return
         commands = [g.pgid for g in left if g.kind == COMMAND]
         helpers = [g.pgid for g in left if g.kind == HELPER]
@@ -1563,9 +1581,11 @@ class CodexSession:
                 f"Codex (an MCP server, say; group{'s' if len(helpers) > 1 else ''} "
                 f"{', '.join(map(str, helpers))}) may still be running"
             )
-        if refused:
+        parts.extend(f"group {g.pgid} was not ended: {why}" for g, why in doubted)
+        if elsewhere:
             parts.append(
-                f"{len(refused)} recorded group{'s were' if len(refused) > 1 else ' was'} "
+                f"{len(elsewhere)} recorded group"
+                f"{'s were' if len(elsewhere) > 1 else ' was'} "
                 "not ended because the number is another process's now"
             )
         self._emit(
@@ -1576,7 +1596,8 @@ class CodexSession:
                 "message": f"After {what}: " + "; ".join(parts) + ".",
                 "commands": commands,
                 "helpers": helpers,
-                "not_ended": [g.pgid for g, _ in refused],
+                "not_ended": [g.pgid for g in elsewhere],
+                "unconfirmed": unconfirmed or [],
             },
         )
 
@@ -1620,8 +1641,10 @@ class CodexSession:
             return
         rc = link.server.process.returncode if link.server else None
         marker = self._marker("output-ended", returncode=rc, planned=link.planned)
-        waiting = {entry.request.item_id for entry in self.pending.values()}
         for approval_id, entry in list(self.pending.items()):
+            item = self.items.get(entry.request.item_id or "")
+            if item is not None:
+                item.refused = True  # it waited for the person: it never ran
             self._drop_pending(approval_id)
             self._resolved_event(entry.request, "runtime", None, marker)
         self.items = {i: it for i, it in self.items.items() if it.completed}
@@ -1629,15 +1652,14 @@ class CodexSession:
             # a stop closed the process and the output ended before Codex reported the
             # turn's end: the adapter reports it, which only it can (ADR 0005, point 7)
             its_own = [g for g in recorded if (g.pgid, g.leader) not in link.earlier]
-            if report is not None and _ended_every_command(report, its_own):
-                self._tell_commands_ended(
-                    [
-                        item_id
-                        for item_id, command in self._open_commands.items()
-                        if command.generation == link.generation
-                    ],
-                    waiting,
-                )
+            mine = [
+                item_id
+                for item_id, command in self._open_commands.items()
+                if command.generation == link.generation
+            ]
+            if report is None or not _ended_every_command(report, its_own):
+                mine = self._never_ran(mine)  # the others may be running
+            self._tell_commands_ended(mine, by_studio=True)
             if self.turn_id is not None:
                 self._end_turn(self.turn_id, "interrupted", None, marker)
             self._turn_over.set()
@@ -1732,45 +1754,56 @@ class CodexSession:
             )
         except Exception:
             log.debug("the groups left by a process could not be ended", exc_info=True)
+            self._tell_commands_ended(
+                self._never_ran(list(self._open_commands)), by_studio=False
+            )
             return
+        survived = ended.left + [g for g, why in ended.skipped if may_run(why)]
         with contextlib.suppress(Exception):
             self.ctx.registry.runtime_ended(
-                self.session_id,
-                commands_left=[g.pgid for g in ended.left]
-                + [g.pgid for g, why in ended.skipped if why == UNREADABLE],
+                self.session_id, commands_left=[g.pgid for g in survived]
             )
         self._resync_groups()
-        survived = ended.left + [g for g, why in ended.skipped if why == UNREADABLE]
-        if not any(g.kind == COMMAND for g in survived):
-            # what is still open ran in a process that had ended, or that left it: the
-            # close has ended it, and no command's group is alive
-            self._tell_commands_ended(list(self._open_commands), set())
+        over = list(self._open_commands)
+        if any(g.kind == COMMAND for g in survived):
+            over = self._never_ran(over)
+        # what is still open ran in a process that had ended, or that left it. Where this
+        # close ended no command's group, the command is over and Studio did not end it
+        self._tell_commands_ended(
+            over, by_studio=any(g.kind == COMMAND for g in ended.ended)
+        )
         self._say_what_was_left(
-            survived,
-            [(g, why) for g, why in ended.skipped if why != UNREADABLE],
+            ended.left,
+            ended.skipped,
             "the close of the session",
+            unconfirmed=list(self._open_commands),
         )
 
-    def _tell_commands_ended(
-        self, item_ids: list[str], waiting: set[str | None]
-    ) -> None:
-        """``command.ended`` for commands that Studio ended by ending their process.
+    def _never_ran(self, item_ids: list[str]) -> list[str]:
+        """Those that were refused, or waited for the person: they have no process group."""
+        return [i for i in item_ids if self._open_commands[i].item.refused]
 
-        One that was refused, or waited for the person, never ran: it is ``declined``.
+    def _tell_commands_ended(self, item_ids: list[str], *, by_studio: bool) -> None:
+        """``command.ended`` for commands whose end Codex did not report.
+
+        ``by_studio`` says that Studio ended them, by ending their process or their group;
+        without it the command is over and Studio claims no part in that. One that never
+        ran is ``declined``.
         """
         for item_id in item_ids:
             command = self._open_commands.pop(item_id)
-            self._ended_by_studio.add(item_id)
-            never_ran = command.item.refused or item_id in waiting
+            self._told_ended.add(item_id)
+            data: Json = {"status": "declined" if command.item.refused else "stopped"}
+            if by_studio:
+                data["ended_by"] = "studio"
             self._emit(
                 "command.ended",
-                raw=self._marker("command-ended-by-studio"),
+                raw=self._marker(
+                    "command-ended-by-studio" if by_studio else "command-over"
+                ),
                 turn_id=command.item.turn_id,
                 item_id=item_id,
-                data={
-                    "status": "declined" if never_ran else "stopped",
-                    "ended_by": "studio",
-                },
+                data=data,
             )
 
 
@@ -1785,7 +1818,7 @@ def _ended_every_command(report: StopReport, its_own: list[CommandGroup]) -> boo
     keeps every command of the process from being reported.
     """
     survived = set(report.commands_left) | {
-        pgid for pgid, why in report.commands_skipped if why == UNREADABLE
+        pgid for pgid, why in report.commands_skipped if may_run(why)
     }
     return not any(g.kind == COMMAND and g.pgid in survived for g in its_own)
 
