@@ -2224,10 +2224,10 @@ def test_when_a_backup_and_the_moved_project_are_both_opened_the_first_one_keeps
     assert later.events == ["copied"] and later.uuid != project.uuid
     assert later.project_id != project.project_id
     assert later.info.copied_from == project.uuid
-    assert {kept.store.rev, later.store.rev} <= {2, 5}  # nothing was lost or changed
-    assert (kept.store.rev, later.store.rev) == (
-        (2, 5) if first == restored else (5, 2)
-    )
+    closed = peek(first)  # ``kept`` was closed, and a closed store is not read
+    assert closed is not None
+    assert {closed.rev, later.store.rev} <= {2, 5}  # nothing was lost or changed
+    assert (closed.rev, later.store.rev) == ((2, 5) if first == restored else (5, 2))
 
 
 def test_a_copy_opened_while_the_original_is_out_of_reach_takes_its_identity(

@@ -459,6 +459,31 @@ def _let_the_file_go(key: object) -> None:
                 os.close(descriptor)
 
 
+def _hold_for_a_read(path: Path) -> tuple[object, int] | None:
+    """The hold of one read connection on the file at ``path`` (:func:`_hold_the_file`), or
+    None where there is no file that can be held: the connection then says what is wrong."""
+    try:
+        return _hold_the_file(path) if path.is_file() else None
+    except OSError:
+        return None
+
+
+@contextmanager
+def _read_through(
+    path: Path, held: tuple[object, int] | None, **how: bool
+) -> Iterator[sqlite3.Connection]:
+    """A connection that only reads (:func:`_read_connection`), closed before the read lets go
+    of ``held``. While a read holds the file, the process's descriptor of it is not closed,
+    whoever else lets go: closing it would drop the lock of this connection, and SQLite would
+    go on counting it as held."""
+    try:
+        with closing(_read_connection(path, **how)) as db:
+            yield db
+    finally:
+        if held is not None:
+            _let_the_file_go(held[0])
+
+
 def _forget_held_files_in_child() -> None:
     """A forked child holds no locks, and another thread may have held this one at the
     fork: it starts with an empty table and a lock of its own."""
@@ -673,7 +698,7 @@ def _inspect(path: Path) -> StoreInfo | None:
             "the other copy."
         )
     try:
-        with closing(_read_connection(path)) as db:
+        with _read_through(path, _hold_for_a_read(path)) as db:
             tables = {
                 row[0]
                 for row in db.execute(
@@ -864,6 +889,7 @@ def _roll_back(path: Path) -> None:
 
     Raises :class:`StoreError` when it cannot be done (a read-only file or folder, a disk
     that is full): the journal stays, and the next owner that can write will roll it back."""
+    held = _hold_for_a_read(path)  # this connection locks the file too
     try:
         with closing(
             sqlite3.connect(
@@ -880,6 +906,9 @@ def _roll_back(path: Path) -> None:
             "next owner that can write finishes it: the project can be opened for writing "
             "once this account can write the file and its folder."
         ) from exc
+    finally:
+        if held is not None:
+            _let_the_file_go(held[0])
     log.warning("Rolled back a write that an owner of %s did not finish", path)
 
 
@@ -930,7 +959,7 @@ def damaged(folder: Path) -> bool:
     pragma = "integrity_check" if _has_a_log(path) else "quick_check"
     for attempt in (1, 2):
         try:
-            with closing(_read_connection(path)) as db:
+            with _read_through(path, _hold_for_a_read(path)) as db:
                 found = [row[0] for row in db.execute(f"PRAGMA {pragma}")]
             return found != ["ok"]
         except sqlite3.DatabaseError as exc:
@@ -1063,13 +1092,11 @@ class ProjectStore:
         self._file: int | None = None
         """The owner's descriptor of the database file, for its own reads of it. It is the
         process's one for that file (:func:`_hold_the_file`), and this store lets go of it
-        after its own last connection and never before (:func:`_read_at`), a read that
-        another thread has under way included."""
+        after its own last connection and never before (:func:`_read_at`)."""
         self._file_key: object = None
         if held is not None:
             self._file_key, self._file = held
-        self._reads = 0  # connections of :meth:`_reading` that are open
-        self._file_is_done = False
+        self._closed = False  # no read starts once it is (:meth:`_reading`)
         self._reads_lock = threading.Lock()
         if db is not None:
             try:
@@ -1258,18 +1285,17 @@ class ProjectStore:
 
     @contextmanager
     def _reading(self) -> Iterator[sqlite3.Connection]:
-        # An owner's log is its own while it has the store open (``needs_content``).
+        """A connection for one read. A read takes its own hold on the file or it is refused:
+        a store that was closed starts no read, and one that is under way at the close
+        finishes. The look and the hold are one step, so no read slips in between."""
         with self._reads_lock:
-            self._reads += 1
-        try:
-            with closing(
-                _read_connection(self.path, needs_content=self._db is not None)
-            ) as db:
-                yield db
-        finally:
-            with self._reads_lock:
-                self._reads -= 1
-                self._close_the_file_if_no_one_reads()
+            if self._closed:
+                raise self._refused("closed")
+            # An owner's log is its own while it has the store open (``needs_content``).
+            needs_content = self._db is not None
+            held = _hold_for_a_read(self.path)
+        with _read_through(self.path, held, needs_content=needs_content) as db:
+            yield db
 
     @contextmanager
     def _snapshot(self) -> Iterator[sqlite3.Connection]:
@@ -1402,14 +1428,9 @@ class ProjectStore:
         )
 
     def _let_go_of_the_file(self) -> None:
-        """Close the owner's own descriptor, after the last connection to the file: now, or
-        by the last read that is under way."""
-        with self._reads_lock:
-            self._file_is_done = True
-            self._close_the_file_if_no_one_reads()
-
-    def _close_the_file_if_no_one_reads(self) -> None:
-        if self._file_is_done and not self._reads and self._file is not None:
+        """Let go of the owner's hold on its file, after its own last connection. A read that
+        is under way has a hold of its own."""
+        if self._file is not None:
             self._file = None
             _let_the_file_go(self._file_key)
 
@@ -1745,7 +1766,8 @@ class ProjectStore:
         alone, and close.
 
         It does not wait for readers: a reader that holds an older snapshot keeps the WAL
-        from being truncated, which is logged, and the next owner's close tries again.
+        from being truncated, which is logged, and the next owner's close tries again. From
+        here on the store starts no read; one that is under way finishes.
 
         A file that was replaced, or overwritten in place, is not the one this WAL belongs
         to, and the WAL must not be written into it, which SQLite does when the last
@@ -1763,6 +1785,8 @@ class ProjectStore:
         because of that: the close looks again, and closes as normal if the file can be read
         and is the owner's.
         """
+        with self._reads_lock:
+            self._closed = True
         with self._lock:
             db = self._db
             if db is None:

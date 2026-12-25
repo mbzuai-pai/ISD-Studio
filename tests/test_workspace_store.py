@@ -3759,3 +3759,183 @@ def test_a_read_that_outlives_its_store_leaves_the_next_owners_lock(
     second.close()
     assert not sqlite_holds_a_lock_on(path)
     assert key not in store_module._HELD_FILES  # and closed with the last of them
+
+
+# A closed store, and the lock (round 5, L1) -----------------------------------------------
+
+ANOTHER_PROGRAM_READS = (
+    "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); "
+    "db.execute('SELECT COUNT(*) FROM revisions').fetchall(); db.close()"
+)
+
+
+@posix_locks
+def test_a_read_asked_of_a_closed_store_costs_the_next_owner_nothing(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller kept a store across its close and read it late, while the project was open
+    again. The read held nothing, so the close of that owner took the descriptor away under
+    it, SQLite went on counting its lock, and the next owner asked the system for none:
+    another program's read then deleted the log, with an acknowledged write in it."""
+    old = ProjectStore.open_owner(folder, lock)
+    commit_one(old)
+    old.close()
+    path = db_path(folder)
+    second = ProjectStore.open_owner(folder, lock)
+    go, inside = threading.Event(), threading.Event()
+    refused: list[StoreReadOnly] = []
+
+    def read_late() -> None:
+        try:
+            old.snapshot()
+        except StoreReadOnly as error:
+            refused.append(error)
+        finally:
+            inside.set()
+
+    thread = threading.Thread(target=read_late)
+    real = store_module._lineage
+
+    def slow(db: sqlite3.Connection) -> str:
+        found = real(db)
+        if threading.current_thread() is thread:
+            inside.set()
+            go.wait(30)
+        return found
+
+    monkeypatch.setattr(store_module, "_lineage", slow)
+    thread.start()
+    assert inside.wait(30)
+    second.close()  # while the late read runs, if it was let start
+    third = ProjectStore.open_owner(folder, lock)
+    go.set()
+    thread.join(30)
+    assert sqlite_holds_a_lock_on(path)
+    with third.change_state() as change:
+        change.put("during", 1)
+        subprocess.run(
+            [sys.executable, "-c", ANOTHER_PROGRAM_READS, str(path)],
+            check=True,
+            timeout=60,
+        )
+    put_a_value(third, 2)
+    assert third.check() is None and the_log(folder).exists()
+    assert "during" in third.snapshot().state
+    assert [error.code for error in refused] == ["closed"]
+    third.close()
+
+
+READS: list[tuple[str, Callable[[ProjectStore], object]]] = [
+    ("snapshot", lambda store: store.snapshot()),
+    ("lineage", lambda store: store.lineage),
+    ("rev", lambda store: store.rev),
+    ("version", lambda store: store.version),
+    ("state_rev", lambda store: store.state_rev),
+    ("revisions", lambda store: store.revisions()),
+    ("command", lambda store: store.command("none")),
+    ("journal_mode", lambda store: store.journal_mode),
+]
+
+
+@pytest.mark.parametrize("whose", ["an_owners", "a_readers"])
+@pytest.mark.parametrize("read", [read for _, read in READS], ids=[n for n, _ in READS])
+def test_a_closed_store_starts_no_read(
+    folder: Path,
+    lock: OwnerLock,
+    whose: str,
+    read: Callable[[ProjectStore], object],
+) -> None:
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    store = owner if whose == "an_owners" else ProjectStore.open_reader(folder)
+    read(store)
+    store.close()
+    with pytest.raises(StoreReadOnly) as refused:
+        read(store)
+    assert refused.value.code == "closed" and "is closed" in str(refused.value)
+    owner.close()
+
+
+@pytest.mark.parametrize("whose", ["an_owners", "a_readers"])
+def test_a_read_that_is_under_way_at_the_close_finishes(
+    folder: Path, lock: OwnerLock, whose: str
+) -> None:
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    store = owner if whose == "an_owners" else ProjectStore.open_reader(folder)
+    with store._snapshot() as db:
+        store.close()
+        assert db.execute("SELECT COUNT(*) FROM revisions").fetchone()[0] == 1
+    owner.close()
+
+
+@posix_locks
+@pytest.mark.parametrize(
+    "what", ["a_readers_read", "a_look_at_the_folder", "a_check_of_the_database"]
+)
+def test_every_read_under_way_holds_the_file(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """A connection that holds nothing has the descriptor closed under it by whoever lets go
+    meanwhile, and the lock SQLite counts for it is gone: the next owner then asks the system
+    for none. A reader's read and a ``peek`` are connections of this process as much as an
+    owner's are."""
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    path = db_path(folder)
+    go, inside = threading.Event(), threading.Event()
+    real = store_module._read_connection
+    late: list[threading.Thread] = []
+
+    def slow(file: Path, *, needs_content: bool = False) -> sqlite3.Connection:
+        db = real(file, needs_content=needs_content)
+        if threading.current_thread() in late:
+            db.execute("BEGIN")
+            db.execute("SELECT COUNT(*) FROM meta").fetchone()
+            inside.set()
+            go.wait(30)
+            db.execute("COMMIT")
+        return db
+
+    reader = ProjectStore.open_reader(folder)
+    looks: dict[str, Callable[[], object]] = {
+        "a_readers_read": lambda: reader.rev,
+        "a_look_at_the_folder": lambda: peek(folder),
+        "a_check_of_the_database": lambda: store_module.damaged(folder),
+    }
+    late.append(threading.Thread(target=looks[what]))
+    monkeypatch.setattr(store_module, "_read_connection", slow)
+    late[0].start()
+    assert inside.wait(30)
+    owner.close()  # lets go while the read is on
+    assert sqlite_holds_a_lock_on(path), "the read's"
+    second = ProjectStore.open_owner(folder, lock)
+    go.set()
+    late[0].join(30)
+    assert sqlite_holds_a_lock_on(path), "the next owner's"
+    second.close()
+    reader.close()
+    assert not sqlite_holds_a_lock_on(path)
+
+
+def test_a_close_cannot_come_between_a_reads_look_and_its_hold(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Were they two steps, a close in between would let a read start on a closed store."""
+    owner = ProjectStore.open_owner(folder, lock)
+    commit_one(owner)
+    real = store_module._hold_for_a_read
+    closer = threading.Thread(target=owner.close)
+    waited: list[bool] = []
+
+    def hold(path: Path) -> tuple[object, int] | None:
+        if not waited:
+            closer.start()
+            closer.join(1)
+            waited.append(closer.is_alive())
+        return real(path)
+
+    monkeypatch.setattr(store_module, "_hold_for_a_read", hold)
+    assert owner.rev == 1
+    closer.join(30)
+    assert waited == [True] and not closer.is_alive()
