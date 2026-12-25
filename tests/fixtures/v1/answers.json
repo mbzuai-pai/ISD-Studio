@@ -1,0 +1,4316 @@
+[
+ {
+  "request": "GET /operations",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "operations": [
+    "atlas.inspect",
+    "bench.compare",
+    "models.apply_probe",
+    "models.embed",
+    "models.predict",
+    "models.train_probe",
+    "runtime.check_device"
+   ]
+  }
+ },
+ {
+  "request": "POST /workspace/projects",
+  "body": {
+   "name": "Example: Predict ncRNA class (<time>)"
+  },
+  "status": 201,
+  "type": "application/json",
+  "answer": {
+   "id": 1,
+   "name": "Example: Predict ncRNA class (<time>)"
+  }
+ },
+ {
+  "request": "POST /workspace/projects/1/datasets",
+  "body": {
+   "filename": "input.fasta",
+   "text": ">1EHZ_1 tRNA-Phe, Saccharomyces cerevisiae; PDB 1EHZ entity 1\nGCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA\n>2ZZN_2 tRNA-Cys, Methanocaldococcus jannaschii; PDB 2ZZN entity 2\nGCCGGGGUAGUCUAGGGGCUAGGCAGCGGACUGCAGAUCCGCCUUACGUGGGUUCAAAUCCCACCCCCGGCUCCA\n>1Y26_1 adenine riboswitch aptamer, Vibrio vulnificus add; PDB 1Y26 entity 1\nCGCUUCAUAUAAUCCUAAUGAUAUGGUUUGGGAGUUUCUACCAAGAGCCUUAAACUCUUGAUUAUGAAGUG\n>4YBB_23 5S rRNA, Escherichia coli K-12; PDB 4YBB entity 23\nUGCCUGGCGGCCGUAGCGCGGUGGUCCCACCUGACCCCAUGCCGAACUCAGAAGUGAAACGCCGUAGCGCCGAUGGUAGUGUGGGGUCUCCCCAUGCGAGAGUAGGGAACUGCCAGGCAU\n>4OJI_1 twister ribozyme; PDB 4OJI entity 1\nCCGCCUAACACUGCCAAUGCCGGUCCCAAGCCCGGAUAAAAGUGGAGGGGGCGG\n>1DRZ_1 hepatitis delta virus genomic ribozyme, engineered U1A-binding loop; PDB 1DRZ entity 1\nGGCCGGCAUGGUCCCAGCCUCCUCGCUGGCGCCGGCUGGGCAACACCAUUGCACUCCGGUGGCGAAUGGGAC\n>1U6B_1 group I intron construct from the Azoarcus pre-tRNA-Ile gene; PDB 1U6B entity 1\nGGCCGUGUGCCUUGCGCCGGGAAACCACGCAAGGGAUGGUGUCAAAUUCGGCGAAACCUAAGCGCCCGCCCGGGCGUAUGGCAACGCCGAGCCAAGCUUCGCAGCCAUUGCACUCCGGCUGCGAUGAAGGUGUAGAGACUAGACGGCACCCACCUAAGGCAAACGCUAUGGUGAAGGCAUAGUCCAGGGAGUGGCGA\n"
+  },
+  "status": 201,
+  "type": "application/json",
+  "answer": {
+   "id": 1,
+   "name": "input.fasta",
+   "source": "input.fasta",
+   "record_count": 7
+  }
+ },
+ {
+  "request": "GET /workspace/projects/1/datasets/1/records?offset=0&limit=1000",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": [
+   {
+    "id": "1EHZ_1",
+    "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA",
+    "target": null,
+    "group": null,
+    "split": null
+   },
+   {
+    "id": "2ZZN_2",
+    "sequence": "GCCGGGGUAGUCUAGGGGCUAGGCAGCGGACUGCAGAUCCGCCUUACGUGGGUUCAAAUCCCACCCCCGGCUCCA",
+    "target": null,
+    "group": null,
+    "split": null
+   },
+   {
+    "id": "1Y26_1",
+    "sequence": "CGCUUCAUAUAAUCCUAAUGAUAUGGUUUGGGAGUUUCUACCAAGAGCCUUAAACUCUUGAUUAUGAAGUG",
+    "target": null,
+    "group": null,
+    "split": null
+   },
+   {
+    "id": "4YBB_23",
+    "sequence": "UGCCUGGCGGCCGUAGCGCGGUGGUCCCACCUGACCCCAUGCCGAACUCAGAAGUGAAACGCCGUAGCGCCGAUGGUAGUGUGGGGUCUCCCCAUGCGAGAGUAGGGAACUGCCAGGCAU",
+    "target": null,
+    "group": null,
+    "split": null
+   },
+   {
+    "id": "4OJI_1",
+    "sequence": "CCGCCUAACACUGCCAAUGCCGGUCCCAAGCCCGGAUAAAAGUGGAGGGGGCGG",
+    "target": null,
+    "group": null,
+    "split": null
+   },
+   {
+    "id": "1DRZ_1",
+    "sequence": "GGCCGGCAUGGUCCCAGCCUCCUCGCUGGCGCCGGCUGGGCAACACCAUUGCACUCCGGUGGCGAAUGGGAC",
+    "target": null,
+    "group": null,
+    "split": null
+   },
+   {
+    "id": "1U6B_1",
+    "sequence": "GGCCGUGUGCCUUGCGCCGGGAAACCACGCAAGGGAUGGUGUCAAAUUCGGCGAAACCUAAGCGCCCGCCCGGGCGUAUGGCAACGCCGAGCCAAGCUUCGCAGCCAUUGCACUCCGGCUGCGAUGAAGGUGUAGAGACUAGACGGCACCCACCUAAGGCAAACGCUAUGGUGAAGGCAUAGUCCAGGGAGUGGCGA",
+    "target": null,
+    "group": null,
+    "split": null
+   }
+  ]
+ },
+ {
+  "request": "POST /jobs",
+  "body": {
+   "operation": "models.predict",
+   "parameters": {
+    "model": "10M-Alpha",
+    "workflow": "rna_classification",
+    "seed": 44,
+    "depth": 12,
+    "records": [
+     {
+      "id": "1EHZ_1",
+      "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA"
+     },
+     {
+      "id": "2ZZN_2",
+      "sequence": "GCCGGGGUAGUCUAGGGGCUAGGCAGCGGACUGCAGAUCCGCCUUACGUGGGUUCAAAUCCCACCCCCGGCUCCA"
+     },
+     {
+      "id": "1Y26_1",
+      "sequence": "CGCUUCAUAUAAUCCUAAUGAUAUGGUUUGGGAGUUUCUACCAAGAGCCUUAAACUCUUGAUUAUGAAGUG"
+     },
+     {
+      "id": "4YBB_23",
+      "sequence": "UGCCUGGCGGCCGUAGCGCGGUGGUCCCACCUGACCCCAUGCCGAACUCAGAAGUGAAACGCCGUAGCGCCGAUGGUAGUGUGGGGUCUCCCCAUGCGAGAGUAGGGAACUGCCAGGCAU"
+     },
+     {
+      "id": "4OJI_1",
+      "sequence": "CCGCCUAACACUGCCAAUGCCGGUCCCAAGCCCGGAUAAAAGUGGAGGGGGCGG"
+     },
+     {
+      "id": "1DRZ_1",
+      "sequence": "GGCCGGCAUGGUCCCAGCCUCCUCGCUGGCGCCGGCUGGGCAACACCAUUGCACUCCGGUGGCGAAUGGGAC"
+     },
+     {
+      "id": "1U6B_1",
+      "sequence": "GGCCGUGUGCCUUGCGCCGGGAAACCACGCAAGGGAUGGUGUCAAAUUCGGCGAAACCUAAGCGCCCGCCCGGGCGUAUGGCAACGCCGAGCCAAGCUUCGCAGCCAUUGCACUCCGGCUGCGAUGAAGGUGUAGAGACUAGACGGCACCCACCUAAGGCAAACGCUAUGGUGAAGGCAUAGUCCAGGGAGUGGCGA"
+     }
+    ]
+   },
+   "project_id": 1,
+   "device": "cpu"
+  },
+  "status": 202,
+  "type": "application/json",
+  "answer": {
+   "id": 1,
+   "project_id": 1,
+   "operation": "models.predict",
+   "device": "cpu",
+   "parameters": {
+    "model": "10M-Alpha",
+    "workflow": "rna_classification",
+    "seed": 44,
+    "depth": 12,
+    "records": [
+     {
+      "id": "1EHZ_1",
+      "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA"
+     },
+     {
+      "id": "2ZZN_2",
+      "sequence": "GCCGGGGUAGUCUAGGGGCUAGGCAGCGGACUGCAGAUCCGCCUUACGUGGGUUCAAAUCCCACCCCCGGCUCCA"
+     },
+     {
+      "id": "1Y26_1",
+      "sequence": "CGCUUCAUAUAAUCCUAAUGAUAUGGUUUGGGAGUUUCUACCAAGAGCCUUAAACUCUUGAUUAUGAAGUG"
+     },
+     {
+      "id": "4YBB_23",
+      "sequence": "UGCCUGGCGGCCGUAGCGCGGUGGUCCCACCUGACCCCAUGCCGAACUCAGAAGUGAAACGCCGUAGCGCCGAUGGUAGUGUGGGGUCUCCCCAUGCGAGAGUAGGGAACUGCCAGGCAU"
+     },
+     {
+      "id": "4OJI_1",
+      "sequence": "CCGCCUAACACUGCCAAUGCCGGUCCCAAGCCCGGAUAAAAGUGGAGGGGGCGG"
+     },
+     {
+      "id": "1DRZ_1",
+      "sequence": "GGCCGGCAUGGUCCCAGCCUCCUCGCUGGCGCCGGCUGGGCAACACCAUUGCACUCCGGUGGCGAAUGGGAC"
+     },
+     {
+      "id": "1U6B_1",
+      "sequence": "GGCCGUGUGCCUUGCGCCGGGAAACCACGCAAGGGAUGGUGUCAAAUUCGGCGAAACCUAAGCGCCCGCCCGGGCGUAUGGCAACGCCGAGCCAAGCUUCGCAGCCAUUGCACUCCGGCUGCGAUGAAGGUGUAGAGACUAGACGGCACCCACCUAAGGCAAACGCUAUGGUGAAGGCAUAGUCCAGGGAGUGGCGA"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "request": "GET /jobs/1",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "id": 1,
+   "project_id": 1,
+   "operation": "models.predict",
+   "device": "cpu",
+   "parameters": {
+    "model": "10M-Alpha",
+    "workflow": "rna_classification",
+    "seed": 44,
+    "depth": 12,
+    "records": [
+     {
+      "id": "1EHZ_1",
+      "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA"
+     },
+     {
+      "id": "2ZZN_2",
+      "sequence": "GCCGGGGUAGUCUAGGGGCUAGGCAGCGGACUGCAGAUCCGCCUUACGUGGGUUCAAAUCCCACCCCCGGCUCCA"
+     },
+     {
+      "id": "1Y26_1",
+      "sequence": "CGCUUCAUAUAAUCCUAAUGAUAUGGUUUGGGAGUUUCUACCAAGAGCCUUAAACUCUUGAUUAUGAAGUG"
+     },
+     {
+      "id": "4YBB_23",
+      "sequence": "UGCCUGGCGGCCGUAGCGCGGUGGUCCCACCUGACCCCAUGCCGAACUCAGAAGUGAAACGCCGUAGCGCCGAUGGUAGUGUGGGGUCUCCCCAUGCGAGAGUAGGGAACUGCCAGGCAU"
+     },
+     {
+      "id": "4OJI_1",
+      "sequence": "CCGCCUAACACUGCCAAUGCCGGUCCCAAGCCCGGAUAAAAGUGGAGGGGGCGG"
+     },
+     {
+      "id": "1DRZ_1",
+      "sequence": "GGCCGGCAUGGUCCCAGCCUCCUCGCUGGCGCCGGCUGGGCAACACCAUUGCACUCCGGUGGCGAAUGGGAC"
+     },
+     {
+      "id": "1U6B_1",
+      "sequence": "GGCCGUGUGCCUUGCGCCGGGAAACCACGCAAGGGAUGGUGUCAAAUUCGGCGAAACCUAAGCGCCCGCCCGGGCGUAUGGCAACGCCGAGCCAAGCUUCGCAGCCAUUGCACUCCGGCUGCGAUGAAGGUGUAGAGACUAGACGGCACCCACCUAAGGCAAACGCUAUGGUGAAGGCAUAGUCCAGGGAGUGGCGA"
+     }
+    ]
+   },
+   "status": "succeeded",
+   "progress": 1.0,
+   "message": "Predictions ready",
+   "result": {
+    "model": "10M-Alpha",
+    "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+    "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+    "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+    "device": "cpu",
+    "device_name": "CPU",
+    "torch": null,
+    "depth": 12,
+    "fixed_depth": null,
+    "records": [
+     {
+      "id": "1EHZ_1",
+      "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA",
+      "output": {
+       "scores": [
+        {
+         "label": "microRNA",
+         "probability": 0.48019098583243947
+        },
+        {
+         "label": "Group II intron",
+         "probability": 0.17541337572635723
+        },
+        {
+         "label": "Leader",
+         "probability": 0.13248273287359846
+        },
+        {
+         "label": "Ribozyme",
+         "probability": 0.13087972994637947
+        },
+        {
+         "label": "Riboswitch",
+         "probability": 0.03923520002964174
+        },
+        {
+         "label": "Y RNA",
+         "probability": 0.02189174285933653
+        },
+        {
+         "label": "tRNA",
+         "probability": 0.008136230011248425
+        },
+        {
+         "label": "H/ACA-box snoRNA",
+         "probability": 0.0041147376975748
+        },
+        {
+         "label": "5S rRNA",
+         "probability": 0.004101491436987833
+        },
+        {
+         "label": "Y RNA-like",
+         "probability": 0.0016079088653113448
+        },
+        {
+         "label": "5.8S rRNA",
+         "probability": 0.0010053248210175766
+        },
+        {
+         "label": "C/D-box snoRNA",
+         "probability": 0.0007348861869986211
+        },
+        {
+         "label": "Group I intron",
+         "probability": 0.00020565371310864934
+        }
+       ]
+      }
+     },
+     {
+      "id": "2ZZN_2",
+      "sequence": "GCCGGGGUAGUCUAGGGGCUAGGCAGCGGACUGCAGAUCCGCCUUACGUGGGUUCAAAUCCCACCCCCGGCUCCA",
+      "output": {
+       "scores": [
+        {
+         "label": "microRNA",
+         "probability": 0.26034193303927633
+        },
+        {
+         "label": "Leader",
+         "probability": 0.2563606700235819
+        },
+        {
+         "label": "Group II intron",
+         "probability": 0.25541686294304033
+        },
+        {
+         "label": "Ribozyme",
+         "probability": 0.15499606561633258
+        },
+        {
+         "label": "Riboswitch",
+         "probability": 0.03174886074407309
+        },
+        {
+         "label": "Y RNA",
+         "probability": 0.014938679688168732
+        },
+        {
+         "label": "5S rRNA",
+         "probability": 0.009455140946286578
+        },
+        {
+         "label": "tRNA",
+         "probability": 0.009284562113491022
+        },
+        {
+         "label": "Y RNA-like",
+         "probability": 0.00395941452088916
+        },
+        {
+         "label": "H/ACA-box snoRNA",
+         "probability": 0.0012981483511901092
+        },
+        {
+         "label": "5.8S rRNA",
+         "probability": 0.0008886791067205615
+        },
+        {
+         "label": "Group I intron",
+         "probability": 0.0007152812036156224
+        },
+        {
+         "label": "C/D-box snoRNA",
+         "probability": 0.0005957017033338239
+        }
+       ]
+      }
+     },
+     {
+      "id": "1Y26_1",
+      "sequence": "CGCUUCAUAUAAUCCUAAUGAUAUGGUUUGGGAGUUUCUACCAAGAGCCUUAAACUCUUGAUUAUGAAGUG",
+      "output": {
+       "scores": [
+        {
+         "label": "Ribozyme",
+         "probability": 0.5239693428081706
+        },
+        {
+         "label": "microRNA",
+         "probability": 0.1566542636219699
+        },
+        {
+         "label": "Group II intron",
+         "probability": 0.14202583044594644
+        },
+        {
+         "label": "Leader",
+         "probability": 0.08061996556720365
+        },
+        {
+         "label": "Riboswitch",
+         "probability": 0.055740800492052156
+        },
+        {
+         "label": "tRNA",
+         "probability": 0.01666682221496663
+        },
+        {
+         "label": "Y RNA",
+         "probability": 0.007780684012274005
+        },
+        {
+         "label": "5S rRNA",
+         "probability": 0.0044281341471971054
+        },
+        {
+         "label": "Y RNA-like",
+         "probability": 0.004279845824352391
+        },
+        {
+         "label": "C/D-box snoRNA",
+         "probability": 0.003981306739601896
+        },
+        {
+         "label": "H/ACA-box snoRNA",
+         "probability": 0.002377378606734593
+        },
+        {
+         "label": "5.8S rRNA",
+         "probability": 0.001328377851962547
+        },
+        {
+         "label": "Group I intron",
+         "probability": 0.00014724766756800511
+        }
+       ]
+      }
+     },
+     {
+      "id": "4YBB_23",
+      "sequence": "UGCCUGGCGGCCGUAGCGCGGUGGUCCCACCUGACCCCAUGCCGAACUCAGAAGUGAAACGCCGUAGCGCCGAUGGUAGUGUGGGGUCUCCCCAUGCGAGAGUAGGGAACUGCCAGGCAU",
+      "output": {
+       "scores": [
+        {
+         "label": "microRNA",
+         "probability": 0.45075022126947556
+        },
+        {
+         "label": "Group II intron",
+         "probability": 0.19370369030414414
+        },
+        {
+         "label": "Leader",
+         "probability": 0.16225736118431375
+        },
+        {
+         "label": "Ribozyme",
+         "probability": 0.1109196372086178
+        },
+        {
+         "label": "Riboswitch",
+         "probability": 0.033984353869991865
+        },
+        {
+         "label": "Y RNA",
+         "probability": 0.027610357606280285
+        },
+        {
+         "label": "tRNA",
+         "probability": 0.008282219893908802
+        },
+        {
+         "label": "5S rRNA",
+         "probability": 0.004645554584077055
+        },
+        {
+         "label": "Y RNA-like",
+         "probability": 0.0031444153976672613
+        },
+        {
+         "label": "H/ACA-box snoRNA",
+         "probability": 0.0015069171274297302
+        },
+        {
+         "label": "C/D-box snoRNA",
+         "probability": 0.001496729691824813
+        },
+        {
+         "label": "5.8S rRNA",
+         "probability": 0.0012765848971002392
+        },
+        {
+         "label": "Group I intron",
+         "probability": 0.0004219569651684112
+        }
+       ]
+      }
+     },
+     {
+      "id": "4OJI_1",
+      "sequence": "CCGCCUAACACUGCCAAUGCCGGUCCCAAGCCCGGAUAAAAGUGGAGGGGGCGG",
+      "output": {
+       "scores": [
+        {
+         "label": "microRNA",
+         "probability": 0.38636839612402624
+        },
+        {
+         "label": "Leader",
+         "probability": 0.334531295688314
+        },
+        {
+         "label": "Group II intron",
+         "probability": 0.1511558425523854
+        },
+        {
+         "label": "Ribozyme",
+         "probability": 0.06035741136273098
+        },
+        {
+         "label": "Riboswitch",
+         "probability": 0.016467946479017424
+        },
+        {
+         "label": "5S rRNA",
+         "probability": 0.014489623246768392
+        },
+        {
+         "label": "Y RNA",
+         "probability": 0.012413712709577765
+        },
+        {
+         "label": "Y RNA-like",
+         "probability": 0.010561054177440925
+        },
+        {
+         "label": "tRNA",
+         "probability": 0.0052322831820491855
+        },
+        {
+         "label": "C/D-box snoRNA",
+         "probability": 0.004456424927123009
+        },
+        {
+         "label": "H/ACA-box snoRNA",
+         "probability": 0.002409242531134603
+        },
+        {
+         "label": "5.8S rRNA",
+         "probability": 0.0012956523392368498
+        },
+        {
+         "label": "Group I intron",
+         "probability": 0.000261114680195298
+        }
+       ]
+      }
+     },
+     {
+      "id": "1DRZ_1",
+      "sequence": "GGCCGGCAUGGUCCCAGCCUCCUCGCUGGCGCCGGCUGGGCAACACCAUUGCACUCCGGUGGCGAAUGGGAC",
+      "output": {
+       "scores": [
+        {
+         "label": "microRNA",
+         "probability": 0.45148986376045364
+        },
+        {
+         "label": "Leader",
+         "probability": 0.19264165471586814
+        },
+        {
+         "label": "Group II intron",
+         "probability": 0.1667229683632985
+        },
+        {
+         "label": "Ribozyme",
+         "probability": 0.102516919143597
+        },
+        {
+         "label": "Riboswitch",
+         "probability": 0.035687212963714125
+        },
+        {
+         "label": "tRNA",
+         "probability": 0.01752664127120735
+        },
+        {
+         "label": "5S rRNA",
+         "probability": 0.014586278667064832
+        },
+        {
+         "label": "Y RNA",
+         "probability": 0.009584750049310042
+        },
+        {
+         "label": "Y RNA-like",
+         "probability": 0.00504926780181644
+        },
+        {
+         "label": "5.8S rRNA",
+         "probability": 0.0018847172143069927
+        },
+        {
+         "label": "H/ACA-box snoRNA",
+         "probability": 0.0008730561768284486
+        },
+        {
+         "label": "Group I intron",
+         "probability": 0.0008056299274704958
+        },
+        {
+         "label": "C/D-box snoRNA",
+         "probability": 0.000631039945063875
+        }
+       ]
+      }
+     },
+     {
+      "id": "1U6B_1",
+      "sequence": "GGCCGUGUGCCUUGCGCCGGGAAACCACGCAAGGGAUGGUGUCAAAUUCGGCGAAACCUAAGCGCCCGCCCGGGCGUAUGGCAACGCCGAGCCAAGCUUCGCAGCCAUUGCACUCCGGCUGCGAUGAAGGUGUAGAGACUAGACGGCACCCACCUAAGGCAAACGCUAUGGUGAAGGCAUAGUCCAGGGAGUGGCGA",
+      "output": {
+       "scores": [
+        {
+         "label": "microRNA",
+         "probability": 0.42185526810219787
+        },
+        {
+         "label": "Leader",
+         "probability": 0.2727660335790635
+        },
+        {
+         "label": "Group II intron",
+         "probability": 0.19218920903637715
+        },
+        {
+         "label": "Ribozyme",
+         "probability": 0.05532904343134809
+        },
+        {
+         "label": "Riboswitch",
+         "probability": 0.018758104364725754
+        },
+        {
+         "label": "Y RNA",
+         "probability": 0.015186667926163076
+        },
+        {
+         "label": "5S rRNA",
+         "probability": 0.009074094172974313
+        },
+        {
+         "label": "tRNA",
+         "probability": 0.00515467010730002
+        },
+        {
+         "label": "Y RNA-like",
+         "probability": 0.003693632414097598
+        },
+        {
+         "label": "C/D-box snoRNA",
+         "probability": 0.002488969286913737
+        },
+        {
+         "label": "H/ACA-box snoRNA",
+         "probability": 0.0018729614605970024
+        },
+        {
+         "label": "5.8S rRNA",
+         "probability": 0.0013336718668384585
+        },
+        {
+         "label": "Group I intron",
+         "probability": 0.00029767425140362936
+        }
+       ]
+      }
+     }
+    ],
+    "workflow": "rna_classification",
+    "head": "10M-Alpha/function/ncrna_class/seed-44",
+    "head_repository": "mbzuai-pai-lab/RiboLoop-Heads",
+    "head_revision": "f3be8025793b921be24a522f036cdd4b0e88faf9",
+    "seed": 44,
+    "precision": "float32",
+    "precision_source": "default",
+    "declared_precision": null,
+    "warnings": []
+   },
+   "error": null
+  }
+ },
+ {
+  "request": "POST /workspace/projects",
+  "body": {
+   "name": "Example: Interpret an SAE feature (<time>)"
+  },
+  "status": 201,
+  "type": "application/json",
+  "answer": {
+   "id": 2,
+   "name": "Example: Interpret an SAE feature (<time>)"
+  }
+ },
+ {
+  "request": "POST /jobs",
+  "body": {
+   "operation": "atlas.inspect",
+   "parameters": {
+    "sae": "RiboLoop-SAE-10M16X-Final",
+    "feature": 6608,
+    "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA",
+    "structure": "(((((((..((((........)))).(((((.......))))).....(((((.......))))))))))))....",
+    "stages": [
+     1,
+     6,
+     12
+    ],
+    "attention_layer": 11,
+    "attention_head": 0
+   },
+   "project_id": 2,
+   "device": "cpu"
+  },
+  "status": 202,
+  "type": "application/json",
+  "answer": {
+   "id": 2,
+   "project_id": 2,
+   "operation": "atlas.inspect",
+   "device": "cpu",
+   "parameters": {
+    "sae": "RiboLoop-SAE-10M16X-Final",
+    "feature": 6608,
+    "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA",
+    "structure": "(((((((..((((........)))).(((((.......))))).....(((((.......))))))))))))....",
+    "stages": [
+     1,
+     6,
+     12
+    ],
+    "attention_layer": 11,
+    "attention_head": 0
+   }
+  }
+ },
+ {
+  "request": "GET /jobs/2",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "id": 2,
+   "project_id": 2,
+   "operation": "atlas.inspect",
+   "device": "cpu",
+   "parameters": {
+    "sae": "RiboLoop-SAE-10M16X-Final",
+    "feature": 6608,
+    "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA",
+    "structure": "(((((((..((((........)))).(((((.......))))).....(((((.......))))))))))))....",
+    "stages": [
+     1,
+     6,
+     12
+    ],
+    "attention_layer": 11,
+    "attention_head": 0
+   },
+   "status": "succeeded",
+   "progress": 1.0,
+   "message": "Linking the measured feature to published evaluation examples",
+   "result": {
+    "activations": {
+     "length": 76,
+     "numbers": 76,
+     "sum": 57.0,
+     "squares": 85.0,
+     "by_place": 2048.0,
+     "first": [
+      1.0,
+      2.0,
+      2.0
+     ]
+    },
+    "attention": {
+     "length": 76,
+     "numbers": 5776,
+     "sum": 76.0,
+     "squares": 5.344015098386093,
+     "by_place": 219526.00000000003,
+     "first": [
+      0.2211992181679292,
+      0.1722701243239658,
+      0.13416410772331283
+     ]
+    },
+    "stages": [
+     {
+      "stage": 1,
+      "values": {
+       "length": 76,
+       "numbers": 76,
+       "sum": 124.60000000000001,
+       "squares": 223.16000000000003,
+       "by_place": 4760.6,
+       "first": [
+        2.1,
+        2.1,
+        2.1
+       ]
+      }
+     },
+     {
+      "stage": 6,
+      "values": {
+       "length": 76,
+       "numbers": 76,
+       "sum": 162.6,
+       "squares": 366.76000000000005,
+       "by_place": 6223.6,
+       "first": [
+        2.6,
+        2.6,
+        2.6
+       ]
+      }
+     },
+     {
+      "stage": 12,
+      "values": {
+       "length": 76,
+       "numbers": 76,
+       "sum": 208.20000000000002,
+       "squares": 589.2400000000001,
+       "by_place": 7979.200000000001,
+       "first": [
+        3.2,
+        3.2,
+        3.2
+       ]
+      }
+     }
+    ],
+    "attention_calls_observed": 12,
+    "backbone_dtype": "test-double",
+    "method": "sae",
+    "sae": "RiboLoop-SAE-10M16X-Final",
+    "sae_revision": "a5e8ac85416e2a18168418c4c8e9246c138b73de",
+    "feature": 6608,
+    "model": "10M-Alpha",
+    "model_revision": "34277cf309f7427a928a642f816e6e9367040cb6",
+    "device": "cpu",
+    "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA",
+    "positions": {
+     "length": 76,
+     "numbers": 76,
+     "sum": 2926.0,
+     "squares": 149226.0,
+     "by_place": 149226.0,
+     "first": [
+      1,
+      2,
+      3
+     ]
+    },
+    "attention_layer": 11,
+    "attention_head": 0,
+    "attention_normalization": "Softmax over all unpadded tokens, then restricted to nucleotide rows and columns.",
+    "stage_metric": "Root mean square of the hidden vector per nucleotide",
+    "base_pairs": {
+     "length": 21,
+     "numbers": 42,
+     "sum": 1571.0,
+     "squares": 81743.0,
+     "by_place": 37734.0,
+     "first": [
+      1,
+      72,
+      2
+     ]
+    },
+    "base_pair_source": "Input dot-bracket annotation",
+    "evidence_expected": 72,
+    "evidence_reports": 0,
+    "evidence_complete": false,
+    "evidence": []
+   },
+   "error": null
+  }
+ },
+ {
+  "request": "POST /workspace/projects",
+  "body": {
+   "name": "Example: Train a GC-content probe (<time>)"
+  },
+  "status": 201,
+  "type": "application/json",
+  "answer": {
+   "id": 3,
+   "name": "Example: Train a GC-content probe (<time>)"
+  }
+ },
+ {
+  "request": "POST /workspace/projects/3/datasets",
+  "body": {
+   "filename": "gc-content.csv",
+   "text": "id,sequence,gc_fraction,split\nsyn-01,AUUUGGUAUUAAUGUCUCUUUUA,0.217391,train\nsyn-02,GAUUAUUUUUUACUACUAUAUAUUUCGCAAGUUCUAUU,0.210526,train\nsyn-03,GUUAGGCACCAUAGCAAAGGAA,0.454545,train\nsyn-04,GGCGGCCGCCAGUGUUGCGCACCG,0.791667,train\nsyn-05,GCGCCCUGGGCCGUCGUCCUUACGCGAGGCG,0.774194,train\nsyn-06,CAGUAGCCGAUCGAAAUUAUGCUUCGUACUG,0.451613,test\nsyn-07,UUGACCGCCCGUUAAGGGAG,0.600000,test\nsyn-08,ACAUUUGUUGUACUUACCUUCAUUUUAAUUCUCAUCA,0.270270,train\nsyn-09,CUUUGAUGUUGGAGAAAACAGUUCUCAA,0.357143,validation\nsyn-10,CCUGAUAUUGAUAGGUUCCA,0.400000,train\nsyn-11,AAAACACGGACACACCGGCGGACG,0.625000,validation\nsyn-12,AUUAUUGAUAGAUGUUUUUAAUAUAUA,0.111111,train\nsyn-13,GCUUACGAUGAAUUACUCUGAUAAAACC,0.357143,train\nsyn-14,AAAAAUAAAUGAAAUAAUGAAAUGAAAUGCUAAUAAAA,0.131579,test\nsyn-15,CGCCCCGGGAGUAGCGCGCCCUGGCGUCCCCAGCC,0.828571,train\nsyn-16,GACCCUCUCGCGCGGUCCUUGCCACGG,0.740741,validation\nsyn-17,GGGAGCACGGACGAUGCCGUACGGC,0.720000,train\nsyn-18,CCGCACCGGGCCGCCCCCCUGGC,0.913043,train\nsyn-19,ACCGUUCCCUCGUGCCCGGCUGGAGAUCAU,0.633333,train\nsyn-20,CGGGGCCGCGCCGGCGCCAGGCGGCGGGCGCGC,0.969697,validation\nsyn-21,AUAAUAAUCAAUAAACUCUACUAUAUUAAAAUUUCAA,0.135135,test\nsyn-22,GCCACCCGCGCCACGGGGUCCCGCGCCCGGCCUC,0.882353,train\nsyn-23,UUGACGGCAAGAGCGGGGGC,0.700000,train\nsyn-24,UAUAAAGGAAAUGAUCGAAAA,0.238095,validation\nsyn-25,UCAGGAGUGGGGUUCCCAACAUGG,0.583333,train\nsyn-26,AAUAAAGUGCGUAUGAUGCAAGAU,0.333333,train\nsyn-27,CGUACGCCGCUCGCUACGCUGCCCGCAUGGGCG,0.757576,test\nsyn-28,GGCAGAUGUAAGCCGGGCCGCGGCCGCGGCC,0.806452,train\nsyn-29,CCGCACGCCCGUCGGCACCCGGGGGCCCGCG,0.903226,test\nsyn-30,AGAUAUUAAUCUUAAUUAUA,0.100000,validation\nsyn-31,UUAAAGUAAAGACUGAUGCCUAUAGAUGC,0.344828,train\nsyn-32,GCUGCCCGGCCGGACGGCCUCCUGGGCGGAGCGGGCCGC,0.871795,train\nsyn-33,UAUAUUAAUUCUCAUCCAAUAAUUAUAUU,0.137931,train\nsyn-34,AUCUGCCUACUGAUUGACAUAU,0.363636,train\nsyn-35,UUCUAUUCGUUAUUAGCUCGCGGUGAUCUUUUACAAAGUG,0.375000,test\nsyn-36,AAUCUUAGCUACAAUAAUAAAAUUUCUU,0.178571,test\nsyn-37,GCCGCCCAGCCCCGGCCCGGGG,0.954545,train\nsyn-38,GACCAAACGUAUUAUUAAAAAUGA,0.250000,train\nsyn-39,CGAUGGUGCGUUGCCGGGGCGGAUUCUAAGUAA,0.575758,train\nsyn-40,CGGCCCUUUAGCACACUCAUCCUGGGCACGGGCGGUCG,0.684211,validation\nsyn-41,CCGACUGUUCUCCCAAGGCCUUCCAGCAGUCCA,0.606061,train\nsyn-42,ACCAAUACUGGAAUCGGUAUCUAAAGCAU,0.379310,train\nsyn-43,GUACUUCACGAUAUAUAUACUUGGCUUUA,0.310345,train\nsyn-44,GAGCUUGUUACAAAUAAGAAUA,0.272727,train\nsyn-45,CAGGGCCCGGGCGGUGCGGGGCGU,0.875000,test\nsyn-46,GGCGGUCCCGGGCCGCGGGGCCCCG,0.960000,test\nsyn-47,GCCAACCCGCUGAGGGUGCCGCGCCGCG,0.821429,train\nsyn-48,CAGAAAACCCCUAAAAGGUGU,0.428571,validation\nsyn-49,CACUUUUUUAGUAUUAAAGUUCAUCAUAUACAAGUUACUU,0.225000,train\nsyn-50,CCGGGCAGGGCCCGCGGUUGUGAGCACCGAGCC,0.787879,validation\nsyn-51,AUUGACACGGUCACACAGUUCUGCCUGCGC,0.566667,train\nsyn-52,CCAGCGCCGCGCCGGGCGGGCCGGGGGAGCCC,0.937500,train\nsyn-53,UCACGGACGGCCGUGCAGGU,0.700000,train\nsyn-54,CCCCCUUUGCGCGCCUUCCGCGCUCGGCUGGCGCG,0.800000,train\nsyn-55,GGGCCAUUGCCCUGUUGGGGGAUCUUGC,0.642857,train\nsyn-56,UAGUCAGCGGCCGCCCGUAC,0.700000,train\nsyn-57,CUUCGGGCCGGCGGCGCGCCGAGGCUG,0.851852,validation\nsyn-58,GUAACUGUUUAUAGAUCUGAUUAUA,0.240000,train\nsyn-59,CUCGGGGACGUCGAGUCCGCACCCCGCCGAGGAGC,0.771429,train\nsyn-60,CAUUUAUACCUCUCUUUACAGAAUCUUAGAACUCAC,0.333333,train\n",
+   "target_column": "gc_fraction",
+   "split_column": "split"
+  },
+  "status": 201,
+  "type": "application/json",
+  "answer": {
+   "id": 2,
+   "name": "gc-content.csv",
+   "source": "gc-content.csv",
+   "record_count": 60
+  }
+ },
+ {
+  "request": "POST /bench/splits",
+  "body": {
+   "project_id": 3,
+   "dataset_id": 2,
+   "strategy": "predefined",
+   "seed": 42
+  },
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "assignments": {
+    "syn-01": "train",
+    "syn-02": "train",
+    "syn-03": "train",
+    "syn-04": "train",
+    "syn-05": "train",
+    "syn-06": "test",
+    "syn-07": "test",
+    "syn-08": "train",
+    "syn-09": "validation",
+    "syn-10": "train",
+    "syn-11": "validation",
+    "syn-12": "train",
+    "syn-13": "train",
+    "syn-14": "test",
+    "syn-15": "train",
+    "syn-16": "validation",
+    "syn-17": "train",
+    "syn-18": "train",
+    "syn-19": "train",
+    "syn-20": "validation",
+    "syn-21": "test",
+    "syn-22": "train",
+    "syn-23": "train",
+    "syn-24": "validation",
+    "syn-25": "train",
+    "syn-26": "train",
+    "syn-27": "test",
+    "syn-28": "train",
+    "syn-29": "test",
+    "syn-30": "validation",
+    "syn-31": "train",
+    "syn-32": "train",
+    "syn-33": "train",
+    "syn-34": "train",
+    "syn-35": "test",
+    "syn-36": "test",
+    "syn-37": "train",
+    "syn-38": "train",
+    "syn-39": "train",
+    "syn-40": "validation",
+    "syn-41": "train",
+    "syn-42": "train",
+    "syn-43": "train",
+    "syn-44": "train",
+    "syn-45": "test",
+    "syn-46": "test",
+    "syn-47": "train",
+    "syn-48": "validation",
+    "syn-49": "train",
+    "syn-50": "validation",
+    "syn-51": "train",
+    "syn-52": "train",
+    "syn-53": "train",
+    "syn-54": "train",
+    "syn-55": "train",
+    "syn-56": "train",
+    "syn-57": "validation",
+    "syn-58": "train",
+    "syn-59": "train",
+    "syn-60": "train"
+   },
+   "counts": {
+    "train": 40,
+    "validation": 10,
+    "test": 10
+   },
+   "strategy": "predefined",
+   "seed": 42,
+   "dataset_fingerprint": "sha256:0860b7c0c8c9710caef734f6ce3054b5c4b3d4549886fd3e2add6bcc1c197d4f",
+   "protocol": "Predefined record assignments; val and valid are read as validation."
+  }
+ },
+ {
+  "request": "POST /jobs",
+  "body": {
+   "operation": "models.train_probe",
+   "parameters": {
+    "name": "GC fraction, linear probe",
+    "model": "10M-Alpha",
+    "depth": 12,
+    "task": "regression",
+    "architecture": "linear",
+    "split": {
+     "strategy": "predefined",
+     "seed": 42
+    },
+    "epochs": 50,
+    "learning_rate": 0.01,
+    "dataset_id": 2
+   },
+   "project_id": 3,
+   "device": "cpu"
+  },
+  "status": 202,
+  "type": "application/json",
+  "answer": {
+   "id": 3,
+   "project_id": 3,
+   "operation": "models.train_probe",
+   "device": "cpu",
+   "parameters": {
+    "name": "GC fraction, linear probe",
+    "model": "10M-Alpha",
+    "depth": 12,
+    "task": "regression",
+    "architecture": "linear",
+    "split": {
+     "strategy": "predefined",
+     "seed": 42
+    },
+    "epochs": 50,
+    "learning_rate": 0.01,
+    "dataset_id": 2
+   }
+  }
+ },
+ {
+  "request": "GET /jobs/3",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "id": 3,
+   "project_id": 3,
+   "operation": "models.train_probe",
+   "device": "cpu",
+   "parameters": {
+    "name": "GC fraction, linear probe",
+    "model": "10M-Alpha",
+    "depth": 12,
+    "task": "regression",
+    "architecture": "linear",
+    "split": {
+     "strategy": "predefined",
+     "seed": 42
+    },
+    "epochs": 50,
+    "learning_rate": 0.01,
+    "dataset_id": 2
+   },
+   "status": "succeeded",
+   "progress": 1.0,
+   "message": "Saving the selected head and configuration",
+   "result": {
+    "best_epoch": 50,
+    "selection_metric": "negative_validation_mse",
+    "history": [],
+    "metrics": {
+     "mae": 0.28289164781668247,
+     "rmse": 0.31203214391522627,
+     "r2": -0.006050838953765236,
+     "spearman": -0.793939393939394
+    },
+    "validation_metrics": {
+     "mae": 0.24332289629318882,
+     "rmse": 0.27115327358997643,
+     "r2": -0.010542875849527622,
+     "spearman": -0.21212121212121213
+    },
+    "calibration_slope": -325.140184173696,
+    "baseline": {
+     "predictor": "training mean target",
+     "value": 0.5448104,
+     "metrics": {
+      "mae": 0.2823904,
+      "rmse": 0.311196265956004,
+      "r2": -0.0006680001611334418,
+      "spearman": null
+     },
+     "validation_metrics": {
+      "mae": 0.24459502,
+      "rmse": 0.2718084785692676,
+      "r2": -0.015432454853359978,
+      "spearman": null
+     }
+    },
+    "warnings": [
+     "On the 10 test records, the saved head is worse than the baseline, which predicts the training mean 0.5448 for every record: RMSE 0.312 against 0.3112."
+    ],
+    "predictions": [
+     {
+      "id": "syn-06",
+      "target": 0.451613,
+      "prediction": 0.552864082344314
+     },
+     {
+      "id": "syn-07",
+      "target": 0.6,
+      "prediction": 0.5525315557570694
+     },
+     {
+      "id": "syn-14",
+      "target": 0.131579,
+      "prediction": 0.5533153532209807
+     },
+     {
+      "id": "syn-21",
+      "target": 0.135135,
+      "prediction": 0.5527272639837009
+     },
+     {
+      "id": "syn-27",
+      "target": 0.757576,
+      "prediction": 0.5524123532613439
+     },
+     {
+      "id": "syn-29",
+      "target": 0.903226,
+      "prediction": 0.5508529616304483
+     },
+     {
+      "id": "syn-35",
+      "target": 0.375,
+      "prediction": 0.5531790467934705
+     },
+     {
+      "id": "syn-36",
+      "target": 0.178571,
+      "prediction": 0.5530861538615859
+     },
+     {
+      "id": "syn-45",
+      "target": 0.875,
+      "prediction": 0.552733040834947
+     },
+     {
+      "id": "syn-46",
+      "target": 0.96,
+      "prediction": 0.5516295105534187
+     }
+    ],
+    "model": "10M-Alpha",
+    "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+    "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+    "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+    "device": "cpu",
+    "device_name": "CPU",
+    "torch": null,
+    "depth": 12,
+    "fixed_depth": null,
+    "level": "sequence",
+    "width": 640,
+    "project_id": 3,
+    "dataset": {
+     "id": 2,
+     "name": "gc-content.csv",
+     "source": "gc-content.csv"
+    },
+    "experiment_id": 1,
+    "artifact_id": 1,
+    "artifact_path": "<data>/artifacts/3/probe-<name>.json",
+    "task": "regression",
+    "architecture": "linear",
+    "classes": [],
+    "split": {
+     "assignments": {
+      "syn-01": "train",
+      "syn-02": "train",
+      "syn-03": "train",
+      "syn-04": "train",
+      "syn-05": "train",
+      "syn-06": "test",
+      "syn-07": "test",
+      "syn-08": "train",
+      "syn-09": "validation",
+      "syn-10": "train",
+      "syn-11": "validation",
+      "syn-12": "train",
+      "syn-13": "train",
+      "syn-14": "test",
+      "syn-15": "train",
+      "syn-16": "validation",
+      "syn-17": "train",
+      "syn-18": "train",
+      "syn-19": "train",
+      "syn-20": "validation",
+      "syn-21": "test",
+      "syn-22": "train",
+      "syn-23": "train",
+      "syn-24": "validation",
+      "syn-25": "train",
+      "syn-26": "train",
+      "syn-27": "test",
+      "syn-28": "train",
+      "syn-29": "test",
+      "syn-30": "validation",
+      "syn-31": "train",
+      "syn-32": "train",
+      "syn-33": "train",
+      "syn-34": "train",
+      "syn-35": "test",
+      "syn-36": "test",
+      "syn-37": "train",
+      "syn-38": "train",
+      "syn-39": "train",
+      "syn-40": "validation",
+      "syn-41": "train",
+      "syn-42": "train",
+      "syn-43": "train",
+      "syn-44": "train",
+      "syn-45": "test",
+      "syn-46": "test",
+      "syn-47": "train",
+      "syn-48": "validation",
+      "syn-49": "train",
+      "syn-50": "validation",
+      "syn-51": "train",
+      "syn-52": "train",
+      "syn-53": "train",
+      "syn-54": "train",
+      "syn-55": "train",
+      "syn-56": "train",
+      "syn-57": "validation",
+      "syn-58": "train",
+      "syn-59": "train",
+      "syn-60": "train"
+     },
+     "counts": {
+      "train": 40,
+      "validation": 10,
+      "test": 10
+     },
+     "strategy": "predefined",
+     "seed": 42,
+     "dataset_fingerprint": "sha256:0860b7c0c8c9710caef734f6ce3054b5c4b3d4549886fd3e2add6bcc1c197d4f",
+     "protocol": "Predefined record assignments; val and valid are read as validation."
+    },
+    "epochs": 50,
+    "learning_rate": 0.01,
+    "hidden_size": 32
+   },
+   "error": null
+  }
+ },
+ {
+  "request": "GET /bench/projects/3/probes/1",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "task": "regression",
+   "architecture": "linear",
+   "classes": [],
+   "input_width": 640,
+   "hidden_size": 32,
+   "y_mean": 0.5448104,
+   "weights": {
+    "scale": [
+     0.01
+    ]
+   },
+   "model": "10M-Alpha",
+   "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+   "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+   "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+   "depth": 12,
+   "fixed_depth": null,
+   "dataset_fingerprint": "sha256:0860b7c0c8c9710caef734f6ce3054b5c4b3d4549886fd3e2add6bcc1c197d4f",
+   "seed": 42,
+   "training": {
+    "dataset": {
+     "id": 2,
+     "name": "gc-content.csv",
+     "source": "gc-content.csv"
+    },
+    "split": {
+     "assignments": {
+      "syn-01": "train",
+      "syn-02": "train",
+      "syn-03": "train",
+      "syn-04": "train",
+      "syn-05": "train",
+      "syn-06": "test",
+      "syn-07": "test",
+      "syn-08": "train",
+      "syn-09": "validation",
+      "syn-10": "train",
+      "syn-11": "validation",
+      "syn-12": "train",
+      "syn-13": "train",
+      "syn-14": "test",
+      "syn-15": "train",
+      "syn-16": "validation",
+      "syn-17": "train",
+      "syn-18": "train",
+      "syn-19": "train",
+      "syn-20": "validation",
+      "syn-21": "test",
+      "syn-22": "train",
+      "syn-23": "train",
+      "syn-24": "validation",
+      "syn-25": "train",
+      "syn-26": "train",
+      "syn-27": "test",
+      "syn-28": "train",
+      "syn-29": "test",
+      "syn-30": "validation",
+      "syn-31": "train",
+      "syn-32": "train",
+      "syn-33": "train",
+      "syn-34": "train",
+      "syn-35": "test",
+      "syn-36": "test",
+      "syn-37": "train",
+      "syn-38": "train",
+      "syn-39": "train",
+      "syn-40": "validation",
+      "syn-41": "train",
+      "syn-42": "train",
+      "syn-43": "train",
+      "syn-44": "train",
+      "syn-45": "test",
+      "syn-46": "test",
+      "syn-47": "train",
+      "syn-48": "validation",
+      "syn-49": "train",
+      "syn-50": "validation",
+      "syn-51": "train",
+      "syn-52": "train",
+      "syn-53": "train",
+      "syn-54": "train",
+      "syn-55": "train",
+      "syn-56": "train",
+      "syn-57": "validation",
+      "syn-58": "train",
+      "syn-59": "train",
+      "syn-60": "train"
+     },
+     "counts": {
+      "train": 40,
+      "validation": 10,
+      "test": 10
+     },
+     "strategy": "predefined",
+     "seed": 42,
+     "dataset_fingerprint": "sha256:0860b7c0c8c9710caef734f6ce3054b5c4b3d4549886fd3e2add6bcc1c197d4f",
+     "protocol": "Predefined record assignments; val and valid are read as validation."
+    },
+    "epochs": 50,
+    "learning_rate": 0.01,
+    "best_epoch": 50,
+    "selection_metric": "negative_validation_mse",
+    "warnings": [
+     "On the 10 test records, the saved head is worse than the baseline, which predicts the training mean 0.5448 for every record: RMSE 0.312 against 0.3112."
+    ]
+   }
+  }
+ },
+ {
+  "request": "GET /workspace/projects/3/datasets/2/records?offset=0&limit=1000",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": [
+   {
+    "id": "syn-01",
+    "sequence": "AUUUGGUAUUAAUGUCUCUUUUA",
+    "target": "0.217391",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-02",
+    "sequence": "GAUUAUUUUUUACUACUAUAUAUUUCGCAAGUUCUAUU",
+    "target": "0.210526",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-03",
+    "sequence": "GUUAGGCACCAUAGCAAAGGAA",
+    "target": "0.454545",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-04",
+    "sequence": "GGCGGCCGCCAGUGUUGCGCACCG",
+    "target": "0.791667",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-05",
+    "sequence": "GCGCCCUGGGCCGUCGUCCUUACGCGAGGCG",
+    "target": "0.774194",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-06",
+    "sequence": "CAGUAGCCGAUCGAAAUUAUGCUUCGUACUG",
+    "target": "0.451613",
+    "group": null,
+    "split": "test"
+   },
+   {
+    "id": "syn-07",
+    "sequence": "UUGACCGCCCGUUAAGGGAG",
+    "target": "0.600000",
+    "group": null,
+    "split": "test"
+   },
+   {
+    "id": "syn-08",
+    "sequence": "ACAUUUGUUGUACUUACCUUCAUUUUAAUUCUCAUCA",
+    "target": "0.270270",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-09",
+    "sequence": "CUUUGAUGUUGGAGAAAACAGUUCUCAA",
+    "target": "0.357143",
+    "group": null,
+    "split": "validation"
+   },
+   {
+    "id": "syn-10",
+    "sequence": "CCUGAUAUUGAUAGGUUCCA",
+    "target": "0.400000",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-11",
+    "sequence": "AAAACACGGACACACCGGCGGACG",
+    "target": "0.625000",
+    "group": null,
+    "split": "validation"
+   },
+   {
+    "id": "syn-12",
+    "sequence": "AUUAUUGAUAGAUGUUUUUAAUAUAUA",
+    "target": "0.111111",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-13",
+    "sequence": "GCUUACGAUGAAUUACUCUGAUAAAACC",
+    "target": "0.357143",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-14",
+    "sequence": "AAAAAUAAAUGAAAUAAUGAAAUGAAAUGCUAAUAAAA",
+    "target": "0.131579",
+    "group": null,
+    "split": "test"
+   },
+   {
+    "id": "syn-15",
+    "sequence": "CGCCCCGGGAGUAGCGCGCCCUGGCGUCCCCAGCC",
+    "target": "0.828571",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-16",
+    "sequence": "GACCCUCUCGCGCGGUCCUUGCCACGG",
+    "target": "0.740741",
+    "group": null,
+    "split": "validation"
+   },
+   {
+    "id": "syn-17",
+    "sequence": "GGGAGCACGGACGAUGCCGUACGGC",
+    "target": "0.720000",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-18",
+    "sequence": "CCGCACCGGGCCGCCCCCCUGGC",
+    "target": "0.913043",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-19",
+    "sequence": "ACCGUUCCCUCGUGCCCGGCUGGAGAUCAU",
+    "target": "0.633333",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-20",
+    "sequence": "CGGGGCCGCGCCGGCGCCAGGCGGCGGGCGCGC",
+    "target": "0.969697",
+    "group": null,
+    "split": "validation"
+   },
+   {
+    "id": "syn-21",
+    "sequence": "AUAAUAAUCAAUAAACUCUACUAUAUUAAAAUUUCAA",
+    "target": "0.135135",
+    "group": null,
+    "split": "test"
+   },
+   {
+    "id": "syn-22",
+    "sequence": "GCCACCCGCGCCACGGGGUCCCGCGCCCGGCCUC",
+    "target": "0.882353",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-23",
+    "sequence": "UUGACGGCAAGAGCGGGGGC",
+    "target": "0.700000",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-24",
+    "sequence": "UAUAAAGGAAAUGAUCGAAAA",
+    "target": "0.238095",
+    "group": null,
+    "split": "validation"
+   },
+   {
+    "id": "syn-25",
+    "sequence": "UCAGGAGUGGGGUUCCCAACAUGG",
+    "target": "0.583333",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-26",
+    "sequence": "AAUAAAGUGCGUAUGAUGCAAGAU",
+    "target": "0.333333",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-27",
+    "sequence": "CGUACGCCGCUCGCUACGCUGCCCGCAUGGGCG",
+    "target": "0.757576",
+    "group": null,
+    "split": "test"
+   },
+   {
+    "id": "syn-28",
+    "sequence": "GGCAGAUGUAAGCCGGGCCGCGGCCGCGGCC",
+    "target": "0.806452",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-29",
+    "sequence": "CCGCACGCCCGUCGGCACCCGGGGGCCCGCG",
+    "target": "0.903226",
+    "group": null,
+    "split": "test"
+   },
+   {
+    "id": "syn-30",
+    "sequence": "AGAUAUUAAUCUUAAUUAUA",
+    "target": "0.100000",
+    "group": null,
+    "split": "validation"
+   },
+   {
+    "id": "syn-31",
+    "sequence": "UUAAAGUAAAGACUGAUGCCUAUAGAUGC",
+    "target": "0.344828",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-32",
+    "sequence": "GCUGCCCGGCCGGACGGCCUCCUGGGCGGAGCGGGCCGC",
+    "target": "0.871795",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-33",
+    "sequence": "UAUAUUAAUUCUCAUCCAAUAAUUAUAUU",
+    "target": "0.137931",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-34",
+    "sequence": "AUCUGCCUACUGAUUGACAUAU",
+    "target": "0.363636",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-35",
+    "sequence": "UUCUAUUCGUUAUUAGCUCGCGGUGAUCUUUUACAAAGUG",
+    "target": "0.375000",
+    "group": null,
+    "split": "test"
+   },
+   {
+    "id": "syn-36",
+    "sequence": "AAUCUUAGCUACAAUAAUAAAAUUUCUU",
+    "target": "0.178571",
+    "group": null,
+    "split": "test"
+   },
+   {
+    "id": "syn-37",
+    "sequence": "GCCGCCCAGCCCCGGCCCGGGG",
+    "target": "0.954545",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-38",
+    "sequence": "GACCAAACGUAUUAUUAAAAAUGA",
+    "target": "0.250000",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-39",
+    "sequence": "CGAUGGUGCGUUGCCGGGGCGGAUUCUAAGUAA",
+    "target": "0.575758",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-40",
+    "sequence": "CGGCCCUUUAGCACACUCAUCCUGGGCACGGGCGGUCG",
+    "target": "0.684211",
+    "group": null,
+    "split": "validation"
+   },
+   {
+    "id": "syn-41",
+    "sequence": "CCGACUGUUCUCCCAAGGCCUUCCAGCAGUCCA",
+    "target": "0.606061",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-42",
+    "sequence": "ACCAAUACUGGAAUCGGUAUCUAAAGCAU",
+    "target": "0.379310",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-43",
+    "sequence": "GUACUUCACGAUAUAUAUACUUGGCUUUA",
+    "target": "0.310345",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-44",
+    "sequence": "GAGCUUGUUACAAAUAAGAAUA",
+    "target": "0.272727",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-45",
+    "sequence": "CAGGGCCCGGGCGGUGCGGGGCGU",
+    "target": "0.875000",
+    "group": null,
+    "split": "test"
+   },
+   {
+    "id": "syn-46",
+    "sequence": "GGCGGUCCCGGGCCGCGGGGCCCCG",
+    "target": "0.960000",
+    "group": null,
+    "split": "test"
+   },
+   {
+    "id": "syn-47",
+    "sequence": "GCCAACCCGCUGAGGGUGCCGCGCCGCG",
+    "target": "0.821429",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-48",
+    "sequence": "CAGAAAACCCCUAAAAGGUGU",
+    "target": "0.428571",
+    "group": null,
+    "split": "validation"
+   },
+   {
+    "id": "syn-49",
+    "sequence": "CACUUUUUUAGUAUUAAAGUUCAUCAUAUACAAGUUACUU",
+    "target": "0.225000",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-50",
+    "sequence": "CCGGGCAGGGCCCGCGGUUGUGAGCACCGAGCC",
+    "target": "0.787879",
+    "group": null,
+    "split": "validation"
+   },
+   {
+    "id": "syn-51",
+    "sequence": "AUUGACACGGUCACACAGUUCUGCCUGCGC",
+    "target": "0.566667",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-52",
+    "sequence": "CCAGCGCCGCGCCGGGCGGGCCGGGGGAGCCC",
+    "target": "0.937500",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-53",
+    "sequence": "UCACGGACGGCCGUGCAGGU",
+    "target": "0.700000",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-54",
+    "sequence": "CCCCCUUUGCGCGCCUUCCGCGCUCGGCUGGCGCG",
+    "target": "0.800000",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-55",
+    "sequence": "GGGCCAUUGCCCUGUUGGGGGAUCUUGC",
+    "target": "0.642857",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-56",
+    "sequence": "UAGUCAGCGGCCGCCCGUAC",
+    "target": "0.700000",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-57",
+    "sequence": "CUUCGGGCCGGCGGCGCGCCGAGGCUG",
+    "target": "0.851852",
+    "group": null,
+    "split": "validation"
+   },
+   {
+    "id": "syn-58",
+    "sequence": "GUAACUGUUUAUAGAUCUGAUUAUA",
+    "target": "0.240000",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-59",
+    "sequence": "CUCGGGGACGUCGAGUCCGCACCCCGCCGAGGAGC",
+    "target": "0.771429",
+    "group": null,
+    "split": "train"
+   },
+   {
+    "id": "syn-60",
+    "sequence": "CAUUUAUACCUCUCUUUACAGAAUCUUAGAACUCAC",
+    "target": "0.333333",
+    "group": null,
+    "split": "train"
+   }
+  ]
+ },
+ {
+  "request": "POST /jobs",
+  "body": {
+   "operation": "models.apply_probe",
+   "parameters": {
+    "artifact_id": 1,
+    "records": [
+     {
+      "id": "syn-06",
+      "sequence": "CAGUAGCCGAUCGAAAUUAUGCUUCGUACUG"
+     },
+     {
+      "id": "syn-07",
+      "sequence": "UUGACCGCCCGUUAAGGGAG"
+     },
+     {
+      "id": "syn-14",
+      "sequence": "AAAAAUAAAUGAAAUAAUGAAAUGAAAUGCUAAUAAAA"
+     },
+     {
+      "id": "syn-21",
+      "sequence": "AUAAUAAUCAAUAAACUCUACUAUAUUAAAAUUUCAA"
+     },
+     {
+      "id": "syn-27",
+      "sequence": "CGUACGCCGCUCGCUACGCUGCCCGCAUGGGCG"
+     },
+     {
+      "id": "syn-29",
+      "sequence": "CCGCACGCCCGUCGGCACCCGGGGGCCCGCG"
+     },
+     {
+      "id": "syn-35",
+      "sequence": "UUCUAUUCGUUAUUAGCUCGCGGUGAUCUUUUACAAAGUG"
+     },
+     {
+      "id": "syn-36",
+      "sequence": "AAUCUUAGCUACAAUAAUAAAAUUUCUU"
+     },
+     {
+      "id": "syn-45",
+      "sequence": "CAGGGCCCGGGCGGUGCGGGGCGU"
+     },
+     {
+      "id": "syn-46",
+      "sequence": "GGCGGUCCCGGGCCGCGGGGCCCCG"
+     }
+    ]
+   },
+   "project_id": 3,
+   "device": "cpu"
+  },
+  "status": 202,
+  "type": "application/json",
+  "answer": {
+   "id": 4,
+   "project_id": 3,
+   "operation": "models.apply_probe",
+   "device": "cpu",
+   "parameters": {
+    "artifact_id": 1,
+    "records": [
+     {
+      "id": "syn-06",
+      "sequence": "CAGUAGCCGAUCGAAAUUAUGCUUCGUACUG"
+     },
+     {
+      "id": "syn-07",
+      "sequence": "UUGACCGCCCGUUAAGGGAG"
+     },
+     {
+      "id": "syn-14",
+      "sequence": "AAAAAUAAAUGAAAUAAUGAAAUGAAAUGCUAAUAAAA"
+     },
+     {
+      "id": "syn-21",
+      "sequence": "AUAAUAAUCAAUAAACUCUACUAUAUUAAAAUUUCAA"
+     },
+     {
+      "id": "syn-27",
+      "sequence": "CGUACGCCGCUCGCUACGCUGCCCGCAUGGGCG"
+     },
+     {
+      "id": "syn-29",
+      "sequence": "CCGCACGCCCGUCGGCACCCGGGGGCCCGCG"
+     },
+     {
+      "id": "syn-35",
+      "sequence": "UUCUAUUCGUUAUUAGCUCGCGGUGAUCUUUUACAAAGUG"
+     },
+     {
+      "id": "syn-36",
+      "sequence": "AAUCUUAGCUACAAUAAUAAAAUUUCUU"
+     },
+     {
+      "id": "syn-45",
+      "sequence": "CAGGGCCCGGGCGGUGCGGGGCGU"
+     },
+     {
+      "id": "syn-46",
+      "sequence": "GGCGGUCCCGGGCCGCGGGGCCCCG"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "request": "GET /jobs/4",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "id": 4,
+   "project_id": 3,
+   "operation": "models.apply_probe",
+   "device": "cpu",
+   "parameters": {
+    "artifact_id": 1,
+    "records": [
+     {
+      "id": "syn-06",
+      "sequence": "CAGUAGCCGAUCGAAAUUAUGCUUCGUACUG"
+     },
+     {
+      "id": "syn-07",
+      "sequence": "UUGACCGCCCGUUAAGGGAG"
+     },
+     {
+      "id": "syn-14",
+      "sequence": "AAAAAUAAAUGAAAUAAUGAAAUGAAAUGCUAAUAAAA"
+     },
+     {
+      "id": "syn-21",
+      "sequence": "AUAAUAAUCAAUAAACUCUACUAUAUUAAAAUUUCAA"
+     },
+     {
+      "id": "syn-27",
+      "sequence": "CGUACGCCGCUCGCUACGCUGCCCGCAUGGGCG"
+     },
+     {
+      "id": "syn-29",
+      "sequence": "CCGCACGCCCGUCGGCACCCGGGGGCCCGCG"
+     },
+     {
+      "id": "syn-35",
+      "sequence": "UUCUAUUCGUUAUUAGCUCGCGGUGAUCUUUUACAAAGUG"
+     },
+     {
+      "id": "syn-36",
+      "sequence": "AAUCUUAGCUACAAUAAUAAAAUUUCUU"
+     },
+     {
+      "id": "syn-45",
+      "sequence": "CAGGGCCCGGGCGGUGCGGGGCGU"
+     },
+     {
+      "id": "syn-46",
+      "sequence": "GGCGGUCCCGGGCCGCGGGGCCCCG"
+     }
+    ]
+   },
+   "status": "succeeded",
+   "progress": 1.0,
+   "message": "Applying the saved head",
+   "result": {
+    "model": "10M-Alpha",
+    "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+    "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+    "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+    "device": "cpu",
+    "device_name": "CPU",
+    "torch": null,
+    "depth": 12,
+    "fixed_depth": null,
+    "level": "sequence",
+    "width": 640,
+    "artifact_id": 1,
+    "task": "regression",
+    "predictions": [
+     {
+      "id": "syn-06",
+      "prediction": 0.552864082344314
+     },
+     {
+      "id": "syn-07",
+      "prediction": 0.5525315557570694
+     },
+     {
+      "id": "syn-14",
+      "prediction": 0.5533153532209807
+     },
+     {
+      "id": "syn-21",
+      "prediction": 0.5527272639837009
+     },
+     {
+      "id": "syn-27",
+      "prediction": 0.5524123532613439
+     },
+     {
+      "id": "syn-29",
+      "prediction": 0.5508529616304483
+     },
+     {
+      "id": "syn-35",
+      "prediction": 0.5531790467934705
+     },
+     {
+      "id": "syn-36",
+      "prediction": 0.5530861538615859
+     },
+     {
+      "id": "syn-45",
+      "prediction": 0.552733040834947
+     },
+     {
+      "id": "syn-46",
+      "prediction": 0.5516295105534187
+     }
+    ]
+   },
+   "error": null
+  }
+ },
+ {
+  "request": "GET /models",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "models": [
+    {
+     "id": "10M-Alpha",
+     "source": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+     "revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "cached_revisions": [
+      "34277cf309f7427a928a642f816e6e9367040cb6",
+      "f45fbee7d60a139f7f0a608054e63feb89fb1727"
+     ],
+     "width": 640,
+     "max_length": 1022,
+     "head_depth": 12,
+     "fixed_depth": null,
+     "capabilities": [
+      "embed",
+      "predict"
+     ],
+     "download_command": "<python> -m isd_studio.runtime --model-resources download 10M-Alpha f45fbee7d60a139f7f0a608054e63feb89fb1727",
+     "update_command": "<python> -m isd_studio.runtime --model-resources update 10M-Alpha",
+     "remove_command": "<python> -m isd_studio.runtime --model-resources remove 10M-Alpha f45fbee7d60a139f7f0a608054e63feb89fb1727",
+     "select_commands": {
+      "34277cf309f7427a928a642f816e6e9367040cb6": "<python> -m isd_studio.runtime --model-resources select 10M-Alpha 34277cf309f7427a928a642f816e6e9367040cb6",
+      "f45fbee7d60a139f7f0a608054e63feb89fb1727": "<python> -m isd_studio.runtime --model-resources select 10M-Alpha f45fbee7d60a139f7f0a608054e63feb89fb1727"
+     }
+    },
+    {
+     "id": "100M-Alpha",
+     "source": "mbzuai-pai-lab/RiboLoop-FM-100M-Alpha-Base",
+     "revision": "13b57da1fc144cac0a1378e4d09f7d61dd7cfded",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "cached_revisions": [
+      "13b57da1fc144cac0a1378e4d09f7d61dd7cfded",
+      "a7371b39f444dce996940801c5fc9c5b0658c8ce"
+     ],
+     "width": 2048,
+     "max_length": 1022,
+     "head_depth": 12,
+     "fixed_depth": null,
+     "capabilities": [
+      "embed",
+      "predict"
+     ],
+     "download_command": "<python> -m isd_studio.runtime --model-resources download 100M-Alpha 13b57da1fc144cac0a1378e4d09f7d61dd7cfded",
+     "update_command": "<python> -m isd_studio.runtime --model-resources update 100M-Alpha",
+     "remove_command": "<python> -m isd_studio.runtime --model-resources remove 100M-Alpha 13b57da1fc144cac0a1378e4d09f7d61dd7cfded",
+     "select_commands": {
+      "13b57da1fc144cac0a1378e4d09f7d61dd7cfded": "<python> -m isd_studio.runtime --model-resources select 100M-Alpha 13b57da1fc144cac0a1378e4d09f7d61dd7cfded",
+      "a7371b39f444dce996940801c5fc9c5b0658c8ce": "<python> -m isd_studio.runtime --model-resources select 100M-Alpha a7371b39f444dce996940801c5fc9c5b0658c8ce"
+     }
+    },
+    {
+     "id": "33M-Beta",
+     "source": "mbzuai-pai-lab/RiboLoop-FM-33M-Beta-Base",
+     "revision": "a4e727bff425fd6c2836abd06cbeaf781cf94ee6",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "cached_revisions": [
+      "027c95a26ab0c7f5b9433fb18f8b841288f2a1c5",
+      "a4e727bff425fd6c2836abd06cbeaf781cf94ee6"
+     ],
+     "width": 768,
+     "max_length": 1022,
+     "head_depth": null,
+     "fixed_depth": 5,
+     "capabilities": [
+      "embed",
+      "predict"
+     ],
+     "download_command": "<python> -m isd_studio.runtime --model-resources download 33M-Beta a4e727bff425fd6c2836abd06cbeaf781cf94ee6",
+     "update_command": "<python> -m isd_studio.runtime --model-resources update 33M-Beta",
+     "remove_command": "<python> -m isd_studio.runtime --model-resources remove 33M-Beta a4e727bff425fd6c2836abd06cbeaf781cf94ee6",
+     "select_commands": {
+      "027c95a26ab0c7f5b9433fb18f8b841288f2a1c5": "<python> -m isd_studio.runtime --model-resources select 33M-Beta 027c95a26ab0c7f5b9433fb18f8b841288f2a1c5",
+      "a4e727bff425fd6c2836abd06cbeaf781cf94ee6": "<python> -m isd_studio.runtime --model-resources select 33M-Beta a4e727bff425fd6c2836abd06cbeaf781cf94ee6"
+     }
+    },
+    {
+     "id": "160M-Beta",
+     "source": "mbzuai-pai-lab/RiboLoop-FM-160M-Beta-Base",
+     "revision": "9fcbc7d73045f4f7045227b245ae198da0da2a30",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "cached_revisions": [
+      "8f1f8d933296b04e9afc5404c5b99483b61fe2ec",
+      "9fcbc7d73045f4f7045227b245ae198da0da2a30"
+     ],
+     "width": 1280,
+     "max_length": 1022,
+     "head_depth": null,
+     "fixed_depth": 5,
+     "capabilities": [
+      "embed",
+      "predict"
+     ],
+     "download_command": "<python> -m isd_studio.runtime --model-resources download 160M-Beta 9fcbc7d73045f4f7045227b245ae198da0da2a30",
+     "update_command": "<python> -m isd_studio.runtime --model-resources update 160M-Beta",
+     "remove_command": "<python> -m isd_studio.runtime --model-resources remove 160M-Beta 9fcbc7d73045f4f7045227b245ae198da0da2a30",
+     "select_commands": {
+      "8f1f8d933296b04e9afc5404c5b99483b61fe2ec": "<python> -m isd_studio.runtime --model-resources select 160M-Beta 8f1f8d933296b04e9afc5404c5b99483b61fe2ec",
+      "9fcbc7d73045f4f7045227b245ae198da0da2a30": "<python> -m isd_studio.runtime --model-resources select 160M-Beta 9fcbc7d73045f4f7045227b245ae198da0da2a30"
+     }
+    }
+   ],
+   "catalog": {
+    "ready": false,
+    "count": 0,
+    "expected_count": 1300,
+    "source": "mbzuai-pai-lab/RiboLoop-Heads",
+    "revision": "f3be8025793b921be24a522f036cdd4b0e88faf9",
+    "license": "CC-BY-NC-4.0",
+    "setup_command": "<python> -m isd_studio.runtime --model-resources catalog"
+   }
+  }
+ },
+ {
+  "request": "GET /models/heads?model=10M-Alpha&limit=3",
+  "body": null,
+  "status": 409,
+  "type": "application/json",
+  "answer": {
+   "detail": "The head catalog is not downloaded. Copy the command under Download the head catalog on the Predict page in the desktop app, or in a terminal run `<python> -m isd_studio.runtime --model-resources catalog`."
+  }
+ },
+ {
+  "request": "GET /models/workflows?model=10M-Alpha",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "workflows": [
+    {
+     "id": "rna_classification",
+     "task": "function/ncrna_class",
+     "model": "10M-Alpha",
+     "seed": 44,
+     "available_seeds": [
+      42,
+      43,
+      44,
+      45,
+      46
+     ],
+     "min_length": 1,
+     "max_length": 1022,
+     "depth": 12,
+     "fixed_depth": null,
+     "head_path": "10M-Alpha/function/ncrna_class/seed-44",
+     "ready": true,
+     "declared_precision": null,
+     "setup_command": null
+    },
+    {
+     "id": "secondary_structure",
+     "task": "structure/bprna",
+     "model": "10M-Alpha",
+     "seed": 44,
+     "available_seeds": [
+      42,
+      43,
+      44,
+      45,
+      46
+     ],
+     "min_length": 1,
+     "max_length": 499,
+     "depth": 12,
+     "fixed_depth": null,
+     "head_path": "10M-Alpha/structure/bprna/seed-44",
+     "ready": false,
+     "declared_precision": null,
+     "setup_command": "<python> -m isd_studio.runtime --model-resources head 10M-Alpha/structure/bprna/seed-44"
+    },
+    {
+     "id": "mutation_effect",
+     "task": null,
+     "model": "10M-Alpha",
+     "seed": null,
+     "available_seeds": [],
+     "min_length": 1,
+     "max_length": 1022,
+     "depth": 12,
+     "fixed_depth": null,
+     "head_path": null,
+     "ready": true,
+     "declared_precision": null,
+     "setup_command": null
+    },
+    {
+     "id": "rna_protein_binding",
+     "task": "interaction/rbp/PUM2_K562",
+     "model": "10M-Alpha",
+     "seed": 44,
+     "available_seeds": [
+      42,
+      43,
+      44,
+      45,
+      46
+     ],
+     "min_length": 100,
+     "max_length": 100,
+     "depth": 12,
+     "fixed_depth": null,
+     "head_path": "10M-Alpha/interaction/rbp/PUM2_K562/seed-44",
+     "ready": false,
+     "declared_precision": null,
+     "setup_command": "<python> -m isd_studio.runtime --model-resources head 10M-Alpha/interaction/rbp/PUM2_K562/seed-44"
+    },
+    {
+     "id": "molecular_interface",
+     "task": "interaction/interface",
+     "model": "10M-Alpha",
+     "seed": 0,
+     "available_seeds": [
+      0,
+      1,
+      2,
+      3,
+      4
+     ],
+     "min_length": 1,
+     "max_length": 1022,
+     "depth": 12,
+     "fixed_depth": null,
+     "head_path": "10M-Alpha/interaction/interface",
+     "ready": false,
+     "declared_precision": null,
+     "setup_command": "<python> -m isd_studio.runtime --model-resources head 10M-Alpha/interaction/interface"
+    }
+   ]
+  }
+ },
+ {
+  "request": "GET /atlas",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "methods": [
+    "sae"
+   ],
+   "saes": [
+    {
+     "id": "RiboLoop-SAE-100M16X-Final",
+     "model": "100M-Alpha",
+     "stage": "Final",
+     "revision": "9b6365563fcfb4bbd190bb7ced7cfaa77e3ef46b",
+     "backbone_revision": "a7371b39f444dce996940801c5fc9c5b0658c8ce",
+     "feature_count": 32768,
+     "attention_calls": 12,
+     "attention_heads": 32,
+     "stages": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+     ],
+     "source": "https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-100M16X-Final/tree/9b6365563fcfb4bbd190bb7ced7cfaa77e3ef46b",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "evidence_expected": 72,
+     "evidence_reports": 0,
+     "evidence_complete": false,
+     "setup_command": "<python> -m isd_studio.runtime --atlas-resources install RiboLoop-SAE-100M16X-Final"
+    },
+    {
+     "id": "RiboLoop-SAE-10M16X-Final",
+     "model": "10M-Alpha",
+     "stage": "Final",
+     "revision": "a5e8ac85416e2a18168418c4c8e9246c138b73de",
+     "backbone_revision": "34277cf309f7427a928a642f816e6e9367040cb6",
+     "feature_count": 10240,
+     "attention_calls": 12,
+     "attention_heads": 20,
+     "stages": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+     ],
+     "source": "https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-10M16X-Final/tree/a5e8ac85416e2a18168418c4c8e9246c138b73de",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "evidence_expected": 72,
+     "evidence_reports": 0,
+     "evidence_complete": false,
+     "setup_command": "<python> -m isd_studio.runtime --atlas-resources install RiboLoop-SAE-10M16X-Final"
+    },
+    {
+     "id": "RiboLoop-SAE-160M16X-Coda",
+     "model": "160M-Beta",
+     "stage": "Coda",
+     "revision": "f2ed0c33948b6cca4f038702068e6fba89f359a9",
+     "backbone_revision": "8f1f8d933296b04e9afc5404c5b99483b61fe2ec",
+     "feature_count": 20480,
+     "attention_calls": 32,
+     "attention_heads": 20,
+     "stages": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "source": "https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-Coda/tree/f2ed0c33948b6cca4f038702068e6fba89f359a9",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "evidence_expected": 72,
+     "evidence_reports": 0,
+     "evidence_complete": false,
+     "setup_command": "<python> -m isd_studio.runtime --atlas-resources install RiboLoop-SAE-160M16X-Coda"
+    },
+    {
+     "id": "RiboLoop-SAE-160M16X-Prelude",
+     "model": "160M-Beta",
+     "stage": "Prelude",
+     "revision": "29f3959af88987545c68f59769d955c13a24a17e",
+     "backbone_revision": "8f1f8d933296b04e9afc5404c5b99483b61fe2ec",
+     "feature_count": 20480,
+     "attention_calls": 32,
+     "attention_heads": 20,
+     "stages": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "source": "https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-Prelude/tree/29f3959af88987545c68f59769d955c13a24a17e",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "evidence_expected": 72,
+     "evidence_reports": 0,
+     "evidence_complete": false,
+     "setup_command": "<python> -m isd_studio.runtime --atlas-resources install RiboLoop-SAE-160M16X-Prelude"
+    },
+    {
+     "id": "RiboLoop-SAE-160M16X-T1",
+     "model": "160M-Beta",
+     "stage": "T1",
+     "revision": "5e7cbd59069b699e5e3c1ab36b3f7745c210477b",
+     "backbone_revision": "8f1f8d933296b04e9afc5404c5b99483b61fe2ec",
+     "feature_count": 20480,
+     "attention_calls": 32,
+     "attention_heads": 20,
+     "stages": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "source": "https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-T1/tree/5e7cbd59069b699e5e3c1ab36b3f7745c210477b",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "evidence_expected": 72,
+     "evidence_reports": 0,
+     "evidence_complete": false,
+     "setup_command": "<python> -m isd_studio.runtime --atlas-resources install RiboLoop-SAE-160M16X-T1"
+    },
+    {
+     "id": "RiboLoop-SAE-160M16X-T2",
+     "model": "160M-Beta",
+     "stage": "T2",
+     "revision": "118a5506426fbc0642c4d001f43f6d1d9ba3b4fd",
+     "backbone_revision": "8f1f8d933296b04e9afc5404c5b99483b61fe2ec",
+     "feature_count": 20480,
+     "attention_calls": 32,
+     "attention_heads": 20,
+     "stages": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "source": "https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-T2/tree/118a5506426fbc0642c4d001f43f6d1d9ba3b4fd",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "evidence_expected": 72,
+     "evidence_reports": 0,
+     "evidence_complete": false,
+     "setup_command": "<python> -m isd_studio.runtime --atlas-resources install RiboLoop-SAE-160M16X-T2"
+    },
+    {
+     "id": "RiboLoop-SAE-160M16X-T3",
+     "model": "160M-Beta",
+     "stage": "T3",
+     "revision": "a3a321d0d5dcf7c0ffcb4014d07933ecebcc6272",
+     "backbone_revision": "8f1f8d933296b04e9afc5404c5b99483b61fe2ec",
+     "feature_count": 20480,
+     "attention_calls": 32,
+     "attention_heads": 20,
+     "stages": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "source": "https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-T3/tree/a3a321d0d5dcf7c0ffcb4014d07933ecebcc6272",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "evidence_expected": 72,
+     "evidence_reports": 0,
+     "evidence_complete": false,
+     "setup_command": "<python> -m isd_studio.runtime --atlas-resources install RiboLoop-SAE-160M16X-T3"
+    },
+    {
+     "id": "RiboLoop-SAE-160M16X-T4",
+     "model": "160M-Beta",
+     "stage": "T4",
+     "revision": "ea55c6f3838afb1e4bf4d10d3c2a508de9f78bcd",
+     "backbone_revision": "8f1f8d933296b04e9afc5404c5b99483b61fe2ec",
+     "feature_count": 20480,
+     "attention_calls": 32,
+     "attention_heads": 20,
+     "stages": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "source": "https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-T4/tree/ea55c6f3838afb1e4bf4d10d3c2a508de9f78bcd",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "evidence_expected": 72,
+     "evidence_reports": 0,
+     "evidence_complete": false,
+     "setup_command": "<python> -m isd_studio.runtime --atlas-resources install RiboLoop-SAE-160M16X-T4"
+    },
+    {
+     "id": "RiboLoop-SAE-160M16X-T5",
+     "model": "160M-Beta",
+     "stage": "T5",
+     "revision": "ffffe7f81403a12d5c0fc22f633faefe9f2f1484",
+     "backbone_revision": "8f1f8d933296b04e9afc5404c5b99483b61fe2ec",
+     "feature_count": 20480,
+     "attention_calls": 32,
+     "attention_heads": 20,
+     "stages": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "source": "https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-160M16X-T5/tree/ffffe7f81403a12d5c0fc22f633faefe9f2f1484",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "evidence_expected": 72,
+     "evidence_reports": 0,
+     "evidence_complete": false,
+     "setup_command": "<python> -m isd_studio.runtime --atlas-resources install RiboLoop-SAE-160M16X-T5"
+    },
+    {
+     "id": "RiboLoop-SAE-33M16X-Coda",
+     "model": "33M-Beta",
+     "stage": "Coda",
+     "revision": "436fde4d08de02762224f158dc2b122091a430b1",
+     "backbone_revision": "027c95a26ab0c7f5b9433fb18f8b841288f2a1c5",
+     "feature_count": 12288,
+     "attention_calls": 12,
+     "attention_heads": 12,
+     "stages": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "source": "https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-33M16X-Coda/tree/436fde4d08de02762224f158dc2b122091a430b1",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "evidence_expected": 72,
+     "evidence_reports": 0,
+     "evidence_complete": false,
+     "setup_command": "<python> -m isd_studio.runtime --atlas-resources install RiboLoop-SAE-33M16X-Coda"
+    },
+    {
+     "id": "RiboLoop-SAE-33M16X-T5",
+     "model": "33M-Beta",
+     "stage": "T5",
+     "revision": "8fcb3cf90a227a00f389f6ae8e6466ff86cb6549",
+     "backbone_revision": "027c95a26ab0c7f5b9433fb18f8b841288f2a1c5",
+     "feature_count": 12288,
+     "attention_calls": 12,
+     "attention_heads": 12,
+     "stages": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "source": "https://huggingface.co/mbzuai-pai-lab/RiboLoop-SAE-33M16X-T5/tree/8fcb3cf90a227a00f389f6ae8e6466ff86cb6549",
+     "license": "CC-BY-NC-4.0",
+     "ready": true,
+     "evidence_expected": 72,
+     "evidence_reports": 0,
+     "evidence_complete": false,
+     "setup_command": "<python> -m isd_studio.runtime --atlas-resources install RiboLoop-SAE-33M16X-T5"
+    }
+   ],
+   "concepts": [],
+   "catalog_setup_command": "<python> -m isd_studio.runtime --atlas-resources catalog"
+  }
+ },
+ {
+  "request": "GET /atlas/features?sae=RiboLoop-SAE-10M16X-Final&limit=3",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "evidence_expected": 72,
+   "evidence_reports": 0,
+   "evidence_complete": false,
+   "total": 10240,
+   "features": [
+    {
+     "index": 0,
+     "concepts": []
+    },
+    {
+     "index": 1,
+     "concepts": []
+    },
+    {
+     "index": 2,
+     "concepts": []
+    }
+   ]
+  }
+ },
+ {
+  "request": "POST /jobs",
+  "body": {
+   "operation": "models.embed",
+   "parameters": {
+    "model": "10M-Alpha",
+    "records": [
+     {
+      "id": "tRNA",
+      "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGC"
+     }
+    ],
+    "level": "both"
+   },
+   "project_id": 3,
+   "device": "cpu"
+  },
+  "status": 202,
+  "type": "application/json",
+  "answer": {
+   "id": 5,
+   "project_id": 3,
+   "operation": "models.embed",
+   "device": "cpu",
+   "parameters": {
+    "model": "10M-Alpha",
+    "records": [
+     {
+      "id": "tRNA",
+      "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGC"
+     }
+    ],
+    "level": "both"
+   }
+  }
+ },
+ {
+  "request": "GET /jobs/5",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "id": 5,
+   "project_id": 3,
+   "operation": "models.embed",
+   "device": "cpu",
+   "parameters": {
+    "model": "10M-Alpha",
+    "records": [
+     {
+      "id": "tRNA",
+      "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGC"
+     }
+    ],
+    "level": "both"
+   },
+   "status": "succeeded",
+   "progress": 1.0,
+   "message": "Embeddings ready",
+   "result": {
+    "model": "10M-Alpha",
+    "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+    "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+    "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+    "device": "cpu",
+    "device_name": "CPU",
+    "torch": null,
+    "depth": 12,
+    "fixed_depth": null,
+    "records": [
+     {
+      "id": "tRNA",
+      "sequence": "GCGGAUUUAGCUCAGUUGGGAGAGC",
+      "sequence_embedding": {
+       "length": 640,
+       "numbers": 640,
+       "sum": -1.4471825031038574,
+       "squares": 242.82187822382542,
+       "by_place": 64.3448613030854,
+       "first": [
+        1.360630021987358,
+        0.3152826431663189,
+        0.20376557407433826
+       ]
+      },
+      "nucleotide_embeddings": {
+       "length": 25,
+       "numbers": 16000,
+       "sum": -89.16658249992638,
+       "squares": 16112.882755308023,
+       "by_place": -559114.9678637262,
+       "first": [
+        1.5789966426401083,
+        -0.10179784828588057,
+        0.16633950837535785
+       ]
+      }
+     }
+    ],
+    "level": "both",
+    "width": 640
+   },
+   "error": null
+  }
+ },
+ {
+  "request": "GET /jobs/3",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "id": 3,
+   "project_id": 3,
+   "operation": "models.train_probe",
+   "device": "cpu",
+   "parameters": {
+    "name": "GC fraction, linear probe",
+    "model": "10M-Alpha",
+    "depth": 12,
+    "task": "regression",
+    "architecture": "linear",
+    "split": {
+     "strategy": "predefined",
+     "seed": 42
+    },
+    "epochs": 50,
+    "learning_rate": 0.01,
+    "dataset_id": 2
+   },
+   "status": "succeeded",
+   "progress": 1.0,
+   "message": "Saving the selected head and configuration",
+   "result": {
+    "best_epoch": 50,
+    "selection_metric": "negative_validation_mse",
+    "history": [],
+    "metrics": {
+     "mae": 0.28289164781668247,
+     "rmse": 0.31203214391522627,
+     "r2": -0.006050838953765236,
+     "spearman": -0.793939393939394
+    },
+    "validation_metrics": {
+     "mae": 0.24332289629318882,
+     "rmse": 0.27115327358997643,
+     "r2": -0.010542875849527622,
+     "spearman": -0.21212121212121213
+    },
+    "calibration_slope": -325.140184173696,
+    "baseline": {
+     "predictor": "training mean target",
+     "value": 0.5448104,
+     "metrics": {
+      "mae": 0.2823904,
+      "rmse": 0.311196265956004,
+      "r2": -0.0006680001611334418,
+      "spearman": null
+     },
+     "validation_metrics": {
+      "mae": 0.24459502,
+      "rmse": 0.2718084785692676,
+      "r2": -0.015432454853359978,
+      "spearman": null
+     }
+    },
+    "warnings": [
+     "On the 10 test records, the saved head is worse than the baseline, which predicts the training mean 0.5448 for every record: RMSE 0.312 against 0.3112."
+    ],
+    "predictions": [
+     {
+      "id": "syn-06",
+      "target": 0.451613,
+      "prediction": 0.552864082344314
+     },
+     {
+      "id": "syn-07",
+      "target": 0.6,
+      "prediction": 0.5525315557570694
+     },
+     {
+      "id": "syn-14",
+      "target": 0.131579,
+      "prediction": 0.5533153532209807
+     },
+     {
+      "id": "syn-21",
+      "target": 0.135135,
+      "prediction": 0.5527272639837009
+     },
+     {
+      "id": "syn-27",
+      "target": 0.757576,
+      "prediction": 0.5524123532613439
+     },
+     {
+      "id": "syn-29",
+      "target": 0.903226,
+      "prediction": 0.5508529616304483
+     },
+     {
+      "id": "syn-35",
+      "target": 0.375,
+      "prediction": 0.5531790467934705
+     },
+     {
+      "id": "syn-36",
+      "target": 0.178571,
+      "prediction": 0.5530861538615859
+     },
+     {
+      "id": "syn-45",
+      "target": 0.875,
+      "prediction": 0.552733040834947
+     },
+     {
+      "id": "syn-46",
+      "target": 0.96,
+      "prediction": 0.5516295105534187
+     }
+    ],
+    "model": "10M-Alpha",
+    "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+    "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+    "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+    "device": "cpu",
+    "device_name": "CPU",
+    "torch": null,
+    "depth": 12,
+    "fixed_depth": null,
+    "level": "sequence",
+    "width": 640,
+    "project_id": 3,
+    "dataset": {
+     "id": 2,
+     "name": "gc-content.csv",
+     "source": "gc-content.csv"
+    },
+    "experiment_id": 1,
+    "artifact_id": 1,
+    "artifact_path": "<data>/artifacts/3/probe-<name>.json",
+    "task": "regression",
+    "architecture": "linear",
+    "classes": [],
+    "split": {
+     "assignments": {
+      "syn-01": "train",
+      "syn-02": "train",
+      "syn-03": "train",
+      "syn-04": "train",
+      "syn-05": "train",
+      "syn-06": "test",
+      "syn-07": "test",
+      "syn-08": "train",
+      "syn-09": "validation",
+      "syn-10": "train",
+      "syn-11": "validation",
+      "syn-12": "train",
+      "syn-13": "train",
+      "syn-14": "test",
+      "syn-15": "train",
+      "syn-16": "validation",
+      "syn-17": "train",
+      "syn-18": "train",
+      "syn-19": "train",
+      "syn-20": "validation",
+      "syn-21": "test",
+      "syn-22": "train",
+      "syn-23": "train",
+      "syn-24": "validation",
+      "syn-25": "train",
+      "syn-26": "train",
+      "syn-27": "test",
+      "syn-28": "train",
+      "syn-29": "test",
+      "syn-30": "validation",
+      "syn-31": "train",
+      "syn-32": "train",
+      "syn-33": "train",
+      "syn-34": "train",
+      "syn-35": "test",
+      "syn-36": "test",
+      "syn-37": "train",
+      "syn-38": "train",
+      "syn-39": "train",
+      "syn-40": "validation",
+      "syn-41": "train",
+      "syn-42": "train",
+      "syn-43": "train",
+      "syn-44": "train",
+      "syn-45": "test",
+      "syn-46": "test",
+      "syn-47": "train",
+      "syn-48": "validation",
+      "syn-49": "train",
+      "syn-50": "validation",
+      "syn-51": "train",
+      "syn-52": "train",
+      "syn-53": "train",
+      "syn-54": "train",
+      "syn-55": "train",
+      "syn-56": "train",
+      "syn-57": "validation",
+      "syn-58": "train",
+      "syn-59": "train",
+      "syn-60": "train"
+     },
+     "counts": {
+      "train": 40,
+      "validation": 10,
+      "test": 10
+     },
+     "strategy": "predefined",
+     "seed": 42,
+     "dataset_fingerprint": "sha256:0860b7c0c8c9710caef734f6ce3054b5c4b3d4549886fd3e2add6bcc1c197d4f",
+     "protocol": "Predefined record assignments; val and valid are read as validation."
+    },
+    "epochs": 50,
+    "learning_rate": 0.01,
+    "hidden_size": 32
+   },
+   "error": null
+  }
+ },
+ {
+  "request": "POST /jobs",
+  "body": {
+   "operation": "models.train_probe",
+   "parameters": {
+    "name": "GC fraction, linear probe",
+    "model": "10M-Alpha",
+    "depth": 12,
+    "task": "regression",
+    "architecture": "mlp",
+    "split": {
+     "strategy": "predefined",
+     "seed": 42
+    },
+    "epochs": 50,
+    "learning_rate": 0.01,
+    "dataset_id": 2
+   },
+   "project_id": 3,
+   "device": "cpu"
+  },
+  "status": 202,
+  "type": "application/json",
+  "answer": {
+   "id": 6,
+   "project_id": 3,
+   "operation": "models.train_probe",
+   "device": "cpu",
+   "parameters": {
+    "name": "GC fraction, linear probe",
+    "model": "10M-Alpha",
+    "depth": 12,
+    "task": "regression",
+    "architecture": "mlp",
+    "split": {
+     "strategy": "predefined",
+     "seed": 42
+    },
+    "epochs": 50,
+    "learning_rate": 0.01,
+    "dataset_id": 2
+   }
+  }
+ },
+ {
+  "request": "GET /jobs/6",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "id": 6,
+   "project_id": 3,
+   "operation": "models.train_probe",
+   "device": "cpu",
+   "parameters": {
+    "name": "GC fraction, linear probe",
+    "model": "10M-Alpha",
+    "depth": 12,
+    "task": "regression",
+    "architecture": "mlp",
+    "split": {
+     "strategy": "predefined",
+     "seed": 42
+    },
+    "epochs": 50,
+    "learning_rate": 0.01,
+    "dataset_id": 2
+   },
+   "status": "succeeded",
+   "progress": 1.0,
+   "message": "Saving the selected head and configuration",
+   "result": {
+    "best_epoch": 50,
+    "selection_metric": "negative_validation_mse",
+    "history": [],
+    "metrics": {
+     "mae": 0.2833928956333649,
+     "rmse": 0.3130580108385015,
+     "r2": -0.012676892534243756,
+     "spearman": -0.793939393939394
+    },
+    "validation_metrics": {
+     "mae": 0.2420507725863777,
+     "rmse": 0.27071887203043876,
+     "r2": -0.0073075856389830385,
+     "spearman": -0.21212121212121213
+    },
+    "calibration_slope": -162.57009208684804,
+    "baseline": {
+     "predictor": "training mean target",
+     "value": 0.5448104,
+     "metrics": {
+      "mae": 0.2823904,
+      "rmse": 0.311196265956004,
+      "r2": -0.0006680001611334418,
+      "spearman": null
+     },
+     "validation_metrics": {
+      "mae": 0.24459502,
+      "rmse": 0.2718084785692676,
+      "r2": -0.015432454853359978,
+      "spearman": null
+     }
+    },
+    "warnings": [
+     "On the 10 test records, the saved head is worse than the baseline, which predicts the training mean 0.5448 for every record: RMSE 0.3131 against 0.3112."
+    ],
+    "predictions": [
+     {
+      "id": "syn-06",
+      "target": 0.451613,
+      "prediction": 0.5609177646886278
+     },
+     {
+      "id": "syn-07",
+      "target": 0.6,
+      "prediction": 0.5602527115141387
+     },
+     {
+      "id": "syn-14",
+      "target": 0.131579,
+      "prediction": 0.5618203064419613
+     },
+     {
+      "id": "syn-21",
+      "target": 0.135135,
+      "prediction": 0.5606441279674016
+     },
+     {
+      "id": "syn-27",
+      "target": 0.757576,
+      "prediction": 0.5600143065226878
+     },
+     {
+      "id": "syn-29",
+      "target": 0.903226,
+      "prediction": 0.5568955232608966
+     },
+     {
+      "id": "syn-35",
+      "target": 0.375,
+      "prediction": 0.5615476935869411
+     },
+     {
+      "id": "syn-36",
+      "target": 0.178571,
+      "prediction": 0.5613619077231716
+     },
+     {
+      "id": "syn-45",
+      "target": 0.875,
+      "prediction": 0.560655681669894
+     },
+     {
+      "id": "syn-46",
+      "target": 0.96,
+      "prediction": 0.5584486211068372
+     }
+    ],
+    "model": "10M-Alpha",
+    "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+    "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+    "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+    "device": "cpu",
+    "device_name": "CPU",
+    "torch": null,
+    "depth": 12,
+    "fixed_depth": null,
+    "level": "sequence",
+    "width": 640,
+    "project_id": 3,
+    "dataset": {
+     "id": 2,
+     "name": "gc-content.csv",
+     "source": "gc-content.csv"
+    },
+    "experiment_id": 2,
+    "artifact_id": 2,
+    "artifact_path": "<data>/artifacts/3/probe-<name>.json",
+    "task": "regression",
+    "architecture": "mlp",
+    "classes": [],
+    "split": {
+     "assignments": {
+      "syn-01": "train",
+      "syn-02": "train",
+      "syn-03": "train",
+      "syn-04": "train",
+      "syn-05": "train",
+      "syn-06": "test",
+      "syn-07": "test",
+      "syn-08": "train",
+      "syn-09": "validation",
+      "syn-10": "train",
+      "syn-11": "validation",
+      "syn-12": "train",
+      "syn-13": "train",
+      "syn-14": "test",
+      "syn-15": "train",
+      "syn-16": "validation",
+      "syn-17": "train",
+      "syn-18": "train",
+      "syn-19": "train",
+      "syn-20": "validation",
+      "syn-21": "test",
+      "syn-22": "train",
+      "syn-23": "train",
+      "syn-24": "validation",
+      "syn-25": "train",
+      "syn-26": "train",
+      "syn-27": "test",
+      "syn-28": "train",
+      "syn-29": "test",
+      "syn-30": "validation",
+      "syn-31": "train",
+      "syn-32": "train",
+      "syn-33": "train",
+      "syn-34": "train",
+      "syn-35": "test",
+      "syn-36": "test",
+      "syn-37": "train",
+      "syn-38": "train",
+      "syn-39": "train",
+      "syn-40": "validation",
+      "syn-41": "train",
+      "syn-42": "train",
+      "syn-43": "train",
+      "syn-44": "train",
+      "syn-45": "test",
+      "syn-46": "test",
+      "syn-47": "train",
+      "syn-48": "validation",
+      "syn-49": "train",
+      "syn-50": "validation",
+      "syn-51": "train",
+      "syn-52": "train",
+      "syn-53": "train",
+      "syn-54": "train",
+      "syn-55": "train",
+      "syn-56": "train",
+      "syn-57": "validation",
+      "syn-58": "train",
+      "syn-59": "train",
+      "syn-60": "train"
+     },
+     "counts": {
+      "train": 40,
+      "validation": 10,
+      "test": 10
+     },
+     "strategy": "predefined",
+     "seed": 42,
+     "dataset_fingerprint": "sha256:0860b7c0c8c9710caef734f6ce3054b5c4b3d4549886fd3e2add6bcc1c197d4f",
+     "protocol": "Predefined record assignments; val and valid are read as validation."
+    },
+    "epochs": 50,
+    "learning_rate": 0.01,
+    "hidden_size": 32
+   },
+   "error": null
+  }
+ },
+ {
+  "request": "POST /jobs",
+  "body": {
+   "operation": "bench.compare",
+   "parameters": {
+    "job_ids": [
+     3,
+     6
+    ]
+   },
+   "project_id": 3,
+   "device": "cpu"
+  },
+  "status": 202,
+  "type": "application/json",
+  "answer": {
+   "id": 7,
+   "project_id": 3,
+   "operation": "bench.compare",
+   "device": "cpu",
+   "parameters": {
+    "job_ids": [
+     3,
+     6
+    ]
+   }
+  }
+ },
+ {
+  "request": "GET /jobs/7",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "id": 7,
+   "project_id": 3,
+   "operation": "bench.compare",
+   "device": "cpu",
+   "parameters": {
+    "job_ids": [
+     3,
+     6
+    ]
+   },
+   "status": "succeeded",
+   "progress": 1.0,
+   "message": "Writing the paired predictions, figure and report",
+   "result": {
+    "name": "Held-out comparison",
+    "date": "<date>",
+    "task": "regression",
+    "test_count": 10,
+    "eligible_count": 10,
+    "project_id": 3,
+    "dataset_fingerprint": "sha256:0860b7c0c8c9710caef734f6ce3054b5c4b3d4549886fd3e2add6bcc1c197d4f",
+    "primary_metric": "RMSE",
+    "reference_job_id": 3,
+    "uncertainty": {
+     "unit": "record",
+     "unit_rule": null,
+     "unit_source": "split",
+     "units": 10,
+     "records": 10,
+     "effective_units": 10.0,
+     "largest_share": 0.1,
+     "degrees_of_freedom": 9.0,
+     "seed": 42,
+     "nominal_level": 0.95,
+     "tail_check": {
+      "statistic": "largest unit's share of the squared error, and of the absolute unit-level difference",
+      "estimate_threshold": 0.858,
+      "difference_threshold": 0.832,
+      "withholds": false
+     },
+     "estimate": {
+      "method": "leave-one-unit-out jackknife t interval for the log mean squared error",
+      "status": "withheld",
+      "level": null,
+      "conservative": false,
+      "withheld_because": "low simulated coverage",
+      "simulated_effective_units": 10,
+      "simulated_coverage": [
+       0.8675,
+       0.949
+      ]
+     },
+     "difference": {
+      "definition": "candidate minus reference",
+      "method": "leave-one-unit-out jackknife t interval",
+      "status": "approximate",
+      "level": null,
+      "conservative": false,
+      "withheld_because": null,
+      "simulated_effective_units": 10,
+      "simulated_coverage": [
+       0.9215,
+       0.956
+      ],
+      "test": {
+       "method": "paired sign-flip test",
+       "statistic": "sum over units of candidate minus reference squared errors",
+       "alternative": "two-sided",
+       "null_hypothesis": "the two heads are exchangeable within each unit",
+       "exact_up_to_units": 30,
+       "replicates": 10000
+      }
+     }
+    },
+    "software": {
+     "isd_studio": "<version>",
+     "python": "<version>"
+    },
+    "candidates": [
+     {
+      "job_id": 3,
+      "name": "GC fraction, linear probe",
+      "task": "regression",
+      "dataset": {
+       "id": 2,
+       "name": "gc-content.csv",
+       "source": "gc-content.csv"
+      },
+      "model": "10M-Alpha",
+      "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+      "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+      "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+      "depth": 12,
+      "fixed_depth": null,
+      "architecture": "linear",
+      "device": "cpu",
+      "artifact_id": 1,
+      "best_epoch": 50,
+      "selection_metric": "negative_validation_mse",
+      "metrics": {
+       "mae": 0.28289164781668247,
+       "rmse": 0.31203214391522627,
+       "r2": -0.006050838953765236,
+       "spearman": -0.793939393939394
+      },
+      "baseline": {
+       "predictor": "training mean target",
+       "value": 0.5448104,
+       "metrics": {
+        "mae": 0.2823904,
+        "rmse": 0.311196265956004,
+        "r2": -0.0006680001611334418,
+        "spearman": null
+       },
+       "validation_metrics": {
+        "mae": 0.24459502,
+        "rmse": 0.2718084785692676,
+        "r2": -0.015432454853359978,
+        "spearman": null
+       }
+      },
+      "primary": {
+       "estimate": 0.31203214391522627,
+       "interval": null,
+       "difference": 0.0,
+       "difference_interval": null,
+       "p_value": null,
+       "p_value_exact": null,
+       "smallest_p": null,
+       "differing_units": null,
+       "squared_error_share": 0.18267680472022468,
+       "difference_share": null,
+       "interval_withheld_because": null
+      }
+     },
+     {
+      "job_id": 6,
+      "name": "GC fraction, linear probe",
+      "task": "regression",
+      "dataset": {
+       "id": 2,
+       "name": "gc-content.csv",
+       "source": "gc-content.csv"
+      },
+      "model": "10M-Alpha",
+      "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+      "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+      "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+      "depth": 12,
+      "fixed_depth": null,
+      "architecture": "mlp",
+      "device": "cpu",
+      "artifact_id": 2,
+      "best_epoch": 50,
+      "selection_metric": "negative_validation_mse",
+      "metrics": {
+       "mae": 0.2833928956333649,
+       "rmse": 0.3130580108385015,
+       "r2": -0.012676892534243756,
+       "spearman": -0.793939393939394
+      },
+      "baseline": {
+       "predictor": "training mean target",
+       "value": 0.5448104,
+       "metrics": {
+        "mae": 0.2823904,
+        "rmse": 0.311196265956004,
+        "r2": -0.0006680001611334418,
+        "spearman": null
+       },
+       "validation_metrics": {
+        "mae": 0.24459502,
+        "rmse": 0.2718084785692676,
+        "r2": -0.015432454853359978,
+        "spearman": null
+       }
+      },
+      "primary": {
+       "estimate": 0.3130580108385015,
+       "interval": null,
+       "difference": 0.0010258669232752204,
+       "difference_interval": [
+        -0.0048185170530673435,
+        0.006870250899617784
+       ],
+       "p_value": 0.6875,
+       "p_value_exact": true,
+       "smallest_p": 0.001953125,
+       "differing_units": 10,
+       "squared_error_share": 0.18887503786812082,
+       "difference_share": 0.16673063479238834,
+       "interval_withheld_because": null
+      }
+     }
+    ],
+    "warnings": [
+     "RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.7% of test sets with 10 or more effective units; the paired sign-flip test still applies to the differences.",
+     "Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.1–95.6% of test sets with 10 or more effective units, so no confidence level is claimed."
+    ],
+    "experiment_id": 3,
+    "artifact_ids": {
+     "predictions": 3,
+     "metrics": 4,
+     "figure": 5,
+     "report": 6
+    },
+    "paths": {
+     "predictions": "<data>/artifacts/3/comparison-<name>/predictions.csv",
+     "metrics": "<data>/artifacts/3/comparison-<name>/metrics.json",
+     "figure": "<data>/artifacts/3/comparison-<name>/figure.svg",
+     "report": "<data>/artifacts/3/comparison-<name>/report.md"
+    }
+   },
+   "error": null
+  }
+ },
+ {
+  "request": "GET /bench/projects/3/reports/3",
+  "body": null,
+  "status": 200,
+  "type": "text/csv",
+  "answer": [
+   [
+    "id",
+    "target",
+    "unit",
+    "job_3",
+    "job_6"
+   ],
+   [
+    "syn-06",
+    0.451613,
+    "syn-06",
+    0.552864082344314,
+    0.5609177646886278
+   ],
+   [
+    "syn-07",
+    0.6,
+    "syn-07",
+    0.5525315557570694,
+    0.5602527115141387
+   ],
+   [
+    "syn-14",
+    0.131579,
+    "syn-14",
+    0.5533153532209807,
+    0.5618203064419613
+   ],
+   [
+    "syn-21",
+    0.135135,
+    "syn-21",
+    0.5527272639837009,
+    0.5606441279674016
+   ],
+   [
+    "syn-27",
+    0.757576,
+    "syn-27",
+    0.5524123532613439,
+    0.5600143065226878
+   ],
+   [
+    "syn-29",
+    0.903226,
+    "syn-29",
+    0.5508529616304483,
+    0.5568955232608966
+   ],
+   [
+    "syn-35",
+    0.375,
+    "syn-35",
+    0.5531790467934705,
+    0.5615476935869411
+   ],
+   [
+    "syn-36",
+    0.178571,
+    "syn-36",
+    0.5530861538615859,
+    0.5613619077231716
+   ],
+   [
+    "syn-45",
+    0.875,
+    "syn-45",
+    0.552733040834947,
+    0.560655681669894
+   ],
+   [
+    "syn-46",
+    0.96,
+    "syn-46",
+    0.5516295105534187,
+    0.5584486211068372
+   ]
+  ]
+ },
+ {
+  "request": "GET /bench/projects/3/reports/4",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "name": "Held-out comparison",
+   "date": "<date>",
+   "task": "regression",
+   "test_count": 10,
+   "eligible_count": 10,
+   "project_id": 3,
+   "dataset_fingerprint": "sha256:0860b7c0c8c9710caef734f6ce3054b5c4b3d4549886fd3e2add6bcc1c197d4f",
+   "primary_metric": "RMSE",
+   "reference_job_id": 3,
+   "uncertainty": {
+    "unit": "record",
+    "unit_rule": null,
+    "unit_source": "split",
+    "units": 10,
+    "records": 10,
+    "effective_units": 10.0,
+    "largest_share": 0.1,
+    "degrees_of_freedom": 9.0,
+    "seed": 42,
+    "nominal_level": 0.95,
+    "tail_check": {
+     "statistic": "largest unit's share of the squared error, and of the absolute unit-level difference",
+     "estimate_threshold": 0.858,
+     "difference_threshold": 0.832,
+     "withholds": false
+    },
+    "estimate": {
+     "method": "leave-one-unit-out jackknife t interval for the log mean squared error",
+     "status": "withheld",
+     "level": null,
+     "conservative": false,
+     "withheld_because": "low simulated coverage",
+     "simulated_effective_units": 10,
+     "simulated_coverage": [
+      0.8675,
+      0.949
+     ]
+    },
+    "difference": {
+     "definition": "candidate minus reference",
+     "method": "leave-one-unit-out jackknife t interval",
+     "status": "approximate",
+     "level": null,
+     "conservative": false,
+     "withheld_because": null,
+     "simulated_effective_units": 10,
+     "simulated_coverage": [
+      0.9215,
+      0.956
+     ],
+     "test": {
+      "method": "paired sign-flip test",
+      "statistic": "sum over units of candidate minus reference squared errors",
+      "alternative": "two-sided",
+      "null_hypothesis": "the two heads are exchangeable within each unit",
+      "exact_up_to_units": 30,
+      "replicates": 10000
+     }
+    }
+   },
+   "software": {
+    "isd_studio": "<version>",
+    "python": "<version>"
+   },
+   "candidates": [
+    {
+     "job_id": 3,
+     "name": "GC fraction, linear probe",
+     "task": "regression",
+     "dataset": {
+      "id": 2,
+      "name": "gc-content.csv",
+      "source": "gc-content.csv"
+     },
+     "model": "10M-Alpha",
+     "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+     "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+     "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+     "depth": 12,
+     "fixed_depth": null,
+     "architecture": "linear",
+     "device": "cpu",
+     "artifact_id": 1,
+     "parameters": {
+      "name": "GC fraction, linear probe",
+      "model": "10M-Alpha",
+      "depth": 12,
+      "task": "regression",
+      "architecture": "linear",
+      "split": {
+       "strategy": "predefined",
+       "seed": 42
+      },
+      "epochs": 50,
+      "learning_rate": 0.01,
+      "dataset_id": 2
+     },
+     "split": {
+      "assignments": {
+       "syn-01": "train",
+       "syn-02": "train",
+       "syn-03": "train",
+       "syn-04": "train",
+       "syn-05": "train",
+       "syn-06": "test",
+       "syn-07": "test",
+       "syn-08": "train",
+       "syn-09": "validation",
+       "syn-10": "train",
+       "syn-11": "validation",
+       "syn-12": "train",
+       "syn-13": "train",
+       "syn-14": "test",
+       "syn-15": "train",
+       "syn-16": "validation",
+       "syn-17": "train",
+       "syn-18": "train",
+       "syn-19": "train",
+       "syn-20": "validation",
+       "syn-21": "test",
+       "syn-22": "train",
+       "syn-23": "train",
+       "syn-24": "validation",
+       "syn-25": "train",
+       "syn-26": "train",
+       "syn-27": "test",
+       "syn-28": "train",
+       "syn-29": "test",
+       "syn-30": "validation",
+       "syn-31": "train",
+       "syn-32": "train",
+       "syn-33": "train",
+       "syn-34": "train",
+       "syn-35": "test",
+       "syn-36": "test",
+       "syn-37": "train",
+       "syn-38": "train",
+       "syn-39": "train",
+       "syn-40": "validation",
+       "syn-41": "train",
+       "syn-42": "train",
+       "syn-43": "train",
+       "syn-44": "train",
+       "syn-45": "test",
+       "syn-46": "test",
+       "syn-47": "train",
+       "syn-48": "validation",
+       "syn-49": "train",
+       "syn-50": "validation",
+       "syn-51": "train",
+       "syn-52": "train",
+       "syn-53": "train",
+       "syn-54": "train",
+       "syn-55": "train",
+       "syn-56": "train",
+       "syn-57": "validation",
+       "syn-58": "train",
+       "syn-59": "train",
+       "syn-60": "train"
+      },
+      "counts": {
+       "train": 40,
+       "validation": 10,
+       "test": 10
+      },
+      "strategy": "predefined",
+      "seed": 42,
+      "dataset_fingerprint": "sha256:0860b7c0c8c9710caef734f6ce3054b5c4b3d4549886fd3e2add6bcc1c197d4f",
+      "protocol": "Predefined record assignments; val and valid are read as validation."
+     },
+     "best_epoch": 50,
+     "selection_metric": "negative_validation_mse",
+     "metrics": {
+      "mae": 0.28289164781668247,
+      "rmse": 0.31203214391522627,
+      "r2": -0.006050838953765236,
+      "spearman": -0.793939393939394
+     },
+     "baseline": {
+      "predictor": "training mean target",
+      "value": 0.5448104,
+      "metrics": {
+       "mae": 0.2823904,
+       "rmse": 0.311196265956004,
+       "r2": -0.0006680001611334418,
+       "spearman": null
+      },
+      "validation_metrics": {
+       "mae": 0.24459502,
+       "rmse": 0.2718084785692676,
+       "r2": -0.015432454853359978,
+       "spearman": null
+      }
+     },
+     "primary": {
+      "estimate": 0.31203214391522627,
+      "interval": null,
+      "difference": 0.0,
+      "difference_interval": null,
+      "p_value": null,
+      "p_value_exact": null,
+      "smallest_p": null,
+      "differing_units": null,
+      "squared_error_share": 0.18267680472022468,
+      "difference_share": null,
+      "interval_withheld_because": null
+     }
+    },
+    {
+     "job_id": 6,
+     "name": "GC fraction, linear probe",
+     "task": "regression",
+     "dataset": {
+      "id": 2,
+      "name": "gc-content.csv",
+      "source": "gc-content.csv"
+     },
+     "model": "10M-Alpha",
+     "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+     "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+     "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+     "depth": 12,
+     "fixed_depth": null,
+     "architecture": "mlp",
+     "device": "cpu",
+     "artifact_id": 2,
+     "parameters": {
+      "name": "GC fraction, linear probe",
+      "model": "10M-Alpha",
+      "depth": 12,
+      "task": "regression",
+      "architecture": "mlp",
+      "split": {
+       "strategy": "predefined",
+       "seed": 42
+      },
+      "epochs": 50,
+      "learning_rate": 0.01,
+      "dataset_id": 2
+     },
+     "split": {
+      "assignments": {
+       "syn-01": "train",
+       "syn-02": "train",
+       "syn-03": "train",
+       "syn-04": "train",
+       "syn-05": "train",
+       "syn-06": "test",
+       "syn-07": "test",
+       "syn-08": "train",
+       "syn-09": "validation",
+       "syn-10": "train",
+       "syn-11": "validation",
+       "syn-12": "train",
+       "syn-13": "train",
+       "syn-14": "test",
+       "syn-15": "train",
+       "syn-16": "validation",
+       "syn-17": "train",
+       "syn-18": "train",
+       "syn-19": "train",
+       "syn-20": "validation",
+       "syn-21": "test",
+       "syn-22": "train",
+       "syn-23": "train",
+       "syn-24": "validation",
+       "syn-25": "train",
+       "syn-26": "train",
+       "syn-27": "test",
+       "syn-28": "train",
+       "syn-29": "test",
+       "syn-30": "validation",
+       "syn-31": "train",
+       "syn-32": "train",
+       "syn-33": "train",
+       "syn-34": "train",
+       "syn-35": "test",
+       "syn-36": "test",
+       "syn-37": "train",
+       "syn-38": "train",
+       "syn-39": "train",
+       "syn-40": "validation",
+       "syn-41": "train",
+       "syn-42": "train",
+       "syn-43": "train",
+       "syn-44": "train",
+       "syn-45": "test",
+       "syn-46": "test",
+       "syn-47": "train",
+       "syn-48": "validation",
+       "syn-49": "train",
+       "syn-50": "validation",
+       "syn-51": "train",
+       "syn-52": "train",
+       "syn-53": "train",
+       "syn-54": "train",
+       "syn-55": "train",
+       "syn-56": "train",
+       "syn-57": "validation",
+       "syn-58": "train",
+       "syn-59": "train",
+       "syn-60": "train"
+      },
+      "counts": {
+       "train": 40,
+       "validation": 10,
+       "test": 10
+      },
+      "strategy": "predefined",
+      "seed": 42,
+      "dataset_fingerprint": "sha256:0860b7c0c8c9710caef734f6ce3054b5c4b3d4549886fd3e2add6bcc1c197d4f",
+      "protocol": "Predefined record assignments; val and valid are read as validation."
+     },
+     "best_epoch": 50,
+     "selection_metric": "negative_validation_mse",
+     "metrics": {
+      "mae": 0.2833928956333649,
+      "rmse": 0.3130580108385015,
+      "r2": -0.012676892534243756,
+      "spearman": -0.793939393939394
+     },
+     "baseline": {
+      "predictor": "training mean target",
+      "value": 0.5448104,
+      "metrics": {
+       "mae": 0.2823904,
+       "rmse": 0.311196265956004,
+       "r2": -0.0006680001611334418,
+       "spearman": null
+      },
+      "validation_metrics": {
+       "mae": 0.24459502,
+       "rmse": 0.2718084785692676,
+       "r2": -0.015432454853359978,
+       "spearman": null
+      }
+     },
+     "primary": {
+      "estimate": 0.3130580108385015,
+      "interval": null,
+      "difference": 0.0010258669232752204,
+      "difference_interval": [
+       -0.0048185170530673435,
+       0.006870250899617784
+      ],
+      "p_value": 0.6875,
+      "p_value_exact": true,
+      "smallest_p": 0.001953125,
+      "differing_units": 10,
+      "squared_error_share": 0.18887503786812082,
+      "difference_share": 0.16673063479238834,
+      "interval_withheld_because": null
+     }
+    }
+   ],
+   "warnings": [
+    "RMSE intervals for each head are not reported: in that simulation, the leave-one-unit-out jackknife t interval for the log mean squared error contained the true value in as few as 86.7% of test sets with 10 or more effective units; the paired sign-flip test still applies to the differences.",
+    "Intervals for the differences are approximate: in that simulation, the leave-one-unit-out jackknife t interval contained the true value in 92.1–95.6% of test sets with 10 or more effective units, so no confidence level is claimed."
+   ]
+  }
+ },
+ {
+  "request": "GET /bench/projects/3/reports/5",
+  "body": null,
+  "status": 200,
+  "type": "image/svg+xml",
+  "answer": "image/svg+xml, not empty: True"
+ },
+ {
+  "request": "GET /bench/projects/3/reports/6",
+  "body": null,
+  "status": 200,
+  "type": "text/markdown",
+  "answer": "text/markdown, not empty: True"
+ },
+ {
+  "request": "POST /bench/metrics",
+  "body": {
+   "task": "regression",
+   "targets": [
+    0.1,
+    0.5
+   ],
+   "predictions": [
+    0.2,
+    0.4
+   ]
+  },
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "mae": 0.09999999999999999,
+   "rmse": 0.09999999999999999,
+   "r2": 0.75,
+   "spearman": 1.0
+  }
+ },
+ {
+  "request": "GET /workspace/projects/3",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "id": 3,
+   "name": "Example: Train a GC-content probe (<time>)",
+   "datasets": [
+    {
+     "id": 2,
+     "name": "gc-content.csv",
+     "source": "gc-content.csv",
+     "record_count": 60
+    }
+   ],
+   "experiments": [
+    {
+     "id": 1,
+     "name": "GC fraction, linear probe",
+     "dataset_id": 2,
+     "artifacts": [
+      {
+       "id": 1,
+       "name": "GC fraction, linear probe",
+       "kind": "probe",
+       "path": "<data>/artifacts/3/probe-<name>.json"
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "name": "GC fraction, linear probe",
+     "dataset_id": 2,
+     "artifacts": [
+      {
+       "id": 2,
+       "name": "GC fraction, linear probe",
+       "kind": "probe",
+       "path": "<data>/artifacts/3/probe-<name>.json"
+      }
+     ]
+    },
+    {
+     "id": 3,
+     "name": "Held-out comparison",
+     "dataset_id": 2,
+     "artifacts": [
+      {
+       "id": 3,
+       "name": "predictions.csv",
+       "kind": "report-predictions",
+       "path": "<data>/artifacts/3/comparison-<name>/predictions.csv"
+      },
+      {
+       "id": 4,
+       "name": "metrics.json",
+       "kind": "report-metrics",
+       "path": "<data>/artifacts/3/comparison-<name>/metrics.json"
+      },
+      {
+       "id": 5,
+       "name": "figure.svg",
+       "kind": "report-figure",
+       "path": "<data>/artifacts/3/comparison-<name>/figure.svg"
+      },
+      {
+       "id": 6,
+       "name": "report.md",
+       "kind": "report-markdown",
+       "path": "<data>/artifacts/3/comparison-<name>/report.md"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "request": "GET /jobs?project_id=3",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": [
+   {
+    "id": 7,
+    "operation": "bench.compare",
+    "status": "succeeded"
+   },
+   {
+    "id": 6,
+    "operation": "models.train_probe",
+    "status": "succeeded"
+   },
+   {
+    "id": 5,
+    "operation": "models.embed",
+    "status": "succeeded"
+   },
+   {
+    "id": 4,
+    "operation": "models.apply_probe",
+    "status": "succeeded"
+   },
+   {
+    "id": 3,
+    "operation": "models.train_probe",
+    "status": "succeeded"
+   }
+  ]
+ },
+ {
+  "request": "POST /jobs/3/cancel",
+  "body": null,
+  "status": 200,
+  "type": "application/json",
+  "answer": {
+   "id": 3,
+   "project_id": 3,
+   "operation": "models.train_probe",
+   "device": "cpu",
+   "parameters": {
+    "name": "GC fraction, linear probe",
+    "model": "10M-Alpha",
+    "depth": 12,
+    "task": "regression",
+    "architecture": "linear",
+    "split": {
+     "strategy": "predefined",
+     "seed": 42
+    },
+    "epochs": 50,
+    "learning_rate": 0.01,
+    "dataset_id": 2
+   },
+   "status": "succeeded",
+   "progress": 1.0,
+   "message": "Saving the selected head and configuration",
+   "result": {
+    "best_epoch": 50,
+    "selection_metric": "negative_validation_mse",
+    "history": [],
+    "metrics": {
+     "mae": 0.28289164781668247,
+     "rmse": 0.31203214391522627,
+     "r2": -0.006050838953765236,
+     "spearman": -0.793939393939394
+    },
+    "validation_metrics": {
+     "mae": 0.24332289629318882,
+     "rmse": 0.27115327358997643,
+     "r2": -0.010542875849527622,
+     "spearman": -0.21212121212121213
+    },
+    "calibration_slope": -325.140184173696,
+    "baseline": {
+     "predictor": "training mean target",
+     "value": 0.5448104,
+     "metrics": {
+      "mae": 0.2823904,
+      "rmse": 0.311196265956004,
+      "r2": -0.0006680001611334418,
+      "spearman": null
+     },
+     "validation_metrics": {
+      "mae": 0.24459502,
+      "rmse": 0.2718084785692676,
+      "r2": -0.015432454853359978,
+      "spearman": null
+     }
+    },
+    "warnings": [
+     "On the 10 test records, the saved head is worse than the baseline, which predicts the training mean 0.5448 for every record: RMSE 0.312 against 0.3112."
+    ],
+    "predictions": [
+     {
+      "id": "syn-06",
+      "target": 0.451613,
+      "prediction": 0.552864082344314
+     },
+     {
+      "id": "syn-07",
+      "target": 0.6,
+      "prediction": 0.5525315557570694
+     },
+     {
+      "id": "syn-14",
+      "target": 0.131579,
+      "prediction": 0.5533153532209807
+     },
+     {
+      "id": "syn-21",
+      "target": 0.135135,
+      "prediction": 0.5527272639837009
+     },
+     {
+      "id": "syn-27",
+      "target": 0.757576,
+      "prediction": 0.5524123532613439
+     },
+     {
+      "id": "syn-29",
+      "target": 0.903226,
+      "prediction": 0.5508529616304483
+     },
+     {
+      "id": "syn-35",
+      "target": 0.375,
+      "prediction": 0.5531790467934705
+     },
+     {
+      "id": "syn-36",
+      "target": 0.178571,
+      "prediction": 0.5530861538615859
+     },
+     {
+      "id": "syn-45",
+      "target": 0.875,
+      "prediction": 0.552733040834947
+     },
+     {
+      "id": "syn-46",
+      "target": 0.96,
+      "prediction": 0.5516295105534187
+     }
+    ],
+    "model": "10M-Alpha",
+    "model_id": "mbzuai-pai-lab/RiboLoop-FM-10M-Alpha-Base",
+    "model_revision": "f45fbee7d60a139f7f0a608054e63feb89fb1727",
+    "runtime_revision": "bd1ad93d4de5a097b64aa46cebdc2d6a2283153c",
+    "device": "cpu",
+    "device_name": "CPU",
+    "torch": null,
+    "depth": 12,
+    "fixed_depth": null,
+    "level": "sequence",
+    "width": 640,
+    "project_id": 3,
+    "dataset": {
+     "id": 2,
+     "name": "gc-content.csv",
+     "source": "gc-content.csv"
+    },
+    "experiment_id": 1,
+    "artifact_id": 1,
+    "artifact_path": "<data>/artifacts/3/probe-<name>.json",
+    "task": "regression",
+    "architecture": "linear",
+    "classes": [],
+    "split": {
+     "assignments": {
+      "syn-01": "train",
+      "syn-02": "train",
+      "syn-03": "train",
+      "syn-04": "train",
+      "syn-05": "train",
+      "syn-06": "test",
+      "syn-07": "test",
+      "syn-08": "train",
+      "syn-09": "validation",
+      "syn-10": "train",
+      "syn-11": "validation",
+      "syn-12": "train",
+      "syn-13": "train",
+      "syn-14": "test",
+      "syn-15": "train",
+      "syn-16": "validation",
+      "syn-17": "train",
+      "syn-18": "train",
+      "syn-19": "train",
+      "syn-20": "validation",
+      "syn-21": "test",
+      "syn-22": "train",
+      "syn-23": "train",
+      "syn-24": "validation",
+      "syn-25": "train",
+      "syn-26": "train",
+      "syn-27": "test",
+      "syn-28": "train",
+      "syn-29": "test",
+      "syn-30": "validation",
+      "syn-31": "train",
+      "syn-32": "train",
+      "syn-33": "train",
+      "syn-34": "train",
+      "syn-35": "test",
+      "syn-36": "test",
+      "syn-37": "train",
+      "syn-38": "train",
+      "syn-39": "train",
+      "syn-40": "validation",
+      "syn-41": "train",
+      "syn-42": "train",
+      "syn-43": "train",
+      "syn-44": "train",
+      "syn-45": "test",
+      "syn-46": "test",
+      "syn-47": "train",
+      "syn-48": "validation",
+      "syn-49": "train",
+      "syn-50": "validation",
+      "syn-51": "train",
+      "syn-52": "train",
+      "syn-53": "train",
+      "syn-54": "train",
+      "syn-55": "train",
+      "syn-56": "train",
+      "syn-57": "validation",
+      "syn-58": "train",
+      "syn-59": "train",
+      "syn-60": "train"
+     },
+     "counts": {
+      "train": 40,
+      "validation": 10,
+      "test": 10
+     },
+     "strategy": "predefined",
+     "seed": 42,
+     "dataset_fingerprint": "sha256:0860b7c0c8c9710caef734f6ce3054b5c4b3d4549886fd3e2add6bcc1c197d4f",
+     "protocol": "Predefined record assignments; val and valid are read as validation."
+    },
+    "epochs": 50,
+    "learning_rate": 0.01,
+    "hidden_size": 32
+   },
+   "error": null
+  }
+ },
+ {
+  "request": "POST /jobs",
+  "body": {
+   "operation": "models.nothing",
+   "parameters": {},
+   "device": "cpu"
+  },
+  "status": 422,
+  "type": "application/json",
+  "answer": {
+   "detail": "Unknown job operation: models.nothing"
+  }
+ },
+ {
+  "request": "POST /jobs",
+  "body": {
+   "operation": "models.predict",
+   "parameters": {},
+   "device": "cpu"
+  },
+  "status": 422,
+  "type": "application/json",
+  "answer": {
+   "detail": "Invalid parameters for models.predict: model: Field required; workflow: Field required; records: Field required"
+  }
+ },
+ {
+  "request": "GET /jobs/999",
+  "body": null,
+  "status": 404,
+  "type": "application/json",
+  "answer": {
+   "detail": "Job not found"
+  }
+ },
+ {
+  "request": "GET /workspace/projects/999",
+  "body": null,
+  "status": 404,
+  "type": "application/json",
+  "answer": {
+   "detail": "Project 999 does not exist"
+  }
+ },
+ {
+  "request": "GET /bench/projects/3/probes/999",
+  "body": null,
+  "status": 404,
+  "type": "application/json",
+  "answer": {
+   "detail": "Artifact 999 does not exist in project 3"
+  }
+ },
+ {
+  "request": "GET /atlas/features?sae=none",
+  "body": null,
+  "status": 422,
+  "type": "application/json",
+  "answer": {
+   "detail": "Unknown SAE: none"
+  }
+ }
+]

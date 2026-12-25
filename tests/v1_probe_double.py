@@ -1,0 +1,109 @@
+"""The stand-in RiboLoop interpreter of ``examples/provider_double.py``, with probe
+fitting stood in for too, so that the Train example runs without PyTorch.
+
+``probe_worker.py`` is the one worker the example double runs for real. Here its two
+operations are made up instead: a "head" predicts the training mean, moved a little by
+each record's embedding. The metrics, the baseline and the warnings are computed with
+Studio's own functions, which need no PyTorch. Nothing these numbers say is meaningful.
+"""
+
+import json
+import math
+import statistics
+import sys
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def fit(data: dict[str, Any]) -> dict[str, Any]:
+    from isd_studio.probe_worker import (
+        SELECTION,
+        baseline_warnings,
+        calibration_slope,
+        metrics,
+    )
+
+    if data["task"] != "regression":
+        raise ValueError("The stand-in fits regression probes only.")
+    targets = [float(t) for t in data["targets"]]
+    part = {
+        name: [i for i, p in enumerate(data["partitions"]) if p == name]
+        for name in ("train", "validation", "test")
+    }
+    mean = statistics.fmean(targets[i] for i in part["train"])
+    scale = 0.01 if data["architecture"] == "linear" else 0.02
+    head = {
+        "task": "regression",
+        "architecture": data["architecture"],
+        "classes": [],
+        "input_width": len(data["vectors"][0]),
+        "hidden_size": data["hidden_size"],
+        "y_mean": mean,
+        "weights": {"scale": [scale]},
+    }
+    scores = {}
+    for name in ("validation", "test"):
+        truth = [targets[i] for i in part[name]]
+        predicted = apply(head, [data["vectors"][i] for i in part[name]])
+        scores[name] = (
+            truth,
+            predicted,
+            metrics("regression", list(truth), list(predicted)),
+            metrics("regression", list(truth), [mean] * len(truth)),
+        )
+    truth, predicted, test, base = scores["test"]
+    return {
+        "head": head,
+        "best_epoch": data["epochs"],
+        "selection_metric": SELECTION["regression"],
+        "history": [],
+        "metrics": test,
+        "validation_metrics": scores["validation"][2],
+        "calibration_slope": calibration_slope(truth, predicted),
+        "baseline": {
+            "predictor": "training mean target",
+            "value": mean,
+            "metrics": base,
+            "validation_metrics": scores["validation"][3],
+        },
+        "warnings": baseline_warnings(
+            "regression",
+            mean,
+            [
+                (name, len(part[name]), scores[name][2], scores[name][3])
+                for name in ("validation", "test")
+            ],
+        ),
+        "predictions": [
+            {"id": data["ids"][i], "target": t, "prediction": p}
+            for i, t, p in zip(part["test"], truth, predicted, strict=True)
+        ],
+    }
+
+
+def apply(head: dict[str, Any], vectors: list[list[float]]) -> list[float]:
+    scale = head["weights"]["scale"][0]
+    return [head["y_mean"] + scale * math.tanh(vector[0]) for vector in vectors]
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if args[:1] == ["-I"]:
+        args = args[1:]
+    if args and Path(args[0]).name == "probe_worker.py":
+        request = json.load(sys.stdin)
+        if args[1] == "train":
+            print(json.dumps(fit(request), allow_nan=False))
+        else:
+            print(json.dumps(apply(request["head"], request["vectors"])))
+        return
+    sys.path.insert(0, str(ROOT / "examples"))
+    import provider_double  # type: ignore[import-not-found]
+
+    provider_double.main()
+
+
+if __name__ == "__main__":
+    main()
