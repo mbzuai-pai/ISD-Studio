@@ -253,6 +253,7 @@ export function metricKey(primary: string | undefined) {
 /** Display names of the probe metrics (probe_worker.metrics). Unknown keys are shown as they are. */
 export const metricNames: Record<string, string> = {
 	accuracy: "Accuracy",
+	balanced_accuracy: "Balanced accuracy",
 	macro_f1: "Macro-F1",
 	mae: "MAE",
 	rmse: "RMSE",
