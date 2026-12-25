@@ -198,6 +198,15 @@ class SessionSecrets(BridgeModel):
     # F02: values for user-authorised servers' secret_env
     server_secrets: dict[str, SecretStr] = {}
 
+    def revealed(self) -> list[str]:
+        """Every value in plain text, for the code that removes them from what it writes."""
+        values = (
+            self.session_token,
+            *self.credentials.values(),
+            *self.server_secrets.values(),
+        )
+        return [value.get_secret_value() for value in values]
+
 
 class SessionInfo(BridgeModel):
     session_id: str  # Studio's ID
