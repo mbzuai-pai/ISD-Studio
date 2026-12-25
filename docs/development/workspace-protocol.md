@@ -19,6 +19,7 @@ The import package `isd_workspace_protocol` is in `src/` beside `isd_studio` and
 | `apps/desktop/src/workspace-protocol/types.ts` | The TypeScript types, generated from that schema. |
 | `apps/desktop/src/workspace-protocol/refs.ts` | The TypeScript reference parser. Written by hand, in step with `refs.py`. |
 | `tests/fixtures/workspace-protocol/refs.json` | The test vectors both parsers pass. |
+| `tests/fixtures/v1/` | What version 1 did, recorded: the OpenAPI document and the job parameters (`tests/test_v1_contract.py`), and the service's answers on the three projects of `examples/`, with stand-ins for the model (`tests/test_v1_reference_answers.py`), which version 2's MCP tools have to give too. |
 
 The package imports nothing from `isd_studio` or `isd_agent_bridge`, and a test checks that. It needs pydantic, which is in the `runtime` and `mcp` extras and not in the base install, so `isd_studio.client` and `isd_studio.cli` never import it; a test checks that too.
 
