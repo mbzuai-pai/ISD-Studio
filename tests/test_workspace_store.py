@@ -3749,12 +3749,12 @@ def test_a_read_that_outlives_its_store_leaves_the_next_owners_lock(
         first.close()
         second = ProjectStore.open_owner(folder, lock)
         assert sqlite_holds_a_lock_on(path)
-        status = path.stat()
-        key = (status.st_dev, status.st_ino)
-        assert len(store_module._HELD_FILES[key].descriptors) == 1  # one, for both
     assert sqlite_holds_a_lock_on(path), (
         "the second owner's, when the first's read ends"
     )
+    status = path.stat()
+    key = (status.st_dev, status.st_ino)
+    assert len(store_module._HELD_FILES[key].descriptors) == 1  # one, for both
     commit_one(second)
     second.close()
     assert not sqlite_holds_a_lock_on(path)
