@@ -53,6 +53,7 @@ __all__ = [
     "Entry",
     "FolderTaken",
     "Registry",
+    "RegistryBusy",
     "RegistryError",
     "RegistryReadOnly",
     "RegistryStep",
@@ -63,6 +64,8 @@ __all__ = [
 ]
 
 DATABASE: Final = "workspace.sqlite3"
+_BUSY_SECONDS: Final = 10  # how long the registry waits for whoever is in the database
+_BUSY: Final = frozenset({5, 6})  # SQLITE_BUSY and SQLITE_LOCKED: someone else is in it
 
 
 def is_studio_database(path: Path, data_dir: Path) -> bool:
@@ -177,6 +180,14 @@ class RegistryReadOnly(RegistryError):
         self.have = have
 
 
+class RegistryBusy(Said, RuntimeError):
+    """Another program holds the file the registry is in, and waiting did not help.
+
+    Not a :class:`RegistryError`: nothing was refused, so no handler of a refusal may take
+    it for one.
+    """
+
+
 class UnknownProject(Said, RegistryError, LookupError):
     """No registered project has this integer."""
 
@@ -276,9 +287,21 @@ class Registry:
 
     @contextmanager
     def _connect(self, *, write: bool) -> Iterator[sqlite3.Connection]:
+        """A connection for one call, inside one transaction if it writes. A database that
+        someone else holds past the wait is :class:`RegistryBusy`, at whichever step."""
+        try:
+            with self._open_database(write=write) as db:
+                yield db
+        except sqlite3.OperationalError as exc:
+            if (getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF not in _BUSY:
+                raise
+            raise RegistryBusy("registry_busy", detail=str(exc)) from exc
+
+    @contextmanager
+    def _open_database(self, *, write: bool) -> Iterator[sqlite3.Connection]:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         with closing(
-            sqlite3.connect(self.path, timeout=10, isolation_level=None)
+            sqlite3.connect(self.path, timeout=_BUSY_SECONDS, isolation_level=None)
         ) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")

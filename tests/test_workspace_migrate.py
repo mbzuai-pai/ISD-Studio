@@ -38,6 +38,7 @@ from isd_studio import service_secret
 from isd_studio.bench import dataset_fingerprint
 from isd_studio.workspace import legacy as legacy_module
 from isd_studio.workspace import migrate as migrate_module
+from isd_studio.workspace import registry as registry_module
 from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.legacy import LegacyError, LegacyReader
 from isd_studio.workspace.migrate import (
@@ -2564,3 +2565,18 @@ def test_a_hot_journal_of_a_killed_version_1_writer_is_rolled_back_by_the_regist
             ).fetchone()[0]
             == 0
         )
+
+
+def test_a_list_that_is_in_use_when_a_migration_starts_is_said_so(
+    v1: V1Data, parent: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(registry_module, "_BUSY_SECONDS", 0.05)
+    with closing(
+        sqlite3.connect(v1.data_dir / "workspace.sqlite3", isolation_level=None)
+    ) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(MigrationError) as raised:
+            migrate(v1, parent)
+        other.execute("ROLLBACK")
+    assert raised.value.code == "migration_database_busy"
+    nothing_was_made(v1, parent)

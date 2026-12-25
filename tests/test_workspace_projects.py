@@ -11,7 +11,7 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +19,7 @@ import pytest
 
 from isd_studio.workspace import lock as lock_module
 from isd_studio.workspace import projects as project_module
+from isd_studio.workspace import registry as registry_module
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.lock import (
@@ -47,6 +48,7 @@ from isd_studio.workspace.projects import (
 from isd_studio.workspace.registry import (
     FolderTaken,
     Registry,
+    RegistryBusy,
     RegistryError,
     RegistryReadOnly,
     UnknownProject,
@@ -3325,3 +3327,52 @@ def test_a_registry_on_a_full_disk_says_that_it_is_full(projects: Projects) -> N
         db.execute(f"PRAGMA max_page_count = {pages}")  # no room for one page more
         db.execute("INSERT INTO filler VALUES (zeroblob(1000000))")
     assert raised.value.sqlite_errorname == "SQLITE_FULL"
+
+
+@contextmanager
+def held_by_another_program(data_dir: Path) -> Iterator[None]:
+    """Version 1.0's database, which holds the list too, locked against every reader."""
+    with closing(
+        sqlite3.connect(data_dir / "workspace.sqlite3", isolation_level=None)
+    ) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        try:
+            yield
+        finally:
+            other.execute("ROLLBACK")
+
+
+def test_a_list_that_another_program_holds_is_said_to_be_in_use(
+    data_dir: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every one of these raised a raw "database is locked", a 500 on the routes."""
+    monkeypatch.setattr(registry_module, "_BUSY_SECONDS", 0.05)
+    first = Projects(data_dir, port=4100, detector=no_hazard)
+    made = first.create("lab", work)
+    number, folder = made.project_id, made.folder
+    asks: list[tuple[str, Callable[[], object]]] = [
+        ("registry_busy", lambda: first.use(number)),  # it is open here already
+        ("registry_busy", lambda: first.get(number)),
+        ("registry_busy", first.entries),
+        ("registry_busy", lambda: first.create("more", work)),
+        ("registry_busy", lambda: first.rename(number, "another name")),
+        ("registry_busy", lambda: first.forget(number)),
+    ]
+    with held_by_another_program(data_dir):
+        for code, ask in asks:
+            with pytest.raises(RegistryBusy) as busy:
+                ask()
+            assert busy.value.code == code and "program is using" in str(busy.value)
+    first.close()
+    later = Projects(data_dir, port=4200, detector=no_hazard)
+    with held_by_another_program(data_dir):
+        with pytest.raises(RegistryBusy) as busy:
+            later.use(number)  # the first thing a version 1.0 client asks
+        assert busy.value.code == "project_busy"
+        assert "Nothing was changed" in str(busy.value)
+        with pytest.raises(RegistryBusy):  # not "added at the same moment"
+            later.open(folder)
+    assert later.use(number).owner  # nothing is left behind by any of it
+    assert [e.name for e in later.entries()] == ["lab"]
+    assert sorted(p.name for p in work.iterdir()) == ["lab"]
+    later.close()

@@ -92,6 +92,10 @@ SENTENCES: Final[dict[str, str]] = {
     "unreadable_now": "Studio could not read the database of '{name}', so it has stopped "
     "writing to it. Close the project and open it again.",
     "closed": "'{name}' is closed. Open it again.",
+    "registry_busy": "Another program is using version 1.0's data, where Studio keeps its "
+    "list of projects. Close that program, then try again.",
+    "project_busy": "Project {project_id} was not opened: another program is using version "
+    "1.0's data. Nothing was changed. Close that program, then use the project again.",
     # A newer Studio's folder
     "newer_folder": "{folder} was saved by a newer version of Studio. Update Studio, then open "
     "it again. Nothing was changed.",

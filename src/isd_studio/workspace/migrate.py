@@ -111,6 +111,7 @@ from isd_studio.workspace.projects import folder_name, ready_projects_folder
 from isd_studio.workspace.registry import (
     Entry,
     Registry,
+    RegistryBusy,
     RegistryError,
     RegistryReadOnly,
     UnknownProject,
@@ -319,6 +320,7 @@ class Migrator:
             OSError,
             ProjectFileError,
             StoreError,
+            RegistryBusy,
             RegistryError,
             sqlite3.Error,
             ValueError,
@@ -1081,6 +1083,10 @@ def _refusal(
     """The refusal to give for a failure that nothing above has worded: the sentence that
     says what to do, with the failure's own text as its ``detail``."""
     detail = str(exc)
+    if isinstance(exc, RegistryBusy):
+        return MigrationError(
+            "migration_database_busy", name=name, detail=exc.detail or detail
+        )
     if isinstance(exc, Said):  # worded already, a lock file of Studio's own for one
         return MigrationError(
             exc.code,

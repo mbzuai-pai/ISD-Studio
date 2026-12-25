@@ -64,6 +64,7 @@ def codes_in(source: Path) -> set[str]:
         "ServiceRunning",
         "ProjectsFolderMissing",
         "ParentInsideData",
+        "RegistryBusy",
     }
     found: set[str] = set()
 

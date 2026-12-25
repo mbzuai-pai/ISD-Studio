@@ -87,6 +87,7 @@ from isd_studio.workspace.registry import (
     Entry,
     FolderTaken,
     Registry,
+    RegistryBusy,
     RegistryError,
     RegistryReadOnly,
     UnknownProject,
@@ -785,7 +786,15 @@ class Projects:
         Listing projects does not migrate them, and ``get`` does not either.
         """
         migrated = None
-        if project_id not in self._live and self.registry.entry(project_id) is None:
+        try:
+            unregistered = (
+                project_id not in self._live and self.registry.entry(project_id) is None
+            )
+        except RegistryBusy as busy:  # nothing has been done yet, and that can be said
+            raise RegistryBusy(
+                "project_busy", project_id=project_id, detail=busy.detail
+            ) from busy
+        if unregistered:
             # No lock of this object is held: migrating one project can take a while, and
             # the migration's own lock keeps two callers from building it twice.
             migrated = self._migration().migrate(
