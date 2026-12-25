@@ -1215,21 +1215,21 @@ class CodexSession:
         rpc_id = message["id"]
         turn_id = _turn_of(params) or self.turn_id
         item_id = _item_of(params)
+        item = self.items.get(item_id or "")
         request = ApprovalRequest(
             approval_id=f"codex-approval-{uuid.uuid4().hex[:12]}",
             session_id=self.session_id,
             turn_id=turn_id,
             item_id=item_id,
             kind=kind,
-            title=_title(kind, params),
-            detail=self.scrub(_detail(kind, params, self.items.get(item_id or ""))),
+            title=_title(kind, params, item),
+            detail=self.scrub(_detail(kind, params, item)),
             options=_options(kind, params),
             raw=self.scrub({"method": method, "params": params}),
         )
         self.pending[request.approval_id] = _Pending(
             request, rpc_id, method, params, link
         )
-        item = self.items.get(item_id or "")
         if item is not None and _asks_to_start(request):
             item.approvals.add(request.approval_id)
         self._emit(
@@ -1894,8 +1894,21 @@ def _config_summary(config_read: Json) -> Json:
     }
 
 
-def _title(kind: ApprovalKind, params: Json) -> str:
+def _network(params: Json) -> Json | None:
+    """The host that a request with ``networkApprovalContext`` is about."""
+    context = params.get("networkApprovalContext")
+    if not isinstance(context, dict):
+        return None
+    return {"host": str(context.get("host")), "protocol": context.get("protocol")}
+
+
+def _title(kind: ApprovalKind, params: Json, item: "_Item | None") -> str:
     if kind == "command":
+        network = _network(params)
+        if network is not None:
+            # such a request names no command text
+            asks = "Run again with access to " if item else "Allow access to "
+            return f"{asks}{network['host']}"
         command = str(params.get("command") or "a command")
         return "Run: " + (command if len(command) <= 120 else command[:117] + "...")
     if kind == "file-change":
@@ -1919,12 +1932,16 @@ def _asks_to_start(request: ApprovalRequest) -> bool:
 
 def _detail(kind: ApprovalKind, params: Json, item: "_Item | None") -> Json:
     if kind == "command":
+        network = _network(params)
         return {
             "command": params.get("command"),
             "cwd": params.get("cwd"),
             "reason": params.get("reason"),
             "actions": params.get("commandActions"),
-            "network": params.get("networkApprovalContext"),
+            "network": network,
+            # Codex 0.160.1 names a command's own item in such a request only to run
+            # the command again; the network proxy's prompt has an ID of its own
+            "retry": network is not None and item is not None,
         }
     if kind == "file-change":
         return {"reason": params.get("reason"), "grant_root": params.get("grantRoot")}

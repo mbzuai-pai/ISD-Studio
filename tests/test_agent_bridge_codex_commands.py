@@ -661,6 +661,28 @@ async def test_a_command_that_asks_for_a_connection_is_still_a_running_one(
         cleanup(fake)
 
 
+@scenario
+@POSIX_ONLY
+@pytest.mark.parametrize("asks", ["asks_network", "asks_proxy"])
+async def test_a_network_request_says_its_host_and_whether_the_command_runs_again(
+    tmp_path: Path, asks: str
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        started = await running_command(fake, stream, info.session_id, **{asks: True})
+        request = await stream.kind("approval.requested")
+        again = asks == "asks_network"
+        assert (request.item_id == started.item_id) is again
+        detail = request.data["detail"]
+        assert detail["network"] == {"host": "example.invalid", "protocol": "https"}
+        assert detail["retry"] is again
+        asked = "Run again with access to " if again else "Allow access to "
+        assert request.data["title"] == asked + "example.invalid"
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
 # -- a stop that failed, and a process that then ends by itself
 
 

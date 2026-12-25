@@ -241,12 +241,20 @@ class RequestRecord(BridgeModel):
     ended_at: datetime | None = None
 
 
+class NetworkHost(BridgeModel):
+    """A host that a command tries to reach."""
+
+    host: str
+    protocol: str | None = None  # as the runtime names it
+
+
 class CommandDetail(BridgeModel):
     command: str | None = None
     cwd: str | None = None
     reason: str | None = None  # the agent's
     actions: list[Any] | None = None
-    network: Any = None  # the host it wants to reach
+    network: NetworkHost | None = None  # the host it tries to reach
+    retry: bool = False  # it ran and was blocked: the request asks to run it again
 
 
 class FileChangeDetail(BridgeModel):

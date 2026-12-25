@@ -588,6 +588,14 @@
           "default": null
         },
         "network": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NetworkHost"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null
         },
         "reason": {
@@ -600,6 +608,10 @@
             }
           ],
           "default": null
+        },
+        "retry": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "title": "CommandDetail",
@@ -1350,6 +1362,31 @@
         "raw"
       ],
       "title": "ModelOption",
+      "type": "object"
+    },
+    "NetworkHost": {
+      "additionalProperties": false,
+      "description": "A host that a command tries to reach.",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "host"
+      ],
+      "title": "NetworkHost",
       "type": "object"
     },
     "NoticeData": {
