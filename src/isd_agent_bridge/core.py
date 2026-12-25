@@ -495,6 +495,7 @@ class Core:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._cap = item_cap
         self._sessions: dict[str, _Session] = {}
+        self._opening: set[str] = set()  # IDs whose sessions are being opened
 
     # ---- sessions ---------------------------------------------------------------
 
@@ -508,8 +509,9 @@ class Core:
         run_id: str = "",
     ) -> SessionInfo:
         adapter = self._adapter(provider)
-        info = await adapter.start(spec, secrets)
-        return self._open(adapter, info, session_id, run_id, after_seq=0)
+        with self._taken(session_id):
+            info = await adapter.start(spec, secrets)
+            return self._open(adapter, info, session_id, run_id, after_seq=0)
 
     async def resume(
         self,
@@ -529,9 +531,9 @@ class Core:
         restarted since the last of them passes its number, which leaves no gap.
         """
         adapter = self._adapter(provider)
-        self._not_open(session_id)
-        info = await adapter.resume(native_id, spec, secrets)
-        return self._open(adapter, info, session_id, run_id, after_seq=after_seq)
+        with self._taken(session_id):
+            info = await adapter.resume(native_id, spec, secrets)
+            return self._open(adapter, info, session_id, run_id, after_seq=after_seq)
 
     async def fork(
         self,
@@ -684,10 +686,20 @@ class Core:
             raise UnknownSessionError(f"the session {session_id!r} is closed")
         return s
 
-    def _not_open(self, session_id: str) -> None:
+    @contextlib.contextmanager
+    def _taken(self, session_id: str | None) -> Iterator[None]:
+        """Keep an ID to one session while it is opened, which takes a while."""
+        if session_id is None:
+            yield
+            return
         s = self._sessions.get(session_id)
-        if s is not None and not s.over:
+        if (s is not None and not s.over) or session_id in self._opening:
             raise ValueError(f"the session {session_id!r} is open already")
+        self._opening.add(session_id)
+        try:
+            yield
+        finally:
+            self._opening.discard(session_id)
 
     def _open(
         self,

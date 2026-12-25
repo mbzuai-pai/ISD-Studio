@@ -420,6 +420,45 @@ async def test_a_stop_while_a_message_is_on_its_way_stops_its_turn(
 
 
 @scenario
+async def test_one_id_is_opened_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, fake, info, _ = await opened(tmp_path)
+    await core.close(info.session_id)
+    real = fake.resume
+    fails = [AdapterError("not now")]
+
+    async def resume(*args: Any) -> SessionInfo:
+        await asyncio.sleep(0)  # opening takes a while
+        if fails:
+            raise fails.pop()
+        return await real(*args)
+
+    monkeypatch.setattr(fake, "resume", resume)
+
+    async def again() -> SessionInfo:
+        return await core.resume(
+            "fake",
+            info.native_id,
+            spec(tmp_path),
+            secrets(),
+            session_id=info.session_id,
+            after_seq=0,
+        )
+
+    with pytest.raises(AdapterError):
+        await again()  # and the ID is free afterwards
+    results = await asyncio.gather(again(), again(), return_exceptions=True)
+    assert sorted(type(result).__name__ for result in results) == [
+        "SessionInfo",
+        "ValueError",
+    ]
+    with pytest.raises(ValueError, match="open already"):
+        await core.start("fake", spec(tmp_path), secrets(), session_id=info.session_id)
+    await core.close(info.session_id)
+
+
+@scenario
 async def test_a_message_that_the_runtime_refuses_is_not_recorded_as_sent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
