@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -14,10 +15,13 @@ from isd_studio import workspace
 from isd_studio.workspace import registry as registry_module
 from isd_studio.workspace.registry import (
     FolderTaken,
+    ParentInsideData,
     Registry,
+    RegistryBusy,
     RegistryReadOnly,
     RegistryStep,
     UnknownProject,
+    inside_data_folder,
     registry_schema_version,
 )
 from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
@@ -777,3 +781,97 @@ def test_the_registry_says_whether_this_studio_may_write_it(
     assert isinstance(refusal, RegistryReadOnly)
     assert (refusal.needs, refusal.have) == (99, registry_schema_version())
     assert [e.name for e in registry.entries()] == ["Alpha"]  # asking changed nothing
+
+
+def test_a_folder_for_migrated_projects_inside_the_data_folder_is_refused(
+    tmp_path: Path,
+) -> None:
+    data = tmp_path / "data"
+    registry = Registry(data)
+    registry.set_migration_parent(tmp_path / "Projects")
+    link = tmp_path / "link-into-data"
+    data.mkdir(exist_ok=True)
+    link.symlink_to(data, target_is_directory=True)
+    for inside in (data, data / "Projects", data / "a" / "b", link, link / "Projects"):
+        with pytest.raises(ParentInsideData) as refused:
+            registry.set_migration_parent(inside)
+        assert refused.value.code == "parent_inside_data"
+    assert registry.migration_parent() == (tmp_path / "Projects").resolve()  # unchanged
+    for outside in (tmp_path / "data-2", tmp_path / "datafolder", tmp_path):
+        registry.set_migration_parent(
+            outside
+        )  # a name that only starts the same is fine
+        assert registry.migration_parent() == outside.resolve()
+
+
+@pytest.mark.parametrize("tail", [("artifacts", "x"), ()])
+def test_another_letter_case_does_not_get_a_parent_into_the_data_folder(
+    tmp_path: Path, tail: tuple[str, ...]
+) -> None:
+    """Before: the paths were compared as text, and ``DATA`` was taken for another folder."""
+    data = tmp_path / "data"
+    data.mkdir()
+    other_case = tmp_path / "DATA"
+    if not other_case.is_dir():
+        pytest.skip("this volume tells letter case apart")
+    registry = Registry(data)
+    with pytest.raises(ParentInsideData):
+        registry.set_migration_parent(other_case.joinpath(*tail))
+    assert registry.migration_parent() is None
+
+
+@pytest.mark.parametrize("tail", [("artifacts", "x"), ()])
+def test_a_folder_is_known_by_what_it_is_not_only_by_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tail: tuple[str, ...]
+) -> None:
+    """The same on any volume: two spellings that resolving leaves apart and that name one
+    folder, made here with a link and a ``resolve`` that does not follow it."""
+    data = tmp_path / "data"
+    data.mkdir()
+    spelling = tmp_path / "spelling"
+    spelling.symlink_to(data, target_is_directory=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "resolve", lambda self, strict=False: self)
+        assert inside_data_folder(spelling.joinpath(*tail), data)
+        assert not inside_data_folder(tmp_path / "elsewhere", data)
+        assert not inside_data_folder(tmp_path, data)  # what holds it is not in it
+
+
+@pytest.mark.parametrize(
+    "write", ["new_project", "adopt", "relocate", "forget", "rename", "set_lineage"]
+)
+def test_a_writer_tells_what_it_wrote_without_looking_again(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    """A second look can find the database in use, and the person would be told that what
+    was done was not."""
+    first = registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    workspace.create_project("Old")
+    with closing(sqlite3.connect(registry.path)) as db:
+        db.execute("INSERT INTO projects(id, name) VALUES (7, 'Old')")
+        db.commit()
+    calls = {
+        "new_project": lambda: registry.new_project(
+            "Beta", UUID_B, folder(tmp_path, "b"), "abcdefgh"
+        ),
+        "adopt": lambda: registry.adopt(
+            7, UUID_C, folder(tmp_path, "c"), "abcdefgh", 1
+        ),
+        "relocate": lambda: registry.relocate(first.project_id, folder(tmp_path, "d")),
+        "forget": lambda: registry.forget(first.project_id),
+        "rename": lambda: registry.rename(first.project_id, "Gamma"),
+        "set_lineage": lambda: registry.set_lineage(first.project_id, "zzzzzzzz", 2),
+    }
+    looked: list[bool] = []
+    open_database = Registry._connect
+
+    def once(self: Registry, *, write: bool) -> Any:
+        if looked:
+            raise RegistryBusy("registry_busy", detail="database is locked")
+        looked.append(write)
+        return open_database(self, write=write)
+
+    monkeypatch.setattr(Registry, "_connect", once)
+    entry = calls[write]()
+    monkeypatch.undo()
+    assert entry == registry.entry(entry.project_id) and looked == [True]

@@ -11,14 +11,16 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from isd_studio.workspace import lock as lock_module
 from isd_studio.workspace import projects as project_module
+from isd_studio.workspace import registry as registry_module
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.lock import (
@@ -47,6 +49,7 @@ from isd_studio.workspace.projects import (
 from isd_studio.workspace.registry import (
     FolderTaken,
     Registry,
+    RegistryBusy,
     RegistryError,
     RegistryReadOnly,
     UnknownProject,
@@ -243,6 +246,52 @@ def test_a_folder_that_is_not_there_is_refused(projects: Projects, work: Path) -
     assert projects.entries() == [] and not (work / "missing").exists()
 
 
+@pytest.mark.parametrize("restarted", [False, True], ids=["running", "restarted"])
+def test_a_new_project_does_not_take_the_name_of_one_whose_folder_is_gone(
+    projects: Projects, data_dir: Path, work: Path, tmp_path: Path, restarted: bool
+) -> None:
+    """The list still has a project whose folder was moved or deleted. A new folder of its
+    name would be taken for that project's: the person was handed the old project, empty."""
+    first = projects.create("Alpha", work)
+    number, folder = first.project_id, first.folder
+    if restarted:
+        projects.close()
+    moved = tmp_path / "elsewhere"
+    folder.rename(moved)
+    later = Projects(data_dir, port=4100, detector=no_hazard) if restarted else projects
+    again = later.create("Alpha", work)
+    assert again.project_id != number and again.folder.name == "Alpha 2"
+    assert not folder.exists(), "no .isd is left behind under the old name"
+    with pytest.raises(ProjectMissing):
+        later.get(number)
+    assert later.open(moved).project_id == number
+    if later is not projects:
+        later.close()
+
+
+def test_a_name_the_list_has_is_not_free_however_it_is_written(
+    data_dir: Path, work: Path, tmp_path: Path
+) -> None:
+    """``alpha`` beside a listed ``Alpha`` is the same folder on macOS and Windows, and so
+    is a name in the other Unicode form, and a path through a link. None of the listed
+    folders is on the disk, so the disk says each name is free."""
+    registry = Registry(data_dir)
+    for number, name in enumerate(("Alpha", "Caf\u00e9")):
+        registry.new_project(name, f"uuid-{number}", work / name, "lineage")
+    spelled = ["alpha", "ALPHA", "Cafe\u0301", "CAF\u00c9", "Beta"]
+    assert next(registry.free_folders(work, spelled)) == work / "Beta"
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(work, target_is_directory=True)
+        (tmp_path / "pointer").parent.mkdir(exist_ok=True)
+        registry.new_project("Delta", "uuid-2", tmp_path / "pointer", "lineage")
+        (tmp_path / "pointer").symlink_to(work / "Delta", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this account may not make links")
+    assert next(registry.free_folders(link, ["alpha", "Beta"])) == link / "Beta"
+    assert next(registry.free_folders(work, ["Delta", "Beta"])) == work / "Beta"
+
+
 def test_a_new_project_needs_a_parent_that_is_there(
     projects: Projects, work: Path
 ) -> None:
@@ -303,18 +352,23 @@ def test_an_isd_that_is_a_link_is_refused_and_nothing_is_written_through_it(
     assert list(elsewhere.iterdir()) == []
 
 
-def test_project_names_become_safe_folder_names(work: Path) -> None:
+def test_project_names_become_safe_folder_names(work: Path, data_dir: Path) -> None:
     assert folder_name("Whale songs") == "Whale songs"
     assert folder_name("a/b\\c:d*e?") == "a-b-c-d-e-"
     assert folder_name("  .hidden. ") == "hidden"
     assert folder_name("CON") == "Project" and folder_name("lpt1.txt") == "Project"
     assert folder_name("///") == "-" and folder_name("") == "Project"
     assert folder_name("é" * 200) == "é" * 80
-    first, second = unique_folder(work, "x"), unique_folder(work, "x")
+    first, second = (
+        unique_folder(work, "x", Registry(data_dir)),
+        unique_folder(work, "x", Registry(data_dir)),
+    )
     assert (first.name, second.name) == ("x", "x 2") and second.is_dir()
 
 
-def test_a_folder_name_fits_in_the_bytes_a_linux_file_system_allows(work: Path) -> None:
+def test_a_folder_name_fits_in_the_bytes_a_linux_file_system_allows(
+    work: Path, data_dir: Path
+) -> None:
     """ext4, XFS and Btrfs take 255 bytes in a name; 80 four-byte characters are 320."""
     four_bytes = "\U0001f9ec" * 80  # a DNA emoji
     assert len(four_bytes.encode()) == 320
@@ -327,19 +381,26 @@ def test_a_folder_name_fits_in_the_bytes_a_linux_file_system_allows(work: Path) 
     assert (
         folder_name("\u00e9" * 200) == "\u00e9" * 80
     )  # 160 bytes: the 80 characters rule
-    first, second = unique_folder(work, four_bytes), unique_folder(work, four_bytes)
+    first, second = (
+        unique_folder(work, four_bytes, Registry(data_dir)),
+        unique_folder(work, four_bytes, Registry(data_dir)),
+    )
     assert second.name == name + " 2" and len(second.name.encode()) <= 255
     assert first.is_dir() and second.is_dir()
 
 
-def test_a_name_with_nothing_to_see_is_blank(work: Path) -> None:
+def test_a_name_with_nothing_to_see_is_blank(work: Path, data_dir: Path) -> None:
     for invisible in ("\u200b", "\u200b\u200d\ufeff", " \t\u00a0", "\u2028", "\x7f"):
         assert folder_name(invisible) == "Project"
-        assert unique_folder(work, invisible).name.startswith("Project")
+        assert unique_folder(work, invisible, Registry(data_dir)).name.startswith(
+            "Project"
+        )
     assert folder_name("\u200bA") == "\u200bA"  # a name with something to see is kept
 
 
-def test_a_name_that_is_nothing_to_see_once_it_is_cut_is_blank(work: Path) -> None:
+def test_a_name_that_is_nothing_to_see_once_it_is_cut_is_blank(
+    work: Path, data_dir: Path
+) -> None:
     """``_visible`` is asked of the text that is left: a dot, or dots and a space, in front
     of a character that cannot be seen leave a folder that cannot be seen."""
     for name in (
@@ -351,7 +412,7 @@ def test_a_name_that_is_nothing_to_see_once_it_is_cut_is_blank(work: Path) -> No
         "..\u200b.. ",
     ):
         assert folder_name(name) == "Project", repr(name)
-        assert unique_folder(work, name).name.startswith("Project")
+        assert unique_folder(work, name, Registry(data_dir)).name.startswith("Project")
     assert folder_name(".\u200bA") == "\u200bA"  # something to see after the dot stays
     woman_scientist = "\U0001f469\u200d\U0001f52c"
     cut = folder_name(
@@ -2305,9 +2366,10 @@ def test_a_damaged_database_is_said_in_words_and_left_alone(
         assert refused.value.code in ("store_damaged", "store_unusable")
         assert refused.value.folder == made.folder and refused.value.detail
         if refused.value.code == "store_damaged":
-            assert "put the .isd folder from a backup in its place" in str(
-                refused.value
-            )
+            assert (
+                "put the .isd folder from a backup made while the project was closed "
+                "in its place"
+            ) in str(refused.value)
     assert tree_digest(made.folder, skip=(".isd/lock",)) == before
 
 
@@ -2768,8 +2830,8 @@ def test_a_damaged_project_is_got_back_with_the_isd_folder_of_a_backup(
         projects.open(copy)
     assert refused.value.code == "database_damaged"
     assert (
-        "move its .isd folder aside, keep it, and put the .isd folder from a backup in "
-        "its place"
+        "move its .isd folder aside, keep it, and put the .isd folder from a backup "
+        "made while the project was closed in its place"
     ) in str(refused.value)
     (copy / ".isd").rename(copy / "damaged .isd")
     shutil.copytree(backup / ".isd", copy / ".isd")
@@ -2862,6 +2924,7 @@ def test_a_failure_after_a_project_was_registered_keeps_its_folder(
         ("create_layout", errno.EROFS),
         ("create_layout", errno.ENOSPC),
         ("write_info", errno.ENOSPC),
+        ("write_info", errno.EDQUOT),  # an account's quota is a full disk too
         ("open_owner", "database or disk is full"),
     ],
 )
@@ -3267,3 +3330,196 @@ def test_a_registry_on_a_full_disk_says_that_it_is_full(projects: Projects) -> N
         db.execute(f"PRAGMA max_page_count = {pages}")  # no room for one page more
         db.execute("INSERT INTO filler VALUES (zeroblob(1000000))")
     assert raised.value.sqlite_errorname == "SQLITE_FULL"
+
+
+@contextmanager
+def held_by_another_program(data_dir: Path) -> Iterator[None]:
+    """Version 1.0's database, which holds the list too, locked against every reader."""
+    with closing(
+        sqlite3.connect(data_dir / "workspace.sqlite3", isolation_level=None)
+    ) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        try:
+            yield
+        finally:
+            other.execute("ROLLBACK")
+
+
+def test_a_list_that_another_program_holds_is_said_to_be_in_use(
+    data_dir: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every one of these raised a raw "database is locked", a 500 on the routes."""
+    monkeypatch.setattr(registry_module, "_BUSY_SECONDS", 0.05)
+    first = Projects(data_dir, port=4100, detector=no_hazard)
+    made = first.create("lab", work)
+    number, folder = made.project_id, made.folder
+    asks: list[tuple[str, Callable[[], object]]] = [
+        ("registry_busy", lambda: first.use(number)),  # it is open here already
+        ("registry_busy", lambda: first.get(number)),
+        ("registry_busy", first.entries),
+        ("registry_busy", lambda: first.create("more", work)),
+        ("registry_busy", lambda: first.rename(number, "another name")),
+        ("registry_busy", lambda: first.forget(number)),
+    ]
+    with held_by_another_program(data_dir):
+        for code, ask in asks:
+            with pytest.raises(RegistryBusy) as busy:
+                ask()
+            assert busy.value.code == code and "program is using" in str(busy.value)
+    first.close()
+    later = Projects(data_dir, port=4200, detector=no_hazard)
+    with held_by_another_program(data_dir):
+        with pytest.raises(RegistryBusy) as busy:
+            later.use(number)  # the first thing a version 1.0 client asks
+        assert busy.value.code == "project_busy"
+        assert "Nothing was changed" in str(busy.value)
+        with pytest.raises(RegistryBusy):  # not "added at the same moment"
+            later.open(folder)
+    assert later.use(number).owner  # nothing is left behind by any of it
+    assert [e.name for e in later.entries()] == ["lab"]
+    assert sorted(p.name for p in work.iterdir()) == ["lab"]
+    later.close()
+
+
+def with_the_database_of_another(
+    projects: Projects, work: Path
+) -> tuple[project_module.Project, project_module.Project]:
+    """Two closed projects, ``thesis`` holding the database of ``final``."""
+    thesis = projects.create("thesis", work)
+    final = projects.create("final", work)
+    commit(thesis)
+    commit(final)
+    commit(final)
+    projects.close()
+    shutil.copyfile(
+        final.folder / ".isd" / "studio.sqlite3",
+        thesis.folder / ".isd" / "studio.sqlite3",
+    )
+    return thesis, final
+
+
+@pytest.mark.parametrize("identity", ["its_own", "deleted"])
+def test_the_database_of_another_project_is_not_taken_for_a_restore(
+    projects: Projects, work: Path, identity: str
+) -> None:
+    """It was followed without a warning: one project's name, number and links then led to
+    the other's work."""
+    thesis, final = with_the_database_of_another(projects, work)
+    listed = projects.entries()
+    if identity == "deleted":
+        project_json(thesis.folder).unlink()
+    before = tree_digest(thesis.folder, skip=(".isd/lock",))
+    with pytest.raises(ProjectError) as refused:
+        projects.open(thesis.folder)
+    assert refused.value.code == "another_projects_database"
+    assert "'final'" in str(refused.value)
+    assert tree_digest(thesis.folder, skip=(".isd/lock",)) == before
+    assert projects.entries() == listed
+    assert projects.open(final.folder).warnings == []
+    # What the sentence says for a person with no backup, done as it says.
+    assert "rename the folder" in str(refused.value)
+    rescued = thesis.folder.rename(work / "rescued")
+    if identity == "its_own":
+        (rescued / ".isd" / "project.json").rename(work / "project.json.aside")
+    added = projects.open(rescued)
+    assert added.entry.name == "rescued" and added.store.rev == 2
+    assert added.entry.project_id not in (thesis.project_id, final.project_id)
+
+
+def test_a_new_folder_with_the_database_of_a_listed_project_and_no_number_of_ours(
+    projects: Projects, work: Path
+) -> None:
+    final = projects.create("final", work)
+    commit(final)
+    projects.close()
+    stray = work / "stray"
+    shutil.copytree(final.folder, stray)
+    project_json(stray).unlink()
+    write_info(
+        stray,
+        uuid="0f8fad5b-d9cb-469f-a165-70867728950e",
+        name="stray",
+        installation="elsewhere",
+    )
+    listed = projects.entries()
+    with pytest.raises(ProjectError) as refused:
+        projects.open(stray)
+    assert refused.value.code == "another_projects_database"
+    assert projects.entries() == listed
+
+
+def test_the_database_of_another_project_from_before_its_restore_is_refused_too(
+    projects: Projects, work: Path
+) -> None:
+    thesis = projects.create("thesis", work)
+    final = projects.create("final", work)
+    commit(final)
+    projects.close()
+    old = (final.folder / ".isd" / "studio.sqlite3").read_bytes()
+    commit(projects.open(final.folder))  # a revision the old file has not seen
+    projects.close()
+    (final.folder / ".isd" / "studio.sqlite3").write_bytes(old)
+    assert projects.open(final.folder).events == ["restored"]  # a lineage is left
+    projects.close()
+    (thesis.folder / ".isd" / "studio.sqlite3").write_bytes(old)
+    with pytest.raises(ProjectError) as refused:
+        projects.open(thesis.folder)
+    assert refused.value.code == "another_projects_database"
+
+
+@pytest.mark.parametrize(
+    "number, code",
+    [
+        (errno.ENOSPC, "no_room_for_a_folder"),
+        (errno.EDQUOT, "no_room_for_a_folder"),
+        (errno.EIO, "no_new_folder"),
+    ],
+)
+def test_a_new_folder_that_cannot_be_made_on_a_full_disk_says_so(
+    projects: Projects,
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    number: int,
+    code: str,
+) -> None:
+    real = Path.mkdir
+
+    def mkdir(path: Path, *args: object, **kwargs: object) -> None:
+        if path == work.resolve() / "lab":
+            raise OSError(number, os.strerror(number))
+        real(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    with pytest.raises(ProjectError) as refused:
+        projects.create("lab", work)
+    assert refused.value.code == code
+    assert ("the disk is full" in str(refused.value)) == (number != errno.EIO)
+
+
+def test_the_list_failing_while_a_project_is_opened_does_not_keep_its_lock(
+    data_dir: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second look at the list is made with the project's lock held. It was kept until
+    the service stopped, and every later write was told that another Studio, with this
+    one's process number, had the project open."""
+    first = Projects(data_dir, port=4100, detector=no_hazard)
+    made = first.create("lab", work)
+    number, folder = made.project_id, made.folder
+    first.close()
+    second = Projects(data_dir, port=4100, detector=no_hazard)
+    looks: list[str] = []
+    by_uuid = Registry.by_uuid
+
+    def fails_the_second_time(self: Registry, uuid: str) -> Any:
+        looks.append(uuid)
+        if len(looks) == 2:
+            raise RegistryBusy("registry_busy", detail="database is locked")
+        return by_uuid(self, uuid)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Registry, "by_uuid", fails_the_second_time)
+        with pytest.raises(RegistryBusy):
+            second.open(folder)
+    opened = second.use(number)
+    assert opened.store.owner, opened.read_only_reason
+    second.close()

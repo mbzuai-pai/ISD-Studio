@@ -32,6 +32,12 @@ SENTENCES: Final[dict[str, str]] = {
     "folder first. Nothing was created.",
     "parent_not_writable": "Studio cannot make a folder in {folder}: your account may not "
     "write there. Choose a folder you own. Nothing was created.",
+    "projects_folder_missing": "There is no folder at {folder}, which is where new "
+    "projects go, so nothing was made for '{name}'. Connect the drive it is on, or choose "
+    "another folder for projects.",
+    "no_room_for_a_folder": "Studio could not make a new folder for '{name}' in {folder}: "
+    "the disk is full, or the account's quota is used up. Free some space, then try again. "
+    "Nothing was created.",
     "no_new_folder": "Studio could not make a new folder for '{name}' in {folder}. Choose "
     "another name or place. Nothing was created.",
     "unknown_project": "Studio has no project {project_id} in its list. If you removed it, its "
@@ -89,6 +95,10 @@ SENTENCES: Final[dict[str, str]] = {
     "unreadable_now": "Studio could not read the database of '{name}', so it has stopped "
     "writing to it. Close the project and open it again.",
     "closed": "'{name}' is closed. Open it again.",
+    "registry_busy": "Another program is using version 1.0's data, where Studio keeps its "
+    "list of projects. Close that program, then try again.",
+    "project_busy": "Project {project_id} was not opened: another program is using version "
+    "1.0's data. Nothing was changed. Close that program, then use the project again.",
     # A newer Studio's folder
     "newer_folder": "{folder} was saved by a newer version of Studio. Update Studio, then open "
     "it again. Nothing was changed.",
@@ -134,6 +144,106 @@ SENTENCES: Final[dict[str, str]] = {
     "again.",
     "data_lock_not_a_file": "{path} is not an ordinary file, so it is not Studio's lock "
     "file. Remove it and try again.",
+    # Moving a project of version 1.0: why it was not moved
+    "migration_in_progress": "Another Studio on this computer is moving projects from "
+    "version 1.0 and has not finished, so '{name}' was not moved. Try again in a moment.",
+    "migration_no_locks": "'{name}' was not moved from version 1.0: the folder that holds "
+    "Studio's own data does not let Studio make sure that no one else is moving it. Nothing "
+    "was changed. Give your account access to that folder, or move it to a local disk.",
+    "migration_v1_writing": "'{name}' was not moved from version 1.0: its data kept changing "
+    "while Studio copied it, so a Studio of version 1.0 is probably still open. Nothing was "
+    "changed. Close it, then use the project again.",
+    "migration_v1_running": "'{name}' was not moved from version 1.0: a Studio of version "
+    "1.0 may be running, and what it writes would not reach the moved project. Nothing was "
+    "changed. Close it, then use the project again. If none is open, delete the file it "
+    "left behind, {path}.",
+    "migration_record_unreadable": "'{name}' was not moved from version 1.0: a Studio may "
+    "be running, and Studio cannot read the file that says which, {path}. Nothing was "
+    "changed. Close any Studio of version 1.0, then use the project again. If none is open, "
+    "delete that file.",
+    "migration_services_unknown": "'{name}' was not moved from version 1.0: Studio cannot "
+    "tell whether a Studio of version 1.0 is using {data}. Nothing was changed. Start "
+    "Studio on that folder, then use the project again.",
+    "migration_job_running": "'{name}' was not moved from version 1.0: its job {job} is "
+    "still {status} in a Studio that is running (process {pid}). Nothing was changed. Use "
+    "the project again when the job has finished.",
+    "migration_needs_room": "'{name}' was not moved from version 1.0: it needs about "
+    "{needed} of free space in {folder}, and {free} is free. Nothing was changed. Free some "
+    "space there, or choose another folder for projects, and use the project again.",
+    "migration_no_space": "'{name}' was not moved from version 1.0: there is no room left "
+    "to write in {folder} (the disk is full or the account's quota is used up). Version "
+    "1.0's data is as it was. Free some space there, or choose another folder for projects, "
+    "and use the project again.",
+    "migration_data_full": "'{name}' was not moved from version 1.0: there is no room left "
+    "for Studio's own data (the disk is full or the account's quota is used up). Version "
+    "1.0's data is as it was. Free some space on the disk that holds {data}, and use the "
+    "project again.",
+    "migration_unwritable": "'{name}' was not moved from version 1.0: Studio may not write "
+    "{path}. Version 1.0's data is as it was. Choose another folder for projects, or give "
+    "your account write access to it.",
+    "migration_data_unwritable": "'{name}' was not moved from version 1.0: Studio may not "
+    "write {path}, in the folder that holds its own data. Version 1.0's data is as it was. "
+    "Give your account write access to it, then use the project again.",
+    "migration_unregistered_busy": "'{name}' is not moved from version 1.0 yet: Studio "
+    "made {folder}, but another program has been using Studio's list of projects for too "
+    "long, so the project is not in the list. Version 1.0's data is as it was. Try again in "
+    "a moment: Studio finishes the move, or makes a new folder if version 1.0's data has "
+    "changed by then.",
+    "migration_unregistered_full": "'{name}' is not moved from version 1.0 yet: Studio "
+    "made {folder}, but there is no room left for Studio's own data, so the project is not "
+    "in its list. Version 1.0's data is as it was. Free some space on the disk that holds "
+    "{data}, then use the project again: Studio finishes the move, or makes a new folder if "
+    "version 1.0's data has changed by then.",
+    "migration_unregistered": "'{name}' is not moved from version 1.0 yet: Studio made "
+    "{folder}, but could not add the project to its list. Version 1.0's data is as it was. "
+    "Use the project again: Studio finishes the move, or makes a new folder if version "
+    "1.0's data has changed by then. If it fails again, Studio's log has the reason.",
+    "migration_database_busy": "'{name}' was not moved from version 1.0: another program "
+    "has been using Studio's list of projects for too long. Nothing was changed. Try again "
+    "in a moment.",
+    "migration_v1_unreadable": "'{name}' was not moved from version 1.0: Studio could not "
+    "read version 1.0's data, which is left as it is. Close other programs that use it, or "
+    "restore it from a backup, then use the project again.",
+    "migration_v1_busy": "'{name}' was not moved from version 1.0: another program is "
+    "using version 1.0's data. Nothing was changed. Close that program, then use the "
+    "project again.",
+    "migration_dataset_missing": "'{name}' was not moved from version 1.0: its experiment "
+    "{experiment} uses dataset {dataset}, which is not in the project. Nothing was changed. "
+    "Restore version 1.0's data from a backup, then use the project again.",
+    "migration_experiment_missing": "'{name}' was not moved from version 1.0: its artifact "
+    "{artifact} belongs to experiment {experiment}, which is not in the project. Nothing "
+    "was changed. Restore version 1.0's data from a backup, then use the project again.",
+    "migration_not_read_back": "'{name}' was not moved from version 1.0: what Studio had "
+    "just built in {folder} does not read back, so something removed or changed its files. "
+    "That folder was left as it is. Use the project again: Studio finishes the folder if it "
+    "is whole and version 1.0's data has not changed, and otherwise builds another.",
+    "migration_folder_is_a_file": "'{name}' was not moved from version 1.0: {path} is a "
+    "file, where the folder for projects is needed. Version 1.0's data is as it was. Move "
+    "that file aside, or choose another folder for projects, and use the project again.",
+    "migration_failed": "'{name}' was not moved from version 1.0 into {folder}. Version "
+    "1.0's data is as it was. Use the project again; if it fails again, Studio's log has "
+    "the reason.",
+    "parent_inside_data": "{folder} is inside {data}, where Studio keeps its own data. "
+    "Deleting or backing up that folder would delete or leave out your projects, so they "
+    "cannot be kept there. Choose another folder. Nothing was changed.",
+    # Moving a project of version 1.0: what the person is told when it has moved
+    "migration_left_alone": "While moving '{name}' from version 1.0, Studio found {path}, "
+    "could not recognise it as its own, and left it alone.",
+    "migration_older_copy": "'{name}' was moved from version 1.0. An earlier move that did "
+    "not finish had left {path}, made from older data: it is not this project, and Studio "
+    "has not changed it. Delete it once you have checked that nothing of yours is in it.",
+    "migration_artifact_missing": "'{name}' was moved from version 1.0, but the file of "
+    "'{artifact}' was not found at {path}. Nothing was deleted.",
+    "migration_not_a_folder": "'{name}' was moved from version 1.0, but no results were "
+    "copied: {path} is not a folder. It is as it was.",
+    "migration_not_listed": "'{name}' was moved from version 1.0, but Studio could not look "
+    "inside {path}, so nothing in it was copied. It is still there.",
+    "migration_link_not_copied": "'{name}' was moved from version 1.0. {path} is a link, so "
+    "it was not copied. It is still where it was.",
+    "migration_special_not_copied": "'{name}' was moved from version 1.0. {path} is not an "
+    "ordinary file, so it was not copied. It is still where it was.",
+    "migration_file_unreadable": "'{name}' was moved from version 1.0, but Studio could not "
+    "read {path}, so it was not copied. It is still where it was.",
     "isd_not_a_folder": "{folder}/.isd is a link or a file, not a folder. Move it aside and "
     "open the folder again. Nothing was changed.",
     # project.json
@@ -164,10 +274,16 @@ SENTENCES: Final[dict[str, str]] = {
     "database_damaged": "The database in {folder} is damaged, so Studio has not added the "
     "folder. Nothing was changed. If this is a copy, close the original and make the copy "
     "again. If it is your only one, move its .isd folder aside, keep it, and put the .isd "
-    "folder from a backup in its place.",
+    "folder from a backup made while the project was closed in its place.",
     "store_damaged": "The database in {folder} (.isd/studio.sqlite3) is damaged or is not a "
     "Studio database, so Studio has not opened the project. Nothing was changed. Move the "
-    ".isd folder aside, keep it, and put the .isd folder from a backup in its place.",
+    ".isd folder aside, keep it, and put the .isd folder from a backup made while the project was closed in its place.",
+    "another_projects_database": "The database in {folder} belongs to '{name}', another "
+    "project that Studio knows, so Studio has not opened the folder. Nothing was changed. "
+    "Move its .isd folder aside, keep it, and put back this folder's own .isd folder from a "
+    "backup made while the project was closed. With no backup, rename the folder and move "
+    "its .isd/project.json aside, then open it: Studio adds it as a new project, named after "
+    "the folder, with what this database holds.",
     "store_interrupted": "A change to '{name}' was interrupted, and only the Studio that owns "
     "the project can finish undoing it. Close it in any other Studio, or get write access to "
     "its folder, then open it again. Nothing was changed.",
@@ -176,10 +292,10 @@ SENTENCES: Final[dict[str, str]] = {
     "folder, and open it again.",
     # Said when a project is opened
     "log_kept": "When Studio closed this project earlier, its database had been replaced or "
-    "could not be read, so Studio set the latest changes aside in .isd/{file}. If something is "
-    "missing, close the project before you change anything and follow 'Getting back what a "
-    "close set aside' on the Troubleshooting page of ISD Studio's documentation. If nothing "
-    "is missing, you can delete that file.",
+    "could not be read, so Studio set the latest changes aside in .isd/{file}. If nothing is "
+    "missing, you can delete that file. If something is, close the project and copy its "
+    "whole folder somewhere safe before you change anything, so that the file is kept. Do "
+    "not rename it or put it in the database's place by hand: that can damage the project.",
     "synced": "This folder is synced by {sync}, which can copy the project's database while "
     "Studio is writing it and leave damaged or 'conflicted' copies. To be safe: close the "
     "project, move the folder somewhere {sync} does not sync, and open it "

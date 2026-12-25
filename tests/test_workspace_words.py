@@ -22,6 +22,15 @@ FIELDS = {
     "sync": "Dropbox",
     "data_folder": "/home/me/data",
     "path": "/data/locks/1.lock",
+    "data": "/home/me/.local/share/isd-studio",
+    "experiment": 2,
+    "dataset": 4,
+    "artifact": "Figure",
+    "job": 3,
+    "status": "running",
+    "pid": 41,
+    "needed": "3 MB",
+    "free": "1 MB",
 }
 
 
@@ -49,6 +58,13 @@ def codes_in(source: Path) -> set[str]:
         "FileLockRefused",
         "Notice",
         "say",
+        "MigrationError",
+        "MigrationInProgress",
+        "JobStillRunning",
+        "ServiceRunning",
+        "ProjectsFolderMissing",
+        "ParentInsideData",
+        "RegistryBusy",
     }
     found: set[str] = set()
 
@@ -119,15 +135,17 @@ def test_a_warning_is_its_sentence_and_still_has_its_code(tmp_path: Path) -> Non
     assert pickle.loads(pickle.dumps(notice)) == str(notice)
 
 
-def test_the_warning_of_a_kept_log_names_the_steps_that_are_written_for_its_page() -> (
-    None
-):
+def test_the_warning_of_a_kept_log_sends_nobody_to_a_page_that_has_no_steps() -> None:
     """The steps are in the developer page, marked as the text for the Troubleshooting page,
     until the two things they ask for, opening a folder and removing a project from the
-    list, are offered."""
+    list, are offered. The warning may name the section once it is on that page; until then
+    it says what a person can do without it, and never to rename the file back."""
     heading = "Getting back what a close set aside"
     sentence = SENTENCES["log_kept"]
-    assert heading in sentence and "Troubleshooting page" in sentence
+    user_page = Path(__file__).parents[1] / "docs/user/troubleshooting.md"
+    if heading in sentence or "Troubleshooting" in sentence:
+        assert f"### {heading}\n" in user_page.read_text(encoding="utf-8")
+    assert "copy its whole folder" in sentence and "Do not rename it" in sentence
     page = Path(__file__).parents[1] / "docs/development/project-store.md"
     text = page.read_text(encoding="utf-8").split(f"### {heading}\n", 1)[1]
     steps = text.split("\n## ", 1)[0].split(

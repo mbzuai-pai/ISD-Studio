@@ -34,13 +34,17 @@ and step 1 makes it what it should be.
 The data directory is an argument. Nothing here asks ``paths.data_directory()``.
 """
 
+import os
 import sqlite3
-from collections.abc import Iterator
+import unicodedata
+from collections.abc import Iterable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from isd_studio.workspace.projectfile import ISD_FOLDER
+from isd_studio.workspace.store import STORE_FILE
 from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
 from isd_studio.workspace.words import Said
 
@@ -49,15 +53,40 @@ __all__ = [
     "Entry",
     "FolderTaken",
     "Registry",
+    "RegistryBusy",
     "RegistryError",
     "RegistryReadOnly",
     "RegistryStep",
     "UnknownProject",
+    "is_studio_database",
     "registry_schema_version",
     "same_folder",
 ]
 
 DATABASE: Final = "workspace.sqlite3"
+_BUSY_SECONDS: Final = 10  # how long the registry waits for whoever is in the database
+_BUSY: Final = frozenset({5, 6})  # SQLITE_BUSY and SQLITE_LOCKED: someone else is in it
+
+
+def is_studio_database(path: Path, data_dir: Path) -> bool:
+    """Whether ``path`` names a database Studio keeps: a project's ``.isd/studio.sqlite3``, the
+    registry, or the ``-shm`` file beside either.
+
+    Nothing may open such a file by hand, to hash it or to copy it: closing any descriptor of a
+    file drops every lock the process holds on it, and SQLite's are such locks. Without them
+    another program believes that it is alone with the database (part 3 review, M1).
+    """
+    try:
+        path = path.resolve()
+        name = path.name.casefold().removesuffix("-shm")
+        if name == STORE_FILE:
+            return path.parent.name.casefold() == ISD_FOLDER
+        return name == DATABASE and os.path.samefile(path.parent, data_dir)
+    except (
+        OSError,
+        RuntimeError,
+    ):  # it cannot be followed, so it cannot be opened either
+        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,11 +180,23 @@ class RegistryReadOnly(RegistryError):
         self.have = have
 
 
+class RegistryBusy(Said, RuntimeError):
+    """Another program holds the file the registry is in, and waiting did not help.
+
+    Not a :class:`RegistryError`: nothing was refused, so no handler of a refusal may take
+    it for one.
+    """
+
+
 class UnknownProject(Said, RegistryError, LookupError):
     """No registered project has this integer."""
 
     def __init__(self, project_id: int) -> None:
         super().__init__("unknown_project", project_id=project_id)
+
+
+class ParentInsideData(Said, RegistryError):
+    """The folder chosen for projects is inside Studio's data folder."""
 
 
 class FolderTaken(Said, RegistryError):
@@ -195,6 +236,48 @@ def same_folder(a: Path, b: Path) -> bool:
         return a == b
 
 
+def _folded(text: str) -> str:
+    """``text`` with neither letter case nor Unicode form left to differ, which is how the
+    volumes of macOS and Windows compare names unless they were made otherwise."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
+
+
+def _at_one_path(listed: Path, folder: Path) -> bool:
+    """Whether the list's folder ``listed``, there or not, is at the path ``folder``, links
+    followed. On a volume that tells ``A`` from ``a`` this says yes to more than is one
+    path, which costs a new folder a number after its name and nothing else."""
+    listed, folder = Path(os.path.realpath(listed)), Path(os.path.realpath(folder))
+    if _folded(listed.name) != _folded(folder.name):
+        return False
+    return same_folder(listed.parent, folder.parent) or _folded(
+        str(listed.parent)
+    ) == _folded(str(folder.parent))
+
+
+def inside_data_folder(folder: Path, data_dir: Path) -> bool:
+    """Whether ``folder`` is the data folder or in it, after links are followed.
+
+    The paths are compared as text, and then by what they name (device and inode): on a
+    volume that ignores letter case, ``DATA`` is ``data``, and ``resolve()`` keeps the case
+    that was typed.
+    """
+    resolved = folder.expanduser().resolve()
+    data = data_dir.expanduser().resolve()
+    if resolved == data or data in resolved.parents:
+        return True
+    try:
+        there = data.stat()
+    except OSError:
+        return False  # no data folder yet: nothing but its own name is inside it
+    for ancestor in (resolved, *resolved.parents):
+        try:
+            if os.path.samestat(ancestor.stat(), there):
+                return True
+        except OSError:
+            continue  # not made yet
+    return False
+
+
 class Registry:
     """The registry of one data directory. Each call opens its own connection."""
 
@@ -204,9 +287,21 @@ class Registry:
 
     @contextmanager
     def _connect(self, *, write: bool) -> Iterator[sqlite3.Connection]:
+        """A connection for one call, inside one transaction if it writes. A database that
+        someone else holds past the wait is :class:`RegistryBusy`, at whichever step."""
+        try:
+            with self._open_database(write=write) as db:
+                yield db
+        except sqlite3.OperationalError as exc:
+            if (getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF not in _BUSY:
+                raise
+            raise RegistryBusy("registry_busy", detail=str(exc)) from exc
+
+    @contextmanager
+    def _open_database(self, *, write: bool) -> Iterator[sqlite3.Connection]:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         with closing(
-            sqlite3.connect(self.path, timeout=10, isolation_level=None)
+            sqlite3.connect(self.path, timeout=_BUSY_SECONDS, isolation_level=None)
         ) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
@@ -363,6 +458,21 @@ class Registry:
                 return entry
         return None
 
+    def free_folders(self, parent: Path, names: Iterable[str]) -> Iterator[Path]:
+        """Of ``names`` in ``parent``, in their order, those that are free: nothing is on
+        the disk there, and the list has no project there.
+
+        Whatever puts a project in a new folder takes its name from here. The disk alone
+        does not say: a project whose folder was moved or deleted is still on the list, and
+        a new folder of its name would be taken for that project's."""
+        listed = [entry.folder for entry in self.entries()]
+        for name in names:
+            folder = parent / name
+            if not os.path.lexists(folder) and not any(
+                _at_one_path(other, folder) for other in listed
+            ):
+                yield folder
+
     def entries(self, *, forgotten: bool = False) -> list[Entry]:
         """Every registered project by integer; the forgotten ones only if asked."""
         with self._connect(write=False) as db:
@@ -388,7 +498,16 @@ class Registry:
         return None if row is None else Path(row["value"])
 
     def set_migration_parent(self, folder: Path | None) -> None:
-        """Choose the folder that version 1.0 projects are migrated into; None clears it."""
+        """Choose the folder that version 1.0 projects are migrated into; None clears it.
+
+        A folder inside the data folder is refused: the data folder is what a person deletes
+        "to remove everything" or backs up as one thing, and a project folder in it is lost
+        or left out with it, which is what moving projects out of it was for.
+        """
+        if folder is not None and inside_data_folder(folder, self.data_dir):
+            raise ParentInsideData(
+                "parent_inside_data", folder=folder, data=self.data_dir
+            )
         with self._connect(write=True) as db:
             if folder is None:
                 db.execute("DELETE FROM registry_meta WHERE key = 'migration_parent'")
@@ -446,7 +565,8 @@ class Registry:
                 (str(project_id),),
             )
             self._insert(db, project_id, uuid, folder, lineage, last_rev)
-        return self._required(project_id)
+            entry = self._written(db, project_id)
+        return entry
 
     def adopt(
         self, project_id: int, uuid: str, folder: Path, lineage: str, last_rev: int
@@ -463,7 +583,8 @@ class Registry:
                 raise UnknownProject(project_id)
             self._require_free(db, folder, project_id)
             self._insert(db, project_id, uuid, folder, lineage, last_rev)
-        return self._required(project_id)
+            entry = self._written(db, project_id)
+        return entry
 
     @staticmethod
     def _insert(
@@ -500,11 +621,16 @@ class Registry:
             ):
                 raise FolderTaken(folder, row["name"], row["project_id"])
 
-    def _required(self, project_id: int) -> Entry:
-        entry = self.entry(project_id)
-        if entry is None:
+    def _written(self, db: sqlite3.Connection, project_id: int) -> Entry:
+        """The entry as the transaction that writes it sees it. A writer returns this and
+        does not look again: the second look can find the database in use, and what was
+        done would be told as not done."""
+        row = db.execute(
+            self._SELECT + " WHERE r.project_id = ?", (project_id,)
+        ).fetchone()
+        if row is None:
             raise UnknownProject(project_id)
-        return entry
+        return self._entry(row)
 
     def relocate(self, project_id: int, folder: Path) -> Entry:
         """Point a registered project at the folder it was moved to; register it again."""
@@ -514,13 +640,15 @@ class Registry:
             self._update(
                 db, project_id, "folder = ?, state = 'registered'", (str(folder),)
             )
-        return self._required(project_id)
+            entry = self._written(db, project_id)
+        return entry
 
     def forget(self, project_id: int) -> Entry:
         """Drop the registration; the folder, the ``projects`` row and the integer stay."""
         with self._connect(write=True) as db:
             self._update(db, project_id, "state = 'forgotten'", ())
-        return self._required(project_id)
+            entry = self._written(db, project_id)
+        return entry
 
     def rename(self, project_id: int, name: str) -> Entry:
         """Rename a project. The new name is the registry's own: v1's ``projects`` row
@@ -529,7 +657,8 @@ class Registry:
             raise ValueError("A project name is required")
         with self._connect(write=True) as db:
             self._update(db, project_id, "name = ?", (name.strip(),))
-        return self._required(project_id)
+            entry = self._written(db, project_id)
+        return entry
 
     def followed(self, project_id: int, lineage: str) -> bool:
         """Whether this registry followed ``lineage`` for the project, now or before."""
@@ -543,6 +672,18 @@ class Registry:
                 ).fetchone()
                 is not None
             )
+
+    def whose_lineage(self, lineage: str, *, besides: int | None) -> Entry | None:
+        """A project other than ``besides`` whose log ``lineage`` is, now or before."""
+        with self._connect(write=False) as db:
+            row = db.execute(
+                "SELECT project_id FROM project_registry "
+                "WHERE lineage = ? AND project_id IS NOT ? "
+                "UNION SELECT project_id FROM project_lineages "
+                "WHERE lineage = ? AND project_id IS NOT ?",
+                (lineage, besides, lineage, besides),
+            ).fetchone()
+        return None if row is None else self.entry(row["project_id"])
 
     def set_lineage(self, project_id: int, lineage: str, last_rev: int) -> Entry:
         """Start following another lineage: a restored ``.isd/``, or one that another
@@ -560,7 +701,8 @@ class Registry:
             self._update(
                 db, project_id, "lineage = ?, last_rev = ?", (lineage, last_rev)
             )
-        return self._required(project_id)
+            entry = self._written(db, project_id)
+        return entry
 
     def note_revision(self, uuid: str, lineage: str, rev: int) -> bool:
         """Record that ``rev`` of ``lineage`` exists; never lowers the last revision seen.
