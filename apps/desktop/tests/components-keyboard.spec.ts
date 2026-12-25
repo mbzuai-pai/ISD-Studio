@@ -2401,26 +2401,12 @@ test.describe("confirm dialog", () => {
 		const dialogs = section(page, DARK, "Confirm dialog");
 		const opener = dialogs.getByRole("button", { name: "Stop a job…" });
 		const dialog = page.getByRole("alertdialog", { name: "Stop job 14?" });
-		// Opened with the mouse it shows its ring from the next key; opened with a key, at once.
-		for (const how of ["the mouse", "a key"]) {
-			if (how === "a key") {
-				await opener.focus();
-				await page.keyboard.press("Enter");
-			} else await opener.click();
-			await expect(dialog).toBeVisible();
-			await expect
-				.poll(() => focused(page))
-				.toMatchObject({
-					tag: "button",
-					text: "Keep running",
-				});
-			if (how === "a key") break;
-			expect((await ring(page.locator(":focus"))).style).toBe("none");
-			await page.keyboard.press("Tab");
-			expect((await ring(page.locator(":focus"))).style).toBe("solid");
-			await page.keyboard.press("Escape");
-			await expect(dialog).toHaveCount(0);
-		}
+		await opener.focus();
+		await page.keyboard.press("Enter");
+		await expect(dialog).toBeVisible();
+		await expect
+			.poll(() => focused(page))
+			.toMatchObject({ tag: "button", text: "Keep running" });
 		expect((await ring(page.locator(":focus"))).style).toBe("solid");
 		// What will happen, to what, and whether it can be undone.
 		await expect(dialog).toHaveAccessibleDescription(
@@ -2596,6 +2582,38 @@ test.describe("confirm dialog", () => {
 		await expect(said(page, "Confirm dialog")).toHaveText(
 			"Last action: kept version 3 as the newest",
 		);
+	});
+
+	test("opened with the mouse, the safe choice shows its ring at once, and so does Close after a failure; what focus goes back to shows none", async ({
+		page,
+	}) => {
+		await openGallery(page);
+		const dialogs = section(page, DARK, "Confirm dialog");
+		const opener = dialogs.getByRole("button", { name: "Stop a job…" });
+		const dialog = page.getByRole("alertdialog", { name: "Stop job 14?" });
+		const shown = async () => ({
+			text: (await focused(page))?.text,
+			ring: (await ring(page.locator(":focus"))).style,
+		});
+		await opener.click();
+		await expect.poll(shown).toEqual({ text: "Keep running", ring: "solid" });
+		await dialog.getByRole("button", { name: "Keep running" }).click();
+		await expect(dialog).toHaveCount(0);
+		await expect.poll(shown).toEqual({ text: "Stop a job…", ring: "none" });
+
+		// Enter acts on the safe choice, which is what its ring says.
+		await opener.click();
+		await expect.poll(shown).toEqual({ text: "Keep running", ring: "solid" });
+		await page.keyboard.press("Enter");
+		await expect(said(page, "Confirm dialog")).toHaveText(
+			"Last action: Job 14 keeps running",
+		);
+		await expect(dialog).toHaveCount(0);
+
+		await opener.click();
+		await dialog.getByRole("button", { name: "Stop job" }).click();
+		await expect(dialog.getByRole("alert")).toBeVisible();
+		await expect.poll(shown).toEqual({ text: "Close", ring: "solid" });
 	});
 
 	test("confirming runs: it is announced, Close stays usable, a press outside does nothing, a failure puts focus on Close, and trying again ends on the line that records it", async ({

@@ -119,6 +119,26 @@ test("after a key, focus that Studio moves shows its ring", async ({
 	expect(await focus(page)).toBe("Stand-in tool: a ring");
 });
 
+test("a sheet is a dialog that asks nothing: opened with the mouse it waits for a key, opened with a key it shows the ring", async ({
+	page,
+}) => {
+	await openShell(page, { width: 960, height: 1080 });
+	const sheet = page.getByRole("dialog");
+	await toggle(page, "sidebar").click();
+	await expect(sheet).toBeVisible();
+	await expect.poll(() => focus(page)).toMatch(/: no ring$/);
+	expect(
+		await page.evaluate(
+			() => !!document.activeElement?.closest('[role="dialog"]'),
+		),
+	).toBe(true);
+	await page.keyboard.press("Escape");
+	await expect(sheet).toHaveCount(0);
+	await page.keyboard.press(`${MOD}+B`);
+	await expect(sheet).toBeVisible();
+	await expect.poll(() => focus(page)).toMatch(/: a ring$/);
+});
+
 for (const theme of THEMES)
 	test(`the ring of a region and of a part that scrolls runs inside its own edge, on all four sides (${theme})`, async ({
 		page,

@@ -18,8 +18,16 @@
 	}
 
 	/* The ring shows while the person's last act was a key. A field shows it always, as browsers do: it says where the text
-	   goes. navigation-key.ts sets the attribute. */
-	:root[data-pointer] :focus:not(input, textarea, select, [contenteditable]) {
+	   goes. So does what Studio gave focus to in a dialog that asks: Enter acts on that button at once, and the person has to
+	   see which one it is. navigation-key.ts sets the attribute. */
+	:root[data-pointer]
+		:focus:not(
+			input,
+			textarea,
+			select,
+			[contenteditable],
+			[role="alertdialog"] *
+		) {
 		outline: none;
 	}
 }

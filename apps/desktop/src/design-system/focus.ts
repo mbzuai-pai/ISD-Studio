@@ -31,8 +31,9 @@ export function showRing(element: Focusable): () => void {
 
 /**
  * Focus an element that Studio moved focus to, and show its ring: a browser does not always match `:focus-visible` there.
- * After a press with a pointer the ring waits for the next key (`navigation-key.ts`). An element that cannot take focus (a
- * heading, a line of text) is given `tabindex="-1"`. Returns whether the element has focus; when it does not (it is disabled,
+ * After a press with a pointer the ring waits for the next key (`navigation-key.ts`), save in a dialog that asks, an
+ * `alertdialog`, where it shows at once (`focus.css`). An element that cannot take focus (a heading, a line of text) is given
+ * `tabindex="-1"`. Returns whether the element has focus; when it does not (it is disabled,
  * hidden or gone), the element is left as it was found, with no ring marker that a later pointer focus would show.
  */
 export function focusWithRing(
