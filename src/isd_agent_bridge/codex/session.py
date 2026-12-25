@@ -82,7 +82,7 @@ CANCEL_SETTLE = 0.25
 # a command runs, and every SCAN_IDLE seconds while only recorded groups are alive. A
 # command's ``processId`` is not used: in 0.160.1 it is not the ID of any process (A04
 # measured it), so it could name an unrelated one. The scan sleeps when no command is open
-# and no recorded group is alive. ADR 0005 (proposed) records this and what a change to it
+# and no recorded group is alive. ADR 0005 records this and what a change to it
 # needs.
 SCAN_FOR = 3.0
 SCAN_EVERY = 0.05

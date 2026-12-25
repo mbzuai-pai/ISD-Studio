@@ -125,6 +125,43 @@ async def test_a_message_after_a_close_is_refused(tmp_path: Path) -> None:
         cleanup(fake)
 
 
+# -- an output that another process holds open (ADR 0005, point 7)
+
+
+@pytest.mark.skipif(
+    ON_WINDOWS, reason="the job of a runtime ends what holds its output"
+)
+@scenario
+async def test_a_stop_ends_the_turn_when_the_output_is_held_open(
+    tmp_path: Path,
+) -> None:
+    # The app-server exits and leaves a command that has its standard output, so the output
+    # does not end: the adapter stops waiting for it and reports the turn's end.
+    fake, adapter, info, stream = await opened(
+        tmp_path, environment={"FAKE_CODEX_LEAVE_COMMANDS": "1"}
+    )
+    try:
+        fake.play({"command": True, "seconds": 600, "holds_output": True})
+        await adapter.send(info.session_id, turn("run it"))
+        await stream.kind("command.started")
+        await wait_until(lambda: bool(fake.events("command")), what="the command")
+        holder = int(fake.events("command")[0]["pid"])
+        link = adapter._sessions[info.session_id]._link
+        assert link is not None and link.server is not None
+
+        await adapter.interrupt(info.session_id)
+        assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
+        # the end came while the output was still held, not at the end of it
+        assert not process_is_alive(server_pids(fake)[0])
+        assert process_is_alive(holder)
+        assert not link.server.output_ended.is_set()
+
+        await adapter.close(info.session_id)
+        assert not process_is_alive(holder)
+    finally:
+        cleanup(fake)
+
+
 # -- a stop never waits for a reply (X9)
 
 

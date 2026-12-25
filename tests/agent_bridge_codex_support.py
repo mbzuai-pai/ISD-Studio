@@ -32,10 +32,14 @@ too), whether the program is the first argument or ``executable=``; ``os.posix_s
 (``multiprocessing``, an interpreter the test starts and its own code) is not guarded;
 nor is a thread started below ``threading`` (by ``_thread`` or a C library), work handed to a
 long-lived thread by other means than a ``ThreadPoolExecutor`` (a queue of one's own, say),
-or what runs while pytest imports the test modules; and neither is a program found through the user
-database (``pwd.getpwuid(...).pw_dir``,
-``~user``), which gives the account's home whatever ``HOME`` says. A child inherits the
-stand-in home, and that is all that stops it.
+or what runs while pytest imports the test modules. Two corners of the covered routes are
+open too: a done-callback on work in a pool whose thread other code made (it runs after the
+submitter's mark is lifted), and the teardown of a session-scoped or package-scoped fixture
+of a Codex module when the last test of the run is another module's. Anything registered
+with ``atexit`` runs unguarded, after the run. A program found through the user database
+(``pwd.getpwuid(...).pw_dir``, ``~user``) is not guarded against either: that gives the
+account's home whatever ``HOME`` says. A child inherits the stand-in home, and that is all
+that stops it.
 """
 
 import concurrent.futures

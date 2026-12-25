@@ -81,6 +81,9 @@ review of pull request 174 measured them with a real Codex):
 ``ends_on_interrupt``
     ``turn/interrupt`` ends the turn with the command still running and no
     ``item/completed`` for it (the command is not touched by the interrupt).
+``holds_output``
+    The command keeps the app-server's standard output, so the output does not end while the
+    command lives.
 ``process_id``
     What the item says its ``processId`` is: a string, or false for none. Codex's
     ``processId`` is not an operating-system process ID, and with two commands at once the
@@ -808,7 +811,11 @@ class Server:
         return None
 
     def spawn(
-        self, seconds: float, event: str = "command", later_group_after: float = 0.0
+        self,
+        seconds: float,
+        event: str = "command",
+        later_group_after: float = 0.0,
+        holds_output: bool = False,
     ) -> "subprocess.Popen[bytes]":
         """A command that runs: a real child, in a session of its own, as Codex starts one.
 
@@ -830,14 +837,16 @@ class Server:
                 " 'time': time.time()}) + chr(10))\n"
                 f"time.sleep({seconds})\n"
             )
-        # its own pipes: one that held the app-server's output open would keep it from ending
+        # its own pipes: one that holds the app-server's output open keeps it from ending,
+        # which only the step that asks for it wants (None: the app-server's own)
         null = subprocess.DEVNULL
+        out = None if holds_output else null
         if sys.platform == "win32":
             child = subprocess.Popen(
                 [sys.executable, "-c", code],
                 creationflags=0x00000200,  # CREATE_NEW_PROCESS_GROUP
                 stdin=null,
-                stdout=null,
+                stdout=out,
                 stderr=null,
             )
         else:
@@ -845,7 +854,7 @@ class Server:
                 [sys.executable, "-c", code],
                 start_new_session=True,
                 stdin=null,
-                stdout=null,
+                stdout=out,
                 stderr=null,
             )
         self.children.append(child)
@@ -877,6 +886,7 @@ class Server:
         child = self.spawn(
             float(step.get("seconds", 60)),
             later_group_after=float(step.get("later_group_after", 0)),
+            holds_output=bool(step.get("holds_output")),
         )
         process_id = step.get("process_id", True)
         if step.get("item_delay"):
