@@ -3125,3 +3125,117 @@ def test_the_documented_recovery_of_a_set_aside_log_brings_the_changes_back(
     again = projects.open(folder)
     assert (again.project_id, again.uuid) == (number, uuid)
     assert {f"late{n}" for n in range(5)} <= set(again.store.snapshot().state)
+
+
+def sqlite_says(name: str) -> sqlite3.OperationalError:
+    error = sqlite3.OperationalError("disk I/O error")
+    error.sqlite_errorname = name
+    return error
+
+
+@pytest.mark.parametrize("how", ["create", "open"])
+@pytest.mark.parametrize(
+    "name, a_full_disk",
+    [
+        ("SQLITE_IOERR_SHMSIZE", True),
+        ("SQLITE_CANTOPEN", True),
+        ("SQLITE_IOERR_READ", False),
+    ],
+)
+def test_the_full_disk_that_sqlite_calls_an_io_error_is_said(
+    projects: Projects,
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    name: str,
+    a_full_disk: bool,
+) -> None:
+    """Round 5, D. A full disk is met first where the log's index cannot be grown. A disk
+    that dropped is an I/O error too, and is not called full."""
+    folder = None
+    if how == "open":
+        folder = projects.create("lab", work).folder
+        projects.close()
+
+    def no_room(*args: object, **kwargs: object) -> ProjectStore:
+        raise sqlite_says(name)
+
+    monkeypatch.setattr(ProjectStore, "open_owner", no_room)
+    ask: Callable[[], object] = (
+        (lambda: projects.create("lab", work))
+        if folder is None
+        else (lambda: projects.open(folder))
+    )
+    if a_full_disk:
+        with pytest.raises(ProjectError) as refused:
+            ask()
+        assert refused.value.code == "cannot_write_disk"
+    else:
+        with pytest.raises(sqlite3.OperationalError):
+            ask()
+
+
+@pytest.mark.parametrize("name", ["SQLITE_FULL", "SQLITE_CANTOPEN"])
+@pytest.mark.parametrize("what", ["a_copy", "a_restore"])
+def test_a_full_disk_at_the_lineage_of_a_copy_or_a_restore_is_said(
+    projects: Projects,
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    what: str,
+    name: str,
+) -> None:
+    made = projects.create("lab", work)
+    commit(made)
+    folder = made.folder
+    projects.close()
+    if what == "a_copy":
+        asked = work / "lab copy"
+        shutil.copytree(folder, asked)
+    else:
+        asked = folder
+        shutil.copytree(folder / ".isd", work / "backup")
+        later = projects.open(folder)
+        commit(later)
+        projects.close()
+        shutil.rmtree(folder / ".isd")
+        shutil.copytree(work / "backup", folder / ".isd")
+
+    def full(self: ProjectStore, lineage: str) -> None:
+        raise sqlite_says(name)
+
+    monkeypatch.setattr(ProjectStore, "set_lineage", full)
+    with pytest.raises(ProjectError) as refused:
+        projects.open(asked)
+    assert refused.value.code == "cannot_write_disk"
+    assert refused.value.folder == asked
+
+
+def test_a_full_disk_at_a_rename_is_said(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = projects.create("lab", work)
+
+    def full(folder: Path, **keys: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(project_module, "update_info", full)
+    with pytest.raises(ProjectError) as refused:
+        projects.rename(made.project_id, "another")
+    assert refused.value.code == "cannot_write_disk"
+    assert made.entry.name == "lab"
+
+
+def test_a_registry_on_a_full_disk_says_that_it_is_full(projects: Projects) -> None:
+    """Round 5, D. SQLite had rolled back already, the ROLLBACK that followed failed, and
+    its "no transaction is active" was what arrived."""
+    projects.registry.entries()
+    with closing(sqlite3.connect(projects.registry.path)) as db:
+        db.execute("CREATE TABLE filler(b BLOB)")
+    with (
+        pytest.raises(sqlite3.OperationalError) as raised,
+        projects.registry._connect(write=True) as db,
+    ):
+        pages = db.execute("PRAGMA page_count").fetchone()[0]
+        db.execute(f"PRAGMA max_page_count = {pages}")  # no room for one page more
+        db.execute("INSERT INTO filler VALUES (zeroblob(1000000))")
+    assert raised.value.sqlite_errorname == "SQLITE_FULL"

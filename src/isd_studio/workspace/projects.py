@@ -335,6 +335,14 @@ def _on_a_read_only_disk(folder: Path) -> bool:
         return False
 
 
+# How SQLite says that there is no room, as met by filling a small volume: the data cannot
+# be written, the log's index cannot be grown (an I/O error of its own), or the log or the
+# journal cannot be made. No other I/O error is one: a disk that dropped is not full.
+_DISK_REFUSALS: Final = frozenset(
+    {"SQLITE_FULL", "SQLITE_IOERR_SHMSIZE", "SQLITE_CANTOPEN"}
+)
+
+
 @contextmanager
 def _writing_in(folder: Path) -> Iterator[None]:
     """Say in a sentence that the disk of ``folder`` is full or read-only, at whichever
@@ -348,7 +356,7 @@ def _writing_in(folder: Path) -> Iterator[None]:
         raise ProjectError("cannot_write_disk", folder=folder, detail=str(exc)) from exc
     except sqlite3.OperationalError as exc:  # the same, as SQLite says it
         name = getattr(exc, "sqlite_errorname", "")
-        if name != "SQLITE_FULL" and not name.startswith("SQLITE_READONLY"):
+        if name not in _DISK_REFUSALS and not name.startswith("SQLITE_READONLY"):
             raise
         raise ProjectError("cannot_write_disk", folder=folder, detail=str(exc)) from exc
 
@@ -810,7 +818,8 @@ class Projects:
                     detail=refused.detail,
                     **refused.fields,
                 )
-            project.info = update_info(project.folder, name=name)
+            with _writing_in(project.folder):
+                project.info = update_info(project.folder, name=name)
             project.entry = self.registry.rename(project_id, name)
             return project
 
@@ -1369,7 +1378,8 @@ class Projects:
             if not store.owner:
                 return entry  # read-only: it cannot start a lineage, and says nothing
             fresh = new_lineage()
-            store.set_lineage(fresh)
+            with _writing_in(entry.folder):
+                store.set_lineage(fresh)
             events.append("restored")
             return self.registry.set_lineage(entry.project_id, fresh, rev)
         if (
@@ -1393,14 +1403,15 @@ class Projects:
         if not store.owner:
             raise ProjectError("newer_copy", name=original_name, folder=folder)
         fresh = new_lineage()
-        store.set_lineage(fresh)  # 1. the log: no revision names two states
-        info = update_info(  # 2. the folder
-            folder,
-            uuid=uuid,
-            copied_from=original_uuid,
-            legacy_id=None,
-            installation=self.installation,
-        )
+        with _writing_in(folder):
+            store.set_lineage(fresh)  # 1. the log: no revision names two states
+            info = update_info(  # 2. the folder
+                folder,
+                uuid=uuid,
+                copied_from=original_uuid,
+                legacy_id=None,
+                installation=self.installation,
+            )
         entry = self.registry.new_project(  # 3. the registry, with a new integer
             info.name, uuid, folder, fresh, store.rev
         )

@@ -230,7 +230,10 @@ class Registry:
             try:
                 yield db
             except BaseException:
-                db.execute("ROLLBACK")
+                # SQLite may have rolled back already, as when the disk is full: a ROLLBACK
+                # then fails, and its error would take the place of the one that says why.
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
                 raise
             db.execute("COMMIT")
 
