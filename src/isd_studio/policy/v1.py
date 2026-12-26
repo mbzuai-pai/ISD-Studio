@@ -8,7 +8,7 @@ Who asks is what the request's credential says: the service secret is ``local``,
 desktop's is ``person`` and a session's token is that agent session, which authentication
 lets through to its own project's routes alone (``isd_studio/caller.py``). The two secrets
 may do everything version 1 did: its routes answer as before.
-The routes of the person's API key are the person's alone.
+The routes of the person's API key and of the permission settings are the person's alone.
 """
 
 from typing import Annotated
@@ -26,6 +26,9 @@ WINDOW_ONLY = (
     "Only the ISD Studio window can see, save or remove a saved key. Without the window, "
     "start Studio with ANTHROPIC_API_KEY in its environment, as you would for claude in "
     "a terminal."
+)
+PERMISSIONS_IN_THE_WINDOW = (
+    "Only the person can see or change permission settings, in the ISD Studio window."
 )
 
 ROUTES: dict[tuple[str, str], str] = {
@@ -47,6 +50,23 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/models/heads"): "models.heads",
     ("GET", "/models/workflows"): "models.workflows",
     ("GET", "/operations"): "jobs.operations",
+    ("GET", "/permissions/projects/{project}"): "permissions.read",
+    ("PATCH", "/permissions/projects/{project}"): "permissions.change",
+    (
+        "PATCH",
+        "/permissions/projects/{project}/sessions/{session_id}",
+    ): "permissions.change",
+    (
+        "DELETE",
+        "/permissions/projects/{project}/sessions/{session_id}",
+    ): "permissions.change",
+    ("PUT", "/permissions/projects/{project}/trust"): "permissions.change",
+    ("DELETE", "/permissions/projects/{project}/trust"): "permissions.change",
+    (
+        "POST",
+        "/permissions/projects/{project}/external-sessions",
+    ): "permissions.change",
+    ("POST", "/permissions/projects/{project}/start-again"): "permissions.change",
     ("POST", "/predictions"): "predictions.compute",
     ("GET", "/providers/riboloop"): "providers.riboloop",
     ("GET", "/status"): "service.status",
@@ -117,11 +137,14 @@ async def authorize(
     snapshot = request.app.state.sessions.snapshot() if holder else Snapshot()
     answer = decide(call, snapshot)
     if not isinstance(answer, Allow):
-        # a script, or a service without a window, is told how a key does reach Studio
-        window = answer == Deny("person_only") and call.operation.startswith(
-            "credentials."
-        )
-        detail = WINDOW_ONLY if window else "Studio's policy does not allow this."
+        detail = "Studio's policy does not allow this."
+        if answer == Deny("person_only"):
+            # a script, or a service without a window, is told how a key does reach
+            # Studio, and where permissions are changed
+            if call.operation.startswith("credentials."):
+                detail = WINDOW_ONLY
+            elif call.operation.startswith("permissions."):
+                detail = PERMISSIONS_IN_THE_WINDOW
         raise HTTPException(403, detail=detail)
 
 

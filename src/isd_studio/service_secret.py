@@ -23,7 +23,7 @@ import stat
 import sys
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -213,11 +213,20 @@ def process_alive(pid: int) -> bool:
     return True
 
 
-def private_folder(inner: str | None = None) -> "_PosixFolder | _WindowsFolder":
-    """The owner-only run folder, or the owner-only folder ``inner`` inside it, checked
-    and held open. Raises UnsafeLocation where it cannot be kept private."""
+def _sync(descriptor: int) -> None:
+    from isd_studio.workspace.durable import sync_file  # it loads the workspace package
+
+    sync_file(descriptor)
+
+
+def private_folder(
+    inner: str | None = None, *, base: str = "run"
+) -> "_PosixFolder | _WindowsFolder":
+    """The owner-only folder ``base`` of the data folder, or the owner-only folder
+    ``inner`` inside it, checked and held open. Raises UnsafeLocation where it cannot be
+    kept private."""
     folder = _WindowsFolder if os.name == "nt" else _PosixFolder
-    return folder(inner)
+    return folder(inner, base)
 
 
 class _PosixFolder:
@@ -225,7 +234,7 @@ class _PosixFolder:
     the folder that was checked is the one written to even if a path is swapped
     meanwhile."""
 
-    def __init__(self, inner: str | None = None) -> None:
+    def __init__(self, inner: str | None = None, base: str = "run") -> None:
         self.warnings: list[str] = []
         data = data_directory()
         if not data.is_dir():
@@ -246,20 +255,20 @@ class _PosixFolder:
                 # through its handle; group members can only interfere with files.
                 self.warnings.append(_group_writable(data, info.st_gid))
             try:
-                os.mkdir("run", 0o700, dir_fd=data_fd)
+                os.mkdir(base, 0o700, dir_fd=data_fd)
             except FileExistsError:
                 pass
             try:
-                self.fd = os.open("run", _DIRECTORY_NO_LINK, dir_fd=data_fd)
+                self.fd = os.open(base, _DIRECTORY_NO_LINK, dir_fd=data_fd)
             except OSError as exc:
-                raise _unsafe("its run entry is not a folder.") from exc
+                raise _unsafe(f"its {base} entry is not a folder.") from exc
         finally:
             os.close(data_fd)
         try:
-            self._keep_private("run")
+            self._keep_private(base)
             if inner is not None:
                 self._enter(inner)
-                self._keep_private(f"run/{inner}")
+                self._keep_private(f"{base}/{inner}")
         except BaseException:
             os.close(self.fd)
             raise
@@ -273,7 +282,7 @@ class _PosixFolder:
         try:
             entered = os.open(inner, _DIRECTORY_NO_LINK, dir_fd=self.fd)
         except OSError as exc:
-            raise _unsafe(f"its run/{inner} entry is not a folder.") from exc
+            raise _unsafe(f"its {inner} entry is not a folder.") from exc
         os.close(self.fd)
         self.fd = entered
 
@@ -294,16 +303,26 @@ class _PosixFolder:
     def modified(self, name: str) -> float:
         return os.stat(name, dir_fd=self.fd, follow_symlinks=False).st_mtime
 
-    def read(self, name: str) -> bytes | None:
+    def status(self, name: str) -> os.stat_result | None:
+        """Of the file itself, never of what a link names; None where there is none."""
         try:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | _CLOEXEC, dir_fd=self.fd)
+            return os.stat(name, dir_fd=self.fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+
+    def read(self, name: str, limit: int = _RECORD_LIMIT) -> bytes | None:
+        try:
+            # never waits, as for a pipe that no one writes to
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
+            fd = os.open(name, flags, dir_fd=self.fd)
         except OSError:
             return None
         with os.fdopen(fd, "rb") as stream:
-            return stream.read(_RECORD_LIMIT)
+            return stream.read(limit)
 
-    def create(self, name: str, content: bytes) -> None:
-        """A new file that only the current user can open, checked before writing."""
+    def create(self, name: str, content: bytes, *, sync: bool = False) -> None:
+        """A new file that only the current user can open, checked before writing.
+        ``sync``: it is on the disk when this returns."""
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _CLOEXEC
         fd = os.open(name, flags, 0o600, dir_fd=self.fd)
         try:
@@ -318,12 +337,39 @@ class _PosixFolder:
         try:
             with os.fdopen(fd, "wb") as stream:
                 stream.write(content)
+                if sync:
+                    stream.flush()
+                    _sync(stream.fileno())
         except BaseException:
             self.remove(name)
             raise
 
     def replace(self, source: str, target: str) -> None:
         os.replace(source, target, src_dir_fd=self.fd, dst_dir_fd=self.fd)
+
+    def sync(self) -> None:
+        """Put the folder's names on the disk, where the file system can."""
+        with suppress(OSError):
+            _sync(self.fd)
+
+    @contextmanager
+    def locked(self, name: str) -> Iterator[None]:
+        """Hold the lock file ``name`` against every other holder, in this process or
+        another. It waits."""
+        # Made and opened in two steps: macOS can answer "no such file" where two make
+        # one file at once with O_CREAT and no O_EXCL.
+        new = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _CLOEXEC
+        with suppress(FileExistsError):
+            os.close(os.open(name, new, 0o600, dir_fd=self.fd))
+        fd = os.open(name, os.O_RDWR | os.O_NOFOLLOW | _CLOEXEC, dir_fd=self.fd)
+        try:
+            if sys.platform != "win32":
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
 
     def remove(self, name: str) -> None:
         try:
@@ -361,9 +407,9 @@ class _PosixFolder:
 class _WindowsFolder:
     """A private folder on Windows, where every file is checked through its handle."""
 
-    def __init__(self, inner: str | None = None) -> None:
+    def __init__(self, inner: str | None = None, base: str = "run") -> None:
         self.warnings: list[str] = []
-        self.path = run_directory()
+        self.path = data_directory() / base
         self.path.parent.mkdir(parents=True, exist_ok=True)
         _windows_private_directory(self.path)
         if inner is not None:
@@ -376,17 +422,26 @@ class _WindowsFolder:
     def modified(self, name: str) -> float:
         return os.lstat(self.path / name).st_mtime
 
-    def read(self, name: str) -> bytes | None:
+    def status(self, name: str) -> os.stat_result | None:
         try:
-            return _windows_read_private(self.path / name)
+            return os.lstat(self.path / name)
+        except FileNotFoundError:
+            return None
+
+    def read(self, name: str, limit: int = _RECORD_LIMIT) -> bytes | None:
+        try:
+            return _windows_read_private(self.path / name, limit)
         except OSError:
             return None
 
-    def create(self, name: str, content: bytes) -> None:
+    def create(self, name: str, content: bytes, *, sync: bool = False) -> None:
         fd = _windows_create_private_file(self.path / name)
         try:
             with os.fdopen(fd, "wb") as stream:
                 stream.write(content)
+                if sync:
+                    stream.flush()
+                    _sync(stream.fileno())
         except BaseException:
             self.remove(name)
             raise
@@ -401,6 +456,27 @@ class _WindowsFolder:
                 if attempt == 19:
                     raise
                 time.sleep(0.05)
+
+    def sync(self) -> None:
+        pass  # Windows has no way to ask
+
+    @contextmanager
+    def locked(self, name: str) -> Iterator[None]:
+        """As the other folder's, with the byte range lock Windows has."""
+        fd = os.open(self.path / name, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)  # tries for 10 s, then raises
+            try:
+                yield
+            finally:
+                if sys.platform == "win32":
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        finally:
+            os.close(fd)
 
     def remove(self, name: str) -> None:
         (self.path / name).unlink(missing_ok=True)
@@ -881,14 +957,14 @@ if sys.platform == "win32":
             path.unlink(missing_ok=True)
             raise
 
-    def _windows_read_private(path: Path) -> bytes:
+    def _windows_read_private(path: Path, limit: int = _RECORD_LIMIT) -> bytes:
         # The open follows reparse points, but the check is made on the handle that
         # was opened: whatever it reached must be owned by the user, with a protected
         # DACL that grants only the user, or nothing is read.
         with path.open("rb") as stream:
             if not _windows_private(msvcrt.get_osfhandle(stream.fileno())):
                 raise PermissionError(path)
-            return stream.read(_RECORD_LIMIT)
+            return stream.read(limit)
 
     def _sddl(descriptor: wintypes.LPVOID) -> str:
         text = wintypes.LPWSTR()
@@ -965,7 +1041,7 @@ else:
     def _windows_create_private_file(path: Path) -> int:
         raise NotImplementedError
 
-    def _windows_read_private(path: Path) -> bytes:
+    def _windows_read_private(path: Path, limit: int = _RECORD_LIMIT) -> bytes:
         raise NotImplementedError
 
     def _windows_process_alive(pid: int) -> bool:

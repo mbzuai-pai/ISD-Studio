@@ -77,6 +77,9 @@ class Snapshot:
 
     sessions: Mapping[str, SessionRecord] = field(default_factory=dict)
     version: int = 0
+    unreadable: frozenset[str] = frozenset()
+    """The UUIDs of the projects whose settings cannot be read. None of their sessions is
+    in ``sessions``, and that is not to say that they were revoked."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "sessions", MappingProxyType(dict(self.sessions)))

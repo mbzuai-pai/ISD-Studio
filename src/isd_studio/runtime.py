@@ -27,6 +27,7 @@ from isd_studio import (
     credentials_api,
     job_inputs,
     jobs_api,
+    permissions_api,
     safeguards,
     service_secret,
 )
@@ -42,6 +43,7 @@ from isd_studio.providers import models_api, resources, riboloop
 from isd_studio.service_end import Ending
 from isd_studio.workspace.feed import ChangeFeed
 from isd_studio.workspace.registry import RegistryBusy, RegistryError
+from isd_studio.workspace.words import say
 from isd_studio.workspace_api import router as workspace_router
 from isd_workspace_protocol import Actor
 
@@ -106,6 +108,12 @@ class RequireSecret:
         if scope["type"] == "http" and scope["path"] not in OPEN_ROUTES:
             try:
                 asked = await _asked_by(scope)
+            except _SettingsUnreadable:
+                # to the holder of a good token alone, and with no path in it
+                told = say("denied_settings_unreadable")
+                unable = JSONResponse(status_code=403, content={"detail": told})
+                await unable(scope, receive, send)
+                return
             except (
                 RegistryBusy,
                 RegistryError,
@@ -151,10 +159,15 @@ async def _asked_by(scope: Scope) -> dict[str, Any] | None:
     sessions: caller.Sessions | None = getattr(scope["app"].state, "sessions", None)
     if sessions is None or not token.startswith(caller.TOKEN_PREFIX):
         return None
-    holder = await run_in_threadpool(
-        sessions.admit, scope["method"], scope["path"], token.decode("ascii", "replace")
-    )
+    asked = scope["method"], scope["path"], token.decode("ascii", "replace")
+    holder = await run_in_threadpool(sessions.admit, *asked)
+    if holder is None and await run_in_threadpool(sessions.unread, *asked):
+        raise _SettingsUnreadable
     return None if holder is None else {"actor": holder.actor, "holder": holder}
+
+
+class _SettingsUnreadable(Exception):
+    pass
 
 
 class RefuseCrossOrigin:
@@ -194,7 +207,10 @@ app.state.credentials = Calls(credential_store.NoStore())  # until serve() opens
 app.state.changes = ChangeFeed()  # server() makes one for each run
 # Set where the routes of version 2's projects are included, which alone open to a token
 app.state.sessions = None
+# Set with the sessions, whose snapshot comes from it
+app.state.permissions = None
 app.include_router(credentials_api.router)
+app.include_router(permissions_api.router)
 app.include_router(jobs_api.router)
 app.include_router(atlas_api.router)
 app.include_router(bench_api.router)

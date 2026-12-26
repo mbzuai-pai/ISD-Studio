@@ -46,6 +46,14 @@ WHOSE: Final = "/session"
 _PATTERNS = tuple((method, compile_path(path)[0]) for method, path in TOKEN_ROUTES)
 
 
+def _nobody(project: str) -> bool:
+    return False
+
+
+def _unnoted(project: str, session_id: str) -> None:
+    pass
+
+
 @dataclass(frozen=True)
 class Sessions:
     """What a service needs to take session tokens: where they are kept, the list of
@@ -54,24 +62,52 @@ class Sessions:
     tokens: TokenService
     registry: Registry
     snapshot: Callable[[], Snapshot]
+    owns: Callable[[str], bool] = _nobody
+    """Whether this service owns the project of a UUID, and so serves programs from
+    outside for it. A service that has not said does not."""
+    used: Callable[[str, str], None] = _unnoted
+    """Told the project and the session when an external session's token is taken."""
 
     @classmethod
     def of(
-        cls, url: str, registry: Registry, snapshot: Callable[[], Snapshot]
+        cls,
+        url: str,
+        registry: Registry,
+        snapshot: Callable[[], Snapshot],
+        *,
+        owns: Callable[[str], bool] = _nobody,
+        used: Callable[[str, str], None] = _unnoted,
     ) -> "Sessions":
         """For the service at ``url``, with a token service of its own."""
         tokens = TokenService(url, snapshot, partial(_forgets, registry))
-        return cls(tokens, registry, snapshot)
+        return cls(tokens, registry, snapshot, owns, used)
 
     def admit(self, method: str, path: str, token: str) -> Holder | None:
         """Who sends ``token`` to ``path``, or None where it does not open that route. It
         reads the list of projects and opens none."""
+        holder = self._admitted(method, path, token)
+        if holder is not None and holder.external:
+            self.used(holder.project, holder.session)
+        return holder
+
+    def unread(self, method: str, path: str, token: str) -> bool:
+        """Whether ``token`` would open the route but for the settings of its project,
+        which cannot be read."""
+        return self._admitted(method, path, token, self.tokens.unread) is not None
+
+    def _admitted(
+        self,
+        method: str,
+        path: str,
+        token: str,
+        check: Callable[[str], Holder | None] | None = None,
+    ) -> Holder | None:
         for allowed, pattern in _PATTERNS:
             if method == allowed and (found := pattern.match(path)):
                 break
         else:
             return None
-        holder = self.tokens.check(token)
+        holder = (check or self.tokens.check)(token)
         name = found.groupdict().get("project")
         if holder is None or name is None:
             # a route that names no ``{project}`` is nobody's, whatever it is listed for
