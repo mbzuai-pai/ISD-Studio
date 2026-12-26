@@ -36,6 +36,7 @@ from isd_studio.jobs import JobHandler, Jobs
 from isd_studio.paths import data_directory
 from isd_studio.policy import v1 as policy_v1
 from isd_studio.providers import models_api, resources, riboloop
+from isd_studio.service_end import Ending
 from isd_studio.workspace.feed import ChangeFeed
 from isd_studio.workspace_api import router as workspace_router
 from isd_workspace_protocol import Actor
@@ -288,18 +289,41 @@ class StartError(RuntimeError):
     """The service could not start; the message says why and what to do."""
 
 
+def ending(service: uvicorn.Server) -> Ending:
+    """How this service ends, and with it the work it is running."""
+
+    def stop() -> None:
+        app.state.credentials.close()  # a dialog must not keep the service up
+        riboloop.stop_predictions()
+        jobs = getattr(app.state, "jobs", None)
+        if jobs is not None:
+            jobs.close()
+
+    def kill() -> None:
+        riboloop.kill_predictions()
+        jobs = getattr(app.state, "jobs", None)
+        if jobs is not None:
+            jobs.kill_processes()
+
+    return Ending(service, stop, kill)
+
+
 def serve(
     service: uvicorn.Server,
     port: int,
     secret: str,
     ready: Callable[[int], None],
     desktop_secret: str | None = None,
+    end: Ending | None = None,
+    ends_process: bool = False,
 ) -> None:
     """Bind the loopback port, record the service for its user's clients, then serve.
 
     The record is written only once the port is bound, so a service that cannot bind
     never replaces the record of the one already listening, and it is removed on stop.
     ``desktop_secret`` is the desktop shell's own; a service without a desktop has none.
+    A signal ends the service through ``end``, after the clean-up below. A caller that
+    ends its process with the service says so, and the end then has a limit.
     """
     secrets = [secret] if desktop_secret is None else [secret, desktop_secret]
     if not all(service_secret.is_secret(value) for value in secrets):
@@ -330,9 +354,17 @@ def serve(
         listener.listen()
         bound = int(listener.getsockname()[1])
         app.state.location_warnings = []
-        with service_secret.service_record(bound, secret, app.state.location_warnings):
-            ready(bound)
-            service.run(sockets=[listener])
+        end = end or ending(service)
+        with (
+            end.signals(ends_process),
+            service_secret.service_record(bound, secret, app.state.location_warnings),
+        ):
+            try:
+                ready(bound)
+                service.run(sockets=[listener])
+            finally:
+                end.ask()  # however the run ended, what is left of it has a limit
+                riboloop.stop_predictions()
 
 
 def refuse_to_start(reason: str) -> NoReturn:
@@ -361,14 +393,14 @@ def main(desktop: bool = False) -> None:
         refuse_to_start(str(exc))
     service = server(log_config=None, timeout_graceful_shutdown=2)
 
+    end = ending(service)
+
     def stop_when_owner_exits() -> None:
-        sys.stdin.buffer.read()
-        service.should_exit = True
-        app.state.credentials.close()  # a dialog must not keep the service up
-        riboloop.stop_predictions()
-        jobs = getattr(app.state, "jobs", None)
-        if jobs is not None:
-            jobs.close()
+        # Not sys.stdin.buffer.read(): that holds the buffer's lock while it waits, and
+        # the interpreter aborts when a signal ends the service meanwhile.
+        while os.read(sys.stdin.fileno(), 4096):
+            pass
+        end.ask()
 
     def ready(port: int) -> None:
         print(port, flush=True)
@@ -376,7 +408,15 @@ def main(desktop: bool = False) -> None:
 
     try:
         port = int(os.environ.get("ISD_STUDIO_PORT", "0"))
-        serve(service, port, secret, ready, desktop_secret=own)
+        serve(
+            service,
+            port,
+            secret,
+            ready,
+            desktop_secret=own,
+            end=end,
+            ends_process=True,
+        )
     except (service_secret.UnsafeLocation, StartError) as exc:
         refuse_to_start(str(exc))
 
