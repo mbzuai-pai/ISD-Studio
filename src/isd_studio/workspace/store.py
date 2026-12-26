@@ -1786,6 +1786,35 @@ class ProjectStore:
             code = "closed"
         return StoreReadOnly(name, code, folder=self.folder, detail=reason)
 
+    def _the_writers_connection(self) -> sqlite3.Connection:
+        """The connection of a store that may still write; :class:`StoreReadOnly` for a
+        reader, a closed store and one whose lock was released."""
+        if self._reason is not None or self._db is None:
+            raise self._refused(self._reason or "closed")
+        if self._owner_lock is not None and not self._owner_lock.held:
+            # Someone else may own the project now, and its first write would then be
+            # refused as "modified" because of ours.
+            self._reason = "not_owner: the lock of the project was released"
+            raise self._refused(self._reason)
+        return self._db
+
+    @contextmanager
+    def writing_beside(self) -> Iterator[None]:
+        """Hold the project for a write to a file beside the database, such as a run
+        record.
+
+        The checks of a write are made first, the look for a replaced file among them, and
+        the store's lock is held for the block, so that :meth:`close` waits for it. No
+        transaction is opened: the block may take its time, and SQLite's write lock is not
+        held. Raises :class:`StoreReadOnly`.
+        """
+        with self._lock:
+            self._the_writers_connection()
+            self._reason = self._find_replacement()
+            if self._reason is not None:
+                raise self._refused(self._reason)
+            yield
+
     @contextmanager
     def _writing(self) -> Iterator[sqlite3.Connection]:
         """The write connection inside ``BEGIN IMMEDIATE``, after the checks.
@@ -1795,14 +1824,7 @@ class ProjectStore:
         between a check and the lock cannot be built upon.
         """
         with self._lock:
-            if self._reason is not None or self._db is None:
-                raise self._refused(self._reason or "closed")
-            if self._owner_lock is not None and not self._owner_lock.held:
-                # Someone else may own the project now, and its first write would then be
-                # refused as "modified" because of ours.
-                self._reason = "not_owner: the lock of the project was released"
-                raise self._refused(self._reason)
-            db = self._db
+            db = self._the_writers_connection()
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._reason = self._find_replacement()

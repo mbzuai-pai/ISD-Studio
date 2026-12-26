@@ -261,11 +261,11 @@ def test_every_job_of_the_project_gets_a_run_and_other_jobs_none(
 
 
 def test_a_moved_jobs_run_is_read_as_any_run_is(v1: V1Data, parent: Path) -> None:
-    """A NaN that version 1.0 stored is carried, though a new run may not have one."""
+    """What version 1.0 stored is carried, though a new run may not hold it."""
     with closing(sqlite3.connect(v1.jobs_db)) as db, db:
         db.execute(
             "UPDATE jobs SET parameters = ?, result = ? WHERE id = 1",
-            ('{"rate": NaN}', '{"loss": NaN}'),
+            ('{"rate": NaN, "name": "a\\udcff"}', '{"loss": NaN}'),
         )
     folder = migrate(v1, parent).entry.folder
     projects = Projects(v1.data_dir)
@@ -276,6 +276,7 @@ def test_a_moved_jobs_run_is_read_as_any_run_is(v1: V1Data, parent: Path) -> Non
         record = runs.read(first)
         assert (record.status, record.actor) == ("succeeded", {"kind": "unknown"})
         assert math.isnan(record.config["parameters"]["rate"])
+        assert record.config["parameters"]["name"] == "a?"  # no file can hold it
         assert math.isnan(runs.result(first)["loss"])
         stored = folder / ".isd" / "runs" / first / "result.json"
         assert stored.read_bytes() == b'{"loss": NaN}'

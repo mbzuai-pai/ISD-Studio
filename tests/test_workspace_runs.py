@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from durable_calls import recorded
 
 from isd_studio.workspace import runs as runs_module
 from isd_studio.workspace.hazard import Hazard
@@ -169,7 +170,7 @@ def test_a_queued_run_can_end_without_having_begun(runs: Runs, ending: Ending) -
 def test_a_run_changes_only_forwards(project: Project, runs: Runs) -> None:
     queued = runs.create("models.predict", actor=PERSON).id
     with pytest.raises(RunOver):
-        runs.finish(queued, "succeeded")
+        runs.finish(queued, "succeeded", result=1)
     runs.start(queued)
     with pytest.raises(RunOver):
         runs.start(queued)
@@ -198,6 +199,7 @@ def test_a_run_changes_only_forwards(project: Project, runs: Runs) -> None:
         "isd://{uuid}/dataset/7",
         "isd://{uuid}/file/a.py",
         "isd:model/10M-Alpha",
+        "isd://{uuid}/selection/current",
         "dataset 7",
         "/home/me/data.csv",
     ],
@@ -210,6 +212,9 @@ def test_a_reference_that_is_not_pinned_is_not_recorded(
         runs.create("models.predict", actor=PERSON, inputs=[pin])
     with pytest.raises(ValueError):
         runs.create("models.predict", actor=PERSON, code=[pin])
+    with pytest.raises(ValueError):
+        model = ModelPin(uri=pin.uri, runtime_revision="r")
+        runs.create("models.predict", actor=PERSON, models=[model])
     assert runs.ids() == []
     run_id = started(runs)
     with pytest.raises(ValueError):
@@ -221,7 +226,36 @@ def test_a_reference_that_has_no_versions_is_recorded_as_it_is(
     project: Project, runs: Runs
 ) -> None:
     job = Pin(uri=f"isd://{project.uuid}/job/3")
-    assert runs.create("bench.compare", actor=PERSON, inputs=[job]).inputs == [job]
+    frozen = Pin(uri=f"isd://{project.uuid}/selection/01JF6M3Z0000000000000000AB")
+    made = runs.create("bench.compare", actor=PERSON, inputs=[job, frozen])
+    assert made.inputs == [job, frozen]
+
+
+def test_a_success_records_its_result(runs: Runs) -> None:
+    run_id = started(runs)
+    with pytest.raises(ValueError, match="records its result"):
+        runs.finish(run_id, "succeeded")
+    assert runs.read(run_id).status == "running"
+    runs.finish(run_id, "succeeded", result=None)
+    assert (runs.read(run_id).result, runs.result(run_id)) == ("result.json", None)
+
+
+def test_text_that_a_file_cannot_hold_leaves_nothing_behind(
+    project: Project, runs: Runs
+) -> None:
+    """A file name that is not text reaches Python as a lone surrogate."""
+    name = "model-\udcff.pt"
+    with pytest.raises(ValueError):  # UnicodeEncodeError is one
+        runs.create("models.predict", actor=PERSON, config={"file": name})
+    runs_folder = project.folder / ".isd" / "runs"
+    assert not runs_folder.exists() or list(runs_folder.iterdir()) == []
+    run_id = started(runs)
+    with pytest.raises(ValueError):
+        runs.finish(run_id, "succeeded", result={"file": name})
+    assert runs.result(run_id) is None
+    ended = runs.finish(run_id, "failed", message=f"no {name}")
+    assert ended.message == "no model-\\udcff.pt"
+    assert runs.read(run_id).message == ended.message
 
 
 @pytest.mark.parametrize("value", [float("nan"), {"a": object()}])
@@ -333,14 +367,115 @@ def test_a_job_that_outlives_its_folder_writes_nothing_where_it_was(
     assert tree(moved / ".isd" / "runs") == before
 
 
-@pytest.mark.parametrize("where", ["runs", "run"])
+def change_underneath(project: Project, how: str, aside: Path) -> None:
+    """Do to the project, behind the service that owns it, what a restore or a copy does."""
+    database = project.folder / ".isd" / "studio.sqlite3"
+    if how == "database replaced":
+        copy = database.with_name("restored.sqlite3")
+        shutil.copy(database, copy)
+        os.replace(copy, database)
+    elif how == "database overwritten":
+        database.write_bytes(b"not a database" * 100)
+    else:
+        folder = project.folder
+        original = folder.with_name("Lab, before")
+        try:
+            folder.rename(original)
+        except OSError:
+            pytest.skip("this system does not move a folder that is open")
+        if how == "folder swapped for a copy":
+            shutil.copytree(original, folder, symlinks=True)
+        else:
+            shutil.copytree(original, aside, symlinks=True)
+            link(aside, folder)
+
+
+@pytest.mark.parametrize("write", ["create", "start", "finish", "log"])
+@pytest.mark.parametrize(
+    "how",
+    [
+        "database replaced",
+        "database overwritten",
+        "folder swapped for a copy",
+        "folder swapped for a link to a copy",
+    ],
+)
+def test_no_run_is_written_once_the_project_has_changed_underneath(
+    project: Project, runs: Runs, tmp_path: Path, how: str, write: str
+) -> None:
+    queued = runs.create("models.predict", actor=PERSON).id
+    running = started(runs)
+    writes: dict[str, Callable[[], object]] = {
+        "create": lambda: runs.create("models.predict", actor=PERSON),
+        "start": lambda: runs.start(queued),
+        "finish": lambda: runs.finish(running, "succeeded", result=1),
+        "log": lambda: runs.log(running, "stdout.txt"),
+    }
+    change_underneath(project, how, tmp_path / "aside")
+    before = tree(project.folder / ".isd" / "runs")
+    with pytest.raises(RunError) as refused:
+        writes[write]()
+    assert refused.value.code == "changed_underneath"
+    assert tree(project.folder / ".isd" / "runs") == before
+
+
+def test_closing_the_project_waits_for_a_run_that_is_being_written(
+    projects: Projects, project: Project, runs: Runs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = started(runs)
+    writing, go = threading.Event(), threading.Event()
+    write = runs_module._write
+
+    def held(path: Path, text: str) -> None:
+        writing.set()
+        assert go.wait(10)
+        write(path, text)
+
+    monkeypatch.setattr(runs_module, "_write", held)
+    ending = threading.Thread(
+        target=runs.finish, args=(run_id, "succeeded"), kwargs={"result": 1}
+    )
+    ending.start()
+    assert writing.wait(10)
+    closing = threading.Thread(target=projects.close)
+    closing.start()
+    closing.join(0.2)
+    waited = closing.is_alive()  # and so no other service can own the project yet
+    go.set()
+    ending.join(10)
+    closing.join(10)
+    assert waited and not closing.is_alive()
+    assert record_on_disk(project, run_id)["status"] == "succeeded"
+
+
+def test_a_record_is_flushed_and_so_are_the_folders_that_name_it(
+    project: Project, runs: Runs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def of(kind: str, path: Path) -> tuple[str, int, int]:
+        status = os.stat(path)
+        return (kind, status.st_dev, status.st_ino)
+
+    with recorded(monkeypatch) as made:
+        run_id = runs.create("models.predict", actor=PERSON).id
+    isd = project.folder / ".isd"
+    folder = isd / "runs" / run_id
+    record = folder / "run.json"
+    written = [of("file", record), of("replace", record), of("folder", folder)]
+    assert made == [*written, of("folder", isd / "runs"), of("folder", isd)]
+
+    with recorded(monkeypatch) as begun:
+        runs.start(run_id)
+    assert begun == [of("file", record), of("replace", record), of("folder", folder)]
+
+
+@pytest.mark.parametrize("where", ["isd", "runs", "run"])
 def test_no_run_is_read_or_written_through_a_link(
     project: Project, runs: Runs, tmp_path: Path, where: str
 ) -> None:
     run_id = started(runs)
     root = project.folder / ".isd" / "runs"
     outside = tmp_path / "outside"
-    target = root if where == "runs" else root / run_id
+    target = {"isd": root.parent, "runs": root, "run": root / run_id}[where]
     shutil.move(target, outside)
     link(outside, target)
     before = tree(outside)
@@ -423,7 +558,7 @@ def test_what_a_newer_studio_added_to_a_record_is_kept(
     document["peak_memory"] = 12
     document["inputs"] = [{"uri": "isd:kind/of?later", "role": "probe"}]
     path.write_text(json.dumps(document), encoding="utf-8")
-    runs.finish(run_id, "succeeded")
+    runs.finish(run_id, "succeeded", result=1)
     after = record_on_disk(project, run_id)
     assert after["peak_memory"] == 12
     assert after["inputs"] == [{"uri": "isd:kind/of?later", "role": "probe"}]
@@ -534,7 +669,9 @@ def test_a_cancel_that_arrives_while_a_run_is_being_ended_does_not_undo_it(
         except RunOver as exc:
             refused.append(exc)
 
-    ending = threading.Thread(target=runs.finish, args=(run_id, "succeeded"))
+    ending = threading.Thread(
+        target=runs.finish, args=(run_id, "succeeded"), kwargs={"result": 1}
+    )
     ending.start()
     assert writing.wait(10)
     cancelling = threading.Thread(target=cancel)

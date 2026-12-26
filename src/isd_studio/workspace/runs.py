@@ -3,9 +3,11 @@
 Every computation in a project has a run. Its folder holds ``run.json``, ``result.json`` and
 the logs, so that a copy of the project keeps them. Only the service that owns the project
 writes there, and a job can outlive that: the project closed or taken over, its folder moved,
-another project put at its path. So every write asks first whether this process still owns
-the project and whether the folder at its path is still the project's, nothing here makes a
-folder above ``runs/``, and nothing is read or written through a link.
+copied or restored, another project put at its path. So every write holds the project's store
+(:meth:`~isd_studio.workspace.store.ProjectStore.writing_beside`), which checks that this
+process still owns the project and that the database is the file it opened, and makes
+``close`` wait; and it asks whether the folder at the path is still the project's. Nothing
+here makes a folder above ``runs/``, and nothing is read or written through a link.
 
 Nothing here writes a revision or a command's result; the caller does.
 
@@ -18,8 +20,8 @@ import os
 import re
 import secrets
 import stat
-import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Final, Literal, TypeVar
@@ -30,6 +32,7 @@ from isd_studio.workspace.durable import sync_file, sync_folder
 from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.projectfile import is_link_or_junction, isd_folder, read_info
 from isd_studio.workspace.projects import Project
+from isd_studio.workspace.store import StoreReadOnly
 from isd_studio.workspace.words import Said
 from isd_workspace_protocol.refs import parse_ref
 from isd_workspace_protocol.state import Actor
@@ -53,9 +56,6 @@ Ending = Literal["succeeded", "failed", "cancelled"]
 _RUN_ID: Final = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}")
 _UNVERSIONED: Final = frozenset({"job", "run", "selection", "mark"})
 _NO_RESULT: Final = object()
-_WRITING: Final = threading.Lock()
-"""A record is read, changed and written again. Only the owning process writes, so a lock
-of this process is enough."""
 
 
 class RunError(Said, RuntimeError):
@@ -142,9 +142,9 @@ class Runs:
             code=_pinned(code),
             config=config or {},
         )
-        text = _text(record.model_dump())  # before any write: a value that is not JSON
-        with _WRITING:
-            runs = self._writable() / "runs"
+        text = _text(record.model_dump())  # refuses a value before any write
+        with self._writing() as root:
+            runs = root / "runs"
             if not os.path.lexists(runs):
                 runs.mkdir(exist_ok=True)
             self._require_folder(runs)
@@ -157,8 +157,8 @@ class Runs:
 
     def start(self, run_id: str) -> Run:
         """Say that the job of a queued run has begun."""
-        with _WRITING:
-            folder = self._folder(self._writable(), run_id)
+        with self._writing() as root:
+            folder = self._folder(root, run_id)
             record = self._load(folder)
             if record.status != "queued":
                 raise RunOver(f"A run that is {record.status} cannot be started")
@@ -176,13 +176,18 @@ class Runs:
         message: str = "",
     ) -> Run:
         """End a run. Its result is written before the record says that it ended, so a
-        record that says ``succeeded`` never lacks what it points at."""
+        record that says ``succeeded`` never lacks what it points at; it cannot end so
+        without one."""
         if status not in ("succeeded", "failed", "cancelled"):
             raise ValueError(f"A run does not end as {status!r}")
+        if status == "succeeded" and result is _NO_RESULT:
+            raise ValueError("A run that succeeded records its result")
         made = _pinned(outputs)
         answer = None if result is _NO_RESULT else _text(result)
-        with _WRITING:
-            folder = self._folder(self._writable(), run_id)
+        # An error can name a file whose name is not text, and the run must still end.
+        message = message.encode("utf-8", "backslashreplace").decode("utf-8")
+        with self._writing() as root:
+            folder = self._folder(root, run_id)
             record = self._load(folder)
             may_end = ("running",) if status == "succeeded" else ("queued", "running")
             if record.status not in may_end:
@@ -204,11 +209,12 @@ class Runs:
         return record
 
     def log(self, run_id: str, name: str) -> BinaryIO:
-        """A log of the run, opened to be added to. The caller closes it."""
+        """A log of the run, opened to be added to. The caller closes it; what it writes
+        to the open file is not checked again."""
         if name not in LOG_NAMES:
             raise ValueError(f"A run's logs are {', '.join(LOG_NAMES)}")
-        with _WRITING:
-            path = self._folder(self._writable(), run_id) / name
+        with self._writing() as root:
+            path = self._folder(root, run_id) / name
             if os.path.lexists(path) and not _is_file(path):
                 raise self._damaged(run_id)
             flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
@@ -267,8 +273,20 @@ class Runs:
         self._require_folder(root)
         return root
 
-    def _writable(self) -> Path:
-        """:meth:`_here`, when this process may still write the project."""
+    @contextmanager
+    def _writing(self) -> Iterator[Path]:
+        """``.isd/`` of the project, held for a write by the service that may still make
+        it. One record or log is changed at a time, and ``close`` waits for it."""
+        self._refuse_read_only()
+        root = self._here()  # first, to say that the folder is gone or is another's
+        try:
+            with self.project.store.writing_beside():
+                yield root
+        except StoreReadOnly:
+            self._refuse_read_only()  # in the project's words
+            raise
+
+    def _refuse_read_only(self) -> None:
         refusal = self.project.why_read_only()
         if refusal is not None:
             raise RunError(
@@ -278,7 +296,6 @@ class Runs:
                 detail=refusal.detail,
                 **refusal.fields,
             )
-        return self._here()
 
     def _require_folder(self, path: Path) -> None:
         if not _is_folder(path):
@@ -338,7 +355,7 @@ def write_past_run(isd: Path, record: Run, result: str | None) -> None:
     )
     if result is not None:
         (folder / "result.json").write_text(result, encoding="utf-8", newline="\n")
-    text = _text(record.model_dump(), allow_nan=True)
+    text = _text(record.model_dump(), past=True)
     (folder / "run.json").write_text(text, encoding="utf-8", newline="\n")
 
 
@@ -361,15 +378,24 @@ def _is_file(path: Path) -> bool:
 def _pinned(pins: Sequence[_P]) -> list[_P]:
     for pin in pins:
         ref = parse_ref(pin.uri)
-        if ref.version is None and not (ref.path and ref.path[0].kind in _UNVERSIONED):
+        root = ref.path[0] if ref.path else None
+        # ``selection/current`` is whatever is selected when it is asked for; a frozen
+        # selection has no version either, and does not change.
+        current = root is not None and (root.kind, root.id) == ("selection", "current")
+        versionless = root is not None and root.kind in _UNVERSIONED
+        if current or (ref.version is None and not versionless):
             raise ValueError(
                 f"A run records pinned references: {pin.uri} has no version"
             )
     return list(pins)
 
 
-def _text(value: object, *, allow_nan: bool = False) -> str:
-    return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=allow_nan) + "\n"
+def _text(value: object, *, past: bool = False) -> str:
+    """``value`` as a file of a run holds it. A new record is refused, before any write, if
+    it holds a NaN or text that UTF-8 cannot carry. A ``past`` one keeps the NaN that
+    version 1.0 stored; such text becomes ``?``, or the project could not be moved."""
+    text = json.dumps(value, indent=2, ensure_ascii=False, allow_nan=past) + "\n"
+    return text.encode("utf-8", "replace" if past else "strict").decode("utf-8")
 
 
 def _now() -> str:
