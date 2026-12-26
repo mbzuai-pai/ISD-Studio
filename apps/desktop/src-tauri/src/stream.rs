@@ -181,6 +181,7 @@ pub async fn stream_open(
 ) -> Result<(), String> {
     let (route, channel) = route(&name, project_id)?;
     let mut open = streams.0.lock().map_err(|_| "Stream lock unavailable")?;
+    open.retain(|_, task| !task.inner().is_finished()); // a stream that is over
     if open.len() >= STREAM_LIMIT && !open.contains_key(&stream) {
         return Err("Too many streams are open".into());
     }
