@@ -1,0 +1,233 @@
+"""The command core's gate, answered by the policy (ADR 0006, section 4)."""
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from isd_studio.policy import operations as policy_operations
+from isd_studio.policy.decide import decide
+from isd_studio.policy.model import (
+    PRESETS,
+    Ask,
+    Call,
+    Grant,
+    Maker,
+    SessionRecord,
+    Snapshot,
+    TargetInfo,
+)
+from isd_studio.workspace import gate, store
+from isd_studio.workspace.commands import Affected, Commands, Reply
+from isd_studio.workspace.content import Content
+from isd_studio.workspace.hazard import Hazard
+from isd_studio.workspace.ids import new_ulid
+from isd_studio.workspace.operations import OPERATIONS
+from isd_studio.workspace.projects import Project, Projects
+from isd_studio.workspace.words import TO_ALLOW, say
+from isd_workspace_protocol.commands import Command, Target
+from isd_workspace_protocol.state import Actor
+
+PERSON = Actor(kind="person")
+LOCAL = Actor(kind="local")
+AGENT = Actor(kind="agent", session="s1")
+
+
+def test_every_operation_of_the_core_has_a_row_in_the_policys_table() -> None:
+    assert set(OPERATIONS) <= set(policy_operations.OPERATIONS)
+
+
+def test_every_reason_the_policy_gives_for_asking_is_listed_with_what_would_allow_it() -> (
+    None
+):
+    # Every operation, asked by each actor who can be asked about, on a target that is
+    # the person's in every way, from outside the folder, under each preset.
+    theirs = TargetInfo("isd://p/dataset/1", Maker("person"), Maker("person"))
+    reasons = set()
+    for operation in policy_operations.OPERATIONS:
+        call_by = {"operation": operation, "project": "p", "targets": (theirs,)}
+        for actor in (LOCAL, AGENT):
+            for preset in PRESETS:
+                decision = decide(
+                    Call(actor, outside_folder=True, scope="x", **call_by),  # type: ignore[arg-type]
+                    Snapshot({"s1": SessionRecord("s1", "p", preset)}),
+                )
+                if isinstance(decision, Ask):
+                    reasons.add(decision.reason)
+    assert reasons == set(TO_ALLOW)
+
+
+@pytest.mark.parametrize("words", [w for w in TO_ALLOW.values() if w is not None])
+def test_what_would_allow_a_call_reads_on_after_to_allow_it(words: str) -> None:
+    filled = words.format(scope="x")
+    assert filled[0].islower() and not filled.endswith(".")
+
+
+@pytest.mark.parametrize(
+    ("asked", "expected"),
+    [
+        (
+            Ask("jobs.submit", (), "submits_job", Grant("jobs.submit", "probe.train")),
+            "let this session run probe.train jobs",
+        ),
+        (
+            Ask("artifacts.export", (), "exports", Grant("artifacts.export", "/out")),
+            "let this session export to /out",
+        ),
+        # no grant could cover it: ``local`` has none, and a session none without a scope
+        (Ask("artifacts.export", (), "exports"), None),
+        (
+            Ask("workspace.label", (), "preset_asks"),
+            "give the session another permission setting",
+        ),
+        (Ask("workspace.label", (), "changes_person_label"), None),
+        (Ask("workspace.label", (), "a reason a newer policy gives"), None),
+    ],
+)
+def test_a_question_names_what_would_allow_it(asked: Ask, expected: str | None) -> None:
+    assert gate._to_allow(asked) == expected
+
+
+def found(
+    actor: dict[str, Any], studio: store.StudioWrite | None = None
+) -> store.Maker:
+    return store.Maker(actor, 1, "an.operation", studio)
+
+
+@pytest.mark.parametrize(
+    ("maker", "expected"),
+    [
+        (found({"kind": "person"}), Maker("person")),
+        (found({"kind": "local"}), Maker("local")),
+        (found({"kind": "agent", "session": "s2"}), Maker("agent", "s2")),
+        (found({"kind": "studio"}, "migration"), Maker("migration")),
+        (found({"kind": "studio"}, "job"), Maker("job")),
+        (found({"kind": "studio"}, "watcher"), Maker("unknown")),
+        (found({"kind": "studio"}), Maker("unknown")),
+        (found({"kind": "unknown"}), Maker("unknown")),
+        (found({"kind": "of a newer Studio"}), Maker("unknown")),
+        (None, Maker("unknown")),
+    ],
+)
+def test_a_maker_is_put_to_the_policy_as_the_store_tells_it(
+    maker: store.Maker | None, expected: Maker
+) -> None:
+    info = gate._target(Affected("isd://p/dataset/1", maker, "L", maker))
+    assert (info.made_by, info.label_set_by) == (expected, expected)
+
+
+def test_a_thing_without_a_label_has_no_setter() -> None:
+    info = gate._target(Affected("isd://p/dataset/1", None, None, None))
+    assert info.label_set_by is None
+
+
+def no_hazard(folder: Path) -> list[Hazard]:
+    return []
+
+
+@pytest.fixture
+def project(private_data_directory: Path) -> Iterator[Project]:
+    """A project with one dataset."""
+    content = Content(Projects(private_data_directory, port=4100, detector=no_hazard))
+    number = content.create_project("Lab")["id"]
+    assert isinstance(number, int)
+    content.import_dataset(number, filename="a.csv", text="id,sequence\nr1,ACGU\n")
+    yield content.projects.get(number)
+    content.close()
+
+
+@dataclass
+class Settings:
+    """The person's settings, as the gate reads them at the time of asking."""
+
+    project: str
+    preset: str | None = "project"  # None: the session is not one Studio knows
+
+    def __call__(self) -> Snapshot:
+        if self.preset is None:
+            return Snapshot()
+        return Snapshot({"s1": SessionRecord("s1", self.project, self.preset)})
+
+
+@pytest.fixture
+def settings(project: Project) -> Settings:
+    return Settings(project.uuid)
+
+
+@pytest.fixture
+def commands(settings: Settings) -> Commands:
+    return Commands(gate.policy_gate(settings), OPERATIONS)
+
+
+def label(
+    commands: Commands,
+    project: Project,
+    actor: Actor,
+    text: str,
+    *,
+    can_wait: bool = True,
+) -> Reply:
+    with project.store.read() as db:
+        version = db.execute("SELECT version FROM datasets").fetchone()[0]
+    command = Command(
+        protocol=1,
+        id=new_ulid(),
+        op="workspace.label",
+        targets=[Target(uri=f"isd://{project.uuid}/dataset/1?v={version}")],
+        args={"label": text},
+    )
+    return commands.execute(project, command, actor, can_wait=can_wait)
+
+
+def question(commands: Commands, project: Project, reply: Reply) -> dict[str, Any]:
+    """What the person was asked to decide, as a read of the command gives it."""
+    assert reply.result.status == "pending_approval"
+    read = commands.status(project, reply.result.command)
+    assert read is not None and read.request is not None
+    return read.request
+
+
+def said(reply: Reply) -> str:
+    assert reply.result.status == "rejected" and reply.result.error is not None
+    assert reply.result.error.code == "denied"
+    return reply.result.error.message
+
+
+def test_the_persons_label_is_asked_about_and_an_agents_own_is_not(
+    project: Project, commands: Commands
+) -> None:
+    assert label(commands, project, AGENT, "First").result.status == "applied"
+    assert label(commands, project, AGENT, "Second").result.status == "applied"
+    assert label(commands, project, PERSON, "Mine").result.status == "applied"
+    for actor in (AGENT, LOCAL):
+        waiting = label(commands, project, actor, "Theirs")
+        asked = question(commands, project, waiting)
+        assert (asked["reason"], asked["grant"]) == ("changes_person_label", None)
+        refused = label(commands, project, actor, "Theirs", can_wait=False)
+        assert said(refused) == say("needs_the_person_only")
+
+
+def test_a_session_that_asks_first_is_told_what_would_let_it(
+    project: Project, commands: Commands, settings: Settings
+) -> None:
+    settings.preset = "ask"
+    words = "give the session another permission setting"
+    asked = question(commands, project, label(commands, project, AGENT, "New"))
+    assert (asked["reason"], asked["grant"]) == ("preset_asks", words)
+    refused = label(commands, project, AGENT, "New", can_wait=False)
+    assert said(refused) == say("needs_the_person", grant=words)
+
+
+def test_the_settings_are_read_when_the_question_is_asked(
+    project: Project, commands: Commands, settings: Settings
+) -> None:
+    settings.preset = "read-only"
+    refused = label(commands, project, AGENT, "New")
+    assert said(refused) == say("denied_session_read_only")
+    settings.preset = None
+    refused = label(commands, project, AGENT, "New")
+    assert said(refused) == say("denied_session_closed")
+    settings.preset = "full"
+    assert label(commands, project, AGENT, "New").result.status == "applied"

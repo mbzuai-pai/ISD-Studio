@@ -15,6 +15,7 @@ from typing import Final, Self
 
 __all__ = [
     "SENTENCES",
+    "TO_ALLOW",
     "WHY_NOT_ADDED",
     "Notice",
     "Said",
@@ -349,6 +350,21 @@ SENTENCES: Final[dict[str, str]] = {
     "question_expired": "Studio was restarted before this was approved, so it was not done. "
     "Nothing was changed. Ask again if you still want it.",
 }
+
+TO_ALLOW: Final[dict[str, str | None]] = {
+    # For each reason the policy gives for asking: what would let such a call through
+    # unasked, in words that follow "To allow it, " (needs_the_person). None where nothing
+    # would, and only the person can do it.
+    "preset_asks": "give the session another permission setting",
+    "submits_job": "let this session run {scope} jobs",
+    "exports": "let this session export to {scope}",
+    "changes_person_label": None,
+    "overwrites_other_actors_version": None,
+    "cancels_other_actors_job": None,
+    "outside_folder": None,
+    "removes": None,
+}
+
 
 WHY_NOT_ADDED: Final[dict[str, str]] = {
     "no_lock": "The disk it is on cannot tell Studio whether someone else is using it; choose "
