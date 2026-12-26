@@ -23,6 +23,8 @@ from agent_bridge_codex_support import (
     FakeCodex,
     ask,
     cleanup,
+    command_recorded,
+    end_app_server_with_its_command_recorded,
     kinds,
     only,
     opened,
@@ -177,6 +179,11 @@ async def test_two_commands_at_once_are_both_recorded_whatever_their_process_ids
             lambda: {first, second} <= set(recorded_groups(adapter, info.session_id)),
             what="the records of both groups",
         )
+        # the groups can be on record before both commands are announced
+        await wait_until(
+            lambda: len(only(stream.seen, "command.started")) == 2,
+            what="both announcements",
+        )
         # Codex's own handle for a command is not a process ID and does not leave as one
         started = only(stream.seen, "command.started")
         assert [e.data["codex_process_id"] for e in started] == ["2", "1"]
@@ -213,10 +220,7 @@ async def test_a_stop_that_leaves_a_command_and_a_helper_says_which_is_which(
         await stream.kind("command.started")
         await wait_until(lambda: bool(fake.events("command")), what="the command")
         (child,) = children(fake)
-        await wait_until(
-            lambda: child in recorded_groups(adapter, info.session_id),
-            what="the record of the command's group",
-        )
+        await command_recorded(fake, adapter, info.session_id)
         by_kind = {g.pgid: g.kind for g in adapter.registry.commands(info.session_id)}
         assert by_kind == {helper: HELPER, child: COMMAND}
 
@@ -313,6 +317,9 @@ async def test_a_stop_looks_once_at_the_process_table_before_it_closes_the_input
         return None
 
     monkeypatch.setattr(session_module.CodexSession, "_watch", no_watch)
+    # The stop waits no longer than this for its look. A loaded machine can take longer,
+    # and what is asked here is that it looks before it closes the input, not how long.
+    monkeypatch.setattr(session_module, "SCAN_BEFORE_STOP", 30.0)
     fake, adapter, info, stream = await opened(tmp_path, environment=LEAVES)
     try:
         fake.play({"command": True, "seconds": 60, "ends_on_interrupt": True})
@@ -503,6 +510,7 @@ async def test_a_stop_that_leaves_a_command_of_an_earlier_turn_says_how_many(
         await stream.kind("turn.ended")
         await wait_until(lambda: bool(fake.events("command")), what="the command")
         (child,) = children(fake)
+        await command_recorded(fake, adapter, info.session_id)
 
         fake.next_turn_does_not_end()
         await adapter.send(info.session_id, turn("think"))
@@ -560,21 +568,29 @@ async def test_a_scan_that_could_not_check_a_group_keeps_its_record(
     # N10: the scan drops the record of a group nobody is alive in, and a check that could
     # not be made (None) is not that answer. Real is_alive is the control: the first test
     # of this file ends with the record gone once the command is.
-    monkeypatch.setattr(session_module, "is_alive", lambda group: None)
+    checked: list[int] = []
+    monkeypatch.setattr(
+        session_module, "is_alive", lambda group: checked.append(group.pgid)
+    )  # None, and counted
     fake, adapter, info, _stream = await opened(tmp_path)
     try:
-        fake.play({"command": True, "seconds": 0.6})
+        fake.play({"command": True, "seconds": 60})
         await adapter.send(info.session_id, turn("run it"))
         await wait_until(lambda: bool(fake.events("command")), what="the command")
         (child,) = children(fake)
-        await wait_until(
-            lambda: child in recorded_groups(adapter, info.session_id),
-            what="the record of the command's group",
-        )
+        await command_recorded(fake, adapter, info.session_id)
+        kill_group(child)  # not on a clock: a look must have found it first
         await wait_until(
             lambda: not process_is_alive(child), what="the end of the command"
         )
-        await asyncio.sleep(1.5)  # three passes of the scan that forgets
+        # two passes of the scan that forgets have looked at the group since it went
+        await wait_until(
+            lambda: (
+                checked.count(child) >= 2
+                or child not in recorded_groups(adapter, info.session_id)
+            ),
+            what="two checks of the group, or the end of its record",
+        )
         assert child in recorded_groups(adapter, info.session_id)
     finally:
         await adapter.close(info.session_id)
@@ -588,13 +604,11 @@ async def test_an_app_server_that_ends_by_itself_leaves_a_notice_naming_its_comm
     # N43: the notice a person sees after a crash, "... may still be running"
     fake, adapter, info, stream = await opened(tmp_path)
     try:
-        fake.play({"command": True, "seconds": 60, "die_after": 1.0})
+        fake.play({"command": True, "seconds": 60})
         await adapter.send(info.session_id, turn("run it"))
         await wait_until(lambda: bool(fake.events("command")), what="the command")
-        (child,) = children(fake)
-        await wait_until(
-            lambda: child in recorded_groups(adapter, info.session_id),
-            what="the record of the command's group",
+        child = await end_app_server_with_its_command_recorded(
+            fake, adapter, info.session_id
         )
         notice = await stream.until(
             lambda e: e.kind == "notice" and e.data.get("code") == "commands-left"
@@ -615,13 +629,11 @@ async def test_a_close_that_could_not_check_a_group_names_it_and_keeps_its_recor
     # N16: the groups close() names as left include one it could not check
     fake, adapter, info, stream = await opened(tmp_path)
     try:
-        fake.play({"command": True, "seconds": 60, "die_after": 1.0})
+        fake.play({"command": True, "seconds": 60})
         await adapter.send(info.session_id, turn("run it"))
         await wait_until(lambda: bool(fake.events("command")), what="the command")
-        (child,) = children(fake)
-        await wait_until(
-            lambda: child in recorded_groups(adapter, info.session_id),
-            what="the record of the command's group",
+        child = await end_app_server_with_its_command_recorded(
+            fake, adapter, info.session_id
         )
         assert (await stream.kind("turn.ended")).data["status"] == "failed"
         # the table cannot be read when the session closes
@@ -652,10 +664,7 @@ async def test_a_group_that_a_stop_could_not_read_stays_recorded_and_is_left(
         await adapter.send(info.session_id, turn("run it"))
         await wait_until(lambda: bool(fake.events("command")), what="the command")
         (child,) = children(fake)
-        await wait_until(
-            lambda: child in recorded_groups(adapter, info.session_id),
-            what="the record of the command's group",
-        )
+        await command_recorded(fake, adapter, info.session_id)
         # the table cannot be read when the stop looks at the group
         monkeypatch.setattr(runtime_module, "why_not", lambda group, **_: UNREADABLE)
         await adapter.interrupt(info.session_id)
