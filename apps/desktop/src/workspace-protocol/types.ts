@@ -209,7 +209,9 @@ export type Label = {
 	text: string;
 	/**
 	 * Null where it is not recorded, which counts as the person's. To an agent, a label
-	 * that `local` set counts as the person's too (ADR 0008).
+	 * that `local` set counts as the person's too (ADR 0008). This is who the log says set
+	 * it, which is not always whose it counts as: after an approved change of a label that was
+	 * protected from its sender, it goes on counting as whose it was (ADR 0011).
 	 */
 	set_by: Attribution | null;
 };
