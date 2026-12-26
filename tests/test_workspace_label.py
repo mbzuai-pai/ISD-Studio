@@ -1,6 +1,7 @@
 """``workspace.label``, the first operation of the command core (ADR 0003, section 1)."""
 
 import sqlite3
+import unicodedata
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
@@ -413,6 +414,17 @@ def test_a_label_is_kept_composed(project: Project, commands: Commands) -> None:
     assert labels(project) == {"dataset/1": "\u00e9tude"}
     label(commands, project, "artifact/1", "e\u0301" * 100)  # 100 once composed
     assert labels(project)["artifact/1"] == "\u00e9" * 100
+    # Four code points each, the most that one character decomposes to.
+    longest = unicodedata.normalize("NFD", "\u1f82" * 100)
+    label(commands, project, "experiment/1", longest)
+    assert len(longest) == 400 and labels(project)["experiment/1"] == "\u1f82" * 100
+
+
+def test_text_too_long_to_be_a_label_is_not_composed() -> None:
+    """NFC takes quadratic time on a run of combining marks, and holds the interpreter."""
+    text = "e\u0301" * 201
+    args = OPERATIONS["workspace.label"].args.model_validate({"label": text})
+    assert args.model_dump() == {"label": text}
 
 
 @pytest.mark.parametrize("text", ["a\udcff", "x" * 1_000_000], ids=["surrogate", "1MB"])

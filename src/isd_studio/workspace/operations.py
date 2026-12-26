@@ -42,7 +42,12 @@ class _LabelArgs(RequestModel):
     @field_validator("label")
     @classmethod
     def _composed(cls, value: str | None) -> str | None:
-        return None if value is None else unicodedata.normalize("NFC", value)
+        # NFC takes time with the square of a run of combining marks, and holds the
+        # interpreter meanwhile, so the whole service waits. One character is at most four
+        # once decomposed: nothing longer than this composes to a label that fits.
+        if value is None or len(value) > 4 * _LONGEST_LABEL:
+            return value
+        return unicodedata.normalize("NFC", value)
 
 
 def _folded(label: str) -> str:
