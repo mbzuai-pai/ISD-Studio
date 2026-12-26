@@ -21,7 +21,13 @@ from isd_studio.policy.model import (
     TargetInfo,
 )
 from isd_studio.workspace import gate, store
-from isd_studio.workspace.commands import Affected, Commands, Question, Reply
+from isd_studio.workspace.commands import (
+    Affected,
+    Commands,
+    Question,
+    Refused,
+    Reply,
+)
 from isd_studio.workspace.content import Content
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.ids import new_ulid
@@ -227,6 +233,30 @@ def label(
 ) -> Reply:
     command = labelling(project, text)
     return commands.execute(project, command, actor, can_wait=can_wait)
+
+
+@pytest.mark.parametrize(
+    ("since", "comes_of_it"),
+    [("ask", "applied"), ("read-only", "denied"), (None, "expired")],
+)
+def test_an_answer_is_decided_by_the_settings_as_they_are_then(
+    project: Project,
+    settings: Settings,
+    commands: Commands,
+    since: str | None,
+    comes_of_it: str,
+) -> None:
+    settings.preset = "ask"
+    waits = label(commands, project, AGENT, "Main")
+    assert waits.result.status == "pending_approval"
+    for other in (AGENT, LOCAL):
+        with pytest.raises(Refused):
+            commands.answer(project, waits.result.command, other, allow=True)
+    settings.preset = since  # None: the session is gone
+    reply = commands.answer(project, waits.result.command, PERSON, allow=True)
+    assert reply is not None
+    result = reply.result
+    assert (result.error.code if result.error else result.status) == comes_of_it
 
 
 def question(commands: Commands, project: Project, reply: Reply) -> dict[str, Any]:

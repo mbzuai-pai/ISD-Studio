@@ -31,6 +31,7 @@ from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.projects import Project, Projects
 from isd_studio.workspace.store import Transaction
+from isd_studio.workspace.words import say
 from isd_workspace_protocol.base import RequestModel
 from isd_workspace_protocol.commands import Command, Target
 from isd_workspace_protocol.refs import ParsedRef, ResourceRef, format_revision
@@ -100,6 +101,8 @@ class Gate:
 
     def __call__(self, question: Question) -> Allowed | Denied | Asked:
         self.asked.append(question)
+        if question.operation == "approvals.decide":
+            return Allowed() if question.actor == PERSON else Denied("person_only")
         return self.answer
 
 
@@ -547,6 +550,257 @@ def test_a_command_that_says_no_sender_is_no_sessions(
     project.store.record_command(sent.id, "digest", "rejected", record)
     assert commands.status(project, sent.id, AGENT) is None
     assert commands.status(project, sent.id, PERSON) is not None
+
+
+# The person's answer -------------------------------------------------------------------
+
+
+def waiting(
+    commands: Commands, project: Project, gate: Gate, actor: Actor = AGENT
+) -> Command:
+    """A command that was sent and now waits for the person."""
+    gate.answer = Asked("changes_person_label", "x")
+    sent = command(project)
+    assert run(commands, project, sent, actor).status == 202
+    return sent
+
+
+def status(project: Project, sent: Command) -> str:
+    stored = project.store.command(sent.id)
+    assert stored is not None
+    return stored.status
+
+
+def test_what_the_person_allows_is_applied_once_as_its_senders(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    sent, before = waiting(commands, project, gate), count(project)
+    # the gate would still ask: the person's answer is the answer
+    reply = commands.answer(project, sent.id, PERSON, allow=True)
+    assert reply is not None and (reply.status, reply.result.status) == (200, "applied")
+    assert count(project) == before + 1 and reply.result.rev == before + 1
+    revision = project.store.revisions()[-1]
+    assert (revision.actor, revision.command) == (
+        {"kind": "agent", "session": "s1"},
+        sent.id,
+    )
+    # it asked whether the person may answer, then about the command as it is now
+    assert [(q.actor, q.operation) for q in gate.asked[-2:]] == [
+        (PERSON, "approvals.decide"),
+        (AGENT, "test.touch"),
+    ]
+    assert run(commands, project, sent, AGENT).result == reply.result
+    second = commands.answer(project, sent.id, PERSON, allow=False)
+    assert second is not None and second.result == reply.result
+    assert count(project) == before + 1
+
+
+def test_what_the_person_denies_is_rejected(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    sent, before = waiting(commands, project, gate), count(project)
+    reply = commands.answer(project, sent.id, PERSON, allow=False)
+    assert reply is not None and error(reply) == ("denied", 403)
+    assert reply.result.error is not None
+    assert reply.result.error.message == say("person_denied")
+    assert reply.request is not None  # what was asked is kept
+    assert count(project) == before and status(project, sent) == "rejected"
+    assert run(commands, project, sent, AGENT).result == reply.result
+
+
+def test_the_command_is_decided_again_at_the_answer(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    sent, before = waiting(commands, project, gate), count(project)
+    gate.answer = Denied("session_read_only")  # tightened since it was sent
+    reply = commands.answer(project, sent.id, PERSON, allow=True)
+    assert reply is not None and error(reply) == ("denied", 403)
+    assert reply.result.error is not None
+    assert reply.result.error.message == say("denied_session_read_only")
+    assert count(project) == before
+
+
+def test_a_target_that_changed_since_the_question_is_not_written_over(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    sent = waiting(commands, project, gate)
+    gate.answer = Allowed()
+    assert run(commands, project, command(project), PERSON).status == 200
+    before = count(project)
+    reply = commands.answer(project, sent.id, PERSON, allow=True)
+    assert reply is not None and error(reply) == ("stale", 409)
+    assert count(project) == before
+
+
+def test_what_the_person_was_told_must_still_be_so(
+    project: Project, gate: Gate
+) -> None:
+    """A label moves without its target's version, so the pins do not tell."""
+    now = {"note": "as it was"}
+
+    def told(*_: object) -> Plan:
+        return Plan("change an experiment", dict(now))
+
+    commands = Commands(gate, {"test.touch": Operation(Args, find, told, touch)})
+    sent, before = waiting(commands, project, gate), count(project)
+    now["note"] = "something the person has not seen"
+    reply = commands.answer(project, sent.id, PERSON, allow=True)
+    assert reply is not None and error(reply) == ("stale", 409)
+    assert reply.result.error is not None
+    assert reply.result.error.message == say("question_outdated")
+    assert count(project) == before
+
+
+def test_only_the_person_answers(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    sent = waiting(commands, project, gate)
+    for other in (AGENT, Actor(kind="local")):
+        for command_id in (sent.id, new_ulid()):  # nor learns which IDs there are
+            with pytest.raises(Refused) as refused:
+                commands.answer(project, command_id, other, allow=True)
+            assert refused.value.code == "denied"
+    assert status(project, sent) == "pending_approval"
+    assert commands.answer(project, new_ulid(), PERSON, allow=True) is None
+
+
+def void(reply: Reply | None) -> None:
+    assert reply is not None and error(reply) == ("expired", 202)
+    assert reply.result.error is not None
+    assert reply.result.error.message == say("question_void")
+
+
+def test_a_question_of_a_session_that_has_ended_cannot_be_approved(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    sent, before = waiting(commands, project, gate), count(project)
+    gate.answer = Denied("session_closed")
+    void(commands.answer(project, sent.id, PERSON, allow=True))
+    assert count(project) == before and status(project, sent) == "rejected"
+
+
+def test_voiding_a_sessions_questions_is_for_good(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    other = Actor(kind="agent", session="s2")
+    read = waiting(commands, project, gate)
+    answered = waiting(commands, project, gate)
+    theirs = waiting(commands, project, gate, other)
+    before = count(project)
+    commands.void_waiting("s1")  # the session ended, or its turn was stopped
+    later = waiting(commands, project, gate)
+    gate.answer = Allowed()  # open again, if it ever was closed
+    void(commands.status(project, read.id, AGENT))
+    void(commands.answer(project, answered.id, PERSON, allow=True))
+    assert count(project) == before
+    for sent in (theirs, later):  # neither another session's nor one sent since
+        reply = commands.answer(project, sent.id, PERSON, allow=False)
+        assert reply is not None and error(reply) == ("denied", 403)
+
+
+def test_a_voiding_while_a_command_is_sent_reaches_it(project: Project) -> None:
+    def stopped_meanwhile(question: Question) -> Asked:
+        core.void_waiting("s1")
+        return Asked("changes_person_label")
+
+    core = Commands(stopped_meanwhile, {"test.touch": TOUCH})
+    sent = command(project)
+    assert run(core, project, sent, AGENT).status == 202
+    void(core.status(project, sent.id, AGENT))
+
+
+def test_a_stop_while_the_answer_is_at_work_still_counts(
+    project: Project, gate: Gate
+) -> None:
+    stopping: list[str] = []
+
+    def stopped_meanwhile(
+        tx: Transaction,
+        args: Args,
+        targets: tuple[ParsedRef, ...],
+        affected: tuple[Affected, ...],
+    ) -> Plan | None:
+        for session in stopping:
+            core.void_waiting(session)
+        return check(tx, args, targets, affected)
+
+    core = Commands(
+        gate, {"test.touch": Operation(Args, find, stopped_meanwhile, touch)}
+    )
+    sent, before = waiting(core, project, gate), count(project)
+    stopping.append("s1")
+    void(core.answer(project, sent.id, PERSON, allow=True))
+    assert count(project) == before and status(project, sent) == "rejected"
+
+
+def test_a_question_from_before_a_restart_cannot_be_approved(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    sent, before = waiting(commands, project, gate), count(project)
+    restarted = Commands(gate, {"test.touch": TOUCH})
+    reply = restarted.answer(project, sent.id, PERSON, allow=True)
+    assert reply is not None and error(reply) == ("expired", 202)
+    assert count(project) == before
+
+
+@pytest.mark.parametrize(
+    ("second", "moves"), [(True, True), (True, False), (False, True)]
+)
+def test_of_two_answers_at_once_one_counts(
+    project: Project, gate: Gate, second: bool, moves: bool
+) -> None:
+    applying, go = threading.Event(), threading.Event()
+
+    def slow(
+        tx: Transaction, inner: Project, args: Args, targets: tuple[ParsedRef, ...]
+    ) -> list[ResourceRef]:
+        applying.set()
+        assert go.wait(10)
+        # one that moves no version leaves the second answer's checks passing
+        return touch(tx, inner, args, targets) if moves else []
+
+    commands = Commands(gate, {"test.touch": Operation(Args, find, check, slow)})
+    sent, before = waiting(commands, project, gate), count(project)
+    replies: list[Reply | None] = []
+
+    def answer(allow: bool) -> None:
+        replies.append(commands.answer(project, sent.id, PERSON, allow=allow))
+
+    threads = [threading.Thread(target=answer, args=(a,)) for a in (True, second)]
+    threads[0].start()
+    assert applying.wait(10)
+    threads[1].start()
+    threads[1].join(0.3)  # it has read the question and waits for the write
+    go.set()
+    for thread in threads:
+        thread.join(10)
+    assert [r.result.status for r in replies if r] == ["applied", "applied"]
+    assert count(project) == before + 1
+
+
+def test_an_answer_to_a_question_settled_since_it_was_read_changes_nothing(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    sent = waiting(commands, project, gate)
+    commands.answer(project, sent.id, PERSON, allow=True)
+    before = count(project)
+    commands._settle(project, sent.id, True)  # as one that read it while it waited
+    assert count(project) == before and status(project, sent) == "applied"
+
+
+def test_a_service_that_cannot_write_takes_no_answer(
+    tmp_path: Path, project: Project, commands: Commands, gate: Gate
+) -> None:
+    sent = waiting(commands, project, gate)
+    other = Projects(tmp_path / "data", port=4200, detector=no_hazard)
+    try:
+        theirs = other.open(project.folder)
+        with pytest.raises(Refused) as refused:
+            commands.answer(theirs, sent.id, PERSON, allow=True)
+        assert refused.value.code == "not_owner"
+    finally:
+        other.close()
+    assert status(project, sent) == "pending_approval"
 
 
 # A service that cannot write ---------------------------------------------------------------
