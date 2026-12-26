@@ -283,6 +283,9 @@ def _items(
                 for row in rows
             ]
         case "record":
+            # An ID with a NUL, which an import takes, has no reference: it is left out, and
+            # the positions of the others show where.
+            rows = [row for row in rows if "\0" not in row["id"]]
             if not rows:
                 return []
             dataset = view.pinned("dataset", rows[0]["dataset_id"]).parsed()

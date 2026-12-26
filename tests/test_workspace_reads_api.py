@@ -967,3 +967,16 @@ def test_the_released_application_does_not_serve_them(projects: Projects) -> Non
     paths = runtime.app.openapi()["paths"]
     assert "/workspace/projects" in paths  # the document is the application's own
     assert not set(mine) & set(paths)
+
+
+def test_a_record_whose_id_no_reference_can_hold_does_not_stop_the_list(
+    lab: Lab,
+) -> None:
+    lab.content.import_dataset(
+        lab.number, filename="n.csv", text="id,sequence\nok1,AC\nbad\0id,AC\nok2,AC\n"
+    )
+    page = listed_page(lab, "kind=record&dataset=3")
+    assert [(item.position, item.id) for item in page.items] == [(1, "ok1"), (3, "ok2")]  # type: ignore[union-attr]
+    assert (page.total, page.next) == (3, None)
+    alone = listed_page(lab, "kind=record&dataset=3&after=1&limit=1")
+    assert (alone.items, alone.next) == ([], 2)
