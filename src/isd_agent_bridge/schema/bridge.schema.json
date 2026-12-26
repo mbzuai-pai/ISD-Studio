@@ -1677,7 +1677,7 @@
             }
           ],
           "default": null,
-          "description": "For a tab another actor opened: whether it has been in front of its group."
+          "description": "For a tab another actor opened: whether it has been in front of its group. Null for\na session that may not see the person's view."
         }
       },
       "required": [
