@@ -1982,9 +1982,54 @@ export function installFixture(options: FixtureOptions = {}) {
 		if (rich) j.message = "Finished";
 	}
 
+	// Tauri events and the shell's stream relay (src/stream.ts). A stream sends nothing by
+	// itself: a spec sends its events through window.__isdStreams.
+	const channels: Record<string, string> = { events: "workspace-event" };
+	const callbacks = new Map<number, (event: unknown) => void>();
+	const listening = new Map<number, string>(); // callback number -> event
+	const streams = new Map<number, Row>(); // stream number -> what it was opened with
+	Object.assign(window, {
+		__TAURI_EVENT_PLUGIN_INTERNALS__: {
+			unregisterListener(_event: string, id: number) {
+				listening.delete(id);
+			},
+		},
+		__isdStreams: {
+			opened: () => [...streams.values()],
+			send(stream: number, event: string, data: unknown, id: string | null) {
+				const name = streams.get(stream)?.name;
+				if (name === undefined) return;
+				const channel = channels[String(name)];
+				const payload = { stream, event, id, data };
+				for (const [handler, heard] of listening)
+					if (heard === channel)
+						callbacks.get(handler)?.({ event: channel, id: handler, payload });
+			},
+		},
+	});
+
 	let checks = 0;
 	async function handle(command: string, args: Row) {
 		if (command === "connect_runtime") return;
+		if (command === "plugin:event|listen") {
+			listening.set(Number(args.handler), String(args.event));
+			return args.handler;
+		}
+		if (command === "plugin:event|unlisten") {
+			listening.delete(Number(args.eventId));
+			return;
+		}
+		if (command === "stream_open") {
+			if (channels[String(args.name)] === undefined)
+				throw Error("Unsupported desktop operation");
+			if (args.projectId === undefined) throw Error("Choose a project");
+			streams.set(Number(args.stream), { ...args });
+			return;
+		}
+		if (command === "stream_close") {
+			streams.delete(Number(args.stream));
+			return;
+		}
 		if (command === "riboloop_status") {
 			const provider = options.provider ?? {
 				ready: true,
@@ -2369,8 +2414,10 @@ export function installFixture(options: FixtureOptions = {}) {
 					await new Promise((r) => setTimeout(r, options.latency));
 				return handle(command, args);
 			},
-			transformCallback() {
-				return 0;
+			transformCallback(callback: (event: unknown) => void) {
+				const id = callbacks.size + 1;
+				callbacks.set(id, callback);
+				return id;
 			},
 		},
 	});

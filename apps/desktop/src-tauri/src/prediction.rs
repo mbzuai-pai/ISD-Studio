@@ -1,5 +1,5 @@
 use crate::RuntimeState;
-use reqwest::{Method, RequestBuilder, StatusCode};
+use reqwest::{ClientBuilder, Method, RequestBuilder, StatusCode};
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -12,6 +12,26 @@ pub(super) fn request(
     method: Method,
     route: &str,
 ) -> Result<RequestBuilder, String> {
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(180));
+    to_runtime(app, client, method, route)
+}
+
+/// A request for a stream, which has no end to wait for: it is given up when nothing has
+/// arrived for three of the service's heartbeats.
+pub(super) fn stream_request(app: &AppHandle, route: &str) -> Result<RequestBuilder, String> {
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(45));
+    to_runtime(app, client, Method::GET, route)
+}
+
+/// A request to the running service that carries the shell's secret.
+fn to_runtime(
+    app: &AppHandle,
+    client: ClientBuilder,
+    method: Method,
+    route: &str,
+) -> Result<RequestBuilder, String> {
     let state = app.state::<RuntimeState>();
     let mut state = state.lock().map_err(|_| "Runtime lock unavailable")?;
     let runtime = state.as_mut().ok_or("Local runtime is disconnected")?;
@@ -21,10 +41,9 @@ pub(super) fn request(
     if !matches!(runtime.child.try_wait(), Ok(None)) {
         return Err("The local runtime has stopped. Restart ISD Studio.".into());
     }
-    let client = reqwest::Client::builder()
+    let client = client
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(180))
         .build()
         .map_err(|error| error.to_string())?;
     let url = format!("http://127.0.0.1:{}{route}", runtime.port);
