@@ -51,8 +51,10 @@ from isd_workspace_protocol.v1 import DatasetRecord
 __all__ = ["View", "get", "mentioned", "resolve"]
 
 # ``@Dataset-7`` and its like: the names Studio gives itself, which no label can take.
+# ASCII: caseless matching would else take ``ſ`` for ``s`` and ``ı`` and ``İ`` for ``i``,
+# and there is no kind spelled so.
 _NUMBERED: Final = re.compile(
-    r"(dataset|experiment|artifact)-0*([0-9]{1,15})", re.IGNORECASE
+    r"(dataset|experiment|artifact)-0*([0-9]{1,15})", re.IGNORECASE | re.ASCII
 )
 # ``@RNA-001:35-52``. A record ID may itself hold a colon, so both are tried.
 _WITH_REGION: Final = re.compile(r"(.+):([1-9][0-9]{0,14})-([1-9][0-9]{0,14})")
@@ -161,7 +163,9 @@ def mentioned(view: View, text: str) -> list[Resolved]:
     if labelled is not None:
         kind, _, number = str(labelled["resource"]).partition("/")
         refs.append(view.ref((kind, number)))
-    if " " not in text:  # a record ID with a space is picked from a list, never typed
+    # A record ID with a space is picked from a list, never typed, and one with a NUL has
+    # no reference at all.
+    if " " not in text and "\0" not in text:
         refs += [view.ref(("dataset", d), ("record", text)) for d in _with(view, text)]
         region = _WITH_REGION.fullmatch(text)
         if region is not None and int(region[2]) <= int(region[3]):
