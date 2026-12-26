@@ -400,26 +400,33 @@ def test_a_change_that_was_given_up_on_is_not_said_to_have_failed(
     assert held.asked == 1
 
 
-# one whose store shows a dialog that nobody answers
+# one whose store shows a dialog that nobody answers. It says that it has the save with a
+# file, since a GET that asked would hold the store itself and could turn the save away.
 UNANSWERED = """
-import threading
+import os, pathlib, threading
 from isd_studio.credentials import store
 
 class Unanswered(store.MemoryStore):
     def put(self, item, value):
+        pathlib.Path(os.environ["ISD_STUDIO_DATA_DIR"], "asked").touch()
         threading.Event().wait()
 
 store.open_store = Unanswered
 """
 
 
+def wait_for_the_save(data: Path) -> None:
+    """Until the store of an UNANSWERED service has the save, without asking it."""
+    until = time.monotonic() + 30
+    while not (data / "asked").exists():
+        assert time.monotonic() < until, "the save has not reached the store"
+        time.sleep(0.02)
+
+
 def test_quitting_the_window_ends_a_wait_for_the_store(tmp_path: Path) -> None:
     with window(tmp_path, UNANSWERED) as (service, own), ThreadPoolExecutor(1) as apart:
         waiting = apart.submit(ask, service, own, "PUT", PATH, {"value": "a-key"})
-        until = time.monotonic() + 10
-        while ask(service, own, "GET", "/credentials")[1]["state"] != "locked":
-            assert time.monotonic() < until  # the save has not reached the store
-            time.sleep(0.02)
+        wait_for_the_save(tmp_path)
         assert service.process.stdin is not None
         service.process.stdin.close()  # as the shell does when it quits
         # the shell waits ten seconds before it kills; the store's limit is sixty
