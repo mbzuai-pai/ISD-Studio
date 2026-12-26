@@ -17,6 +17,8 @@ uv build --no-sources
 uv run --no-project python packaging/check_wheel_packages.py dist/*.whl
 ```
 
+When you run the service by hand, set `ISD_STUDIO_CREDENTIAL_STORE=none`, so that it stores nothing in your system's keychain. Tests set it for themselves.
+
 For scientific operations, see the [provider contract and examples](docs/development/providers.md).
 
 The build creates a source archive and a wheel in `dist/`, and the last command checks that the wheel holds every import package `pyproject.toml` lists. When changing dependencies, run `uv lock` and commit the updated lockfile.

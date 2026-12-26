@@ -19,10 +19,19 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from isd_studio import bench_api, job_inputs, jobs_api, safeguards, service_secret
+from isd_studio import (
+    bench_api,
+    credentials_api,
+    job_inputs,
+    jobs_api,
+    safeguards,
+    service_secret,
+)
 from isd_studio.atlas import api as atlas_api
 from isd_studio.atlas.acquire import resource_cli as atlas_cli
 from isd_studio.core.provider import JsonValue, dispatch
+from isd_studio.credentials import store as credential_store
+from isd_studio.credentials.calls import Calls
 from isd_studio.jobs import JobHandler, Jobs
 from isd_studio.paths import data_directory
 from isd_studio.policy import v1 as policy_v1
@@ -124,6 +133,8 @@ app = FastAPI(
     redoc_url=None,
     dependencies=[policy_v1.GATE],
 )
+app.state.credentials = Calls(credential_store.NoStore())  # until serve() opens one
+app.include_router(credentials_api.router)
 app.include_router(jobs_api.router)
 app.include_router(atlas_api.router)
 app.include_router(bench_api.router)
@@ -283,6 +294,11 @@ def serve(
         raise ValueError("A service secret has 64 lowercase hexadecimal characters.")
     if desktop_secret == secret:
         raise ValueError("The desktop's secret is not the service secret.")
+    try:
+        store = credential_store.open_store()
+    except ValueError as exc:
+        raise StartError(str(exc)) from exc
+    app.state.credentials = Calls(store)
     app.state.service_secret = secret
     app.state.desktop_secret = desktop_secret
     safeguards.protect_logs(*secrets)  # after the server's configuration set up logging

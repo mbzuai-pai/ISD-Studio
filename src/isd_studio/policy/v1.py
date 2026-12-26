@@ -1,11 +1,12 @@
-"""Version 1's routes under the policy (ADR 0006, section 4).
+"""The service's routes under the policy (ADR 0006, section 4).
 
 One dependency of the whole application: it finds the matched route's operation and asks
 ``decide``. A route with no row here is refused, so an API route cannot be added without
 one. A mounted application or a plain Starlette route has no dependencies and passes
 unasked; the application has none but its schema.
 Who asks is what the request's credential says: the service secret is ``local`` and the
-desktop's is ``person``. Both may do everything version 1 did: every route answers as before.
+desktop's is ``person``. Both may do everything version 1 did: its routes answer as before.
+The routes of the person's API key are the person's alone.
 """
 
 from typing import Annotated
@@ -13,13 +14,22 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request
 
 from isd_studio.policy.decide import decide
-from isd_studio.policy.model import Allow, Call, Snapshot
+from isd_studio.policy.model import Allow, Call, Deny, Snapshot
 from isd_workspace_protocol import Actor
 
 OUTSIDE = {("GET", "/health")}
 """Liveness, which needs no credential and so has no actor."""
 
+WINDOW_ONLY = (
+    "Only the ISD Studio window can see, save or remove a saved key. Without the window, "
+    "start Studio with ANTHROPIC_API_KEY in its environment, as you would for claude in "
+    "a terminal."
+)
+
 ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/credentials"): "credentials.status",
+    ("PUT", "/credentials/anthropic-api-key"): "credentials.save",
+    ("DELETE", "/credentials/anthropic-api-key"): "credentials.remove",
     ("GET", "/atlas"): "atlas.list",
     ("GET", "/atlas/features"): "atlas.features",
     ("POST", "/bench/metrics"): "bench.metrics",
@@ -77,8 +87,14 @@ async def authorize(
         # a project that is not there gets the route's own answer, as before
         project=request.path_params.get("project_id"),
     )
-    if not isinstance(decide(call, Snapshot()), Allow):
-        raise HTTPException(403, detail="Studio's policy does not allow this.")
+    answer = decide(call, Snapshot())
+    if not isinstance(answer, Allow):
+        # a script, or a service without a window, is told how a key does reach Studio
+        window = answer == Deny("person_only") and call.operation.startswith(
+            "credentials."
+        )
+        detail = WINDOW_ONLY if window else "Studio's policy does not allow this."
+        raise HTTPException(403, detail=detail)
 
 
 GATE = Depends(authorize)
