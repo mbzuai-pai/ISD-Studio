@@ -1452,8 +1452,9 @@ def test_a_withdrawn_grant_reaches_a_stream_that_is_open(
     assert tabs(again) == "1235"
 
 
+@pytest.mark.parametrize("asked_for", ["state", "changes?state_after=0"])
 def test_a_selection_made_after_a_withdrawal_is_not_sent(
-    projects: Projects, lab: Project
+    projects: Projects, lab: Project, asked_for: str
 ) -> None:
     """The person switches the view off and selects while the answer is being made."""
     put(lab, **ROWS)
@@ -1469,9 +1470,8 @@ def test_a_selection_made_after_a_withdrawal_is_not_sent(
 
     session = Actor(kind="agent", session="s-1")
     with TestClient(application(projects, lambda: Reader(session, sees))) as asked:
-        path = f"/workspace/projects/{lab.project_id}/changes?state_after=0"
-        body = asked.get(path).json()
-    assert body["state"]["selection"] is None
+        body = asked.get(f"/workspace/projects/{lab.project_id}/{asked_for}").json()
+    assert body.get("state", body)["selection"] is None
 
 
 def test_a_row_that_is_not_json_is_said_to_be_unreadable(
@@ -1580,7 +1580,7 @@ def test_a_long_poll_waits_through_a_change_that_its_reader_does_not_see(
     query = urlencode({"state_after": 0, "wait": 25})
     with served(application(projects, Session(view=False)), monkeypatch) as at:
         waiting = at.send(f"/workspace/projects/{lab.project_id}/changes?{query}")
-        until(lambda: at.waiting == 1)
+        taken_up(looked, 0)  # the first read, which it waits from
         put(lab, selection=SELECTED)
         taken_up(looked, 1)
         put(lab, focus=ref("1"))
@@ -1603,7 +1603,7 @@ def test_a_long_poll_whose_wait_is_over_says_the_counter_as_it_is(
     with served(application(projects, Session(view=False)), monkeypatch) as at:
         started = time.monotonic()
         waiting = at.send(f"/workspace/projects/{lab.project_id}/changes?{query}")
-        until(lambda: at.waiting == 1)
+        taken_up(looked, 0)  # the first read, which it waits from
         put(lab, selection=SELECTED)
         body = answer(waiting)[1]
         assert time.monotonic() - started >= 1.4
@@ -1665,7 +1665,10 @@ def test_a_grant_that_changes_nothing_in_sight_is_not_told(
 
 
 def test_a_withdrawal_answers_a_waiting_long_poll(
-    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
 ) -> None:
     """As it reaches a stream: at once, under the same counter."""
     put(lab, **ROWS)
@@ -1674,7 +1677,7 @@ def test_a_withdrawal_answers_a_waiting_long_poll(
     query = urlencode({"state_after": 1, "lineage": lab.store.lineage, "wait": 25})
     with served(app, monkeypatch) as at:
         waiting = at.send(f"/workspace/projects/{lab.project_id}/changes?{query}")
-        until(lambda: at.waiting == 1)
+        taken_up(looked, 1)  # the first read, which it waits from
         started = time.monotonic()
         session.view = False
         app.state.changes.wake_all()
@@ -1729,6 +1732,35 @@ def test_a_new_grant_shows_what_was_passed_over(
         shown = json.loads(stream.event(states=True)["data"])
         stream.close()
     assert (shown["state_rev"], shown["selection"]["summary"]) == (1, "three rows")
+
+
+@pytest.mark.parametrize(
+    "path, read", [("state", "snapshot"), ("changes?state_after=0", "log_after")]
+)
+def test_what_was_read_while_the_view_was_off_is_not_sent_when_it_is_on_again(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    read: str,
+) -> None:
+    put(lab, **ROWS)
+    on = [False]
+    real = getattr(ProjectStore, read)
+
+    def then_cleared_and_on(store: ProjectStore, *args: Any, **kwargs: Any) -> Any:
+        """Once it has read: the person clears the selection and switches the view on."""
+        got = real(store, *args, **kwargs)
+        put(lab, selection=None)
+        on[0] = True
+        return got
+
+    monkeypatch.setattr(ProjectStore, read, then_cleared_and_on)
+    session = Actor(kind="agent", session="s-1")
+    reading = lambda: Reader(session, lambda: on[0])
+    with TestClient(application(projects, reading)) as asked:
+        body = asked.get(f"/workspace/projects/{lab.project_id}/{path}").json()
+    assert body.get("state", body)["selection"] is None
 
 
 def test_the_store_tells_of_a_change_of_state_and_not_of_none(lab: Project) -> None:
