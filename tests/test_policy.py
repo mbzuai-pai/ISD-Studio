@@ -48,12 +48,13 @@ AGENT = Actor(kind="agent", session="s1")
 
 
 def session(preset: str = "project", *grants: Grant, closed: bool = False) -> Snapshot:
-    record = SessionRecord("s1", PROJECT, preset, frozenset(grants), closed)
+    record = SessionRecord("s1", PROJECT, preset, frozenset(grants), closed=closed)
     return Snapshot({"s1": record})
 
 
 def call(operation: str, actor: Actor = AGENT, **facts: Any) -> Call:
     facts.setdefault("project", PROJECT)
+    facts.setdefault("project_known", True)
     return Call(actor=actor, operation=operation, **facts)
 
 
@@ -148,7 +149,15 @@ MATRIX: list[tuple[str, dict[str, Any], tuple[str, ...]]] = [
     ("credentials.status", {}, PERSONS),
     ("credentials.save", {}, PERSONS),
     ("credentials.remove", {}, PERSONS),
-    ("workspace.label", {}, WRITE),
+    # a change that does not say what it changes is taken to reach someone else's
+    (
+        "workspace.label",
+        {},
+        asks("ask changes_person_label", "changes_person_label"),
+    ),
+    ("artifacts.update", {}, REPLACES),
+    ("artifacts.restore", {}, REPLACES),
+    ("jobs.cancel", {}, asks("yes", "cancels_other_actors_job")),
     ("workspace.label", made("person", label="own"), WRITE),
     (
         "workspace.label",
@@ -172,7 +181,8 @@ MATRIX: list[tuple[str, dict[str, Any], tuple[str, ...]]] = [
     ("artifacts.restore", made("person"), REPLACES),
     ("artifacts.remove", made("own"), asks("ask removes", "removes")),
     ("artifacts.export", {}, asks("ask exports", "exports")),
-    ("datasets.import", {}, WRITE),
+    ("datasets.import", {}, asks("yes", "outside_folder")),
+    ("datasets.import", {"outside_folder": False}, WRITE),
     ("datasets.import", {"outside_folder": True}, asks("yes", "outside_folder")),
     ("jobs.submit", {}, asks("yes", "submits_job")),
     ("jobs.cancel", made("own"), WRITE),
@@ -223,6 +233,18 @@ def test_what_is_not_known_is_refused() -> None:
         for actor, expected in ((PERSON, "yes"), (LOCAL, "yes"), (AGENT, None)):
             reopened = call(name, actor, project_known=False)
             assert said(decide(reopened, session())) == (expected or "unknown_project")
+
+
+def test_what_the_service_leaves_out_does_not_allow() -> None:
+    # a project that nothing vouched for is not known
+    for actor in (LOCAL, AGENT):
+        asked = Call(actor, "workspace.get", PROJECT)
+        assert decide(asked, session()) == Deny("unknown_project")
+    # and these two have no answer to fall back on
+    with pytest.raises(TypeError):
+        SessionRecord("s1", PROJECT, "full")  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        TargetInfo("isd://p/artifact/1", Maker("person"))  # type: ignore[call-arg]
 
 
 def test_an_agent_needs_an_open_session_and_its_project() -> None:
@@ -328,7 +350,7 @@ def test_a_request_to_the_person_names_what_it_is_about() -> None:
 def test_the_settings_of_a_decision_cannot_be_changed() -> None:
     records: dict[str, SessionRecord] = {}
     snapshot = Snapshot(records)
-    records["s1"] = SessionRecord("s1", PROJECT, "full")
+    records["s1"] = SessionRecord("s1", PROJECT, "full", closed=False)
     assert decide(call("workspace.get"), snapshot) == Deny("session_closed")
     with pytest.raises(TypeError):
         snapshot.sessions["s1"] = records["s1"]  # type: ignore[index]
@@ -372,7 +394,7 @@ def test_either_secret_still_does_what_version_1_did(
     route: tuple[str, str], operation: str, kind: str
 ) -> None:
     project = "1" if "{project_id}" in route[1] else None
-    asked = Call(actor=Actor(kind=kind), operation=operation, project=project)
+    asked = Call(Actor(kind=kind), operation, project, project_known=True)
     assert decide(asked, Snapshot()) == Allow()
 
 
@@ -432,6 +454,19 @@ def test_a_route_without_a_row_is_refused(monkeypatch: pytest.MonkeyPatch) -> No
     # and the row for such a route is written with its whole path
     monkeypatch.setitem(v1.ROUTES, ("GET", "/v2/status"), "service.status")
     assert client.get("/v2/status").status_code == 200
+
+
+def test_a_route_that_names_a_project_answers_for_itself_where_there_is_none() -> None:
+    # the gate has read no list of projects; if it did not say the project is known, every
+    # route that names one would be refused
+    service = FastAPI(dependencies=[Depends(v1.authorize)])
+
+    @service.get("/workspace/projects/{project_id}")
+    def detail(project_id: int) -> int:
+        return project_id
+
+    service.dependency_overrides[v1.caller] = lambda: Actor(kind="local")
+    assert TestClient(service).get("/workspace/projects/7").status_code == 200
 
 
 # -- the bridge's hook

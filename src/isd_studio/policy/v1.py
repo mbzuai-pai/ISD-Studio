@@ -84,8 +84,9 @@ async def authorize(
     call = Call(
         actor=actor,
         operation=ROUTES.get((request.method, path), ""),
-        # a project that is not there gets the route's own answer, as before
         project=request.path_params.get("project_id"),
+        # a project that is not there gets the route's own answer, as before
+        project_known=True,
     )
     answer = decide(call, Snapshot())
     if not isinstance(answer, Allow):

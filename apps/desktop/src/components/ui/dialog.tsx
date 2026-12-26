@@ -54,8 +54,9 @@ export function DialogContent({
 				className={cn(
 					"fixed left-1/2 top-[16vh] z-50 grid w-[min(440px,calc(100vw-32px))] -translate-x-1/2 gap-4",
 					"floating rounded-2xl p-5 shadow-pop outline-none",
+					// It fades in and goes at once, and only the scrim fades away: while it faded it would still have focus, and Enter would
+					// do what was just dismissed.
 					"data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-98 data-[state=open]:slide-in-from-top-1",
-					"data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-98",
 					"duration-150",
 					className,
 				)}

@@ -34,17 +34,21 @@ class TargetInfo:
 
     ref: str
     made_by: Maker
-    label_set_by: Maker | None = None  # None: it has no label
+    label_set_by: Maker | None  # None: it has no label
 
 
 @dataclass(frozen=True)
 class Call:
+    """One call as the service describes it. What it leaves out does not allow."""
+
     actor: Actor
     operation: str
     project: str | None = None  # its UUID, or version 1's integer; None: none is named
-    project_known: bool = True
-    targets: tuple[TargetInfo, ...] = ()
-    outside_folder: bool = False  # the source of an import is outside the project
+    project_known: bool = False
+    targets: tuple[TargetInfo, ...] = ()  # none, where one is changed: anyone's
+    outside_folder: bool | None = (
+        None  # an import's source; None: not said to be inside
+    )
     scope: str | None = None  # what a grant is for: a job's operation, an export folder
 
 
@@ -64,7 +68,7 @@ class SessionRecord:
     project: str
     preset: str  # during a turn, the one in effect for it
     grants: frozenset[Grant] = frozenset()
-    closed: bool = False
+    closed: bool = field(kw_only=True)
 
 
 @dataclass(frozen=True)

@@ -2397,6 +2397,8 @@ test.describe("under the answers there is one place for words, always there", ()
 		await hold(page);
 		await page.keyboard.press("Escape");
 		await expect(page.getByRole("dialog")).toHaveCount(0);
+		// The scrim fades by the browser's own clock, which nothing holds, and lies over the answers until it has gone.
+		await expect(page.locator("[data-slot=dialog-overlay]")).toHaveCount(0);
 		const palette = await waited(page);
 		expect(palette).toBeGreaterThan(1000);
 		expect(palette).toBeLessThan(1200);

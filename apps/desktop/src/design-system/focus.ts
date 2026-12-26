@@ -55,7 +55,7 @@ export function focusWithRing(
 }
 
 /**
- * For a dialog that has gone and is about to hand focus back: whether the person has gone on while it faded. A key or a press
+ * For a dialog that has gone and is about to hand focus back: whether the person has gone on by then. A key or a press
  * took them somewhere, and the dialog does not take them back. A person who has not is nowhere: their button went with the dialog.
  */
 export function hasGoneOn(): boolean {
