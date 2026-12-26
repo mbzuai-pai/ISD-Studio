@@ -1698,7 +1698,12 @@ def area_published_examples(
 
 @contextmanager
 def runtime(data: Path) -> Iterator[str]:
-    env = {**os.environ, "ISD_STUDIO_DATA_DIR": str(data), "ISD_STUDIO_PORT": "0"}
+    env = {
+        **os.environ,
+        "ISD_STUDIO_DATA_DIR": str(data),
+        "ISD_STUDIO_PORT": "0",
+        "ISD_STUDIO_CREDENTIAL_STORE": "none",  # a check stores nothing
+    }
     with subprocess.Popen(
         [sys.executable, "-m", "isd_studio.runtime"],
         env=env,

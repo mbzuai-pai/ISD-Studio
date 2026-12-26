@@ -6,8 +6,11 @@ is stored as its ASCII bytes, never as UTF-16, so that the longest one taken fit
 """
 
 import os
+import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import ModuleType
 from typing import Literal, Protocol
 
 from pydantic import SecretStr
@@ -23,11 +26,15 @@ CHARACTERS = 2048
 VARIABLE = "ISD_STUDIO_CREDENTIAL_STORE"
 """Set to ``none``, the service stores nothing: for a run by hand, and for tests."""
 
+SERVICE = "ISD Studio"
+"""The name Studio's items are stored under. A test of a real store gives another."""
+
 
 @dataclass(frozen=True)
 class Status:
     state: State
-    code: str | None = None  # of "failed", from a closed list: "unexpected"
+    # of "failed": the system's error number, or a word from a closed list. Never its text
+    code: str | None = None
 
 
 class StoreError(Exception):
@@ -110,8 +117,30 @@ class NoStore:
         raise StoreError("unavailable")
 
 
+def load(importing: Callable[[], ModuleType]) -> ModuleType:
+    """What reaches the system, imported. A store does it at its first call, so that
+    opening a store touches nothing, and a failure is told as a state. ``importing``
+    names its module as a literal, which the scan for what may load PyTorch can read."""
+    try:
+        return importing()
+    except Exception:  # noqa: BLE001 - its text may name paths
+        raise StoreError("failed", "not-loaded") from None
+
+
 def open_platform_store() -> CredentialStore:
-    """The system's own store. None is bound yet, so there is none on any system."""
+    """The system's own store, or none on a system Studio has no binding for."""
+    if sys.platform == "darwin":
+        from isd_studio.credentials.macos import MacStore
+
+        return MacStore()
+    if sys.platform == "win32":
+        from isd_studio.credentials.windows import WindowsStore
+
+        return WindowsStore()
+    if sys.platform == "linux":
+        from isd_studio.credentials.secret_service import SecretServiceStore
+
+        return SecretServiceStore()
     return NoStore()
 
 

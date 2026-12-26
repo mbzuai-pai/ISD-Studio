@@ -14,7 +14,13 @@ isd-studio-mcp = "isd_studio.mcp:main"
 [project.optional-dependencies]
 cli = ["typer>=0.29,<1"]
 mcp = ["mcp>=2.3,<3", "pydantic>=2.7,<3"]
-runtime = ["fastapi", "uvicorn", "pydantic>=2.7,<3"]
+runtime = [
+    "fastapi",
+    "uvicorn",
+    "pydantic>=2.7,<3",
+    # the Secret Service, the store of the person's API key on Linux (ADR 0006)
+    "secretstorage>=3.5,<4; sys_platform == 'linux'",
+]
 
 [build-system]
 requires = ["uv_build>=0.11.2,<0.12"]
@@ -29,10 +35,11 @@ desktop-build = ["pyinstaller>=6.16,<7; python_version == '3.11'"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests", "packaging"]
+files = ["src", "tests", "tests_os_keychain", "packaging"]
 
 [tool.ruff.lint]
 extend-select = ["I"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["os_keychain: reaches a system's real store; see tests_os_keychain/"]
