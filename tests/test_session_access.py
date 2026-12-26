@@ -139,6 +139,22 @@ def test_a_token_opens_its_own_projects_routes(studio: Studio) -> None:
     assert who[:2] == (200, expected)
 
 
+def test_a_token_reads_the_state_as_its_session(studio: Studio) -> None:
+    thing = {"uri": f"isd://{studio.uuid}/artifact/1"}
+    with studio.projects.get(studio.number).store.change_state() as change:
+        change.put("focus", thing)
+        change.put("open", [{"ref": thing, "viewer": "figure"}])
+    client = TestClient(studio.app)
+    token = studio.token()
+    for name in (studio.uuid, studio.number):
+        path = f"/workspace/projects/{name}/state"
+        status, said, _ = asked(client, "GET", path, token)
+        # the person's, which a session without ``workspace.view`` is not shown
+        assert (status, said["focus"], said["open"]) == (200, None, []), said
+    status, said, _ = asked(client, "GET", path, SERVICE)
+    assert (status, len(said["open"])) == (200, 1), said
+
+
 def test_a_command_is_decided_as_the_sessions(studio: Studio) -> None:
     client = TestClient(studio.app)
     path = f"/workspace/projects/{studio.uuid}/commands"
@@ -226,6 +242,8 @@ def test_a_token_that_no_longer_stands_is_refused_at_the_door(studio: Studio) ->
     token = studio.token()
     asyncio.run(studio.sessions.tokens.revoke("s1"))
     assert status(token) == 401
+    for method, path in routes_of(studio.uuid):
+        assert asked(client, method, path, token) == REFUSAL, path
     token = studio.token()
     studio.projects.forget(studio.number)
     assert status(token) == 401
