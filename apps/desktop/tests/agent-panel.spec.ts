@@ -2,6 +2,7 @@
 // tray (docs/design/workspace-interaction.md, section 2), the turns (section 3), a request (section 4), the panel's height and the
 // composer strip (docs/design/design-system.md, section 4). What a runtime does is not tested here; there is none.
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { hold } from "./clock";
 import { failures, probe } from "./components-page";
 import {
 	DEV,
@@ -920,10 +921,7 @@ test.describe("the turns", () => {
 		await page.keyboard.press("Enter");
 		await expect(slot(page, "live-line")).toBeInViewport();
 		// The turn goes no further until the person has scrolled, however long that takes here.
-		// Where the page stalls for longer than these 100 ms Playwright refuses, but the clock stands by then, and the next try holds.
-		await expect(async () =>
-			page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100),
-		).toPass();
+		await hold(page);
 		expect(await fromEnd(page)).toBeLessThanOrEqual(1);
 		const at = await boxOf(turns(page));
 		await page.mouse.move(at.x + 100, at.y + 100);

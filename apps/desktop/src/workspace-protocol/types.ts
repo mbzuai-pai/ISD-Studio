@@ -26,6 +26,40 @@ export type Artifact = {
 	path: string;
 };
 
+export type ArtifactInfo = {
+	kind: "artifact";
+	name: string;
+	/** What made it says it is, such as `predictions`. */
+	artifact_kind: string;
+	experiment: ResourceRef;
+	/** `external`: the file stays outside the project folder. */
+	storage: "project" | "external";
+	/**
+	 * In the project folder, or absolute for an external file, which an agent session is
+	 * not given.
+	 */
+	path: string | null;
+	/** `sha256:` of the file's bytes as Studio last recorded them. */
+	content: string | null;
+	created: string | null;
+	/** Of its name and kind. */
+	made_by: Attribution | null;
+	content_made_by: Attribution | null;
+};
+
+/**
+ * Who made or labelled something, as the log has it. Where the log has nothing, there
+ * is none of these, which is not the same as a maker that is not known: a version that
+ * Studio's watcher saw appear is recorded, and its actor's kind is `unknown` (ADR 0003,
+ * section 8).
+ */
+export type Attribution = {
+	actor: Actor;
+	rev: number;
+	/** The revision's operation, which says which of its own writes `studio` made. */
+	op: string;
+};
+
 /** What `GET …/changes` answers: the revisions after the one the caller named. */
 export type Changes = {
 	protocol?: 1;
@@ -102,6 +136,19 @@ export type Dataset = {
 	record_count: number;
 };
 
+export type DatasetInfo = {
+	kind: "dataset";
+	name: string;
+	/**
+	 * The path or file name it was imported from. An agent session is given the file name
+	 * alone.
+	 */
+	source: string;
+	record_count: number;
+	created: string | null;
+	made_by: Attribution | null;
+};
+
 /** A record of a dataset (v1 calls it `Record`). */
 export type DatasetRecord = {
 	id: string;
@@ -126,6 +173,15 @@ export type Experiment = {
 	artifacts: Artifact[];
 };
 
+export type ExperimentInfo = {
+	kind: "experiment";
+	name: string;
+	dataset: ResourceRef;
+	artifacts: ResourceRef[];
+	created: string | null;
+	made_by: Attribution | null;
+};
+
 export type InspectInput = {
 	sae: string;
 	feature: number;
@@ -147,6 +203,15 @@ export type Job = {
 	result: { [key: string]: unknown } | null;
 	error: string | null;
 	parameters: { [key: string]: unknown };
+};
+
+export type Label = {
+	text: string;
+	/**
+	 * Null where it is not recorded, which counts as the person's. To an agent, a label
+	 * that `local` set counts as the person's too (ADR 0008).
+	 */
+	set_by: Attribution | null;
 };
 
 /** A selection by an actor other than the person, kept on the resource it marks. */
@@ -195,6 +260,54 @@ export type ProjectDetail = {
 	name: string;
 	datasets: Dataset[];
 	experiments: Experiment[];
+};
+
+export type RecordInfo = {
+	kind: "record";
+	dataset: ResourceRef;
+	/** 1 for the dataset's first record. */
+	position: number;
+	record: DatasetRecord;
+	/** For a region or a pair, the characters of the sequence that it covers. */
+	part?: string | null;
+};
+
+/** `GET /workspace/projects/{project}/resolve`. */
+export type Resolution = {
+	lineage: string;
+	rev: number;
+	/**
+	 * For a reference, one. For a mention, everything it names, which may be nothing: the
+	 * person picks among several.
+	 */
+	matches: Resolved[];
+};
+
+/** One thing that a reference or a mention names. */
+export type Resolved = {
+	/**
+	 * Pinned at the latest version when it was asked without a pin and `state` is
+	 * `current`; else as it was asked.
+	 */
+	ref: ResourceRef;
+	state: "current" | "stale" | "gone" | "missing" | "unresolved";
+	/**
+	 * For a record or a part of it, its dataset, with the name to show for it: the
+	 * datasets that hold one record ID tell them apart.
+	 */
+	within?: ResourceRef | null;
+};
+
+/** `GET /workspace/projects/{project}/resource`. */
+export type Resource = {
+	lineage: string;
+	rev: number;
+	/** The resource, or the part of it that was asked for, pinned at the latest version. */
+	ref: ResourceRef;
+	/** Of the reference that was asked. What follows is the latest, whatever it says. */
+	state: "current" | "stale" | "gone" | "missing" | "unresolved";
+	label: Label | null;
+	info: DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo;
 };
 
 /**

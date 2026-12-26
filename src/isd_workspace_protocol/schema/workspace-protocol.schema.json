@@ -84,6 +84,121 @@
       "title": "Artifact",
       "type": "object"
     },
+    "ArtifactInfo": {
+      "properties": {
+        "kind": {
+          "const": "artifact",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "artifact_kind": {
+          "description": "What made it says it is, such as ``predictions``.",
+          "type": "string"
+        },
+        "experiment": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "storage": {
+          "description": "``external``: the file stays outside the project folder.",
+          "enum": [
+            "project",
+            "external"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "In the project folder, or absolute for an external file, which an agent session is\nnot given."
+        },
+        "content": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "``sha256:`` of the file's bytes as Studio last recorded them."
+        },
+        "created": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "made_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Attribution"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Of its name and kind."
+        },
+        "content_made_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Attribution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "artifact_kind",
+        "experiment",
+        "storage",
+        "path",
+        "content",
+        "created",
+        "made_by",
+        "content_made_by"
+      ],
+      "title": "ArtifactInfo",
+      "type": "object"
+    },
+    "Attribution": {
+      "description": "Who made or labelled something, as the log has it. Where the log has nothing, there\nis none of these, which is not the same as a maker that is not known: a version that\nStudio's watcher saw appear is recorded, and its actor's kind is ``unknown`` (ADR 0003,\nsection 8).",
+      "properties": {
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "op": {
+          "description": "The revision's operation, which says which of its own writes ``studio`` made.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "actor",
+        "rev",
+        "op"
+      ],
+      "title": "Attribution",
+      "type": "object"
+    },
     "Changes": {
       "description": "What ``GET …/changes`` answers: the revisions after the one the caller named.",
       "properties": {
@@ -336,6 +451,54 @@
       "title": "Dataset",
       "type": "object"
     },
+    "DatasetInfo": {
+      "properties": {
+        "kind": {
+          "const": "dataset",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "description": "The path or file name it was imported from. An agent session is given the file name\nalone.",
+          "type": "string"
+        },
+        "record_count": {
+          "type": "integer"
+        },
+        "created": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "made_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Attribution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "source",
+        "record_count",
+        "created",
+        "made_by"
+      ],
+      "title": "DatasetInfo",
+      "type": "object"
+    },
     "DatasetRecord": {
       "description": "A record of a dataset (v1 calls it ``Record``).",
       "properties": {
@@ -453,6 +616,56 @@
         "artifacts"
       ],
       "title": "Experiment",
+      "type": "object"
+    },
+    "ExperimentInfo": {
+      "properties": {
+        "kind": {
+          "const": "experiment",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "dataset": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "artifacts": {
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "created": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "made_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Attribution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "dataset",
+        "artifacts",
+        "created",
+        "made_by"
+      ],
+      "title": "ExperimentInfo",
       "type": "object"
     },
     "InspectInput": {
@@ -589,6 +802,30 @@
         "parameters"
       ],
       "title": "Job",
+      "type": "object"
+    },
+    "Label": {
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "set_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Attribution"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null where it is not recorded, which counts as the person's. To an agent, a label\nthat ``local`` set counts as the person's too (ADR 0008)."
+        }
+      },
+      "required": [
+        "text",
+        "set_by"
+      ],
+      "title": "Label",
       "type": "object"
     },
     "Mark": {
@@ -806,6 +1043,170 @@
         "experiments"
       ],
       "title": "ProjectDetail",
+      "type": "object"
+    },
+    "RecordInfo": {
+      "properties": {
+        "kind": {
+          "const": "record",
+          "type": "string"
+        },
+        "dataset": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "position": {
+          "description": "1 for the dataset's first record.",
+          "type": "integer"
+        },
+        "record": {
+          "$ref": "#/$defs/DatasetRecord"
+        },
+        "part": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a region or a pair, the characters of the sequence that it covers."
+        }
+      },
+      "required": [
+        "kind",
+        "dataset",
+        "position",
+        "record"
+      ],
+      "title": "RecordInfo",
+      "type": "object"
+    },
+    "Resolution": {
+      "description": "``GET /workspace/projects/{project}/resolve``.",
+      "properties": {
+        "lineage": {
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "matches": {
+          "description": "For a reference, one. For a mention, everything it names, which may be nothing: the\nperson picks among several.",
+          "items": {
+            "$ref": "#/$defs/Resolved"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "matches"
+      ],
+      "title": "Resolution",
+      "type": "object"
+    },
+    "Resolved": {
+      "description": "One thing that a reference or a mention names.",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "Pinned at the latest version when it was asked without a pin and ``state`` is\n``current``; else as it was asked."
+        },
+        "state": {
+          "enum": [
+            "current",
+            "stale",
+            "gone",
+            "missing",
+            "unresolved"
+          ],
+          "type": "string"
+        },
+        "within": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a record or a part of it, its dataset, with the name to show for it: the\ndatasets that hold one record ID tell them apart."
+        }
+      },
+      "required": [
+        "ref",
+        "state"
+      ],
+      "title": "Resolved",
+      "type": "object"
+    },
+    "Resource": {
+      "description": "``GET /workspace/projects/{project}/resource``.",
+      "properties": {
+        "lineage": {
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "The resource, or the part of it that was asked for, pinned at the latest version."
+        },
+        "state": {
+          "description": "Of the reference that was asked. What follows is the latest, whatever it says.",
+          "enum": [
+            "current",
+            "stale",
+            "gone",
+            "missing",
+            "unresolved"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Label"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "info": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DatasetInfo"
+            },
+            {
+              "$ref": "#/$defs/RecordInfo"
+            },
+            {
+              "$ref": "#/$defs/ExperimentInfo"
+            },
+            {
+              "$ref": "#/$defs/ArtifactInfo"
+            }
+          ]
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "ref",
+        "state",
+        "label",
+        "info"
+      ],
+      "title": "Resource",
       "type": "object"
     },
     "ResourceRef": {

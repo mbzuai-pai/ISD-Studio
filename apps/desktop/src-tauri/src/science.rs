@@ -50,6 +50,14 @@ pub async fn scientific_request(
             Method::GET,
             format!("/workspace/projects/{}/state", project()?),
         ),
+        "resolve" => (
+            Method::GET,
+            format!("/workspace/projects/{}/resolve", project()?),
+        ),
+        "resource" => (
+            Method::GET,
+            format!("/workspace/projects/{}/resource", project()?),
+        ),
         "probe" => (
             Method::GET,
             format!(

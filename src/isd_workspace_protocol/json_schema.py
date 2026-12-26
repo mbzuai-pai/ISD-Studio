@@ -26,6 +26,17 @@ from isd_workspace_protocol.jobs import (
     Substitution,
     TrainRequest,
 )
+from isd_workspace_protocol.reads import (
+    ArtifactInfo,
+    Attribution,
+    DatasetInfo,
+    ExperimentInfo,
+    Label,
+    RecordInfo,
+    Resolution,
+    Resolved,
+    Resource,
+)
 from isd_workspace_protocol.refs import ResourceRef
 from isd_workspace_protocol.revisions import Changes, Revision
 from isd_workspace_protocol.state import (
@@ -67,6 +78,15 @@ MODELS: tuple[type[BaseModel], ...] = (
     Result,
     Revision,
     Changes,
+    Attribution,
+    Label,
+    Resolved,
+    Resolution,
+    DatasetInfo,
+    RecordInfo,
+    ExperimentInfo,
+    ArtifactInfo,
+    Resource,
     Project,
     Dataset,
     DatasetRecord,

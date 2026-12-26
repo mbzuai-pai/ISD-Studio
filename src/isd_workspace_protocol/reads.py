@@ -1,0 +1,132 @@
+"""What ``workspace.resolve`` and ``workspace.get`` answer (ADR 0003, section 1).
+
+Every reference a read hands out is pinned at the latest version, in the form that a
+command's target takes. A project's own record of who made or labelled something is given
+as it is, and is null where the project has none.
+"""
+
+from typing import Literal
+
+from isd_workspace_protocol.base import Lineage, ProtocolModel
+from isd_workspace_protocol.refs import ResourceRef
+from isd_workspace_protocol.state import Actor
+from isd_workspace_protocol.v1 import DatasetRecord
+
+__all__ = [
+    "ArtifactInfo",
+    "Attribution",
+    "DatasetInfo",
+    "ExperimentInfo",
+    "Label",
+    "RecordInfo",
+    "ReferenceState",
+    "Resolution",
+    "Resolved",
+    "Resource",
+]
+
+ReferenceState = Literal["current", "stale", "gone", "missing", "unresolved"]
+"""The five states of a reference (ADR 0003, section 1)."""
+
+
+class Attribution(ProtocolModel):
+    """Who made or labelled something, as the log has it. Where the log has nothing, there
+    is none of these, which is not the same as a maker that is not known: a version that
+    Studio's watcher saw appear is recorded, and its actor's kind is ``unknown`` (ADR 0003,
+    section 8)."""
+
+    actor: Actor
+    rev: int
+    op: str
+    """The revision's operation, which says which of its own writes ``studio`` made."""
+
+
+class Label(ProtocolModel):
+    text: str
+    set_by: Attribution | None
+    """Null where it is not recorded, which counts as the person's. To an agent, a label
+    that ``local`` set counts as the person's too (ADR 0008)."""
+
+
+class Resolved(ProtocolModel):
+    """One thing that a reference or a mention names."""
+
+    ref: ResourceRef
+    """Pinned at the latest version when it was asked without a pin and ``state`` is
+    ``current``; else as it was asked."""
+    state: ReferenceState
+    within: ResourceRef | None = None
+    """For a record or a part of it, its dataset, with the name to show for it: the
+    datasets that hold one record ID tell them apart."""
+
+
+class Resolution(ProtocolModel):
+    """``GET /workspace/projects/{project}/resolve``."""
+
+    lineage: Lineage
+    rev: int
+    matches: list[Resolved]
+    """For a reference, one. For a mention, everything it names, which may be nothing: the
+    person picks among several."""
+
+
+class DatasetInfo(ProtocolModel):
+    kind: Literal["dataset"]
+    name: str
+    source: str
+    """The path or file name it was imported from. An agent session is given the file name
+    alone."""
+    record_count: int
+    created: str | None
+    made_by: Attribution | None
+
+
+class RecordInfo(ProtocolModel):
+    kind: Literal["record"]
+    dataset: ResourceRef
+    position: int
+    """1 for the dataset's first record."""
+    record: DatasetRecord
+    part: str | None = None
+    """For a region or a pair, the characters of the sequence that it covers."""
+
+
+class ExperimentInfo(ProtocolModel):
+    kind: Literal["experiment"]
+    name: str
+    dataset: ResourceRef
+    artifacts: list[ResourceRef]
+    created: str | None
+    made_by: Attribution | None
+
+
+class ArtifactInfo(ProtocolModel):
+    kind: Literal["artifact"]
+    name: str
+    artifact_kind: str
+    """What made it says it is, such as ``predictions``."""
+    experiment: ResourceRef
+    storage: Literal["project", "external"]
+    """``external``: the file stays outside the project folder."""
+    path: str | None
+    """In the project folder, or absolute for an external file, which an agent session is
+    not given."""
+    content: str | None
+    """``sha256:`` of the file's bytes as Studio last recorded them."""
+    created: str | None
+    made_by: Attribution | None
+    """Of its name and kind."""
+    content_made_by: Attribution | None
+
+
+class Resource(ProtocolModel):
+    """``GET /workspace/projects/{project}/resource``."""
+
+    lineage: Lineage
+    rev: int
+    ref: ResourceRef
+    """The resource, or the part of it that was asked for, pinned at the latest version."""
+    state: ReferenceState
+    """Of the reference that was asked. What follows is the latest, whatever it says."""
+    label: Label | None
+    info: DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo
