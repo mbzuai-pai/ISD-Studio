@@ -1195,13 +1195,15 @@ class Transaction:
         """Whose the label counts as that the revision ``rev`` set or took off, and whether
         that was kept from an earlier one: where the person approved a change of a label
         that was protected from its sender, the command holds the revision whose maker the
-        label goes on counting as (ADR 0011). What the log cannot tell is ``unknown``."""
+        label goes on counting as (ADR 0011). What the log or that record cannot tell is
+        ``unknown``."""
         row = self.db.execute(
-            "SELECT commands.result FROM revisions JOIN commands "
+            # as bytes: a text that is not UTF-8 would raise on its way out of SQLite
+            "SELECT CAST(commands.result AS BLOB) FROM revisions JOIN commands "
             "ON commands.id = revisions.command WHERE revisions.rev = ?",
             (rev,),
         ).fetchone()
-        kept = None if row is None else json.loads(row[0]).get("label_set_in")
+        kept = None if row is None else _label_mark(row[0])
         found = self.made_in(rev if kept is None else kept)
         unknown = Maker({"kind": "unknown"}, 0, "", None)  # no revision is numbered 0
         return found or unknown, kept is not None
@@ -2410,6 +2412,23 @@ def _makers(
             continue
         answers.append(_maker(int(row[1]), row[2], row[3]))
     return answers
+
+
+def _label_mark(result: bytes) -> int | None:
+    """The revision that a command's stored result says its label counts as set in; None
+    where it says nothing. 0, which numbers no revision, where the result or the mark
+    cannot be read: it is in ``.isd/``, so it may hold anything."""
+    try:
+        record = json.loads(result)
+    except (ValueError, RecursionError):
+        return 0
+    if not isinstance(record, dict):
+        return 0
+    if "label_set_in" not in record:
+        return None
+    mark = record["label_set_in"]
+    # no bool or float, and no number that SQLite cannot hold
+    return mark if type(mark) is int and 0 < mark < 2**63 else 0
 
 
 def _maker(rev: int, actor_text: str, op: str) -> Maker:

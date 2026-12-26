@@ -5,7 +5,7 @@
 - **Issue:** F02 (#140)
 - **Supersedes:** two texts of two accepted records, one item each. Everything not quoted stands.
   - [ADR 0006](0006-credentials-permissions-and-session-tokens.md), section 10, what the store says of a label: "**who set its current label**: `workspace.label` is consequential when it changes a label the person set, and the actor of the current version no longer says that once an agent's approved version becomes current. Where it is not recorded, it is the person (section 4);" Below: the store says whose the label counts as, which after an approved change is not who set it.
-  - [ADR 0008](0008-labels-set-with-the-service-secret.md), Decision, whose label counts as the person's: "A label whose setter is unknown counts as one the person set, as before. To an `agent`, so does a label that `local` set: changing or removing it is consequential (`changes_person_label`)." Both still hold, and below an approved change ends neither.
+  - [ADR 0008](0008-labels-set-with-the-service-secret.md), Decision, whose label counts as the person's: "A label whose setter is unknown counts as one the person set, as before. To an `agent`, so does a label that `local` set: changing or removing it is consequential (`changes_person_label`). `local` changes a label that `local` set as before, without being asked." All three hold until a protected label is changed with the person's yes. Below: it then counts as whose it was and not as who set it last, so `local` is asked about one that it changed that way.
 
 ## Context
 
@@ -17,6 +17,7 @@ A yes covers one change, whoever asked for it. A label that was protected from t
 
 - It holds for a removal too. The empty place counts as the label did, so putting a label there asks like changing one.
 - It ends with a change that needed no yes: the person's own, or `local`'s of a label that counts as `local`'s.
+- Where who set a label is not recorded, it counts as the person's. To an `agent` so does one that counts as `local`'s, and `local` changes such a label without being asked.
 - It is for labels alone. A version written with the person's yes is its sender's: its content is, and the earlier version is kept.
 - A change of a label that was not protected from its sender makes the label the sender's, also where the person was asked for another reason, as under the `ask` preset.
 
@@ -25,6 +26,7 @@ Whether it was protected is what the policy says as the change is applied, not a
 ## Consequences
 
 - An agent that works on such a label asks each time, and so does a script (`local`) on a label of the person's. Each is refused where no one can answer.
+- The mark is on the thing, not on the name. A name that an approved rename or removal frees can be given to another thing that has no label, with nothing asked, as any free name can.
 - The policy function does not change. The store says whose a label is, and gives the place of a removed one to the policy as a label's setter without a label.
 - What was applied before this record is not marked and counts as before.
 - It must be in before any agent reaches the command routes (#173).

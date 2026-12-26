@@ -452,3 +452,66 @@ def test_an_approved_change_is_still_marked_after_a_restart(
     commands = Commands(gate.policy_gate(Settings(project.uuid)), OPERATIONS)
     asks(commands, project, "Other")
     second.close()
+
+
+def damage(project: Project, reply: Reply, record: bytes) -> None:
+    """The record of ``reply``'s command as a hand that writes ``.isd/`` can leave it."""
+    # through the store's own connection: another one's write would close the project
+    with project.store.transaction({"kind": "studio"}, "files.changed") as tx:
+        tx.db.execute("DROP TRIGGER decided_commands_are_never_changed")
+        tx.db.execute(
+            "UPDATE commands SET result = CAST(? AS TEXT) WHERE id = ?",
+            (record, reply.result.command),
+        )
+
+
+def damaged_own_label(
+    project: Project, commands: Commands, record: str | bytes, *, taken_off: bool
+) -> int:
+    """An agent's own label, or the place it took it from, whose command's record is then
+    ``record``: were that ignored, the agent would not be asked about it."""
+    reply = label(commands, project, AGENT, "First")
+    if taken_off:
+        reply = label(commands, project, AGENT, None)
+    rev = project.store.revisions()[-1].rev
+    if isinstance(record, str):
+        record = record.format(rev=rev).encode()
+    damage(project, reply, record)
+    return rev
+
+
+@pytest.mark.parametrize("taken_off", [False, True], ids=["there", "taken off"])
+@pytest.mark.parametrize(
+    "record",
+    [
+        '{{"label_set_in": "{rev}"}}',  # SQLite would take the text for the number
+        '{{"label_set_in": {rev}.0}}',
+        '{{"label_set_in": [{rev}]}}',
+        '{{"label_set_in": true}}',
+        '{{"label_set_in": null}}',
+        '{{"label_set_in": {{}}}}',
+        "[]",
+        "7",
+        "not JSON",
+        b"\xff",
+    ],
+)
+def test_a_damaged_mark_counts_as_the_persons(
+    project: Project, commands: Commands, record: str | bytes, taken_off: bool
+) -> None:
+    rev = damaged_own_label(project, commands, record, taken_off=taken_off)
+    with project.store.transaction({"kind": "studio"}, "files.changed") as tx:
+        setter, kept = tx.label_setter(rev)
+    assert (setter.actor, kept) == ({"kind": "unknown"}, True)
+    asks(commands, project, "Second")
+    assert label(commands, project, PERSON, "Mine").result.status == "applied"
+
+
+@pytest.mark.parametrize("revision", [999, 0, -1, 10**30])
+def test_a_mark_that_names_no_revision_counts_as_the_persons(
+    project: Project, commands: Commands, revision: int
+) -> None:
+    record = f'{{{{"label_set_in": {revision}}}}}'
+    damaged_own_label(project, commands, record, taken_off=False)
+    allow(commands, project, asks(commands, project, "Second"))
+    asks(commands, project, "Third")  # and a yes does not make it known
