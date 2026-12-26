@@ -1,6 +1,7 @@
 """The service's secrets and the values callers send stay out of its answers and logs
 (ADR 0006, section 9), tried on the service itself with planted values."""
 
+import ast
 import dataclasses
 import importlib
 import json
@@ -21,7 +22,7 @@ from test_service_secret import POSIX, bearer, call, free_port, serve_command, s
 
 from isd_agent_bridge.host import MintedToken
 from isd_agent_bridge.interface import SessionSecrets
-from isd_studio import service_secret
+from isd_studio import runtime, service_secret
 from isd_studio.cli.app import app as cli_app
 
 # Routes that fail the way careless ones would: the secret and a token that nobody
@@ -231,12 +232,19 @@ NOT_A_SECRET = {
 }
 
 
+UNLOADED = (
+    "isd_studio.credentials._security",
+    "isd_studio.credentials._advapi32",
+)
+"""What reaches a system's store, which no test loads (conftest.py). It declares calls."""
+
+
 def records() -> Iterator[tuple[type, dict[str, Any]]]:
     """Every pydantic model, dataclass and NamedTuple of Studio's packages."""
     for package in ("isd_studio", "isd_agent_bridge", "isd_workspace_protocol"):
         root = importlib.import_module(package)
         for info in pkgutil.walk_packages(root.__path__, package + "."):
-            if info.name.endswith("__main__"):
+            if info.name.endswith("__main__") or info.name in UNLOADED:
                 continue
             module = importlib.import_module(info.name)
             for value in vars(module).values():
@@ -269,6 +277,32 @@ def test_a_field_named_like_a_secret_is_a_secret_type() -> None:
         r.__module__.split(".")[0] for r, _ in records()
     }
     assert "SessionSecrets.session_token" in seen  # the walk does reach the models
+
+
+def test_no_route_takes_a_secret_in_its_address() -> None:
+    """A path and a query string reach the access logs that a server or a proxy
+    writes."""
+    declared = set()
+    for path, methods in runtime.app.openapi()["paths"].items():
+        declared |= set(re.findall(r"{(\w+)", path))
+        for operation in methods.values():
+            declared |= {
+                parameter["name"]
+                for parameter in operation.get("parameters", [])
+                if parameter["in"] in ("path", "query")
+            }
+    assert "project_id" in declared  # the walk does reach the routes
+    assert not [name for name in sorted(declared) if named_like_a_secret(name)]
+
+
+def test_the_modules_the_walk_leaves_out_hold_no_record() -> None:
+    source = Path(__file__).resolve().parent.parent / "src"
+    for name in UNLOADED:
+        path = source.joinpath(*name.split(".")).with_suffix(".py")
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        assert not [
+            node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)
+        ]
 
 
 def test_a_model_that_holds_secrets_shows_none() -> None:

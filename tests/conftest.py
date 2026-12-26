@@ -1,6 +1,7 @@
 import os
 import secrets
 import shutil
+import sys
 import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -49,12 +50,28 @@ def refuse_the_platform_store() -> NoReturn:
     )
 
 
+BINDINGS = (
+    "isd_studio.credentials._security",
+    "isd_studio.credentials._advapi32",
+    "secretstorage",
+)
+"""What reaches a system's store. No test here may load one."""
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    if loaded := [name for name in BINDINGS if sys.modules.get(name) is not None]:
+        print(f"\nA test loaded what reaches the system's store: {', '.join(loaded)}")
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
 def keep_from_the_credential_store() -> None:
     """No test reaches the system's store of credentials. The function that opens it
     raises in this process; a service that a test starts has a copy of its own, so the
     variable that makes it store nothing is set for every child (ADR 0006, section 9)."""
     from isd_studio.credentials import store
 
+    for name in BINDINGS:
+        sys.modules[name] = None  # type: ignore[assignment]  # importing it raises
     _STORE_SAVED.append((os.environ.get(store.VARIABLE), store.open_platform_store))
     os.environ[store.VARIABLE] = "none"
     store.open_platform_store = refuse_the_platform_store

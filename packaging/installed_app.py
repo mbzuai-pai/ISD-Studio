@@ -150,6 +150,8 @@ def isolated_env(extra: dict[str, str] | None = None) -> dict[str, str]:
         if os.name != "nt"
         else os.path.join(os.environ["SystemRoot"], "System32")
     )
+    # a packaging check stores nothing: the store has a check of its own
+    env["ISD_STUDIO_CREDENTIAL_STORE"] = "none"
     env.update(extra or {})
     return env
 

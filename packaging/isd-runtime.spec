@@ -50,6 +50,11 @@ interfaces = ["isd_studio.runtime", "isd_studio.cli", "isd_studio.cli.app"]
 if find_spec("isd_studio.mcp") is not None and find_spec("mcp") is not None:
     interfaces += collect_submodules("isd_studio.mcp")
 
+# The credential store's modules are imported by name, at their first use (ADR 0006).
+interfaces += collect_submodules("isd_studio.credentials")
+if sys.platform.startswith("linux"):
+    interfaces += ["secretstorage"]
+
 analysis = Analysis(
     [str(root / "packaging" / "service_entry.py")],
     pathex=[str(root / "src")],

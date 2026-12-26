@@ -4,7 +4,8 @@
 
 import threading
 from collections.abc import Callable, Mapping
-from concurrent.futures import FIRST_COMPLETED, Future, wait
+from concurrent.futures import FIRST_COMPLETED, Future, InvalidStateError, wait
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, TypeVar
@@ -44,8 +45,8 @@ class Calls:
 
     def close(self) -> None:
         """The service is stopping: nobody waits for the store any longer, and nothing
-        more is begun in it. For the one thread that stops the service."""
-        if not self._closed.done():
+        more is begun in it. From any thread; to call twice is as once."""
+        with suppress(InvalidStateError):  # it was closed already
             self._closed.set_result(None)
 
     def look(self) -> Look:
