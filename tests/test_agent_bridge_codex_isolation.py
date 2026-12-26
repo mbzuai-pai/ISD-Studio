@@ -88,11 +88,14 @@ def test_a_program_outside_the_tests_is_not_allowed_to_start(
     base = tmp_path_factory.getbasetemp()
     assert start_is_allowed(sys.executable, base)
     assert start_is_allowed(str(base / "somewhere" / "codex"), base)
-    assert start_is_allowed("ps", base) and start_is_allowed("sysctl", base)
+    for tool in ("/bin/ps", "/usr/bin/ps", "/usr/sbin/sysctl"):
+        assert start_is_allowed(tool, base), tool
     for refused in (
         elsewhere(),
         elsewhere().parent.parent / "home" / "someone" / ".local" / "bin" / "codex",
         Path("codex"),  # a name for the PATH to resolve
+        Path("ps"),
+        Path("sysctl"),
         Path("/opt/homebrew/bin/codex"),
         Path("/usr/local/bin/codex"),
     ):
@@ -293,7 +296,7 @@ def test_a_bare_name_is_refused_even_when_the_working_folder_is_the_tests(
     monkeypatch.chdir(base)
     assert not start_is_allowed("codex", base)
     assert not start_is_allowed("claude", base)
-    assert start_is_allowed("ps", base)
+    assert not start_is_allowed("ps", base)
 
 
 def what_a_start_gets() -> str:
