@@ -1,8 +1,8 @@
 import { writeFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 
-// Walks the development preview through every page and state and writes PNGs to shots/<viewport>/. Run with
-// `npm run shots`; the folder is git-ignored.
+// Walks the development preview through every page and state in both themes and writes PNGs to shots/<viewport>-<theme>/.
+// Run with `npm run shots`; the folder is git-ignored.
 
 const tRNA =
 	"GCGGAUUUAGCUCAGUUGGGAGAGCGCCAGACUGAAGAUCUGGAGGUCCUGUGUUCGAUCCACAGAAUUCGCACCA";
@@ -25,6 +25,11 @@ async function shot(page: Page, name: string, fullPage = true) {
 		animations: "disabled",
 	});
 }
+
+/** The application follows the system's theme only when the person chose that; the pictures' theme is the system's here. */
+test.beforeEach(({ page }) =>
+	page.addInitScript(() => localStorage.setItem("isd-theme", "system")),
+);
 
 async function nav(page: Page, name: string) {
 	await page.getByRole("button", { name, exact: true }).click();

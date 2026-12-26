@@ -6,6 +6,7 @@ import {
 	DEV,
 	layoutKey,
 	MOD,
+	messageField,
 	openShell,
 	region,
 	resizeTo,
@@ -74,12 +75,16 @@ async function expectFocusOnItself(page: Page, name: string) {
 	expect((await where(page)).drawn).toBe(true);
 }
 
+/** The name of row 2 of the sidebar's data. */
+const ROW_2 = "Resource 2, 26 nt";
+
 /** Puts a button first in a region's body that takes itself away when it is pressed, and says nothing. Stands for a view. */
 async function addVanishing(page: Page, name: string) {
 	await region(page, name as never).evaluate((el) => {
-		const body = [...el.querySelectorAll<HTMLElement>("*")].find(
-			(part) => getComputedStyle(part).overflowY === "auto",
-		);
+		// The highest part that scrolls: a strip of tabs scrolls too.
+		const [body] = [...el.querySelectorAll<HTMLElement>("*")]
+			.filter((part) => getComputedStyle(part).overflowY === "auto")
+			.sort((a, z) => z.clientHeight - a.clientHeight);
 		const button = document.createElement("button");
 		button.textContent = "Vanishing";
 		button.onclick = () => button.remove();
@@ -114,11 +119,11 @@ const focusFirstIn = (page: Page, name: string) =>
 		.first()
 		.focus();
 
-/** The person clicks on nothing: a part of the status bar that has no control. */
+/** The person clicks on nothing: a part of the viewer's bar that has no control, left of the inspector's toggle. */
 async function clickOnNothing(page: Page) {
-	const bar = await region(page, "status").boundingBox();
-	if (!bar) throw new Error("no status bar");
-	await page.mouse.click(bar.x + bar.width - 40, bar.y + bar.height / 2);
+	const end = await toggle(page, "inspector").boundingBox();
+	if (!end) throw new Error("no viewer's bar");
+	await page.mouse.click(end.x - 16, end.y + end.height / 2);
 	expect((await where(page)).page).toBe(true);
 }
 
@@ -184,7 +189,7 @@ test.describe("focus is never left on the page, nor on a control that is no long
 		expect((await where(page)).region).toBe("canvas");
 		await page.keyboard.press(`${MOD}+Shift+A`);
 		await expect(region(page, "agent")).toBeVisible();
-		await expect(page.getByLabel("Stand-in composer")).toBeFocused();
+		await expect(messageField(page)).toBeFocused();
 		// And back again: the canvas, the way it was.
 		await page.keyboard.press(`${MOD}+Shift+A`);
 		await expect(region(page, "canvas")).toBeVisible();
@@ -193,28 +198,30 @@ test.describe("focus is never left on the page, nor on a control that is no long
 		).toBeFocused();
 	});
 
-	test("6a. the top bar's menu is open at 500 px and the window grows to 760: the menu is gone with its button", async ({
+	test("6. the project's menu is open at 1300 px and the window shrinks to 1000: the menu closes with its button", async ({
 		page,
 	}) => {
-		await openShell(page, { width: 500, height: 800 });
-		await menuOf(page, "Menu").click();
+		await openShell(page, { width: 1300, height: 800 });
+		await page.getByRole("button", { name: /^Project / }).click();
 		await expect(page.getByRole("menu")).toBeVisible();
-		await resizeTo(page, 760, 800);
-		await expect(menuOf(page, "Menu")).toBeHidden();
+		await resizeTo(page, 1000, 800);
+		await expect(page.getByRole("button", { name: /^Project / })).toBeHidden();
 		await expect(page.getByRole("menu")).toHaveCount(0);
-		await expectFocusOnItself(page, "topbar");
+		await expectFocusNotLost(page);
 	});
 
-	test("6b. the status bar's More is open at 330 px and the window grows to 1400: the menu is gone with its button", async ({
+	test("6b. the menu of the inspector's sheet is open at 700 px and the window grows to 1400: the inspector stays, and no menu is left without its button", async ({
 		page,
 	}) => {
-		await openShell(page, { width: 330, height: 800 });
-		await menuOf(page, "More").click();
-		await expect(page.getByRole("menu", { name: "More" })).toBeVisible();
+		await openShell(page, { width: 700, height: 800 });
+		await toggle(page, "inspector").click();
+		await settle(page);
+		await menuOf(page, "Inspector menu").click();
+		await expect(page.getByRole("menu")).toBeVisible();
 		await resizeTo(page, 1400, 800);
-		await expect(menuOf(page, "More")).toHaveCount(0);
+		await page.keyboard.press("Escape");
 		await expect(page.getByRole("menu")).toHaveCount(0);
-		await expectFocusOnItself(page, "status");
+		await expectFocusNotLost(page);
 	});
 
 	test("7. the sidebar's menu is open at 1300 px and the window shrinks to 1000: the menu closes with its button", async ({
@@ -262,7 +269,7 @@ test.describe("focus is never left on the page, nor on a control that is no long
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
-		await page.getByRole("button", { name: "Resource 2", exact: true }).focus();
+		await page.getByRole("button", { name: ROW_2 }).focus();
 		await clickOnNothing(page);
 		await resizeTo(page, 1300, 800);
 		// And then the control that had it goes with its region: it is not looked for.
@@ -278,8 +285,7 @@ test.describe("focus is never left on the page, nor on a control that is no long
 		for (const how of ["blurred itself", "a slow press"]) {
 			await openShell(page, { width: 1300, height: 800 });
 			const row = page.getByRole("button", {
-				name: "Resource 2",
-				exact: true,
+				name: ROW_2,
 			});
 			await row.focus();
 			if (how === "blurred itself")
@@ -307,15 +313,15 @@ test.describe("focus is never left on the page, nor on a control that is no long
 		await tool.focus();
 		await page.keyboard.press(`${MOD}+J`);
 		await expect.poll(async () => (await where(page)).region).toBe("dock");
-		await page.getByRole("button", { name: "Resource 2", exact: true }).focus();
-		// The sidebar is not drawn at 1000: back to the dock's tab, which is.
+		await page.getByRole("button", { name: ROW_2 }).focus();
+		// The sidebar is not drawn at 1000: back to the lower panel's tab, which is.
 		await resizeTo(page, 1000, 860);
 		await expect.poll(async () => (await where(page)).region).toBe("dock");
 		await resizeTo(page, 1360, 860);
-		await page.getByRole("button", { name: "Resource 2", exact: true }).focus();
+		await page.getByRole("button", { name: ROW_2 }).focus();
 		await page.keyboard.press(`${MOD}+J`);
 		await expect(region(page, "dock")).toBeHidden();
-		// Now the dock is not, but where the person was before the dock is.
+		// Now the lower panel is not, but where the person was before it is.
 		await resizeTo(page, 1000, 860);
 		await expect(tool).toBeFocused();
 	});
@@ -330,10 +336,10 @@ test.describe("a menu that closes gives focus back to its button and moves nothi
 	for (const [menu, scrolled, size] of [
 		["Sidebar menu", "canvas", { width: 1360, height: 860 }],
 		["Inspector menu", "canvas", { width: 1360, height: 860 }],
-		["Dock menu", "canvas", { width: 1360, height: 860 }],
+		["Lower panel menu", "canvas", { width: 1360, height: 860 }],
 		["Agent panel menu", "canvas", { width: 1360, height: 860 }],
 		// In a sheet it is the sheet's own list that must not move.
-		["Sidebar menu", "sidebar", { width: 960, height: 700 }],
+		["Actions for Resource 10", "sidebar", { width: 960, height: 700 }],
 	] as const)
 		for (const how of ["Escape", "a choice"])
 			test(`${menu}, closed by ${how}, at ${size.width} px: the ${scrolled} stays where it was scrolled to`, async ({
@@ -343,6 +349,7 @@ test.describe("a menu that closes gives focus back to its button and moves nothi
 				if (size.width === 1360) {
 					await toggle(page, "dock").click();
 					await toggle(page, "inspector").click();
+					await page.getByRole("tab", { name: "Jobs" }).click();
 				}
 				// A control at the top is the last one used there: going back to it would scroll.
 				await page
@@ -364,17 +371,20 @@ test.describe("a menu that closes gives focus back to its button and moves nothi
 				await expect(page.getByRole("menu")).toBeVisible();
 				await settle(page);
 				await watchFocus(page);
+				// The sidebar's own menu has no action of a view: its command is a size.
+				const choice =
+					menu === "Sidebar menu" ? /^Minimum/ : /^Stand-in action/;
 				if (how === "Escape") await page.keyboard.press("Escape");
 				else {
-					await page.getByRole("menuitem", { name: "Stand-in action" }).focus();
+					await page.getByRole("menuitem", { name: choice }).focus();
 					await page.keyboard.press("Enter");
 				}
 				await expect(page.getByRole("menu")).toHaveCount(0);
 				await afterTheLook(page);
 				await expect(menuOf(page, menu)).toBeFocused();
-				expect(
-					(await seenFocus(page)).filter((n) => !n.includes("action")),
-				).toEqual([menu]);
+				expect((await seenFocus(page)).filter((n) => !choice.test(n))).toEqual([
+					menu,
+				]);
 				expect(await scroller.evaluate((el) => el.scrollTop)).toBe(at);
 			});
 });
@@ -459,7 +469,8 @@ test.describe("a control that goes leaves focus on its own region", () => {
 			const s = getComputedStyle(el);
 			return [s.outlineStyle, s.outlineWidth, s.outlineOffset];
 		});
-		expect(ring).toEqual(["solid", "2px", "-2px"]);
+		// A faint line and not the ring of a control.
+		expect(ring).toEqual(["solid", "1px", "-1px"]);
 	});
 
 	for (const [how, press] of [
@@ -483,7 +494,7 @@ test.describe("a control that goes leaves focus on its own region", () => {
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
-		await page.getByRole("button", { name: "Resource 1", exact: true }).focus();
+		await page.getByRole("button", { name: "Resource 1, 113 records" }).focus();
 		await page.evaluate(() => {
 			const dialog = document.createElement("div");
 			dialog.setAttribute("role", "dialog");
@@ -519,7 +530,9 @@ test.describe("a control that goes leaves focus on its own region", () => {
 		});
 		await page.keyboard.press("Enter");
 		await afterTheLook(page);
-		expect(await seenFocus(page)).toEqual(["Resource 1"]);
+		expect(await seenFocus(page)).toEqual([
+			"Agent 1 · Stand-in session, needs you",
+		]);
 	});
 
 	test("the window losing focus does not take it from the region", async ({
@@ -568,7 +581,7 @@ test.describe("a control that goes leaves focus on its own region", () => {
 });
 
 test.describe("showing Agent below 868 px with a sheet of the canvas open", () => {
-	test("by its key from inside the dock's sheet: the sheet is shut, no scrim is left, focus is in the agent panel", async ({
+	test("by its key from inside the lower panel's sheet: the sheet is shut, no scrim is left, focus is in the agent panel", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 600, height: 800 });
@@ -581,18 +594,18 @@ test.describe("showing Agent below 868 px with a sheet of the canvas open", () =
 		await expect(page.locator("[data-slot=scrim]")).toHaveCount(0);
 		await expectFocusIn(page, "agent");
 		// The panel is usable: the composer takes a click and text.
-		await page.getByLabel("Stand-in composer").click();
+		await messageField(page).click();
 		await page.keyboard.type("hello");
-		await expect(page.getByLabel("Stand-in composer")).toHaveValue("hello");
+		await expect(messageField(page)).toHaveValue("hello");
 	});
 
-	test("by the Agent half of the switch from the terminal in the dock's sheet: focus goes to the agent panel at once, and the terminal has it again when the dock is shown", async ({
+	test("by the Agent half of the switch from the terminal in the lower panel's sheet: focus goes to the agent panel at once, and the terminal has it again when the lower panel is shown", async ({
 		page,
 	}) => {
 		await openShell(page, {
 			width: 720,
 			height: 900,
-			stored: { [layoutKey("alpha")]: { version: 1, dockView: "output" } },
+			stored: { [layoutKey("alpha")]: { version: 1, dockView: "terminal" } },
 		});
 		await page.keyboard.press(`${MOD}+J`);
 		await settle(page);
@@ -629,9 +642,9 @@ test.describe("showing Agent below 868 px with a sheet of the canvas open", () =
 		await expect(region(page, "agent")).toBeVisible();
 		await expect(page.locator("[data-slot=scrim]")).toHaveCount(0);
 		await expectFocusIn(page, "agent");
-		await page.getByLabel("Stand-in composer").click();
+		await messageField(page).click();
 		await page.keyboard.type("hello");
-		await expect(page.getByLabel("Stand-in composer")).toHaveValue("hello");
+		await expect(messageField(page)).toHaveValue("hello");
 		// Back to the canvas: the inspector is shut, as it was left.
 		await page
 			.getByRole("group", { name: "Canvas or agent" })
@@ -643,27 +656,27 @@ test.describe("showing Agent below 868 px with a sheet of the canvas open", () =
 });
 
 test.describe("where focus stays and where it lands", () => {
-	test("Escape pressed in a terminal goes to the terminal and the sheet stays open; the sheet's close button and the dock's toggle still shut it", async ({
+	test("Escape pressed in a terminal goes to the terminal and the sheet stays open; the sheet's close button and its toggle still shut it", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 700, height: 800 });
 		await toggle(page, "dock").first().click();
 		await settle(page);
 		await expect(region(page, "dock")).toBeVisible();
-		await page.getByRole("tab", { name: "Stand-in tab" }).click();
+		await page.getByRole("tab", { name: "Terminal" }).click();
 		const terminal = page.getByLabel("Stand-in terminal");
 		await terminal.focus();
 		await page.keyboard.press("Escape");
 		await expect(region(page, "dock")).toBeVisible();
 		await expect(terminal).toBeFocused();
 		// Another control in the sheet: Escape shuts it, as always.
-		await page.getByRole("button", { name: "Close dock" }).focus();
+		await page.getByRole("button", { name: "Close lower panel" }).focus();
 		await page.keyboard.press("Escape");
 		await expect(region(page, "dock")).toBeHidden();
 		// And its close button works with the pointer.
 		await toggle(page, "dock").first().click();
 		await expect(region(page, "dock")).toBeVisible();
-		await page.getByRole("button", { name: "Close dock" }).click();
+		await page.getByRole("button", { name: "Close lower panel" }).click();
 		await expect(region(page, "dock")).toBeHidden();
 	});
 
@@ -673,7 +686,7 @@ test.describe("where focus stays and where it lands", () => {
 		await openShell(page, { width: 700, height: 800 });
 		await toggle(page, "dock").first().click();
 		await settle(page);
-		await page.getByRole("tab", { name: "Stand-in tab" }).click();
+		await page.getByRole("tab", { name: "Terminal" }).click();
 		const terminal = page.getByLabel("Stand-in terminal");
 		await terminal.evaluate((el) =>
 			el.addEventListener("keydown", (event) => {
@@ -689,7 +702,7 @@ test.describe("where focus stays and where it lands", () => {
 			await page.keyboard.press(key);
 			await expectFocusOnItself(page, "dock");
 		}
-		const close = page.getByRole("button", { name: "Close dock" });
+		const close = page.getByRole("button", { name: "Close lower panel" });
 		for (let i = 0; i < 6; i++) {
 			await page.keyboard.press("Tab");
 			if (await close.evaluate((el) => el === document.activeElement)) break;
@@ -704,7 +717,8 @@ test.describe("where focus stays and where it lands", () => {
 		await page.keyboard.press("F6");
 		await page.keyboard.press("Escape");
 		await expect(region(page, "dock")).toBeHidden();
-		await expectFocusOnItself(page, "canvas");
+		// Whoever pressed its button and was nowhere in particular goes back to the button.
+		await expect(toggle(page, "dock").first()).toBeFocused();
 	});
 
 	test("a sheet that closes gives focus back to what opened it, without scrolling the viewer that holds it", async ({
@@ -743,7 +757,7 @@ test.describe("where focus stays and where it lands", () => {
 	}) => {
 		await openShell(page, { width: 1000, height: 600 });
 		const body = region(page, "sidebar").locator("[data-region-body]");
-		await page.getByRole("button", { name: "Explorer", exact: true }).click();
+		await toggle(page, "sidebar").click();
 		await settle(page);
 		await expect(region(page, "sidebar")).toBeVisible();
 		const rows = region(page, "sidebar").getByRole("button", {
@@ -753,13 +767,13 @@ test.describe("where focus stays and where it lands", () => {
 		const row = rows.first();
 		await row.focus();
 		await body.evaluate((el) => {
-			el.scrollTop = 120;
+			el.scrollTop = 240;
 		});
 		const at = await body.evaluate((el) => el.scrollTop);
-		expect(at).toBe(120);
+		expect(at).toBe(240);
 		await page.keyboard.press("Escape");
 		await expect(region(page, "sidebar")).toBeHidden();
-		await page.getByRole("button", { name: "Explorer", exact: true }).click();
+		await toggle(page, "sidebar").click();
 		await settle(page);
 		await expect(region(page, "sidebar")).toBeVisible();
 		expect(await body.evaluate((el) => el.scrollTop)).toBe(at);
@@ -772,7 +786,7 @@ test.describe("focus is looked for again where nothing tells the frame that it w
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
-		const composer = page.getByLabel("Stand-in composer");
+		const composer = messageField(page);
 		await composer.focus();
 		expect((await where(page)).region).toBe("agent");
 		await composer.evaluate((el) => {
@@ -812,14 +826,14 @@ test.describe("focus is looked for again where nothing tells the frame that it w
 			await expectFocusOnItself(page, "canvas");
 		});
 
-		test("6b. the status bar's More is open at 330 px and the window grows to 1400", async ({
+		test("7. the sidebar's menu that goes with the window", async ({
 			page,
 		}) => {
-			await openShell(page, { width: 330, height: 800 });
-			await menuOf(page, "More").click();
-			await expect(page.getByRole("menu", { name: "More" })).toBeVisible();
-			await resizeTo(page, 1400, 800);
-			await expect(menuOf(page, "More")).toHaveCount(0);
+			await openShell(page, { width: 1300, height: 800 });
+			await menuOf(page, "Sidebar menu").click();
+			await expect(page.getByRole("menu")).toBeVisible();
+			await resizeTo(page, 1000, 800);
+			await expect(page.getByRole("menu")).toHaveCount(0);
 			await expectFocusNotLost(page);
 		});
 

@@ -30,12 +30,16 @@ type EntryBase = {
 	 * changes"). Without it the name is the text of the entry.
 	 */
 	name?: string;
+	/** One quieter line under the label that says what choosing it means: "Asks before it changes a file." */
+	description?: string;
 	/** In the document's notation (`Mod+W`); shown as `⌘W` or `Ctrl+W`, and announced as the item's key shortcut. */
 	shortcut?: string;
 	/** Why the entry cannot be used now. The entry stays in the menu and can be reached, and the reason stands under its label in quieter words. */
 	unavailable?: string;
 	/** After the label: a dot, a count. */
 	trailing?: React.ReactNode;
+	/** A few quiet words beside the label, over the description: "New sessions start here". */
+	mark?: string;
 };
 
 export type MenuEntry =
@@ -58,7 +62,9 @@ export type MenuEntry =
 	  })
 	| { type: "separator"; id: string }
 	/** A heading that names what follows ("Run 7 · opened by Agent 1"). Not an item: it takes no focus. */
-	| { type: "heading"; id: string; label: string };
+	| { type: "heading"; id: string; label: string }
+	/** A line that only tells ("Network: off"). It cannot be chosen, so it is no item; it is part of the menu's description. */
+	| { type: "note"; id: string; label: string };
 
 export type MenuStatus = "ready" | "loading" | "empty" | "error";
 
@@ -96,19 +102,32 @@ export const platformKeys = (shortcut: string) => {
 };
 
 const itemClass = cn(
-	"relative flex min-h-[30px] cursor-default select-none items-center gap-2 rounded-sm px-2.5 py-0.5 text-sm text-chalk",
-	"data-[highlighted]:bg-ink-3",
+	"relative flex min-h-(--row-min-height) cursor-default select-none items-center gap-2.5 rounded-md px-2.5 py-1 text-base text-chalk",
+	// The wash and not the well, which is 1.05:1 on a floating card in dark.
+	"data-[highlighted]:bg-select-wash forced-colors:data-[highlighted]:outline",
 	// An unavailable item is quieter, and under forced colours it takes the system's disabled colour: quieter words are not drawn
 	// there, and the item would read as an available one.
 	"aria-disabled:cursor-not-allowed aria-disabled:text-quiet forced-colors:aria-disabled:text-[color:GrayText]",
 );
 
+const noteId = (note: { id: string }) => `menu-note-${note.id}`;
+
 function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 	if (entry.type === "separator")
-		return <P.Separator className="my-1 h-px bg-line" />;
+		return <P.Separator className="mx-2.5 my-1.5 h-px bg-line-2" />;
+	if (entry.type === "note")
+		return (
+			<p
+				id={noteId(entry)}
+				data-slot="menu-note"
+				className="text-xs/4 text-quiet"
+			>
+				{entry.label}
+			</p>
+		);
 	if (entry.type === "heading")
 		return (
-			<P.Label className="px-2.5 pb-0.5 pt-1.5 text-2xs font-medium text-quiet">
+			<P.Label className="px-2.5 pb-0.5 pt-1.5 text-sm font-normal text-quiet">
 				{entry.label}
 			</P.Label>
 		);
@@ -144,7 +163,22 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 			{Icon && <Icon aria-hidden className="size-4 shrink-0 text-quiet" />}
 			{entry.leading}
 			<span className="min-w-0 flex-1">
-				<span className="block truncate">{entry.label}</span>
+				<span className="flex items-baseline gap-2">
+					<span className="min-w-0 truncate">{entry.label}</span>
+					{entry.mark && (
+						<span className="ml-auto shrink-0 text-xs font-normal text-quiet">
+							{entry.mark}
+						</span>
+					)}
+				</span>
+				{entry.description && !unavailable && (
+					<span
+						data-slot="menu-description"
+						className="block text-xs font-normal text-quiet"
+					>
+						{entry.description}
+					</span>
+				)}
 				{unavailable && (
 					<span
 						data-slot="menu-reason"
@@ -158,7 +192,7 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 			{entry.shortcut && (
 				<kbd
 					aria-hidden
-					className="ml-2 shrink-0 rounded-xs border border-line-2 px-1 font-mono text-xs font-normal text-quiet"
+					className="ml-3 shrink-0 font-sans text-xs font-normal text-quiet"
 				>
 					{formatShortcut(entry.shortcut)}
 				</kbd>
@@ -249,11 +283,25 @@ function RadioRun({
 	);
 }
 
-/** The entries, with each run of radio entries in a group of its own. */
+/** The entries, with each run of radio entries in a group of its own, and lines that only tell in one block. */
 function Entries({ entries, P }: { entries: MenuEntry[]; P: Primitive }) {
 	const out: React.ReactNode[] = [];
 	for (let at = 0; at < entries.length; ) {
 		const entry = entries[at];
+		if (entry.type === "note") {
+			const end = entries.findIndex((one, i) => i > at && one.type !== "note");
+			const run = entries.slice(at, end === -1 ? undefined : end);
+			out.push(
+				// Not in the rhythm of the entries: nothing here can be pressed.
+				<div key={`notes-${entry.id}`} className="grid gap-1 px-2.5 py-2">
+					{run.map((note) => (
+						<Entry key={note.id} entry={note} P={P} />
+					))}
+				</div>,
+			);
+			at += run.length;
+			continue;
+		}
 		if (entry.type !== "radio") {
 			out.push(<Entry key={entry.id} entry={entry} P={P} />);
 			at++;
@@ -299,7 +347,7 @@ function MenuBody({
 						[0, 1].map((n) => (
 							<div
 								key={n}
-								className="h-[22px] animate-pulse rounded-sm bg-line forced-colors:hidden"
+								className="h-[22px] animate-pulse rounded-sm bg-line-2 forced-colors:hidden"
 							/>
 						))}
 				</div>
@@ -308,7 +356,7 @@ function MenuBody({
 	if (status === "empty")
 		return (
 			<>
-				<p id={messageId} className="px-2.5 py-1.5 text-xs text-quiet">
+				<p id={messageId} className="px-2.5 py-1.5 text-sm text-quiet">
 					{emptyText}
 				</p>
 				{emptyAction && <Entry entry={emptyAction} P={P} />}
@@ -319,7 +367,7 @@ function MenuBody({
 			<>
 				<ErrorLine
 					id={messageId}
-					className="px-2.5 py-1.5 text-xs"
+					className="px-2.5 py-1.5 text-sm"
 					glyphClassName="mt-px size-3.5"
 				>
 					{error ?? "Could not load this menu."}
@@ -343,16 +391,25 @@ function MenuBody({
 // scrolling inside that: a menu that grows with its entries (the list of all tabs) never leaves the screen. Both strings are
 // written out so that the stylesheet scanner finds them.
 const contentClass = cn(
-	"z-50 min-w-[200px] max-w-[min(360px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-lg border border-line-2 bg-ink-2 p-1 text-chalk shadow-[var(--shadow-pop)] outline-none",
+	"z-50 floating min-w-[200px] max-w-[min(360px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-lg p-1.5 shadow-pop outline-none",
 	"forced-colors:[&_svg]:text-[color:CanvasText]",
 	"data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-(--motion-duration)",
 );
 const dropdownRoom = "max-h-(--radix-dropdown-menu-content-available-height)";
 const contextRoom = "max-h-(--radix-context-menu-content-available-height)";
 
-/** A menu with nothing in it is described by its message, so that entering it reads it. */
-const describedBy = (status: MenuStatus | undefined, messageId: string) =>
-	status === "empty" || status === "error" ? messageId : undefined;
+/** A menu with nothing in it is described by its message, so that entering it reads it; otherwise by the lines that only tell. */
+const describedBy = (
+	status: MenuStatus | undefined,
+	messageId: string,
+	entries: MenuEntry[],
+) =>
+	status === "empty" || status === "error"
+		? messageId
+		: entries
+				.filter((entry) => entry.type === "note")
+				.map(noteId)
+				.join(" ") || undefined;
 
 export type DropdownMenuProps = MenuStateProps & {
 	entries: MenuEntry[];
@@ -395,7 +452,7 @@ export function DropdownMenu({
 					sideOffset={4}
 					collisionPadding={8}
 					loop
-					aria-describedby={describedBy(state.status, messageId)}
+					aria-describedby={describedBy(state.status, messageId, entries)}
 					aria-busy={state.status === "loading" || undefined}
 					onCloseAutoFocus={onCloseAutoFocus}
 					className={cn(contentClass, dropdownRoom)}
@@ -479,7 +536,7 @@ export function ContextMenu({
 					aria-label={label}
 					collisionPadding={8}
 					loop
-					aria-describedby={describedBy(state.status, messageId)}
+					aria-describedby={describedBy(state.status, messageId, entries)}
 					aria-busy={state.status === "loading" || undefined}
 					onCloseAutoFocus={onCloseAutoFocus}
 					className={cn(contentClass, contextRoom)}

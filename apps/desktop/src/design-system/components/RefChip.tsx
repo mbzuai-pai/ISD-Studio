@@ -8,10 +8,11 @@
 // as loss and as loading to the first readers, and "deleted since" and "no longer kept" could not be told apart.
 //
 // Every chip does something when it is activated. One that can be read (current, older, deleted since) opens what it points at,
-// at the version it holds: that is the host's `onActivate`. One that cannot be read has nothing to open, so activating it shows
-// its peek at once and holds it until Escape, a press elsewhere or focus leaving.
+// at the version it holds: that is the host's `onActivate`. One that cannot be read has nothing to open, and one in the tray is
+// asked what will be sent: activating it shows its peek at once and holds it until Escape, a press elsewhere or focus leaving.
 import { Crosshair, Pin, RotateCw, TriangleAlert, X } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval } from "../focus";
 import { ActorGlyph, actorLabel, type ShownActor } from "./actors";
@@ -174,10 +175,9 @@ export type RefChipProps = {
 	/** An agent's mark, in one form: "Agent 1 marked RNA-001:35–52", where `label` is the record's ID. The chip is in the agent tone and has its glyph. */
 	actor?: Extract<ShownActor, { kind: "agent" }>;
 	/**
-	 * The tray's selection chip. While it follows the person's selection it has the leading bar, the follow glyph and the words
-	 * "Current selection ·", and is named "Current selection, RNA-001:35–52, follows what you select" (its tooltip: "Follows what
-	 * you select until you start typing"). Once `pinned` it is kept: an ordinary chip, without the bar and the words, named
-	 * "RNA-001:35–52, kept".
+	 * The tray's selection chip. While it follows the person's selection it has the follow glyph and shows no word for it, and is
+	 * named "Current selection, RNA-001:35–52, follows what you select" (its tooltip: "Follows what you select until you start
+	 * typing"). Once `pinned` it is kept: an ordinary chip, without that glyph, named "RNA-001:35–52, kept".
 	 */
 	following?: boolean;
 	/** Smaller, for a line of text. */
@@ -185,11 +185,12 @@ export type RefChipProps = {
 	/** The tray's variant: a remove button, 24 px, beside the label. */
 	onRemove?: () => void;
 	removeLabel?: string;
-	/** A selection chip's pin ("Keep this range"): keeps what it holds when the selection changes; the glyph is filled while it does. Both props together. */
+	/** A selection chip's pin ("Keep this selection"): keeps what it holds when the selection changes; the glyph is filled while it does. Both props together. */
 	pinned?: boolean;
 	onPinnedChange?: (pinned: boolean) => void;
 	/** A missing chip offers to look again ("Look for notes.md again"): the file may come back. One that matches nothing does not. */
 	onRetry?: () => void;
+	/** Opens what it points at. Without it a press on the chip holds its peek. */
 	onActivate?: () => void;
 	/** What a peek shows. Without it the chip has none. */
 	peek?: PeekContent;
@@ -235,7 +236,7 @@ export function refLabel(
 }
 
 const small =
-	"inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-4 hover:text-chalk";
+	"inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-fill-hover hover:text-chalk";
 
 export function RefChip({
 	kind,
@@ -265,7 +266,6 @@ export function RefChip({
 	// A selection chip that is pinned has been kept: it is an ordinary chip, no longer the selection's follower.
 	const follows = following && !pinned;
 	const plain = actor ? `${actorLabel(actor)} marked ${record}` : record;
-	const shown = follows ? `Current selection · ${record}` : plain;
 	const name = refName({
 		record,
 		state,
@@ -331,21 +331,29 @@ export function RefChip({
 			title={follows && !peek ? followsWords : undefined}
 			data-slot="ref-chip-main"
 			className={cn(
-				"inline-flex min-h-(--target-min) min-w-0 items-center gap-1 rounded-[5px] pl-1.5 text-chalk hover:bg-ink-4",
+				"inline-flex min-h-(--target-min) min-w-0 items-center rounded-md text-chalk hover:bg-fill-hover",
+				// The view's chip and the chip that follows stand in one row of the composer, with the pin and the ×.
+				// Keeping what it holds changes its glyph and nothing of its width.
+				following ? "gap-1 pl-1.5" : "gap-1.5 pl-2",
 				onRemove || onPinnedChange || (onRetry && retryable)
-					? "pr-1"
-					: "pr-1.5",
+					? following
+						? "pr-0.5"
+						: "pr-1"
+					: "pr-2",
 				agent && "text-agent hover:bg-agent-wash",
 			)}
 		>
 			{follows ? (
-				<Crosshair aria-hidden className="size-4 shrink-0 text-quiet" />
+				<Crosshair aria-hidden className="size-3 shrink-0 text-quiet" />
 			) : agent ? (
 				<ActorGlyph actor={actor as ShownActor} />
 			) : (
-				<KindIcon kind={iconKind} className="text-quiet" />
+				<KindIcon
+					kind={iconKind}
+					className={cn("text-quiet", following && "size-3")}
+				/>
 			)}
-			<span className="min-w-0 truncate">{shown}</span>
+			<span className="min-w-0 truncate">{plain}</span>
 			{text && (
 				<em
 					className={cn(
@@ -368,59 +376,64 @@ export function RefChip({
 			data-kept={(following && pinned) || undefined}
 			data-agent={agent || undefined}
 			className={cn(
-				"inline-flex max-w-full items-center rounded-sm border bg-ink-3 align-middle text-xs font-medium forced-colors:[&_svg]:text-[color:CanvasText]",
+				// A fill and no edge. The edge is for what needs a second look: dashed for a version that is not the newest, in the
+				// warning tone for what the agent cannot read. It is an outline inside the chip, so that it changes no size.
+				"inline-flex max-w-full items-center rounded-md bg-fill align-middle text-sm forced-colors:border forced-colors:[&_svg]:text-[color:CanvasText]",
 				inline ? "min-h-(--target-min)" : "min-h-[26px]",
-				state === "stale"
-					? "border-dashed border-outline"
-					: bad
-						? "border-warning"
-						: "border-line-2",
-				follows &&
-					"relative border-outline bg-select-wash before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-select before:content-[''] forced-colors:before:bg-[color:Highlight]",
-				agent && "border-agent bg-agent-wash",
+				state === "stale" &&
+					"outline outline-dashed -outline-offset-1 outline-outline",
+				bad && "outline -outline-offset-1 outline-warning",
+				agent && "bg-agent-wash",
 				className,
 			)}
 		>
 			{content ? (
-				<PeekCard content={content} openOnActivate={bad}>
+				<PeekCard content={content} openOnActivate={bad || !onActivate}>
 					{main}
 				</PeekCard>
 			) : (
 				main
 			)}
 			{onRetry && retryable && (
-				<button
-					type="button"
-					onClick={onRetry}
-					aria-label={`Look for ${record} again`}
-					title={`Look for ${record} again`}
-					className={small}
-				>
-					<RotateCw aria-hidden className="size-3" />
-				</button>
+				<Tooltip content={`Look for ${record} again`}>
+					<button
+						type="button"
+						onClick={onRetry}
+						aria-label={`Look for ${record} again`}
+						className={small}
+					>
+						<RotateCw aria-hidden className="size-3" />
+					</button>
+				</Tooltip>
 			)}
 			{onPinnedChange && (
-				<button
-					type="button"
-					aria-pressed={pinned}
-					aria-label="Keep this range"
-					title="Keep this range"
-					onClick={() => onPinnedChange(!pinned)}
-					className={cn(small, pinned && "text-chalk")}
-				>
-					<Pin aria-hidden className={cn("size-3", pinned && "fill-current")} />
-				</button>
+				<Tooltip content="Keep this selection">
+					<button
+						type="button"
+						aria-pressed={pinned}
+						aria-label="Keep this selection"
+						onClick={() => onPinnedChange(!pinned)}
+						className={cn(small, pinned && "toggle-on")}
+					>
+						<Pin
+							aria-hidden
+							className={cn("size-3", pinned && "fill-current")}
+						/>
+					</button>
+				</Tooltip>
 			)}
 			{onRemove && (
-				<button
-					type="button"
-					aria-label={removeLabel ?? `Remove ${plain} from the message`}
-					onClick={onRemove}
-					// 4 px from the pin: two small targets that are not to be mistaken for each other.
-					className={cn(small, "mr-0.5", onPinnedChange && "ml-1")}
-				>
-					<X aria-hidden className="size-3" />
-				</button>
+				<Tooltip content={removeLabel ?? `Remove ${plain} from the message`}>
+					<button
+						type="button"
+						aria-label={removeLabel ?? `Remove ${plain} from the message`}
+						onClick={onRemove}
+						// 4 px from the pin: two small targets that are not to be mistaken for each other.
+						className={cn(small, "mr-0.5", onPinnedChange && "ml-1")}
+					>
+						<X aria-hidden className="size-3" />
+					</button>
+				</Tooltip>
 			)}
 		</span>
 	);
@@ -429,14 +442,126 @@ export function RefChip({
 export type RefChipTrayProps = {
 	/** The tray's heading: the owner that takes focus when the last chip goes, unless the empty state has an action to take it. */
 	heading: string;
+	/** The heading is for assistive technology only: the composer's card shows what its chips are. */
+	headingHidden?: boolean;
 	chips: (RefChipProps & { id: string })[];
 	/** The host removes the chip; focus then goes to the next chip, else the previous one, else the heading. */
 	onRemove: (id: string) => void;
 	/** The empty state: one sentence and the action that fills it ("Add references"). When the last chip goes, focus goes to it. */
 	emptyText?: string;
 	emptyAction?: ReactNode;
+	/**
+	 * Stands before the chips, in the same row: the view's chip. A control in it with `data-tray-owner` takes focus when the last
+	 * chip goes. What it can do without says `group-data-short/before:sr-only`: that goes where the first chip has no room beside it.
+	 */
+	before?: ReactNode;
+	/** Stands after the chips: what is offered and not attached. */
+	after?: ReactNode;
+	/** So many rows of chips show, then "+3 more", which opens the rest in place. */
+	rows?: number;
 	className?: string;
 };
+
+/** What is cut to stay in its row is still so wide: a few letters of its name with its pin and its ×. */
+const LEAST = 140;
+/** Between two chips: the list's gap-1. */
+const GAP = 4;
+const beside = (a: HTMLElement, b: HTMLElement) =>
+	Math.abs(
+		a.offsetTop + a.offsetHeight / 2 - b.offsetTop - b.offsetHeight / 2,
+	) <= 10;
+
+/**
+ * How many chips show in so many rows, with the button that shows the rest in the last of them; null while all do. What is
+ * offered after them does not count. Where the next chip nearly fits it is cut to the room there is, and the peek has the whole
+ * name: what goes with the message is better seen in part than counted. For the first one the view's chip before it says less
+ * (`data-short`), and is not cut. It is measured before the frame is drawn, and again when the tray's width, its chips or the
+ * font change. Chips that hold focus are not put away under the person.
+ */
+function useRows(
+	list: React.RefObject<HTMLUListElement | null>,
+	rows: number | undefined,
+	what: string,
+) {
+	const [shown, setShown] = useState<number | null>(null);
+	useLayoutEffect(() => {
+		const ul = list.current;
+		if (!ul || rows === undefined || what === "") {
+			for (const el of (ul?.children ?? []) as HTMLElement[]) {
+				el.style.maxWidth = "";
+				el.removeAttribute("data-short");
+			}
+			return setShown(null);
+		}
+		const measure = () => {
+			const chips = [
+				...ul.querySelectorAll<HTMLElement>(":scope > [data-chip]"),
+			];
+			const more = ul.querySelector<HTMLElement>(":scope > [data-more]");
+			if (!more || ul.contains(document.activeElement)) return;
+			const all = [...ul.children] as HTMLElement[];
+			const first = all[0] === chips[0] ? null : all[0];
+			const show = (el: HTMLElement, on: boolean) => {
+				el.style.display = on ? "inline-flex" : "none";
+			};
+			const count = () => {
+				const middles = all
+					.filter((el) => el.offsetHeight > 0 && !("after" in el.dataset))
+					.map((el) => el.offsetTop + el.offsetHeight / 2)
+					.sort((a, b) => a - b);
+				return middles.filter((y, i) => i === 0 || y - middles[i - 1] > 10)
+					.length;
+			};
+			for (const el of all) el.style.maxWidth = "";
+			first?.removeAttribute("data-short");
+			for (const chip of chips) show(chip, true);
+			show(more, false);
+			let left: number | null = null;
+			if (count() > rows) {
+				show(more, true);
+				for (left = chips.length - 1; left > 0; left--) {
+					show(chips[left], false);
+					if (count() <= rows) break;
+				}
+				const next = chips[left];
+				const rest = left + 1 < chips.length;
+				const last = left > 0 ? chips[left - 1] : first;
+				show(next, true);
+				const wide = next.offsetWidth;
+				show(next, false);
+				show(more, rest);
+				// Its place is beside the one before it, with the button that shows the rest behind it.
+				let room = ul.clientWidth - (rest ? more.offsetWidth + GAP : 0);
+				for (const el of all.slice(0, last ? all.indexOf(last) + 1 : 0))
+					if (el.offsetHeight > 0 && last && beside(el, last))
+						room -= el.offsetWidth + GAP;
+				if (left === 0 && first && room < wide) {
+					const before = first.offsetWidth;
+					first.setAttribute("data-short", "");
+					room += before - first.offsetWidth;
+				}
+				if (room >= LEAST) {
+					next.style.maxWidth = `${Math.floor(room)}px`;
+					show(next, true);
+				}
+				if (room >= LEAST && count() <= rows) left = rest ? left + 1 : null;
+				else {
+					next.style.maxWidth = "";
+					first?.removeAttribute("data-short");
+				}
+			}
+			for (const el of [...chips, more]) el.style.display = "";
+			setShown(left);
+		};
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(ul);
+		// What stands before the chips changes by itself: "2 tabs", "10 tabs", "off", and all of it when the font comes.
+		if (ul.firstElementChild) observer.observe(ul.firstElementChild);
+		return () => observer.disconnect();
+	}, [list, rows, what]);
+	return shown;
+}
 
 /**
  * The chips that will go with a message, with their heading. When the chip that has focus goes, by its own × or by the host
@@ -448,8 +573,12 @@ export function RefChipTray({
 	heading,
 	chips,
 	onRemove,
+	headingHidden = false,
 	emptyText = "Nothing is attached to this message.",
 	emptyAction,
+	before,
+	after,
+	rows,
 	className,
 }: RefChipTrayProps) {
 	const headingRef = useRef<HTMLHeadingElement>(null);
@@ -458,6 +587,13 @@ export function RefChipTray({
 	const sectionRef = useRef<HTMLElement>(null);
 	/** The chip that last had focus, and the place it had: what to do when it goes, whoever removed it. */
 	const lastFocus = useRef<{ id: string; index: number } | null>(null);
+	const [all, setAll] = useState(false);
+	const shown = useRows(
+		listRef,
+		all ? undefined : rows,
+		chips.map((chip) => chip.id + chip.label + chip.range).join("\n"),
+	);
+	const hidden = shown === null ? 0 : chips.length - shown;
 
 	useLayoutEffect(() => {
 		const last = lastFocus.current;
@@ -480,7 +616,9 @@ export function RefChipTray({
 		const owner =
 			emptyRef.current?.querySelector<HTMLElement>(
 				'[data-slot="ref-chip-tray-action"] :is(button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]))',
-			) ?? headingRef.current;
+			) ??
+			listRef.current?.querySelector<HTMLElement>("[data-tray-owner]") ??
+			headingRef.current;
 		if (owner) focusAfterRemoval(mains, index, owner);
 	});
 
@@ -489,23 +627,30 @@ export function RefChipTray({
 			<h3
 				ref={headingRef}
 				tabIndex={-1}
-				className="text-2xs font-medium uppercase tracking-[0.04em] text-quiet"
+				className={headingHidden ? "sr-only" : "text-sm text-quiet"}
 			>
 				{heading}
 			</h3>
-			{chips.length === 0 ? (
-				<div ref={emptyRef} className="grid gap-1.5 text-xs">
+			{chips.length === 0 && !before && !after ? (
+				<div ref={emptyRef} className="grid gap-1.5 text-sm">
 					<p className="text-quiet">{emptyText}</p>
 					<div data-slot="ref-chip-tray-action" className="contents">
 						{emptyAction}
 					</div>
 				</div>
 			) : (
-				<ul ref={listRef} className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+				<ul ref={listRef} className="m-0 flex list-none flex-wrap gap-1 p-0">
+					{before && (
+						<li className="group/before inline-flex min-w-0 max-w-full">
+							{before}
+						</li>
+					)}
 					{chips.map(({ id, onRemove: _own, ...chip }, index) => (
 						<li
 							key={id}
-							className="inline-flex max-w-full"
+							data-chip
+							data-out={(shown !== null && index >= shown) || undefined}
+							className="inline-flex max-w-full data-out:hidden"
 							onFocus={() => {
 								lastFocus.current = { id, index };
 							}}
@@ -526,6 +671,32 @@ export function RefChipTray({
 							/>
 						</li>
 					))}
+					{rows !== undefined && (
+						<li
+							data-more
+							data-out={(hidden === 0 && !all) || undefined}
+							className="inline-flex data-out:hidden"
+						>
+							<button
+								type="button"
+								aria-expanded={all}
+								aria-label={
+									all
+										? undefined
+										: `${hidden} more attached. Show ${hidden === 1 ? "it" : "them"}`
+								}
+								onClick={() => setAll(!all)}
+								className="inline-flex min-h-[26px] items-center rounded-md px-1.5 text-sm text-quiet hover:bg-fill hover:text-chalk"
+							>
+								{all ? "Show fewer" : `+${hidden} more`}
+							</button>
+						</li>
+					)}
+					{after && (
+						<li data-after className="inline-flex max-w-full">
+							{after}
+						</li>
+					)}
 				</ul>
 			)}
 		</section>

@@ -6,6 +6,7 @@ import {
 	DEV,
 	layoutKey,
 	MOD,
+	messageField,
 	openShell,
 	region,
 	resizeTo,
@@ -16,16 +17,20 @@ import {
 
 test.use({ baseURL: DEV });
 
-const composer = (page: Page) => page.getByLabel("Stand-in composer");
+const composer = messageField;
 const terminal = (page: Page) => page.getByLabel("Stand-in terminal");
-const search = (page: Page) => page.getByLabel("Search the project");
+const palette = (page: Page) =>
+	page.getByLabel("Search commands and resources");
 const tool = (page: Page) =>
 	page.getByRole("button", { name: "Stand-in tool" });
 const safe = (page: Page) => page.getByRole("button", { name: "Keep it" });
 const question = (page: Page, name: "sidebar" | "dock" | "inspector") =>
 	region(page, name).getByRole("button", { name: "Stand-in question" });
+/** The region's menu; the sidebar's slide-over has none of its own, and there it is a section's. */
 const menuOf = (page: Page, name: "sidebar" | "dock" | "inspector" | "agent") =>
-	region(page, name).getByRole("button", { name: / menu$/ });
+	region(page, name)
+		.getByRole("button", { name: / menu$/ })
+		.first();
 
 const stored = (layout: object) => ({
 	[layoutKey("alpha")]: { version: 1, ...layout },
@@ -60,7 +65,7 @@ test.describe("a dialog opened from a sheet has the keyboard", () => {
 				await openShell(page, {
 					width,
 					height: 860,
-					stored: stored({ dockView: "output" }),
+					stored: stored({ dockView: "terminal" }),
 				});
 				if (how === "the mouse") await toggle(page, name).click();
 				else await page.keyboard.press(`${MOD}+${key}`);
@@ -75,6 +80,12 @@ test.describe("a dialog opened from a sheet has the keyboard", () => {
 				await afterTheLook(page);
 				await expect(safe(page)).toBeFocused();
 				expect(await hasRing(page)).toBe(true);
+				// The frame's keys wait: Settings does not open behind the question.
+				await page.keyboard.press(`${MOD}+,`);
+				await expect(page.locator("body")).not.toHaveAttribute(
+					"data-stand-in-action",
+				);
+				await expect(safe(page)).toBeFocused();
 				// Tab goes round in the dialog and not in the sheet behind it.
 				for (const button of ["Go on", "Keep it", "Go on"]) {
 					await page.keyboard.press("Tab");
@@ -112,7 +123,8 @@ test.describe("the frame's keys and a dialog", () => {
 			`${MOD}+Shift+A`,
 			`${MOD}+L`,
 			`${MOD}+Shift+E`,
-			`${MOD}+Shift+F`,
+			`${MOD}+K`,
+			`${MOD}+,`,
 			"F6",
 			"Shift+F6",
 		]) {
@@ -129,6 +141,47 @@ test.describe("the frame's keys and a dialog", () => {
 		await expect(region(page, "dock")).toBeVisible();
 	});
 
+	for (const [what, open] of [
+		[
+			"a dialog",
+			async (page: Page) => {
+				await question(page, "sidebar").click();
+				await expect(safe(page)).toBeFocused();
+			},
+		],
+		[
+			"the palette",
+			async (page: Page) => {
+				await page.keyboard.press(`${MOD}+K`);
+				await expect(palette(page)).toBeFocused();
+			},
+		],
+	] as const)
+		for (const [key, field] of [
+			["L", composer],
+			["J", terminal],
+		] as const)
+			test(`${what} that has closed and still fades takes nobody back from where Mod+${key} leads`, async ({
+				page,
+			}) => {
+				const errors = errorsOf(page);
+				await openShell(page, {
+					width: 1360,
+					height: 860,
+					stored: stored({ dockView: "terminal" }),
+				});
+				await tool(page).focus();
+				await open(page);
+				await page.keyboard.press("Escape");
+				await page.keyboard.press(`${MOD}+${key}`);
+				await expect(field(page)).toBeFocused();
+				await page.keyboard.type("hello there", { delay: 30 });
+				await afterTheLook(page);
+				await expect(field(page)).toBeFocused();
+				await expect(field(page)).toHaveValue("hello there");
+				expect(errors).toEqual([]);
+			});
+
 	test("a popover that is not modal lets them through", async ({ page }) => {
 		await openShell(page, { width: 1360, height: 860 });
 		await page.evaluate(() => {
@@ -143,45 +196,60 @@ test.describe("the frame's keys and a dialog", () => {
 	});
 });
 
-test.describe("a view chosen from the top bar's menu has the cursor in its field", () => {
-	for (const width of [600, 500])
-		for (const how of ["the mouse", "a key"] as const)
-			for (const [entry, field] of [
-				["Search", search],
-				["Dock", terminal],
-			] as const) {
-				// The dock's toggle is in the bar from 560 px up.
-				if (entry === "Dock" && width === 600) continue;
-				test(`${entry} at ${width}, by ${how}`, async ({ page }) => {
-					await openShell(page, {
-						width,
-						height: 860,
-						stored: stored({ dockView: "output" }),
-					});
-					const button = page.getByRole("button", {
-						name: "Menu",
-						exact: true,
-					});
-					// The dock's entry is ticked while the dock shows.
-					const item = page
-						.locator('[role^="menuitem"]')
-						.filter({ hasText: new RegExp(`^${entry}`) });
-					if (how === "the mouse") {
-						await button.click();
-						await item.click();
-					} else {
-						await button.focus();
-						await page.keyboard.press("Enter");
-						await item.press("Enter");
-					}
-					await expect(page.getByRole("menu")).toHaveCount(0);
-					await expect(field(page)).toBeFocused();
-					await page.keyboard.type("abc");
-					await expect(field(page)).toHaveValue("abc");
-					await afterTheLook(page);
-					await expect(field(page)).toBeFocused();
-				});
-			}
+test.describe("a key that leads to a place to type closes the sheet that would hold focus back", () => {
+	for (const [width, key, field, closed] of [
+		[960, "J", terminal, {}],
+		[960, "Shift+A", composer, { agentOpen: false }],
+		[735, "Shift+A", composer, {}],
+		[735, "J", terminal, {}],
+		[960, "L", composer, {}],
+	] as const)
+		test(`at ${width}, Mod+${key} from the search in the sidebar's sheet`, async ({
+			page,
+		}) => {
+			const errors = errorsOf(page);
+			await openShell(page, {
+				width,
+				height: 860,
+				stored: stored({ dockView: "terminal", ...closed }),
+			});
+			await page.keyboard.press(`${MOD}+B`);
+			await settle(page);
+			await region(page, "sidebar")
+				.getByRole("button", { name: "Agent 1 · Stand-in session, needs you" })
+				.focus();
+			await page.keyboard.press(`${MOD}+${key}`);
+			await expect(field(page)).toBeFocused();
+			await page.keyboard.type("hello there");
+			await afterTheLook(page);
+			await expect(field(page)).toBeFocused();
+			await expect(field(page)).toHaveValue("hello there");
+			await expect(region(page, "sidebar")).toBeHidden();
+			expect(errors).toEqual([]);
+		});
+
+	test("a key that only hides a region leaves the sheet and the person in it", async ({
+		page,
+	}) => {
+		await openShell(page, {
+			width: 960,
+			height: 860,
+			stored: stored({ dockOpen: true }),
+		});
+		await page.keyboard.press(`${MOD}+B`);
+		await settle(page);
+		const row = region(page, "sidebar").getByRole("button", {
+			name: "Agent 1 · Stand-in session, needs you",
+		});
+		await row.focus();
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(region(page, "dock")).toBeHidden();
+		await page.keyboard.press(`${MOD}+Shift+A`);
+		await expect(region(page, "agent")).toBeHidden();
+		await afterTheLook(page);
+		await expect(region(page, "sidebar")).toBeVisible();
+		await expect(row).toBeFocused();
+	});
 });
 
 test.describe("a key that goes somewhere while a menu is open closes the menu and goes there", () => {
@@ -226,9 +294,11 @@ test.describe("a key that goes somewhere while a menu is open closes the menu an
 				await settle(page);
 				await openMenu(page, "sidebar");
 				await page.keyboard.press(`${MOD}+L`);
+				// The menu does not fade: every letter of a fast typist arrives, the first one too.
+				await page.waitForTimeout(25);
+				await page.keyboard.type("here");
 				await expect(page.getByRole("menu")).toHaveCount(0);
 				await expect(composer(page)).toBeFocused();
-				await page.keyboard.type("here");
 				await expect(composer(page)).toHaveValue("here");
 				expect(errors).toEqual([]);
 			});
@@ -260,6 +330,36 @@ test.describe("a key that goes somewhere while a menu is open closes the menu an
 				expect(errors).toEqual([]);
 			});
 	}
+
+	for (const how of ["the mouse", "a key"] as const)
+		for (const width of [1360, 960])
+			test(`at ${width}, Mod+K with the sidebar's menu open, by ${how}: the palette has the cursor, and Escape leads back`, async ({
+				page,
+			}) => {
+				const errors = errorsOf(page);
+				await openShell(page, { width, height: 860 });
+				await tool(page).focus();
+				if (width < 1180) await page.keyboard.press(`${MOD}+B`);
+				await settle(page);
+				if (how === "the mouse") await menuOf(page, "sidebar").click();
+				else {
+					await menuOf(page, "sidebar").focus();
+					await page.keyboard.press("Enter");
+				}
+				await expect(page.getByRole("menu")).toBeVisible();
+				await page.keyboard.press(`${MOD}+K`);
+				await expect(page.getByRole("menu")).toHaveCount(0);
+				await expect(palette(page)).toBeFocused();
+				await page.keyboard.type("res");
+				await expect(palette(page)).toHaveValue("res");
+				await page.keyboard.press("Escape");
+				await expect(palette(page)).toHaveCount(0);
+				// A sheet goes when the palette comes, and the person goes back to where they were before it.
+				await expect(
+					width < 1180 ? tool(page) : menuOf(page, "sidebar"),
+				).toBeFocused();
+				expect(errors).toEqual([]);
+			});
 
 	test("F6 from an open menu goes on from the region whose menu it is", async ({
 		page,

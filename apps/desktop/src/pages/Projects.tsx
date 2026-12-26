@@ -154,19 +154,12 @@ function ProjectList({
 								aria-current={active ? "true" : undefined}
 								onClick={() => onOpen(p)}
 								className={cn(
-									"relative flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm outline-none transition-colors",
-									"focus-visible:ring-2 focus-visible:ring-ring/60",
+									"relative flex h-9 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-base transition-colors",
 									active
-										? "bg-ink-3 text-chalk"
-										: "text-quiet hover:bg-ink-3/60 hover:text-chalk",
+										? "selected"
+										: "text-word-2 hover:bg-ink-3 hover:text-chalk",
 								)}
 							>
-								{active && (
-									<span
-										aria-hidden
-										className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-primary"
-									/>
-								)}
 								<span className="min-w-0 flex-1 truncate">{p.name}</span>
 								{active && (
 									<Check
@@ -348,14 +341,9 @@ function summary(rows: Row[]) {
 	};
 }
 
-const rampSteps = [
-	"var(--ramp-1)",
-	"var(--ramp-2)",
-	"var(--ramp-3)",
-	"var(--ramp-4)",
-	"var(--ramp-5)",
-	"var(--ramp-6)",
-];
+/** The chart slots in their order. A seventh class is not a seventh colour: it is drawn in a neutral tone and has its name. */
+const slot = (i: number) =>
+	i < 6 ? `var(--chart-${i + 1})` : "var(--outline)";
 
 function ClassBar({
 	classes,
@@ -378,7 +366,7 @@ function ClassBar({
 						className="h-full"
 						style={{
 							width: `${(100 * n) / total}%`,
-							background: rampSteps[i % rampSteps.length],
+							background: slot(i),
 						}}
 					/>
 				))}
@@ -389,7 +377,7 @@ function ClassBar({
 						<span
 							aria-hidden
 							className="size-2 rounded-full"
-							style={{ background: rampSteps[i % rampSteps.length] }}
+							style={{ background: slot(i) }}
 						/>
 						<span className="text-chalk">{c}</span>
 						<span className="tabular-nums">{n}</span>

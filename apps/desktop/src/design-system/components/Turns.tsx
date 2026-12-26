@@ -1,0 +1,593 @@
+// How a turn looks (docs/design/workspace-interaction.md, sections 3, 5 and 6; docs/design/design-system.md, sections 4 to 6).
+// The person's message is a bubble at the right; what the agent says stands on the sheet without a box; what it does is a quiet
+// line that opens. These components draw what they are given: which turn there is and what is true of it now is the host's.
+import { ChevronRight, Ellipsis, TriangleAlert } from "lucide-react";
+import { type ReactNode, useId, useState } from "react";
+import { growingButton } from "@/components/ui/button";
+import {
+	Collapsible,
+	CollapsibleContent,
+	CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { Tooltip } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { AgentLine, AgentText, firstLine } from "./AgentText";
+import { DropdownMenu, type MenuEntry } from "./Menu";
+
+const smallButton = growingButton({ size: "sm" });
+
+export type PersonMessageProps = {
+	/** When it was sent: "07:11". It heads the message for assistive technology. */
+	time: string;
+	/** The words, with the chips where the person put them. */
+	children: ReactNode;
+	/** On its way, or held until the running turn ends. */
+	state?: "sent" | "sending" | "held";
+	/** A held message goes back to the composer, or away. */
+	onEdit?: () => void;
+	onWithdraw?: () => void;
+};
+
+export function PersonMessage({
+	time,
+	children,
+	state = "sent",
+	onEdit,
+	onWithdraw,
+}: PersonMessageProps) {
+	const held = state === "held";
+	const id = useId();
+	return (
+		<article
+			aria-labelledby={id}
+			data-slot="person-message"
+			data-state={state}
+			className={cn(
+				"mb-4.5 ml-auto w-fit max-w-[86%] rounded-[18px] bg-bubble px-[15px] py-[9px] text-base/[1.6] forced-colors:border",
+				held && "outline-1 outline-outline outline-dashed",
+			)}
+		>
+			<h3 id={id} className="sr-only">
+				{held ? "Your held message" : `You · ${time}`}
+			</h3>
+			{held && (
+				<p className="text-xs text-quiet">Held · sent when this turn is done</p>
+			)}
+			<div
+				className={cn(
+					"whitespace-pre-wrap break-words [&_[data-slot=ref-chip]]:mx-px",
+					// The bubble has nearly the ground of a chip: here a chip has the next one, or its room reads as an indent.
+					"[&_[data-slot=ref-chip]:not([data-agent])]:bg-fill-hover [&_[data-slot=ref-chip]:not([data-agent])_[data-slot=ref-chip-main]]:hover:bg-line-2",
+				)}
+			>
+				{children}
+			</div>
+			{state === "sending" && <p className="text-xs text-quiet">Sending…</p>}
+			{held && (
+				<div className="mt-1.5 flex gap-1.5">
+					<button type="button" onClick={onEdit} className={smallButton}>
+						Edit
+					</button>
+					<button type="button" onClick={onWithdraw} className={smallButton}>
+						Withdraw
+					</button>
+				</div>
+			)}
+		</article>
+	);
+}
+
+/** Where a held message was: it can be put back until the next one is written. */
+export function WithdrawnMessage({ onPutBack }: { onPutBack: () => void }) {
+	return (
+		<p
+			data-slot="withdrawn-message"
+			className="mb-4.5 ml-auto flex w-fit items-center gap-2 text-sm text-quiet"
+		>
+			Message withdrawn
+			<button type="button" onClick={onPutBack} className={smallButton}>
+				Put back
+			</button>
+		</p>
+	);
+}
+
+export type AgentTurnProps = {
+	/** Which session speaks: "Agent". */
+	name: string;
+	/** The number of the turn in its session. */
+	turn: number;
+	/** The name is drawn where a second session's words could be meant; otherwise it is there for assistive technology. */
+	named?: boolean;
+	children: ReactNode;
+};
+
+export function AgentTurn({ name, turn, named, children }: AgentTurnProps) {
+	const id = useId();
+	return (
+		<article
+			aria-labelledby={id}
+			data-slot="agent-turn"
+			data-card
+			className="mb-4.5 rounded-sm outline-offset-4"
+		>
+			<h3
+				id={id}
+				// "Latest" leads here.
+				tabIndex={-1}
+				data-card-heading
+				className={named ? "text-sm font-medium text-agent" : "sr-only"}
+			>
+				{name}
+				<span className="font-normal"> · turn {turn}</span>
+			</h3>
+			{children}
+		</article>
+	);
+}
+
+/** What the agent says. */
+export function Prose({ children }: { children: ReactNode }) {
+	return (
+		<div
+			data-slot="prose"
+			className={cn(
+				"break-words text-base/[1.62] [&_p]:my-2",
+				"[&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5",
+				"[&_code]:rounded-xs [&_code]:bg-fill [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em]",
+			)}
+		>
+			{children}
+		</div>
+	);
+}
+
+/** What became of one of the agent's actions, in its own word. */
+export type ActivityState =
+	| "waiting"
+	| "running"
+	| "done"
+	| "failed"
+	| "stopped"
+	| "denied"
+	| "cancelled";
+
+const activityWord: Record<ActivityState, string> = {
+	waiting: "waiting for your answer",
+	running: "running",
+	done: "done",
+	failed: "failed",
+	stopped: "stopped",
+	denied: "denied",
+	cancelled: "cancelled",
+};
+const wentWrong = (state: ActivityState) =>
+	state === "failed" || state === "denied";
+
+/** The rule that let something run without a question. The limits are named only where the session has others by now. */
+export const withinLimits = (then: string, now: string) =>
+	then === now
+		? "Not asked: within this session's limits"
+		: `Not asked: within the limits this session had then (${then})`;
+
+export type ActivityRowProps = {
+	/** The command as it was asked, whole and with its line breaks; or the path, or what was read. */
+	text: string;
+	/** A command or a path is in monospace. */
+	mono?: boolean;
+	state: ActivityState;
+	/** How long it took: "0.6 s". */
+	time?: string;
+	/** What came of it, in one line. */
+	note?: ReactNode;
+	/** How it came to run: "You allowed this once", "Not asked: within this session's limits" (`withinLimits`). */
+	how?: string;
+	/** Its output; the row opens to it. */
+	output?: string;
+};
+
+export function ActivityRow({
+	text,
+	mono,
+	state,
+	time,
+	note,
+	how,
+	output,
+}: ActivityRowProps) {
+	const bad = wentWrong(state);
+	return (
+		<li
+			data-slot="activity-row"
+			data-state={state}
+			className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 py-0.5 text-sm"
+		>
+			<span
+				data-slot="activity-text"
+				className={cn(
+					"break-words",
+					mono && "whitespace-pre-wrap font-mono text-xs/[18px]",
+				)}
+			>
+				{bad && (
+					<TriangleAlert
+						aria-hidden
+						className="mr-1 inline size-3 align-[-1px] text-danger forced-colors:text-[color:CanvasText]"
+					/>
+				)}
+				<AgentText>{text}</AgentText>
+			</span>
+			<span className="text-quiet">
+				{/* The word that says it is in the tone, and what it speaks of keeps its ink. */}
+				<span className={bad ? "text-danger" : undefined}>
+					{activityWord[state]}
+				</span>
+				{time && ` · ${time}`}
+			</span>
+			{note && <span className="col-span-2 text-xs text-quiet">{note}</span>}
+			{how && <span className="col-span-2 text-xs text-quiet">{how}</span>}
+			{output !== undefined && (
+				<Collapsible className="col-span-2">
+					<CollapsibleTrigger className="group -ml-1 inline-flex min-h-(--target-min) items-center gap-1 rounded-sm px-1 text-xs text-quiet hover:text-chalk">
+						<ChevronRight
+							aria-hidden
+							className="size-3 transition-transform group-data-[state=open]:rotate-90"
+						/>
+						Output
+					</CollapsibleTrigger>
+					<CollapsibleContent>
+						{/* biome-ignore lint/a11y/useSemanticElements: it is text that scrolls, not a set of fields */}
+						<pre
+							// biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls, so the keyboard has to reach it
+							tabIndex={0}
+							role="group"
+							aria-label={`Output of ${firstLine(text)}`}
+							className="focus-inside mt-0.5 mb-1 max-h-40 overflow-auto rounded-md bg-fill px-2.5 py-2 font-mono text-xs/[18px] forced-colors:border"
+						>
+							<AgentText prose>{output}</AgentText>
+						</pre>
+					</CollapsibleContent>
+				</Collapsible>
+			)}
+		</li>
+	);
+}
+
+/** "1 failed", "1 failed, 2 denied"; nothing where all went well. */
+function whatWentWrong(rows: readonly { state: ActivityState }[]) {
+	return (["failed", "denied"] as const)
+		.map((state) => ({
+			state,
+			n: rows.filter((row) => row.state === state).length,
+		}))
+		.filter(({ n }) => n > 0)
+		.map(({ state, n }) => `${n} ${activityWord[state]}`)
+		.join(", ");
+}
+
+/** The last group of a turn with something in it that failed or was denied: it stands open when the turn ended as Failed. */
+export const lastWrong = <
+	G extends { rows: readonly { state: ActivityState }[] },
+>(
+	groups: readonly G[],
+): G | undefined =>
+	groups.filter(({ rows }) => rows.some((row) => wentWrong(row.state))).at(-1);
+
+export type ActivityGroupProps = {
+	/** What is true of the group now: "Read 3 files, ran 2 commands". The host writes it; what failed is counted here. */
+	label: string;
+	/** How long it took: "22 s". */
+	time?: string;
+	rows: readonly (ActivityRowProps & { id: string })[];
+	/** The turn ended as Failed, and this is its `lastWrong` group: it stands open until the person folds it. */
+	endedTheTurn?: boolean;
+};
+
+/**
+ * The agent's actions between two pieces of its prose: one line that opens to them. An agent that tries something, fails and
+ * goes on is ordinary work: the line says "1 failed", and the group is folded like every other.
+ */
+export function ActivityGroup({
+	label,
+	time,
+	rows,
+	endedTheTurn = false,
+}: ActivityGroupProps) {
+	const wrong = whatWentWrong(rows);
+	/** What the person has made of it. */
+	const [open, setOpen] = useState<boolean | null>(null);
+	return (
+		<Collapsible
+			data-slot="activity-group"
+			open={open ?? endedTheTurn}
+			onOpenChange={setOpen}
+		>
+			<CollapsibleTrigger className="group -ml-2 inline-flex min-h-[30px] max-w-full items-center gap-1.5 rounded-md px-2 text-left text-base/5 text-quiet hover:bg-fill hover:text-chalk">
+				{wrong && (
+					<TriangleAlert
+						aria-hidden
+						className="size-4 shrink-0 text-danger forced-colors:text-[color:CanvasText]"
+					/>
+				)}
+				<span>
+					{label}
+					{wrong && (
+						<>
+							, <span className="text-danger">{wrong}</span>
+						</>
+					)}
+					{time && ` · ${time}`}
+				</span>
+				<ChevronRight
+					aria-hidden
+					className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90"
+				/>
+			</CollapsibleTrigger>
+			<CollapsibleContent>
+				<ul className="mt-0.5 mb-2 ml-0.5 border-line-2 border-l pl-3.5">
+					{rows.map(({ id, ...row }) => (
+						<ActivityRow key={id} {...row} />
+					))}
+				</ul>
+			</CollapsibleContent>
+		</Collapsible>
+	);
+}
+
+export type LiveLineProps = {
+	state: "running" | "waiting" | "stopping";
+	/** What it does now: "pip install umap-learn==0.5.7". Of a longer command the line has the first line. */
+	action?: string;
+	/** The last line of its output. */
+	output?: string;
+	/** The time in this state: "0:02". */
+	time?: string;
+	/** A request of this turn still waits while the agent works on. */
+	requestWaiting?: boolean;
+	/** Its place in a turn, where the title row's "Working" leads. In the composer's strip it is a plain line. */
+	inTurn?: boolean;
+};
+
+/** What a turn that has not ended is doing. Its clock is not announced. */
+export function LiveLine({
+	state,
+	action,
+	output,
+	time,
+	requestWaiting,
+	inTurn = true,
+}: LiveLineProps) {
+	const words = {
+		running: action ? (
+			<>
+				Running: <AgentLine>{action}</AgentLine>
+			</>
+		) : (
+			"Running"
+		),
+		// The time within the sentence: after it, it could be what is left.
+		waiting: `Waiting ${time ? `${time} ` : ""}for your decision`,
+		stopping: "Stopping…",
+	}[state];
+	return (
+		<p
+			data-slot="live-line"
+			data-state={state}
+			data-agent-spot={inTurn ? "live" : undefined}
+			tabIndex={inTurn ? -1 : undefined}
+			className={cn(
+				"flex min-w-0 items-center gap-2 text-sm text-agent",
+				inTurn && "-ml-2 rounded-sm px-2 py-px",
+			)}
+		>
+			<span
+				aria-hidden
+				className={cn(
+					"size-2 shrink-0 rounded-full bg-current forced-colors:bg-[CanvasText]",
+					state === "running" && "motion-safe:animate-pulse",
+				)}
+			/>
+			<span className="min-w-0 truncate tabular-nums">{words}</span>
+			{output && state === "running" && (
+				<span className="min-w-0 flex-1 truncate font-mono text-xs text-quiet">
+					{firstLine(output)}
+				</span>
+			)}
+			{time && state === "running" && (
+				<span className="shrink-0 tabular-nums">· {time}</span>
+			)}
+			{requestWaiting && state === "running" && (
+				<span className="shrink-0 text-quiet">Request waiting</span>
+			)}
+		</p>
+	);
+}
+
+export type ArtifactCardProps = {
+	name: string;
+	/** "v1". */
+	version: string;
+	/** "Created by Agent", "Changed by Agent", "Changed · reported by Agent". */
+	made: string;
+	/** A rendering of it, 72 × 50 px. */
+	thumbnail?: ReactNode;
+	/** What became of it since: "Removed by Undo", "Restored to v2". */
+	state?: string;
+	onOpen: () => void;
+	/** "Open", or "Open v1" once there is a newer version. */
+	openLabel?: string;
+};
+
+export function ArtifactCard({
+	name,
+	version,
+	made,
+	thumbnail,
+	state,
+	onOpen,
+	openLabel = "Open",
+}: ArtifactCardProps) {
+	return (
+		// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
+		<div
+			role="group"
+			aria-label={`${name}, ${made}, ${version}`}
+			data-slot="artifact-card"
+			className="my-2 flex gap-3 rounded-[14px] p-2.5 shadow-[0_0_0_1px_var(--edge)] forced-colors:border"
+		>
+			{thumbnail && (
+				<span
+					aria-hidden
+					className="h-[50px] w-[72px] shrink-0 overflow-hidden rounded-md bg-ink-2 shadow-[0_0_0_1px_var(--edge)] forced-colors:border"
+				>
+					{thumbnail}
+				</span>
+			)}
+			<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+				<div className="min-w-32 flex-1">
+					<p className="flex min-w-0 items-baseline gap-1.5">
+						<span className="truncate text-base font-medium">{name}</span>
+						<span className="shrink-0 text-xs text-quiet">{version}</span>
+					</p>
+					<p className="text-sm text-agent">{made}</p>
+					{state && <p className="text-sm font-medium">{state}</p>}
+				</div>
+				<button type="button" onClick={onOpen} className={smallButton}>
+					{openLabel}
+					<span className="sr-only"> {name}</span>
+				</button>
+			</div>
+		</div>
+	);
+}
+
+export type TurnSummaryProps = {
+	/** How it ended, and when: "Done · 07:12", "Stopped by you · 07:12", "Failed · 07:12". */
+	ended: string;
+	/** Why, on a line of its own: a runtime's error in the runtime's words, however long they are. */
+	because?: string;
+	/** What is true of it since: "Undone by you · 14:20 · 2 of 2 steps". */
+	since?: string;
+	/** What changed, what ran, what was read and where that went, and how long it took. One line each. */
+	lines: readonly { id: string; text: ReactNode }[];
+	onReview?: () => void;
+	/** The turn failed: sends the same message again. */
+	onRetry?: () => void;
+	/** Opens the undo list; nothing is undone yet. A turn that changed nothing has none. */
+	onUndo?: () => void;
+	onRedo?: () => void;
+	menu?: MenuEntry[];
+	/** The newest turn's: where focus goes when the turn ends. */
+	last?: boolean;
+};
+
+export function TurnSummary({
+	ended,
+	because,
+	since,
+	lines,
+	onReview,
+	onRetry,
+	onUndo,
+	onRedo,
+	menu,
+	last = false,
+}: TurnSummaryProps) {
+	return (
+		<section
+			aria-label={`Summary: ${ended}`}
+			data-slot="turn-summary"
+			data-card
+			className="mt-3 rounded-[14px] px-3.5 py-3 text-sm text-quiet shadow-[0_0_0_1px_var(--edge)] forced-colors:border"
+		>
+			<h4
+				tabIndex={-1}
+				data-agent-spot={last ? "answer" : undefined}
+				data-card-heading
+				className="text-base font-medium text-chalk"
+			>
+				{ended}
+			</h4>
+			{because && (
+				<p className="break-words text-chalk">
+					<AgentText prose>{because}</AgentText>
+				</p>
+			)}
+			{since && <p className="text-base font-medium text-chalk">{since}</p>}
+			<ul className="mt-1 mb-2 grid gap-[3px]">
+				{lines.map(({ id, text }) => (
+					<li key={id} className="break-words">
+						{text}
+					</li>
+				))}
+			</ul>
+			<div className="flex flex-wrap items-center gap-1.5">
+				{onRetry && (
+					<button type="button" onClick={onRetry} className={smallButton}>
+						Retry
+					</button>
+				)}
+				{onReview && (
+					<button type="button" onClick={onReview} className={smallButton}>
+						Review
+					</button>
+				)}
+				{onUndo && (
+					<button type="button" onClick={onUndo} className={smallButton}>
+						Undo…
+					</button>
+				)}
+				{onRedo && (
+					<button type="button" onClick={onRedo} className={smallButton}>
+						Redo
+					</button>
+				)}
+				{menu && (
+					<DropdownMenu entries={menu} label="Turn">
+						<Tooltip content="Turn menu">
+							<button
+								type="button"
+								aria-label="Turn menu"
+								className={growingButton({ variant: "ghost", size: "icon-sm" })}
+							>
+								<Ellipsis aria-hidden />
+							</button>
+						</Tooltip>
+					</DropdownMenu>
+				)}
+			</div>
+		</section>
+	);
+}
+
+/** A session with no message yet. */
+export function EmptyConversation({
+	refers = false,
+	onExample,
+}: {
+	/** There is a list behind "@" in the message field. Where there is none, nothing speaks of it. */
+	refers?: boolean;
+	/** Puts an example question in the message field. */
+	onExample?: () => void;
+}) {
+	return (
+		<div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center">
+			<h3 className="text-lg font-semibold">Ask about your data</h3>
+			{refers && (
+				<p className="max-w-[30ch] text-balance text-base text-quiet">
+					Type <strong className="font-semibold text-chalk">@</strong> to refer
+					to a record, a stem or a figure.
+				</p>
+			)}
+			{onExample && (
+				<button
+					type="button"
+					onClick={onExample}
+					className={cn(smallButton, "mt-3")}
+				>
+					Use an example question
+				</button>
+			)}
+		</div>
+	);
+}

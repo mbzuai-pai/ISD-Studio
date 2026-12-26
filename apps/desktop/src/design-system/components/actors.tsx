@@ -22,20 +22,32 @@ import { cn } from "@/lib/utils";
 export type ShownActor =
 	/** The person. */
 	| { kind: "user" }
-	/** An agent session, by its number: 1 is written "Agent 1", always, with one session as with two. `external` marks a session of an agent outside Studio. */
-	| { kind: "agent"; number: number; external?: boolean }
+	/** An agent session. `external` marks a session of an agent outside Studio. */
+	| ({ kind: "agent"; external?: boolean } & ShownSession)
 	/** The CLI, the Python client, the REST interface, an MCP server outside a session. */
 	| { kind: "tool"; name?: string }
 	/** A job or a migration of Studio: "Studio · job 14". */
 	| { kind: "studio"; detail?: string }
-	/** A change Studio found in the folder: "Reported by Agent 1" when that session's runtime reported it (its number). */
-	| { kind: "outside"; reportedBy?: number }
+	/** A change Studio found in the folder: "Reported by Agent 1" when that session's runtime reported it. */
+	| { kind: "outside"; reportedBy?: ShownSession }
 	/** An actor the protocol's reader does not know (a newer Studio's): "Unknown", in quieter words, with the question-mark glyph. */
 	| { kind: "unknown" };
 
-/** An agent session's label: "Agent 1". To a biologist "s1" is a sample or a supplementary figure, so the number is never alone or lettered. */
-export function agentName(number: number): string {
-	return `Agent ${number}`;
+/** What the name of a session is made of. */
+export type ShownSession = {
+	/** Its place in the order in which the project's sessions were started, from 1. */
+	number: number;
+	/** How many the project has started so far. It never becomes less: a session that is gone counts, so a number once shown stays. */
+	started: number;
+};
+
+/**
+ * What a session is called, everywhere: "Agent" while it is the only one its project has started, and from the second on
+ * "Agent 1" and "Agent 2", the first included. To a biologist "s1" is a sample or a supplementary figure, so the number is never
+ * alone or lettered.
+ */
+export function agentName({ number, started }: ShownSession): string {
+	return started > 1 ? `Agent ${number}` : "Agent";
 }
 
 /** How an actor is written: "You", "Agent 1", "Local tool", "Studio · job 14", "Reported by Agent 1", "Unknown". */
@@ -44,7 +56,7 @@ export function actorLabel(actor: ShownActor): string {
 		case "user":
 			return "You";
 		case "agent":
-			return `${agentName(actor.number)}${actor.external ? " (external)" : ""}`;
+			return `${agentName(actor)}${actor.external ? " (external)" : ""}`;
 		case "tool":
 			return actor.name ? `Local tool · ${actor.name}` : "Local tool";
 		case "studio":

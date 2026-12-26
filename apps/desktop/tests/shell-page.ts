@@ -10,11 +10,11 @@ export type Hosted = "sidebar" | "inspector" | "dock" | "agent";
 
 /** The five windows of section 4's table, with the canvas width and the layout it names. */
 export const FIVE_WINDOWS = [
-	{ width: 1360, height: 860, band: "wide", canvas: 664 },
-	{ width: 1280, height: 800, band: "wide", canvas: 584 },
-	{ width: 960, height: 1080, band: "medium", canvas: 512 },
-	{ width: 900, height: 640, band: "medium", canvas: 480 },
-	{ width: 720, height: 900, band: "narrow", canvas: 672 },
+	{ width: 1360, height: 860, band: "wide", canvas: 696 },
+	{ width: 1280, height: 800, band: "wide", canvas: 616 },
+	{ width: 960, height: 1080, band: "medium", canvas: 560 },
+	{ width: 900, height: 640, band: "medium", canvas: 500 },
+	{ width: 720, height: 900, band: "narrow", canvas: 720 },
 ] as const;
 
 export const THEMES = ["dark", "light"] as const;
@@ -26,8 +26,20 @@ export type OpenOptions = {
 	project?: string;
 	/** The regions that have a view; all of them when left out. */
 	hosted?: Hosted[];
-	/** The agent panel on the left of the sidebar and the canvas. */
-	agent?: "left";
+	/** What the agent is doing; it waits for the person when left out. */
+	agent?: "needs-you" | "working" | "finished" | "failed" | "stopped" | "idle";
+	/** What waits while the agent waits for the person: two requests at once, a long one, or one that hides what it does. */
+	requests?: 2 | "long" | "hiding";
+	/** How many sessions the project has started; two when left out. */
+	sessions?: 1;
+	/** How many jobs run; two when left out. */
+	jobs?: number;
+	/** A session uses No limits. */
+	limits?: "none";
+	/** The service has stopped: the line under the title row says so. */
+	notice?: "service";
+	/** The window has no buttons over the title row, as on Windows and Linux. */
+	buttons?: "none";
 	/** What the canvas holds: a viewer (the default) or Start, which has no viewer and so no inspector. */
 	holds?: "start";
 	/** A value to put in the layout's storage before the page loads, by project key. */
@@ -46,6 +58,12 @@ export async function openShell(page: Page, options: OpenOptions) {
 		hosted,
 		stored,
 		agent,
+		requests,
+		sessions,
+		jobs,
+		limits,
+		notice,
+		buttons,
 		holds,
 	} = options;
 	await page.setViewportSize({ width, height });
@@ -62,11 +80,29 @@ export async function openShell(page: Page, options: OpenOptions) {
 	if (project) query.set("project", project);
 	if (hosted) query.set("hosted", hosted.join(","));
 	if (agent) query.set("agent", agent);
+	if (requests) query.set("requests", String(requests));
+	if (sessions) query.set("sessions", String(sessions));
+	if (jobs !== undefined) query.set("jobs", String(jobs));
+	if (limits) query.set("limits", limits);
+	if (notice) query.set("notice", notice);
+	if (buttons) query.set("buttons", buttons);
 	if (holds) query.set("canvas", holds);
 	await page.goto(`/?${query.toString().replace("shell=", "shell")}`);
 	await expect(page.locator("[data-shell]")).toBeVisible({ timeout: 30_000 });
-	await expect(page.locator('[data-region="canvas"]')).toBeVisible();
+	// The canvas, or the agent panel where a layout from before shows that one below 868 px.
+	await expect(
+		page
+			.locator('[data-region="canvas"], [data-region="agent"]')
+			.filter({ visible: true })
+			.first(),
+	).toBeVisible();
 	await expectOptionsTookEffect(page, options);
+	// The font changes how wide the words are, and the tray measures itself again a frame later: a size that is read before that
+	// is not the page's own.
+	await page.evaluate(async () => {
+		await document.fonts.ready;
+		for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+	});
 }
 
 /**
@@ -75,16 +111,17 @@ export async function openShell(page: Page, options: OpenOptions) {
  * left" ran the right-hand layout a second time. A test can no longer open the page with an option that did nothing.
  */
 async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
-	const { theme = "dark", project, hosted, agent, holds, stored } = options;
+	const { theme = "dark", project, hosted, holds, stored } = options;
+	const { limits, notice, buttons, agent, requests, sessions, jobs } = options;
 	await expect(page.locator("html"), "the theme option").toHaveAttribute(
 		"data-theme",
 		theme,
 	);
 	if (project)
 		await expect(
-			page.getByRole("button", { name: `Project ${project}` }),
+			page.locator('[data-region="sidebar"]'),
 			"the project option",
-		).toBeVisible();
+		).toContainText(`Stand-in ${project}`);
 	if (hosted)
 		for (const name of ["sidebar", "dock", "agent"] as const)
 			await expect(
@@ -98,9 +135,40 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 		).toHaveCount(0);
 	if (agent)
 		await expect(
-			page.locator("[data-shell]"),
+			page.locator("[data-agent]"),
 			"the agent option",
-		).toHaveAttribute("data-agent-side", agent);
+		).toHaveAttribute("data-agent", agent);
+	if (requests)
+		await expect(
+			page.getByText(
+				{ 2: "Request 1 of 2", long: "python - <<", hiding: "convert.py" }[
+					requests
+				],
+			),
+			"the requests option",
+		).toHaveCount(1);
+	if (sessions)
+		await expect(
+			page.locator("[data-shell]").getByText("Agent 1"),
+			"the sessions option",
+		).toHaveCount(0);
+	if (jobs !== undefined)
+		await expect(
+			page.locator('[data-slot="running-jobs"]'),
+			"the jobs option",
+		).toHaveCount(jobs > 0 ? 1 : 0);
+	await expect(
+		page.locator('[data-slot="no-limits"]'),
+		"the limits option",
+	).toHaveCount(limits ? 1 : 0);
+	await expect(
+		page.locator('[data-slot="shell-notice"] p'),
+		"the notice option",
+	).toHaveCount(notice ? 1 : 0);
+	await expect(
+		page.locator("[data-stand-in-buttons]"),
+		"the buttons option",
+	).toHaveCount(buttons ? 0 : 1);
 	if (holds === "start") {
 		await expect(
 			page.getByText("Stand-in Start"),
@@ -117,17 +185,29 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 }
 
 export type RegionName =
-	| "topbar"
+	| "titlerow"
 	| "sidebar"
 	| "canvas"
 	| "inspector"
 	| "dock"
 	| "agent"
-	| "status"
-	| "rail";
+	/** The message to the agent at the canvas's foot, below 868 px. */
+	| "strip";
 
 export const region = (page: Page, name: RegionName): Locator =>
 	page.locator(`[data-region="${name}"]`);
+
+/** The message to the session, in the agent panel; the strip at the canvas's foot has a field of its own for it. */
+/**
+ * The pointer goes to a control and presses it, as a person does who means it. An answer under a pointer that has only rested since
+ * the request before was answered is not given.
+ */
+export async function goAndPress(control: Locator) {
+	await control.page().mouse.move(8, 8);
+	await control.click();
+}
+export const messageField = (page: Page): Locator =>
+	region(page, "agent").getByLabel("Message to Agent 1");
 
 export type Box = { x: number; y: number; width: number; height: number };
 
@@ -146,11 +226,18 @@ export async function heightOf(page: Page, name: RegionName) {
 	return (await box(page, name))?.height ?? 0;
 }
 
-/** The toggle in the top bar for a region. */
+/** The toggle of a region: in the title row, and the inspector's in the viewer's bar. */
 export const toggle = (
 	page: Page,
 	name: "sidebar" | "dock" | "inspector" | "agent",
 ) => page.locator(`[data-toggle="${name}"]`);
+
+/** The project's menu: another project, or something else that the window tells. */
+export async function choose(page: Page, entry: string) {
+	await page.getByRole("button", { name: /^Project Stand-in/ }).click();
+	await page.getByRole("menu").getByText(entry, { exact: true }).click();
+	await expect(page.getByRole("menu")).toHaveCount(0);
+}
 
 export const divider = (page: Page, name: string) =>
 	page.locator(`[data-region-divider="${name}"]`);
@@ -211,10 +298,20 @@ export async function actAs(page: Page, system: "mac" | "other") {
 export async function settle(page: Page) {
 	await page.evaluate(() =>
 		Promise.all(
-			document.getAnimations().map((a) => a.finished.catch(() => null)),
+			document
+				.getAnimations()
+				// The dot of a turn that runs never stops.
+				.filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+				.map((a) => a.finished.catch(() => null)),
 		),
 	);
 }
+
+/** What a scroll or a press has changed is on the screen: the frame it was asked for in, and the one after it. */
+export const drawn = (page: Page) =>
+	page.evaluate(async () => {
+		for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+	});
 
 /** Resize the window and wait for the frame to have drawn the layout for it (a resize event is delivered on the next frame). */
 export async function resizeTo(page: Page, width: number, height: number) {
@@ -230,39 +327,53 @@ export async function resizeTo(page: Page, width: number, height: number) {
 /** One thing a region holds, measured from the region's own inner edges (inside its hairlines), in CSS px. */
 export type Held = {
 	what: string;
-	/** Which of the region's rows it is in, from the top: the header, what is between, and the last row. */
-	row: number;
+	/** Above the part of the region that scrolls, in it, or under it. */
+	part: "head" | "body" | "foot";
+	/** Which line it is in, from the top: what stands beside each other is one line. */
+	line: number;
 	control: boolean;
-	/** A button with an icon and no words. */
+	/** A button with a glyph and no words. */
 	icon: boolean;
+	/** It is seen as a box: it has a fill or an edge of its own. */
+	filled: boolean;
+	/** Its box. */
 	left: number;
 	right: number;
-	/** From the region's edge to the first letter; null when it has no words, or has an edge of its own round them. */
-	words: number | null;
-	top: number;
 	width: number;
 	height: number;
-	/** From the row's inner edges to the thing's, above and below. */
-	above: number;
-	below: number;
+	/** What is seen of it: from the region's edges to its first and its last glyph or letter. */
+	from: number;
+	to: number;
+	/** Its middle, from the region's top, and what is under it, to the region's bottom. */
+	middle: number;
+	under: number;
 };
 export type RegionGrid = {
 	name: string;
-	/** Where the rule under the region's first row ends, from the top of the window; and that row's height with its rule. */
-	firstRule: number;
-	firstRow: number;
+	top: number;
 	held: Held[];
+	/** The cards that float in it: how far each stands from the region's left, right and bottom edges. */
+	cards: { left: number; right: number; under: number }[];
+	/** The boxes in its text: a message's bubble, an artifact's card, a turn's summary. */
+	boxes: { what: string; left: number; right: number }[];
 };
 
 /**
- * What each region holds and how far it is from the region's edges, read from what is drawn: controls by their box, words that
- * are in no control by the box they may fill. A control as wide as its region is a list's row, and what counts is where the
- * things in it stand. It knows no class and no variable of the frame, so it cannot agree with a mistake.
+ * What each region holds and how far it is from the region's edges, read from what is drawn: controls by their box and by the
+ * glyphs and letters in it, words that are in no control by the box they may fill. It knows no class and no variable of the
+ * frame, so it cannot agree with a mistake.
  */
 export async function gridOf(page: Page): Promise<RegionGrid[]> {
 	return page.evaluate(() => {
 		const CONTROL =
 			'button, input, textarea, select, a[href], [role="tab"], [role="option"]';
+		const CARD =
+			"[data-slot=composer], [data-slot=composer-one-row] > [data-low], [data-slot=request-card], [data-slot=first-message-notice]";
+		const BOX =
+			"[data-slot=person-message], [data-slot=artifact-card], [data-slot=turn-summary]";
+		// The steps of a group stand under its line, and a live line has its dot in front of its words.
+		const NESTED = "[data-slot=activity-row], [data-slot=live-line]";
+		const px = (v: string) => Number.parseFloat(v) || 0;
 		const seen = (el: Element) => {
 			const b = el.getBoundingClientRect();
 			return (
@@ -272,102 +383,153 @@ export async function gridOf(page: Page): Promise<RegionGrid[]> {
 				!el.closest("[inert]")
 			);
 		};
-		const px = (v: string) => Number.parseFloat(v) || 0;
 		// Scrolled out of sight: its middle is outside a part that clips it.
 		const clipped = (el: Element) => {
 			const b = el.getBoundingClientRect();
-			const middle = (b.top + b.bottom) / 2;
+			const [x, y] = [(b.left + b.right) / 2, (b.top + b.bottom) / 2];
 			for (let up = el.parentElement; up; up = up.parentElement) {
-				if (getComputedStyle(up).overflowY === "visible") continue;
+				const s = getComputedStyle(up);
+				if (s.overflowY === "visible" && s.overflowX === "visible") continue;
 				const c = up.getBoundingClientRect();
-				if (middle < c.top || middle > c.bottom) return true;
+				if (y < c.top || y > c.bottom || x < c.left || x > c.right) return true;
 			}
 			return false;
 		};
-		const inner = (el: Element) => {
+		/** The first and the last glyph or letter in it. */
+		const inside = (el: Element) => {
+			const at: { left: number; right: number }[] = [];
+			for (const glyph of el.querySelectorAll("svg"))
+				if (seen(glyph)) at.push(glyph.getBoundingClientRect());
+			const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+			for (let n = texts.nextNode(); n; n = texts.nextNode()) {
+				const parent = n.parentElement;
+				if (!n.textContent?.trim() || !parent || !seen(parent)) continue;
+				if (parent.closest(".sr-only")) continue;
+				const range = document.createRange();
+				range.selectNodeContents(n);
+				const [b, c] = [
+					range.getBoundingClientRect(),
+					parent.getBoundingClientRect(),
+				];
+				// A name that is cut short ends where its own box ends.
+				if (b.width > 0)
+					at.push({
+						left: Math.max(b.left, c.left),
+						right: Math.min(b.right, c.right),
+					});
+			}
 			const b = el.getBoundingClientRect();
-			const s = getComputedStyle(el);
-			return {
-				left: b.left + px(s.borderLeftWidth),
-				right: b.right - px(s.borderRightWidth),
-				top: b.top + px(s.borderTopWidth),
-				bottom: b.bottom - px(s.borderBottomWidth),
-			};
+			return at.length === 0
+				? { left: b.left, right: b.right }
+				: {
+						left: Math.min(...at.map((a) => a.left)),
+						right: Math.max(...at.map((a) => a.right)),
+					};
 		};
+		const clear = (c: string) =>
+			c === "transparent" || /[/,] ?0\)$/.test(c.replace(/\s/g, " "));
 		const out: RegionGrid[] = [];
 		for (const region of document.querySelectorAll<HTMLElement>(
 			"[data-region]",
 		)) {
 			if (!seen(region)) continue;
 			const own = (el: Element) => el.closest("[data-region]") === region;
-			const box = inner(region);
+			const b = region.getBoundingClientRect();
+			const s = getComputedStyle(region);
+			const box = {
+				left: b.left + px(s.borderLeftWidth),
+				right: b.right - px(s.borderRightWidth),
+				top: b.top + px(s.borderTopWidth),
+				bottom: b.bottom - px(s.borderBottomWidth),
+			};
 			const all = [...region.querySelectorAll<HTMLElement>("*")].filter(
 				(el) => own(el) && seen(el) && !clipped(el),
 			);
-			// The rows are what the region's full-width rules divide it into.
-			const wide = (el: Element) =>
-				el.getBoundingClientRect().width >= box.right - box.left - 1;
-			const lines = all
-				.filter((el) => wide(el))
-				.flatMap((el) => {
-					const s = getComputedStyle(el);
-					const b = el.getBoundingClientRect();
-					return [
-						...(px(s.borderBottomWidth) > 0 ? [b.bottom] : []),
-						...(px(s.borderTopWidth) > 0 ? [b.top + 1] : []),
-					];
-				})
-				.filter((y) => y < box.bottom - 0.5 && y > box.top + 1)
-				.sort((a, b) => a - b)
-				.filter((y, i, a) => i === 0 || y - a[i - 1] > 1);
-			const held: Held[] = [];
+			// The part that scrolls is the highest of those that do: a strip of tabs scrolls too.
+			const scrolls = all
+				.filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY))
+				.map((el) => el.getBoundingClientRect())
+				.sort((a, z) => z.height - a.height)[0];
+			const held: (Held & { y: [number, number] })[] = [];
 			for (const el of all) {
 				const control = el.matches(CONTROL);
+				if (el.closest(`${CARD}, ${BOX}, ${NESTED}`)) continue;
 				if (!control) {
 					if (el.closest(CONTROL)) continue;
 					const words = [...el.childNodes].some(
 						(n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim(),
 					);
-					if (!words || el.closest("legend, .sr-only")) continue;
+					if (!words || el.closest("legend, .sr-only, [role=status]")) continue;
 				}
-				const b = el.getBoundingClientRect();
-				const s = getComputedStyle(el);
-				const pad =
-					control && !wide(el)
-						? { l: 0, r: 0 }
-						: { l: px(s.paddingLeft), r: px(s.paddingRight) };
-				const middle = (b.top + b.bottom) / 2;
-				const first = [...document.createTreeWalker(el, 4).root.childNodes]
-					.concat(...[...el.children].map((c) => [...c.childNodes]))
-					.find((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
-				const letters = document.createRange();
-				if (first) letters.selectNodeContents(first);
-				const row = lines.filter((y) => y <= middle).length;
-				const top = row === 0 ? box.top : lines[row - 1];
-				const bottom = (lines[row] ?? box.bottom + 1) - 1;
+				const r = el.getBoundingClientRect();
+				const style = getComputedStyle(el);
+				const middle = (r.top + r.bottom) / 2;
+				const words = inside(el);
+				// Words in no control may fill their box: its end is where they would end.
+				const text = {
+					left: r.left + px(style.paddingLeft),
+					right: r.right - px(style.paddingRight),
+				};
 				held.push({
 					what: `${el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 28)}"`,
-					row,
+					part:
+						!scrolls || middle < scrolls.top
+							? "head"
+							: middle > scrolls.bottom
+								? "foot"
+								: "body",
+					line: 0,
 					control,
 					icon: control && !el.textContent?.trim() && el.tagName === "BUTTON",
-					left: b.left + pad.l - box.left,
-					right: box.right - (b.right - pad.r),
-					words:
-						first && px(s.borderLeftWidth) === 0
-							? letters.getBoundingClientRect().left - box.left
-							: null,
-					top: b.top,
-					width: b.width,
-					height: b.height,
-					above: b.top - top,
-					below: bottom - b.bottom,
+					filled:
+						control &&
+						(!clear(style.backgroundColor) || px(style.borderLeftWidth) > 0),
+					left: (control ? r.left : text.left) - box.left,
+					right: box.right - (control ? r.right : text.right),
+					width: r.width,
+					height: r.height,
+					from: (control ? words.left : text.left) - box.left,
+					to: box.right - (control ? words.right : text.right),
+					middle: middle - box.top,
+					under: box.bottom - r.bottom,
+					y: [r.top, r.bottom],
 				});
+			}
+			// What stands beside each other is one line: its middle is between the top and the bottom of the line's first.
+			held.sort((a, z) => a.middle - z.middle);
+			let line = -1;
+			let last: [number, number] = [0, 0];
+			for (const h of held) {
+				const y = h.middle + box.top;
+				if (line < 0 || y < last[0] || y > last[1] || h.y[0] >= last[1] - 2) {
+					line++;
+					last = h.y;
+				}
+				h.line = line;
 			}
 			out.push({
 				name: region.dataset.region ?? "",
-				firstRule: lines[0] ?? box.bottom,
-				firstRow: (lines[0] ?? box.bottom) - box.top,
-				held,
+				top: box.top,
+				held: held.map(({ y: _, ...h }) => h),
+				cards: all
+					.filter((el) => el.matches(CARD))
+					.map((el) => el.getBoundingClientRect())
+					.map((c) => ({
+						left: c.left - box.left,
+						right: box.right - c.right,
+						under: box.bottom - c.bottom,
+					})),
+				boxes: all
+					.filter((el) => el.matches(BOX))
+					.map((el) => ({
+						what: el.dataset.slot ?? "",
+						c: el.getBoundingClientRect(),
+					}))
+					.map(({ what, c }) => ({
+						what,
+						left: c.left - box.left,
+						right: box.right - c.right,
+					})),
 			});
 		}
 		return out;

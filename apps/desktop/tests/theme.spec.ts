@@ -45,7 +45,7 @@ const state = (page: Page) =>
 		background: getComputedStyle(document.documentElement).backgroundColor,
 	}));
 
-const grounds = { dark: "rgb(17, 16, 19)", light: "rgb(245, 243, 240)" };
+const grounds = { dark: "rgb(19, 20, 22)", light: "rgb(245, 246, 248)" };
 
 test("the script in the head and the application choose the same theme", async ({
 	page,

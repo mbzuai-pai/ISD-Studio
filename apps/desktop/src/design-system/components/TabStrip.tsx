@@ -16,6 +16,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { growingButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval, focusWithRing, removalCandidates } from "../focus";
 import { actorInLine, type ShownActor } from "./actors";
@@ -144,6 +145,8 @@ export function TabStrip({
 	/** After a close from a tab's menu, once the menu has gone: the place the tab had. */
 	const afterMenu = useRef<number | null>(null);
 	const [overflowing, setOverflowing] = useState(false);
+	/** The edges at which the strip goes on: it fades there. */
+	const [more, setMore] = useState({ left: false, right: false });
 	/** The list of all tabs has been opened and has not finished closing: its button stays, whether or not the tabs still overflow. */
 	const [listKept, setListKept] = useState(false);
 	const skeleton = useDelayedFlag(status === "loading");
@@ -171,7 +174,15 @@ export function TabStrip({
 	const measure = useCallback(() => {
 		const list = listRef.current;
 		if (!list) return;
-		setOverflowing(list.scrollWidth > list.clientWidth + 1);
+		const rest = list.scrollWidth - list.clientWidth;
+		setOverflowing(rest > 1);
+		const next = {
+			left: list.scrollLeft > 1,
+			right: list.scrollLeft < rest - 1,
+		};
+		setMore((now) =>
+			now.left === next.left && now.right === next.right ? now : next,
+		);
 	}, [tabs]);
 	useEffect(() => {
 		const list = listRef.current;
@@ -316,7 +327,7 @@ export function TabStrip({
 			tabIndex={-1}
 			data-slot="tab-strip"
 			className={cn(
-				"flex min-h-(--tab-min-height) min-w-0 items-stretch border-b border-line bg-ink forced-colors:[&_svg]:text-[color:CanvasText]",
+				"flex min-h-(--title-row-height) min-w-0 items-center forced-colors:[&_svg]:text-[color:CanvasText]",
 				className,
 			)}
 		>
@@ -329,9 +340,19 @@ export function TabStrip({
 						? { role: "group", "aria-label": label, "aria-busy": true }
 						: {})}
 				className={cn(
-					"focus-room flex min-w-0 items-stretch gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+					// The room at the ends is wider than the fade, so that a tab brought into view stands clear of it, ring and all.
+					"focus-inside flex min-w-0 items-center gap-0.5 overflow-x-auto pr-(--row-inset) pl-[var(--strip-inset,var(--row-inset))] [scroll-padding-inline:28px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
 					tabs.length > 0 ? "flex-1" : "flex-none",
 				)}
+				data-more-left={more.left || undefined}
+				data-more-right={more.right || undefined}
+				style={
+					more.left || more.right
+						? {
+								maskImage: `linear-gradient(90deg, ${more.left ? "transparent, black 24px" : "black"}, ${more.right ? "black calc(100% - 24px), transparent" : "black"})`,
+							}
+						: undefined
+				}
 			>
 				{tabs.map((tab, index) => {
 					const selected = tab.id === selectedId;
@@ -342,14 +363,13 @@ export function TabStrip({
 							data-tab-id={tab.id}
 							data-selected={selected || undefined}
 							className={cn(
-								"group/tab relative flex min-h-(--control-min-height-sm) shrink-0 items-center rounded-md text-sm",
+								"group/tab relative flex min-h-(--tab-min-height) shrink-0 items-center rounded-md text-base",
 								// A tab that carries the badge has room for its words: the name is not squeezed to its first letters and the
 								// close button is not pushed out of the tab.
-								tab.pointed ? "max-w-[300px]" : "max-w-[220px]",
+								tab.pointed ? "max-w-[300px]" : "max-w-[200px]",
 								selected
-									? // The bar under the selected tab is a pseudo-element, so that forced colours can redraw it.
-										"bg-ink-2 font-medium text-chalk after:absolute after:inset-x-1 after:bottom-0 after:h-[2px] after:bg-select after:content-[''] forced-colors:after:bg-[color:Highlight]"
-									: "text-quiet hover:bg-ink-3 hover:text-chalk",
+									? "selected"
+									: "text-word-2 hover:bg-fill hover:text-chalk",
 							)}
 						>
 							<ContextMenu
@@ -393,7 +413,8 @@ export function TabStrip({
 											.closest<HTMLElement>("[data-tab-id]")
 											?.scrollIntoView({ block: "nearest", inline: "nearest" });
 									}}
-									className="flex min-h-(--control-min-height-sm) min-w-0 flex-1 items-center gap-1.5 rounded-md pl-2 pr-1 text-left"
+									// The whole tab is the button, and its ring runs around the whole of it; the close button lies on its end.
+									className="focus-inside flex min-h-(--tab-min-height) min-w-0 flex-1 items-center gap-2 rounded-md pl-[calc(var(--region-inset)-var(--row-inset))] pr-8 text-left"
 								>
 									<KindIcon kind={tab.kind} className="text-quiet" />
 									{/* After the name in the page, before it on the screen: assistive technology reads the name first. */}
@@ -428,7 +449,7 @@ export function TabStrip({
 									)}
 								</button>
 							</ContextMenu>
-							<span className="relative mr-0.5 inline-flex size-(--target-min) shrink-0">
+							<span className="absolute right-1 inline-flex size-(--target-min)">
 								<button
 									type="button"
 									tabIndex={-1}
@@ -449,12 +470,18 @@ export function TabStrip({
 											lastFocus.current = { id: tab.id, index };
 										onClose(closing(tab));
 									}}
-									className="group/close peer/close inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-4 hover:text-chalk"
+									className={cn(
+										"group/close peer/close inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-ink-4 hover:text-chalk",
+										// On the front tab, on the tab under the pointer or the ring, and where nothing hovers.
+										!selected &&
+											!tab.unsaved &&
+											"opacity-0 group-focus-within/tab:opacity-100 group-hover/tab:opacity-100 pointer-coarse:opacity-100",
+									)}
 								>
 									<X
 										aria-hidden
 										className={cn(
-											"size-3",
+											"size-3.5",
 											tab.unsaved &&
 												"hidden group-hover/close:block group-hover/tab:block group-focus-visible/close:block",
 										)}
@@ -479,7 +506,7 @@ export function TabStrip({
 						</div>
 					);
 				})}
-				{/* The room of three tabs is there from the first frame: the strip is 1 px taller with a tab in it than without. */}
+				{/* The room of three tabs is there from the first frame. */}
 				{status === "loading" &&
 					[0, 1, 2].map((n) => (
 						<div
@@ -487,7 +514,7 @@ export function TabStrip({
 							aria-hidden
 							data-slot="skeleton"
 							className={cn(
-								"h-(--control-min-height-sm) w-28 shrink-0 rounded-md",
+								"h-(--tab-min-height) w-28 shrink-0 rounded-md",
 								skeleton && "animate-pulse bg-line forced-colors:invisible",
 							)}
 						/>
@@ -496,8 +523,9 @@ export function TabStrip({
 					<LoadingWord className="self-center px-2 text-sm" />
 				)}
 			</div>
+			{/* The empty list before it is as wide as its two insets: the words start on the region's 16 px. */}
 			{status === "empty" && (
-				<div className="flex items-center gap-3 px-3 text-sm text-quiet">
+				<div className="flex items-center gap-3 pr-3 text-base text-quiet">
 					<p data-slot="tab-strip-empty-message" tabIndex={-1}>
 						{emptyText}
 					</p>
@@ -505,13 +533,13 @@ export function TabStrip({
 				</div>
 			)}
 			{status === "error" && (
-				<div className="flex items-center gap-3 px-3 text-sm">
+				<div className="flex items-center gap-3 pr-3 text-base">
 					<ErrorLine>{error ?? "Could not restore the tabs."}</ErrorLine>
 					{onRetry && (
 						<button
 							type="button"
 							onClick={onRetry}
-							className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+							className={growingButton({ size: "sm" })}
 						>
 							Retry
 						</button>
@@ -568,7 +596,7 @@ export function TabStrip({
 								: `All ${tabs.length} tabs`
 						}
 						title="List all tabs"
-						className="m-0.5 inline-flex h-7 min-w-7 shrink-0 items-center justify-center gap-1 self-center rounded-md px-1.5 text-xs text-quiet hover:bg-ink-3 hover:text-chalk"
+						className="mr-1 inline-flex h-7 min-w-7 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 text-sm text-quiet hover:bg-fill hover:text-chalk aria-expanded:bg-fill aria-expanded:text-chalk forced-colors:border"
 					>
 						<span data-slot="tab-count" className="tabular-nums">
 							{tabs.length}

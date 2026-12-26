@@ -211,10 +211,10 @@ export function Inspector({ data, concepts, resource }: InspectorProps) {
 						)}
 					>
 						<span aria-hidden="true" />
-						<p className="text-center text-2xs text-quiet">
+						<p className="text-center text-xs text-quiet">
 							Key position (nt, columns) · {range}
 						</p>
-						<p className="rotate-180 text-center text-2xs text-quiet [writing-mode:vertical-rl]">
+						<p className="rotate-180 text-center text-xs text-quiet [writing-mode:vertical-rl]">
 							Query position (nt, rows) · {range}
 						</p>
 						<AttentionMap

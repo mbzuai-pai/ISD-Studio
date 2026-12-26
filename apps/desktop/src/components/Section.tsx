@@ -11,7 +11,7 @@ export type SectionProps = {
 	title?: ReactNode;
 	/** A quiet line under the title. */
 	description?: ReactNode;
-	/** Small uppercase label above the title. */
+	/** Small label above the title. */
 	eyebrow?: ReactNode;
 	/** Buttons or badges at the right of the header. */
 	actions?: ReactNode;
@@ -148,7 +148,7 @@ export function CollapsibleSection({
 					<Heading level={level} className="min-w-0 flex-1">
 						<CollapsibleTrigger
 							className={cn(
-								"group/trigger flex w-full min-w-0 items-start gap-2 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+								"group/trigger flex w-full min-w-0 items-start gap-2 rounded-xl text-left",
 								bare ? "py-1.5" : "px-4 py-3.5",
 							)}
 						>

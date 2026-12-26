@@ -2,7 +2,11 @@
 // docs/design/workspace-interaction.md, section 1). `PeekCardBody` is the card; `PeekCard` is the behaviour around an anchor.
 //
 // The rules, all from the design system's section 8:
-// - It opens on hover after a short delay, and on keyboard focus when the person got there with a navigation key, once any
+// - While a request waits in the agent panel, a chip there opens its peek on a press or on focus and not for a pointer that rests
+//   on it. A peek never lies on the request: it stands beside it, and in a window with no room beside it above the answers. One
+//   that is open closes when a request arrives.
+// - It opens after a short delay when the pointer moves onto its anchor, never when the anchor comes to rest under a pointer that
+//   does not move (what was above it closed, or the list scrolled), and on keyboard focus when the person got there with a navigation key, once any
 //   scrolling that the focus caused has come to rest. Focus that a closing menu or dialog handed back does not open it, and
 //   neither does a pointer that was resting on the anchor while a menu closed under it.
 // - It never takes focus when it opens. It is a real surface: it takes the pointer, stays open while the pointer is on it or
@@ -15,7 +19,9 @@
 // - What assistive technology hears is one short sentence (`peekDescription`), always on the anchor; the card is for the eye,
 //   and its preview is hidden from assistive technology.
 import { Slot } from "@radix-ui/react-slot";
+import type { LucideIcon } from "lucide-react";
 import {
+	Fragment,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -25,9 +31,10 @@ import {
 	useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { growingButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { movedByKey, watchNavigationKeys } from "../navigation-key";
-import { ActorLabel, actorInLine, actorLabel, type ShownActor } from "./actors";
+import { ActorLabel, actorInLine, agentName, type ShownActor } from "./actors";
 import { KindIcon, kindWord, type ShownKind } from "./kinds";
 import { ErrorLine, LoadingWord } from "./marks";
 import { usePortalContainer } from "./portal";
@@ -35,6 +42,8 @@ import { useDelayedFlag } from "./useDelayedFlag";
 
 export type PeekContent = {
 	kind: ShownKind;
+	/** Its own glyph in place of the kind's, for what is no resource: the person's view. */
+	icon?: LucideIcon;
 	/** The title: the resource's name. */
 	name: string;
 	/** "v3". */
@@ -45,6 +54,11 @@ export type PeekContent = {
 	path?: string;
 	/** The last change and who made it. */
 	lastChange?: { when: string; actor: ShownActor };
+	/**
+	 * What tells this one from others of its kind, for a part of a record: its positions, its length, its sequence. A sequence is
+	 * set in monospace.
+	 */
+	facts?: readonly { name: string; value: string; mono?: boolean }[];
 	/** A rendering: a thumbnail, a few rows. */
 	preview?: ReactNode;
 	/** Or its first lines, as text. */
@@ -79,7 +93,7 @@ function changedBy(actor: ShownActor): string {
 	switch (actor.kind) {
 		case "outside":
 			return actor.reportedBy
-				? `outside Studio, as reported by ${actorLabel({ kind: "agent", number: actor.reportedBy })}`
+				? `outside Studio, as reported by ${agentName(actor.reportedBy)}`
 				: "outside Studio";
 		default:
 			return `by ${actorInLine(actor)}`;
@@ -91,7 +105,7 @@ function changedBy(actor: ShownActor): string {
  * unreadable reference what that means ("Artifact. Last changed by you, yesterday. The agent cannot read it. Attach the current
  * version."). The name is not in it, and neither is the state: the anchor's name says both ("Figure-2, older, version 2, now
  * version 4"), and a state read twice was a finding. The version is said here only when the name does not say it (a chip that is
- * current). The preview (a sequence, a structure, a picture) is not in it either; it is for the eye, and the anchor's own action
+ * current). Of a part of a record it says where the part is and how long. The preview (a sequence, a structure, a picture) is not in it either; it is for the eye, and the anchor's own action
  * opens the whole thing. A reference that matches nothing has no facts to say.
  */
 export function peekDescription(content: PeekContent): string {
@@ -102,6 +116,9 @@ export function peekDescription(content: PeekContent): string {
 			content.state || !content.version ? null : versionWord(content.version),
 		].filter(Boolean);
 		sentences.push(`${facts.join(", ")}.`);
+		// Letter by letter a sequence would take the rest of the sentence with it.
+		for (const { name, value, mono } of content.facts ?? [])
+			if (!mono) sentences.push(`${name} ${value}.`);
 		if (content.lastChange)
 			sentences.push(
 				`Last changed ${changedBy(content.lastChange.actor)}, ${content.lastChange.when}.`,
@@ -132,26 +149,26 @@ export function PeekCardBody({
 		<div
 			data-slot="peek-card-body"
 			aria-busy={status === "loading" || undefined}
-			className={cn("grid min-w-0 gap-1.5 text-xs text-chalk", className)}
+			className={cn("grid min-w-0 gap-2 text-sm text-chalk", className)}
 		>
 			{status === "loading" && (
 				<div
 					role="status"
-					className="grid h-[52px] content-start gap-1 rounded-sm border border-line bg-ink p-1.5"
+					className="grid h-[52px] content-start gap-1 rounded-md bg-fill p-2"
 				>
 					{skeleton && (
 						<>
 							<div
 								aria-hidden
-								className="h-2.5 w-4/5 animate-pulse rounded-xs bg-line forced-colors:hidden"
+								className="h-2.5 w-4/5 animate-pulse rounded-xs bg-line-2 forced-colors:hidden"
 							/>
 							<div
 								aria-hidden
-								className="h-2.5 w-3/5 animate-pulse rounded-xs bg-line forced-colors:hidden"
+								className="h-2.5 w-3/5 animate-pulse rounded-xs bg-line-2 forced-colors:hidden"
 							/>
 							<div
 								aria-hidden
-								className="h-2.5 w-2/3 animate-pulse rounded-xs bg-line forced-colors:hidden"
+								className="h-2.5 w-2/3 animate-pulse rounded-xs bg-line-2 forced-colors:hidden"
 							/>
 							<LoadingWord />
 						</>
@@ -159,12 +176,12 @@ export function PeekCardBody({
 				</div>
 			)}
 			{status === "empty" && (
-				<p className="rounded-sm border border-line bg-ink p-1.5 text-quiet">
+				<p className="rounded-md bg-fill p-2 text-quiet">
 					No preview for this kind of file. Open it to see it.
 				</p>
 			)}
 			{status === "error" && (
-				<div className="grid gap-1.5 rounded-sm border border-line bg-ink p-1.5">
+				<div className="grid gap-1.5 rounded-md bg-fill p-2">
 					<ErrorLine>
 						{content.error ?? "Studio could not load the preview in time."}
 					</ErrorLine>
@@ -172,7 +189,10 @@ export function PeekCardBody({
 						<button
 							type="button"
 							onClick={onRetry}
-							className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+							className={cn(
+								growingButton({ variant: "ghost", size: "sm" }),
+								"w-fit text-chalk",
+							)}
 						>
 							Retry
 						</button>
@@ -183,14 +203,14 @@ export function PeekCardBody({
 				<div
 					aria-hidden
 					data-slot="peek-preview"
-					className="max-h-[120px] overflow-hidden rounded-sm border border-line bg-ink p-1.5"
+					className="max-h-[120px] overflow-hidden rounded-md bg-fill p-2"
 				>
 					{content.preview ??
 						content.firstLines?.map((line, index) => (
 							<div
 								// biome-ignore lint/suspicious/noArrayIndexKey: lines of a text preview have no identity
 								key={index}
-								className="truncate font-mono text-2xs leading-4 text-chalk"
+								className="truncate font-mono text-xs leading-4 text-chalk"
 							>
 								{line}
 							</div>
@@ -200,9 +220,13 @@ export function PeekCardBody({
 			{/* Not a heading: a peek is a tooltip, and a heading inside it would take a place in the page's outline. */}
 			<div
 				data-slot="peek-title"
-				className="flex items-center gap-1.5 text-sm font-medium"
+				className="flex items-center gap-1.5 text-base font-semibold"
 			>
-				<KindIcon kind={content.kind} className="text-quiet" />
+				{content.icon ? (
+					<content.icon aria-hidden className="size-4 shrink-0 text-quiet" />
+				) : (
+					<KindIcon kind={content.kind} className="text-quiet" />
+				)}
 				<span className="min-w-0 break-words">{content.name}</span>
 			</div>
 			{!content.unmatched && (
@@ -215,10 +239,23 @@ export function PeekCardBody({
 							<dd className="tabular-nums">{content.version}</dd>
 						</>
 					)}
+					{content.facts?.map(({ name, value, mono }) => (
+						<Fragment key={name}>
+							<dt className="text-quiet">{name}</dt>
+							<dd
+								className={cn(
+									"min-w-0 break-words tabular-nums",
+									mono && "break-all font-mono text-xs/5",
+								)}
+							>
+								{value}
+							</dd>
+						</Fragment>
+					))}
 					{content.path && (
 						<>
 							<dt className="text-quiet">Path</dt>
-							<dd className="break-all font-mono text-2xs text-quiet">
+							<dd className="break-all font-mono text-xs text-quiet">
 								{content.path}
 							</dd>
 						</>
@@ -261,7 +298,7 @@ const SCROLL_REST_MAX = 800;
 /** A pointer that arrives within this long of focus put there by script is the pointer of a menu that has just closed. */
 const AFTER_SCRIPT_FOCUS = 700;
 
-/** Where the pointer last was; and where it was when Escape closed a peek, until it has moved on from there. */
+/** Where the pointer last was; and where it was when Escape closed a peek or an anchor came to it, until it has moved on. */
 let pointerAt = { x: Number.NaN, y: Number.NaN };
 let silencedAt: { x: number; y: number } | null = null;
 /** How far the pointer moves before it is a person pointing again (a resting hand moves a pixel or two). */
@@ -290,6 +327,14 @@ function trackInput() {
 
 /** The peek that is open: only one is, and opening another closes it. */
 let openPeek: (() => void) | null = null;
+/** A request arrives: what the person was looking at makes way for it. */
+export const closeOpenPeek = () => openPeek?.();
+
+/** The request that waits for an answer, if one is drawn. */
+const waitingRequest = () =>
+	[
+		...document.querySelectorAll<HTMLElement>('[data-slot="request-card"]'),
+	].find((card) => card.getClientRects().length > 0);
 
 const inside = (x: number, y: number, box: DOMRect, margin = 0) =>
 	x >= box.left - margin &&
@@ -473,12 +518,43 @@ export function PeekCard({
 			below >= height + gap + 8 || below >= at.top
 				? at.bottom + gap
 				: at.top - gap - height;
-		const left = Math.max(8, Math.min(at.left, window.innerWidth - width - 8));
-		box.style.left = `${left}px`;
-		box.style.top = `${Math.max(8, top)}px`;
+		const to = {
+			left: Math.max(8, Math.min(at.left, window.innerWidth - width - 8)),
+			top: Math.max(8, top),
+		};
+		box.style.maxHeight = "";
+		const request = waitingRequest();
+		const asks = request?.getBoundingClientRect();
+		if (
+			request &&
+			asks &&
+			to.left < asks.right &&
+			to.left + width > asks.left &&
+			to.top < asks.bottom &&
+			to.top + height > asks.top
+		) {
+			const beside = [asks.left - gap - width, asks.right + gap].find(
+				(x) => x >= 8 && x + width <= window.innerWidth - 8,
+			);
+			if (beside === undefined) {
+				// No room beside it: over what is above its answers, and no higher than that.
+				const answers = request.querySelector('[role="group"] [data-answer]');
+				const room = (answers ?? request).getBoundingClientRect().top - gap;
+				to.top = Math.max(8, room - height);
+				box.style.maxHeight = `${Math.max(0, room - 8)}px`;
+			} else {
+				to.left = beside;
+				to.top = Math.max(
+					8,
+					Math.min(at.bottom, window.innerHeight - 8) - height,
+				);
+			}
+		}
+		box.style.left = `${to.left}px`;
+		box.style.top = `${to.top}px`;
 		const placed = box.getBoundingClientRect();
-		box.style.left = `${left + (left - placed.left)}px`;
-		box.style.top = `${Math.max(8, top) + (Math.max(8, top) - placed.top)}px`;
+		box.style.left = `${to.left + (to.left - placed.left)}px`;
+		box.style.top = `${to.top + (to.top - placed.top)}px`;
 		box.style.visibility = "visible";
 	}, []);
 	// When it opens and whenever what it shows changes, and when its size changes for any other reason.
@@ -498,7 +574,7 @@ export function PeekCard({
 		// Activating it is asking for it: Escape or a press before does not hold it back.
 		if (by === "activate") dismissed.current = false;
 		if (dismissed.current) return;
-		// Escape closed a peek and the pointer has not moved since: it is not pointing at this one.
+		// The pointer has not moved since Escape closed a peek, or since this anchor came to lie under it: it points at nothing.
 		if (by === "pointer" && silencedAt) return;
 		// The pointer of a menu that has just closed, resting on the anchor: not a person pointing at it.
 		if (
@@ -575,11 +651,20 @@ export function PeekCard({
 					if (event.pointerType === "touch") return;
 					window.clearTimeout(timers.current.close);
 					timers.current.close = undefined;
-					armHover();
+					// The pointer is where it was: the anchor came to it. It points at nothing until it moves.
+					if (event.clientX === pointerAt.x && event.clientY === pointerAt.y)
+						silencedAt = { ...pointerAt };
 				}}
-				// The pointer that arrived while Escape was holding peeks back is pointing again when it moves.
+				// It opens for a pointer that moves on it.
 				onPointerMove={(event: React.PointerEvent) => {
 					if (event.pointerType === "touch" || open || dismissed.current)
+						return;
+					// On its way to an answer the pointer rests on chips.
+					if (
+						waitingRequest()
+							?.closest('[data-slot="conversation"]')
+							?.contains(event.currentTarget)
+					)
 						return;
 					armHover();
 				}}
@@ -648,7 +733,7 @@ export function PeekCard({
 									);
 							}}
 							className={cn(
-								"fixed z-[60] w-[min(340px,calc(100vw-16px))] cursor-auto select-text rounded-lg border border-line-2 bg-ink-2 px-2.5 py-2 shadow-[var(--shadow-pop)] outline-none",
+								"fixed z-[60] w-[min(340px,calc(100vw-16px))] cursor-auto select-text overflow-y-auto floating rounded-xl px-3.5 py-3 shadow-pop outline-none",
 								className,
 							)}
 						>

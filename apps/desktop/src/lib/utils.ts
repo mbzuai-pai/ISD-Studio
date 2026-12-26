@@ -1,10 +1,10 @@
 import { type ClassValue, clsx } from "clsx";
 import { extendTailwindMerge } from "tailwind-merge";
 
-// Teach tailwind-merge the ISD theme, so `cn("text-2xs", "text-quiet")` keeps both (size and colour).
+// Teach tailwind-merge the ISD theme, so `cn("text-xs", "text-quiet")` keeps both (size and colour).
 const twMerge = extendTailwindMerge({
 	extend: {
-		theme: { text: ["2xs"], shadow: ["popover"] },
+		theme: { shadow: ["card", "pop"] },
 	},
 });
 

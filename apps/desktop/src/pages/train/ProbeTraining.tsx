@@ -51,6 +51,7 @@ import {
 	type Params,
 	running,
 } from "@/science";
+import { metricName } from "../compare/model";
 import { ConfusionMatrix, type PredRow } from "./ConfusionMatrix";
 import { extent } from "./chart";
 import { type Epoch, LossChart } from "./LossChart";
@@ -885,14 +886,14 @@ export function ProbeTraining({
 											label={
 												lowerIsBetter.has(k) ? (
 													<>
-														{k.replaceAll("_", " ")}
+														{metricName(k)}
 														<span className="font-normal normal-case tracking-normal">
 															{" "}
 															· lower is better
 														</span>
 													</>
 												) : (
-													k.replaceAll("_", " ")
+													metricName(k)
 												)
 											}
 											value={v == null ? "—" : numberText(v)}

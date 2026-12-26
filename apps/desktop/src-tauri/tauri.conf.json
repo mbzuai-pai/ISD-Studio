@@ -13,10 +13,17 @@
     "windows": [
       {
         "title": "ISD Studio",
-        "width": 900,
-        "height": 640,
-        "minWidth": 560,
-        "minHeight": 480,
+        "width": 1360,
+        "height": 860,
+        "minWidth": 640,
+        "minHeight": 512,
+        "preventOverflow": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 16,
+          "y": 20
+        },
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking --disable-component-update"
       }
     ],
@@ -24,11 +31,13 @@
       "capabilities": [
         {
           "identifier": "workspace",
+          "description": "The main window. Beyond the defaults it may only be dragged by the page: on macOS the title row is part of the page.",
           "windows": [
             "main"
           ],
           "permissions": [
-            "core:default"
+            "core:default",
+            "core:window:allow-start-dragging"
           ]
         }
       ],

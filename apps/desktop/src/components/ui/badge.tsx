@@ -3,7 +3,7 @@ import type * as React from "react";
 import { cn } from "@/lib/utils";
 
 export const badgeVariants = cva(
-	"inline-flex h-5 max-w-full shrink-0 items-center gap-1 whitespace-nowrap rounded-sm px-1.5 text-2xs font-medium [&_svg]:size-3 [&_svg]:shrink-0",
+	"inline-flex h-5 max-w-full shrink-0 items-center gap-1 whitespace-nowrap rounded-sm px-1.5 text-xs font-medium [&_svg]:size-3 [&_svg]:shrink-0",
 	{
 		variants: {
 			variant: {
@@ -11,11 +11,11 @@ export const badgeVariants = cva(
 				neutral: "border border-line bg-ink-3 text-quiet",
 				/** Metadata that should read as a value. */
 				outline: "border border-line-2 text-chalk",
-				/** Selection and active state ("Active", "Current"). Uses the ramp. */
-				brand: "border border-primary/30 bg-primary/12 text-brand-2",
+				/** Selection and active state ("Active", "Current"). Neutral, as every selection is. */
+				brand: "border border-line-2 bg-select-wash text-chalk",
 				success: "border border-success/25 bg-success/10 text-success",
 				warning: "border border-warning/25 bg-warning/10 text-warning",
-				danger: "border border-danger/25 bg-danger/10 text-danger",
+				danger: "border border-danger/25 bg-danger-wash text-danger",
 			},
 			mono: { true: "font-mono font-normal tracking-normal", false: "" },
 		},

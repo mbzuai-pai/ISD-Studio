@@ -130,7 +130,7 @@ const Ruler = memo(function Ruler({
 								x={centre(cell, i)}
 								y={axis.y + 11}
 								textAnchor="middle"
-								className="fill-quiet text-2xs tabular-nums"
+								className="fill-quiet text-xs tabular-nums"
 							>
 								{p}
 							</text>
@@ -172,7 +172,7 @@ const Letters = memo(function Letters({
 					y={y}
 					dominantBaseline="central"
 					textAnchor="middle"
-					className="fill-quiet font-mono text-2xs"
+					className="fill-quiet font-mono text-xs"
 				>
 					{sequence[i]}
 				</text>
@@ -267,7 +267,7 @@ const AttentionLane = memo(function AttentionLane({
 						y={y + h - bar}
 						width={cellWidth(cell, i)}
 						height={bar}
-						fill={missing ? `url(#${pattern})` : "var(--ramp-2)"}
+						fill={missing ? `url(#${pattern})` : "var(--chart-1)"}
 					>
 						<title>
 							{from} to {p}: {missing ? "No value" : v}
@@ -326,7 +326,7 @@ const Arcs = memo(function Arcs({
 					x={PAD + 4}
 					y={y + h / 2}
 					dominantBaseline="central"
-					className="fill-quiet text-2xs"
+					className="fill-quiet text-xs"
 				>
 					No base-pair annotation
 				</text>
@@ -489,7 +489,7 @@ export function Tracks({
 					aria-valuemax={data.positions[n - 1]}
 					aria-valuenow={cursor}
 					aria-valuetext={`Position ${cursor}, ${data.sequence[selected] ?? ""}`}
-					className="min-w-0 flex-1 overflow-x-auto outline-none focus-visible:bg-ink-3/30"
+					className="min-w-0 flex-1 overflow-x-auto focus-inside"
 					onKeyDown={(e) => {
 						if (e.key === "ArrowRight") {
 							e.preventDefault();
@@ -548,7 +548,7 @@ export function Tracks({
 							y={sequence.y + sequence.h / 2}
 							dominantBaseline="central"
 							textAnchor="middle"
-							className="fill-chalk font-mono text-2xs font-semibold"
+							className="fill-chalk font-mono text-xs font-semibold"
 						>
 							{data.sequence[selected]}
 						</text>
@@ -644,7 +644,7 @@ export function Tracks({
 								y={axis.y + 8}
 								dominantBaseline="central"
 								textAnchor="middle"
-								className="fill-ink text-2xs font-semibold tabular-nums"
+								className="fill-ink text-xs font-semibold tabular-nums"
 							>
 								{cursorLabel}
 							</text>

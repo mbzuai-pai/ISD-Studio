@@ -1,0 +1,845 @@
+// The composer (docs/design/design-system.md, sections 4 and 6; docs/design/workspace-interaction.md, section 2): one floating
+// card with the chips that will be sent, the message, and a row with Attach, the preset, the model, Stop while a turn runs, and
+// Send. These are the card and its words and nothing else: what a message is, where it goes and which presets there are come
+// from the host. The message's field is the card's child, so that an editor that holds chips can take the place of the plain one.
+import {
+	ArrowUp,
+	ChevronDown,
+	Paperclip,
+	Plus,
+	Shield,
+	Square,
+	TriangleAlert,
+} from "lucide-react";
+import {
+	type KeyboardEvent,
+	type MouseEvent,
+	type ReactNode,
+	type Ref,
+	type RefObject,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
+import { growingButton } from "@/components/ui/button";
+import {
+	Collapsible,
+	CollapsibleContent,
+	CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { Kbd } from "@/components/ui/kbd";
+import { Tooltip } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { formatShortcut, REQUEST_KEY } from "../shortcuts";
+import type { BeyondLimits } from "./limitsInForce";
+import { DropdownMenu, type MenuEntry, platformKeys } from "./Menu";
+import { type PermissionListProps, PermissionPopover } from "./Permissions";
+
+/** A press on Send or Stop leaves the caret in the field: the person goes on writing. */
+const keepCaret = (event: MouseEvent) => event.preventDefault();
+
+const STOP_KEY = "Mod+.";
+
+/** A round control of the card's last row, 32 px. */
+const round =
+	"grid size-8 shrink-0 place-items-center rounded-full forced-colors:border";
+/** A control with words in the same row. */
+const pill =
+	"inline-flex h-8 min-w-0 items-center gap-1 rounded-full px-2 text-sm text-quiet hover:bg-fill hover:text-chalk";
+
+/** Which keys send a message. The other one starts a new line. `Mod+Enter` always sends. */
+export type SendKey = "Enter" | "Mod+Enter";
+
+/**
+ * Enter sends, Shift+Enter starts a new line, Mod+Enter always sends, and while text is composed with an input method Enter never
+ * does. A field that has used the key (a list that is open on `@`) has prevented its default, and nothing is sent.
+ */
+export function sends(event: KeyboardEvent, sendKey: SendKey): boolean {
+	if (event.key !== "Enter" || event.shiftKey || event.altKey) return false;
+	if (event.defaultPrevented) return false;
+	// 229: the Enter that ends a composition, which WebKit sends after the composition has ended.
+	if (event.nativeEvent.isComposing || event.keyCode === 229) return false;
+	return event.metaKey || event.ctrlKey || sendKey === "Enter";
+}
+
+type Sending = {
+	onSend: () => void;
+	/** Why nothing can be sent now: "Write a message first". Send stays where it is and can be reached; it says so when pressed. */
+	unavailable?: string;
+	/** What sending does now, where it is not the plain thing: "Will be held until this turn ends". */
+	meaning?: string;
+	sendKey?: SendKey;
+};
+
+/** Send as the button and as the key: where nothing can be sent, both say why, beside the field. */
+function useSending({ onSend, unavailable, sendKey = "Enter" }: Sending) {
+	const [told, setTold] = useState<string | null>(null);
+	const send = () => {
+		if (unavailable) setTold(unavailable);
+		else {
+			setTold(null);
+			onSend();
+		}
+	};
+	return {
+		send,
+		/** It is said until the reason has gone. */
+		told: unavailable && told ? unavailable : null,
+		onKeyDown: (event: KeyboardEvent) => {
+			if (!sends(event, sendKey)) return;
+			event.preventDefault();
+			send();
+		},
+	};
+}
+
+function SendButton({
+	send,
+	unavailable,
+	meaning,
+	describedBy,
+	className,
+}: {
+	send: () => void;
+	unavailable?: string;
+	meaning?: string;
+	describedBy: string;
+	className?: string;
+}) {
+	return (
+		<Tooltip
+			content="Send"
+			shortcut={
+				(unavailable || meaning) && (
+					<span className="text-quiet">{unavailable ?? meaning}</span>
+				)
+			}
+			side="top"
+		>
+			<button
+				type="button"
+				data-slot="send"
+				aria-label="Send"
+				aria-disabled={unavailable ? true : undefined}
+				aria-describedby={unavailable || meaning ? describedBy : undefined}
+				onMouseDown={keepCaret}
+				onClick={send}
+				className={cn(
+					round,
+					"bg-primary text-primary-foreground hover:bg-primary-hover active:bg-primary-press",
+					"aria-disabled:cursor-not-allowed aria-disabled:bg-fill-hover aria-disabled:text-quiet forced-colors:aria-disabled:border-[GrayText] forced-colors:aria-disabled:text-[GrayText]",
+					className,
+				)}
+			>
+				<ArrowUp aria-hidden className="size-4" strokeWidth={2.25} />
+			</button>
+		</Tooltip>
+	);
+}
+
+function StopButton({
+	onStop,
+	className,
+}: {
+	onStop: () => void;
+	className?: string;
+}) {
+	return (
+		<Tooltip
+			content="Stop"
+			shortcut={<Kbd>{formatShortcut(STOP_KEY)}</Kbd>}
+			side="top"
+		>
+			<button
+				type="button"
+				data-slot="stop"
+				aria-label="Stop"
+				aria-keyshortcuts={platformKeys(STOP_KEY)}
+				onMouseDown={keepCaret}
+				onClick={onStop}
+				className={cn(
+					round,
+					"bg-fill text-chalk hover:bg-fill-hover",
+					className,
+				)}
+			>
+				<Square aria-hidden className="size-3 fill-current" strokeWidth={0} />
+			</button>
+		</Tooltip>
+	);
+}
+
+export type MessageFieldProps = {
+	value: string;
+	onChange: (value: string) => void;
+	/** The field's name for assistive technology: "Message to Agent 1". */
+	label: string;
+	/** What the field says while it is empty: "Ask about your data… (@ to refer)", "Will be held until this turn ends". */
+	placeholder: string;
+	ref?: Ref<HTMLTextAreaElement>;
+};
+
+/**
+ * The plain message field: two lines, and more as the person writes, up to eight or to what the panel has room for
+ * (`--field-lines`, which the panel sets), then it scrolls. A copy of the text gives the field its height, in every browser.
+ */
+export function MessageField({
+	value,
+	onChange,
+	label,
+	placeholder,
+	ref,
+}: MessageFieldProps) {
+	const text =
+		"col-start-1 row-start-1 min-w-0 whitespace-pre-wrap break-words px-4 pt-3 pb-1 text-base/[21px] low:px-2.5 low:py-1.5";
+	const lines =
+		"max-h-[calc(var(--field-lines,8)*21px+16px)] low:max-h-[calc(min(3,var(--field-lines,3))*21px+12px)]";
+	return (
+		<div className={cn("grid min-h-[58px] overflow-hidden low:min-h-8", lines)}>
+			<div aria-hidden className={cn(text, lines, "invisible overflow-hidden")}>
+				{/* The last line has its height before anything is written on it. */}
+				{`${value}​`}
+			</div>
+			<textarea
+				ref={ref}
+				data-initial-focus
+				data-slot="message-field"
+				rows={1}
+				value={value}
+				onChange={(event) => onChange(event.target.value)}
+				aria-label={label}
+				placeholder={placeholder}
+				className={cn(
+					text,
+					lines,
+					// The card shows that the person is in it.
+					"h-full w-full resize-none overflow-y-auto bg-transparent text-chalk outline-none placeholder:text-quiet",
+					"low:placeholder:text-transparent low:placeholder-shown:overflow-hidden",
+				)}
+			/>
+			{!value && placeholder && (
+				// In one row what an empty field says is one line that ends in an ellipsis. Browsers cut a text area's own hint through
+				// a letter, or through the middle of its second line.
+				<span
+					aria-hidden
+					data-slot="field-hint"
+					className="pointer-events-none col-start-1 row-start-1 hidden truncate px-2.5 py-1.5 text-base/[21px] text-quiet low:block"
+				>
+					{placeholder}
+				</span>
+			)}
+		</div>
+	);
+}
+
+/** Something the composer has to say about the message that is being written: "From the next turn: Ask first". */
+export type ComposerLine = {
+	id: string;
+	text: string;
+	action?: { label: string; onSelect: () => void };
+};
+
+function Lines({ lines }: { lines?: readonly ComposerLine[] }) {
+	if (!lines?.length) return null;
+	return (
+		<ul
+			data-slot="composer-lines"
+			className="grid gap-1 px-4 pt-1 text-sm text-quiet low:order-last low:basis-full low:px-2.5"
+		>
+			{lines.map(({ id, text, action }) => (
+				<li key={id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+					{text}
+					{action && (
+						<button
+							type="button"
+							onClick={action.onSelect}
+							className={growingButton({ size: "sm" })}
+						>
+							{action.label}
+						</button>
+					)}
+				</li>
+			))}
+		</ul>
+	);
+}
+
+/** What gives way beside the limits' name: the word after their number, the row's chevrons, and then the model's name. */
+const NARROWER = [
+	{ short: false, tight: false, alone: false },
+	{ short: true, tight: false, alone: false },
+	{ short: true, tight: true, alone: false },
+	{ short: true, tight: false, alone: true },
+	{ short: true, tight: true, alone: true },
+] as const;
+
+/**
+ * How much the limits' button says: their name always, whole, and how many exceptions there are. It takes the first of `NARROWER`
+ * in which nothing is cut, with `data-tight` and `data-alone` on the row; and says whether the model has left it, for the menu of
+ * "+" holds that then. It is measured before the frame is drawn, and again when the row changes.
+ */
+function useFitting(control: RefObject<HTMLElement | null>) {
+	const [alone, setAlone] = useState(false);
+	const fit = useRef(() => {});
+	fit.current = () => {
+		const el = control.current;
+		const row = el?.parentElement;
+		if (!el || !row) return;
+		const forms = [...el.querySelectorAll<HTMLElement>("[data-form]")];
+		for (const way of NARROWER) {
+			row.toggleAttribute("data-tight", way.tight);
+			row.toggleAttribute("data-alone", way.alone);
+			const shown = forms[way.short ? forms.length - 1 : 0];
+			for (const form of forms)
+				form.toggleAttribute("data-out", form !== shown);
+			if (shown.scrollWidth <= shown.clientWidth) break;
+		}
+		setAlone(row.hasAttribute("data-alone"));
+	};
+	useLayoutEffect(() => fit.current());
+	useEffect(() => {
+		const row = control.current?.parentElement;
+		if (!row) return;
+		const observer = new ResizeObserver(() => fit.current());
+		observer.observe(row);
+		return () => observer.disconnect();
+	}, [control]);
+	return alone;
+}
+
+/** Whether the panel has made the composer one row: how it looks is CSS, and what its menu holds and is called has to be told. */
+function useLow(card: RefObject<HTMLElement | null>, own: boolean) {
+	const [low, setLow] = useState(own);
+	useLayoutEffect(() => {
+		const around = card.current?.parentElement;
+		const look = () => setLow(own || around?.hasAttribute("data-low") === true);
+		look();
+		if (!around) return;
+		const observer = new MutationObserver(look);
+		observer.observe(around, { attributeFilter: ["data-low"] });
+		return () => observer.disconnect();
+	}, [card, own]);
+	return low;
+}
+
+export type ComposerPreset = {
+	/** "Work in this project". */
+	label: string;
+	/** What goes beyond it: "1 exception", "+1", and the sentence that says it (`limitsInForce`). */
+	beyond?: BeyondLimits;
+	/** The session runs with no limits: the button has the warning glyph, as the title row has. */
+	noLimits?: boolean;
+	entries: MenuEntry[];
+	/** What "Permissions of this session…" shows, the menu's last entry. */
+	permissions?: PermissionListProps;
+};
+
+export type ComposerProps = Sending & {
+	/** The card's name for assistive technology: "Message to Agent 1". */
+	label: string;
+	/** The chips that will be sent: a `ContextTray`. */
+	tray?: ReactNode;
+	/** The names of all that goes with the message, as in the strip: a low composer says how many there are. */
+	attached?: readonly string[];
+	/** What there is to say about the message or about the next turn. */
+	lines?: readonly ComposerLine[];
+	/** The message's field. */
+	children: ReactNode;
+	attach: MenuEntry[];
+	preset: ComposerPreset;
+	/** The model, and the runtime's label, which stands at the head of the model's menu. */
+	model: { label: string; runtime: string; entries: MenuEntry[] };
+	/** A turn runs, and this stops it. */
+	onStop?: () => void;
+	/**
+	 * One row, in a low panel: the field, how much goes with the message, "+", the limits, Stop and Send. The chips show while the
+	 * card has focus, and the menu of "+" has the model and the limits as well. Where the card is narrow the limits' name has no
+	 * room in it: there the button stands only while something goes beyond them, and then the controls have a second row.
+	 */
+	low?: boolean;
+	className?: string;
+};
+
+export function Composer({
+	label,
+	tray,
+	attached = [],
+	lines,
+	children,
+	attach,
+	preset,
+	model,
+	onStop,
+	low = false,
+	className,
+	...sending
+}: ComposerProps) {
+	const reasonId = useId();
+	const card = useRef<HTMLDivElement>(null);
+	const { send, told, onKeyDown } = useSending(sending);
+	const { beyond } = preset;
+	/** It has to be in sight: some commands, or all of them, run without limits. */
+	const mustShow = beyond !== undefined || preset.noLimits === true;
+	const PresetGlyph = preset.noLimits ? TriangleAlert : Shield;
+	const presetButton = useRef<HTMLButtonElement>(null);
+	const plus = useRef<HTMLButtonElement>(null);
+	const alone = useFitting(presetButton);
+	const oneRow = useLow(card, low);
+	/** The menu of "+" has what the row has no place for. */
+	const holdsAll = oneRow || alone;
+	const [permissionsOpen, setPermissionsOpen] = useState(false);
+	/** The list opens when the menu that leads to it has gone, and has the focus that the menu would give its button. */
+	const goingOn = useRef(false);
+	const onCloseAutoFocus = (event: Event) => {
+		if (!goingOn.current) return;
+		goingOn.current = false;
+		event.preventDefault();
+		setPermissionsOpen(true);
+	};
+	const limits: MenuEntry[] = [
+		{ type: "heading", id: "h-limits", label: "Limits of this session" },
+		...preset.entries,
+		...(preset.permissions
+			? [
+					{
+						id: "permissions",
+						label: "Permissions of this session…",
+						onSelect: () => {
+							goingOn.current = true;
+						},
+					},
+				]
+			: []),
+	];
+	const models: MenuEntry[] = [
+		{ type: "heading", id: "h-runtime", label: model.runtime },
+		...model.entries,
+	];
+	const all: MenuEntry[] = [
+		{ type: "heading", id: "h-attach", label: "Attach" },
+		...attach,
+		{ type: "separator", id: "s-model" },
+		...models,
+		{ type: "separator", id: "s-limits" },
+		...limits,
+	];
+	const field = () =>
+		card.current?.querySelector<HTMLElement>("[data-initial-focus]");
+	return (
+		// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
+		<div
+			ref={card}
+			role="group"
+			aria-label={label}
+			data-slot="composer"
+			// A press on the card and beside its controls is a press on the message. The card can hold focus, because Safari's engine
+			// gives a button none when it is pressed, and the chips of the low form show while focus is in the card.
+			tabIndex={-1}
+			onMouseDown={(event) => {
+				const at = event.target as HTMLElement;
+				if (
+					!event.currentTarget.contains(at) ||
+					at.closest(
+						'button, a, input, textarea, [contenteditable], [role="group"] [tabindex]',
+					)
+				)
+					return;
+				event.preventDefault();
+				field()?.focus();
+			}}
+			data-low={low || undefined}
+			className={cn(
+				"group/composer @container/composer floating rounded-3xl shadow-card outline-none",
+				// The caret says where the person writes; the card's edge says so from further away.
+				"focus-within:shadow-[0_0_0_1.5px_var(--outline),0_6px_20px_rgb(15_20_30/0.06)] forced-colors:focus-within:outline-2 forced-colors:focus-within:outline-solid",
+				"low:flex low:flex-wrap low:items-end low:pr-1.5 low:pb-1.5",
+				className,
+			)}
+		>
+			{tray && (
+				<div
+					data-slot="composer-tray"
+					className="px-3 pt-2.5 low:hidden low:basis-full low:pb-0.5 low:group-focus-within/composer:block group-data-bare/writes:hidden!"
+				>
+					{tray}
+				</div>
+			)}
+			{/* biome-ignore lint/a11y/noStaticElementInteractions: the keys are the field's, which is inside */}
+			<div
+				data-slot="composer-field"
+				onKeyDown={onKeyDown}
+				className="min-w-0 low:mt-1.5 low:ml-1.5 low:flex-1"
+			>
+				{children}
+			</div>
+			<Lines lines={lines} />
+			<p
+				role="status"
+				className={cn(
+					// Empty it is still there for assistive technology, which has to know it before it says something.
+					"px-4 text-sm text-quiet empty:sr-only low:order-last low:basis-full",
+					told && "pb-1",
+				)}
+			>
+				{told}
+			</p>
+			<span id={reasonId} hidden>
+				{sending.unavailable ?? sending.meaning}
+			</span>
+			<div className="flex items-center gap-0.5 px-2 pt-1 pb-2 low:contents">
+				{attached.length > 0 && (
+					// In one row the chips are not to be seen until the person is in the card: this says that there are some.
+					<AttachedCount
+						attached={attached}
+						onClick={() => field()?.focus()}
+						className={cn(
+							"hidden low:mx-1 low:inline-flex low:group-focus-within/composer:not-focus:hidden",
+							// It ends its row, over Send.
+							mustShow && "low:@max-[560px]/composer:mr-0",
+						)}
+					/>
+				)}
+				{mustShow && (
+					// From here on it is the second row of a card that is low and narrow. This is the room between the two.
+					<span
+						aria-hidden
+						className="hidden h-1 basis-full low:@max-[560px]/composer:block"
+					/>
+				)}
+				<DropdownMenu
+					entries={holdsAll ? all : attach}
+					label={holdsAll ? ALL : "Attach"}
+					side="top"
+					onCloseAutoFocus={onCloseAutoFocus}
+				>
+					<Tooltip content={holdsAll ? ALL : "Attach"} side="top">
+						<button
+							ref={plus}
+							type="button"
+							data-slot="attach"
+							aria-label={holdsAll ? ALL : "Attach"}
+							className={cn(
+								round,
+								"text-quiet hover:bg-fill hover:text-chalk aria-expanded:bg-fill",
+							)}
+						>
+							<Plus aria-hidden className="size-4" />
+						</button>
+					</Tooltip>
+				</DropdownMenu>
+				<DropdownMenu
+					entries={limits}
+					label="Limits of this session"
+					side="top"
+					onCloseAutoFocus={onCloseAutoFocus}
+				>
+					<Tooltip
+						content={beyond && `${preset.label}. ${beyond.says}`}
+						side="top"
+						// Their name alone is whole on the button.
+						when={() => beyond !== undefined}
+					>
+						<button
+							ref={presetButton}
+							type="button"
+							// "No limits" in the title row leads here.
+							data-agent-spot="preset"
+							data-slot="preset"
+							aria-label={`Limits: ${[preset.label, beyond?.words].filter(Boolean).join(" · ")}`}
+							aria-describedby={beyond && `${reasonId}-limits`}
+							className={cn(
+								pill,
+								preset.noLimits && "font-medium text-warning",
+								"low:shrink-0",
+								// The menu of "+" has them.
+								!mustShow && "low:@max-[560px]/composer:hidden",
+							)}
+						>
+							<PresetGlyph aria-hidden className="size-4 shrink-0" />
+							{beyond ? (
+								<>
+									<span data-form className={cn(form, "low:hidden!")}>
+										{preset.label} · {beyond.words}
+									</span>
+									<span data-form className={cn(form, "low:inline!")}>
+										{preset.label} {beyond.short}
+									</span>
+								</>
+							) : (
+								<span data-form className={form}>
+									{preset.label}
+								</span>
+							)}
+							<ChevronDown
+								aria-hidden
+								className="size-3 shrink-0 low:hidden in-data-tight:hidden"
+							/>
+						</button>
+					</Tooltip>
+				</DropdownMenu>
+				{preset.permissions && (
+					<PermissionPopover
+						{...preset.permissions}
+						open={permissionsOpen}
+						onOpenChange={setPermissionsOpen}
+						anchor={() =>
+							[presetButton.current, plus.current].find(
+								(el) => el !== null && el.getClientRects().length > 0,
+							) ?? null
+						}
+					/>
+				)}
+				{beyond && (
+					<span id={`${reasonId}-limits`} hidden>
+						{preset.label}. {beyond.says}
+					</span>
+				)}
+				<span
+					className={cn(
+						"flex-1 low:hidden",
+						mustShow && "low:@max-[560px]/composer:block",
+					)}
+				/>
+				<DropdownMenu entries={models} label="Model" side="top" align="end">
+					<button
+						type="button"
+						data-slot="model"
+						aria-label={`Model: ${model.label}, ${model.runtime}`}
+						className={cn(pill, "shrink-0 low:hidden in-data-alone:hidden")}
+					>
+						{model.label}
+						<ChevronDown aria-hidden className="size-3 in-data-tight:hidden" />
+					</button>
+				</DropdownMenu>
+				{onStop && <StopButton onStop={onStop} className="ml-0.5" />}
+				<SendButton
+					send={send}
+					unavailable={sending.unavailable}
+					meaning={sending.meaning}
+					describedBy={reasonId}
+					className="ml-0.5"
+				/>
+			</div>
+		</div>
+	);
+}
+
+/** One of the forms of the limits' name, of which one shows. */
+const form = "min-w-0 overflow-hidden whitespace-nowrap data-out:hidden";
+
+/** The menu of "+" where it holds all, by what that is. */
+const ALL = "Attach, model and limits";
+
+/** How much goes with the message, where its chips are not to be seen; the names are for assistive technology. */
+function AttachedCount({
+	attached,
+	onClick,
+	className,
+}: {
+	attached: readonly string[];
+	onClick: () => void;
+	className?: string;
+}) {
+	const count = `${attached.length} attached`;
+	return (
+		<button
+			type="button"
+			data-slot="attached-count"
+			onClick={onClick}
+			aria-label={
+				attached.length > 0
+					? `${count}: ${attached.join(", ")}. Show them`
+					: `${count}. Show the message`
+			}
+			className={cn(
+				"inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-fill px-2.5 text-sm text-chalk hover:bg-fill-hover forced-colors:border",
+				className,
+			)}
+		>
+			<Paperclip
+				aria-hidden
+				className="size-3.5 text-word-2 forced-colors:text-[color:CanvasText]"
+			/>
+			{count}
+		</button>
+	);
+}
+
+export type ComposerStripProps = Sending & {
+	label: string;
+	/** The names of all that goes with the message, "Your view" first: "RNA-001 Stem 3". */
+	attached: readonly string[];
+	/** A selection was just added: the count says so beside itself. */
+	added?: boolean;
+	/** Opens the agent panel, where they are. */
+	onAttached: () => void;
+	/** The message's field. */
+	children: ReactNode;
+	/** While a turn runs: its live line, and Stop. */
+	live?: ReactNode;
+	onStop?: () => void;
+	/** "1 request waiting": Show opens the agent panel at it. */
+	waiting?: string;
+	onShow?: () => void;
+	/** What has to be read before the first message: a `FirstMessageNotice`. */
+	notice?: ReactNode;
+	/** What there is to say about the message or about the next turn. */
+	lines?: readonly ComposerLine[];
+	className?: string;
+};
+
+/** The composer in one row, at the canvas's foot, where one main region shows at a time. It is the same message as in the panel. */
+export function ComposerStrip({
+	label,
+	attached,
+	added = false,
+	onAttached,
+	children,
+	live,
+	onStop,
+	waiting,
+	onShow,
+	notice,
+	lines,
+	className,
+	...sending
+}: ComposerStripProps) {
+	const reasonId = useId();
+	const { send, told, onKeyDown } = useSending(sending);
+	return (
+		// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
+		<div
+			role="group"
+			aria-label={label}
+			data-slot="composer-one-row"
+			className={cn("grid gap-1.5", className)}
+		>
+			{notice}
+			{(live || waiting) && (
+				<div className="flex min-h-7 items-center gap-2 pl-1 text-sm">
+					<div className="min-w-0 flex-1">
+						{waiting ? <span className="text-agent">{waiting}</span> : live}
+					</div>
+					{waiting && onShow && (
+						<Tooltip
+							content="Go to the request"
+							shortcut={<Kbd>{formatShortcut(REQUEST_KEY)}</Kbd>}
+						>
+							<button
+								type="button"
+								// `F6` stops here before it stops at the field.
+								data-shows-request
+								aria-keyshortcuts={platformKeys(REQUEST_KEY)}
+								onClick={onShow}
+								// Its word ends on the inset that the line starts on.
+								className={cn(growingButton({ size: "sm" }), "-mr-1.5")}
+							>
+								Show
+							</button>
+						</Tooltip>
+					)}
+				</div>
+			)}
+			<div
+				data-low
+				className="group/composer floating flex items-end rounded-[22px] p-1.5 shadow-card focus-within:shadow-[0_0_0_1.5px_var(--outline)] forced-colors:focus-within:outline-2"
+			>
+				<AttachedCount attached={attached} onClick={onAttached} />
+				{added && (
+					<span className="self-center pl-2 text-sm text-quiet">Added</span>
+				)}
+				{/* biome-ignore lint/a11y/noStaticElementInteractions: the keys are the field's, which is inside */}
+				<div onKeyDown={onKeyDown} className="min-w-0 flex-1">
+					{children}
+				</div>
+				{onStop && <StopButton onStop={onStop} className="ml-0.5" />}
+				<SendButton
+					send={send}
+					unavailable={sending.unavailable}
+					meaning={sending.meaning}
+					describedBy={reasonId}
+					className="ml-0.5"
+				/>
+			</div>
+			<Lines lines={lines} />
+			<p role="status" className="px-4 text-sm text-quiet empty:sr-only">
+				{told}
+			</p>
+			<span id={reasonId} hidden>
+				{sending.unavailable ?? sending.meaning}
+			</span>
+		</div>
+	);
+}
+
+export type FirstMessageNoticeProps = {
+	/** Where the message goes, and on which credential: one sentence. */
+	where: string;
+	/** What the agent may do without asking: the preset's short line. */
+	may: string;
+	/** The strings of the preset and of the network setting, in full. Where they only repeat `may` there is nothing to open. */
+	all: readonly string[];
+	/** While the preset is No limits they stand open. */
+	startsOpen?: boolean;
+	/** The person's own settings of the runtime, when it loaded any; `onShow` opens the list. */
+	own?: { text: string; onShow: () => void };
+	className?: string;
+};
+
+/** Before the first message to a runtime: where it goes, and what the agent may do without asking. */
+export function FirstMessageNotice({
+	where,
+	may,
+	all,
+	startsOpen = false,
+	own,
+	className,
+}: FirstMessageNoticeProps) {
+	const more = all.filter((text) => text !== may);
+	return (
+		<section
+			aria-label="Before your first message"
+			data-slot="first-message-notice"
+			className={cn(
+				"rounded-[14px] bg-ink px-3.5 py-3 text-sm text-quiet forced-colors:border",
+				className,
+			)}
+		>
+			<p>
+				<strong className="font-medium text-chalk">{where}</strong> {may}
+			</p>
+			{own && (
+				<p className="mt-1">
+					{own.text}{" "}
+					<button
+						type="button"
+						onClick={own.onShow}
+						className={cn(growingButton({ size: "sm" }), "ml-0.5")}
+					>
+						Show
+					</button>
+				</p>
+			)}
+			{more.length > 0 && (
+				<Collapsible defaultOpen={startsOpen}>
+					<CollapsibleTrigger className="group -mx-1.5 mt-1 inline-flex min-h-(--target-min) items-center gap-1.5 rounded-sm px-1.5 hover:text-chalk">
+						All it can do without asking
+						<ChevronDown
+							aria-hidden
+							className="size-3 transition-transform group-data-[state=open]:rotate-180"
+						/>
+					</CollapsibleTrigger>
+					<CollapsibleContent>
+						{more.map((text) => (
+							<p key={text} className="pt-1.5 text-chalk">
+								{text}
+							</p>
+						))}
+					</CollapsibleContent>
+				</Collapsible>
+			)}
+		</section>
+	);
+}

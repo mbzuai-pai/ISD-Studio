@@ -1,7 +1,6 @@
 // Views and who registers them. A region of the shell is a host: it is offered only when something has registered a view
-// for it (the shell's decision on the brief, "no empty panel ships"). The sidebar's views are switched from the rail, the
-// dock's are its tabs, and the inspector and the agent panel each hold one.
-import type { LucideIcon } from "lucide-react";
+// for it (the shell's decision on the brief, "no empty panel ships"). The sidebar's views are its sections, one under the
+// other; the lower panel's are its tabs; the inspector and the agent panel each hold one.
 import { type ReactNode, useSyncExternalStore } from "react";
 import type { MenuEntry } from "@/design-system/components";
 
@@ -11,18 +10,18 @@ export type View = {
 	/** Stable and unique within its region. */
 	id: string;
 	region: ViewRegion;
-	/** The name the person reads: on the rail, on the dock's tab, in the region's header, in its landmark. */
+	/** The name the person reads: on the section's heading, on the lower panel's tab, in the region's header. */
 	title: string;
-	/** A sidebar view is a button on the rail and needs a glyph. */
-	icon?: LucideIcon;
+	/** What stands in the region's header in place of the title: the session's name, which opens the list of sessions. */
+	head?: () => ReactNode;
 	/** Where it sits among the others of its region, from the first. */
 	order?: number;
+	/** A section of the sidebar that is folded until the person unfolds it. */
+	startsFolded?: boolean;
 	/**
-	 * The person opens it to type: whenever it is opened the cursor goes into its field, which it marks `data-initial-focus`.
-	 * (The agent panel's view marks its message field, and a view of the dock what is typed in there, if there is such a thing.)
+	 * What it adds to the region's one menu, before the Resize group: a header never has a second "···". A section of the sidebar
+	 * has it on its own heading ("Data menu").
 	 */
-	startsInField?: boolean;
-	/** What it adds to the region's one menu, before the Resize group. A header never has a second "···". */
 	menu?: readonly MenuEntry[];
 	render: () => ReactNode;
 };

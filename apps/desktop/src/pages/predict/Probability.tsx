@@ -2,8 +2,8 @@ import { cn } from "@/lib/utils";
 import { probabilityText } from "@/prediction";
 
 /**
- * A probability as a horizontal bar. Like the kit's Progress, the fill reveals the ramp, so a likelier value reaches
- * deeper into it. Decorative: the number beside it carries the value.
+ * A probability as a horizontal bar. Like the kit's Progress, the fill reveals the heat scale, so a likelier value
+ * reaches further into it. Decorative: the number beside it carries the value.
  */
 export function Meter({
 	value,
@@ -23,7 +23,7 @@ export function Meter({
 			)}
 		>
 			<span
-				className="absolute inset-0 bg-ramp"
+				className="absolute inset-0 bg-heat"
 				style={{
 					clipPath: `inset(0 ${100 - fraction * 100}% 0 0 round 999px)`,
 				}}
@@ -45,7 +45,7 @@ export function ProbabilityValue({ value }: { value: number }) {
 }
 
 const head =
-	"h-8 border-b border-line px-2 align-middle text-2xs font-medium uppercase tracking-[0.06em] text-quiet first:pl-0 last:pr-0";
+	"h-8 border-b border-line px-2 align-middle text-sm font-normal text-quiet first:pl-0 last:pr-0";
 const cell =
 	"h-8 border-b border-line/70 px-2 align-middle first:pl-0 last:pr-0 group-last/row:border-b-0";
 
