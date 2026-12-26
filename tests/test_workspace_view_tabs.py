@@ -1,5 +1,8 @@
 """Opening and closing tabs (ADR 0003, section 5; ADR 0012)."""
 
+import logging
+import random
+import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -8,6 +11,7 @@ import pytest
 from test_workspace_commands import Gate, count, no_hazard
 from test_workspace_gate import Settings
 
+from isd_studio import changes_api
 from isd_studio.workspace.commands import Commands, Reply
 from isd_studio.workspace.content import Content
 from isd_studio.workspace.gate import policy_gate
@@ -431,3 +435,136 @@ def test_the_permission_policy_lets_every_opener_in(lab: Lab) -> None:
     settings.preset = None  # a session that Studio does not know
     assert refused(lab.open(ONE, "r1"))[0] == "denied"
     assert lab.stored() == []
+
+
+# Random play ------------------------------------------------------------------------
+
+_NAMES = ["d", *(f"r{n}" for n in range(1, 12)), "r99"]
+_Act = tuple[str, str, str | None]  # an operation, a resource and a viewer
+
+
+def _any_act(rng: random.Random) -> _Act:
+    if rng.random() < 0.6:
+        return "open", rng.choice(_NAMES), rng.choice([None, None, "table", "figure"])
+    return "close", rng.choice(_NAMES), None
+
+
+def _play(lab: Lab, actor: Actor, act: _Act) -> Reply:
+    op, name, viewer = act
+    if op == "close":
+        return lab.close(actor, name)
+    return lab.open(actor, name, viewer)
+
+
+def _without_project(lab: Lab, text: str) -> str:
+    return text.replace(lab.project.uuid, "P")
+
+
+def _state_of_one(lab: Lab) -> str:
+    """All that ``ONE``, without the view, is sent of the state, order and all, but for
+    what names the project's log."""
+    now = lab.project.store.snapshot()
+    whole = workspace_state(now.lineage, now.rev, now.state_rev, now.state)
+    seen = visible(whole, ONE, False)
+    text = seen.model_dump_json(exclude={"lineage", "state_rev", "rev"})
+    return _without_project(lab, text)
+
+
+def _answered(lab: Lab, act: _Act) -> tuple[str, int, str]:
+    """What ``ONE`` is answered, how far the counter rose, and what it is sent then."""
+    before = lab.counter
+    result = _play(lab, ONE, act).result
+    said = result.model_dump_json(exclude={"command"})
+    return _without_project(lab, said), lab.counter - before, _state_of_one(lab)
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_random_acts_of_others_tell_a_session_without_view_nothing(
+    projects: Projects, seed: int
+) -> None:
+    """ADR 0012, points 2 and 3. One session does the same in two projects. In one of
+    them the person, another session and ``local`` act in between, at random: what the
+    session is answered and sent is the same in both, and its stream says nothing of what
+    the others did."""
+    rng = random.Random(seed)
+    quiet, busy = Lab(projects, "Quiet"), Lab(projects, "Busy")
+    follows = changes_api._Follows(changes_api.Reader(ONE), None)
+
+    def stream() -> object:
+        """What the stream of ``ONE`` delivers of the state now."""
+        nonlocal follows
+        page, then = changes_api._page(
+            projects, busy.project, None, busy.project.store.lineage, follows
+        )
+        assert then is not None
+        follows = then
+        return page.state
+
+    stream()
+    others = [PERSON, PERSON, PERSON, TWO, LOCAL]
+    for step in range(60):
+        for _ in range(rng.randrange(4)):
+            before = _state_of_one(busy)
+            _play(busy, rng.choice(others), _any_act(rng))
+            assert _state_of_one(busy) == before, (seed, step)
+            assert stream() is None, (seed, step)
+        if step == 30:  # the other session ends
+            busy.ended.add("s2")
+            others = [PERSON, PERSON, PERSON, LOCAL]
+        before = _state_of_one(busy)
+        act = _any_act(rng)
+        assert _answered(quiet, act) == _answered(busy, act), (seed, step, act)
+        assert (stream() is None) == (_state_of_one(busy) == before), (seed, step)
+
+
+def _tables(project: Project) -> dict[str, int]:
+    """How many rows each table of the store holds, but the state's and the counters'."""
+    db = sqlite3.connect(project.folder / ".isd" / "studio.sqlite3")
+    try:
+        names = db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        return {
+            name: db.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0]
+            for (name,) in names.fetchall()
+            if name not in ("state", "meta")
+        }
+    finally:
+        db.close()
+
+
+def _holding(folder: Path) -> list[str]:
+    """The files under ``folder`` that hold a reference to a record."""
+    return [
+        file.name
+        for file in folder.rglob("*")
+        if file.is_file() and b"/record/r" in file.read_bytes()
+    ]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_nothing_keeps_an_open_or_a_close(
+    projects: Projects, caplog: pytest.LogCaptureFixture, seed: int
+) -> None:
+    """ADR 0012, point 7: no row, revision or log of the service holds one. After every
+    tab is closed and the project with it, no file holds what was open."""
+    caplog.set_level(logging.DEBUG)
+    rng = random.Random(seed)
+    lab = Lab(projects)
+    lab.sighted.add("s1")
+    rows = _tables(lab.project)
+    for _ in range(150):
+        _play(lab, rng.choice([PERSON, ONE, TWO, LOCAL]), _any_act(rng))
+    assert _tables(lab.project) == rows  # no command, revision or anything else
+    done(lab.open(PERSON, "r1"))
+    assert _holding(lab.project.folder)  # the search sees what is kept
+    for actor in (ONE, TWO, LOCAL, PERSON):
+        for name in _NAMES:
+            lab.close(actor, name)
+    assert lab.stored() == []
+    assert not [
+        record
+        for record in caplog.records
+        if "/record/" in record.getMessage() or "workspace." in record.getMessage()
+    ]
+    folder = lab.project.folder
+    projects.close()
+    assert _holding(folder) == []
