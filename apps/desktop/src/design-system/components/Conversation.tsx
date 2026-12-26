@@ -164,11 +164,20 @@ export function Conversation({
 	/** "Latest": while it has focus it stays, and nothing scrolls. */
 	const latestButton = useRef<HTMLButtonElement>(null);
 	/** What is read: it keeps its place. If it goes, because its group folds, the group's line comes into view instead. */
-	const kept = useRef<{ el: Element; top: number; group: Element | null }>(
-		null,
-	);
+	const kept = useRef<{
+		el: Element;
+		top: number;
+		group: Element | null;
+		/** What scrolled then, and how far it was. */
+		within: Element | null;
+		scrolled: number;
+	}>(null);
 	/** Where the panel itself scrolled to: its own scrolling is not the person's, and says nothing about what they read. */
 	const own = useRef<number | null>(null);
+	/** Where the end was when the turns last stood at it or were scrolled. */
+	const end = useRef<number | null>(null);
+	/** Where a scroll of the person's has got to that is still close to the end. */
+	const leaving = useRef<number | null>(null);
 	const [behind, setBehind] = useState<{ since: number } | null>(null);
 	const latest = useRef(count);
 	latest.current = count;
@@ -187,9 +196,15 @@ export function Conversation({
 	const follow = useCallback(() => {
 		const el = scroller();
 		if (!el || !following.current) return;
+		// The end is where it was, and the person has begun to scroll away from it: they are not brought back.
+		if (leaving.current !== null && newest() === end.current) {
+			if (el.scrollTop !== leaving.current) el.scrollTop = leaving.current;
+			return;
+		}
 		el.scrollTop = Math.max(el.scrollTop, newest());
 		// What grows before the browser tells of it (a row with "More" comes) is not the person going away from the end.
 		own.current = el.scrollTop;
+		end.current = newest();
 	}, [scroller, newest]);
 	const keep = useCallback(() => {
 		const el = scroller();
@@ -202,9 +217,35 @@ export function Conversation({
 					el: first,
 					top: first.getBoundingClientRect().top - at,
 					group: first.closest(GROUP),
+					within: el,
+					scrolled: el?.scrollTop ?? 0,
 				}
 			: null;
 	}, [scroller]);
+	/**
+	 * The person may have scrolled since, and the browser not have told of it yet: it moves the turns first and sends the event
+	 * after. What they read has gone with their scroll. Taken for a change above it, it would be put back, and an animated scroll
+	 * would end that much short. Asked before anything is measured, because measuring moves the turns too.
+	 */
+	const goWithTheirScroll = useCallback(() => {
+		const el = scroller();
+		const was = kept.current;
+		leaving.current = null;
+		if (!el) return;
+		if (following.current) {
+			const now = el.scrollTop;
+			const isOwn = own.current !== null && Math.abs(now - own.current) < 1;
+			if (!isOwn && newest() === end.current) leaving.current = now;
+			return;
+		}
+		if (!was || was.within !== el) return;
+		const by = el.scrollTop - was.scrolled;
+		// Where there is less to scroll than before, the browser has brought it to the end: that is not theirs.
+		if (Math.abs(by) < 1 || (by < 0 && newest() - el.scrollTop < 1)) return;
+		own.current = null;
+		was.top -= by;
+		was.scrolled = el.scrollTop;
+	}, [scroller, newest]);
 	/** After something changed its height: go on with the newest, or keep what is being read where it is. */
 	const settle = useCallback(() => {
 		const el = scroller();
@@ -231,6 +272,7 @@ export function Conversation({
 			keep();
 		}
 		own.current = el.scrollTop;
+		if (kept.current) kept.current.scrolled = el.scrollTop;
 	}, [scroller, follow, keep]);
 
 	/** Try each way in its order, and stay with the first that fits. */
@@ -238,6 +280,7 @@ export function Conversation({
 		const panel = root.current;
 		const write = writes.current;
 		if (!panel || !write || panel.clientHeight === 0) return;
+		goWithTheirScroll();
 		const card = asks.current;
 		const least = card ? TURNS.withRequest : TURNS.alone;
 		const height = (el: Element | null | undefined) =>
@@ -344,7 +387,7 @@ export function Conversation({
 			String(Math.max(form.fewest, Math.min(LINE.most, lines))),
 		);
 		settle();
-	}, [short, settle]);
+	}, [short, settle, goWithTheirScroll]);
 
 	// After every change that comes from the host, before it is drawn.
 	useLayoutEffect(fit);
@@ -383,11 +426,12 @@ export function Conversation({
 		if (own.current !== null && Math.abs(el.scrollTop - own.current) < 1)
 			return;
 		own.current = null;
-		const end = newest() - el.scrollTop <= AT_END;
-		if (end && !held.current) {
+		end.current = newest();
+		const isAtEnd = end.current - el.scrollTop <= AT_END;
+		if (isAtEnd && !held.current) {
 			following.current = true;
 			setBehind(null);
-		} else if (!end && following.current) {
+		} else if (!isAtEnd && following.current) {
 			following.current = false;
 			setBehind({ since: latest.current });
 		}
@@ -424,6 +468,7 @@ export function Conversation({
 		});
 		held.current = false;
 		following.current = true;
+		end.current = null;
 		setBehind(null);
 	};
 	const added = behind ? count - behind.since : 0;
