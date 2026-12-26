@@ -359,6 +359,13 @@ SENTENCES: Final[dict[str, str]] = {
     "Nothing was changed.",
     "question_expired": "Studio was restarted before this was approved, so it was not done. "
     "Nothing was changed. Ask again if you still want it.",
+    "question_void": "The session that asked has ended, or its turn was stopped, before "
+    "this was approved, so it was not done. Nothing was changed. Ask again if you still "
+    "want it.",
+    "question_outdated": "What this would change is no longer what the person was asked "
+    "about, so it was not done. Nothing was changed. Ask again if you still want it.",
+    "person_denied": "The person did not approve this, so it was not done. Nothing was "
+    "changed.",
 }
 
 TO_ALLOW: Final[dict[str, str | None]] = {

@@ -179,6 +179,22 @@ def test_another_sessions_command_answers_as_if_it_were_not_there(
     assert answer("POST", path, theirs, json=sent) == used
 
 
+def test_only_the_desktop_answers_a_waiting_command(studio: Studio) -> None:
+    client = TestClient(studio.app)
+    studio.record("s1", studio.uuid, preset="ask")
+    token = studio.token()
+    path = f"/workspace/projects/{studio.uuid}/commands"
+    sent = body(studio.dataset)
+    assert asked(client, "POST", path, token, json=sent)[0] == 202
+    decision = f"{path}/{sent['id']}/decision"
+    yes = {"allow": True}
+    assert asked(client, "POST", decision, token, json=yes) == REFUSAL
+    assert asked(client, "POST", decision, SERVICE, json=yes)[0] == 403
+    status, said, _ = asked(client, "POST", decision, DESKTOP, json=yes)
+    assert (status, said["status"]) == (200, "applied"), said
+    assert asked(client, "GET", f"{path}/{sent['id']}", token)[1]["status"] == "applied"
+
+
 def test_another_projects_token_is_refused_like_an_unknown_one(studio: Studio) -> None:
     client = TestClient(studio.app)
     theirs = studio.token("s2")
@@ -321,9 +337,9 @@ def test_every_route_of_a_project_is_listed_for_tokens_in_one_place() -> None:
     served = {
         route for router in version_2_routers() for route in routes(router.routes)
     }
-    assert served <= listed
+    assert served <= listed | CLOSED
     # and the policy gate has a row for each, under the same name
-    assert set(v1.PROJECT_ROUTES) | v1.BY_THE_COMMAND == listed
+    assert set(v1.PROJECT_ROUTES) | v1.BY_THE_COMMAND == listed | (served & CLOSED)
     assert not set(v1.PROJECT_ROUTES) & v1.BY_THE_COMMAND
     assert all("{project}" in path or path == "/session" for _, path in listed)
 
@@ -361,6 +377,8 @@ CLOSED = frozenset(
         ("POST", "/workspace/projects/{project_id}/datasets"),
         ("GET", "/workspace/projects/{project_id}/datasets/{dataset_id}/records"),
         ("POST", "/workspace/projects/{project_id}/experiments"),
+        # the person's answer to a command that waits
+        ("POST", "/workspace/projects/{project}/commands/{command_id}/decision"),
     }
 )
 

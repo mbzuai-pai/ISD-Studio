@@ -65,6 +65,10 @@ ROUTES: dict[tuple[str, str], str] = {
 PROJECT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/session"): "workspace.get",
     ("GET", "/workspace/projects/{project}/commands/{command_id}"): "workspace.get",
+    (
+        "POST",
+        "/workspace/projects/{project}/commands/{command_id}/decision",
+    ): "approvals.decide",
     ("GET", "/workspace/projects/{project}/changes"): "workspace.changes",
     ("GET", "/workspace/projects/{project}/state"): "workspace.state",
     ("GET", "/workspace/projects/{project}/events"): "workspace.changes",

@@ -6,6 +6,7 @@ import {
 	agentWords,
 	firstLine,
 } from "../src/design-system/components/AgentText";
+import { hold } from "./clock";
 import {
 	actAs,
 	DEV,
@@ -78,14 +79,6 @@ const live = (page: Page) =>
 	expect(card(page)).not.toHaveAttribute("data-settling", { timeout: 5000 });
 const waits = (page: Page) =>
 	expect(card(page)).toHaveAttribute("data-settling");
-/**
- * The page's clock stands still from here on, and goes only as far as it is told. Where the page stalls for longer than these 100 ms
- * the moment is over and Playwright refuses, but the clock stands by then, and the next try holds.
- */
-const hold = (page: Page) =>
-	expect(async () =>
-		page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100),
-	).toPass();
 const isWaiting = async (page: Page) =>
 	(await card(page).getAttribute("data-settling")) !== null;
 /** How long the answers go on waiting, in the page's own milliseconds, to the next 50. */
@@ -2352,7 +2345,7 @@ test.describe("under the answers there is one place for words, always there", ()
 		await page.clock.install();
 		await openShell(page, { ...WIDE, requests: 2 });
 		await live(page);
-		await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+		await hold(page);
 		await card(page).getByRole("button", { name: "Next request" }).click();
 		await answer(page, "Allow once").hover();
 		await page.clock.runFor(700);
