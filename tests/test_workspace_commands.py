@@ -314,10 +314,12 @@ def test_a_command_whose_process_died_is_applied_once_when_it_is_sent_again(
     sent, before, folder = command(project), count(project), project.folder
     projects.close()
     arguments = [str(tmp_path / "data"), str(folder), sent.model_dump_json(), when]
+    # the tests' folder first, and then what this process was given to import from
+    paths = [str(Path(__file__).parent), os.environ.get("PYTHONPATH", "")]
     child = subprocess.run(
         [sys.executable, "-c", _CHILD, *arguments],
         check=False,
-        env={**os.environ, "PYTHONPATH": str(Path(__file__).parent)},
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, paths))},
         timeout=60,
     )
     assert child.returncode == 17
