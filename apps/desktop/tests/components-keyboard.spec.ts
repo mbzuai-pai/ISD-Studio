@@ -3084,6 +3084,8 @@ test.describe("loading keeps its room", () => {
 		await page.clock.install();
 		await openGallery(page);
 		await hold(page);
+		// On a fast machine the page is younger than 200 ms here, and what loads there has no skeleton yet.
+		await page.clock.runFor(1000);
 	};
 	const pulses = (what: Locator) => what.locator(".animate-pulse");
 	/** Some time after the skeleton came. A transition runs by the browser's own clock, which nothing holds. */

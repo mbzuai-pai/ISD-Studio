@@ -370,6 +370,11 @@ test.describe("in the shell", () => {
 			// Longer than it takes to show the name where a pointer rests.
 			await page.waitForTimeout(400);
 			await expect(tip(page)).toHaveCount(0);
+			if (act === "Escape") return;
+			// Who pressed the button knows it, and a hand is never quite still.
+			await page.mouse.move(x - 2, y + 1, { steps: 3 });
+			await page.waitForTimeout(500);
+			await expect(tip(page)).toHaveCount(0);
 		});
 
 	for (const act of ["a press", "Escape"])
@@ -399,6 +404,45 @@ test.describe("in the shell", () => {
 			await rest(page, toggle(page, "dock"));
 			await expect(tip(page)).toContainText("Terminal, Jobs, History");
 		});
+
+	test("a button that a shortcut brought to a pointer at rest shows its name when the hand moves a little, whatever was typed meanwhile", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		const close = page.getByRole("button", { name: "Close lower panel" });
+		if (!(await close.isVisible())) await page.keyboard.press(`${MOD}+J`);
+		const b = await close.boundingBox();
+		if (!b) throw new Error("the button is not drawn");
+		const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(close).toBeHidden();
+		await page.mouse.move(x, y, { steps: 5 });
+		await page.keyboard.press(`${MOD}+J`);
+		await expect(close).toBeVisible();
+		// Until the browser has told the page what is under the pointer now.
+		await expect
+			.poll(() => close.evaluate((el) => el.matches(":hover")))
+			.toBe(true);
+		await page.keyboard.type("a longer line");
+		await expect(tip(page)).toHaveCount(0);
+		await page.mouse.move(x - 2, y + 1, { steps: 3 });
+		await expect(tip(page)).toContainText("Close lower panel");
+	});
+
+	test("a toggle that the pointer was flicked to while the person typed shows its name when the hand moves a little", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 860 });
+		await rest(page, toggle(page, "agent"));
+		const b = await toggle(page, "dock").boundingBox();
+		if (!b) throw new Error("the toggle is not drawn");
+		const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+		await page.mouse.move(x, y);
+		await page.mouse.move(x + 1, y);
+		await page.keyboard.type("a longer line", { delay: 20 });
+		await page.mouse.move(x - 2, y + 1, { steps: 3 });
+		await expect(tip(page)).toContainText("Terminal, Jobs, History");
+	});
 
 	for (const { width, height } of FIVE_WINDOWS)
 		test(`at ${width} × ${height}, a tooltip keeps 8 px from the window's edge`, async ({
