@@ -181,7 +181,7 @@ def test_nothing_new_is_an_empty_answer_and_no_wait_unless_asked(
     commit(lab, 2)
     with TestClient(application(projects)) as asked:
         started = time.monotonic()
-        body = asked.get(changes(lab.project_id, 2)).json()
+        body = asked.get(changes(lab.project_id, 2, lineage=lab.store.lineage)).json()
         assert time.monotonic() - started < SOON
     assert body == {
         "protocol": 1,
@@ -201,7 +201,8 @@ def test_a_long_log_comes_in_pages(
     with TestClient(application(projects)) as asked:
         after = 0
         for _ in range(3):
-            body = asked.get(changes(lab.project_id, after)).json()
+            query = changes(lab.project_id, after, lineage=lab.store.lineage)
+            body = asked.get(query).json()
             assert body["rev"] == 7 and len(body["revisions"]) <= 3
             seen += revisions(body)
             after = seen[-1]
@@ -228,7 +229,7 @@ def test_a_place_the_log_does_not_have_is_answered_with_reset_at_once(
     assert (body["rev"], body["lineage"]) == (2, mine)
 
 
-def test_without_a_lineage_the_answer_names_the_new_one_and_resets_nothing(
+def test_a_revision_named_without_its_lineage_is_refused(
     projects: Projects, lab: Project
 ) -> None:
     commit(lab, 2)
@@ -236,12 +237,14 @@ def test_without_a_lineage_the_answer_names_the_new_one_and_resets_nothing(
     after = "00000000" if before != "00000000" else "11111111"
     lab.store.set_lineage(after)
     with TestClient(application(projects)) as asked:
-        silent = asked.get(changes(lab.project_id, 1)).json()
+        silent = asked.get(changes(lab.project_id, 1))
+        first = asked.get(changes(lab.project_id, 0)).json()
         told = asked.get(changes(lab.project_id, 1, lineage=before)).json()
-    assert (silent["lineage"], silent["reset"], revisions(silent)) == (
+    assert silent.status_code == 422, silent.text
+    assert (first["lineage"], first["reset"], revisions(first)) == (
         after,
         False,
-        [2],
+        [1, 2],
     )
     assert (told["lineage"], told["reset"], revisions(told)) == (after, True, [])
 
@@ -490,7 +493,8 @@ def test_a_wait_goes_on_when_the_owner_opens_the_project_anew(
     shutil.copyfile(database, tmp_path / "copy")
     opened = projects.get(lab.project_id)
     with served(application(projects), monkeypatch) as at:
-        waiting = at.send(changes(lab.project_id, 1, wait=25))
+        query = changes(lab.project_id, 1, lineage=opened.store.lineage, wait=25)
+        waiting = at.send(query)
         until(lambda: at.waiting == 1)
         time.sleep(0.2)
         os.replace(tmp_path / "copy", database)

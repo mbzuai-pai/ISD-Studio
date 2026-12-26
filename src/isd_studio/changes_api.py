@@ -45,6 +45,10 @@ def changes_router(projects: Projects) -> APIRouter:
         lineage: Lineage | None = None,
         wait: Annotated[float, Query(ge=0)] = 0,
     ) -> Changes:
+        if after and lineage is None:  # a number names a state in one log only
+            raise HTTPException(
+                422, "With an 'after' above 0, send the 'lineage' of its log."
+            )
         loop = asyncio.get_running_loop()
         until = loop.time() + min(wait, LONGEST_WAIT)
         feed: ChangeFeed = request.app.state.changes
