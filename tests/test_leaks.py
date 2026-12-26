@@ -45,11 +45,29 @@ def test_the_harness_reads_every_kind_of_surface(tmp_path: Path) -> None:
     except ValueError as error:
         raised = error
         traced = logging.LogRecord("x", 40, "f", 1, "failed", (), sys.exc_info())
+    (tmp_path / "names").mkdir()
+    (tmp_path / "names" / canary.value).write_bytes(b"")
+    extra = logging.LogRecord("x", 20, "f", 1, "sent", (), None)
+    extra.__dict__["header"] = canary.value
+    stacked = logging.LogRecord("x", 20, "f", 1, "sent", (), None)
+    stacked.stack_info = f"Stack:\n  {canary.value}"
+    try:
+        raise RuntimeError("could not send") from ValueError(canary.value)
+    except RuntimeError as error:
+        caused = error  # the value is in what caused it, not in what it says
+        traced_cause = logging.LogRecord("x", 40, "f", 1, "no", (), sys.exc_info())
     for surface in (
-        tmp_path,
+        tmp_path / "deep",
+        tmp_path / "names",
         record,
         traced,
         raised,
+        caused,
+        traced_cause,
+        extra,
+        stacked,
+        bytearray(canary.value.encode()),
+        memoryview(canary.value.encode()),
         {"argv": ["a", canary.value]},
         {canary.value: ""},
         [b"nothing", [canary.value]],
@@ -61,6 +79,15 @@ def test_the_harness_reads_every_kind_of_surface(tmp_path: Path) -> None:
         assert_absent([canary], outputs=record)
     assert canary.value not in str(failure.value) + repr(canary)
     assert "outputs (log record of x): key, as it is" in str(failure.value)
+
+
+def test_the_harness_sees_a_value_that_an_encoding_escapes() -> None:
+    awkward = Canary("key", 'CANARY "quoted"\\and/slashed')
+    for form, said in (
+        ("JSON", json.dumps({"header": awkward.value})),
+        ("URL", "?k=" + quote(awkward.value, safe="")),
+    ):
+        assert found([awkward], text=said) == [f"text (text): key, {form}"]
 
 
 def test_the_redactor_removes_known_values_from_data_and_from_json_in_text() -> None:
@@ -79,6 +106,32 @@ def test_the_longer_of_two_values_is_removed_whole() -> None:
     assert redact.text("x abcdefgh-and-more y abcdefgh z") == (
         f"x {REMOVED} y {REMOVED} z"
     )
+
+
+def test_no_part_of_a_value_is_kept_where_text_was_left_out() -> None:
+    redact = Redactor(["CANARY-0123456789"])
+    assert redact.before_a_gap("say CANARY-0123") == "say "
+    assert redact.before_a_gap("say C") == "say "
+    assert redact.after_a_gap("456789 said") == " said"
+    # a whole one stays, to be removed as anywhere else
+    whole = "CANARY-0123456789"
+    assert redact.before_a_gap(f"say {whole}") == f"say {whole}"
+    assert redact.after_a_gap(f"{whole} said") == f"{whole} said"
+    # but not one of which leaving out a part would leave the rest
+    again = Redactor(["abcdefabc"])
+    assert again.before_a_gap("x abcdefabc") == "x "
+    assert again.after_a_gap("abcdefabc x") == " x"
+    assert Redactor().before_a_gap("say") == "say"
+
+
+def test_a_filter_cleans_what_a_record_already_holds() -> None:
+    canary = Canary("secret")
+    record = logging.LogRecord("x", 40, "f", 1, "failed", (), None)
+    record.exc_text = f"Traceback: {canary.value}"
+    record.stack_info = f"Stack:\n  {canary.value}"
+    assert RedactingFilter(Redactor([canary.value])).filter(record)
+    assert_absent([canary], record=record)
+    assert record.exc_text == f"Traceback: {REMOVED}"
 
 
 def test_what_a_handler_writes_holds_no_known_value() -> None:

@@ -61,6 +61,17 @@ class Redactor:
         # tuple is replaced, not changed, so that another thread may be reading it
         self._secrets = tuple(sorted(known, key=len, reverse=True))
 
+    def before_a_gap(self, text: str) -> str:
+        """``text``, after which some was left out, without a part of a secret at its
+        end: no search finds a part of one. A whole one stays, for ``text`` to remove."""
+        return text[: _ahead_of_a_part(text, self._secrets)]
+
+    def after_a_gap(self, text: str) -> str:
+        """``text``, before which some was left out, without a part of a secret at its
+        start."""
+        turned = tuple(secret[::-1] for secret in self._secrets)
+        return text[len(text) - _ahead_of_a_part(text[::-1], turned) :]
+
     def __call__(self, value: Any) -> Any:
         if isinstance(value, dict):
             return {
@@ -81,6 +92,22 @@ class Redactor:
         for shape, replacement in self._shapes:
             value = shape.sub(replacement, value)
         return value
+
+
+def _ahead_of_a_part(text: str, secrets: tuple[str, ...]) -> int:
+    """How much of ``text`` stays so that it does not end with the start of a secret."""
+    part = max(
+        (n for s in secrets for n in range(1, len(s)) if text.endswith(s[:n])),
+        default=0,
+    )
+    stays, before = len(text) - part, -1
+    while stays != before:  # a whole one across that place would leave its start
+        before = stays
+        for secret in secrets:
+            at = text.find(secret, max(0, stays - len(secret) + 1))
+            if 0 <= at < stays:
+                stays = at
+    return stays
 
 
 class RedactingFilter(logging.Filter):

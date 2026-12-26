@@ -24,10 +24,12 @@ from isd_agent_bridge.interface import SessionSecrets
 from isd_studio import service_secret
 from isd_studio.cli.app import app as cli_app
 
-# A route that fails the way a careless one would: the secret in a log call of a library,
-# and in the text of an exception that nobody catches. And one that tells the limits.
+# Routes that fail the way careless ones would: the secret and a token that nobody
+# registered in a library's log call, the secret in the text of an exception that nobody
+# catches, and in a validator's message. And one that tells what only the service can.
 FAULTY = """
-import logging, sys
+import logging, os, sys
+from pydantic import BaseModel, field_validator
 from isd_studio import runtime
 
 if sys.platform != "win32":
@@ -40,11 +42,24 @@ if sys.platform != "win32":
 def fails():
     secret = runtime.app.state.service_secret
     logging.getLogger("a.library").warning("sent Bearer %s", secret)
+    logging.getLogger("a.library").warning("and %s", "sk-" + "z" * 24)
     raise RuntimeError("could not use " + secret)
+
+class Note(BaseModel):
+    note: str
+
+    @field_validator("note")
+    @classmethod
+    def refuse(cls, value):
+        raise ValueError("refused " + value)
+
+@runtime.app.post("/test-validates")
+def validates(body: Note):
+    return {}
 
 @runtime.app.get("/test-limits")
 def limits():
-    reply = {}
+    reply = {"environ": dict(os.environ)}
     if sys.platform != "win32":
         import resource
         reply["core"] = list(resource.getrlimit(resource.RLIMIT_CORE))
@@ -86,6 +101,16 @@ def test_the_desktop_service_writes_no_secret_and_answers_with_none(
             assert status == 422
             for error in json.loads(raw)["detail"]:
                 assert sorted(error) == ["loc", "msg", "type"]
+        # the service's own secret where an error names it or quotes it
+        named: tuple[tuple[str, object, str], ...] = (
+            ("/predictions", {"sequence": "A", secret.value: 1}, "loc"),
+            ("/test-validates", {"note": secret.value}, "msg"),
+        )
+        for path, quoting, where in named:
+            status, _, raw = ask("POST", path, right, body=quoting)
+            assert status == 422 and "<secret>" in str(
+                json.loads(raw)["detail"][0][where]
+            )
         status, _, raw = ask("GET", "/test-fails", right)
         assert (status, raw) == (500, b"Internal Server Error")
     out, err = capfd.readouterr()
@@ -93,6 +118,8 @@ def test_the_desktop_service_writes_no_secret_and_answers_with_none(
     headers = [sent_back for _, sent_back, _ in answers]
     assert_absent([secret, sent], bodies=bodies, headers=headers, out=out, err=err)
     assert "sent Bearer <secret>" in err  # the lines were written, without the value
+    # and without what only has a token's shape
+    assert "and <secret>" in err and "z" * 24 not in err
     assert "RuntimeError: could not use <secret>" in err
     # the service record, the one file that holds the secret, is gone with the service
     assert_absent([secret, sent], data=data)
@@ -109,6 +136,8 @@ def test_serve_in_a_terminal_writes_no_secret(tmp_path: Path) -> None:
         assert call(port, "GET", "/test-fails", right)[0] == 500
         limits = json.loads(call(port, "GET", "/test-limits", right)[2])
         assert limits["core"] == [0, 0] and limits.get("dumpable", 0) == 0
+        # what the service's children inherit holds no secret; only it can tell on Linux
+        assert_absent([secret], environ=limits["environ"])
         assert process.poll() is None
     written = log.read_text()
     assert_absent([secret], log=written)
@@ -174,6 +203,13 @@ def test_a_command_that_crashes_does_not_print_its_local_values() -> None:
 # -- every model that has a field for a secret
 
 NAMED = re.compile(r"(^|_)(token|secret|key|apikey|password|passwd|credential)s?($|_)")
+
+
+def named_like_a_secret(name: str) -> bool:
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)  # apiKey as api_Key
+    return NAMED.search(words.lower()) is not None
+
+
 NOT_A_SECRET = {
     "McpServer.secret_env": "names of environment variables, not their values",
     "BridgeHost.tokens": "the object that mints tokens",
@@ -182,8 +218,8 @@ NOT_A_SECRET = {
 
 
 def records() -> Iterator[tuple[type, dict[str, Any]]]:
-    """Every pydantic model, dataclass and NamedTuple of the two packages."""
-    for package in ("isd_studio", "isd_agent_bridge"):
+    """Every pydantic model, dataclass and NamedTuple of Studio's packages."""
+    for package in ("isd_studio", "isd_agent_bridge", "isd_workspace_protocol"):
         root = importlib.import_module(package)
         for info in pkgutil.walk_packages(root.__path__, package + "."):
             if info.name.endswith("__main__"):
@@ -207,12 +243,17 @@ def test_a_field_named_like_a_secret_is_a_secret_type() -> None:
     for record, fields in records():
         for name, kind in fields.items():
             where = f"{record.__name__}.{name}"
-            if NAMED.search(name):
+            if named_like_a_secret(name):
                 seen.add(where)
                 if "SecretStr" not in str(kind) and where not in NOT_A_SECRET:
                     plain.append(f"{record.__module__}.{where}: {kind}")
     assert not plain
     assert set(NOT_A_SECRET) <= seen  # no excuse for a field that is gone
+    assert all(map(named_like_a_secret, ("apiKey", "sessionToken", "API_KEY", "key")))
+    assert not any(map(named_like_a_secret, ("keyboard", "monkey", "tokenizer")))
+    assert "isd_workspace_protocol" in {
+        r.__module__.split(".")[0] for r, _ in records()
+    }
     assert "SessionSecrets.session_token" in seen  # the walk does reach the models
 
 

@@ -99,14 +99,10 @@ class MemoryLog:
 
 
 class _Text:
-    """Text that arrives in pieces: its start and its end, at most ``cap`` characters.
+    """Text that arrives in pieces: its start and its end, at most ``cap`` characters."""
 
-    ``shown`` is what a text reads as in an event: the position of what is left out is
-    a position in that.
-    """
-
-    def __init__(self, cap: int, shown: Callable[[str], str]) -> None:
-        self._shown = shown
+    def __init__(self, cap: int, redact: Redactor) -> None:
+        self._redact = redact
         self._head_cap = cap // 4
         self._tail_cap = cap - self._head_cap
         self._head = ""
@@ -132,16 +128,28 @@ class _Text:
 
     def read(self) -> tuple[str, int]:
         """What is kept, and how many characters are not."""
-        tail = "".join(self._tail)
-        over = max(0, len(tail) - self._tail_cap)
-        return self._head + tail[over:], self._dropped + over
+        head, tail, left_out = self._ends()
+        return head + tail, left_out
 
     def held(self) -> Json:
         """The fields of ``Held`` for what ``read`` gives."""
-        _, left_out = self.read()
+        head, _, left_out = self._ends()
         if not left_out:
             return {}
-        return {"left_out": left_out, "left_out_at": len(self._shown(self._head))}
+        return {"left_out": left_out, "left_out_at": len(self._redact.text(head))}
+
+    def _ends(self) -> tuple[str, str, int]:
+        """What is kept of the start and of the end, and how many characters are not."""
+        tail = "".join(self._tail)
+        over = max(0, len(tail) - self._tail_cap)
+        head, tail, left_out = self._head, tail[over:], self._dropped + over
+        if not left_out:
+            return head, tail, 0
+        # The cut may fall inside a secret that came in pieces: that part goes too.
+        kept_head = self._redact.before_a_gap(head)
+        kept_tail = self._redact.after_a_gap(tail)
+        left_out += len(head) - len(kept_head) + len(tail) - len(kept_tail)
+        return kept_head, kept_tail, left_out
 
 
 ItemKind = Literal["message", "reasoning", "tool", "command", "change"]
@@ -163,16 +171,16 @@ class _Item:
         kind: ItemKind,
         turn_id: str | None,
         cap: int,
-        shown: Callable[[str], str],
+        redact: Redactor,
     ) -> None:
         self.item_id = item_id
         self.kind: ItemKind = kind
         self.turn_id = turn_id
         self.started: Json = {}  # the data of the event that opened it
-        self.text = _Text(cap, shown)
+        self.text = _Text(cap, redact)
         # reasoning has two texts, which share the cap
-        self.summary = _Text(cap // 2, shown)
-        self.content = _Text(cap // 2, shown)
+        self.summary = _Text(cap // 2, redact)
+        self.content = _Text(cap // 2, redact)
         self._section: dict[str, Any] = {}
         # characters that had arrived when it was last recorded; None: never recorded
         self.recorded: int | None = None
@@ -376,7 +384,7 @@ class _Session:
         item = self.items.get(item_id)
         if item is None:
             item = self.items[item_id] = _Item(
-                item_id, kind, turn_id, self.cap, self.redact.text
+                item_id, kind, turn_id, self.cap, self.redact
             )
         return item
 
@@ -788,6 +796,10 @@ class Core:
         session_id = session_id or f"agent-{uuid.uuid4().hex}"
         info = info.model_copy(update={"session_id": session_id, "run_id": run_id})
         before = self._sessions.get(session_id)  # closed, and still held here
+        # opened again, it has its history, and what that may quote
+        held = [*(before.secrets if before else self._own_secrets), *secrets]
+        if info.title is not None:  # the runtime's name for it, which may quote one
+            info = info.model_copy(update={"title": Redactor(held).text(info.title)})
         s = self._sessions[session_id] = _Session(
             adapter,
             native_session,
@@ -796,9 +808,8 @@ class Core:
             after_seq=max(after_seq, before.seq if before else 0),
             cap=self._cap,
             clock=self._clock,
-            # opened again, it has its history, and what that may quote
-            secrets=[*(before.secrets if before else self._own_secrets), *secrets],
+            secrets=held,
         )
         # subscribed before the loop runs again: an adapter's stream is live
         s.reader = asyncio.create_task(s.read(adapter.events(native_session)))
-        return info
+        return s.info

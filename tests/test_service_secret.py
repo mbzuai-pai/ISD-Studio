@@ -676,7 +676,8 @@ def test_the_secret_is_absent_from_logs_records_exports_and_tool_results(
     with serve_command(port, log) as process:
         secret = service_secret.read_secret(port)
         # Process arguments and, where the system shows it, the environment. On Linux
-        # the service forbids other processes to read it (test_safeguards says so).
+        # the service forbids other processes to read it, so test_safeguards asks the
+        # service itself what its environment holds.
         visible.append(
             subprocess.run(
                 ["ps", "-ww", "-o", "command=", "-p", str(process.pid)],

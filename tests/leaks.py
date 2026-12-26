@@ -68,19 +68,23 @@ def _read(surface: object) -> Iterator[tuple[str, bytes]]:
     """What a surface says, each piece with a name for the failure message."""
     if surface is None:
         return
-    if isinstance(surface, bytes):
-        yield "bytes", surface
+    if isinstance(surface, bytes | bytearray | memoryview):
+        yield "bytes", bytes(surface)
     elif isinstance(surface, str):
         yield "text", surface.encode(errors="surrogatepass")
     elif isinstance(surface, Path):
         if surface.is_dir():
             for path in sorted(surface.rglob("*")):
+                named = str(path.relative_to(surface))
+                yield "the name of a file", named.encode(errors="surrogatepass")
                 if path.is_file() and not path.is_symlink():
-                    yield str(path.relative_to(surface)), path.read_bytes()
+                    yield named, path.read_bytes()
         else:
             yield surface.name, surface.read_bytes()  # a missing file fails the test
     elif isinstance(surface, logging.LogRecord):
-        parts = [surface.getMessage(), repr(surface.args), str(surface.exc_text)]
+        # the texts as they are, then every attribute, which has the extra fields too
+        parts = [surface.getMessage(), str(surface.exc_text), str(surface.stack_info)]
+        parts.append(repr(vars(surface)))
         if surface.exc_info:
             parts.append("".join(traceback.format_exception(*surface.exc_info)))
         yield f"log record of {surface.name}", "\n".join(parts).encode()
