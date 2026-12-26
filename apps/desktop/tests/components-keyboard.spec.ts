@@ -1488,6 +1488,8 @@ test.describe("tab strip", () => {
 			).toBeLessThanOrEqual(8);
 			await page.keyboard.press("Escape");
 			await expect(menu).toHaveCount(0);
+			// Focus comes back a moment after the menu has gone, and the next key is for the tab.
+			await expect(figure).toBeFocused();
 		}
 	});
 
@@ -3067,8 +3069,8 @@ test.describe("list rows", () => {
 });
 
 // A placeholder keeps its room from the first frame (docs/design/design-system.md, section 6: a skeleton of its own shape after
-// 200 ms). These read what follows just before the skeleton is drawn and just after. The page's own clock stands still in
-// between, so that a busy machine reads the same.
+// 200 ms). These read what follows at once, just before the skeleton is drawn, just after, and when nothing moves any more. The
+// page's own clock stands still in between, so that a busy machine reads the same.
 test.describe("loading keeps its room", () => {
 	const openHeld = async (page: Page) => {
 		await page.clock.install();
@@ -3076,6 +3078,18 @@ test.describe("loading keeps its room", () => {
 		await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
 	};
 	const pulses = (what: Locator) => what.locator(".animate-pulse");
+	/** Some time after the skeleton came. A transition runs by the browser's own clock, which nothing holds. */
+	const later = async (page: Page) => {
+		await page.clock.runFor(230);
+		await page.evaluate(() =>
+			Promise.allSettled(
+				document
+					.getAnimations()
+					.filter((one) => one instanceof CSSTransition)
+					.map((one) => one.finished),
+			),
+		);
+	};
 
 	for (const [title, what] of [
 		["Reference chips", "a reference in a sentence"],
@@ -3093,16 +3107,19 @@ test.describe("loading keeps its room", () => {
 			await expect(pulses(widget)).not.toHaveCount(0);
 			await widget.getByRole("button", { name: "Load again" }).click();
 			await expect(pulses(widget)).toHaveCount(0);
+			const first = await after.boundingBox();
+			expect(first).not.toBeNull();
 			await page.clock.runFor(180);
 			await expect(pulses(widget), "no skeleton before 200 ms").toHaveCount(0);
-			const early = await after.boundingBox();
+			expect(await after.boundingBox()).toEqual(first);
 			await page.clock.runFor(40);
 			await expect(
 				pulses(widget),
 				"the skeleton is there after it",
 			).not.toHaveCount(0);
-			expect(early).not.toBeNull();
-			expect(await after.boundingBox()).toEqual(early);
+			expect(await after.boundingBox()).toEqual(first);
+			await later(page);
+			expect(await after.boundingBox()).toEqual(first);
 		});
 
 	test("a menu that is loading has its height from the first frame", async ({
@@ -3116,12 +3133,15 @@ test.describe("loading keeps its room", () => {
 		await expect(menu).toBeVisible();
 		const height = () =>
 			menu.evaluate((el) => el.getBoundingClientRect().height);
+		const first = await height();
+		expect(first).toBeGreaterThan(0);
 		await page.clock.runFor(180);
 		await expect(pulses(menu), "no skeleton before 200 ms").toHaveCount(0);
-		const early = await height();
-		expect(early).toBeGreaterThan(0);
+		expect(await height()).toBe(first);
 		await page.clock.runFor(40);
 		await expect(pulses(menu)).not.toHaveCount(0);
-		expect(await height()).toBe(early);
+		expect(await height()).toBe(first);
+		await later(page);
+		expect(await height()).toBe(first);
 	});
 });
