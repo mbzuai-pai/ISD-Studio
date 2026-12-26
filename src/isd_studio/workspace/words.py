@@ -327,6 +327,13 @@ SENTENCES: Final[dict[str, str]] = {
     "denied": "The permission settings do not allow this. Nothing was changed.",
     "needs_the_person": "This needs the person's approval, and there is no way to ask for it "
     "here. To allow it, {grant}. Nothing was changed.",
+    "label_invalid": "'{label}' cannot be a label. A label is at most 100 characters on one "
+    "line, does not start or end with a space or start with @, and is not a name such as "
+    "Dataset-7, which Studio gives itself. Nothing was changed.",
+    "label_taken": "'{label}' already labels something else in this project. Nothing was "
+    "changed. Choose another label, or remove it there first.",
+    "cannot_label": "Only a dataset, an experiment or an artifact can be labelled so far. "
+    "Nothing was changed.",
     "question_expired": "Studio was restarted before this was approved, so it was not done. "
     "Nothing was changed. Ask again if you still want it.",
 }

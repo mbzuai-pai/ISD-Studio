@@ -393,10 +393,25 @@ in a revision is capped, and this table is not. A resource with no row was made 
 table was, and who made it is not known. A writer of an older schema would change things and
 leave the rows behind, so it does not write (``writers_from``)."""
 
+_SCHEMA_4 = """
+CREATE TABLE labels (
+    resource TEXT PRIMARY KEY,
+    label TEXT UNIQUE,
+    rev INTEGER NOT NULL
+) WITHOUT ROWID;
+"""
+"""Schema 4: the labels that ``workspace.label`` gave, at most one for a resource and each
+unique in the project (ADR 0003, section 1). A name that version 1.0 gave is not a label.
+
+``resource`` is as in ``made``. ``rev`` is the revision that last changed the label, and
+``label`` is null once it was removed, so that the removal still moves the resource's
+version on. Who set a label is in ``made``."""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, _SCHEMA_1, 1),
     Migration(2, _SCHEMA_2, 1),
     Migration(3, _SCHEMA_3, 3),
+    Migration(4, _SCHEMA_4, 3),
 )
 """The schema, step by step. Append; never edit a step that has been released."""
 

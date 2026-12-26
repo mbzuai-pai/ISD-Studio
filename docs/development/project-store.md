@@ -22,7 +22,8 @@
 | `migrate.py` | `Migrator`: one project of version 1.0, copied into a folder. |
 | `datafiles.py` | A dataset's CSV under `data/`, its version and file hashes, as migration and import both write them. |
 | `content.py` | `Content`: the eight functions version 1's routes call, over the store. Nothing calls it yet. |
-| `commands.py` | `Commands`, the one way a command is applied: retries, the stale check, the permission gate and a question to the person. No operation is in it and no route calls it yet. |
+| `commands.py` | `Commands`, the one way a command is applied: retries, the stale check, the permission gate and a question to the person. No route calls it yet. |
+| `operations.py` | The operations a command can name. `workspace.label` is the only one so far. |
 
 **What a person is told is in one place.** An error that reaches a person is a `Said` and a warning on an open project is a `Notice` (a `str`); both carry a `code` that does not change, the project's `name`, the `folder` and a `detail`, which is for the log and which an interface does not show first. A window and a command line show the same sentence, and tests compare codes and not words. A sentence says whether anything changed and what to do next, and has no reason code, error number or parser message in it. A process number is told only when the holder is on this computer (the lock file records the computer's name).
 
@@ -160,6 +161,8 @@ Schema 3 adds `made`: who made what is current of a resource, which is what the 
 Three of Studio's own writes mean different things to the policy, and are told apart by their operation: `projects.migrate` (counts as the person's own for `person` and `local`), `files.changed` (the watcher: not known) and `jobs.finish` (a job's output: another actor's). Only the actor `studio` may write `jobs.finish`, and no command of the protocol has that name.
 
 Step 3 has `writers_from` 3: a Studio without the table would change things and leave the rows behind. A store made before it is upgraded with an empty table, and nothing is filled in from the revisions, whose lists are cut. A run never changes and has no row.
+
+Schema 4 adds `labels`: the label `workspace.label` gave a resource, at most one for each and unique in the project. A name that version 1.0 gave is not a label, since names repeat. The row keeps the revision that last changed the label, also after the label was removed, so that the change and the removal both move the resource's version on. Who set the label is in `made`. It only adds a table, and a Studio at schema 3 changes no label (`writers_from` stays 3).
 
 **An older Studio does not erase what a newer one wrote.** The rules the store follows, and tests for each:
 

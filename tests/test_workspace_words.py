@@ -32,6 +32,7 @@ FIELDS = {
     "needed": "3 MB",
     "free": "1 MB",
     "operation": "workspace.label",
+    "label": "Figure-2",
     "grant": "give the session that permission",
 }
 

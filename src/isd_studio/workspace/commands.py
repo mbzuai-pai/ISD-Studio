@@ -71,7 +71,9 @@ class Found:
     """What a pin of it names now."""
     made_by: Maker | None
     """Who made that version; None is "not known"."""
+    label: str | None = None
     label_set_by: Maker | None = None
+    """Who set ``label``; None is "not known" when there is a label."""
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,7 @@ class Affected:
 
     uri: str
     made_by: Maker | None
+    label: str | None
     label_set_by: Maker | None
 
 
@@ -349,7 +352,9 @@ def _affected(
             raise Refused("not_found", say("target_not_there"))
         if found.version != ref.version:
             current[target.uri] = found.version
-        affected.append(Affected(target.uri, found.made_by, found.label_set_by))
+        affected.append(
+            Affected(target.uri, found.made_by, found.label, found.label_set_by)
+        )
     if current:
         raise Refused("stale", say("target_stale"), current)
     return tuple(affected)

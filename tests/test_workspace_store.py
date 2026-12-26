@@ -676,14 +676,14 @@ def test_an_older_schema_is_upgraded_by_its_owner_and_refused_to_a_reader(
 ) -> None:
     ProjectStore.open_owner(folder, lock).close()
     step = Migration(
-        NEXT, "CREATE TABLE labels (label TEXT PRIMARY KEY, ref TEXT NOT NULL);", 1
+        NEXT, "CREATE TABLE pins (name TEXT PRIMARY KEY, ref TEXT NOT NULL);", 1
     )
     monkeypatch.setattr(store_module, "MIGRATIONS", (*store_module.MIGRATIONS, step))
     with pytest.raises(NeedsMigration):
         ProjectStore.open_reader(folder)
     store = ProjectStore.open_owner(folder, lock)
     with store.transaction(STUDIO, "workspace.label") as tx:
-        tx.db.execute("INSERT INTO labels VALUES ('Figure-2', 'x')")
+        tx.db.execute("INSERT INTO pins VALUES ('Figure-2', 'x')")
     store.close()
     info = peek(folder)
     assert info is not None and info.schema_version == NEXT and info.rev == 1
