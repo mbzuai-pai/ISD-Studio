@@ -105,6 +105,8 @@ MCP_STATUS_TIMEOUT = 5.0
 # past that the deltas (text, reasoning and command output as they stream) are left out
 # and a notice says how many.
 BACKLOG = 2000
+# How much of the output that could not be read is kept with the event that says so
+QUOTED = 200
 
 REQUEST_KINDS: dict[str, ApprovalKind] = {
     "item/commandExecution/requestApproval": "command",
@@ -878,7 +880,7 @@ class CodexSession:
             return
         self._emit(
             "error",
-            raw=[{"problem": code, "text": text}],
+            raw=[{"problem": code, "text": self.scrub.text(text)[:QUOTED]}],
             turn_id=self.turn_id,
             data={
                 "code": code,
@@ -1222,7 +1224,8 @@ class CodexSession:
             turn_id=turn_id,
             item_id=item_id,
             kind=kind,
-            title=_title(kind, params, item),
+            # cleaned before it is shortened: no search finds a part of a value
+            title=_title(kind, self.scrub(params), item),
             detail=self.scrub(_detail(kind, params, item)),
             options=_options(kind, params),
             raw=self.scrub({"method": method, "params": params}),
@@ -1691,7 +1694,8 @@ class CodexSession:
                 self._settle_state(marker)
             return
         # the process ended without being asked to
-        text = (link.server.process.stderr_tail() if link.server else "")[-300:]
+        printed = link.server.process.stderr_tail() if link.server else ""
+        text = self.scrub.text(printed)[-300:]  # in this order: see the title above
         if self.turn_id is not None:
             self._end_turn(
                 self.turn_id,

@@ -81,6 +81,16 @@ def test_the_harness_reads_every_kind_of_surface(tmp_path: Path) -> None:
     assert "outputs (log record of x): key, as it is" in str(failure.value)
 
 
+def test_the_harness_reads_a_records_stack_as_it_is() -> None:
+    # a record's attributes are read as ``repr`` shows them, which escapes a quote
+    awkward = Canary("key", "CANARY \"double\" and 'single'")
+    stacked = logging.LogRecord("x", 20, "f", 1, "sent", (), None)
+    stacked.stack_info = f"Stack:\n  {awkward.value}"
+    assert found([awkward], record=stacked) == [
+        "record (log record of x): key, as it is"
+    ]
+
+
 def test_the_harness_sees_a_value_that_an_encoding_escapes() -> None:
     awkward = Canary("key", 'CANARY "quoted"\\and/slashed')
     for form, said in (

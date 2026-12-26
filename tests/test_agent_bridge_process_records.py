@@ -287,6 +287,52 @@ async def test_a_runtime_left_by_the_previous_service_is_ended(
     assert not record_file(registry, "s").exists()
 
 
+@pytest.mark.parametrize("path", ["empty", "false tools first"])
+@posix_only
+def test_the_path_has_no_say_in_what_is_read_and_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    ran = tmp_path / "ran"
+    if path == "empty":
+        monkeypatch.setenv("PATH", "")
+    else:
+        (tmp_path / "bin").mkdir()
+        for name in ("ps", "sysctl"):
+            false = tmp_path / "bin" / name
+            false.write_text(f"#!/bin/sh\necho {name} >> '{ran}'\necho 0\n")
+            false.chmod(0o755)
+        monkeypatch.setenv(
+            "PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"
+        )
+
+    def no_proc() -> list[Any]:
+        raise OSError("no /proc")
+
+    # Linux reads /proc, and starts ps only where there is none
+    monkeypatch.setattr(_posix, "_proc_table", no_proc)
+    assert os.getpid() in [row.pid for row in _posix.process_table()]
+    assert _posix._ps_start_text(os.getpid())
+    assert _posix.boot_id()
+    asyncio.run(a_left_runtime_is_ended(tmp_path))
+    assert not ran.exists()
+
+
+async def a_left_runtime_is_ended(tmp_path: Path) -> None:
+    cleanup = Cleanup()
+    try:
+        registry = ProcessRegistry(tmp_path)
+        fake = await start_fake(tmp_path, cleanup, "--command", "--ignore-eof")
+        registry.runtime_started("s", fake.process)
+        make_it_a_previous_service(registry, "s")
+        report = await ProcessRegistry(tmp_path).end_left_by_previous_service(grace=0.5)
+        assert report.runtimes_ended == [fake.process.pid]
+        await wait_until(
+            lambda: not process_is_alive(fake.process.pid), what="the runtime's end"
+        )
+    finally:
+        cleanup.end_all()
+
+
 @scenario
 @posix_only
 async def test_a_runtime_that_ignores_sigterm_is_killed_after_the_grace_period(

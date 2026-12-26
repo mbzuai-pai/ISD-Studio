@@ -19,6 +19,11 @@ from typing import Any, NamedTuple
 
 PR_SET_PDEATHSIG = 1  # linux/prctl.h
 PS_TIMEOUT = 10.0  # seconds a ps may take before it counts as failed
+# The system's own programs, by full path. Left to the PATH, a service whose PATH lacks
+# /usr/sbin would know no boot and so end no runtime that was left over, and a PATH that
+# begins with a project's folder could give it the project's ps.
+PS = "/bin/ps" if os.path.exists("/bin/ps") else "/usr/bin/ps"
+SYSCTL = "/usr/sbin/sysctl"  # read on macOS only
 
 
 class ProcessRow(NamedTuple):
@@ -194,7 +199,7 @@ def process_table() -> list[ProcessRow]:
         except OSError:
             pass  # no /proc: ps may still do
     out = subprocess.run(
-        ["ps", "-A", "-o", "pid=,ppid=,pgid=,stat="],
+        [PS, "-A", "-o", "pid=,ppid=,pgid=,stat="],
         capture_output=True,
         text=True,
         check=True,
@@ -285,7 +290,7 @@ def boot_id() -> str | None:
     if sys.platform == "darwin":
         try:
             out = subprocess.run(
-                ["sysctl", "-n", "kern.bootsessionuuid"],
+                [SYSCTL, "-n", "kern.bootsessionuuid"],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -318,7 +323,7 @@ def start_time(pid: int) -> float | None:
 def _ps_start_text(pid: int) -> str | None:
     try:
         out = subprocess.run(
-            ["ps", "-o", "lstart=", "-p", str(pid)],
+            [PS, "-o", "lstart=", "-p", str(pid)],
             check=False,  # ps exits 1 when the process is gone
             capture_output=True,
             text=True,

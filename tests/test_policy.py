@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.testclient import TestClient
 from test_service_secret import bearer, sidecar
 from test_service_secret import call as request
@@ -362,7 +362,7 @@ def test_either_secret_still_does_what_version_1_did(
     assert decide(asked, Snapshot()) == Allow()
 
 
-def test_a_route_without_a_row_is_refused() -> None:
+def test_a_route_without_a_row_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     service = FastAPI(dependencies=[Depends(v1.authorize)])
 
     @service.get("/health")
@@ -377,15 +377,47 @@ def test_a_route_without_a_row_is_refused() -> None:
     def added_later() -> str:
         return "done"
 
+    # a router's prefix is part of the path, so what is under it does not borrow the
+    # row of the same path without the prefix
+    later = APIRouter()
+
+    @later.get("/status")
+    def under_a_prefix() -> str:
+        return "ok"
+
+    @later.post("/jobs")
+    def also_under_one() -> str:
+        return "done"
+
+    outer = APIRouter()
+    outer.include_router(later, prefix="/inner")
+    service.include_router(later, prefix="/v2")
+    service.include_router(later, prefix="/projects/{project_id}")
+    service.include_router(outer, prefix="/outer")
+
+    @service.get("/models")
+    def added_after_the_routers() -> str:
+        return "ok"
+
     client = TestClient(service)
     assert client.get("/health").status_code == 200
     # no middleware has read a credential here: nothing is let through on a guess
     assert client.get("/status").status_code == 401
     service.dependency_overrides[v1.caller] = lambda: Actor(kind="local")
-    assert client.get("/status").status_code == 200
-    refused = client.post("/status")
-    assert refused.status_code == 403
-    assert refused.json() == {"detail": "Studio's policy does not allow this."}
+    for path in ("/status", "/models"):
+        assert client.get(path).status_code == 200, path
+    for method, path in (
+        ("POST", "/status"),
+        ("GET", "/v2/status"),
+        ("POST", "/projects/p/jobs"),
+        ("GET", "/outer/inner/status"),
+    ):
+        refused = client.request(method, path)
+        assert refused.status_code == 403, path
+        assert refused.json() == {"detail": "Studio's policy does not allow this."}
+    # and the row for such a route is written with its whole path
+    monkeypatch.setitem(v1.ROUTES, ("GET", "/v2/status"), "service.status")
+    assert client.get("/v2/status").status_code == 200
 
 
 # -- the bridge's hook
@@ -393,8 +425,13 @@ def test_a_route_without_a_row_is_refused() -> None:
 
 def test_the_running_service_asks_the_policy(tmp_path: Path) -> None:
     secret = secrets.token_hex(32)
-    taken_out = "from isd_studio.policy import v1\ndel v1.ROUTES[('GET', '/models')]"
-    with sidecar(tmp_path, secret, code=taken_out) as service:
+    changed = (
+        "from isd_studio.policy import v1\n"
+        "del v1.ROUTES[('GET', '/models')]\n"
+        # a call that "local" is asked about and the person is not
+        "v1.ROUTES[('GET', '/atlas')] = 'artifacts.remove'"
+    )
+    with sidecar(tmp_path, secret, code=changed) as service:
 
         def ask(path: str, held: bool = True) -> tuple[int, Any]:
             headers = bearer(secret) if held else None
@@ -403,6 +440,9 @@ def test_the_running_service_asks_the_policy(tmp_path: Path) -> None:
 
         refused = {"detail": "Studio's policy does not allow this."}
         assert ask("/models") == (403, refused)
+        # no version 1 route asks, and the gate refuses what would have to be asked;
+        # the service secret is "local", which is why this one would
+        assert ask("/atlas") == (403, refused)
         assert ask("/status")[0] == 200
         assert ask("/health", held=False)[0] == 200
         # without the secret the answer is the middleware's, which comes first
