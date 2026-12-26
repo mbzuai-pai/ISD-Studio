@@ -38,6 +38,19 @@ fn route(name: &str, project_id: Option<u64>) -> Result<(String, &'static str), 
     }
 }
 
+/// A query is names with words or numbers, which is what a URL can hold. Another one would
+/// fail at every attempt, and the relay would try for ever without a word. A number that is
+/// not one (NaN) reaches the shell as null.
+fn check(query: Option<&Value>) -> Result<(), String> {
+    let plain = |value: &Value| value.is_string() || value.is_number();
+    match query {
+        Some(query) if !query.as_object().is_some_and(|all| all.values().all(plain)) => {
+            Err("Unsupported desktop operation".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// One event of a stream (the HTML standard's "server-sent events").
 #[derive(Debug, PartialEq)]
 struct Event {
@@ -180,6 +193,7 @@ pub async fn stream_open(
     query: Option<Value>,
 ) -> Result<(), String> {
     let (route, channel) = route(&name, project_id)?;
+    check(query.as_ref())?;
     let mut open = streams.0.lock().map_err(|_| "Stream lock unavailable")?;
     open.retain(|_, task| !task.inner().is_finished()); // a stream that is over
     if open.len() >= STREAM_LIMIT && !open.contains_key(&stream) {
@@ -243,6 +257,19 @@ mod tests {
         assert!(route("events", None).is_err());
         assert!(route("changes", Some(3)).is_err());
         assert!(route("/jobs", Some(3)).is_err());
+    }
+
+    #[test]
+    fn a_query_that_no_url_can_hold_is_refused() {
+        assert!(check(None).is_ok());
+        assert!(check(Some(&json!({"after": 0, "lineage": "abcd1234"}))).is_ok());
+        for query in [
+            json!({"after": null}),
+            json!({"after": [0]}),
+            json!("after=0"),
+        ] {
+            assert!(check(Some(&query)).is_err(), "{query}");
+        }
     }
 
     #[test]

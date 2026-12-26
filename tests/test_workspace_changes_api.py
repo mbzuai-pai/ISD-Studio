@@ -855,7 +855,7 @@ def test_there_is_no_stream_of_a_project_the_list_does_not_have(
     assert reply.status_code == 404, reply.text
 
 
-def test_a_store_that_cannot_be_read_ends_the_stream(
+def test_a_store_that_cannot_be_read_is_said_by_the_status_of_a_stream(
     projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def broken(*args: object) -> Changes:
@@ -864,7 +864,29 @@ def test_a_store_that_cannot_be_read_ends_the_stream(
     monkeypatch.setattr(changes_api, "_page", broken)
     with TestClient(application(projects)) as asked:
         reply = asked.get(events(lab.project_id, 0, lab.store.lineage))
-    assert (reply.status_code, reply.text) == (200, "")
+    assert reply.status_code == 503
+    assert reply.json() == {"detail": say("unreadable_now", name="lab")}
+
+
+def test_a_store_that_can_no_longer_be_read_ends_the_stream(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(lab)
+    read = changes_api._page
+    asked_of_it: list[int] = []
+
+    def once(*args: Any) -> Changes:
+        asked_of_it.append(1)
+        if len(asked_of_it) > 2:  # the answer's look, then the stream's first page
+            raise sqlite3.OperationalError("disk I/O error")
+        return read(*args)
+
+    monkeypatch.setattr(changes_api, "_page", once)
+    monkeypatch.setattr(changes_api, "HEARTBEAT", 0.05)
+    with TestClient(application(projects)) as asked:
+        reply = asked.get(events(lab.project_id, 0, lab.store.lineage))
+    assert reply.status_code == 200
+    assert [each.get("id") for each in blocks(reply.text) if "event" in each] == ["1"]
 
 
 def test_a_service_that_stops_ends_its_streams(
