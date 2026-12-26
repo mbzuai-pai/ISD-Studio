@@ -12,12 +12,15 @@ import os
 import signal
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from agent_bridge_codex_support import (
     FakeCodex,
+    answer_within,
     ask,
     cleanup,
+    command_recorded,
     only,
     opened,
     server_pids,
@@ -33,6 +36,7 @@ from pydantic import SecretStr
 
 from isd_agent_bridge import AdapterError, ApprovalReply, ExecutionPolicy
 from isd_agent_bridge.codex import session as session_module
+from isd_agent_bridge.codex.rpc import AppServer
 
 IGNORES = {"FAKE_CODEX_IGNORE_TERM": "1", "FAKE_CODEX_IGNORE_EOF": "1"}
 
@@ -145,7 +149,7 @@ async def test_a_stop_ends_the_turn_when_the_output_is_held_open(
         await adapter.send(info.session_id, turn("run it"))
         await stream.kind("command.started")
         await wait_until(lambda: bool(fake.events("command")), what="the command")
-        holder = int(fake.events("command")[0]["pid"])
+        holder = await command_recorded(fake, adapter, info.session_id)
         link = adapter._sessions[info.session_id]._link
         assert link is not None and link.server is not None
 
@@ -229,9 +233,10 @@ async def test_a_turn_start_that_is_not_answered_fails_the_message_and_closes_th
     tmp_path: Path,
 ) -> None:
     fake, adapter, info, stream = await opened(
-        tmp_path, environment={"FAKE_CODEX_NEVER": "turn/start"}, request_timeout=0.5
+        tmp_path, environment={"FAKE_CODEX_NEVER": "turn/start"}
     )
     try:
+        answer_within(adapter, info.session_id, 0.5)
         began = time.monotonic()
         with pytest.raises(AdapterError, match="did not answer"):
             await adapter.send(info.session_id, turn("go"))
@@ -250,14 +255,29 @@ async def test_a_turn_start_that_is_not_answered_fails_the_message_and_closes_th
 
 @scenario
 async def test_a_thread_start_that_is_not_answered_fails_the_open_and_ends_the_process(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = FakeCodex(
-        tmp_path, environment={"FAKE_CODEX_NEVER": "thread/start"}, request_timeout=0.5
-    )
+    # Half a second for thread/start alone: the requests before it, which a loaded
+    # machine can take longer to answer, keep the usual limit.
+    real = AppServer.request
+
+    async def request(
+        self: AppServer,
+        method: str,
+        params: Any = None,
+        *,
+        timeout: float | None = None,
+    ) -> Any:
+        if method == "thread/start":
+            timeout = 0.5
+        return await real(self, method, params, timeout=timeout)
+
+    monkeypatch.setattr(AppServer, "request", request)
+    fake = FakeCodex(tmp_path, environment={"FAKE_CODEX_NEVER": "thread/start"})
     try:
         with pytest.raises(AdapterError, match="did not answer"):
             await fake.adapter.start(spec(tmp_path), secrets())
+        assert len(fake.received("thread/start")) == 1  # it was what went unanswered
         (pid,) = server_pids(fake)
         await wait_until(
             lambda: not process_is_alive(pid), what="the abandoned process"
@@ -432,11 +452,10 @@ async def test_a_write_to_an_app_server_that_reads_no_more_is_inside_the_request
     # The first version sent the request outside its timeout: a runtime that stopped
     # reading its input, with the pipe full, held the message for as long as it did.
     fake, adapter, info, _stream = await opened(
-        tmp_path,
-        environment={"FAKE_CODEX_DEAF_AFTER": "thread/start"},
-        request_timeout=0.5,
+        tmp_path, environment={"FAKE_CODEX_DEAF_AFTER": "thread/start"}
     )
     try:
+        answer_within(adapter, info.session_id, 0.5)
         began = time.monotonic()
         with pytest.raises(AdapterError, match="did not answer"):
             async with asyncio.timeout(20):
@@ -506,14 +525,13 @@ async def test_a_steer_nobody_answers_closes_the_process_and_the_next_message_st
     tmp_path: Path,
 ) -> None:
     fake, adapter, info, stream = await opened(
-        tmp_path,
-        environment={"FAKE_CODEX_NEVER": "turn/steer"},
-        request_timeout=0.5,
+        tmp_path, environment={"FAKE_CODEX_NEVER": "turn/steer"}
     )
     try:
         fake.next_turn_does_not_end()
         await adapter.send(info.session_id, turn("first", "m1"))
         await stream.kind("turn.started")
+        answer_within(adapter, info.session_id, 0.5)
         with pytest.raises(AdapterError, match="did not answer"):
             await adapter.send(info.session_id, turn("second", "m2"))
         (first,) = server_pids(fake)
@@ -521,12 +539,10 @@ async def test_a_steer_nobody_answers_closes_the_process_and_the_next_message_st
         # the turn it was steering is interrupted, and the next message does not try to
         # steer for another timeout: it starts a turn in a new process
         assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
-        began = time.monotonic()
         fake.next_turn_says("fresh")
         await adapter.send(info.session_id, turn("third", "m3"))
         await stream.whole_turn()
-        assert time.monotonic() - began < 0.4  # no second wait for a steer
-        assert len(fake.received("turn/steer")) == 1
+        assert len(fake.received("turn/steer")) == 1  # so no second wait for one
         assert len(server_pids(fake)) == 2
     finally:
         await adapter.close(info.session_id)
