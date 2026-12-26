@@ -18,7 +18,7 @@ A yes covers one change, whoever asked for it. A label that was protected from t
 - It holds for a removal too. The empty place counts as the label did, so putting a label there asks like changing one.
 - It ends with a change that needed no yes: the person's own, or `local`'s of a label that counts as `local`'s.
 - Where who set a label is not recorded, it counts as the person's. To an `agent` so does one that counts as `local`'s, and `local` changes such a label without being asked.
-- It is for labels alone. A version written with the person's yes is its sender's: its content is, and the earlier version is kept.
+- It is for labels alone. A version written with the person's yes is its sender's: its content is, and the earlier version stays where the snapshot store kept it (ADR 0003, section 6).
 - A change of a label that was not protected from its sender makes the label the sender's, also where the person was asked for another reason, as under the `ask` preset.
 
 Whether it was protected is what the policy says as the change is applied, not as it was asked. The store keeps the answer, so that it holds after a restart: the record of the approved command, which the label's revision names, holds the revision whose maker the label counts as (`label_set_in`). No column is added.
@@ -26,8 +26,8 @@ Whether it was protected is what the policy says as the change is applied, not a
 ## Consequences
 
 - An agent that works on such a label asks each time, and so does a script (`local`) on a label of the person's. Each is refused where no one can answer.
-- The mark is on the thing, not on the name. A name that an approved rename or removal frees can be given to another thing that has no label, with nothing asked, as any free name can.
-- The policy function does not change. The store says whose a label is, and gives the place of a removed one to the policy as a label's setter without a label.
+- The mark is on the thing, not on the name. A name that an approved rename or removal frees can be given to another thing that has no label to protect, with nothing asked for the label's sake, as any free name can.
+- The policy function does not change. The store says whose a label is, and gives the place of one removed with a yes to the policy as a label's setter without a label.
 - What was applied before this record is not marked and counts as before.
 - It must be in before any agent reaches the command routes (#173).
 - `docs/development/credentials-and-permissions.md`, "Who made something", says the same.

@@ -507,6 +507,11 @@ def test_a_damaged_mark_counts_as_the_persons(
     assert label(commands, project, PERSON, "Mine").result.status == "applied"
 
 
+def test_a_record_that_is_not_there_says_nothing_that_can_be_trusted() -> None:
+    # a table remade without its constraints can hold no result at all
+    assert store._label_mark(None) == 0  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize("revision", [999, 0, -1, 10**30])
 def test_a_mark_that_names_no_revision_counts_as_the_persons(
     project: Project, commands: Commands, revision: int

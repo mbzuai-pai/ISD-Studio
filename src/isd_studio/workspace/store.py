@@ -2420,7 +2420,7 @@ def _label_mark(result: bytes) -> int | None:
     cannot be read: it is in ``.isd/``, so it may hold anything."""
     try:
         record = json.loads(result)
-    except (ValueError, RecursionError):
+    except (TypeError, ValueError, RecursionError):
         return 0
     if not isinstance(record, dict):
         return 0
