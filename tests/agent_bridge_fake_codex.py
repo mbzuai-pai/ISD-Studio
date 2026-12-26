@@ -857,11 +857,13 @@ class Server:
         if later_group_after:
             state = os.environ["FAKE_CODEX_STATE"]
             code = (
-                "import json, subprocess, sys, time\n"
+                "import json, subprocess, sys, threading, time\n"
                 f"time.sleep({later_group_after})\n"
                 "kid = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3600)'],"
                 " start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,"
                 " stderr=subprocess.DEVNULL)\n"
+                # reap it when it ends: a group of nothing but a zombie still counts
+                "threading.Thread(target=kid.wait, daemon=True).start()\n"
                 f"with open({str(Path(state) / 'log.jsonl')!r}, 'a') as handle:\n"
                 "    handle.write(json.dumps({'event': 'later', 'pid': kid.pid,"
                 " 'time': time.time()}) + chr(10))\n"

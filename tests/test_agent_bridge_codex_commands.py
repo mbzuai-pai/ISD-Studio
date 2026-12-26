@@ -59,6 +59,10 @@ async def running_command(
     await fake.adapter.send(session_id, turn("run it"))
     started = await stream.kind("command.started")
     await wait_until(lambda: bool(fake.events("command")), what="the command")
+    if (
+        not ON_WINDOWS
+    ):  # where it has a group: a stop says "ended" only of one on record
+        await command_recorded(fake, fake.adapter, session_id)
     return started
 
 
@@ -207,6 +211,7 @@ async def test_a_later_stop_tells_of_its_own_command_and_no_other(
         fake.play({"command": True, "seconds": 60})
         await adapter.send(info.session_id, turn("run another", "m2"))
         second = await stream.kind("command.started")
+        await command_recorded(fake, adapter, info.session_id)
         await adapter.interrupt(info.session_id)
         assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
         assert process_is_alive(orphan)  # the new process's stop did not end it
@@ -448,11 +453,13 @@ async def test_a_close_that_ended_no_group_claims_no_part_in_the_end(
 ) -> None:
     fake, adapter, info, stream = await opened(tmp_path)
     try:
-        # the process dies, and the command ends by itself after that
-        fake.play({"command": True, "seconds": 0.6, "die_after": 0.3})
-        await adapter.send(info.session_id, turn("run it"))
+        # the process dies, and the command ends after that: not by Studio
+        await running_command(fake, stream, info.session_id)
+        child = await end_app_server_with_its_command_recorded(
+            fake, adapter, info.session_id
+        )
         await stream.kind("turn.ended")
-        (child,) = [int(e["pid"]) for e in fake.events("command")]
+        os.killpg(child, signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
         await wait_until(lambda: not process_is_alive(child), what="the command's end")
         assert ends(stream) == []
         await closed(fake, info.session_id, stream)
@@ -618,8 +625,8 @@ async def test_a_network_request_never_makes_a_started_command_declined(
     try:
         step: dict[str, object] = {"asks_network": True}
         step["outlives_turn"] = how == "turn over"
-        if how == "process died":
-            step["die_after"] = 1.0  # the app-server ends by itself, on every system
+        if how == "process died" and ON_WINDOWS:
+            step["die_after"] = 1.0  # the app-server ends by itself
         await running_command(fake, stream, info.session_id, **step)
         request = await stream.kind("approval.requested")
         if how == "denied":
@@ -630,6 +637,10 @@ async def test_a_network_request_never_makes_a_started_command_declined(
             await adapter.interrupt(info.session_id)
         elif how == "stopped":
             await adapter.interrupt(info.session_id)
+        elif how == "process died" and not ON_WINDOWS:
+            await end_app_server_with_its_command_recorded(
+                fake, adapter, info.session_id
+            )
         await stream.kind("turn.ended")
         await closed(fake, info.session_id, stream)
         (told,) = ends(stream)
@@ -699,6 +710,7 @@ async def test_a_request_to_type_into_a_command_leaves_it_a_running_one(
     try:
         step: dict[str, object] = {"asks_stdin": True, "ends_on_interrupt": True}
         await running_command(fake, stream, info.session_id, **step)
+        await command_recorded(fake, adapter, info.session_id)
         request = await stream.kind("approval.requested")
         if how != "unanswered":
             answer = ApprovalReply(

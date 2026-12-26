@@ -16,6 +16,7 @@ handlers of this class before it reads the next line.
 
 import asyncio
 import contextlib
+import dataclasses
 import functools
 import itertools
 import logging
@@ -91,7 +92,8 @@ SCAN_SLOW = 0.5
 SCAN_IDLE = 2.0
 # One look at the process table before the app-server's input is closed, so that a group
 # started since the last look is in the record when the stop begins; it is bounded, because a
-# stop must not wait on a slow ``ps``.
+# stop must not wait on a slow ``ps``. Where a command that runs still has no group after it,
+# the stop looks again, for as long as its grace allows.
 SCAN_BEFORE_STOP = 2.0
 # A command's process group is there before Codex says the command started (0.092 s against
 # 0.177 s on 0.160.1 on macOS): a group first seen no longer than this before a command's item
@@ -173,6 +175,11 @@ class _OpenCommand:
 
     item: _Item
     generation: int  # of the process that runs it
+    since: float  # loop time from which it can have had a process
+    after: float  # loop time its turn was asked: no process of it is older
+    # set when its process has ended: Studio had a group for it, or its job held it, so
+    # it can say later that the command is over
+    accounted: bool = False
 
 
 @dataclass
@@ -193,8 +200,11 @@ class _Link:
         self.planned = False
         self.ended = False
         self.settled = False  # what the end of the output means has been told
-        # (group, leader) of what was recorded before it started: an earlier process's
-        self.earlier: frozenset[tuple[int, str | None]] = frozenset()
+        # the groups that looks have found below it, each with when one first did
+        self.seen: dict[int, float] = {}
+        # when its commands' groups that were below it, as its stop began, were first seen
+        self.below: list[float] | None = None
+        self.in_job = False  # Windows: a job object holds what it starts
         self.report: StopReport | None = None
         self.stopping: asyncio.Future[StopReport | None] | None = None
         self.wake = asyncio.Event()  # the scan of this process looks now
@@ -254,6 +264,8 @@ class CodexSession:
         # by item ID, across turns and processes; and the IDs whose end Studio told
         self._open_commands: dict[str, _OpenCommand] = {}
         self._told_ended: set[str] = set()  # commands whose end the adapter told
+        self._turn_began = 0.0  # loop time of the last turn/start
+        self._came_in_turn: set[int] = set()  # see ``_as_said``
         # the groups recorded for this session and what each is (a command or a helper),
         # as the registry holds them: a group stays here until a scan shows no member alive
         self._groups: dict[int, CommandGroup] = {}
@@ -412,11 +424,11 @@ class CodexSession:
         except Exception as error:
             raise AdapterError(f"cannot start Codex: {error}") from error
         link.server = server
+        link.in_job = server.process.in_job  # asked now: a stop closes the job
         self._link = link
         # a command group that outlived an earlier process of this session is still owed
         # its end: the registry keeps it, with the token and time it was recorded with
         self.ctx.registry.runtime_started(self.session_id, server.process)
-        link.earlier = frozenset((g.pgid, g.leader) for g in self._recorded_groups())
         try:
             # a close that came while the process started ends it: nothing is started once
             # the session is closing, so each step looks again
@@ -811,6 +823,7 @@ class CodexSession:
             self._not_closing()  # or during the removal
             asked = self._turn_asked
             self._turn_asked = True  # asked, whether or not Codex answers
+            self._turn_began = asyncio.get_running_loop().time()
             try:
                 started = await server.request("turn/start", params)
             except RpcError as error:
@@ -1031,7 +1044,12 @@ class CodexSession:
         if method == "item/started" and item_id and tracked is None:
             tracked = self.items[item_id] = _Item(item_id, type_, turn_id)
             if type_ == "commandExecution":
-                self._open_commands[item_id] = _OpenCommand(tracked, link.generation)
+                self._open_commands[item_id] = _OpenCommand(
+                    tracked,
+                    link.generation,
+                    since=asyncio.get_running_loop().time(),
+                    after=self._turn_began,
+                )
         if method == "item/completed" and tracked is not None:
             tracked.completed = True
         if (
@@ -1089,13 +1107,26 @@ class CodexSession:
         self._look_now(link)
         self._spawn(self._claim_recent())
 
-    async def _claim_recent(self) -> None:
-        """The groups recorded as helpers just before a command opened are the command's."""
-        now = asyncio.get_running_loop().time()
+    def _starts_now(self, request: ApprovalRequest) -> None:
+        """A command that waited to start has been allowed: it has a process from now."""
+        command = self._open_commands.get(request.item_id or "")
+        if command is not None and _asks_to_start(request):
+            command.since = asyncio.get_running_loop().time()
+
+    async def _claim_recent(
+        self, opened: float | None = None, among: set[int] | None = None
+    ) -> None:
+        """The groups recorded as helpers just before a command opened are the command's.
+
+        ``among``, where given, are those a look has just found: no other is taken.
+        """
+        if opened is None:
+            opened = asyncio.get_running_loop().time()
         for pgid, group in list(self._groups.items()):
             if (
                 group.kind == HELPER
-                and now - self._seen_at.get(pgid, float("-inf")) <= CLAIM_WINDOW
+                and (among is None or pgid in among)
+                and self._seen_at.get(pgid, float("-inf")) >= opened - CLAIM_WINDOW
             ):
                 await self._promote(pgid)
 
@@ -1150,6 +1181,9 @@ class CodexSession:
             log.debug("the scan of the process table failed: %s", type(error).__name__)
             return None
         kind = COMMAND if any(i.open_command for i in self.items.values()) else HELPER
+        now = asyncio.get_running_loop().time()
+        for pgid in found:  # before the writes: what is found is this process's
+            link.seen.setdefault(pgid, now)
         for pgid in sorted(found):
             if link.ended:
                 break
@@ -1267,6 +1301,7 @@ class CodexSession:
                 self._settle_state([message])
                 item = self.items.get(entry.request.item_id or "")
                 if item is not None and item.open_command:
+                    self._starts_now(entry.request)
                     # a rule of its own may have allowed it: the command runs now, and a
                     # scan that went to sleep because no group was recorded would never
                     # see it (an answer of ours wakes it in ``reply``)
@@ -1321,6 +1356,8 @@ class CodexSession:
         item = self.items.get(request.item_id or "")
         if item is not None and refused:
             item.refused = True
+        elif not refused:
+            self._starts_now(request)
         server = entry.link.server
         if server is not None and not entry.link.ended:
             with contextlib.suppress(RpcClosed):
@@ -1519,10 +1556,7 @@ class CodexSession:
     async def _do_stop(
         self, link: _Link, server: AppServer, grace: float
     ) -> StopReport | None:
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(
-                self._scan(link, server.process.pid), SCAN_BEFORE_STOP
-            )
+        await self._look_before_stop(link, server.process.pid, grace)
         recorded = self._recorded_groups()
         try:
             report = await server.process.stop(grace=grace, command_groups=recorded)
@@ -1530,6 +1564,7 @@ class CodexSession:
             await self._after_stop(link, report, recorded)
         except BaseException:
             link.stopping = None  # the fault may pass: the next caller stops again
+            link.below = None  # and looks again
             if not link.ended:
                 link.planned = False  # this stop did not end it: a later end is news
             raise
@@ -1537,6 +1572,103 @@ class CodexSession:
             if link.ended:  # a stop that failed says of no command that it ended
                 self._settle_end(link)
         return report
+
+    async def _look_before_stop(self, link: _Link, root: int, grace: float) -> None:
+        """Look for the groups of the commands that run, while the app-server is there.
+
+        A command that runs has a group below it. Where a look does not find one for each
+        (the process table is read slowly, or the process is not there yet), look again for
+        as long as the stop's grace allows. A helper's group that came with a command is
+        that command's.
+        """
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        link.below = None
+        while not link.ended:
+            ran = [] if link.in_job else self._ran(link)
+            until = began + (max(grace, SCAN_BEFORE_STOP) if ran else SCAN_BEFORE_STOP)
+            with contextlib.suppress(Exception):
+                async with asyncio.timeout(until - loop.time()):
+                    found = await self._scan(link, root)
+                    if found is not None:
+                        if ran:
+                            await self._claim_recent(min(c.since for c in ran), found)
+                        link.below = self._command_groups(link, found)
+            ran = [] if link.in_job else self._ran(link)  # one may have ended, or begun
+            if not ran:
+                break
+            if link.below is not None and not _lacks_a_group(ran, link.below):
+                break
+            if loop.time() + SCAN_EVERY >= until:
+                break
+            await asyncio.sleep(SCAN_EVERY)
+        if link.below is None:  # no look could be made: what earlier ones recorded
+            link.below = self._command_groups(link)
+
+    def _ran(self, link: _Link) -> list[_OpenCommand]:
+        """The open commands of ``link`` that have run: not refused, not waiting to start."""
+        waiting = {
+            entry.request.item_id
+            for entry in self.pending.values()
+            if _asks_to_start(entry.request)
+        }
+        return [
+            command
+            for item_id, command in self._open_commands.items()
+            if command.generation == link.generation
+            and not command.item.refused
+            and item_id not in waiting
+        ]
+
+    def _command_groups(
+        self, link: _Link, among: set[int] | None = None
+    ) -> list[float]:
+        """When a look first saw each group of ``link`` that is recorded as a command's.
+
+        ``among``, where given, are those the last look found: no other counts.
+        """
+        return [
+            link.seen[group.pgid]
+            for group in self._recorded_groups()
+            if group.kind == COMMAND
+            and group.pgid in link.seen
+            and (among is None or group.pgid in among)
+        ]
+
+    def _account(self, link: _Link) -> None:
+        """Note, as a process ends, which of its commands Studio can later say are over.
+
+        ``command.ended`` is never sent because no record was found (ADR 0005, point 6).
+        Which group is whose is not known, so where there are fewer groups than commands,
+        none of them is vouched for.
+        """
+        ran = self._ran(link)
+        # what came after the turn of one of them was asked may be its group, whatever it
+        # is recorded as: from here on it is spoken of as a command's
+        after = min((command.after for command in ran), default=float("inf"))
+        self._came_in_turn |= {p for p, first in link.seen.items() if first >= after}
+        below = link.below
+        if below is None:  # it was not stopped: what the looks had recorded
+            below = self._command_groups(link)
+        if link.in_job or not _lacks_a_group(ran, below):
+            for command in ran:
+                command.accounted = True
+
+    def _as_said(self, group: CommandGroup) -> CommandGroup:
+        """A group as a stop, a crash and a close speak of it.
+
+        One recorded as a helper's that came after the turn of a running command was
+        asked may be that command's (it can be there long before Codex announces the
+        command): it is named as a command's, and alive it holds "ended" back.
+        """
+        if group.pgid in self._came_in_turn:
+            return dataclasses.replace(group, kind=COMMAND)
+        return group
+
+    def _vouched(self, item_id: str) -> bool:
+        """Whether an open command of an ended process may be told ended."""
+        command = self._open_commands[item_id]
+        return command.accounted or command.item.refused
 
     async def _after_stop(
         self, link: _Link, report: StopReport, recorded: tuple[CommandGroup, ...]
@@ -1555,12 +1687,12 @@ class CodexSession:
         ]
         with contextlib.suppress(Exception):
             self.ctx.registry.runtime_ended(self.session_id, commands_left=left)
-        self._resync_groups()
         self._settle_end(link, report, recorded)
+        self._resync_groups()
         self._say_what_was_left(
-            [g for g in recorded if g.pgid in report.commands_left],
+            [self._as_said(g) for g in recorded if g.pgid in report.commands_left],
             [
-                (g, why)
+                (self._as_said(g), why)
                 for g in recorded
                 for p, why in report.commands_skipped
                 if g.pgid == p
@@ -1585,13 +1717,19 @@ class CodexSession:
 
         ``left`` were alive after the attempt; ``skipped`` were refused, each with why.
         ``unconfirmed`` are the items of the commands that are not told ended because of
-        this: which group is whose is not known. A helper (an MCP server, say) left
-        running is not called a command left running.
+        this: which group is whose is not known. A command among them that no group was
+        found for is said to be running, maybe, where no group can be named. A helper (an
+        MCP server, say) left running is not called a command left running.
         """
         doubted = [(g, why) for g, why in skipped if may_run(why)]
         elsewhere = [g for g, why in skipped if not may_run(why)]
         left = [*left, *(g for g, _ in doubted)]
-        if not left and not elsewhere:
+        lost = sum(
+            1
+            for i in unconfirmed or []
+            if i in self._open_commands and not self._vouched(i)
+        )
+        if not left and not elsewhere and not lost:
             return
         commands = [g.pgid for g in left if g.kind == COMMAND]
         helpers = [g.pgid for g in left if g.kind == HELPER]
@@ -1601,6 +1739,16 @@ class CodexSession:
                 f"{len(commands)} command{'s' if len(commands) > 1 else ''} "
                 f"(process group{'s' if len(commands) > 1 else ''} "
                 f"{', '.join(map(str, commands))}) may still be running"
+            )
+        if commands and lost > len(commands):  # more than the groups named
+            parts.append(
+                "Studio did not find a process for every command, so "
+                f"{lost} {'is' if lost == 1 else 'are'} not reported ended"
+            )
+        elif lost and not commands:
+            parts.append(
+                f"{lost} command{'s' if lost > 1 else ''} may still be running: Studio "
+                f"did not find {'its process' if lost == 1 else 'their processes'}"
             )
         if helpers:
             parts.append(
@@ -1664,6 +1812,7 @@ class CodexSession:
         if link.settled:
             return
         link.settled = True
+        self._account(link)
         if link is not self._link or self.closed:
             return
         rc = link.server.process.returncode if link.server else None
@@ -1678,7 +1827,9 @@ class CodexSession:
         if link.planned:
             # a stop closed the process and the output ended before Codex reported the
             # turn's end: the adapter reports it, which only it can (ADR 0005, point 7)
-            its_own = [g for g in recorded if (g.pgid, g.leader) not in link.earlier]
+            # its own are those a look found below it: a record that an earlier
+            # process's scan wrote late is not
+            its_own = [self._as_said(g) for g in recorded if g.pgid in link.seen]
             mine = [
                 item_id
                 for item_id, command in self._open_commands.items()
@@ -1686,7 +1837,9 @@ class CodexSession:
             ]
             if report is None or not _ended_every_command(report, its_own):
                 mine = self._never_ran(mine)  # the others may be running
-            self._tell_commands_ended(mine, by_studio=True)
+            self._tell_commands_ended(
+                [i for i in mine if self._vouched(i)], by_studio=True
+            )
             if self.turn_id is not None:
                 self._end_turn(self.turn_id, "interrupted", None, marker)
             self._turn_over.set()
@@ -1728,9 +1881,20 @@ class CodexSession:
         """After an end nobody asked for: the recorded groups that are alive, named in a notice."""
         recorded = self._recorded_groups()
         alive = [
-            g for g in recorded if await asyncio.to_thread(is_alive, g) is not False
+            self._as_said(g)
+            for g in recorded
+            if await asyncio.to_thread(is_alive, g) is not False
         ]
-        self._say_what_was_left(alive, [], "the Codex process ended by itself")
+        self._say_what_was_left(
+            alive,
+            [],
+            "the Codex process ended by itself",
+            unconfirmed=[
+                item_id
+                for item_id, command in self._open_commands.items()
+                if command.generation == link.generation and not self._vouched(item_id)
+            ],
+        )
 
     # ---- closing ----------------------------------------------------------------
 
@@ -1786,13 +1950,15 @@ class CodexSession:
                 self._never_ran(list(self._open_commands)), by_studio=False
             )
             return
-        survived = ended.left + [g for g, why in ended.skipped if may_run(why)]
+        left = [self._as_said(g) for g in ended.left]
+        skipped = [(self._as_said(g), why) for g, why in ended.skipped]
+        survived = left + [g for g, why in skipped if may_run(why)]
         with contextlib.suppress(Exception):
             self.ctx.registry.runtime_ended(
                 self.session_id, commands_left=[g.pgid for g in survived]
             )
         self._resync_groups()
-        over = list(self._open_commands)
+        over = [i for i in self._open_commands if self._vouched(i)]
         if any(g.kind == COMMAND for g in survived):
             over = self._never_ran(over)
         # what is still open ran in a process that had ended, or that left it. Where this
@@ -1801,8 +1967,8 @@ class CodexSession:
             over, by_studio=any(g.kind == COMMAND for g in ended.ended)
         )
         self._say_what_was_left(
-            ended.left,
-            ended.skipped,
+            left,
+            skipped,
             "the close of the session",
             unconfirmed=list(self._open_commands),
         )
@@ -1849,6 +2015,22 @@ def _ended_every_command(report: StopReport, its_own: list[CommandGroup]) -> boo
         pgid for pgid, why in report.commands_skipped if may_run(why)
     }
     return not any(g.kind == COMMAND and g.pgid in survived for g in its_own)
+
+
+def _lacks_a_group(commands: list[_OpenCommand], seen: list[float]) -> bool:
+    """True unless each of ``commands`` has a group of its own among those ``seen`` then.
+
+    A command's group is first seen no earlier than ``CLAIM_WINDOW`` before the command
+    opens.
+    """
+    free = sorted(seen)
+    for since in sorted(command.since for command in commands):
+        while free and free[0] < since - CLAIM_WINDOW:
+            free.pop(0)
+        if not free:
+            return True
+        free.pop(0)
+    return False
 
 
 def _turn_of(params: Json) -> str | None:
