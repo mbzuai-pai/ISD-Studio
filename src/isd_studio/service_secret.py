@@ -213,11 +213,19 @@ def process_alive(pid: int) -> bool:
     return True
 
 
-class _PosixFolder:
-    """The record folder, opened once and used through its descriptor, so the folder
-    that was checked is the one written to even if a path is swapped meanwhile."""
+def private_folder(inner: str | None = None) -> "_PosixFolder | _WindowsFolder":
+    """The owner-only run folder, or the owner-only folder ``inner`` inside it, checked
+    and held open. Raises UnsafeLocation where it cannot be kept private."""
+    folder = _WindowsFolder if os.name == "nt" else _PosixFolder
+    return folder(inner)
 
-    def __init__(self) -> None:
+
+class _PosixFolder:
+    """A private folder of the service, opened once and used through its descriptor, so
+    the folder that was checked is the one written to even if a path is swapped
+    meanwhile."""
+
+    def __init__(self, inner: str | None = None) -> None:
         self.warnings: list[str] = []
         data = data_directory()
         if not data.is_dir():
@@ -248,18 +256,37 @@ class _PosixFolder:
         finally:
             os.close(data_fd)
         try:
-            info = os.fstat(self.fd)
-            if info.st_uid != os.geteuid():
-                raise _unsafe("its run folder belongs to another account.")
-            if info.st_mode & 0o077:
-                os.fchmod(self.fd, 0o700)
-                if os.fstat(self.fd).st_mode & 0o077:
-                    raise _unsafe(
-                        "its file system does not keep the run folder private."
-                    )
+            self._keep_private("run")
+            if inner is not None:
+                self._enter(inner)
+                self._keep_private(f"run/{inner}")
         except BaseException:
             os.close(self.fd)
             raise
+
+    def _enter(self, inner: str) -> None:
+        """Make the folder ``inner`` in the one held, if it is not there, and hold it."""
+        try:
+            os.mkdir(inner, 0o700, dir_fd=self.fd)
+        except FileExistsError:
+            pass
+        try:
+            entered = os.open(inner, _DIRECTORY_NO_LINK, dir_fd=self.fd)
+        except OSError as exc:
+            raise _unsafe(f"its run/{inner} entry is not a folder.") from exc
+        os.close(self.fd)
+        self.fd = entered
+
+    def _keep_private(self, name: str) -> None:
+        info = os.fstat(self.fd)
+        if info.st_uid != os.geteuid():
+            raise _unsafe(f"its {name} folder belongs to another account.")
+        if info.st_mode & 0o077:
+            os.fchmod(self.fd, 0o700)
+            if os.fstat(self.fd).st_mode & 0o077:
+                raise _unsafe(
+                    f"its file system does not keep the {name} folder private."
+                )
 
     def names(self) -> list[str]:
         return os.listdir(self.fd)
@@ -332,13 +359,16 @@ class _PosixFolder:
 
 
 class _WindowsFolder:
-    """The record folder on Windows, where every file is checked through its handle."""
+    """A private folder on Windows, where every file is checked through its handle."""
 
-    def __init__(self) -> None:
+    def __init__(self, inner: str | None = None) -> None:
         self.warnings: list[str] = []
         self.path = run_directory()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         _windows_private_directory(self.path)
+        if inner is not None:
+            self.path = self.path / inner
+            _windows_private_directory(self.path)
 
     def names(self) -> list[str]:
         return os.listdir(self.path)
