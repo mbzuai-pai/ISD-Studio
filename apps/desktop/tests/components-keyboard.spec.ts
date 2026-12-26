@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { parseColour } from "../src/design-system/colour";
+import { hold } from "./clock";
 import {
 	DEV,
 	focused,
@@ -758,7 +759,7 @@ test.describe("reference chips and peeks", () => {
 		// card that loads.
 		await page.clock.install();
 		await openGallery(page);
-		await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+		await hold(page);
 		const loads = section(page, DARK, "Peek card").getByRole("button", {
 			name: "A peek that loads",
 		});
@@ -3082,7 +3083,7 @@ test.describe("loading keeps its room", () => {
 	const openHeld = async (page: Page) => {
 		await page.clock.install();
 		await openGallery(page);
-		await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+		await hold(page);
 	};
 	const pulses = (what: Locator) => what.locator(".animate-pulse");
 	/** Some time after the skeleton came. A transition runs by the browser's own clock, which nothing holds. */

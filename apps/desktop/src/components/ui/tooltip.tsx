@@ -97,6 +97,7 @@ export function Tooltip({
 	disabled,
 	onFocus,
 	onPointerEnter,
+	onPointerMove,
 	onPointerLeave,
 	...trigger
 }: TooltipProps) {
@@ -109,6 +110,8 @@ export function Tooltip({
 		[when],
 	);
 	const resting = React.useRef<number>(undefined);
+	/** When the pointer came to the trigger; null while it is not there. */
+	const came = React.useRef<number | null>(null);
 	React.useEffect(() => () => window.clearTimeout(resting.current), []);
 	// Any press closes it. Radix does that for a press outside, but not for one that opens a menu: the menu is modal by the
 	// time Radix hears of the press, and the tooltip would stay on top of it.
@@ -128,6 +131,7 @@ export function Tooltip({
 			<Slot
 				onFocus={onFocus}
 				onPointerEnter={onPointerEnter}
+				onPointerMove={onPointerMove}
 				onPointerLeave={onPointerLeave}
 				{...trigger}
 			>
@@ -148,22 +152,32 @@ export function Tooltip({
 				onPointerEnter={(event) => {
 					onPointerEnter?.(event);
 					at.current = event.currentTarget;
+					const now = performance.now();
+					came.current = now;
 					// The way from a trigger to its tooltip can lead over the next trigger, and Radix leaves the tooltip open there
 					// for as long as the pointer stays. Where it rests, what is said has to be about what is under it.
 					if (event.pointerType === "touch") return;
-					const [before, came] = [current, performance.now()];
+					const before = current;
 					resting.current = window.setTimeout(() => {
 						if (current === setOpen) return;
 						// Nothing was open, and Radix opens this one after its delay. But where one was open as the pointer came, and
 						// the pointer's own last step closed it, Radix took that step for the way to the old tooltip: it opens nothing
 						// until the pointer moves again. A press or a key that closed it means that none is wanted.
-						if (!current && (!before || actedSince(came))) return;
+						if (!current && (!before || actedSince(now))) return;
 						current?.(false);
 						setOpen(true);
 					}, REST);
 				}}
+				onPointerMove={(event) => {
+					onPointerMove?.(event);
+					// Radix opens it at the first move that it does not take for the way to another tooltip. That may come after the
+					// person has pressed, or closed this one with Escape: it stays closed until the pointer comes again.
+					if (came.current !== null && actedSince(came.current))
+						event.preventDefault();
+				}}
 				onPointerLeave={(event) => {
 					onPointerLeave?.(event);
+					came.current = null;
 					window.clearTimeout(resting.current);
 				}}
 			>
