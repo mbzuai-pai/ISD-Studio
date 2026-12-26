@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from agent_bridge_codex_support import (
     FakeCodex,
+    answer_within,
     ask,
     cleanup,
     only,
@@ -229,9 +230,10 @@ async def test_a_turn_start_that_is_not_answered_fails_the_message_and_closes_th
     tmp_path: Path,
 ) -> None:
     fake, adapter, info, stream = await opened(
-        tmp_path, environment={"FAKE_CODEX_NEVER": "turn/start"}, request_timeout=0.5
+        tmp_path, environment={"FAKE_CODEX_NEVER": "turn/start"}
     )
     try:
+        answer_within(adapter, info.session_id, 0.5)
         began = time.monotonic()
         with pytest.raises(AdapterError, match="did not answer"):
             await adapter.send(info.session_id, turn("go"))
@@ -432,11 +434,10 @@ async def test_a_write_to_an_app_server_that_reads_no_more_is_inside_the_request
     # The first version sent the request outside its timeout: a runtime that stopped
     # reading its input, with the pipe full, held the message for as long as it did.
     fake, adapter, info, _stream = await opened(
-        tmp_path,
-        environment={"FAKE_CODEX_DEAF_AFTER": "thread/start"},
-        request_timeout=0.5,
+        tmp_path, environment={"FAKE_CODEX_DEAF_AFTER": "thread/start"}
     )
     try:
+        answer_within(adapter, info.session_id, 0.5)
         began = time.monotonic()
         with pytest.raises(AdapterError, match="did not answer"):
             async with asyncio.timeout(20):
@@ -512,11 +513,7 @@ async def test_a_steer_nobody_answers_closes_the_process_and_the_next_message_st
         fake.next_turn_does_not_end()
         await adapter.send(info.session_id, turn("first", "m1"))
         await stream.kind("turn.started")
-        # Shortened only now, and only for this process: its start and the next one's keep
-        # the usual timeout, since on a loaded machine the fake takes longer than this.
-        link = adapter._sessions[info.session_id]._link
-        assert link is not None and link.server is not None
-        link.server.request_timeout = 0.5
+        answer_within(adapter, info.session_id, 0.5)
         with pytest.raises(AdapterError, match="did not answer"):
             await adapter.send(info.session_id, turn("second", "m2"))
         (first,) = server_pids(fake)

@@ -13,6 +13,7 @@ from agent_bridge_codex_support import (
     FakeCodex,
     ask,
     cleanup,
+    end_app_server_with_its_command_recorded,
     kinds,
     only,
     opened,
@@ -180,17 +181,15 @@ async def test_a_group_that_a_dead_app_server_left_is_kept_as_it_was_recorded(
     # whatever has the group's ID by then, which is the check the entry exists for.
     fake, adapter, info, stream = await opened(tmp_path)
     try:
-        fake.play({"command": True, "seconds": 60, "die_after": 1.0})
+        fake.play({"command": True, "seconds": 60})
         await adapter.send(info.session_id, turn("run it"))
         await wait_until(lambda: bool(fake.events("command")), what="the command")
-        child = int(fake.events("command")[0]["pid"])
-        await wait_until(
-            lambda: child in recorded_groups(adapter, info.session_id),
-            what="the record of the command's group",
+        child = await end_app_server_with_its_command_recorded(
+            fake, adapter, info.session_id
         )
+        assert (await stream.kind("turn.ended")).data["status"] == "failed"
         (before,) = adapter.registry.commands(info.session_id)
         assert before.leader is not None  # its leader was alive when it was recorded
-        assert (await stream.kind("turn.ended")).data["status"] == "failed"
         assert process_is_alive(child)  # the command outlived its app-server
         assert adapter.registry.commands(info.session_id) == (before,)
 

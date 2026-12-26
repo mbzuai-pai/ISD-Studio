@@ -23,6 +23,7 @@ from agent_bridge_codex_support import (
     FakeCodex,
     ask,
     cleanup,
+    end_app_server_with_its_command_recorded,
     kinds,
     only,
     opened,
@@ -588,13 +589,11 @@ async def test_an_app_server_that_ends_by_itself_leaves_a_notice_naming_its_comm
     # N43: the notice a person sees after a crash, "... may still be running"
     fake, adapter, info, stream = await opened(tmp_path)
     try:
-        fake.play({"command": True, "seconds": 60, "die_after": 1.0})
+        fake.play({"command": True, "seconds": 60})
         await adapter.send(info.session_id, turn("run it"))
         await wait_until(lambda: bool(fake.events("command")), what="the command")
-        (child,) = children(fake)
-        await wait_until(
-            lambda: child in recorded_groups(adapter, info.session_id),
-            what="the record of the command's group",
+        child = await end_app_server_with_its_command_recorded(
+            fake, adapter, info.session_id
         )
         notice = await stream.until(
             lambda e: e.kind == "notice" and e.data.get("code") == "commands-left"
@@ -615,13 +614,11 @@ async def test_a_close_that_could_not_check_a_group_names_it_and_keeps_its_recor
     # N16: the groups close() names as left include one it could not check
     fake, adapter, info, stream = await opened(tmp_path)
     try:
-        fake.play({"command": True, "seconds": 60, "die_after": 1.0})
+        fake.play({"command": True, "seconds": 60})
         await adapter.send(info.session_id, turn("run it"))
         await wait_until(lambda: bool(fake.events("command")), what="the command")
-        (child,) = children(fake)
-        await wait_until(
-            lambda: child in recorded_groups(adapter, info.session_id),
-            what="the record of the command's group",
+        child = await end_app_server_with_its_command_recorded(
+            fake, adapter, info.session_id
         )
         assert (await stream.kind("turn.ended")).data["status"] == "failed"
         # the table cannot be read when the session closes

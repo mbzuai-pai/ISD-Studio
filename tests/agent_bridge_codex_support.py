@@ -46,6 +46,7 @@ import concurrent.futures
 import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -55,7 +56,12 @@ from typing import Any
 
 import pytest
 from agent_bridge_contract import Stream, secrets, spec, turn
-from agent_bridge_process_support import ON_WINDOWS, Cleanup, runtime_environment
+from agent_bridge_process_support import (
+    ON_WINDOWS,
+    Cleanup,
+    runtime_environment,
+    wait_until,
+)
 from test_agent_bridge_host import make_host
 
 from isd_agent_bridge import (
@@ -67,6 +73,7 @@ from isd_agent_bridge import (
     SessionInfo,
 )
 from isd_agent_bridge.codex import CodexAdapter
+from isd_agent_bridge.process import COMMAND
 
 if not ON_WINDOWS:
     from isd_agent_bridge.process import _posix
@@ -452,6 +459,41 @@ def every_preset(monkeypatch: pytest.MonkeyPatch) -> None:
 def recorded_groups(adapter: CodexAdapter, session_id: str) -> list[int]:
     """The IDs of the command groups recorded for a session."""
     return [group.pgid for group in adapter.registry.commands(session_id)]
+
+
+async def end_app_server_with_its_command_recorded(
+    fake: "FakeCodex", adapter: CodexAdapter, session_id: str
+) -> int:
+    """End the app-server as a crash does, once the command it last started is recorded,
+    and return the command's process ID.
+
+    Not on a clock, as the stand-in's ``die_after`` would: a look finds a command's group
+    only while it is below the app-server (ADR 0005, "The window"), so a process that ends
+    on time can end before a loaded machine has looked, and the group is then never
+    recorded. One whose record is written after the next app-server has started is taken
+    for that one's."""
+    command = int(fake.events("command")[-1]["pid"])
+    await wait_until(
+        lambda: any(
+            group.pgid == command and group.kind == COMMAND
+            for group in adapter.registry.commands(session_id)
+        ),
+        what="the record of the command's group",
+    )
+    os.kill(server_pids(fake)[-1], signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
+    return command
+
+
+def answer_within(adapter: CodexAdapter, session_id: str, seconds: float) -> None:
+    """From here on, give the session's app-server ``seconds`` to answer a request.
+
+    Not from the start, as ``opened(request_timeout=...)`` would: opening a session starts
+    the stand-in and asks it several things, which takes a loaded machine longer than a
+    test of an unanswered request wants to wait. A process that the session starts
+    afterwards has the usual limit."""
+    link = adapter._sessions[session_id]._link
+    assert link is not None and link.server is not None
+    link.server.request_timeout = seconds
 
 
 def kinds(events: list[BridgeEvent]) -> list[str]:

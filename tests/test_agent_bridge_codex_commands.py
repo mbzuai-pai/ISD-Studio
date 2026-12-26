@@ -16,6 +16,7 @@ import pytest
 from agent_bridge_codex_support import (
     FakeCodex,
     cleanup,
+    end_app_server_with_its_command_recorded,
     only,
     opened,
     recorded_groups,
@@ -178,11 +179,13 @@ async def test_a_command_the_stop_left_alive_is_not_reported_ended(
 async def test_a_command_of_a_process_that_died_is_told_ended_by_the_close(
     tmp_path: Path,
 ) -> None:
-    fake, _adapter, info, stream = await opened(tmp_path)
+    fake, adapter, info, stream = await opened(tmp_path)
     try:
-        await running_command(fake, stream, info.session_id, die_after=1.0)
+        await running_command(fake, stream, info.session_id)
+        child = await end_app_server_with_its_command_recorded(
+            fake, adapter, info.session_id
+        )
         assert (await stream.kind("turn.ended")).data["status"] == "failed"
-        (child,) = [int(entry["pid"]) for entry in fake.events("command")]
         assert process_is_alive(child)
         assert ends(stream) == []  # nobody ended it
         await closed(fake, info.session_id, stream)
@@ -201,9 +204,11 @@ async def test_a_later_stop_tells_of_its_own_command_and_no_other(
     # one process dies with a command running; the next one is stopped with another
     fake, adapter, info, stream = await opened(tmp_path)
     try:
-        first = await running_command(fake, stream, info.session_id, die_after=1.0)
+        first = await running_command(fake, stream, info.session_id)
+        orphan = await end_app_server_with_its_command_recorded(
+            fake, adapter, info.session_id
+        )
         assert (await stream.kind("turn.ended")).data["status"] == "failed"
-        (orphan,) = [int(entry["pid"]) for entry in fake.events("command")]
         fake.play({"command": True, "seconds": 60})
         await adapter.send(info.session_id, turn("run another", "m2"))
         second = await stream.kind("command.started")
@@ -581,11 +586,14 @@ async def test_a_command_that_never_ran_is_told_although_the_close_cannot_end_a_
         await adapter.send(info.session_id, turn("never runs", "m0"))
         await stream.kind("turn.ended")
         (waited,) = only(stream.seen, "command.started")
-        fake.play({"command": True, "seconds": 60, "die_after": 1.0})
+        fake.play({"command": True, "seconds": 60})
         await adapter.send(info.session_id, turn("run it", "m1"))
+        running = await stream.kind("command.started")
+        await wait_until(lambda: bool(fake.events("command")), what="the command")
+        child = await end_app_server_with_its_command_recorded(
+            fake, adapter, info.session_id
+        )
         await stream.kind("turn.ended")
-        child = int(fake.events("command")[0]["pid"])
-        running = only(stream.seen, "command.started")[-1]
 
         async def cannot_end(pgid: int, **kwargs: Any) -> bool:
             return False
