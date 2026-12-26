@@ -352,6 +352,7 @@ def main(desktop: bool = False) -> None:
     def stop_when_owner_exits() -> None:
         sys.stdin.buffer.read()
         service.should_exit = True
+        app.state.credentials.close()  # a dialog must not keep the service up
         riboloop.stop_predictions()
         jobs = getattr(app.state, "jobs", None)
         if jobs is not None:
