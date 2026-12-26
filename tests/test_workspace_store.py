@@ -1326,6 +1326,29 @@ def test_a_store_whose_lock_was_released_writes_nothing_more(
         second_lock.release()
 
 
+@pytest.mark.parametrize("how", ["the lock released", "the store closed"])
+def test_a_store_that_may_not_write_holds_no_write_beside_it(
+    folder: Path, lock: OwnerLock, how: str
+) -> None:
+    """A run record is written beside the database. Its writer looked before it asked for
+    the store, and the project may have been given up in between."""
+    store = ProjectStore.open_owner(folder, lock)
+    with store.writing_beside():
+        pass
+    if how == "the store closed":
+        store.close()
+    else:
+        lock.release()
+    try:
+        with pytest.raises(StoreReadOnly) as refused, store.writing_beside():
+            pytest.fail("a write was let through")
+        assert refused.value.reason == (
+            "closed" if how == "the store closed" else "not_owner"
+        )
+    finally:
+        store.close()
+
+
 def test_a_file_overwritten_in_place_stops_the_owner(
     folder: Path, tmp_path: Path, lock: OwnerLock
 ) -> None:

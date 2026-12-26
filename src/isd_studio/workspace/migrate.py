@@ -122,6 +122,7 @@ from isd_studio.workspace.registry import (
     inside_data_folder,
     is_studio_database,
 )
+from isd_studio.workspace.runs import Run, write_past_run
 from isd_studio.workspace.store import (
     Aspect,
     ProjectStore,
@@ -844,8 +845,6 @@ class Migrator:
         if status in ("queued", "running"):  # no running service holds it (see above)
             status, error = "failed", RUNTIME_STOPPED  # as version 1.0 recovers it
         run_id = new_ulid()
-        folder = temp / ISD_FOLDER / "runs" / run_id
-        folder.mkdir(parents=True)
         result: str | None
         if job.result is not None:
             result = (
@@ -855,34 +854,20 @@ class Migrator:
             result = json.dumps({"error": error}, ensure_ascii=False)
         else:
             result = None
-        document: dict[str, Any] = {
-            "id": run_id,
-            "kind": "job",
-            "replayable": True,
-            "actor": _UNKNOWN,
-            "job": job.id,
-            "operation": job.operation,
-            "status": status,
-            "progress": job.progress,
-            "message": job.message,
-            "started": None,
-            "finished": None,
-            "inputs": [],
-            "models": [],
-            "config": {
-                "parameters": _parse(job.parameters),
-                "device": job.device,
-            },
-            "code": [],
-            "result": None if result is None else "result.json",
-            "logs": [],
-            "events": None,
-            "outputs": [],
-        }
-        if result is not None:
-            (folder / "result.json").write_text(result, encoding="utf-8")
-        (folder / "run.json").write_text(
-            json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        write_past_run(
+            temp / ISD_FOLDER,
+            Run(
+                id=run_id,
+                actor=_UNKNOWN,
+                job=job.id,
+                operation=job.operation,
+                status=status,
+                # A REAL column keeps a text that is not a number.
+                progress=job.progress if isinstance(job.progress, float) else 0.0,
+                message=job.message,
+                config={"parameters": _parse(job.parameters), "device": job.device},
+            ),
+            result,
         )
         return run_id
 

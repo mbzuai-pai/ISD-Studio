@@ -145,6 +145,9 @@ MATRIX: list[tuple[str, dict[str, Any], tuple[str, ...]]] = [
     ("workspace.dismiss", {}, PERSONS),
     ("workspace.follow", {}, PERSONS),
     ("workspace.freeze", {}, PERSONS),
+    ("credentials.status", {}, PERSONS),
+    ("credentials.save", {}, PERSONS),
+    ("credentials.remove", {}, PERSONS),
     ("workspace.label", {}, WRITE),
     ("workspace.label", made("person", label="own"), WRITE),
     (
@@ -352,8 +355,12 @@ def test_every_route_has_a_row_and_every_row_a_route() -> None:
     assert [d.dependency for d in runtime.app.router.dependencies] == [v1.authorize]
 
 
+# version 1's: the routes of the person's key are the person's alone
+VERSION_1 = {r: o for r, o in v1.ROUTES.items() if not o.startswith("credentials.")}
+
+
 @pytest.mark.parametrize("kind", ["local", "person"])
-@pytest.mark.parametrize(("route", "operation"), sorted(v1.ROUTES.items()))
+@pytest.mark.parametrize(("route", "operation"), sorted(VERSION_1.items()))
 def test_either_secret_still_does_what_version_1_did(
     route: tuple[str, str], operation: str, kind: str
 ) -> None:

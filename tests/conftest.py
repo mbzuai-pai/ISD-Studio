@@ -5,7 +5,7 @@ import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import pytest
 
@@ -24,6 +24,8 @@ class _Saved:
 
 
 _SAVED: list[_Saved] = []
+# the variable and the function, as they were before the tests
+_STORE_SAVED: list[tuple[str | None, Any]] = []
 
 
 def refuse_the_default_projects_folder() -> Path:
@@ -39,6 +41,23 @@ def refuse_the_default_data_folder() -> Path:
         "A test reached the real data folder: it unset ISD_STUDIO_DATA_DIR or "
         "asked for the default. Give the test a temporary folder."
     )
+
+
+def refuse_the_platform_store() -> NoReturn:
+    raise AssertionError(
+        "A test reached the system's credential store. Give it a MemoryStore."
+    )
+
+
+def keep_from_the_credential_store() -> None:
+    """No test reaches the system's store of credentials. The function that opens it
+    raises in this process; a service that a test starts has a copy of its own, so the
+    variable that makes it store nothing is set for every child (ADR 0006, section 9)."""
+    from isd_studio.credentials import store
+
+    _STORE_SAVED.append((os.environ.get(store.VARIABLE), store.open_platform_store))
+    os.environ[store.VARIABLE] = "none"
+    store.open_platform_store = refuse_the_platform_store
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -60,6 +79,7 @@ def pytest_configure(config: pytest.Config) -> None:
     """
     from isd_studio import paths
 
+    keep_from_the_credential_store()
     for variable, prefix in ((_PROJECTS, "projects"), (_DATA, "data")):
         folder = tempfile.mkdtemp(prefix=f"isd-studio-{prefix}-")
         _SAVED.append(_Saved(variable, os.environ.get(variable), folder))
@@ -74,6 +94,15 @@ def pytest_configure(config: pytest.Config) -> None:
 
 def pytest_unconfigure(config: pytest.Config) -> None:
     from isd_studio import paths
+    from isd_studio.credentials import store
+
+    while _STORE_SAVED:
+        variable, opener = _STORE_SAVED.pop()
+        store.open_platform_store = opener
+        if variable is None:
+            os.environ.pop(store.VARIABLE, None)
+        else:
+            os.environ[store.VARIABLE] = variable
 
     while _SAVED:
         saved = _SAVED.pop()
