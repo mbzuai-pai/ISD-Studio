@@ -671,31 +671,29 @@ test.describe("a dialog of the kit hands focus back", () => {
 			.getByRole("button", { name: "Open dialog" })
 			.click({ timeout: 30_000 });
 		await expect(page.getByRole("dialog")).toBeVisible();
-		// Time enough to go on while it fades.
-		await page.addStyleTag({
-			content: '[role="dialog"] { animation-duration: 600ms !important; }',
-		});
-		await page.keyboard.press("Escape");
-		await expect(page.getByRole("dialog")).toHaveAttribute(
-			"data-state",
-			"closed",
-		);
 	};
 
 	test("to the button that opened it", async ({ page }) => {
 		await open(page);
+		await page.keyboard.press("Escape");
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 		await expect(
 			page.getByRole("button", { name: "Open dialog" }),
 		).toBeFocused();
 	});
 
-	test("but not from a person who has gone on while it faded", async ({
-		page,
-	}) => {
+	test("but not from a person who has gone on by then", async ({ page }) => {
 		await open(page);
 		const on = page.locator("button", { hasText: "Popover" });
-		await on.evaluate((el: HTMLElement) => el.focus());
+		// It hands focus back in a timer, once it has gone from the page. The person is somewhere else by then.
+		await on.evaluate((el: HTMLElement) => {
+			new MutationObserver((_, watch) => {
+				if (document.querySelector('[role="dialog"]')) return;
+				watch.disconnect();
+				el.focus();
+			}).observe(document.body, { childList: true, subtree: true });
+		});
+		await page.keyboard.press("Escape");
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 		await page.waitForTimeout(100);
 		await expect(on).toBeFocused();

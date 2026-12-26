@@ -154,14 +154,9 @@ const menuWithFocus = () =>
 /** An Escape that the frame sends: it is not a key of the person's. */
 const sent = new WeakSet<Event>();
 
-/**
- * Close a menu as Escape closes it, if it is not closing already. It goes at once and does not fade: it holds focus until it has
- * gone, and what is typed in the meantime would be lost.
- */
+/** Close a menu as Escape closes it, if it is not closing already. */
 function closeMenu(menu: HTMLElement) {
 	if (menu.dataset.state !== "open") return;
-	for (const open of document.querySelectorAll<HTMLElement>('[role="menu"]'))
-		open.style.animation = "none";
 	const event = new KeyboardEvent("keydown", {
 		key: "Escape",
 		bubbles: true,
@@ -543,6 +538,12 @@ export function Shell({
 				if (drawn(current.to) && !target.closest(MODAL)) return current.go();
 			}
 			places.arrived(target);
+			// Focus is somewhere again, so nobody looks for it. A look still under way would come between the next dialog that closes
+			// and what it hands focus back to.
+			if (!owed.current) {
+				window.clearTimeout(look.current.timer);
+				look.current.timer = 0;
+			}
 		};
 		const onOut = (event: FocusEvent) => {
 			if (event.relatedTarget === null) lookSoon();
@@ -663,7 +664,7 @@ export function Shell({
 	const paletteClosed = (chosen: PaletteEntry | null, goneOn: boolean) => {
 		const from = beforePalette.current;
 		beforePalette.current = null;
-		// Whoever has gone on while it faded is where they are. Whoever opened it from the page, or from what is gone, has the
+		// Whoever has gone on by then is where they are. Whoever opened it from the page, or from what is gone, has the
 		// canvas.
 		if (!goneOn) {
 			const to = comingBackTo(from);
