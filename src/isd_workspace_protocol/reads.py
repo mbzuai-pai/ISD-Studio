@@ -1,4 +1,5 @@
-"""What ``workspace.resolve`` and ``workspace.get`` answer (ADR 0003, section 1).
+"""What ``workspace.resolve``, ``workspace.get`` and ``workspace.list`` answer (ADR 0003,
+section 1).
 
 Every reference a read hands out is pinned at the latest version, in the form that a
 command's target takes. A project's own record of who made or labelled something is given
@@ -18,6 +19,12 @@ __all__ = [
     "DatasetInfo",
     "ExperimentInfo",
     "Label",
+    "ListedArtifact",
+    "ListedDataset",
+    "ListedExperiment",
+    "ListedKind",
+    "ListedRecord",
+    "Listing",
     "RecordInfo",
     "ReferenceState",
     "Resolution",
@@ -27,6 +34,8 @@ __all__ = [
 
 ReferenceState = Literal["current", "stale", "gone", "missing", "unresolved"]
 """The five states of a reference (ADR 0003, section 1)."""
+
+ListedKind = Literal["dataset", "record", "experiment", "artifact"]
 
 
 class Attribution(ProtocolModel):
@@ -123,3 +132,54 @@ class Resource(ProtocolModel):
     """Of the reference that was asked. What follows is the latest, whatever it says."""
     label: Label | None
     info: DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo
+
+
+class ListedDataset(ProtocolModel):
+    kind: Literal["dataset"]
+    ref: ResourceRef
+    name: str
+    record_count: int
+
+
+class ListedRecord(ProtocolModel):
+    """A record without its sequence, which ``resource`` gives."""
+
+    kind: Literal["record"]
+    ref: ResourceRef
+    position: int
+    id: str
+    length: int
+    """Of its sequence."""
+    target: str | None
+    group: str | None
+    split: str | None
+
+
+class ListedExperiment(ProtocolModel):
+    kind: Literal["experiment"]
+    ref: ResourceRef
+    name: str
+    dataset: ResourceRef
+
+
+class ListedArtifact(ProtocolModel):
+    kind: Literal["artifact"]
+    ref: ResourceRef
+    state: ReferenceState
+    name: str
+    artifact_kind: str
+    experiment: ResourceRef
+    storage: Literal["project", "external"]
+
+
+class Listing(ProtocolModel):
+    """``GET /workspace/projects/{project}/resources``: one page of a list."""
+
+    lineage: Lineage
+    rev: int
+    total: int
+    """How many the whole list holds, on this and other pages."""
+    items: list[ListedDataset | ListedRecord | ListedExperiment | ListedArtifact]
+    """Records in the order of their dataset, others in the order they were made."""
+    next: int | None
+    """Send it as ``after`` for the next page; null on the last."""

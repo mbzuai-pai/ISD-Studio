@@ -209,6 +209,55 @@ export type Label = {
 	set_by: Attribution | null;
 };
 
+export type ListedArtifact = {
+	kind: "artifact";
+	ref: ResourceRef;
+	state: "current" | "stale" | "gone" | "missing" | "unresolved";
+	name: string;
+	artifact_kind: string;
+	experiment: ResourceRef;
+	storage: "project" | "external";
+};
+
+export type ListedDataset = {
+	kind: "dataset";
+	ref: ResourceRef;
+	name: string;
+	record_count: number;
+};
+
+export type ListedExperiment = {
+	kind: "experiment";
+	ref: ResourceRef;
+	name: string;
+	dataset: ResourceRef;
+};
+
+/** A record without its sequence, which `resource` gives. */
+export type ListedRecord = {
+	kind: "record";
+	ref: ResourceRef;
+	position: number;
+	id: string;
+	/** Of its sequence. */
+	length: number;
+	target: string | null;
+	group: string | null;
+	split: string | null;
+};
+
+/** `GET /workspace/projects/{project}/resources`: one page of a list. */
+export type Listing = {
+	lineage: string;
+	rev: number;
+	/** How many the whole list holds, on this and other pages. */
+	total: number;
+	/** Records in the order of their dataset, others in the order they were made. */
+	items: (ListedDataset | ListedRecord | ListedExperiment | ListedArtifact)[];
+	/** Send it as `after` for the next page; null on the last. */
+	next: number | null;
+};
+
 /** A selection by an actor other than the person, kept on the resource it marks. */
 export type Mark = {
 	id: string;

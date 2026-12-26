@@ -141,7 +141,7 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 - A field a session may not see is empty, not absent, and `state_rev` counts the whole state: it moves for a change that the session does not see.
 - The grant is asked at every read. A service that changes one wakes its open streams; elsewhere they take it up at their next delivery or heartbeat (ADR 0006, section 8).
 
-## Resolving and getting (section 1)
+## Resolving, getting and listing (section 1)
 
 `GET /workspace/projects/{project}/resolve?q=<reference or mention>` answers with `{lineage, rev, matches}`, each match a `{ref, state}`: one for a reference, any number for a mention. `GET /workspace/projects/{project}/resource?ref=<reference>` is `workspace.get`: `{lineage, rev, ref, state, label, info}`, where `info` is the dataset, record, experiment or artifact, told apart by its `kind`. It answers 404 for what is `unresolved`, and for the project itself, which only resolves.
 
@@ -152,6 +152,13 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 - **For an agent session**, besides: an external artifact is `missing` and its `path` null, and a dataset's `source` is the file name alone.
 - **Who.** `made_by`, `content_made_by` and a label's `set_by` are the recorded actor, revision and operation, and null where nothing is recorded. A label whose setter is null counts as the person's, and to an agent so does one that `local` set (ADR 0008).
 - **Mentions** are exact, not prefixes. A name Studio gave (`@Artifact-31`) matches that thing alone. A label matches however its letters are cased, and a record ID every dataset that has it, both as an ID and as a region where it can be read as either. The forms of the table above that need the view or a model, and file paths, are not read yet.
+
+`GET /workspace/projects/{project}/resources?kind=<dataset|record|experiment|artifact>` is `workspace.list`: `{lineage, rev, total, items, next}`, one page of the list.
+
+- **Pages.** `limit` is 100 unless asked, at most 1,000. `next` is what to send as `after` for the next page, and null on the last. `total` counts the whole list.
+- **Order.** Records come in their dataset's order, and `after` is a position, so a page can start anywhere. Datasets, experiments and artifacts come in the order they were made, and `after` is an ID. Neither is ever another's, so what is written between two pages is on a later page or on none, and nothing comes twice. If `lineage` changes between two pages, the client starts again.
+- **Within.** `kind=record` needs `dataset=<id>`; `kind=artifact` takes `experiment=<id>`.
+- A listed record has its length and not its sequence, which `resource` gives: a page of long records is not read out to be listed.
 
 ## v1 routes as commands (section 3)
 

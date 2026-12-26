@@ -33,6 +33,12 @@ from isd_workspace_protocol.reads import (
     DatasetInfo,
     ExperimentInfo,
     Label,
+    ListedArtifact,
+    ListedDataset,
+    ListedExperiment,
+    ListedKind,
+    ListedRecord,
+    Listing,
     RecordInfo,
     ReferenceState,
     Resolved,
@@ -47,7 +53,7 @@ from isd_workspace_protocol.refs import (
 from isd_workspace_protocol.state import Actor
 from isd_workspace_protocol.v1 import DatasetRecord
 
-__all__ = ["View", "get", "mentioned", "resolve"]
+__all__ = ["View", "get", "listing", "mentioned", "resolve"]
 
 # ``@Dataset-7`` and its like: the names Studio gives itself, which no label can take.
 _NUMBERED: Final = re.compile(
@@ -175,6 +181,138 @@ def get(view: View, ref: ParsedRef) -> Resource | None:
         label=None if found.labelled is None else _label(view, found.labelled),
         info=found.info(),
     )
+
+
+# For each kind that is listed: its table, the column that orders it, and the column that
+# names what it is listed in.
+_LISTS: Final[dict[ListedKind, tuple[str, str, str | None]]] = {
+    "dataset": ("datasets", "id", None),
+    "record": ("records", "position", "dataset_id"),
+    "experiment": ("experiments", "id", None),
+    "artifact": ("artifacts", "id", "experiment_id"),
+}
+_PARENTS: Final = {"dataset_id": "datasets", "experiment_id": "experiments"}
+
+
+def listing(
+    view: View,
+    kind: ListedKind,
+    *,
+    within: int | None = None,
+    after: int = 0,
+    limit: int,
+) -> Listing | None:
+    """One page of the list: up to ``limit`` of what comes after ``after``, which is a
+    record's position or an ID. ``within`` is the dataset of the records, which they need,
+    or the experiment of the artifacts. None where that dataset or experiment is not there.
+
+    Neither a position nor an ID is ever another's, and IDs only rise, so what is written
+    between two pages is on a later page or on none, and nothing comes twice.
+    """
+    assert within is not None or kind != "record"  # positions are a dataset's
+    table, order, parent = _LISTS[kind]
+    where = ""
+    held: tuple[int, ...] = ()
+    if within is not None:
+        assert parent is not None
+        if _row(view, _PARENTS[parent], within) is None:
+            return None
+        where, held = f"{parent} = ?", (within,)
+    columns = (  # a page of records does not read their sequences out
+        'position, id, length(sequence) AS length, target, "group", split, dataset_id'
+        if kind == "record"
+        else "*"
+    )
+    rows = view.db.execute(
+        f"SELECT {columns} FROM {table} WHERE {order} > ? "
+        f"{'AND ' + where if where else ''} ORDER BY {order} LIMIT ?",
+        (after, *held, limit + 1),  # one more says whether there is a next page
+    ).fetchall()
+    total = view.db.execute(
+        f"SELECT COUNT(*) FROM {table} {'WHERE ' + where if where else ''}", held
+    ).fetchone()[0]
+    page = rows[:limit]
+    return Listing(
+        lineage=view.lineage,
+        rev=view.rev,
+        total=total,
+        items=_items(view, kind, page),
+        next=page[-1][order] if len(rows) > limit else None,
+    )
+
+
+def _items(
+    view: View, kind: ListedKind, rows: list[sqlite3.Row]
+) -> list[ListedDataset | ListedRecord | ListedExperiment | ListedArtifact]:
+    def shown(number: int, name: str) -> ResourceRef:
+        ref = view.pinned(kind, number)
+        return ref.model_copy(update={"label": _shown(view, f"{kind}/{number}", name)})
+
+    match kind:
+        case "dataset":
+            return [
+                ListedDataset(
+                    kind=kind,
+                    ref=shown(row["id"], row["name"]),
+                    name=row["name"],
+                    record_count=view.db.execute(
+                        "SELECT COUNT(*) FROM records WHERE dataset_id = ?",
+                        (row["id"],),
+                    ).fetchone()[0],
+                )
+                for row in rows
+            ]
+        case "record":
+            if not rows:
+                return []
+            dataset = view.pinned("dataset", rows[0]["dataset_id"]).parsed()
+            return [
+                ListedRecord(
+                    kind=kind,
+                    ref=ResourceRef(
+                        uri=str(
+                            ParsedRef(
+                                dataset.project,
+                                (*dataset.path, Segment("record", row["id"])),
+                                dataset.version,
+                            )
+                        ),
+                        label=row["id"],
+                    ),
+                    position=row["position"],
+                    id=row["id"],
+                    length=row["length"],
+                    target=row["target"],
+                    group=row["group"],
+                    split=row["split"],
+                )
+                for row in rows
+            ]
+        case "experiment":
+            return [
+                ListedExperiment(
+                    kind=kind,
+                    ref=shown(row["id"], row["name"]),
+                    name=row["name"],
+                    dataset=view.pinned("dataset", row["dataset_id"]),
+                )
+                for row in rows
+            ]
+        case "artifact":
+            return [
+                ListedArtifact(
+                    kind=kind,
+                    ref=shown(row["id"], row["name"]),
+                    state="current"
+                    if _readable(view, row["storage"], row["path"])
+                    else "missing",
+                    name=row["name"],
+                    artifact_kind=row["kind"],
+                    experiment=view.pinned("experiment", row["experiment_id"]),
+                    storage=row["storage"],
+                )
+                for row in rows
+            ]
 
 
 def _resolved(view: View, ref: ParsedRef) -> Resolved:

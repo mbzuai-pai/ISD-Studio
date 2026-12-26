@@ -1,4 +1,4 @@
-"""``workspace.resolve`` and ``workspace.get`` over HTTP (ADR 0003, sections 1 and 3)."""
+"""``workspace.resolve``, ``.get`` and ``.list`` over HTTP (ADR 0003, sections 1 and 3)."""
 
 import hashlib
 import os
@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from isd_studio import runtime
 from isd_studio.changes_api import Reader
 from isd_studio.commands_api import Caller, command_router
-from isd_studio.reads_api import LONGEST_QUERY, reads_router
+from isd_studio.reads_api import LONGEST_PAGE, LONGEST_QUERY, PAGE, reads_router
 from isd_studio.workspace import reads
 from isd_studio.workspace.commands import Allowed, Commands
 from isd_studio.workspace.content import Content
@@ -27,7 +27,7 @@ from isd_studio.workspace.operations import OPERATIONS
 from isd_studio.workspace.projects import Project, Projects
 from isd_studio.workspace.store import ProjectStore
 from isd_studio.workspace.words import say
-from isd_workspace_protocol.reads import Resolution, Resource
+from isd_workspace_protocol.reads import Listing, Resolution, Resource
 from isd_workspace_protocol.state import Actor
 
 PERSON = Actor(kind="person")
@@ -586,6 +586,186 @@ def test_what_is_read_is_accepted_as_a_commands_target(lab: Lab, path: str) -> N
     assert matches(lab, "@Third")[0][0] == got(lab, path).ref.uri
 
 
+# Lists -----------------------------------------------------------------------------
+
+
+def asked_for(lab: Lab, query: str, actor: Actor = PERSON) -> Any:
+    with TestClient(application(lab.projects, actor)) as asked:
+        return asked.get(f"/workspace/projects/{lab.number}/resources?{query}")
+
+
+def listed_page(lab: Lab, query: str, actor: Actor = PERSON) -> Listing:
+    reply = asked_for(lab, query, actor)
+    assert reply.status_code == 200, reply.text
+    page = Listing.model_validate(reply.json())
+    assert (page.lineage, page.rev) == (
+        lab.project.store.lineage,
+        lab.project.store.rev,
+    )
+    return page
+
+
+def test_the_datasets_of_a_project(lab: Lab) -> None:
+    lab.label(lab.ref("dataset/2", lab.dataset(2)), "Second")
+    page = listed_page(lab, "kind=dataset")
+    assert (page.total, page.next) == (2, None)
+    assert [
+        (each.ref.uri, each.ref.label, each.name, each.record_count)
+        for each in page.items
+        if each.kind == "dataset"
+    ] == [
+        (lab.ref("dataset/1", lab.dataset()), "a.csv", "a.csv", 6),
+        (lab.ref("dataset/2", lab.dataset(2)), "Second", "b.csv", 2),
+    ]
+
+
+def test_records_come_in_their_order_without_their_sequences(lab: Lab) -> None:
+    page = listed_page(lab, "kind=record&dataset=1&limit=2")
+    assert (page.total, page.next) == (6, 2)
+    reply = asked_for(lab, "kind=record&dataset=1&limit=2").json()
+    assert reply["items"][0] == {
+        "kind": "record",
+        "ref": {"uri": lab.ref("dataset/1/record/r1", lab.dataset()), "label": "r1"},
+        "position": 1,
+        "id": "r1",
+        "length": 10,
+        "target": "1.5",
+        "group": None,
+        "split": None,
+    }
+    assert "sequence" not in reply["items"][0]
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3, 5, 6, 7])
+def test_pages_follow_each_other_to_the_end(lab: Lab, limit: int) -> None:
+    seen: list[str] = []
+    after: int | None = 0
+    pages = 0
+    while after is not None:
+        page = listed_page(lab, f"kind=record&dataset=1&limit={limit}&after={after}")
+        assert page.total == 6 and len(page.items) <= limit
+        seen += [each.ref.label or "" for each in page.items]
+        after, pages = page.next, pages + 1
+    assert seen == ["r1", "r2", "chr1", "chr1:2-3", "shared", "Dataset-9"]
+    assert pages == -(-6 // limit)  # no empty page at the end
+
+
+def test_a_page_can_start_at_any_record(lab: Lab) -> None:
+    page = listed_page(lab, "kind=record&dataset=1&after=4")
+    assert [each.ref.label for each in page.items] == ["shared", "Dataset-9"]
+    past = listed_page(lab, f"kind=record&dataset=1&after={2**63 - 1}")
+    assert (past.items, past.next, past.total) == ([], None, 6)
+
+
+def test_what_is_written_between_two_pages_is_on_a_later_one(lab: Lab) -> None:
+    first = listed_page(lab, "kind=dataset&limit=1")
+    assert first.next == 1
+    lab.content.import_dataset(lab.number, filename="c.csv", text="id,sequence\nz,A\n")
+    lab.label(lab.ref("dataset/1", lab.dataset()), "First")
+    second = listed_page(lab, f"kind=dataset&limit=1&after={first.next}")
+    third = listed_page(lab, f"kind=dataset&limit=1&after={second.next}")
+    assert [page.items[0].ref.uri for page in (first, second, third)] == [
+        lab.ref(f"dataset/{number}", lab.dataset(number)) for number in (1, 2, 3)
+    ]
+    assert (third.total, third.next) == (3, None)
+
+
+def test_the_experiments_and_artifacts(lab: Lab) -> None:
+    (experiment,) = listed_page(lab, "kind=experiment").items
+    assert experiment.kind == "experiment"
+    assert experiment.ref.uri == lab.ref("experiment/1", lab.after())
+    assert experiment.dataset.uri == lab.ref("dataset/1", lab.dataset())
+    lab.scores.unlink()
+    page = listed_page(lab, "kind=artifact")
+    assert [
+        (each.ref.label, each.state, each.storage)
+        for each in page.items
+        if each.kind == "artifact"
+    ] == [
+        ("scores", "missing", "project"),
+        ("elsewhere", "current", "external"),
+        ("scores again", "missing", "project"),
+    ]
+    agent = listed_page(lab, "kind=artifact", AGENT)
+    states = [each.state for each in agent.items if each.kind == "artifact"]
+    assert states == ["missing"] * 3
+    assert str(lab.outside) not in asked_for(lab, "kind=artifact", AGENT).text
+
+
+def test_the_artifacts_of_one_experiment(lab: Lab) -> None:
+    lab.content.save_experiment(
+        lab.number, 2, "second", [("more", "report", lab.scores)]
+    )
+    first = listed_page(lab, "kind=artifact&experiment=1")
+    second = listed_page(lab, "kind=artifact&experiment=2")
+    assert (first.total, second.total) == (3, 1)
+    assert [each.ref.label for each in second.items] == ["more"]
+    assert listed_page(lab, "kind=artifact").total == 4
+    paged = listed_page(lab, "kind=artifact&experiment=1&limit=2")
+    assert paged.next == 2
+    rest = listed_page(lab, f"kind=artifact&experiment=1&after={paged.next}")
+    assert [each.ref.label for each in rest.items] == ["scores again"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["kind=dataset", "kind=record&dataset=1", "kind=experiment", "kind=artifact"],
+)
+def test_every_listed_reference_can_be_got(lab: Lab, query: str) -> None:
+    for item in listed_page(lab, query).items:
+        reply = ask(lab.projects, lab, "resource", item.ref.uri)
+        assert reply.status_code == 200, reply.text
+        resource = Resource.model_validate(reply.json())
+        assert resource.state == "current" and resource.ref == item.ref
+
+
+def test_an_empty_list(lab: Lab) -> None:
+    lab.content.create_project("Empty")
+    with TestClient(application(lab.projects)) as asked:
+        for kind in ("dataset", "experiment", "artifact"):
+            body = asked.get(f"/workspace/projects/2/resources?kind={kind}").json()
+            assert (body["items"], body["next"], body["total"]) == ([], None, 0), kind
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        "kind=file",
+        "kind=record",
+        "kind=dataset&dataset=1",
+        "kind=experiment&experiment=1",
+        "kind=record&dataset=1&experiment=1",
+        "kind=record&dataset=0",
+        "kind=record&dataset=x",
+        "kind=dataset&after=-1",
+        f"kind=dataset&after={2**63}",
+        "kind=dataset&limit=0",
+        f"kind=dataset&limit={LONGEST_PAGE + 1}",
+    ],
+)
+def test_a_list_that_cannot_be_asked_for_is_refused(lab: Lab, query: str) -> None:
+    assert asked_for(lab, query).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "query", ["kind=record&dataset=9", "kind=artifact&experiment=9"]
+)
+def test_a_list_in_what_is_not_there_is_not_found(lab: Lab, query: str) -> None:
+    refused = asked_for(lab, query)
+    assert refused.status_code == 404
+    assert refused.json() == {"detail": say("target_not_there")}
+
+
+def test_a_page_is_a_hundred_unless_asked(lab: Lab) -> None:
+    text = "id,sequence\n" + "".join(f"n{i},A\n" for i in range(LONGEST_PAGE + 1))
+    lab.content.import_dataset(lab.number, filename="big.csv", text=text)
+    page = listed_page(lab, "kind=record&dataset=3")
+    assert (len(page.items), page.next, page.total) == (PAGE, PAGE, LONGEST_PAGE + 1)
+    most = listed_page(lab, f"kind=record&dataset=3&limit={LONGEST_PAGE}")
+    assert (len(most.items), most.next) == (LONGEST_PAGE, LONGEST_PAGE)
+
+
 # Which service, and when it cannot -------------------------------------------------
 
 
@@ -624,6 +804,11 @@ def test_a_project_that_the_other_service_forgot_is_not_read(
         for route in ("resolve", "resource"):
             gone = ask(asked, lab, route, lab.ref("dataset/1"))
             assert gone.status_code == 404
+        with TestClient(application(asked)) as client:
+            gone = client.get(
+                f"/workspace/projects/{lab.number}/resources?kind=dataset"
+            )
+        assert gone.status_code == 404
     finally:
         other.close()
 
@@ -642,7 +827,7 @@ def test_a_read_writes_nothing(lab: Lab) -> None:
     assert (lab.project.store.rev, lab.project.store.state_rev) == before
 
 
-@pytest.mark.parametrize("route", ["resolve", "resource"])
+@pytest.mark.parametrize("route", ["resolve", "resource", "resources"])
 def test_a_store_that_cannot_be_read_is_said_without_the_error(
     lab: Lab, monkeypatch: pytest.MonkeyPatch, route: str
 ) -> None:
@@ -650,7 +835,10 @@ def test_a_store_that_cannot_be_read_is_said_without_the_error(
         raise sqlite3.DatabaseError("database disk image is malformed")
 
     monkeypatch.setattr(ProjectStore, "read", broken)
-    reply = ask(lab.projects, lab, route, lab.ref("dataset/1"))
+    if route == "resources":
+        reply = asked_for(lab, "kind=dataset")
+    else:
+        reply = ask(lab.projects, lab, route, lab.ref("dataset/1"))
     assert reply.status_code == 503
     assert reply.json() == {"detail": say("unreadable_now", name="Lab")}
 
@@ -663,6 +851,7 @@ def test_the_released_application_does_not_serve_them(projects: Projects) -> Non
     assert mine == [
         "/workspace/projects/{project}/resolve",
         "/workspace/projects/{project}/resource",
+        "/workspace/projects/{project}/resources",
     ]
     paths = runtime.app.openapi()["paths"]
     assert "/workspace/projects" in paths  # the document is the application's own
