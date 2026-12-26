@@ -138,6 +138,8 @@ DAMAGE: dict[str, Callable[[dict[str, Any]], object]] = {
     "no schema": lambda d: {**d, "schema": None},
     "a schema that is text": lambda d: {**d, "schema": "1"},
     "schema nought": lambda d: {**d, "schema": 0},
+    "no folder": lambda d: {**d, "folder": None},
+    "forgets as text": lambda d: {**d, "forgets": "0"},
     "full_allowed as text": lambda d: {**d, "full_allowed": "yes"},
     "sessions as a list": lambda d: {**d, "sessions": []},
     "a session as text": lambda d: {**d, "sessions": {"s1": "project"}},

@@ -136,7 +136,11 @@ class TokenService:
 
     async def revoke(self, session_id: str) -> None:
         """The session has ended or was revoked: its token and its file are gone."""
-        await asyncio.to_thread(self._end, self._of(session=session_id))
+        await asyncio.to_thread(self.end, session_id)
+
+    def end(self, session_id: str) -> None:
+        """:meth:`revoke`, for a caller that is already in a worker thread."""
+        self._end(self._of(session=session_id))
 
     def serve_external(self, session_id: str, project: str) -> MintedToken:
         """Write a new token for an external session at its own path, for the service

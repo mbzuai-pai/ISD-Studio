@@ -262,6 +262,10 @@ CLOSED = frozenset(
         ("GET", "/openapi.json"),
         ("HEAD", "/openapi.json"),
         ("GET", "/operations"),
+        ("GET", "/permissions/projects/{project}"),
+        ("PATCH", "/permissions/projects/{project}"),
+        ("PATCH", "/permissions/projects/{project}/sessions/{session_id}"),
+        ("DELETE", "/permissions/projects/{project}/sessions/{session_id}"),
         ("POST", "/predictions"),
         ("GET", "/providers/riboloop"),
         ("GET", "/status"),
@@ -414,7 +418,12 @@ def test_version_1s_routes_are_closed_to_a_live_token(
     for method, path in served:
         for project in (studio.number, studio.uuid):
             concrete = path.format(
-                project_id=project, job_id=1, dataset_id=1, artifact_id=1
+                project=project,
+                project_id=project,
+                session_id="s1",
+                job_id=1,
+                dataset_id=1,
+                artifact_id=1,
             )
             assert (
                 asked(released, method, concrete, token, json=written.get(path))

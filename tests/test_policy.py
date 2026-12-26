@@ -149,6 +149,8 @@ MATRIX: list[tuple[str, dict[str, Any], tuple[str, ...]]] = [
     ("credentials.status", {}, PERSONS),
     ("credentials.save", {}, PERSONS),
     ("credentials.remove", {}, PERSONS),
+    ("permissions.read", {}, PERSONS),
+    ("permissions.change", {}, PERSONS),
     # a change that does not say what it changes is taken to reach someone else's
     (
         "workspace.label",
@@ -385,7 +387,8 @@ def test_every_route_has_a_row_and_every_row_a_route() -> None:
 
 
 # version 1's: the routes of the person's key are the person's alone
-VERSION_1 = {r: o for r, o in v1.ROUTES.items() if not o.startswith("credentials.")}
+_PERSONS_ROUTES = ("credentials.", "permissions.")
+VERSION_1 = {r: o for r, o in v1.ROUTES.items() if not o.startswith(_PERSONS_ROUTES)}
 
 
 @pytest.mark.parametrize("kind", ["local", "person"])

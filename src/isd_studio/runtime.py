@@ -27,6 +27,7 @@ from isd_studio import (
     credentials_api,
     job_inputs,
     jobs_api,
+    permissions_api,
     safeguards,
     service_secret,
 )
@@ -194,7 +195,10 @@ app.state.credentials = Calls(credential_store.NoStore())  # until serve() opens
 app.state.changes = ChangeFeed()  # server() makes one for each run
 # Set where the routes of version 2's projects are included, which alone open to a token
 app.state.sessions = None
+# Set with the sessions, whose snapshot comes from it
+app.state.permissions = None
 app.include_router(credentials_api.router)
+app.include_router(permissions_api.router)
 app.include_router(jobs_api.router)
 app.include_router(atlas_api.router)
 app.include_router(bench_api.router)

@@ -81,13 +81,16 @@ class SessionSettings:
     """``internal``, or ``external``; anything else is treated as ``external``."""
     preset: str
     grants: frozenset[Grant]
+    revoked: bool = False
+    """The person ended its use of Studio. It stays listed, so that a resume of the
+    session does not give it a record that starts again with the defaults."""
 
 
 @dataclass(frozen=True)
 class ProjectSettings:
     """What one project's file says, as this version reads it."""
 
-    folder: str | None
+    folder: str
     """The folder that what loosens was given for."""
     forgets: int
     default_preset: str | None
@@ -166,6 +169,9 @@ class Draft:
     def remove_session(self, session_id: str) -> None:
         self._document["sessions"].pop(session_id, None)
 
+    def revoke(self, session_id: str) -> None:
+        self._document["sessions"][session_id]["revoked"] = True
+
 
 @dataclass
 class _Seen:
@@ -181,7 +187,7 @@ class SettingsStore:
     method may be called from any thread."""
 
     def __init__(self, registry: Registry) -> None:
-        self._registry = registry
+        self.registry = registry
         self._lock = threading.RLock()
         self._seen: dict[str, _Seen] = {}
         self._last: tuple[dict[str, SessionRecord], frozenset[str]] = ({}, frozenset())
@@ -197,7 +203,7 @@ class SettingsStore:
         this raises: an empty snapshot would say that every session was revoked.
         """
         with self._lock:
-            entries = {entry.uuid: entry for entry in self._registry.entries()}
+            entries = {entry.uuid: entry for entry in self.registry.entries()}
             self._look()
             sessions: dict[str, SessionRecord] = {}
             twice: set[str] = set()
@@ -218,7 +224,7 @@ class SettingsStore:
                         uuid,
                         held.preset_of(session_id),
                         session.grants,
-                        closed=False,
+                        closed=session.revoked,
                     )
             for session_id in twice:  # which of the two is meant cannot be said
                 del sessions[session_id]
@@ -277,7 +283,7 @@ class SettingsStore:
     # -- within
 
     def _entry(self, project: str) -> Entry:
-        entry = self._registry.by_uuid(project)
+        entry = self.registry.by_uuid(project)
         if entry is None or entry.forgotten:
             raise SettingsRefused("project_unknown")
         return entry
@@ -447,24 +453,26 @@ def _parse(document: object) -> ProjectSettings:
         raise _Newer
     if type(schema) is not int or schema != SCHEMA:
         raise _Damaged("schema")
-    forgets = top.get("forgets", 0)
+    folder, forgets = top.get("folder"), top.get("forgets")
     full_allowed = top.get("full_allowed", False)
-    if type(forgets) is not int or type(full_allowed) is not bool:
-        raise _Damaged("forgets or full_allowed")
+    if not isinstance(folder, str) or type(forgets) is not int:
+        raise _Damaged("folder or forgets")
+    if type(full_allowed) is not bool:
+        raise _Damaged("full_allowed")
     sessions = {}
     for session_id, value in _object(top.get("sessions", {})).items():
         session = _object(value)
         preset, origin = session.get("preset"), session.get("origin")
-        grants = session.get("grants", [])
+        grants, revoked = session.get("grants", []), session.get("revoked", False)
         if not isinstance(preset, str) or not isinstance(origin, str):
             raise _Damaged("a session's preset or origin")
-        if not isinstance(grants, list):
-            raise _Damaged("grants")
+        if not isinstance(grants, list) or type(revoked) is not bool:
+            raise _Damaged("grants or revoked")
         sessions[session_id] = SessionSettings(
-            origin, preset, frozenset(_grant(one) for one in grants)
+            origin, preset, frozenset(_grant(one) for one in grants), revoked
         )
     return ProjectSettings(
-        folder=_optional_text(top.get("folder")),
+        folder=folder,
         forgets=forgets,
         default_preset=_optional_text(top.get("default_preset")),
         full_allowed=full_allowed,

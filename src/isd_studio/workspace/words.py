@@ -359,6 +359,53 @@ SENTENCES: Final[dict[str, str]] = {
     "settings_not_written": "Studio could not save the permission settings of '{name}'. "
     "Check that the disk has room and that your account may write in Studio's data "
     "folder. Nothing was changed.",
+    # why a change to them was refused
+    "session_unknown": "This project has no permission settings for that session. "
+    "Nothing was changed.",
+    "session_revoked": "You ended this session's use of Studio, so its settings stay as "
+    "they are. Start a new session. Nothing was changed.",
+    "preset_unknown": "A permission setting is read-only, ask, project or full. Nothing "
+    "was changed.",
+    "default_preset_not_tighter": "New sessions start with project access, unless you "
+    "choose something tighter, which is read-only or ask. Nothing was changed.",
+    "full_not_allowed": "Full access is not turned on for '{name}'. Turn it on for the "
+    "project first. Nothing was changed.",
+    "grant_unknown": "Studio can grant three things: seeing your view, submitting one "
+    "kind of job, and writing new files into one folder. Nothing was changed.",
+    "grant_folder_not_absolute": "A grant to write files needs the whole path of the "
+    "folder, from the top of the disk. Nothing was changed.",
+    # what a permission setting lets an agent's session do
+    "preset_read_only": "It may read and change nothing, and has no network.",
+    "preset_ask": "It may read. Before it edits a file, runs another command or uses the "
+    "network, it asks you.",
+    "preset_project": "It edits files and runs commands inside the project. Before it "
+    "writes elsewhere or uses the network, it asks you.",
+    "preset_full": "No sandbox and no questions.",
+    "full_warning": "With full access an agent's commands run without a sandbox and "
+    "without asking you. They can read and change any file that your account can, "
+    "Studio's own settings among them, and use the network.",
+    "grant_view": "See what you are looking at in Studio: your focus, your tabs and your "
+    "selection.",
+    "grant_jobs": "Submit {operation} jobs without asking you.",
+    "grant_export": "Write new files directly in {path} without asking you.",
+    # why something that was allowed is not in use
+    "unused_read_only": "This session may only read, so Studio does not use this. It is "
+    "kept for when the session may make changes again.",
+    "unused_moved": "This was allowed for the folder at {old}. The project is now at "
+    "{folder}, so allow it again if you still want it.",
+    "unused_forgotten": "Studio forgot this project after this was allowed, so it no "
+    "longer holds. Allow it again if you still want it.",
+    "unused_revoked": "You ended this session's use of Studio.",
+    "full_not_in_force": "Full access is not turned on for this project, so this session "
+    "has project access.",
+    "session_outside": "A program outside Studio uses this session. It cannot ask you "
+    "anything, so what would need your yes is refused.",
+    "session_ended_by_you": "You ended this session's use of Studio. Start a new session "
+    "if you want an agent to use Studio again.",
+    "applies_next_request": "Studio's own tools follow this from the session's next "
+    "request. The agent's own commands follow a new permission setting from its next "
+    "turn. What Studio had already allowed finishes, and a job already submitted is not "
+    "cancelled.",
     "label_new": "Label {thing} '{label}'.",
     "label_change": "Change the label of {thing} from '{was}' to '{label}'.",
     "label_removal": "Remove the label '{was}' from {thing}.",
