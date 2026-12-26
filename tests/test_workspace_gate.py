@@ -289,3 +289,12 @@ def test_a_refused_command_stays_refused_and_a_new_one_is_decided_again(
     assert said(again) == refused
     anew = label(commands, project, AGENT, "New", can_wait=False)
     assert anew.result.status == "applied"
+
+
+def test_a_label_set_with_the_service_secret_is_the_persons_to_an_agent(
+    project: Project, commands: Commands
+) -> None:
+    assert label(commands, project, LOCAL, "Script").result.status == "applied"
+    asked = question(commands, project, label(commands, project, AGENT, "Mine"))
+    assert asked["reason"] == "changes_person_label"
+    assert label(commands, project, LOCAL, "Again").result.status == "applied"

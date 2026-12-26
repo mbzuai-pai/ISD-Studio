@@ -35,10 +35,14 @@ def _overwrites(call: Call) -> str | None:
 
 
 def _changes_a_label(call: Call) -> str | None:
-    # a label whose setter is not known counts as one the person set
+    # A label whose setter is not known counts as one the person set. To an agent so does
+    # one that ``local`` set: under ``isd-studio serve`` the person's calls are ``local``.
+    persons: tuple[str, ...] = ("person", "migration", "unknown")
+    if call.actor.kind == "agent":
+        persons += ("local",)
     for target in call.targets:
         setter = target.label_set_by
-        if setter is not None and setter.kind in ("person", "migration", "unknown"):
+        if setter is not None and setter.kind in persons:
             return "changes_person_label"
     return None
 
