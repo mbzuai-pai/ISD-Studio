@@ -72,6 +72,9 @@ PROJECT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/workspace/projects/{project}/changes"): "workspace.changes",
     ("GET", "/workspace/projects/{project}/state"): "workspace.state",
     ("GET", "/workspace/projects/{project}/events"): "workspace.changes",
+    ("GET", "/workspace/projects/{project}/resolve"): "workspace.resolve",
+    ("GET", "/workspace/projects/{project}/resource"): "workspace.get",
+    ("GET", "/workspace/projects/{project}/resources"): "workspace.list",
 }
 BY_THE_COMMAND = {("POST", "/workspace/projects/{project}/commands")}
 """A command names its operation in its body, so the command core asks the policy about

@@ -38,6 +38,9 @@ TOKEN_ROUTES: Final = (
     ("GET", "/workspace/projects/{project}/changes"),
     ("GET", "/workspace/projects/{project}/state"),
     ("GET", "/workspace/projects/{project}/events"),
+    ("GET", "/workspace/projects/{project}/resolve"),
+    ("GET", "/workspace/projects/{project}/resource"),
+    ("GET", "/workspace/projects/{project}/resources"),
     ("GET", "/session"),
 )
 WHOSE: Final = "/session"

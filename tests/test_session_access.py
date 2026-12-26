@@ -38,6 +38,7 @@ from isd_studio.commands_api import Caller, command_router
 from isd_studio.policy import v1
 from isd_studio.policy.model import SessionRecord, Snapshot
 from isd_studio.policy.operations import OPERATIONS as POLICY_OPERATIONS
+from isd_studio.reads_api import reads_router
 from isd_studio.session_tokens import LIFETIME, holder_proof
 from isd_studio.workspace.commands import Commands
 from isd_studio.workspace.feed import ChangeFeed
@@ -94,6 +95,7 @@ class Studio:
         commands = Commands(policy_gate(self.sessions.snapshot), OPERATIONS)
         app.include_router(command_router(commands, self.projects, sender))
         app.include_router(changes_router(self.projects, reads))
+        app.include_router(reads_router(self.projects, reads))
         app.include_router(caller.session_router())
         app.add_middleware(runtime.RequireSecret)
         return app
@@ -210,6 +212,63 @@ def test_another_projects_token_is_refused_like_an_unknown_one(studio: Studio) -
                 assert asked(client, method, path, credential) == REFUSAL, path
 
 
+def reads_of(name: object, ref: str) -> list[tuple[str, dict[str, str]]]:
+    """The three reads of the project that the path names, asking about ``ref``."""
+    at = f"/workspace/projects/{name}"
+    return [
+        (f"{at}/resolve", {"q": ref}),
+        (f"{at}/resource", {"ref": ref}),
+        (f"{at}/resources", {"kind": "dataset"}),
+    ]
+
+
+def test_a_token_reads_its_own_projects_resources(studio: Studio) -> None:
+    client = TestClient(studio.app)
+    studio.record("s1", studio.uuid, preset="read-only")  # no preset holds a read back
+    token = studio.token()
+    said = []
+    for name in (studio.uuid, studio.number):
+        for path, params in reads_of(name, studio.dataset):
+            status, answer, _ = asked(client, "GET", path, token, params=params)
+            assert status == 200, (path, answer)
+            said.append(answer)
+    resolved, got, listed = said[:3]
+    assert [match["state"] for match in resolved["matches"]] == ["current"]
+    assert got["info"]["kind"] == "dataset"
+    assert [entry["ref"]["uri"] for entry in listed["items"]] == [studio.dataset]
+
+
+def test_the_reads_refuse_another_projects_token_and_an_ended_one(
+    studio: Studio,
+) -> None:
+    client = TestClient(studio.app)
+    token, theirs = studio.token(), studio.token("s2")
+
+    def refused(credential: str) -> None:
+        for path, params in reads_of(studio.uuid, studio.dataset):
+            answer = asked(client, "GET", path, credential, params=params)
+            assert answer == REFUSAL, path
+
+    refused(theirs)
+    asyncio.run(studio.sessions.tokens.revoke("s1"))
+    refused(token)
+
+
+def test_a_reference_into_another_project_reads_as_nothing_there(
+    studio: Studio,
+) -> None:
+    client = TestClient(studio.app)
+    other = f"isd://{studio.other_uuid}/dataset/1"
+    at = f"/workspace/projects/{studio.uuid}"
+    token = studio.token()
+    status, said, _ = asked(
+        client, "GET", f"{at}/resource", token, params={"ref": other}
+    )
+    assert status == 404, said
+    status, said, _ = asked(client, "GET", f"{at}/resolve", token, params={"q": other})
+    assert [match["state"] for match in said["matches"]] == ["unresolved"], said
+
+
 def test_a_refused_token_opens_and_migrates_nothing(
     studio: Studio, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -268,6 +327,7 @@ def version_2_routers() -> list[APIRouter]:
     return [
         command_router(nothing, nothing, nothing),
         changes_router(nothing, lambda: nothing),
+        reads_router(nothing, lambda: nothing),
         caller.session_router(),
     ]
 
