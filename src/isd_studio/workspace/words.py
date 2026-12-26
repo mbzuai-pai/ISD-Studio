@@ -327,7 +327,8 @@ SENTENCES: Final[dict[str, str]] = {
     "then try again.",
     "denied": "The permission settings do not allow this. Nothing was changed.",
     "needs_the_person": "This needs the person's approval, and there is no way to ask for it "
-    "here. To allow it, {grant}. Nothing was changed.",
+    "here. To allow it, {grant}, then send it as a new command, with a new ID: the same ID "
+    "gets this refusal again. Nothing was changed.",
     "needs_the_person_only": "Only the person can do this, in Studio. Nothing was changed.",
     "denied_session_read_only": "This session may only read. Nothing was changed. To let it "
     "make changes, give the session another permission setting.",

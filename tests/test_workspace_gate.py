@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from isd_studio.policy.model import (
     TargetInfo,
 )
 from isd_studio.workspace import gate, store
-from isd_studio.workspace.commands import Affected, Commands, Reply
+from isd_studio.workspace.commands import Affected, Commands, Question, Reply
 from isd_studio.workspace.content import Content
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.ids import new_ulid
@@ -42,20 +43,36 @@ def test_every_operation_of_the_core_has_a_row_in_the_policys_table() -> None:
 def test_every_reason_the_policy_gives_for_asking_is_listed_with_what_would_allow_it() -> (
     None
 ):
-    # Every operation, asked by each actor who can be asked about, on a target that is
-    # the person's in every way, from outside the folder, under each preset.
-    theirs = TargetInfo("isd://p/dataset/1", Maker("person"), Maker("person"))
+    # Every operation, asked by each actor who can be asked about, on a target of every
+    # maker and label setter, from outside the folder, under each preset.
+    makers = [
+        Maker("person"),
+        Maker("local"),
+        Maker("agent", "s1"),  # the session that asks
+        Maker("agent", "s2"),
+        Maker("job"),
+        Maker("migration"),
+        Maker("unknown"),
+    ]
+    targets = [
+        TargetInfo("isd://p/dataset/1", made_by, setter)
+        for made_by in makers
+        for setter in (None, *makers)
+    ]
     reasons = set()
     for operation in policy_operations.OPERATIONS:
-        call_by = {"operation": operation, "project": "p", "targets": (theirs,)}
-        for actor in (LOCAL, AGENT):
-            for preset in PRESETS:
-                decision = decide(
-                    Call(actor, outside_folder=True, scope="x", **call_by),  # type: ignore[arg-type]
-                    Snapshot({"s1": SessionRecord("s1", "p", preset)}),
-                )
-                if isinstance(decision, Ask):
-                    reasons.add(decision.reason)
+        for actor, preset, target in product((LOCAL, AGENT), PRESETS, targets):
+            call = Call(
+                actor,
+                operation,
+                "p",
+                targets=(target,),
+                outside_folder=True,
+                scope="x",
+            )
+            decision = decide(call, Snapshot({"s1": SessionRecord("s1", "p", preset)}))
+            if isinstance(decision, Ask):
+                reasons.add(decision.reason)
     assert reasons == set(TO_ALLOW)
 
 
@@ -123,6 +140,28 @@ def test_a_thing_without_a_label_has_no_setter() -> None:
     assert info.label_set_by is None
 
 
+def test_every_target_of_a_question_reaches_the_policy_with_both_its_makers() -> None:
+    agent = found({"kind": "agent", "session": "s2"})
+    person = found({"kind": "person"})
+    targets = (
+        Affected("isd://p/dataset/1", agent, "A", person),
+        Affected("isd://p/dataset/2", person, "B", agent),
+    )
+    call = gate._call(Question(AGENT, "workspace.label", "p", targets, True))
+    assert call.targets == (
+        TargetInfo("isd://p/dataset/1", Maker("agent", "s2"), Maker("person")),
+        TargetInfo("isd://p/dataset/2", Maker("person"), Maker("agent", "s2")),
+    )
+
+
+def test_a_source_the_question_does_not_place_is_taken_to_be_outside() -> None:
+    # No operation of the core imports yet. One that does must not be let through
+    # because nothing said where its source is.
+    call = gate._call(Question(AGENT, "datasets.import", "p", (), True))
+    decision = decide(call, Snapshot({"s1": SessionRecord("s1", "p", "project")}))
+    assert isinstance(decision, Ask) and decision.reason == "outside_folder"
+
+
 def no_hazard(folder: Path) -> list[Hazard]:
     return []
 
@@ -161,6 +200,19 @@ def commands(settings: Settings) -> Commands:
     return Commands(gate.policy_gate(settings), OPERATIONS)
 
 
+def labelling(project: Project, text: str) -> Command:
+    """A new command that labels the dataset as it is now."""
+    with project.store.read() as db:
+        version = db.execute("SELECT version FROM datasets").fetchone()[0]
+    return Command(
+        protocol=1,
+        id=new_ulid(),
+        op="workspace.label",
+        targets=[Target(uri=f"isd://{project.uuid}/dataset/1?v={version}")],
+        args={"label": text},
+    )
+
+
 def label(
     commands: Commands,
     project: Project,
@@ -169,15 +221,7 @@ def label(
     *,
     can_wait: bool = True,
 ) -> Reply:
-    with project.store.read() as db:
-        version = db.execute("SELECT version FROM datasets").fetchone()[0]
-    command = Command(
-        protocol=1,
-        id=new_ulid(),
-        op="workspace.label",
-        targets=[Target(uri=f"isd://{project.uuid}/dataset/1?v={version}")],
-        args={"label": text},
-    )
+    command = labelling(project, text)
     return commands.execute(project, command, actor, can_wait=can_wait)
 
 
@@ -231,3 +275,17 @@ def test_the_settings_are_read_when_the_question_is_asked(
     assert said(refused) == say("denied_session_closed")
     settings.preset = "full"
     assert label(commands, project, AGENT, "New").result.status == "applied"
+
+
+def test_a_refused_command_stays_refused_and_a_new_one_is_decided_again(
+    project: Project, commands: Commands, settings: Settings
+) -> None:
+    # what the refusal tells a caller who cannot wait for the person
+    settings.preset = "ask"
+    command = labelling(project, "New")
+    refused = said(commands.execute(project, command, AGENT, can_wait=False))
+    settings.preset = "project"
+    again = commands.execute(project, command, AGENT, can_wait=False)
+    assert said(again) == refused
+    anew = label(commands, project, AGENT, "New", can_wait=False)
+    assert anew.result.status == "applied"

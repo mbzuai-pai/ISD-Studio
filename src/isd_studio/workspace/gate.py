@@ -59,6 +59,9 @@ def _call(question: Question) -> Call:
         actor=question.actor,
         operation=question.operation,
         project=question.project,
+        # A question does not say where a source is. Until one does, it is taken to be
+        # outside the folder, which asks; no scope is passed, so no grant matches.
+        outside_folder=True,
         targets=tuple(_target(affected) for affected in question.targets),
     )
 
