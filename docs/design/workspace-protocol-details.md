@@ -122,6 +122,14 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 - A wait ends with 404 when the project is forgotten: at once when the owner that serves the wait forgot it, and within a second when the service only reads the project. It ends with 503 when the owner closes the project. An owner that another service's forgetting passes by notices at the next request.
 - A service that stops answers its waiting clients first, with what it has.
 
+`GET /workspace/projects/{project}/events?after=<rev>&lineage=<lineage>` is the same log as server-sent events: the revisions after `after`, then each one as it is committed.
+
+- A revision is `event: revision` with `id: <rev>` and the revision as its data. Nothing else carries an `id`, because a client that connects again is sent on from the last one.
+- `lineage` goes on every one of these URLs, with `after=0` too. A browser that loses the connection asks for the same URL again and adds `Last-Event-ID`, which wins over `after`. Without the lineage in the URL, that first reconnect would be refused; with it, a restore since the connection was made is told.
+- `reset` is `event: reset`, with the body that `changes` answers, so the client can open the next stream from its `rev` and `lineage`. The stream then ends. It says `retry: 5000`, so that a client that does not read the event does not connect again in a tight loop; it gets `reset` again each time, and no revision of the new log.
+- A heartbeat is a comment, sent every 15 seconds. At each, an owner looks whether its database was replaced under it, as it does at every request, so a backup restored while the stream is open ends it with `reset`.
+- The stream also ends when the project is forgotten or closed, when it cannot be read, and when the service stops. The next connection is told why, by its status.
+
 ## v1 routes as commands (section 3)
 
 Every v1 write route becomes a command with a revision, a stream event and `authorize`. The service pins its targets when the request arrives, so the last writer wins as in v1, and `ask` resolves to deny. Its response keeps the v1 shape. On a service that does not own the project, each of these writes that arrived as `local` is forwarded to the owner, and answered with 409 `not_owner` only when the owner cannot be reached.
