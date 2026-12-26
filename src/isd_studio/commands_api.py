@@ -59,7 +59,7 @@ def command_router(
             status = ERROR_HTTP_STATUS[refused.code]
             raise HTTPException(status or 503, refused.message) from refused
         try:
-            reply = commands.status(found, command_id)
+            reply = commands.status(found, command_id, sender.actor)
         except StoreReadOnly as exc:  # closed under this request
             raise HTTPException(503, str(exc)) from exc
         if reply is None:
@@ -72,17 +72,25 @@ def command_router(
     return router
 
 
+def project_number(name: str) -> int | None:
+    """The integer that a path's ``{project}`` is, or None where it is not one."""
+    if name.isascii() and name.isdecimal() and len(name) <= 18:  # SQLite's
+        return int(name)
+    return None
+
+
 def find_project(
     projects: Projects, name: str, open_: Callable[[int], Project]
 ) -> Project:
     """The project that the path names by its integer or its UUID, or :class:`Refused`."""
     try:
-        if name.isascii() and name.isdecimal() and len(name) <= 18:  # SQLite's
-            return open_(int(name))
-        entry = projects.registry.by_uuid(name)
-        if entry is None:
-            raise Refused("not_found", say("project_unknown"))
-        return open_(entry.project_id)
+        number = project_number(name)
+        if number is None:
+            entry = projects.registry.by_uuid(name)
+            if entry is None:
+                raise Refused("not_found", say("project_unknown"))
+            number = entry.project_id
+        return open_(number)
     except UnknownProject as exc:
         raise Refused("not_found", str(exc)) from exc
     except ProjectError as exc:

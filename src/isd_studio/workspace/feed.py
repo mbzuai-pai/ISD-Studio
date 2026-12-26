@@ -90,10 +90,16 @@ class ChangeFeed:
             with self._lock:
                 self._waiters.discard(waiter)
 
+    def wake_all(self) -> None:
+        """Have every waiter look again, from any thread. Whoever changes what a client may
+        see calls this, so that open streams take it up at once (ADR 0006, section 8)."""
+        with self._lock:
+            waiters = tuple(self._waiters)
+        for waiter in waiters:
+            waiter.wake()
+
     def close(self) -> None:
         """End every wait, now and from now on. From any thread."""
         with self._lock:
             self._closed = True
-            waiters = tuple(self._waiters)
-        for waiter in waiters:
-            waiter.wake()
+        self.wake_all()

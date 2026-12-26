@@ -232,7 +232,7 @@ def label(
 def question(commands: Commands, project: Project, reply: Reply) -> dict[str, Any]:
     """What the person was asked to decide, as a read of the command gives it."""
     assert reply.result.status == "pending_approval"
-    read = commands.status(project, reply.result.command)
+    read = commands.status(project, reply.result.command, PERSON)
     assert read is not None and read.request is not None
     return read.request
 

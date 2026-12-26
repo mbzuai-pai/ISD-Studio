@@ -225,9 +225,11 @@ def named_like_a_secret(name: str) -> bool:
 
 
 NOT_A_SECRET = {
-    "McpServer.secret_env": "names of environment variables, not their values",
-    "BridgeHost.tokens": "the object that mints tokens",
-    "UsageData.tokens": "how many tokens a model used",
+    # by module too: another class of the same name is not excused
+    "isd_agent_bridge.interface.McpServer.secret_env": "names of variables, no values",
+    "isd_agent_bridge.host.BridgeHost.tokens": "the object that mints tokens",
+    "isd_studio.caller.Sessions.tokens": "the object that mints tokens",
+    "isd_agent_bridge.payloads.UsageData.tokens": "how many tokens a model used",
 }
 
 
@@ -256,11 +258,11 @@ def test_a_field_named_like_a_secret_is_a_secret_type() -> None:
     seen, plain = set(), []
     for record, fields in records():
         for name, kind in fields.items():
-            where = f"{record.__name__}.{name}"
+            where = f"{record.__module__}.{record.__name__}.{name}"
             if named_like_a_secret(name):
                 seen.add(where)
                 if "SecretStr" not in str(kind) and where not in NOT_A_SECRET:
-                    plain.append(f"{record.__module__}.{where}: {kind}")
+                    plain.append(f"{where}: {kind}")
     assert not plain
     assert set(NOT_A_SECRET) <= seen  # no excuse for a field that is gone
     assert all(map(named_like_a_secret, ("apiKey", "sessionToken", "API_KEY", "key")))
@@ -268,7 +270,9 @@ def test_a_field_named_like_a_secret_is_a_secret_type() -> None:
     assert "isd_workspace_protocol" in {
         r.__module__.split(".")[0] for r, _ in records()
     }
-    assert "SessionSecrets.session_token" in seen  # the walk does reach the models
+    assert (
+        "isd_agent_bridge.interface.SessionSecrets.session_token" in seen
+    )  # the walk does reach the models
 
 
 def test_a_model_that_holds_secrets_shows_none() -> None:

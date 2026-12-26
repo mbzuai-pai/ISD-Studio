@@ -130,6 +130,7 @@ def test_every_error_code_has_an_http_status_or_is_stream_only() -> None:
 
 def state_body() -> dict[str, Any]:
     return {
+        "lineage": "0a1b2c3d",
         "state_rev": 17,
         "rev": 42,
         "focus": {"uri": f"{ISD}/artifact/31"},
