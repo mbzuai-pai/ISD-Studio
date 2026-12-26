@@ -59,7 +59,7 @@ def command_router(
             status = ERROR_HTTP_STATUS[refused.code]
             raise HTTPException(status or 503, refused.message) from refused
         try:
-            reply = commands.status(found, command_id)
+            reply = commands.status(found, command_id, sender.actor)
         except StoreReadOnly as exc:  # closed under this request
             raise HTTPException(503, str(exc)) from exc
         if reply is None:

@@ -150,6 +150,33 @@ def test_a_command_is_decided_as_the_sessions(studio: Studio) -> None:
     assert "read" in said["error"]["message"]
 
 
+def test_another_sessions_command_answers_as_if_it_were_not_there(
+    studio: Studio,
+) -> None:
+    client = TestClient(studio.app)
+    studio.record("s3", studio.uuid)  # a second session of the same project
+    path = f"/workspace/projects/{studio.uuid}/commands"
+    sent = body(studio.dataset)
+    mine, theirs = studio.token(), studio.token("s3")
+    assert asked(client, "POST", path, mine, json=sent)[0] == 200
+    assert asked(client, "GET", f"{path}/{sent['id']}", mine)[0] == 200
+
+    def answer(
+        method: str, at: str, token: str, **said: Any
+    ) -> tuple[int, bytes, list[tuple[str, str]]]:
+        reply = client.request(method, at, headers=bearer(token), **said)
+        return reply.status_code, reply.content, sorted(reply.headers.items())
+
+    # read: as for an ID that the project does not have
+    unknown = answer("GET", f"{path}/{body(studio.dataset)['id']}", theirs)
+    assert unknown[0] == 404
+    assert answer("GET", f"{path}/{sent['id']}", theirs) == unknown
+    # sent again: as for an ID that is used, by its own sender for something else
+    used = answer("POST", path, mine, json={**sent, "args": {"label": "another"}})
+    assert used[0] == 422
+    assert answer("POST", path, theirs, json=sent) == used
+
+
 def test_another_projects_token_is_refused_like_an_unknown_one(studio: Studio) -> None:
     client = TestClient(studio.app)
     theirs = studio.token("s2")
