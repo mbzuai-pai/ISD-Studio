@@ -264,7 +264,7 @@ def test_a_moved_jobs_run_is_read_as_any_run_is(v1: V1Data, parent: Path) -> Non
     """What version 1.0 stored is carried, though a new run may not hold it."""
     with closing(sqlite3.connect(v1.jobs_db)) as db, db:
         db.execute(
-            "UPDATE jobs SET parameters = ?, result = ? WHERE id = 1",
+            "UPDATE jobs SET parameters = ?, result = ?, progress = 'half' WHERE id = 1",
             ('{"rate": NaN, "name": "a\\udcff"}', '{"loss": NaN}'),
         )
     folder = migrate(v1, parent).entry.folder
@@ -278,6 +278,7 @@ def test_a_moved_jobs_run_is_read_as_any_run_is(v1: V1Data, parent: Path) -> Non
         assert math.isnan(record.config["parameters"]["rate"])
         assert record.config["parameters"]["name"] == "a?"  # no file can hold it
         assert math.isnan(runs.result(first)["loss"])
+        assert record.progress == 0.0
         stored = folder / ".isd" / "runs" / first / "result.json"
         assert stored.read_bytes() == b'{"loss": NaN}'
         assert runs.result(second) == {"error": "boom"}

@@ -253,6 +253,12 @@ def test_text_that_a_file_cannot_hold_leaves_nothing_behind(
     with pytest.raises(ValueError):
         runs.finish(run_id, "succeeded", result={"file": name})
     assert runs.result(run_id) is None
+    made = f"isd://{project.uuid}/artifact/31?v={SHA}"
+    with pytest.raises(ValueError):
+        output = Pin.model_validate({"uri": made, "label": name})
+        runs.finish(run_id, "succeeded", result=1, outputs=[output])
+    assert runs.read(run_id).status == "running"
+    assert not (project.folder / ".isd" / "runs" / run_id / "result.json").exists()
     ended = runs.finish(run_id, "failed", message=f"no {name}")
     assert ended.message == "no model-\\udcff.pt"
     assert runs.read(run_id).message == ended.message

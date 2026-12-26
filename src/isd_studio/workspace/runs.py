@@ -202,10 +202,13 @@ class Runs:
             if status == "succeeded":
                 changes["progress"] = 1.0
             if answer is not None:
-                _write(folder / "result.json", answer)
                 changes["result"] = "result.json"
             record = record.model_copy(update=changes)
-            _write(folder / "run.json", _text(record.model_dump()))
+            # Made before either file is written: an output may hold what no file can.
+            text = _text(record.model_dump())
+            if answer is not None:
+                _write(folder / "result.json", answer)
+            _write(folder / "run.json", text)
         return record
 
     def log(self, run_id: str, name: str) -> BinaryIO:

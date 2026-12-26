@@ -862,7 +862,8 @@ class Migrator:
                 job=job.id,
                 operation=job.operation,
                 status=status,
-                progress=job.progress,
+                # A REAL column keeps a text that is not a number.
+                progress=job.progress if isinstance(job.progress, float) else 0.0,
                 message=job.message,
                 config={"parameters": _parse(job.parameters), "device": job.device},
             ),
