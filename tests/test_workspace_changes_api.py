@@ -26,6 +26,7 @@ from fastapi.testclient import TestClient
 
 from isd_studio import changes_api, client, runtime
 from isd_studio.changes_api import Reader, changes_router
+from isd_studio.workspace import store as project_store
 from isd_studio.workspace.feed import ChangeFeed
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.projects import Project, Projects
@@ -1449,6 +1450,75 @@ def test_a_withdrawn_grant_reaches_a_stream_that_is_open(
     assert (tabs(left), left["focus"], left["selection"]) == ("23", None, None)
     assert left["state_rev"] == seen["state_rev"]  # the state is as it was
     assert tabs(again) == "1235"
+
+
+def test_a_selection_made_after_a_withdrawal_is_not_sent(
+    projects: Projects, lab: Project
+) -> None:
+    """The person switches the view off and selects while the answer is being made."""
+    put(lab, **ROWS)
+    later = {**ROWS["selection"], "summary": "after the switch"}
+    looks: list[None] = []
+
+    def sees() -> bool:
+        looks.append(None)
+        if len(looks) > 1:
+            return False
+        put(lab, selection=later)
+        return True
+
+    session = Actor(kind="agent", session="s-1")
+    with TestClient(application(projects, lambda: Reader(session, sees))) as asked:
+        path = f"/workspace/projects/{lab.project_id}/changes?state_after=0"
+        body = asked.get(path).json()
+    assert body["state"]["selection"] is None
+
+
+def test_a_row_that_is_not_json_is_said_to_be_unreadable(
+    projects: Projects, lab: Project
+) -> None:
+    put(lab, follow_paused=True)
+    paths = (
+        state_of(lab.project_id),
+        f"{changes(lab.project_id, 0)}&state_after=0",
+        events(lab.project_id, 0, lab.store.lineage),
+    )
+    for broken in ("{", "9" * 5000, "[" * 100_000 + "]" * 100_000):
+        with lab.store.change_state() as change:
+            change._db.execute("UPDATE state SET value = ?", (broken,))
+        with TestClient(application(projects)) as asked:
+            assert [asked.get(path).status_code for path in paths] == [503] * 3
+
+
+def test_another_sessions_tab_that_does_not_say_visited_is_hidden() -> None:
+    """``visited`` may be left out."""
+    unsaid = {"ref": ref("7"), "viewer": "figure", "opened_by": TWO}
+    whole = workspace_state("00000000", 0, 1, {"open": [unsaid]})
+    assert visible(whole, Actor(kind="agent", session="s-1"), True).open == []
+
+
+def test_a_tab_is_a_sessions_own_only_when_an_agent_session_opened_it() -> None:
+    by = {"kind": "of a newer Studio", "session": "s-1"}
+    unknown = {"ref": ref("8"), "viewer": "figure", "opened_by": by}
+    whole = workspace_state("00000000", 0, 1, {"open": [unknown]})
+    assert visible(whole, Actor(kind="agent", session="s-1"), True).open == []
+
+
+def test_the_state_and_the_log_are_read_at_one_moment(
+    lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = project_store._state_rev
+
+    def meanwhile(db: sqlite3.Connection) -> int:
+        """A commit and a change of state, after the revisions have been read."""
+        monkeypatch.setattr(project_store, "_state_rev", read)
+        commit(lab)
+        put(lab, follow_paused=True)
+        return read(db)
+
+    monkeypatch.setattr(project_store, "_state_rev", meanwhile)
+    page = lab.store.log_after(0, 10, with_state=True)
+    assert (page.rev, page.state_rev, page.state) == (0, 0, {})
 
 
 def test_the_store_tells_of_a_change_of_state_and_not_of_none(lab: Project) -> None:

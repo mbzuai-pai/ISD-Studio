@@ -25,7 +25,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from isd_studio.commands_api import find_project
@@ -277,7 +276,7 @@ def _readable(found: Project) -> Iterator[None]:
         yield
     except StoreReadOnly as exc:
         raise HTTPException(503, str(exc)) from exc
-    except (StoreError, ValidationError, sqlite3.Error, OSError) as exc:
+    except (StoreError, ValueError, RecursionError, sqlite3.Error, OSError) as exc:
         unreadable = say("unreadable_now", name=found.entry.name)
         raise HTTPException(503, unreadable) from exc
 
@@ -358,6 +357,9 @@ def _page(
     )
     state = None
     if follows is not None and log.state is not None and not reset:
+        # Asked once more, after the read: what was read was there before this answer, so
+        # nothing that was made after a withdrawal is sent.
+        saw_view = follows.reader.sees_view()
         whole = workspace_state(log.lineage, log.rev, log.state_rev, log.state)
         state = visible(whole, follows.reader.actor, saw_view)
     page = Changes(

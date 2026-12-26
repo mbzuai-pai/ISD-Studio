@@ -140,6 +140,7 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 - What a client sees of it is one function, `workspace/visibility.py`. The person, `local` and the service see all of it. An agent session sees the tabs it opened itself; the person's `focus`, tabs and `selection` with `workspace.view` only; and never a tab that another actor opened and the person has not visited. Marks and the follow switches are not the view, and every reader sees them.
 - A field a session may not see is empty, not absent, and `state_rev` counts the whole state: it moves for a change that the session does not see.
 - The grant is asked at every read. A service that changes one wakes its open streams; elsewhere they take it up at their next delivery or heartbeat (ADR 0006, section 8).
+- After a change of grants the same `state_rev` can come again, with other fields. A client takes each state it is sent and does not skip one for a number it has seen.
 
 ## v1 routes as commands (section 3)
 
