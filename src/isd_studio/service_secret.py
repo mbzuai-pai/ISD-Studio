@@ -6,6 +6,9 @@ is bound, the service writes a record of its port and secret that only the user 
 started it can read, and removes it when it stops. Clients run by that user read the
 record, check that the program listening on the port knows the same secret, and then
 send it with every request. Standard library only, like the SDK that uses it.
+
+The desktop shell makes a second secret for its own requests and sends it after the
+first (ADR 0006, section 11). It is in no record, file, argument or environment variable.
 """
 
 import hashlib
@@ -78,6 +81,18 @@ def read_launch_secret(stream: BinaryIO) -> str:
             "The Studio service expects the program that starts it to send a service "
             "secret on standard input. To start the service yourself, run "
             "`isd-studio serve`."
+        )
+    return line
+
+
+def read_desktop_secret(stream: BinaryIO, service: str) -> str:
+    """The desktop shell's own secret, the second line of stdin: a request that carries
+    it is the person's. It is never the service secret, which clients read from the record."""
+    line = stream.readline(256).strip().decode("ascii", "replace")
+    if not is_secret(line) or line == service:
+        raise ValueError(
+            "The desktop program did not send the Studio service a secret of its own on "
+            "standard input. Install ISD Studio again."
         )
     return line
 

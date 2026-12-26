@@ -13,8 +13,12 @@ use tauri::Manager;
 /// Menu item that opens the licences and third-party notices shipped in the package.
 const NOTICES_MENU_ID: &str = "third-party-notices";
 
-/// The service the shell started. `secret` authenticates the shell's requests to it; it
-/// stays in this process and never reaches the webview, arguments, environment or logs.
+/// Tells the service that the shell's own secret follows the service's on its stdin.
+const DESKTOP_ARGUMENT: &str = "--desktop";
+
+/// The service the shell started. `secret` is the shell's own: the service takes a request
+/// that carries it as the person's. It stays in this process and the service's, and never
+/// reaches the webview, arguments, environment, files or logs.
 struct Runtime {
     child: Child,
     port: u16,
@@ -29,6 +33,12 @@ fn new_secret() -> Result<String, String> {
         return Err(format!("no secure random source: {error}"));
     }
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// What the service reads from its stdin when it starts, one secret to a line: the
+/// service's, which it records for this person's other clients, and then the shell's own.
+fn launch_lines(service: &str, shell: &str) -> String {
+    format!("{service}\n{shell}\n")
 }
 
 impl Drop for Runtime {
@@ -55,8 +65,9 @@ fn start_runtime() -> Result<Runtime, Box<dyn std::error::Error>> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    let secret = new_secret()?;
+    let (service_secret, secret) = (new_secret()?, new_secret()?);
     let child = command
+        .arg(DESKTOP_ARGUMENT)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -65,10 +76,10 @@ fn start_runtime() -> Result<Runtime, Box<dyn std::error::Error>> {
         port: 0,
         secret,
     };
-    // The secret goes to the service over its private stdin pipe, which stays open
+    // The secrets go to the service over its private stdin pipe, which stays open
     // afterwards: its end tells the service to stop.
     let stdin = runtime.child.stdin.as_mut().expect("piped stdin");
-    writeln!(stdin, "{}", runtime.secret)?;
+    stdin.write_all(launch_lines(&service_secret, &runtime.secret).as_bytes())?;
     stdin.flush()?;
     let stdout = runtime.child.stdout.take().expect("piped stdout");
     let (sender, receiver) = mpsc::channel();
@@ -292,11 +303,16 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::new_secret;
+    use super::{launch_lines, new_secret};
 
     fn is_secret(value: &str) -> bool {
         let digits = "0123456789abcdef";
         value.len() == 64 && value.chars().all(|c| digits.contains(c))
+    }
+
+    #[test]
+    fn the_service_reads_its_secret_first_and_the_shells_second() {
+        assert_eq!(launch_lines("first", "second"), "first\nsecond\n");
     }
 
     #[test]

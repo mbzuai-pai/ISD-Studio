@@ -32,7 +32,7 @@ from typer.testing import CliRunner
 from isd_studio import service_secret
 from isd_studio.cli.app import app as cli_app
 from isd_studio.client import StudioClient, StudioError
-from isd_studio.runtime import OPEN_ROUTES, REFUSED
+from isd_studio.runtime import DESKTOP_ARGUMENT, OPEN_ROUTES, REFUSED
 from isd_studio.runtime import app as runtime_app
 
 POSIX = os.name != "nt"
@@ -53,14 +53,15 @@ class Service:
 
 @contextmanager
 def sidecar(
-    data: Path, secret: str, *, port: int = 0, code: str = ""
+    data: Path, secret: str, *, port: int = 0, code: str = "", shell: str = ""
 ) -> Iterator[Service]:
-    """The desktop's service, started as the shell starts it."""
+    """The desktop's service, started as the shell starts it. ``shell`` is the shell's own
+    secret; without one the service is started as before the shell had one."""
     env = {**os.environ, "ISD_STUDIO_DATA_DIR": str(data), "ISD_STUDIO_PORT": str(port)}
     argv = (
-        ["-c", f"{code}\nfrom isd_studio import runtime\nruntime.main()"]
+        ["-c", f"{code}\nfrom isd_studio import runtime\nruntime.main({bool(shell)})"]
         if code
-        else ["-m", "isd_studio.runtime"]
+        else ["-m", "isd_studio.runtime", *([DESKTOP_ARGUMENT] if shell else [])]
     )
     with subprocess.Popen(
         [sys.executable, *argv],
@@ -71,7 +72,7 @@ def sidecar(
     ) as process:
         assert process.stdin is not None and process.stdout is not None
         try:
-            process.stdin.write(secret + "\n")
+            process.stdin.write(secret + "\n" + (shell + "\n" if shell else ""))
             process.stdin.flush()
             yield Service(process, int(process.stdout.readline()), secret, data)
         finally:
@@ -1058,19 +1059,22 @@ def test_access_and_error_logs_never_contain_the_secret(tmp_path: Path) -> None:
     assert not leaked
 
 
-# The desktop shell's handling of the secret --------------------------------------
+# The desktop shell's handling of its secrets -------------------------------------
 
 SHELL = Path(__file__).resolve().parents[1] / "apps/desktop/src-tauri/src"
-# Every use of the secret's value in the shell; anything else fails the check below.
+# Every use of a secret's value in the shell; anything else fails the check below.
+# ``service_secret`` is made and sent to the service, and no more: the shell's own
+# requests carry ``secret``, which the service takes as the person's.
 SHELL_USES = {
     "secret: String,",
     "fn new_secret() -> Result<String, String> {",
-    "let secret = new_secret()?;",
+    "let (service_secret, secret) = (new_secret()?, new_secret()?);",
     "secret,",
-    'writeln!(stdin, "", runtime.secret)?;',  # string contents are blanked
+    "stdin.write_all(launch_lines(&service_secret, &runtime.secret).as_bytes())?;",
     ".bearer_auth(&runtime.secret)",
     "Ok(client.request(method, url).bearer_auth(&runtime.secret))",
-    "use super::new_secret;",
+    "use super::{launch_lines, new_secret};",
+    "fn the_service_reads_its_secret_first_and_the_shells_second() {",
     "fn is_secret(value: &str) -> bool {",
     "fn secrets_are_64_lowercase_hex_characters_and_differ() {",
     "let first = new_secret().unwrap();",
@@ -1079,13 +1083,13 @@ SHELL_USES = {
 }
 
 
-def test_the_desktop_shell_uses_the_secret_only_to_send_it_to_its_service() -> None:
-    """Rust is built only in CI, so this reads the shell's source instead.
+def test_the_desktop_shell_uses_its_secrets_only_to_send_them_to_its_service() -> None:
+    """The Rust is built only by CI's desktop jobs, so this reads the shell's source.
 
-    The secret's value may appear only in the allowed statements: it is created,
-    written to the service's stdin and attached to the shell's requests. It is never
-    formatted into a message, a log line, a returned value or the webview, and the
-    type that holds it cannot be printed with {:?}."""
+    A secret's value may appear only in the allowed statements: it is created, written
+    to the service's stdin and, the shell's own one, attached to the shell's requests.
+    Neither is formatted into a message, a log line, a returned value or the webview,
+    and the type that holds one cannot be printed with {:?}."""
     found = set()
     for source in sorted(SHELL.glob("*.rs")):
         text = source.read_text(encoding="utf-8")

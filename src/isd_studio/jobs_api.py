@@ -1,17 +1,19 @@
 """HTTP entry points for the local job queue and compute devices."""
 
 import json
-from typing import Literal, cast
+from typing import Annotated, Literal, cast
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic import JsonValue as InputValue
 
 from isd_studio.core.provider import JsonValue
 from isd_studio.jobs import JobContext, Jobs
 from isd_studio.messages import setup_message
+from isd_studio.policy.v1 import caller
 from isd_studio.providers import riboloop, torch_build
 from isd_studio.providers.riboloop import device_options
+from isd_workspace_protocol import Actor
 
 router = APIRouter()
 
@@ -80,7 +82,11 @@ def devices() -> dict[str, object]:
 
 
 @router.post("/jobs", status_code=202, response_model=None)
-def submit(body: JobInput, request: Request) -> dict[str, JsonValue]:
+def submit(
+    body: JobInput,
+    request: Request,
+    actor: Annotated[Actor | None, Depends(caller)],
+) -> dict[str, JsonValue]:
     jobs: Jobs = request.app.state.jobs
     try:
         return jobs.submit(
@@ -88,6 +94,7 @@ def submit(body: JobInput, request: Request) -> dict[str, JsonValue]:
             body.parameters,
             select_device(body.device),
             body.project_id,
+            submitter=actor,
         )
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from exc
