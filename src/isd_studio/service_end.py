@@ -1,0 +1,105 @@
+"""How the service ends.
+
+The desktop asks for the end by closing the service's input, anyone else by a signal.
+The server then stops and the running work with it. From that moment the process has
+LIMIT seconds, whatever hangs, and a second signal ends it at once. Before the process
+is ended in either of these two ways, the programs that its jobs and predictions are
+running are killed.
+"""
+
+import os
+import signal
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from queue import SimpleQueue
+from types import FrameType
+from typing import Any
+
+import uvicorn
+
+# The desktop shell kills its service 10 seconds after closing its input, and a service
+# killed that way leaves the programs it started running: it ends itself before that.
+LIMIT = 8.0
+# The signals that uvicorn would otherwise take for itself while it serves.
+SIGNALS: tuple[int, ...] = (signal.SIGINT, signal.SIGTERM)
+if sys.platform == "win32":
+    SIGNALS += (signal.SIGBREAK,)
+
+
+class Ending:
+    """The end of one service; `stop` ends its work and `kill` cannot wait for that."""
+
+    def __init__(
+        self,
+        service: uvicorn.Server,
+        stop: Callable[[], None],
+        kill: Callable[[], None],
+    ) -> None:
+        self.service = service
+        self._stop = stop
+        self._kill = kill
+        self._signal: int | None = None  # the first one received
+        self._owns_process = False
+        # A signal handler may put into this queue while the thread it interrupted
+        # does; an Event could deadlock there.
+        self._asked: SimpleQueue[None] = SimpleQueue()
+        # Started here, because a signal handler must not start a thread.
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def ask(self) -> None:
+        """Ask for the end. Safe in any thread and in a signal handler."""
+        self.service.should_exit = True
+        self._asked.put(None)
+
+    def _watch(self) -> None:
+        self._asked.get()
+        # On a thread of its own, so that a hang there does not hold up the limit.
+        threading.Thread(target=self._stop, daemon=True).start()
+        time.sleep(LIMIT)
+        if self._owns_process:
+            self._kill()
+            os._exit(1 if self._signal is None else 128 + self._signal)
+
+    def _signalled(self, sig: int, frame: FrameType | None) -> None:
+        if self._signal is not None:
+            self._kill()
+            signal.signal(sig, signal.SIG_DFL)
+            signal.raise_signal(sig)
+        self._signal = sig
+        self.ask()
+
+    @contextmanager
+    def signals(self) -> Iterator[None]:
+        """Take the signals that end the service while the caller holds it, then raise
+        the first again, so that the process ends as that signal ends it.
+
+        Only the main thread can take signals. A service held by another thread is not
+        this process's to end: it gets no handler and no limit.
+        """
+        if threading.current_thread() is not threading.main_thread():
+            yield
+            return
+        self._owns_process = True
+        previous: dict[int, Any] = {
+            number: signal.signal(number, self._signalled) for number in SIGNALS
+        }
+        # What uvicorn installs for itself while it serves.
+        self.service.handle_exit = self._signalled  # type: ignore[method-assign]
+        try:
+            yield
+        finally:
+            for number, handler in previous.items():
+                signal.signal(number, handler)
+            if self._signal is not None:
+                _raise_again(self._signal, previous[self._signal])
+
+
+def _raise_again(number: int, previous: Any) -> None:
+    if previous is signal.default_int_handler:
+        # KeyboardInterrupt, as before; another signal meanwhile ends the process at once.
+        signal.signal(number, signal.SIG_DFL)
+        raise KeyboardInterrupt
+    signal.raise_signal(number)
