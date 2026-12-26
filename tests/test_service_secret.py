@@ -243,13 +243,18 @@ def test_every_route_is_protected_except_the_liveness_probe(service: Service) ->
 def test_a_route_added_later_is_protected_without_further_code(tmp_path: Path) -> None:
     added = (
         "from isd_studio.runtime import app\n"
+        "from isd_studio.policy import v1\n"
         "app.get('/added-later')(lambda: {'private': 'data'})\n"
+        "app.get('/added-with-a-row')(lambda: {'private': 'data'})\n"
+        "v1.ROUTES[('GET', '/added-with-a-row')] = 'service.status'\n"
     )
     with sidecar(tmp_path / "data", secrets.token_hex(32), code=added) as running:
-        assert call(running.port, "GET", "/added-later")[0] == 401
-        status, _, body = call(
-            running.port, "GET", "/added-later", bearer(running.secret)
-        )
+        right = bearer(running.secret)
+        for path in ("/added-later", "/added-with-a-row"):
+            assert call(running.port, "GET", path)[0] == 401
+        # the policy refuses a route until it has a row, whoever asks
+        assert call(running.port, "GET", "/added-later", right)[0] == 403
+        status, _, body = call(running.port, "GET", "/added-with-a-row", right)
         assert (status, json.loads(body)) == (200, {"private": "data"})
 
 
@@ -1035,7 +1040,12 @@ def test_a_record_folder_with_inherited_permissions_is_refused_on_windows(
 def test_access_and_error_logs_never_contain_the_secret(tmp_path: Path) -> None:
     port = free_port()
     log = tmp_path / "serve.log"
-    failing = "from isd_studio import runtime\nruntime.app.get('/fail')(lambda: 1 / 0)"
+    failing = (
+        "from isd_studio import runtime\n"
+        "from isd_studio.policy import v1\n"
+        "v1.ROUTES[('GET', '/fail')] = 'service.status'\n"
+        "runtime.app.get('/fail')(lambda: 1 / 0)"
+    )
     with serve_command(port, log, failing):
         secret = service_secret.read_secret(port)
         assert call(port, "GET", "/jobs", bearer(secret))[0] == 200
