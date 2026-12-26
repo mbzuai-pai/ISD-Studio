@@ -318,6 +318,60 @@ test.describe("in the shell", () => {
 			}
 	});
 
+	test("a pointer that is flicked to the next toggle and stops there reads that one's name", async ({
+		page,
+	}) => {
+		test.slow();
+		await openShell(page, { width: 1360, height: 860 });
+		const names = {
+			sidebar: "Sidebar",
+			dock: "Terminal, Jobs, History",
+			agent: "Agent panel",
+		} as const;
+		for (const [from, to] of [
+			["agent", "dock"],
+			["dock", "agent"],
+			["dock", "sidebar"],
+			["sidebar", "dock"],
+			["agent", "sidebar"],
+			["sidebar", "agent"],
+		] as const) {
+			await rest(page, toggle(page, from));
+			await expect(tip(page)).toContainText(names[from]);
+			const b = await toggle(page, to).boundingBox();
+			if (!b) throw new Error("the toggle is not drawn");
+			const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+			// A fast hand, or a page that was busy: there in one step, one more small one, and no other.
+			await page.mouse.move(x, y);
+			await page.mouse.move(x + 1, y);
+			await expect(tip(page), `${from} to ${to}`).toContainText(names[to]);
+			await expect(tip(page)).toHaveCount(1);
+			await page.mouse.move(600, 500, { steps: 5 });
+			await expect(tip(page)).toHaveCount(0);
+		}
+	});
+
+	for (const act of ["a press", "Escape"])
+		test(`${act} right after the pointer was flicked to the next toggle leaves no tooltip there`, async ({
+			page,
+		}) => {
+			await openShell(page, { width: 1360, height: 860 });
+			await rest(page, toggle(page, "agent"));
+			const b = await toggle(page, "dock").boundingBox();
+			if (!b) throw new Error("the toggle is not drawn");
+			const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+			await page.mouse.move(x, y);
+			await page.mouse.move(x + 1, y);
+			if (act === "Escape") await page.keyboard.press("Escape");
+			else {
+				await page.mouse.down();
+				await page.mouse.up();
+			}
+			// Longer than it takes to show the name where a pointer rests.
+			await page.waitForTimeout(400);
+			await expect(tip(page)).toHaveCount(0);
+		});
+
 	for (const { width, height } of FIVE_WINDOWS)
 		test(`at ${width} × ${height}, a tooltip keeps 8 px from the window's edge`, async ({
 			page,
