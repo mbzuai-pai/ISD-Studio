@@ -254,6 +254,12 @@ SENTENCES: Final[dict[str, str]] = {
     "make the project again.",
     "isd_not_a_folder": "{folder}/.isd is a link or a file, not a folder. Move it aside and "
     "open the folder again. Nothing was changed.",
+    # A run's record
+    "run_unknown": "'{name}' has no run {run_id}.",
+    "run_damaged": "Studio cannot read one run of '{name}' (.isd/runs/{run_id}): its record "
+    "is damaged or has been replaced. The project's data is not affected.",
+    "run_folder_not_a_folder": "{path} is a link or a file, not a folder, so Studio writes no "
+    "run there. Move it aside and try again. Nothing was changed.",
     # project.json
     "identity_damaged": "The file that identifies this project (.isd/project.json) is damaged.",
     "identity_damaged_keep": "The small file that identifies this project (.isd/project.json) "

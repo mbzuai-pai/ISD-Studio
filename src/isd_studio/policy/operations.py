@@ -139,4 +139,8 @@ OPERATIONS: dict[str, Operation] = {
     "bench.metrics": _V1_READ,
     "bench.probe": _V1_READ,
     "bench.report": _V1_READ,
+    # the person's API key: the store's state, and saving and removing the key
+    "credentials.status": Operation("read", person_only=True),
+    "credentials.save": Operation("write", person_only=True),
+    "credentials.remove": Operation("write", person_only=True),
 }

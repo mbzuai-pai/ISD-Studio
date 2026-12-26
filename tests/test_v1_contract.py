@@ -7,6 +7,9 @@ the job operations moved into ``isd_workspace_protocol``:
 * ``job-parameters.json``: for each job operation the schema of its parameters, what an
   accepted request becomes with its defaults, and the words of a refusal.
 
+2.0 adds routes to the document. What it adds is named below and left out of the
+comparison, so that anything else that differs still fails.
+
 ``python tests/test_v1_contract.py --write`` writes both again from the source tree it
 runs on. Do that only for a change to version 1 that is meant, and read the difference.
 A FastAPI or Pydantic update can change ``openapi.json`` with version 1 unchanged. CI
@@ -262,6 +265,24 @@ def recorded(name: str) -> Any:
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
 
+ADDED_PATHS = {"/credentials", "/credentials/anthropic-api-key"}
+ADDED_SCHEMAS = {"Key"}
+
+
+def version_1s_part(document: dict[str, Any]) -> dict[str, Any]:
+    """``document`` without what 2.0 added to it, in the same order of keys."""
+    paths, schemas = document["paths"], document["components"]["schemas"]
+    assert ADDED_PATHS <= set(paths) and ADDED_SCHEMAS <= set(schemas)
+    return {
+        **document,
+        "paths": {k: v for k, v in paths.items() if k not in ADDED_PATHS},
+        "components": {
+            **document["components"],
+            "schemas": {k: v for k, v in schemas.items() if k not in ADDED_SCHEMAS},
+        },
+    }
+
+
 def sent(document: Any) -> bytes:
     """The bytes a client is sent for ``document``: the order of keys is part of them."""
     return bytes(JSONResponse(document).body)
@@ -269,8 +290,9 @@ def sent(document: Any) -> bytes:
 
 def test_the_api_document_is_the_one_main_served() -> None:
     before = recorded("openapi.json")
-    assert app.openapi() == before
-    assert sent(app.openapi()) == sent(before)
+    now = version_1s_part(app.openapi())
+    assert now == before
+    assert sent(now) == sent(before)
 
 
 def test_job_parameters_are_accepted_and_refused_as_on_main() -> None:
@@ -290,7 +312,7 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     FIXTURES.mkdir(parents=True, exist_ok=True)
     for name, document in (
-        ("openapi.json", app.openapi()),
+        ("openapi.json", version_1s_part(app.openapi())),
         ("job-parameters.json", job_parameters()),
     ):
         text = json.dumps(document, indent=1, ensure_ascii=False) + "\n"
