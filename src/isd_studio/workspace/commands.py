@@ -351,11 +351,7 @@ class Commands:
                 command=command_id, status="applied", rev=None, refs=refs, error=None
             )
             record = {**_stored(result, status), "actor": who}
-            if (
-                sender.kind == "agent"
-                and isinstance(now, Asked)
-                and now.reason == "changes_person_label"
-            ):
+            if isinstance(now, Asked) and now.reason == "changes_person_label":
                 # The person agreed to this change and to no more: the label goes on
                 # counting as whose it was (ADR 0011).
                 setter = affected[0].label_set_by

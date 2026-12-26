@@ -1193,8 +1193,8 @@ class Transaction:
 
     def label_setter(self, rev: int) -> tuple[Maker, bool]:
         """Whose the label counts as that the revision ``rev`` set or took off, and whether
-        that was kept from an earlier one: where the person approved an agent's change of
-        a label that was protected from it, the command holds the revision whose maker the
+        that was kept from an earlier one: where the person approved a change of a label
+        that was protected from its sender, the command holds the revision whose maker the
         label goes on counting as (ADR 0011). What the log cannot tell is ``unknown``."""
         row = self.db.execute(
             "SELECT commands.result FROM revisions JOIN commands "

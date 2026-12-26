@@ -342,9 +342,11 @@ def allow(commands: Commands, project: Project, waiting: Reply) -> None:
     assert reply is not None and reply.result.status == "applied"
 
 
-def asks(commands: Commands, project: Project, text: str | None) -> Reply:
-    """The agent's change waits for the person, as one of a label that is not its own."""
-    reply = label(commands, project, AGENT, text)
+def asks(
+    commands: Commands, project: Project, text: str | None, actor: Actor = AGENT
+) -> Reply:
+    """The change waits for the person, as one of a label that is not its sender's."""
+    reply = label(commands, project, actor, text)
     assert question(commands, project, reply)["reason"] == "changes_person_label"
     return reply
 
@@ -369,6 +371,17 @@ def test_the_place_of_a_label_taken_off_with_a_yes_is_still_theirs(
     allow(commands, project, asks(commands, project, None))
     allow(commands, project, asks(commands, project, "Mine"))
     asks(commands, project, "Again")
+
+
+@pytest.mark.parametrize("sender", [AGENT, LOCAL], ids=["agent", "local"])
+def test_a_yes_does_not_hand_the_persons_label_to_its_sender(
+    project: Project, commands: Commands, sender: Actor
+) -> None:
+    # an agent that can read the service record is ``local`` (ADR 0008)
+    assert label(commands, project, PERSON, "Main").result.status == "applied"
+    for text in ("Base", "Other", None, "Again"):
+        allow(commands, project, asks(commands, project, text, sender))
+    asks(commands, project, "Third", sender)
 
 
 def test_a_label_stays_whose_it_was_for_the_service_secret_too(
