@@ -167,3 +167,9 @@ It does not protect against:
 The record is useful only on the computer where the service runs, and only while that service runs: each launch has a new secret, and the record is removed when the service stops.
 
 The service listens only on the loopback interface. The secret authenticates local callers; it does not encrypt traffic, and Studio offers no remote access.
+
+## The API key for Claude
+
+The person's own Anthropic API key, if they save one, is kept in the operating system's credential store and nowhere else ([ADR 0006](../adr/0006-credentials-permissions-and-session-tokens.md), sections 1 and 2). `GET /credentials` answers the store's state and, for the key, whether one is stored and since when; `PUT /credentials/anthropic-api-key` takes `{"value": "..."}` and `DELETE` removes it. No answer holds the key. A save or a removal that the store has not answered within a minute gets `409` with `"change": "pending"`: the store may still make it, so read the state again. Only the desktop window may call these routes: the SDK, the command line, the MCP server and `isd-studio serve` get `403`, and a service without a window uses `ANTHROPIC_API_KEY` from the environment it is started in. No system store is connected yet, so the state is `unavailable` and nothing can be saved.
+
+With `ISD_STUDIO_CREDENTIAL_STORE=none` the service stores nothing; with any other value it does not start.
