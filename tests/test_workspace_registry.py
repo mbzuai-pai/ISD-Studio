@@ -122,11 +122,39 @@ def test_forgetting_keeps_the_row_the_integer_and_the_folder(
     assert registry.by_uuid(UUID_A) == forgotten  # identity still finds it
     assert (where / "keep.txt").read_text() == "the person's file"
     assert [p["id"] for p in workspace.list_projects()] == [entry.project_id]
+    assert registry.listing() == []  # what a client lists leaves it out
     # The same folder registers again under the same integer.
     again = registry.relocate(entry.project_id, where)
     assert not again.forgotten and again.project_id == entry.project_id
     next_one = registry.new_project("Beta", UUID_B, folder(tmp_path, "b"), "abcdefgh")
     assert next_one.project_id == entry.project_id + 1
+
+
+def test_every_forget_is_counted_and_opening_again_keeps_the_count(
+    registry: Registry, tmp_path: Path
+) -> None:
+    """A token minted before a forget is dead even when the project was opened again before
+    the service that minted it looked (ADR 0006, section 6)."""
+    where = folder(tmp_path, "a")
+    entry = registry.new_project("Alpha", UUID_A, where, "k7m2q9xd")
+    assert entry.forgets == 0
+    assert registry.forget(1).forgets == 1
+    assert registry.relocate(1, where).forgets == 1
+    registry.rename(1, "Renamed")
+    registry.note_revision(UUID_A, "k7m2q9xd", 5)
+    assert registry.entry(1) == registry.by_uuid(UUID_A)
+    assert registry.forget(1).forgets == 2
+
+
+def test_an_older_writer_stays_out_of_a_registry_that_counts_forgets(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    monkeypatch.setattr(
+        registry_module, "REGISTRY_STEPS", registry_module.REGISTRY_STEPS[:2]
+    )
+    with pytest.raises(RegistryReadOnly):
+        Registry(registry.data_dir).forget(1)
 
 
 def test_a_moved_folder_is_pointed_at_again(registry: Registry, tmp_path: Path) -> None:
@@ -299,6 +327,26 @@ def test_a_project_of_v1_is_known_by_its_integer(registry: Registry) -> None:
     assert registry.entry(4) is None  # known to v1, not registered
 
 
+def test_the_listing_is_version_1s_table_without_the_forgotten_ones(
+    private_data_directory: Path, tmp_path: Path
+) -> None:
+    registry = Registry(private_data_directory)
+    assert registry.listing() == []
+    old = workspace.create_project("From version 1.0")[
+        "id"
+    ]  # no registry row: not migrated
+    made = registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    other = registry.new_project("Beta", UUID_B, folder(tmp_path, "b"), "abcdefgh")
+    assert registry.listing() == [
+        (old, "From version 1.0"),
+        (made.project_id, "Alpha"),
+        (other.project_id, "Beta"),
+    ]
+    registry.rename(made.project_id, "Gamma")
+    registry.forget(other.project_id)
+    assert registry.listing() == [(old, "From version 1.0"), (made.project_id, "Gamma")]
+
+
 def test_a_rename_leaves_every_v1_row(
     private_data_directory: Path, tmp_path: Path
 ) -> None:
@@ -427,9 +475,10 @@ def test_a_new_registry_records_its_schema_and_who_may_write(
 ) -> None:
     registry.entries()
     meta = meta_of(registry.path)
-    assert registry_schema_version() == 2
-    assert meta["schema"] == "2"
-    assert meta["writers_from"] == "2"  # step 2 is a table that every writer must keep
+    assert registry_schema_version() == 3
+    assert meta["schema"] == "3"
+    # Steps 2 and 3 are things that every writer must keep: the lineages and the forgets.
+    assert meta["writers_from"] == "3"
 
 
 def make_an_early_registry(registry: Registry, tmp_path: Path) -> None:
@@ -477,7 +526,7 @@ def test_a_registry_made_before_the_steps_were_numbered_is_read_and_written(
     other = again.new_project("Next", UUID_B, folder(tmp_path, "b"), "abcdefgh")
     assert other.project_id == 2  # the high-water mark was kept
     meta = meta_of(registry.path)
-    assert (meta["schema"], meta["writers_from"]) == ("2", "2")
+    assert (meta["schema"], meta["writers_from"]) == ("3", "3")
 
 
 def every_write(registry: Registry, tmp_path: Path) -> list[Callable[[], object]]:
@@ -718,6 +767,10 @@ def test_a_registry_that_the_first_step_made_is_upgraded_to_the_lineage_table(
         part_one.setattr(
             registry_module, "REGISTRY_STEPS", registry_module.REGISTRY_STEPS[:1]
         )
+        # Part 1's code asked for no column that a later step adds.
+        part_one.setattr(
+            Registry, "_SELECT", Registry._SELECT.replace("r.forgets", "0 AS forgets")
+        )
         made = registry.new_project(
             "Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd", 3
         )
@@ -736,7 +789,7 @@ def test_a_registry_that_the_first_step_made_is_upgraded_to_the_lineage_table(
         3,
     )
     meta = meta_of(registry.path)
-    assert (meta["schema"], meta["writers_from"]) == ("2", "2")
+    assert (meta["schema"], meta["writers_from"]) == ("3", "3")
     here.set_lineage(1, "abcdefgh", 0)  # records the lineage it left, in the new table
     assert here.followed(1, "k7m2q9xd")
 
@@ -763,7 +816,7 @@ def test_a_studio_without_the_lineage_table_reads_a_registry_that_has_it_and_wri
         for write in writes:
             with pytest.raises(RegistryReadOnly) as refused:
                 write()
-            assert (refused.value.needs, refused.value.have) == (2, 1)
+            assert (refused.value.needs, refused.value.have) == (3, 1)
     with closing(sqlite3.connect(registry.path)) as db:
         assert db.execute("SELECT * FROM project_lineages").fetchall() == before
     entry = registry.entry(1)

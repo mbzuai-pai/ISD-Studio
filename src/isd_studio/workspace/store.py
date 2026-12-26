@@ -120,19 +120,19 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PureWindowsPath
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal, get_args
 from urllib.parse import quote
 
 from isd_studio.workspace.durable import sync_file, sync_folder
 from isd_studio.workspace.lock import OwnerLock
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.words import Said
-from isd_workspace_protocol import format_revision
+from isd_workspace_protocol import Actor, ActorKind, format_revision
 from isd_workspace_protocol.refs import LINEAGE_PATTERN
 
 if TYPE_CHECKING:
@@ -141,9 +141,12 @@ if TYPE_CHECKING:
 __all__ = [
     "APPLICATION_ID",
     "FULL_FLUSH",
+    "JOBS_FINISH",
     "MIGRATIONS",
     "REVISION_REF_CAP",
+    "Aspect",
     "CommandExists",
+    "Maker",
     "Migration",
     "NeedsMigration",
     "NotAStore",
@@ -163,6 +166,7 @@ __all__ = [
     "new_lineage",
     "peek",
     "schema_version",
+    "timestamp",
 ]
 
 log = logging.getLogger(__name__)
@@ -178,6 +182,22 @@ APPLICATION_ID: Final = 0x49534453  # "ISDS"
 REVISION_REF_CAP: Final = 100
 """References a revision lists; the rest are counted in ``more``. Provisional (ADR 0003,
 open question 2: the cap on references per revision event is C02's)."""
+
+Aspect = Literal["content", "details", "label"]
+"""What of a resource a write changed. An artifact's content and its details are versioned
+apart (ADR 0003, section 1), and its label is a thing of its own."""
+
+StudioWrite = Literal["migration", "watcher", "job"]
+
+JOBS_FINISH: Final = "jobs.finish"
+"""The operation under which a finished job registers what it made. Only the service writes
+it: it is how a job's output is told from Studio's other writes (:attr:`Maker.studio`), and
+no command of the protocol has the name."""
+_STUDIO_WRITES: Final[dict[str, StudioWrite]] = {
+    "projects.migrate": "migration",
+    "files.changed": "watcher",
+    JOBS_FINISH: "job",
+}
 _LINEAGE_ALPHABET: Final = "0123456789abcdefghjkmnpqrstvwxyz"
 
 
@@ -352,9 +372,31 @@ been issued is never issued again, and a migrated ID is kept. Within a project I
 unique, which is all that every consumer of them needs.
 """
 
+_SCHEMA_3 = """
+CREATE TABLE made (
+    resource TEXT NOT NULL,
+    aspect TEXT NOT NULL CHECK (aspect IN ('content', 'details', 'label')),
+    version TEXT,
+    rev INTEGER NOT NULL REFERENCES revisions(rev),
+    PRIMARY KEY (resource, aspect)
+) WITHOUT ROWID;
+"""
+"""Schema 3: who made what is current, one row for each resource and aspect.
+
+``resource`` is its path within the project (:func:`_within`), so that a copy of the folder,
+which gets a new UUID, keeps what it knew. ``version`` says what the row speaks of: the
+pin of the content or the label's text. It is null for details, whose version is the row's
+revision under whatever lineage the log has when it is asked, as every revision's is, so that
+a copy of the folder still knows who made them. ``rev`` is the revision that made the row, and
+holds the actor, the time and the operation. The list of references
+in a revision is capped, and this table is not. A resource with no row was made before the
+table was, and who made it is not known. A writer of an older schema would change things and
+leave the rows behind, so it does not write (``writers_from``)."""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, _SCHEMA_1, 1),
     Migration(2, _SCHEMA_2, 1),
+    Migration(3, _SCHEMA_3, 3),
 )
 """The schema, step by step. Append; never edit a step that has been released."""
 
@@ -375,8 +417,33 @@ def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
-def _now() -> str:
+def _caller(actor: dict[str, Any]) -> dict[str, Any]:
+    """``actor`` as it is written: one the protocol's ``Actor`` accepts, of a kind this
+    Studio knows. So an agent without a session cannot be written, nor can ``unknown``,
+    which says of a maker that there is no record, and is never a caller."""
+    checked = Actor.model_validate(actor)
+    if checked.kind not in get_args(ActorKind):
+        raise ValueError(f"{checked.kind!r} is not a kind of actor")
+    return checked.model_dump(exclude_none=True)
+
+
+def timestamp() -> str:
+    """The time as the store writes it: ISO 8601, UTC, to the millisecond."""
     return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+@dataclass(frozen=True, slots=True)
+class Maker:
+    """Who made what is current of a resource (:meth:`ProjectStore.makers`)."""
+
+    actor: dict[str, Any]
+    """As the revision holds it; an agent's has its ``session``."""
+    rev: int
+    op: str
+    studio: StudioWrite | None
+    """Which of Studio's own writes it was, when ``actor`` is ``studio``; None for every
+    other actor, and for an operation of Studio's that is not one of the three: the policy
+    takes that as not knowing who made it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1047,15 +1114,56 @@ class Transaction:
         self.db = db
         """The connection, inside ``BEGIN IMMEDIATE``. Use plain SQL on it."""
         self.refs: list[dict[str, Any]] = []
+        self._made: list[tuple[str, Aspect, str | None]] = []
         self._command: tuple[str, str, str, dict[str, Any]] | None = None
         self.revision: StoredRevision | None = None
         """The revision this transaction made; set once it has committed."""
 
-    def changed(self, uri: str, label: str | None = None) -> None:
-        """List a pinned reference this transaction changed, in the revision."""
+    def changed(
+        self,
+        uri: str,
+        label: str | None = None,
+        *,
+        made: tuple[Aspect, ...] = (),
+    ) -> None:
+        """List a pinned reference this transaction changed, in the revision, and record
+        that this revision made the ``made`` aspects of it (:meth:`makers`).
+
+        ``made`` names what was changed: ``content`` as pinned by the reference's ``?v=``,
+        ``details`` as of this revision, ``label`` as ``label``. Name only what this write
+        made, since naming more gives its actor work that another made. What is not named
+        keeps the row it had, and reads as not known once its version has moved on. A run
+        never changes and names nothing.
+        """
+        if not set(made) <= set(get_args(Aspect)):
+            raise ValueError(
+                f"A resource has no aspect {set(made) - set(get_args(Aspect))}"
+            )
+        if "label" in made and label is None:
+            raise ValueError("The label that was made is not given")
         self.refs.append(
             {"uri": uri} if label is None else {"uri": uri, "label": label}
         )
+        reference, _, pin = uri.partition("?v=")
+        versions = {"content": pin or None, "details": None, "label": label}
+        for aspect in made:
+            self._made.append((_within(reference), aspect, versions[aspect]))
+
+    def makers(
+        self, targets: Iterable[tuple[str, Aspect, str | None]]
+    ) -> list[Maker | None]:
+        """:meth:`ProjectStore.makers` inside this write, for a decision that must not be
+        overtaken. What this transaction changes is not in it until it has committed."""
+        return _makers(self.db, targets)
+
+    def pending_version(self) -> str:
+        """The version this transaction's revision will have, ``r<rev>.<lineage>``, for a
+        reference to what it changes. The transaction holds the write lock, so no other
+        revision can come first."""
+        rev = self.db.execute(
+            "SELECT COALESCE(MAX(rev), 0) + 1 FROM revisions"
+        ).fetchone()[0]
+        return format_revision(int(rev), _lineage(self.db))
 
     def save_command(
         self, command_id: str, digest: str, status: str, result: dict[str, Any]
@@ -1304,7 +1412,7 @@ class ProjectStore:
                     db.execute(
                         "INSERT INTO meta(key, value) VALUES ('lineage', ?), "
                         "('created', ?), ('state_rev', '0')",
-                        (new_lineage(), _now()),
+                        (new_lineage(), timestamp()),
                     )
         except BaseException:
             db.execute("ROLLBACK")
@@ -1366,6 +1474,17 @@ class ProjectStore:
             finally:
                 db.execute("COMMIT")
 
+    @contextmanager
+    def read(self) -> Iterator[sqlite3.Connection]:
+        """A read-only connection on the committed state, one snapshot for the block.
+
+        It works for the owner and for a reader alike; a store that was closed starts
+        none (:class:`StoreReadOnly`, ``closed``). Plain SQL on the content tables; nothing
+        it does can write.
+        """
+        with self._snapshot() as db:
+            yield db
+
     @property
     def lineage(self) -> str:
         """The name of the log. A client with another lineage must read again."""
@@ -1389,6 +1508,21 @@ class ProjectStore:
     def state_rev(self) -> int:
         with self._reading() as db:
             return _state_rev(db)
+
+    def makers(
+        self, targets: Iterable[tuple[str, Aspect, str | None]]
+    ) -> list[Maker | None]:
+        """Who made what is current of each target, in one snapshot.
+
+        A target is a reference without ``?v=``, an aspect, and the version that the caller
+        found to be current: the content's pin, the revision of the details
+        (``r<rev>.<lineage>``) or the label's text. The answer is None, which is "not known",
+        when there is no row, when the row speaks of another version (the file changed and
+        nothing has recorded it yet), or when no version is given. It takes no lock, so it
+        works on :meth:`open_reader`'s store too.
+        """
+        with self._snapshot() as db:
+            return _makers(db, targets)
 
     def revisions(
         self, after: int = 0, limit: int | None = None
@@ -1706,8 +1840,13 @@ class ProjectStore:
         subscriber keeps the highest revision it has seen (``Registry.note_revision`` never
         lowers) and does not assume an order.
         """
-        if not isinstance(actor.get("kind"), str):
-            raise TypeError("An actor has a kind")
+        actor = _caller(actor)
+        if observed_actor is not None:
+            observed_actor = Actor.model_validate(observed_actor).model_dump(
+                exclude_none=True
+            )
+        if op == JOBS_FINISH and actor["kind"] != "studio":
+            raise ValueError(f"Only the service writes {JOBS_FINISH}")
         revision: StoredRevision
         with self._writing() as db:
             tx = Transaction(db)
@@ -1715,7 +1854,7 @@ class ProjectStore:
             waiting = tx._command is not None and _is_waiting(db, *tx._command[:2])
             listed = tx.refs[:REVISION_REF_CAP]
             more = len(tx.refs) - len(listed)
-            now = _now()
+            now = timestamp()
             cursor = db.execute(
                 "INSERT INTO revisions"
                 "(time, actor, command, op, refs, more, observed_actor) "
@@ -1732,6 +1871,13 @@ class ProjectStore:
             )
             rev = cursor.lastrowid
             assert rev is not None
+            if tx._made:  # every one of them: the revision's own list is cut
+                db.executemany(
+                    "INSERT INTO made(resource, aspect, version, rev) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(resource, aspect) DO UPDATE SET "
+                    "version = excluded.version, rev = excluded.rev",
+                    ((*row, rev) for row in tx._made),
+                )
             if tx._command is not None:
                 command_id, digest, status, result = tx._command
                 if waiting:
@@ -1808,7 +1954,7 @@ class ProjectStore:
             db.execute(
                 "INSERT INTO commands(id, digest, status, rev, result, time) "
                 "VALUES (?, ?, ?, NULL, ?, ?)",
-                (command_id, digest, status, _json(result), _now()),
+                (command_id, digest, status, _json(result), timestamp()),
             )
 
     def set_lineage(self, lineage: str) -> None:
@@ -2106,6 +2252,43 @@ def _revision(row: sqlite3.Row, lineage: str) -> StoredRevision:
         row["more"],
         None if observed is None else json.loads(observed),
     )
+
+
+def _within(reference: str) -> str:
+    """A reference without ``?v=`` as ``made`` keys it: the path within the project.
+
+    A store is one project's, so the UUID says nothing here, and it changes when the folder
+    is copied. It is not looked at: ask the store of the project that a reference names.
+    """
+    if not reference.startswith("isd://"):
+        return reference
+    return reference.removeprefix("isd://").partition("/")[2]
+
+
+def _makers(
+    db: sqlite3.Connection, targets: Iterable[tuple[str, Aspect, str | None]]
+) -> list[Maker | None]:
+    answers: list[Maker | None] = []
+    for resource, aspect, version in targets:
+        row = db.execute(
+            "SELECT m.version, m.rev, r.actor, r.op FROM made m "
+            "JOIN revisions r ON r.rev = m.rev WHERE m.resource = ? AND m.aspect = ?",
+            (_within(resource), aspect),
+        ).fetchone()
+        if row is None or version is None:
+            answers.append(None)
+            continue
+        # The details are named as every revision is, under the lineage the log has now.
+        current = row[0]
+        if aspect == "details":
+            current = format_revision(int(row[1]), _lineage(db))
+        if current != version:
+            answers.append(None)
+            continue
+        actor = json.loads(row[2])
+        studio = _STUDIO_WRITES.get(row[3]) if actor.get("kind") == "studio" else None
+        answers.append(Maker(actor, int(row[1]), str(row[3]), studio))
+    return answers
 
 
 def _statements(script: str) -> Iterator[str]:

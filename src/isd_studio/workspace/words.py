@@ -99,6 +99,8 @@ SENTENCES: Final[dict[str, str]] = {
     "list of projects. Close that program, then try again.",
     "project_busy": "Project {project_id} was not opened: another program is using version "
     "1.0's data. Nothing was changed. Close that program, then use the project again.",
+    "studio_closing": "Studio is closing and opens no project now; ask again once it has "
+    "started again.",
     # A newer Studio's folder
     "newer_folder": "{folder} was saved by a newer version of Studio. Update Studio, then open "
     "it again. Nothing was changed.",
@@ -244,6 +246,11 @@ SENTENCES: Final[dict[str, str]] = {
     "ordinary file, so it was not copied. It is still where it was.",
     "migration_file_unreadable": "'{name}' was moved from version 1.0, but Studio could not "
     "read {path}, so it was not copied. It is still where it was.",
+    # a project made through a version 1 route
+    "projects_folder_unusable": "Project '{name}' was not made: the folder for projects, "
+    "{folder}, cannot be written ({why}). Set ISD_STUDIO_PROJECTS_DIR to a folder this "
+    "account can write to, or choose another folder for projects in the desktop app, and "
+    "make the project again.",
     "isd_not_a_folder": "{folder}/.isd is a link or a file, not a folder. Move it aside and "
     "open the folder again. Nothing was changed.",
     # project.json

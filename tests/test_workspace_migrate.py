@@ -36,6 +36,7 @@ from legacy_data import (
 
 from isd_studio import service_secret
 from isd_studio.bench import dataset_fingerprint
+from isd_studio.workspace import datafiles
 from isd_studio.workspace import legacy as legacy_module
 from isd_studio.workspace import migrate as migrate_module
 from isd_studio.workspace import registry as registry_module
@@ -61,7 +62,7 @@ from isd_studio.workspace.registry import (
     UnknownProject,
     is_studio_database,
 )
-from isd_studio.workspace.store import ProjectStore, StoreError, peek
+from isd_studio.workspace.store import Aspect, ProjectStore, StoreError, peek
 from isd_workspace_protocol import Revision, parse_ref
 
 
@@ -373,6 +374,42 @@ def test_revision_1_is_the_migration_by_studio_and_its_references_parse(
     assert all(r.uri.startswith(f"isd://{entry.uuid}/") for r in protocol.refs)
     assert all("?v=sha256:" in r.uri for r in protocol.refs if "/dataset/" in r.uri)
     store.close()
+
+
+def test_the_migration_records_itself_as_the_maker_of_what_it_brought(
+    v1: V1Data, parent: Path
+) -> None:
+    """One row for each dataset, experiment and artifact and aspect of it, none for a
+    record or a run: a person's script is then not asked about its own version 1.0 work."""
+    entry = migrate(v1, parent).entry
+    base = f"isd://{entry.uuid}"
+    expected: dict[tuple[str, Aspect], str | None] = {}
+    for row in rows(entry.folder, "SELECT * FROM datasets"):
+        expected[f"{base}/dataset/{row['id']}", "content"] = row["version"]
+        expected[f"{base}/dataset/{row['id']}", "label"] = row["name"]
+    for row in rows(entry.folder, "SELECT * FROM experiments"):
+        expected[f"{base}/experiment/{row['id']}", "details"] = f"r1.{entry.lineage}"
+        expected[f"{base}/experiment/{row['id']}", "label"] = row["name"]
+    for row in rows(entry.folder, "SELECT * FROM artifacts"):
+        expected[f"{base}/artifact/{row['id']}", "content"] = row["hash"]
+        expected[f"{base}/artifact/{row['id']}", "details"] = f"r1.{entry.lineage}"
+        expected[f"{base}/artifact/{row['id']}", "label"] = row["name"]
+    made = {
+        (r["resource"], r["aspect"]): r["version"]
+        for r in rows(entry.folder, "SELECT * FROM made")
+    }
+    assert len(expected) == 2 * 2 + 2 * 1 + 3 * 6
+    assert made == {  # keyed within the project; the details are at the row's revision
+        (ref.removeprefix(f"{base}/"), aspect): None if aspect == "details" else version
+        for (ref, aspect), version in expected.items()
+    }
+    store = ProjectStore.open_reader(entry.folder)
+    answers = store.makers([(r, a, v) for (r, a), v in expected.items()])
+    store.close()
+    known = [a for a in answers if a is not None]
+    assert {(a.rev, a.studio) for a in known} == {(1, "migration")}
+    # An artifact with no file to hash has no content to speak of.
+    assert len(answers) - len(known) == sum(v is None for v in expected.values()) > 0
 
 
 def test_the_project_is_the_registry_and_opens_as_an_owned_project(
@@ -1065,20 +1102,50 @@ def test_the_first_use_migrates_into_the_folder_the_person_chose_and_later_ones_
         reopened.close()
 
 
-def test_without_a_chosen_folder_the_projects_folder_of_the_home_folder_is_used(
-    v1: V1Data, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_without_a_chosen_folder_the_projects_folder_variable_is_used_then_the_home_folder(
+    v1: V1Data, parent: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The default folder is Studio's to make, at the first project that goes into it."""
     from isd_studio.workspace.projects import Projects
 
+    monkeypatch.setenv("ISD_STUDIO_PROJECTS_DIR", str(parent))
+    projects = Projects(v1.data_dir)
+    try:
+        assert projects.migration_parent() == parent
+        assert projects.use(v1.ids["beta"]).folder.parent == parent.resolve()
+        # The person's own choice, in the registry, comes before the variable.
+        chosen = parent.parent / "chosen"
+        Registry(v1.data_dir).set_migration_parent(chosen)
+        assert projects.migration_parent() == chosen.resolve()
+    finally:
+        projects.close()
+    monkeypatch.delenv("ISD_STUDIO_PROJECTS_DIR")
+    Registry(v1.data_dir).set_migration_parent(None)
     default = tmp_path / "home" / "ISD Studio Projects"  # not there yet
     monkeypatch.setattr("isd_studio.paths.default_projects_directory", lambda: default)
     projects = Projects(v1.data_dir)
     try:
         assert projects.migration_parent() == default
-        assert projects.use(v1.ids["beta"]).folder.parent == default.resolve()
+        assert projects.use(v1.ids["alpha"]).folder.parent == default.resolve()
     finally:
         projects.close()
+
+
+def test_a_folder_that_the_variable_names_and_is_not_there_is_not_made(
+    v1: V1Data, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from isd_studio.workspace.projects import Projects, ProjectsFolderMissing
+
+    named = tmp_path / "drive" / "Projects"
+    monkeypatch.setenv("ISD_STUDIO_PROJECTS_DIR", str(named))
+    projects = Projects(v1.data_dir)
+    try:
+        with pytest.raises(ProjectsFolderMissing) as refused:
+            projects.use(v1.ids["alpha"])
+        assert refused.value.folder == named.resolve()
+    finally:
+        projects.close()
+    assert not named.parent.exists()
 
 
 def test_a_chosen_folder_that_is_not_there_is_not_made(
@@ -1148,9 +1215,12 @@ def test_a_file_where_the_folder_for_projects_is_needed_is_named(
     assert Registry(v1.data_dir).entry(v1.ids["alpha"]) is None
 
 
-def test_a_test_that_names_no_folder_cannot_reach_the_real_one(v1: V1Data) -> None:
+def test_a_test_that_names_no_folder_cannot_reach_the_real_one(
+    v1: V1Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from isd_studio.workspace.projects import Projects
 
+    monkeypatch.delenv("ISD_STUDIO_PROJECTS_DIR")
     projects = Projects(v1.data_dir)
     try:
         with pytest.raises(AssertionError, match="projects folder"):
@@ -2470,13 +2540,13 @@ def test_a_database_of_studios_that_is_an_artifact_is_not_read(
             "UPDATE artifacts SET path = ? WHERE name = 'analysis.py'", (str(linked),)
         )
     hashed: list[Path] = []
-    real = migrate_module._hash_file
+    real = datafiles.hash_file
 
-    def hash_file(path: Path) -> str:
+    def recording(path: Path) -> str:
         hashed.append(path)
         return real(path)
 
-    monkeypatch.setattr(migrate_module, "_hash_file", hash_file)
+    monkeypatch.setattr(migrate_module, "hash_file", recording)
     folder = migrate(v1, parent).entry.folder
     for name, stored in (("vanished", v1.workspace_db), ("analysis.py", linked)):
         row = rows(folder, "SELECT * FROM artifacts WHERE name = ?", name)[0]

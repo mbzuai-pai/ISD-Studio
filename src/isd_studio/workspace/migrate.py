@@ -92,6 +92,7 @@ from typing import Any, Final
 from isd_studio import service_secret
 from isd_studio.paths import data_directory
 from isd_studio.service_secret import RecordedService
+from isd_studio.workspace.datafiles import dataset_file, hash_file
 from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
 from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.installation import installation_id
@@ -121,7 +122,13 @@ from isd_studio.workspace.registry import (
     inside_data_folder,
     is_studio_database,
 )
-from isd_studio.workspace.store import ProjectStore, StoreError, Transaction, peek
+from isd_studio.workspace.store import (
+    Aspect,
+    ProjectStore,
+    StoreError,
+    Transaction,
+    peek,
+)
 from isd_studio.workspace.words import Notice, Said
 
 __all__ = [
@@ -718,7 +725,7 @@ class Migrator:
         lineage: str,
         warnings: list[Notice],
     ) -> None:
-        refs: list[tuple[str, str]] = []
+        refs: list[tuple[str, str, tuple[Aspect, ...]]] = []
         base = f"isd://{project_uuid}"
         db = tx.db
         with self.reader.read(project_id, self.data_dir / LOCK_FOLDER) as view:
@@ -729,14 +736,20 @@ class Migrator:
             self._require_room(temp, view.copy_bytes, project_id, project.name)
             for dataset in project.datasets:
                 version = _fingerprint(view.records_by_id(dataset.id))
-                file = f"data/{dataset.id}-{folder_name(PurePosixPath(dataset.name).stem)}.csv"
+                file = dataset_file(dataset.id, dataset.name)
                 db.execute(
                     "INSERT INTO datasets(id, name, source, version, file, created) "
                     "VALUES (?, ?, ?, ?, ?, NULL)",
                     (dataset.id, dataset.name, dataset.source, version, file),
                 )
                 _write_dataset(db, temp / file, dataset.id, view.records(dataset.id))
-                refs.append((f"{base}/dataset/{dataset.id}?v={version}", dataset.name))
+                refs.append(
+                    (
+                        f"{base}/dataset/{dataset.id}?v={version}",
+                        dataset.name,
+                        ("content", "label"),
+                    )
+                )
             for experiment in project.experiments:
                 db.execute(
                     "INSERT INTO experiments(id, dataset_id, name, created) "
@@ -747,6 +760,7 @@ class Migrator:
                     (
                         f"{base}/experiment/{experiment.id}?v=r1.{lineage}",
                         experiment.name,
+                        ("details", "label"),
                     )
                 )
         self._step("data_written")
@@ -785,14 +799,21 @@ class Migrator:
                 ),
             )
             pin = "" if digest is None else f"?v={digest}"
-            refs.append((f"{base}/artifact/{artifact.id}{pin}", artifact.name))
+            refs.append(
+                (
+                    f"{base}/artifact/{artifact.id}{pin}",
+                    artifact.name,
+                    ("content", "details", "label"),
+                )
+            )
         self._step("results_copied")
         for job in self.reader.jobs(project_id):
             run_id = self._write_run(temp, job)
-            refs.append((f"{base}/run/{run_id}", f"{job.operation} (job {job.id})"))
+            # A run never changes, and its own file says who made it: no aspect.
+            refs.append((f"{base}/run/{run_id}", f"{job.operation} (job {job.id})", ()))
         self._step("runs_written")
-        for uri, label in refs:
-            tx.changed(uri, label)
+        for uri, label, made in refs:
+            tx.changed(uri, label, made=made)
 
     def _require_room(
         self, temp: Path, copy_bytes: int, project_id: int, name: str
@@ -1215,11 +1236,10 @@ def _classify(
     path = Path(text)
     try:
         if path.is_file():
-            if is_studio_database(
-                path, data_dir
-            ):  # reading it would drop SQLite's locks
+            # Not one of Studio's own databases: reading it would drop SQLite's locks.
+            if is_studio_database(path, data_dir):
                 return "external", text, "present", None
-            return "external", text, "present", _hash_file(path)
+            return "external", text, "present", hash_file(path)
         if path.is_dir():
             return "external", text, "present", None
     except OSError:
@@ -1251,14 +1271,6 @@ def _inside(text: str, folder: Path, project_id: int) -> PurePosixPath | None:
             if rest and ".." not in rest and (folder.joinpath(*rest)).exists():
                 return PurePosixPath(*rest)
     return None
-
-
-def _hash_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while block := stream.read(_COPY_BLOCK):
-            digest.update(block)
-    return "sha256:" + digest.hexdigest()
 
 
 def _is_json(text: str) -> bool:

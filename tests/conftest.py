@@ -1,9 +1,90 @@
+import os
 import secrets
+import shutil
+import tempfile
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+_PROJECTS = "ISD_STUDIO_PROJECTS_DIR"
+_DATA = "ISD_STUDIO_DATA_DIR"
+
+
+@dataclass
+class _Saved:
+    """What the process had before ``pytest_configure``, to put back in ``pytest_unconfigure``."""
+
+    variable: str
+    environment: str | None
+    folder: str
+    refused: tuple[Callable[[], Path], str] | None = None
+
+
+_SAVED: list[_Saved] = []
+
+
+def refuse_the_default_projects_folder() -> Path:
+    raise AssertionError(
+        "A test reached the account's own projects folder: it unset "
+        "ISD_STUDIO_PROJECTS_DIR or asked for the default. Give the test a temporary "
+        "folder."
+    )
+
+
+def refuse_the_default_data_folder() -> Path:
+    raise AssertionError(
+        "A test reached the real data folder: it unset ISD_STUDIO_DATA_DIR or "
+        "asked for the default. Give the test a temporary folder."
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Keep the whole pytest process out of the account's own folders, from its start.
+
+    The fixture below makes a data folder and a projects folder for each test, but a fixture
+    of a wider scope is made before it: ``service`` in ``test_service_secret.py`` is
+    module-scoped, so the service it started inherited no ``ISD_STUDIO_PROJECTS_DIR`` and
+    made its projects in the home folder, on every run. The data folder had the same gap
+    in-process: a module-scoped fixture that asked for ``data_directory()`` got the real one,
+    and a service it started without passing the folder would have used it.
+
+    This hook runs before any fixture of any scope. Each variable names a folder for the whole
+    process, which each test's fixture replaces for the length of the test, so a service, a
+    child or a module-scoped fixture that starts first inherits it. The default projects
+    folder is refused in this process from here on. A child that is given an environment built
+    from scratch, not this one's, has to be given the variables too: the home folder is not
+    something a test can move for a child.
+    """
+    from isd_studio import paths
+
+    for variable, prefix in ((_PROJECTS, "projects"), (_DATA, "data")):
+        folder = tempfile.mkdtemp(prefix=f"isd-studio-{prefix}-")
+        _SAVED.append(_Saved(variable, os.environ.get(variable), folder))
+        os.environ[variable] = folder
+    # Only the projects folder's default is refused for the whole process. A module that
+    # imported ``default_data_directory`` by name, as ``service_secret`` does to word an
+    # error, binds whatever function is there when it is imported, and that happens after
+    # this hook: it would hold the refusal for good and raise where it only names the folder.
+    _SAVED[0].refused = (paths.default_projects_directory, "default_projects_directory")
+    paths.default_projects_directory = refuse_the_default_projects_folder
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    from isd_studio import paths
+
+    while _SAVED:
+        saved = _SAVED.pop()
+        if saved.refused is not None:
+            function, name = saved.refused
+            setattr(paths, name, function)
+        if saved.environment is None:
+            os.environ.pop(saved.variable, None)
+        else:
+            os.environ[saved.variable] = saved.environment
+        shutil.rmtree(saved.folder, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)
@@ -29,23 +110,23 @@ def private_data_directory(
     monkeypatch.setenv("XDG_DATA_HOME", str(trap))
     monkeypatch.setenv("LOCALAPPDATA", str(trap))
 
-    def refuse() -> Path:
-        raise AssertionError(
-            "A test reached the real data folder: it unset ISD_STUDIO_DATA_DIR or "
-            "asked for the default. Give the test a temporary folder."
-        )
-
     # A test that removes the variable fails here instead of using the account's own
     # data. Only the function in isd_studio.paths is replaced.
-    monkeypatch.setattr("isd_studio.paths.default_data_directory", refuse)
+    monkeypatch.setattr(
+        "isd_studio.paths.default_data_directory", refuse_the_default_data_folder
+    )
 
-    def refuse_projects() -> Path:
-        raise AssertionError(
-            "A test reached the account's own projects folder. Give the registry a "
-            "migration parent, or the test a temporary one."
-        )
-
-    monkeypatch.setattr("isd_studio.paths.default_projects_directory", refuse_projects)
+    monkeypatch.setattr(
+        "isd_studio.paths.default_projects_directory",
+        refuse_the_default_projects_folder,
+    )
+    # Projects a test makes, or migrates, go into a folder of its own, and so do those of a
+    # service the test starts, which inherits the variable. The registry's own choice, if a
+    # test makes one, comes first. ``pytest_configure`` set one for the process, which a
+    # fixture of a wider scope sees.
+    monkeypatch.setenv(
+        "ISD_STUDIO_PROJECTS_DIR", str(tmp_path_factory.mktemp("studio-projects"))
+    )
     return data
 
 

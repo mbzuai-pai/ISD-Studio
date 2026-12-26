@@ -650,6 +650,7 @@ class Projects:
         self._live: dict[int, Project] = {}
         self._lock = threading.RLock()
         self._migrator: Migrator | None = None
+        self._shut_down = False
 
     # The projects.* operations ---------------------------------------------------------
 
@@ -787,6 +788,7 @@ class Projects:
         into a folder (see ``migrate.py``), and every later use opens that folder.
         Listing projects does not migrate them, and ``get`` does not either.
         """
+        self._require_running()  # nothing is migrated for a service that has stopped
         migrated = None
         try:
             unregistered = (
@@ -802,7 +804,7 @@ class Projects:
             migrated = self._migration().migrate(
                 project_id,
                 self.migration_parent(),
-                make_parent=self.registry.migration_parent() is None,
+                make_parent=self.projects_folder_is_the_default(),
             )
         project = self.get(project_id)
         if migrated is not None and migrated.created:
@@ -811,9 +813,19 @@ class Projects:
         return project
 
     def migration_parent(self) -> Path:
-        """The folder version 1.0's projects are migrated into: the one the person chose,
-        or ``ISD Studio Projects`` in the home folder."""
-        return self.registry.migration_parent() or paths.default_projects_directory()
+        """The folder version 1.0's projects are migrated into and new projects are made in:
+        the one the person chose, else ``ISD_STUDIO_PROJECTS_DIR``, else ``ISD Studio
+        Projects`` in the home folder."""
+        return self.registry.migration_parent() or paths.projects_directory()
+
+    def projects_folder_is_the_default(self) -> bool:
+        """Whether :meth:`migration_parent` is Studio's default folder, which is made when it
+        is not there. One that was chosen, in Studio or with ``ISD_STUDIO_PROJECTS_DIR``,
+        is never made."""
+        return (
+            self.registry.migration_parent() is None
+            and paths.chosen_projects_directory() is None
+        )
 
     def _migration(self) -> "Migrator":
         from isd_studio.workspace.migrate import Migrator  # which imports this module
@@ -884,7 +896,13 @@ class Projects:
     def rename(self, project_id: int, name: str) -> Project:
         """Rename a project: ``project.json`` first, then the registry's own name.
 
-        v1's ``projects`` row keeps the name v1 gave it: v1 clients never see a rename."""
+        v1's ``projects`` row keeps the name v1 gave it: v1 clients never see a rename.
+
+        No actor is passed here and no revision is written. **The caller records who did
+        it**: a revision of the project's store with ``made=("label",)`` on the project's
+        reference. Without it ``makers`` does not know who set the new name, and after a
+        rename back to an earlier name it gives whoever set that one the first time.
+        """
         name = name.strip()
         if not name:
             raise ValueError("A project name is required")
@@ -1007,6 +1025,18 @@ class Projects:
         identity.acquire(port=self.port)
         return identity
 
+    def shutdown(self) -> None:
+        """Close every open project for good, as a service that stops does: nothing is
+        opened afterwards. :meth:`close` releases the projects and a later call opens them
+        again, which a request that is still on a thread would do behind the service."""
+        with self._lock:
+            self._shut_down = True
+            self.close()
+
+    def _require_running(self) -> None:
+        if self._shut_down:
+            raise ProjectError("studio_closing")
+
     def _close_live(self, project_id: int) -> None:
         project = self._live.pop(project_id, None)
         if project is not None:
@@ -1022,6 +1052,7 @@ class Projects:
     def _open(
         self, folder: Path, name: str | None, hazards: list[Hazard] | None = None
     ) -> Project:
+        self._require_running()  # under the lock that ``shutdown`` takes
         try:
             return self._open_folder(folder, name, hazards)
         except ProjectFileError as exc:

@@ -3523,3 +3523,48 @@ def test_the_list_failing_while_a_project_is_opened_does_not_keep_its_lock(
     opened = second.use(number)
     assert opened.store.owner, opened.read_only_reason
     second.close()
+
+
+def test_after_a_shutdown_nothing_is_opened(
+    projects: Projects, work: Path, data_dir: Path
+) -> None:
+    made = projects.create("lab", work)
+    number, folder = made.project_id, made.folder
+    projects.close()
+    assert projects.get(number).owner  # a close alone lets the next call open again
+    projects.shutdown()
+    calls: list[Callable[[], object]] = [
+        lambda: projects.use(number),
+        lambda: projects.get(number),
+        lambda: projects.open(folder),
+        lambda: projects.create("more", work),
+        lambda: projects.rename(number, "another name"),
+    ]
+    for call in calls:
+        with pytest.raises(ProjectError) as refused:
+            call()
+        assert refused.value.code == "studio_closing"
+    assert sorted(p.name for p in work.iterdir()) == ["lab"]  # none was made
+    other = Projects(data_dir, port=4200, detector=no_hazard)
+    try:
+        assert other.get(number).owner  # and nothing is held behind the shutdown
+    finally:
+        other.close()
+
+
+def test_a_close_on_a_full_disk_gives_the_project_up(
+    projects: Projects, work: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    number = projects.create("lab", work).project_id
+
+    def full(*args: object) -> None:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "ftruncate", full)
+        projects.close()
+    other = Projects(data_dir, port=4200, detector=no_hazard)
+    try:
+        assert other.get(number).owner
+    finally:
+        other.close()
