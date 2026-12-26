@@ -28,10 +28,13 @@ export const isModifierAlone = (event: { key: string }) =>
 const POINTER = "data-pointer";
 
 let last = Number.NEGATIVE_INFINITY;
+/** When a key or a press last came. */
+let acted = Number.NEGATIVE_INFINITY;
 let watchers = 0;
 
 function onKey(event: KeyboardEvent) {
 	if (isModifierAlone(event)) return;
+	acted = performance.now();
 	last = navigationKeys.has(event.key)
 		? performance.now()
 		: Number.NEGATIVE_INFINITY;
@@ -47,7 +50,10 @@ function onKey(event: KeyboardEvent) {
 		showRing(active);
 }
 
-const onPointer = () => document.documentElement.setAttribute(POINTER, "");
+function onPointer() {
+	acted = performance.now();
+	document.documentElement.setAttribute(POINTER, "");
+}
 
 /** Watch what the person does while something needs to know; returns the function that ends it. */
 export function watchNavigationKeys(): () => void {
@@ -65,6 +71,9 @@ export function watchNavigationKeys(): () => void {
 
 /** In a focus handler: whether a key of the person's brought focus here. */
 export const movedByKey = () => performance.now() - last < NAVIGATION_WINDOW;
+
+/** Whether a key or a press has come since then, a time of `performance.now()`. */
+export const actedSince = (time: number) => acted >= time;
 
 /** Whether the person's last act was a press with a pointer. */
 export const byPointer = () => document.documentElement.hasAttribute(POINTER);
