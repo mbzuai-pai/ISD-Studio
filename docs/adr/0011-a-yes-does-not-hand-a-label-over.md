@@ -1,6 +1,6 @@
 # ADR 0011: A yes to one change does not hand the label over
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-26
 - **Issue:** F02 (#140)
 - **Supersedes:** two texts of two accepted records, one item each. Everything not quoted stands.
