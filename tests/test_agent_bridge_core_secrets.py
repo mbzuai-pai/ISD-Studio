@@ -1,6 +1,7 @@
 """No event of the bridge's core holds a secret of its session (ADR 0006, section 9)."""
 
 import asyncio
+import json
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -224,6 +225,12 @@ async def cut_inside_a_secret(tmp_path: Path, side: str) -> None:
     records = written([e for e in stream.seen if e.kind not in DELTA_KINDS])
     cut = [e for e in records if "left_out" in e]
     assert len(cut) == 4, "each of the four items was cut and recorded"
+    for one in cut:
+        data = json.loads(one)["data"]
+        texts = data.get("text"), data.get("output"), *data.get("summary", [])
+        kept = sum(len(text) for text in texts if text)
+        # what went with the part of the value is counted as left out too
+        assert data["left_out"] + kept == sum(map(len, said)), data
     for length in (8, len(value)):
         for start in range(len(value) - length + 1):
             assert not any(value[start : start + length] in e for e in records)

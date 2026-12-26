@@ -63,9 +63,12 @@ The steps of a turn: ``notify`` (a notification of the given method and params),
 ``ask`` (a kind of approval request, then the turn goes on or ends as the answer says),
 ``abandon_request`` (a command's approval request, and the turn
 ends with it unanswered and no ``serverRequest/resolved``), ``stray_response`` (an answer to
-a request nobody made), ``command`` (a real child in a session of its own, which runs
+a request nobody made), ``line`` (a line on the output, written as it is), ``stderr``
+(text on the standard error), ``command`` (a real child in a session of its own, which runs
 until the process is closed or its time is up), ``commands`` (several at once), ``hang``,
 ``fail``, ``pause`` (seconds).
+
+``command_line`` of an ``ask`` for a command is what that command is.
 
 A ``command`` step has the shapes Codex 0.160.1 showed that A02 and A04 had not met (the
 review of pull request 174 measured them with a real Codex):
@@ -591,6 +594,14 @@ class Server:
             )
         elif "stray_response" in step:
             self.write({"id": int(step["stray_response"]), "result": {}})
+        elif "line" in step:
+            # output that need not be a message at all
+            with self.out_lock:
+                sys.stdout.buffer.write(str(step["line"]).encode() + b"\n")
+                sys.stdout.buffer.flush()
+        elif "stderr" in step:
+            sys.stderr.write(str(step["stderr"]))
+            sys.stderr.flush()
         elif "commands" in step:
             # several at once: their items start in the order given, and each runs on
             outcomes = await asyncio.gather(
@@ -676,12 +687,13 @@ class Server:
         item_id = f"exec-{new_id()[-8:]}"
         item: Json
         if kind == "command":
+            line = str(step.get("command_line", "touch one.txt"))
             item = {
                 "type": "commandExecution",
                 "id": item_id,
-                "command": "touch one.txt",
+                "command": line,
                 "cwd": "<project>",
-                "commandActions": [{"type": "unknown", "command": "touch one.txt"}],
+                "commandActions": [{"type": "unknown", "command": line}],
                 "status": "inProgress",
                 "processId": None,
                 "source": "agent",
@@ -698,9 +710,9 @@ class Server:
                     "turnId": turn_id,
                     "itemId": item_id,
                     "reason": "May I create one.txt outside the sandbox?",
-                    "command": "touch one.txt",
+                    "command": line,
                     "cwd": "<project>",
-                    "commandActions": [{"type": "unknown", "command": "touch one.txt"}],
+                    "commandActions": [{"type": "unknown", "command": line}],
                     "availableDecisions": ["accept", "cancel"],
                 },
                 clears_after=step.get("clears_itself"),
