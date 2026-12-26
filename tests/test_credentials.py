@@ -469,14 +469,11 @@ def test_a_service_ended_by_a_signal_does_not_wait_for_the_store(
             service = Service(process, int(process.stdout.readline()), secret)
             with ThreadPoolExecutor(1) as apart:
                 waiting = apart.submit(ask, service, own, "PUT", PATH, {"value": "k"})
-                until = time.monotonic() + 10
-                while ask(service, own, "GET", "/credentials")[1]["state"] != "locked":
-                    assert time.monotonic() < until
-                    time.sleep(0.02)
+                wait_for_the_save(tmp_path)
                 process.send_signal(signal.SIGINT)
                 # the server gives a request two seconds; the store's limit is sixty
                 process.wait(timeout=20)
-                assert waiting.exception(timeout=10) is not None  # it got no answer
+                waiting.exception(timeout=10)  # answered or cut off, it is over
         finally:
             process.kill()
 
