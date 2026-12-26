@@ -313,10 +313,10 @@ def python_license_files(dist: metadata.Distribution) -> list[Path]:
     return sorted({f for f in files if is_notice_file(f)})
 
 
-STUDIO_PACKAGES = ("isd_studio", "isd_workspace_protocol")
+STUDIO_PACKAGES = ("isd_studio", "isd_workspace_protocol", "isd_agent_bridge")
 """The packages of this repository that the frozen service contains. They are Studio's own
 code under LICENSE, whether the build installed the project or only put ``src/`` on the
-path. ``isd_agent_bridge`` joins the list when the service first imports it."""
+path. The service imports ``isd_agent_bridge`` for the redactor it shares with it."""
 
 
 def is_studio_source(path: Path) -> bool:
