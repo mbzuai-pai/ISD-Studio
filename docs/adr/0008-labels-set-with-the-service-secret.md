@@ -1,6 +1,6 @@
 # ADR 0008: A label set with the service secret, to an agent
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-26
 - **Issue:** C02 (#117)
 - **Supersedes:** two texts of two accepted records, one item each. Everything not quoted stands.
