@@ -1,7 +1,9 @@
 """Version 1's routes under the policy (ADR 0006, section 4).
 
 One dependency of the whole application: it finds the matched route's operation and asks
-``decide``. A route with no row here is refused, so a route cannot be added without one.
+``decide``. A route with no row here is refused, so an API route cannot be added without
+one. A mounted application or a plain Starlette route has no dependencies and passes
+unasked; the application has none but its schema.
 The only credential so far is the service secret, which is ``local``, and ``local`` may
 do everything version 1 did: every route answers as before.
 """
@@ -53,8 +55,15 @@ def caller() -> Actor:
     return Actor(kind="local")
 
 
+def _whole_path(request: Request) -> str:
+    """The matched route's path with every prefix it was included under. FastAPI keeps
+    that beside the route, whose own path lacks a prefix given to ``include_router``."""
+    included = request.scope.get("fastapi", {}).get("effective_route_context")
+    return str(getattr(included or request.scope.get("route"), "path", ""))
+
+
 async def authorize(request: Request, actor: Annotated[Actor, Depends(caller)]) -> None:
-    path = getattr(request.scope.get("route"), "path", "")
+    path = _whole_path(request)
     if (request.method, path) in OUTSIDE:
         return
     call = Call(
