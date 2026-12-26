@@ -146,15 +146,16 @@ def isolated_environment(tmp_path: Path) -> dict[str, str]:
     return env
 
 
-# The tools the process layer reads the process table and the boot session with, by name.
-PROCESS_LAYER_TOOLS = frozenset({"ps", "sysctl"})
+# The tools the process layer reads the process table and the boot session with, by the
+# paths it starts them at.
+PROCESS_LAYER_TOOLS = frozenset({"/bin/ps", "/usr/bin/ps", "/usr/sbin/sysctl"})
 
 
 def start_is_allowed(program: str | Path, tests_folder: Path) -> bool:
     """Whether a test of the Codex adapter may start ``program``.
 
     Only the interpreter that runs the tests (the fake is a script it runs), a file under the
-    tests' temporary folder, and ``ps`` and ``sysctl`` by their bare names, which the process
+    tests' temporary folder, and the system's ``ps`` and ``sysctl``, which the process
     layer starts to read the process table. A ``codex`` on the runner's ``PATH``, in the
     account's home or in an installer's folder is none of these.
     """

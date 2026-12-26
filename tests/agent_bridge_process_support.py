@@ -69,7 +69,7 @@ def process_is_alive(pid: int) -> bool:
         kernel32.CloseHandle(handle)
         return bool(ok) and code.value == 259  # STILL_ACTIVE
     state = subprocess.run(
-        ["ps", "-o", "stat=", "-p", str(pid)],
+        [_posix.PS, "-o", "stat=", "-p", str(pid)],
         capture_output=True,
         text=True,
         check=False,
@@ -109,7 +109,7 @@ def describe(pid: int, stacks: Path | None = None) -> str:
     if ON_WINDOWS:
         return f"process {pid}: alive={process_is_alive(pid)}"
     shown = subprocess.run(
-        ["ps", "-o", "pid,ppid,pgid,sid,stat,args", "-p", str(pid)],
+        [_posix.PS, "-o", "pid,ppid,pgid,sid,stat,args", "-p", str(pid)],
         capture_output=True,
         text=True,
         check=False,
