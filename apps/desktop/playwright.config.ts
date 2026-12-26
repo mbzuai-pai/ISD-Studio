@@ -13,6 +13,9 @@ export default defineConfig({
 	fullyParallel: true,
 	// Half the cores is the default, two on GitHub. Most tests wait, for the second a request's answers keep still among others.
 	workers: process.env.CI ? 4 : undefined,
+	// With four at once on a machine there each test takes longer. This is only how long one waits before it fails.
+	timeout: process.env.CI ? 60_000 : 30_000,
+	expect: { timeout: process.env.CI ? 15_000 : 5_000 },
 	use: { baseURL },
 	webServer: [
 		{

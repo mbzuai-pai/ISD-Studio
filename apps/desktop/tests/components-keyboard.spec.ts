@@ -3067,41 +3067,15 @@ test.describe("list rows", () => {
 });
 
 // A placeholder keeps its room from the first frame (docs/design/design-system.md, section 6: a skeleton of its own shape after
-// 200 ms). The skeleton is drawn after 200 ms, so these read what follows at about 60 ms, before it, and at 450 ms, after it.
-// A run that stalled past 150 ms before the first reading says nothing and is made again.
+// 200 ms). These read what follows just before the skeleton is drawn and just after. The page's own clock stands still in
+// between, so that a busy machine reads the same.
 test.describe("loading keeps its room", () => {
-	type Reading = { early: Box; late: Box; waited: number };
-	type Box = {
-		x: number;
-		y: number;
-		width: number;
-		height: number;
-		pulses: number;
+	const openHeld = async (page: Page) => {
+		await page.clock.install();
+		await openGallery(page);
+		await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
 	};
-
-	const readTwice = async (widget: Locator): Promise<Reading> =>
-		widget.evaluate(async (el) => {
-			const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-			const read = (): Box => {
-				const at = (
-					el.querySelector('[data-slot="after"]') as HTMLElement
-				).getBoundingClientRect();
-				return {
-					x: at.x,
-					y: at.y,
-					width: at.width,
-					height: at.height,
-					pulses: el.querySelectorAll(".animate-pulse").length,
-				};
-			};
-			const start = performance.now();
-			(el.querySelector("button") as HTMLElement).click();
-			await wait(60);
-			const early = read();
-			const waited = performance.now() - start;
-			await wait(450 - waited);
-			return { early, late: read(), waited };
-		});
+	const pulses = (what: Locator) => what.locator(".animate-pulse");
 
 	for (const [title, what] of [
 		["Reference chips", "a reference in a sentence"],
@@ -3110,78 +3084,44 @@ test.describe("loading keeps its room", () => {
 		test(`${what}: what follows has not moved when the skeleton is drawn, and nothing pulses before it`, async ({
 			page,
 		}) => {
-			await openGallery(page);
+			await openHeld(page);
 			const widget = section(page, DARK, title)
 				.locator('[data-slot="loads-again"]')
 				.first();
-			let read: Reading | undefined;
-			for (let attempt = 0; attempt < 5; attempt++) {
-				read = await readTwice(widget);
-				if (read.waited < 150) break;
-			}
-			if (!read || read.waited >= 150)
-				throw new Error("the page kept stalling");
-			expect(read.early.pulses, "no skeleton before 200 ms").toBe(0);
-			expect(
-				read.late.pulses,
+			const after = widget.locator('[data-slot="after"]');
+			// It has loaded once already: the skeleton is there, and goes when it loads again.
+			await expect(pulses(widget)).not.toHaveCount(0);
+			await widget.getByRole("button", { name: "Load again" }).click();
+			await expect(pulses(widget)).toHaveCount(0);
+			await page.clock.runFor(180);
+			await expect(pulses(widget), "no skeleton before 200 ms").toHaveCount(0);
+			const early = await after.boundingBox();
+			await page.clock.runFor(40);
+			await expect(
+				pulses(widget),
 				"the skeleton is there after it",
-			).toBeGreaterThan(0);
-			expect(read.late.x).toBe(read.early.x);
-			expect(read.late.y).toBe(read.early.y);
+			).not.toHaveCount(0);
+			expect(early).not.toBeNull();
+			expect(await after.boundingBox()).toEqual(early);
 		});
 
 	test("a menu that is loading has its height from the first frame", async ({
 		page,
 	}) => {
-		await openGallery(page);
-		const trigger = section(page, DARK, "Menu").getByRole("button", {
-			name: "Loading menu",
-		});
-		let measured:
-			| {
-					early: number;
-					late: number;
-					earlyPulses: number;
-					pulses: number;
-					waited: number;
-			  }
-			| undefined;
-		for (let attempt = 0; attempt < 5; attempt++) {
-			measured = await trigger.evaluate(async (button) => {
-				const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-				const menu = () =>
-					document.querySelector('[role="menu"][aria-busy="true"]');
-				const start = performance.now();
-				// A menu opens on the press, not on the click.
-				button.dispatchEvent(
-					new PointerEvent("pointerdown", {
-						bubbles: true,
-						button: 0,
-						pointerType: "mouse",
-					}),
-				);
-				await wait(60);
-				const early = menu()?.getBoundingClientRect().height ?? -1;
-				const earlyPulses =
-					menu()?.querySelectorAll(".animate-pulse").length ?? 0;
-				const waited = performance.now() - start;
-				await wait(450 - waited);
-				const late = menu()?.getBoundingClientRect().height ?? -1;
-				const pulses = menu()?.querySelectorAll(".animate-pulse").length ?? 0;
-				document.dispatchEvent(
-					new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-				);
-				return { early, late, earlyPulses, pulses, waited };
-			});
-			await page.keyboard.press("Escape");
-			await page.waitForTimeout(100);
-			if (measured.waited < 150) break;
-		}
-		if (!measured || measured.waited >= 150)
-			throw new Error("the page kept stalling");
-		expect(measured.early).toBeGreaterThan(0);
-		expect(measured.earlyPulses, "no skeleton before 200 ms").toBe(0);
-		expect(measured.pulses).toBeGreaterThan(0);
-		expect(measured.late).toBe(measured.early);
+		await openHeld(page);
+		await section(page, DARK, "Menu")
+			.getByRole("button", { name: "Loading menu" })
+			.click();
+		const menu = page.locator('[role="menu"][aria-busy="true"]');
+		await expect(menu).toBeVisible();
+		const height = () =>
+			menu.evaluate((el) => el.getBoundingClientRect().height);
+		await page.clock.runFor(180);
+		await expect(pulses(menu), "no skeleton before 200 ms").toHaveCount(0);
+		const early = await height();
+		expect(early).toBeGreaterThan(0);
+		await page.clock.runFor(40);
+		await expect(pulses(menu)).not.toHaveCount(0);
+		expect(await height()).toBe(early);
 	});
 });

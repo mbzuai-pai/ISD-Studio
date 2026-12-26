@@ -78,6 +78,18 @@ const live = (page: Page) =>
 	expect(card(page)).not.toHaveAttribute("data-settling", { timeout: 5000 });
 const waits = (page: Page) =>
 	expect(card(page)).toHaveAttribute("data-settling");
+/** The page's clock stands still from here on, and goes only as far as it is told. */
+const hold = async (page: Page) =>
+	page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
+const isWaiting = async (page: Page) =>
+	(await card(page).getAttribute("data-settling")) !== null;
+/** How long the answers go on waiting, in the page's own milliseconds, to the next 50. */
+const waited = async (page: Page) => {
+	let ms = 0;
+	for (; ms < 3000 && (await isWaiting(page)); ms += 50)
+		await page.clock.runFor(50);
+	return ms;
+};
 /** Below 868 px it opens on the canvas, whatever was shown before, and "Show" leads to the request. */
 const openLow = async (page: Page, options: OpenOptions) => {
 	await openShell(page, {
@@ -2355,27 +2367,10 @@ test.describe("under the answers there is one place for words, always there", ()
 		await expect(records(page)).toHaveCount(1);
 	});
 
-	/** How long the answers wait from the moment at which they are in view again, by the page's own clock. */
-	const waited = (page: Page, over: string) =>
-		page.evaluate(
-			(over) =>
-				new Promise<number>((resolve) => {
-					let from = 0;
-					const look = () => {
-						const settling = document.querySelector("[data-settling]");
-						if (!from && !document.querySelector(over))
-							from = performance.now();
-						if (from && !settling) resolve(performance.now() - from);
-						else requestAnimationFrame(look);
-					};
-					look();
-				}),
-			over,
-		);
-
 	test("after a menu half a second is enough, and after something that took the whole window it is not", async ({
 		page,
 	}) => {
+		await page.clock.install();
 		await openShell(page, WIDE);
 		await live(page);
 		await region(page, "agent")
@@ -2383,16 +2378,23 @@ test.describe("under the answers there is one place for words, always there", ()
 			.click();
 		await expect(page.getByRole("menu")).toBeVisible();
 		await waits(page);
-		const menu = waited(page, "[role=menu]");
+		await hold(page);
 		await page.keyboard.press("Escape");
-		expect(await menu).toBeGreaterThan(400);
-		expect(await menu).toBeLessThan(900);
+		await expect(page.getByRole("menu")).toHaveCount(0);
+		const menu = await waited(page);
+		expect(menu).toBeGreaterThan(400);
+		expect(menu).toBeLessThan(700);
+		await page.clock.resume();
 
 		await page.keyboard.press(`${MOD}+K`);
+		await expect(page.getByRole("dialog")).toBeVisible();
 		await waits(page);
-		const palette = waited(page, "[role=dialog]");
+		await hold(page);
 		await page.keyboard.press("Escape");
-		expect(await palette).toBeGreaterThan(900);
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		const palette = await waited(page);
+		expect(palette).toBeGreaterThan(900);
+		expect(palette).toBeLessThan(1200);
 	});
 
 	test("a reason that breaks onto a second line does not begin the second anew", async ({
@@ -2683,38 +2685,25 @@ test.describe("what is recorded is what was pressed", () => {
 	test("a command that is asked again waits like every other", async ({
 		page,
 	}) => {
+		await page.clock.install();
 		await openShell(page, WIDE);
 		await live(page);
 		await answer(page, "Deny…").click();
 		await page.keyboard.type("no");
-		/** How long it waits from when it came, by the page's own clock. */
-		const waited = page.evaluate(
-			() =>
-				new Promise<number>((resolve) => {
-					let came = 0;
-					const look = () => {
-						const card = document.querySelector("[data-slot=request-card]");
-						if (!came && card?.textContent?.includes("Asked again"))
-							came = performance.now();
-						if (came && card && !card.hasAttribute("data-settling"))
-							resolve(performance.now() - came);
-						else requestAnimationFrame(look);
-					};
-					look();
-				}),
-		);
+		await hold(page);
 		await page.keyboard.press("Enter");
 		await expect(heading(page)).toContainText("Asked again: ");
 		// The command has been in view by then: only the second holds the answer back.
-		await page.waitForTimeout(400);
+		await page.clock.runFor(400);
 		await page.mouse.click(...(await middle(answer(page, "Allow once"))));
-		await page.waitForTimeout(100);
+		await page.clock.runFor(100);
 		await expect(records(page)).toHaveCount(1);
 		await expect(under(page)).not.toContainText("Not allowed yet");
 		await waits(page);
 		// The press that came too early does not shorten the second.
-		expect(await waited).toBeGreaterThan(950);
-		expect(await waited).toBeLessThan(1600);
+		const rest = await waited(page);
+		expect(rest).toBeGreaterThan(400);
+		expect(rest).toBeLessThan(700);
 	});
 
 	test("what is hidden in the reason of an earlier refusal is drawn there too", async ({

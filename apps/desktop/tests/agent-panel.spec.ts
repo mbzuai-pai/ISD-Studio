@@ -913,17 +913,21 @@ test.describe("the turns", () => {
 	test("the newest is in sight and stays so; scrolling up stops that, and Latest says how much is new and leads back", async ({
 		page,
 	}) => {
+		await page.clock.install();
 		await openShell(page, { ...WIDE, agent: "finished" });
 		expect(await fromEnd(page)).toBeLessThanOrEqual(1);
 		await messageField(page).fill("Colour it");
 		await page.keyboard.press("Enter");
 		await expect(slot(page, "live-line")).toBeInViewport();
+		// The turn goes no further until the person has scrolled, however long that takes here.
+		await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
 		expect(await fromEnd(page)).toBeLessThanOrEqual(1);
 		const at = await boxOf(turns(page));
 		await page.mouse.move(at.x + 100, at.y + 100);
 		await page.mouse.wheel(0, -300);
 		await expect(latest(page)).toBeVisible();
 		const top = await turns(page).evaluate((el) => el.scrollTop);
+		await page.clock.resume();
 		await expect(slot(page, "request-card")).toBeVisible({ timeout: 10_000 });
 		await expect(latest(page)).toHaveText(/^Latest · \d+ new$/);
 		expect(await turns(page).evaluate((el) => el.scrollTop)).toBe(top);
