@@ -6,6 +6,10 @@ answers with the revisions after ``after``: at once when there are any, else whe
 one is committed or when the wait is over. With ``state_after=<state_rev>`` it also answers
 with the state once that is no longer the state's counter.
 
+Neither way tells a reader when something changed that it may not see: a change of the state
+is delivered when what the reader sees of it has changed. The counter still counts every
+change, and a long-poll that waited learns of it when its wait ends.
+
 ``GET /workspace/projects/{project}/events?after=<rev>&lineage=<lineage>`` is the same as a
 stream of server-sent events: the revisions after ``after``, the state, then each as it
 changes.
@@ -80,8 +84,9 @@ class _Follows:
     """What a waiting client has of the state."""
 
     reader: Reader
-    state_rev: int | None  # the counter of its copy, None before it has one
-    saw_view: bool | None = None  # for a stream: what its copy was filtered with
+    state_rev: int | None  # the counter it has or was passed over, None before any
+    saw_view: bool | None = None  # what that was filtered with
+    shown: str | None = None  # what it sees of the state, apart from the two counters
 
 
 def changes_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter:
@@ -118,7 +123,8 @@ def changes_router(projects: Projects, reader: Callable[..., Reader]) -> APIRout
                 422,
                 "With an 'after' or a 'state_after' above 0, send the 'lineage' of its log.",
             )
-        follows = None if state_after is None else _Follows(reading, state_after)
+        asked = None if state_after is None else _Follows(reading, state_after)
+        follows = asked
         loop = asyncio.get_running_loop()
         until = loop.time() + min(wait, LONGEST_WAIT)
         feed: ChangeFeed = request.app.state.changes
@@ -129,13 +135,21 @@ def changes_router(projects: Projects, reader: Callable[..., Reader]) -> APIRout
             with feed.waiter() as waiter:
                 waiter.listen(found.store)  # before the read: see ``feed``
                 while True:
-                    found, page, _ = await _read(
+                    found, page, then = await _read(
                         projects, waiter, found, after, lineage, follows
                     )
                     remaining = until - loop.time()
-                    news = page.reset or page.revisions or page.state is not None
-                    if news or remaining <= 0 or feed.closed:
+                    if page.reset or page.revisions or page.state is not None:
                         return page
+                    if remaining <= 0 or feed.closed:
+                        # The wait is over: the counter is said as it is, also where
+                        # it rose by changes that the reader does not see.
+                        if then is not None and then.state_rev != state_after:
+                            _, page, _ = await _read(
+                                projects, waiter, found, after, lineage, asked
+                            )
+                        return page
+                    follows = then  # what it has seen, and with which grant
                     if gone is None:
                         gone = asyncio.create_task(_until_gone(request))
                         gone.add_done_callback(lambda _: waiter.wake())
@@ -192,10 +206,10 @@ async def _events(
     with feed.waiter() as waiter:
         waiter.listen(found.store)  # before the read: see ``feed``
         due = loop.time() + HEARTBEAT
-        follows = _Follows(reader, None)
+        follows: _Follows | None = _Follows(reader, None)
         try:
             while True:
-                found, page, saw_view = await _read(
+                found, page, then = await _read(
                     projects, waiter, found, after, lineage, follows
                 )
                 if page.reset:  # no ``id``: the client's place is not in this log
@@ -209,9 +223,10 @@ async def _events(
                     )
                 # Once every revision it is of has been sent. It has no ``id``: a client
                 # that connects again is sent the state as it is then.
-                if page.state is not None and after >= page.rev:
-                    yield _event("state", page.state.model_dump_json())
-                    follows = _Follows(reader, page.state.state_rev, saw_view)
+                if after >= page.rev:
+                    if page.state is not None:
+                        yield _event("state", page.state.model_dump_json())
+                    follows = then
                 if feed.closed:
                     return
                 if loop.time() >= due:
@@ -239,10 +254,10 @@ async def _read(
     after: int | None,
     lineage: str | None,
     follows: _Follows | None,
-) -> tuple[Project, Changes, bool]:
-    """The page after ``after``, from the project as it is held now, and whether its
-    state was filtered as one who may see the view. ``waiter`` listens to that store from
-    before the read, so that what is committed next wakes it."""
+) -> tuple[Project, Changes, _Follows | None]:
+    """The page after ``after``, from the project as it is held now, and what ``follows``
+    is once the page is delivered. ``waiter`` listens to that store from before the read,
+    so that what is committed next wakes it."""
     while True:
         waiter.clear()
         if found.store.closed:
@@ -251,7 +266,7 @@ async def _read(
             continue
         try:
             with _readable(found):
-                page, saw_view = await run_in_threadpool(
+                page, then = await run_in_threadpool(
                     _page, projects, found, after, lineage, follows
                 )
         except HTTPException:
@@ -266,7 +281,7 @@ async def _read(
                 found = now
                 waiter.listen(found.store)
                 continue
-        return found, page, saw_view
+        return found, page, then
 
 
 @contextlib.contextmanager
@@ -334,13 +349,13 @@ def _page(
     after: int | None,
     lineage: str | None,
     follows: _Follows | None,
-) -> tuple[Changes, bool]:
+) -> tuple[Changes, _Follows | None]:
     if not project.owner:
         _listed(projects, project)  # a reader is not told that it was forgotten
     saw_view, known = False, None
     if follows is not None:
         saw_view = follows.reader.sees_view()  # before the read: a change wakes again
-        if follows.saw_view is None or follows.saw_view == saw_view:
+        if follows.shown is not None and follows.saw_view == saw_view:
             known = follows.state_rev  # else the state is read and filtered anew
     log = project.store.log_after(
         after or 0,
@@ -353,15 +368,22 @@ def _page(
     reset = (
         (after is not None and after > log.rev)
         or (lineage is not None and lineage != log.lineage)
-        or (known is not None and known > log.state_rev)
+        or (follows is not None and (follows.state_rev or 0) > log.state_rev)
     )
-    state = None
+    state, then = None, follows
     if follows is not None and log.state is not None and not reset:
         # Asked once more, after the read: what was read was there before this answer, so
         # nothing that was made after a withdrawal is sent.
         saw_view = follows.reader.sees_view()
         whole = workspace_state(log.lineage, log.rev, log.state_rev, log.state)
-        state = visible(whole, follows.reader.actor, saw_view)
+        seen = visible(whole, follows.reader.actor, saw_view)
+        shown = seen.model_dump_json(exclude={"state_rev", "rev"})
+        if follows.shown is None:  # nothing to compare with: the counter says it
+            news = follows.state_rev != log.state_rev
+        else:
+            news = shown != follows.shown
+        state = seen if news else None
+        then = _Follows(follows.reader, log.state_rev, saw_view, shown)
     page = Changes(
         lineage=log.lineage,
         rev=log.rev,
@@ -369,4 +391,4 @@ def _page(
         reset=reset,
         state=state,
     )
-    return page, saw_view
+    return page, then

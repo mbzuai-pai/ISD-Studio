@@ -1521,6 +1521,216 @@ def test_the_state_and_the_log_are_read_at_one_moment(
     assert (page.rev, page.state_rev, page.state) == (0, 0, {})
 
 
+# What a reader may not see is not told to it -------------------------------------
+
+# A session without ``workspace.view`` sees neither the person's selection nor their tabs.
+SELECTED = ROWS["selection"]
+OWN = [tab("2", ONE)]
+
+
+@pytest.fixture
+def looked(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The state's counter after each read for a client that follows the state, so that a
+    test can tell that a change was taken up and not delivered."""
+    counters: list[int] = []
+    read = changes_api._page
+
+    def spy(*args: Any) -> Any:
+        page, then = read(*args)
+        if then is not None and then.state_rev is not None:
+            counters.append(then.state_rev)
+        return page, then
+
+    monkeypatch.setattr(changes_api, "_page", spy)
+    return counters
+
+
+def taken_up(looked: list[int], counter: int) -> None:
+    until(lambda: looked[-1:] == [counter])
+
+
+def test_a_stream_says_nothing_of_a_change_that_its_reader_does_not_see(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
+) -> None:
+    session = Session(view=False)
+    with served(application(projects, session), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        first = stream.event(states=True)
+        put(lab, selection=SELECTED)
+        taken_up(looked, 1)
+        put(lab, focus=ref("1"), open=[tab("1")])
+        taken_up(looked, 2)
+        put(lab, open=[tab("1"), *OWN])
+        then = stream.event(states=True)
+        stream.close()
+    assert places([first, then]) == [("state", 0), ("state", 3)]
+    state = json.loads(then["data"])
+    assert (tabs(state), state["focus"], state["selection"]) == ("2", None, None)
+
+
+def test_a_long_poll_waits_through_a_change_that_its_reader_does_not_see(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
+) -> None:
+    query = urlencode({"state_after": 0, "wait": 25})
+    with served(application(projects, Session(view=False)), monkeypatch) as at:
+        waiting = at.send(f"/workspace/projects/{lab.project_id}/changes?{query}")
+        until(lambda: at.waiting == 1)
+        put(lab, selection=SELECTED)
+        taken_up(looked, 1)
+        put(lab, focus=ref("1"))
+        taken_up(looked, 2)
+        assert at.waiting == 1
+        started = time.monotonic()
+        put(lab, open=OWN)
+        body = answer(waiting)[1]
+        assert time.monotonic() - started < SOON
+    assert (tabs(body["state"]), body["state"]["state_rev"]) == ("2", 3)
+
+
+def test_a_long_poll_whose_wait_is_over_says_the_counter_as_it_is(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
+) -> None:
+    query = urlencode({"state_after": 0, "wait": 1.5})
+    with served(application(projects, Session(view=False)), monkeypatch) as at:
+        started = time.monotonic()
+        waiting = at.send(f"/workspace/projects/{lab.project_id}/changes?{query}")
+        until(lambda: at.waiting == 1)
+        put(lab, selection=SELECTED)
+        body = answer(waiting)[1]
+        assert time.monotonic() - started >= 1.4
+    assert (body["state"]["state_rev"], body["state"]["selection"]) == (1, None)
+
+
+def test_a_long_poll_that_comes_with_an_older_counter_is_answered_at_once(
+    projects: Projects, lab: Project
+) -> None:
+    put(lab, selection=SELECTED)
+    path = f"/workspace/projects/{lab.project_id}/changes?state_after=0&wait=25"
+    with TestClient(application(projects, Session(view=False))) as asked:
+        started = time.monotonic()
+        body = asked.get(path).json()
+        assert time.monotonic() - started < SOON
+    assert (body["state"]["state_rev"], body["state"]["selection"]) == (1, None)
+
+
+@pytest.mark.parametrize("who", ["a session that may see the view", "the person"])
+def test_who_sees_a_selection_hears_of_it(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch, who: str
+) -> None:
+    reading = the_person if who == "the person" else Session(view=True)
+    with served(application(projects, reading), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        stream.event(states=True)
+        query = urlencode({"state_after": 0, "wait": 25})
+        waiting = at.send(f"/workspace/projects/{lab.project_id}/changes?{query}")
+        until(lambda: at.waiting == 2)
+        put(lab, selection=SELECTED)
+        sent = json.loads(stream.event(states=True)["data"])
+        polled = answer(waiting)[1]["state"]
+        stream.close()
+    assert sent == polled and sent["selection"]["summary"] == "three rows"
+
+
+def test_a_grant_that_changes_nothing_in_sight_is_not_told(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
+) -> None:
+    """Nor is the next change of state taken for one because of the grant."""
+    put(lab, open=OWN)
+    session = Session(view=True)
+    app = application(projects, session)
+    with served(app, monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        first = stream.event(states=True)
+        until(lambda: at.waiting == 1)
+        read = len(looked)
+        session.view = False
+        app.state.changes.wake_all()
+        until(lambda: len(looked) > read)
+        put(lab, follow_paused=True)
+        then = stream.event(states=True)
+        stream.close()
+    assert places([first, then]) == [("state", 1), ("state", 2)]
+
+
+def test_a_withdrawal_answers_a_waiting_long_poll(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As it reaches a stream: at once, under the same counter."""
+    put(lab, **ROWS)
+    session = Session(view=True)
+    app = application(projects, session)
+    query = urlencode({"state_after": 1, "lineage": lab.store.lineage, "wait": 25})
+    with served(app, monkeypatch) as at:
+        waiting = at.send(f"/workspace/projects/{lab.project_id}/changes?{query}")
+        until(lambda: at.waiting == 1)
+        started = time.monotonic()
+        session.view = False
+        app.state.changes.wake_all()
+        body = answer(waiting)[1]
+        assert time.monotonic() - started < SOON
+    state = body["state"]
+    assert (tabs(state), state["selection"], state["state_rev"]) == ("23", None, 1)
+
+
+def test_a_change_that_was_passed_over_is_not_read_again(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
+) -> None:
+    filtered: list[None] = []
+
+    def spy(*args: Any) -> Any:
+        filtered.append(None)
+        return visible(*args)
+
+    monkeypatch.setattr(changes_api, "visible", spy)
+    with served(application(projects, Session(view=False)), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        stream.event(states=True)
+        put(lab, selection=SELECTED)
+        taken_up(looked, 1)
+        read = len(filtered)
+        commit(lab)
+        assert stream.event(states=True)["event"] == "revision"
+        put(lab, open=OWN)
+        assert places([stream.event(states=True)]) == [("state", 2)]
+        stream.close()
+    assert len(filtered) == read + 1
+
+
+def test_a_new_grant_shows_what_was_passed_over(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
+) -> None:
+    session = Session(view=False)
+    app = application(projects, session)
+    with served(app, monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        stream.event(states=True)
+        put(lab, selection=SELECTED)
+        taken_up(looked, 1)
+        session.view = True
+        app.state.changes.wake_all()
+        shown = json.loads(stream.event(states=True)["data"])
+        stream.close()
+    assert (shown["state_rev"], shown["selection"]["summary"]) == (1, "three rows")
+
+
 def test_the_store_tells_of_a_change_of_state_and_not_of_none(lab: Project) -> None:
     told: list[int] = []
     stop = lab.store.listen(lambda: told.append(lab.store.state_rev))
