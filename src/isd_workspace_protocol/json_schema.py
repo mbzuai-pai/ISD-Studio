@@ -27,7 +27,7 @@ from isd_workspace_protocol.jobs import (
     TrainRequest,
 )
 from isd_workspace_protocol.refs import ResourceRef
-from isd_workspace_protocol.revisions import Revision
+from isd_workspace_protocol.revisions import Changes, Revision
 from isd_workspace_protocol.state import (
     Actor,
     Mark,
@@ -66,6 +66,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     CommandError,
     Result,
     Revision,
+    Changes,
     Project,
     Dataset,
     DatasetRecord,

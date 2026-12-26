@@ -42,6 +42,10 @@ pub async fn scientific_request(
                 dataset_id.ok_or("Choose a dataset")?
             ),
         ),
+        "changes" => (
+            Method::GET,
+            format!("/workspace/projects/{}/changes", project()?),
+        ),
         "probe" => (
             Method::GET,
             format!(

@@ -84,6 +84,45 @@
       "title": "Artifact",
       "type": "object"
     },
+    "Changes": {
+      "description": "What ``GET …/changes`` answers: the revisions after the one the caller named.",
+      "properties": {
+        "protocol": {
+          "const": 1,
+          "default": 1,
+          "type": "integer"
+        },
+        "lineage": {
+          "description": "The log that the numbers here are of. The caller sends it back with ``after``.",
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "description": "The log's latest revision, 0 before the first. Where it is more than the last of\n``revisions``, there is another page.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "revisions": {
+          "description": "Those after ``after``, oldest first, up to a page. None means nothing new.",
+          "items": {
+            "$ref": "#/$defs/Revision"
+          },
+          "type": "array"
+        },
+        "reset": {
+          "default": false,
+          "description": "The caller's place is not one of this log: another lineage, or a revision the log\ndoes not have. ``revisions`` is empty; the caller reads the project again and goes on\nfrom ``rev`` and ``lineage``.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "revisions"
+      ],
+      "title": "Changes",
+      "type": "object"
+    },
     "Command": {
       "additionalProperties": false,
       "description": "A change to state Studio holds, sent to ``POST /workspace/projects/{project}/commands``.",

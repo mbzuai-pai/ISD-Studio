@@ -109,6 +109,18 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 | `expired` | a pending command voided because the person stopped the turn that asked, its session ended, or the service restarted | reported on the stream and by `workspace_command` |
 | `unavailable` | the service cannot act now (shutting down, unreadable files) | 503 |
 
+## Reading changes (section 4)
+
+`GET /workspace/projects/{project}/changes?after=<rev>&lineage=<lineage>&wait=<seconds>` answers with `{protocol, lineage, rev, revisions, reset}`.
+
+- `revisions` are those after `after`, oldest first, at most 500. `rev` is the log's latest, so a client that has not reached it asks again at once.
+- The answer comes at once when there is something after `after`. Otherwise it comes when the next revision is committed, or after `wait` seconds: at most 25, a larger value being cut to that, and none when `wait` is left out. An empty `revisions` is not an error.
+- `reset` says that the client's place is not in this log: the `lineage` it sent is not the project's, or `after` is past the latest revision. The client reads the project again and goes on from the `rev` and `lineage` of the answer.
+- `lineage` may be left out. The service then sends `reset` only for an `after` past the latest revision. A restored backup or a copied folder starts a new lineage, whose numbers can reach those a client already has, so nothing is promised across that to a client that sends none. Every answer names its lineage, for a client to compare.
+- A service that does not own the project hears nothing of the owner's commits, so while a client waits there it looks once a second.
+- A wait ends with 404 when the project is forgotten: at once when the owner that serves the wait forgot it, and within a second when the service only reads the project. It ends with 503 when the owner closes the project. An owner that another service's forgetting passes by notices at the next request.
+- A service that stops answers its waiting clients first, with what it has.
+
 ## v1 routes as commands (section 3)
 
 Every v1 write route becomes a command with a revision, a stream event and `authorize`. The service pins its targets when the request arrives, so the last writer wins as in v1, and `ask` resolves to deny. Its response keeps the v1 shape. On a service that does not own the project, each of these writes that arrived as `local` is forwarded to the owner, and answered with 409 `not_owner` only when the owner cannot be reached.

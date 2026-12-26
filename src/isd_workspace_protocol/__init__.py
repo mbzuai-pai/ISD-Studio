@@ -61,7 +61,7 @@ from isd_workspace_protocol.refs import (
     parse_revision,
     read_ref,
 )
-from isd_workspace_protocol.revisions import Revision
+from isd_workspace_protocol.revisions import Changes, Revision
 from isd_workspace_protocol.state import (
     Actor,
     ActorKind,
@@ -95,6 +95,7 @@ __all__ = [
     "ActorKind",
     "ApplyRequest",
     "Artifact",
+    "Changes",
     "Command",
     "CommandError",
     "CompareRequest",
