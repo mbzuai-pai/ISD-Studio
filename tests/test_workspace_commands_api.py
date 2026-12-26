@@ -9,8 +9,10 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
+from isd_studio import runtime
 from isd_studio.commands_api import Caller, command_router
 from isd_studio.workspace import v1
 from isd_studio.workspace.commands import Allowed, Asked, Commands, Question
@@ -286,3 +288,22 @@ def test_a_body_that_is_no_command_is_refused_by_the_route(
     for wrong in ({**body(uri), "extra": 1}, {**body(uri), "protocol": 2}, {}):
         assert service.client.post(route(number), json=wrong).status_code == 422
     assert service.asked == []
+
+
+def test_the_released_application_does_not_serve_these_routes(
+    projects: Projects,
+) -> None:
+    """A route without a row in ``policy/v1.py`` is refused (ADR 0006, section 4), so the
+    application includes these only once both have one (#173)."""
+    router = command_router(
+        Commands(lambda _: Allowed(), OPERATIONS),
+        projects,
+        lambda: Caller(Actor(kind="local"), True),
+    )
+    assert [route.path for route in router.routes if isinstance(route, APIRoute)] == [
+        "/workspace/projects/{project}/commands",
+        "/workspace/projects/{project}/commands/{command_id}",
+    ]
+    served = runtime.app.openapi()["paths"]
+    assert "/workspace/projects" in served  # the document is the application's own
+    assert not [path for path in served if "/commands" in path]
