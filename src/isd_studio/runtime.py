@@ -25,6 +25,7 @@ from isd_studio.atlas.acquire import resource_cli as atlas_cli
 from isd_studio.core.provider import JsonValue, dispatch
 from isd_studio.jobs import JobHandler, Jobs
 from isd_studio.paths import data_directory
+from isd_studio.policy import v1 as policy_v1
 from isd_studio.providers import models_api, resources, riboloop
 from isd_studio.workspace_api import router as workspace_router
 
@@ -106,7 +107,12 @@ def _authorized(scope: Scope) -> bool:
 
 # A browser cannot attach the secret to a page it opens, and the interactive pages load
 # their scripts from a CDN, so they are not served. /openapi.json needs the secret.
-app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    dependencies=[policy_v1.GATE],
+)
 app.include_router(jobs_api.router)
 app.include_router(atlas_api.router)
 app.include_router(bench_api.router)

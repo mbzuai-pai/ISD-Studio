@@ -31,6 +31,10 @@ FAULTY = """
 import logging, os, sys
 from pydantic import BaseModel, field_validator
 from isd_studio import runtime
+from isd_studio.policy import v1
+
+for method, path in (("GET", "/test-fails"), ("POST", "/test-validates"), ("GET", "/test-limits")):
+    v1.ROUTES[method, path] = "service.status"  # without a row a route is refused
 
 if sys.platform != "win32":
     # allow core files first, so that the service is seen to forbid them
