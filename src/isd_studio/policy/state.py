@@ -26,17 +26,21 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
 from isd_studio import service_secret
 from isd_studio.paths import data_directory
 from isd_studio.policy.model import Grant, SessionRecord, Snapshot
-from isd_studio.workspace.registry import Entry, Registry
+from isd_studio.policy.trust import Unreadable, trust_files
+from isd_studio.workspace.registry import Entry, Registry, RegistryBusy
 from isd_studio.workspace.words import Said
 
 __all__ = [
+    "IDLE_LIMIT",
     "SCHEMA",
+    "TOTAL_LIMIT",
     "VIEW",
     "Draft",
     "ProjectSettings",
@@ -44,6 +48,8 @@ __all__ = [
     "SettingsRead",
     "SettingsRefused",
     "SettingsStore",
+    "Trust",
+    "expiry",
 ]
 
 SCHEMA: Final = 1
@@ -51,6 +57,10 @@ SCHEMA: Final = 1
 number; one that only adds fields does not."""
 VIEW: Final = Grant("workspace.view")
 """What a session that starts inside Studio has, until the person withdraws it."""
+IDLE_LIMIT: Final = timedelta(hours=24)
+TOTAL_LIMIT: Final = timedelta(days=30)
+"""How long an external session stands without use, and at all (ADR 0006, section 7)."""
+_USE_NOTED_EVERY: Final = timedelta(minutes=10)
 _LIMIT: Final = 8 * 1024 * 1024  # a larger file is not one that Studio wrote
 _FOLDER: Final = "permissions"
 _NAME: Final = re.compile(
@@ -84,6 +94,9 @@ class SessionSettings:
     revoked: bool = False
     """The person ended its use of Studio. It stays listed, so that a resume of the
     session does not give it a record that starts again with the defaults."""
+    made: datetime | None = None
+    last_used: datetime | None = None
+    """For an external session: when it was made, and last used."""
 
 
 @dataclass(frozen=True)
@@ -96,6 +109,9 @@ class ProjectSettings:
     default_preset: str | None
     full_allowed: bool
     sessions: Mapping[str, SessionSettings]
+    trust: Mapping[str, str | None] | None = None
+    """What the files that trust covers said when the person trusted the folder; None
+    where they have not."""
 
     @property
     def new_session_preset(self) -> str:
@@ -119,6 +135,44 @@ class SettingsRead:
     kept: ProjectSettings
     held: ProjectSettings
     """``kept`` without what was given for another folder or before the last forget."""
+
+
+@dataclass(frozen=True)
+class Trust:
+    """Whether the folder is trusted, for what its files say now."""
+
+    files: Mapping[str, str | None] | None
+    """What they say now; None where one cannot be read."""
+    given: Mapping[str, str | None] | None
+    """What they said when the person trusted the folder."""
+    unreadable: Path | None = None
+
+    @property
+    def trusted(self) -> bool:
+        return self.given is not None and self.files == self.given
+
+    @property
+    def changed(self) -> list[str]:
+        """The names of those that are not as they were when trust was given."""
+        if self.given is None or self.files is None:
+            return []
+        return sorted(
+            name
+            for name in self.given.keys() | self.files.keys()
+            if self.given.get(name) != self.files.get(name)
+        )
+
+
+def expiry(session: SessionSettings, now: datetime) -> str | None:
+    """Why an external session has ended by itself, ``idle`` or ``age``; None while it
+    stands, and for a session that is not external."""
+    if session.origin == "internal":
+        return None
+    if session.made is None or now - session.made > TOTAL_LIMIT:
+        return "age"  # one that does not say when it was made has no days left
+    if now - (session.last_used or session.made) > IDLE_LIMIT:
+        return "idle"
+    return None
 
 
 class Draft:
@@ -147,17 +201,26 @@ class Draft:
                     session["preset"] = "project"
 
     def add_session(
-        self, session_id: str, *, origin: str, preset: str, grants: frozenset[Grant]
+        self,
+        session_id: str,
+        *,
+        origin: str,
+        preset: str,
+        grants: frozenset[Grant],
+        made: datetime | None = None,
     ) -> None:
         if not _SESSION.fullmatch(session_id):
             raise ValueError("A session ID has letters, digits, '_' and '-' only.")
         if session_id in self._document["sessions"]:
             raise ValueError("This session is already there.")
-        self._document["sessions"][session_id] = {
+        record: dict[str, Any] = {
             "origin": origin,
             "preset": preset,
             "grants": _written(grants, []),
         }
+        if made is not None:
+            record["made"] = made.isoformat()
+        self._document["sessions"][session_id] = record
 
     def set_preset(self, session_id: str, preset: str) -> None:
         self._document["sessions"][session_id]["preset"] = preset
@@ -171,6 +234,16 @@ class Draft:
 
     def revoke(self, session_id: str) -> None:
         self._document["sessions"][session_id]["revoked"] = True
+
+    def set_trust(self, files: Mapping[str, str | None] | None) -> None:
+        if files is None:
+            self._document.pop("trust", None)
+        else:
+            kept = self._document.get("trust") or {}
+            self._document["trust"] = {**kept, "files": dict(files)}
+
+    def note_used(self, session_id: str, now: datetime) -> None:
+        self._document["sessions"][session_id]["last_used"] = now.isoformat()
 
 
 @dataclass
@@ -186,8 +259,14 @@ class SettingsStore:
     """The settings of the projects that ``registry`` lists, in the data folder. Every
     method may be called from any thread."""
 
-    def __init__(self, registry: Registry) -> None:
+    def __init__(
+        self,
+        registry: Registry,
+        *,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
         self.registry = registry
+        self.now = now
         self._lock = threading.RLock()
         self._seen: dict[str, _Seen] = {}
         self._last: tuple[dict[str, SessionRecord], frozenset[str]] = ({}, frozenset())
@@ -206,6 +285,7 @@ class SettingsStore:
             entries = {entry.uuid: entry for entry in self.registry.entries()}
             self._look()
             sessions: dict[str, SessionRecord] = {}
+            now = self.now()
             twice: set[str] = set()
             unreadable: set[str] = set()
             for uuid, seen in self._seen.items():
@@ -224,7 +304,7 @@ class SettingsStore:
                         uuid,
                         held.preset_of(session_id),
                         session.grants,
-                        closed=session.revoked,
+                        closed=session.revoked or expiry(session, now) is not None,
                     )
             for session_id in twice:  # which of the two is meant cannot be said
                 del sessions[session_id]
@@ -243,7 +323,55 @@ class SettingsStore:
         _settle(held, entry)
         return SettingsRead(entry, _parse(document), _parse(held))
 
+    def trust(self, project: str) -> Trust:
+        """Whether the folder of ``project`` is trusted now. Raises
+        :class:`SettingsRefused`."""
+        read = self.read(project)
+        try:
+            files = trust_files(read.entry.folder)
+        except Unreadable as exc:
+            return Trust(None, read.held.trust, exc.path)
+        return Trust(files, read.held.trust)
+
+    def standing_externals(self, project: str) -> list[str]:
+        """The external sessions of ``project`` that have not ended: the service that
+        comes to own it writes each a new token."""
+        now = self.now()
+        return [
+            session_id
+            for session_id, session in self.read(project).held.sessions.items()
+            if session.origin != "internal"
+            and not session.revoked
+            and expiry(session, now) is None
+        ]
+
     # -- writing
+
+    def used(self, project: str, session_id: str) -> None:
+        """Note that an external session was used, for its limit without use: at most
+        every ten minutes, and nothing else. A session that has been removed or has ended
+        is left so. Where it cannot be written the session goes idle sooner."""
+
+        def due(session: SessionSettings | None, now: datetime) -> bool:
+            return (
+                session is not None
+                and session.origin != "internal"
+                and not session.revoked
+                and expiry(session, now) is None
+                and (
+                    session.last_used is None
+                    or now - session.last_used >= _USE_NOTED_EVERY
+                )
+            )
+
+        def apply(draft: Draft) -> None:  # under the lock: it may have gone meanwhile
+            now = self.now()
+            if due(draft.settings.sessions.get(session_id), now):
+                draft.note_used(session_id, now)
+
+        with suppress(SettingsRefused, RegistryBusy):
+            if due(self.read(project).held.sessions.get(session_id), self.now()):
+                self.change(project, apply)
 
     def change(self, project: str, apply: Callable[[Draft], None]) -> ProjectSettings:
         """Change a project's file under its lock and return what it says afterwards.
@@ -469,7 +597,12 @@ def _parse(document: object) -> ProjectSettings:
         if not isinstance(grants, list) or type(revoked) is not bool:
             raise _Damaged("grants or revoked")
         sessions[session_id] = SessionSettings(
-            origin, preset, frozenset(_grant(one) for one in grants), revoked
+            origin,
+            preset,
+            frozenset(_grant(one) for one in grants),
+            revoked,
+            _when(session.get("made")),
+            _when(session.get("last_used")),
         )
     return ProjectSettings(
         folder=folder,
@@ -477,7 +610,28 @@ def _parse(document: object) -> ProjectSettings:
         default_preset=_optional_text(top.get("default_preset")),
         full_allowed=full_allowed,
         sessions=sessions,
+        trust=_trust(top.get("trust")),
     )
+
+
+def _when(value: object) -> datetime | None:
+    text = _optional_text(value)
+    if text is None:
+        return None
+    try:
+        when = datetime.fromisoformat(text)
+    except ValueError:
+        raise _Damaged("not a time") from None
+    if when.tzinfo is None:
+        raise _Damaged("a time with no zone")
+    return when
+
+
+def _trust(value: object) -> dict[str, str | None] | None:
+    if value is None:
+        return None
+    files = _object(_object(value).get("files"))
+    return {name: _optional_text(said) for name, said in files.items()}
 
 
 def _object(value: object) -> dict[str, Any]:

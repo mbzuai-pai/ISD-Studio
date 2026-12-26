@@ -7,6 +7,7 @@ import os
 import stat
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -152,7 +153,18 @@ DAMAGE: dict[str, Callable[[dict[str, Any]], object]] = {
         **d,
         "sessions": {"s1": {"origin": "internal", "preset": "ask", "grants": [{}]}},
     },
+    "a time that is none": lambda d: timed(d, "yesterday"),
+    "a time with no zone": lambda d: timed(d, "2026-06-01T12:00:00"),
+    "a time that is a number": lambda d: timed(d, 1780315200),
+    "trust as text": lambda d: {**d, "trust": "yes"},
+    "trust with no files": lambda d: {**d, "trust": {}},
+    "a hash that is a number": lambda d: {**d, "trust": {"files": {".mcp.json": 1}}},
 }
+
+
+def timed(document: dict[str, Any], made: object) -> dict[str, Any]:
+    record = {"origin": "external", "preset": "ask", "grants": [], "made": made}
+    return {**document, "sessions": {"s1": record}}
 
 
 def assert_gives_nothing(store: SettingsStore, file: Path, code: str) -> None:
@@ -501,7 +513,11 @@ def test_an_external_sessions_token_is_kept_while_the_file_cannot_be_read(
     store.change(
         PROJECT,
         lambda d: d.add_session(
-            "outside", origin="external", preset="ask", grants=frozenset()
+            "outside",
+            origin="external",
+            preset="ask",
+            grants=frozenset(),
+            made=datetime.now(UTC),
         ),
     )
     tokens = TokenService(
@@ -522,6 +538,19 @@ def test_an_external_sessions_token_is_kept_while_the_file_cannot_be_read(
     store.change(PROJECT, lambda d: d.remove_session("outside"))  # revoked
     assert tokens.check(token) is None
     assert not made.file.exists()
+
+
+def test_an_outside_session_that_does_not_say_when_it_was_made_has_ended(
+    store: SettingsStore,
+) -> None:
+    store.change(
+        PROJECT,
+        lambda d: d.add_session(
+            "outside", origin="external", preset="ask", grants=frozenset()
+        ),
+    )
+    assert store.snapshot().sessions["outside"].closed
+    assert store.standing_externals(PROJECT) == []
 
 
 def test_an_internal_token_stands_for_the_settings_of_now(

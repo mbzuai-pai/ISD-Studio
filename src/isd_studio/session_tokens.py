@@ -27,6 +27,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from pydantic import SecretStr
 
@@ -77,6 +78,18 @@ class _Token:
     expires: float | None
     name: str  # of its file
     content: bytes = field(repr=False)  # what was written there: it holds the token
+
+
+def external_file(session_id: str) -> Path:
+    """Where the token of an external session is written, by whichever service owns its
+    project: the path that the person gives the outside program."""
+    return (service_secret.run_directory() / _FOLDER / _external(session_id)).absolute()
+
+
+def _external(session_id: str) -> str:
+    if not _SESSION.fullmatch(session_id):  # it is part of a file's name
+        raise ValueError("A session ID has letters, digits, '_' and '-' only.")
+    return f"external-{session_id}.token"
 
 
 def holder_proof(token: str, challenge: str) -> str:
@@ -145,9 +158,15 @@ class TokenService:
     def serve_external(self, session_id: str, project: str) -> MintedToken:
         """Write a new token for an external session at its own path, for the service
         that owns ``project``, a UUID. The file is replaced, never deleted first."""
-        if not _SESSION.fullmatch(session_id):
-            raise ValueError("A session ID has letters, digits, '_' and '-' only.")
+        _external(session_id)
         return self._make(session_id, project, external=True)
+
+    def discard_external(self, session_id: str) -> None:
+        """An external session was revoked, and this service owns its project: its
+        token here is dead and the file at its path goes, whoever wrote it."""
+        self.end(session_id)
+        with self._folder() as folder:
+            folder.remove(_external(session_id))
 
     def check(self, token: str) -> Holder | None:
         """Who sends ``token``, or None where it is not a live token of this service."""
@@ -210,7 +229,7 @@ class TokenService:
         safeguards.SECRETS.add(token, secret)  # before it is anywhere
         written = json.dumps({"url": self._url, "token": token}).encode("ascii")
         launch = f"{os.getpid()}-{token_id}"
-        name = f"external-{session_id}.token" if external else f"{launch}.token"
+        name = _external(session_id) if external else f"{launch}.token"
         made = _Token(
             Holder(token_id, session_id, project, external),
             _digest(secret),

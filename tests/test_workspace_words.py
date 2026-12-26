@@ -37,6 +37,7 @@ FIELDS = {
     "was": "Figure-1",
     "thing": "dataset 7",
     "grant": "give the session that permission",
+    "files": ".mcp.json",
 }
 
 

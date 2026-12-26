@@ -374,6 +374,37 @@ SENTENCES: Final[dict[str, str]] = {
     "kind of job, and writing new files into one folder. Nothing was changed.",
     "grant_folder_not_absolute": "A grant to write files needs the whole path of the "
     "folder, from the top of the disk. Nothing was changed.",
+    "external_not_served": "This Studio does not take programs from outside yet. Nothing "
+    "was changed.",
+    "external_not_owner": "'{name}' is not open in this Studio, so it cannot serve a "
+    "program from outside. Open the project here, or do this in the Studio that has it "
+    "open. Nothing was changed.",
+    "external_not_made": "Studio could not write the file that the program would read, so "
+    "no session was made. Nothing was changed.",
+    "trust_files_changed": "The files changed since you looked at them. Look again, then "
+    "trust the folder if you still do. Nothing was changed.",
+    "trust_refused_unreadable": "Studio cannot read {path}, which trust would cover, "
+    "because it is not an ordinary file of a sensible size, or your account may not read "
+    "it. Nothing was changed.",
+    # trust in a project's folder, and programs from outside
+    "trust_none": "You have not said that you trust this folder.",
+    "trust_given": "You trust this folder, for the files as they are now.",
+    "trust_lapsed": "These files changed since you trusted the folder: {files}. Until you "
+    "trust it again, Studio treats it as a folder that nobody has trusted.",
+    "trust_moved": "You trusted this folder at {old}. The project is now at {folder}, so "
+    "trust it again if you still do.",
+    "trust_file_unreadable": "Studio cannot read {path}, which trust would cover, because "
+    "it is not an ordinary file of a sensible size, or your account may not read it. The "
+    "folder cannot be trusted until it can.",
+    "trust_not_loaded_yet": "Studio does not yet load a project's Claude settings or "
+    "servers, trusted or not.",
+    "external_token_file": "Give the program the path of this session's file. It works "
+    "while the project is open in Studio. It stops after 24 hours without use, and 30 "
+    "days after it was made.",
+    "external_ended_idle": "It was not used for 24 hours, so it has ended. Make a new "
+    "one.",
+    "external_ended_age": "It was made more than 30 days ago, so it has ended. Make a "
+    "new one.",
     # what a permission setting lets an agent's session do
     "preset_read_only": "It may read and change nothing, and has no network.",
     "preset_ask": "It may read. Before it edits a file, runs another command or uses the "

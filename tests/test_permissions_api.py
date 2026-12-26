@@ -1,10 +1,12 @@
 """The routes of a project's permission settings (ADR 0006, sections 5 and 8)."""
 
 import asyncio
+import hashlib
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -23,8 +25,16 @@ from isd_workspace_protocol import Actor, ResourceRef
 SERVICE, DESKTOP = "1" * 64, "2" * 64
 PROJECT = "6f1e2a40-3c5b-4d7e-8a19-0b2c4d6e8f10"
 ADDRESS = "http://127.0.0.1:4100"
+MADE = datetime(2026, 6, 1, 12, tzinfo=UTC)
 PROJECT_PATH = f"/permissions/projects/{PROJECT}"
+TRUST_PATH = f"{PROJECT_PATH}/trust"
+EXTERNAL_PATH = f"{PROJECT_PATH}/external-sessions"
+FILES = (".claude/settings.json", ".claude/settings.local.json", ".mcp.json")
 SESSION_PATH = f"{PROJECT_PATH}/sessions/s1"
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
 
 
 @dataclass
@@ -33,6 +43,7 @@ class Service:
 
     store: SettingsStore
     sessions: caller.Sessions
+    app: FastAPI
     client: TestClient
 
     def person(self, method: str, path: str, **sent: Any) -> tuple[int, Any]:
@@ -69,17 +80,25 @@ class Service:
         return decide(call, self.store.snapshot())
 
 
-def service(data: Path) -> Service:
+def service(
+    data: Path, *, owner: bool = True, clock: Callable[[], datetime] = utcnow
+) -> Service:
     registry = Registry(data)
-    store = SettingsStore(registry)
-    sessions = caller.Sessions.of(ADDRESS, registry, store.snapshot)
+    store = SettingsStore(registry, now=clock)
+    sessions = caller.Sessions.of(
+        ADDRESS,
+        registry,
+        store.snapshot,
+        owns=lambda project: owner,
+        used=store.used,
+    )
     app = FastAPI(dependencies=[v1.GATE])
     app.state.service_secret, app.state.desktop_secret = SERVICE, DESKTOP
     app.state.sessions, app.state.permissions = sessions, store
     app.include_router(permissions_api.router)
     app.include_router(caller.session_router())
     app.add_middleware(runtime.RequireSecret)
-    return Service(store, sessions, TestClient(app))
+    return Service(store, sessions, app, TestClient(app))
 
 
 @pytest.fixture
@@ -123,6 +142,15 @@ def test_a_project_nobody_has_changed_is_told_in_words(
                 "and without asking you. They can read and change any file that your "
                 "account can, Studio's own settings among them, and use the network.",
             },
+            "trust": {
+                "trusted": False,
+                "words": "You have not said that you trust this folder.",
+                "files": [
+                    {"name": name, "sha256": None, "changed": False} for name in FILES
+                ],
+                "note": "Studio does not yet load a project's Claude settings or "
+                "servers, trusted or not.",
+            },
             "sessions": [],
             "notes": [],
         },
@@ -153,6 +181,9 @@ ROUTES = [
     ("PATCH", PROJECT_PATH),
     ("PATCH", SESSION_PATH),
     ("DELETE", SESSION_PATH),
+    ("PUT", f"{PROJECT_PATH}/trust"),
+    ("DELETE", f"{PROJECT_PATH}/trust"),
+    ("POST", f"{PROJECT_PATH}/external-sessions"),
 ]
 
 
@@ -162,7 +193,12 @@ def test_only_the_desktop_secret_opens_the_settings(
 ) -> None:
     studio.store.start_session(PROJECT, "s1")
     before = studio.store.read(PROJECT).kept
-    body = {"full_allowed": True} if method == "PATCH" else None
+    bodies: dict[str, dict[str, Any]] = {
+        "PATCH": {"full_allowed": True},
+        "PUT": {"files": {}},
+        "POST": {},
+    }
+    body = bodies.get(method)
     local = studio.client.request(
         method, path, headers={"Authorization": f"Bearer {SERVICE}"}, json=body
     )
@@ -343,38 +379,54 @@ def test_revoking_a_session_of_studios_keeps_it_listed_as_ended(
     assert (status, said["code"]) == (409, "session_revoked")
 
 
-def external(studio: Service) -> tuple[str, Path]:
-    studio.store.change(
-        PROJECT,
-        lambda d: d.add_session(
-            "s1", origin="external", preset="project", grants=frozenset()
-        ),
-    )
-    made = studio.sessions.tokens.serve_external("s1", PROJECT)
-    return made.token.get_secret_value(), made.file
+def made(studio: Service, **asked: Any) -> tuple[str, Path, str]:
+    """A new external session: its ID, its file and the token that is in the file."""
+    status, said = studio.person("POST", EXTERNAL_PATH, json=asked)
+    assert status == 200, said
+    session_id = said["made"]
+    (view,) = [one for one in said["sessions"] if one["session"] == session_id]
+    file = Path(view["token_file"])
+    token = json.loads(file.read_bytes().split(b"\n")[1])["token"]
+    assert token not in json.dumps(said)  # the page is given the path alone
+    assert said["notes"][0].startswith("Give the program the path")
+    return session_id, file, token
 
 
 def test_revoking_an_external_session_takes_its_record_and_its_token(
     studio: Service,
 ) -> None:
-    token, file = external(studio)
+    session_id, file, token = made(studio)
     assert studio.admits(token) == 200
-    assert studio.view()["notes"][-1].startswith("A program outside Studio")
-    status, said = studio.person("DELETE", SESSION_PATH)
+    status, said = studio.person("DELETE", f"{PROJECT_PATH}/sessions/{session_id}")
     assert status == 200 and said["sessions"] == [], said
     assert not file.exists()
+    assert studio.admits(token) == 401
+
+
+def test_a_revoke_holds_where_the_token_file_cannot_be_removed(
+    studio: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session_id, _, token = made(studio)
+
+    def refuse(session_id: str) -> None:
+        raise OSError("read-only folder")
+
+    monkeypatch.setattr(studio.sessions.tokens, "discard_external", refuse)
+    status, said = studio.person("DELETE", f"{PROJECT_PATH}/sessions/{session_id}")
+    assert status == 200 and said["sessions"] == [], said
     assert studio.admits(token) == 401
 
 
 def test_a_change_made_in_another_service_holds_in_the_owner(
     studio: Service, private_data_directory: Path
 ) -> None:
-    token, file = external(studio)
-    other = service(private_data_directory)
+    session_id, file, token = made(studio)
+    path = f"{PROJECT_PATH}/sessions/{session_id}"
+    other = service(private_data_directory, owner=False)
     assert studio.admits(token) == 200
-    other.person("PATCH", SESSION_PATH, json={"preset": "read-only"})
-    assert studio.decides("jobs.submit") == Deny("session_read_only")
-    assert other.person("DELETE", SESSION_PATH)[0] == 200
+    other.person("PATCH", path, json={"preset": "read-only"})
+    assert studio.decides("jobs.submit", session_id) == Deny("session_read_only")
+    assert other.person("DELETE", path)[0] == 200
     assert file.exists()  # the other service serves no token of it
     assert studio.admits(token) == 401
     assert not file.exists()
@@ -434,3 +486,265 @@ def test_the_released_application_serves_the_settings(
     with TestClient(runtime.app, base_url=ADDRESS) as client:
         reply = client.get(PROJECT_PATH, headers={"Authorization": f"Bearer {DESKTOP}"})
     assert reply.status_code == 200 and reply.json()["name"] == "Thesis"
+
+
+# -- trust in the folder
+
+
+def shown(studio: Service) -> dict[str, str | None]:
+    """The files and what they say, as the page was told them."""
+    status, said = studio.person("GET", PROJECT_PATH)
+    assert status == 200, said
+    return {one["name"]: one["sha256"] for one in said["trust"]["files"]}
+
+
+def told(studio: Service) -> dict[str, Any]:
+    status, said = studio.person("GET", PROJECT_PATH)
+    assert status == 200, said
+    return dict(said["trust"])
+
+
+def test_trust_is_given_for_what_the_files_say(studio: Service, folder: Path) -> None:
+    (folder / ".mcp.json").write_text("{}")
+    files = shown(studio)
+    assert files[".mcp.json"] == hashlib.sha256(b"{}").hexdigest()
+    status, said = studio.person("PUT", TRUST_PATH, json={"files": files})
+    assert status == 200 and said["trust"]["trusted"], said
+    assert said["trust"]["words"] == (
+        "You trust this folder, for the files as they are now."
+    )
+    assert studio.store.trust(PROJECT).trusted  # what a session's start asks
+    (folder / ".mcp.json").write_text('{"mcpServers": {"x": {}}}')
+    (folder / ".claude").mkdir()
+    (folder / ".claude" / "settings.json").write_text("{}")
+    held = told(studio)
+    assert not held["trusted"] and not studio.store.trust(PROJECT).trusted
+    assert held["words"].startswith(
+        "These files changed since you trusted the folder: "
+        ".claude/settings.json, .mcp.json."
+    )
+    changed = [one["name"] for one in held["files"] if one["changed"]]
+    assert changed == [".claude/settings.json", ".mcp.json"]
+    assert studio.person("PUT", TRUST_PATH, json={"files": shown(studio)})[0] == 200
+    assert told(studio)["trusted"]
+    status, said = studio.person("DELETE", TRUST_PATH)
+    assert status == 200 and not said["trust"]["trusted"]
+    assert said["trust"]["words"] == "You have not said that you trust this folder."
+
+
+def test_trust_for_files_that_changed_meanwhile_is_not_given(
+    studio: Service, folder: Path
+) -> None:
+    files = shown(studio)
+    (folder / ".mcp.json").write_text("{}")  # after the page showed them
+    status, said = studio.person("PUT", TRUST_PATH, json={"files": files})
+    assert (status, said["code"]) == (409, "trust_files_changed"), said
+    for wrong in ({}, {**shown(studio), "more": None}):
+        status, said = studio.person("PUT", TRUST_PATH, json={"files": wrong})
+        assert said["code"] == "trust_files_changed", wrong
+    assert studio.store.trust(PROJECT).given is None
+
+
+def test_a_folder_with_a_file_that_cannot_be_read_is_not_trusted(
+    studio: Service, folder: Path
+) -> None:
+    files = shown(studio)
+    assert studio.person("PUT", TRUST_PATH, json={"files": files})[0] == 200
+    (folder / ".mcp.json").mkdir()
+    held = told(studio)
+    assert not held["trusted"] and held["files"] == []
+    assert held["words"].startswith(f"Studio cannot read {folder.resolve()}")
+    status, said = studio.person("PUT", TRUST_PATH, json={"files": files})
+    assert (status, said["code"]) == (409, "trust_refused_unreadable")
+    assert said["detail"].endswith("Nothing was changed.")
+
+
+def test_trust_holds_only_in_the_folder_it_was_given_for(
+    studio: Service, number: int, folder: Path, tmp_path: Path
+) -> None:
+    studio.person("PUT", TRUST_PATH, json={"files": shown(studio)})
+    studio.store.registry.forget(number)
+    studio.store.registry.relocate(number, folder)
+    assert told(studio)["trusted"]  # a forget removes grants and nothing else
+    (tmp_path / "moved").mkdir()
+    entry = studio.store.registry.relocate(number, tmp_path / "moved")
+    held = told(studio)
+    assert not held["trusted"] and not studio.store.trust(PROJECT).trusted
+    assert held["words"] == (
+        f"You trusted this folder at {folder.resolve()}. The project is now at "
+        f"{entry.folder}, so trust it again if you still do."
+    )
+    studio.store.carry(PROJECT, folder.resolve())  # the person located it
+    assert told(studio)["trusted"]
+
+
+# -- programs from outside
+
+
+def test_a_program_from_outside_gets_a_file_and_no_view(studio: Service) -> None:
+    session_id, file, token = made(studio)
+    assert studio.admits(token) == 200
+    view = studio.view(session_id)
+    assert (view["origin"], view["ended"], view["grants"]) == ("external", False, [])
+    assert view["preset"] == "project" and view["made"] and view["last_used"]
+    assert view["notes"][-1].startswith("A program outside Studio")
+    assert file.name == f"external-{session_id}.token"
+    assert made(studio)[0] != session_id
+    ended = made(studio, preset="read-only")[0]
+    assert studio.view(ended)["preset"] == "read-only"
+
+
+@pytest.mark.parametrize(
+    ("preset", "code"), [("full", "full_not_allowed"), ("loose", "preset_unknown")]
+)
+def test_a_program_is_not_given_more_than_the_project_allows(
+    studio: Service, preset: str, code: str
+) -> None:
+    status, said = studio.person("POST", EXTERNAL_PATH, json={"preset": preset})
+    assert (status, said["code"]) == (409, code), said
+    assert studio.store.read(PROJECT).held.sessions == {}
+
+
+def test_only_the_owner_of_a_project_makes_one(
+    private_data_directory: Path, number: int
+) -> None:
+    reader = service(private_data_directory, owner=False)
+    status, said = reader.person("POST", EXTERNAL_PATH, json={})
+    assert (status, said["code"]) == (409, "external_not_owner"), said
+    assert "'Thesis' is not open in this Studio" in said["detail"]
+    reader.app.state.sessions = None  # a service with no project routes
+    status, said = reader.person("POST", EXTERNAL_PATH, json={})
+    assert (status, said["code"]) == (409, "external_not_served")
+    assert reader.store.read(PROJECT).held.sessions == {}
+
+
+def test_a_service_that_has_not_said_it_owns_a_project_serves_nobody(
+    private_data_directory: Path,
+) -> None:
+    registry = Registry(private_data_directory)
+    store = SettingsStore(registry)
+    sessions = caller.Sessions.of(ADDRESS, registry, store.snapshot)
+    assert sessions.owns(PROJECT) is False
+
+
+def test_a_file_that_cannot_be_written_leaves_no_session(
+    studio: Service, private_data_directory: Path
+) -> None:
+    run = private_data_directory / "run"
+    run.mkdir(mode=0o700, exist_ok=True)
+    (run / "sessions").write_text("not a folder")
+    status, said = studio.person("POST", EXTERNAL_PATH, json={})
+    assert (status, said["code"]) == (409, "external_not_made"), said
+    assert studio.store.read(PROJECT).held.sessions == {}
+
+
+def clocked(data: Path) -> tuple[Service, list[datetime]]:
+    at = [MADE]
+    return service(data, clock=lambda: at[0]), at
+
+
+def test_a_program_that_does_not_ask_for_a_day_has_ended(
+    private_data_directory: Path, number: int
+) -> None:
+    studio, at = clocked(private_data_directory)
+    session_id, file, token = made(studio)
+    at[0] = MADE + timedelta(hours=24)
+    assert studio.admits(token) == 200  # which is a use
+    at[0] += timedelta(hours=24)
+    assert studio.admits(token) == 200
+    at[0] += timedelta(hours=24, seconds=1)
+    assert studio.admits(token) == 401
+    assert file.exists()
+    view = studio.view(session_id)
+    assert view["ended"]
+    assert view["notes"][0] == (
+        "It was not used for 24 hours, so it has ended. Make a new one."
+    )
+    assert studio.store.standing_externals(PROJECT) == []
+    studio.sessions.tokens.close()
+
+
+def test_a_program_has_ended_after_thirty_days_however_much_it_asks(
+    private_data_directory: Path, number: int
+) -> None:
+    studio, at = clocked(private_data_directory)
+    session_id, _, token = made(studio)
+    for _ in range(30):
+        at[0] += timedelta(hours=23)
+        assert studio.admits(token) == 200
+    at[0] = MADE + timedelta(days=30, seconds=1)
+    assert studio.admits(token) == 401
+    assert studio.view(session_id)["notes"][0].startswith(
+        "It was made more than 30 days ago"
+    )
+    studio.sessions.tokens.close()
+
+
+def test_a_use_is_noted_at_most_every_ten_minutes(
+    private_data_directory: Path, number: int
+) -> None:
+    studio, at = clocked(private_data_directory)
+    session_id, _, token = made(studio)
+    file = private_data_directory / "permissions" / f"{PROJECT}.json"
+
+    def noted() -> str | None:
+        record = json.loads(file.read_text())["sessions"][session_id]
+        said = record.get("last_used")
+        assert said is None or isinstance(said, str)
+        return said
+
+    assert noted() is None
+    assert studio.person("GET", PROJECT_PATH)[0] == 200  # not a use of it
+    assert noted() is None
+    assert studio.admits(token) == 200
+    assert noted() == MADE.isoformat()
+    before = file.stat().st_mtime_ns
+    at[0] = MADE + timedelta(minutes=9, seconds=59)
+    assert studio.admits(token) == 200
+    assert (noted(), file.stat().st_mtime_ns) == (MADE.isoformat(), before)
+    at[0] = MADE + timedelta(minutes=10)
+    assert studio.admits(token) == 200
+    assert noted() == at[0].isoformat()
+    studio.sessions.tokens.close()
+
+
+def test_noting_a_use_brings_nothing_back(studio: Service) -> None:
+    session_id = made(studio)[0]
+    studio.person("DELETE", f"{PROJECT_PATH}/sessions/{session_id}")
+    studio.store.used(PROJECT, session_id)
+    studio.store.used("00000000-0000-4000-8000-000000000000", session_id)
+    assert studio.store.read(PROJECT).held.sessions == {}
+    studio.store.start_session(PROJECT, "s1")
+    before = studio.store.read(PROJECT).kept
+    studio.store.used(PROJECT, "s1")  # one of Studio's own has no such limit
+    assert studio.store.read(PROJECT).kept == before
+
+
+def test_a_new_owner_writes_a_new_token_at_the_same_path(
+    studio: Service, private_data_directory: Path
+) -> None:
+    session_id, file, old = made(studio)
+    studio.store.start_session(PROJECT, "s1")
+    studio.sessions.tokens.close()  # its owner stops
+    assert file.read_bytes() == b'1\n{"closed": true}\n'
+    successor = service(private_data_directory)
+    assert successor.store.standing_externals(PROJECT) == [session_id]
+    new = successor.sessions.tokens.serve_external(session_id, PROJECT)
+    assert new.file == file
+    assert new.token.get_secret_value() != old
+    assert successor.admits(new.token.get_secret_value()) == 200
+    assert successor.admits(old) == 401
+    successor.sessions.tokens.close()
+
+
+@pytest.mark.parametrize("owner", [True, False])
+def test_the_file_of_a_stopped_owner_is_removed_by_an_owner_only(
+    studio: Service, private_data_directory: Path, owner: bool
+) -> None:
+    session_id, file, _ = made(studio)
+    studio.sessions.tokens.close()
+    later = service(private_data_directory, owner=owner)
+    assert later.person("DELETE", f"{PROJECT_PATH}/sessions/{session_id}")[0] == 200
+    assert file.exists() is not owner  # closed, and holding no token
+    if not owner:
+        assert file.read_bytes() == b'1\n{"closed": true}\n'
