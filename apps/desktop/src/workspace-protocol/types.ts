@@ -44,6 +44,11 @@ export type Changes = {
 	 * from `rev` and `lineage`.
 	 */
 	reset?: boolean;
+	/**
+	 * The workspace state, where the caller named a `state_after` that is no longer the
+	 * state's `state_rev`.
+	 */
+	state?: WorkspaceState | null;
 };
 
 /** A change to state Studio holds, sent to `POST /workspace/projects/{project}/commands`. */
@@ -355,6 +360,11 @@ export type WorkspaceSelection = {
 
 /** What the person has in front of them: one per project. */
 export type WorkspaceState = {
+	/**
+	 * The log that `rev` and `state_rev` are numbers of. The caller sends it back with
+	 * `state_after`.
+	 */
+	lineage: string;
 	/** Counts changes to this state; view operations change it, not `rev`. */
 	state_rev: number;
 	/** The project revision this state is consistent with. */
