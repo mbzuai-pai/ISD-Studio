@@ -121,7 +121,7 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 - A service that does not own the project hears nothing of the owner's commits, so while a client waits there it looks once a second.
 - A wait ends with 404 when the project is forgotten: at once when the owner that serves the wait forgot it, and within a second when the service only reads the project. It ends with 503 when the owner closes the project. An owner that another service's forgetting passes by notices at the next request.
 - A service that stops answers its waiting clients first, with what it has.
-- With `state_after=<state_rev>`, the answer also comes once the state's counter is another, and `state` is then the state; else `state` is null. A wait is not ended by a change that the reader does not see, and it is ended by a change of grants that alters what the reader sees, with the counter as it was (below). `after` may be left out, and no revisions are sent then. `lineage` goes with a `state_after` above 0 as with `after`, and one past the counter is a `reset`.
+- With `state_after=<state_rev>`, the answer also comes when what the reader sees of the state changes. `state` is the state when its counter is other than `state_after`, or when a change of grants during the wait altered what the reader sees; otherwise it is null. A change that the reader does not see does not end a wait (below). `after` may be left out, and no revisions are sent then. `lineage` goes with a `state_after` above 0 as with `after`, and one past the counter is a `reset`.
 
 `GET /workspace/projects/{project}/events?after=<rev>&lineage=<lineage>` is the same log as server-sent events: the revisions after `after`, one `state` event, then each revision as it is committed and the state each time it changes.
 
@@ -141,8 +141,8 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 - A field a session may not see is empty, not absent, and `state_rev` counts the whole state: it moves for a change that the session does not see.
 - **Such a change is not delivered.** When a person is at work is part of what they take back with `workspace.view`, so the stream sends a `state` event, and a waiting long-poll is answered, only when what the reader sees has changed: the filtered state apart from `state_rev` and `rev`. A stream's first `state` event is always sent. A withdrawn or new grant reaches a stream, and a waiting long-poll, only where it changes what the reader sees.
 - **What still shows.** `state_rev` counts for all readers alike, so the next state a session gets says how many changes there were since the last. A long-poll that waited is answered with the counter as it is when its wait ends, at most 25 seconds after a hidden change, and one that comes with an older `state_after` is answered at once: a session that asks learns that something changed, not what.
-- The grant is asked at every read. A service that changes one wakes its open streams; elsewhere they take it up at their next delivery or heartbeat (ADR 0006, section 8).
-- After a change of grants the same `state_rev` can come again, with other fields. A client takes each state it is sent and does not skip one for a number it has seen.
+- The grant is asked before and after every read of the state, and both answers must be yes. A service that changes one wakes its open streams; elsewhere they take it up at their next delivery or heartbeat (ADR 0006, section 8).
+- After a change of grants the same `state_rev` can come again, with other fields. A client takes each state it is sent and does not skip one for a number it has seen. A long-poll that was not waiting when a grant changed learns of it with the next change of state; `GET …/state` has it at once.
 
 ## Resolving and getting (section 1)
 

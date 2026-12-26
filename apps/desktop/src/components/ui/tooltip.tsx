@@ -2,6 +2,7 @@ import { Slot } from "@radix-ui/react-slot";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import * as React from "react";
 import {
+	actedSince,
 	movedByKey,
 	watchNavigationKeys,
 } from "@/design-system/navigation-key";
@@ -150,9 +151,14 @@ export function Tooltip({
 					// The way from a trigger to its tooltip can lead over the next trigger, and Radix leaves the tooltip open there
 					// for as long as the pointer stays. Where it rests, what is said has to be about what is under it.
 					if (event.pointerType === "touch") return;
+					const [before, came] = [current, performance.now()];
 					resting.current = window.setTimeout(() => {
-						if (!current || current === setOpen) return;
-						current(false);
+						if (current === setOpen) return;
+						// Nothing was open, and Radix opens this one after its delay. But where one was open as the pointer came, and
+						// the pointer's own last step closed it, Radix took that step for the way to the old tooltip: it opens nothing
+						// until the pointer moves again. A press or a key that closed it means that none is wanted.
+						if (!current && (!before || actedSince(came))) return;
+						current?.(false);
 						setOpen(true);
 					}, REST);
 				}}
