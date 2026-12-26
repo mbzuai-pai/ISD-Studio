@@ -135,7 +135,7 @@ test.describe("the frame's keys and a dialog", () => {
 		await afterTheLook(page);
 		expect(await storedLayout(page)).toBeNull();
 		await expect(safe(page)).toBeFocused();
-		// They act again as soon as it is answered, also while it fades.
+		// They act again as soon as it is answered, also while the scrim fades.
 		await page.keyboard.press("Escape");
 		await page.keyboard.press(`${MOD}+J`);
 		await expect(region(page, "dock")).toBeVisible();
@@ -161,7 +161,7 @@ test.describe("the frame's keys and a dialog", () => {
 			["L", composer],
 			["J", terminal],
 		] as const)
-			test(`${what} that has closed and still fades takes nobody back from where Mod+${key} leads`, async ({
+			test(`${what} that has just closed takes nobody back from where Mod+${key} leads`, async ({
 				page,
 			}) => {
 				const errors = errorsOf(page);
@@ -294,7 +294,7 @@ test.describe("a key that goes somewhere while a menu is open closes the menu an
 				await settle(page);
 				await openMenu(page, "sidebar");
 				await page.keyboard.press(`${MOD}+L`);
-				// The menu does not fade: every letter of a fast typist arrives, the first one too.
+				// The menu goes at once: every letter of a fast typist arrives, the first one too.
 				await page.waitForTimeout(25);
 				await page.keyboard.type("here");
 				await expect(page.getByRole("menu")).toHaveCount(0);
