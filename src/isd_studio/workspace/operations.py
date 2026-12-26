@@ -79,10 +79,13 @@ def _find_labelled(tx: Transaction, ref: ParsedRef) -> Found | None:
     named = tx.db.execute(
         "SELECT label, rev FROM labels WHERE resource = ?", (resource,)
     ).fetchone()
-    if named is None or named["label"] is None:
+    if named is None:
+        return Found(version, made_by)
+    setter, kept = tx.label_setter(named["rev"])
+    if named["label"] is None and not kept:
         return Found(version, made_by)
     # Not ``made``'s label, which is the name's.
-    return Found(version, made_by, named["label"], tx.made_in(named["rev"]))
+    return Found(version, made_by, named["label"], setter)
 
 
 def _check_label(

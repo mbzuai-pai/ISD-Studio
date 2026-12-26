@@ -210,8 +210,8 @@ def commands(settings: Settings) -> Commands:
     return Commands(gate.policy_gate(settings), OPERATIONS)
 
 
-def labelling(project: Project, text: str) -> Command:
-    """A new command that labels the dataset as it is now."""
+def labelling(project: Project, text: str | None) -> Command:
+    """A new command that labels the dataset as it is now; None takes its label off."""
     with project.store.read() as db:
         version = db.execute("SELECT version FROM datasets").fetchone()[0]
     return Command(
@@ -227,7 +227,7 @@ def label(
     commands: Commands,
     project: Project,
     actor: Actor,
-    text: str,
+    text: str | None,
     *,
     can_wait: bool = True,
 ) -> Reply:
@@ -332,3 +332,191 @@ def test_a_label_set_with_the_service_secret_is_the_persons_to_an_agent(
     asked = question(commands, project, label(commands, project, AGENT, "Mine"))
     assert asked["reason"] == "changes_person_label"
     assert label(commands, project, LOCAL, "Again").result.status == "applied"
+
+
+# A change that the person approved (ADR 0011) ------------------------------------------
+
+
+def allow(commands: Commands, project: Project, waiting: Reply) -> None:
+    reply = commands.answer(project, waiting.result.command, PERSON, allow=True)
+    assert reply is not None and reply.result.status == "applied"
+
+
+def asks(
+    commands: Commands, project: Project, text: str | None, actor: Actor = AGENT
+) -> Reply:
+    """The change waits for the person, as one of a label that is not its sender's."""
+    reply = label(commands, project, actor, text)
+    assert question(commands, project, reply)["reason"] == "changes_person_label"
+    return reply
+
+
+@pytest.mark.parametrize("owner", [PERSON, LOCAL], ids=["person", "local"])
+def test_a_yes_does_not_hand_a_label_over(
+    project: Project, commands: Commands, owner: Actor
+) -> None:
+    assert label(commands, project, owner, "Main").result.status == "applied"
+    allow(commands, project, asks(commands, project, "Base"))
+    allow(commands, project, asks(commands, project, "Other"))
+    asks(commands, project, "Third")
+    refused = label(commands, project, AGENT, "Third", can_wait=False)
+    assert said(refused) == say("needs_the_person_only")
+
+
+@pytest.mark.parametrize("owner", [PERSON, LOCAL], ids=["person", "local"])
+def test_the_place_of_a_label_taken_off_with_a_yes_is_still_theirs(
+    project: Project, commands: Commands, owner: Actor
+) -> None:
+    assert label(commands, project, owner, "Main").result.status == "applied"
+    allow(commands, project, asks(commands, project, None))
+    allow(commands, project, asks(commands, project, "Mine"))
+    asks(commands, project, "Again")
+
+
+@pytest.mark.parametrize("sender", [AGENT, LOCAL], ids=["agent", "local"])
+def test_a_yes_does_not_hand_the_persons_label_to_its_sender(
+    project: Project, commands: Commands, sender: Actor
+) -> None:
+    # an agent that can read the service record is ``local`` (ADR 0008)
+    assert label(commands, project, PERSON, "Main").result.status == "applied"
+    for text in ("Base", "Other", None, "Again"):
+        allow(commands, project, asks(commands, project, text, sender))
+    asks(commands, project, "Third", sender)
+
+
+def test_a_label_stays_whose_it_was_for_the_service_secret_too(
+    project: Project, commands: Commands
+) -> None:
+    assert label(commands, project, LOCAL, "Script").result.status == "applied"
+    allow(commands, project, asks(commands, project, "Base"))
+    # a script's label was never protected from a script
+    assert label(commands, project, LOCAL, "Script 2").result.status == "applied"
+    assert label(commands, project, PERSON, "Mine").result.status == "applied"
+    allow(commands, project, asks(commands, project, "Base"))
+    waiting = label(commands, project, LOCAL, "Script 3")
+    assert question(commands, project, waiting)["reason"] == "changes_person_label"
+
+
+def test_it_ends_when_the_person_sets_the_label_or_takes_it_off(
+    project: Project, commands: Commands
+) -> None:
+    assert label(commands, project, PERSON, "Main").result.status == "applied"
+    allow(commands, project, asks(commands, project, "Base"))
+    assert label(commands, project, PERSON, None).result.status == "applied"
+    assert label(commands, project, AGENT, "Free").result.status == "applied"
+    assert label(commands, project, AGENT, None).result.status == "applied"
+    assert label(commands, project, AGENT, "Still free").result.status == "applied"
+
+
+def test_an_agents_own_label_stays_its_own_through_a_yes(
+    project: Project, commands: Commands, settings: Settings
+) -> None:
+    settings.preset = "ask"  # asked for the session's sake, not the label's
+    for text in ("First", "Second", None, "Third"):  # the first where there was none
+        allow(commands, project, label(commands, project, AGENT, text))
+    settings.preset = "project"
+    assert label(commands, project, AGENT, "Fourth").result.status == "applied"
+
+
+def test_whose_the_label_is_counts_as_it_was_when_the_yes_was_given(
+    project: Project, commands: Commands, settings: Settings
+) -> None:
+    assert label(commands, project, AGENT, "First").result.status == "applied"
+    settings.preset = "ask"
+    waiting = label(commands, project, AGENT, "Second")
+    for text in ("Mine", "First"):  # the person makes it theirs, with the same text
+        assert label(commands, project, PERSON, text).result.status == "applied"
+    allow(commands, project, waiting)
+    settings.preset = "project"
+    asks(commands, project, "Third")
+
+
+def test_an_approved_change_is_still_marked_after_a_restart(
+    private_data_directory: Path,
+) -> None:
+    def opened() -> Content:
+        return Content(Projects(private_data_directory, port=4100, detector=no_hazard))
+
+    first = opened()
+    number = first.create_project("Lab")["id"]
+    assert isinstance(number, int)
+    first.import_dataset(number, filename="a.csv", text="id,sequence\nr1,ACGU\n")
+    project = first.projects.get(number)
+    commands = Commands(gate.policy_gate(Settings(project.uuid)), OPERATIONS)
+    assert label(commands, project, PERSON, "Main").result.status == "applied"
+    allow(commands, project, asks(commands, project, "Base"))
+    first.close()
+
+    second = opened()
+    project = second.projects.get(number)
+    commands = Commands(gate.policy_gate(Settings(project.uuid)), OPERATIONS)
+    asks(commands, project, "Other")
+    second.close()
+
+
+def damage(project: Project, reply: Reply, record: bytes) -> None:
+    """The record of ``reply``'s command as a hand that writes ``.isd/`` can leave it."""
+    # through the store's own connection: another one's write would close the project
+    with project.store.transaction({"kind": "studio"}, "files.changed") as tx:
+        tx.db.execute("DROP TRIGGER decided_commands_are_never_changed")
+        tx.db.execute(
+            "UPDATE commands SET result = CAST(? AS TEXT) WHERE id = ?",
+            (record, reply.result.command),
+        )
+
+
+def damaged_own_label(
+    project: Project, commands: Commands, record: str | bytes, *, taken_off: bool
+) -> int:
+    """An agent's own label, or the place it took it from, whose command's record is then
+    ``record``: were that ignored, the agent would not be asked about it."""
+    reply = label(commands, project, AGENT, "First")
+    if taken_off:
+        reply = label(commands, project, AGENT, None)
+    rev = project.store.revisions()[-1].rev
+    if isinstance(record, str):
+        record = record.format(rev=rev).encode()
+    damage(project, reply, record)
+    return rev
+
+
+@pytest.mark.parametrize("taken_off", [False, True], ids=["there", "taken off"])
+@pytest.mark.parametrize(
+    "record",
+    [
+        '{{"label_set_in": "{rev}"}}',  # SQLite would take the text for the number
+        '{{"label_set_in": {rev}.0}}',
+        '{{"label_set_in": [{rev}]}}',
+        '{{"label_set_in": true}}',
+        '{{"label_set_in": null}}',
+        '{{"label_set_in": {{}}}}',
+        "[]",
+        "7",
+        "not JSON",
+        b"\xff",
+    ],
+)
+def test_a_damaged_mark_counts_as_the_persons(
+    project: Project, commands: Commands, record: str | bytes, taken_off: bool
+) -> None:
+    rev = damaged_own_label(project, commands, record, taken_off=taken_off)
+    with project.store.transaction({"kind": "studio"}, "files.changed") as tx:
+        setter, kept = tx.label_setter(rev)
+    assert (setter.actor, kept) == ({"kind": "unknown"}, True)
+    asks(commands, project, "Second")
+    assert label(commands, project, PERSON, "Mine").result.status == "applied"
+
+
+def test_a_record_that_is_not_there_says_nothing_that_can_be_trusted() -> None:
+    # a table remade without its constraints can hold no result at all
+    assert store._label_mark(None) == 0  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("revision", [999, 0, -1, 10**30])
+def test_a_mark_that_names_no_revision_counts_as_the_persons(
+    project: Project, commands: Commands, revision: int
+) -> None:
+    record = f'{{{{"label_set_in": {revision}}}}}'
+    damaged_own_label(project, commands, record, taken_off=False)
+    allow(commands, project, asks(commands, project, "Second"))
+    asks(commands, project, "Third")  # and a yes does not make it known

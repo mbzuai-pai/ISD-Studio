@@ -34,7 +34,7 @@ class TargetInfo:
 
     ref: str
     made_by: Maker
-    label_set_by: Maker | None  # None: it has no label
+    label_set_by: Maker | None  # None: there is no label to protect
 
 
 @dataclass(frozen=True)
