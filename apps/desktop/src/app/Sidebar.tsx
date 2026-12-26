@@ -282,7 +282,7 @@ function RuntimeStatus({
 export function Sidebar(props: SidebarProps) {
 	const { page, onNavigate, runningCount, collapsed } = props;
 	return (
-		<div className="relative z-40 shrink-0 border-r border-line bg-ink">
+		<div className="relative z-40 shrink-0 bg-ink pr-px">
 			<nav
 				aria-label="Workspace navigation"
 				data-collapsed={collapsed || undefined}
@@ -291,6 +291,15 @@ export function Sidebar(props: SidebarProps) {
 					collapsed ? "w-(--sidebar-rail)" : "w-(--sidebar-width)",
 				)}
 			>
+				{/* The column's edge. The buttons that macOS draws over the first row reach past the narrow column, so there
+				    the edge begins under that row (`--window-bar`, 0 on every other system). */}
+				<div
+					aria-hidden="true"
+					className={cn(
+						"pointer-events-none absolute -right-px bottom-0 w-px border-r border-line",
+						collapsed ? "top-(--window-bar)" : "top-0",
+					)}
+				/>
 				<div
 					data-tauri-drag-region
 					className={cn(

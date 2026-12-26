@@ -261,7 +261,7 @@ Every release is unsigned while `signed_release` is `false`. The table says what
 
 - **It does not zoom.** `Mod+=`, `Mod+-` and `Mod+0` do nothing: Tauri's own zoom keys are off (`zoomHotkeysEnabled`, as by default), and Studio's zoom (design system, section 8) is still to be built. Until then larger text needs the system's display settings.
 - **A double click on the title row always zooms.** macOS has a setting for what a double click on a title bar does (System Settings, Desktop & Dock), and Studio does not read it.
-- **The place of the three buttons does not follow the SDK.** Where `trafficLightPosition` puts them depends on the macOS SDK that Studio is built with. The value is set for the present one; a build with a later SDK has to be looked at once. The buttons belong in the middle of the 44 px row.
+- **The place of the three buttons does not follow the SDK.** Where `trafficLightPosition` puts them depends on the macOS SDK that Studio is built with. The value is set for the present one, that of GitHub's macOS 15 machines: there the middle of the buttons is the middle of the 44 px row. An app built with the macOS 27 SDK has them 4 px higher and further apart, 16 to 76 px from the left and not 16 to 70 (measured on macOS 26). A build with a later SDK has to be looked at once.
 - **A window that is not in front cannot be moved in one go.** The first press on its title row only brings it forward (a limit of Tauri), and the next one moves it.
 
 ## Not yet covered
