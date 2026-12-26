@@ -31,6 +31,8 @@ FIELDS = {
     "pid": 41,
     "needed": "3 MB",
     "free": "1 MB",
+    "operation": "workspace.label",
+    "grant": "give the session that permission",
 }
 
 
