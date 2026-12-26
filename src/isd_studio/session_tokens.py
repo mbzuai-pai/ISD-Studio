@@ -18,14 +18,15 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 
 from pydantic import SecretStr
 
@@ -36,6 +37,7 @@ from isd_workspace_protocol import Actor, ResourceRef
 from isd_workspace_protocol.refs import read_ref
 
 __all__ = ["LIFETIME", "Holder", "TokenService", "holder_proof"]
+_LOG = logging.getLogger(__name__)
 
 LIFETIME = 15 * 60.0
 """Seconds that an internal session's token lives from when it was made or last renewed.
@@ -69,11 +71,12 @@ class Holder:
 @dataclass
 class _Token:
     holder: Holder
-    digest: bytes  # the secret's SHA-256
+    # out of the repr, with ``content``: the first proves the service to a holder
+    digest: bytes = field(repr=False)  # the secret's SHA-256
     forgets: int  # how often the project had been forgotten when it was made
     expires: float | None
     name: str  # of its file
-    content: bytes  # what was written there
+    content: bytes = field(repr=False)  # what was written there: it holds the token
 
 
 def holder_proof(token: str, challenge: str) -> str:
@@ -105,8 +108,10 @@ class TokenService:
         snapshot: Callable[[], Snapshot],
         forgets: Callable[[str], int | None],
         *,
-        # monotonic, which stands still while the computer sleeps: a token does not lapse
-        # because the bridge could not renew it then
+        # monotonic, which on macOS and Linux stands still while the computer sleeps, so
+        # that a token does not lapse because the bridge could not renew it then. Python
+        # 3.11 on Windows counts that time: a PC that slept past LIFETIME wakes with its
+        # internal tokens lapsed, and their sessions are refused until new ones are made
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._url = url
@@ -180,13 +185,15 @@ class TokenService:
         with self._folder() as folder:
             now = time.time()
             for name in folder.names():
-                if _TEMPORARY.fullmatch(name):
-                    if now - folder.modified(name) > _TEMPORARY_AGE:
+                # what cannot be removed stays: a clear-out does not stop a start
+                with suppress(OSError, OverflowError):
+                    if _TEMPORARY.fullmatch(name):
+                        if now - folder.modified(name) > _TEMPORARY_AGE:
+                            folder.remove(name)
+                    elif (found := _OF_A_LAUNCH.fullmatch(name)) and (
+                        not service_secret.process_alive(int(found[1]))
+                    ):
                         folder.remove(name)
-                elif (found := _OF_A_LAUNCH.fullmatch(name)) and (
-                    not service_secret.process_alive(int(found[1]))
-                ):
-                    folder.remove(name)
 
     # -- within
 
@@ -219,7 +226,8 @@ class TokenService:
                     if old.name != made.name:
                         folder.remove(old.name)
             self._tokens[token_id] = made
-        path = service_secret.run_directory() / _FOLDER / name
+        # a host, and a server in another working directory, read it by this path
+        path = (service_secret.run_directory() / _FOLDER / name).absolute()
         return MintedToken(SecretStr(token), path)
 
     def _renew(self, session_id: str) -> None:
@@ -282,12 +290,15 @@ class TokenService:
     def _see_to_files(self, ended: list[_Token], closing: bool) -> None:
         with self._folder() as folder:
             for token in ended:
-                if not token.holder.external:
-                    folder.remove(token.name)
-                elif not closing:
-                    folder.remove_if(token.name, token.content)
-                elif folder.read(token.name) == token.content:  # not another's since
-                    _put(folder, token.name, _CLOSED)
+                try:  # one file that cannot be reached keeps none of the others
+                    if not token.holder.external:
+                        folder.remove(token.name)
+                    elif not closing:
+                        folder.remove_if(token.name, token.content)
+                    elif folder.read(token.name) == token.content:  # not another's
+                        _put(folder, token.name, _CLOSED)
+                except OSError:
+                    _LOG.warning("The file of token %s was left.", token.holder.id)
 
     @contextmanager
     def _folder(
