@@ -198,14 +198,23 @@ async def _read(
         except (StoreError, sqlite3.Error, OSError) as exc:
             unreadable = say("unreadable_now", name=found.entry.name)
             raise HTTPException(503, unreadable) from exc
+        if page.reset:
+            # A reset names the lineage to go on from, and an owner whose database was
+            # replaced under it reads the replacement under the old one until it looks.
+            now = await run_in_threadpool(_checked, projects, found)
+            if now is not found:
+                found = now
+                waiter.listen(found.store)
+                continue
         return found, page
 
 
 def _checked(projects: Projects, found: Project) -> Project:
-    """At a heartbeat, what a request does as it arrives. An owner whose database was
-    replaced under it, by a restored backup, opens the project anew, which starts a new
-    lineage, and one whose project another service forgot closes it. Nothing else tells a
-    stream that stays open. A reader looks at the list and the file at every read."""
+    """What a request does as it arrives, for one that has been waiting since. An owner
+    whose database was replaced under it, by a restored backup, opens the project anew,
+    which starts a new lineage, and one whose project another service forgot closes it.
+    Nothing else tells a stream that stays open, which looks at every heartbeat. A reader
+    looks at the list and the file at every read."""
     if not found.owner or found.store.closed:
         return found
     return _open(projects, str(found.project_id))

@@ -723,6 +723,12 @@ def test_only_a_revision_moves_the_clients_place(
                 os.name == "nt", reason="Windows does not replace a file that is open"
             ),
         ),
+        pytest.param(
+            "a restored backup, its log removed first",
+            marks=pytest.mark.skipif(
+                os.name == "nt", reason="Windows does not remove an open file"
+            ),
+        ),
     ],
 )
 def test_a_restore_while_a_stream_is_open_ends_it_with_reset(
@@ -733,9 +739,10 @@ def test_a_restore_while_a_stream_is_open_ends_it_with_reset(
     how: str,
 ) -> None:
     """A backup that is copied over the database tells nobody: the owner finds it at the
-    stream's next heartbeat, with no other request to find it."""
-    if how == "a restored backup":
-        monkeypatch.setattr(changes_api, "HEARTBEAT", 0.05)
+    stream's next heartbeat, with no other request to find it. With its log removed, the
+    owner reads the backup under the old lineage until it looks."""
+    if how != "a new lineage":
+        monkeypatch.setattr(changes_api, "HEARTBEAT", 0.5)
     commit(lab)
     database = lab.folder / ".isd" / "studio.sqlite3"
     projects.close()  # which leaves the database whole in its one file
@@ -751,6 +758,9 @@ def test_a_restore_while_a_stream_is_open_ends_it_with_reset(
         if how == "a new lineage":
             opened.store.set_lineage(another(before))
         else:
+            if how.endswith("removed first"):  # what people are often told to do
+                for name in ("studio.sqlite3-wal", "studio.sqlite3-shm"):
+                    (database.parent / name).unlink(missing_ok=True)
             os.replace(tmp_path / "backup", database)
         reset = stream.event()
         assert time.monotonic() - started < SOON
