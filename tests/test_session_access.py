@@ -251,7 +251,7 @@ def version_2_routers() -> list[APIRouter]:
     nothing: Any = None  # the routers are only read
     return [
         command_router(nothing, nothing, nothing),
-        changes_router(nothing, nothing),
+        changes_router(nothing, lambda: nothing),
         caller.session_router(),
     ]
 
