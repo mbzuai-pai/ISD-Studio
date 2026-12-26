@@ -678,7 +678,8 @@ function KeyToHere() {
 			el.toggleAttribute(
 				"data-crowded",
 				lines.length !== 1 ||
-					// So "Ctrl+Shift+R" has room too in a panel of 400 px.
+					// In a panel of 400 px "Ctrl+Shift+R" has room too with letters at their exact widths. A system that rounds each letter to
+					// whole pixels, as Linux can, needs about 10 px more.
 					lines[0].right + 6 > el.getBoundingClientRect().left,
 			);
 		};

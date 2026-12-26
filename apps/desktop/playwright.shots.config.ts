@@ -29,6 +29,7 @@ export default defineConfig({
 	webServer: {
 		command: "npm run dev -- --host 127.0.0.1 --port 5174 --strictPort",
 		url: baseURL,
-		reuseExistingServer: true,
+		// A server that listens there already can be another checkout's: these pictures would be of its pages.
+		reuseExistingServer: false,
 	},
 });

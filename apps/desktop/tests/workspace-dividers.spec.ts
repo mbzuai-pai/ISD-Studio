@@ -207,14 +207,24 @@ test.describe("dragging", () => {
 				vertical ? c.y : c.y + sign * move,
 				{ steps: 4 },
 			);
-			// The next frame already has the size: no transition, no animation.
+			// The next frame already has the size: nothing that moves or changes size takes its time over it. What only changes its
+			// colour may, as the answers of a request do when they can be pressed: they have nothing to do with the divider.
 			await page.evaluate(
 				() => new Promise((r) => requestAnimationFrame(() => r(null))),
 			);
 			expect(await sizeOf(page, d)).toBe(d.def + move);
-			expect(await page.evaluate(() => document.getAnimations().length)).toBe(
-				0,
-			);
+			expect(
+				await page.evaluate(() =>
+					document
+						.getAnimations()
+						.map((a) =>
+							a instanceof CSSTransition
+								? a.transitionProperty
+								: a.id || "keyframes",
+						)
+						.filter((what) => !/color$|^(box-shadow|fill|stroke)$/.test(what)),
+				),
+			).toEqual([]);
 			expect(
 				await region(page, d.region as "sidebar")
 					.first()

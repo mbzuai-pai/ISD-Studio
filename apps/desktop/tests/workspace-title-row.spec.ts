@@ -76,53 +76,51 @@ test.describe("the controls at the two ends stand still", () => {
 		}
 	});
 
-	test("what stands beside them leaves their room: no tab and no control of the agent panel lies under a control of the title row", async ({
-		page,
-	}) => {
-		const under = () =>
-			page.evaluate(() => {
-				const over = [
-					...document.querySelectorAll<HTMLElement>(
-						'[data-region="titlerow"] button, [data-slot="no-limits"], [data-stand-in-buttons]',
-					),
-				].map((el) => el.getBoundingClientRect());
-				/** What is drawn of it: a tab that is scrolled out of the strip is not there, nor a line of the turns above them. */
-				const drawn = (el: HTMLElement) => {
-					const b = el.getBoundingClientRect();
-					let { left, right, top, bottom } = b;
-					for (let up = el.parentElement; up; up = up.parentElement)
-						if (getComputedStyle(up).overflowX !== "visible") {
-							const clip = up.getBoundingClientRect();
-							left = Math.max(left, clip.left);
-							right = Math.min(right, clip.right);
-							top = Math.max(top, clip.top);
-							bottom = Math.min(bottom, clip.bottom);
-						}
-					return { left, right, top, bottom };
-				};
-				return [
-					...document.querySelectorAll<HTMLElement>(
-						'[data-region="canvas"] button, [data-region="canvas"] [role="tab"], [data-region="agent"] button, [data-region="sidebar"] button',
-					),
-				]
-					.filter((el) => el.getClientRects().length > 0)
-					.filter((el) => {
-						const b = drawn(el);
-						return over.some(
-							(o) =>
-								b.left < b.right &&
-								b.top < b.bottom &&
-								b.left < o.right &&
-								b.right > o.left &&
-								b.top < o.bottom &&
-								b.bottom > o.top,
-						);
-					})
-					.map((el) => el.getAttribute("aria-label") ?? el.textContent);
-			});
-		// What was closed at one width is not closed at the next.
-		await page.addInitScript(() => localStorage.clear());
-		for (const width of [1360, 1180, 1000, 868]) {
+	for (const width of [1360, 1180, 1000, 868])
+		test(`what stands beside them leaves their room at ${width} px: no tab and no control of the agent panel lies under a control of the title row`, async ({
+			page,
+		}) => {
+			const under = () =>
+				page.evaluate(() => {
+					const over = [
+						...document.querySelectorAll<HTMLElement>(
+							'[data-region="titlerow"] button, [data-slot="no-limits"], [data-stand-in-buttons]',
+						),
+					].map((el) => el.getBoundingClientRect());
+					/** What is drawn of it: a tab that is scrolled out of the strip is not there, nor a line of the turns above them. */
+					const drawn = (el: HTMLElement) => {
+						const b = el.getBoundingClientRect();
+						let { left, right, top, bottom } = b;
+						for (let up = el.parentElement; up; up = up.parentElement)
+							if (getComputedStyle(up).overflowX !== "visible") {
+								const clip = up.getBoundingClientRect();
+								left = Math.max(left, clip.left);
+								right = Math.min(right, clip.right);
+								top = Math.max(top, clip.top);
+								bottom = Math.min(bottom, clip.bottom);
+							}
+						return { left, right, top, bottom };
+					};
+					return [
+						...document.querySelectorAll<HTMLElement>(
+							'[data-region="canvas"] button, [data-region="canvas"] [role="tab"], [data-region="agent"] button, [data-region="sidebar"] button',
+						),
+					]
+						.filter((el) => el.getClientRects().length > 0)
+						.filter((el) => {
+							const b = drawn(el);
+							return over.some(
+								(o) =>
+									b.left < b.right &&
+									b.top < b.bottom &&
+									b.left < o.right &&
+									b.right > o.left &&
+									b.top < o.bottom &&
+									b.bottom > o.top,
+							);
+						})
+						.map((el) => el.getAttribute("aria-label") ?? el.textContent);
+				});
 			await openShell(page, { width, height: 800, limits: "none" });
 			expect(await under(), `${width}, as it opens`).toEqual([]);
 			if (width >= 1180) await toggle(page, "sidebar").click();
@@ -138,8 +136,7 @@ test.describe("the controls at the two ends stand still", () => {
 			}
 			await expect(slot(page, "tab-list-button")).toBeVisible();
 			expect(await under(), `${width}, a full strip`).toEqual([]);
-		}
-	});
+		});
 
 	test("the tabs start 12 px into the sheet beside the sidebar, and right after the sidebar's toggle without it", async ({
 		page,

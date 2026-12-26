@@ -9,6 +9,10 @@ const devURL = "http://127.0.0.1:5175";
 
 export default defineConfig({
 	testDir: "./tests",
+	// Every test opens a page of its own, so the tests of one file run beside each other too.
+	fullyParallel: true,
+	// Half the cores is the default, two on GitHub. Most tests wait, for the second a request's answers keep still among others.
+	workers: process.env.CI ? 4 : undefined,
 	use: { baseURL },
 	webServer: [
 		{

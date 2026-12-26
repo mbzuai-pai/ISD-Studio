@@ -103,6 +103,13 @@ const clock = () => {
 		page.waitForTimeout(Math.max(0, start + ms - Date.now()));
 };
 
+/** The page itself has had this long: its timers have run, however slow the machine is. The card looks every 100 ms. */
+const pageHas = (page: Page, ms: number) =>
+	page.evaluate(async (ms) => {
+		for (let at = 0; at < ms; at += 100)
+			await new Promise((r) => setTimeout(r, 100));
+	}, ms);
+
 test.describe("after an answer the pointer still rests where it pressed, and the next press there is for the request that has gone", () => {
 	const wide = { ...WIDE, requests: 2 as const };
 	const isAnother = async (page: Page, given = 1) => {
@@ -839,14 +846,14 @@ test.describe("the command is shown", () => {
 				hold();
 			});
 		await page.setViewportSize({ width: 690, height: 450 });
-		await page.waitForTimeout(300);
+		await pageHas(page, 300);
 		const { count } = await linesOf(command(page));
 		const seen = new Set<number>();
 		for (let line = 0; line < count; line++) {
 			await command(page).evaluate((el, line) => {
 				el.scrollTop = line * 18;
 			}, line);
-			await page.waitForTimeout(300);
+			await pageHas(page, 300);
 			for (const i of (await linesOf(command(page))).clear) seen.add(i);
 		}
 		expect(seen.has(0)).toBe(false);
@@ -1872,16 +1879,21 @@ test.describe("a card that scrolls names what lies below", () => {
 		}
 	});
 
-	for (const [system, says] of [
-		["mac", "⇧⌘R"],
-		["other", "Ctrl+Shift+R"],
+	/** A panel in which the longer key has room with any letters: on Linux each can be rounded to whole pixels. */
+	const ROOM_FOR_KEY = {
+		...WIDE,
+		stored: { [layoutKey("alpha")]: { version: 1, agentWidth: 424 } },
+	};
+	for (const [system, says, options, width] of [
+		["mac", "⇧⌘R", WIDE, 400],
+		["other", "Ctrl+Shift+R", ROOM_FOR_KEY, 424],
 	] as const)
-		test(`the key that leads to the card has room at its heading in a panel of 400 px, also as ${says}`, async ({
+		test(`the key that leads to the card has room at its heading in a panel of ${width} px, as ${says}`, async ({
 			page,
 		}) => {
 			await actAs(page, system);
-			await openShell(page, WIDE);
-			expect((await boxOf(region(page, "agent"))).width).toBe(400);
+			await openShell(page, options);
+			expect((await boxOf(region(page, "agent"))).width).toBe(width);
 			await expect(slot(page, "request-key")).toHaveText(says);
 			await expect(slot(page, "request-key")).toBeVisible();
 		});
@@ -1901,7 +1913,7 @@ test.describe("a card that scrolls names what lies below", () => {
 					end: Math.max(...all.map((r) => r.right)),
 				};
 			});
-		await openShell(page, WIDE);
+		await openShell(page, ROOM_FOR_KEY);
 		await expect(key).toBeVisible();
 		await expect(key).toHaveText(/^(⇧⌘R|Ctrl\+Shift\+R)$/);
 		const [at, on, name] = [
@@ -2319,42 +2331,23 @@ test.describe("under the answers there is one place for words, always there", ()
 	test("a press in the second is answered there, and the next one counts half a second later", async ({
 		page,
 	}) => {
+		// The page's clock stands still but where the test moves it: how long each step takes here does not count.
+		await page.clock.install();
 		await openShell(page, { ...WIDE, requests: 2 });
 		await live(page);
+		await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
 		await card(page).getByRole("button", { name: "Next request" }).click();
-		const until = clock();
 		await answer(page, "Allow once").hover();
-		await until(page, 700);
-		/** How long they wait after the press, by the page's own clock. */
-		const wait = page.evaluate(
-			() =>
-				new Promise<number>((resolve) => {
-					let from = 0;
-					window.addEventListener(
-						"pointerdown",
-						() => {
-							from = performance.now();
-						},
-						{ once: true },
-					);
-					const look = () => {
-						if (from && !document.querySelector("[data-settling]"))
-							resolve(performance.now() - from);
-						else requestAnimationFrame(look);
-					};
-					look();
-				}),
-		);
+		await page.clock.runFor(700);
 		await page.mouse.down();
 		await page.mouse.up();
 		await expect(under(page)).toHaveText(TOO_EARLY);
 		await expect(card(page).getByRole("status")).toHaveText(TOO_EARLY);
 		// At the end of the second itself a second click could still be the double one.
-		await until(page, 1080);
+		await page.clock.runFor(380);
 		await waits(page);
+		await page.clock.runFor(320);
 		await live(page);
-		expect(await wait).toBeGreaterThan(400);
-		expect(await wait).toBeLessThan(900);
 		// It stays until something else has to be said, and says what the answer does once the pointer has been away.
 		await expect(under(page)).toHaveText(TOO_EARLY);
 		await page.mouse.down();
@@ -2783,15 +2776,16 @@ test.describe("what is recorded is what was pressed", () => {
 			"the project folder",
 			AGENT_SAYS,
 			"UMAP is not installed.",
-			"exactly this command, each time without",
+			// In the form that has room: with wider letters it is a shorter one, which says the same.
+			/exactly this command, (each time without this session's|without) limits, until .* you revoke it\.$/,
 		]) {
 			const at = card(page)
 				.locator(":not([hidden])")
 				.getByText(text, { exact: false })
 				.and(page.locator(":not([hidden])"))
 				.first();
-			await expect(at, text).toBeInViewport({ ratio: 1 });
-			await expect(at, text).toBeVisible();
+			await expect(at, String(text)).toBeInViewport({ ratio: 1 });
+			await expect(at, String(text)).toBeVisible();
 			// And nothing makes it faint or covers it.
 			expect(
 				await at.evaluate((el) => {
@@ -2805,7 +2799,7 @@ test.describe("what is recorded is what was pressed", () => {
 					);
 					return opacity === 1 && !!on && (el.contains(on) || on.contains(el));
 				}),
-				text,
+				String(text),
 			).toBe(true);
 		}
 	});
