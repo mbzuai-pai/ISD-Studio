@@ -1407,6 +1407,9 @@ class ProjectStore:
     @staticmethod
     def _configure(db: sqlite3.Connection, *, network: bool) -> None:
         db.execute("PRAGMA foreign_keys = ON")
+        # What is replaced or deleted is overwritten, so that a project folder, which
+        # people copy, does not keep what the person looked at before (ADR 0012).
+        db.execute("PRAGMA secure_delete = ON")
         # The owner decides when the log is moved into the file (``_checkpoint_when_due``),
         # so that it knows when the file was written. SQLite's own checkpoint at 1,000 pages
         # would write it behind the owner's back.

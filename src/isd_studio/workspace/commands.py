@@ -13,6 +13,12 @@ A rejection and a question to the person are stored too. What is not stored is a
 that says nothing about the command: another service owns the project, or it cannot be
 written now.
 
+A command that only sets the view is a :class:`ViewOperation` (ADR 0012, point 7). It makes
+no revision, needs no pinned target and waits for nobody, and no row of ``commands`` keeps
+what came of it, applied or refused: that is remembered in this service's memory for ten
+minutes, at most 100 results of one sender, which is what a retry needs. After that, or
+after a restart, the same command ID is a new command.
+
 The gate and the operations are given to :class:`Commands`. Its routes are in
 ``isd_studio/commands_api.py``, which the released app does not include yet.
 """
@@ -21,6 +27,8 @@ import hashlib
 import itertools
 import json
 import sqlite3
+import threading
+import time
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -33,8 +41,11 @@ from isd_studio.workspace.projects import Project
 from isd_studio.workspace.store import (
     CommandExists,
     Maker,
+    StateChange,
+    StoredCommand,
     StoreReadOnly,
     Transaction,
+    timestamp,
 )
 from isd_studio.workspace.words import SENTENCES, say
 from isd_workspace_protocol.base import RequestModel
@@ -61,11 +72,16 @@ __all__ = [
     "Question",
     "Refused",
     "Reply",
+    "ViewOperation",
     "rejection",
 ]
 
 _PENDING: Final = "pending_approval"
 _SEE_ALL: Final = ("person", "local", "studio")  # who may read every command
+# of a command that only sets the view: how long its result is remembered, and how many
+# of one sender's are
+_REMEMBERED_SECONDS: Final = 600.0
+_REMEMBERED_OF_ONE: Final = 100
 
 
 @dataclass(frozen=True)
@@ -181,6 +197,59 @@ class Operation:
     creates: bool = False
 
 
+@dataclass(frozen=True)
+class ViewOperation:
+    """An operation that only sets the view: ``workspace.open`` and its like."""
+
+    args: type[RequestModel]
+    apply: Callable[
+        [StateChange, Project, Any, tuple[ParsedRef, ...], Actor], list[ResourceRef]
+    ]
+    """Set it as the actor may, and return the references it was about. It may raise
+    :class:`Refused`, and then nothing of it is kept."""
+
+
+class _Remembered:
+    """The results that no row keeps, by project and command ID."""
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        # oldest first, in all and of each sender, since a command ID is put only once
+        self._held: dict[tuple[str, str], tuple[float, str, StoredCommand]] = {}
+        self._of: dict[str, dict[tuple[str, str], None]] = {}
+
+    def put(self, project: str, sender: str, stored: StoredCommand) -> None:
+        key = (project, stored.id)
+        with self._lock:
+            self._forget_the_old()
+            self._held[key] = (self._clock(), sender, stored)
+            theirs = self._of.setdefault(sender, {})
+            theirs[key] = None
+            if len(theirs) > _REMEMBERED_OF_ONE:
+                self._forget(next(iter(theirs)))
+
+    def get(self, project: str, command_id: str) -> StoredCommand | None:
+        with self._lock:
+            self._forget_the_old()
+            held = self._held.get((project, command_id))
+        return None if held is None else held[2]
+
+    def _forget_the_old(self) -> None:
+        while self._held:
+            key = next(iter(self._held))
+            if self._clock() - self._held[key][0] < _REMEMBERED_SECONDS:
+                return
+            self._forget(key)
+
+    def _forget(self, key: tuple[str, str]) -> None:
+        _, sender, _ = self._held.pop(key)
+        theirs = self._of[sender]
+        del theirs[key]
+        if not theirs:
+            del self._of[sender]
+
+
 class _Ask(Exception):
     def __init__(self, asked: Asked, plan: Plan, args: RequestModel) -> None:
         super().__init__(asked.reason)
@@ -192,9 +261,23 @@ class _Ask(Exception):
 class Commands:
     """The commands of one service."""
 
-    def __init__(self, gate: Gate, operations: Mapping[str, Operation]) -> None:
+    def __init__(
+        self,
+        gate: Gate,
+        operations: Mapping[str, Operation],
+        views: Mapping[str, ViewOperation] | None = None,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._gate = gate
         self._operations = operations
+        self._views = {} if views is None else views
+        if set(self._views) & set(operations):
+            raise ValueError("An operation either writes or only sets the view")
+        self._remembered = _Remembered(clock)
+        # by project: one command that sets the view at a time, and no project waits
+        # for another's
+        self._setting: dict[str, threading.Lock] = {}
         self._service = new_ulid()  # a question asked before a restart is void
         # orders what is sent against what is voided; for each session, the spans of
         # that order whose commands can no longer be approved
@@ -207,6 +290,9 @@ class Commands:
         digest = _digest(command)
         sent = next(self._order)  # before anything: a voiding from here on reaches it
         try:
+            view = self._views.get(command.op)
+            if view is not None:
+                return self._set_view(project, command, digest, view, actor)
             replay = self._replay(project, command.id, digest, actor)
             if replay is not None:
                 return replay
@@ -234,9 +320,56 @@ class Commands:
         except StoreReadOnly:
             return _not_now(project, command.id)
 
+    def _set_view(
+        self,
+        project: Project,
+        command: Command,
+        digest: str,
+        operation: ViewOperation,
+        actor: Actor,
+    ) -> Reply:
+        # One at a time, so that a command sent again while the first is at work finds
+        # what the first came to.
+        with self._setting.setdefault(project.uuid, threading.Lock()):
+            replay = self._replay(project, command.id, digest, actor)
+            if replay is not None:
+                return replay
+            try:
+                try:
+                    args = operation.args.model_validate(command.args)
+                except ValidationError as exc:
+                    message = say("arguments_invalid", operation=command.op)
+                    raise Refused("invalid", message) from exc
+                targets = _targets(project, command, pinned=False)
+                with project.store.change_state() as change:
+                    decision = self._gate(
+                        Question(actor, command.op, project.uuid, (), can_wait=False)
+                    )
+                    if not isinstance(decision, Allowed):  # nothing here waits
+                        raise Refused("denied", _denial(decision.reason))
+                    refs = operation.apply(change, project, args, targets, actor)
+                result = Result(
+                    command=command.id,
+                    status="applied",
+                    rev=None,
+                    refs=refs,
+                    error=None,
+                )
+                reply = Reply(result, 200)
+            except Refused as refused:
+                reply = rejection(command.id, refused)
+            record = {**_stored(reply.result, reply.status), "actor": _who(actor)}
+            kept = StoredCommand(
+                command.id, digest, reply.result.status, None, record, timestamp()
+            )
+            sender = json.dumps(_who(actor), sort_keys=True)
+            self._remembered.put(project.uuid, sender, kept)
+            return reply
+
     def status(self, project: Project, command_id: str, actor: Actor) -> Reply | None:
-        """The stored result of a command, or None for an ID the project does not have,
-        and for a session that did not send that command."""
+        """What came of a command, stored or remembered; None for an ID that the project
+        does not have, or no longer remembers, and for a session that did not send that
+        command."""
         return self._replay(project, command_id, None, actor)
 
     def answer(
@@ -408,7 +541,9 @@ class Commands:
     def _replay(
         self, project: Project, command_id: str, digest: str | None, actor: Actor
     ) -> Reply | None:
-        stored = project.store.command(command_id)
+        stored = self._remembered.get(project.uuid, command_id)
+        if stored is None:
+            stored = project.store.command(command_id)
         if stored is None:
             return None
         another = not _may_read(actor, stored.result)
@@ -528,14 +663,17 @@ def _digest(command: Command) -> str:
     return hashlib.sha256(body.encode("ascii")).hexdigest()
 
 
-def _targets(project: Project, command: Command) -> tuple[ParsedRef, ...]:
-    """The targets taken apart: each pinned, and each this project's."""
+def _targets(
+    project: Project, command: Command, *, pinned: bool = True
+) -> tuple[ParsedRef, ...]:
+    """The targets taken apart: each this project's, and pinned unless the command only
+    sets the view."""
     targets = tuple(parse_ref(target.uri) for target in command.targets)
     for ref in targets:
         if ref.project != project.uuid:
             message = say("target_missing", name=project.entry.name)
             raise Refused("not_found", message)
-        if ref.version is None:
+        if pinned and ref.version is None:
             raise Refused("invalid", say("target_unpinned"))
     return targets
 
