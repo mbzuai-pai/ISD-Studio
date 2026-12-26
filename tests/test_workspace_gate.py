@@ -66,11 +66,13 @@ def test_every_reason_the_policy_gives_for_asking_is_listed_with_what_would_allo
                 actor,
                 operation,
                 "p",
+                project_known=True,
                 targets=(target,),
                 outside_folder=True,
                 scope="x",
             )
-            decision = decide(call, Snapshot({"s1": SessionRecord("s1", "p", preset)}))
+            record = SessionRecord("s1", "p", preset, closed=False)
+            decision = decide(call, Snapshot({"s1": record}))
             if isinstance(decision, Ask):
                 reasons.add(decision.reason)
     assert reasons == set(TO_ALLOW)
@@ -158,7 +160,8 @@ def test_a_source_the_question_does_not_place_is_taken_to_be_outside() -> None:
     # No operation of the core imports yet. One that does must not be let through
     # because nothing said where its source is.
     call = gate._call(Question(AGENT, "datasets.import", "p", (), True))
-    decision = decide(call, Snapshot({"s1": SessionRecord("s1", "p", "project")}))
+    record = SessionRecord("s1", "p", "project", closed=False)
+    decision = decide(call, Snapshot({"s1": record}))
     assert isinstance(decision, Ask) and decision.reason == "outside_folder"
 
 
@@ -187,7 +190,8 @@ class Settings:
     def __call__(self) -> Snapshot:
         if self.preset is None:
             return Snapshot()
-        return Snapshot({"s1": SessionRecord("s1", self.project, self.preset)})
+        record = SessionRecord("s1", self.project, self.preset, closed=False)
+        return Snapshot({"s1": record})
 
 
 @pytest.fixture
