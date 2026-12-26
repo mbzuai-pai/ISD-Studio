@@ -506,17 +506,14 @@ async def test_a_steer_nobody_answers_closes_the_process_and_the_next_message_st
     tmp_path: Path,
 ) -> None:
     fake, adapter, info, stream = await opened(
-        tmp_path, environment={"FAKE_CODEX_NEVER": "turn/steer"}
+        tmp_path,
+        environment={"FAKE_CODEX_NEVER": "turn/steer"},
+        request_timeout=0.5,
     )
     try:
         fake.next_turn_does_not_end()
         await adapter.send(info.session_id, turn("first", "m1"))
         await stream.kind("turn.started")
-        # Shortened only now, and only for this process: its start and the next one's keep
-        # the usual timeout, since on a loaded machine the fake takes longer than this.
-        link = adapter._sessions[info.session_id]._link
-        assert link is not None and link.server is not None
-        link.server.request_timeout = 0.5
         with pytest.raises(AdapterError, match="did not answer"):
             await adapter.send(info.session_id, turn("second", "m2"))
         (first,) = server_pids(fake)
@@ -524,10 +521,12 @@ async def test_a_steer_nobody_answers_closes_the_process_and_the_next_message_st
         # the turn it was steering is interrupted, and the next message does not try to
         # steer for another timeout: it starts a turn in a new process
         assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
+        began = time.monotonic()
         fake.next_turn_says("fresh")
         await adapter.send(info.session_id, turn("third", "m3"))
         await stream.whole_turn()
-        assert len(fake.received("turn/steer")) == 1  # so no second wait for one
+        assert time.monotonic() - began < 0.4  # no second wait for a steer
+        assert len(fake.received("turn/steer")) == 1
         assert len(server_pids(fake)) == 2
     finally:
         await adapter.close(info.session_id)
