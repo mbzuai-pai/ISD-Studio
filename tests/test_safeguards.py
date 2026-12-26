@@ -47,6 +47,9 @@ def fails():
     secret = runtime.app.state.service_secret
     logging.getLogger("a.library").warning("sent Bearer %s", secret)
     logging.getLogger("a.library").warning("and %s", "sk-" + "z" * 24)
+    own = runtime.app.state.desktop_secret
+    if own:
+        logging.getLogger("a.library").warning("the shell holds %s", own)
     raise RuntimeError("could not use " + secret)
 
 class Note(BaseModel):
@@ -77,10 +80,10 @@ def limits():
 def test_the_desktop_service_writes_no_secret_and_answers_with_none(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    secret, sent = Canary("secret"), Canary("key")
+    secret, sent, shell = Canary("secret"), Canary("key"), Canary("secret")
     data = tmp_path / "data"
     answers: list[tuple[int, dict[str, str], bytes]] = []
-    with sidecar(data, secret.value, code=FAULTY) as service:
+    with sidecar(data, secret.value, code=FAULTY, shell=shell.value) as service:
 
         def ask(
             method: str,
@@ -93,6 +96,10 @@ def test_the_desktop_service_writes_no_secret_and_answers_with_none(
 
         right = bearer(secret.value)
         assert ask("GET", "/status", right)[0] == 200
+        assert ask("GET", "/status", bearer(shell.value))[0] == 200
+        # the service has it in memory alone: its children are given neither secret
+        environ = json.loads(ask("GET", "/test-limits", right)[2])["environ"]
+        assert_absent([secret, shell], environ=environ)
         assert ask("GET", "/status")[0] == 401
         assert ask("GET", "/status", bearer(sent.value))[0] == 401
         for body in (
@@ -109,6 +116,7 @@ def test_the_desktop_service_writes_no_secret_and_answers_with_none(
         named: tuple[tuple[str, object, str], ...] = (
             ("/predictions", {"sequence": "A", secret.value: 1}, "loc"),
             ("/test-validates", {"note": secret.value}, "msg"),
+            ("/test-validates", {"note": shell.value}, "msg"),
         )
         for path, quoting, where in named:
             status, _, raw = ask("POST", path, right, body=quoting)
@@ -120,13 +128,15 @@ def test_the_desktop_service_writes_no_secret_and_answers_with_none(
     out, err = capfd.readouterr()
     bodies = [raw for _, _, raw in answers]
     headers = [sent_back for _, sent_back, _ in answers]
-    assert_absent([secret, sent], bodies=bodies, headers=headers, out=out, err=err)
+    canaries = [secret, sent, shell]
+    assert_absent(canaries, bodies=bodies, headers=headers, out=out, err=err)
     assert "sent Bearer <secret>" in err  # the lines were written, without the value
+    assert "the shell holds <secret>" in err
     # and without what only has a token's shape
     assert "and <secret>" in err and "z" * 24 not in err
     assert "RuntimeError: could not use <secret>" in err
     # the service record, the one file that holds the secret, is gone with the service
-    assert_absent([secret, sent], data=data)
+    assert_absent(canaries, data=data)
 
 
 @pytest.mark.skipif(not POSIX, reason="stopped with SIGINT, as CTRL+C in a terminal")

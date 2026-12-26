@@ -352,12 +352,13 @@ def test_every_route_has_a_row_and_every_row_a_route() -> None:
     assert [d.dependency for d in runtime.app.router.dependencies] == [v1.authorize]
 
 
+@pytest.mark.parametrize("kind", ["local", "person"])
 @pytest.mark.parametrize(("route", "operation"), sorted(v1.ROUTES.items()))
-def test_the_service_secret_still_does_what_version_1_did(
-    route: tuple[str, str], operation: str
+def test_either_secret_still_does_what_version_1_did(
+    route: tuple[str, str], operation: str, kind: str
 ) -> None:
     project = "1" if "{project_id}" in route[1] else None
-    asked = Call(actor=v1.caller(), operation=operation, project=project)
+    asked = Call(actor=Actor(kind=kind), operation=operation, project=project)
     assert decide(asked, Snapshot()) == Allow()
 
 
@@ -378,6 +379,9 @@ def test_a_route_without_a_row_is_refused() -> None:
 
     client = TestClient(service)
     assert client.get("/health").status_code == 200
+    # no middleware has read a credential here: nothing is let through on a guess
+    assert client.get("/status").status_code == 401
+    service.dependency_overrides[v1.caller] = lambda: Actor(kind="local")
     assert client.get("/status").status_code == 200
     refused = client.post("/status")
     assert refused.status_code == 403

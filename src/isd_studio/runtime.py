@@ -28,6 +28,7 @@ from isd_studio.paths import data_directory
 from isd_studio.policy import v1 as policy_v1
 from isd_studio.providers import models_api, resources, riboloop
 from isd_studio.workspace_api import router as workspace_router
+from isd_workspace_protocol import Actor
 
 JOB_HANDLERS: dict[str, JobHandler] = {
     "runtime.check_device": jobs_api.check_device,
@@ -64,7 +65,8 @@ REFUSED = (
 
 
 class RequireSecret:
-    """Refuse every request except OPEN_ROUTES unless it carries the service secret.
+    """Refuse every request except OPEN_ROUTES unless it carries a secret of this service,
+    and note who the secret says the request is from.
 
     The check wraps the whole application, so a route added later is protected without
     further code. A missing, malformed or wrong secret gets one identical refusal, and an
@@ -78,31 +80,40 @@ class RequireSecret:
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
             return
-        if (
-            scope["type"] == "http"
-            and scope["path"] not in OPEN_ROUTES
-            and not _authorized(scope)
-        ):
-            refusal = JSONResponse(
-                status_code=401,
-                content={"detail": REFUSED},
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-            await refusal(scope, receive, send)
-            return
+        if scope["type"] == "http" and scope["path"] not in OPEN_ROUTES:
+            actor = _actor(scope)
+            if actor is None:
+                refusal = JSONResponse(
+                    status_code=401,
+                    content={"detail": REFUSED},
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+                await refusal(scope, receive, send)
+                return
+            scope.setdefault("state", {})["actor"] = actor
         await self.inner(scope, receive, send)
 
 
-def _authorized(scope: Scope) -> bool:
-    expected = getattr(scope["app"].state, "service_secret", None)
+# What the application holds of each secret, and who a request that carries it is from
+CREDENTIALS = (("desktop_secret", "person"), ("service_secret", "local"))
+
+
+def _actor(scope: Scope) -> Actor | None:
+    """Who the request's one credential names; None without a valid one, or with two."""
     values = [v for k, v in scope["headers"] if k == b"authorization"]
-    if not isinstance(expected, str) or len(values) != 1:
-        return False
+    if len(values) != 1:
+        return None
     scheme, _, token = values[0].partition(b" ")
-    # Compare in constant time; the length of a valid secret is public.
-    return scheme.lower() == b"bearer" and hmac.compare_digest(
-        token.strip(), expected.encode("ascii")
-    )
+    if scheme.lower() != b"bearer":
+        return None
+    for held, kind in CREDENTIALS:
+        expected = getattr(scope["app"].state, held, None)
+        # Compare in constant time; the length of a valid secret is public.
+        if isinstance(expected, str) and hmac.compare_digest(
+            token.strip(), expected.encode("ascii")
+        ):
+            return Actor(kind=kind)
+    return None
 
 
 # A browser cannot attach the secret to a page it opens, and the interactive pages load
@@ -255,17 +266,26 @@ class StartError(RuntimeError):
 
 
 def serve(
-    service: uvicorn.Server, port: int, secret: str, ready: Callable[[int], None]
+    service: uvicorn.Server,
+    port: int,
+    secret: str,
+    ready: Callable[[int], None],
+    desktop_secret: str | None = None,
 ) -> None:
     """Bind the loopback port, record the service for its user's clients, then serve.
 
     The record is written only once the port is bound, so a service that cannot bind
     never replaces the record of the one already listening, and it is removed on stop.
+    ``desktop_secret`` is the desktop shell's own; a service without a desktop has none.
     """
-    if not service_secret.is_secret(secret):
+    secrets = [secret] if desktop_secret is None else [secret, desktop_secret]
+    if not all(service_secret.is_secret(value) for value in secrets):
         raise ValueError("A service secret has 64 lowercase hexadecimal characters.")
+    if desktop_secret == secret:
+        raise ValueError("The desktop's secret is not the service secret.")
     app.state.service_secret = secret
-    safeguards.protect_logs(secret)  # after the server's configuration set up logging
+    app.state.desktop_secret = desktop_secret
+    safeguards.protect_logs(*secrets)  # after the server's configuration set up logging
     with socket.socket() as listener:
         if sys.platform == "win32":
             # No other socket, of any account, may bind this port beside the service.
@@ -294,11 +314,21 @@ def refuse_to_start(reason: str) -> NoReturn:
     raise SystemExit(reason)
 
 
-def main() -> None:
-    """The desktop's service: the secret arrives on stdin, and EOF stops it."""
-    safeguards.harden_process()  # before the secret is in this process
+# The desktop shell starts its service with this argument: its own secret follows the
+# service's on stdin. The service does not wait for a second line that nothing announced.
+DESKTOP_ARGUMENT = "--desktop"
+
+
+def main(desktop: bool = False) -> None:
+    """The desktop's service: the secrets arrive on stdin, and EOF stops it."""
+    safeguards.harden_process()  # before the secrets are in this process
     try:
         secret = service_secret.read_launch_secret(sys.stdin.buffer)
+        own = (
+            service_secret.read_desktop_secret(sys.stdin.buffer, secret)
+            if desktop
+            else None
+        )
     except ValueError as exc:
         refuse_to_start(str(exc))
     service = server(log_config=None, timeout_graceful_shutdown=2)
@@ -316,7 +346,8 @@ def main() -> None:
         threading.Thread(target=stop_when_owner_exits, daemon=True).start()
 
     try:
-        serve(service, int(os.environ.get("ISD_STUDIO_PORT", "0")), secret, ready)
+        port = int(os.environ.get("ISD_STUDIO_PORT", "0"))
+        serve(service, port, secret, ready, desktop_secret=own)
     except (service_secret.UnsafeLocation, StartError) as exc:
         refuse_to_start(str(exc))
 
@@ -331,4 +362,4 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--atlas-resources"]:
         atlas_cli(sys.argv[2:])
     else:
-        main()
+        main(desktop=sys.argv[1:] == [DESKTOP_ARGUMENT])

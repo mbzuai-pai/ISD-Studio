@@ -2,8 +2,8 @@
 
 One dependency of the whole application: it finds the matched route's operation and asks
 ``decide``. A route with no row here is refused, so a route cannot be added without one.
-The only credential so far is the service secret, which is ``local``, and ``local`` may
-do everything version 1 did: every route answers as before.
+Who asks is what the request's credential says: the service secret is ``local`` and the
+desktop's is ``person``. Both may do everything version 1 did: every route answers as before.
 """
 
 from typing import Annotated
@@ -48,15 +48,20 @@ ROUTES: dict[tuple[str, str], str] = {
 }
 
 
-def caller() -> Actor:
-    """Who a request is from. The middleware has let in the service secret alone."""
-    return Actor(kind="local")
+def caller(request: Request) -> Actor | None:
+    """Who a request is from, as the middleware read it from the credential. A route that
+    records who asked depends on this; nothing takes it from a request's body."""
+    return getattr(request.state, "actor", None)
 
 
-async def authorize(request: Request, actor: Annotated[Actor, Depends(caller)]) -> None:
+async def authorize(
+    request: Request, actor: Annotated[Actor | None, Depends(caller)]
+) -> None:
     path = getattr(request.scope.get("route"), "path", "")
     if (request.method, path) in OUTSIDE:
         return
+    if actor is None:  # nothing checked a credential: refuse rather than guess
+        raise HTTPException(401, detail="This request carries no credential.")
     call = Call(
         actor=actor,
         operation=ROUTES.get((request.method, path), ""),
