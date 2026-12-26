@@ -1,6 +1,7 @@
 // Where the person is in the window, and where they were (docs/design/design-system.md, section 8). A region that is hidden
 // while focus is in it sends the person back to where they came from; one that is shown again gives them their place back. The
 // frame asks here and moves focus only through here, so that its own moves are told from the person's.
+import { controlOf } from "@/design-system/components/portal";
 import { type Focusable, focusWithRing } from "@/design-system/focus";
 import type { Main } from "./layout";
 
@@ -24,21 +25,25 @@ export function activeControl(): Focusable | null {
 		: null;
 }
 
-/** A menu is drawn outside every region and stands for the button that opened it, which had no focus if the pointer did. */
-function homeOf(el: Focusable): Focusable {
+/**
+ * A menu is drawn outside every region and stands for the button that opened it, which had no focus if the pointer did. So is a
+ * popover, which stands for the control it is at.
+ */
+export function homeOf(el: Focusable): Focusable {
 	const menu = el.closest('[role="menu"]');
-	const button =
-		menu && document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`);
+	const button = menu
+		? document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`)
+		: controlOf(el);
 	return isFocusable(button) ? homeOf(button) : el;
 }
 
-/** The region an element is in; a menu's is its button's. */
+/** The region an element is in; a menu's and a popover's is that of its button. */
 export const regionOf = (el: Focusable): string | undefined =>
 	homeOf(el).closest<HTMLElement>("[data-region]")?.dataset.region;
 
-/** A button that shows and hides a region: a toggle, or a half of the Canvas | Agent switch. */
+/** A button that shows or hides a region: a toggle, a half of the Canvas | Agent switch, the agent's state, the running jobs. */
 export const isToggle = (el: Element) =>
-	el.closest('[data-toggle], [data-slot="main-switch"]') !== null;
+	el.closest('[data-toggle], [data-opens], [data-slot="main-switch"]') !== null;
 
 /** A button that hides the region it is in. */
 const isCloser = (el: Element) => el.closest("[data-closes-region]") !== null;
@@ -105,7 +110,7 @@ export function createPlaces() {
 			onPage = false;
 			hadIn = region;
 			if (region === "agent") main = "agent";
-			else if (["canvas", "inspector", "dock"].includes(region))
+			else if (["canvas", "strip", "inspector", "dock"].includes(region))
 				main = "canvas";
 			const home = homeOf(target);
 			if (!isToggle(home)) {

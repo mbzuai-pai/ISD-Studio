@@ -7,6 +7,9 @@
 
 export type Platform = "mac" | "other";
 
+/** Leads to the request that waits, from anywhere: the shell has it in its registry, and what shows a request names it. */
+export const REQUEST_KEY = "Mod+Shift+R";
+
 export type Shortcut = {
 	/** `KeyboardEvent.key`, with single letters in lower case. */
 	key: string;

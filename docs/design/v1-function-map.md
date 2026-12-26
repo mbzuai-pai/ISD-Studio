@@ -11,22 +11,22 @@ The [v2.0 plan](../development/v2.0-plan.md) requires that all v1.0 manual scien
 
 Drafting this map found seven things that v1 does and the design did not place. Each is decided in the pull request that adds the map, and the design documents now say so; no row below is left without a place.
 
-1. **Importing a dataset.** A dropped file was only copied into `data/`. Now the Import dataset sheet, with v1's file chooser, preview and column mapping, opens from Explorer's menu, the command field or a dropped FASTA, CSV or TSV file (DS 4).
+1. **Importing a dataset.** A dropped file was only copied into `data/`. Now the Import dataset sheet, with v1's file chooser, preview and column mapping, opens from Explorer's menu, the palette or a dropped FASTA, CSV or TSV file (DS 4).
 2. **Single sequence without a project.** v1 opens on that page with no project. Now Start with no project open lists Single sequence; its result can be exported and is not kept as an artifact (DS 4).
 3. **What a job opens as.** A job opens in its tool's tab with its inputs and results filled in, as in v1. A job that no tool owns opens in the Job viewer (DS 4, DS 6).
 4. **Hand-offs between tools.** Open in Atlas, Use in Predict and the others open the other tool in a new tab, filled in. A tab that an earlier hand-off filled and nobody has changed since is used again (DS 4).
 5. **Model resources and head catalog.** They move to Settings, Models, next to the provider. A tool tab keeps the copy command for the model or head it has chosen (DS 4).
-6. **`Mod+.` on the Jobs page.** On a running job in the dock's Jobs tab it stops that job. Stopping a job asks first everywhere, as in v1 (WI 4, WI 11).
+6. **`Mod+.` on the Jobs page.** On a running job in the lower panel's Jobs tab it stops that job. Stopping a job asks first everywhere, as in v1 (WI 4, WI 11).
 7. **Jobs without a project.** The Jobs tab has a switch that shows every job on this computer. With no project open, `isd-studio jobs` lists them (DS 4).
 
 Three things change for someone who knows v1, and the release notes must say so: `Mod+1` to `Mod+9` select tabs and `Mod+W` closes a tab; Single sequence exports on `Mod+E` and no longer on `Mod+S`; and Predict's results move with the arrow keys and no longer with `J` and `K`. One more follows from a project being a folder: a project opens in its own window, and New project asks for a folder as well as a name.
 
-Who builds the places that no backlog item names: Start, the Tools view and Settings, About come with the shell (B03); the dock's Jobs tab with the dock's other views (B07); Settings, Models with the tool tabs (B05).
+Who builds the places that no backlog item names: Start, the Tools section and Settings, About come with the shell (B03); the lower panel's Jobs tab with the lower panel's other views (B07); Settings, Models with the tool tabs (B05).
 
 ## Rules behind "Implied"
 
 - **tool tab:** DS 4 (Where v1 goes): Single sequence, Predict, Train, Compare and Atlas each open as a canvas tab, and B05 fits the v1 `Workbench` layout into it. A tool tab holds everything its v1 page held, unless a row of DS 4's table says it moved.
-- **Jobs tab:** DS 4 (Where v1 goes): the Jobs page becomes the Jobs tab of the dock, and what the page held comes with it.
+- **Jobs tab:** DS 4 (Where v1 goes): the Jobs page becomes the Jobs tab of the lower panel, and what the page held comes with it.
 - **Settings:** DS 4 (Where v1 goes): the provider panel and the licences and notices move to Settings, under Models and About.
 - **kit:** DS 6: the v1 component kit stays as its README documents it, with its copy buttons, confirmations, dialogs, toasts and tooltips.
 - **states:** DS 6: every component has a loading, an empty and an error state, and an error offers Retry. DS 2, principle 8: an unavailable control says why in its place.
@@ -41,16 +41,16 @@ The page of `apps/desktop/src/pages/Projects.tsx`, including its first-run state
 | --- | --- | --- | --- | --- |
 | First run: type a project name and choose Create project (`apps/desktop/src/pages/Projects.tsx`) | Start with no project open: New project | DS 4 (Start) | B03 | Has a place |
 | First run: "Or classify one sequence without a project" (`apps/desktop/src/pages/Projects.tsx`) | Start with no project open lists Single sequence; its result can be exported and is not kept as an artifact | DS 4 (Start) | B03 | Has a place |
-| New project, in the page header and beside All projects (`apps/desktop/src/pages/Projects.tsx`) | Project switcher in the top bar; Start | DS 4 (Where v1 goes, Start) | B03 | Has a place |
+| New project, in the page header and beside All projects (`apps/desktop/src/pages/Projects.tsx`) | The project's menu at the head of the sidebar; Start | DS 4 (Where v1 goes, Start) | B03 | Has a place |
 | Choose a project under All projects to make it active (`apps/desktop/src/pages/Projects.tsx`) | Project switcher (`Mod+O`) and Start's recent projects; the project opens in its own window | DS 4 (Where v1 goes); WI 11 | B03 | Has a place |
 | Read the active project's counts: datasets, records, trained heads, runs (`apps/desktop/src/pages/Projects.tsx`) | Start: the project summary | DS 4 (Start) | B03 | Has a place |
-| Go to Predict, Go to Train (`apps/desktop/src/pages/Projects.tsx`) | Start's manual tools; the Tools view | DS 4 (Start); WI 9 | B05 (tool tab); B03 (Tools view) | Has a place |
+| Go to Predict, Go to Train (`apps/desktop/src/pages/Projects.tsx`) | Start's manual tools; the Tools section | DS 4 (Start); WI 9 | B05 (tool tab); B03 (Tools section) | Has a place |
 | See the project's datasets with source and record count (`apps/desktop/src/pages/Projects.tsx`) | Explorer: data | DS 4 (sidebar) | B06 | Has a place |
 | Choose a dataset row to make it the dataset in use (`apps/desktop/src/pages/Projects.tsx`) | Each tool tab chooses its own dataset in its header, starting from the one last used in the project | DS 4 (Where v1 goes) | B05 | Has a place |
 | Choose a FASTA, CSV or TSV file by dropping it on Dataset file (`apps/desktop/src/components/FileDrop.tsx`) | Drop onto Explorer or the canvas | DS 4 (Files from outside) | B06 | Has a place |
-| Choose the file by browsing instead; Replace, Remove (`apps/desktop/src/components/FileDrop.tsx`) | The Import dataset sheet, from Explorer's menu, the command field, or a dropped FASTA, CSV or TSV file; it has the file chooser | DS 4 (Where v1 goes) | B06 | Has a place |
-| Read the first 20 lines of the file before importing (`apps/desktop/src/pages/Projects.tsx`) | The Import dataset sheet, from Explorer's menu, the command field, or a dropped FASTA, CSV or TSV file; it has the preview | DS 4 (Where v1 goes) | B06 | Has a place |
-| Column mapping: name the ID, sequence, target, group and split columns (`apps/desktop/src/pages/Projects.tsx`) | The Import dataset sheet, from Explorer's menu, the command field, or a dropped FASTA, CSV or TSV file; it has the mapping | DS 4 (Where v1 goes) | B06 | Has a place |
+| Choose the file by browsing instead; Replace, Remove (`apps/desktop/src/components/FileDrop.tsx`) | The Import dataset sheet, from Explorer's menu, the palette, or a dropped FASTA, CSV or TSV file; it has the file chooser | DS 4 (Where v1 goes) | B06 | Has a place |
+| Read the first 20 lines of the file before importing (`apps/desktop/src/pages/Projects.tsx`) | The Import dataset sheet, from Explorer's menu, the palette, or a dropped FASTA, CSV or TSV file; it has the preview | DS 4 (Where v1 goes) | B06 | Has a place |
+| Column mapping: name the ID, sequence, target, group and split columns (`apps/desktop/src/pages/Projects.tsx`) | The Import dataset sheet, from Explorer's menu, the palette, or a dropped FASTA, CSV or TSV file; it has the mapping | DS 4 (Where v1 goes) | B06 | Has a place |
 | Import dataset into the active project; a toast confirms, an error shows in place (`apps/desktop/src/pages/Projects.tsx`) | The Import dataset sheet copies the file into `data/` and makes it a dataset in one step | DS 4 (Where v1 goes, Files from outside) | B06 | Has a place |
 | Record preview summary: records, length range, classes, splits, class bar (`apps/desktop/src/pages/Projects.tsx`) | Inspector of the dataset | DS 4 (inspector) | B06 | Implied: inspector |
 | Record preview table: the first 20 records (`apps/desktop/src/pages/Projects.tsx`) | The dataset in the Data table viewer | DS 6 (viewers) | B05 or D04 | Implied: viewer |
@@ -72,12 +72,12 @@ The page of `apps/desktop/src/pages/Jobs.tsx`, with its "Stop job" confirmation.
 
 | Action | Where in 2.0 | Design | Plan item | Verdict |
 | --- | --- | --- | --- | --- |
-| Open the page from the sidebar, `Mod+6` or the palette (`apps/desktop/src/app/Sidebar.tsx`) | `Dock`, Jobs tab; `Mod+J` opens the dock; the job count in the `StatusBar` opens it | DS 4 (Where v1 goes); WI 11 | B03 (dock); B07 (Jobs tab) | Has a place |
+| Open the page from the sidebar, `Mod+6` or the palette (`apps/desktop/src/app/Sidebar.tsx`) | `LowerPanel`, Jobs tab; `Mod+J` opens the lower panel; the number of running jobs in the title row opens it | DS 4 (Where v1 goes); WI 11 | B03 (lower panel); B07 (Jobs tab) | Has a place |
 | Read each job's status, number, operation, details or error, device and progress (`apps/desktop/src/pages/Jobs.tsx`) | Jobs tab | DS 4 (Where v1 goes) | B07 | Implied: Jobs tab |
 | Filter by All, Running, Succeeded, Failed, Cancelled, with counts (`apps/desktop/src/pages/Jobs.tsx`) | Jobs tab | DS 4 (Where v1 goes) | B07 | Implied: Jobs tab |
 | Open in Predict, Train, Compare or Atlas, by its button or by the row (`apps/desktop/src/pages/Jobs.tsx`) | The job opens in its tool's tab with its inputs and results filled in; a job that no tool owns opens in the Job viewer | DS 4 (Where v1 goes); DS 6 (viewers) | B05, B07 | Has a place |
 | Cancel a queued or running job, then Stop job or Keep running (`apps/desktop/src/pages/Jobs.tsx`) | Jobs tab; stopping a job asks first, with the kit's confirmation | DS 4 (Where v1 goes); WI 4 | B07 | Has a place |
-| `Mod+.` opens the stop confirmation of the newest running job (`apps/desktop/src/ScientificApp.tsx`) | `Mod+.` on a running job in the dock's Jobs tab stops it, after asking | WI 11; WI 4 | B07 | Has a place |
+| `Mod+.` opens the stop confirmation of the newest running job (`apps/desktop/src/ScientificApp.tsx`) | `Mod+.` on a running job in the lower panel's Jobs tab stops it, after asking | WI 11; WI 4 | B07 | Has a place |
 | A failed job shows its error in its row; a failed cancel shows a toast (`apps/desktop/src/pages/Jobs.tsx`) | Jobs tab | DS 4; DS 6 (kit) | B07 | Implied: Jobs tab |
 | Jobs submitted from scripts, such as embeddings, are listed without an Open button (`apps/desktop/src/pages/Jobs.tsx`) | Jobs tab | DS 4 (Where v1 goes) | B07 | Implied: Jobs tab |
 | Empty state: Go to Predict (`apps/desktop/src/pages/Jobs.tsx`) | The Jobs tab's empty state with the action that fills it | DS 6 | B07 | Implied: states |
@@ -89,7 +89,7 @@ The page of `apps/desktop/src/SingleSequence.tsx`, with `apps/desktop/src/Provid
 
 | Action | Where in 2.0 | Design | Plan item | Verdict |
 | --- | --- | --- | --- | --- |
-| Open the page from the sidebar, `Mod+2` or the palette (`apps/desktop/src/app/Sidebar.tsx`) | Tools view, Start and the `CommandField`; a tool tab | DS 4 (Where v1 goes); WI 9 | B05 (tool tab); B03 (Tools view) | Has a place |
+| Open the page from the sidebar, `Mod+2` or the palette (`apps/desktop/src/app/Sidebar.tsx`) | Tools section, Start and the `Palette`; a tool tab | DS 4 (Where v1 goes); WI 9 | B05 (tool tab); B03 (Tools section) | Has a place |
 | Use it with no project; v1 opens on this page (`apps/desktop/src/ScientificApp.tsx`) | Start with no project open lists Single sequence; its result can be exported and is not kept as an artifact | DS 4 (Start) | B03, B05 | Has a place |
 | Read the provider's state: Ready, Setup required, Checking, Unavailable (`apps/desktop/src/ProviderPanel.tsx`) | Settings, Models | DS 4 (Where v1 goes) | B05 | Has a place |
 | Provider setup: licences, model source, Copy setup command, Check again; it opens by itself when the provider is not set up, and Escape closes it (`apps/desktop/src/ProviderPanel.tsx`) | Settings, Models | DS 4 (Where v1 goes) | B05 | Has a place |
@@ -106,7 +106,7 @@ The page of `apps/desktop/src/BatchPredict.tsx`, with its results (`apps/desktop
 
 | Action | Where in 2.0 | Design | Plan item | Verdict |
 | --- | --- | --- | --- | --- |
-| Open the page from the sidebar, `Mod+3` or the palette (`apps/desktop/src/app/Sidebar.tsx`) | Tools view, Start and the `CommandField`; a tool tab | DS 4 (Where v1 goes); WI 9 | B05 (tool tab); B03 (Tools view) | Has a place |
+| Open the page from the sidebar, `Mod+3` or the palette (`apps/desktop/src/app/Sidebar.tsx`) | Tools section, Start and the `Palette`; a tool tab | DS 4 (Where v1 goes); WI 9 | B05 (tool tab); B03 (Tools section) | Has a place |
 | See the dataset in use with its records and length range (`apps/desktop/src/BatchPredict.tsx`) | The tab's header chooses its dataset | DS 4 (Where v1 goes) | B05 | Has a place |
 | Choose the foundation model (`apps/desktop/src/BatchPredict.tsx`) | Predict tab | DS 4 (Where v1 goes) | B05 | Implied: tool tab |
 | Choose a released workflow, or a head trained in this project (`apps/desktop/src/BatchPredict.tsx`) | Predict tab | DS 4 (Where v1 goes) | B05 | Implied: tool tab |
@@ -117,7 +117,7 @@ The page of `apps/desktop/src/BatchPredict.tsx`, with its results (`apps/desktop
 | Copy the command that downloads the model or sets up the head, shown when either is missing (`apps/desktop/src/BatchPredict.tsx`) | Predict tab, in place | DS 4 (Where v1 goes); DS 2 (principle 8) | B05 | Implied: tool tab |
 | Run prediction, `Mod+Enter`; the note under it says why it cannot run (`apps/desktop/src/BatchPredict.tsx`) | Predict tab; `Mod+Enter` runs in a tool tab | DS 4 (Where v1 goes); WI 11 | B05 | Has a place |
 | Cancel job, then Stop job or Keep running; `Mod+.` (`apps/desktop/src/components/RunStatus.tsx`) | Predict tab; `Mod+.` stops the job in a tool tab, after asking | WI 11; WI 4 | B05 | Has a place |
-| Read the run strip: status, message, progress, device, error (`apps/desktop/src/components/RunStatus.tsx`) | Predict tab; the job count in the `StatusBar` | DS 4 (Where v1 goes) | B05, B03 | Implied: tool tab |
+| Read the run strip: status, message, progress, device, error (`apps/desktop/src/components/RunStatus.tsx`) | Predict tab; the number of running jobs in the title row | DS 4 (Where v1 goes) | B05, B03 | Implied: tool tab |
 | Read the runtime's warnings above the results (`apps/desktop/src/pages/predict/PredictionResults.tsx`) | Predict tab | DS 4 (Where v1 goes) | B05 | Implied: tool tab |
 | Choose a record in the results table by click, Enter or Space (`apps/desktop/src/pages/predict/PredictionResults.tsx`) | Predict tab | DS 4 (Where v1 goes) | B05 | Implied: tool tab |
 | J and K: next and previous record (`apps/desktop/src/pages/predict/PredictionResults.tsx`) | Predict tab; Up and Down move to the next and previous record, and `J` and `K` go; the release notes say so | DS 4 (Where v1 goes); WI 1 | B05 | Has a place |
@@ -141,7 +141,7 @@ The page of `apps/desktop/src/pages/train/ProbeTraining.tsx` and its charts.
 
 | Action | Where in 2.0 | Design | Plan item | Verdict |
 | --- | --- | --- | --- | --- |
-| Open the page from the sidebar, `Mod+4` or the palette (`apps/desktop/src/app/Sidebar.tsx`) | Tools view, Start and the `CommandField`; a tool tab | DS 4 (Where v1 goes); WI 9 | B05 (tool tab); B03 (Tools view) | Has a place |
+| Open the page from the sidebar, `Mod+4` or the palette (`apps/desktop/src/app/Sidebar.tsx`) | Tools section, Start and the `Palette`; a tool tab | DS 4 (Where v1 goes); WI 9 | B05 (tool tab); B03 (Tools section) | Has a place |
 | See the dataset in use, its target and any records without one (`apps/desktop/src/pages/train/ProbeTraining.tsx`) | The tab's header chooses its dataset | DS 4 (Where v1 goes) | B05 | Has a place |
 | Name the predictor (`apps/desktop/src/pages/train/ProbeTraining.tsx`) | Train tab | DS 4 (Where v1 goes) | B05 | Implied: tool tab |
 | Choose the frozen backbone; copy its download command when it is missing (`apps/desktop/src/pages/train/ProbeTraining.tsx`) | Train tab | DS 4 (Where v1 goes) | B05 | Implied: tool tab |
@@ -169,7 +169,7 @@ The page of `apps/desktop/src/pages/compare/Compare.tsx` and its result.
 
 | Action | Where in 2.0 | Design | Plan item | Verdict |
 | --- | --- | --- | --- | --- |
-| Open the page from the sidebar, `Mod+7` or the palette (`apps/desktop/src/app/Sidebar.tsx`) | Tools view, Start and the `CommandField`; a tool tab | DS 4 (Where v1 goes); WI 9 | B05 (tool tab); B03 (Tools view) | Has a place |
+| Open the page from the sidebar, `Mod+7` or the palette (`apps/desktop/src/app/Sidebar.tsx`) | Tools section, Start and the `Palette`; a tool tab | DS 4 (Where v1 goes); WI 9 | B05 (tool tab); B03 (Tools section) | Has a place |
 | With no project: Go to Projects (`apps/desktop/src/pages/compare/Compare.tsx`) | The tab's empty state with the action that fills it | DS 6 | B05 | Implied: states |
 | Select the heads to compare among the finished training jobs (`apps/desktop/src/pages/compare/Compare.tsx`) | Compare tab | DS 4 (Where v1 goes) | B05 | Implied: tool tab |
 | Read why the selected jobs cannot be compared, and which jobs of a reopened comparison are gone (`apps/desktop/src/pages/compare/Compare.tsx`) | Compare tab | DS 4 (Where v1 goes) | B05 | Implied: tool tab |
@@ -193,7 +193,7 @@ The page of `apps/desktop/src/pages/atlas/Atlas.tsx` and its inspection result.
 
 | Action | Where in 2.0 | Design | Plan item | Verdict |
 | --- | --- | --- | --- | --- |
-| Open the page from the sidebar, `Mod+5` or the palette (`apps/desktop/src/app/Sidebar.tsx`) | Tools view, Start and the `CommandField`; a tool tab | DS 4 (Where v1 goes); WI 9 | B05 (tool tab); B03 (Tools view) | Has a place |
+| Open the page from the sidebar, `Mod+5` or the palette (`apps/desktop/src/app/Sidebar.tsx`) | Tools section, Start and the `Palette`; a tool tab | DS 4 (Where v1 goes); WI 9 | B05 (tool tab); B03 (Tools section) | Has a place |
 | Choose the SAE release; read its state, size, cached evidence and licence (`apps/desktop/src/pages/atlas/Atlas.tsx`) | Atlas tab | DS 4 (Where v1 goes) | B05 | Implied: tool tab |
 | Copy the SAE's setup command, or the concept index command (`apps/desktop/src/pages/atlas/Atlas.tsx`) | Atlas tab, in place | DS 4 (Where v1 goes); DS 2 (principle 8) | B05 | Implied: tool tab |
 | Refresh Atlas resources (`apps/desktop/src/pages/atlas/Atlas.tsx`) | Atlas tab | DS 4 (Where v1 goes) | B05 | Implied: tool tab |
@@ -224,19 +224,19 @@ v1 also does things around its pages. v2.0 must keep them.
 
 | Action | Where in 2.0 | Design | Plan item | Verdict |
 | --- | --- | --- | --- | --- |
-| Go to a page from the sidebar, grouped as Workspace, Models and Atlas (`apps/desktop/src/app/Sidebar.tsx`, `apps/desktop/src/app/nav.ts`) | Tools view for the tools, the dock for Jobs, the project switcher and Start for Projects | DS 4 (Where v1 goes) | B03 | Has a place |
-| See how many jobs run, as a badge on Jobs (`apps/desktop/src/app/Sidebar.tsx`) | `StatusBar`: running jobs | DS 4 (shell) | B03 | Has a place |
-| Collapse or expand the sidebar; the choice is remembered (`apps/desktop/src/app/TopBar.tsx`, `apps/desktop/src/ScientificApp.tsx`) | The top bar's sidebar toggle and `Mod+B`; layout persists | DS 4 (shell); WI 11 | B03 | Has a place |
+| Go to a page from the sidebar, grouped as Workspace, Models and Atlas (`apps/desktop/src/app/Sidebar.tsx`, `apps/desktop/src/app/nav.ts`) | Tools section for the tools, the lower panel for Jobs, the project switcher and Start for Projects | DS 4 (Where v1 goes) | B03 | Has a place |
+| See how many jobs run, as a badge on Jobs (`apps/desktop/src/app/Sidebar.tsx`) | `TitleRow`: the number of running jobs | DS 4 (shell) | B03 | Has a place |
+| Collapse or expand the sidebar; the choice is remembered (`apps/desktop/src/app/TopBar.tsx`, `apps/desktop/src/ScientificApp.tsx`) | The title row's sidebar toggle and `Mod+B`; layout persists | DS 4 (shell); WI 11 | B03 | Has a place |
 | In a narrow window, open the sidebar over the page and close it by clicking outside (`apps/desktop/src/ScientificApp.tsx`) | Below 1,180 px the sidebar opens as a `Sheet` | DS 4 (Window widths) | B03 | Has a place |
-| Read the local runtime's state, and Retry when it is unavailable (`apps/desktop/src/app/Sidebar.tsx`) | `StatusBar`: service state; "Studio's service has stopped" with Restart | DS 4 (shell); WI 10 | B03 | Has a place |
+| Read the local runtime's state, and Retry when it is unavailable (`apps/desktop/src/app/Sidebar.tsx`) | `ShellNotice`: shown when the service does not run; "Studio's service has stopped" with Restart | DS 4 (shell); WI 10 | B03 | Has a place |
 | Read an error above the page, with Retry (`apps/desktop/src/ScientificApp.tsx`) | The failing region's error state | DS 6; WI 10 | B03, B05 | Implied: states |
 | "This page could not be shown": Try again, or go to Projects or Jobs (`apps/desktop/src/app/PageErrorBoundary.tsx`) | The tab's error state with Retry; the other tabs stay usable | DS 6 | B05 | Implied: states |
 | Read the provider and whether it is set up, at the sidebar's foot (`apps/desktop/src/app/Sidebar.tsx`) | Settings, Models | DS 4 (Where v1 goes) | B05 | Implied: Settings |
 | Read Studio's version, at the sidebar's foot (`apps/desktop/src/app/Sidebar.tsx`) | Settings, About | DS 4 (Settings) | B03 | Implied: Settings |
-| Read the breadcrumb: project, dataset in use, page (`apps/desktop/src/app/TopBar.tsx`) | The project switcher in the top bar; the `TabStrip` names the tab | DS 4 (shell); DS 6 | B03 | Has a place |
+| Read the breadcrumb: project, dataset in use, page (`apps/desktop/src/app/TopBar.tsx`) | The project's name at the head of the sidebar; the `TabStrip` names the tab | DS 4 (shell); DS 6 | B03 | Has a place |
 | Switch the dataset in use from the top bar (`apps/desktop/src/app/TopBar.tsx`) | Each tool tab chooses its own dataset in its header | DS 4 (Where v1 goes) | B05 | Has a place |
-| Search… opens the command palette (`apps/desktop/src/app/TopBar.tsx`) | The `CommandField` in the top bar | DS 4 (shell) | B03 | Has a place |
-| Move the window by dragging the top bar (`apps/desktop/src/app/TopBar.tsx`) | The top bar, which spans the window | DS 4 (shell) | B03 | Has a place |
+| Search… opens the command palette (`apps/desktop/src/app/TopBar.tsx`) | Search in the sidebar and `Mod+K`: the `Palette` | DS 4 (shell) | B03 | Has a place |
+| Move the window by dragging the top bar (`apps/desktop/src/app/TopBar.tsx`) | The empty parts of the title row on macOS; the system's title bar on Windows and Linux | DS 4 (shell) | B03 | Has a place |
 
 ### Project switcher
 
@@ -244,7 +244,7 @@ The popover at the top of the sidebar, in `apps/desktop/src/app/Sidebar.tsx`.
 
 | Action | Where in 2.0 | Design | Plan item | Verdict |
 | --- | --- | --- | --- | --- |
-| Open the switcher (`apps/desktop/src/app/Sidebar.tsx`) | The project switcher in the top bar, also on `Mod+O` | DS 4 (Where v1 goes); WI 11 | B03 | Has a place |
+| Open the switcher (`apps/desktop/src/app/Sidebar.tsx`) | The project's menu at the head of the sidebar, also on `Mod+O` | DS 4 (Where v1 goes); WI 11 | B03 | Has a place |
 | Find a project by typing (`apps/desktop/src/app/Sidebar.tsx`) | The project switcher | DS 4 (Where v1 goes) | B03 | Implied: kit |
 | Choose a project; the active one is ticked (`apps/desktop/src/app/Sidebar.tsx`) | The project opens in its own window | DS 4 (Where v1 goes) | B03 | Has a place |
 | New project (`apps/desktop/src/app/Sidebar.tsx`) | The project switcher; Start | DS 4 (Where v1 goes, Start) | B03 | Has a place |
@@ -255,14 +255,14 @@ The dialog of `apps/desktop/src/app/CommandPalette.tsx`.
 
 | Action | Where in 2.0 | Design | Plan item | Verdict |
 | --- | --- | --- | --- | --- |
-| Open it with `Mod+K` or Search…; close it with Escape or `Mod+K` (`apps/desktop/src/ScientificApp.tsx`) | `CommandField`, on `Mod+K` and `Mod+Shift+P`; Escape closes it | DS 6 (shell); WI 11 | B03 | Has a place |
-| Jump to a page; its shortcut is shown (`apps/desktop/src/app/CommandPalette.tsx`) | `CommandField` finds tools by name | DS 4 (Where v1 goes); WI 9 | B03 | Has a place |
-| Find a record of the dataset in use by its ID (`apps/desktop/src/app/CommandPalette.tsx`) | `CommandField` filters resources | DS 6 (shell) | B03 | Has a place |
+| Open it with `Mod+K` or Search…; close it with Escape or `Mod+K` (`apps/desktop/src/ScientificApp.tsx`) | `Palette`, on `Mod+K` and `Mod+Shift+P`; Escape closes it | DS 6 (shell); WI 11 | B03 | Has a place |
+| Jump to a page; its shortcut is shown (`apps/desktop/src/app/CommandPalette.tsx`) | `Palette` finds tools by name | DS 4 (Where v1 goes); WI 9 | B03 | Has a place |
+| Find a record of the dataset in use by its ID (`apps/desktop/src/app/CommandPalette.tsx`) | `Palette` filters resources | DS 6 (shell) | B03 | Has a place |
 | Open that record in Atlas (`apps/desktop/src/app/CommandPalette.tsx`) | Atlas opens in a new tab, filled in; a tab that an earlier hand-off filled and nobody has changed since is used again | DS 4 (Where v1 goes) | B05 | Has a place |
 | Search Atlas features for the typed text (`apps/desktop/src/app/CommandPalette.tsx`) | Atlas opens in a new tab, filled in; a tab that an earlier hand-off filled and nobody has changed since is used again, with the query | DS 4 (Where v1 goes) | B05 | Has a place |
-| Switch to another project (`apps/desktop/src/app/CommandPalette.tsx`) | `CommandField`: every shortcut is also a command | WI 11 | B03 | Has a place |
-| Open the licences and notices, also found by "licences", "legal", "about" or "help" (`apps/desktop/src/app/CommandPalette.tsx`) | Settings, About; the `CommandField` finds commands | DS 4 (Where v1 goes); DS 6 (shell) | B03 | Has a place |
-| Move with Up and Down, open with Enter (`apps/desktop/src/app/CommandPalette.tsx`) | `CommandField` | DS 6 (shell) | B03 | Implied: kit |
+| Switch to another project (`apps/desktop/src/app/CommandPalette.tsx`) | `Palette`: every shortcut is also a command | WI 11 | B03 | Has a place |
+| Open the licences and notices, also found by "licences", "legal", "about" or "help" (`apps/desktop/src/app/CommandPalette.tsx`) | Settings, About; the `Palette` finds commands | DS 4 (Where v1 goes); DS 6 (shell) | B03 | Has a place |
+| Move with Up and Down, open with Enter (`apps/desktop/src/app/CommandPalette.tsx`) | `Palette` | DS 6 (shell) | B03 | Implied: kit |
 
 ### Keyboard shortcuts
 
@@ -270,7 +270,7 @@ Listed in `apps/desktop/src/ScientificApp.tsx`; the rule that page keys ignore d
 
 | Action | Where in 2.0 | Design | Plan item | Verdict |
 | --- | --- | --- | --- | --- |
-| `Mod+1` to `Mod+7`: Projects, Single sequence, Predict, Train, Atlas, Jobs, Compare (`apps/desktop/src/ScientificApp.tsx`) | `Mod+1` to `Mod+9` select tabs; tools are found by name in the `CommandField` | DS 4 (Where v1 goes); WI 11 | B03 | Has a place |
+| `Mod+1` to `Mod+7`: Projects, Single sequence, Predict, Train, Atlas, Jobs, Compare (`apps/desktop/src/ScientificApp.tsx`) | `Mod+1` to `Mod+9` select tabs; tools are found by name in the `Palette` | DS 4 (Where v1 goes); WI 11 | B03 | Has a place |
 | `Mod+K`: the command palette (`apps/desktop/src/ScientificApp.tsx`) | `Mod+K`: search and commands | WI 11 | B03 | Has a place |
 | `Mod+O`: go to Projects (`apps/desktop/src/ScientificApp.tsx`) | `Mod+O`: switch project | DS 4 (Where v1 goes); WI 11 | B03 | Has a place |
 | `Mod+Enter`, `Mod+.`, `Mod+E`: run, cancel, export on a page (`apps/desktop/src/ScientificApp.tsx`) | The same in a tool tab | DS 4 (Where v1 goes); WI 11 | B05 | Has a place |

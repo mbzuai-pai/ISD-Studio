@@ -11,7 +11,7 @@ export type CheckboxProps = React.ComponentProps<
 	label?: React.ReactNode;
 };
 
-/** A checkbox (Radix). Checked uses the ramp, as a selection state. */
+/** A checkbox (Radix). Checked it has the fill of the primary action. */
 export function Checkbox({ className, label, id, ...props }: CheckboxProps) {
 	const generated = useId();
 	const boxId = id ?? (label ? `checkbox-${generated}` : undefined);
@@ -20,9 +20,8 @@ export function Checkbox({ className, label, id, ...props }: CheckboxProps) {
 			data-slot="checkbox"
 			id={boxId}
 			className={cn(
-				"peer inline-grid size-4 shrink-0 place-items-center rounded-xs border border-line-2 bg-ink text-primary-foreground outline-none",
-				"transition-[background-color,border-color,box-shadow] duration-150 hover:bg-ink-3",
-				"focus-visible:ring-2 focus-visible:ring-ring/60",
+				"peer inline-grid size-4 shrink-0 place-items-center rounded-xs border border-outline bg-transparent text-primary-foreground",
+				"transition-[background-color,border-color,box-shadow] duration-150 hover:bg-fill",
 				"data-[state=checked]:border-primary data-[state=checked]:bg-primary",
 				"data-[state=indeterminate]:border-primary data-[state=indeterminate]:bg-primary",
 				"disabled:cursor-not-allowed disabled:opacity-50",

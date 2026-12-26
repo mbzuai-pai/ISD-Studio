@@ -1,10 +1,9 @@
 // A double click is one act (docs/design/design-system.md, section 8, "Pointer"): its second click counts only on the thing the
-// first one hit, and never on a toggle or the rail. The clicks are sent as a mouse sends them, the second with the
+// first one hit, and never on a toggle. The clicks are sent as a mouse sends them, the second with the
 // system's count of 2; two clicks further apart than the system's double-click time both have a count of 1.
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	DEV,
-	layoutKey,
 	openShell,
 	region,
 	settle,
@@ -53,10 +52,8 @@ const recordOn = (page: Page, text: string) =>
 const reached = (page: Page) =>
 	page.evaluate(() => (window as unknown as { reached: string[] }).reached);
 
-const explorer = (page: Page) =>
-	page.getByRole("button", { name: "Explorer", exact: true });
-const search = (page: Page) =>
-	page.getByRole("button", { name: "Search", exact: true }).first();
+const row = (page: Page) =>
+	page.getByRole("button", { name: "Resource 2, 26 nt", exact: true });
 
 for (const gap of GAPS)
 	test.describe(`a double click with ${gap} ms between its clicks`, () => {
@@ -77,38 +74,55 @@ for (const gap of GAPS)
 			}
 		});
 
-		test("on the rail, beside the canvas: opens the sidebar, changes its view, closes it", async ({
-			page,
-		}) => {
-			await openShell(page, {
-				width: 1360,
-				height: 860,
-				stored: { [layoutKey("alpha")]: { version: 1, sidebarOpen: false } },
-			});
-			await clicks(page, await middle(explorer(page)), gap);
-			await expect(region(page, "sidebar")).toBeVisible();
-			await clicks(page, await middle(search(page)), gap);
-			await expect(region(page, "sidebar")).toBeVisible();
-			await expect(page.getByLabel("Search the project")).toBeVisible();
-			await clicks(page, await middle(search(page)), gap);
-			await expect(region(page, "sidebar")).toBeHidden();
-		});
-
 		for (const [width, height] of [
 			[960, 1080],
 			[900, 640],
 			[720, 900],
 		])
-			test(`on the rail at ${width} × ${height}: the sheet opens, and stays`, async ({
+			test(`on the sidebar's toggle at ${width} × ${height}: the sheet opens, and stays`, async ({
 				page,
 			}) => {
 				await openShell(page, { width, height });
-				await clicks(page, await middle(explorer(page)), gap);
+				const at = await middle(toggle(page, "sidebar"));
+				await clicks(page, at, gap);
 				await expect(region(page, "sidebar")).toBeVisible();
-				// A click of its own closes it.
-				await explorer(page).click();
+				// The toggle stays under the pointer: a click of its own closes it.
+				await page.mouse.click(...at);
 				await expect(region(page, "sidebar")).toBeHidden();
 			});
+
+		for (const [word, opens] of [
+			["agent-state", "agent"],
+			["running-jobs", "dock"],
+		] as const)
+			test(`on what the title row tells (${word}): the region opens, and what comes in under the pointer does nothing`, async ({
+				page,
+			}) => {
+				await openShell(page, { width: 1360, height: 860 });
+				await toggle(page, "agent").click();
+				await settle(page);
+				await clicks(
+					page,
+					await middle(page.locator(`[data-slot="${word}"]`)),
+					gap,
+				);
+				await expect(region(page, opens)).toBeVisible();
+				await expect(page.getByRole("menu")).toHaveCount(0);
+			});
+
+		test("on Search in the sidebar: the palette opens, and stays", async ({
+			page,
+		}) => {
+			await openShell(page, { width: 1360, height: 860 });
+			await clicks(
+				page,
+				await middle(
+					region(page, "sidebar").getByRole("button", { name: "Search" }),
+				),
+				gap,
+			);
+			await expect(page.getByRole("dialog")).toBeVisible();
+		});
 
 		for (const width of [720, 600])
 			test(`on the inspector's toggle at ${width}: the second click lands in the sheet that comes in under it, and does nothing there`, async ({
@@ -116,21 +130,24 @@ for (const gap of GAPS)
 			}) => {
 				await openShell(page, { width, height: 900 });
 				const at = await middle(toggle(page, "inspector"));
+				await recordOn(page, "Stand-in inspector control");
 				await clicks(page, at, gap);
 				await expect(region(page, "inspector")).toBeVisible();
 				await expect(page.getByRole("menu")).toHaveCount(0);
+				expect(await reached(page)).toEqual([]);
 				// What lies there now is a control of the sheet, and the next press of its own reaches it.
 				const under = await page.evaluate(
 					([x, y]) =>
-						document
-							.elementFromPoint(x, y)
-							?.closest("button")
-							?.getAttribute("aria-label"),
+						document.elementFromPoint(x, y)?.closest("button")?.textContent,
 					at,
 				);
-				expect(under).toBe("Close inspector");
+				expect(under).toBe("Stand-in inspector control");
 				await page.mouse.click(...at);
-				await expect(region(page, "inspector")).toBeHidden();
+				expect(await reached(page)).toEqual([
+					"pointerdown",
+					"mousedown",
+					"click",
+				]);
 			});
 
 		test("on the inspector's close button beside the viewer: the second click does not reach what the viewer has there", async ({
@@ -192,13 +209,12 @@ for (const gap of GAPS)
 
 		test("on one row it is a double click like any other", async ({ page }) => {
 			await openShell(page, { width: 1360, height: 860 });
-			const name = "Resource 2";
-			await recordOn(page, name);
-			await clicks(
-				page,
-				await middle(page.getByRole("button", { name, exact: true })),
-				gap,
-			);
+			const at = await middle(row(page));
+			// A row that is in view already: its words are the same before the first click and after it.
+			await row(page).click();
+			await page.waitForTimeout(600);
+			await recordOn(page, "Resource 2in view");
+			await clicks(page, at, gap);
 			expect(await reached(page)).toEqual([
 				...["pointerdown", "mousedown", "click"],
 				...["pointerdown", "mousedown", "click", "dblclick"],
@@ -209,7 +225,7 @@ for (const gap of GAPS)
 			page,
 		}) => {
 			await openShell(page, { width: 960, height: 1080 });
-			await explorer(page).click();
+			await toggle(page, "sidebar").click();
 			await settle(page);
 			await page.evaluate(() => {
 				const w = window as unknown as { reached: string[] };
@@ -219,15 +235,10 @@ for (const gap of GAPS)
 						.querySelector('[data-region="canvas"]')
 						?.addEventListener(type, () => w.reached.push(type));
 			});
-			await clicks(
-				page,
-				await middle(
-					page.getByRole("button", { name: "Resource 2", exact: true }),
-				),
-				gap,
-			);
-			await expect(page.locator("[data-opened]")).toHaveText(
-				"Opened: Resource 2",
+			await clicks(page, await middle(row(page)), gap);
+			await expect(page.locator("body")).toHaveAttribute(
+				"data-opened",
+				"Resource 2",
 			);
 			await expect(region(page, "sidebar")).toBeHidden();
 			expect(await reached(page)).toEqual([]);
@@ -240,10 +251,10 @@ for (const gap of GAPS)
 			const control = page.getByRole("button", { name: "Reset layout" });
 			const at = await middle(control);
 			await recordOn(page, "Reset layout");
-			await explorer(page).click();
+			await toggle(page, "sidebar").click();
 			await settle(page);
 			await page.keyboard.press("Tab");
-			// The scrim lies over the viewer's toolbar, beside the sheet.
+			// The scrim lies over the viewer's bar, beside the sheet.
 			await clicks(page, at, gap);
 			await expect(region(page, "sidebar")).toBeHidden();
 			expect(await reached(page)).toEqual([]);
@@ -268,12 +279,15 @@ test("two clicks further apart than a double click both count", async ({
 			String(was),
 		);
 	}
-	await clicks(page, await middle(explorer(page)), 100, 1);
-	await expect(region(page, "sidebar")).toBeVisible();
 	// In a sheet: the first opens it, the second closes it.
 	await openShell(page, { width: 720, height: 900 });
+	await clicks(page, await middle(toggle(page, "sidebar")), 300, 1);
+	await expect(region(page, "sidebar")).toBeHidden();
+	// Where a sheet comes in over the toggle, the second is for what lies there now.
+	await recordOn(page, "Stand-in inspector control");
 	await clicks(page, await middle(toggle(page, "inspector")), 300, 1);
-	await expect(region(page, "inspector")).toBeHidden();
+	await expect(region(page, "inspector")).toBeVisible();
+	expect(await reached(page)).toEqual(["pointerdown", "mousedown", "click"]);
 });
 
 test("a menu's button in a sheet that has just opened opens its menu at the first press of its own", async ({
@@ -303,23 +317,18 @@ test("the keyboard and assistive technology send no count, and every press of th
 			pressed,
 		);
 	}
-	await explorer(page).focus();
-	for (const visible of [true, false, true]) {
-		await page.keyboard.press("Space");
-		expect(await region(page, "sidebar").isVisible()).toBe(visible);
-	}
 	// What a screen reader's press or a voice command does.
-	for (const visible of [false, true]) {
-		await explorer(page).evaluate((el) => (el as HTMLElement).click());
+	for (const visible of [true, false, true]) {
+		await toggle(page, "sidebar").evaluate((el) => (el as HTMLElement).click());
 		expect(await region(page, "sidebar").isVisible()).toBe(visible);
 	}
 	expect((await storedLayout(page))?.sidebarOpen).toBe(true);
 	// In a sheet as well.
 	await openShell(page, { width: 720, height: 900 });
-	await toggle(page, "sidebar").focus();
+	await toggle(page, "inspector").focus();
 	await page.keyboard.press("Enter");
-	await expect(region(page, "sidebar")).toBeVisible();
-	await page.getByRole("button", { name: "Close sidebar" }).focus();
+	await expect(region(page, "inspector")).toBeVisible();
+	await page.getByRole("button", { name: "Close inspector" }).focus();
 	await page.keyboard.press("Enter");
-	await expect(region(page, "sidebar")).toBeHidden();
+	await expect(region(page, "inspector")).toBeHidden();
 });

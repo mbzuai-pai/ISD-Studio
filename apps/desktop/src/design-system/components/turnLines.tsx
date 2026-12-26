@@ -1,0 +1,122 @@
+// The lines of a turn's summary (docs/design/workspace-interaction.md, section 6), from what the turn has on record. Every ending has
+// them from here, Done as much as Stopped, Interrupted and Failed: a turn that was stopped has done what it did.
+import type { ReactNode } from "react";
+
+export type TurnRecord = {
+	/** Each command that the agent ran or asked to run, and each change that it asked Studio to make and did not get. */
+	acts: readonly {
+		what: "command" | "change";
+		became: "done" | "failed" | "stopped" | "denied" | "cancelled";
+		/** The session's limits did not hold it, whichever answer let it run. */
+		unlimited?: boolean;
+	}[];
+	/** The turn ran under No limits: there were none to run without. */
+	noLimits?: boolean;
+	changed: readonly { name: string; from?: string; to: string }[];
+	/** What it read, and where that went: "riboswitch-set.csv (412 records)", "OpenAI". */
+	read: readonly string[];
+	to: string;
+	/** In seconds. */
+	worked: number;
+	waited: number;
+};
+
+export type TurnLine = { id: string; text: ReactNode };
+
+const several = (n: number, what: string) =>
+	`${n} ${what}${n === 1 ? "" : "s"}`;
+
+/**
+ * "This turn changed nothing" is said only where no command ran without limits. What such a command wrote, and where, nobody has
+ * seen but in the project folder, and that is all that is said of it.
+ */
+export function turnLines({
+	acts,
+	noLimits = false,
+	changed,
+	read,
+	to,
+	worked,
+	waited,
+}: TurnRecord): TurnLine[] {
+	const count = (what: string, became: string) =>
+		acts.filter((act) => act.what === what && act.became === became).length;
+	const failed = count("command", "failed");
+	const ran = count("command", "done") + failed;
+	const free = acts.filter(
+		({ what, became, unlimited }) =>
+			what === "command" &&
+			unlimited &&
+			became !== "denied" &&
+			became !== "cancelled",
+	).length;
+	const counts = [
+		ran > 0 &&
+			`Ran ${several(ran, "command")}${failed > 0 ? `, ${failed} failed` : ""}`,
+		...(["stopped", "denied", "cancelled"] as const).flatMap((became) =>
+			(["command", "change"] as const).map((what) => {
+				const n = count(what, became);
+				return (
+					n > 0 &&
+					`${what === "command" && ran > 0 ? n : several(n, what)} ${became}`
+				);
+			}),
+		),
+	].filter(Boolean);
+	return [
+		...(changed.length > 0
+			? changed.map(({ name, from, to }) => ({
+					id: `changed-${name}`,
+					text: (
+						<>
+							{from ? "Changed" : "Created"}{" "}
+							<b className="font-medium text-chalk">
+								{name} {from ? `${from} → ${to}` : to}
+							</b>
+						</>
+					),
+				}))
+			: [
+					{
+						id: "none",
+						text:
+							free > 0
+								? "No change seen in the project folder"
+								: "This turn changed nothing",
+					},
+				]),
+		...(counts.length > 0 ? [{ id: "ran", text: counts.join("; ") }] : []),
+		...(free > 0
+			? [
+					{
+						id: "limits",
+						text: `${several(free, "command")} ran without ${noLimits ? "limits" : "this session's limits"}: what ${free === 1 ? "it" : "they"} read, wrote and reached is not limited and not listed`,
+					},
+				]
+			: []),
+		...(read.length > 0
+			? [
+					{
+						id: "read",
+						text: `Read ${several(read.length, "item")}: ${read.join(", ")}. ${read.length === 1 ? "It" : "They"} went to ${to}.`,
+					},
+				]
+			: []),
+		{ id: "time", text: turnTime(worked, waited) },
+	];
+}
+
+const span = (seconds: number) => {
+	const min = Math.floor(seconds / 60);
+	return [
+		min > 0 && `${min} min`,
+		(seconds % 60 > 0 || min === 0) && `${seconds % 60} s`,
+	]
+		.filter(Boolean)
+		.join(" ");
+};
+/** How long a turn took: all of it first, and what of that was waiting for the person, if any was. */
+export const turnTime = (worked: number, waited: number) =>
+	waited > 0
+		? `${span(worked + waited)}: worked ${span(worked)}, waited for you ${span(waited)}`
+		: `Worked ${span(worked)}`;

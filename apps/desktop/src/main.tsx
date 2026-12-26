@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { leaveRoomForWindowButtons } from "./app/windowBar";
 import { installTheme } from "./design-system/theme";
 import { ScientificApp } from "./ScientificApp";
 import "./styles/index.css";
@@ -42,4 +43,7 @@ if (import.meta.env.DEV && dev.has("kit")) {
 } else if (import.meta.env.DEV && dev.has("tokens")) {
 	const { TokenGallery } = await import("./design-system/TokenGallery");
 	createRoot(root).render(<TokenGallery />);
-} else createRoot(root).render(<ScientificApp />);
+} else {
+	leaveRoomForWindowButtons();
+	createRoot(root).render(<ScientificApp />);
+}

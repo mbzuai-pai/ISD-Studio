@@ -21,14 +21,14 @@ const SPLITTER = { role: "separator", tabIndex: 0 } as const;
 
 export type DividerProps = {
 	region: Sizable;
-	/** The region's edge the divider is on: it sits on the hairline there. */
+	/** The region's edge the divider is on: it sits on the hairline there, or, right of the sidebar, on the sheet's edge. */
 	edge: "left" | "right" | "top";
 	/** What it resizes, in words: "Sidebar width". */
 	label: string;
 	/** The size shown now, and what this window lets it reach. A drag and the keys start from the size shown. */
 	value: number;
 	limits: Limits;
-	/** The height of the column, for the dock's maximum. */
+	/** The height of the column, for the lower panel's maximum. */
 	column: number;
 	/** While the pointer moves: show the size without keeping it. */
 	onPreview: (size: number) => void;
@@ -114,9 +114,10 @@ export function Divider({
 				vertical
 					? "inset-y-0 w-(--grab) cursor-col-resize"
 					: "inset-x-0 h-(--grab) cursor-row-resize",
-				// The line is the region's own border, which the absolute box measures from inside: half a pixel in.
+				// The hairline is the region's own border, which the absolute box measures from inside: half a pixel in. The sheet's edge
+				// is where the sidebar ends.
 				edge === "left" && "left-[calc(var(--grab)/-2-0.5px)]",
-				edge === "right" && "right-[calc(var(--grab)/-2-0.5px)]",
+				edge === "right" && "right-[calc(var(--grab)/-2)]",
 				edge === "top" && "top-[calc(var(--grab)/-2-0.5px)]",
 			)}
 			onPointerDown={(event) => {

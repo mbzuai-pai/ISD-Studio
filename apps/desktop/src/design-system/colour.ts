@@ -7,7 +7,8 @@ export type Rgb = [number, number, number];
 
 export type Colour = { rgb: Rgb; alpha: number };
 
-/** Parse `#rgb`, `#rrggbb`, `rgb(r g b / a)` and `rgb(r, g, b, a)`; anything else throws. */
+/** Parse `#rgb`, `#rrggbb`, `rgb(r g b / a)`, `rgb(r, g, b, a)`, and `color(srgb r g b / a)` (how a browser reports a
+    `color-mix`); anything else throws. */
 export function parseColour(value: string): Colour {
 	const text = value.trim().toLowerCase();
 	const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(text);
@@ -46,6 +47,15 @@ export function parseColour(value: string): Colour {
 			};
 		}
 	}
+	const srgb =
+		/^color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.e-]+))?\)$/.exec(
+			text,
+		);
+	if (srgb)
+		return {
+			rgb: [1, 2, 3].map((i) => Number.parseFloat(srgb[i]) * 255) as Rgb,
+			alpha: srgb[4] === undefined ? 1 : Number.parseFloat(srgb[4]),
+		};
 	throw new Error(`Not a colour this module reads: "${value}"`);
 }
 

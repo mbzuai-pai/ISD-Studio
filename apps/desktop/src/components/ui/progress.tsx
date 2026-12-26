@@ -9,7 +9,7 @@ export type ProgressProps = {
 	"aria-label"?: string;
 };
 
-/** A progress bar. The fill reveals the ramp from pale to deep as the job advances. */
+/** A progress bar. The fill reveals the heat scale, which starts nearest the surface, as the job advances. */
 export function Progress({
 	value,
 	size = "sm",
@@ -30,10 +30,10 @@ export function Progress({
 			{...props}
 		>
 			{fraction == null ? (
-				<ProgressPrimitive.Indicator className="absolute inset-y-0 left-0 w-1/3 animate-indeterminate rounded-full bg-ramp" />
+				<ProgressPrimitive.Indicator className="absolute inset-y-0 left-0 w-1/3 animate-indeterminate rounded-full bg-heat" />
 			) : (
 				<ProgressPrimitive.Indicator
-					className="absolute inset-0 bg-ramp transition-[clip-path] duration-300 ease-out"
+					className="absolute inset-0 bg-heat transition-[clip-path] duration-300 ease-out"
 					style={{
 						clipPath: `inset(0 ${100 - fraction * 100}% 0 0 round 999px)`,
 					}}

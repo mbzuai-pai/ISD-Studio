@@ -2,17 +2,18 @@
 // DOM, so that every size in the section's tables can be tested by calling a function.
 //
 // Two things are kept apart. The STORED layout is what the person set: the size they dragged a divider to, which toggles are
-// on, which side the agent panel is on. The SHOWN layout is a function of the stored layout, the window and what has a view
+// on, which sections of the sidebar are folded. The SHOWN layout is a function of the stored layout, the window and what has a view
 // to show: `shownLayout()` returns everything the frame draws. A window that squeezes a region changes nothing that is
 // stored, so the size comes back when the window grows. Only the person changes a stored size, by moving that region's divider
 // or choosing from its menu; a move starts from the size that is shown (`resized()`), so a line never lags the pointer.
 
 /** Sizes, in CSS px, from the table of section 4. */
 export const SIZES = {
-	topbarHeight: 40,
-	statusHeight: 24,
-	railWidth: 48,
-	sidebar: { min: 200, default: 248, max: 400 },
+	/** The first row of the sidebar, the canvas and the agent panel; below 868 px it is one row of its own over them. */
+	titleRow: 44,
+	sidebar: { min: 200, default: 264, max: 400 },
+	/** The sidebar where it lies over the window. */
+	slideOver: 288,
 	agent: { min: 340, default: 400, max: 640 },
 	inspector: { min: 260, default: 300, max: 420 },
 	/** The dock's maximum is a share of the canvas column's height, so it has no fixed `max`. */
@@ -27,8 +28,17 @@ export const SIZES = {
 	groupWithInspectorMin: 480,
 } as const;
 
-/** What the last icon button of a region takes at its right edge: the inset, a small control and a gap. */
+/** What the last icon button of a region takes at its right edge: its distance from the edge, a small control and a gap. */
 export const EDGE_COLUMN = 12 + 28 + 4;
+
+/**
+ * The left end of the title row, in CSS px: where the sidebar's toggle stands, after the window's own buttons where the system
+ * draws them over the row (macOS), and what the tabs leave free for both where the sidebar is not beside them.
+ */
+export const TITLE_START = {
+	buttons: { toggle: 84, tabs: 118 },
+	none: { toggle: 8, tabs: 42 },
+} as const;
 
 /** The widths at which the layout changes (section 4, "Window widths"). */
 export const BREAKPOINTS = {
@@ -36,14 +46,10 @@ export const BREAKPOINTS = {
 	wide: 1180,
 	/** Canvas and agent panel side by side; below this, one main region at a time. */
 	medium: 868,
-	/** Below this the rail folds into a menu button in the top bar. */
-	railFolds: 720,
-	/** Below this the top bar keeps the project, the switch and one menu button. */
-	topbarCompact: 560,
-	/** Below this the project is an icon. */
-	projectIcon: 400,
-	/** Below this the status bar shows every item as an icon with its count. */
-	statusIcons: 480,
+	/** Below this "No limits" and the running jobs are their glyphs (and the number) beside the switch. */
+	titleWords: 560,
+	/** Below this the title row has room for the sidebar's toggle, the switch and "No limits" only (320 is the reflow limit). */
+	titleControls: 420,
 } as const;
 
 /** The two heights that change what a region holds (section 4, "Rules"). */
@@ -58,13 +64,11 @@ export const HEIGHTS = {
 export const KEY_STEP = 16;
 
 export type Band = "wide" | "medium" | "narrow";
-export type Side = "left" | "right";
 /** The region that shows below 868 px, where one main region shows at a time. */
 export type Main = "canvas" | "agent";
 
 /** The regions that a host fills with views; each is offered only when something has registered a view for it. */
 export type Hosted = {
-	/** The sidebar, and with it the rail that switches its views. */
 	sidebar: boolean;
 	inspector: boolean;
 	dock: boolean;
@@ -90,12 +94,11 @@ export type StoredLayout = {
 	agentOpen: boolean;
 	inspectorOpen: boolean;
 	dockOpen: boolean;
-	agentSide: Side;
 	/** Which region shows below 868 px. The one that is not shown keeps its state. */
 	main: Main;
-	/** The view of the sidebar, by id; a view that is no longer registered is replaced by the first one. */
-	sidebarView: string | null;
-	/** The dock's open tab, likewise. */
+	/** The sections of the sidebar that the person has folded or unfolded, by id; the others are as they start. */
+	folded: Readonly<Record<string, boolean>>;
+	/** The dock's open tab, by id; a view that is no longer registered is replaced by the first one. */
 	dockView: string | null;
 };
 
@@ -109,13 +112,17 @@ export const DEFAULT_LAYOUT: StoredLayout = {
 	agentOpen: true,
 	inspectorOpen: false,
 	dockOpen: false,
-	agentSide: "right",
 	main: "canvas",
-	sidebarView: null,
+	folded: {},
 	dockView: null,
 };
 
-export type WindowSize = { width: number; height: number };
+export type WindowSize = {
+	width: number;
+	height: number;
+	/** What the notice under the title row takes from the canvas and the agent panel, while there is one. */
+	notice?: number;
+};
 
 /** The resizable regions: the size each can be dragged to, with its divider. */
 export type Sizable = "sidebar" | "agent" | "inspector" | "dock";
@@ -158,9 +165,12 @@ export function normalized(value: unknown): StoredLayout {
 		agentOpen: flag("agentOpen", d.agentOpen),
 		inspectorOpen: flag("inspectorOpen", d.inspectorOpen),
 		dockOpen: flag("dockOpen", d.dockOpen),
-		agentSide: o.agentSide === "left" ? "left" : "right",
 		main: o.main === "agent" ? "agent" : "canvas",
-		sidebarView: typeof o.sidebarView === "string" ? o.sidebarView : null,
+		folded: Object.fromEntries(
+			Object.entries(
+				typeof o.folded === "object" && o.folded !== null ? o.folded : {},
+			).filter(([, folded]) => typeof folded === "boolean"),
+		),
 		dockView: typeof o.dockView === "string" ? o.dockView : null,
 	};
 }
@@ -189,29 +199,23 @@ export type Limits = { min: number; max: number };
 export type ShownLayout = {
 	window: WindowSize;
 	band: Band;
-	/** The height between the top bar and the status bar: what the regions of the body share. */
+	/** The height that the canvas and the agent panel share: the window's, less the notice, and less the title row below 868 px. */
 	columnHeight: number;
-	topbar: {
-		height: number;
-		/** `full`: project, search and command field, toggles. `switch`: the same with the Canvas | Agent switch in the centre. `compact`: the project, the switch and one menu button. */
-		tier: "full" | "switch" | "compact";
-		projectAsIcon: boolean;
-		/** The Canvas | Agent switch is in the top bar's centre. */
+	titleRow: {
+		/** Below 868 px it is a row of its own on the floor; else it is the first row of the regions under it. */
+		own: boolean;
+		/** The Canvas | Agent switch is in it. */
 		switch: boolean;
-	};
-	status: { height: number; iconsOnly: boolean };
-	rail: {
-		offered: boolean;
-		/** Drawn as a 48 px column. */
-		shown: boolean;
-		/** Folded into a menu button in the top bar. */
-		folded: boolean;
-		/** What it takes from the width. */
-		width: number;
+		/** "No limits" and the running jobs have their words. */
+		words: boolean;
+		/** The running jobs and the lower panel's toggle are in it; `Mod+J` and the palette open the panel in every window. */
+		controls: boolean;
+		/** The tabs start after the window's own buttons and the sidebar's toggle, because the sidebar is not beside them. */
+		overTabs: boolean;
 	};
 	sidebar: {
 		placement: Placement;
-		/** Its width when docked; the sheet's width when it is a sheet; 0 when it is not offered. */
+		/** Its width when docked; the slide-over's width when it lies over the window; 0 when it is not offered. */
 		width: number;
 		/** What it takes from the width: `width` when docked, else 0. */
 		takes: number;
@@ -219,7 +223,6 @@ export type ShownLayout = {
 	};
 	agent: {
 		placement: Placement;
-		side: Side;
 		/** Its width when docked (below 868 px, the width of the main region); the stored width otherwise. */
 		width: number;
 		takes: number;
@@ -288,13 +291,11 @@ export function shownLayout(
 	const width = Math.max(0, Math.floor(window.width));
 	const height = Math.max(0, Math.floor(window.height));
 	const band = bandFor(width);
-	const column = Math.max(0, height - SIZES.topbarHeight - SIZES.statusHeight);
-
-	const railOffered = hosted.sidebar;
-	const folded = railOffered && width < BREAKPOINTS.railFolds;
-	const railShown = railOffered && !folded;
-	const railWidth = railShown ? SIZES.railWidth : 0;
-	const room = width - railWidth;
+	const notice = Math.max(0, Math.round(window.notice ?? 0));
+	const column = Math.max(
+		0,
+		height - (band === "narrow" ? SIZES.titleRow : 0) - notice,
+	);
 
 	const main: Main =
 		band === "narrow" && hosted.agent && s.main === "agent"
@@ -312,7 +313,7 @@ export function shownLayout(
 	const agentDocked = band !== "narrow" && hosted.agent && s.agentOpen;
 	let sb = sidebarDocked ? sidebarWidth : 0;
 	let ag = agentDocked ? agentWidth : 0;
-	let deficit = sb + ag + SIZES.canvasMin - room;
+	let deficit = sb + ag + SIZES.canvasMin - width;
 	if (deficit > 0 && sidebarDocked) {
 		const take = Math.min(deficit, sb - SIZES.sidebar.min);
 		sb -= take;
@@ -326,8 +327,7 @@ export function shownLayout(
 	if (sidebarDocked) sidebarWidth = sb;
 	if (agentDocked) agentWidth = ag;
 
-	const narrowMain = Math.max(0, room);
-	const canvasWidth = band === "narrow" ? narrowMain : room - sb - ag;
+	const canvasWidth = band === "narrow" ? width : width - sb - ag;
 
 	// What each divider can reach in this window. A region may grow into the canvas's slack above 480 and, for the agent
 	// panel, into what the sidebar can still give.
@@ -387,34 +387,25 @@ export function shownLayout(
 			: agentDocked
 				? "docked"
 				: "closed";
-	// A sheet is never wider than the main region.
+	// The slide-over has one width, and is never wider than the window.
 	const sidebarShownWidth =
 		sidebarPlacement === "sheet"
-			? Math.min(sidebarWidth, Math.max(0, room))
+			? Math.min(SIZES.slideOver, width)
 			: sidebarWidth;
 	const agentShownWidth =
-		band === "narrow" && agentPlacement === "docked" ? narrowMain : agentWidth;
+		band === "narrow" && agentPlacement === "docked" ? width : agentWidth;
 
 	return {
-		window: { width, height },
+		window: { width, height, notice },
 		band,
 		columnHeight: column,
-		topbar: {
-			height: SIZES.topbarHeight,
-			tier:
-				band !== "narrow"
-					? "full"
-					: width < BREAKPOINTS.topbarCompact
-						? "compact"
-						: "switch",
-			projectAsIcon: width < BREAKPOINTS.projectIcon,
+		titleRow: {
+			own: band === "narrow",
 			switch: band === "narrow" && hosted.agent,
+			words: width >= BREAKPOINTS.titleWords,
+			controls: width >= BREAKPOINTS.titleControls,
+			overTabs: band !== "narrow" && !sidebarDocked,
 		},
-		status: {
-			height: SIZES.statusHeight,
-			iconsOnly: width < BREAKPOINTS.statusIcons,
-		},
-		rail: { offered: railOffered, shown: railShown, folded, width: railWidth },
 		sidebar: {
 			placement: sidebarPlacement,
 			width: sidebarPlacement === "none" ? 0 : sidebarShownWidth,
@@ -423,7 +414,6 @@ export function shownLayout(
 		},
 		agent: {
 			placement: agentPlacement,
-			side: s.agentSide,
 			width: agentPlacement === "none" ? 0 : agentShownWidth,
 			takes: band === "narrow" ? 0 : ag,
 			height: column,
@@ -494,34 +484,30 @@ export const sizeField = {
 
 /** The regions of the shell, for F6 and the landmarks. */
 export type Region =
-	| "topbar"
+	| "titlerow"
 	| "sidebar"
 	| "canvas"
+	/** The composer in one row at the canvas's foot, below 868 px. */
+	| "strip"
 	| "inspector"
 	| "dock"
-	| "agent"
-	| "status";
+	| "agent";
 
 /**
- * The regions F6 visits, in reading order: top bar, sidebar, canvas, inspector, dock, agent panel, status bar; with the
- * agent panel on the left it comes before the sidebar. Only a region that is in the window and not a sheet that is shut
- * is visited. The rail belongs to the sidebar's stop: where the sidebar is not drawn (closed, or a sheet that is shut) the
- * stop is still there while the rail is, and lands on the rail.
+ * The regions F6 visits, in reading order: title row, sidebar, canvas, inspector, lower panel, agent panel. A region that is
+ * closed, or a sheet that is shut, is no stop. Below 868 px the canvas has the agent's strip at its foot, which is one.
  */
 export function f6Order(shown: ShownLayout): Region[] {
 	const there = (placement: Placement) => placement === "docked";
-	const order: Region[] = ["topbar"];
-	const agentLeft = shown.agent.side === "left";
-	if (agentLeft && there(shown.agent.placement) && shown.band !== "narrow")
-		order.push("agent");
-	if (there(shown.sidebar.placement) || shown.rail.shown) order.push("sidebar");
-	if (!shown.canvas.hidden) order.push("canvas");
+	const order: Region[] = ["titlerow"];
+	if (there(shown.sidebar.placement)) order.push("sidebar");
+	if (!shown.canvas.hidden) {
+		order.push("canvas");
+		if (shown.band === "narrow") order.push("strip");
+	}
 	if (there(shown.inspector.placement)) order.push("inspector");
 	if (there(shown.dock.placement)) order.push("dock");
-	if (!agentLeft || shown.band === "narrow") {
-		if (there(shown.agent.placement)) order.push("agent");
-	}
-	order.push("status");
+	if (there(shown.agent.placement)) order.push("agent");
 	return order;
 }
 

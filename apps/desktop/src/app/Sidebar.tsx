@@ -68,7 +68,7 @@ function ProjectAvatar({
 		<span
 			aria-hidden
 			className={cn(
-				"grid size-7 shrink-0 place-items-center rounded-md border border-line-2 bg-ink-3 text-2xs font-semibold tracking-wide text-chalk",
+				"grid size-7 shrink-0 place-items-center rounded-md border border-line-2 bg-ink-3 text-xs font-semibold tracking-wide text-chalk",
 				className,
 			)}
 		>
@@ -101,8 +101,8 @@ function ProjectSwitcher({
 				type="button"
 				aria-label={`Project: ${project?.name ?? "none"}. Switch project`}
 				className={cn(
-					"flex w-full items-center gap-2.5 rounded-lg text-left outline-none transition-colors duration-150",
-					"hover:bg-ink-3 focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-ink-3",
+					"flex w-full items-center gap-2.5 rounded-lg text-left transition-colors duration-150",
+					"hover:bg-ink-3 data-[state=open]:bg-ink-3",
 					collapsed
 						? "justify-center p-1"
 						: "border border-line bg-ink-2 py-1.5 pl-1.5 pr-2",
@@ -112,7 +112,7 @@ function ProjectSwitcher({
 				{!collapsed && (
 					<>
 						<span className="min-w-0 flex-1">
-							<span className="block text-2xs leading-4 text-quiet">
+							<span className="block text-xs leading-4 text-quiet">
 								Project
 							</span>
 							<span className="block truncate text-sm font-medium leading-5 text-chalk">
@@ -245,7 +245,7 @@ function RuntimeStatus({
 					type="button"
 					aria-label={`Local runtime: ${runtimeText[state]}${state === "error" ? ". Retry" : ""}`}
 					onClick={state === "error" ? onRetry : undefined}
-					className="grid size-8 place-items-center rounded-md outline-none hover:bg-ink-3 focus-visible:ring-2 focus-visible:ring-ring/60"
+					className="grid size-8 place-items-center rounded-md hover:bg-ink-3"
 				>
 					{dot}
 				</button>
@@ -282,7 +282,7 @@ function RuntimeStatus({
 export function Sidebar(props: SidebarProps) {
 	const { page, onNavigate, runningCount, collapsed } = props;
 	return (
-		<div className="relative z-40 shrink-0 border-r border-line bg-ink">
+		<div className="relative z-40 shrink-0 bg-ink pr-px">
 			<nav
 				aria-label="Workspace navigation"
 				data-collapsed={collapsed || undefined}
@@ -291,10 +291,19 @@ export function Sidebar(props: SidebarProps) {
 					collapsed ? "w-(--sidebar-rail)" : "w-(--sidebar-width)",
 				)}
 			>
+				{/* The column's edge. The buttons that macOS draws over the first row reach past the narrow column, so there
+				    the edge begins under that row (`--window-bar`, 0 on every other system). */}
+				<div
+					aria-hidden="true"
+					className={cn(
+						"pointer-events-none absolute -right-px bottom-0 w-px border-r border-line",
+						collapsed ? "top-(--window-bar)" : "top-0",
+					)}
+				/>
 				<div
 					data-tauri-drag-region
 					className={cn(
-						"flex h-(--topbar-height) shrink-0 items-center",
+						"flex h-(--topbar-height) shrink-0 items-center pt-(--window-bar)",
 						collapsed ? "justify-center" : "px-4",
 					)}
 				>
@@ -345,20 +354,13 @@ export function Sidebar(props: SidebarProps) {
 											aria-current={active ? "page" : undefined}
 											onClick={() => onNavigate(p)}
 											className={cn(
-												"group/nav relative flex h-8 w-full items-center gap-2.5 rounded-md text-sm outline-none transition-colors duration-150",
-												"focus-visible:ring-2 focus-visible:ring-ring/60",
+												"group/nav relative flex h-8 w-full items-center gap-2.5 rounded-md text-base transition-colors duration-150",
 												collapsed ? "justify-center" : "px-2",
 												active
-													? "bg-ink-3 font-medium text-chalk"
-													: "text-quiet hover:bg-ink-2 hover:text-chalk",
+													? "selected"
+													: "text-word-2 hover:bg-ink-4 hover:text-chalk",
 											)}
 										>
-											{active && (
-												<span
-													aria-hidden
-													className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-[linear-gradient(180deg,var(--ramp-2),var(--ramp-4))]"
-												/>
-											)}
 											<Icon
 												aria-hidden
 												className={cn(
@@ -377,12 +379,12 @@ export function Sidebar(props: SidebarProps) {
 												(collapsed ? (
 													<span
 														aria-hidden
-														className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-brand-2"
+														className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-chalk"
 													/>
 												) : (
 													<span
 														aria-hidden
-														className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary/15 px-1 text-2xs font-medium tabular-nums text-brand-2"
+														className="inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-chip px-1 text-xs font-medium tabular-nums text-chalk"
 													>
 														{badge}
 													</span>
@@ -452,7 +454,7 @@ export function Sidebar(props: SidebarProps) {
 								</span>
 							</Tooltip>
 							<span
-								className="whitespace-nowrap font-mono text-2xs text-quiet"
+								className="whitespace-nowrap font-mono text-xs text-quiet"
 								title="ISD Studio version"
 							>
 								v{__APP_VERSION__}
@@ -463,7 +465,7 @@ export function Sidebar(props: SidebarProps) {
 						<button
 							type="button"
 							onClick={props.onNotices}
-							className="justify-self-start rounded-xs text-left text-2xs text-quiet underline decoration-transparent underline-offset-[3px] outline-none transition-colors duration-150 hover:text-chalk hover:decoration-line-2 focus-visible:ring-2 focus-visible:ring-ring/60"
+							className="justify-self-start rounded-xs text-left text-xs text-quiet underline decoration-transparent underline-offset-[3px] transition-colors duration-150 hover:text-chalk hover:decoration-line-2"
 						>
 							{noticesLabel}
 						</button>

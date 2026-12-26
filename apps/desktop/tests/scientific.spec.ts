@@ -77,7 +77,7 @@ test("imports labels, previews a held-out split, trains and reuses a persisted h
 	await expect(
 		page.getByRole("heading", { name: "Held-out test metrics (n = 2)" }),
 	).toBeVisible();
-	await expect(page.getByText("macro f1", { exact: true })).toBeVisible();
+	await expect(page.getByText("Macro-F1", { exact: true })).toBeVisible();
 	await page.reload();
 	await page
 		.getByRole("button", { name: "Reload predictor with this head" })

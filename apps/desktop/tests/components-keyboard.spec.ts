@@ -166,13 +166,14 @@ test.describe("reference chips and peeks", () => {
 		await page.keyboard.press("Enter");
 		await expect(tooltip(page)).toBeVisible();
 		await page.keyboard.press("Shift+Tab");
-		await expect(tooltip(page)).toHaveCount(0);
+		// The chip it goes to opens its own peek a moment later, so it is this chip that is asked.
+		await expect(missing).toHaveAttribute("aria-expanded", "false");
 		await gone.focus();
 		await page.keyboard.press("Enter");
 		await expect(tooltip(page)).toHaveCount(1);
 	});
 
-	test('a kept selection looks and reads kept: the bar and "Selection ·" go, the pin is filled, and it keeps one name', async ({
+	test("a kept selection looks and reads kept: the glyph goes, the pin is filled, and it keeps one name", async ({
 		page,
 	}) => {
 		await openGallery(page);
@@ -183,15 +184,18 @@ test.describe("reference chips and peeks", () => {
 		});
 		const shell = (button: Locator) =>
 			button.locator('xpath=ancestor::*[@data-slot="ref-chip"]');
-		const pin = chips.getByRole("button", { name: "Keep this range" });
-		const bar = (button: Locator) =>
-			shell(button).evaluate((el) => getComputedStyle(el, "::before").content);
+		const pin = chips.getByRole("button", { name: "Keep this selection" });
+		// The glyph that says it follows: another one than the kind's, which the kept chip has.
+		const glyph = (button: Locator) =>
+			button.locator("svg").first().getAttribute("class");
 		const filled = () =>
 			pin.locator("svg").evaluate((el) => getComputedStyle(el).fill);
 
-		await expect(following).toContainText("Current selection ·");
+		// The glyph says that it follows; the words are in its name.
+		await expect(following).toHaveText("RNA-001:35–52");
 		await expect(shell(following)).toHaveAttribute("data-following", "true");
-		expect(await bar(following)).not.toBe("none");
+		const follows = await glyph(following);
+		expect(follows).toMatch(/lucide-/);
 		await expect(pin).toHaveAttribute("aria-pressed", "false");
 		expect(await filled()).toBe("none");
 
@@ -203,11 +207,11 @@ test.describe("reference chips and peeks", () => {
 		await expect(kept).toBeVisible();
 		await expect(kept).not.toContainText("Selection");
 		await expect(shell(kept)).not.toHaveAttribute("data-following");
-		expect(await bar(kept)).toBe("none");
+		expect(await glyph(kept)).not.toBe(follows);
 		// One name for the pin, in both states, and its state in aria-pressed; the glyph is filled while it keeps.
 		await expect(pin).toHaveAttribute("aria-pressed", "true");
 		await expect(
-			chips.getByRole("button", { name: "Keep this range", exact: true }),
+			chips.getByRole("button", { name: "Keep this selection", exact: true }),
 		).toHaveCount(1);
 		expect(await filled()).not.toBe("none");
 		// Its remove button names the range, not the words that are gone.
@@ -225,11 +229,11 @@ test.describe("reference chips and peeks", () => {
 	test("the pin and the remove button are 4 px apart", async ({ page }) => {
 		await openGallery(page);
 		const chips = section(page, DARK, "Reference chips");
-		const chip = chips
-			.locator('[data-slot="ref-chip"]')
-			.filter({ has: page.getByRole("button", { name: "Keep this range" }) });
+		const chip = chips.locator('[data-slot="ref-chip"]').filter({
+			has: page.getByRole("button", { name: "Keep this selection" }),
+		});
 		const [pin, remove] = await Promise.all([
-			chip.getByRole("button", { name: "Keep this range" }).boundingBox(),
+			chip.getByRole("button", { name: "Keep this selection" }).boundingBox(),
 			chip.getByRole("button", { name: /^Remove / }).boundingBox(),
 		]);
 		expect(pin && remove).toBeTruthy();
@@ -450,12 +454,13 @@ test.describe("reference chips and peeks", () => {
 		// The card did not keep the focus, and nothing went to the page: the chip has it, and the peek is still open.
 		await expect(gone).toBeFocused();
 		await expect(tooltip(page)).toBeVisible();
-		// Tab goes on from the chip (to the next chip), not from the end of the page; focus leaving closes the peek.
+		// Tab goes on from the chip (to the next chip), not from the end of the page; focus leaving closes the peek. (The next chip
+		// opens its own a moment later.)
 		await page.keyboard.press("Tab");
 		await expect(
 			chips.getByRole("button", { name: "notes.md, file not found" }),
 		).toBeFocused();
-		await expect(tooltip(page)).toHaveCount(0);
+		await expect(gone).toHaveAttribute("aria-expanded", "false");
 
 		// The same for a peek the pointer opened: a press in it hands focus to its chip.
 		const hover = chips.getByRole("button", { name: "RNA-007:35–52" });
@@ -1111,7 +1116,7 @@ test.describe("tab strip", () => {
 			.toMatchObject({ text: expect.stringContaining("RNA-001") });
 		await page.keyboard.press("Delete");
 		const dialog = page.getByRole("alertdialog", {
-			name: "Close RNA-001 without saving?",
+			name: "Close RNA-001 with unsaved changes?",
 		});
 		await expect(dialog).toBeVisible();
 		await page.keyboard.press("Tab");
@@ -1163,7 +1168,7 @@ test.describe("tab strip", () => {
 		await openGallery(page);
 		const tabs = strip(page);
 		const dialog = page.getByRole("alertdialog", {
-			name: "Close RNA-001 without saving?",
+			name: "Close RNA-001 with unsaved changes?",
 		});
 
 		// Delete: the question, with the safe choice focused; the tab is still there.
@@ -2431,7 +2436,7 @@ test.describe("confirm dialog", () => {
 			.toMatchObject({ text: "Stop a job…" });
 	});
 
-	test("the acting button of a dialog that is open is an ordinary button, whether what it does can be undone or not, and is never the filled accent", async ({
+	test("the acting button of a dialog that is open is an ordinary button when what it does can be undone, has no fill when it cannot, and is never the filled accent", async ({
 		page,
 	}) => {
 		await openGallery(page);
@@ -2442,20 +2447,21 @@ test.describe("confirm dialog", () => {
 				return {
 					background: getComputedStyle(el).backgroundColor,
 					accent: getComputedStyle(dialog).getPropertyValue("--accent").trim(),
-					ink: getComputedStyle(dialog).getPropertyValue("--ink-3").trim(),
+					fill: getComputedStyle(el).getPropertyValue("--fill").trim(),
 				};
 			});
 		const rgb = (colour: string) => parseColour(colour).rgb.join();
-		// Remove can be undone from History; Stop cannot be undone, and its button is the danger outline on the same ground.
-		for (const [opener, title, acting, safe] of [
+		// Remove can be undone from History; Stop cannot be undone, and its button is a ring and words in the danger tone, unfilled.
+		for (const [opener, title, acting, safe, filled] of [
 			[
 				"Remove an artifact…",
 				"Remove notes.md from this project?",
 				"Remove",
 				"Keep it",
+				true,
 			],
-			["Stop a job…", "Stop job 14?", "Stop job", "Keep running"],
-		]) {
+			["Stop a job…", "Stop job 14?", "Stop job", "Keep running", false],
+		] as const) {
 			await dialogs.getByRole("button", { name: opener }).click();
 			const dialog = page.getByRole("alertdialog", { name: title });
 			await expect(dialog).toBeVisible();
@@ -2466,16 +2472,19 @@ test.describe("confirm dialog", () => {
 				dialog.getByRole("button", { name: safe, exact: true }),
 			);
 			expect(act.accent, title).not.toBe("");
-			// Not the accent; the same ground as the safe choice's, which is the ordinary button's.
+			// Not the accent. The safe choice has the ordinary button's ground, and so has an action that can be undone.
 			expect(rgb(act.background), `${title}: the acting button`).not.toBe(
 				rgb(act.accent),
 			);
-			expect(rgb(act.background), `${title}: against the safe choice`).toBe(
-				rgb(keep.background),
+			expect(rgb(keep.background), `${title}: the ordinary ground`).toBe(
+				rgb(keep.fill),
 			);
-			expect(rgb(act.background), `${title}: the ordinary ground`).toBe(
-				rgb(act.ink),
-			);
+			if (filled)
+				expect(rgb(act.background), `${title}: against the safe choice`).toBe(
+					rgb(keep.background),
+				);
+			else
+				expect(parseColour(act.background).alpha, `${title}: no fill`).toBe(0);
 			await page.keyboard.press("Escape");
 			await expect(dialog).toHaveCount(0);
 		}
@@ -3058,41 +3067,15 @@ test.describe("list rows", () => {
 });
 
 // A placeholder keeps its room from the first frame (docs/design/design-system.md, section 6: a skeleton of its own shape after
-// 200 ms). The skeleton is drawn after 200 ms, so these read what follows at about 60 ms, before it, and at 450 ms, after it.
-// A run that stalled past 150 ms before the first reading says nothing and is made again.
+// 200 ms). These read what follows just before the skeleton is drawn and just after. The page's own clock stands still in
+// between, so that a busy machine reads the same.
 test.describe("loading keeps its room", () => {
-	type Reading = { early: Box; late: Box; waited: number };
-	type Box = {
-		x: number;
-		y: number;
-		width: number;
-		height: number;
-		pulses: number;
+	const openHeld = async (page: Page) => {
+		await page.clock.install();
+		await openGallery(page);
+		await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
 	};
-
-	const readTwice = async (widget: Locator): Promise<Reading> =>
-		widget.evaluate(async (el) => {
-			const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-			const read = (): Box => {
-				const at = (
-					el.querySelector('[data-slot="after"]') as HTMLElement
-				).getBoundingClientRect();
-				return {
-					x: at.x,
-					y: at.y,
-					width: at.width,
-					height: at.height,
-					pulses: el.querySelectorAll(".animate-pulse").length,
-				};
-			};
-			const start = performance.now();
-			(el.querySelector("button") as HTMLElement).click();
-			await wait(60);
-			const early = read();
-			const waited = performance.now() - start;
-			await wait(450 - waited);
-			return { early, late: read(), waited };
-		});
+	const pulses = (what: Locator) => what.locator(".animate-pulse");
 
 	for (const [title, what] of [
 		["Reference chips", "a reference in a sentence"],
@@ -3101,78 +3084,44 @@ test.describe("loading keeps its room", () => {
 		test(`${what}: what follows has not moved when the skeleton is drawn, and nothing pulses before it`, async ({
 			page,
 		}) => {
-			await openGallery(page);
+			await openHeld(page);
 			const widget = section(page, DARK, title)
 				.locator('[data-slot="loads-again"]')
 				.first();
-			let read: Reading | undefined;
-			for (let attempt = 0; attempt < 5; attempt++) {
-				read = await readTwice(widget);
-				if (read.waited < 150) break;
-			}
-			if (!read || read.waited >= 150)
-				throw new Error("the page kept stalling");
-			expect(read.early.pulses, "no skeleton before 200 ms").toBe(0);
-			expect(
-				read.late.pulses,
+			const after = widget.locator('[data-slot="after"]');
+			// It has loaded once already: the skeleton is there, and goes when it loads again.
+			await expect(pulses(widget)).not.toHaveCount(0);
+			await widget.getByRole("button", { name: "Load again" }).click();
+			await expect(pulses(widget)).toHaveCount(0);
+			await page.clock.runFor(180);
+			await expect(pulses(widget), "no skeleton before 200 ms").toHaveCount(0);
+			const early = await after.boundingBox();
+			await page.clock.runFor(40);
+			await expect(
+				pulses(widget),
 				"the skeleton is there after it",
-			).toBeGreaterThan(0);
-			expect(read.late.x).toBe(read.early.x);
-			expect(read.late.y).toBe(read.early.y);
+			).not.toHaveCount(0);
+			expect(early).not.toBeNull();
+			expect(await after.boundingBox()).toEqual(early);
 		});
 
 	test("a menu that is loading has its height from the first frame", async ({
 		page,
 	}) => {
-		await openGallery(page);
-		const trigger = section(page, DARK, "Menu").getByRole("button", {
-			name: "Loading menu",
-		});
-		let measured:
-			| {
-					early: number;
-					late: number;
-					earlyPulses: number;
-					pulses: number;
-					waited: number;
-			  }
-			| undefined;
-		for (let attempt = 0; attempt < 5; attempt++) {
-			measured = await trigger.evaluate(async (button) => {
-				const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-				const menu = () =>
-					document.querySelector('[role="menu"][aria-busy="true"]');
-				const start = performance.now();
-				// A menu opens on the press, not on the click.
-				button.dispatchEvent(
-					new PointerEvent("pointerdown", {
-						bubbles: true,
-						button: 0,
-						pointerType: "mouse",
-					}),
-				);
-				await wait(60);
-				const early = menu()?.getBoundingClientRect().height ?? -1;
-				const earlyPulses =
-					menu()?.querySelectorAll(".animate-pulse").length ?? 0;
-				const waited = performance.now() - start;
-				await wait(450 - waited);
-				const late = menu()?.getBoundingClientRect().height ?? -1;
-				const pulses = menu()?.querySelectorAll(".animate-pulse").length ?? 0;
-				document.dispatchEvent(
-					new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-				);
-				return { early, late, earlyPulses, pulses, waited };
-			});
-			await page.keyboard.press("Escape");
-			await page.waitForTimeout(100);
-			if (measured.waited < 150) break;
-		}
-		if (!measured || measured.waited >= 150)
-			throw new Error("the page kept stalling");
-		expect(measured.early).toBeGreaterThan(0);
-		expect(measured.earlyPulses, "no skeleton before 200 ms").toBe(0);
-		expect(measured.pulses).toBeGreaterThan(0);
-		expect(measured.late).toBe(measured.early);
+		await openHeld(page);
+		await section(page, DARK, "Menu")
+			.getByRole("button", { name: "Loading menu" })
+			.click();
+		const menu = page.locator('[role="menu"][aria-busy="true"]');
+		await expect(menu).toBeVisible();
+		const height = () =>
+			menu.evaluate((el) => el.getBoundingClientRect().height);
+		await page.clock.runFor(180);
+		await expect(pulses(menu), "no skeleton before 200 ms").toHaveCount(0);
+		const early = await height();
+		expect(early).toBeGreaterThan(0);
+		await page.clock.runFor(40);
+		await expect(pulses(menu)).not.toHaveCount(0);
+		expect(await height()).toBe(early);
 	});
 });

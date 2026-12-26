@@ -3,6 +3,10 @@
 	"css": { "parser": { "tailwindDirectives": true } },
 	"overrides": [
 		{
+			"includes": ["src-tauri/**"],
+			"formatter": { "enabled": false }
+		},
+		{
 			"includes": ["src/fixture/comparisons.json"],
 			"formatter": { "enabled": false }
 		},

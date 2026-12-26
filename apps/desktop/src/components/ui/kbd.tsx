@@ -12,7 +12,7 @@ export function Kbd({
 		<kbd
 			data-slot="kbd"
 			className={cn(
-				"inline-flex h-5 min-w-5 select-none items-center justify-center gap-0.5 rounded-xs border border-line bg-ink-3 px-1 font-sans text-2xs font-medium text-quiet",
+				"inline-flex h-5 select-none items-center gap-0.5 font-sans text-xs text-quiet",
 				className,
 			)}
 			{...props}

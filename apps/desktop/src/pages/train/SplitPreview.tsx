@@ -59,11 +59,11 @@ export function unitsText(units: unknown) {
 	return `${plural(u.count as number, "group")}, the largest ${plural(u.largest as number, "record")}`;
 }
 
-/** Partition fills, in the order train, validation, test: deep to pale on the project ramp. */
+/** Partition fills, in the order train, validation, test: the first three chart slots, which stay apart for every reader. */
 const fills: Record<string, string> = {
-	train: "bg-ramp-5",
-	validation: "bg-ramp-3",
-	test: "bg-ramp-1",
+	train: "bg-chart-1",
+	validation: "bg-chart-2",
+	test: "bg-chart-3",
 };
 
 /**
@@ -118,7 +118,7 @@ export function SplitPreview({ split }: { split: Split }) {
 				{split.protocol != null && split.protocol !== "" && (
 					<div className="grid gap-0.5">
 						<dt className="text-quiet">Protocol</dt>
-						<dd className="font-mono text-2xs leading-4 text-chalk">
+						<dd className="font-mono text-xs leading-4 text-chalk">
 							{typeof split.protocol === "string"
 								? split.protocol
 								: JSON.stringify(split.protocol)}
@@ -127,7 +127,7 @@ export function SplitPreview({ split }: { split: Split }) {
 				)}
 				<div className="grid gap-0.5">
 					<dt className="text-quiet">Dataset fingerprint</dt>
-					<dd className="break-all font-mono text-2xs leading-4 text-chalk">
+					<dd className="break-all font-mono text-xs leading-4 text-chalk">
 						{split.dataset_fingerprint}
 					</dd>
 				</div>

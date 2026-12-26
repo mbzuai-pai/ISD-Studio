@@ -26,6 +26,14 @@ export const sections = [
 	"Menu",
 	"Confirm dialog",
 	"List row",
+	"Composer",
+	"Context tray",
+	"First-message notice",
+	"Composer strip",
+	"Turns",
+	"Request card",
+	"Conversation",
+	"Permissions of a session",
 ] as const;
 
 /** Load the gallery and wait until both panels have drawn. The first load of a fresh server can reload once. */
@@ -62,6 +70,8 @@ export type Probe = {
 	fg: string;
 	/** Background colours from the element up to the root, nearest first. */
 	layers: string[];
+	/** How much of it is there: the opacity of the element and of all that it stands in. */
+	shown?: number;
 	size?: number;
 };
 
@@ -69,10 +79,20 @@ export type Probes = { text: Probe[]; graphics: Probe[] };
 
 /**
  * Reads the colours of everything a person sees inside `root`: every piece of visible text, and every graphic that carries
- * meaning (a glyph, a dot, a bar, a selection bar or outline). Runs in the page.
+ * meaning (a glyph, a dot, a selection, an outline). Runs in the page.
  */
 export function probe(root: Locator): Promise<Probes> {
-	return root.evaluate((rootElement) => {
+	return root.evaluate(async (rootElement) => {
+		// What fades in is measured once it is there; a dot that pulses goes on for ever, and counts as it is at its fullest.
+		const forEver = (animation: Animation) =>
+			animation.effect?.getComputedTiming().endTime ===
+			Number.POSITIVE_INFINITY;
+		await Promise.allSettled(
+			document
+				.getAnimations()
+				.filter((animation) => !forEver(animation))
+				.map((animation) => animation.finished),
+		);
 		const clear = (c: string) =>
 			c === "rgba(0, 0, 0, 0)" || c === "transparent";
 		const layersOf = (el: Element | null) => {
@@ -83,12 +103,19 @@ export function probe(root: Locator): Promise<Probes> {
 			}
 			return out;
 		};
+		const shownOf = (el: Element | null) => {
+			let all = 1;
+			for (let e = el; e; e = e.parentElement)
+				if (!e.getAnimations().some(forEver))
+					all *= Number(getComputedStyle(e).opacity);
+			return all;
+		};
 		const visible = (el: Element) => {
 			const s = getComputedStyle(el);
 			return (
 				s.visibility !== "hidden" &&
 				s.display !== "none" &&
-				Number(s.opacity) !== 0 &&
+				shownOf(el) !== 0 &&
 				el.getClientRects().length > 0
 			);
 		};
@@ -99,6 +126,7 @@ export function probe(root: Locator): Promise<Probes> {
 			what: string;
 			fg: string;
 			layers: string[];
+			shown: number;
 			size: number;
 		}[] = [];
 		for (const el of rootElement.querySelectorAll("*")) {
@@ -112,11 +140,17 @@ export function probe(root: Locator): Promise<Probes> {
 				what: name(el),
 				fg: s.color,
 				layers: layersOf(el),
+				shown: shownOf(el),
 				size: Number.parseFloat(s.fontSize),
 			});
 		}
 
-		const graphics: { what: string; fg: string; layers: string[] }[] = [];
+		const graphics: {
+			what: string;
+			fg: string;
+			layers: string[];
+			shown?: number;
+		}[] = [];
 		// Glyphs: Lucide draws them with `currentColor`.
 		for (const el of rootElement.querySelectorAll("svg")) {
 			if (!visible(el)) continue;
@@ -124,6 +158,7 @@ export function probe(root: Locator): Promise<Probes> {
 				what: `glyph in ${name(el.closest("[data-slot], button, [role]") ?? el)}`,
 				fg: getComputedStyle(el).color,
 				layers: layersOf(el.parentElement),
+				shown: shownOf(el),
 			});
 		}
 		// Dots and bars are drawn with their own background.
@@ -137,53 +172,63 @@ export function probe(root: Locator): Promise<Probes> {
 				layers: layersOf(el.parentElement),
 			});
 		}
-		// Selection and state bars (a selected row, the selected tab, a chip that follows) are a pseudo-element drawn over the part's own ground, never a shadow, so that forced colours keeps them.
+		// What is selected or in front (a row, the front tab): the selection wash and weight 500. Forced colours take the wash away,
+		// and an outline inside the part's own edge stands for it.
+		const forced = matchMedia("(forced-colors: active)").matches;
 		for (const el of rootElement.querySelectorAll(
-			'[role="option"][aria-selected="true"], [data-selected], [data-slot="ref-chip"][data-following]',
+			'[role="option"][aria-selected="true"], [data-selected]',
 		)) {
 			if (!visible(el)) continue;
-			const bar = (["::before", "::after"] as const)
-				.map((p) => getComputedStyle(el, p))
-				.find((s) => s.content !== "none");
+			const s = getComputedStyle(el);
+			const swatch = document.createElement("i");
+			swatch.style.backgroundColor = "var(--select-wash)";
+			el.append(swatch);
+			const wash = getComputedStyle(swatch).backgroundColor;
+			swatch.remove();
+			const drawn = forced
+				? s.outlineStyle === "solid" && Number.parseFloat(s.outlineWidth) >= 2
+				: s.backgroundColor === wash && Number(s.fontWeight) >= 500;
 			graphics.push({
-				what: `bar of ${name(el)}${bar ? "" : " (none drawn)"}`,
-				fg: bar ? bar.backgroundColor : "rgba(0, 0, 0, 0)",
+				what: `selection of ${name(el)}${drawn ? "" : " (not drawn)"}`,
+				fg: !drawn ? "rgba(0, 0, 0, 0)" : forced ? s.outlineColor : s.color,
 				layers: layersOf(el),
 			});
 		}
-		// Outlines that carry a state: a chip that follows, an older one (dashed), one that cannot be found, an agent's mark, an error box.
+		// Edges that carry a state: a chip whose version is older (dashed), one the agent cannot read, an error box. They are drawn
+		// inside the part's own edge, on its fill.
 		for (const el of rootElement.querySelectorAll(
-			'[data-slot="ref-chip"][data-following], [data-slot="ref-chip"][data-state="stale"], [data-slot="ref-chip"][data-state="missing"], [data-slot="ref-chip"][data-state="unresolved"], [data-slot="ref-chip"][data-agent], [role="alert"]',
+			'[data-slot="ref-chip"]:is([data-state="stale"], [data-state="gone"], [data-state="missing"], [data-state="unresolved"]), [role="alert"]',
 		)) {
 			const s = getComputedStyle(el);
-			if (!visible(el) || s.borderTopWidth === "0px") continue;
+			if (!visible(el) || s.outlineStyle === "none") continue;
 			graphics.push({
 				what: `outline of ${name(el)}`,
-				fg: s.borderTopColor,
-				layers: layersOf(el.parentElement),
+				fg: s.outlineColor,
+				layers: layersOf(el),
 			});
 		}
 		return { text, graphics };
 	});
 }
 
-/** The contrast of a colour over the stack of backgrounds a browser reported, nearest first. */
-export function ratio(fg: string, layers: string[]): number {
+/** The contrast of a colour over the stack of backgrounds a browser reported, nearest first. `shown`: how much of it is there. */
+export function ratio(fg: string, layers: string[], shown = 1): number {
 	let ground: Rgb = [255, 255, 255];
 	for (const layer of [...layers].reverse())
 		ground = over(parseColour(layer), ground);
-	return contrast(over(parseColour(fg), ground), ground);
+	const { rgb, alpha } = parseColour(fg);
+	return contrast(over({ rgb, alpha: alpha * shown }, ground), ground);
 }
 
 /** What fails: each probe under its minimum, with the figure, so that a failure names the thing. */
 export function failures(probes: Probes, words = 4.5, marks = 3): string[] {
 	const out: string[] = [];
 	for (const p of probes.text) {
-		const r = ratio(p.fg, p.layers);
+		const r = ratio(p.fg, p.layers, p.shown);
 		if (r < words) out.push(`${p.what}: ${r.toFixed(2)}:1, needs ${words}`);
 	}
 	for (const p of probes.graphics) {
-		const r = ratio(p.fg, p.layers);
+		const r = ratio(p.fg, p.layers, p.shown);
 		if (r < marks) out.push(`${p.what}: ${r.toFixed(2)}:1, needs ${marks}`);
 	}
 	return out;

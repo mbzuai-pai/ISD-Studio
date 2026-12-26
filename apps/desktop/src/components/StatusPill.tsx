@@ -8,7 +8,7 @@ export type RunState =
 	| "failed"
 	| "cancelled";
 
-/** Display label and text colour of each run state. Running is an active state and uses the ramp. */
+/** Display label and text colour of each run state. Running is an active state: the words' colour and a glyph that turns. */
 export const runStates: Record<
 	RunState,
 	{ label: string; tone: string; soft: string }
@@ -16,7 +16,7 @@ export const runStates: Record<
 	queued: { label: "Queued", tone: "text-quiet", soft: "bg-ink-3 border-line" },
 	running: {
 		label: "Running",
-		tone: "text-brand-2",
+		tone: "text-chalk",
 		soft: "bg-ink-3 border-line-2",
 	},
 	succeeded: {
@@ -27,7 +27,7 @@ export const runStates: Record<
 	failed: {
 		label: "Failed",
 		tone: "text-danger",
-		soft: "bg-danger/10 border-danger/25",
+		soft: "bg-danger-wash border-danger/25",
 	},
 	cancelled: {
 		label: "Cancelled",

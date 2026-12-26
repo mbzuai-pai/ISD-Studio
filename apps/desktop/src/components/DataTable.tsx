@@ -21,7 +21,7 @@ export type DataTableProps<T> = {
 	columns: DataTableColumn<T>[];
 	rows: T[];
 	rowKey: (row: T, index: number) => string | number;
-	/** Key of the selected row: ink-3 fill with a 2px ramp bar on its left edge. */
+	/** Key of the selected row: the selection wash. */
 	selectedKey?: string | number | null;
 	/** Makes rows clickable and keyboard-activatable (Enter or Space). */
 	onRowClick?: (row: T) => void;
@@ -45,7 +45,7 @@ export type DataTableProps<T> = {
 };
 
 /**
- * A table for records, datasets and runs: sticky header, row hover, a selected row with a left ramp bar,
+ * A table for records, datasets and runs: sticky header, row hover, a selected row with the selection wash,
  * right-aligned numbers, optional row action. Place it flush inside a Section (`flush`) or on its own.
  */
 export function DataTable<T>({
@@ -98,7 +98,7 @@ export function DataTable<T>({
 									style={{ width: c.width }}
 									className={cn(
 										"sticky top-0 z-10 h-8 whitespace-nowrap border-b border-line px-3 align-middle",
-										"text-2xs font-medium uppercase tracking-[0.06em] text-quiet first:pl-4 last:pr-4",
+										"text-sm font-normal text-quiet first:pl-4 last:pr-4",
 										headerBg,
 										align(c),
 										c.headerClassName,
@@ -146,14 +146,14 @@ export function DataTable<T>({
 										onClick={onRowClick ? () => onRowClick(row) : undefined}
 										onKeyDown={onRowClick ? (e) => onKey(e, row) : undefined}
 										className={cn(
-											"group/row outline-none transition-colors duration-100",
-											onRowClick && "cursor-pointer focus-visible:bg-ink-3",
-											"hover:bg-ink-3/60",
-											selected && "bg-ink-3 hover:bg-ink-3",
+											"group/row focus-inside transition-colors duration-100",
+											onRowClick && "cursor-pointer",
+											"hover:bg-ink-3",
+											selected && "selected hover:bg-select-wash",
 											rowClassName?.(row),
 										)}
 									>
-										{columns.map((c, ci) => (
+										{columns.map((c) => (
 											<td
 												key={c.key}
 												className={cn(
@@ -162,9 +162,6 @@ export function DataTable<T>({
 													"group-last/row:border-b-0",
 													c.numeric && "tabular-nums",
 													c.mono && "font-mono text-xs",
-													ci === 0 &&
-														selected &&
-														"shadow-[inset_2px_0_0_var(--accent)]",
 													align(c),
 													c.className,
 												)}

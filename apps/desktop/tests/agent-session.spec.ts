@@ -1,0 +1,1422 @@
+// What the controls of the agent panel do, at /?shell (docs/design/workspace-interaction.md, sections 2 to 4 and 6): the limits
+// and the model can be changed, Permissions opens, a message that was held comes back whole, nothing that can be pressed does
+// nothing, and what happens is told once to assistive technology. The session is a stand-in; there is no runtime.
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import {
+	DEV,
+	goAndPress,
+	layoutKey,
+	MOD,
+	messageField,
+	type OpenOptions,
+	openShell,
+	region,
+	settle,
+	toggle,
+} from "./shell-page";
+
+test.use({ baseURL: DEV });
+
+const WIDE = { width: 1360, height: 860 };
+const slot = (page: Page, name: string): Locator =>
+	region(page, "agent").locator(`[data-slot="${name}"]`);
+const button = (page: Page, name: string | RegExp): Locator =>
+	region(page, "agent").getByRole("button", {
+		name,
+		exact: typeof name === "string",
+	});
+const limits = (page: Page) => button(page, /^Limits: /);
+const lines = (page: Page) => slot(page, "composer-lines");
+const chips = (page: Page) =>
+	slot(page, "composer-tray").locator("[data-slot=ref-chip]:visible");
+const popover = (page: Page) =>
+	page.locator('[data-slot="permission-popover"]');
+/** Choose in the menu of the limits. */
+async function choose(page: Page, name: string) {
+	await limits(page).click();
+	await page
+		.getByRole("menuitemradio", { name: new RegExp(`^${name}`) })
+		.click();
+	await expect(page.getByRole("menu")).toHaveCount(0);
+}
+/** The answers of a request count from a second after they came into view. */
+const answer = async (page: Page, name: string) => {
+	await expect(button(page, name)).not.toHaveAttribute("aria-disabled");
+	await goAndPress(button(page, name));
+};
+const openPermissions = async (page: Page) => {
+	await limits(page).click();
+	await page
+		.getByRole("menuitem", { name: "Permissions of this session…" })
+		.click();
+	await expect(popover(page)).toBeVisible();
+};
+/** What the limits' button says, in the form that is drawn, and whether a word of it is cut. */
+const drawnForm = (page: Page) =>
+	limits(page).evaluate((el) => {
+		const shown = [...el.querySelectorAll<HTMLElement>("[data-form]")].filter(
+			(form) => form.getClientRects().length > 0,
+		);
+		const box = el.getBoundingClientRect();
+		return {
+			words: shown.map((form) => form.textContent).join(""),
+			cut: shown.some((form) => {
+				const b = form.getBoundingClientRect();
+				return (
+					form.scrollWidth > form.clientWidth + 1 || b.right > box.right + 0.5
+				);
+			}),
+		};
+	});
+/** The page's own menu, for what a session comes to only by itself. */
+const pageMenu = async (
+	page: Page,
+	role: "menuitemradio" | "menuitemcheckbox",
+	name: string,
+) => {
+	await page.getByRole("button", { name: /^Project Stand-in/ }).click();
+	await page.getByRole(role, { name, exact: true }).click();
+	await expect(page.getByRole("menu")).toHaveCount(0);
+};
+/** A message that is held, with the chip that was selected. */
+async function holdOne(page: Page, text = "Then label the families") {
+	await messageField(page).fill(text);
+	await messageField(page).press("Enter");
+	await expect(slot(page, "person-message").last()).toContainText("Held");
+}
+
+test.describe("the limits and the model", () => {
+	test("while no turn runs a choice applies at once, and nothing has to be said about it", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await choose(page, "Read only");
+		await expect(limits(page)).toHaveAccessibleName("Limits: Read only");
+		await expect(lines(page)).toHaveCount(0);
+	});
+
+	test("during a turn it applies from the next one, and the composer says so until then", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await choose(page, "Read only");
+		// A turn that stands still: one that a message begins is over after a few seconds.
+		await pageMenu(page, "menuitemradio", "Agent working");
+		await choose(page, "Work in this project");
+		await expect(limits(page)).toHaveAccessibleName("Limits: Read only");
+		await expect(lines(page)).toHaveText(
+			"From the next turn: Work in this project",
+		);
+		// More than the turn has: nothing is gained by stopping it.
+		await expect(lines(page).getByRole("button")).toHaveCount(0);
+		// The tick stands at what is in force now, and the other one says from when it counts.
+		await limits(page).click();
+		const entry = (name: RegExp) => page.getByRole("menuitemradio", { name });
+		await expect(entry(/^Read only/)).toBeChecked();
+		await expect(entry(/^Work in this project/)).not.toBeChecked();
+		await expect(entry(/^Work in this project/)).toContainText(
+			"From the next turn",
+		);
+		await expect(entry(/^Read only/)).not.toContainText("From the next turn");
+		await page.keyboard.press("Escape");
+		await button(page, "Model: gpt-5.5, Codex").click();
+		await page.getByRole("menuitemradio", { name: "gpt-5.5-mini" }).click();
+		await expect(lines(page)).toHaveText(
+			"From the next turn: Work in this project, gpt-5.5-mini",
+		);
+		// What the running turn has is no change.
+		await choose(page, "Read only");
+		await expect(lines(page)).toHaveText("From the next turn: gpt-5.5-mini");
+		await choose(page, "Work in this project");
+		await button(page, "Stop").click();
+		await expect(limits(page)).toHaveAccessibleName(
+			"Limits: Work in this project",
+		);
+		await expect(button(page, "Model: gpt-5.5-mini, Codex")).toBeVisible();
+		await expect(lines(page)).toHaveCount(0);
+	});
+
+	test("Permissions has what holds now, and then what comes with the next turn", async ({
+		page,
+	}) => {
+		const openList = async () => {
+			await limits(page).click();
+			await page
+				.getByRole("menuitem", { name: "Permissions of this session…" })
+				.click();
+			return page.locator("[data-slot=permission-popover]");
+		};
+		await openShell(page, { ...WIDE, agent: "working" });
+		const coming = page.locator("[data-slot=limits-next]");
+		await openList();
+		await expect(coming).toHaveCount(0);
+		await page.keyboard.press("Escape");
+		await choose(page, "Read only");
+		await expect(lines(page)).toContainText("From the next turn: Read only");
+		const list = await openList();
+		await expect(
+			list.getByRole("heading", {
+				name: "Without asking: Work in this project",
+			}),
+		).toBeVisible();
+		await expect(coming).toHaveText("From the next turn: Read only");
+		// Under the words for what holds now, and before the exceptions.
+		const [now, next, exceptions] = await Promise.all(
+			[
+				list.getByText(/^The agent reads, writes and runs commands/),
+				coming,
+				list.getByRole("heading", { name: "Exceptions of this session" }),
+			].map(async (at) => (await at.boundingBox())?.y ?? Number.NaN),
+		);
+		expect(now).toBeLessThan(next);
+		expect(next).toBeLessThan(exceptions);
+		await page.keyboard.press("Escape");
+		// The model is no permission.
+		await choose(page, "Work in this project");
+		await button(page, "Model: gpt-5.5, Codex").click();
+		await page.getByRole("menuitemradio", { name: "gpt-5.5-mini" }).click();
+		await openList();
+		await expect(coming).toHaveCount(0);
+	});
+
+	test("where the new ones are stricter it offers to stop the turn and apply them now", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "working" });
+		await choose(page, "Ask first");
+		await expect(limits(page)).toHaveAccessibleName(
+			"Limits: Work in this project",
+		);
+		await expect(lines(page)).toContainText("From the next turn: Ask first");
+		await button(page, "Stop the turn and apply now").click();
+		await expect(slot(page, "turn-summary").last()).toContainText(
+			"Stopped by you",
+		);
+		await expect(limits(page)).toHaveAccessibleName("Limits: Ask first");
+		await expect(lines(page)).toHaveCount(0);
+	});
+
+	test("No limits cannot be chosen, by a press or by a key, and says why", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await limits(page).click();
+		const none = page.getByRole("menuitemradio", { name: /^No limits/ });
+		await expect(none).toHaveAttribute("aria-disabled", "true");
+		await expect(none).toContainText("Not yet tested with Codex");
+		await none.click({ force: true });
+		await page.keyboard.press("Enter");
+		await page.keyboard.press("Escape");
+		await expect(limits(page)).toHaveAccessibleName(
+			"Limits: Work in this project",
+		);
+	});
+
+	test("No limits can be left, and the title row says so no more", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished", limits: "none" });
+		await expect(page.locator('[data-slot="no-limits"]')).toBeVisible();
+		await choose(page, "Work in this project");
+		await expect(limits(page)).toHaveAccessibleName(
+			"Limits: Work in this project",
+		);
+		await expect(page.locator('[data-slot="no-limits"]')).toHaveCount(0);
+	});
+
+	test("the menu says whose limits they are, and what has nothing behind it is a line and no entry", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await answer(page, "Allow for this session");
+		await limits(page).click();
+		const menu = page.getByRole("menu");
+		await expect(menu.getByText("Limits of this session")).toBeVisible();
+		await expect(menu).toContainText("Network: off, except 1 command");
+		await expect(menu).toContainText("A change applies from the next turn.");
+		await expect(menu.getByRole("menuitemradio")).toHaveCount(4);
+		await expect(menu.getByRole("menuitem")).toHaveText([
+			"Permissions of this session…",
+		]);
+		// What only tells is not lost for a screen reader, which goes from entry to entry.
+		await expect(menu).toHaveAccessibleDescription(
+			/A change applies from the next turn\. The command that waits is yours to decide either way\. Network: off, except 1 command/,
+		);
+	});
+
+	test("its four facts are one block, and no four rows in the rhythm of the entries", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await limits(page).click();
+		const facts = page.getByRole("menu").locator("[data-slot=menu-note]");
+		await expect(facts).toHaveText([
+			"Commands can read files outside the project.",
+			"Your own Codex settings can let the agent do more without asking.",
+			"A change applies from the next turn.",
+			"The command that waits is yours to decide either way.",
+			/^Network: off/,
+		]);
+		await settle(page);
+		const at = await facts.evaluateAll((all) =>
+			all.map((el) => {
+				const { top, bottom } = el.getBoundingClientRect();
+				const { fontSize, lineHeight } = getComputedStyle(el);
+				const block = el.parentElement?.getBoundingClientRect();
+				return {
+					top,
+					bottom,
+					type: `${fontSize}/${lineHeight}`,
+					block: [block?.top ?? 0, block?.bottom ?? 0],
+				};
+			}),
+		);
+		for (const { type } of at) expect(type).toBe("12px/16px");
+		for (const i of [1, 2, 3])
+			expect(at[i].top - at[i - 1].bottom).toBeCloseTo(4, 1);
+		expect(at[0].top - at[0].block[0]).toBeCloseTo(8, 1);
+		expect(at[3].block[1] - at[3].bottom).toBeCloseTo(8, 1);
+		expect(at[3].block).toEqual(at[0].block);
+	});
+});
+
+test.describe("Permissions of this session", () => {
+	test("opens with focus on its heading, and says what is allowed without asking", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await limits(page).focus();
+		await page.keyboard.press("Enter");
+		await expect(
+			page.getByRole("menuitemradio", { name: /^Work in this project/ }),
+		).toBeFocused();
+		await page.keyboard.press("End");
+		await expect(
+			page.getByRole("menuitem", { name: "Permissions of this session…" }),
+		).toBeFocused();
+		await page.keyboard.press("Enter");
+		const heading = popover(page).getByRole("heading", {
+			name: "Permissions of this session",
+		});
+		await expect(heading).toBeFocused();
+		await expect(popover(page)).toContainText(
+			"The agent reads, writes and runs commands inside the project folder without asking;",
+		);
+		await expect(popover(page)).toContainText(
+			"Its commands cannot use the network.",
+		);
+		await expect(
+			popover(page).getByRole("button", { name: /^Revoke/ }),
+		).toHaveCount(0);
+		await page.keyboard.press("Escape");
+		await expect(popover(page)).toHaveCount(0);
+		await expect(limits(page)).toBeFocused();
+	});
+
+	test("lists each approval with its command, what it covers and when it was given, and Revoke takes it away", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await answer(page, "Allow for this session");
+		await expect(slot(page, "request-card")).toContainText("embed");
+		await answer(page, "Allow for this session");
+		await openPermissions(page);
+		const revoke = popover(page).getByRole("button", { name: /^Revoke/ });
+		await expect(revoke).toHaveCount(2);
+		await expect(popover(page)).toContainText("pip install umap-learn==0.5.7");
+		await expect(popover(page)).toContainText(
+			"Exactly this command, started in the project folder, each time without this session's limits.",
+		);
+		await expect(popover(page)).toContainText(/\d\d:\d\d/);
+		await expect(popover(page)).toContainText(
+			"An allowed command can do more than it says. Read it before you allow it.",
+		);
+		await revoke.first().focus();
+		await page.keyboard.press("Enter");
+		// The next one has focus, and after the last the heading.
+		await expect(revoke).toHaveCount(1);
+		await expect(revoke).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(revoke).toHaveCount(0);
+		await expect(
+			popover(page).getByRole("heading", { level: 2 }),
+		).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(limits(page)).toHaveAccessibleName(
+			"Limits: Work in this project",
+		);
+	});
+
+	test("goes when a key closes the panel under it, and focus is in the canvas then", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await openPermissions(page);
+		await page.keyboard.press(`${MOD}+Shift+A`);
+		await expect(region(page, "agent")).toBeHidden();
+		await expect(popover(page)).toHaveCount(0);
+		await expect(region(page, "canvas")).toBeFocused();
+		// Whoever was in it was in the panel, and has their place there back.
+		await page.keyboard.press(`${MOD}+Shift+A`);
+		await expect(limits(page)).toBeFocused();
+		await expect(popover(page)).toHaveCount(0);
+	});
+
+	test("stays when the panel takes another form, at the control that stands there then", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 960, height: 900 });
+		await openPermissions(page);
+		await page.setViewportSize({ width: 960, height: 560 });
+		await expect(limits(page)).toBeHidden();
+		await expect(popover(page)).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(popover(page)).toHaveCount(0);
+		await expect(button(page, "Attach, model and limits")).toBeFocused();
+	});
+
+	test("holds the switch of the view, which is the one in the tray", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await openPermissions(page);
+		const view = popover(page).getByRole("switch", {
+			name: "Agent sees your view",
+		});
+		await expect(view).toBeChecked();
+		await view.click();
+		await expect(view).not.toBeChecked();
+		await expect(slot(page, "view-chip")).toHaveText("Your view · off");
+	});
+});
+
+test.describe("the limits, an approval and a change for the next turn", () => {
+	/** What each says of a session by itself, and what the network line of the menu says with an approval. */
+	const SESSIONS = {
+		"Read only": { counts: false, network: "Network: off" },
+		"Ask first": { counts: true, network: "Network: off" },
+		"Work in this project": { counts: true, network: "Network: off" },
+		"No limits": { counts: false, network: "Network: on" },
+	} as const;
+	const card = (page: Page) => slot(page, "request-card");
+	/** A session under these limits, in a turn that stands still. Where the limits let one ask, a request waits. */
+	const under = async (
+		page: Page,
+		label: keyof typeof SESSIONS,
+		approved: boolean,
+	) => {
+		await openShell(page, WIDE);
+		if (approved) {
+			await answer(page, "Allow for this session");
+			await expect(slot(page, "answer-record")).toHaveCount(1);
+		}
+		await button(page, "Stop").click();
+		if (label === "No limits")
+			await pageMenu(page, "menuitemcheckbox", "No limits");
+		else if (label !== "Work in this project") await choose(page, label);
+		await pageMenu(
+			page,
+			"menuitemradio",
+			label === "Read only" ? "Agent working" : "Agent needs you",
+		);
+		await expect(button(page, "Stop")).toBeVisible();
+	};
+
+	for (const label of Object.keys(SESSIONS) as (keyof typeof SESSIONS)[])
+		for (const approved of [false, true])
+			for (const next of [
+				null,
+				label === "Ask first" || label === "No limits"
+					? "Work in this project"
+					: "Ask first",
+			])
+				test(`${label}, ${approved ? "one" : "no"} approval, ${next ? `${next} from the next turn` : "no change"}: the button, the menu, Permissions and the card say the same`, async ({
+					page,
+				}) => {
+					await under(page, label, approved);
+					if (next) await choose(page, next);
+					const { counts, network } = SESSIONS[label];
+					const n = approved && counts;
+
+					// The button, and the title row for what has to be in sight always.
+					await expect(limits(page)).toHaveAccessibleName(
+						`Limits: ${label}${n ? " · 1 exception" : ""}`,
+					);
+					await expect(page.locator("[data-slot=no-limits]")).toHaveCount(
+						label === "No limits" ? 1 : 0,
+					);
+					await expect(lines(page)).toHaveCount(next ? 1 : 0);
+					if (next)
+						await expect(lines(page)).toContainText(
+							`From the next turn: ${next}`,
+						);
+
+					// The menu: one tick, at what is in force, and what is chosen for later says so at its own row.
+					await limits(page).click();
+					const menu = page.getByRole("menu");
+					const entries = menu.getByRole("menuitemradio");
+					const chosen = entries.filter({ hasText: "From the next turn" });
+					await expect(
+						entries.and(page.locator("[aria-checked=true]")),
+					).toHaveText(new RegExp(`^${label}`));
+					await expect(chosen).toHaveCount(next ? 1 : 0);
+					if (next) await expect(chosen).toHaveText(new RegExp(`^${next}`));
+					await expect(
+						menu.getByText(`${network}${n ? ", except 1 command" : ""}`, {
+							exact: true,
+						}),
+					).toBeVisible();
+					await expect(
+						menu.getByText("that waits is yours to decide either way."),
+					).toHaveCount(label === "Read only" ? 0 : 1);
+
+					// Permissions.
+					await menu
+						.getByRole("menuitem", { name: "Permissions of this session…" })
+						.click();
+					const list = popover(page);
+					await expect(
+						list.getByRole("heading", { name: /^Without asking: / }),
+					).toHaveText(`Without asking: ${label}`);
+					const says = {
+						on: list.getByText("cannot use the network, except the one below"),
+						off: list.getByText("Its commands cannot use the network."),
+					};
+					await expect(says.on).toHaveCount(n ? 1 : 0);
+					await expect(says.off).toHaveCount(
+						n || label === "No limits" ? 0 : 1,
+					);
+					await expect(
+						list.getByRole("button", { name: /^Revoke/ }),
+					).toHaveCount(approved ? 1 : 0);
+					await expect(list.locator("[data-slot=approval-mark]")).toHaveText(
+						approved && label === "Read only"
+							? ["Not in force under Read only"]
+							: [],
+					);
+					await page.keyboard.press("Escape");
+
+					// The card, where these limits let one ask.
+					await expect(card(page)).toHaveCount(label === "Read only" ? 0 : 1);
+					if (label === "No limits") {
+						await expect(card(page).getByRole("heading")).toHaveText(
+							"Studio asks before Agent 1 replaces your v1 of Figure-2",
+						);
+						await expect(card(page)).not.toContainText("without the limits");
+						await expect(card(page)).not.toContainText("use the network");
+					} else if (label !== "Read only")
+						await expect(card(page)).toContainText(
+							`to run without the limits of “${label}”. This one command can then change any file and use the network.`,
+						);
+				});
+
+	test("an approval sleeps under Read only and counts again when the limits are wider; the command runs by it, and is refused before", async ({
+		page,
+	}) => {
+		test.setTimeout(60_000);
+		await openShell(page, WIDE);
+		await answer(page, "Allow for this session");
+		await button(page, "Stop").click();
+		await choose(page, "Read only");
+		await expect(limits(page)).toHaveAccessibleName("Limits: Read only");
+		const goOn = async () => {
+			await messageField(page).fill("Try again");
+			await messageField(page).press("Enter");
+		};
+		await goOn();
+		await expect(slot(page, "turn-summary").last()).toContainText("Done", {
+			timeout: 10_000,
+		});
+		// Nothing asked, and what was approved did not run.
+		await expect(slot(page, "request-card")).toHaveCount(0);
+		await expect(slot(page, "activity-group").last()).toContainText("1 failed");
+		await expect(slot(page, "turn-summary").last()).toContainText(
+			"This turn changed nothing",
+		);
+
+		await choose(page, "Work in this project");
+		await expect(limits(page)).toHaveAccessibleName(
+			"Limits: Work in this project · 1 exception",
+		);
+		await goOn();
+		// It is not asked about; the next one is.
+		await expect(slot(page, "request-card")).toContainText("embed.py", {
+			timeout: 12_000,
+		});
+		const ran = slot(page, "activity-group").last();
+		await ran.getByRole("button").first().click();
+		await expect(ran).toContainText("pip install umap-learn==0.5.7");
+		await expect(ran).toContainText("Allowed by your session approval");
+		await expect(ran).toContainText("Ran without this session's limits");
+	});
+
+	test("Revoke leaves a line in the turns that names the command", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await answer(page, "Allow for this session");
+		await openPermissions(page);
+		await popover(page)
+			.getByRole("button", { name: /^Revoke/ })
+			.click();
+		await expect(slot(page, "answer-record").last()).toHaveText(
+			/^You took back your approval ofpip install umap-learn==0\.5\.7· \d\d:\d\d$/,
+		);
+		await expect(slot(page, "answer-record").last()).toHaveAccessibleName(
+			/^You took back your approval of pip install umap-learn==0\.5\.7 · \d\d:\d\d$/,
+		);
+		await expect(
+			popover(page).getByRole("heading", { level: 2 }),
+		).toBeFocused();
+	});
+
+	test("a change that is made while the last answer runs still counts for the next turn", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await answer(page, "Allow once");
+		await expect(slot(page, "request-card")).toContainText("embed.py");
+		await answer(page, "Allow once");
+		await choose(page, "Ask first");
+		await expect(slot(page, "turn-summary").last()).toContainText("Done", {
+			timeout: 10_000,
+		});
+		await expect(limits(page)).toHaveAccessibleName("Limits: Ask first");
+		await expect(lines(page)).toHaveCount(0);
+	});
+});
+
+test.describe("the button of the limits", () => {
+	test("the limits are always named, with how many exceptions there are: the word gives way, and then the model's name", async ({
+		page,
+	}) => {
+		test.setTimeout(60_000);
+		const forms = new Set<string>();
+		for (const agentWidth of [340, 380, 400, 440, 480, 560]) {
+			await openShell(page, {
+				...WIDE,
+				stored: { [layoutKey("alpha")]: { version: 1, agentWidth } },
+			});
+			await answer(page, "Allow for this session");
+			await expect(limits(page)).toHaveAccessibleName(
+				"Limits: Work in this project · 1 exception",
+			);
+			await settle(page);
+			const { words, cut } = await drawnForm(page);
+			expect(cut, `${agentWidth} px: ${words}`).toBe(false);
+			const model = await button(page, "Model: gpt-5.5, Codex").count();
+			forms.add(`${words}${model ? ", gpt-5.5" : ""}`);
+			// Where the model has left the row the menu of "+" has it.
+			await expect(
+				button(page, model ? "Attach" : "Attach, model and limits"),
+			).toBeVisible();
+			await expect(limits(page)).toHaveAccessibleDescription(
+				"Work in this project. 1 command may run without these limits.",
+			);
+			await limits(page).hover();
+			await expect(page.locator("[data-slot=tooltip-content]")).toHaveText(
+				/^Work in this project\. 1 command may run without these limits\./,
+			);
+			await page.mouse.move(600, 400);
+		}
+		// From the narrowest panel to the widest, and in this order.
+		expect([...forms]).toEqual([
+			"Work in this project +1",
+			"Work in this project +1, gpt-5.5",
+			"Work in this project · 1 exception, gpt-5.5",
+		]);
+	});
+
+	test("the name stands there without an exception too, at the narrowest panel, and needs no tooltip", async ({
+		page,
+	}) => {
+		await openShell(page, {
+			...WIDE,
+			agent: "working",
+			stored: { [layoutKey("alpha")]: { version: 1, agentWidth: 340 } },
+		});
+		expect(await drawnForm(page)).toEqual({
+			words: "Work in this project",
+			cut: false,
+		});
+		await limits(page).hover();
+		await page.waitForTimeout(900);
+		await expect(page.locator("[data-slot=tooltip-content]")).toHaveCount(0);
+		await button(page, "Attach, model and limits").click();
+		await expect(
+			page.getByRole("menuitemradio", { name: "gpt-5.5", exact: true }),
+		).toBeChecked();
+	});
+
+	test("the name shows whole at the width the panel opens with, also while a turn runs", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "working" });
+		await expect(button(page, "Stop")).toBeVisible();
+		expect(await drawnForm(page)).toEqual({
+			words: "Work in this project",
+			cut: false,
+		});
+	});
+});
+
+test.describe("a message that was held", () => {
+	const ways: [string, string, (page: Page) => Promise<void>][] = [
+		[
+			"Stop",
+			"Not sent: the turn was stopped",
+			(page) => button(page, "Stop").click(),
+		],
+		[
+			"Mod+.",
+			"Not sent: the turn was stopped",
+			async (page) => {
+				await messageField(page).focus();
+				await page.keyboard.press(`${MOD}+.`);
+			},
+		],
+		[
+			"Deny and stop",
+			"Not sent: the turn was stopped",
+			(page) => answer(page, "Deny and stop"),
+		],
+		[
+			"a failure",
+			"Not sent: the turn failed",
+			(page) => page.evaluate(() => window.shellDev?.end("failed")),
+		],
+		[
+			"an interruption",
+			"Not sent: the turn was interrupted",
+			(page) => page.evaluate(() => window.shellDev?.end("interrupted")),
+		],
+	];
+	for (const [name, why, ends] of ways)
+		test(`comes back whole after ${name}: its words before what is written now, its chips, and why`, async ({
+			page,
+		}) => {
+			await openShell(page, WIDE);
+			await holdOne(page);
+			await expect(chips(page)).toHaveCount(0);
+			await messageField(page).fill("and the loops");
+			await ends(page);
+			await expect(messageField(page)).toHaveValue(
+				"Then label the families\nand the loops",
+			);
+			await expect(chips(page)).toHaveText(["RNA-001 Stem 3"]);
+			await expect(lines(page)).toHaveText(why);
+			await expect(slot(page, "person-message").last()).not.toContainText(
+				"Held",
+			);
+			// It goes when the draft goes.
+			await messageField(page).fill("");
+			await expect(lines(page)).toHaveCount(0);
+		});
+
+	test("what was only selected meanwhile is not part of it: it is offered", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await holdOne(page);
+		await page
+			.getByRole("button", { name: "Stand-in selection control" })
+			.click();
+		await expect(chips(page)).toHaveText(["RNA-001:12"]);
+		await button(page, "Stop").click();
+		await expect(chips(page)).toHaveText(["RNA-001 Stem 3"]);
+		await expect(slot(page, "offer").last()).toHaveAccessibleName(/RNA-001:12/);
+	});
+
+	test("Edit takes it back with its chips, and nothing it has already is offered", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await holdOne(page);
+		await expect(slot(page, "offer")).toHaveText(["RNA-001 Stem 3"]);
+		await button(page, "Edit").click();
+		await expect(messageField(page)).toHaveValue("Then label the families");
+		await expect(messageField(page)).toBeFocused();
+		await expect(chips(page)).toHaveText(["RNA-001 Stem 3"]);
+		await expect(slot(page, "offer")).toHaveCount(0);
+	});
+
+	test("says when it is sent, and after Withdraw it can be put back", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await holdOne(page);
+		const held = slot(page, "person-message").last();
+		await expect(held).toContainText("Held · sent when this turn is done");
+		await button(page, "Withdraw").click();
+		await expect(messageField(page)).toBeFocused();
+		await expect(slot(page, "withdrawn-message")).toContainText(
+			"Message withdrawn",
+		);
+		await button(page, "Put back").click();
+		await expect(slot(page, "withdrawn-message")).toHaveCount(0);
+		await expect(held).toContainText("Then label the families");
+		await expect(held.locator("[data-slot=ref-chip]")).toHaveText([
+			"RNA-001 Stem 3",
+		]);
+	});
+});
+
+test("a chip that was taken out is offered again, by its name, and comes back once", async ({
+	page,
+}) => {
+	await openShell(page, { ...WIDE, agent: "finished" });
+	await messageField(page).fill("Is it conserved?");
+	await button(page, "Remove RNA-001 Stem 3 from the message").click();
+	await expect(chips(page)).toHaveCount(0);
+	const offer = slot(page, "offer");
+	await expect(offer).toHaveText(["RNA-001 Stem 3"]);
+	await expect(offer).toHaveAccessibleName("Add RNA-001 Stem 3 again");
+	await expect(offer.locator("svg")).toHaveClass(/plus/);
+	await offer.click();
+	await expect(chips(page)).toHaveText(["RNA-001 Stem 3"]);
+	await expect(offer).toHaveCount(0);
+});
+
+test("nothing speaks of @ until the list behind it is there", async ({
+	page,
+}) => {
+	for (const agent of ["idle", "finished", "working"] as const) {
+		await openShell(page, { ...WIDE, agent });
+		await expect(region(page, "agent")).not.toContainText("@");
+		await expect(messageField(page)).toHaveAttribute("placeholder", /^[^@]+$/);
+	}
+});
+
+test.describe("nothing that can be pressed does nothing", () => {
+	/** All that a press could change, without the clocks, tooltips and what follows the pointer or focus. */
+	const state = (page: Page) =>
+		page.evaluate(() => {
+			const seen = (el: Element) => el.checkVisibility();
+			const words = [
+				...document.querySelectorAll(
+					'[data-shell], [role="menu"], [role="dialog"], [data-slot="peek-card"], [data-sonner-toast]',
+				),
+			]
+				.filter(seen)
+				.map((el) => (el.textContent ?? "").replace(/\b\d+:\d\d\b/g, "clock"));
+			const states = [
+				...document.querySelectorAll(
+					"[aria-expanded],[aria-checked],[aria-pressed],[aria-selected],[data-main]",
+				),
+			]
+				.filter(seen)
+				.map((el) =>
+					["expanded", "checked", "pressed", "selected"]
+						.map((name) => el.getAttribute(`aria-${name}`))
+						.join(),
+				);
+			return JSON.stringify([
+				words,
+				states,
+				[...document.querySelectorAll("textarea")].map((el) => el.value),
+				[...document.querySelectorAll('[role="log"]')].map((el) =>
+					Math.round(el.scrollTop),
+				),
+				document.body.dataset.standInAction,
+				// Where the press leads, if that is all it does. A button that keeps the focus of its press leads nowhere.
+				document.activeElement?.closest("body, button, [role=menuitem]")
+					?.tagName === "BUTTON" || document.activeElement === document.body
+					? ""
+					: document.activeElement?.outerHTML.slice(0, 80),
+			]);
+		});
+	const CONTROLS =
+		"button, a[href], summary, [role=switch], [role=tab], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox]";
+	/**
+	 * Every control in `root` that is in sight and can be pressed, by its name without its numbers; the second of a name is "… (2)".
+	 * What is chosen in a menu already can only stay so.
+	 */
+	const controls = (root: Locator) =>
+		root.locator(CONTROLS).evaluateAll((all) => {
+			const seen = new Map<string, number>();
+			return all.flatMap((el, at) => {
+				if (
+					!el.checkVisibility() ||
+					el.getAttribute("aria-disabled") === "true" ||
+					(el as HTMLButtonElement).disabled ||
+					(el.getAttribute("role") === "menuitemradio" &&
+						el.getAttribute("aria-checked") === "true")
+				)
+					return [];
+				const name = (
+					el.getAttribute("aria-label") ??
+					el.textContent?.trim() ??
+					""
+				).replace(/\d+/g, "n");
+				const nth = (seen.get(name) ?? 0) + 1;
+				seen.set(name, nth);
+				return [{ at, name: nth > 1 ? `${name} (${nth})` : name }];
+			});
+		});
+	const open = async (page: Page, agent: OpenOptions["agent"]) => {
+		await openShell(page, { ...WIDE, agent });
+		if (agent === "needs-you")
+			await expect(button(page, "Allow once")).not.toHaveAttribute(
+				"aria-disabled",
+			);
+		if (agent === "working") {
+			await holdOne(page);
+			await choose(page, "Ask first");
+		}
+	};
+	for (const agent of [
+		"needs-you",
+		"working",
+		"finished",
+		"failed",
+		"idle",
+	] as const)
+		test(`in the panel and in each of its menus: ${agent}`, async ({
+			page,
+		}) => {
+			test.setTimeout(180_000);
+			const panel = region(page, "agent");
+			const menu = page.getByRole("menu").first();
+			const idle: string[] = [];
+			/** Press it, and see whether anything has changed. */
+			const press = async (root: Locator, at: number, name: string) => {
+				// Focus stands on no control, so that a press that only moves it is seen; and the same toast counts again.
+				await page.evaluate(() => {
+					const at = document.activeElement;
+					if (!at?.closest('[role="menu"]')) (at as HTMLElement)?.blur();
+					document.body.dataset.standInAction = "";
+				});
+				const before = await state(page);
+				await root.locator(CONTROLS).nth(at).click({ timeout: 5000 });
+				await expect
+					.poll(() => state(page), { timeout: 1500, intervals: [30, 100] })
+					.not.toBe(before)
+					.catch(() => idle.push(name));
+			};
+			/** Open the menu of this button. Another button may have come before it since: it is found by its name. */
+			const openMenu = (name: string) =>
+				expect(async () => {
+					if (await menu.isVisible()) return;
+					const one = (await controls(panel)).find((c) => c.name === name);
+					await panel
+						.locator(CONTROLS)
+						.nth(one?.at ?? -1)
+						.click({ timeout: 1000 });
+					await expect(menu).toBeVisible({ timeout: 1000 });
+				}).toPass({ timeout: 10_000 });
+			await open(page, agent);
+			const toPress = new Set((await controls(panel)).map(({ name }) => name));
+			expect(toPress.size).toBeGreaterThan(5);
+			/** The entries of each menu that are still to press, by the button that opens it. */
+			const inMenus = new Map<string, Set<string>>();
+			for (let pages = 0; toPress.size > 0; pages++) {
+				// What a press took away (a request that is answered) is there again in a page that is opened anew.
+				expect(pages, `left: ${[...toPress].join()}`).toBeLessThan(40);
+				if (pages > 0) {
+					// Hide and the sizes are kept from page to page.
+					await page.evaluate(() => localStorage.clear());
+					await open(page, agent);
+				}
+				for (;;) {
+					const next = (await controls(panel)).find(({ name }) =>
+						toPress.has(name),
+					);
+					if (!next) break;
+					const { at, name } = next;
+					if (!inMenus.has(name)) await press(panel, at, name);
+					else await openMenu(name);
+					if (!(await menu.isVisible())) {
+						toPress.delete(name);
+						await page.keyboard.press("Escape");
+						continue;
+					}
+					const entries = await controls(menu);
+					const left =
+						inMenus.get(name) ?? new Set(entries.map((entry) => entry.name));
+					inMenus.set(name, left);
+					const entry = entries.find((entry) => left.has(entry.name));
+					if (entry) {
+						left.delete(entry.name);
+						// The menu goes with any press: what counts is what else has changed.
+						await page.keyboard.press("Escape");
+						await expect(menu).toHaveCount(0);
+						await page.evaluate(() => {
+							(document.activeElement as HTMLElement)?.blur();
+							document.body.dataset.standInAction = "";
+						});
+						const before = await state(page);
+						await openMenu(name);
+						await menu.locator(CONTROLS).nth(entry.at).click();
+						await expect(menu).toHaveCount(0);
+						await expect
+							.poll(() => state(page), { timeout: 1500, intervals: [30, 100] })
+							.not.toBe(before)
+							.catch(() => idle.push(`${name} › ${entry.name}`));
+					}
+					await page.keyboard.press("Escape");
+					if (!entry || left.size === 0) toPress.delete(name);
+					else if ((await menu.count()) > 0)
+						await page.keyboard.press("Escape");
+					// A menu that still fades out is no menu that the next press opened.
+					await expect(menu).toHaveCount(0);
+				}
+			}
+			expect(inMenus.size).toBeGreaterThan(1);
+			expect(idle).toEqual([]);
+		});
+
+	test("what leads out of this piece says so", async ({ page }) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		const toast = page.locator("[data-sonner-toast]");
+		await button(page, "Review").last().click();
+		await expect(toast.first()).toHaveText("Stand-in: Review opens here");
+		await button(page, "Undo…").click();
+		await expect(toast.first()).toHaveText(
+			"Stand-in: the list of Undo opens here",
+		);
+		await region(page, "sidebar")
+			.getByRole("button", { name: "Settings" })
+			.click();
+		await expect(toast.first()).toHaveText("Stand-in: Settings open here");
+	});
+});
+
+test.describe("Latest", () => {
+	const latest = (page: Page) => button(page, /^Latest/);
+	const turns = (page: Page) => region(page, "agent").getByRole("log");
+	const scrolledUp = async (page: Page) => {
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await turns(page).hover();
+		await page.mouse.wheel(0, -300);
+		await expect(latest(page)).toBeVisible();
+	};
+
+	test("focus on it scrolls nothing, and it stays while it has focus", async ({
+		page,
+	}) => {
+		await scrolledUp(page);
+		const top = () => turns(page).evaluate((el) => el.scrollTop);
+		await expect.poll(top).toBeGreaterThan(0);
+		await settle(page);
+		const at = await top();
+		await messageField(page).focus();
+		for (let i = 0; i < 12; i++) {
+			await page.keyboard.press("Shift+Tab");
+			if (await latest(page).evaluate((el) => el === document.activeElement))
+				break;
+		}
+		await expect(latest(page)).toBeFocused();
+		await settle(page);
+		expect(await top()).toBe(at);
+		// The person scrolls to the end with it in focus: it is not taken from under them.
+		await turns(page).hover();
+		await page.mouse.wheel(0, 2000);
+		await expect
+			.poll(() =>
+				turns(page).evaluate(
+					(el) => el.scrollHeight - el.clientHeight - el.scrollTop,
+				),
+			)
+			.toBeLessThanOrEqual(1);
+		await settle(page);
+		await expect(latest(page)).toBeFocused();
+		await messageField(page).focus();
+		await expect(latest(page)).toHaveCount(0);
+	});
+
+	test("pressing it leads to the end, with focus on the heading of the newest turn", async ({
+		page,
+	}) => {
+		await scrolledUp(page);
+		await latest(page).focus();
+		await page.keyboard.press("Enter");
+		await expect(
+			slot(page, "agent-turn").last().getByRole("heading").first(),
+		).toBeFocused();
+		await expect(latest(page)).toHaveCount(0);
+		expect(
+			await turns(page).evaluate((el) =>
+				Math.round(el.scrollHeight - el.clientHeight - el.scrollTop),
+			),
+		).toBeLessThanOrEqual(1);
+	});
+});
+
+test.describe("the composer in one row", () => {
+	const LOW = { width: 960, height: 640, requests: "long" } as const;
+
+	test('"+" has Attach, the model and the limits, and Permissions opens from there', async ({
+		page,
+	}) => {
+		await openShell(page, LOW);
+		await expect(limits(page)).toBeHidden();
+		await button(page, "Attach, model and limits").click();
+		const menu = page.getByRole("menu");
+		for (const words of [
+			"From the project…",
+			"From this computer…",
+			"Limits of this session",
+			"Codex",
+		])
+			await expect(
+				menu.getByText(words, { exact: false }).first(),
+			).toBeVisible();
+		await expect(menu.getByRole("menuitemradio")).toHaveCount(6);
+		await menu
+			.getByRole("menuitem", { name: "Permissions of this session…" })
+			.click();
+		await expect(
+			popover(page).getByRole("heading", { level: 2 }),
+		).toBeFocused();
+		await page.keyboard.press("Escape");
+		await expect(button(page, "Attach, model and limits")).toBeFocused();
+	});
+
+	test("says how much is attached while nobody is in it; a press leads to the chips", async ({
+		page,
+	}) => {
+		await openShell(page, LOW);
+		await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+		const count = button(page, /^2 attached: Your view, RNA-001 Stem 3/);
+		await expect(count).toBeVisible();
+		await expect(count).toHaveText("2 attached");
+		await expect(chips(page)).toHaveCount(0);
+		await count.click();
+		await expect(messageField(page)).toBeFocused();
+		await expect(chips(page)).toHaveCount(1);
+		await expect(count).toBeHidden();
+	});
+
+	/** What the limits' button says in the row, and whether the field stands on the same height. */
+	const inTheRow = async (page: Page) => {
+		const [field, of] = [
+			await messageField(page).boundingBox(),
+			await limits(page).boundingBox(),
+		];
+		if (!field || !of) throw new Error("they are not drawn");
+		return {
+			...(await drawnForm(page)),
+			below: of.y >= field.y + field.height - 1,
+			field: field.width,
+		};
+	};
+
+	test("the limits are named in it: shield, name and +1", async ({ page }) => {
+		await openShell(page, { width: 720, height: 450 });
+		await page.getByRole("button", { name: "Show", exact: true }).click();
+		expect(await inTheRow(page)).toMatchObject({
+			words: "Work in this project",
+			cut: false,
+			below: false,
+		});
+		await answer(page, "Allow for this session");
+		await expect(limits(page)).toHaveText(/\+1$/);
+		const { words, below, field } = await inTheRow(page);
+		expect(words).toBe("Work in this project +1");
+		expect(below).toBe(false);
+		expect(field).toBeGreaterThanOrEqual(150);
+		await limits(page).hover();
+		await expect(page.locator("[data-slot=tooltip-content]")).toHaveText(
+			/^Work in this project\. 1 command may run without these limits\./,
+		);
+	});
+
+	test("where it is narrow they stand there only while something goes beyond them, and then on a second row", async ({
+		page,
+	}) => {
+		// A short command: all of it is in view, and it can be allowed at once.
+		await openShell(page, { width: 960, height: 500 });
+		await expect(limits(page)).toBeHidden();
+		await answer(page, "Allow for this session");
+		await expect(limits(page)).toBeVisible();
+		const { words, below, field } = await inTheRow(page);
+		expect(words).toBe("Work in this project +1");
+		expect(below).toBe(true);
+		// The two rows do not touch, and they end at one edge.
+		const [count, stops, sends] = await Promise.all(
+			[button(page, /^2 attached/), slot(page, "stop"), slot(page, "send")].map(
+				(at) => at.boundingBox(),
+			),
+		);
+		if (!count || !stops || !sends) throw new Error("they are not drawn");
+		expect(stops.y - (count.y + count.height)).toBe(4);
+		expect(count.x + count.width).toBe(sends.x + sends.width);
+		// The person goes on writing in as much room as before.
+		expect(field).toBeGreaterThanOrEqual(150);
+		await messageField(page).click();
+		expect((await inTheRow(page)).field).toBeGreaterThanOrEqual(300);
+	});
+
+	test("No limits stands there in every width", async ({ page }) => {
+		for (const [width, height] of [
+			[960, 500],
+			[720, 450],
+		]) {
+			await openShell(page, { width, height, limits: "none" });
+			if (width < 868)
+				await page.getByRole("button", { name: "Show", exact: true }).click();
+			expect((await inTheRow(page)).words).toBe("No limits");
+		}
+	});
+});
+
+test.describe("what a session is called", () => {
+	/** Every place in the window that names an agent's session, seen or only told, by the name that it uses. */
+	const named = (page: Page) =>
+		page.evaluate(() => {
+			const names = new Set<string>();
+			const read = (words: string | null) => {
+				for (const [, name] of (words ?? "").matchAll(
+					/(?:^|[^\w-])(Agent(?: \d+)?)(?= \(Codex\)| asks| replaces| run| ·|$|, )/g,
+				))
+					names.add(name);
+			};
+			for (const el of document.querySelectorAll("[data-shell] *")) {
+				for (const node of el.childNodes)
+					if (node instanceof Text) read(node.textContent);
+				for (const name of ["aria-label", "title", "placeholder"])
+					read(el.getAttribute(name));
+			}
+			return [...names];
+		});
+
+	test("Agent while the project has started one, and from the second on its number everywhere, which stays", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, sessions: 1 });
+		const sidebar = region(page, "sidebar");
+		await expect(slot(page, "request-card").getByRole("heading")).toHaveText(
+			"Agent (Codex) asks to run a command",
+		);
+		await expect(
+			page.getByLabel("Write to Agent", { exact: true }),
+		).toBeVisible();
+		await expect(sidebar).not.toContainText(/Agent \d/);
+		expect(await named(page)).toEqual(["Agent"]);
+
+		await pageMenu(page, "menuitemcheckbox", "Two sessions");
+		await expect(slot(page, "request-card").getByRole("heading")).toHaveText(
+			"Agent 1 (Codex) asks to run a command",
+		);
+		await expect(
+			page.getByLabel("Write to Agent 1", { exact: true }),
+		).toBeVisible();
+		await expect(sidebar).toContainText("Agent 1 · Stand-in session");
+		await expect(sidebar).toContainText("Agent 2 · Another");
+		expect((await named(page)).sort()).toEqual(["Agent 1", "Agent 2"]);
+
+		// The page cannot take the second one's start back: what was shown stays.
+		await page.getByRole("button", { name: /^Project Stand-in/ }).click();
+		await expect(
+			page.getByRole("menuitemcheckbox", { name: /^Two sessions/ }),
+		).toHaveAttribute("aria-disabled", "true");
+	});
+});
+
+test.describe("what is told without going there", () => {
+	/** Everything the polite regions of the page are given, from the first moment. */
+	const listen = (page: Page) =>
+		page.addInitScript(() => {
+			const all: string[] = [];
+			(window as unknown as { told: string[] }).told = all;
+			new MutationObserver((changes) => {
+				for (const { addedNodes } of changes)
+					for (const node of addedNodes)
+						if (
+							node instanceof Element &&
+							node.parentElement?.matches("[data-slot=announcer]")
+						)
+							all.push(node.textContent ?? "");
+			}).observe(document, { childList: true, subtree: true });
+		});
+	const told = (page: Page) =>
+		page.evaluate(() => (window as unknown as { told: string[] }).told);
+
+	test("one whole turn: the message, two requests, the end, and nothing of what the agent writes", async ({
+		page,
+	}) => {
+		await listen(page);
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await messageField(page).fill("Colour a UMAP by it");
+		await messageField(page).press("Enter");
+		await expect(slot(page, "request-card")).toBeVisible();
+		await holdOne(page);
+		await answer(page, "Allow once");
+		await expect(slot(page, "request-card")).toContainText("embed");
+		await answer(page, "Allow once");
+		await expect(slot(page, "turn-summary").last()).toContainText("Done", {
+			timeout: 10_000,
+		});
+		const key = (await page.evaluate(() => /Mac/.test(navigator.platform)))
+			? "Shift Command R"
+			: "Control Shift R";
+		await expect
+			.poll(async () => (await told(page)).slice(0, 4))
+			.toEqual([
+				`Agent 1 asks to run pip install umap-learn==0.5.7. Press ${key} to go to it.`,
+				"Message held",
+				"Agent 1 asks to run python analysis/embed.py …",
+				"Done",
+			]);
+		// There is one such region, and it is not in the panel, which can be closed.
+		await expect(page.locator("[data-slot=announcer]")).toHaveCount(1);
+		await expect(
+			region(page, "agent").locator("[data-slot=announcer]"),
+		).toHaveCount(0);
+	});
+
+	test("what is chosen for the next turn, in the words that the composer shows", async ({
+		page,
+	}) => {
+		await listen(page);
+		await openShell(page, { ...WIDE, agent: "working" });
+		await choose(page, "Read only");
+		await expect(lines(page)).toContainText("From the next turn: Read only");
+		await expect
+			.poll(() => told(page))
+			.toEqual(["From the next turn: Read only"]);
+		// What the running turn has is no change, and there is nothing to say of it.
+		await choose(page, "Work in this project");
+		await expect(lines(page)).toHaveCount(0);
+		await choose(page, "Ask first");
+		await expect
+			.poll(() => told(page))
+			.toEqual([
+				"From the next turn: Read only",
+				"From the next turn: Ask first",
+			]);
+	});
+
+	test("one never takes the place of another, and each stays long enough to be read out", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "working" });
+		await page.evaluate(() => window.shellDev?.ask());
+		await holdOne(page);
+		await page.waitForTimeout(2000);
+		const region = page.locator("[data-slot=announcer]");
+		await expect(region).toContainText("asks to run");
+		await expect(region).toContainText("Message held");
+	});
+
+	test("a long command is cut to its first line, and with the panel closed it says where the request waits", async ({
+		page,
+	}) => {
+		await listen(page);
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await messageField(page).fill("Go on");
+		await messageField(page).press("Enter");
+		await toggle(page, "agent").click();
+		await expect
+			.poll(() => told(page), { timeout: 8000 })
+			.toEqual([
+				"Agent 1 asks to run pip install umap-learn==0.5.7. It waits in the agent panel.",
+			]);
+		for (const line of await told(page)) expect(line).not.toContain("\n");
+	});
+
+	test("a new selection that is offered, and that it is not attached", async ({
+		page,
+	}) => {
+		await listen(page);
+		await openShell(page, { ...WIDE, agent: "finished" });
+		await messageField(page).fill("Is it paired?");
+		await page
+			.getByRole("button", { name: "Stand-in selection control" })
+			.click();
+		await expect
+			.poll(() => told(page))
+			.toEqual(["New selection: RNA-001:12. Offered, not attached."]);
+	});
+
+	test("the other ends of a turn", async ({ page }) => {
+		for (const [end, words] of [
+			["stop", "Stopped by you"],
+			["failed", "Failed: stream disconnected before completion"],
+			["interrupted", /^Interrupted/],
+		] as const) {
+			await listen(page);
+			await openShell(page, { ...WIDE, agent: "working" });
+			if (end === "stop") await button(page, "Stop").click();
+			else await page.evaluate((how) => window.shellDev?.end(how), end);
+			await expect.poll(async () => (await told(page)).length).toBe(1);
+			expect((await told(page))[0]).toMatch(
+				words instanceof RegExp ? words : new RegExp(`^${words}`),
+			);
+		}
+	});
+});
+
+test.describe("with the panel closed", () => {
+	for (const [agent, words] of [
+		["failed", "Agent failed"],
+		["stopped", "Agent stopped"],
+		["finished", "Agent finished"],
+	] as const)
+		test(`the title row says "${words}", and leads to the summary`, async ({
+			page,
+		}) => {
+			await openShell(page, { ...WIDE, agent });
+			await toggle(page, "agent").click();
+			const state = region(page, "titlerow").getByRole("button", {
+				name: words,
+			});
+			await expect(state).toBeVisible();
+			await state.click();
+			await expect(
+				slot(page, "turn-summary").last().getByRole("heading"),
+			).toBeFocused();
+		});
+});
+
+test.describe("a window with one pane", () => {
+	const NARROW = { width: 720, height: 800 };
+	const strip = (page: Page) => region(page, "strip");
+
+	test("F6 goes from the canvas to the strip: first to Show, then to the message, and back the same way", async ({
+		page,
+	}) => {
+		await openShell(page, NARROW);
+		await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+		await page.keyboard.press("F6");
+		await page.keyboard.press("F6");
+		await expect
+			.poll(() =>
+				page.evaluate(() =>
+					document.activeElement
+						?.closest("[data-region]")
+						?.getAttribute("data-region"),
+				),
+			)
+			.toBe("canvas");
+		await page.keyboard.press("F6");
+		await expect(
+			strip(page).getByRole("button", { name: /Show$/ }),
+		).toBeFocused();
+		await page.keyboard.press("F6");
+		await expect(strip(page).getByLabel("Message to Agent 1")).toBeFocused();
+		await page.keyboard.press("Shift+F6");
+		await expect(
+			strip(page).getByRole("button", { name: /Show$/ }),
+		).toBeFocused();
+		await page.keyboard.press("Shift+F6");
+		await expect
+			.poll(() =>
+				page.evaluate(() =>
+					document.activeElement
+						?.closest("[data-region]")
+						?.getAttribute("data-region"),
+				),
+			)
+			.toBe("canvas");
+	});
+
+	test("with nothing waiting the strip is one stop, the message", async ({
+		page,
+	}) => {
+		await openShell(page, { ...NARROW, agent: "finished" });
+		await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+		for (let i = 0; i < 3; i++) await page.keyboard.press("F6");
+		await expect(strip(page).getByLabel("Message to Agent 1")).toBeFocused();
+	});
+});

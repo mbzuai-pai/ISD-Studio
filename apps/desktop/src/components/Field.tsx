@@ -50,7 +50,7 @@ export function Field({
 						</span>
 					)}
 				</label>
-				{aside && <span className="text-2xs text-quiet">{aside}</span>}
+				{aside && <span className="text-xs text-quiet">{aside}</span>}
 			</div>
 			<FieldContext.Provider
 				value={{ id: controlId, describedBy, invalid: !!error, required }}

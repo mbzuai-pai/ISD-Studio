@@ -5,6 +5,9 @@
 import { Download, FolderOpen, Pencil, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { SegmentedControl } from "@/components";
+import { growingButton } from "@/components/ui/button";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { AgentParts } from "./AgentGallery";
 import {
 	type ChangeVerb,
 	type ConfirmContent,
@@ -37,6 +40,7 @@ import {
 	UnseenMark,
 } from "./components";
 import { removalCandidates } from "./focus";
+import { Row, Section } from "./GalleryParts";
 import {
 	readThemePreference,
 	setThemePreference,
@@ -44,12 +48,18 @@ import {
 	type ThemePreference,
 } from "./theme";
 
-const agent = { kind: "agent", number: 1 } as const;
+/** The gallery's own buttons: the kit's ordinary button, small. */
+const SMALL = growingButton({ size: "sm" });
+
+const agent = { kind: "agent", number: 1, started: 2 } as const;
 const you = { kind: "user" } as const;
 const tool = { kind: "tool", name: "isd CLI" } as const;
 const job = { kind: "studio", detail: "job 14" } as const;
 const outside = { kind: "outside" } as const;
-const reported = { kind: "outside", reportedBy: 1 } as const;
+const reported = {
+	kind: "outside",
+	reportedBy: { number: 1, started: 2 },
+} as const;
 const unknownActor = { kind: "unknown" } as const;
 
 const peekRecord: PeekContent = {
@@ -111,15 +121,6 @@ const peekFor = (
 	lastChange: { when: "yesterday", actor: you },
 });
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-	return (
-		<section className="grid gap-3" aria-label={title}>
-			<h3 className="eyebrow">{title}</h3>
-			{children}
-		</section>
-	);
-}
-
 /**
  * What is loading, mounted again each time the button is pressed, so that the first 200 ms can be looked at again: the room of
  * the placeholder is there from the first frame, and what follows it (the part marked `data-slot="after"`) does not move when
@@ -132,20 +133,11 @@ function LoadsAgain({ children }: { children: ReactNode }) {
 			<button
 				type="button"
 				onClick={() => setRun((n) => n + 1)}
-				className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+				className={`${SMALL} w-fit`}
 			>
 				Load again
 			</button>
 			<div key={run}>{children}</div>
-		</div>
-	);
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-	return (
-		<div className="grid gap-1.5">
-			<div className="text-2xs text-quiet">{label}</div>
-			<div className="flex flex-wrap items-center gap-2">{children}</div>
 		</div>
 	);
 }
@@ -202,7 +194,7 @@ function Marks() {
 	return (
 		<Section title="Marks">
 			<div className="grid gap-1.5">
-				<div className="text-2xs text-quiet">
+				<div className="text-xs text-quiet">
 					Unseen mark before a name: an agent's session is the filled sparkle
 					(12 px), a change its runtime reported the outlined sparkle. A change
 					by anyone else has no mark: a row says it by its word ("changed",
@@ -222,7 +214,7 @@ function Marks() {
 								<span aria-hidden className="size-3 shrink-0" />
 							)}
 							<span className="min-w-0 truncate">{item}</span>
-							<span className="ml-auto shrink-0 text-2xs text-quiet">
+							<span className="ml-auto shrink-0 text-xs text-quiet">
 								{who}
 								{hasUnseenMark(actor) ? "" : " · no mark"}
 							</span>
@@ -249,7 +241,7 @@ function Marks() {
 				<span className="inline-flex items-center gap-1.5 text-sm">
 					rfam-pilot.csv{" "}
 					<HighlightBadge
-						actor={{ kind: "agent", number: 2, external: true }}
+						actor={{ kind: "agent", number: 2, started: 2, external: true }}
 						target="rfam-pilot.csv"
 					/>
 				</span>
@@ -431,7 +423,7 @@ function Chips() {
 					kind="mark"
 					label="RNA-004"
 					range="40–58"
-					actor={{ kind: "agent", number: 2, external: true }}
+					actor={{ kind: "agent", number: 2, started: 2, external: true }}
 					onActivate={opened("RNA-004:40–58")}
 					onRemove={() => undefined}
 				/>
@@ -471,7 +463,7 @@ function Chips() {
 						emptyAction={
 							<button
 								type="button"
-								className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+								className={`${SMALL} w-fit`}
 								onClick={() =>
 									setTrayChips([
 										{
@@ -524,7 +516,7 @@ function Chips() {
 					onClick={() =>
 						setTrayChips((chips) => chips.filter((chip) => chip.id !== "b"))
 					}
-					className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4 aria-disabled:cursor-not-allowed aria-disabled:text-quiet"
+					className={`${SMALL} w-fit`}
 				>
 					Remove Figure-2 from outside the tray
 				</button>
@@ -539,11 +531,7 @@ function Chips() {
 function PeekMenuButton(props: React.ComponentProps<"button">) {
 	return (
 		<PeekCard content={peekRecord}>
-			<button
-				type="button"
-				{...props}
-				className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
-			/>
+			<button type="button" {...props} className={SMALL} />
 		</PeekCard>
 	);
 }
@@ -571,7 +559,7 @@ function LoadingPeekButton() {
 				type="button"
 				onPointerEnter={load}
 				onFocus={load}
-				className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+				className={SMALL}
 			>
 				A peek that loads
 			</button>
@@ -653,7 +641,7 @@ function Peeks() {
 					],
 				].map(([label, content]) => (
 					<div key={label as string} className="grid min-w-0 gap-1">
-						<div className="text-2xs text-quiet">{label as string}</div>
+						<div className="text-xs text-quiet">{label as string}</div>
 						<div className="rounded-lg border border-line-2 bg-ink-2 px-2.5 py-2 shadow-[var(--shadow-pop)]">
 							<PeekCardBody content={content as PeekContent} />
 						</div>
@@ -662,10 +650,7 @@ function Peeks() {
 			</div>
 			<Row label="A peek on a button">
 				<PeekCard content={peekRecord}>
-					<button
-						type="button"
-						className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
-					>
+					<button type="button" className={SMALL}>
 						RNA-008 peek
 					</button>
 				</PeekCard>
@@ -810,7 +795,7 @@ function Strip({
 				emptyAction={
 					<button
 						type="button"
-						className="inline-flex min-h-(--control-min-height-sm) items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+						className={SMALL}
 						onClick={() => {
 							setTabs(initial);
 							setSelected(initial[0]?.id ?? null);
@@ -975,11 +960,7 @@ function Menus() {
 	];
 	const entries = entriesFor(dropdownTrigger);
 	const trigger = (name: string, ref?: React.Ref<HTMLButtonElement>) => (
-		<button
-			ref={ref}
-			type="button"
-			className="inline-flex min-h-(--control-min-height) items-center rounded-md border border-line-2 bg-ink-3 px-3 text-sm font-medium text-chalk hover:bg-ink-4"
-		>
+		<button ref={ref} type="button" className={growingButton()}>
 			{name}
 		</button>
 	);
@@ -1157,7 +1138,7 @@ const stopContent: ConfirmContent = {
 // A tab with unsaved edits is the one case with a third action: the choice has three outcomes and "Save and close" is neither
 // of the other two.
 const unsavedContentFor = (name: string, kind: ShownKind): ConfirmContent => ({
-	title: `Close ${name} without saving?`,
+	title: `Close ${name} with unsaved changes?`,
 	subject: { kind, name },
 	consequence: `${name} has edits you have not saved. Closing without saving loses them.`,
 	safeConsequence: "The tab stays open with your edits.",
@@ -1282,7 +1263,7 @@ function Dialogs() {
 				setAttempts(0);
 				setOpen(kind);
 			}}
-			className="inline-flex min-h-(--control-min-height) items-center rounded-md border border-line-2 bg-ink-3 px-3 text-sm font-medium text-chalk hover:bg-ink-4"
+			className={growingButton()}
 		>
 			{label}
 		</button>
@@ -1318,7 +1299,7 @@ function Dialogs() {
 					],
 				].map(([label, c]) => (
 					<div key={label as string} className="grid min-w-0 gap-1">
-						<div className="text-2xs text-quiet">{label as string}</div>
+						<div className="text-xs text-quiet">{label as string}</div>
 						<ConfirmPanel content={c as ConfirmContent} />
 					</div>
 				))}
@@ -1436,9 +1417,9 @@ function Rows() {
 		<Section title="List row">
 			<div className="grid gap-3 sm:grid-cols-2">
 				<div className="grid gap-1">
-					<div className="text-2xs text-quiet">
-						The four cases: neither, selected (the wash and the full-height
-						bar), in view (the words "in view", nothing else), and both.
+					<div className="text-xs text-quiet">
+						The four cases: neither, selected (the wash and heavier words), in
+						view (the same with the words "in view" after the name), and both.
 					</div>
 					<div className="grid gap-1 rounded-md border border-line bg-ink-2 py-1">
 						<ListRows label="Neither selected nor in view">
@@ -1470,7 +1451,30 @@ function Rows() {
 							/>
 						</ListRows>
 					</div>
-					<div className="text-2xs text-quiet">
+					<div className="grid gap-1">
+						<div className="text-xs text-quiet">
+							Where several can be selected, each selected one has a check
+						</div>
+						<div className="rounded-md border border-line bg-ink-2 py-1">
+							<ListRows label="Several at once" multiselectable>
+								<ListRow
+									id="many-a"
+									name="alpha.csv"
+									kind="dataset"
+									meta="v1"
+									selected
+								/>
+								<ListRow id="many-b" name="beta.csv" kind="dataset" selected />
+								<ListRow
+									id="many-c"
+									name="gamma.csv"
+									kind="dataset"
+									meta="v3"
+								/>
+							</ListRows>
+						</div>
+					</div>
+					<div className="text-xs text-quiet">
 						A change nobody has looked at has the mark before the name and one
 						word after it ("changed", "new", "opened"); the row in view has
 						neither, because it is being looked at. A badge says "Agent 1 points
@@ -1495,7 +1499,7 @@ function Rows() {
 							emptyAction={
 								<button
 									type="button"
-									className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+									className={`${SMALL} w-fit`}
 									onClick={() => setRows(rowSpecs)}
 								>
 									Show the files
@@ -1519,7 +1523,7 @@ function Rows() {
 					</div>
 					<Said text={said} ref={explorerSaid} />
 					<div className="grid gap-1">
-						<div className="text-2xs text-quiet">
+						<div className="text-xs text-quiet">
 							A count after the name: a count of 0 is a count, drawn and named
 						</div>
 						<div className="rounded-md border border-line bg-ink-2 py-1">
@@ -1540,7 +1544,7 @@ function Rows() {
 						</div>
 					</div>
 					<div className="grid gap-1">
-						<div className="text-2xs text-quiet">
+						<div className="text-xs text-quiet">
 							The same resources in a second list (History): each row has its
 							own id on the page
 						</div>
@@ -1563,7 +1567,7 @@ function Rows() {
 					</div>
 					<button
 						type="button"
-						className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+						className={`${SMALL} w-fit`}
 						onClick={() =>
 							// The host removes a row without anybody having asked here, as when a file is deleted outside Studio.
 							window.setTimeout(() => {
@@ -1603,16 +1607,16 @@ function Rows() {
 				</div>
 				<div className="grid content-start gap-3">
 					<div className="grid gap-1">
-						<div className="text-2xs text-quiet">Loading</div>
+						<div className="text-xs text-quiet">Loading</div>
 						<LoadsAgain>
 							<ListRows label="Loading list" status="loading" />
-							<p data-slot="after" className="pt-1 text-2xs text-quiet">
+							<p data-slot="after" className="pt-1 text-xs text-quiet">
 								Under the list
 							</p>
 						</LoadsAgain>
 					</div>
 					<div className="grid gap-1">
-						<div className="text-2xs text-quiet">Empty</div>
+						<div className="text-xs text-quiet">Empty</div>
 						<ListRows
 							label="Empty list"
 							status="empty"
@@ -1620,7 +1624,7 @@ function Rows() {
 						/>
 					</div>
 					<div className="grid gap-1">
-						<div className="text-2xs text-quiet">Error</div>
+						<div className="text-xs text-quiet">Error</div>
 						<ListRows
 							label="List that failed"
 							status="error"
@@ -1667,6 +1671,7 @@ function Panel({ theme }: { theme: Theme }) {
 					<Menus />
 					<Dialogs />
 					<Rows />
+					<AgentParts />
 				</PortalContainerContext>
 			)}
 		</section>
@@ -1678,34 +1683,36 @@ export function ComponentGallery() {
 		readThemePreference(),
 	);
 	return (
-		<div className="mx-auto grid max-w-[1400px] gap-6 px-4 py-8">
-			<header className="flex flex-wrap items-end justify-between gap-4">
-				<div className="grid gap-1">
-					<span className="eyebrow">Development</span>
-					<h1 className="title-page">Components</h1>
-					<p className="text-sm text-quiet">
-						docs/design/design-system.md, section 6. Each panel sets its own
-						theme; the page's theme follows this switch.
-					</p>
+		<TooltipProvider delayDuration={300}>
+			<div className="mx-auto grid max-w-[1400px] gap-6 px-4 py-8">
+				<header className="flex flex-wrap items-end justify-between gap-4">
+					<div className="grid gap-1">
+						<span className="eyebrow">Development</span>
+						<h1 className="title-page">Components</h1>
+						<p className="text-sm text-quiet">
+							docs/design/design-system.md, section 6. Each panel sets its own
+							theme; the page's theme follows this switch.
+						</p>
+					</div>
+					<SegmentedControl
+						aria-label="Page theme"
+						value={preference}
+						onValueChange={(v) => {
+							setPreference(v);
+							setThemePreference(v);
+						}}
+						items={[
+							{ value: "system", label: "System" },
+							{ value: "dark", label: "Dark" },
+							{ value: "light", label: "Light" },
+						]}
+					/>
+				</header>
+				<div className="grid gap-6 lg:grid-cols-2">
+					<Panel theme="dark" />
+					<Panel theme="light" />
 				</div>
-				<SegmentedControl
-					aria-label="Page theme"
-					value={preference}
-					onValueChange={(v) => {
-						setPreference(v);
-						setThemePreference(v);
-					}}
-					items={[
-						{ value: "system", label: "System" },
-						{ value: "dark", label: "Dark" },
-						{ value: "light", label: "Light" },
-					]}
-				/>
-			</header>
-			<div className="grid gap-6 lg:grid-cols-2">
-				<Panel theme="dark" />
-				<Panel theme="light" />
 			</div>
-		</div>
+		</TooltipProvider>
 	);
 }

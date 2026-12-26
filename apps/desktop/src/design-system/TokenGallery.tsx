@@ -20,15 +20,20 @@ const names = [
 	"--ink-2",
 	"--ink-3",
 	"--ink-4",
+	"--comp",
+	"--chip",
+	"--bubble",
 	"--chalk",
+	"--word-2",
 	"--quiet",
 	"--line",
 	"--line-2",
 	"--outline",
+	"--action",
+	"--action-hover",
+	"--action-press",
+	"--on-action",
 	"--accent",
-	"--accent-hover",
-	"--accent-press",
-	"--on-accent",
 	"--accent-2",
 	"--select",
 	"--select-wash",
@@ -46,9 +51,19 @@ const names = [
 	...[1, 2, 3, 4].map((n) => `--div-pos-${n}`),
 ];
 
-const grounds = ["--ink", "--ink-2", "--ink-3", "--ink-4"];
+const grounds = [
+	"--ink",
+	"--ink-2",
+	"--ink-3",
+	"--ink-4",
+	"--select-wash",
+	"--comp",
+	"--chip",
+	"--bubble",
+];
 const words = [
 	"--chalk",
+	"--word-2",
 	"--quiet",
 	"--accent-2",
 	"--success",
@@ -89,7 +104,7 @@ function Swatch({
 					</span>
 				)}
 			</div>
-			<div className="text-2xs leading-tight text-quiet">
+			<div className="text-xs leading-tight text-quiet">
 				<div className="text-chalk">{name.slice(2)}</div>
 				<div className="font-mono">{rgb ? toHex(rgb) : ""}</div>
 			</div>
@@ -167,13 +182,22 @@ function Panel({ theme }: { theme: Theme }) {
 						Focus ring {ratio("--ring", "--ink-2").toFixed(1)}
 					</span>
 					<span
-						className="inline-flex h-8 items-center px-3 text-sm"
-						style={{
-							background: "var(--select-wash)",
-							boxShadow: "inset 2px 0 0 var(--select)",
-						}}
+						className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium"
+						style={{ background: "var(--select-wash)" }}
 					>
 						Selected row
+					</span>
+					<span
+						className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium"
+						style={{
+							background: "var(--select-wash)",
+							boxShadow: "inset 0 0 0 1px var(--outline)",
+						}}
+					>
+						On
+					</span>
+					<span className="inline-flex h-8 items-center rounded-md px-3 text-sm text-quiet">
+						Off
 					</span>
 					<span
 						className="inline-flex h-8 items-center gap-1.5 px-3 text-sm"
@@ -185,22 +209,34 @@ function Panel({ theme }: { theme: Theme }) {
 				<div className="flex flex-wrap items-center gap-3">
 					{(
 						[
-							["Primary", "--accent"],
-							["Hovered", "--accent-hover"],
-							["Pressed", "--accent-press"],
+							["Primary", "--action"],
+							["Hovered", "--action-hover"],
+							["Pressed", "--action-press"],
 						] as const
 					).map(([label, bg]) => (
 						<span
 							key={bg}
 							className="inline-flex h-8 items-center rounded-md px-3 text-sm font-medium"
-							style={{ background: `var(${bg})`, color: "var(--on-accent)" }}
+							style={{ background: `var(${bg})`, color: "var(--on-action)" }}
 						>
-							{label} {ratio("--on-accent", bg).toFixed(1)}
+							{label} {ratio("--on-action", bg).toFixed(1)}
 						</span>
 					))}
 					<span
-						className="inline-flex h-8 items-center rounded-md border border-line-2 bg-ink-2 px-3 text-sm"
-						style={{ boxShadow: "var(--shadow-pop)" }}
+						className="inline-flex h-8 items-center rounded-md px-3 text-sm"
+						style={{
+							background: "var(--comp)",
+							boxShadow: "var(--shadow-card)",
+						}}
+					>
+						Card
+					</span>
+					<span
+						className="inline-flex h-8 items-center rounded-md px-3 text-sm"
+						style={{
+							background: "var(--comp)",
+							boxShadow: "var(--shadow-pop)",
+						}}
 					>
 						Popover
 					</span>

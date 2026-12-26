@@ -251,6 +251,19 @@ Every release is unsigned while `signed_release` is `false`. The table says what
 | Windows | SmartScreen shows **Windows protected your PC** for the downloaded setup program. | Choose **More info → Run anyway**. The per-user installer needs no administrator rights. |
 | Linux | No prompt. A DEB installed from a file is not checked against a repository key. | Install with `sudo apt install ./<package>.deb`. Publishing an apt repository needs a signing key of its own. |
 
+## The window
+
+`src-tauri/tauri.conf.json` opens the window at 1360 × 860 and lets it shrink to 640 × 512, never larger than the screen has room for (`preventOverflow`). On macOS the window has no title bar of its own: the title row of the page is at its top edge, and the system draws its three buttons over it (`titleBarStyle`, `hiddenTitle`, `trafficLightPosition`). On Windows and Linux the system draws its own title bar above the page.
+
+**Why the page may drag the window.** The capability `workspace` allows `core:window:allow-start-dragging` beside Tauri's defaults. Without a title bar the title row has to move the window, and Tauri moves it for an element that carries `data-tauri-drag-region`, but only with this permission. It allows a drag and nothing else: the page cannot move, size or close the window by itself. The title row of version 2.0 carries the attribute on macOS alone (`movesWindow` in `src/workspace/context.tsx`). Version 1's top bar and the head of its sidebar carry it on every system. They did so before the permission was given, so with it they move the window too, on Windows and Linux as well, where the system's own title bar already does.
+
+### What the window does not do yet
+
+- **It does not zoom.** `Mod+=`, `Mod+-` and `Mod+0` do nothing: Tauri's own zoom keys are off (`zoomHotkeysEnabled`, as by default), and Studio's zoom (design system, section 8) is still to be built. Until then larger text needs the system's display settings.
+- **A double click on the title row always zooms.** macOS has a setting for what a double click on a title bar does (System Settings, Desktop & Dock), and Studio does not read it.
+- **The place of the three buttons does not follow the SDK.** Where `trafficLightPosition` puts them depends on the macOS SDK that Studio is built with. The value is set for the present one, that of GitHub's macOS 15 machines: there the middle of the buttons is the middle of the 44 px row. An app built with the macOS 27 SDK has them 4 px higher and further apart, 16 to 76 px from the left and not 16 to 70 (measured on macOS 26). A build with a later SDK has to be looked at once.
+- **A window that is not in front cannot be moved in one go.** The first press on its title row only brings it forward (a limit of Tauri), and the next one moves it.
+
 ## Not yet covered
 
 macOS Intel, Windows on Arm, Windows client editions, other Linux distributions and GPU execution need separate release validation. The provider setup needs uv and an internet connection; only later use is offline.

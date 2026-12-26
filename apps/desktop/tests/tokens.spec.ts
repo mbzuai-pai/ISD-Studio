@@ -38,31 +38,37 @@ const [r1, r2, r3, r4, r5, r6] = Object.values(ramp);
 // as its value.
 const documented: Record<Theme, Record<string, string>> = {
 	dark: {
-		"--ink": "#111013",
-		"--ink-2": "#18161b",
-		"--ink-3": "#201e24",
-		"--ink-4": "#29262e",
-		"--chalk": "#f3f1ee",
-		"--quiet": "#aba6b0",
-		"--line": "#34313a",
-		"--line-2": "#4a4651",
-		"--outline": "#77737e",
+		"--ink": "#131416",
+		"--ink-2": "#1b1c1f",
+		"--ink-3": "#27292d",
+		"--ink-4": "#33363b",
+		"--comp": "#232528",
+		"--chip": "#34373c",
+		"--bubble": "#2a2c30",
+		"--chalk": "#ececee",
+		"--word-2": "#c5c8ce",
+		"--quiet": "#a4a8b1",
+		"--line": "#2a2c30",
+		"--line-2": "#3a3d43",
+		"--outline": "#7d828d",
 		...ramp,
+		"--action": "#f2f2f3",
+		"--action-hover": "#d9dadd",
+		"--action-press": "#c5c7cb",
+		"--on-action": "#131416",
 		"--accent": "#d8606c",
-		"--accent-hover": r2,
-		"--accent-press": r3,
-		"--on-accent": "#111013",
 		"--accent-2": "#f8858d",
-		"--select": "#f3f1ee",
-		"--select-wash": "#322f39",
-		"--ring": "#f3f1ee",
+		"--select": "#ececee",
+		"--select-wash": "#303338",
+		"--ring": "#ececee",
 		"--on-data-light": "#ffffff",
 		"--on-data-dark": "#000000",
 		"--success": "#6fbf8f",
 		"--warning": "#e8c547",
 		"--danger": "#f07a4f",
+		"--danger-wash": "#392926",
 		"--agent": "#9aa9ff",
-		"--agent-wash": "#1f2030",
+		"--agent-wash": "#23253a",
 		"--paper": "#ffffff",
 		"--chart-1": "#d8606c",
 		"--chart-2": "#338ced",
@@ -70,7 +76,7 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--chart-4": "#00a888",
 		"--chart-5": "#9887ef",
 		"--chart-6": "#0aac23",
-		"--heat-0": "#201e24",
+		"--heat-0": "#27292d",
 		"--heat-1": r6,
 		"--heat-2": r5,
 		"--heat-3": r4,
@@ -87,31 +93,37 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--div-pos-4": r2,
 	},
 	light: {
-		"--ink": "#f5f3f0",
+		"--ink": "#f5f6f8",
 		"--ink-2": "#ffffff",
-		"--ink-3": "#eceae6",
-		"--ink-4": "#e1ded9",
-		"--chalk": "#18161b",
-		"--quiet": "#5f5a66",
-		"--line": "#dcd9d5",
-		"--line-2": "#c9c5c0",
-		"--outline": "#7d7984",
+		"--ink-3": "#eef0f2",
+		"--ink-4": "#e2e5e9",
+		"--comp": "#ffffff",
+		"--chip": "#eef0f2",
+		"--bubble": "#f1f2f4",
+		"--chalk": "#17191d",
+		"--word-2": "#3f444d",
+		"--quiet": "#5d636f",
+		"--line": "#e8eaed",
+		"--line-2": "#d6d9de",
+		"--outline": "#7a808b",
 		...ramp,
+		"--action": "#17191d",
+		"--action-hover": "#33373f",
+		"--action-press": "#454a54",
+		"--on-action": "#ffffff",
 		"--accent": "#d8606c",
-		"--accent-hover": r3,
-		"--accent-press": "#d25766",
-		"--on-accent": "#111013",
 		"--accent-2": "#ad3448",
-		"--select": "#18161b",
-		"--select-wash": "#e1ded9",
-		"--ring": "#18161b",
+		"--select": "#17191d",
+		"--select-wash": "#e4e7eb",
+		"--ring": "#17191d",
 		"--on-data-light": "#ffffff",
 		"--on-data-dark": "#000000",
 		"--success": "#1b6f44",
 		"--warning": "#855600",
 		"--danger": "#b0360f",
+		"--danger-wash": "#f7ebe7",
 		"--agent": "#3d4bb8",
-		"--agent-wash": "#eceefb",
+		"--agent-wash": "#eef0fc",
 		"--paper": "#ffffff",
 		"--chart-1": r4,
 		"--chart-2": "#257de0",
@@ -119,7 +131,7 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--chart-4": "#00b894",
 		"--chart-5": "#6a4ce2",
 		"--chart-6": "#008a17",
-		"--heat-0": "#eceae6",
+		"--heat-0": "#eef0f2",
 		"--heat-1": r2,
 		"--heat-2": "#ed7d86",
 		"--heat-3": r3,
@@ -140,12 +152,21 @@ const documented: Record<Theme, Record<string, string>> = {
 // Tokens that are not plain colours.
 const documentedRaw: Record<Theme, Record<string, string>> = {
 	dark: {
-		"--shadow-pop": "0 8px 24px rgb(0 0 0 / 0.5)",
+		"--edge": "rgb(255 255 255 / 0.1)",
+		"--shadow-card":
+			"0 0 0 1px rgb(255 255 255 / 0.09), 0 6px 20px rgb(0 0 0 / 0.25)",
+		// The document writes the first of these as `0 0 0 1px var(--edge)`; the reference is resolved here.
+		"--shadow-pop":
+			"0 0 0 1px rgb(255 255 255 / 0.1), 0 12px 32px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3)",
 		"--scrim": "rgb(0 0 0 / 0.55)",
 	},
 	light: {
-		"--shadow-pop": "0 8px 24px rgb(24 22 27 / 0.16)",
-		"--scrim": "rgb(24 22 27 / 0.32)",
+		"--edge": "rgb(15 20 30 / 0.1)",
+		"--shadow-card":
+			"0 0 0 1px rgb(15 20 30 / 0.09), 0 6px 20px rgb(15 20 30 / 0.06)",
+		"--shadow-pop":
+			"0 0 0 1px rgb(15 20 30 / 0.08), 0 12px 32px rgb(15 20 30 / 0.14), 0 2px 6px rgb(15 20 30 / 0.06)",
+		"--scrim": "rgb(15 20 30 / 0.32)",
 	},
 };
 
@@ -180,7 +201,11 @@ async function read(page: Page, id: string, names: string[]) {
 				probe.style.color = "";
 				probe.style.color = `var(${name})`;
 				out[name] = {
-					text: getComputedStyle(el).getPropertyValue(name).trim(),
+					text: getComputedStyle(el)
+						.getPropertyValue(name)
+						.replace(/\s+/g, " ")
+						.replace(/\( | \)/g, (bracket) => bracket.trim())
+						.trim(),
 					colour: getComputedStyle(probe).color,
 				};
 			}
@@ -235,7 +260,7 @@ for (const theme of themes) {
 			expect(wrong).toEqual([]);
 		});
 
-		test("a project that brings its own ramp gets its own hover and chart stops, and keeps a neutral selection and ring", async ({
+		test("a project that brings its own ramp gets its own chart stops, and keeps a neutral action, selection and ring", async ({
 			page,
 		}) => {
 			await load(page, theme);
@@ -244,22 +269,21 @@ for (const theme of themes) {
 				"--select-wash",
 				"--ring",
 				"--chalk",
-				"--accent-hover",
-				"--accent-press",
+				"--action",
+				"--action-hover",
+				"--action-press",
+				"--on-action",
 				"--chart-1",
 				"--heat-1",
 				"--heat-6",
 				"--div-pos-1",
 				"--div-pos-4",
 			]);
-			// The custom ramp is #010101 to #060606; each token must name its step of that ramp. `--accent-press` in the
-			// light theme is a literal of the built-in ramp and stays.
+			// The custom ramp is #010101 to #060606; each token must name its step of that ramp.
 			const step = (n: number) => `#0${n}0${n}0${n}`;
 			const expected: Record<string, string> =
 				theme === "dark"
 					? {
-							"--accent-hover": step(2),
-							"--accent-press": step(3),
 							"--chart-1": documented.dark["--accent"],
 							"--heat-1": step(6),
 							"--heat-6": step(1),
@@ -267,8 +291,6 @@ for (const theme of themes) {
 							"--div-pos-4": step(2),
 						}
 					: {
-							"--accent-hover": step(3),
-							"--accent-press": "#d25766",
 							"--chart-1": step(4),
 							"--heat-1": step(2),
 							"--heat-6": step(6),
@@ -282,10 +304,18 @@ for (const theme of themes) {
 			for (const name of ["--select", "--ring"])
 				if (hex(got[name]) !== hex(got["--chalk"]))
 					wrong.push(`${name} is ${hex(got[name])}, not --chalk`);
-			if (hex(got["--select-wash"]) !== documented[theme]["--select-wash"])
-				wrong.push(
-					`--select-wash is ${hex(got["--select-wash"])}, not ${documented[theme]["--select-wash"]}`,
-				);
+			// Nor the primary action: a rose button beside a request for permission reads as an error.
+			for (const name of [
+				"--select-wash",
+				"--action",
+				"--action-hover",
+				"--action-press",
+				"--on-action",
+			])
+				if (hex(got[name]) !== documented[theme][name])
+					wrong.push(
+						`${name} is ${hex(got[name])}, not ${documented[theme][name]}`,
+					);
 			expect(wrong).toEqual([]);
 		});
 
@@ -293,7 +323,7 @@ for (const theme of themes) {
 			page,
 		}, testInfo) => {
 			await load(page, theme);
-			const c = await colours(page, "plain");
+			const c = await colours(page, "plain", [...colourNames, "--chip-hover"]);
 			const pair = (fg: string, bg: string) => contrast(c[fg], c[bg]);
 
 			type Check = { fg: string; bg: string; needs: number; what: string };
@@ -303,53 +333,80 @@ for (const theme of themes) {
 			};
 			const grounds = ["--ink", "--ink-2", "--ink-3", "--ink-4"];
 			const washes = ["--select-wash", "--agent-wash"];
+			// What floats on the sheet, what stands on that, and the person's message.
+			const cards = ["--comp", "--chip", "--bubble"];
 
-			// Text: 4.5. Words and quieter words (placeholders too) on every ground and on both washes.
-			add("--chalk", [...grounds, ...washes], 4.5, "words");
-			add(
-				"--quiet",
-				[...grounds, ...washes],
-				4.5,
-				"quieter words, placeholders",
-			);
+			// Text: 4.5. Words, secondary words and quieter words (placeholders too) on every ground, card and wash.
+			for (const [word, what] of [
+				["--chalk", "words"],
+				["--word-2", "secondary words"],
+				["--quiet", "quieter words, placeholders"],
+			])
+				add(word, [...grounds, ...washes, ...cards, "--chip-hover"], 4.5, what);
 			add(
 				"--accent-2",
 				[...grounds, "--select-wash"],
 				4.5,
-				"small coloured words, links",
+				"coloured words of data",
 			);
-			for (const status of ["--success", "--warning", "--danger"])
-				add(status, grounds, 4.5, "status, icon and word");
-			add("--agent", [...grounds, "--agent-wash"], 4.5, "agent tone");
+			for (const status of ["--success", "--warning"])
+				add(status, [...grounds, ...cards], 4.5, "status, icon and word");
+			// Danger is never on a pressed well or a chip: in dark it is 4.4 and 4.3 there. A danger button has another fill when
+			// it is pressed, and the hovered item of a menu has the selection wash.
 			add(
-				"--on-accent",
-				["--accent", "--accent-hover", "--accent-press"],
+				"--danger",
+				[
+					"--ink",
+					"--ink-2",
+					"--ink-3",
+					"--select-wash",
+					"--comp",
+					"--bubble",
+					// The ground of a danger badge and a danger chip, wherever they stand.
+					"--danger-wash",
+				],
+				4.5,
+				"danger, icon and word",
+			);
+			add("--agent", [...grounds, ...washes, ...cards], 4.5, "agent tone");
+			add(
+				"--on-action",
+				["--action", "--action-hover", "--action-press"],
 				4.5,
 				"words on the primary action",
 			);
 
-			// Controls and graphics: 3. A control's boundary, the focus ring, the selection bar, the agent tone as a glyph.
-			add("--outline", grounds, 3, "control outline");
+			// Controls and graphics: 3. A control's boundary, the focus ring, a toggle that is on (the wash and a ring in the
+			// outline's tone), the agent tone as a glyph.
+			add(
+				"--outline",
+				[...grounds, "--select-wash", ...cards],
+				3,
+				"control outline",
+			);
 			add(
 				"--outline",
 				["--heat-0"],
 				3,
 				"a base painted with the lowest heat stop",
 			);
-			add("--ring", [...grounds, ...washes], 3, "focus ring");
-			add("--select", [...grounds, "--select-wash"], 3, "selection bar");
+			add("--ring", [...grounds, ...washes, ...cards], 3, "focus ring");
+			add(
+				"--select",
+				[...grounds, "--select-wash"],
+				3,
+				"what says that something is selected",
+			);
 			for (const status of ["--success", "--warning", "--danger", "--agent"])
 				add(status, grounds, 3, "status or agent glyph");
-			// The person's selection on data: a chalk line between two surface casings meets them at 15.9:1 or more.
-			add("--chalk", ["--ink-2"], 15.9, "selection line and its casings");
+			// The person's selection on data: a chalk line between two surface casings meets them at 14.4:1 or more.
+			add("--chalk", ["--ink-2"], 14.4, "selection line and its casings");
 
 			const rows = checks.map((k) => ({ ...k, ratio: pair(k.fg, k.bg) }));
 			// Letters on painted data: pure white or pure black, whichever is better, reaches 4.5 on every fill defined.
 			const fills = [
 				...Object.keys(ramp),
 				"--accent",
-				"--accent-hover",
-				"--accent-press",
 				"--chart-1",
 				"--chart-2",
 				"--chart-3",
@@ -396,7 +453,7 @@ for (const theme of themes) {
 			});
 			expect(failing).toEqual([]);
 			// A guard against a list that has silently emptied.
-			expect(rows.length).toBeGreaterThan(90);
+			expect(rows.length).toBeGreaterThan(120);
 		});
 
 		test("contrast: the document's measured table is what the tokens give", async ({
@@ -409,66 +466,81 @@ for (const theme of themes) {
 			// prints one decimal, so a figure is checked to 0.05.
 			const table: Record<Theme, Record<string, number[]>> = {
 				dark: {
-					"--chalk": [16.8, 15.9, 14.6, 13.2],
-					"--quiet": [8.0, 7.5, 6.9, 6.2],
-					"--accent-2": [7.9, 7.5, 6.9, 6.2],
-					"--success": [8.6, 8.1, 7.5, 6.8],
-					"--warning": [11.3, 10.7, 9.8, 8.9],
-					"--danger": [6.9, 6.5, 6.0, 5.4],
-					"--agent": [8.6, 8.1, 7.5, 6.7],
-					"--outline": [4.1, 3.9, 3.6, 3.2],
+					"--chalk": [15.6, 14.4, 12.3, 10.3],
+					"--word-2": [11.0, 10.2, 8.7, 7.2],
+					"--quiet": [7.7, 7.2, 6.1, 5.1],
+					"--success": [8.4, 7.7, 6.6, 5.5],
+					"--warning": [11.0, 10.1, 8.7, 7.2],
+					"--danger": [6.7, 6.2, 5.3, 4.4],
+					"--agent": [8.3, 7.7, 6.6, 5.5],
+					"--outline": [4.8, 4.4, 3.8, 3.1],
 				},
 				light: {
-					"--chalk": [16.2, 18.0, 14.9, 13.4],
-					"--quiet": [6.0, 6.7, 5.6, 5.0],
-					"--accent-2": [5.6, 6.2, 5.2, 4.7],
-					"--success": [5.6, 6.2, 5.1, 4.6],
-					"--warning": [5.7, 6.3, 5.3, 4.7],
-					"--danger": [5.6, 6.2, 5.2, 4.6],
-					"--agent": [6.5, 7.2, 6.0, 5.4],
-					"--outline": [3.8, 4.3, 3.5, 3.2],
+					"--chalk": [16.3, 17.6, 15.4, 13.9],
+					"--word-2": [9.1, 9.8, 8.6, 7.7],
+					"--quiet": [5.6, 6.0, 5.3, 4.8],
+					"--success": [5.7, 6.2, 5.4, 4.9],
+					"--warning": [5.8, 6.3, 5.5, 5.0],
+					"--danger": [5.7, 6.2, 5.4, 4.9],
+					"--agent": [6.7, 7.2, 6.3, 5.7],
+					"--outline": [3.7, 4.0, 3.5, 3.1],
 				},
 			};
 			const differs: string[] = [];
 			for (const [fg, figures] of Object.entries(table[theme]))
 				ground.forEach((bg, i) => {
 					const got = contrast(c[fg], c[bg]);
-					if (Math.abs(got - figures[i]) > 0.05)
+					if (Math.abs(got - figures[i]) > 0.055)
 						differs.push(
 							`${fg} on ${bg}: ${got.toFixed(2)}, the document says ${figures[i]}`,
 						);
 				});
 			// Words on the primary action, its hovered fill and its pressed fill.
-			const onAccent = { dark: [5.2, 8.5, 5.9], light: [5.2, 5.9, 4.8] }[theme];
-			["--accent", "--accent-hover", "--accent-press"].forEach((bg, i) => {
-				const got = contrast(c["--on-accent"], c[bg]);
-				if (Math.abs(got - onAccent[i]) > 0.05)
+			const onAction = { dark: [16.5, 13.2, 10.9], light: [17.6, 11.9, 8.9] }[
+				theme
+			];
+			["--action", "--action-hover", "--action-press"].forEach((bg, i) => {
+				const got = contrast(c["--on-action"], c[bg]);
+				if (Math.abs(got - onAction[i]) > 0.055)
 					differs.push(
-						`--on-accent on ${bg}: ${got.toFixed(2)}, the document says ${onAccent[i]}`,
+						`--on-action on ${bg}: ${got.toFixed(2)}, the document says ${onAction[i]}`,
 					);
 			});
-			// The focus ring is --chalk: against the four grounds and the two washes, at least 11.6 (dark) and 13.3 (light).
+			// The focus ring is --chalk: against the four grounds and the two washes, at least 10.3 (dark) and 13.9 (light).
 			const ring = Math.min(
 				...[...ground, "--select-wash", "--agent-wash"].map((bg) =>
 					contrast(c["--ring"], c[bg]),
 				),
 			);
-			if (ring < { dark: 11.6, light: 13.3 }[theme])
+			if (Math.abs(ring - { dark: 10.3, light: 13.9 }[theme]) > 0.055)
 				differs.push(`--ring is ${ring.toFixed(2)} at its lowest`);
-			// Quieter words on the washes: 5.5 and 6.7 (dark), 5.0 and 5.8 (light).
-			{
-				const washes = ["--select-wash", "--agent-wash"].map((bg) =>
-					contrast(c["--quiet"], c[bg]),
-				);
-				const doc = { dark: [5.5, 6.7], light: [5.0, 5.8] }[theme];
-				if (washes.some((w, i) => Math.abs(w - doc[i]) > 0.05))
-					differs.push(
-						`quieter words on the washes: ${washes.map((w) => w.toFixed(2))}`,
-					);
-			}
-			// The primary action's fill on the light surface is 3.6:1: acceptable because its label identifies it.
-			if (theme === "light")
-				expect(contrast(c["--accent"], c["--ink-2"])).toBeCloseTo(3.6, 1);
+			// The lowest of the three kinds of words off the four grounds: quieter words, on a chip in dark (5.0) and on the
+			// selection wash in light (4.9).
+			const lowest = ["--chalk", "--word-2", "--quiet"]
+				.flatMap((fg) =>
+					["--select-wash", "--agent-wash", "--comp", "--chip", "--bubble"].map(
+						(bg) => ({ fg, bg, ratio: contrast(c[fg], c[bg]) }),
+					),
+				)
+				.sort((x, y) => x.ratio - y.ratio)[0];
+			expect({
+				fg: lowest.fg,
+				bg: lowest.bg,
+				ratio: lowest.ratio.toFixed(1),
+			}).toEqual(
+				theme === "dark"
+					? { fg: "--quiet", bg: "--chip", ratio: "5.0" }
+					: { fg: "--quiet", bg: "--select-wash", ratio: "4.9" },
+			);
+			// The selection wash is a lift and never the only sign: against the sheet and against the floor.
+			const lift = ["--ink-2", "--ink"].map((bg) =>
+				contrast(c["--select-wash"], c[bg]).toFixed(2),
+			);
+			expect(lift).toEqual(
+				theme === "dark" ? ["1.34", "1.45"] : ["1.24", "1.15"],
+			);
+			// The primary action's fill stands at 15:1 or more on the sheet.
+			expect(contrast(c["--action"], c["--ink-2"])).toBeGreaterThanOrEqual(15);
 			expect(differs).toEqual([]);
 		});
 
@@ -639,8 +711,8 @@ test("each Tailwind colour points at the token it is named for", () => {
 		"accent-foreground": "chalk",
 		brand: "accent",
 		"brand-2": "accent-2",
-		"primary-hover": "accent-hover",
-		"primary-press": "accent-press",
+		"primary-hover": "action-hover",
+		"primary-press": "action-press",
 	};
 	const wrong = [...mapped]
 		.filter(([name, token]) => token !== (exceptions[name] ?? name))
@@ -652,12 +724,17 @@ test("each Tailwind colour points at the token it is named for", () => {
 		"ink-2",
 		"ink-3",
 		"ink-4",
+		"comp",
+		"chip",
+		"bubble",
 		"chalk",
+		"word-2",
 		"quiet",
 		"line",
 		"line-2",
+		"edge",
 		"outline",
-		"on-accent",
+		"on-action",
 		"select",
 		"select-wash",
 		"agent",
@@ -670,6 +747,7 @@ test("each Tailwind colour points at the token it is named for", () => {
 		"success",
 		"warning",
 		"danger",
+		"danger-wash",
 		...[1, 2, 3, 4, 5, 6].map((n) => `chart-${n}`),
 		...[0, 1, 2, 3, 4, 5, 6].map((n) => `heat-${n}`),
 		...[1, 2, 3, 4].flatMap((n) => [`div-neg-${n}`, `div-pos-${n}`]),

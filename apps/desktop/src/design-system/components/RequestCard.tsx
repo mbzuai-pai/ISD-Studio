@@ -1,0 +1,988 @@
+// A request that waits for the person's decision (docs/design/workspace-interaction.md, section 4). The card floats on the panel
+// between the turns and the composer and says who asks, the exact command or change, what it needs beyond the session's limits,
+// where it runs, and the agent's reason as the agent's words. Its four answers are ordinary buttons of one size: none is the
+// primary one, none has focus when the card comes, and Escape answers nothing.
+//
+// It shows what the host gives it. It keeps five rules of its own, because each closes a way to answer by accident or unseen: the
+// heading takes focus and does nothing on Enter; an answer counts only from a second after the answers came into view, by when
+// its press began, and not where the press was for the request before (`answerGuard.ts`); nothing is allowed while a line of the command has never been shown (`LongText.tsx`);
+// a reason for a denial is asked for in the place of the answers; and characters that hide or turn round what is written are
+// drawn and not obeyed (`AgentText.tsx`), and a line of Studio's says so. What gives way in a low panel is decided by the panel
+// (`Conversation.tsx`): the answers never do.
+//
+// Under the answers there is one place for words, two rows high in every window. What "for this session" covers, what the answer
+// under the pointer does, and why a press did not count all stand there and nowhere else, so that none of them moves an answer.
+import {
+	ArrowDown,
+	ChevronLeft,
+	ChevronRight,
+	TriangleAlert,
+} from "lucide-react";
+import {
+	type RefObject,
+	useCallback,
+	useContext,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
+import { flushSync } from "react-dom";
+import { growingButton } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
+import { Tooltip } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { byPointer } from "../navigation-key";
+import { formatShortcut, REQUEST_KEY } from "../shortcuts";
+import {
+	AgentCommand,
+	AgentText,
+	HANGS,
+	hang,
+	hiddenIn,
+	inOneParagraph,
+} from "./AgentText";
+import {
+	comesAfterAnAnswer,
+	type NoAnswer,
+	useAnswerGuard,
+} from "./answerGuard";
+import { type CommandHandle, CommandText, ReasonText, small } from "./LongText";
+import { closeOpenPeek } from "./PeekCard";
+import {
+	AIR,
+	FOOT_ROW,
+	footOf,
+	goesOnBelow,
+	inCommandsRow,
+	PanelFit,
+} from "./panelFit";
+
+export type RequestAnswer = "once" | "session" | "deny" | "stop";
+
+/** The answers in their one order, the words for them, and what each does to the turn. */
+const ANSWERS: readonly {
+	answer: RequestAnswer;
+	label: string;
+	does?: string;
+}[] = [
+	{
+		answer: "once",
+		label: "Allow once",
+		does: "The agent does this once and goes on.",
+	},
+	// What it does is what it covers: the host says it (`scope`).
+	{ answer: "session", label: "Allow for this session" },
+	{
+		answer: "deny",
+		label: "Deny…",
+		does: "The agent goes on without it. You can say why.",
+	},
+	{
+		answer: "stop",
+		label: "Deny and stop",
+		does: "Stops the agent. What it did so far stays.",
+	},
+];
+/** Where the reason goes when the turn is stopped and cannot take it. */
+const REASON_GOES = {
+	box: "Your reason comes back to the message box.",
+	record: "Your reason stays on the record.",
+} as const;
+
+export type RequestCardProps = {
+	/** The request's own id. With a new one the card starts anew, and with the same one too where something else is asked. */
+	id: string;
+	/** Who asks for what: "Agent (Codex) asks to run a command". */
+	title: string;
+	/** It takes the place of one that was just answered: another one, or the same command once more. */
+	after?: "next" | "again";
+	/** Where several wait: this one's place among them, and the way to the others. */
+	place?: {
+		at: number;
+		of: number;
+		onPrevious: () => void;
+		onNext: () => void;
+	};
+	/** The exact command, path or address, in monospace. */
+	subject?: string;
+	/** What the subject is, for assistive technology and in "Not allowed yet": "Command". */
+	subjectName?: string;
+	/** A change to a file, in place of a command: its path, and the difference with a sign before each line that goes or comes. */
+	change?: { path: string; difference: string };
+	/** "Needs", then "Runs in": what the runtime reported, and nothing that Studio guessed. `full` is the whole of a short form. */
+	facts: readonly { name: string; value: string; full?: string }[];
+	/** The agent's reason, in its own words, where the runtime gives one. */
+	reason?: string;
+	/** What the person said to the same command before: "You denied this at 22:58: no network today". */
+	earlier?: string;
+	/** What "Allow for this session" covers, and until when; and shorter forms of the same, for a panel in which it has over two rows. */
+	scope?: readonly [string, ...string[]];
+	/** An answer that this request does not take, with the line that stands in its place. */
+	without?: Partial<Record<RequestAnswer, string>>;
+	/** `why` is the reason for a denial, if the person gave one. */
+	onAnswer: (answer: RequestAnswer, why?: string) => void;
+	/**
+	 * The reason as it is written. Only a denial takes it along. Whoever stops the turn has most likely written what they want to say
+	 * next, and a turn can also end by itself meanwhile: the host keeps it, so that it is never lost.
+	 */
+	onReason?: (written: string) => void;
+	/** Where the reason is after "Deny and stop": in the message box, if nothing stands there now, or else on the request's record. */
+	reasonGoes?: keyof typeof REASON_GOES;
+	className?: string;
+};
+
+export function RequestCard(props: RequestCardProps) {
+	/** The way to another request that was just pressed: the card that comes gives focus back to it. */
+	const way = useRef<Way | null>(null);
+	/** What was written as the reason for a denial, by request: Back and the way to another request leave it there. */
+	const written = useRef(new Map<string, string>());
+	const { id, subject, change, facts } = props;
+	// What has been in view, and since when the answers count, is known of this and of nothing else.
+	const asked = JSON.stringify([
+		id,
+		subject,
+		change?.path,
+		change?.difference,
+		facts.map(({ value, full }) => [value, full]),
+	]);
+	/** The request that stood here last. */
+	const before = useRef<{ id: string; asked: string } | null>(null);
+	/** Focus is in the card. React does not tell when what has it is taken away. */
+	const within = useRef(false);
+	const whole = useRef<HTMLElement>(null);
+	useLayoutEffect(() => {
+		// Another request is something that the host knows of, and it leads focus on. This one only the card can tell.
+		if (before.current?.id === id && before.current.asked !== asked) {
+			if (within.current)
+				whole.current
+					?.querySelector<HTMLElement>("[data-card-heading]")
+					?.focus({ preventScroll: true });
+		}
+		before.current = { id, asked };
+	}, [id, asked]);
+	return (
+		<Card
+			key={asked}
+			way={way}
+			written={written}
+			within={within}
+			whole={whole}
+			// Not where the person has brought it themselves.
+			replaces={
+				before.current !== null &&
+				before.current.asked !== asked &&
+				way.current === null
+			}
+			{...props}
+		/>
+	);
+}
+
+type Way = "previous" | "next";
+
+/** Why a press on an answer gave none. `n` tells one from the next with the same words. */
+type Refused = { n: number } & (
+	| { why: NoAnswer }
+	/** Of so many lines that had never been shown so many still are not. */
+	| {
+			why: "unseen";
+			lines: number;
+			left: number;
+			/** Something lies over some of them, and no more can be said of those that are left. */
+			covered: boolean;
+	  }
+);
+
+function Card({
+	id: request,
+	title,
+	after,
+	place,
+	subject,
+	subjectName = subject === undefined ? "Change" : "Command",
+	change,
+	facts,
+	reason,
+	earlier,
+	scope,
+	without = {},
+	onAnswer,
+	onReason,
+	reasonGoes,
+	way,
+	written,
+	within,
+	whole,
+	replaces,
+	className,
+}: RequestCardProps & {
+	way: RefObject<Way | null>;
+	written: RefObject<Map<string, string>>;
+	within: RefObject<boolean>;
+	whole: RefObject<HTMLElement | null>;
+	/** It took the place of another request. */
+	replaces: boolean;
+}) {
+	const id = useId();
+	const [denying, setDenying] = useState(false);
+	const [why, setWhy] = useState(() => written.current.get(request) ?? "");
+	const [reasonOpen, setReasonOpen] = useState(false);
+	/** The last press on an answer gave none. */
+	const [refused, setRefused] = useState<Refused | null>(null);
+	/** The answer that the pointer or focus went to last. When one of them goes, the other may still be on one. */
+	const [on, setOn] = useState<RequestAnswer | null>(null);
+	const by = useRef<{
+		pointer: RequestAnswer | null;
+		focus: RequestAnswer | null;
+	}>({ pointer: null, focus: null });
+	/** An answer was given: until the host takes the card away there is nothing to say of another press. */
+	const given = useRef(false);
+	const field = useRef<HTMLTextAreaElement>(null);
+	const denyButton = useRef<HTMLButtonElement>(null);
+	const ways = {
+		previous: useRef<HTMLButtonElement>(null),
+		next: useRef<HTMLButtonElement>(null),
+	};
+	const returning = useRef(false);
+	const group = useRef<HTMLDivElement>(null);
+	const body = useRef<HTMLDivElement>(null);
+	const { goesOn, below, inRow, toBelow } = useBelow(body);
+	const command = useRef<CommandHandle>(null);
+	/** The hand can still be on the request before: as it was when this one came. */
+	const [another] = useState(() => replaces || comesAfterAnAnswer());
+	const { live, ready, refuses, again, gave, held } = useAnswerGuard(group, {
+		another,
+		onView: () => {
+			command.current?.view();
+			// The person has scrolled to the end of it since.
+			if (
+				refused?.why === "unseen" &&
+				refused.left &&
+				command.current?.unseen() === 0
+			)
+				setRefused(null);
+		},
+	});
+	/** From its beginning again, where the person has not just been. What has been shown of the command stays shown. */
+	const toStart = useCallback(() => {
+		command.current?.toStart();
+		if (body.current) body.current.scrollTop = 0;
+	}, []);
+	useComesBack(body, toStart);
+	const refit = useContext(PanelFit);
+	const { previous, next } = ways;
+	useLayoutEffect(() => {
+		if (way.current) ({ previous, next })[way.current].current?.focus();
+		else closeOpenPeek();
+		way.current = null;
+	}, [way, previous, next]);
+	useLayoutEffect(() => {
+		if (denying) field.current?.focus();
+		else if (returning.current) denyButton.current?.focus();
+		// The form and the answers stand in each other's place: a second press there is a press on what came.
+		if (denying || returning.current) again();
+		returning.current = denying;
+	}, [denying, again]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: each of these changes how much room the card needs
+	useLayoutEffect(refit, [denying, why, refit]);
+
+	/** One press gives one answer: until the host has taken the card away, the others wait again. */
+	const give = (what: RequestAnswer, reason?: string) => {
+		given.current = true;
+		setRefused(null);
+		gave();
+		written.current.delete(request);
+		onAnswer(what, reason);
+	};
+	const answer = (what: RequestAnswer) => {
+		setRefused(null);
+		if (what === "deny") {
+			// The answers go, and with them what was on one.
+			by.current = { pointer: null, focus: null };
+			setOn(null);
+			return setDenying(true);
+		}
+		const lines = what === "stop" ? 0 : (command.current?.unseen() ?? 0);
+		if (lines === 0) return give(what);
+		// What was never shown is shown now, and nothing is allowed by this press. An open reason gives its room back first.
+		flushSync(() => setReasonOpen(false));
+		bringIn(
+			body.current,
+			body.current?.querySelector("[data-slot=request-command]"),
+		);
+		const { left, covered } = command.current?.showRest() ?? {
+			left: 0,
+			covered: false,
+		};
+		setRefused({ n: numbered(refused), why: "unseen", lines, left, covered });
+		again();
+	};
+	const none = (why: NoAnswer) => {
+		if (!given.current) setRefused((was) => ({ n: numbered(was), why }));
+	};
+	/** A press on an answer: it is given, or the person is told why not. */
+	const pressed = (what: () => void) => () => {
+		const why = refuses();
+		if (why) none(why);
+		else what();
+	};
+	const deny = () => give("deny", why.trim() || undefined);
+	const button = cn(
+		growingButton(),
+		"min-h-[34px] whitespace-normal px-2 py-[3px] text-center",
+		// Their edge tells them from the command's block and from each other: at rest it is all they have.
+		"bg-transparent shadow-[inset_0_0_0_1px_var(--outline)] hover:bg-fill",
+		"aria-disabled:bg-transparent aria-disabled:shadow-[inset_0_0_0_1px_var(--line-2)]",
+	);
+	const waits = !live || undefined;
+	/** A press on an answer leaves focus where it is, and with it the form of the composer that the answers stand on. */
+	const press = {
+		"aria-disabled": waits,
+		onMouseDown: (event: React.MouseEvent) => event.preventDefault(),
+		className: button,
+	};
+	const goes = (which: "pointer" | "focus", to: RequestAnswer | null) => {
+		by.current[which] = to;
+		setOn(to ?? by.current.pointer ?? by.current.focus);
+		if (to) setRefused(null);
+	};
+	/** What an answer does, and shorter forms of it. */
+	const doing = (what: RequestAnswer): readonly string[] => {
+		const all = ANSWERS.find(({ answer }) => answer === what)?.does;
+		if (!all) return scope ?? [];
+		if (what !== "stop" || !reasonGoes || !why.trim()) return [all];
+		const goes = REASON_GOES[reasonGoes];
+		return [`${all} ${goes}`, goes];
+	};
+	const does = (what: RequestAnswer) => doing(what)[0];
+	/** What stands in the one place for words now, and shorter forms of it. */
+	const words = denying
+		? [
+				"The agent goes on without it. What you write here goes with your answer.",
+			]
+		: on
+			? doing(on)
+			: scope;
+	const refusal = refused && refusedWords(refused, subjectName);
+	const hidden = hiddenIn(
+		subject ?? (change ? `${change.path}\n${change.difference}` : ""),
+	);
+
+	const further = below && (
+		<button
+			type="button"
+			data-parts-below
+			aria-label={`Further down: ${below}`}
+			onClick={toBelow}
+			className={cn(small, "min-w-0 shrink")}
+		>
+			<span className="truncate">{below}</span>
+			<ArrowDown aria-hidden className="size-3 shrink-0" />
+		</button>
+	);
+	return (
+		<section
+			ref={whole}
+			onFocus={() => {
+				within.current = true;
+			}}
+			onBlur={({ currentTarget, relatedTarget }) => {
+				within.current = currentTarget.contains(relatedTarget);
+			}}
+			aria-labelledby={`${id}-title`}
+			data-slot="request-card"
+			data-card
+			data-settling={waits}
+			className={cn(
+				"group/card floating relative flex min-h-0 flex-col rounded-2xl shadow-card",
+				className,
+			)}
+		>
+			{/* All but the answers. In a panel with no room left at all it scrolls, and the answers stay. */}
+			<div
+				ref={body}
+				data-card-body
+				className={cn(
+					"focus-inside flex min-h-0 flex-col overflow-y-auto overscroll-contain rounded-t-2xl",
+					// What focus goes to stands clear of the row over its foot.
+					further && !inRow && "scroll-pb-7",
+				)}
+			>
+				<div className="shrink-0 px-4 pt-3.5 pb-3 low:pt-2 low:pb-2">
+					{place && place.of > 1 && (
+						<div className="flex min-h-7 items-center justify-between text-sm text-quiet">
+							Request {place.at} of {place.of}
+							<span className="-mr-1.5 flex">
+								<Tooltip content="Previous request">
+									<button
+										type="button"
+										ref={ways.previous}
+										aria-label="Previous request"
+										onClick={() => {
+											way.current = "previous";
+											place.onPrevious();
+										}}
+										className={growingButton({
+											variant: "ghost",
+											size: "icon-sm",
+										})}
+									>
+										<ChevronLeft aria-hidden />
+									</button>
+								</Tooltip>
+								<Tooltip content="Next request">
+									<button
+										type="button"
+										ref={ways.next}
+										aria-label="Next request"
+										onClick={() => {
+											way.current = "next";
+											place.onNext();
+										}}
+										className={growingButton({
+											variant: "ghost",
+											size: "icon-sm",
+										})}
+									>
+										<ChevronRight aria-hidden />
+									</button>
+								</Tooltip>
+							</span>
+						</div>
+					)}
+					<div className="relative">
+						<h3
+							id={`${id}-title`}
+							tabIndex={-1}
+							// Every way to the card leads to its heading, and never to an answer.
+							data-agent-spot="request"
+							data-card-heading
+							onFocus={(event) => {
+								// A key has led here from elsewhere. A press on the heading is no way to it.
+								if (
+									!byPointer() &&
+									!event.currentTarget
+										.closest("[data-card]")
+										?.contains(event.relatedTarget)
+								)
+									toStart();
+							}}
+							className="text-base/[19px] font-semibold"
+						>
+							{after && (
+								// Its own quiet line: beside the title it would push that onto a second one. The name keeps both.
+								<span className="block text-xs/4 font-normal text-quiet">
+									{after === "again" ? "Asked again" : "Next request"}
+									<span className="sr-only">: </span>
+								</span>
+							)}
+							<span data-title>{title}</span>
+						</h3>
+						<KeyToHere />
+					</div>
+				</div>
+				{subject !== undefined && (
+					<CommandText
+						name={subjectName}
+						ref={command}
+						beside={inRow && further}
+					>
+						<AgentCommand>{subject}</AgentCommand>
+					</CommandText>
+				)}
+				{change && (
+					<CommandText
+						name={subjectName}
+						ref={command}
+						beside={inRow && further}
+					>
+						<Difference {...change} />
+					</CommandText>
+				)}
+				{hidden > 0 && (
+					// Studio's own words, right under what they are about.
+					<p
+						data-slot="hidden-characters"
+						data-part="Hidden characters"
+						className="mx-4 mt-2 flex shrink-0 gap-1.5 text-sm"
+					>
+						<TriangleAlert
+							aria-hidden
+							className="mt-0.5 size-4 shrink-0 text-warning forced-colors:text-[color:CanvasText]"
+						/>
+						{hidden === 1
+							? "Contains 1 hidden character, shown in a frame. It can make a command look like another one."
+							: `Contains ${hidden} hidden characters, shown in frames. They can make a command look like another one.`}
+					</p>
+				)}
+				{facts.length > 0 && (
+					<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[56px_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
+						{facts.map(({ name, value, full }) => (
+							<Fact
+								key={name}
+								name={name}
+								value={value}
+								full={full}
+								// Never on what stands above it; without a reason under it, not on an answer either.
+								side={reason ? "bottom" : "left"}
+							/>
+						))}
+					</dl>
+				)}
+				{reason && (
+					<ReasonText open={reasonOpen} onOpenChange={setReasonOpen}>
+						<AgentText prose>{inOneParagraph(reason)}</AgentText>
+					</ReasonText>
+				)}
+			</div>
+			{further && !inRow && (
+				<div className="relative z-1 h-0 shrink-0">
+					<div
+						data-slot="parts-below"
+						className="absolute inset-x-0 bottom-0 flex items-center justify-end bg-comp px-4"
+						style={{ height: FOOT_ROW }}
+					>
+						{further}
+					</div>
+				</div>
+			)}
+			<div
+				data-slot="request-answers"
+				data-goes-on={goesOn || undefined}
+				// A line that says that what stands above it goes on underneath.
+				className="shrink-0 px-4 pt-3.5 pb-3 data-goes-on:shadow-[0_-1px_0_var(--line)] low:pt-2 low:pb-2 forced-colors:data-goes-on:border-t in-data-tiny:py-1.5"
+			>
+				{earlier && !denying && (
+					<p className="mb-2 text-sm font-medium">
+						<AgentText prose>{earlier}</AgentText>
+					</p>
+				)}
+				{denying ? (
+					// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
+					<div
+						ref={group}
+						role="group"
+						aria-label="Deny"
+						className="grid grid-cols-2 gap-2"
+					>
+						<div className="col-span-2 flex flex-wrap items-start gap-x-2">
+							<label
+								htmlFor={`${id}-why`}
+								className="text-sm/[34px] text-quiet"
+							>
+								Why (optional)
+							</label>
+							<Why
+								id={`${id}-why`}
+								ref={field}
+								value={why}
+								onChange={(why) => {
+									setWhy(why);
+									written.current.set(request, why);
+									onReason?.(why);
+								}}
+								onEnter={() => {
+									// The key that opened the field, still down.
+									if (held()) return;
+									// A second press at once, with nothing written yet or with the denial on its way.
+									if ((given.current || !why.trim()) && !ready()) none("early");
+									else deny();
+								}}
+								onEscape={() => setDenying(false)}
+							/>
+						</div>
+						<button type="button" onClick={pressed(deny)} {...press}>
+							Deny
+						</button>
+						<button
+							type="button"
+							onClick={() => setDenying(false)}
+							className={button}
+						>
+							Back
+						</button>
+					</div>
+				) : (
+					// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
+					<div
+						ref={group}
+						role="group"
+						aria-label="Answers"
+						// More room between allowing and denying than between two that allow.
+						className="grid grid-cols-2 gap-x-2 gap-y-3.5 low:gap-y-2.5 in-data-tiny:gap-y-2"
+					>
+						{ANSWERS.map(({ answer: what, label }) => {
+							if (without[what])
+								return (
+									<p
+										key={what}
+										className="flex items-center px-1 text-xs text-quiet"
+									>
+										{without[what]}
+									</p>
+								);
+							return (
+								<button
+									key={what}
+									ref={what === "deny" ? denyButton : undefined}
+									type="button"
+									data-answer={what}
+									aria-describedby={does(what) ? `${id}-${what}` : undefined}
+									onClick={pressed(() => answer(what))}
+									// Not "enter": React does not tell that of an answer that comes under a pointer that rests.
+									onPointerOver={() => goes("pointer", what)}
+									onPointerOut={() => goes("pointer", null)}
+									onFocus={() => goes("focus", what)}
+									onBlur={() => goes("focus", null)}
+									{...press}
+								>
+									{label}
+								</button>
+							);
+						})}
+						{ANSWERS.map(({ answer: what }) => (
+							<span key={what} id={`${id}-${what}`} hidden>
+								{does(what)}
+							</span>
+						))}
+					</div>
+				)}
+				<p
+					data-slot="under-the-answers"
+					className={cn(
+						"mt-1.5 h-8 overflow-hidden text-xs/4 in-data-tiny:mt-1",
+						refusal ? "font-medium" : "text-quiet",
+					)}
+				>
+					{refusal ?? (words && <InTwoRows forms={words} />)}
+				</p>
+				<p role="status" className="sr-only">
+					{refusal && <span key={refused?.n}>{refusal}</span>}
+				</p>
+			</div>
+		</section>
+	);
+}
+
+/** The key that leads here, while focus is elsewhere. It has only what the heading leaves of its line, and goes when that is too little. */
+function KeyToHere() {
+	const key = useRef<HTMLElement>(null);
+	useLayoutEffect(() => {
+		const el = key.current;
+		const row = el?.parentElement;
+		if (!el || !row) return;
+		const look = () => {
+			const lines = row.querySelector("[data-title]")?.getClientRects() ?? [];
+			el.toggleAttribute(
+				"data-crowded",
+				lines.length !== 1 ||
+					// In a panel of 400 px "Ctrl+Shift+R" has room too with letters at their exact widths. A system that rounds each letter to
+					// whole pixels, as Linux can, needs about 10 px more.
+					lines[0].right + 6 > el.getBoundingClientRect().left,
+			);
+		};
+		look();
+		const observer = new ResizeObserver(look);
+		observer.observe(row);
+		return () => observer.disconnect();
+	});
+	return (
+		<Kbd
+			ref={key}
+			aria-hidden
+			data-slot="request-key"
+			// It takes no room of its own: the heading never moves for it.
+			className="absolute right-0 bottom-0 h-[19px] data-crowded:invisible group-focus-within/card:invisible"
+		>
+			{formatShortcut(REQUEST_KEY)}
+		</Kbd>
+	);
+}
+
+/** Runs when a part is drawn again that was not: the panel has come back. */
+function useComesBack(part: RefObject<HTMLElement | null>, then: () => void) {
+	useEffect(() => {
+		const el = part.current;
+		if (!el) return;
+		let away = false;
+		const observer = new ResizeObserver(() => {
+			const is = el.getClientRects().length === 0;
+			if (away && !is) then();
+			away = is;
+		});
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, [part, then]);
+}
+
+/** The parts of the card that do not stand whole above the row over its foot. */
+const partsBelow = (body: HTMLElement) => {
+	const fold = body.getBoundingClientRect().bottom - footOf(body);
+	return goesOnBelow(body)
+		? [...body.querySelectorAll<HTMLElement>("[data-part]")].filter(
+				(part) => part.getBoundingClientRect().bottom > fold + AIR + 1,
+			)
+		: [];
+};
+
+/** Whether the card goes on below what is in sight of it, with what, and the way there. */
+function useBelow(part: RefObject<HTMLElement | null>) {
+	const [goesOn, setGoesOn] = useState(false);
+	const [below, setBelow] = useState("");
+	const [inRow, setInRow] = useState(false);
+	/** The button had focus. It keeps that in its other place, and where it goes the text of the card has it. */
+	const had = useRef(false);
+	useLayoutEffect(() => {
+		const now = document.activeElement;
+		if (!had.current || (now && now !== document.body)) return;
+		had.current = false;
+		const button = part.current
+			?.closest("[data-card]")
+			?.querySelector<HTMLElement>("[data-parts-below]");
+		if (button) button.focus({ preventScroll: true });
+		else if (part.current) focusOnce(part.current);
+	});
+	useLayoutEffect(() => {
+		const el = part.current;
+		if (!el) return;
+		const look = () => {
+			had.current =
+				document.activeElement?.hasAttribute("data-parts-below") ?? false;
+			setGoesOn(goesOnBelow(el));
+			setInRow(inCommandsRow(el));
+			setBelow(
+				partsBelow(el)
+					.map(({ dataset }) => dataset.part)
+					.join(", "),
+			);
+		};
+		look();
+		el.addEventListener("scroll", look, { passive: true });
+		const observer = new ResizeObserver(look);
+		for (const one of [el, ...el.children]) observer.observe(one);
+		return () => {
+			el.removeEventListener("scroll", look);
+			observer.disconnect();
+		};
+	});
+	return {
+		goesOn,
+		/** Their names, or nothing. */
+		below,
+		/** They are named in the row of the command's own button. */
+		inRow,
+		/** The first of them comes to the upper edge, with the line that begins it. */
+		toBelow: () => {
+			const body = part.current;
+			const [first] = body ? partsBelow(body) : [];
+			if (!body || !first) return;
+			const before = first.previousElementSibling;
+			const begins = before?.hasAttribute("data-part-begins") ? before : first;
+			const way =
+				begins.getBoundingClientRect().top - body.getBoundingClientRect().top;
+			// One that begins there already goes on by what is in sight of it.
+			body.scrollBy({
+				top: way > 8 ? way - 4 : Math.max(18, body.clientHeight - 2 * FOOT_ROW),
+			});
+		},
+	};
+}
+
+/** Focus on something that is no stop of its own, until it goes on from there. */
+function focusOnce(el: HTMLElement) {
+	el.tabIndex = -1;
+	el.focus({ preventScroll: true });
+	el.addEventListener("blur", () => el.removeAttribute("tabindex"), {
+		once: true,
+	});
+}
+
+/** The first of the forms that two rows are enough for. */
+function InTwoRows({ forms }: { forms: readonly string[] }) {
+	const el = useRef<HTMLSpanElement>(null);
+	const [at, setAt] = useState(0);
+	useLayoutEffect(() => {
+		const all = el.current;
+		if (!all || forms.length < 2) return;
+		const look = () => {
+			const row = Number.parseFloat(getComputedStyle(all).lineHeight);
+			const fits = [
+				...all.querySelectorAll<HTMLElement>("[data-form]"),
+			].findIndex((form) => form.offsetHeight <= 2 * row + 1);
+			setAt(fits === -1 ? forms.length - 1 : fits);
+		};
+		look();
+		const observer = new ResizeObserver(look);
+		observer.observe(all);
+		return () => observer.disconnect();
+	}, [forms]);
+	return (
+		<span ref={el} className="relative block h-full overflow-clip">
+			{forms[Math.min(at, forms.length - 1)]}
+			{forms.length > 1 &&
+				forms.map((form) => (
+					<span
+						key={form}
+						aria-hidden
+						// To be measured, and drawn by the style alone: there is one form in the text.
+						data-form={form}
+						className="invisible absolute inset-x-0 top-0 before:content-[attr(data-form)]"
+					/>
+				))}
+		</span>
+	);
+}
+
+const numbered = (was: Refused | null) => (was?.n ?? 0) + 1;
+
+/** Scrolls so far that a part is in sight, from its beginning where there is not room for all of it. */
+function bringIn(scroller: HTMLElement | null, part?: Element | null) {
+	if (!scroller || !part) return;
+	const [all, one] = [scroller, part].map((el) => el.getBoundingClientRect());
+	const above = one.top - all.top;
+	// Clear of the row over its foot, which is there until its end.
+	const below = one.bottom - all.bottom + FOOT_ROW;
+	if (above < 0) scroller.scrollTop += above;
+	else if (below > 0) scroller.scrollTop += Math.min(above, below);
+}
+
+/** "Not allowed yet: 14 more lines of the command. They are shown now." Where they do not all fit it says how many are. */
+function refusedWords(refused: Refused, name: string) {
+	if (refused.why !== "unseen")
+		return refused.why === "early"
+			? "Too early: nothing was answered. Press again."
+			: "This is another request. Press again to answer it.";
+	const { lines, left, covered } = refused;
+	if (left === lines && !covered)
+		return `Not allowed yet: there is no room to show the ${name.toLowerCase()} here. Make the window larger.`;
+	const what = `Not allowed yet: ${lines} more ${lines === 1 ? "line" : "lines"} of the ${name.toLowerCase()}.`;
+	if (covered) return what;
+	if (left === 0)
+		return `${what} ${lines === 1 ? "It is" : "They are"} shown now.`;
+	const now = lines - left;
+	return `${what} The next ${now === 1 ? "one is" : `${now} are`} shown now.`;
+}
+
+/** What is asked beyond the limits, and where. A short form has the whole of it in its tooltip. */
+function Fact({
+	name,
+	value,
+	full,
+	side,
+}: {
+	name: string;
+	value: string;
+	full?: string;
+	side: "bottom" | "left";
+}) {
+	return (
+		<>
+			<dt className="text-quiet">{name}</dt>
+			<dd data-part={name} className="min-w-0 break-words">
+				{full ? (
+					<Tooltip
+						content={
+							<span className="break-all font-mono">
+								<AgentText>{full}</AgentText>
+							</span>
+						}
+						side={side}
+						align="start"
+					>
+						{/* biome-ignore lint/a11y/noNoninteractiveTabindex: its tooltip has to be reached with the keyboard */}
+						<span tabIndex={0} className="rounded-xs">
+							<AgentText>{value}</AgentText>
+							<span className="sr-only">
+								: <AgentText>{full}</AgentText>
+							</span>
+						</span>
+					</Tooltip>
+				) : (
+					<AgentText>{value}</AgentText>
+				)}
+			</dd>
+		</>
+	);
+}
+
+/** A change to a file: its path, and then line by line what goes and what comes. The sign says it, never the tone alone. */
+export function Difference({
+	path,
+	difference,
+}: {
+	path: string;
+	difference: string;
+}) {
+	return (
+		<>
+			<span className="block font-medium">
+				<AgentText>{path}</AgentText>
+			</span>
+			{difference.split("\n").map((line, at) => (
+				<span
+					// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a difference never change
+					key={at}
+					data-sign={/^[+-]/.exec(line)?.[0]}
+					style={hang(line.replace(/^[+-]/, " "))}
+					className={cn(HANGS, "min-h-[1lh] data-[sign=-]:text-quiet")}
+				>
+					<AgentText>{line}</AgentText>
+				</span>
+			))}
+		</>
+	);
+}
+
+/** Why the person denies it: one line, and up to three as they write. Enter denies, Shift+Enter breaks the line. */
+function Why({
+	id,
+	ref,
+	value,
+	onChange,
+	onEnter,
+	onEscape,
+}: {
+	id: string;
+	ref: React.Ref<HTMLTextAreaElement>;
+	value: string;
+	onChange: (value: string) => void;
+	onEnter: () => void;
+	onEscape: () => void;
+}) {
+	const text =
+		"col-start-1 row-start-1 min-w-0 max-h-[calc(3*20px+14px)] whitespace-pre-wrap break-words px-2 py-[7px] text-base/5";
+	return (
+		<span className="grid min-w-30 flex-1 rounded-md shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:border">
+			<span aria-hidden className={cn(text, "invisible overflow-hidden")}>
+				{/* The last line has its height before anything is written on it. */}
+				{`${value}\u200b`}
+			</span>
+			<textarea
+				id={id}
+				ref={ref}
+				rows={1}
+				value={value}
+				onChange={(event) => onChange(event.target.value)}
+				onKeyDown={(event) => {
+					if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+					if (event.key === "Enter" && !event.shiftKey) {
+						event.preventDefault();
+						onEnter();
+					} else if (event.key === "Escape") {
+						// Escape answers nothing; it goes back to the answers.
+						event.preventDefault();
+						event.stopPropagation();
+						onEscape();
+					}
+				}}
+				autoComplete="off"
+				className={cn(
+					text,
+					"h-full w-full resize-none overflow-y-auto rounded-md bg-transparent text-chalk",
+				)}
+			/>
+		</span>
+	);
+}
