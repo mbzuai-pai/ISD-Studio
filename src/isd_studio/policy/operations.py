@@ -155,4 +155,7 @@ OPERATIONS: dict[str, Operation] = {
     "credentials.status": Operation("read", person_only=True),
     "credentials.save": Operation("write", person_only=True),
     "credentials.remove": Operation("write", person_only=True),
+    # a project's permission settings
+    "permissions.read": Operation("read", person_only=True),
+    "permissions.change": Operation("write", person_only=True),
 }

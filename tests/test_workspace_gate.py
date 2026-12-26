@@ -105,7 +105,7 @@ def test_what_would_allow_a_call_reads_on_after_to_allow_it(words: str) -> None:
         (Ask("artifacts.export", (), "exports"), None),
         (
             Ask("workspace.label", (), "preset_asks"),
-            "give the session another permission setting",
+            "choose wider limits for the session",
         ),
         (Ask("workspace.label", (), "changes_person_label"), None),
         (Ask("workspace.label", (), "a reason a newer policy gives"), None),
@@ -291,7 +291,7 @@ def test_a_session_that_asks_first_is_told_what_would_let_it(
     project: Project, commands: Commands, settings: Settings
 ) -> None:
     settings.preset = "ask"
-    words = "give the session another permission setting"
+    words = "choose wider limits for the session"
     asked = question(commands, project, label(commands, project, AGENT, "New"))
     assert (asked["reason"], asked["grant"]) == ("preset_asks", words)
     refused = label(commands, project, AGENT, "New", can_wait=False)

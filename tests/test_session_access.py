@@ -139,6 +139,22 @@ def test_a_token_opens_its_own_projects_routes(studio: Studio) -> None:
     assert who[:2] == (200, expected)
 
 
+def test_a_token_reads_the_state_as_its_session(studio: Studio) -> None:
+    thing = {"uri": f"isd://{studio.uuid}/artifact/1"}
+    with studio.projects.get(studio.number).store.change_state() as change:
+        change.put("focus", thing)
+        change.put("open", [{"ref": thing, "viewer": "figure"}])
+    client = TestClient(studio.app)
+    token = studio.token()
+    for name in (studio.uuid, studio.number):
+        path = f"/workspace/projects/{name}/state"
+        status, said, _ = asked(client, "GET", path, token)
+        # the person's, which a session without ``workspace.view`` is not shown
+        assert (status, said["focus"], said["open"]) == (200, None, []), said
+    status, said, _ = asked(client, "GET", path, SERVICE)
+    assert (status, len(said["open"])) == (200, 1), said
+
+
 def test_a_command_is_decided_as_the_sessions(studio: Studio) -> None:
     client = TestClient(studio.app)
     path = f"/workspace/projects/{studio.uuid}/commands"
@@ -242,6 +258,8 @@ def test_a_token_that_no_longer_stands_is_refused_at_the_door(studio: Studio) ->
     token = studio.token()
     asyncio.run(studio.sessions.tokens.revoke("s1"))
     assert status(token) == 401
+    for method, path in routes_of(studio.uuid):
+        assert asked(client, method, path, token) == REFUSAL, path
     token = studio.token()
     studio.projects.forget(studio.number)
     assert status(token) == 401
@@ -308,6 +326,14 @@ CLOSED = frozenset(
         ("GET", "/openapi.json"),
         ("HEAD", "/openapi.json"),
         ("GET", "/operations"),
+        ("GET", "/permissions/projects/{project}"),
+        ("PATCH", "/permissions/projects/{project}"),
+        ("PATCH", "/permissions/projects/{project}/sessions/{session_id}"),
+        ("DELETE", "/permissions/projects/{project}/sessions/{session_id}"),
+        ("PUT", "/permissions/projects/{project}/trust"),
+        ("DELETE", "/permissions/projects/{project}/trust"),
+        ("POST", "/permissions/projects/{project}/external-sessions"),
+        ("POST", "/permissions/projects/{project}/start-again"),
         ("POST", "/predictions"),
         ("GET", "/providers/riboloop"),
         ("GET", "/status"),
@@ -462,7 +488,12 @@ def test_version_1s_routes_are_closed_to_a_live_token(
     for method, path in served:
         for project in (studio.number, studio.uuid):
             concrete = path.format(
-                project_id=project, job_id=1, dataset_id=1, artifact_id=1
+                project=project,
+                project_id=project,
+                session_id="s1",
+                job_id=1,
+                dataset_id=1,
+                artifact_id=1,
             )
             assert (
                 asked(released, method, concrete, token, json=written.get(path))

@@ -297,7 +297,7 @@ Criterion 5 is read as: per command for the service's decisions, per turn for a 
 
 **How made.** `TokenService.mint(session_id, project) -> MintedToken` implements the bridge's `SessionTokens.mint` and is called in the service by the bridge, never over HTTP. An external session's token is minted by a person-only route. The secret is only in its file and in memory.
 
-**How checked.** One function; every failure gets the same 401 as the service secret's, so a refused caller learns nothing: the shape, a lookup by id, `hmac.compare_digest` on the hash, not expired, the session open in the snapshot, and the route's project equal to the token's. It yields `Actor(kind="agent", session=<id>)`.
+**How checked.** One function; every failure gets the same 401 as the service secret's, so a refused caller learns nothing: the shape, a lookup by id, `hmac.compare_digest` on the hash, not expired, the session open in the snapshot, and the route's project equal to the token's. It yields `Actor(kind="agent", session=<id>)`. A token whose project's settings cannot be read has not ended: its holder alone gets 403, and `/health` still proves it.
 
 **What it names, and where it is accepted.** The project (UUID) and the session, never the grants, which come from the snapshot on every call. A token is accepted only on the routes of its own project's commands and reads, not on the v1 routes, `/status`, the settings routes or the credential routes, and a service secret is never accepted in its place.
 
