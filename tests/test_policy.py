@@ -146,6 +146,7 @@ MATRIX: list[tuple[str, dict[str, Any], tuple[str, ...]]] = [
     ("workspace.dismiss", {}, PERSONS),
     ("workspace.follow", {}, PERSONS),
     ("workspace.freeze", {}, PERSONS),
+    ("approvals.decide", {}, PERSONS),
     ("credentials.status", {}, PERSONS),
     ("credentials.save", {}, PERSONS),
     ("credentials.remove", {}, PERSONS),

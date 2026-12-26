@@ -449,6 +449,9 @@ SENTENCES: Final[dict[str, str]] = {
     "label_removal": "Remove the label '{was}' from {thing}.",
     "project_unknown": "Studio has no such project in its list. Nothing was changed.",
     "command_unknown": "This project has no command with that ID.",
+    "reference_unreadable": "Studio cannot read that as a reference, which starts with isd: "
+    "and is spelled like a web address, or as a mention, which starts with @. Nothing was "
+    "changed.",
     "label_invalid": "That cannot be a label. A label is at most 100 characters on one "
     "line, does not start or end with a space or start with @, and is not a name such as "
     "Dataset-7, which Studio gives itself. Nothing was changed.",
@@ -458,6 +461,13 @@ SENTENCES: Final[dict[str, str]] = {
     "Nothing was changed.",
     "question_expired": "Studio was restarted before this was approved, so it was not done. "
     "Nothing was changed. Ask again if you still want it.",
+    "question_void": "The session that asked has ended, or its turn was stopped, before "
+    "this was approved, so it was not done. Nothing was changed. Ask again if you still "
+    "want it.",
+    "question_outdated": "What this would change is no longer what the person was asked "
+    "about, so it was not done. Nothing was changed. Ask again if you still want it.",
+    "person_denied": "The person did not approve this, so it was not done. Nothing was "
+    "changed.",
 }
 
 TO_ALLOW: Final[dict[str, str | None]] = {
