@@ -11,6 +11,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
+from pydantic import StrictBool
 
 from isd_studio.workspace.commands import Commands, Refused, Reply, rejection
 from isd_studio.workspace.migrate import MigrationError
@@ -18,6 +19,7 @@ from isd_studio.workspace.projects import Project, ProjectError, Projects
 from isd_studio.workspace.registry import RegistryBusy, RegistryError, UnknownProject
 from isd_studio.workspace.store import StoreReadOnly
 from isd_studio.workspace.words import say
+from isd_workspace_protocol.base import RequestModel
 from isd_workspace_protocol.commands import ERROR_HTTP_STATUS, Command
 from isd_workspace_protocol.state import Actor
 
@@ -31,6 +33,12 @@ class Caller:
 
     actor: Actor
     can_wait: bool
+
+
+class Answer(RequestModel):
+    """The person's answer to a command that waits for it."""
+
+    allow: StrictBool
 
 
 def command_router(
@@ -49,6 +57,22 @@ def command_router(
         return _answer(
             commands.execute(found, command, sender.actor, can_wait=sender.can_wait)
         )
+
+    @router.post("/{command_id}/decision")
+    def decide(
+        project: str, command_id: str, answer: Answer, sender: Sender
+    ) -> JSONResponse:
+        """The person's answer to a command that waits. 200 whatever came of the
+        command: the body says it. Anyone but the person gets 403."""
+        try:
+            found = find_project(projects, project, projects.get)
+            reply = commands.answer(found, command_id, sender.actor, allow=answer.allow)
+        except Refused as refused:
+            status = ERROR_HTTP_STATUS[refused.code]
+            raise HTTPException(status or 503, refused.message) from refused
+        if reply is None:
+            raise HTTPException(404, say("command_unknown"))
+        return JSONResponse(reply.result.model_dump(mode="json"))
 
     @router.get("/{command_id}")
     def read(project: str, command_id: str, sender: Sender) -> JSONResponse:
