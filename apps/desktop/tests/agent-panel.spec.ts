@@ -1241,6 +1241,47 @@ test.describe("the turns", () => {
 		).toContainText("ModuleNotFoundError");
 	});
 
+	test("what focus goes to while a group still opens does not slide the rows, which are where they stay", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		const opens = slot(page, "activity-group")
+			.nth(1)
+			.locator("[data-slot=collapsible-content]")
+			.first();
+		// The group opens by its line and is held a little way in.
+		await line(page, 1).evaluate((el) => {
+			(el as HTMLElement).focus();
+			(el as HTMLElement).click();
+		});
+		await expect(opens).toBeVisible();
+		await opens.evaluate((el) => {
+			for (const run of el.getAnimations()) {
+				run.pause();
+				run.currentTime = 40;
+			}
+		});
+		const at = () =>
+			opens.evaluate((el) => {
+				const row = el.querySelector("[data-slot=activity-row]");
+				return {
+					opening: el.getAnimations().length > 0,
+					row:
+						(row?.getBoundingClientRect().top ?? 0) -
+						el.getBoundingClientRect().top,
+				};
+			});
+		const before = await at();
+		expect(before.opening).toBe(true);
+		await page.keyboard.press("Tab");
+		await expect(button(page, "Output")).toBeFocused();
+		expect(await at()).toEqual(before);
+		await opens.evaluate((el) => {
+			for (const run of el.getAnimations()) run.finish();
+		});
+		await expect.poll(at).toEqual({ opening: false, row: before.row });
+	});
+
 	test("in a turn that ended as Failed the last group with a failure stands open, until the person folds it", async ({
 		page,
 	}) => {
