@@ -33,7 +33,7 @@ from test_service_secret import routes
 from test_workspace_commands_api import body, make, no_hazard
 
 from isd_studio import caller, runtime, service_secret, workspace
-from isd_studio.changes_api import changes_router
+from isd_studio.changes_api import Reader, changes_router
 from isd_studio.commands_api import Caller, command_router
 from isd_studio.policy import v1
 from isd_studio.policy.model import SessionRecord, Snapshot
@@ -88,9 +88,12 @@ class Studio:
         def sender(request: Request) -> Caller:
             return Caller(request.state.actor, True)
 
+        def reads(request: Request) -> Reader:
+            return Reader(request.state.actor)
+
         commands = Commands(policy_gate(self.sessions.snapshot), OPERATIONS)
         app.include_router(command_router(commands, self.projects, sender))
-        app.include_router(changes_router(self.projects))
+        app.include_router(changes_router(self.projects, reads))
         app.include_router(caller.session_router())
         app.add_middleware(runtime.RequireSecret)
         return app
@@ -145,6 +148,33 @@ def test_a_command_is_decided_as_the_sessions(studio: Studio) -> None:
     )
     assert (status, said["error"]["code"]) == (403, "denied"), said
     assert "read" in said["error"]["message"]
+
+
+def test_another_sessions_command_answers_as_if_it_were_not_there(
+    studio: Studio,
+) -> None:
+    client = TestClient(studio.app)
+    studio.record("s3", studio.uuid)  # a second session of the same project
+    path = f"/workspace/projects/{studio.uuid}/commands"
+    sent = body(studio.dataset)
+    mine, theirs = studio.token(), studio.token("s3")
+    assert asked(client, "POST", path, mine, json=sent)[0] == 200
+    assert asked(client, "GET", f"{path}/{sent['id']}", mine)[0] == 200
+
+    def answer(
+        method: str, at: str, token: str, **said: Any
+    ) -> tuple[int, bytes, list[tuple[str, str]]]:
+        reply = client.request(method, at, headers=bearer(token), **said)
+        return reply.status_code, reply.content, sorted(reply.headers.items())
+
+    # read: as for an ID that the project does not have
+    unknown = answer("GET", f"{path}/{body(studio.dataset)['id']}", theirs)
+    assert unknown[0] == 404
+    assert answer("GET", f"{path}/{sent['id']}", theirs) == unknown
+    # sent again: as for an ID that is used, by its own sender for something else
+    used = answer("POST", path, mine, json={**sent, "args": {"label": "another"}})
+    assert used[0] == 422
+    assert answer("POST", path, theirs, json=sent) == used
 
 
 def test_another_projects_token_is_refused_like_an_unknown_one(studio: Studio) -> None:
@@ -221,7 +251,7 @@ def version_2_routers() -> list[APIRouter]:
     nothing: Any = None  # the routers are only read
     return [
         command_router(nothing, nothing, nothing),
-        changes_router(nothing),
+        changes_router(nothing, lambda: nothing),
         caller.session_router(),
     ]
 
