@@ -1,7 +1,8 @@
 """The operations that open and close tabs (ADR 0003, section 5; ADR 0012).
 
 ``open`` in the stored state has one entry for each resource and opener: the person, each
-agent session, ``local``. An entry without ``opened_by`` is the person's. The window shows
+agent session, ``local``. A region of a record, a row of a table or another part of a
+resource has no tab of its own: it is the resource's tab, opened at that part. An entry without ``opened_by`` is the person's. The window shows
 one tab for a resource, and :func:`~isd_studio.workspace.visibility.visible` says which
 entries a reader is sent.
 
@@ -52,6 +53,9 @@ VIEWERS: Final = frozenset(
     }
 )
 
+# What a reference can name inside a resource.
+_PARTS: Final = frozenset({"region", "pair", "residue", "row", "point"})
+
 _Entry = dict[str, Any]
 _Opener = tuple[str, str | None] | None  # a kind and a session; None is the person
 
@@ -83,7 +87,7 @@ def view_operations(
         found = _found(project, target, actor)
         entries = _entries(change, ended)
         who = _opener_of(actor)
-        same = [e for e in entries if _resource(e) == str(target.unpinned())]
+        same = [e for e in entries if _resource(e) == _tab_of(target)]
         mine = next((e for e in same if _opener(e) == who), None)
         if who is None:
             _persons_open(entries, same, mine, target, args.viewer)
@@ -118,7 +122,7 @@ def view_operations(
         target = _one(targets)
         entries = _entries(change, ended)
         who = _opener_of(actor)
-        same = [e for e in entries if _resource(e) == str(target.unpinned())]
+        same = [e for e in entries if _resource(e) == _tab_of(target)]
         if who is None:
             if all(e.get("hidden") for e in same):
                 raise Refused("not_found", say("tab_not_open"))
@@ -156,10 +160,10 @@ def _persons_open(
         shown = [e for e in same if not e.get("hidden")]
         if viewer is None:  # what the tab showed
             viewer = shown[-1]["viewer"] if shown else "default"
-        ref = {"uri": str(target)}
-        if target.version is None and shown:
-            ref = shown[-1]["ref"]
-        entries.append({"ref": ref, "viewer": viewer})
+        if target.version is None and shown:  # the version that the tab showed
+            was = parse_ref(shown[-1]["ref"]["uri"]).version
+            target = target if was is None else target.pinned(was)
+        entries.append({"ref": {"uri": str(target)}, "viewer": viewer})
     else:
         mine["ref"] = {"uri": str(target)}
         mine["viewer"] = viewer or mine["viewer"]
@@ -196,8 +200,16 @@ def _found(project: Project, target: ParsedRef, actor: Actor) -> str:
 
 
 def _resource(entry: _Entry) -> str:
-    """What an entry is a tab of: its reference without the pin."""
-    return str(parse_ref(entry["ref"]["uri"]).unpinned())
+    """What an entry is a tab of."""
+    return _tab_of(parse_ref(entry["ref"]["uri"]))
+
+
+def _tab_of(ref: ParsedRef) -> str:
+    """The resource that a tab of ``ref`` is of: ``ref`` without its pin and the part."""
+    path = ref.path
+    while path and path[-1].kind in _PARTS:
+        path = path[:-1]
+    return str(ParsedRef(ref.project, path, None, ref.unknown))
 
 
 def _opener(entry: _Entry) -> _Opener:

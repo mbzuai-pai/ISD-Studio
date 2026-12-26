@@ -77,7 +77,7 @@ class Lab:
         return [
             (
                 "d" if tab.ref.uri.split("?")[0].endswith("dataset/1") else
-                tab.ref.uri.split("?")[0].rsplit("/", 1)[1],
+                tab.ref.uri.split("?")[0].split("/record/")[1],
                 tab.viewer,
                 "person" if tab.opened_by is None
                 else tab.opened_by.session or tab.opened_by.kind,
@@ -177,6 +177,21 @@ def test_a_tab_keeps_the_version_that_was_asked_for(lab: Lab) -> None:
     done(lab.open(PERSON, "d"))  # brought to the front: what the tab showed
     assert lab.stored()[1]["ref"]["uri"] == uri
     assert len(lab.stored()) == 2  # a pin is not another resource
+
+
+def test_a_part_of_a_resource_has_no_tab_of_its_own(lab: Lab) -> None:
+    done(lab.open(ONE, "r1"))
+    done(lab.open(ONE, "r1/region/1-3"))  # the same tab, at that part
+    assert lab.sent(PERSON) == [("r1/region/1-3", "default", "s1", False)]
+    done(lab.open(PERSON, "r1/region/2-4"))
+    assert [(tab[0], tab[2], tab[3]) for tab in lab.sent(PERSON)] == [
+        ("r1/region/1-3", "s1", True),
+        ("r1/region/2-4", "person", None),
+    ]
+    done(lab.close(PERSON, "r1"))
+    assert lab.sent(PERSON) == []
+    done(lab.close(ONE, "r1/region/1-2"))
+    assert lab.stored() == []
 
 
 # Closing ----------------------------------------------------------------------------
@@ -439,7 +454,7 @@ def test_the_permission_policy_lets_every_opener_in(lab: Lab) -> None:
 
 # Random play ------------------------------------------------------------------------
 
-_NAMES = ["d", *(f"r{n}" for n in range(1, 12)), "r99"]
+_NAMES = ["d", *(f"r{n}" for n in range(1, 12)), "r1/region/1-3", "r99"]
 _Act = tuple[str, str, str | None]  # an operation, a resource and a viewer
 
 
