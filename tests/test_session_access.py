@@ -1,0 +1,538 @@
+"""What a session's token opens and what it does not (ADR 0006, sections 4 and 7; F02,
+criterion 3).
+
+The routes of version 2's projects are not in the released application yet, so these tests
+put them on one of their own behind the service's authentication and policy gate. Version
+1's routes and ``/health`` are tried on the released application itself.
+"""
+
+import asyncio
+import hashlib
+import http.client
+import json
+import logging
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+import uvicorn
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.testclient import TestClient
+from leaks import Canary, assert_absent
+from starlette.routing import compile_path
+from test_service_secret import routes
+from test_workspace_commands_api import body, make, no_hazard
+
+from isd_studio import caller, runtime, service_secret, workspace
+from isd_studio.changes_api import changes_router
+from isd_studio.commands_api import Caller, command_router
+from isd_studio.policy import v1
+from isd_studio.policy.model import SessionRecord, Snapshot
+from isd_studio.policy.operations import OPERATIONS as POLICY_OPERATIONS
+from isd_studio.session_tokens import LIFETIME, holder_proof
+from isd_studio.workspace.commands import Commands
+from isd_studio.workspace.feed import ChangeFeed
+from isd_studio.workspace.gate import policy_gate
+from isd_studio.workspace.operations import OPERATIONS
+from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.registry import RegistryBusy
+from isd_workspace_protocol import ResourceRef
+
+SERVICE, DESKTOP = secrets.token_hex(32), secrets.token_hex(32)
+ADDRESS = "http://127.0.0.1:4100"
+REFUSAL = (401, {"detail": runtime.REFUSED}, "Bearer")
+
+
+class Studio:
+    """Two projects, a session in each and a composition of the service around them."""
+
+    def __init__(self, projects: Projects) -> None:
+        self.projects = projects
+        self.number, self.uuid, self.dataset = make(projects)
+        self.other_number, self.other_uuid, _ = make(projects)
+        self.now = 1000.0
+        self.records: dict[str, SessionRecord] = {}
+        self.record("s1", self.uuid)
+        self.record("s2", self.other_uuid)
+        self.sessions = caller.Sessions.of(
+            ADDRESS, projects.registry, lambda: Snapshot(self.records)
+        )
+        self.sessions.tokens._clock = lambda: self.now
+        self.app = self._composed()
+
+    def record(
+        self, session: str, project: str, preset: str = "project", closed: bool = False
+    ) -> None:
+        self.records[session] = SessionRecord(session, project, preset, closed=closed)
+
+    def token(self, session: str = "s1") -> str:
+        project = ResourceRef(uri=f"isd://{self.records[session].project}/")
+        made = asyncio.run(self.sessions.tokens.mint(session, project))
+        return made.token.get_secret_value()
+
+    def _composed(self) -> FastAPI:
+        app = FastAPI(dependencies=[v1.GATE])
+        app.state.service_secret, app.state.desktop_secret = SERVICE, DESKTOP
+        app.state.sessions = self.sessions
+        app.state.changes = ChangeFeed()
+
+        def sender(request: Request) -> Caller:
+            return Caller(request.state.actor, True)
+
+        commands = Commands(policy_gate(self.sessions.snapshot), OPERATIONS)
+        app.include_router(command_router(commands, self.projects, sender))
+        app.include_router(changes_router(self.projects))
+        app.include_router(caller.session_router())
+        app.add_middleware(runtime.RequireSecret)
+        return app
+
+
+@pytest.fixture
+def studio(private_data_directory: Path) -> Iterator[Studio]:
+    projects = Projects(private_data_directory, port=4100, detector=no_hazard)
+    yield Studio(projects)
+    projects.close()
+
+
+def bearer(credential: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {credential}"}
+
+
+def asked(
+    client: TestClient, method: str, path: str, credential: str, **sent: Any
+) -> tuple[int, Any, str | None]:
+    reply = client.request(method, path, headers=bearer(credential), **sent)
+    return reply.status_code, reply.json(), reply.headers.get("www-authenticate")
+
+
+def routes_of(project: object) -> list[tuple[str, str]]:
+    """Every listed route that names a project, for ``project``."""
+    return [
+        (method, path.format(project=project, command_id="0" * 26))
+        for method, path in caller.TOKEN_ROUTES
+        if "{project}" in path
+    ]
+
+
+def test_a_token_opens_its_own_projects_routes(studio: Studio) -> None:
+    client = TestClient(studio.app)
+    token = studio.token()
+    for name in (studio.uuid, studio.number):
+        status, said, _ = asked(
+            client, "GET", f"/workspace/projects/{name}/changes?after=0", token
+        )
+        assert status == 200 and said["revisions"], said
+    who = asked(client, "GET", "/session", token)
+    expected = {"session": "s1", "project": studio.uuid, "project_id": studio.number}
+    assert who[:2] == (200, expected)
+
+
+def test_a_command_is_decided_as_the_sessions(studio: Studio) -> None:
+    client = TestClient(studio.app)
+    path = f"/workspace/projects/{studio.uuid}/commands"
+    studio.record("s1", studio.uuid, preset="read-only")
+    status, said, _ = asked(
+        client, "POST", path, studio.token(), json=body(studio.dataset)
+    )
+    assert (status, said["error"]["code"]) == (403, "denied"), said
+    assert "read" in said["error"]["message"]
+
+
+def test_another_projects_token_is_refused_like_an_unknown_one(studio: Studio) -> None:
+    client = TestClient(studio.app)
+    theirs = studio.token("s2")
+    unknown = f"ist1.{'0' * 16}.{'0' * 64}"
+    for name in (
+        studio.uuid,
+        studio.number,
+        f"000{studio.number}",
+        "00000000-0000-4000-8000-000000000000",
+        "999999",
+        "nothing",
+    ):
+        for method, path in routes_of(name):
+            for credential in (theirs, unknown):
+                assert asked(client, method, path, credential) == REFUSAL, path
+
+
+def test_a_refused_token_opens_and_migrates_nothing(
+    studio: Studio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = workspace.create_project("Old")["id"]  # version 1's, in no list yet
+    client = TestClient(studio.app)
+    token = studio.token()
+    opened: list[object] = []
+    for name in ("get", "use"):
+        monkeypatch.setattr(studio.projects, name, opened.append)
+    for project in (old, studio.other_number, studio.other_uuid):
+        for method, path in routes_of(project):
+            assert asked(client, method, path, token) == REFUSAL, path
+    assert opened == []
+    assert studio.projects.registry.entry(int(str(old))) is None
+
+
+def test_a_token_that_no_longer_stands_is_refused_at_the_door(studio: Studio) -> None:
+    client = TestClient(studio.app)
+
+    def status(token: str) -> int:
+        return asked(client, "GET", "/session", token)[0]
+
+    token = studio.token()
+    assert status(token) == 200
+    studio.record("s1", studio.uuid, closed=True)
+    assert status(token) == 401
+    studio.record("s1", studio.uuid)
+    studio.now += LIFETIME
+    assert status(token) == 401
+    token = studio.token()
+    asyncio.run(studio.sessions.tokens.revoke("s1"))
+    assert status(token) == 401
+    token = studio.token()
+    studio.projects.forget(studio.number)
+    assert status(token) == 401
+
+
+def test_one_credential_at_a_time(studio: Studio) -> None:
+    client = TestClient(studio.app)
+    token = studio.token()
+    for second in (SERVICE, DESKTOP, token):
+        both = [
+            ("Authorization", f"Bearer {token}"),
+            ("Authorization", f"Bearer {second}"),
+        ]
+        assert client.get("/session", headers=both).status_code == 401
+    # and a secret is not a token: nobody's session is its to say
+    for secret in (SERVICE, DESKTOP):
+        status, said, _ = asked(client, "GET", "/session", secret)
+        assert status == 403, said
+
+
+def version_2_routers() -> list[APIRouter]:
+    """The routers that the released application does not include yet."""
+    nothing: Any = None  # the routers are only read
+    return [
+        command_router(nothing, nothing, nothing),
+        changes_router(nothing),
+        caller.session_router(),
+    ]
+
+
+def test_every_route_of_a_project_is_listed_for_tokens_in_one_place() -> None:
+    listed = set(caller.TOKEN_ROUTES)
+    served = {
+        route for router in version_2_routers() for route in routes(router.routes)
+    }
+    assert served <= listed
+    # and the policy gate has a row for each, under the same name
+    assert set(v1.PROJECT_ROUTES) | v1.BY_THE_COMMAND == listed
+    assert not set(v1.PROJECT_ROUTES) & v1.BY_THE_COMMAND
+    assert all("{project}" in path or path == "/session" for _, path in listed)
+
+
+# Closed to session tokens, each by name. A new route goes here or into
+# ``caller.TOKEN_ROUTES``: whoever adds it has to say which.
+CLOSED = frozenset(
+    {
+        ("GET", "/atlas"),
+        ("GET", "/atlas/features"),
+        ("POST", "/bench/metrics"),
+        ("GET", "/bench/projects/{project_id}/probes/{artifact_id}"),
+        ("GET", "/bench/projects/{project_id}/reports/{artifact_id}"),
+        ("POST", "/bench/splits"),
+        ("GET", "/credentials"),
+        ("DELETE", "/credentials/anthropic-api-key"),
+        ("PUT", "/credentials/anthropic-api-key"),
+        ("GET", "/devices"),
+        ("GET", "/jobs"),
+        ("POST", "/jobs"),
+        ("GET", "/jobs/{job_id}"),
+        ("POST", "/jobs/{job_id}/cancel"),
+        ("GET", "/models"),
+        ("GET", "/models/heads"),
+        ("GET", "/models/workflows"),
+        ("GET", "/openapi.json"),
+        ("HEAD", "/openapi.json"),
+        ("GET", "/operations"),
+        ("POST", "/predictions"),
+        ("GET", "/providers/riboloop"),
+        ("GET", "/status"),
+        ("GET", "/workspace/projects"),
+        ("POST", "/workspace/projects"),
+        ("GET", "/workspace/projects/{project_id}"),
+        ("POST", "/workspace/projects/{project_id}/datasets"),
+        ("GET", "/workspace/projects/{project_id}/datasets/{dataset_id}/records"),
+        ("POST", "/workspace/projects/{project_id}/experiments"),
+    }
+)
+
+
+def test_every_route_of_the_application_is_decided_for_tokens(
+    studio: Studio, released: TestClient
+) -> None:
+    served = set(routes(runtime.app.routes))
+    for router in version_2_routers():
+        served |= set(routes(router.routes))
+    listed = set(caller.TOKEN_ROUTES)
+    needs_nothing = {route for route in served if route[1] in runtime.OPEN_ROUTES}
+    undecided = served - listed - CLOSED - needs_nothing
+    assert not undecided, (
+        "say whether a session's token may call each: caller.TOKEN_ROUTES, or CLOSED"
+    )
+    assert not CLOSED & listed
+    assert not CLOSED - served, "these are no longer served"
+    token = studio.token()
+    for method, path in sorted(CLOSED):
+        concrete = re.sub(r"\{[^}]+\}", str(studio.number), path)
+        reply = released.request(method, concrete, headers=bearer(token))
+        assert reply.status_code == 401, (method, path)
+
+
+def test_a_listed_route_that_names_no_project_opens_to_nobody(
+    studio: Studio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pattern = compile_path("/workspace/projects/{project_id}/datasets")[0]
+    monkeypatch.setattr(caller, "_PATTERNS", (("GET", pattern),))
+    path = f"/workspace/projects/{studio.number}/datasets"
+    assert studio.sessions.admit("GET", path, studio.token()) is None
+
+
+def test_the_policy_knows_what_each_listed_route_does() -> None:
+    assert set(v1.PROJECT_ROUTES.values()) <= set(POLICY_OPERATIONS)
+
+
+def test_a_route_added_later_is_closed_to_tokens(studio: Studio) -> None:
+    @studio.app.get("/workspace/projects/{project}/added-later")
+    def added_later(project: str) -> str:
+        return "private"
+
+    client = TestClient(studio.app)
+    token = studio.token()
+    for path in (
+        f"/workspace/projects/{studio.uuid}/added-later",
+        f"/workspace/projects/{studio.uuid}/changes/",
+        "/openapi.json",
+        "/anything",
+    ):
+        assert asked(client, "GET", path, token) == REFUSAL, path
+    assert asked(client, "DELETE", "/session", token) == REFUSAL
+
+
+def test_a_list_of_projects_that_cannot_be_read_lets_no_token_in(
+    studio: Studio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def busy(uuid: str) -> None:
+        raise RegistryBusy("registry_busy", detail="held")
+
+    client = TestClient(studio.app)
+    token = studio.token()
+    monkeypatch.setattr(studio.sessions.registry, "by_uuid", busy)
+    status, said, _ = asked(client, "GET", "/session", token)
+    assert (status, said) == (503, {"detail": runtime.CANNOT_CHECK})
+
+
+def test_health_answers_without_a_proof_where_it_cannot_look(
+    studio: Studio, released: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def busy(uuid: str) -> None:
+        raise RegistryBusy("registry_busy", detail="held")
+
+    token_id = studio.token().split(".")[1]
+    monkeypatch.setattr(studio.sessions.tokens, "_forgets", busy)
+    headers = {
+        service_secret.CHALLENGE_HEADER: "0" * 32,
+        caller.TOKEN_ID_HEADER: token_id,
+    }
+    reply = released.get("/health", headers=headers)
+    assert (reply.status_code, set(reply.json())) == (200, {"status", "service"})
+
+
+# -- the released application
+
+
+def serve_with(studio: Studio, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have the released application take ``studio``'s tokens, for one test."""
+    # by its mapping: undoing a setattr on Starlette's State removes the attribute
+    for name, value in (
+        ("sessions", studio.sessions),
+        ("service_secret", SERVICE),
+        ("desktop_secret", DESKTOP),
+    ):
+        monkeypatch.setitem(runtime.app.state._state, name, value)
+
+
+@pytest.fixture
+def released(studio: Studio, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    """The service's own application, with tokens to be taken, started and stopped."""
+    serve_with(studio, monkeypatch)
+    with TestClient(runtime.app, base_url=ADDRESS) as client:
+        yield client
+
+
+def held(folder: Path) -> dict[str, str]:
+    """Each file of the data directory, by what is in it; the token files apart."""
+    return {
+        str(path.relative_to(folder)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in folder.rglob("*")
+        if path.is_file() and path.parent.name != "sessions"
+    }
+
+
+def test_version_1s_routes_are_closed_to_a_live_token(
+    studio: Studio, released: TestClient, private_data_directory: Path
+) -> None:
+    token = studio.token()
+    assert released.get("/health").status_code == 200
+    before = held(private_data_directory)
+    served = [
+        (method.upper(), path)
+        for path, methods in runtime.app.openapi()["paths"].items()
+        for method in methods
+        if path != "/health"
+    ]
+    written = {
+        "/workspace/projects": {"name": "By a token"},
+        "/jobs": {"operation": "runtime.check_device", "device": "cpu"},
+        "/workspace/projects/{project_id}/datasets": {
+            "filename": "b.csv",
+            "text": "id,sequence\nr1,ACGU\n",
+        },
+        "/workspace/projects/{project_id}/experiments": {
+            "name": "By a token",
+            "dataset_id": 1,
+        },
+    }
+    assert set(written) <= {path for method, path in served if method == "POST"}
+    for method, path in served:
+        for project in (studio.number, studio.uuid):
+            concrete = path.format(
+                project_id=project, job_id=1, dataset_id=1, artifact_id=1
+            )
+            assert (
+                asked(released, method, concrete, token, json=written.get(path))
+                == REFUSAL
+            ), (method, concrete)
+    assert held(private_data_directory) == before
+
+
+def test_health_proves_a_live_token_to_its_holder(
+    studio: Studio, released: TestClient
+) -> None:
+    token = studio.token()
+    token_id = token.split(".")[1]
+    challenge = "0123456789abcdef" * 2
+
+    def proof(token_id: str | None, challenge: str = challenge) -> object:
+        headers = {service_secret.CHALLENGE_HEADER: challenge}
+        if token_id is not None:
+            headers[caller.TOKEN_ID_HEADER] = token_id
+        return released.get("/health", headers=headers).json().get("proof")
+
+    assert proof(token_id) == holder_proof(token, challenge)
+    # the service's own proof is for who has its record, not for a token's holder
+    assert proof(None) == service_secret.proof(SERVICE, challenge)
+    assert proof("0" * 16) is None
+    assert proof(token_id, "short") is None
+    asyncio.run(studio.sessions.tokens.revoke("s1"))
+    assert proof(token_id) is None
+
+
+def test_the_service_sweeps_as_it_starts_and_ends_its_tokens_as_it_stops(
+    studio: Studio, monkeypatch: pytest.MonkeyPatch, private_data_directory: Path
+) -> None:
+    token = studio.token()
+    folder = private_data_directory / "run" / "sessions"
+    ended = subprocess.Popen([sys.executable, "-c", "pass"])
+    ended.wait()
+    left = folder / f"{ended.pid}-{'a' * 16}.token"
+    left.write_bytes(b"left")
+    serve_with(studio, monkeypatch)
+    with TestClient(runtime.app, base_url=ADDRESS):
+        assert not left.exists()
+        assert studio.sessions.tokens.check(token)
+    assert studio.sessions.tokens.check(token) is None
+    assert not list(folder.iterdir())
+
+
+# -- what a token never reaches
+
+
+@contextmanager
+def serving(app: FastAPI) -> Iterator[int]:
+    server = uvicorn.Server(
+        uvicorn.Config(app, port=0, log_level="debug", ws="none", lifespan="off")
+    )
+    thread = threading.Thread(target=server.run)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 30
+        while not server.started:
+            assert thread.is_alive() and time.monotonic() < deadline
+            time.sleep(0.01)
+        yield server.servers[0].sockets[0].getsockname()[1]
+    finally:
+        server.should_exit = True
+        thread.join()
+
+
+def test_a_token_reaches_no_log_answer_event_or_argument(
+    studio: Studio,
+    private_data_directory: Path,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    token, theirs = studio.token(), studio.token("s2")
+    canaries = [Canary("token", value) for value in (token, theirs)]
+    canaries += [
+        Canary("secret", value.rpartition(".")[2]) for value in (token, theirs)
+    ]
+    own = f"/workspace/projects/{studio.uuid}"
+    answers: list[object] = []
+    with serving(studio.app) as port:
+
+        def send(method: str, path: str, credential: str, sent: object = None) -> int:
+            link = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            try:
+                raw = None if sent is None else json.dumps(sent)
+                headers = {**bearer(credential), "Content-Type": "application/json"}
+                link.request(method, path, body=raw, headers=headers)
+                reply = link.getresponse()
+                answers.append(f"{reply.status} {reply.getheaders()} {reply.read()!r}")
+                return reply.status
+            finally:
+                link.close()
+
+        command = body(studio.dataset)
+        assert send("POST", f"{own}/commands", token, command) in (200, 202, 403)
+        assert send("GET", f"{own}/commands/{command['id']}", token) == 200
+        assert send("GET", f"{own}/changes?after=0", token) == 200
+        assert send("GET", "/session", token) == 200
+        assert send("POST", f"{own}/commands", token, {"protocol": 1}) == 422
+        assert send("GET", f"{own}/changes?after=-1", token) == 422
+        assert send("GET", f"{own}/changes?after=0", theirs) == 401
+        assert send("GET", f"{own}/nothing", token) == 401
+        assert send("GET", "/session", token + "x") == 401
+    out, err = capfd.readouterr()
+    assert "GET /session" in out + err  # the access log was read
+    assert_absent(
+        canaries,
+        answers=answers,
+        records=list(caplog.records),
+        stdout=out,
+        stderr=err,
+        arguments=[sys.argv, list(os.environ.values())],
+        files=[
+            path
+            for path in private_data_directory.rglob("*")
+            if path.is_file() and path.parent.name != "sessions"
+        ],
+    )

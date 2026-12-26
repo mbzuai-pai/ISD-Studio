@@ -4,8 +4,10 @@ One dependency of the whole application: it finds the matched route's operation 
 ``decide``. A route with no row here is refused, so an API route cannot be added without
 one. A mounted application or a plain Starlette route has no dependencies and passes
 unasked; the application has none but its schema.
-Who asks is what the request's credential says: the service secret is ``local`` and the
-desktop's is ``person``. Both may do everything version 1 did: its routes answer as before.
+Who asks is what the request's credential says: the service secret is ``local``, the
+desktop's is ``person`` and a session's token is that agent session, which authentication
+lets through to its own project's routes alone (``isd_studio/caller.py``). The two secrets
+may do everything version 1 did: its routes answer as before.
 The routes of the person's API key are the person's alone.
 """
 
@@ -59,6 +61,18 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/workspace/projects/{project_id}/experiments"): "experiments.create",
 }
 
+# The routes of version 2's projects, which the released application does not include yet
+PROJECT_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/session"): "workspace.get",
+    ("GET", "/workspace/projects/{project}/commands/{command_id}"): "workspace.get",
+    ("GET", "/workspace/projects/{project}/changes"): "workspace.changes",
+    ("GET", "/workspace/projects/{project}/state"): "workspace.state",
+    ("GET", "/workspace/projects/{project}/events"): "workspace.changes",
+}
+BY_THE_COMMAND = {("POST", "/workspace/projects/{project}/commands")}
+"""A command names its operation in its body, so the command core asks the policy about
+it. Here it needs only a credential."""
+
 
 def caller(request: Request) -> Actor | None:
     """Who a request is from, as the middleware read it from the credential. A route that
@@ -76,19 +90,28 @@ def _whole_path(request: Request) -> str:
 async def authorize(
     request: Request, actor: Annotated[Actor | None, Depends(caller)]
 ) -> None:
-    path = _whole_path(request)
-    if (request.method, path) in OUTSIDE:
+    route = request.method, _whole_path(request)
+    if route in OUTSIDE:
         return
     if actor is None:  # nothing checked a credential: refuse rather than guess
         raise HTTPException(401, detail="This request carries no credential.")
+    if route in BY_THE_COMMAND:
+        return
+    holder = getattr(request.state, "holder", None)  # a session's token's
+    named = request.path_params
     call = Call(
         actor=actor,
-        operation=ROUTES.get((request.method, path), ""),
-        project=request.path_params.get("project_id"),
+        operation=ROUTES.get(route) or PROJECT_ROUTES.get(route, ""),
+        # A token's project is its credential's, which authentication has held against
+        # the route's; anyone else's is what the route names.
+        project=holder.project
+        if holder
+        else named.get("project_id", named.get("project")),
         # a project that is not there gets the route's own answer, as before
         project_known=True,
     )
-    answer = decide(call, Snapshot())
+    snapshot = request.app.state.sessions.snapshot() if holder else Snapshot()
+    answer = decide(call, snapshot)
     if not isinstance(answer, Allow):
         # a script, or a service without a window, is told how a key does reach Studio
         window = answer == Deny("person_only") and call.operation.startswith(

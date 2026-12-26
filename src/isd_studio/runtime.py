@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any, NoReturn
 
 import uvicorn
@@ -16,11 +16,13 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from isd_studio import (
     bench_api,
+    caller,
     credentials_api,
     job_inputs,
     jobs_api,
@@ -37,6 +39,7 @@ from isd_studio.paths import data_directory
 from isd_studio.policy import v1 as policy_v1
 from isd_studio.providers import models_api, resources, riboloop
 from isd_studio.workspace.feed import ChangeFeed
+from isd_studio.workspace.registry import RegistryBusy, RegistryError
 from isd_studio.workspace_api import router as workspace_router
 from isd_workspace_protocol import Actor
 
@@ -57,10 +60,15 @@ JOB_CHECKS = dict(job_inputs.CHECKS)
 async def lifespan(service: FastAPI) -> AsyncIterator[None]:
     jobs = Jobs(data_directory() / "jobs.sqlite3", JOB_HANDLERS, JOB_CHECKS)
     service.state.jobs = jobs
+    sessions: caller.Sessions | None = service.state.sessions
+    if sessions is not None:
+        sessions.tokens.sweep()  # the files of launches that have ended
     try:
         yield
     finally:
         jobs.close()
+        if sessions is not None:
+            sessions.tokens.close()
 
 
 # The only route served without the service secret. It says that a Studio service is
@@ -68,6 +76,7 @@ async def lifespan(service: FastAPI) -> AsyncIterator[None]:
 # record, so that the client checks the service before sending the secret itself.
 OPEN_ROUTES = frozenset({"/health"})
 # One fixed sentence for every refusal: it depends on nothing in the request.
+CANNOT_CHECK = "Studio cannot check this session's token just now."
 REFUSED = (
     "This ISD Studio service needs its per-launch secret, which Studio clients from "
     "this version on send for you (for other programs, see `isd-studio auth-header`)."
@@ -75,12 +84,14 @@ REFUSED = (
 
 
 class RequireSecret:
-    """Refuse every request except OPEN_ROUTES unless it carries a secret of this service,
-    and note who the secret says the request is from.
+    """Refuse every request except OPEN_ROUTES unless it carries a secret of this service
+    or a session's token that opens the route, and note who that says the request is from.
 
     The check wraps the whole application, so a route added later is protected without
-    further code. A missing, malformed or wrong secret gets one identical refusal, and an
-    unknown path gets it too, so a refused caller learns nothing about the service.
+    further code, and closed to tokens until ``caller.TOKEN_ROUTES`` lists it. A missing,
+    malformed or wrong credential gets one identical refusal, and so does a token anywhere
+    but on its own project's routes, and an unknown path: a refused caller learns nothing
+    about the service.
     """
 
     def __init__(self, inner: ASGIApp) -> None:
@@ -91,8 +102,18 @@ class RequireSecret:
             await send({"type": "websocket.close", "code": 1008})
             return
         if scope["type"] == "http" and scope["path"] not in OPEN_ROUTES:
-            actor = _actor(scope)
-            if actor is None:
+            try:
+                asked = await _asked_by(scope)
+            except (
+                RegistryBusy,
+                RegistryError,
+                OSError,
+                service_secret.UnsafeLocation,
+            ):
+                unable = JSONResponse(status_code=503, content={"detail": CANNOT_CHECK})
+                await unable(scope, receive, send)
+                return
+            if asked is None:
                 refusal = JSONResponse(
                     status_code=401,
                     content={"detail": REFUSED},
@@ -100,7 +121,7 @@ class RequireSecret:
                 )
                 await refusal(scope, receive, send)
                 return
-            scope.setdefault("state", {})["actor"] = actor
+            scope.setdefault("state", {}).update(asked)
         await self.inner(scope, receive, send)
 
 
@@ -108,22 +129,30 @@ class RequireSecret:
 CREDENTIALS = (("desktop_secret", "person"), ("service_secret", "local"))
 
 
-def _actor(scope: Scope) -> Actor | None:
-    """Who the request's one credential names; None without a valid one, or with two."""
+async def _asked_by(scope: Scope) -> dict[str, Any] | None:
+    """Who the request's one credential names, as ``actor``, and for a session's token
+    its ``holder``; None without a valid one, or with two."""
     values = [v for k, v in scope["headers"] if k == b"authorization"]
     if len(values) != 1:
         return None
     scheme, _, token = values[0].partition(b" ")
     if scheme.lower() != b"bearer":
         return None
+    token = token.strip()
     for held, kind in CREDENTIALS:
         expected = getattr(scope["app"].state, held, None)
         # Compare in constant time; the length of a valid secret is public.
         if isinstance(expected, str) and hmac.compare_digest(
-            token.strip(), expected.encode("ascii")
+            token, expected.encode("ascii")
         ):
-            return Actor(kind=kind)
-    return None
+            return {"actor": Actor(kind=kind), "holder": None}
+    sessions: caller.Sessions | None = getattr(scope["app"].state, "sessions", None)
+    if sessions is None or not token.startswith(caller.TOKEN_PREFIX):
+        return None
+    holder = await run_in_threadpool(
+        sessions.admit, scope["method"], scope["path"], token.decode("ascii", "replace")
+    )
+    return None if holder is None else {"actor": holder.actor, "holder": holder}
 
 
 # A browser cannot attach the secret to a page it opens, and the interactive pages load
@@ -136,6 +165,8 @@ app = FastAPI(
 )
 app.state.credentials = Calls(credential_store.NoStore())  # until serve() opens one
 app.state.changes = ChangeFeed()  # server() makes one for each run
+# Set where the routes of version 2's projects are included, which alone open to a token
+app.state.sessions = None
 app.include_router(credentials_api.router)
 app.include_router(jobs_api.router)
 app.include_router(atlas_api.router)
@@ -190,8 +221,23 @@ def health(request: Request) -> dict[str, str]:
     reply = {"status": "ok", "service": "isd-studio"}
     challenge = request.headers.get(service_secret.CHALLENGE_HEADER, "")
     secret = getattr(request.app.state, "service_secret", None)
-    if isinstance(secret, str) and service_secret.is_challenge(challenge):
-        reply["proof"] = service_secret.proof(secret, challenge)
+    token_id = request.headers.get(caller.TOKEN_ID_HEADER)
+    if not service_secret.is_challenge(challenge):
+        return reply
+    if token_id is None:
+        if isinstance(secret, str):
+            reply["proof"] = service_secret.proof(secret, challenge)
+        return reply
+    # A token's holder never reads the record: what proves the service to it is that it
+    # knows the token. An id that is not live gets no proof.
+    sessions: caller.Sessions | None = request.app.state.sessions
+    if sessions is not None:
+        with suppress(
+            RegistryBusy, RegistryError, OSError, service_secret.UnsafeLocation
+        ):
+            proof = sessions.tokens.proof(token_id, challenge)
+            if proof is not None:
+                reply["proof"] = proof
     return reply
 
 

@@ -227,6 +227,7 @@ def named_like_a_secret(name: str) -> bool:
 NOT_A_SECRET = {
     "McpServer.secret_env": "names of environment variables, not their values",
     "BridgeHost.tokens": "the object that mints tokens",
+    "Sessions.tokens": "the object that mints tokens",
     "UsageData.tokens": "how many tokens a model used",
 }
 
