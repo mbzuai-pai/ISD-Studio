@@ -12,6 +12,7 @@ import os
 import signal
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from agent_bridge_codex_support import (
@@ -35,6 +36,7 @@ from pydantic import SecretStr
 
 from isd_agent_bridge import AdapterError, ApprovalReply, ExecutionPolicy
 from isd_agent_bridge.codex import session as session_module
+from isd_agent_bridge.codex.rpc import AppServer
 
 IGNORES = {"FAKE_CODEX_IGNORE_TERM": "1", "FAKE_CODEX_IGNORE_EOF": "1"}
 
@@ -253,14 +255,29 @@ async def test_a_turn_start_that_is_not_answered_fails_the_message_and_closes_th
 
 @scenario
 async def test_a_thread_start_that_is_not_answered_fails_the_open_and_ends_the_process(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = FakeCodex(
-        tmp_path, environment={"FAKE_CODEX_NEVER": "thread/start"}, request_timeout=0.5
-    )
+    # Half a second for thread/start alone: the requests before it, which a loaded
+    # machine can take longer to answer, keep the usual limit.
+    real = AppServer.request
+
+    async def request(
+        self: AppServer,
+        method: str,
+        params: Any = None,
+        *,
+        timeout: float | None = None,
+    ) -> Any:
+        if method == "thread/start":
+            timeout = 0.5
+        return await real(self, method, params, timeout=timeout)
+
+    monkeypatch.setattr(AppServer, "request", request)
+    fake = FakeCodex(tmp_path, environment={"FAKE_CODEX_NEVER": "thread/start"})
     try:
         with pytest.raises(AdapterError, match="did not answer"):
             await fake.adapter.start(spec(tmp_path), secrets())
+        assert len(fake.received("thread/start")) == 1  # it was what went unanswered
         (pid,) = server_pids(fake)
         await wait_until(
             lambda: not process_is_alive(pid), what="the abandoned process"

@@ -179,6 +179,11 @@ async def test_two_commands_at_once_are_both_recorded_whatever_their_process_ids
             lambda: {first, second} <= set(recorded_groups(adapter, info.session_id)),
             what="the records of both groups",
         )
+        # the groups can be on record before both commands are announced
+        await wait_until(
+            lambda: len(only(stream.seen, "command.started")) == 2,
+            what="both announcements",
+        )
         # Codex's own handle for a command is not a process ID and does not leave as one
         started = only(stream.seen, "command.started")
         assert [e.data["codex_process_id"] for e in started] == ["2", "1"]
@@ -563,7 +568,10 @@ async def test_a_scan_that_could_not_check_a_group_keeps_its_record(
     # N10: the scan drops the record of a group nobody is alive in, and a check that could
     # not be made (None) is not that answer. Real is_alive is the control: the first test
     # of this file ends with the record gone once the command is.
-    monkeypatch.setattr(session_module, "is_alive", lambda group: None)
+    checked: list[int] = []
+    monkeypatch.setattr(
+        session_module, "is_alive", lambda group: checked.append(group.pgid)
+    )  # None, and counted
     fake, adapter, info, _stream = await opened(tmp_path)
     try:
         fake.play({"command": True, "seconds": 60})
@@ -575,7 +583,14 @@ async def test_a_scan_that_could_not_check_a_group_keeps_its_record(
         await wait_until(
             lambda: not process_is_alive(child), what="the end of the command"
         )
-        await asyncio.sleep(1.5)  # three passes of the scan that forgets
+        # two passes of the scan that forgets have looked at the group since it went
+        await wait_until(
+            lambda: (
+                checked.count(child) >= 2
+                or child not in recorded_groups(adapter, info.session_id)
+            ),
+            what="two checks of the group, or the end of its record",
+        )
         assert child in recorded_groups(adapter, info.session_id)
     finally:
         await adapter.close(info.session_id)
