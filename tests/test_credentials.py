@@ -12,6 +12,7 @@ import threading
 import time
 import traceback
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -396,6 +397,65 @@ def test_a_change_that_was_given_up_on_is_not_said_to_have_failed(
         time.sleep(0.01)
     assert seen["items"][ITEM]["stored"] is stored_after  # it was done after all
     assert held.asked == 1
+
+
+# one whose store shows a dialog that nobody answers
+UNANSWERED = """
+import threading
+from isd_studio.credentials import store
+
+class Unanswered(store.MemoryStore):
+    def put(self, item, value):
+        threading.Event().wait()
+
+store.open_store = Unanswered
+"""
+
+
+def test_quitting_the_window_ends_a_wait_for_the_store(tmp_path: Path) -> None:
+    with window(tmp_path, UNANSWERED) as (service, own), ThreadPoolExecutor(1) as apart:
+        waiting = apart.submit(ask, service, own, "PUT", PATH, {"value": "a-key"})
+        until = time.monotonic() + 10
+        while ask(service, own, "GET", "/credentials")[1]["state"] != "locked":
+            assert time.monotonic() < until  # the save has not reached the store
+            time.sleep(0.02)
+        assert service.process.stdin is not None
+        service.process.stdin.close()  # as the shell does when it quits
+        # the shell waits ten seconds before it kills; the store's limit is sixty
+        status, body = waiting.result(timeout=10)
+        assert (status, body["change"]) == (409, "pending")
+        service.process.wait(timeout=10)
+
+
+def test_after_closing_nothing_more_is_begun_in_the_store() -> None:
+    held = Late()
+    calls = Calls(held)
+    calls.close()
+    calls.close()  # twice is as once
+    with pytest.raises(StoreError) as refused:
+        calls.save(ITEM, SecretStr("a-key"))
+    assert refused.value.status == Status("locked") and not refused.value.unanswered
+    assert calls.look() == Look(Status("locked"), None)
+    assert state_of(calls) == "locked"
+    assert held.asked == 0
+
+
+def test_a_thread_that_cannot_start_does_not_leave_the_store_locked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    held = MemoryStore()
+    calls = Calls(held)
+
+    def no_thread(thread: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(threading.Thread, "start", no_thread)
+        with pytest.raises(StoreError) as refused:
+            calls.save(ITEM, SecretStr("a-key"))
+    assert refused.value.status == Status("failed", "unexpected")
+    assert calls.look().status == Status("ready")  # and nothing was saved
+    assert held.get(ITEM) is None
 
 
 @pytest.mark.parametrize("raised", [RuntimeError, SystemExit])

@@ -4,10 +4,10 @@
 
 import threading
 from collections.abc import Callable, Mapping
-from concurrent.futures import Future
+from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from pydantic import SecretStr
 
@@ -33,12 +33,20 @@ class Calls:
     """The one way to a store. A locked one may show the system's dialog and wait for the
     person, so a caller waits only so long, and a call stays the only one until the system
     returns, whatever became of its caller: there is never a second dialog. A change that
-    a caller gave up on may still be made, and its StoreError says ``unanswered``."""
+    a caller gave up on may still be made, and its StoreError says ``unanswered``. The
+    service's stop ends every wait: see close()."""
 
     def __init__(self, store: CredentialStore, limit: float = LIMIT) -> None:
         self.store = store
         self._limit = limit
         self._free = threading.Lock()
+        self._closed: Future[None] = Future()
+
+    def close(self) -> None:
+        """The service is stopping: nobody waits for the store any longer, and nothing
+        more is begun in it. For the one thread that stops the service."""
+        if not self._closed.done():
+            self._closed.set_result(None)
 
     def look(self) -> Look:
         try:
@@ -77,6 +85,8 @@ class Calls:
         return self._call(work)
 
     def _call(self, work: Callable[[], Result]) -> Result:
+        if self._closed.done():
+            raise StoreError("locked")  # the service is stopping
         if not self._free.acquire(blocking=False):
             raise StoreError("locked")  # an earlier call is still in the system
         answer: Future[Result] = Future()
@@ -94,11 +104,16 @@ class Calls:
                 self._free.release()
                 answer.set_result(result)
 
-        threading.Thread(target=run, name="credential-store", daemon=True).start()
         try:
-            return answer.result(self._limit)
-        except TimeoutError:  # what comes later is dropped, though the call goes on
-            raise StoreError("locked", unanswered=True) from None
+            threading.Thread(target=run, name="credential-store", daemon=True).start()
+        except RuntimeError:  # no thread to be had: the store was not called
+            self._free.release()
+            raise StoreError("failed", "unexpected") from None
+        first: list[Future[Any]] = [answer, self._closed]
+        wait(first, self._limit, return_when=FIRST_COMPLETED)
+        if not answer.done():  # what comes later is dropped, though the call goes on
+            raise StoreError("locked", unanswered=True)
+        return answer.result()
 
 
 def session_credentials(calls: Calls, *, in_environment: bool) -> dict[str, SecretStr]:
