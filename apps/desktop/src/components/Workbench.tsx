@@ -90,7 +90,7 @@ export function Workbench({
 					</header>
 					<div
 						onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}
-						className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-4 pb-4 pt-3"
+						className="relative grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-4 pb-4 pt-3"
 					>
 						{config}
 					</div>

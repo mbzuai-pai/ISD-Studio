@@ -284,6 +284,53 @@ test.describe("version 1's pages in this window", () => {
 			// Under that row the sidebar has its edge.
 			const edge = { x: width === 640 ? 54 : 262, y: 48, width: 4, height: 8 };
 			expect(await contrastIn(page, edge)).toBeGreaterThan(LINE);
+			// It is the one pixel between the sidebar and the page.
+			expect(await contrastIn(page, { ...edge, width: 2 })).toBeLessThanOrEqual(
+				PLAIN,
+			);
+			expect(await contrastIn(page, { ...edge, width: 3 })).toBeGreaterThan(
+				LINE,
+			);
+			expect((await page.locator("header").first().boundingBox())?.x).toBe(
+				edge.x + 3,
+			);
+		});
+
+	for (const width of [1099, 1360, 1440])
+		test(`the sidebar stays where it is when a page is scrolled to its end, ${width} px wide`, async ({
+			page,
+		}) => {
+			await page.setViewportSize({ width, height: 860 });
+			await page.goto(`${DEV}/?fixture`);
+			// Each with a part that is there once the page is.
+			for (const [name, part] of [
+				["Projects", "All projects"],
+				["Jobs", "Jobs"],
+				["Single sequence", "Prediction setup"],
+				["Predict", "Prediction setup"],
+				["Train", "Training setup"],
+				["Compare", "Comparison setup"],
+				["Atlas", "Feature explorer"],
+			] as const) {
+				const entry = page
+					.locator("nav, aside")
+					.getByRole("button", { name, exact: true })
+					.first();
+				await entry.click();
+				await expect(entry).toHaveAttribute("aria-current", "page");
+				await expect(
+					page.getByRole("heading", { name: part, exact: true }),
+				).toBeVisible();
+				// The options of the Atlas come after its heading, and are what stood out of their panel.
+				if (name === "Atlas")
+					await expect(
+						page.locator("aside input[type=checkbox]").first(),
+					).toBeAttached();
+				const at = await entry.boundingBox();
+				// What stands out of a panel that scrolls can make the page longer than what the sidebar stands beside.
+				await page.evaluate(() => scrollTo(0, document.body.scrollHeight * 2));
+				expect(await entry.boundingBox(), name).toEqual(at);
+			}
 		});
 
 	test("in a browser the narrow sidebar's edge runs to the top", async ({
