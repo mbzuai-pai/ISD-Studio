@@ -125,43 +125,30 @@ def _grant_words(grant: Grant) -> str:
 def _session(
     store: SettingsStore, read: SettingsRead, session_id: str
 ) -> dict[str, Any]:
-    kept, held = read.kept.sessions[session_id], read.held.sessions[session_id]
+    held = read.held.sessions[session_id]
     over = expiry(held, store.now())
     in_force = read.held.preset_of(session_id)
-    moved = read.kept.folder != str(read.entry.folder)
-    lapsed = (
-        say("unused_moved", old=read.kept.folder, folder=read.entry.folder)
-        if moved
-        else say("unused_forgotten")
-    )
     grants = []
-    for grant in sorted(
-        kept.grants | held.grants, key=lambda g: (g.operation, g.scope or "")
-    ):
+    for grant in sorted(held.grants, key=_order):
         why = None
-        if grant not in held.grants:
-            why = lapsed
-        elif held.revoked:
+        if held.revoked:
             why = say("unused_revoked")
         elif in_force == "read-only" and grant != VIEW:
             why = say("unused_read_only")
-        grants.append(
-            {
-                "operation": grant.operation,
-                "scope": grant.scope,
-                "words": _grant_words(grant),
-                "in_force": why is None,
-                "why_not": why,
-            }
-        )
+        grants.append({**_told(grant), "in_force": why is None, "why_not": why})
+    # apart, so that sending ``grants`` back allows none of them again
+    lapsed = [
+        {**_told(one.grant), "why": _lapsed(read, one.was)}
+        for one in sorted(held.lapsed, key=lambda one: _order(one.grant))
+    ]
     notes = []
     if held.revoked:
         notes.append(say("session_ended_by_you"))
     elif over is not None:
         notes.append(say(f"external_ended_{over}"))
-    if kept.preset == "full" and held.preset != "full":
-        notes.append(lapsed)
-    if held.preset == "full" and in_force != "full":
+    if held.full_was is not None:
+        notes.append(_lapsed(read, held.full_was))
+    elif held.preset == "full" and in_force != "full":
         notes.append(say("full_not_in_force"))
     if held.origin != "internal":
         notes.append(say("session_outside"))
@@ -174,12 +161,33 @@ def _session(
         "token_file": (
             None if held.origin == "internal" else str(external_file(session_id))
         ),
-        "preset": kept.preset,
+        "preset": held.preset,
         "preset_in_force": in_force,
         "preset_words": _preset_words(in_force),
         "grants": grants,
+        "lapsed": lapsed,
         "notes": notes,
     }
+
+
+def _order(grant: Grant) -> tuple[str, str]:
+    return grant.operation, grant.scope or ""
+
+
+def _told(grant: Grant) -> dict[str, Any]:
+    return {
+        "operation": grant.operation,
+        "scope": grant.scope,
+        "words": _grant_words(grant),
+    }
+
+
+def _lapsed(read: SettingsRead, was: str | None) -> str:
+    """Why something that was allowed no longer is: the folder's old place, or a
+    forget."""
+    if was is None:
+        return say("unused_forgotten")
+    return say("unused_moved", old=was, folder=read.entry.folder)
 
 
 def _preset_words(preset: str) -> str:
@@ -197,7 +205,11 @@ def _settings(
         "project": uuid,
         "name": read.entry.name,
         "new_sessions": {"preset": start, "words": _preset_words(start)},
-        "full": {"allowed": read.held.full_allowed, "warning": say("full_warning")},
+        "full": {
+            "allowed": read.held.full_allowed,
+            "warning": say("full_warning"),
+            "lapsed": read.held.full_was and _lapsed(read, read.held.full_was),
+        },
         "trust": _trust(store, read),
         "sessions": [_session(store, read, one) for one in sorted(read.held.sessions)],
         "notes": list(notes),
@@ -212,8 +224,8 @@ def _trust(store: SettingsStore, read: SettingsRead) -> dict[str, Any]:
         words = say("trust_given")
     elif trust.given is not None:
         words = say("trust_lapsed", files=", ".join(trust.changed))
-    elif read.kept.trust is not None:  # given for the folder it was in before
-        words = say("trust_moved", old=read.kept.folder, folder=read.entry.folder)
+    elif read.held.trust_was is not None:
+        words = say("trust_moved", old=read.held.trust_was, folder=read.entry.folder)
     else:
         words = say("trust_none")
     return {
@@ -253,6 +265,26 @@ def change_project(
 
         store.change(uuid, apply)
         return _settings(store, uuid, (say("applies_next_request"),))
+
+    return _answer(act)
+
+
+@router.post("/projects/{project}/start-again", response_model=None)
+def start_again(project: str, request: Request) -> dict[str, Any] | JSONResponse:
+    """Start a project's settings again with the defaults, where they cannot be read."""
+    store = _store(request)
+
+    def act() -> dict[str, Any]:
+        uuid = _uuid(store, project)
+        aside = store.start_again(uuid)
+        sessions: Sessions | None = request.app.state.sessions
+        if sessions is not None:
+            try:
+                # no token from before may come to life with a record of the same name
+                sessions.tokens.close_project(uuid)
+            except (OSError, service_secret.UnsafeLocation):
+                _LOG.warning("A token file of an ended session was left.")
+        return _settings(store, uuid, (say("began_again", path=aside),))
 
     return _answer(act)
 

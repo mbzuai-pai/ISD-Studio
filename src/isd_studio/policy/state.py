@@ -10,10 +10,10 @@ version does not know is written back as it was.
 A file that cannot be read gives an agent nothing: no session of that project may do
 anything, and nothing is written over the file.
 
-What loosens (trust, ``full``, a grant) was given for one folder and holds only there, and a
-grant holds only until the project is next forgotten. :func:`_settle` is that rule, and it
-is applied to whatever is read and before anything is written, so a forget needs no write
-of its own and nothing that was dropped comes back.
+What loosens (trust, ``full``, a grant) is kept with the folder it was given for and holds
+only there, and a grant holds only until the project is next forgotten. Nothing is erased
+for that: reading leaves out what does not stand, and says what it was given for, so that a
+forget needs no write of its own and a page can say why a thing is no longer in use.
 """
 
 import json
@@ -24,7 +24,6 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
-from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -43,6 +42,7 @@ __all__ = [
     "TOTAL_LIMIT",
     "VIEW",
     "Draft",
+    "Lapsed",
     "ProjectSettings",
     "SessionSettings",
     "SettingsRead",
@@ -84,34 +84,51 @@ class _Newer(Exception):
 
 
 @dataclass(frozen=True)
+class Lapsed:
+    """A grant that no longer stands."""
+
+    grant: Grant
+    was: str | None
+    """The folder it was given for; None where it was given before the project was last
+    forgotten."""
+
+
+@dataclass(frozen=True)
 class SessionSettings:
-    """One session as a file holds it."""
+    """One session as it holds where its project is now."""
 
     origin: str
     """``internal``, or ``external``; anything else is treated as ``external``."""
     preset: str
+    """As it was chosen: :meth:`ProjectSettings.preset_of` says what is in force."""
     grants: frozenset[Grant]
+    """Those that stand."""
     revoked: bool = False
     """The person ended its use of Studio. It stays listed, so that a resume of the
     session does not give it a record that starts again with the defaults."""
     made: datetime | None = None
     last_used: datetime | None = None
     """For an external session: when it was made, and last used."""
+    lapsed: tuple[Lapsed, ...] = ()
+    full_was: str | None = None
+    """The other folder for which ``full`` was chosen."""
 
 
 @dataclass(frozen=True)
 class ProjectSettings:
-    """What one project's file says, as this version reads it."""
+    """What one project's file says, as this version reads it, where the project is."""
 
-    folder: str
-    """The folder that what loosens was given for."""
-    forgets: int
     default_preset: str | None
     full_allowed: bool
     sessions: Mapping[str, SessionSettings]
     trust: Mapping[str, str | None] | None = None
     """What the files that trust covers said when the person trusted the folder; None
     where they have not."""
+    full_was: str | None = None
+    trust_was: str | None = None
+    """The other folder for which ``full`` was allowed, or trust given."""
+    begun_again: datetime | None = None
+    """When the person had the settings started again, after they could not be read."""
 
     @property
     def new_session_preset(self) -> str:
@@ -122,19 +139,19 @@ class ProjectSettings:
         return "ask" if self.default_preset == "ask" else "read-only"
 
     def preset_of(self, session_id: str) -> str:
-        """The preset in force: ``full`` only where the project allows it."""
-        preset = self.sessions[session_id].preset
-        return "project" if preset == "full" and not self.full_allowed else preset
+        """The preset in force: ``full`` only where the project allows it, and where it
+        was chosen for this folder."""
+        session = self.sessions[session_id]
+        allowed = self.full_allowed and session.full_was is None
+        return "project" if session.preset == "full" and not allowed else session.preset
 
 
 @dataclass(frozen=True)
 class SettingsRead:
-    """A project's settings as they are kept and as they hold now."""
+    """A project's settings as they hold now."""
 
     entry: Entry
-    kept: ProjectSettings
     held: ProjectSettings
-    """``kept`` without what was given for another folder or before the last forget."""
 
 
 @dataclass(frozen=True)
@@ -176,8 +193,8 @@ def expiry(session: SessionSettings, now: datetime) -> str | None:
 
 
 class Draft:
-    """A project's file while its lock is held, to change. What was given for another
-    folder or before the last forget is already gone."""
+    """A project's file while its lock is held, to change. What is given here is given
+    for the folder the project is in now."""
 
     def __init__(self, document: dict[str, Any], entry: Entry) -> None:
         self._document = document
@@ -185,7 +202,7 @@ class Draft:
 
     @property
     def settings(self) -> ProjectSettings:
-        return _parse(self._document)
+        return _parse(self._document, self.entry)
 
     def set_default_preset(self, preset: str | None) -> None:
         if preset is None:
@@ -195,10 +212,14 @@ class Draft:
 
     def set_full_allowed(self, allowed: bool) -> None:
         self._document["full_allowed"] = allowed
-        if not allowed:  # allowing it again later brings no session back to it
-            for session in self._document["sessions"].values():
-                if session["preset"] == "full":
-                    session["preset"] = "project"
+        if allowed:
+            self._document["full_for"] = str(self.entry.folder)
+            return
+        self._document.pop("full_for", None)
+        # allowing it again later brings no session back to it
+        for session_id, session in self._document["sessions"].items():
+            if session["preset"] == "full":
+                self.set_preset(session_id, "project")
 
     def add_session(
         self,
@@ -213,21 +234,25 @@ class Draft:
             raise ValueError("A session ID has letters, digits, '_' and '-' only.")
         if session_id in self._document["sessions"]:
             raise ValueError("This session is already there.")
-        record: dict[str, Any] = {
-            "origin": origin,
-            "preset": preset,
-            "grants": _written(grants, []),
-        }
+        record: dict[str, Any] = {"origin": origin}
         if made is not None:
             record["made"] = made.isoformat()
         self._document["sessions"][session_id] = record
+        self.set_preset(session_id, preset)
+        record["grants"] = _written(grants, [], self.entry)
 
     def set_preset(self, session_id: str, preset: str) -> None:
-        self._document["sessions"][session_id]["preset"] = preset
+        session = self._document["sessions"][session_id]
+        session["preset"] = preset
+        if preset == "full":
+            session["preset_for"] = str(self.entry.folder)
+        else:
+            session.pop("preset_for", None)
 
     def set_grants(self, session_id: str, grants: frozenset[Grant]) -> None:
+        """Give the session these grants and no others, what had lapsed included."""
         session = self._document["sessions"][session_id]
-        session["grants"] = _written(grants, session["grants"])
+        session["grants"] = _written(grants, session.get("grants", []), self.entry)
 
     def remove_session(self, session_id: str) -> None:
         self._document["sessions"].pop(session_id, None)
@@ -240,7 +265,11 @@ class Draft:
             self._document.pop("trust", None)
         else:
             kept = self._document.get("trust") or {}
-            self._document["trust"] = {**kept, "files": dict(files)}
+            self._document["trust"] = {
+                **kept,
+                "files": dict(files),
+                "folder": str(self.entry.folder),
+            }
 
     def note_used(self, session_id: str, now: datetime) -> None:
         self._document["sessions"][session_id]["last_used"] = now.isoformat()
@@ -318,10 +347,8 @@ class SettingsStore:
         has no file. Raises :class:`SettingsRefused`."""
         entry = self._entry(project)
         with self._folder(entry) as folder:
-            document = self._load(folder, entry) or _new(entry)
-        held = deepcopy(document)
-        _settle(held, entry)
-        return SettingsRead(entry, _parse(document), _parse(held))
+            document = self._load(folder, entry) or _new()
+        return SettingsRead(entry, _parse(document, entry))
 
     def trust(self, project: str) -> Trust:
         """Whether the folder of ``project`` is trusted now. Raises
@@ -378,24 +405,29 @@ class SettingsStore:
         ``apply`` may raise, and then nothing is written. Raises
         :class:`SettingsRefused` where the file cannot be read or written."""
         with self._writing(project) as (entry, document):
-            _settle(document, entry)
             apply(Draft(document, entry))
-        return _parse(document)
+        return _parse(document, entry)
 
-    def start_session(self, project: str, session_id: str) -> ProjectSettings:
-        """The record of a session that runs inside Studio. One that is new here gets the
-        preset that new sessions start with and the view grant; one that is already here,
-        which is being resumed, keeps what it has."""
+    def start_session(
+        self, project: str, session_id: str, *, made: datetime
+    ) -> ProjectSettings:
+        """The record of a session that runs inside Studio and was first made at ``made``.
+        One that is new here gets the preset that new sessions start with and the view
+        grant; one that is already here, which is being resumed, keeps what it has. One
+        from before the settings were last started again gets none."""
 
         def apply(draft: Draft) -> None:
             settings = draft.settings
-            if session_id not in settings.sessions:
-                draft.add_session(
-                    session_id,
-                    origin="internal",
-                    preset=settings.new_session_preset,
-                    grants=frozenset({VIEW}),
-                )
+            if session_id in settings.sessions:
+                return
+            if settings.begun_again is not None and made <= settings.begun_again:
+                raise SettingsRefused("session_before_start_again")
+            draft.add_session(
+                session_id,
+                origin="internal",
+                preset=settings.new_session_preset,
+                grants=frozenset({VIEW}),
+            )
 
         return self.change(project, apply)
 
@@ -404,9 +436,60 @@ class SettingsStore:
         (``projects.locate``): what was given for ``was``, where it was listed until then,
         holds where it is listed now."""
         with self._writing(project) as (entry, document):
-            if document.get("folder") == str(was):
-                document["folder"] = str(entry.folder)
-            _settle(document, entry)
+            old, new = str(was), str(entry.folder)
+
+            def move(holder: dict[str, Any], key: str) -> None:
+                if holder.get(key) == old:
+                    holder[key] = new
+
+            move(document, "full_for")
+            move(document.get("trust") or {}, "folder")
+            for session in document["sessions"].values():
+                move(session, "preset_for")
+                for grant in session.get("grants", []):
+                    move(grant, "folder")
+
+    def start_again(self, project: str) -> Path:
+        """Start the settings of ``project`` again with the defaults, because they cannot
+        be read. The file is moved aside, never deleted, and nothing in it is used again.
+        Returns where it is now. Raises :class:`SettingsRefused` where the settings can be
+        read, and where a newer Studio wrote them, which leaves them as they are."""
+        entry = self._entry(project)
+        name = f"{project}.json"
+        aside = f"{project}.damaged-{secrets.token_hex(8)}.json"
+        temporary = f".settings-{secrets.token_hex(8)}.tmp"
+        with self._folder(entry) as folder:
+            try:
+                with folder.locked(f"{project}.lock"):
+                    entry = self._entry(project)
+                    try:
+                        self._load(folder, entry)
+                    except SettingsRefused as refusal:
+                        if refusal.code != "settings_damaged":
+                            raise
+                    else:
+                        raise SettingsRefused("settings_readable", name=entry.name)
+                    begun = {**_new(), "begun_again": self.now().isoformat()}
+                    # written first: a full disk fails before anything has moved
+                    folder.create(temporary, _encoded(begun), sync=True)
+                    try:
+                        folder.replace(name, aside)
+                        try:
+                            folder.replace(temporary, name)
+                        except BaseException:
+                            folder.replace(aside, name)
+                            raise
+                    finally:
+                        folder.remove(temporary)
+                    folder.sync()
+            except OSError as exc:
+                raise SettingsRefused(
+                    "settings_not_written", name=entry.name, detail=str(exc)
+                ) from exc
+            finally:
+                with self._lock:
+                    self._seen.pop(project, None)
+        return data_directory() / _FOLDER / aside
 
     # -- within
 
@@ -444,7 +527,7 @@ class SettingsStore:
                     entry = self._entry(project)  # a forget may have come meanwhile
                     document = self._load(folder, entry)
                     before = None if document is None else _encoded(document)
-                    document = document or _new(entry)
+                    document = document or _new()
                     yield entry, document
                     content = _encoded(document)
                     _parse(document)  # never write what this version could not read
@@ -517,38 +600,12 @@ def _held_of(seen: _Seen, entry: Entry) -> ProjectSettings:
     held = seen.held.get(key)
     if held is None:
         assert seen.document is not None
-        document = deepcopy(seen.document)
-        _settle(document, entry)
-        held = seen.held[key] = _parse(document)
+        held = seen.held[key] = _parse(seen.document, entry)
     return held
 
 
-def _new(entry: Entry) -> dict[str, Any]:
-    return {
-        "schema": SCHEMA,
-        "folder": str(entry.folder),
-        "forgets": entry.forgets,
-        "full_allowed": False,
-        "sessions": {},
-    }
-
-
-def _settle(document: dict[str, Any], entry: Entry) -> None:
-    """Drop what no longer holds: what was given for another folder, and grants given
-    before the project was last forgotten."""
-    moved = document.get("folder") != str(entry.folder)
-    if moved:
-        document["folder"] = str(entry.folder)
-        document["full_allowed"] = False
-        document.pop("trust", None)
-    forgotten = document.get("forgets") != entry.forgets
-    if forgotten:
-        document["forgets"] = entry.forgets
-    for session in document.setdefault("sessions", {}).values():
-        if moved or forgotten:
-            session["grants"] = []
-        if moved and session["preset"] == "full":
-            session["preset"] = "project"
+def _new() -> dict[str, Any]:
+    return {"schema": SCHEMA, "full_allowed": False, "sessions": {}}
 
 
 def _document(
@@ -572,21 +629,21 @@ def _document(
     return dict(document)
 
 
-def _parse(document: object) -> ProjectSettings:
-    """What a document says. Raises _Newer, or _Damaged where a field that this version
-    reads is not what it writes."""
+def _parse(document: object, entry: Entry | None = None) -> ProjectSettings:
+    """What a document says of the project at ``entry``; without one nothing that loosens
+    stands, which serves to check a document. Raises _Newer, or _Damaged where a field
+    that this version reads is not what it writes."""
     top = _object(document)
     schema = top.get("schema")
     if type(schema) is int and schema > SCHEMA:
         raise _Newer
     if type(schema) is not int or schema != SCHEMA:
         raise _Damaged("schema")
-    folder, forgets = top.get("folder"), top.get("forgets")
+    here = None if entry is None else str(entry.folder)
     full_allowed = top.get("full_allowed", False)
-    if not isinstance(folder, str) or type(forgets) is not int:
-        raise _Damaged("folder or forgets")
     if type(full_allowed) is not bool:
         raise _Damaged("full_allowed")
+    full_for = _folder_of(top, "full_for", needed=full_allowed)
     sessions = {}
     for session_id, value in _object(top.get("sessions", {})).items():
         session = _object(value)
@@ -596,22 +653,42 @@ def _parse(document: object) -> ProjectSettings:
             raise _Damaged("a session's preset or origin")
         if not isinstance(grants, list) or type(revoked) is not bool:
             raise _Damaged("grants or revoked")
+        chosen_for = _folder_of(session, "preset_for", needed=preset == "full")
+        stands, lapsed = [], []
+        for grant, folder, forgets in map(_grant, grants):
+            forgotten = entry is None or forgets != entry.forgets
+            if forgotten or folder != here:
+                lapsed.append(Lapsed(grant, None if forgotten else folder))
+            else:
+                stands.append(grant)
         sessions[session_id] = SessionSettings(
             origin,
             preset,
-            frozenset(_grant(one) for one in grants),
+            frozenset(stands),
             revoked,
             _when(session.get("made")),
             _when(session.get("last_used")),
+            tuple(lapsed),
+            chosen_for if preset == "full" and chosen_for != here else None,
         )
+    trust, trust_for = _trust(top.get("trust"))
     return ProjectSettings(
-        folder=folder,
-        forgets=forgets,
         default_preset=_optional_text(top.get("default_preset")),
-        full_allowed=full_allowed,
+        full_allowed=full_allowed and full_for == here,
         sessions=sessions,
-        trust=_trust(top.get("trust")),
+        trust=trust if trust_for == here else None,
+        full_was=full_for if full_allowed and full_for != here else None,
+        trust_was=trust_for if trust_for != here else None,
+        begun_again=_when(top.get("begun_again")),
     )
+
+
+def _folder_of(holder: dict[str, Any], key: str, *, needed: bool) -> str | None:
+    """The folder that something was given for."""
+    folder = _optional_text(holder.get(key))
+    if needed and folder is None:
+        raise _Damaged("what it was given for")
+    return folder
 
 
 def _when(value: object) -> datetime | None:
@@ -627,11 +704,14 @@ def _when(value: object) -> datetime | None:
     return when
 
 
-def _trust(value: object) -> dict[str, str | None] | None:
+def _trust(value: object) -> tuple[dict[str, str | None] | None, str | None]:
+    """What the files said, and the folder that was trusted."""
     if value is None:
-        return None
-    files = _object(_object(value).get("files"))
-    return {name: _optional_text(said) for name, said in files.items()}
+        return None, None
+    trust = _object(value)
+    files = _object(trust.get("files"))
+    said = {name: _optional_text(one) for name, one in files.items()}
+    return said, _folder_of(trust, "folder", needed=True)
 
 
 def _object(value: object) -> dict[str, Any]:
@@ -646,23 +726,31 @@ def _optional_text(value: object) -> str | None:
     return value
 
 
-def _grant(value: object) -> Grant:
+def _grant(value: object) -> tuple[Grant, str, int]:
+    """A grant, and the folder and the forget count it was given for."""
     grant = _object(value)
-    operation = grant.get("operation")
-    if not isinstance(operation, str):
-        raise _Damaged("a grant's operation")
-    return Grant(operation, _optional_text(grant.get("scope")))
+    operation, folder = grant.get("operation"), grant.get("folder")
+    forgets = grant.get("forgets")
+    if not isinstance(operation, str) or not isinstance(folder, str):
+        raise _Damaged("a grant's operation or folder")
+    if type(forgets) is not int:
+        raise _Damaged("a grant's forgets")
+    return Grant(operation, _optional_text(grant.get("scope"))), folder, forgets
 
 
-def _written(grants: frozenset[Grant], before: list[Any]) -> list[Any]:
-    """``grants`` as a file holds them, each one that was there as it was."""
-    kept = {_grant(one): one for one in before}
+def _written(
+    grants: frozenset[Grant], before: list[Any], entry: Entry
+) -> list[dict[str, Any]]:
+    """``grants`` as a file holds them, given now; a field that was there stays."""
+    kept = {_grant(one)[0]: one for one in before}
     written = []
     for grant in sorted(grants, key=lambda g: (g.operation, g.scope or "")):
-        new = {"operation": grant.operation}
+        new = dict(kept.get(grant, {}))
+        new["operation"] = grant.operation
         if grant.scope is not None:
             new["scope"] = grant.scope
-        written.append(kept.get(grant, new))
+        new.update(folder=str(entry.folder), forgets=entry.forgets)
+        written.append(new)
     return written
 
 

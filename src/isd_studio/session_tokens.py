@@ -170,29 +170,29 @@ class TokenService:
 
     def check(self, token: str) -> Holder | None:
         """Who sends ``token``, or None where it is not a live token of this service."""
-        found = _TOKEN.fullmatch(token)
-        if found is None:
-            return None
-        token_id, secret = found.groups()
-        with self._lock:
-            held = self._tokens.get(token_id)
-        # the secret first: who only knows an id learns and changes nothing
-        if held is None or not hmac.compare_digest(_digest(secret), held.digest):
-            return None
-        return self._live(held)
+        held = self._matching(token)
+        return None if held is None else self._live(held)
+
+    def unread(self, token: str) -> Holder | None:
+        """Its holder where ``token`` is this service's and is refused only because the
+        settings of its project cannot be read, so that the holder can be told so. It
+        opens nothing."""
+        held = self._matching(token)
+        return held.holder if held is not None and self._unread(held) else None
 
     def proof(self, token_id: str, challenge: str) -> str | None:
-        """Shows the holder of a live token that this service knows it; None for any
-        other id."""
+        """Shows the holder of a token that is live, or waits for settings that cannot
+        be read, that this service knows it; None for any other id."""
         with self._lock:
             held = self._tokens.get(token_id)
-        if held is None or self._live(held) is None:
+        if held is None or not (self._live(held) or self._unread(held)):
             return None
         return _proof(held.digest, challenge)
 
     def close_project(self, project: str) -> None:
-        """The project was closed here or forgotten: its tokens are dead, and the file
-        of an external session says that it is closed."""
+        """The project was closed here or forgotten, or its settings were started again:
+        its tokens are dead, and the file of an external session says that it is
+        closed."""
         self._end(self._of(project=project), closing=True)
 
     def close(self) -> None:
@@ -219,6 +219,29 @@ class TokenService:
                         folder.remove(name)
 
     # -- within
+
+    def _matching(self, token: str) -> _Token | None:
+        """What is held of ``token``, where its secret is right."""
+        found = _TOKEN.fullmatch(token)
+        if found is None:
+            return None
+        token_id, secret = found.groups()
+        with self._lock:
+            held = self._tokens.get(token_id)
+        # the secret first: who only knows an id learns and changes nothing
+        if held is None or not hmac.compare_digest(_digest(secret), held.digest):
+            return None
+        return held
+
+    def _unread(self, token: _Token) -> bool:
+        """Whether ``token`` would be asked about settings that cannot be read: not
+        lapsed, its project not forgotten since, and that project's file unreadable."""
+        holder = token.holder
+        if token.expires is not None and self._clock() >= token.expires:
+            return False
+        if self._forgets(holder.project) != token.forgets:
+            return False
+        return holder.project in self._snapshot().unreadable
 
     def _make(self, session_id: str, project: str, *, external: bool) -> MintedToken:
         forgets = self._forgets(project)
@@ -256,7 +279,12 @@ class TokenService:
     def _renew(self, session_id: str) -> None:
         with self._lock:
             self._end(self._lapsed())
-            held = [t for t in self._of(session=session_id) if self._live(t)]
+            held = [
+                t
+                for t in self._of(session=session_id)
+                # one that waits for its settings is kept, so that its holder is told why
+                if self._live(t) or self._unread(t)
+            ]
             if not held:
                 raise LookupError("This session has no token to renew.")
             for token in held:

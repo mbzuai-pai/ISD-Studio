@@ -269,6 +269,7 @@ CLOSED = frozenset(
         ("PUT", "/permissions/projects/{project}/trust"),
         ("DELETE", "/permissions/projects/{project}/trust"),
         ("POST", "/permissions/projects/{project}/external-sessions"),
+        ("POST", "/permissions/projects/{project}/start-again"),
         ("POST", "/predictions"),
         ("GET", "/providers/riboloop"),
         ("GET", "/status"),

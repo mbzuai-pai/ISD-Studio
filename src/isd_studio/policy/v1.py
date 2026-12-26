@@ -66,6 +66,7 @@ ROUTES: dict[tuple[str, str], str] = {
         "POST",
         "/permissions/projects/{project}/external-sessions",
     ): "permissions.change",
+    ("POST", "/permissions/projects/{project}/start-again"): "permissions.change",
     ("POST", "/predictions"): "predictions.compute",
     ("GET", "/providers/riboloop"): "providers.riboloop",
     ("GET", "/status"): "service.status",

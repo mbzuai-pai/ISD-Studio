@@ -343,16 +343,25 @@ SENTENCES: Final[dict[str, str]] = {
     "denied_not_for_agents": "An agent cannot do this. Nothing was changed.",
     "denied_person_only": "Only the person can do this, in Studio. Nothing was changed.",
     "denied_settings_unreadable": "Studio cannot read this project's permission settings, "
-    "so no agent session may do anything in it. Nothing was changed. The project's "
-    "permission settings in Studio say why.",
+    "so no agent session may do anything in it. Nothing was changed. Ask the person to "
+    "look at the project's permission settings in Studio.",
     # A project's permission settings, which are kept in Studio's data folder
     "settings_damaged": "Studio cannot read the permission settings of '{name}', because "
     "the file {path} is damaged. No agent session can do anything in this project until "
-    "the file is repaired or deleted; deleting it brings back the default settings. "
-    "Nothing was changed.",
+    "the file is repaired, or until you start the settings again with the defaults, which "
+    "keeps the damaged file under another name. Nothing was changed.",
     "settings_newer": "A newer version of Studio has written the permission settings of "
     "'{name}'. This version leaves them as they are, and no agent session can do anything "
-    "in this project here. Update Studio. Nothing was changed.",
+    "in this project here. Use that newer version, or update this one. Nothing was "
+    "changed.",
+    "settings_readable": "Studio can read the permission settings of '{name}', so it does "
+    "not start them again. Nothing was changed.",
+    "began_again": "The permission settings have started again with the defaults. The old "
+    "file is kept as {path}. Agent sessions from before cannot use Studio any more, and "
+    "nothing that they were allowed is allowed now: start new ones.",
+    "session_before_start_again": "This session is from before the project's permission "
+    "settings were started again, so it cannot use Studio. Nothing was changed. Start a "
+    "new session.",
     "settings_not_private": "Studio cannot keep its permission settings private in "
     "{data_folder}, so it does not use them. Check that the folder is on a local disk and "
     "that only your account can change it. Nothing was changed.",

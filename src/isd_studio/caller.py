@@ -90,13 +90,24 @@ class Sessions:
             self.used(holder.project, holder.session)
         return holder
 
-    def _admitted(self, method: str, path: str, token: str) -> Holder | None:
+    def unread(self, method: str, path: str, token: str) -> bool:
+        """Whether ``token`` would open the route but for the settings of its project,
+        which cannot be read."""
+        return self._admitted(method, path, token, self.tokens.unread) is not None
+
+    def _admitted(
+        self,
+        method: str,
+        path: str,
+        token: str,
+        check: Callable[[str], Holder | None] | None = None,
+    ) -> Holder | None:
         for allowed, pattern in _PATTERNS:
             if method == allowed and (found := pattern.match(path)):
                 break
         else:
             return None
-        holder = self.tokens.check(token)
+        holder = (check or self.tokens.check)(token)
         name = found.groupdict().get("project")
         if holder is None or name is None:
             # a route that names no ``{project}`` is nobody's, whatever it is listed for
