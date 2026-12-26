@@ -75,7 +75,7 @@ def command_router(
 def _project(projects: Projects, name: str, open_: Callable[[int], Project]) -> Project:
     """The project that the path names by its integer or its UUID."""
     try:
-        if name.isascii() and name.isdecimal():
+        if name.isascii() and name.isdecimal() and len(name) <= 18:  # SQLite's
             return open_(int(name))
         entry = projects.registry.by_uuid(name)
         if entry is None:

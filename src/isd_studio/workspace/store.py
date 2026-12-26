@@ -396,16 +396,19 @@ leave the rows behind, so it does not write (``writers_from``)."""
 _SCHEMA_4 = """
 CREATE TABLE labels (
     resource TEXT PRIMARY KEY,
-    label TEXT UNIQUE,
+    label TEXT,
+    folded TEXT UNIQUE,
     rev INTEGER NOT NULL
 ) WITHOUT ROWID;
 """
 """Schema 4: the labels that ``workspace.label`` gave, at most one for a resource and each
 unique in the project (ADR 0003, section 1). A name that version 1.0 gave is not a label.
 
-``resource`` is as in ``made``. ``rev`` is the revision that last changed the label, and
-``label`` is null once it was removed, so that the removal still moves the resource's
-version on. Who set a label is in ``made``."""
+``resource`` is as in ``made``. ``folded`` is the label with its case and the composition of
+its characters taken away, which is what is unique. ``rev`` is the revision that last
+changed the label, and ``label`` is null once it was removed, so that the removal still
+moves the resource's version on. Who set a label is who made that revision: ``made``'s
+``label`` is the resource's name, which is another thing."""
 
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, _SCHEMA_1, 1),
@@ -1170,6 +1173,14 @@ class Transaction:
         """:meth:`ProjectStore.makers` inside this write, for a decision that must not be
         overtaken. What this transaction changes is not in it until it has committed."""
         return _makers(self.db, targets)
+
+    def made_in(self, rev: int) -> Maker | None:
+        """Who made the revision ``rev``, for what keeps its own revision as a label does;
+        None when the log has no such revision."""
+        row = self.db.execute(
+            "SELECT actor, op FROM revisions WHERE rev = ?", (rev,)
+        ).fetchone()
+        return None if row is None else _maker(rev, row[0], row[1])
 
     def pending_version(self) -> str:
         """The version this transaction's revision will have, ``r<rev>.<lineage>``, for a
@@ -2300,10 +2311,15 @@ def _makers(
         if current != version:
             answers.append(None)
             continue
-        actor = json.loads(row[2])
-        studio = _STUDIO_WRITES.get(row[3]) if actor.get("kind") == "studio" else None
-        answers.append(Maker(actor, int(row[1]), str(row[3]), studio))
+        answers.append(_maker(int(row[1]), row[2], row[3]))
     return answers
+
+
+def _maker(rev: int, actor_text: str, op: str) -> Maker:
+    """The maker that one revision's columns say."""
+    actor = json.loads(actor_text)
+    studio = _STUDIO_WRITES.get(op) if actor.get("kind") == "studio" else None
+    return Maker(actor, rev, str(op), studio)
 
 
 def _statements(script: str) -> Iterator[str]:

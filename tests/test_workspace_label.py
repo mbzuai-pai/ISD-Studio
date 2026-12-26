@@ -7,7 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from isd_studio.workspace.commands import Allowed, Commands, Question, Reply
+from isd_studio.workspace.commands import (
+    Allowed,
+    Asked,
+    Commands,
+    Denied,
+    Question,
+    Reply,
+)
 from isd_studio.workspace.content import Content
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.ids import new_ulid
@@ -234,6 +241,217 @@ def test_one_command_labels_one_thing(project: Project, commands: Commands) -> N
         id=new_ulid(),
         op="workspace.label",
         targets=targets,
+        args={"label": "x"},
+    )
+    reply = commands.execute(project, command, PERSON, can_wait=True)
+    assert error(reply) == "invalid" and labels(project) == {}
+
+
+def asking(gate: Gate) -> Commands:
+    """Commands whose gate asks the person about everything."""
+
+    def ask(question: Question) -> Asked:
+        gate.asked.append(question)
+        return Asked("changes_person_label")
+
+    return Commands(ask, OPERATIONS)
+
+
+@pytest.mark.parametrize("can_wait", [True, False])
+@pytest.mark.parametrize(
+    ("resource", "text"),
+    [
+        ("artifact/1", "Main"),  # taken
+        ("artifact/1", "Dataset-7"),
+        ("artifact/1", "x" * 500),
+        ("artifact/9", "x"),
+    ],
+)
+def test_nobody_is_asked_about_what_cannot_succeed(
+    project: Project,
+    commands: Commands,
+    gate: Gate,
+    resource: str,
+    text: str,
+    can_wait: bool,
+) -> None:
+    label(commands, project, "dataset/1", "Main")
+    asked = len(gate.asked)
+    version = pin(project, "artifact/1")
+    uri = f"isd://{project.uuid}/{resource}?v={version}"
+    command = Command(
+        protocol=1,
+        id=new_ulid(),
+        op="workspace.label",
+        targets=[Target(uri=uri)],
+        args={"label": text},
+    )
+    reply = asking(gate).execute(project, command, AGENT, can_wait=can_wait)
+    assert error(reply) in ("conflict", "invalid", "not_found")
+    assert len(gate.asked) == asked
+
+
+@pytest.mark.parametrize("can_wait", [True, False])
+@pytest.mark.parametrize("text", ["Main", None])
+def test_nobody_is_asked_about_no_change(
+    project: Project,
+    commands: Commands,
+    gate: Gate,
+    text: str | None,
+    can_wait: bool,
+) -> None:
+    if text is not None:
+        label(commands, project, "artifact/1", text)
+    command = again(project, "artifact/1", text)
+    reply = asking(gate).execute(project, command, AGENT, can_wait=can_wait)
+    assert reply.result.status == "applied"
+
+
+def again(project: Project, resource: str, text: str | None) -> Command:
+    uri = f"isd://{project.uuid}/{resource}?v={pin(project, resource)}"
+    return Command(
+        protocol=1,
+        id=new_ulid(),
+        op="workspace.label",
+        targets=[Target(uri=uri)],
+        args={"label": text},
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "words", "replaces"),
+    [
+        (None, "Main", "Label artifact 1 'Main'.", None),
+        ("Main", "Two", "Change the label of artifact 1 from 'Main' to 'Two'.", "Main"),
+        ("Main", None, "Remove the label 'Main' from artifact 1.", "Main"),
+        (
+            "Main",
+            "main",
+            "Change the label of artifact 1 from 'Main' to 'main'.",
+            "Main",
+        ),
+    ],
+)
+def test_the_question_says_what_would_change(
+    project: Project,
+    commands: Commands,
+    gate: Gate,
+    before: str | None,
+    after: str | None,
+    words: str,
+    replaces: str | None,
+) -> None:
+    if before is not None:
+        label(commands, project, "artifact/1", before)
+    command = again(project, "artifact/1", after)
+    reply = asking(gate).execute(project, command, AGENT, can_wait=True)
+    assert reply.result.status == "pending_approval"
+    stored = project.store.command(command.id)
+    assert stored is not None
+    request = stored.result["request"]
+    assert (request["words"], request["replaces"]) == (words, {"label": replaces})
+    assert request["args"] == {"label": after}
+
+
+def test_where_only_the_person_can_the_refusal_says_so(
+    project: Project, gate: Gate
+) -> None:
+    reply = asking(gate).execute(
+        project, again(project, "artifact/1", "x"), AGENT, can_wait=False
+    )
+    assert error(reply) == "denied" and reply.result.error is not None
+    assert reply.result.error.message.startswith("Only the person can do this")
+
+
+@pytest.mark.parametrize(
+    ("reason", "start"),
+    [
+        ("session_read_only", "This session may only read."),
+        ("session_closed", "This session has ended."),
+        ("not_for_agents", "An agent cannot do this."),
+        ("person_only", "Only the person can do this"),
+        ("unknown_preset", "The permission settings do not allow this."),
+    ],
+)
+def test_a_denial_says_what_its_reason_means(
+    project: Project, reason: str, start: str
+) -> None:
+    command = again(project, "artifact/1", "x")
+    deny = Commands(lambda question: Denied(reason), OPERATIONS)
+    reply = deny.execute(project, command, AGENT, can_wait=True)
+    assert error(reply) == "denied" and reply.result.error is not None
+    assert reply.result.error.message.startswith(start)
+
+
+def test_a_denial_is_not_lifted_by_changing_nothing(project: Project) -> None:
+    command = again(project, "artifact/1", None)
+    deny = Commands(lambda question: Denied("session_read_only"), OPERATIONS)
+    assert error(deny.execute(project, command, AGENT, can_wait=True)) == "denied"
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("Figure", "figure"),
+        ("Straße", "STRASSE"),
+        ("\u00e9tude", "e\u0301tude"),  # composed, then decomposed
+        ("\u00c9tude", "e\u0301tude"),
+        ("\u0390", "\u03aa\u0301"),  # its capital folds to another spelling of it
+    ],
+)
+def test_labels_a_person_cannot_tell_apart_are_one_label(
+    project: Project, commands: Commands, first: str, second: str
+) -> None:
+    label(commands, project, "dataset/1", first)
+    assert error(label(commands, project, "artifact/1", second)) == "conflict"
+    # The resource that has it may change its case or how it is written.
+    assert label(commands, project, "dataset/1", second).result.status == "applied"
+
+
+def test_a_label_is_kept_composed(project: Project, commands: Commands) -> None:
+    label(commands, project, "dataset/1", "e\u0301tude")
+    assert labels(project) == {"dataset/1": "\u00e9tude"}
+    label(commands, project, "artifact/1", "e\u0301" * 100)  # 100 once composed
+    assert labels(project)["artifact/1"] == "\u00e9" * 100
+
+
+@pytest.mark.parametrize("text", ["a\udcff", "x" * 1_000_000], ids=["surrogate", "1MB"])
+def test_a_refused_label_is_not_kept_in_the_answer(
+    project: Project, commands: Commands, text: str
+) -> None:
+    command = again(project, "dataset/1", text)
+    reply = commands.execute(project, command, PERSON, can_wait=True)
+    assert (error(reply), reply.status) == ("invalid", 422)
+    assert reply.result.error is not None and len(reply.result.error.message) < 300
+    assert commands.execute(project, command, PERSON, can_wait=True).result.replayed
+
+
+def test_the_name_given_later_does_not_make_its_giver_the_labels_setter(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    label(commands, project, "artifact/1", "Main", actor=PERSON)
+    version = pin(project, "artifact/1")  # a name is no part of it
+    with project.store.transaction(AGENT.model_dump(), "artifacts.rename") as tx:
+        uri = f"isd://{project.uuid}/artifact/1?v={tx.pending_version()}"
+        tx.changed(uri, "Main", made=("label",))
+    reply = label(
+        commands, project, "artifact/1", "Other", version=version, actor=AGENT
+    )
+    assert reply.result.status == "applied"
+    (target,) = gate.asked[-1].targets
+    assert target.label_set_by is not None
+    assert target.label_set_by.actor == {"kind": "person"}
+
+
+def test_a_record_inside_a_dataset_is_not_labelled_in_its_place(
+    project: Project, commands: Commands
+) -> None:
+    uri = f"isd://{project.uuid}/dataset/1/record/r1?v={pin(project, 'dataset/1')}"
+    command = Command(
+        protocol=1,
+        id=new_ulid(),
+        op="workspace.label",
+        targets=[Target(uri=uri)],
         args={"label": "x"},
     )
     reply = commands.execute(project, command, PERSON, can_wait=True)

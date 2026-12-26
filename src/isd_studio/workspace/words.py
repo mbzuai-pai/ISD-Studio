@@ -327,9 +327,19 @@ SENTENCES: Final[dict[str, str]] = {
     "denied": "The permission settings do not allow this. Nothing was changed.",
     "needs_the_person": "This needs the person's approval, and there is no way to ask for it "
     "here. To allow it, {grant}. Nothing was changed.",
+    "needs_the_person_only": "Only the person can do this, in Studio. Nothing was changed.",
+    "denied_session_read_only": "This session may only read. Nothing was changed. To let it "
+    "make changes, give the session another permission setting.",
+    "denied_session_closed": "This session has ended. Nothing was changed. Start a new "
+    "session.",
+    "denied_not_for_agents": "An agent cannot do this. Nothing was changed.",
+    "denied_person_only": "Only the person can do this, in Studio. Nothing was changed.",
+    "label_new": "Label {thing} '{label}'.",
+    "label_change": "Change the label of {thing} from '{was}' to '{label}'.",
+    "label_removal": "Remove the label '{was}' from {thing}.",
     "project_unknown": "Studio has no such project in its list. Nothing was changed.",
     "command_unknown": "This project has no command with that ID.",
-    "label_invalid": "'{label}' cannot be a label. A label is at most 100 characters on one "
+    "label_invalid": "That cannot be a label. A label is at most 100 characters on one "
     "line, does not start or end with a space or start with @, and is not a name such as "
     "Dataset-7, which Studio gives itself. Nothing was changed.",
     "label_taken": "'{label}' already labels something else in this project. Nothing was "

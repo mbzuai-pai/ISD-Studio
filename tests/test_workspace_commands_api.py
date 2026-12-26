@@ -136,7 +136,14 @@ def test_a_question_to_the_person_is_read_with_what_they_need(
     read = service.client.get(route(number, command["id"])).json()
     assert read["approval_id"] == sent.json()["approval_id"]
     request = read["request"]
-    assert (request["words"], request["targets"]) == ("change a label", [uri])
+    assert (request["words"], request["targets"]) == (
+        "Label dataset 1 'Main'.",
+        [uri],
+    )
+    assert (request["args"], request["replaces"]) == (
+        {"label": "Main"},
+        {"label": None},
+    )
     assert request["actor"] == {"kind": "person"}
 
     after = Service(projects)  # the service was restarted
@@ -161,7 +168,15 @@ def test_who_cannot_wait_is_refused_instead_of_asked(
 
 @pytest.mark.parametrize(
     "name",
-    ["99", "00000000-0000-4000-8000-000000000000", "nothing", "١"],  # "١" is int 1
+    [
+        "99",
+        "00000000-0000-4000-8000-000000000000",
+        "nothing",
+        "١",  # int("١") is 1
+        "9" * 30,  # more than SQLite holds
+        "9" * 5000,  # more than int() reads
+    ],
+    ids=["number", "uuid", "text", "another script's digit", "30", "5000"],
 )
 def test_a_project_studio_does_not_have_is_not_found(
     projects: Projects, service: Service, name: str

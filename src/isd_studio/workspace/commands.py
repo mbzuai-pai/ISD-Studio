@@ -31,7 +31,7 @@ from isd_studio.workspace.store import (
     StoreReadOnly,
     Transaction,
 )
-from isd_studio.workspace.words import say
+from isd_studio.workspace.words import SENTENCES, say
 from isd_workspace_protocol.base import RequestModel
 from isd_workspace_protocol.commands import (
     ERROR_HTTP_STATUS,
@@ -51,6 +51,7 @@ __all__ = [
     "Found",
     "Gate",
     "Operation",
+    "Plan",
     "Question",
     "Refused",
     "Reply",
@@ -118,8 +119,9 @@ class Asked:
     """The person is to decide."""
 
     reason: str
-    grant: str
-    """What would allow it without asking, in words that can follow "To allow it, "."""
+    grant: str | None = None
+    """What would allow it without asking, in words that can follow "To allow it, ". None
+    where nothing would, as for a person's label: only the person can then do it."""
 
 
 Gate = Callable[[Question], Allowed | Denied | Asked]
@@ -141,12 +143,29 @@ class Refused(Exception):
 
 
 @dataclass(frozen=True)
+class Plan:
+    """What a command would change, worked out before anyone is asked."""
+
+    words: str
+    """As the person reads it, such as "Change the label of dataset 7 from 'Main' to
+    'Baseline'."."""
+    replaces: dict[str, Any]
+    """What is there now and would be replaced, as ``words`` shows it. Whoever decides the
+    question later refuses when a fresh check finds something else: a dataset's pin, for
+    one, does not move when its label does."""
+
+
+@dataclass(frozen=True)
 class Operation:
     args: type[RequestModel]
-    words: str
-    """The operation as the person is asked about it, such as "change a label"."""
     find: Callable[[Transaction, ParsedRef], Found | None]
     """The target as it is now, or None when the project has no such thing."""
+    check: Callable[
+        [Transaction, Any, tuple[ParsedRef, ...], tuple[Affected, ...]], Plan | None
+    ]
+    """Raise :class:`Refused` for a command that cannot succeed, before the gate is asked.
+    None where the project already is as the command would leave it: nobody is then asked,
+    though the gate may still deny it."""
     apply: Callable[
         [Transaction, Project, Any, tuple[ParsedRef, ...]], list[ResourceRef]
     ]
@@ -156,9 +175,11 @@ class Operation:
 
 
 class _Ask(Exception):
-    def __init__(self, asked: Asked) -> None:
+    def __init__(self, asked: Asked, plan: Plan, args: RequestModel) -> None:
         super().__init__(asked.reason)
         self.asked = asked
+        self.plan = plan
+        self.args_asked = args
 
 
 class Commands:
@@ -193,7 +214,7 @@ class Commands:
         except Refused as refused:
             return self._reject(project, command, digest, refused)
         except _Ask as ask:
-            return self._wait(project, command, digest, actor, ask.asked)
+            return self._wait(project, command, digest, actor, ask)
         except CommandExists:  # sent twice at once: the other one was first
             replay = self._replay(project, command.id, digest)
             assert replay is not None
@@ -220,16 +241,19 @@ class Commands:
         who = actor.model_dump(exclude_none=True)
         with project.store.transaction(who, command.op, command=command.id) as tx:
             affected = _affected(tx, operation, command, targets)
+            plan = operation.check(tx, args, targets, affected)
             decision = self._gate(
                 Question(actor, command.op, project.uuid, affected, can_wait)
             )
             if isinstance(decision, Denied):
-                raise Refused("denied", say("denied"))
-            if isinstance(decision, Asked):
-                if not can_wait:
-                    message = say("needs_the_person", grant=decision.grant)
-                    raise Refused("denied", message)
-                raise _Ask(decision)
+                raise Refused("denied", _denial(decision.reason))
+            if isinstance(decision, Asked) and plan is not None:
+                if can_wait:
+                    raise _Ask(decision, plan, args)
+                if decision.grant is None:
+                    raise Refused("denied", say("needs_the_person_only"))
+                message = say("needs_the_person", grant=decision.grant)
+                raise Refused("denied", message)
             refs = operation.apply(tx, project, args, targets)
             result = Result(
                 command=command.id, status="applied", rev=None, refs=refs, error=None
@@ -280,7 +304,7 @@ class Commands:
         command: Command,
         digest: str,
         actor: Actor,
-        asked: Asked,
+        ask: _Ask,
     ) -> Reply:
         result = Result(
             command=command.id,
@@ -290,13 +314,15 @@ class Commands:
             error=None,
             approval_id=new_ulid(),
         )
-        request = {  # what the person needs to decide
+        request = {  # what the person needs to decide, and what would then be applied
             "operation": command.op,
-            "words": self._operations[command.op].words,
+            "words": ask.plan.words,
+            "replaces": ask.plan.replaces,
+            "args": ask.args_asked.model_dump(mode="json"),
             "targets": [target.uri for target in command.targets],
             "actor": actor.model_dump(exclude_none=True),
-            "reason": asked.reason,
-            "grant": asked.grant,
+            "reason": ask.asked.reason,
+            "grant": ask.asked.grant,
         }
         extra = {"request": request, "service": self._service}
         return self._record(project, command, digest, _PENDING, result, 202, extra)
@@ -365,6 +391,12 @@ def _affected(
     if current:
         raise Refused("stale", say("target_stale"), current)
     return tuple(affected)
+
+
+def _denial(reason: str) -> str:
+    """Why the gate said no, with what to do where there is a sentence for its reason."""
+    code = f"denied_{reason}"
+    return say(code if code in SENTENCES else "denied")
 
 
 def rejection(command_id: str, refused: Refused) -> Reply:

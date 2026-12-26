@@ -15,12 +15,14 @@ from typing import Any
 import pytest
 
 from isd_studio.workspace.commands import (
+    Affected,
     Allowed,
     Asked,
     Commands,
     Denied,
     Found,
     Operation,
+    Plan,
     Question,
     Refused,
     Reply,
@@ -77,7 +79,18 @@ def touch(
     return made
 
 
-TOUCH = Operation(Args, "change an experiment", find, touch)
+def check(
+    tx: Transaction,
+    args: Args,
+    targets: tuple[ParsedRef, ...],
+    affected: tuple[Affected, ...],
+) -> Plan | None:
+    if args.note == "nothing":
+        return None
+    return Plan("change an experiment", {"note": "as it was"})
+
+
+TOUCH = Operation(Args, find, check, touch)
 
 
 class Gate:
@@ -221,7 +234,7 @@ def test_a_command_sent_twice_at_once_is_applied_once(
         assert go.wait(10)
         return touch(tx, inner, args, targets)
 
-    commands = Commands(gate, {"test.touch": Operation(Args, "", find, slow)})
+    commands = Commands(gate, {"test.touch": Operation(Args, find, check, slow)})
     sent, before = command(project), count(project)
     replies: list[Reply] = []
 
@@ -251,7 +264,7 @@ def test_a_command_that_another_applied_meanwhile_is_replayed(
     def still(tx: Transaction, ref: ParsedRef) -> Found:
         return Found(ref.version or "", None)
 
-    operation = TOUCH if moves else Operation(Args, "", still, touch)
+    operation = TOUCH if moves else Operation(Args, still, check, touch)
     commands = Commands(gate, {"test.touch": operation})
     sent = command(project)
     first = run(commands, project, sent)
@@ -287,7 +300,7 @@ def dies(*args):
 
 apply = dies if when == "before the commit" else t.touch
 projects = t.Projects(Path(data), port=4200, detector=t.no_hazard)
-commands = t.Commands(t.Gate(), {"test.touch": t.Operation(t.Args, "", t.find, apply)})
+commands = t.Commands(t.Gate(), {"test.touch": t.Operation(t.Args, t.find, t.check, apply)})
 sent = t.Command.model_validate_json(body)
 commands.execute(projects.open(Path(folder)), sent, t.PERSON, can_wait=True)
 os._exit(17)  # before the answer reaches anyone
@@ -442,6 +455,8 @@ def test_a_question_waits_for_the_person_and_says_what_is_to_be_decided(
     assert stored is not None and stored.result["request"] == {
         "operation": "test.touch",
         "words": "change an experiment",
+        "replaces": {"note": "as it was"},
+        "args": {"note": sent.args["note"]},
         "targets": [sent.targets[0].uri],
         "actor": {"kind": "agent", "session": "s1"},
         "reason": "changes_person_label",
@@ -508,6 +523,23 @@ def test_what_a_service_cannot_write_is_not_stored(
         "unavailable",
         503,
     )
+
+
+def test_a_reader_shows_a_question_as_it_was_stored(
+    tmp_path: Path, project: Project, commands: Commands, gate: Gate
+) -> None:
+    """After a restart the question is void, which only the owner may write down."""
+    gate.answer = Asked("changes_person_label")
+    sent = command(project)
+    run(commands, project, sent, AGENT)
+    other = Projects(tmp_path / "data", port=4200, detector=no_hazard)
+    try:
+        theirs = other.open(project.folder)
+        assert theirs.why_read_only() is not None
+        reply = Commands(gate, {"test.touch": TOUCH}).status(theirs, sent.id)
+        assert reply is not None and reply.result.status == "pending_approval"
+    finally:
+        other.close()
 
 
 def test_a_database_replaced_behind_the_service_takes_no_command(
