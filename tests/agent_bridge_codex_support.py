@@ -461,25 +461,32 @@ def recorded_groups(adapter: CodexAdapter, session_id: str) -> list[int]:
     return [group.pgid for group in adapter.registry.commands(session_id)]
 
 
+async def command_recorded(
+    fake: "FakeCodex", adapter: CodexAdapter, session_id: str
+) -> int:
+    """Wait until the group of the command last started is recorded as a command's, and
+    return its process ID. Neither is so at once: ``command.started`` waits for no look at
+    the process table, and a group that is found before its command is announced is a
+    helper's until it has been written again (ADR 0005)."""
+    command = int(fake.events("command")[-1]["pid"])
+    await wait_until(
+        lambda: any(
+            g.pgid == command and g.kind == COMMAND
+            for g in adapter.registry.commands(session_id)
+        ),
+        what="the record of the command's group",
+    )
+    return command
+
+
 async def end_app_server_with_its_command_recorded(
     fake: "FakeCodex", adapter: CodexAdapter, session_id: str
 ) -> int:
     """End the app-server as a crash does, once the command it last started is recorded,
-    and return the command's process ID.
-
-    Not on a clock, as the stand-in's ``die_after`` would: a look finds a command's group
-    only while it is below the app-server (ADR 0005, "The window"), so a process that ends
-    on time can end before a loaded machine has looked, and the group is then never
-    recorded. One whose record is written after the next app-server has started is taken
-    for that one's."""
-    command = int(fake.events("command")[-1]["pid"])
-    await wait_until(
-        lambda: any(
-            group.pgid == command and group.kind == COMMAND
-            for group in adapter.registry.commands(session_id)
-        ),
-        what="the record of the command's group",
-    )
+    and return the command's process ID. Not on a clock (``die_after``): a command whose
+    group no look has seen when the app-server goes is not found (ADR 0005, "The window"),
+    and one recorded after the next app-server has started is taken for that one's."""
+    command = await command_recorded(fake, adapter, session_id)
     os.kill(server_pids(fake)[-1], signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
     return command
 

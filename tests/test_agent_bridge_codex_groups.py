@@ -23,6 +23,7 @@ from agent_bridge_codex_support import (
     FakeCodex,
     ask,
     cleanup,
+    command_recorded,
     end_app_server_with_its_command_recorded,
     kinds,
     only,
@@ -214,10 +215,7 @@ async def test_a_stop_that_leaves_a_command_and_a_helper_says_which_is_which(
         await stream.kind("command.started")
         await wait_until(lambda: bool(fake.events("command")), what="the command")
         (child,) = children(fake)
-        await wait_until(
-            lambda: child in recorded_groups(adapter, info.session_id),
-            what="the record of the command's group",
-        )
+        await command_recorded(fake, adapter, info.session_id)
         by_kind = {g.pgid: g.kind for g in adapter.registry.commands(info.session_id)}
         assert by_kind == {helper: HELPER, child: COMMAND}
 
@@ -507,6 +505,7 @@ async def test_a_stop_that_leaves_a_command_of_an_earlier_turn_says_how_many(
         await stream.kind("turn.ended")
         await wait_until(lambda: bool(fake.events("command")), what="the command")
         (child,) = children(fake)
+        await command_recorded(fake, adapter, info.session_id)
 
         fake.next_turn_does_not_end()
         await adapter.send(info.session_id, turn("think"))
@@ -567,14 +566,12 @@ async def test_a_scan_that_could_not_check_a_group_keeps_its_record(
     monkeypatch.setattr(session_module, "is_alive", lambda group: None)
     fake, adapter, info, _stream = await opened(tmp_path)
     try:
-        fake.play({"command": True, "seconds": 0.6})
+        fake.play({"command": True, "seconds": 60})
         await adapter.send(info.session_id, turn("run it"))
         await wait_until(lambda: bool(fake.events("command")), what="the command")
         (child,) = children(fake)
-        await wait_until(
-            lambda: child in recorded_groups(adapter, info.session_id),
-            what="the record of the command's group",
-        )
+        await command_recorded(fake, adapter, info.session_id)
+        kill_group(child)  # not on a clock: a look must have found it first
         await wait_until(
             lambda: not process_is_alive(child), what="the end of the command"
         )
@@ -652,10 +649,7 @@ async def test_a_group_that_a_stop_could_not_read_stays_recorded_and_is_left(
         await adapter.send(info.session_id, turn("run it"))
         await wait_until(lambda: bool(fake.events("command")), what="the command")
         (child,) = children(fake)
-        await wait_until(
-            lambda: child in recorded_groups(adapter, info.session_id),
-            what="the record of the command's group",
-        )
+        await command_recorded(fake, adapter, info.session_id)
         # the table cannot be read when the stop looks at the group
         monkeypatch.setattr(runtime_module, "why_not", lambda group, **_: UNREADABLE)
         await adapter.interrupt(info.session_id)

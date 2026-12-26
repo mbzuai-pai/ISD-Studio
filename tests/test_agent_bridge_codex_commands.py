@@ -16,6 +16,7 @@ import pytest
 from agent_bridge_codex_support import (
     FakeCodex,
     cleanup,
+    command_recorded,
     end_app_server_with_its_command_recorded,
     only,
     opened,
@@ -152,13 +153,7 @@ async def test_a_command_the_stop_left_alive_is_not_reported_ended(
     )
     try:
         await running_command(fake, stream, info.session_id)
-        (child,) = [int(entry["pid"]) for entry in fake.events("command")]
-        await wait_until(
-            lambda: (
-                child in [g.pgid for g in adapter.registry.commands(info.session_id)]
-            ),
-            what="the record of the command's group",
-        )
+        child = await command_recorded(fake, adapter, info.session_id)
         await adapter.interrupt(info.session_id)
         await stream.until(
             lambda e: e.kind == "notice" and e.data.get("code") == "commands-left"
@@ -558,7 +553,7 @@ async def test_a_command_that_never_ran_is_told_although_a_group_survives_the_st
         await stream.kind("turn.ended")
         (waited,) = only(stream.seen, "command.started")
         running = await running_command(fake, stream, info.session_id)
-        child = int(fake.events("command")[0]["pid"])
+        child = await command_recorded(fake, adapter, info.session_id)
         await adapter.interrupt(info.session_id)
         await stream.kind("turn.ended")
         (told,) = ends(stream)
@@ -770,7 +765,7 @@ async def test_a_process_that_dies_after_a_failed_stop_is_told_as_ended_unasked(
     fake, adapter, info, stream = await opened(tmp_path)
     try:
         await running_command(fake, stream, info.session_id)
-        child = int(fake.events("command")[0]["pid"])
+        child = await command_recorded(fake, adapter, info.session_id)
         link = adapter._sessions[info.session_id]._link
         assert link is not None and link.server is not None
 

@@ -19,6 +19,7 @@ from agent_bridge_codex_support import (
     answer_within,
     ask,
     cleanup,
+    command_recorded,
     only,
     opened,
     server_pids,
@@ -146,7 +147,7 @@ async def test_a_stop_ends_the_turn_when_the_output_is_held_open(
         await adapter.send(info.session_id, turn("run it"))
         await stream.kind("command.started")
         await wait_until(lambda: bool(fake.events("command")), what="the command")
-        holder = int(fake.events("command")[0]["pid"])
+        holder = await command_recorded(fake, adapter, info.session_id)
         link = adapter._sessions[info.session_id]._link
         assert link is not None and link.server is not None
 
