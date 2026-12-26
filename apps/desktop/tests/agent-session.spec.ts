@@ -957,7 +957,7 @@ test.describe("nothing that can be pressed does nothing", () => {
 					if (!entry || left.size === 0) toPress.delete(name);
 					else if ((await menu.count()) > 0)
 						await page.keyboard.press("Escape");
-					// A menu that still fades out is no menu that the next press opened.
+					// The menu that has just closed is no menu that the next press opened.
 					await expect(menu).toHaveCount(0);
 				}
 			}

@@ -38,8 +38,8 @@ export function Palette({
 	onOpenChange: (open: boolean) => void;
 	entries: readonly PaletteEntry[];
 	/**
-	 * It has gone: focus goes back to where the person was, unless they have gone on somewhere while it faded, and then what they
-	 * chose is done.
+	 * It has gone: focus goes back to where the person was, unless they have gone on somewhere by then, and then what they chose is
+	 * done.
 	 */
 	onClosed: (chosen: PaletteEntry | null, goneOn: boolean) => void;
 }) {

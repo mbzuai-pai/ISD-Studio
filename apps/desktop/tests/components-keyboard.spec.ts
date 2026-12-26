@@ -3145,3 +3145,109 @@ test.describe("loading keeps its room", () => {
 		expect(await height()).toBe(first);
 	});
 });
+
+// What opens over the rest fades in and goes at once (docs/design/design-system.md, section 5.4). While it faded out it still
+// had focus, so the next key was for what had just been dismissed.
+test.describe("what has been dismissed takes nothing more", () => {
+	/** As fast as a person goes on: the fade was 150 ms. */
+	const PAUSES = [0, 40, 80, 120];
+	/** Presses Escape in the page and, so many ms later, does what follows, however long the way to the page takes. */
+	const escapeThen = (
+		page: Page,
+		pause: number,
+		then: { key: string } | { at: { x: number; y: number } },
+	) =>
+		page.evaluate(
+			async ([pause, then]) => {
+				const key = (key: string) =>
+					(document.activeElement ?? document.body).dispatchEvent(
+						new KeyboardEvent("keydown", {
+							key,
+							code: key,
+							bubbles: true,
+							cancelable: true,
+						}),
+					);
+				key("Escape");
+				await new Promise((resolve) => setTimeout(resolve, pause));
+				if ("key" in then) {
+					const on = document.activeElement;
+					// An untrusted key presses no button by itself.
+					if (key(then.key) && on instanceof HTMLButtonElement) on.click();
+				} else {
+					const on = document.elementFromPoint(then.at.x, then.at.y);
+					for (const type of ["pointerdown", "pointerup"])
+						on?.dispatchEvent(
+							new PointerEvent(type, { bubbles: true, cancelable: true }),
+						);
+					(on as HTMLElement | null)?.click();
+				}
+			},
+			[pause, then] as const,
+		);
+	const middle = async (at: Locator) => {
+		const box = await at.boundingBox();
+		if (!box) throw new Error("it is not drawn");
+		return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+	};
+
+	for (const how of ["Enter", "a click"] as const) {
+		test(`a menu: Escape on Close, then ${how}, and the tab stays`, async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const tabs = section(page, DARK, "Tab strip").getByRole("tablist", {
+				name: "Canvas tabs",
+				exact: true,
+			});
+			const tab = tabs.getByRole("tab", { name: /Figure-2/ });
+			const count = await tabs.getByRole("tab").count();
+			for (const pause of PAUSES) {
+				await tab.focus();
+				await page.keyboard.press("ContextMenu");
+				const close = page
+					.getByRole("menu", { name: "Figure-2, tab menu" })
+					.getByRole("menuitem", { name: /^Close(?! other)/ });
+				await expect(close).toBeVisible();
+				await close.focus();
+				await expect(close).toBeFocused();
+				await escapeThen(
+					page,
+					pause,
+					how === "Enter" ? { key: "Enter" } : { at: await middle(close) },
+				);
+				await page.waitForTimeout(300);
+				await expect(tabs.getByRole("tab"), `${pause} ms`).toHaveCount(count);
+			}
+		});
+
+		test(`a question: Escape on Remove, then ${how}, and the row stays`, async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const list = section(page, DARK, "List row").getByRole("listbox", {
+				name: "Explorer",
+			});
+			const row = list.getByRole("option", { name: /^RNA-001/ });
+			const count = await list.getByRole("option").count();
+			const dialog = page.getByRole("alertdialog");
+			for (const pause of PAUSES) {
+				await row.focus();
+				await page.keyboard.press("Delete");
+				const remove = dialog.getByRole("button", { name: /^Remove/ });
+				await expect(remove).toBeVisible();
+				await remove.focus();
+				await expect(remove).toBeFocused();
+				await escapeThen(
+					page,
+					pause,
+					how === "Enter" ? { key: "Enter" } : { at: await middle(remove) },
+				);
+				await page.waitForTimeout(300);
+				await expect(list.getByRole("option"), `${pause} ms`).toHaveCount(
+					count,
+				);
+			}
+		});
+	}
+});

@@ -309,8 +309,10 @@ export function ConfirmDialog({
 						const back = target?.isConnected ? target : opener.current;
 						if (back?.isConnected) focusWithRing(back);
 					}}
+					// It fades in and goes at once, and only the scrim fades away: while the question faded it would still have focus, and
+					// Enter would do what was just refused.
 					// 20% from the top in a tall window; in a short one it moves up and is as tall as its room, 8 px from each edge.
-					className="fixed left-1/2 top-(--confirm-top) z-50 flex max-h-[calc(100dvh-var(--confirm-top)-8px)] -translate-x-1/2 flex-col outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-(--motion-duration)"
+					className="fixed left-1/2 top-(--confirm-top) z-50 flex max-h-[calc(100dvh-var(--confirm-top)-8px)] -translate-x-1/2 flex-col outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 duration-(--motion-duration)"
 					style={
 						{
 							width: "min(520px, calc(100vw - 16px))",
