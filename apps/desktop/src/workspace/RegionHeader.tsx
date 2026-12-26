@@ -1,42 +1,59 @@
-// The header of a region: its title (or, for the dock, its tabs), its one menu, and a close button where the region has one:
-// a sheet and the inspector. The menu holds what the hosted view adds to it, and then a "Resize" group of three commands, Minimum,
+// The first row of a region: its title, or what its view puts there (the session's name), or, for the lower panel, its tabs; its
+// one menu; and a close button where the region has one: a sheet, the inspector and the lower panel. The menu holds what the
+// hosted view adds to it, then Hide where the row has no close button, and then a "Resize" group of three commands, Minimum,
 // Default and Maximum, each with its size, for people who do not drag (docs/design/design-system.md, section 4). They are
 // commands and not a choice that stays marked: the one that is the size now is unavailable and says so.
 import { Ellipsis, X } from "lucide-react";
+import type { ReactNode } from "react";
 import { Tooltip } from "@/components/ui/tooltip";
 import { DropdownMenu, type MenuEntry } from "@/design-system/components";
 import { cn } from "@/lib/utils";
+import { movesWindow } from "./context";
+import { TOGGLE_KEYS } from "./keys";
 import { type Sizable, sizeOf } from "./layout";
 import { keepFocus } from "./ToggleButton";
 import type { View } from "./views";
 
+/** A button with a glyph and no words, 28 px: its glyph stands 18 px from the region's edge, as those of the title row do. */
+export const ICON_BUTTON =
+	"inline-flex size-7 shrink-0 items-center justify-center rounded-md text-quiet hover:bg-fill hover:text-chalk aria-expanded:bg-fill aria-expanded:text-chalk";
+
 export type RegionHeaderProps = {
-	/** The region, as the person reads it: "Sidebar", "Inspector", "Dock", "Agent panel". */
+	/** The region, as the person reads it: "Sidebar", "Inspector", "Lower panel", "Agent panel". */
 	name: string;
 	region: Sizable;
-	/** The views of the region: the dock shows them as tabs, the others show the current one's title. */
-	views: readonly View[];
-	current: string | null;
+	/** What stands at the row's start: a title, or something in its place. The lower panel shows its views as tabs instead. */
+	head?: ReactNode;
+	/** The views that are the lower panel's tabs. */
+	views?: readonly View[];
+	current?: string | null;
 	onView?: (id: string) => void;
-	/** The size now stored and the column's height, for the entries that say what each choice gives. */
+	/** The size shown and the column's height, for the entries that say what each choice gives. */
 	shown: number;
 	column: number;
 	limitsMax: number;
 	/** Whether the region can be resized now: it is docked, not a sheet. */
 	resizable: boolean;
 	onResize: (size: number) => void;
-	/** What the current view adds to the region's menu. They come first; the Resize group follows. There is never a second menu. */
+	/** What the current view adds to the region's menu. They come first; the Resize group is the last. There is never a second menu. */
 	viewEntries?: readonly MenuEntry[];
-	/** A close button, for a sheet and for the inspector. */
+	/** Hide the region: an entry of the menu, for a region whose row has no close button. */
+	onHide?: () => void;
+	/** A close button, for a sheet, the inspector and the lower panel. */
 	onClose?: () => void;
+	/** The menu's button waits until the pointer is on the region, or focus in it. */
+	quietMenu?: boolean;
+	/** The row is at the window's top edge, where the window has no title bar of its own. */
+	movesWindow?: boolean;
 	className?: string;
 };
 
 export function RegionHeader({
 	name,
 	region,
-	views,
-	current,
+	head,
+	views = [],
+	current = null,
 	onView,
 	shown,
 	column,
@@ -44,52 +61,64 @@ export function RegionHeader({
 	resizable,
 	onResize,
 	viewEntries = [],
+	onHide,
 	onClose,
+	quietMenu = false,
+	movesWindow: moves = false,
 	className,
 }: RegionHeaderProps) {
 	// The minimum and the default are the region's own; the maximum is what this window lets it reach.
 	const size = (which: "min" | "default" | "max") =>
 		which === "max" ? limitsMax : sizeOf(region, which, column);
-	const resize: MenuEntry[] = resizable
-		? [
-				{ type: "heading", id: "resize", label: "Resize" },
-				...(["min", "default", "max"] as const).map((which): MenuEntry => {
-					const px = size(which);
-					return {
-						id: which,
-						label: { min: "Minimum", default: "Default", max: "Maximum" }[
-							which
-						],
-						trailing: <span className="text-quiet">{px} px</span>,
-						// A size is a number and not a mode: the one the region has now is not offered again, and says why.
-						unavailable:
-							Math.round(shown) === px ? "Already this size" : undefined,
-						onSelect: () => onResize(px),
-					};
-				}),
-			]
-		: [];
-	const entries: MenuEntry[] = [
-		...viewEntries,
-		...(viewEntries.length > 0 && resize.length > 0
-			? [{ type: "separator", id: "sep-resize" } as MenuEntry]
-			: []),
-		...resize,
+	const groups: MenuEntry[][] = [
+		[...viewEntries],
+		onHide
+			? [
+					{
+						id: "hide",
+						label: `Hide ${name.toLowerCase()}`,
+						shortcut: TOGGLE_KEYS[region],
+						onSelect: onHide,
+					},
+				]
+			: [],
+		resizable
+			? [
+					{ type: "heading", id: "resize", label: "Resize" },
+					...(["min", "default", "max"] as const).map((which): MenuEntry => {
+						const px = size(which);
+						return {
+							id: which,
+							label: { min: "Minimum", default: "Default", max: "Maximum" }[
+								which
+							],
+							trailing: <span className="text-quiet">{px} px</span>,
+							// A size is a number and not a mode: the one the region has now is not offered again, and says why.
+							unavailable:
+								Math.round(shown) === px ? "Already this size" : undefined,
+							onSelect: () => onResize(px),
+						};
+					}),
+				]
+			: [],
 	];
-	const tabs = region === "dock" && views.length > 1;
+	const entries = groups
+		.filter((group) => group.length > 0)
+		.flatMap((group, i): MenuEntry[] =>
+			i === 0 ? group : [{ type: "separator", id: `sep-${i}` }, ...group],
+		);
 	return (
 		<div
 			data-slot="region-header"
+			{...movesWindow(moves)}
 			className={cn(
-				// The first row of every region: as high as a tab strip with its rule, so that neighbours' rules meet as one line. Its
-				// icon buttons are as big as the toggles of the top bar, so that icons at one edge stand in one column.
-				"frame-text flex min-h-(--tab-min-height) shrink-0 items-center gap-1 border-b border-line px-(--region-inset) text-sm",
-				// The dock's header has the dock's divider above it.
-				region === "dock" && "py-(--divider-room)",
+				// The first row of every region is as high as the title row, and no row has a rule under it. Its last button ends 12 px from
+				// the edge, so that it is clear of a divider there.
+				"frame-text flex min-h-(--title-row-height) shrink-0 items-center gap-1 pr-3 pl-(--row-inset)",
 				className,
 			)}
 		>
-			{tabs ? (
+			{views.length > 1 ? (
 				<div
 					role="tablist"
 					aria-label={name}
@@ -122,13 +151,10 @@ export function RegionHeader({
 								event.preventDefault();
 							}}
 							className={cn(
-								// The first tab's words start on the region's inset, over the words of the rows below; its well is the same
-								// round its words as every tab's, and the part of it that lies outside the inset takes no press.
-								"relative isolate min-h-(--control-min-height-sm) rounded-sm px-2 first:pl-0",
-								"before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-sm hover:before:bg-ink-3 first:before:-left-2",
+								"min-h-(--tab-min-height) rounded-md px-2 text-base",
 								view.id === current
-									? "font-medium text-chalk after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:bg-select first:after:left-0 forced-colors:after:bg-[Highlight]"
-									: "text-quiet hover:text-chalk",
+									? "selected"
+									: "text-word-2 hover:bg-fill hover:text-chalk",
 							)}
 						>
 							{view.title}
@@ -136,9 +162,19 @@ export function RegionHeader({
 					))}
 				</div>
 			) : (
-				<h2 className="min-w-0 flex-1 truncate text-sm font-medium">
-					{views.find((v) => v.id === current)?.title ?? name}
-				</h2>
+				<div className="flex min-w-0 flex-1 items-center">
+					{typeof head === "string" ? (
+						<h2 className="min-w-0 truncate pl-[calc(var(--region-inset)-var(--row-inset))] text-base font-semibold">
+							{head}
+						</h2>
+					) : (
+						<>
+							{/* The control that stands here names what the view shows, and not the region. The sidebar has none: its sections are its headings. */}
+							{head !== undefined && <h2 className="sr-only">{name}</h2>}
+							{head}
+						</>
+					)}
+				</div>
 			)}
 			{entries.length > 0 && (
 				<DropdownMenu entries={entries} label={`${name} menu`} align="end">
@@ -146,7 +182,11 @@ export function RegionHeader({
 						<button
 							type="button"
 							aria-label={`${name} menu`}
-							className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk"
+							className={cn(
+								ICON_BUTTON,
+								quietMenu &&
+									"not-pointer-coarse:opacity-0 group-focus-within/region:opacity-100 group-hover/region:opacity-100 aria-expanded:opacity-100",
+							)}
 						>
 							<Ellipsis aria-hidden className="size-4" />
 						</button>
@@ -162,7 +202,7 @@ export function RegionHeader({
 						// As the toggle does: it takes no focus from whoever is typing somewhere else.
 						onMouseDown={keepFocus}
 						onClick={onClose}
-						className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-quiet hover:bg-ink-3 hover:text-chalk"
+						className={ICON_BUTTON}
 					>
 						<X aria-hidden className="size-4" />
 					</button>

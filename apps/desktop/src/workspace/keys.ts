@@ -1,5 +1,5 @@
 // The keys of the shell, registered once with the scope that docs/design/workspace-interaction.md, section 11, gives them. The
-// command field of piece C lists the same entries, so that no action depends on a key.
+// palette lists the same entries, so that no action depends on a key.
 //
 // "Keys that always reach Studio, also from inside the terminal and the editors: F6, Shift+F6, and every combination of Mod
 // with Shift in this table." Every other key reaches Studio too, except where a code or document editor binds it (Mod+B and
@@ -10,6 +10,7 @@ import {
 	matchesShortcut,
 	type Platform,
 	parseShortcut,
+	REQUEST_KEY,
 } from "@/design-system/shortcuts";
 
 /**
@@ -29,8 +30,10 @@ export type ShellKeyId =
 	| "inspector"
 	| "agent"
 	| "composer"
-	| "explorer"
-	| "search";
+	| "request"
+	| "list"
+	| "palette"
+	| "settings";
 
 export type ShellKey = {
 	id: ShellKeyId;
@@ -47,9 +50,15 @@ export const SHELL_KEYS: readonly ShellKey[] = [
 	{ id: "inspector", keys: "Mod+I", scope: "studio" },
 	{ id: "agent", keys: "Mod+Shift+A", scope: "always" },
 	{ id: "composer", keys: "Mod+L", scope: "not-terminal" },
-	{ id: "explorer", keys: "Mod+Shift+E", scope: "always" },
-	{ id: "search", keys: "Mod+Shift+F", scope: "always" },
+	{ id: "request", keys: REQUEST_KEY, scope: "always" },
+	{ id: "list", keys: "Mod+Shift+E", scope: "always" },
+	{ id: "palette", keys: "Mod+K", scope: "studio" },
+	{ id: "palette", keys: "Mod+Shift+P", scope: "always" },
+	{ id: "palette", keys: "Mod+Shift+F", scope: "always" },
+	{ id: "settings", keys: "Mod+,", scope: "studio" },
 ];
+
+export { REQUEST_KEY };
 
 /** The toggles' keys, by region. */
 export const TOGGLE_KEYS = {
@@ -58,12 +67,6 @@ export const TOGGLE_KEYS = {
 	inspector: "Mod+I",
 	agent: "Mod+Shift+A",
 } as const;
-
-/** The keys that go to a view of the sidebar, by the view's id. */
-export const VIEW_KEYS: Partial<Record<string, string>> = {
-	explorer: "Mod+Shift+E",
-	search: "Mod+Shift+F",
-};
 
 /**
  * Whether a key of this scope reaches Studio from where focus is. In an editor a key reaches Studio unless the editor binds it

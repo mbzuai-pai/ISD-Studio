@@ -25,8 +25,8 @@ const selectionNames: Record<string, string> = {
 
 const HEIGHT = 248;
 const M = { top: 28, right: 20, bottom: 44, left: 56 };
-const TRAIN = "var(--ramp-3)";
-const VALIDATION = "var(--ramp-1)";
+const TRAIN = "var(--chart-1)";
+const VALIDATION = "var(--chart-2)";
 const DASH = "5 4";
 const READOUT_WIDTH = 176;
 
@@ -215,7 +215,7 @@ export function LossChart({
 					setActive((a) => a ?? (bestIndex >= 0 ? bestIndex : rows.length - 1));
 				}}
 				onBlur={() => setActive(null)}
-				className="relative rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-4 focus-visible:ring-offset-card"
+				className="relative rounded-md"
 				style={{ height: HEIGHT }}
 			>
 				{width > 0 && (

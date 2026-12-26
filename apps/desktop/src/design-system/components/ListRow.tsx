@@ -1,14 +1,14 @@
 // A row of a list, and the list that gives its rows one tab stop and the arrow keys (docs/design/design-system.md, sections
-// 5.3, 5.4, 6 and 8). Explorer and History will build on it. A selected row (`aria-selected`) has the `--select-wash` ground
-// and a 2 px `--select` bar on the leading edge at the row's full height, so that neighbouring selected rows read as one bar.
-// The row whose resource the front tab shows (`aria-current`) carries the words "in view" after its name, in `--quiet`: no bar
-// and no heavier weight, because readers took a short bar for a glitch and bold for "unread". A row that is both has the
-// selected look and the words. The bar is a pseudo-element, not a shadow, and takes the system colour Highlight under forced
-// colours, where a shadow and a background would be dropped. A change that has not been looked at shows as the unseen mark
-// before the name (the sparkle, for an agent only; anyone else's change has no mark) and one quiet word after it, in the
+// 5.3, 5.4, 6 and 8). Explorer and History will build on it. A row is a rounded control inside its region's edges. A selected row
+// (`aria-selected`) has the `--select-wash` ground and weight 500 and no bar, and in a list where several rows can be selected a
+// check at its end as well, in a place that is kept for it. The row whose resource the front tab shows (`aria-current`) has the
+// same wash and carries the words "in view" after its name, in `--quiet`: the words are what tells the two apart, because
+// readers took a short bar for a glitch and bold alone for "unread". Under forced colours, which drop the wash, either has an
+// outline inside its own edge. A change that has not been looked at shows as the unseen mark before the name (the sparkle, for an agent only; anyone else's change has no mark) and one quiet word after it, in the
 // place and the style of "in view": "changed", "opened", or "new" for what an agent made (readers guessed at the mark alone).
 // A row in view has neither: it is being looked at, so nothing on it is unseen, whatever the host passes. The row is at least
-// 28 px high.
+// 32 px high.
+import { Check } from "lucide-react";
 import {
 	createContext,
 	type ReactNode,
@@ -19,6 +19,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { growingButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval, focusWithRing } from "../focus";
 import { removeKey } from "../shortcuts";
@@ -42,6 +43,8 @@ type Roving = {
 	setStop: (id: string) => void;
 	/** A prefix of this list's own, so that the same resource in two lists (Explorer and History) has two DOM ids. */
 	prefix: string;
+	/** Several rows can be selected: each keeps the place of its check. */
+	many: boolean;
 };
 
 const RovingContext = createContext<Roving | null>(null);
@@ -55,9 +58,9 @@ export type ListRowProps = {
 	icon?: ReactNode;
 	/** A second, quieter word after the name: a version, a count. */
 	meta?: string;
-	/** In the person's selection, which may hold many rows: the wash and the full-height bar on the leading edge. */
+	/** In the person's selection, which may hold many rows: the wash, weight 500, and a check where many can be. */
 	selected?: boolean;
-	/** The one row whose resource the front tab shows: the words "in view" after its name. No bar, no weight. */
+	/** The one row whose resource the front tab shows: the wash and the words "in view" after its name. */
 	inView?: boolean;
 	/**
 	 * Another actor changed, opened or created it and the person has not looked: the unseen mark before the name and its word
@@ -142,15 +145,9 @@ export function ListRow({
 			}}
 			onFocus={() => roving?.setStop(id)}
 			className={cn(
-				// The row runs to both edges of its region, square, so that the wash and the bar do; what stands in it keeps the inset.
-				"focus-inside relative flex min-h-(--row-min-height) cursor-default select-none items-center gap-2 px-(--region-inset) text-sm text-chalk",
-				"[&:not([aria-selected=true])]:hover:bg-ink-3",
-				"aria-selected:bg-select-wash",
-				// The leading bar of a selected row, at the row's full height with square ends.
-				"aria-selected:before:absolute aria-selected:before:inset-y-0 aria-selected:before:left-0 aria-selected:before:w-[2px] aria-selected:before:bg-select aria-selected:before:content-['']",
-				"forced-colors:aria-selected:before:bg-[color:Highlight]",
-				// The ring runs inside the row's edge and over the bar: under focus the bar is as much wider, so that both show.
-				"aria-selected:focus-visible:before:w-[4px] aria-selected:[&[data-focus-moved]:focus]:before:w-[4px]",
+				// A rounded control inside the region's edges, with an inset of its own that puts its words on the region's line.
+				"focus-inside relative mx-(--row-inset) flex min-h-(--row-min-height) cursor-default select-none items-center gap-2.5 rounded-md px-[calc(var(--region-inset)-var(--row-inset))] text-base text-chalk",
+				selected || inView ? "selected" : "hover:bg-(--row-hover)",
 				className,
 			)}
 		>
@@ -177,7 +174,7 @@ export function ListRow({
 				<HighlightBadge decorative actor={pointed} className="order-4" />
 			)}
 			{meta && (
-				<span className="order-5 ml-auto shrink-0 pl-2 text-2xs font-normal tabular-nums text-quiet">
+				<span className="order-5 ml-auto shrink-0 pl-2 text-sm font-normal tabular-nums text-quiet">
 					{meta}
 				</span>
 			)}
@@ -185,6 +182,17 @@ export function ListRow({
 				<span className={cn("order-6 shrink-0", !meta && "ml-auto")}>
 					{trailing}
 				</span>
+			)}
+			{roving?.many && (
+				<Check
+					aria-hidden
+					data-slot="row-check"
+					className={cn(
+						"order-7 size-4 shrink-0",
+						!meta && !hasTrailing && "ml-auto",
+						!selected && "invisible",
+					)}
+				/>
 			)}
 			{/* Last in the page, first on the screen: the name reads the visible words first and the mark's words after them. */}
 			{mark && (
@@ -328,7 +336,9 @@ export function ListRows({
 				"aria-busy": status === "loading" || undefined,
 			};
 	return (
-		<RovingContext.Provider value={{ stop, setStop, prefix }}>
+		<RovingContext.Provider
+			value={{ stop, setStop, prefix, many: Boolean(multiselectable) }}
+		>
 			{/* biome-ignore lint/a11y/noStaticElementInteractions: the list box handles the arrow keys of its options */}
 			<div
 				ref={listRef}
@@ -368,31 +378,31 @@ export function ListRows({
 								aria-hidden
 								data-slot="skeleton"
 								className={cn(
-									"mx-(--region-inset) h-(--row-min-height) rounded-sm",
+									"mx-(--row-inset) h-(--row-min-height) rounded-md",
 									// Under forced colours the box keeps its room and is not drawn; the word stands for it.
 									skeleton && "animate-pulse bg-line forced-colors:invisible",
 								)}
 							/>
 						))}
 						{skeleton && (
-							<LoadingWord className="absolute left-0 top-0 h-(--row-min-height) items-center px-(--region-inset) text-sm forced-colors:flex" />
+							<LoadingWord className="absolute left-0 top-0 h-(--row-min-height) items-center px-(--region-inset) text-base forced-colors:flex" />
 						)}
 					</>
 				)}
 				{status === "empty" && (
-					<div className="grid gap-2 px-(--region-inset) py-2 text-sm">
+					<div className="grid gap-2 px-(--region-inset) py-2 text-base">
 						<p className="text-quiet">{emptyText}</p>
 						{emptyAction}
 					</div>
 				)}
 				{status === "error" && (
-					<div className="grid gap-2 px-(--region-inset) py-2 text-sm">
+					<div className="grid gap-2 px-(--region-inset) py-2 text-base">
 						<ErrorLine>{error ?? "Could not load the list."}</ErrorLine>
 						{onRetry && (
 							<button
 								type="button"
 								onClick={onRetry}
-								className="inline-flex min-h-(--control-min-height-sm) w-fit items-center rounded-md border border-line-2 bg-ink-3 px-2.5 text-xs font-medium text-chalk hover:bg-ink-4"
+								className={cn(growingButton({ size: "sm" }), "w-fit")}
 							>
 								Retry
 							</button>

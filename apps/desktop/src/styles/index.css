@@ -10,6 +10,13 @@
 /* The dark variant follows the theme attribute (design system, section 5.1). */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+/* A part of the agent panel in the form it takes where there is little height (design system, section 4). */
+@custom-variant low (&:where([data-low], [data-low] *));
+/* While the agent panel measures a request (`Conversation`): its reason has one line and nothing says that something is missing,
+   and with "least" the command has its least lines too. */
+@custom-variant measured (&:where([data-measure] *));
+@custom-variant least (&:where([data-measure="least"] *));
+
 /* Only ISD colours exist: Tailwind's default palette is removed, so `bg-red-500` and friends do not compile. */
 @theme {
 	--color-*: initial;
@@ -19,15 +26,13 @@
 	--font-sans: var(--font);
 	--font-mono: var(--font-code);
 
-	/* Type scale. Base 13px/1.45; captions 12px; eyebrows 11px; page titles 20px. */
-	--text-2xs: 11px;
-	--text-2xs--line-height: 16px;
+	/* Type scale: the interface is 14 on 20, secondary rows and controls 13, captions 12, and nothing is smaller. */
 	--text-xs: 12px;
 	--text-xs--line-height: 16px;
 	--text-sm: 13px;
-	--text-sm--line-height: 1.45;
+	--text-sm--line-height: 20px;
 	--text-base: 14px;
-	--text-base--line-height: 1.5;
+	--text-base--line-height: 20px;
 	--text-lg: 16px;
 	--text-lg--line-height: 1.4;
 	--text-xl: 20px;
@@ -35,16 +40,14 @@
 	--text-2xl: 24px;
 	--text-2xl--line-height: 32px;
 
-	/* Shape: chips 6px, controls 8px, menus 10px, panels 14px. */
+	/* Shape: small marks 6 px, rows, controls and chips 8, menus 12, cards 14, panes and dialogs 16, the composer 20. */
 	--radius-xs: 4px;
 	--radius-sm: 6px;
 	--radius-md: 8px;
-	--radius-lg: 10px;
+	--radius-lg: 12px;
 	--radius-xl: 14px;
-	--radius-2xl: 18px;
-
-	--shadow-popover:
-		0 0 0 1px rgb(0 0 0 / 0.2), 0 12px 32px -8px rgb(0 0 0 / 0.6);
+	--radius-2xl: 16px;
+	--radius-3xl: 20px;
 
 	--animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
 	--animate-pulse-dot: pulse-dot 1.6s ease-in-out infinite;
@@ -94,13 +97,21 @@
 	--color-ink-2: var(--ink-2);
 	--color-ink-3: var(--ink-3);
 	--color-ink-4: var(--ink-4);
+	--color-comp: var(--comp);
+	--color-chip: var(--chip);
+	--color-chip-hover: var(--chip-hover);
+	--color-fill: var(--fill);
+	--color-fill-hover: var(--fill-hover);
+	--color-bubble: var(--bubble);
 	--color-chalk: var(--chalk);
 	--color-paper: var(--paper);
+	--color-word-2: var(--word-2);
 	--color-quiet: var(--quiet);
 	--color-line: var(--line);
 	--color-line-2: var(--line-2);
+	--color-edge: var(--edge);
 	--color-outline: var(--outline);
-	--color-on-accent: var(--on-accent);
+	--color-on-action: var(--on-action);
 	--color-select: var(--select);
 	--color-select-wash: var(--select-wash);
 	--color-agent: var(--agent);
@@ -117,8 +128,12 @@
 	--color-brand: var(--accent);
 	--color-brand-2: var(--accent-2);
 	/* The primary action's hovered and pressed fills (`bg-primary-hover`, `bg-primary-press`). */
-	--color-primary-hover: var(--accent-hover);
-	--color-primary-press: var(--accent-press);
+	--color-primary-hover: var(--action-hover);
+	--color-primary-press: var(--action-press);
+
+	/* Elevation, by theme (`shadow-card`, `shadow-pop`). */
+	--shadow-card: var(--shadow-card);
+	--shadow-pop: var(--shadow-pop);
 
 	--color-chart-1: var(--chart-1);
 	--color-chart-2: var(--chart-2);
@@ -145,6 +160,7 @@
 	--color-success: var(--success);
 	--color-warning: var(--warning);
 	--color-danger: var(--danger);
+	--color-danger-wash: var(--danger-wash);
 }
 
 @layer base {
@@ -157,9 +173,10 @@
 		background: var(--background);
 		color: var(--foreground);
 		font-family: var(--font);
-		font-size: 13px;
-		line-height: 1.45;
+		font-size: var(--font-size-ui);
+		line-height: var(--leading-ui);
 		font-weight: 400;
+		letter-spacing: -0.003em;
 		/* Inter's tabular figures also widen the hyphen (0.46 em to 0.65 em in this font) and the digits, so a name such as
 		   "RNA-001" or "rfam-pilot.csv" read as if spaced. Names and prose keep the natural figures; a column of numbers, a
 		   count or a timer says `tabular-nums` itself. */
@@ -210,36 +227,115 @@
 	/* biome-ignore-end lint/complexity/noImportantStyles: reduced motion must win over every component transition */
 }
 
-/* Eyebrow label: 11px, uppercase, +0.08em, quiet. */
+/* The small heading over a group: 13 px in quieter words, in sentence case. There are no small capitals and no spaced-out
+   letters (section 5.4). */
 @utility eyebrow {
-	font-size: 11px;
-	line-height: 16px;
-	font-weight: 500;
-	letter-spacing: 0.08em;
-	text-transform: uppercase;
+	font-size: 13px;
+	line-height: 20px;
+	font-weight: 400;
 	color: var(--quiet);
 }
 
-/* Page title: 20px, weight 500, -0.02em. */
+/* Page title: 20px, weight 600, -0.02em. */
 @utility title-page {
 	font-size: 20px;
 	line-height: 28px;
-	font-weight: 500;
+	font-weight: 600;
 	letter-spacing: -0.02em;
 	color: var(--chalk);
 }
 
-/* Section title: 13px, weight 500. */
+/* Section title: the size of the text around it, weight 600. */
 @utility title-section {
-	font-size: 13px;
+	font-size: 14px;
 	line-height: 20px;
-	font-weight: 500;
+	font-weight: 600;
 	color: var(--chalk);
 }
 
-/* The colour line as a fill, for data and active state. */
-@utility bg-ramp {
-	background-image: var(--ramp);
+/* The colour line as a fill, for data: low values nearest the surface, in both themes. */
+@utility bg-heat {
+	background-image: linear-gradient(
+		90deg,
+		var(--heat-1),
+		var(--heat-2),
+		var(--heat-3),
+		var(--heat-4),
+		var(--heat-5),
+		var(--heat-6)
+	);
+}
+
+/* What floats over the sheet: a card, a menu, a peek, a dialog. Its tone, and the fills that show on it. Its edge is part of the
+   shadow (`shadow-card`, `shadow-pop`), which forced colours take away: there it has a border. */
+@utility floating {
+	--fill: var(--chip);
+	--fill-hover: var(--chip-hover);
+	background-color: var(--comp);
+	color: var(--chalk);
+	@media (forced-colors: active) {
+		border: 1px solid CanvasText;
+	}
+}
+
+/* On and off have one look everywhere (docs/design/design-system.md, section 5.1). On, where there is a word: the selection wash
+   and a 1 px ring in the outline's tone. Where there is only a glyph, the component fills the glyph, and at rest it has neither.
+   Off: no fill, and quieter words. An action has a fill and no ring, so that it is never taken for a toggle. The weight is 500
+   in both, so that no word gets wider under the pointer. */
+@utility toggle-on {
+	background-color: var(--select-wash);
+	color: var(--chalk);
+	box-shadow: inset 0 0 0 1px var(--outline);
+	@media (forced-colors: active) {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+		/* With focus it is wider, so that the one that is on and has focus shows both. */
+		:root:not([data-pointer])
+			&:is(:focus-visible, [data-focus-moved]:focus, :has(:focus-visible)) {
+			outline-width: 4px;
+			outline-offset: -4px;
+		}
+	}
+}
+@utility glyph-on {
+	color: var(--chalk);
+	&:hover {
+		background-color: var(--fill);
+	}
+	@media (forced-colors: active) {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+		/* With focus it is wider, so that the one that is on and has focus shows both. */
+		:root:not([data-pointer])
+			&:is(:focus-visible, [data-focus-moved]:focus, :has(:focus-visible)) {
+			outline-width: 4px;
+			outline-offset: -4px;
+		}
+	}
+}
+@utility toggle-off {
+	color: var(--quiet);
+	&:hover {
+		background-color: var(--fill);
+		color: var(--chalk);
+	}
+}
+
+/* What is selected or in front in a list, a strip or a table: the wash, on the whole of it. */
+@utility selected {
+	background-color: var(--select-wash);
+	color: var(--chalk);
+	font-weight: 500;
+	@media (forced-colors: active) {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+		/* With focus it is wider, so that the one that is on and has focus shows both. */
+		:root:not([data-pointer])
+			&:is(:focus-visible, [data-focus-moved]:focus, :has(:focus-visible)) {
+			outline-width: 4px;
+			outline-offset: -4px;
+		}
+	}
 }
 
 @utility sr-only-focusable {
@@ -255,16 +351,16 @@
 
 /* Sonner toasts in ISD colours. */
 [data-sonner-toaster][data-sonner-theme] {
-	--normal-bg: var(--ink-3);
-	--normal-bg-hover: var(--ink-4);
-	--normal-border: var(--line-2);
-	--normal-border-hover: var(--line-2);
+	--normal-bg: var(--comp);
+	--normal-bg-hover: var(--chip);
+	--normal-border: transparent;
+	--normal-border-hover: transparent;
 	--normal-text: var(--chalk);
-	--border-radius: 10px;
+	--border-radius: 12px;
 	font-family: var(--font);
 }
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
-	box-shadow: var(--shadow-popover);
+	box-shadow: var(--shadow-pop);
 	padding: 12px 14px;
 	gap: 10px;
 }

@@ -2,35 +2,118 @@
 // scroll. They give the frame something to host until pieces B to D and the later batches register the real views, and they
 // are not in the production build (the page that imports them is loaded under import.meta.env.DEV).
 import {
-	CircleAlert,
-	CircleCheck,
-	Cpu,
+	Box,
+	Dna,
+	File,
 	Folder,
-	Globe,
-	ListChecks,
-	Search,
-	Settings,
-	ShieldCheck,
+	FolderOpen,
+	Shapes,
+	Sparkles,
+	Table2,
 	Wrench,
 } from "lucide-react";
-import { useState } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
+import { growingButton } from "@/components/ui/button";
+import {
+	agentName,
+	type ShownSession,
+	TabStrip,
+} from "@/design-system/components";
 import { ConfirmDialog } from "@/design-system/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
-import { useShell, ViewerBody } from "../context";
+import { CanvasTitleRow, useShell, ViewerBody } from "../context";
 import { InspectorToggle } from "../InspectorToggle";
-import type { RailAction } from "../Rail";
-import type { StatusItem } from "../StatusBar";
+import { type SidebarItem, SidebarList } from "../SidebarList";
 import type { View, ViewRegion, ViewRegistry } from "../views";
+import {
+	AgentPanelStandIn,
+	type AgentStandInSession,
+	type AgentState,
+	leadsOut,
+} from "./agentStandIn";
 
-/** A small control, 28 px high: the size a first row, a toolbar and a selection bar hold. */
-const CONTROL =
-	"min-h-(--control-min-height-sm) rounded-sm border border-line-2 bg-ink-3 px-2 text-xs text-chalk";
-
-/** A row of a list, as `ListRow` draws it: a control as wide as the region, whose words keep the region's inset. */
-const ROW =
-	"focus-inside w-full px-(--region-inset) py-1 text-left text-sm hover:bg-ink-3";
+/** A small control, 28 px high: the size a viewer's bar and a selection bar hold. */
+const CONTROL = growingButton({ size: "sm" });
+const FIELD =
+	"rounded-md border border-outline bg-transparent px-2 text-sm placeholder:text-quiet";
 
 const rows = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+
+type Tab = { id: string; name: string };
+type CanvasTabs = {
+	tabs: Tab[];
+	front: string | null;
+	open: (id: string, name: string) => void;
+	select: (id: string) => void;
+	close: (ids: string[]) => void;
+};
+
+/** The tabs of the canvas, kept by the page: what is opened from the sidebar or the palette comes in front. */
+export function useCanvasTabs(): CanvasTabs {
+	const [state, setState] = useState<{ tabs: Tab[]; front: string | null }>({
+		tabs: [
+			{ id: "viewer", name: "Stand-in viewer" },
+			{ id: "second", name: "Stand-in figure" },
+		],
+		front: "viewer",
+	});
+	return useMemo(
+		() => ({
+			...state,
+			open: (id, name) =>
+				setState(({ tabs }) => ({
+					tabs: tabs.some((tab) => tab.id === id)
+						? tabs
+						: [...tabs, { id, name }],
+					front: id,
+				})),
+			select: (front) => setState((before) => ({ ...before, front })),
+			close: (ids) =>
+				setState(({ tabs, front }) => {
+					const left = tabs.filter((tab) => !ids.includes(tab.id));
+					const at = tabs.findIndex((tab) => tab.id === front);
+					return {
+						tabs: left,
+						front:
+							front && !ids.includes(front)
+								? front
+								: (left[Math.min(at, left.length - 1)]?.id ?? null),
+					};
+				}),
+		}),
+		[state],
+	);
+}
+
+type State = {
+	agent: AgentState;
+	tabs: CanvasTabs;
+	session: AgentStandInSession;
+};
+const StandIns = createContext<State | null>(null);
+export const StandInState = StandIns.Provider;
+function useStandIns(): State {
+	const state = useContext(StandIns);
+	if (!state) throw new Error("A stand-in outside the shell page");
+	return state;
+}
+
+/** The window's own buttons, which the system draws in the app. */
+export const WindowButtons = () => (
+	<div
+		aria-hidden
+		data-stand-in-buttons
+		className="pointer-events-none fixed top-4 left-4 z-60 flex gap-2"
+	>
+		{["#ff5f57", "#febc2e", "#28c840"].map((colour) => (
+			<span
+				key={colour}
+				className="size-3 rounded-full"
+				style={{ backgroundColor: colour }}
+			/>
+		))}
+	</div>
+);
 
 function Lines({ name, count = 40 }: { name: string; count?: number }) {
 	return (
@@ -40,7 +123,7 @@ function Lines({ name, count = 40 }: { name: string; count?: number }) {
 			</p>
 			<ul>
 				{rows(count).map((i) => (
-					<li key={i} className="px-(--region-inset) py-1 text-sm">
+					<li key={i} className="px-(--region-inset) py-1 text-base">
 						{name} row {i}
 					</li>
 				))}
@@ -76,133 +159,216 @@ function QuestionStandIn() {
 	);
 }
 
-/** Settings leaves a trace for the tests. */
-export const RAIL_FOOT: RailAction[] = [
+/** What the Data section lists, and the palette too. */
+export const RESOURCES = rows(40).map((i) => ({
+	id: `resource-${i}`,
+	name: `Resource ${i}`,
+	icon: i % 7 === 1 ? Table2 : i % 7 === 3 ? Box : Dna,
+	value:
+		i % 7 === 1
+			? `${100 + 13 * i} records`
+			: i % 7 === 3
+				? "3D"
+				: `${24 + i} nt`,
+}));
+
+const rowMenu = (what: string): SidebarItem["menu"] => [
 	{
-		id: "settings",
-		label: "Settings",
-		icon: Settings,
-		shortcut: "Mod+,",
+		id: "act",
+		label: "Stand-in action",
 		onSelect: () => {
-			document.body.dataset.standInAction = "settings";
+			document.body.dataset.standInAction = what;
 		},
 	},
 ];
 
-/** A tree with one folder and some resources: opening a resource closes a sheet, expanding the folder does not. */
-function ExplorerStandIn() {
+/** Rows that open in the canvas: opening a resource closes a slide-over. */
+function useOpening() {
 	const { resourceOpened } = useShell();
-	const [open, setOpen] = useState(false);
-	const [opened, setOpened] = useState<string | null>(null);
+	const { tabs } = useStandIns();
+	return (item: Omit<SidebarItem, "onSelect">): SidebarItem => ({
+		...item,
+		menu: item.menu ?? rowMenu(item.name),
+		current: tabs.front === item.id ? "in view" : undefined,
+		onSelect: () => {
+			tabs.open(item.id, item.name);
+			document.body.dataset.opened = item.name;
+			resourceOpened();
+		},
+	});
+}
+
+/** A session's own name, with what it is called before it where the project has more than one. */
+const sessionTitle = (session: ShownSession, name: string) =>
+	session.started > 1 ? `${agentName(session)} · ${name}` : name;
+
+function SessionsStandIn() {
+	const { agent, session } = useStandIns();
+	const { openAgentAt } = useShell();
+	const { started } = session;
 	return (
-		<div data-stand-in="Explorer">
-			<p className="px-(--region-inset) py-1 text-sm text-quiet">
-				Stand-in: Explorer. A folder and some resources.
-			</p>
-			<button
-				type="button"
-				aria-expanded={open}
-				onClick={() => setOpen((v) => !v)}
-				className={cn(ROW, "flex items-center gap-1.5")}
-			>
-				<Folder aria-hidden className="size-4" /> A folder
-			</button>
-			{open && (
-				<ul>
-					{rows(3).map((i) => (
-						<li key={i} className="py-1 pl-8 pr-(--region-inset) text-sm">
-							In the folder {i}
-						</li>
-					))}
-				</ul>
-			)}
-			<ul>
-				{rows(40).map((i) => (
-					<li key={i}>
-						<button
-							type="button"
-							onClick={() => {
-								setOpened(`Resource ${i}`);
-								resourceOpened();
-							}}
-							className={ROW}
-						>
-							Resource {i}
-						</button>
-					</li>
-				))}
-			</ul>
-			<p
-				aria-live="polite"
-				className="px-(--region-inset) py-1 text-xs text-quiet"
-				data-opened
-			>
-				{opened ? `Opened: ${opened}` : "Nothing opened"}
-			</p>
-			<QuestionStandIn />
-		</div>
+		<SidebarList
+			label="Sessions"
+			items={[
+				{
+					id: "session-1",
+					name: sessionTitle({ number: 1, started }, "Stand-in session"),
+					icon: Sparkles,
+					current: "in the panel",
+					state:
+						agent === "needs-you"
+							? "needs you"
+							: agent === "working"
+								? "working"
+								: undefined,
+					onSelect: () => {
+						// It is in the panel already: the panel comes, with the person in it.
+						document.body.dataset.standInAction = "session";
+						openAgentAt("composer");
+					},
+				},
+				...(started > 1
+					? [
+							{
+								id: "session-2",
+								name: sessionTitle(
+									{ number: 2, started },
+									"Another session with a long name",
+								),
+								icon: Sparkles,
+								value: "1 d",
+								description: "Last used on 24 December 2026",
+								menu: rowMenu("session"),
+								onSelect: leadsOut("Session", "the other session opens here"),
+							},
+						]
+					: []),
+			]}
+		/>
 	);
 }
 
-/** A field: typing in it is searching, and it does not close a sheet. */
-function SearchStandIn() {
-	const [query, setQuery] = useState("");
+/** A folder and some resources: opening a resource closes a slide-over, opening the folder does not. */
+function DataStandIn() {
+	const opening = useOpening();
+	const [open, setOpen] = useState(false);
 	return (
-		<div data-stand-in="Search">
-			<p className="px-(--region-inset) py-1 text-sm text-quiet">
-				Stand-in: Search.
-			</p>
-			<div className="px-(--region-inset) py-1">
-				<input
-					aria-label="Search the project"
-					data-initial-focus
-					value={query}
-					onChange={(e) => setQuery(e.target.value)}
-					className="h-7 w-full rounded-sm border border-line-2 bg-ink-3 px-2 text-sm"
-				/>
-			</div>
-			<ul>
-				{rows(40)
-					.filter((i) => `Match ${i}`.includes(query))
-					.map((i) => (
-						<li key={i} className="px-(--region-inset) py-1 text-sm">
-							Match {i}
-						</li>
-					))}
-			</ul>
-		</div>
+		<SidebarList
+			label="Data"
+			items={[
+				{
+					id: "folder",
+					name: "A folder",
+					icon: open ? FolderOpen : Folder,
+					expanded: open,
+					onSelect: () => setOpen((v) => !v),
+				},
+				...(open
+					? rows(3).map((i) =>
+							opening({
+								id: `inside-${i}`,
+								name: `In the folder ${i}`,
+								icon: Dna,
+								level: 1,
+							}),
+						)
+					: []),
+				// The first tab's resource: what is in view is the state the sidebar is in for most of the day.
+				opening({
+					id: "viewer",
+					name: "Stand-in viewer",
+					icon: Dna,
+					value: "72 nt",
+				}),
+				...RESOURCES.map(opening),
+			]}
+		/>
+	);
+}
+
+function ArtifactsStandIn() {
+	const opening = useOpening();
+	return (
+		<SidebarList
+			label="Artifacts"
+			items={[
+				opening({
+					id: "second",
+					name: "Stand-in figure",
+					icon: Shapes,
+					value: "v2",
+				}),
+				opening({
+					id: "table",
+					name: "Stand-in table.csv",
+					icon: Table2,
+					value: "v1",
+				}),
+			]}
+		/>
+	);
+}
+
+/** A row, and a field: a person who types in the sidebar keeps their place when the window changes. */
+function FilesStandIn() {
+	const opening = useOpening();
+	return (
+		<>
+			<SidebarList
+				label="Files"
+				items={[
+					opening({ id: "script", name: "stand_in.py", icon: File }),
+					opening({ id: "notes", name: "stand-in.md", icon: File }),
+				]}
+			/>
+			<input
+				aria-label="Stand-in sidebar field"
+				placeholder="Stand-in field"
+				className={cn(FIELD, "mx-2 mt-1 h-7 w-[calc(100%-16px)]")}
+			/>
+			<QuestionStandIn />
+		</>
+	);
+}
+
+function ToolsStandIn() {
+	const opening = useOpening();
+	return (
+		<SidebarList
+			label="Tools"
+			items={["Single sequence", "Predict", "Train", "Compare", "Atlas"].map(
+				(name) => opening({ id: name, name, icon: Wrench, menu: [] }),
+			)}
+		/>
+	);
+}
+
+/** The session's name, which opens the list of sessions. */
+function SessionHead() {
+	const { started } = useStandIns().session;
+	return (
+		<button
+			type="button"
+			onClick={leadsOut("Sessions", "the list of sessions opens here")}
+			className="focus-inside flex min-h-8 min-w-0 items-center rounded-md px-2 text-base font-medium hover:bg-fill"
+		>
+			<span className="truncate">
+				{sessionTitle({ number: 1, started }, "Stand-in session")}
+			</span>
+		</button>
 	);
 }
 
 function AgentStandIn() {
 	const { shown } = useShell();
+	const { agent, session } = useStandIns();
 	return (
 		<div
-			data-stand-in="Agent panel"
+			data-agent={agent}
 			data-short={shown.agent.short || undefined}
-			className="flex h-full min-h-0 flex-col"
+			className="h-full"
 		>
-			<div className="focus-room min-h-0 flex-1 overflow-y-auto px-0">
-				<p className="px-(--region-inset) py-1 text-sm text-quiet">
-					Stand-in: Agent panel, {shown.agent.short ? "short" : "tall"} (
-					{Math.round(shown.agent.height)} px high).
-				</p>
-				<ul>
-					{rows(40).map((i) => (
-						<li key={i} className="px-(--region-inset) py-1 text-sm">
-							Message {i}
-						</li>
-					))}
-				</ul>
-			</div>
-			<div className="shrink-0 border-t border-line px-(--region-inset) py-2">
-				<textarea
-					aria-label="Stand-in composer"
-					data-initial-focus
-					rows={shown.agent.short ? 1 : 3}
-					className="block w-full resize-none rounded-sm border border-line-2 bg-ink-3 px-2 py-1 text-sm"
-				/>
-			</div>
+			<AgentPanelStandIn session={session} />
 		</div>
 	);
 }
@@ -210,22 +376,19 @@ function AgentStandIn() {
 function InspectorStandIn() {
 	return (
 		<div data-stand-in="Inspector">
-			<p className="px-(--region-inset) py-1 text-sm text-quiet">
-				Stand-in: Inspector.
-			</p>
-			<div className="px-(--region-inset) py-1">
-				<button
-					type="button"
-					data-initial-focus
-					className="rounded-sm border border-line-2 bg-ink-3 px-2 py-1 text-sm"
-				>
+			{/* It comes in where the toggle was, under the pointer that opened the sheet. */}
+			<div className="flex justify-end px-(--region-inset) py-1">
+				<button type="button" data-initial-focus className={CONTROL}>
 					Stand-in inspector control
 				</button>
 			</div>
 			<QuestionStandIn />
+			<p className="px-(--region-inset) py-1 text-sm text-quiet">
+				Stand-in: Inspector.
+			</p>
 			<ul>
 				{rows(40).map((i) => (
-					<li key={i} className="px-(--region-inset) py-1 text-sm">
+					<li key={i} className="px-(--region-inset) py-1 text-base">
 						Property {i}
 					</li>
 				))}
@@ -234,36 +397,76 @@ function InspectorStandIn() {
 	);
 }
 
-/** The canvas, as one stand-in viewer: a toolbar, a body that holds the inspector, and a selection bar. */
-export function ViewerStandIn() {
+/** The canvas: its tabs, and one stand-in viewer for whichever is in front; with no tab, Start. */
+export function CanvasStandIn() {
+	const { tabs } = useStandIns();
+	const front = tabs.tabs.find((tab) => tab.id === tabs.front);
+	return (
+		// The tab group the inspector's toggle in the bar belongs to.
+		<div data-tab-group className="flex min-h-0 flex-1 flex-col">
+			<CanvasTitleRow>
+				<TabStrip
+					label="Canvas tabs"
+					className="min-w-0 flex-1"
+					tabs={tabs.tabs.map((tab) => ({ ...tab, kind: "record" }))}
+					selectedId={tabs.front}
+					onSelect={tabs.select}
+					onClose={({ tabs: gone }) => tabs.close(gone.map((tab) => tab.id))}
+					panelId={() => VIEWER}
+				/>
+			</CanvasTitleRow>
+			{front ? (
+				<ViewerStandIn name={front.name} />
+			) : (
+				<p className="px-(--region-inset) py-3 text-base text-quiet">
+					Stand-in Start: no viewer
+				</p>
+			)}
+		</div>
+	);
+}
+
+/** What the canvas's tabs control: one viewer, for the tab in front. */
+const VIEWER = "stand-in-viewer";
+
+/** One stand-in viewer: a bar, a body that holds the inspector, and a selection bar. */
+function ViewerStandIn({ name }: { name: string }) {
 	const { shown, resetLayout } = useShell();
+	const { session } = useStandIns();
 	return (
 		<div
+			id={VIEWER}
+			role="tabpanel"
+			aria-label={name}
 			data-stand-in="Viewer"
-			// The tab group the inspector's toggle in the toolbar belongs to.
-			data-tab-group
 			data-canvas-short={shown.canvas.short || undefined}
 			className="flex min-h-0 flex-1 flex-col"
 		>
-			<div className="frame-text flex min-h-(--tab-min-height) shrink-0 items-center gap-2 border-b border-line px-(--region-inset) text-sm">
-				<span className="font-medium">Stand-in viewer</span>
+			<div className="frame-text flex min-h-(--title-row-height) shrink-0 items-center gap-2 overflow-hidden pr-3 pl-(--region-inset)">
+				<span className="min-w-0 shrink truncate text-[15px] font-semibold">
+					{name}
+				</span>
 				<button type="button" data-initial-focus className={CONTROL}>
 					Stand-in tool
 				</button>
-				{/* The command field of piece C calls the same function. */}
+				{/* The palette has the same command. */}
 				<button type="button" onClick={resetLayout} className={CONTROL}>
 					Reset layout
 				</button>
 				{/* A view that binds keys of its own marks the part that does, and names them, as an editor does: Mod+B and Mod+I are
 				    bold and italic in a document. The mark is on a wrapper and focus is inside it, as in a real editor. */}
-				<span data-key-scope="editor" data-key-binds="Mod+B Mod+I">
+				<span
+					data-key-scope="editor"
+					data-key-binds="Mod+B Mod+I"
+					className="min-w-0"
+				>
 					<input
 						aria-label="Stand-in editor"
 						placeholder="Stand-in editor"
-						className="h-7 w-24 rounded-sm border border-line-2 bg-ink-3 px-1 text-xs"
+						className={cn(FIELD, "h-7 w-28 max-w-full")}
 					/>
 				</span>
-				{/* Every viewer's toolbar has the inspector's toggle, at its end. */}
+				{/* Every viewer's bar has the inspector's toggle, at its end. */}
 				<span className="ml-auto flex items-center">
 					<InspectorToggle />
 				</span>
@@ -274,7 +477,7 @@ export function ViewerStandIn() {
 					className="focus-room h-full overflow-auto px-0"
 				>
 					{/* A control at the viewer's right edge, where the inspector's divider meets it. */}
-					<div className="px-(--region-inset) flex justify-end py-1">
+					<div className="flex justify-end px-(--region-inset) py-1">
 						<button type="button" className={CONTROL}>
 							Stand-in viewer control
 						</button>
@@ -285,16 +488,17 @@ export function ViewerStandIn() {
 					</p>
 					<ul>
 						{rows(60).map((i) => (
-							<li key={i} className="px-(--region-inset) py-1 text-sm">
+							<li key={i} className="px-(--region-inset) py-1 text-base">
 								Viewer row {i}
 							</li>
 						))}
 					</ul>
 				</div>
 			</ViewerBody>
-			<div className="frame-text flex min-h-(--tab-min-height) shrink-0 items-center justify-between gap-2 border-t border-line px-(--region-inset) py-(--divider-room) text-xs text-quiet">
+			<div className="frame-text flex min-h-(--title-row-height) shrink-0 items-center justify-between gap-2 px-(--region-inset) py-(--divider-room) text-sm text-quiet">
 				<span>Stand-in selection bar</span>
-				<button type="button" className={CONTROL}>
+				{/* It selects the next thing: the composer takes it, or offers it. */}
+				<button type="button" onClick={session.select} className={CONTROL}>
 					Stand-in selection control
 				</button>
 			</div>
@@ -309,43 +513,54 @@ export const STAND_IN_REGIONS = [
 	"agent",
 ] as const;
 
-/** What a hosted view adds to its region's one menu: here a single stand-in item that leaves a trace for the tests. */
-const action = (region: ViewRegion): View["menu"] => [
+/** What a hosted view adds to its region's one menu, or a section to its own: a stand-in item that leaves a trace for the tests. */
+const action = (what: string): View["menu"] => [
 	{
-		id: `stand-in-${region}-action`,
+		id: `stand-in-${what}-action`,
 		label: "Stand-in action",
 		onSelect: () => {
-			document.body.dataset.standInAction = region;
+			document.body.dataset.standInAction = what;
 		},
 	},
 ];
 
 const standIns: View[] = [
 	{
-		id: "explorer",
+		id: "sessions",
 		region: "sidebar",
-		title: "Explorer",
-		icon: Folder,
+		title: "Sessions",
 		order: 0,
-		menu: action("sidebar"),
-		render: () => <ExplorerStandIn />,
+		render: () => <SessionsStandIn />,
+	},
+	{
+		id: "data",
+		region: "sidebar",
+		title: "Data",
+		order: 1,
+		menu: action("data"),
+		render: () => <DataStandIn />,
+	},
+	{
+		id: "artifacts",
+		region: "sidebar",
+		title: "Artifacts",
+		order: 2,
+		render: () => <ArtifactsStandIn />,
+	},
+	{
+		id: "files",
+		region: "sidebar",
+		title: "Files",
+		order: 3,
+		render: () => <FilesStandIn />,
 	},
 	{
 		id: "tools",
 		region: "sidebar",
 		title: "Tools",
-		icon: Wrench,
-		order: 1,
-		render: () => <Lines name="Tools" />,
-	},
-	{
-		id: "search",
-		region: "sidebar",
-		title: "Search",
-		icon: Search,
-		order: 2,
-		startsInField: true,
-		render: () => <SearchStandIn />,
+		order: 4,
+		startsFolded: true,
+		render: () => <ToolsStandIn />,
 	},
 	{
 		id: "inspector",
@@ -355,18 +570,25 @@ const standIns: View[] = [
 		render: () => <InspectorStandIn />,
 	},
 	{
+		id: "history",
+		region: "dock",
+		title: "History",
+		order: 0,
+		render: () => <Lines name="History" count={30} />,
+	},
+	{
 		id: "jobs",
 		region: "dock",
 		title: "Jobs",
-		order: 0,
+		order: 1,
 		menu: action("dock"),
 		render: () => <Lines name="Jobs" count={30} />,
 	},
 	{
-		id: "output",
+		id: "terminal",
 		region: "dock",
-		title: "Stand-in tab",
-		order: 1,
+		title: "Terminal",
+		order: 2,
 		render: () => (
 			<div>
 				<QuestionStandIn />
@@ -376,10 +598,10 @@ const standIns: View[] = [
 						data-initial-focus
 						aria-label="Stand-in terminal"
 						placeholder="Stand-in terminal"
-						className="h-6 w-40 rounded-sm border border-line-2 bg-ink-3 px-1 text-xs"
+						className={cn(FIELD, "h-7 w-40")}
 					/>
 				</div>
-				<Lines name="Stand-in tab" count={30} />
+				<Lines name="Terminal" count={30} />
 			</div>
 		),
 	},
@@ -388,6 +610,7 @@ const standIns: View[] = [
 		region: "agent",
 		title: "Agent panel",
 		menu: action("agent"),
+		head: () => <SessionHead />,
 		render: () => <AgentStandIn />,
 	},
 ];
@@ -403,34 +626,4 @@ export function registerStandIns(
 	return () => {
 		for (const f of undo) f();
 	};
-}
-
-/** The status items of the design: service, jobs, requests, runtime, permissions and network, in that order. */
-export function standInStatus(): StatusItem[] {
-	return [
-		{
-			id: "service",
-			order: 0,
-			icon: CircleCheck,
-			label: "Service",
-			count: "ready",
-		},
-		{ id: "jobs", order: 1, icon: ListChecks, label: "Jobs", count: 2 },
-		{
-			id: "requests",
-			order: 2,
-			icon: CircleAlert,
-			label: "Requests",
-			count: 1,
-		},
-		{ id: "runtime", order: 3, icon: Cpu, label: "Runtime", count: "Codex" },
-		{
-			id: "permissions",
-			order: 4,
-			icon: ShieldCheck,
-			label: "Permissions",
-			count: "Ask",
-		},
-		{ id: "network", order: 5, icon: Globe, label: "Network", count: "Off" },
-	];
 }

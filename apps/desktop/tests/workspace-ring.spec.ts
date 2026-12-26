@@ -5,6 +5,7 @@ import {
 	DEV,
 	layoutKey,
 	MOD,
+	messageField,
 	openShell,
 	region,
 	settle,
@@ -14,7 +15,7 @@ import {
 
 test.use({ baseURL: DEV });
 
-const composer = (page: Page) => page.getByLabel("Stand-in composer");
+const composer = messageField;
 const tool = (page: Page) =>
 	page.getByRole("button", { name: "Stand-in tool" });
 
@@ -25,9 +26,9 @@ const focus = (page: Page) =>
 		const name =
 			el.dataset.region ?? el.getAttribute("aria-label") ?? el.textContent;
 		const s = getComputedStyle(el);
-		const ring =
-			s.outlineStyle === "solid" && Number.parseFloat(s.outlineWidth) >= 2;
-		return `${name}: ${ring ? "a ring" : "no ring"}`;
+		const width =
+			s.outlineStyle === "solid" ? Number.parseFloat(s.outlineWidth) : 0;
+		return `${name}: ${width >= 2 ? "a ring" : width > 0 ? "a line" : "no ring"}`;
 	});
 
 test.describe("after a press with the mouse", () => {
@@ -39,19 +40,22 @@ test.describe("after a press with the mouse", () => {
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
-		await page.getByRole("button", { name: "Resource 2", exact: true }).click();
-		expect(await focus(page)).toBe("Resource 2: no ring");
+		await page.getByRole("button", { name: "Resource 2, 26 nt" }).click();
+		expect(await focus(page)).toBe("Resource 2, 26 nt, in view: no ring");
 		for (const key of ["Shift", "Alt", "Meta", "Control"]) {
 			await page.keyboard.press(key);
-			expect(await focus(page), key).toBe("Resource 2: no ring");
+			expect(await focus(page), key).toBe(
+				"Resource 2, 26 nt, in view: no ring",
+			);
 		}
 		await page.keyboard.press("ArrowDown");
 		expect(await focus(page)).toMatch(/: a ring$/);
 		// And a click takes it away again.
-		await page.getByRole("button", { name: "Resource 3", exact: true }).click();
-		expect(await focus(page)).toBe("Resource 3: no ring");
+		await page.getByRole("button", { name: "Resource 3, 3D" }).click();
+		expect(await focus(page)).toBe("Resource 3, 3D, in view: no ring");
 		await page.keyboard.press("Tab");
-		expect(await focus(page)).toBe("Resource 4: a ring");
+		// The next stop is the row's own menu.
+		expect(await focus(page)).toBe("Actions for Resource 3: a ring");
 	});
 
 	for (const [what, act] of [
@@ -72,7 +76,7 @@ test.describe("after a press with the mouse", () => {
 			expect(await focus(page)).toMatch(/: a ring$/);
 		});
 
-	test("the canvas itself shows none either, and shows one from the next key", async ({
+	test("the canvas itself shows nothing either, and its line from the next key", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
@@ -80,17 +84,17 @@ test.describe("after a press with the mouse", () => {
 		await toggle(page, "agent").click();
 		await expect.poll(() => focus(page)).toBe("canvas: no ring");
 		await page.keyboard.press("ArrowDown");
-		expect(await focus(page)).toBe("canvas: a ring");
+		expect(await focus(page)).toBe("canvas: a line");
 	});
 
 	test("a sheet that opens has focus without a ring, and a row chosen in it leads to a viewer without one", async ({
 		page,
 	}) => {
 		await openShell(page, { width: 960, height: 1080 });
-		await page.locator('[data-rail-view="explorer"]').click();
+		await toggle(page, "sidebar").click();
 		await settle(page);
 		expect(await focus(page)).toMatch(/: no ring$/);
-		await page.getByRole("button", { name: "Resource 2", exact: true }).click();
+		await page.getByRole("button", { name: "Resource 2, 26 nt" }).click();
 		await expect(region(page, "sidebar")).toBeHidden();
 		await expect.poll(() => focus(page)).toMatch(/: no ring$/);
 		await page.keyboard.press("Tab");
@@ -101,9 +105,8 @@ test.describe("after a press with the mouse", () => {
 		page,
 	}) => {
 		await openShell(page, { width: 1360, height: 860 });
-		await page.locator('[data-rail-view="search"]').click();
-		await expect(page.getByLabel("Search the project")).toBeFocused();
-		expect(await focus(page)).toBe("Search the project: a ring");
+		await page.getByLabel("Stand-in sidebar field").click();
+		expect(await focus(page)).toBe("Stand-in sidebar field: a ring");
 	});
 });
 
@@ -140,7 +143,7 @@ test("a sheet is a dialog that asks nothing: opened with the mouse it waits for 
 });
 
 for (const theme of THEMES)
-	test(`the ring of a region and of a part that scrolls runs inside its own edge, on all four sides (${theme})`, async ({
+	test(`a region that has focus draws a faint line inside its edge, and a part that scrolls its ring, on all four sides (${theme})`, async ({
 		page,
 	}) => {
 		await openShell(page, {
@@ -171,7 +174,18 @@ for (const theme of THEMES)
 						el.focus({ focusVisible: true } as FocusOptions);
 						const s = getComputedStyle(el);
 						const kind = el.dataset.region ?? "a part that scrolls";
-						return `${kind}: ${s.outlineStyle} ${s.outlineWidth} ${s.outlineOffset}`;
+						const tone = (name: string) => {
+							const probe = document.createElement("i");
+							probe.style.color = `var(${name})`;
+							el.append(probe);
+							const { color } = getComputedStyle(probe);
+							probe.remove();
+							return color;
+						};
+						const colour = ["--outline", "--ring"].find(
+							(name) => tone(name) === s.outlineColor,
+						);
+						return `${kind}: ${s.outlineStyle} ${s.outlineWidth} ${s.outlineOffset} ${colour}`;
 					})
 			);
 		});
@@ -179,5 +193,14 @@ for (const theme of THEMES)
 			3,
 		);
 		expect(rings.length).toBeGreaterThan(10);
-		expect(rings.filter((r) => !r.endsWith(": solid 2px -2px"))).toEqual([]);
+		expect(
+			rings.filter(
+				(r) =>
+					!r.endsWith(
+						r.startsWith("a part")
+							? ": solid 2px -2px --ring"
+							: ": solid 1px -1px --outline",
+					),
+			),
+		).toEqual([]);
 	});

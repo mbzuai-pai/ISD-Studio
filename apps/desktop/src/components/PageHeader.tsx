@@ -5,7 +5,7 @@ export type PageHeaderProps = {
 	title: ReactNode;
 	/** One or two lines on what this page is for. */
 	description?: ReactNode;
-	/** Small uppercase label above the title, e.g. the nav group. */
+	/** Small label above the title, e.g. the nav group. */
 	eyebrow?: ReactNode;
 	/** The page's actions, right-aligned. At most one primary Button. */
 	actions?: ReactNode;

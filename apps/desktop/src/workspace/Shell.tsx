@@ -1,8 +1,7 @@
-// The workspace shell's frame (docs/design/design-system.md, section 4; docs/design/workspace-interaction.md, section 11):
-// eight regions on their grounds, the dividers between them, the toggles and their keys, F6, the sheets of the narrower
-// windows, and the status bar. It holds no view of its own: a region is offered only when something has registered a view
-// for it (`views.ts`), and the canvas is the node the host gives it.
-import { PanelLeft } from "lucide-react";
+// The workspace shell's frame (docs/design/design-system.md, section 4; docs/design/workspace-interaction.md, section 11): the
+// floor with the sidebar on it, and on the floor one sheet with the canvas and the agent panel; the title row over both; the
+// dividers, the toggles and their keys, F6, and the sheets of the narrower windows. It holds no view of its own: a region is
+// offered only when something has registered a view for it (`views.ts`), and the canvas is the node the host gives it.
 import {
 	type ReactNode,
 	useCallback,
@@ -13,7 +12,6 @@ import {
 	useRef,
 	useState,
 } from "react";
-import type { MenuEntry } from "@/design-system/components";
 import { type Focusable, ignoreActivationKeys } from "@/design-system/focus";
 import {
 	byPointer,
@@ -24,6 +22,7 @@ import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
 import {
 	type By,
+	NoticeRoom,
 	type SheetName,
 	type ShellApi,
 	ShellContext,
@@ -34,10 +33,10 @@ import { useOneThingPerDoubleClick } from "./doubleClick";
 import {
 	boundByEditor,
 	focusKindOf,
+	REQUEST_KEY,
 	reachesStudio,
 	SHELL_KEYS,
 	TOGGLE_KEYS,
-	VIEW_KEYS,
 } from "./keys";
 import {
 	DEFAULT_LAYOUT,
@@ -47,32 +46,35 @@ import {
 	nextRegion,
 	normalized,
 	type Region,
+	SIZES,
 	type Sizable,
 	type StoredLayout,
 	shownLayout,
 	sizeField,
 } from "./layout";
+import { Palette, type PaletteEntry } from "./Palette";
 import {
 	activeControl,
 	createPlaces,
 	drawn,
+	homeOf,
 	isFocusable,
 	isToggle,
 	isTypedIn,
 	regionOf,
 	shows,
 } from "./places";
-import { Rail, type RailAction } from "./Rail";
 import { RegionHeader } from "./RegionHeader";
-import { StatusBar, type StatusItem } from "./StatusBar";
+import { type Notice, ShellNotice } from "./ShellNotice";
+import { SidebarContent, type SidebarProject } from "./Sidebar";
 import {
 	readLayout,
 	resetLayout,
 	type StorageLike,
 	writeLayout,
 } from "./storage";
+import { type AgentStatus, TitleRow } from "./TitleRow";
 import type { ToggleState } from "./ToggleButton";
-import { TopBar } from "./TopBar";
 import { useWindowSize } from "./useWindowSize";
 import { useViews, type ViewRegistry, viewRegistry } from "./views";
 
@@ -80,21 +82,34 @@ export type ShellProps = {
 	/** An opaque string that names the project: the key its layout is kept under. */
 	projectKey: string;
 	registry?: ViewRegistry;
-	/** The project switcher. It is told when the bar has room only for an icon. */
-	project: (iconOnly: boolean) => ReactNode;
-	/** The search and command field (piece C). Below 868 px it is a button. */
-	search?: (asButton: boolean) => ReactNode;
-	/** Settings, at the foot of the rail, and at the end of the menu that the rail folds into. */
-	railFoot?: readonly RailAction[];
-	/** The canvas: tab groups, or a viewer. Its viewer body is a `ViewerBody`, where the inspector is drawn. */
+	/** The project's name at the head of the sidebar, and what its menu holds. */
+	project: SidebarProject;
+	/** New session, at the head of the sidebar; Settings, at its foot and on `Mod+,`. */
+	onNewSession?: () => void;
+	onSettings?: () => void;
+	/** What the palette offers beside the frame's own commands: resources, tools, commands, sessions. */
+	palette?: readonly PaletteEntry[];
+	/** The canvas: tab groups, or a viewer. Its first row is a `CanvasTitleRow`, and its viewer body a `ViewerBody`. */
 	canvas: ReactNode;
-	/** The one-line strip at the canvas's foot below 868 px (B04). */
+	/** The composer's card in one row, which floats at the canvas's foot below 868 px (B04). */
 	composerStrip?: ReactNode;
-	status?: StatusItem[];
+	/** What the agent is doing, told in the title row while its panel is closed. */
+	agentStatus?: AgentStatus | null;
+	/** A session uses the preset No limits: in sight whether the agent panel is open or not (ADR 0002, section 7). */
+	noLimits?: {
+		/** The session's name in the sentence that describes it: "Agent 1". The one that ran last, where there are several. */
+		session: string;
+		/** Show that session in the agent panel. The frame opens the panel and puts focus on its preset button. */
+		onOpen?: () => void;
+	} | null;
+	/** How many jobs are running. */
+	runningJobs?: number;
+	/** What stops the workspace: the one line under the title row. */
+	notice?: Notice | null;
 	/** What is waiting in each half of the Canvas | Agent switch, in words; a dot is drawn and the name says it. */
 	attention?: { canvas?: string; agent?: string };
-	/** More entries for the menu that the top bar is left with when the window is narrow. */
-	menuEntries?: MenuEntry[];
+	/** The system draws the window's own buttons over the title row, as macOS does. */
+	windowButtons?: boolean;
 	storage?: StorageLike | null;
 };
 
@@ -139,9 +154,14 @@ const menuWithFocus = () =>
 /** An Escape that the frame sends: it is not a key of the person's. */
 const sent = new WeakSet<Event>();
 
-/** Close a menu as Escape closes it, if it is not closing already. */
+/**
+ * Close a menu as Escape closes it, if it is not closing already. It goes at once and does not fade: it holds focus until it has
+ * gone, and what is typed in the meantime would be lost.
+ */
 function closeMenu(menu: HTMLElement) {
 	if (menu.dataset.state !== "open") return;
+	for (const open of document.querySelectorAll<HTMLElement>('[role="menu"]'))
+		open.style.animation = "none";
 	const event = new KeyboardEvent("keydown", {
 		key: "Escape",
 		bubbles: true,
@@ -158,16 +178,49 @@ const MODAL = '[aria-modal="true"]:not([data-region], [data-state="closed"])';
 type Landing = {
 	/**
 	 * `back`: where the person was before they came into this region. `last`: the control they last used in it, else the first
-	 * one. `start`: its place to type, else the first control. `opened`: the viewer that shows what was opened.
+	 * one. `start`: its place to type, else the first control. `opened`: the viewer that shows what was opened. `spot`: what a word
+	 * in the title row told of.
 	 */
-	how: "back" | "last" | "start" | "opened";
+	how: "back" | "last" | "start" | "opened" | "spot";
 	region: string;
+	/** The region was a sheet, and has been closed. */
+	sheet?: true;
+	spot?: string;
 };
+
+/** What each state of the agent leads to in its panel. The panel's view marks them `data-agent-spot`. */
+const AGENT_SPOT: Record<AgentStatus, string> = {
+	"needs-you": "request",
+	working: "live",
+	finished: "answer",
+	failed: "answer",
+	stopped: "answer",
+};
+
+const isRegion = (el: Focusable) =>
+	el instanceof HTMLElement && el.dataset.region !== undefined;
+
+/** What `F6` stops at in the strip: "Show" of the request that waits, then the message field. */
+const stripStops = (strip: HTMLElement) =>
+	[
+		...strip.querySelectorAll<HTMLElement>(
+			"[data-shows-request], [data-initial-focus]",
+		),
+	].filter(drawn);
 
 /** The regions that are opened to type in: their key takes the person there. */
 const TYPED_IN: readonly string[] = ["dock", "agent"];
 
-const NO_ACTIONS: readonly RailAction[] = [];
+/** Nobody comes back to an answer, where the next Enter would give it: they come back to the request's heading. */
+const comingBackTo = (el: Focusable | null): Focusable | null =>
+	el
+		?.closest("[data-answer]")
+		?.closest("section")
+		?.querySelector<HTMLElement>(
+			`[data-agent-spot~="${AGENT_SPOT["needs-you"]}"]`,
+		) ?? el;
+
+const NO_ENTRIES: readonly PaletteEntry[] = [];
 
 /** What a sheet is to a screen reader: a dialog that holds the window behind it out of reach; and what it is otherwise. */
 const sheetRole = (modal: boolean, otherwise: "complementary" | "region") =>
@@ -233,10 +286,10 @@ function useStoredLayout(
 }
 
 /**
- * What the two rows beside the dock's divider (the canvas's last and the dock's header) keep above and below their contents, so
- * that no control is within 4 px of its centre with a fine pointer and 12 px with a coarse one; half of the 1 px line is on
- * each side. With a fine pointer the rows are high enough already and nothing moves when the dock opens. A viewer's last row
- * says `py-(--divider-room)`; without a dock below it that is nothing.
+ * What the two rows beside the lower panel's divider (the canvas's last and the panel's header) keep above and below their
+ * contents, so that no control is within 4 px of its centre with a fine pointer and 12 px with a coarse one; half of the 1 px
+ * line is on each side. With a fine pointer the rows are high enough already and nothing moves when the panel opens. A viewer's
+ * last row says `py-(--divider-room)`; without a lower panel below it that is nothing.
  */
 const DIVIDER_ROOM =
 	"[--divider-room:3.5px] pointer-coarse:[--divider-room:11.5px]";
@@ -245,16 +298,25 @@ export function Shell({
 	projectKey,
 	registry = viewRegistry,
 	project,
-	search,
-	railFoot = NO_ACTIONS,
+	onNewSession,
+	onSettings,
+	palette = NO_ENTRIES,
 	canvas,
 	composerStrip,
-	status = [],
+	agentStatus = null,
+	noLimits = null,
+	runningJobs = 0,
+	notice,
 	attention,
-	menuEntries = [],
+	windowButtons = detectPlatform() === "mac",
 	storage,
 }: ShellProps) {
-	const win = useWindowSize();
+	const size = useWindowSize();
+	const [noticeHeight, setNoticeHeight] = useState(0);
+	const win = useMemo(
+		() => ({ ...size, notice: noticeHeight }),
+		[size, noticeHeight],
+	);
 	const { stored, update, commit, cancel, reset } = useStoredLayout(
 		projectKey,
 		storage,
@@ -277,14 +339,15 @@ export function Shell({
 		[win, stored, hosted],
 	);
 
-	const sidebarView =
-		sidebarViews.find((v) => v.id === stored.sidebarView) ?? sidebarViews[0];
 	const dockView =
 		dockViews.find((v) => v.id === stored.dockView) ?? dockViews[0];
 
 	const root = useRef<HTMLDivElement>(null);
 	const [sheet, setSheet] = useState<SheetName | null>(null);
 	const [land, setLand] = useState<Landing | null>(null);
+	const [paletteOpen, setPaletteOpen] = useState(false);
+	/** Where the person was when the palette opened. */
+	const beforePalette = useRef<Focusable | null>(null);
 	const [places] = useState(createPlaces);
 	/** Where focus goes when the menu that has it lets go, and what is done there. */
 	const owed = useRef<{ go: () => void; to: Focusable } | null>(null);
@@ -357,9 +420,6 @@ export function Shell({
 	useOneThingPerDoubleClick();
 	useEffect(watchNavigationKeys, []);
 
-	/** Whether opening the sidebar on this view puts the cursor in its field. */
-	const startsInField = (id: string | undefined) =>
-		sidebarViews.some((view) => view.id === id && view.startsInField);
 	/** The region is about to go: the person who is in it goes back to where they came from. Never to a toggle. */
 	const hiding = (region: string) => {
 		if (places.leave(region)) setLand({ how: "back", region });
@@ -370,19 +430,22 @@ export function Shell({
 		else if (by === "key" && TYPED_IN.includes(region))
 			setLand({ how: "start", region });
 	};
+	/** The sheet was opened by a press on its toggle or on a word of the title row, and that had focus, if it had. */
+	const sheetOpener = useRef<{ focused: Focusable | null } | null>(null);
 	/** A sheet holds focus, whoever opened it. */
-	const openSheet = (name: SheetName, by: By, view = sidebarView?.id) => {
+	const openSheet = (name: SheetName, by: By) => {
+		const at = activeControl();
+		sheetOpener.current =
+			by === "press" ? { focused: at && isToggle(at) ? at : null } : null;
 		setSheet(name);
 		setLand({ how: "last", region: name });
 		showing(name, by);
-		if (name === "sidebar" && startsInField(view))
-			setLand({ how: "start", region: name });
 	};
 	const closeSheet = () => {
 		if (!sheet) return;
 		places.leave(sheet);
 		setSheet(null);
-		setLand({ how: "back", region: sheet });
+		setLand({ how: "back", region: sheet, sheet: true });
 	};
 	const focusCanvas = () => {
 		const main = [element("canvas"), element("agent")].find(drawn);
@@ -394,14 +457,36 @@ export function Shell({
 		if (land === null) return;
 		setLand(null);
 		if (land.how === "back") {
-			const from = places.before(land.region);
-			if (from) go(from, "back");
+			const opener = land.sheet ? sheetOpener.current : null;
+			sheetOpener.current = null;
+			const from = comingBackTo(places.before(land.region));
+			// Whoever opened a sheet from its button with the keyboard was on that button. Whoever pressed it with the pointer goes
+			// back to what they were at; and if that was nothing in particular, to the button, rather than to a whole region.
+			const button =
+				opener && (!from || isRegion(from))
+					? root.current?.querySelector<HTMLElement>(
+							`[data-toggle="${land.region}"]`,
+						)
+					: null;
+			const to = [opener?.focused, button, from].find(drawn);
+			if (to) go(to, "back");
 			else focusCanvas();
 			return;
 		}
 		const region = element(land.region);
 		if (!drawn(region)) return;
-		const last = land.how === "last" ? places.lastIn(land.region) : null;
+		const spot =
+			land.how === "spot"
+				? region.querySelector<HTMLElement>(`[data-agent-spot~="${land.spot}"]`)
+				: null;
+		if (drawn(spot)) {
+			spot.scrollIntoView({ block: "nearest" });
+			const stops = [spot, ...spot.querySelectorAll<HTMLElement>(tabbables)];
+			go(stops.find((el) => el.matches(tabbables)) ?? spot);
+			return;
+		}
+		const last =
+			land.how === "last" ? comingBackTo(places.lastIn(land.region)) : null;
 		go(last ?? landing(region), "on", () => {
 			places.restoreSelection(land.region);
 			// A second press of the key that brought the person here does nothing here.
@@ -436,10 +521,16 @@ export function Shell({
 	const lookSoon = useCallback(() => {
 		const l = look.current;
 		if (l.timer !== 0) return;
-		l.timer = window.setTimeout(() => {
+		const give = () => {
 			l.timer = 0;
 			l.give();
-		}, HAND_BACK);
+		};
+		// A menu that the frame has closed goes at once, and its button has focus a task later or not at all.
+		l.timer = owed.current
+			? window.setTimeout(() => {
+					l.timer = window.setTimeout(give);
+				})
+			: window.setTimeout(give, HAND_BACK);
 	}, []);
 	useEffect(() => {
 		const onIn = (event: FocusEvent) => {
@@ -494,6 +585,8 @@ export function Shell({
 		if (shown.main !== main) {
 			// The dock's and the inspector's sheets are drawn in the canvas and go with it.
 			const inCanvas = sheet === "dock" || sheet === "inspector";
+			// The sidebar's slide-over would hold focus back from the place to type.
+			if (by === "key" && main === "agent") setSheet(null);
 			hiding(inCanvas ? sheet : shown.main);
 			places.main = main;
 			update({ main });
@@ -519,28 +612,65 @@ export function Shell({
 			return openSheet(isSheet, by);
 		}
 		const open = stored[`${region}Open`];
+		// The key leads to a place to type, and a sheet would hold focus back from it: it closes, as it does for Mod+L.
+		if (!open && by === "key" && TYPED_IN.includes(region)) setSheet(null);
 		update({ [`${region}Open`]: !open });
 		if (open) hiding(region);
 		else showing(region, by);
 	};
 
-	/** Show a view of the sidebar, and go into it if asked or if it starts in its field. */
-	const showView = (id: string, go: boolean) => {
-		update({
-			sidebarView: id,
-			...(shown.band === "wide" && { sidebarOpen: true }),
-		});
-		if (shown.band !== "wide") openSheet("sidebar", "press", id);
-		else if (startsInField(id)) setLand({ how: "start", region: "sidebar" });
-		else if (go) setLand({ how: "last", region: "sidebar" });
-		else if (sidebarView?.id === id) showing("sidebar", "press");
-		else places.used();
+	/** To the sidebar's list, from anywhere: the row used last, else the first one. */
+	const goToList = () => {
+		if (shown.band !== "wide") return openSheet("sidebar", "key");
+		update({ sidebarOpen: true });
+		setLand({ how: "last", region: "sidebar" });
 	};
-	/** The rail's button of a view: it shows the view, and hides the sidebar that shows it. */
-	const pickSidebarView = (id: string) => {
-		const open = toggles.sidebar.pressed && sidebarView?.id === id;
-		if (open) toggle("sidebar", "press");
-		else showView(id, false);
+	/** The tab of the lower panel that is asked for. */
+	const showDockView = (id: string, by: By) => {
+		update({
+			...(dockViews.some((view) => view.id === id) && { dockView: id }),
+			...(shown.band === "narrow" ? { main: "canvas" } : { dockOpen: true }),
+		});
+		if (shown.band === "narrow") openSheet("dock", by);
+	};
+	/** A word in the title row or in the composer strip about a session: the agent panel opens at what it told of. */
+	const openAgentAt = (spot: string) => {
+		setSheet(null);
+		if (shown.band === "narrow") showMain("agent", "press");
+		else update({ agentOpen: true });
+		setLand({ how: "spot", region: "agent", spot });
+	};
+	const openAgentAtState = () => {
+		if (agentStatus) openAgentAt(AGENT_SPOT[agentStatus]);
+	};
+	/** The palette lies over the workspace: a sheet that is open goes, and the person goes back to where they were before it. */
+	const openPalette = () => {
+		const at = activeControl();
+		const from =
+			sheet && at && regionOf(at) === sheet
+				? places.before(sheet)
+				: at && homeOf(at);
+		beforePalette.current = from;
+		if (sheet) {
+			places.leave(sheet);
+			setSheet(null);
+		}
+		const open = () => setPaletteOpen(true);
+		const behind = from ?? element("canvas") ?? element("agent");
+		if (menuWithFocus() && behind) go(behind, "back", open);
+		else open();
+	};
+	const paletteClosed = (chosen: PaletteEntry | null, goneOn: boolean) => {
+		const from = beforePalette.current;
+		beforePalette.current = null;
+		// Whoever has gone on while it faded is where they are. Whoever opened it from the page, or from what is gone, has the
+		// canvas.
+		if (!goneOn) {
+			const to = comingBackTo(from);
+			if (drawn(to)) places.goTo(to, { preventScroll: true }, "back");
+			else focusCanvas();
+		}
+		chosen?.onSelect();
 	};
 	/** To the message field, from anywhere. */
 	const goToComposer = () => {
@@ -551,21 +681,22 @@ export function Shell({
 	};
 
 	// F6 and Shift+F6 go through the visible regions; the toggles' keys reach Studio from anywhere.
-	const focusRegion = (region: Region) => {
-		// The rail belongs to the sidebar's stop: where the sidebar is not drawn, the stop lands on the rail.
-		const target =
-			region === "sidebar" && shown.sidebar.placement !== "docked"
-				? "rail"
-				: region;
-		const el = element(target);
-		if (el) go(places.lastIn(target) ?? landing(el));
+	const focusRegion = (region: Region, backwards: boolean) => {
+		const el = element(region);
+		// The strip has two places: "Show" of the request that waits, then the message field.
+		if (el && region === "strip") {
+			const [first, ...rest] = stripStops(el);
+			if (first) return go(backwards ? (rest.at(-1) ?? first) : first);
+		}
+		// A request that waits is what the person comes for: its heading, never an answer (workspace interaction, section 4).
+		const asks = el?.querySelector<HTMLElement>(
+			`[data-agent-spot~="${AGENT_SPOT["needs-you"]}"]`,
+		);
+		if (el) go(drawn(asks) ? asks : (places.lastIn(region) ?? landing(el)));
 	};
 
 	const onKey = useEffectEvent((event: KeyboardEvent) => {
 		if (isModifierAlone(event) || sent.has(event)) return;
-		// While a dialog asks, the window behind it is out of reach: none of the frame's keys acts. A popover is not modal and
-		// lets them through.
-		if (document.querySelector(MODAL)) return;
 		const platform = detectPlatform();
 		const key = SHELL_KEYS.find(
 			({ keys, scope }) =>
@@ -577,10 +708,23 @@ export function Shell({
 					boundByEditor(event, platform),
 				),
 		);
+		// While a dialog asks, the window behind it is out of reach: none of the frame's keys acts. A popover is not modal and
+		// lets them through. The key of the request does nothing else there either: a browser window would load the page anew
+		// under the question.
+		if (!paletteOpen && document.querySelector(MODAL)) {
+			if (key?.id === "request") event.preventDefault();
+			return;
+		}
 		// Whoever types, or goes somewhere else, has left the place they had in a region that was hidden. Showing and hiding
 		// regions is not that.
 		if (!key || !(key.id in TOGGLE_KEYS)) places.used();
 		if (!key) return;
+		// The palette holds the workspace behind it: its own keys close it, and the others wait.
+		if (paletteOpen) {
+			event.preventDefault();
+			if (key.id === "palette") setPaletteOpen(false);
+			return;
+		}
 		if (key.id === "region.next" || key.id === "region.previous") {
 			event.preventDefault();
 			event.stopPropagation();
@@ -592,31 +736,44 @@ export function Shell({
 				return;
 			}
 			const at = activeControl();
-			const where = at && regionOf(at);
-			// The rail is part of the sidebar's stop.
-			const from = ((where === "rail" ? "sidebar" : where) ??
-				null) as Region | null;
+			const from = (at && regionOf(at)) as Region | null;
 			// The order is what can take focus, not what is stored: a region with no element (the inspector, with no viewer
 			// open to draw it in) is not a stop, or F6 would stay where it is.
-			const order = f6Order(shown).filter((region) =>
-				element(
-					region === "sidebar" && shown.sidebar.placement !== "docked"
-						? "rail"
-						: region,
-				),
-			);
-			focusRegion(nextRegion(order, from, key.id === "region.previous"));
+			const order = f6Order(shown).filter((region) => element(region));
+			const backwards = key.id === "region.previous";
+			const strip = from === "strip" ? element(from) : null;
+			if (strip && at) {
+				const stops = stripStops(strip);
+				const here = at instanceof HTMLElement ? stops.indexOf(at) : -1;
+				const next = backwards
+					? stops[(here === -1 ? stops.length : here) - 1]
+					: stops[here + 1];
+				if (next && (here !== -1 || backwards)) return go(next);
+			}
+			focusRegion(nextRegion(order, from, backwards), backwards);
 			return;
 		}
-		// A region or a view that nothing has registered has no key.
-		if (key.id === "explorer" || key.id === "search") {
-			if (!sidebarViews.some((view) => view.id === key.id)) return;
+		// A region that nothing has registered a view for has no key.
+		if (key.id === "palette") {
 			event.preventDefault();
-			showView(key.id, true);
+			openPalette();
+		} else if (key.id === "list") {
+			if (!hosted.sidebar) return;
+			event.preventDefault();
+			goToList();
 		} else if (key.id === "composer") {
 			if (!hosted.agent) return;
 			event.preventDefault();
 			goToComposer();
+		} else if (key.id === "request") {
+			if (!hosted.agent) return;
+			// Also where none waits: a browser window has a meaning of its own for this key, and it is to load the page anew.
+			event.preventDefault();
+			if (agentStatus === "needs-you") openAgentAt(AGENT_SPOT[agentStatus]);
+		} else if (key.id === "settings") {
+			if (!onSettings) return;
+			event.preventDefault();
+			onSettings();
 		} else if (hosted[key.id]) {
 			event.preventDefault();
 			toggle(key.id, "key");
@@ -635,7 +792,7 @@ export function Shell({
 	// A press on a control is using it, except on one that shows and hides a region.
 	const onPress = useEffectEvent((event: PointerEvent) => {
 		const on = event.target as Element;
-		if (!isToggle(on) && !on.closest("[data-rail-view]")) places.used();
+		if (!isToggle(on)) places.used();
 	});
 	useEffect(() => {
 		// In the capture phase, so that the keys that always reach Studio do so from inside an editor or a terminal.
@@ -734,8 +891,9 @@ export function Shell({
 		toggle: (region, by = "key") => toggle(region, by),
 		toggles,
 		setMain: (main) => showMain(main, "key"),
+		openAgentAt,
 		resetLayout: reset,
-		setAgentSide: (side) => update({ agentSide: side }),
+		windowButtons,
 		inspector: null,
 	};
 
@@ -745,56 +903,54 @@ export function Shell({
 	// ---- The regions ---------------------------------------------------------------------------------------------------
 
 	const { sidebar, agent, inspector, dock } = shown;
-	const sheetOffsets = {
-		top: shown.topbar.height,
-		bottom: shown.status.height,
-	};
+	// Below 868 px the title row stays in reach over the inspector's and the lower panel's sheets. The slide-over is as high as the
+	// window, and the sidebar's toggle stays above it at its place.
+	const underTitle = shown.titleRow.own ? SIZES.titleRow : 0;
 	const modal = (name: SheetName) => sheet === name;
 
-	const sidebarEl = hosted.sidebar && sidebarView && (
+	const sidebarEl = hosted.sidebar && (
 		<aside
 			key="sidebar"
 			data-region="sidebar"
-			{...sheetRole(modal("sidebar"), "complementary")}
-			aria-label="Sidebar"
+			{...(modal("sidebar")
+				? sheetRole(true, "complementary")
+				: { role: "navigation" })}
+			aria-label="Project"
 			hidden={
 				sidebar.placement === "closed" ||
 				(sidebar.placement === "sheet" && !modal("sidebar"))
 			}
 			className={cn(
-				"focus-inside flex flex-col bg-ink",
-				sidebar.placement === "docked" &&
-					"relative flex-none border-r border-line",
+				"group/region focus-inside flex min-h-0 flex-col bg-ink [--fill:var(--ink-4)]",
+				sidebar.placement === "docked" && "relative flex-none",
 				modal("sidebar") &&
-					"fixed z-40 border-r border-line shadow-pop motion-safe:animate-in motion-safe:slide-in-from-left motion-safe:duration-150",
+					"fixed inset-y-0 left-0 z-40 rounded-r-[14px] shadow-pop motion-safe:animate-in transition-none motion-safe:slide-in-from-left motion-safe:duration-150 forced-colors:border-r",
 			)}
-			style={
-				modal("sidebar")
-					? { ...sheetOffsets, left: shown.rail.width, width: sidebar.width }
-					: sidebar.placement === "docked"
-						? { width: sidebar.width }
-						: undefined
-			}
+			style={{ width: sidebar.width }}
 		>
 			<RegionHeader
+				movesWindow={windowButtons}
 				name="Sidebar"
 				region="sidebar"
-				views={sidebarViews}
-				current={sidebarView.id}
 				shown={sidebar.width}
 				column={shown.columnHeight}
 				limitsMax={sidebar.limits.max}
-				resizable={sidebar.placement === "docked"}
-				viewEntries={sidebarView.menu}
+				resizable={sidebar.placement !== "sheet"}
+				quietMenu
 				onResize={(size) => setSize("sidebar", size, true)}
-				onClose={modal("sidebar") ? closeSheet : undefined}
+				onHide={modal("sidebar") ? undefined : () => toggle("sidebar", "press")}
 			/>
-			<div
-				data-region-body
-				className="focus-room min-h-0 flex-1 overflow-y-auto px-0"
-			>
-				{sidebarView.render()}
-			</div>
+			<SidebarContent
+				project={project}
+				onNewSession={onNewSession}
+				onSearch={openPalette}
+				onSettings={onSettings}
+				sections={sidebarViews}
+				folded={stored.folded}
+				onFold={(id, folded) =>
+					update({ folded: { ...stored.folded, [id]: folded } })
+				}
+			/>
 			{sidebar.placement === "docked" && (
 				<Divider
 					region="sidebar"
@@ -812,26 +968,12 @@ export function Shell({
 		</aside>
 	);
 
-	const agentOnLeft = agent.side === "left";
 	const agentDocked = agent.placement === "docked";
-
 	const dockDocked = dock.placement === "docked";
+	const narrow = shown.band === "narrow";
+	const agentView = agentViews[0];
 
-	const agentDivider = agentDocked && shown.band !== "narrow" && (
-		<Divider
-			region="agent"
-			edge={agentOnLeft ? "right" : "left"}
-			label="Agent panel width"
-			value={agent.width}
-			limits={agent.limits}
-			column={shown.columnHeight}
-			onPreview={(size) => setSize("agent", size, false)}
-			onCommit={commit}
-			onCancel={cancel}
-			onSet={(size) => setSize("agent", size, true)}
-		/>
-	);
-	const agentEl = hosted.agent && agentViews[0] && (
+	const agentEl = agentView && (
 		<aside
 			key="agent"
 			data-region="agent"
@@ -840,29 +982,49 @@ export function Shell({
 			hidden={!agentDocked}
 			className={cn(
 				"focus-inside relative flex min-h-0 flex-col bg-ink-2",
-				shown.band === "narrow" ? "min-w-0 flex-1" : "flex-none",
-				shown.band !== "narrow" &&
-					(agentOnLeft ? "border-r border-line" : "border-l border-line"),
+				narrow ? "min-w-0 flex-1" : "flex-none border-l border-line",
 			)}
-			style={shown.band === "narrow" ? undefined : { width: agent.width }}
+			style={narrow ? undefined : { width: agent.width }}
 		>
-			{!agentOnLeft && agentDivider}
-			<RegionHeader
-				name="Agent panel"
-				region="agent"
-				views={agentViews}
-				current={agentViews[0].id}
-				shown={agent.width}
-				column={shown.columnHeight}
-				limitsMax={agent.limits.max}
-				resizable={shown.band !== "narrow"}
-				viewEntries={agentViews[0].menu}
-				onResize={(size) => setSize("agent", size, true)}
-			/>
-			<div data-region-body className="min-h-0 flex-1 overflow-hidden">
-				{agentViews[0].render()}
+			{agentDocked && !narrow && (
+				<Divider
+					region="agent"
+					edge="left"
+					label="Agent panel width"
+					value={agent.width}
+					limits={agent.limits}
+					column={shown.columnHeight}
+					onPreview={(size) => setSize("agent", size, false)}
+					onCommit={commit}
+					onCancel={cancel}
+					onSet={(size) => setSize("agent", size, true)}
+				/>
+			)}
+			<div
+				// In a window with no room left for the four answers of a request it gives way, unless the person is in it.
+				className="shrink-0 [[data-region]:has([data-tiny])_&]:not-focus-within:hidden"
+				// The controls at the title row's right end lie over the end of this row.
+				style={{ paddingRight: narrow ? undefined : "var(--title-end)" }}
+			>
+				<RegionHeader
+					name="Agent panel"
+					region="agent"
+					movesWindow={windowButtons && !shown.titleRow.own}
+					className={narrow ? undefined : "pr-0"}
+					head={agentView.head?.() ?? agentView.title}
+					shown={agent.width}
+					column={shown.columnHeight}
+					limitsMax={agent.limits.max}
+					resizable={!narrow}
+					viewEntries={agentView.menu}
+					onResize={(size) => setSize("agent", size, true)}
+					onHide={narrow ? undefined : () => toggle("agent", "press")}
+				/>
 			</div>
-			{agentOnLeft && agentDivider}
+			<NoticeRoom />
+			<div data-region-body className="min-h-0 flex-1 overflow-hidden">
+				{agentView.render()}
+			</div>
 		</aside>
 	);
 
@@ -881,12 +1043,13 @@ export function Shell({
 				inspector.placement === "docked" &&
 					"relative flex-none border-l border-line",
 				modal("inspector") &&
-					"fixed z-40 border-l border-line shadow-pop motion-safe:animate-in motion-safe:slide-in-from-right motion-safe:duration-150",
+					"fixed z-40 rounded-l-[14px] shadow-pop motion-safe:animate-in transition-none motion-safe:slide-in-from-right motion-safe:duration-150 forced-colors:border-l",
 			)}
 			style={
 				modal("inspector")
 					? {
-							...sheetOffsets,
+							top: underTitle,
+							bottom: 0,
 							right: 0,
 							width: Math.min(inspector.width, win.width),
 						}
@@ -910,12 +1073,11 @@ export function Shell({
 			<RegionHeader
 				name="Inspector"
 				region="inspector"
-				views={inspectorViews}
-				current={inspectorViews[0].id}
+				head={inspectorViews[0].title}
 				shown={inspector.width}
 				column={shown.columnHeight}
 				limitsMax={inspector.limits.max}
-				resizable={inspector.placement === "docked"}
+				resizable={inspector.placement !== "sheet"}
 				viewEntries={inspectorViews[0].menu}
 				onResize={(size) => setSize("inspector", size, true)}
 				onClose={() =>
@@ -939,30 +1101,22 @@ export function Shell({
 			key="dock"
 			data-region="dock"
 			{...sheetRole(modal("dock"), "region")}
-			aria-label="Dock"
+			aria-label="Lower panel"
 			hidden={!dockOpenNow}
 			className={cn(
 				"focus-inside flex min-h-0 flex-col bg-ink-2",
 				dockDocked && "relative flex-none border-t border-line",
 				dockDocked && DIVIDER_ROOM,
 				modal("dock") &&
-					"fixed inset-x-0 z-40 border-t border-line shadow-pop motion-safe:animate-in motion-safe:slide-in-from-bottom motion-safe:duration-150",
+					"fixed inset-x-0 bottom-0 z-40 rounded-t-[14px] shadow-pop motion-safe:animate-in transition-none motion-safe:slide-in-from-bottom motion-safe:duration-150 forced-colors:border-t",
 			)}
-			style={
-				modal("dock")
-					? {
-							bottom: shown.status.height,
-							left: shown.rail.width,
-							height: dock.height,
-						}
-					: { height: dock.height }
-			}
+			style={{ height: dock.height }}
 		>
 			{dock.placement === "docked" && (
 				<Divider
 					region="dock"
 					edge="top"
-					label="Dock height"
+					label="Lower panel height"
 					value={dock.height}
 					limits={dock.limits}
 					column={shown.columnHeight}
@@ -973,18 +1127,20 @@ export function Shell({
 				/>
 			)}
 			<RegionHeader
-				name="Dock"
+				name="Lower panel"
 				region="dock"
+				className="py-(--divider-room)"
+				head={dockView.title}
 				views={dockViews}
 				current={dockView.id}
 				onView={(id) => update({ dockView: id })}
 				shown={dock.height}
 				column={shown.columnHeight}
 				limitsMax={dock.limits.max}
-				resizable={dock.placement === "docked"}
+				resizable={dock.placement !== "sheet"}
 				viewEntries={dockView.menu}
 				onResize={(size) => setSize("dock", size, true)}
-				onClose={modal("dock") ? closeSheet : undefined}
+				onClose={() => (modal("dock") ? closeSheet() : toggle("dock", "press"))}
 			/>
 			<div
 				data-region-body
@@ -1002,43 +1158,50 @@ export function Shell({
 		</section>
 	);
 
-	const railMenu: MenuEntry[] = [
-		...sidebarViews.map((view) => ({
-			id: `view-${view.id}`,
-			label: view.title,
-			icon: view.icon ?? PanelLeft,
-			shortcut: VIEW_KEYS[view.id],
-			onSelect: () => pickSidebarView(view.id),
-		})),
-		...menuEntries,
-	];
-	const compact = shown.topbar.tier === "compact";
-	const menuEntriesAll: MenuEntry[] = [
-		...railMenu,
-		...(compact
-			? ([
-					{ type: "separator", id: "sep-toggles" },
-					...(hosted.dock
-						? [
-								{
-									id: "dock",
-									type: "check" as const,
-									label: "Dock",
-									shortcut: TOGGLE_KEYS.dock,
-									checked: sheet === "dock",
-									onCheckedChange: () => toggle("dock", "press"),
-								},
-							]
-						: []),
-				] as MenuEntry[])
-			: []),
-		...(shown.rail.folded && railFoot.length > 0
+	/** What the frame itself offers in the palette. */
+	const own: PaletteEntry[] = [
+		...(
+			[
+				["sidebar", "Sidebar"],
+				["dock", "Terminal, Jobs, History"],
+				["inspector", "Inspector"],
+				["agent", "Agent panel"],
+			] as const
+		)
+			.filter(([region]) => hosted[region])
+			.map(([region, name]) => ({
+				id: `toggle-${region}`,
+				group: "Commands",
+				label: `${toggles[region].pressed ? "Hide" : "Show"} ${name}`,
+				shortcut: TOGGLE_KEYS[region],
+				onSelect: () => toggle(region, "key"),
+			})),
+		...(hosted.agent && agentStatus === "needs-you"
 			? [
-					{ type: "separator" as const, id: "sep-foot" },
-					...railFoot.map(({ id, ...action }) => ({
-						...action,
-						id: `foot-${id}`,
-					})),
+					{
+						id: "request",
+						group: "Commands",
+						label: "Go to the request",
+						shortcut: REQUEST_KEY,
+						onSelect: () => openAgentAt(AGENT_SPOT[agentStatus]),
+					},
+				]
+			: []),
+		{
+			id: "reset-layout",
+			group: "Commands",
+			label: "Reset layout",
+			onSelect: reset,
+		},
+		...(onSettings
+			? [
+					{
+						id: "settings",
+						group: "Commands",
+						label: "Settings",
+						shortcut: "Mod+,",
+						onSelect: onSettings,
+					},
 				]
 			: []),
 	];
@@ -1050,87 +1213,106 @@ export function Shell({
 				data-shell
 				data-band={shown.band}
 				data-main={shown.main}
-				data-agent-side={agent.side}
-				className="fixed inset-0 grid min-w-0 overflow-hidden bg-ink text-chalk"
+				className={cn(
+					// Under forced colours a glyph takes the system's colour with the words beside it, whatever tone it has else.
+					"fixed inset-0 grid min-w-0 overflow-hidden bg-ink text-chalk forced-colors:[&_svg]:text-inherit",
+					shown.titleRow.own
+						? "grid-rows-[var(--title-row-height)_minmax(0,1fr)]"
+						: "grid-rows-[minmax(0,1fr)]",
+				)}
 				style={{
-					gridTemplateRows: `${shown.topbar.height}px minmax(0, 1fr) ${shown.status.height}px`,
 					// What the frame exposes to what it hosts.
 					["--shell-agent-height" as string]: `${agent.height}px`,
 					["--shell-canvas-height" as string]: `${shown.canvas.height}px`,
 				}}
 			>
-				<TopBar
+				<TitleRow
 					shown={shown}
-					project={project}
-					search={search}
+					windowButtons={windowButtons}
 					toggles={toggles}
 					onToggle={(region) => toggle(region, "press")}
-					main={shown.main}
+					sidebarOver={modal("sidebar")}
 					onMain={(main) => showMain(main, "press")}
 					attention={attention}
-					menuEntries={menuEntriesAll}
-					showMenu={shown.rail.folded || (compact && menuEntriesAll.length > 0)}
+					noLimits={noLimits}
+					onNoLimits={() => {
+						noLimits?.onOpen?.();
+						openAgentAt("preset");
+					}}
+					agentStatus={
+						hosted.agent && !narrow && !agentDocked ? agentStatus : null
+					}
+					onAgentStatus={openAgentAtState}
+					jobs={hosted.dock ? runningJobs : 0}
+					onJobs={() => showDockView("jobs", "press")}
 				/>
 				<div className="relative flex min-h-0 min-w-0">
-					{shown.rail.shown && (
-						<Rail
-							views={sidebarViews}
-							current={sidebarView?.id ?? null}
-							open={
-								shown.band === "wide" ? stored.sidebarOpen : sheet === "sidebar"
-							}
-							onPick={(view) => pickSidebarView(view.id)}
-							foot={railFoot}
-						/>
-					)}
-					<div className="relative flex min-h-0 min-w-0 flex-1">
-						{agentOnLeft && agentEl}
-						{sidebarEl}
-						<div
-							hidden={shown.canvas.hidden}
-							className="flex min-h-0 min-w-0 flex-1 flex-col"
-						>
-							<main
-								data-region="canvas"
-								aria-label="Canvas"
-								data-short={shown.canvas.short || undefined}
-								data-split={shown.splitOffered || undefined}
-								className={cn(
-									"focus-inside flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-ink-2",
-									dockDocked && DIVIDER_ROOM,
-								)}
-							>
-								<div className="flex min-h-0 min-w-0 flex-1 flex-col">
-									{canvas}
-								</div>
-								{shown.band === "narrow" && composerStrip && (
-									<div
-										data-slot="composer-strip"
-										className="shrink-0 border-t border-line bg-ink-2"
-									>
-										{composerStrip}
-									</div>
-								)}
-							</main>
-							{dockEl}
-						</div>
-						{!agentOnLeft && agentEl}
-						{sheet && (
-							<div
-								aria-hidden
-								data-slot="scrim"
-								onClick={closeSheet}
-								className="fixed z-30 bg-scrim"
-								style={{
-									...sheetOffsets,
-									left: shown.rail.width,
-									right: 0,
-								}}
-							/>
+					{sidebarEl}
+					{/* One sheet on the floor: its tone, its corners and one faint edge tell it, and no line. */}
+					<div
+						data-slot="sheet"
+						className={cn(
+							"relative flex min-h-0 min-w-0 flex-1 flex-col overflow-clip bg-ink-2",
+							sidebar.placement === "docked" &&
+								"rounded-l-lg shadow-[0_0_0_1px_var(--edge)] forced-colors:border-l",
 						)}
+					>
+						<ShellNotice
+							notice={notice}
+							over={!shown.titleRow.own}
+							onHeight={setNoticeHeight}
+						/>
+						<div className="flex min-h-0 min-w-0 flex-1">
+							<div
+								hidden={shown.canvas.hidden}
+								className="flex min-h-0 min-w-0 flex-1 flex-col"
+							>
+								<main
+									data-region="canvas"
+									aria-label="Canvas"
+									data-short={shown.canvas.short || undefined}
+									data-split={shown.splitOffered || undefined}
+									className={cn(
+										"focus-inside flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+										dockDocked && DIVIDER_ROOM,
+									)}
+								>
+									<h2 className="sr-only">Canvas</h2>
+									<div className="flex min-h-0 min-w-0 flex-1 flex-col">
+										{canvas}
+									</div>
+									{narrow && composerStrip && (
+										<section
+											data-region="strip"
+											data-slot="composer-strip"
+											aria-label="Message to the agent"
+											className="focus-inside shrink-0 px-3 pb-3"
+										>
+											{composerStrip}
+										</section>
+									)}
+								</main>
+								{dockEl}
+							</div>
+							{agentEl}
+						</div>
 					</div>
 				</div>
-				<StatusBar items={status} iconsOnly={shown.status.iconsOnly} />
+				{sheet && (
+					<div
+						aria-hidden
+						data-slot="scrim"
+						onClick={closeSheet}
+						className="fixed inset-x-0 bottom-0 z-30 bg-scrim"
+						style={{ top: sheet === "sidebar" ? 0 : underTitle }}
+					/>
+				)}
+				<Palette
+					open={paletteOpen}
+					onOpenChange={setPaletteOpen}
+					entries={[...palette, ...own]}
+					onClosed={paletteClosed}
+				/>
 			</div>
 		</ShellContext.Provider>
 	);

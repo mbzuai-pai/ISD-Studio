@@ -32,6 +32,11 @@ FIELDS = {
     "needed": "3 MB",
     "free": "1 MB",
     "run_id": "01JF6M3Z0000000000000000AB",
+    "operation": "workspace.label",
+    "label": "Figure-2",
+    "was": "Figure-1",
+    "thing": "dataset 7",
+    "grant": "give the session that permission",
 }
 
 

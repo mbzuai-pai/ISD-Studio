@@ -2,20 +2,48 @@
 // menus, the confirm dialog, the marks, and the list row. Colours come from tokens only; the shell, the conversation
 // components and the viewers come with their own work.
 
+export { AgentText, agentWords, firstLine } from "./AgentText";
+export { useAnnouncer } from "./Announcer";
+export { AnswerRecord, type AnswerRecordProps } from "./AnswerRecord";
 export {
 	ActorGlyph,
 	ActorLabel,
 	actorLabel,
 	actorTextClass,
+	agentName,
 	isAgentTone,
 	type ShownActor,
+	type ShownSession,
 } from "./actors";
+export {
+	Composer,
+	type ComposerLine,
+	type ComposerPreset,
+	type ComposerProps,
+	ComposerStrip,
+	type ComposerStripProps,
+	FirstMessageNotice,
+	type FirstMessageNoticeProps,
+	MessageField,
+	type MessageFieldProps,
+	type SendKey,
+	sends,
+} from "./Composer";
 export {
 	type ConfirmContent,
 	ConfirmDialog,
 	type ConfirmDialogProps,
 	ConfirmPanel,
 } from "./ConfirmDialog";
+export {
+	ContextTray,
+	type ContextTrayProps,
+	type Offer,
+	type Offered,
+	ViewChip,
+	type ViewChipProps,
+} from "./ContextTray";
+export { Conversation, type ConversationProps } from "./Conversation";
 export {
 	KindIcon,
 	kindInfo,
@@ -31,6 +59,11 @@ export {
 	ListRows,
 	type ListRowsProps,
 } from "./ListRow";
+export {
+	type LimitsId,
+	type LimitsInForce,
+	limitsInForce,
+} from "./limitsInForce";
 export {
 	ContextMenu,
 	type ContextMenuProps,
@@ -59,7 +92,17 @@ export {
 	type PeekCardProps,
 	type PeekContent,
 } from "./PeekCard";
-export { PortalContainerContext, usePortalContainer } from "./portal";
+export {
+	PermissionList,
+	type PermissionListProps,
+	PermissionPopover,
+	type SessionApproval,
+} from "./Permissions";
+export {
+	controlOf,
+	PortalContainerContext,
+	usePortalContainer,
+} from "./portal";
 export {
 	pairText,
 	RefChip,
@@ -75,6 +118,12 @@ export {
 	refUnreadable,
 } from "./RefChip";
 export {
+	type RequestAnswer,
+	RequestCard,
+	type RequestCardProps,
+} from "./RequestCard";
+export { Switch, type SwitchProps } from "./Switch";
+export {
 	type TabCloseRequest,
 	type TabItem,
 	TabStrip,
@@ -82,4 +131,27 @@ export {
 	tabFocusAfterClose,
 	tabStripOwner,
 } from "./TabStrip";
+export {
+	ActivityGroup,
+	type ActivityGroupProps,
+	ActivityRow,
+	type ActivityRowProps,
+	type ActivityState,
+	AgentTurn,
+	type AgentTurnProps,
+	ArtifactCard,
+	type ArtifactCardProps,
+	EmptyConversation,
+	LiveLine,
+	type LiveLineProps,
+	lastWrong,
+	PersonMessage,
+	type PersonMessageProps,
+	Prose,
+	TurnSummary,
+	type TurnSummaryProps,
+	WithdrawnMessage,
+	withinLimits,
+} from "./Turns";
+export { type TurnRecord, turnLines, turnTime } from "./turnLines";
 export { useDelayedFlag } from "./useDelayedFlag";

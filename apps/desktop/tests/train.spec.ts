@@ -90,7 +90,7 @@ async function createDataset(page: Page, csv: string) {
 
 const metric = (page: Page, label: string) =>
 	page.locator("[data-slot=metric]").filter({
-		has: page.locator("dt", { hasText: new RegExp(`^${label}\\b`) }),
+		has: page.locator("dt", { hasText: new RegExp(`^${label}( |$)`) }),
 	});
 
 test("the split preview and the training request carry the chosen setup", async ({
@@ -208,17 +208,17 @@ test("a regression run shows an undefined Spearman as a dash and says which way 
 		page.getByRole("heading", { name: "Held-out test metrics (n = 2)" }),
 	).toBeVisible();
 
-	const spearman = metric(page, "spearman");
+	const spearman = metric(page, "Spearman ρ");
 	await expect(spearman.locator("dd").first()).toHaveText("—");
 	await expect(spearman).toContainText(
 		"Not defined: the test targets or the predictions are all equal.",
 	);
-	const rmse = metric(page, "rmse");
-	await expect(rmse.locator("dt")).toHaveText("rmse · lower is better");
+	const rmse = metric(page, "RMSE");
+	await expect(rmse.locator("dt")).toHaveText("RMSE · lower is better");
 	await expect(rmse.locator("dd").nth(1)).toHaveText(
 		"0.55 below baseline 1.1Better",
 	);
-	const r2 = metric(page, "r2");
+	const r2 = metric(page, "R²");
 	await expect(r2.locator("dd").nth(1)).toHaveText(
 		"0.62 above baseline 0Better",
 	);

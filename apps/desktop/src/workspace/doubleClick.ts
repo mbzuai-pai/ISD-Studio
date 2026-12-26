@@ -1,6 +1,6 @@
 // A double click is one act (docs/design/design-system.md, section 8, "Pointer"). Its second click counts only on the control
 // that the first one hit: what the first one opened, uncovered or moved under the pointer is not what the person aimed at. On a
-// toggle and on the rail it does not count at all, or it would undo the first. `event.detail` counts the clicks as the system
+// toggle it does not count at all, or it would undo the first. `event.detail` counts the clicks as the system
 // does, with the time the person set there. The keyboard and assistive technology send 0 or 1, and two clicks further apart send
 // 1 twice: those all count.
 import { useEffect } from "react";

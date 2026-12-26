@@ -1,7 +1,7 @@
 // The shell's icon buttons, pressed and not, in both themes: a glyph is a mark that carries meaning, so it needs 3:1 against
-// what is behind it (docs/design/design-system.md, section 5), and a pressed button is told from one that is not by more than
-// a colour: it has a bar, and the bar needs 3:1 too. The unpressed toggles are drawn quieter (the quiet token); this is the
-// test that they are still readable.
+// what is behind it (docs/design/design-system.md, section 5). A pressed button is told from one that is not by more than a
+// colour: its glyph is filled. The unpressed toggles are drawn quieter (the quiet token); this is the test that they are still
+// readable.
 import { expect, type Page, test } from "@playwright/test";
 import { ratio } from "./components-page";
 import { DEV, MOD, openShell, settle, THEMES } from "./shell-page";
@@ -13,13 +13,13 @@ type Mark = {
 	what: string;
 	pressed: boolean;
 	glyph: string;
-	/** The bar a pressed button draws, if it draws one. */
-	bar: string | null;
+	/** A ring inside its edge, which only a toggle with a word has. */
+	ring: string | null;
 	/** The backgrounds behind it, nearest first. */
 	layers: string[];
 };
 
-/** Every icon button the frame has: the toggles, the rail's buttons, and the menu button of each region's header. */
+/** Every icon button the frame has: the toggles, the menu's and the close button of each region's first row, and the theme's. */
 async function marks(page: Page): Promise<Mark[]> {
 	return page.evaluate(() => {
 		const clear = (c: string) =>
@@ -35,22 +35,26 @@ async function marks(page: Page): Promise<Mark[]> {
 		const found: Mark[] = [];
 		const selector = [
 			"[data-toggle]",
-			'[data-region="rail"] button',
-			'[data-region] button[aria-label$=" menu"]',
+			"[data-slot=region-header] button[aria-label]",
+			'[data-region] button[aria-label="Theme"]',
 		].join(",");
 		for (const el of document.querySelectorAll<HTMLElement>(selector)) {
 			const svg = el.querySelector("svg");
 			const r = el.getBoundingClientRect();
 			if (!svg || r.width === 0) continue;
 			const pressed = el.getAttribute("aria-pressed") === "true";
-			const bar = (["::before", "::after"] as const)
-				.map((p) => getComputedStyle(el, p))
-				.find((s) => s.content !== "none");
+			const filled = svg.querySelector("[data-slot=filled]");
+			const ring = /((?:rgb|color)[^)]*\)) 0px 0px 0px 1px inset/.exec(
+				getComputedStyle(el).boxShadow,
+			);
 			found.push({
 				what: `${el.getAttribute("aria-label")} (${pressed ? "pressed" : "not pressed"})`,
 				pressed,
-				glyph: getComputedStyle(svg).stroke,
-				bar: bar ? bar.backgroundColor : null,
+				// The fill of a filled one, which may have no lines of its own; else its lines.
+				glyph: filled
+					? getComputedStyle(filled).fill
+					: getComputedStyle(svg).stroke,
+				ring: ring?.[1] ?? null,
 				layers: layersOf(el),
 			});
 		}
@@ -60,7 +64,7 @@ async function marks(page: Page): Promise<Mark[]> {
 
 for (const theme of THEMES) {
 	test.describe(`${theme} theme`, () => {
-		test("every icon button's glyph, pressed or not, has 3:1 on its ground, and a pressed one has a bar of 3:1", async ({
+		test("every icon button's glyph, pressed or not, has 3:1 on its ground, and none has a ring", async ({
 			page,
 		}, info) => {
 			await openShell(page, { width: 1360, height: 860, theme });
@@ -76,43 +80,32 @@ for (const theme of THEMES) {
 			await settle(page);
 			const unpressed = await marks(page);
 			const all = [...pressed, ...unpressed];
-			// Both states of each of the four toggles were measured, and the rail and the headers' menus.
-			for (const name of ["Sidebar", "Dock", "Agent panel", "Inspector"])
+			// Both states of each of the four toggles were measured, and the other icon buttons.
+			const TOGGLES = [
+				"Sidebar",
+				"Terminal, Jobs, History",
+				"Agent panel",
+				"Inspector",
+			];
+			for (const name of TOGGLES)
 				for (const state of ["pressed", "not pressed"])
 					expect(
 						all.some((m) => m.what === `${name} (${state})`),
 						`${name} (${state})`,
 					).toBe(true);
-			expect(all.some((m) => m.what.startsWith("Explorer (pressed)"))).toBe(
-				true,
-			);
-			expect(all.some((m) => m.what.startsWith("Tools (not pressed)"))).toBe(
-				true,
-			);
-			expect(all.some((m) => m.what === "Sidebar menu (not pressed)")).toBe(
-				true,
-			);
+			for (const name of ["Sidebar menu", "Close inspector", "Theme"])
+				expect(
+					all.some((m) => m.what === `${name} (not pressed)`),
+					name,
+				).toBe(true);
 			const lines: string[] = [];
 			const low: string[] = [];
 			for (const m of all) {
 				const glyph = ratio(m.glyph, m.layers);
 				lines.push(`${m.what}: glyph ${glyph.toFixed(2)}`);
 				if (glyph < 3) low.push(`${m.what}: glyph ${glyph.toFixed(2)}:1`);
-				if (
-					m.pressed &&
-					m.what.match(/^(Sidebar|Dock|Agent panel|Inspector|Explorer) \(/)
-				) {
-					// A pressed toggle, or the rail's pressed view, has a bar and not only a colour.
-					expect(m.bar, `${m.what} has a bar`).not.toBeNull();
-					const bar = ratio(m.bar ?? "", m.layers);
-					lines.push(`${m.what}: bar ${bar.toFixed(2)}`);
-					if (bar < 3) low.push(`${m.what}: bar ${bar.toFixed(2)}:1`);
-				}
-				if (
-					!m.pressed &&
-					m.what.match(/^(Sidebar|Dock|Agent panel|Inspector|Tools) \(/)
-				)
-					expect(m.bar, `${m.what} has no bar`).toBeNull();
+				// A pressed one is told by its glyph, which is filled (workspace-grid.spec.ts).
+				expect(m.ring, `${m.what} has no ring`).toBeNull();
 			}
 			info.annotations.push({
 				type: "contrast",

@@ -16,6 +16,7 @@ import {
 	removeKey,
 	spokenShortcut,
 } from "../src/design-system/shortcuts";
+import { DEV } from "./components-page";
 
 // The focus and keyboard conventions of docs/design/design-system.md section 8 and docs/design/workspace-interaction.md
 // section 11: the shared focus styles, the focus helpers and the shortcut helpers.
@@ -66,8 +67,8 @@ const outline = (page: Page, selector: string) =>
 
 test.describe("focus styles", () => {
 	for (const [theme, ring] of [
-		["dark", "rgb(243, 241, 238)"], // --chalk
-		["light", "rgb(24, 22, 27)"], // --chalk
+		["dark", "rgb(236, 236, 238)"], // --chalk
+		["light", "rgb(23, 25, 29)"], // --chalk
 	] as const) {
 		test(`keyboard focus is a solid 2 px outline in --ring with a 2 px gap (${theme})`, async ({
 			page,
@@ -89,7 +90,7 @@ test.describe("focus styles", () => {
 		await page.evaluate(() =>
 			document.documentElement.setAttribute("data-theme", "light"),
 		);
-		expect((await outline(page, "#b")).colour).toBe("rgb(24, 22, 27)");
+		expect((await outline(page, "#b")).colour).toBe("rgb(23, 25, 29)");
 	});
 
 	test("the ring is an outline, so that it survives forced colours", async ({
@@ -659,5 +660,44 @@ test.describe("shortcuts", () => {
 		expect(spokenShortcut("Alt+ArrowRight", "other")).toBe("Alt Right Arrow");
 		expect(spokenShortcut("Alt+ArrowDown", "mac")).toBe("Option Down Arrow");
 		expect(spokenShortcut("Alt++", "mac")).toBe("Option plus");
+	});
+});
+
+test.describe("a dialog of the kit hands focus back", () => {
+	test.use({ baseURL: DEV });
+	const open = async (page: Page) => {
+		await page.goto("/?kit");
+		await page
+			.getByRole("button", { name: "Open dialog" })
+			.click({ timeout: 30_000 });
+		await expect(page.getByRole("dialog")).toBeVisible();
+		// Time enough to go on while it fades.
+		await page.addStyleTag({
+			content: '[role="dialog"] { animation-duration: 600ms !important; }',
+		});
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("dialog")).toHaveAttribute(
+			"data-state",
+			"closed",
+		);
+	};
+
+	test("to the button that opened it", async ({ page }) => {
+		await open(page);
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await expect(
+			page.getByRole("button", { name: "Open dialog" }),
+		).toBeFocused();
+	});
+
+	test("but not from a person who has gone on while it faded", async ({
+		page,
+	}) => {
+		await open(page);
+		const on = page.locator("button", { hasText: "Popover" });
+		await on.evaluate((el: HTMLElement) => el.focus());
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		await page.waitForTimeout(100);
+		await expect(on).toBeFocused();
 	});
 });

@@ -1,6 +1,6 @@
 # ADR 0003: Shared workspace protocol
 
-- **Status:** Accepted; partly superseded by 0006 (2026-12-25)
+- **Status:** Accepted; partly superseded by 0006 (2026-12-25) and 0008 (2026-12-26)
 - **Date:** 2026-12-11
 - **Issue:** C01 (M0)
 - **Related:** [ADR 0002](0002-agent-adapter-interface.md) (agent sessions, events, approvals); [v2.0 plan](../development/v2.0-plan.md), sections 7.2 to 7.4, 8, 10 and 11; [workspace protocol details](../design/workspace-protocol-details.md) (v1.0 today, reference spelling, mention forms, structures, the run record, migration steps, error codes, v1 routes as commands, viewers, MCP tools, the constraints this decision places on later issues, and what C02 builds first; the rules and tables there are part of this decision)

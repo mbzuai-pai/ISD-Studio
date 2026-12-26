@@ -41,7 +41,7 @@ export function TopBar({
 	return (
 		<header
 			data-tauri-drag-region
-			className="sticky top-0 z-30 flex h-(--topbar-height) shrink-0 items-center gap-3 border-b border-line bg-ink/90 px-4 backdrop-blur-md supports-[backdrop-filter]:bg-ink/75"
+			className="sticky top-0 z-30 flex h-(--topbar-height) shrink-0 items-center gap-3 border-b pt-(--window-bar) border-line bg-ink/90 px-4 backdrop-blur-md supports-[backdrop-filter]:bg-ink/75"
 		>
 			<Tooltip
 				content={collapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -90,8 +90,8 @@ export function TopBar({
 										contentClassName="w-72"
 										indicator={false}
 										triggerClassName={cn(
-											"flex h-7 max-w-[28ch] items-center gap-1.5 rounded-md px-1.5 text-sm text-quiet outline-none transition-colors",
-											"hover:bg-ink-3 hover:text-chalk focus-visible:ring-2 focus-visible:ring-ring/60 data-[state=open]:bg-ink-3 data-[state=open]:text-chalk",
+											"flex h-7 max-w-[28ch] items-center gap-1.5 rounded-md px-1.5 text-sm text-quiet transition-colors",
+											"hover:bg-ink-3 hover:text-chalk data-[state=open]:bg-ink-3 data-[state=open]:text-chalk",
 										)}
 										renderValue={(o) => (
 											<>
@@ -126,8 +126,8 @@ export function TopBar({
 				aria-keyshortcuts="Meta+K Control+K"
 				onClick={onSearch}
 				className={cn(
-					"flex h-8 shrink-0 items-center gap-2 rounded-md border border-line bg-ink-2 pl-2.5 pr-1.5 text-sm text-quiet outline-none transition-colors duration-150",
-					"hover:border-line-2 hover:text-chalk focus-visible:ring-2 focus-visible:ring-ring/60",
+					"flex h-8 shrink-0 items-center gap-2 rounded-md bg-fill pl-2.5 pr-2.5 text-sm text-quiet transition-colors duration-150",
+					"hover:bg-fill-hover hover:text-chalk",
 					"w-9 justify-center px-0 sm:w-52 sm:justify-start sm:pl-2.5 sm:pr-1.5",
 				)}
 			>

@@ -14,8 +14,9 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { LoaderCircle, TriangleAlert } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
+import { growingButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { focusWithRing } from "../focus";
+import { focusWithRing, hasGoneOn } from "../focus";
 import { KindIcon, type ShownKind } from "./kinds";
 import { usePortalContainer } from "./portal";
 
@@ -79,9 +80,6 @@ function DialogDescription(props: React.ComponentProps<"div">) {
 	);
 }
 
-const button =
-	"inline-flex min-h-(--control-min-height-sm) items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium";
-
 /** The dialog's face, without the modal around it, so that a gallery can show every state at once. */
 export function ConfirmPanel({
 	content,
@@ -116,7 +114,7 @@ export function ConfirmPanel({
 		<div
 			data-slot="confirm-dialog"
 			className={cn(
-				"flex w-[min(520px,100%)] flex-col gap-3 rounded-xl border border-line-2 bg-ink-2 p-4 text-chalk shadow-[var(--shadow-pop)] [overflow-wrap:anywhere] forced-colors:[&_svg]:text-[color:CanvasText]",
+				"flex w-[min(520px,100%)] flex-col gap-4 floating rounded-2xl p-5 shadow-pop [overflow-wrap:anywhere] forced-colors:[&_svg]:text-[color:CanvasText]",
 				className,
 			)}
 		>
@@ -125,14 +123,14 @@ export function ConfirmPanel({
 				data-slot="confirm-body"
 				className="grid min-h-0 gap-2 overflow-y-auto overscroll-contain"
 			>
-				<Title className="text-base font-medium leading-snug">
+				<Title className="text-lg font-semibold leading-snug">
 					{content.title}
 				</Title>
-				<Description className="grid gap-2 text-sm">
+				<Description className="grid gap-2 text-base">
 					{content.subject && (
 						<div
 							data-slot="confirm-subject"
-							className="grid min-w-0 gap-1 border-y border-line py-1.5 font-medium"
+							className="grid min-w-0 gap-1 border-y border-line-2 py-2 font-medium"
 						>
 							{[content.subject].flat().map((subject) => (
 								<div
@@ -192,7 +190,7 @@ export function ConfirmPanel({
 			{error && (
 				<p
 					role="alert"
-					className="flex items-start gap-1.5 rounded-sm border border-danger px-2 py-1.5 text-sm text-danger"
+					className="flex items-start gap-1.5 rounded-md px-3 py-2 text-base text-danger outline -outline-offset-1 outline-danger"
 				>
 					<TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
 					<span>{error}</span>
@@ -203,19 +201,12 @@ export function ConfirmPanel({
 					type="button"
 					ref={cancelRef}
 					onClick={onCancel}
-					className={cn(button, "border border-line-2 bg-ink-3 hover:bg-ink-4")}
+					className={growingButton()}
 				>
 					{safeLabel}
 				</button>
 				{content.extra && !busy && !error && (
-					<button
-						type="button"
-						onClick={onExtra}
-						className={cn(
-							button,
-							"border border-line-2 bg-ink-3 hover:bg-ink-4",
-						)}
-					>
+					<button type="button" onClick={onExtra} className={growingButton()}>
 						{content.extra.label}
 					</button>
 				)}
@@ -224,14 +215,9 @@ export function ConfirmPanel({
 					aria-disabled={busy || undefined}
 					aria-busy={busy || undefined}
 					onClick={busy ? undefined : onConfirm}
-					className={cn(
-						button,
-						"border bg-ink-3 hover:bg-ink-4",
-						danger ? "border-danger text-danger" : "border-line-2",
-						// Working: the button does nothing now, and under forced colours it takes the system's disabled colour for its
-						// words and its border (the fill is dropped there, so the border is what is left of it).
-						"forced-colors:aria-disabled:border-[color:GrayText] forced-colors:aria-disabled:text-[color:GrayText]",
-					)}
+					className={growingButton({
+						variant: danger ? "danger" : "secondary",
+					})}
 				>
 					{busy && <LoaderCircle aria-hidden className="size-4 animate-spin" />}
 					{actLabel}
@@ -316,6 +302,7 @@ export function ConfirmDialog({
 					onCloseAutoFocus={(event) => {
 						// Radix returns focus only to its own trigger; this dialog has none, so it does it itself.
 						event.preventDefault();
+						if (hasGoneOn()) return;
 						const target = returnFocusTo?.(how.current) ?? null;
 						// The host's target, else what opened the dialog. The host gives, after "confirmed", a line that records
 						// the result and does nothing on Enter, or, after the removal of one of a set, the next of the set.

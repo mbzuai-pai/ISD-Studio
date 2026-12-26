@@ -40,7 +40,7 @@ export function SegmentedControl<V extends string>({
 			}}
 			data-slot="segmented-control"
 			className={cn(
-				"inline-flex items-center gap-0.5 rounded-md border border-line bg-ink p-0.5",
+				"inline-flex items-center gap-0.5",
 				size === "sm" ? "h-7" : "h-8",
 				className,
 			)}
@@ -52,9 +52,8 @@ export function SegmentedControl<V extends string>({
 					value={item.value}
 					disabled={item.disabled}
 					className={cn(
-						"inline-flex h-full items-center gap-1.5 rounded-[5px] px-2.5 text-xs font-medium text-quiet outline-none transition-colors duration-150",
-						"hover:text-chalk focus-visible:ring-2 focus-visible:ring-ring/60",
-						"data-[state=on]:bg-ink-3 data-[state=on]:text-chalk data-[state=on]:shadow-[inset_0_0_0_1px_var(--line-2)]",
+						"inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-sm font-medium transition-colors duration-150",
+						"data-[state=on]:toggle-on data-[state=off]:toggle-off",
 						"disabled:cursor-not-allowed disabled:opacity-50",
 					)}
 				>
