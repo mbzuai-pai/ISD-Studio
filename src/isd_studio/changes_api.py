@@ -164,6 +164,12 @@ def changes_router(projects: Projects, reader: Callable[..., Reader]) -> APIRout
         ):  # where the client is now; the URL is where it was
             after = last_event_id
         feed: ChangeFeed = request.app.state.changes
+        # What cannot be read is said by the status, as the long-poll says it: a stream
+        # that has begun can only end, and the client would connect again for ever.
+        with feed.waiter() as waiter:
+            waiter.listen(found.store)
+            follows = _Follows(reading, None)  # the state too, which the stream sends
+            found, _, _ = await _read(projects, waiter, found, after, lineage, follows)
         return StreamingResponse(
             _events(projects, feed, found, after, lineage, reading),
             media_type="text/event-stream",
