@@ -538,6 +538,12 @@ export function Shell({
 				if (drawn(current.to) && !target.closest(MODAL)) return current.go();
 			}
 			places.arrived(target);
+			// Focus is somewhere again, so nobody looks for it. A look still under way would come between the next dialog that closes
+			// and what it hands focus back to.
+			if (!owed.current) {
+				window.clearTimeout(look.current.timer);
+				look.current.timer = 0;
+			}
 		};
 		const onOut = (event: FocusEvent) => {
 			if (event.relatedTarget === null) lookSoon();

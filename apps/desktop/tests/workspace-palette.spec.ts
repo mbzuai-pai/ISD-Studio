@@ -139,6 +139,69 @@ test("over a sheet it closes the sheet, and focus goes back to where the sheet w
 	await expect(tool(page)).toBeFocused();
 });
 
+test("Escape on a command, then Enter, and the command does not run", async ({
+	page,
+}) => {
+	await openShell(page, { width: 1360, height: 860 });
+	for (const pause of [0, 40, 80, 120]) {
+		await openPalette(page);
+		await page.keyboard.type("hide sidebar");
+		await expect(entry(page, /^Hide sidebar/i)).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		await page.keyboard.press("Escape");
+		await page.waitForTimeout(pause);
+		await page.keyboard.press("Enter");
+		await page.waitForTimeout(300);
+		await expect(region(page, "sidebar"), `${pause} ms`).toBeVisible();
+	}
+});
+
+test("closed, opened and closed again within a moment, it gives the place back all the same", async ({
+	page,
+}) => {
+	await openShell(page, { width: 1360, height: 860 });
+	await openPalette(page);
+	// The frame looks for lost focus 60 ms after it was lost. The page is busy until the look for the first closing is due, and the
+	// second Escape is the task before it: the look then comes between that closing and the palette, which hands focus back.
+	const at = await page.evaluate(async () => {
+		const mac = /Mac/.test(navigator.platform);
+		const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+		const press = (init: KeyboardEventInit) =>
+			(document.activeElement ?? document.body).dispatchEvent(
+				new KeyboardEvent("keydown", {
+					bubbles: true,
+					cancelable: true,
+					...init,
+				}),
+			);
+		const typing = () =>
+			document.activeElement?.getAttribute("role") === "combobox";
+		press({ key: "Escape", code: "Escape" });
+		while (typing()) await wait(0);
+		const lost = performance.now();
+		await wait(20);
+		const before = document.activeElement;
+		press({ key: "k", code: "KeyK", metaKey: mac, ctrlKey: !mac });
+		for (let i = 0; i < 50 && !typing(); i++) await Promise.resolve();
+		const opened = typing();
+		const { port1, port2 } = new MessageChannel();
+		const closed = new Promise<void>((done) => {
+			port1.onmessage = () => {
+				press({ key: "Escape", code: "Escape" });
+				done();
+			};
+		});
+		port2.postMessage(null);
+		while (performance.now() < lost + 100);
+		await closed;
+		await wait(200);
+		return { opened, back: document.activeElement === before };
+	});
+	expect(at).toEqual({ opened: true, back: true });
+});
+
 test("a press beside it closes it and reaches nothing under it", async ({
 	page,
 }) => {
