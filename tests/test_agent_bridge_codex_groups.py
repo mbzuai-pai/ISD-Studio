@@ -314,6 +314,9 @@ async def test_a_stop_looks_once_at_the_process_table_before_it_closes_the_input
         return None
 
     monkeypatch.setattr(session_module.CodexSession, "_watch", no_watch)
+    # The stop waits no longer than this for its look. A loaded machine can take longer,
+    # and what is asked here is that it looks before it closes the input, not how long.
+    monkeypatch.setattr(session_module, "SCAN_BEFORE_STOP", 30.0)
     fake, adapter, info, stream = await opened(tmp_path, environment=LEAVES)
     try:
         fake.play({"command": True, "seconds": 60, "ends_on_interrupt": True})
