@@ -59,6 +59,7 @@ __all__ = [
 ]
 
 _PENDING: Final = "pending_approval"
+_SEE_ALL: Final = ("person", "local", "studio")  # who may read every command
 
 
 @dataclass(frozen=True)
@@ -241,6 +242,11 @@ class Commands:
         status = 201 if operation.creates else 200
         who = _who(actor)
         with project.store.transaction(who, command.op, command=command.id) as tx:
+            # Looked for again under the write lock: stored since this request looked,
+            # it is replayed. A send never takes a waiting command over.
+            found = project.store.command(command.id)
+            if found is not None:
+                raise CommandExists(command.id, found.status, found.digest == digest)
             affected = _affected(tx, operation, command, targets)
             plan = operation.check(tx, args, targets, affected)
             decision = self._gate(
@@ -369,9 +375,11 @@ def _who(actor: Actor) -> dict[str, str]:
 
 
 def _may_read(actor: Actor, record: Mapping[str, Any]) -> bool:
-    """Whether ``actor`` may be shown this record of a command. A session is shown its
-    own alone, and a record that names no sender is another's."""
-    return actor.kind != "agent" or record.get("actor") == _who(actor)
+    """Whether ``actor`` may be shown this record of a command. The person, a caller with
+    the service secret and the service itself see all. Anyone else, a session or a kind
+    this Studio does not know, is shown its own alone, and a record that names no sender
+    is another's."""
+    return actor.kind in _SEE_ALL or record.get("actor") == _who(actor)
 
 
 def _digest(command: Command) -> str:

@@ -10,13 +10,16 @@
     ```
     Below: the same for the command's sender, the person and a caller with the service secret. To a session that did not send the command, the ID is only a used one.
   - [ADR 0003](0003-workspace-protocol.md), section 3, Retries: "A pending command returns its pending status until it is decided or expires." The same, to the same callers.
-  - [The details of ADR 0003](../design/workspace-protocol-details.md), "Error codes and HTTP statuses (section 3)", three rows of the table:
+  - [The details of ADR 0003](../design/workspace-protocol-details.md), "Error codes and HTTP statuses (section 3)", two rows of the table:
     ```text
     | `replayed` | a retry of a known command ID | the status of the original result |
     | `invalid` | bad arguments, unknown operation, an unpinned target, a reused ID with a different body, a reference outside the folder | 422 |
-    | `not_found` | a reference is `unresolved` (ADR section 1) | 404 |
     ```
-    Below: decisions 1 and 2, as the rows read in the page with this record.
+    In their place:
+    ```text
+    | `replayed` | a retry of a known command ID by its sender, the person or a caller with the service secret | the status of the original result |
+    | `invalid` | bad arguments, unknown operation, an unpinned target, a reused ID with a different body, a session's reuse of another sender's ID, with any body, a reference outside the folder | 422 |
+    ```
 
 ## Context
 
@@ -30,7 +33,8 @@ The service keeps every command's result. While a command waits for the person, 
 
 ## Consequences
 
-- Reading a command tells a session nothing that the revisions do not show. Sending an ID tells it that the ID is used, which it can learn only of an ID that it already holds.
+- A session learns nothing by reading another sender's command ID, not even that the ID is used. Sending an ID tells it that the ID is used, which it can learn only of an ID that it already holds.
+- A forked session is another session: it holds its parent's command IDs, and is answered for them as any other session is.
 - This is a rule of the routes. It does not protect against an agent that runs commands as the person: it can read the project's files, where the results are kept. Keeping an agent out of them is F03's (#141).
 
 ## Alternatives
