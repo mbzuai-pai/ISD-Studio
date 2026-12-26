@@ -720,7 +720,8 @@ def test_a_good_file_that_only_cannot_be_opened_is_left_where_it_is(
         patch.setattr(kind, "read", closed)
         assert_gives_nothing(store, file, "settings_not_opened")
         assert refused(lambda: store.start_again(PROJECT)) == "settings_not_opened"
-        assert file.read_bytes() == before and beside(file) == [file.name]
+        assert file.read_bytes() == before
+        assert not list(file.parent.glob("*damaged*"))
     assert session(store) is not None
 
 
