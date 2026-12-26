@@ -292,6 +292,10 @@ def test_cross_origin_requests_stay_refused_with_the_secret(service: Service) ->
     headers = bearer(service.secret) | {"Origin": "https://example.com"}
     assert call(service.port, "GET", "/jobs", headers)[0] == 403
     assert call(service.port, "POST", "/jobs/1/cancel", headers)[0] == 403
+    # The origin is looked at first: another site learns nothing of the secret's check.
+    other = {"Origin": "https://example.com"}
+    assert call(service.port, "GET", "/jobs", other)[0] == 403
+    assert call(service.port, "GET", "/health", other)[0] == 403
 
 
 def test_the_service_will_not_start_without_a_strong_secret(tmp_path: Path) -> None:

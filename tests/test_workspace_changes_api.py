@@ -22,7 +22,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-from starlette.middleware.base import BaseHTTPMiddleware
 
 from isd_studio import changes_api, client, runtime
 from isd_studio.changes_api import changes_router
@@ -75,7 +74,7 @@ def application(projects: Projects) -> FastAPI:
     app = FastAPI()
     app.state.changes = ChangeFeed()
     # As the released application has it, between the server and the route.
-    app.add_middleware(BaseHTTPMiddleware, dispatch=runtime.refuse_cross_origin)
+    app.add_middleware(runtime.RefuseCrossOrigin)
     app.include_router(changes_router(projects))
 
     @app.get("/ping")

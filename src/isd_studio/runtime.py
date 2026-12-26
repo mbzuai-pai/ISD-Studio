@@ -7,15 +7,16 @@ import socket
 import subprocess
 import sys
 import threading
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any, NoReturn
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -126,6 +127,31 @@ def _actor(scope: Scope) -> Actor | None:
     return None
 
 
+class RefuseCrossOrigin:
+    """Refuse a request that a browser labels as another site's.
+
+    Browsers label requests from other sites with Origin, including bodyless form posts
+    such as job cancellation. Desktop, SDK, CLI and MCP clients send none. Plain ASGI, so
+    that an answer that is streamed goes straight to the server.
+    """
+
+    def __init__(self, inner: ASGIApp) -> None:
+        self.inner = inner
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            headers = Headers(scope=scope)
+            origin = headers.get("origin")
+            if origin is not None and origin != f"http://{headers.get('host')}":
+                refusal = JSONResponse(
+                    status_code=403,
+                    content={"detail": "Cross-origin requests are refused."},
+                )
+                await refusal(scope, receive, send)
+                return
+        await self.inner(scope, receive, send)
+
+
 # A browser cannot attach the secret to a page it opens, and the interactive pages load
 # their scripts from a CDN, so they are not served. /openapi.json needs the secret.
 app = FastAPI(
@@ -144,6 +170,7 @@ app.include_router(models_api.router)
 app.include_router(workspace_router)
 app.add_middleware(RequireSecret)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+app.add_middleware(RefuseCrossOrigin)  # the last added is the first a request meets
 
 
 @app.exception_handler(RequestValidationError)
@@ -163,20 +190,6 @@ async def refuse_invalid_request(
         for error in exc.errors()
     ]
     return JSONResponse(status_code=422, content={"detail": detail})
-
-
-@app.middleware("http")
-async def refuse_cross_origin(
-    request: Request, call_next: Callable[[Request], Awaitable[Response]]
-) -> Response:
-    # Browsers label requests from other sites with Origin, including bodyless form
-    # posts such as job cancellation. Desktop, SDK, CLI and MCP clients send none.
-    origin = request.headers.get("origin")
-    if origin is not None and origin != f"http://{request.headers.get('host')}":
-        return JSONResponse(
-            status_code=403, content={"detail": "Cross-origin requests are refused."}
-        )
-    return await call_next(request)
 
 
 @app.get("/operations")
