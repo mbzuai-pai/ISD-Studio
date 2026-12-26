@@ -318,6 +318,36 @@ test.describe("with a finger, which is nowhere between two presses", () => {
 		await tap("Allow for this session");
 		await expect(records(page)).toHaveCount(2);
 	});
+
+	test("also one that takes its time: the browser sends the click of a finger after the press has ended", async ({
+		page,
+	}) => {
+		test.setTimeout(60_000);
+		const input = await page.context().newCDPSession(page);
+		const tap = async (ms: number) => {
+			const [x, y] = await middle(answer(page, "Allow once"));
+			await input.send("Input.dispatchTouchEvent", {
+				type: "touchStart",
+				touchPoints: [{ x, y }],
+			});
+			await page.waitForTimeout(ms);
+			await input.send("Input.dispatchTouchEvent", {
+				type: "touchEnd",
+				touchPoints: [],
+			});
+		};
+		for (const ms of [30, 150, 250, 400]) {
+			await openShell(page, WIDE);
+			await live(page);
+			await tap(ms);
+			await expect(records(page), `${ms} ms`).toHaveCount(1);
+			await expect(heading(page)).toContainText("Next request");
+			await live(page);
+			await tap(ms);
+			await expect(under(page), `${ms} ms`).toHaveText(ANOTHER);
+			await expect(records(page)).toHaveCount(1);
+		}
+	});
 });
 
 test.describe("an answer counts from a second after the answers came into view, and by when its press began", () => {

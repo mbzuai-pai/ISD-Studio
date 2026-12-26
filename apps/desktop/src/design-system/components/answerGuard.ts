@@ -29,6 +29,8 @@ const BRIEF = 500;
 const MOVED = 4;
 /** And so far the pointer moves when a person goes to an answer, and not when a hand only rests on it. */
 const WENT = 8;
+/** So long after a press is let go its click can come, in ms. */
+const CLICK = 500;
 /** How often it is looked where they are. A press looks too, so that nothing can happen between two looks. */
 const EVERY = 100;
 
@@ -206,6 +208,7 @@ export function useAnswerGuard(
 
 	useEffect(() => {
 		let timer: number | undefined;
+		let ending: number | undefined;
 		/** The keys that are down: one that goes down again is held, whatever the system says of it. */
 		const down = new Set<string>();
 		let away = false;
@@ -218,6 +221,8 @@ export function useAnswerGuard(
 			return !!button && group.current?.contains(button) === true;
 		};
 		const begins = (event: Event, held = false) => {
+			window.clearTimeout(ending);
+			press.current = null;
 			if (!isOnOne(event)) return;
 			press.current = look() && !held ? "counts" : "early";
 			// Not for a key that is held: it is the same press as before.
@@ -232,9 +237,9 @@ export function useAnswerGuard(
 		};
 		const onPointerDown = (event: PointerEvent) => {
 			const goes = went.current && event.pointerType !== "touch";
+			begins(event);
 			if (mistakes.current && !goes && isOnOne(event))
 				press.current = "another";
-			else begins(event);
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (!presses(event)) return;
@@ -244,11 +249,14 @@ export function useAnswerGuard(
 			if (!event.metaKey) down.add(event.key);
 			begins(event, held);
 		};
-		// The click comes with the release, and after it nothing is pressed any more.
-		const ends = () =>
-			window.setTimeout(() => {
+		// The click comes with the release, or for a finger a moment after it, when a timer of no length has long run. It takes the press
+		// with it (`refuses`). One that never comes, because the press was let go elsewhere, leaves nothing behind for long.
+		const ends = () => {
+			window.clearTimeout(ending);
+			ending = window.setTimeout(() => {
 				press.current = null;
-			});
+			}, CLICK);
+		};
 		const onKeyUp = (event: KeyboardEvent) => {
 			if (event.key === "Meta") down.clear();
 			down.delete(event.key);
@@ -285,6 +293,7 @@ export function useAnswerGuard(
 		window.addEventListener("focus", onFocus);
 		return () => {
 			window.clearInterval(timer);
+			window.clearTimeout(ending);
 			observer.disconnect();
 			window.removeEventListener("pointermove", onPointerMove, true);
 			window.removeEventListener("pointerdown", onPointerDown, true);
