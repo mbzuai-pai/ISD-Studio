@@ -1106,8 +1106,9 @@ def test_the_desktop_shell_uses_its_secrets_only_to_send_them_to_its_service() -
             found.add(code)
             assert not re.search(r"\b(e?print(ln)?|format|panic|json)!", code), line
     assert found == SHELL_USES
-    # The secret is attached in exactly two functions, connect() and request(), and
-    # in each the check that the shell's own runtime is still running comes first.
+    # The secret is attached in exactly two functions, connect() and to_runtime(), which
+    # request() and stream_request() go through, and in each the check that the shell's own
+    # runtime is still running comes first.
     attached = []
     for source in sorted(SHELL.glob("*.rs")):
         text = source.read_text(encoding="utf-8")
@@ -1120,7 +1121,7 @@ def test_the_desktop_shell_uses_its_secrets_only_to_send_them_to_its_service() -
             body = text[start : match.start()]
             assert "try_wait" in body, f"{source.name}: {name[1]} sends before checking"
             attached.append((source.name, name[1]))
-    assert sorted(attached) == [("main.rs", "connect"), ("prediction.rs", "request")]
+    assert sorted(attached) == [("main.rs", "connect"), ("prediction.rs", "to_runtime")]
     # A service that refuses to start is explained to the page, not as a parse error.
     assert 'strip_prefix("ISD_RUNTIME_ERROR ")' in (SHELL / "main.rs").read_text()
 
