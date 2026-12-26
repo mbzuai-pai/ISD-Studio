@@ -433,6 +433,28 @@ def test_a_change_made_in_another_service_holds_in_the_owner(
     other.sessions.tokens.close()
 
 
+def test_full_that_is_not_in_force_says_which_limits_are(
+    studio: Service, number: int, folder: Path, tmp_path: Path
+) -> None:
+    studio.person("PATCH", PROJECT_PATH, json={"default_preset": "read-only"})
+    studio.person("PATCH", PROJECT_PATH, json={"full_allowed": True})
+    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.person("PATCH", SESSION_PATH, json={"preset": "full"})
+    # allowed anew while the project is elsewhere, and then moved back: the session's
+    # choice was for this folder, and the project's yes is now for the other one
+    (tmp_path / "moved").mkdir()
+    studio.store.registry.relocate(number, tmp_path / "moved")
+    studio.person("PATCH", PROJECT_PATH, json={"full_allowed": True})
+    studio.store.registry.relocate(number, folder)
+    held = studio.view()
+    assert (held["preset"], held["preset_in_force"]) == ("full", "read-only")
+    said = (
+        "No limits is not turned on for this project, so this session has the limits "
+        "that new sessions start with: Read only."
+    )
+    assert held["notes"] == [said]
+
+
 def test_what_a_move_left_behind_is_told(
     studio: Service, number: int, folder: Path, tmp_path: Path
 ) -> None:

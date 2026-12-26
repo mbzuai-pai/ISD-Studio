@@ -432,6 +432,42 @@ def test_a_write_after_a_move_erases_nothing(
     )
 
 
+# what new sessions are set to start with, and what that is in force as
+STARTS = [(None, "project"), ("ask", "ask"), ("read-only", "read-only")]
+
+
+@pytest.mark.parametrize(("default", "start"), STARTS)
+def test_turning_full_off_gives_its_sessions_what_new_ones_start_with(
+    store: SettingsStore, default: str | None, start: str
+) -> None:
+    loosened(store)
+    store.change(PROJECT, lambda d: d.set_default_preset(default))
+    store.change(PROJECT, lambda d: d.set_full_allowed(False))
+    assert store.read(PROJECT).held.sessions["s1"].preset == start
+    # it is written for the session: a later default does not move it
+    store.change(PROJECT, lambda d: d.set_default_preset(None))
+    held = session(store)
+    assert held is not None and held.preset == start
+
+
+@pytest.mark.parametrize(("default", "start"), STARTS)
+def test_full_chosen_for_another_folder_gives_what_new_sessions_start_with(
+    store: SettingsStore,
+    registry: Registry,
+    tmp_path: Path,
+    default: str | None,
+    start: str,
+) -> None:
+    loosened(store)
+    store.change(PROJECT, lambda d: d.set_default_preset(default))
+    (tmp_path / "moved").mkdir()
+    registry.relocate(store.read(PROJECT).entry.project_id, tmp_path / "moved")
+    held = session(store)
+    assert held is not None and held.preset == start
+    read = store.read(PROJECT).held
+    assert (read.sessions["s1"].preset, read.preset_of("s1")) == ("full", start)
+
+
 def test_locate_by_the_person_takes_what_was_given_to_the_new_folder(
     store: SettingsStore, registry: Registry, tmp_path: Path
 ) -> None:

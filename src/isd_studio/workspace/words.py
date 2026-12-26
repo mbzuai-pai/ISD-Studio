@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Final, Self
 
 __all__ = [
+    "LIMIT_LABELS",
     "SENTENCES",
     "TO_ALLOW",
     "WHY_NOT_ADDED",
@@ -435,7 +436,7 @@ SENTENCES: Final[dict[str, str]] = {
     "longer holds. Allow it again if you still want it.",
     "unused_revoked": "You ended this session's use of Studio.",
     "full_not_in_force": "No limits is not turned on for this project, so this session "
-    "has the limits of Work in this project.",
+    "has the limits that new sessions start with: {label}.",
     "session_outside": "A program outside Studio uses this session. It cannot ask you "
     "anything, so what would need your yes is refused.",
     "session_ended_by_you": "You ended this session's use of Studio. Start a new session "
@@ -473,6 +474,15 @@ TO_ALLOW: Final[dict[str, str | None]] = {
     "removes": None,
 }
 
+
+# What the window calls each preset (docs/design/workspace-interaction.md, section 4),
+# for the sentences that name one.
+LIMIT_LABELS: Final[dict[str, str]] = {
+    "read-only": "Read only",
+    "ask": "Ask first",
+    "project": "Work in this project",
+    "full": "No limits",
+}
 
 WHY_NOT_ADDED: Final[dict[str, str]] = {
     "no_lock": "The disk it is on cannot tell Studio whether someone else is using it; choose "

@@ -31,7 +31,7 @@ from isd_studio.policy.state import (
 )
 from isd_studio.session_tokens import external_file
 from isd_studio.workspace.registry import Registry, RegistryBusy
-from isd_studio.workspace.words import say
+from isd_studio.workspace.words import LIMIT_LABELS, say
 
 router = APIRouter(prefix="/permissions")
 _LOG = logging.getLogger(__name__)
@@ -149,7 +149,7 @@ def _session(
     if held.full_was is not None:
         notes.append(_lapsed(read, held.full_was))
     elif held.preset == "full" and in_force != "full":
-        notes.append(say("full_not_in_force"))
+        notes.append(say("full_not_in_force", label=LIMIT_LABELS[in_force]))
     if held.origin != "internal":
         notes.append(say("session_outside"))
     return {

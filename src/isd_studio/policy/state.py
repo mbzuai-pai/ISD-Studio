@@ -140,10 +140,13 @@ class ProjectSettings:
 
     def preset_of(self, session_id: str) -> str:
         """The preset in force: ``full`` only where the project allows it, and where it
-        was chosen for this folder."""
+        was chosen for this folder. Without it such a session has what new sessions
+        start with, which is never looser than what the person chose for those."""
         session = self.sessions[session_id]
         allowed = self.full_allowed and session.full_was is None
-        return "project" if session.preset == "full" and not allowed else session.preset
+        if session.preset == "full" and not allowed:
+            return self.new_session_preset
+        return session.preset
 
 
 @dataclass(frozen=True)
@@ -216,10 +219,12 @@ class Draft:
             self._document["full_for"] = str(self.entry.folder)
             return
         self._document.pop("full_for", None)
-        # allowing it again later brings no session back to it
+        # a session that had it gets what a new one would, and allowing it again later
+        # brings no session back to it
+        start = self.settings.new_session_preset
         for session_id, session in self._document["sessions"].items():
             if session["preset"] == "full":
-                self.set_preset(session_id, "project")
+                self.set_preset(session_id, start)
 
     def add_session(
         self,

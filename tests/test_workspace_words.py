@@ -11,6 +11,7 @@ import pytest
 import isd_studio.workspace
 from isd_studio.workspace import words
 from isd_studio.workspace.words import (
+    LIMIT_LABELS,
     SENTENCES,
     TO_ALLOW,
     WHY_NOT_ADDED,
@@ -68,10 +69,10 @@ def test_the_limits_of_a_session_are_named_as_the_window_labels_them() -> None:
     page = Path(__file__).parents[1] / "docs/design/workspace-interaction.md"
     row = r"^\| `(read-only|ask|project|full)` \| ([^|]+?) \|"
     labels = dict(re.findall(row, page.read_text(encoding="utf-8"), re.MULTILINE))
-    assert len(labels) == 4, labels
+    assert labels == LIMIT_LABELS
     for code, presets in {
         "full_not_allowed": ["full"],
-        "full_not_in_force": ["full", "project"],
+        "full_not_in_force": ["full"],
         "full_warning": ["full"],
         "default_preset_not_tighter": ["project", "ask", "read-only"],
         "unused_read_only": ["read-only"],
