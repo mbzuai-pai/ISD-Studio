@@ -4,7 +4,7 @@ from typing import Any, Literal, get_args
 
 from pydantic import Field, field_validator, model_validator
 
-from isd_workspace_protocol.base import ProtocolModel, Ulid
+from isd_workspace_protocol.base import Lineage, ProtocolModel, Ulid
 from isd_workspace_protocol.refs import RefError, ResourceRef, parse_ref
 
 __all__ = [
@@ -109,6 +109,9 @@ class Mark(ProtocolModel):
 class WorkspaceState(ProtocolModel):
     """What the person has in front of them: one per project."""
 
+    lineage: Lineage
+    """The log that ``rev`` and ``state_rev`` are numbers of. The caller sends it back with
+    ``state_after``."""
     state_rev: int = Field(ge=0)
     """Counts changes to this state; view operations change it, not ``rev``."""
     rev: int = Field(ge=0)

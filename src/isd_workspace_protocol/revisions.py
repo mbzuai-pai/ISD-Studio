@@ -10,7 +10,7 @@ from isd_workspace_protocol.base import (
     Ulid,
 )
 from isd_workspace_protocol.refs import ResourceRef, format_revision
-from isd_workspace_protocol.state import Actor
+from isd_workspace_protocol.state import Actor, WorkspaceState
 
 __all__ = ["Changes", "Revision"]
 
@@ -60,3 +60,6 @@ class Changes(ProtocolModel):
     """The caller's place is not one of this log: another lineage, or a revision the log
     does not have. ``revisions`` is empty; the caller reads the project again and goes on
     from ``rev`` and ``lineage``."""
+    state: WorkspaceState | None = None
+    """The workspace state, where the caller named a ``state_after`` that is no longer the
+    state's ``state_rev``."""
