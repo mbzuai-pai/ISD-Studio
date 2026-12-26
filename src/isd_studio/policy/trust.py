@@ -41,22 +41,24 @@ def trust_files(folder: Path) -> dict[str, str | None]:
 
 
 def _roots_above(folder: Path) -> list[Path]:
-    """The roots whose local settings a session in ``folder`` reads besides its own: that
-    of the repository it is in, where it is below it, and that of the main checkout, where
-    it is in a linked worktree."""
+    """The roots whose local settings a session in ``folder`` may read besides its own:
+    every folder above it that holds a ``.git`` entry, and the main checkout of each, or of
+    the folder, that is a linked worktree. All of them and not the nearest, since a session
+    can make an entry of that name in its own folder that git takes for no repository."""
+    roots: list[Path] = []
     for root in (folder, *folder.parents):
         entry = root / ".git"
         try:
             status = os.stat(entry)
         except OSError:
             continue
-        roots = [] if root == folder else [root]
+        found = [root]
         if stat.S_ISREG(status.st_mode):
             main = _main_checkout(root, entry)
-            if main is not None and main != folder and main not in roots:
-                roots.append(main)
-        return roots
-    return []
+            if main is not None:
+                found.append(main)
+        roots += [one for one in found if one != folder and one not in roots]
+    return roots
 
 
 def _main_checkout(root: Path, pointer: Path) -> Path | None:

@@ -729,3 +729,30 @@ def test_a_start_again_that_the_disk_refuses_moves_nothing(
     monkeypatch.setattr(service_secret._PosixFolder, fails, refuse)
     assert refused(lambda: store.start_again(PROJECT)) == "settings_not_written"
     assert beside(file) == [file.name] and file.read_bytes() == b"{"
+
+
+def test_a_file_without_sessions_still_takes_every_change(
+    store: SettingsStore, file: Path
+) -> None:
+    store.change(PROJECT, lambda draft: draft.set_full_allowed(True))
+    file.write_text('{"schema": 1}')
+    store.change(PROJECT, lambda draft: draft.set_full_allowed(False))
+    file.write_text('{"schema": 1}')
+    store.start_session(PROJECT, "s1", made=store.now())
+    assert session(store) is not None
+
+
+@pytest.mark.parametrize("name", ["a.b", "", "x" * 65, "../x"])
+def test_a_session_id_that_studio_cannot_have_written_is_damage(
+    store: SettingsStore, file: Path, name: str
+) -> None:
+    store.change(PROJECT, lambda draft: draft.set_full_allowed(False))
+    document = written(file)
+    document["sessions"] = {name: {"preset": "ask", "origin": "external"}}
+    file.write_text(json.dumps(document))
+    with pytest.raises(SettingsRefused) as refused:
+        store.read(PROJECT)
+    assert refused.value.code == "settings_damaged"
+    assert PROJECT in store.snapshot().unreadable
+    store.start_again(PROJECT)
+    assert store.read(PROJECT).held.sessions == {}

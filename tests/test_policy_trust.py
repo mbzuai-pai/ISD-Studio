@@ -111,3 +111,19 @@ def test_what_cannot_be_hashed_is_not_trusted(tmp_path: Path, kind: str) -> None
     with pytest.raises(Unreadable) as raised:
         trust_files(tmp_path)
     assert raised.value.path == path
+
+
+@pytest.mark.parametrize("marker", ["folder", "empty file"])
+def test_an_entry_made_in_the_folder_does_not_hide_the_roots_file(
+    tmp_path: Path, marker: str
+) -> None:
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    project = tmp_path / "repo" / "project"
+    project.mkdir()
+    put(tmp_path / "repo" / LOCAL, "{}")
+    before = trust_files(project)
+    if marker == "folder":
+        (project / ".git").mkdir()
+    else:
+        (project / ".git").write_text("")
+    assert trust_files(project) == before

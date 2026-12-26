@@ -626,7 +626,7 @@ def _document(
     except (ValueError, RecursionError) as exc:
         raise _Damaged(type(exc).__name__) from None
     _parse(document)
-    return dict(document)
+    return {"sessions": {}, **document}  # which every change goes through
 
 
 def _parse(document: object, entry: Entry | None = None) -> ProjectSettings:
@@ -646,6 +646,8 @@ def _parse(document: object, entry: Entry | None = None) -> ProjectSettings:
     full_for = _folder_of(top, "full_for", needed=full_allowed)
     sessions = {}
     for session_id, value in _object(top.get("sessions", {})).items():
+        if not _SESSION.fullmatch(session_id):  # it may have to name a token's file
+            raise _Damaged("a session's ID")
         session = _object(value)
         preset, origin = session.get("preset"), session.get("origin")
         grants, revoked = session.get("grants", []), session.get("revoked", False)
