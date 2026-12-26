@@ -920,7 +920,10 @@ test.describe("the turns", () => {
 		await page.keyboard.press("Enter");
 		await expect(slot(page, "live-line")).toBeInViewport();
 		// The turn goes no further until the person has scrolled, however long that takes here.
-		await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
+		// Where the page stalls for longer than these 100 ms Playwright refuses, but the clock stands by then, and the next try holds.
+		await expect(async () =>
+			page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100),
+		).toPass();
 		expect(await fromEnd(page)).toBeLessThanOrEqual(1);
 		const at = await boxOf(turns(page));
 		await page.mouse.move(at.x + 100, at.y + 100);
