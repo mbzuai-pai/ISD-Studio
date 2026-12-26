@@ -178,7 +178,7 @@
       "type": "object"
     },
     "Attribution": {
-      "description": "Who made or labelled something, as the log has it.",
+      "description": "Who made or labelled something, as the log has it. Where the log has nothing, there\nis none of these, which is not the same as a maker that is not known: a version that\nStudio's watcher saw appear is recorded, and its actor's kind is ``unknown`` (ADR 0003,\nsection 8).",
       "properties": {
         "actor": {
           "$ref": "#/$defs/Actor"
@@ -1332,7 +1332,7 @@
       "properties": {
         "ref": {
           "$ref": "#/$defs/ResourceRef",
-          "description": "Pinned at the latest version when ``state`` is ``current``; else as it was asked."
+          "description": "Pinned at the latest version when it was asked without a pin and ``state`` is\n``current``; else as it was asked."
         },
         "state": {
           "enum": [
@@ -1343,6 +1343,18 @@
             "unresolved"
           ],
           "type": "string"
+        },
+        "within": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a record or a part of it, its dataset, with the name to show for it: the\ndatasets that hold one record ID tell them apart."
         }
       },
       "required": [

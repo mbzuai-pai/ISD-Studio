@@ -39,7 +39,10 @@ ListedKind = Literal["dataset", "record", "experiment", "artifact"]
 
 
 class Attribution(ProtocolModel):
-    """Who made or labelled something, as the log has it."""
+    """Who made or labelled something, as the log has it. Where the log has nothing, there
+    is none of these, which is not the same as a maker that is not known: a version that
+    Studio's watcher saw appear is recorded, and its actor's kind is ``unknown`` (ADR 0003,
+    section 8)."""
 
     actor: Actor
     rev: int
@@ -58,8 +61,12 @@ class Resolved(ProtocolModel):
     """One thing that a reference or a mention names."""
 
     ref: ResourceRef
-    """Pinned at the latest version when ``state`` is ``current``; else as it was asked."""
+    """Pinned at the latest version when it was asked without a pin and ``state`` is
+    ``current``; else as it was asked."""
     state: ReferenceState
+    within: ResourceRef | None = None
+    """For a record or a part of it, its dataset, with the name to show for it: the
+    datasets that hold one record ID tell them apart."""
 
 
 class Resolution(ProtocolModel):

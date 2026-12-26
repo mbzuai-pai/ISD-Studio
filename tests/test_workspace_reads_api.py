@@ -407,7 +407,7 @@ def test_a_stored_path_that_is_no_file_of_the_project_is_missing(
 # Mentions --------------------------------------------------------------------------
 
 
-def test_a_name_studio_gave_matches_that_thing_alone(lab: Lab) -> None:
+def test_a_name_studio_gave_matches_that_thing(lab: Lab) -> None:
     for typed, path, latest in (
         ("@Dataset-1", "dataset/1", lab.dataset()),
         ("@experiment-001", "experiment/1", lab.after()),
@@ -418,6 +418,52 @@ def test_a_name_studio_gave_matches_that_thing_alone(lab: Lab) -> None:
     record = lab.ref("dataset/1/record/Dataset-9", lab.dataset())
     assert matches(lab, "@Dataset-9") == [(record, "current")]
     assert matches(lab, "@Dataset-0") == []
+
+
+def test_a_record_spelled_like_a_name_studio_gave_is_listed_after_it(lab: Lab) -> None:
+    lab.content.import_dataset(
+        lab.number, filename="c.csv", text="id,sequence\nArtifact-1,A\n"
+    )
+    assert [uri for uri, _ in matches(lab, "@Artifact-1")] == [
+        lab.ref("artifact/1", lab.after()),
+        lab.ref("dataset/3/record/Artifact-1", lab.dataset(3)),
+    ]
+
+
+def test_candidates_of_one_record_id_say_which_dataset_each_is_in(lab: Lab) -> None:
+    lab.label(lab.ref("dataset/2", lab.dataset(2)), "Second")
+    reply = ask(lab.projects, lab, "resolve", "@shared").json()
+    assert [(match["ref"]["label"], match["within"]) for match in reply["matches"]] == [
+        ("shared", {"uri": lab.ref("dataset/1", lab.dataset()), "label": "a.csv"}),
+        ("shared", {"uri": lab.ref("dataset/2", lab.dataset(2)), "label": "Second"}),
+    ]
+    (artifact,) = ask(lab.projects, lab, "resolve", "@Artifact-1").json()["matches"]
+    assert artifact["within"] is None
+
+
+def test_a_version_the_watcher_recorded_is_by_nobody_known(lab: Lab) -> None:
+    uri = lab.ref("artifact/1", CONTENT)
+    with lab.project.store.transaction({"kind": "studio"}, "files.changed") as tx:
+        tx.changed(uri, made=("content",))
+    info = got(lab, "artifact/1").info
+    assert info.kind == "artifact" and info.content_made_by is not None
+    seen = info.content_made_by
+    assert (seen.actor, seen.rev, seen.op) == (
+        Actor(kind="unknown"),
+        lab.made + 1,
+        "files.changed",
+    )
+    # where nothing is recorded there is no maker at all
+    assert got(lab, "artifact/3").info.content_made_by is None  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("op", ["jobs.finish", "projects.migrate"])
+def test_studio_is_the_maker_of_what_it_made(lab: Lab, op: str) -> None:
+    with lab.project.store.transaction({"kind": "studio"}, op) as tx:
+        tx.changed(lab.ref("artifact/1", CONTENT), made=("content",))
+    info = got(lab, "artifact/1").info
+    assert info.kind == "artifact" and info.content_made_by is not None
+    assert (info.content_made_by.actor.kind, info.content_made_by.op) == ("studio", op)
 
 
 def test_a_label_matches_however_its_letters_are_cased(lab: Lab) -> None:
