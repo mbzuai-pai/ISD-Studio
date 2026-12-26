@@ -25,7 +25,8 @@ CODE = (
     "    runtime.JOB_CHECKS.pop(name, None)\n"
 )
 
-# the first seven are tools; the last three ask about a job that is not the session's
+# the first seven are tools; then three ask about a job that is not the session's, two about
+# the project's jobs of the other kinds it may read, and two export a job it may not
 CALLS = (
     "capabilities",
     "job_status",
@@ -37,26 +38,30 @@ CALLS = (
     "job_status of another project's job",
     "job_result of another project's job",
     "job_status of another kind of job",
+    "job_status of an interpretation job",
+    "job_status of a training job",
+    "export_result of another project's job",
+    "export_result of another kind of job",
 )
 
 # granted:                          what each of CALLS does, y carried out, n refused
 DECIDES = {
-    "": "y y y n n n n n n n",
-    "predict": "y y y y n n n n n n",
-    "interpret": "y y y n y n n n n n",
-    "train": "y y y n n y n n n n",
-    "export": "y y y n n n y n n n",
-    "predict interpret": "y y y y y n n n n n",
-    "predict train": "y y y y n y n n n n",
-    "predict export": "y y y y n n y n n n",
-    "interpret train": "y y y n y y n n n n",
-    "interpret export": "y y y n y n y n n n",
-    "train export": "y y y n n y y n n n",
-    "predict interpret train": "y y y y y y n n n n",
-    "predict interpret export": "y y y y y n y n n n",
-    "predict train export": "y y y y n y y n n n",
-    "interpret train export": "y y y n y y y n n n",
-    "predict interpret train export": "y y y y y y y n n n",
+    "": "y y y n n n n n n n y y n n",
+    "predict": "y y y y n n n n n n y y n n",
+    "interpret": "y y y n y n n n n n y y n n",
+    "train": "y y y n n y n n n n y y n n",
+    "export": "y y y n n n y n n n y y n n",
+    "predict interpret": "y y y y y n n n n n y y n n",
+    "predict train": "y y y y n y n n n n y y n n",
+    "predict export": "y y y y n n y n n n y y n n",
+    "interpret train": "y y y n y y n n n n y y n n",
+    "interpret export": "y y y n y n y n n n y y n n",
+    "train export": "y y y n n y y n n n y y n n",
+    "predict interpret train": "y y y y y y n n n n y y n n",
+    "predict interpret export": "y y y y y n y n n n y y n n",
+    "predict train export": "y y y y n y y n n n y y n n",
+    "interpret train export": "y y y n y y y n n n y y n n",
+    "predict interpret train export": "y y y y y y y n n n y y n n",
 }
 
 
@@ -73,6 +78,8 @@ async def decisions(url: str, tmp_path: Path) -> dict[str, str]:
     own = finished("models.predict", project)
     theirs = finished("models.predict", other)
     unrelated = finished("runtime.check_device", project)
+    looked = finished("atlas.inspect", project)
+    trained = finished("models.train_probe", project)
     did = {}
     for number, granted in enumerate(DECIDES):
         allow = set(granted.split())
@@ -91,6 +98,16 @@ async def decisions(url: str, tmp_path: Path) -> dict[str, str]:
             CALLS[7]: ("job_status", {"job_id": theirs}),
             CALLS[8]: ("job_result", {"job_id": theirs}),
             CALLS[9]: ("job_status", {"job_id": unrelated}),
+            CALLS[10]: ("job_status", {"job_id": looked}),
+            CALLS[11]: ("job_status", {"job_id": trained}),
+            CALLS[12]: (
+                "export_result",
+                {"job_id": theirs, "filename": f"{number}-theirs.json"},
+            ),
+            CALLS[13]: (
+                "export_result",
+                {"job_id": unrelated, "filename": f"{number}-unrelated.json"},
+            ),
         }
         answers = []
         async with Client(server) as agent:

@@ -13,6 +13,9 @@ export default defineConfig({
 		alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
 	},
 	define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+	// The development server prepares what it finds the app importing. Only src/stream.ts imports this one, which
+	// the app does not use yet; found later, when its spec loads it, the server reloads every open page.
+	optimizeDeps: { include: ["@tauri-apps/api/event"] },
 	build: {
 		// The Tauri CSP allows images and fonts from 'self' only, so never inline
 		// assets as data: URIs.

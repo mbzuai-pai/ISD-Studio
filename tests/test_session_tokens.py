@@ -386,3 +386,50 @@ def test_a_folder_that_is_not_the_services_own_is_refused(
     with pytest.raises(service_secret.UnsafeLocation):
         mint(world.service())
     assert not list(elsewhere.iterdir())
+
+
+def test_what_the_service_holds_of_a_token_prints_neither_it_nor_its_hash(
+    world: World,
+) -> None:
+    service = world.service()
+    secret = mint(service)[0].rpartition(".")[2]
+    digest = hashlib.sha256(secret.encode()).digest()
+    shown = repr(vars(service))
+    assert secret not in shown and repr(digest)[2:-1] not in shown
+
+
+def test_a_file_that_cannot_be_removed_keeps_no_other(
+    world: World, folder: Path
+) -> None:
+    service = world.service()
+    first, stuck = mint(service)
+    _, second = mint(service, "s2")
+    _, outside = external(service, "far")
+    stuck.unlink()
+    stuck.mkdir()
+    service.close()
+    assert service.check(first) is None and not second.exists()
+    assert outside.read_bytes() == CLOSED
+
+
+def test_a_sweep_leaves_what_it_cannot_remove_and_goes_on(
+    world: World, folder: Path
+) -> None:
+    mint(world.service())
+    ended = subprocess.Popen([sys.executable, "-c", "pass"])
+    ended.wait()
+    (folder / f"{ended.pid}-{'a' * 16}.token").mkdir()
+    (folder / f"9999999999-{'b' * 16}.token").write_bytes(b"left")
+    left = folder / f"{ended.pid}-{'c' * 16}.token"
+    left.write_bytes(b"left")
+    world.service().sweep()
+    assert not left.exists()
+
+
+def test_a_tokens_file_is_named_from_the_root(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "data").mkdir(mode=0o700)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", "data")
+    assert mint(world.service())[1].is_absolute()

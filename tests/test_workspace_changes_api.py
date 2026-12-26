@@ -1,4 +1,5 @@
-"""The long-poll for a project's changes (ADR 0003, section 4): ``…/changes``."""
+"""A project's changes (ADR 0003, section 4): the long-poll ``…/changes`` and the stream of
+server-sent events ``…/events``."""
 
 import asyncio
 import http.client
@@ -22,7 +23,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-from starlette.middleware.base import BaseHTTPMiddleware
 
 from isd_studio import changes_api, client, runtime
 from isd_studio.changes_api import changes_router
@@ -75,7 +75,7 @@ def application(projects: Projects) -> FastAPI:
     app = FastAPI()
     app.state.changes = ChangeFeed()
     # As the released application has it, between the server and the route.
-    app.add_middleware(BaseHTTPMiddleware, dispatch=runtime.refuse_cross_origin)
+    app.add_middleware(runtime.RefuseCrossOrigin)
     app.include_router(changes_router(projects))
 
     @app.get("/ping")
@@ -584,13 +584,458 @@ def test_a_wake_after_the_loop_has_ended_is_no_error() -> None:
     waiter.wake()
 
 
+# The stream of events --------------------------------------------------------------
+
+
+def events(project: object, after: object, lineage: str, **more: object) -> str:
+    query = urlencode({"after": after, "lineage": lineage, **more})
+    return f"/workspace/projects/{project}/events?{query}"
+
+
+def another(lineage: str) -> str:
+    return "00000000" if lineage != "00000000" else "11111111"
+
+
+def fields(block: str) -> dict[str, str]:
+    """The fields of one block of a stream; a heartbeat's comment is under ``""``."""
+    lines = (line.partition(":") for line in block.split("\n") if line)
+    return {name: value.removeprefix(" ") for name, _, value in lines}
+
+
+def blocks(text: str) -> list[dict[str, str]]:
+    return [fields(block) for block in text.split("\n\n") if block]
+
+
+class Listening:
+    """A stream that is open on a served application."""
+
+    def __init__(self, at: Served, path: str, last: int | None = None) -> None:
+        self.connection = http.client.HTTPConnection("127.0.0.1", at.port, timeout=30)
+        headers = {} if last is None else {"Last-Event-ID": str(last)}
+        self.connection.request("GET", path, headers=headers)
+        self.reply = self.connection.getresponse()
+
+    def next(self) -> dict[str, str] | None:
+        """The next event or heartbeat, or None once the stream has ended."""
+        block = ""
+        while line := self.reply.readline().decode():
+            if line == "\n":
+                return fields(block)
+            block += line
+        return None
+
+    def event(self) -> dict[str, str]:
+        """The next event, heartbeats passed over. It may not wait for one of those:
+        an event that only a heartbeat brought along came too late."""
+        started = time.monotonic()
+        while True:
+            block = self.next()
+            assert block is not None, "the stream ended"
+            assert time.monotonic() - started < SOON, "the event was slow to come"
+            if "event" in block:
+                return block
+
+    def ids(self, count: int) -> list[str]:
+        return [self.event()["id"] for _ in range(count)]
+
+    def ended(self) -> None:
+        """Wait for the end of a stream that has no more events."""
+        deadline = time.monotonic() + SOON
+        while (block := self.next()) is not None:
+            assert "event" not in block, block
+            assert time.monotonic() < deadline, "it did not end"
+
+    def close(self) -> None:
+        self.reply.close()
+        self.connection.close()
+
+
+def test_a_stream_sends_what_came_after_then_each_commit(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(lab, 3)
+    mine = lab.store.lineage
+    with served(application(projects), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 1, mine))
+        assert stream.reply.status == 200
+        assert stream.reply.headers["content-type"].startswith("text/event-stream")
+        assert stream.reply.headers["cache-control"] == "no-store"
+        seen = [stream.event(), stream.event()]
+        until(lambda: at.waiting == 1)
+        commit(lab)
+        seen.append(stream.event())
+        polled = answer(at.send(changes(lab.project_id, 1, lineage=mine)))[1]
+        stream.close()
+    assert [(each["event"], each["id"]) for each in seen] == [
+        ("revision", "2"),
+        ("revision", "3"),
+        ("revision", "4"),
+    ]
+    assert [json.loads(each["data"]) for each in seen] == polled["revisions"]
+
+
+def test_a_long_replay_comes_whole(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(changes_api, "PAGE", 3)
+    commit(lab, 7)
+    with served(application(projects), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        assert stream.ids(7) == ["1", "2", "3", "4", "5", "6", "7"]
+        stream.close()
+
+
+def test_the_last_event_id_wins_over_after(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A browser that connects again by itself keeps its URL, whose ``after`` is where
+    it began, and says where it is with the header."""
+    commit(lab, 4)
+    with served(application(projects), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage), last=2)
+        assert stream.ids(2) == ["3", "4"]
+        stream.close()
+
+
+def test_only_a_revision_moves_the_clients_place(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ``id`` is what a browser sends back, so nothing but a revision carries one."""
+    monkeypatch.setattr(changes_api, "HEARTBEAT", 0.05)
+    commit(lab, 2)
+    with served(application(projects), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        assert stream.ids(2) == ["1", "2"]
+        assert [stream.next(), stream.next()] == [{"": "heartbeat"}] * 2
+        lab.store.set_lineage(another(lab.store.lineage))
+        reset = stream.event()
+        stream.ended()
+    assert reset["event"] == "reset" and "id" not in reset
+
+
+@pytest.mark.parametrize(
+    "how",
+    [
+        "a new lineage",
+        pytest.param(
+            "a restored backup",
+            marks=pytest.mark.skipif(
+                os.name == "nt", reason="Windows does not replace a file that is open"
+            ),
+        ),
+        pytest.param(
+            "a restored backup, its log removed first",
+            marks=pytest.mark.skipif(
+                os.name == "nt", reason="Windows does not remove an open file"
+            ),
+        ),
+    ],
+)
+def test_a_restore_while_a_stream_is_open_ends_it_with_reset(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    how: str,
+) -> None:
+    """A backup that is copied over the database tells nobody: the owner finds it at the
+    stream's next heartbeat, with no other request to find it. With its log removed, the
+    owner reads the backup under the old lineage until it looks."""
+    if how != "a new lineage":
+        monkeypatch.setattr(changes_api, "HEARTBEAT", 0.5)
+    commit(lab)
+    database = lab.folder / ".isd" / "studio.sqlite3"
+    projects.close()  # which leaves the database whole in its one file
+    shutil.copyfile(database, tmp_path / "backup")
+    opened = projects.open(lab.folder)
+    commit(opened, 2)
+    before = opened.store.lineage
+    with served(application(projects), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 3, before))
+        until(lambda: at.waiting == 1)
+        time.sleep(0.2)
+        started = time.monotonic()
+        if how == "a new lineage":
+            opened.store.set_lineage(another(before))
+        else:
+            if how.endswith("removed first"):  # what people are often told to do
+                for name in ("studio.sqlite3-wal", "studio.sqlite3-shm"):
+                    (database.parent / name).unlink(missing_ok=True)
+            os.replace(tmp_path / "backup", database)
+        reset = stream.event()
+        assert time.monotonic() - started < SOON
+        stream.ended()
+        now = projects.get(lab.project_id)
+        told = json.loads(reset["data"])
+        assert (reset["event"], told["reset"], told["revisions"]) == ("reset", True, [])
+        assert told["lineage"] == now.store.lineage != before
+        assert told["rev"] == (3 if how == "a new lineage" else 1)
+        # what it says is enough to open the next stream
+        following = Listening(at, events(lab.project_id, told["rev"], told["lineage"]))
+        until(lambda: at.waiting == 1)
+        commit(now)
+        assert following.ids(1) == [str(told["rev"] + 1)]
+        following.close()
+
+
+@pytest.mark.parametrize(
+    "after,last,other",
+    [(3, None, False), (0, 3, False), (1, None, True)],
+    ids=["a later revision", "a later Last-Event-ID", "another lineage"],
+)
+def test_a_place_the_log_does_not_have_ends_the_stream_at_once(
+    projects: Projects, lab: Project, after: int, last: int | None, other: bool
+) -> None:
+    commit(lab, 2)
+    mine = lab.store.lineage
+    query = events(lab.project_id, after, another(mine) if other else mine)
+    headers = {} if last is None else {"Last-Event-ID": str(last)}
+    with TestClient(application(projects)) as asked:
+        (reset,) = blocks(asked.get(query, headers=headers).text)
+    assert reset["event"] == "reset"
+    told = json.loads(reset["data"])
+    assert (told["rev"], told["lineage"], told["revisions"]) == (2, mine, [])
+
+
+def test_a_client_that_ignores_reset_is_told_again_every_time(
+    projects: Projects, lab: Project
+) -> None:
+    """It comes back with its old URL, after the wait that ``retry`` names: it gets no
+    revision of the new log, whatever place it says it has."""
+    commit(lab, 2)
+    before = lab.store.lineage
+    lab.store.set_lineage(another(before))
+    commit(lab)  # the new log has a revision 3
+    with TestClient(application(projects)) as asked:
+        replies = [
+            asked.get(events(lab.project_id, after, before), headers=headers)
+            for after, headers in [
+                (0, {}),
+                (0, {}),
+                (2, {}),
+                (0, {"Last-Event-ID": "2"}),
+                (0, {"Last-Event-ID": "2"}),
+            ]
+        ]
+    for reply in replies:
+        assert reply.status_code == 200
+        (only,) = blocks(reply.text)
+        assert (only["event"], only["retry"]) == ("reset", "5000")
+        assert "id" not in only
+
+
+@pytest.mark.parametrize(
+    "query,last",
+    [
+        ("after=0", None),  # no lineage, which the next connection would need
+        ("lineage=00000000", None),
+        ("after=-1&lineage=00000000", None),
+        ("after=0&lineage=NOT-ONE", None),
+        ("after=0&lineage=00000000", "x"),
+        ("after=0&lineage=00000000", "-1"),
+        ("after=0&lineage=00000000", "99999999999999999999"),
+    ],
+)
+def test_a_request_for_no_stream_is_refused(
+    projects: Projects, lab: Project, query: str, last: str | None
+) -> None:
+    headers = {} if last is None else {"Last-Event-ID": last}
+    with TestClient(application(projects)) as asked:
+        reply = asked.get(
+            f"/workspace/projects/{lab.project_id}/events?{query}", headers=headers
+        )
+    assert reply.status_code == 422, reply.text
+
+
+def test_there_is_no_stream_of_a_project_the_list_does_not_have(
+    projects: Projects,
+) -> None:
+    with TestClient(application(projects)) as asked:
+        reply = asked.get(events(99, 0, "00000000"))
+    assert reply.status_code == 404, reply.text
+
+
+def test_a_store_that_cannot_be_read_is_said_by_the_status_of_a_stream(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*args: object) -> Changes:
+        raise sqlite3.OperationalError("disk I/O error at /somewhere")
+
+    monkeypatch.setattr(changes_api, "_page", broken)
+    with TestClient(application(projects)) as asked:
+        reply = asked.get(events(lab.project_id, 0, lab.store.lineage))
+    assert reply.status_code == 503
+    assert reply.json() == {"detail": say("unreadable_now", name="lab")}
+
+
+def test_a_store_that_can_no_longer_be_read_ends_the_stream(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(lab)
+    read = changes_api._page
+    asked_of_it: list[int] = []
+
+    def once(*args: Any) -> Changes:
+        asked_of_it.append(1)
+        if len(asked_of_it) > 2:  # the answer's look, then the stream's first page
+            raise sqlite3.OperationalError("disk I/O error")
+        return read(*args)
+
+    monkeypatch.setattr(changes_api, "_page", once)
+    monkeypatch.setattr(changes_api, "HEARTBEAT", 0.05)
+    with TestClient(application(projects)) as asked:
+        reply = asked.get(events(lab.project_id, 0, lab.store.lineage))
+    assert reply.status_code == 200
+    assert [each.get("id") for each in blocks(reply.text) if "event" in each] == ["1"]
+
+
+def test_a_service_that_stops_ends_its_streams(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(lab)
+    with served(application(projects), monkeypatch) as at:
+        path = events(lab.project_id, 1, lab.store.lineage)
+        streams = [Listening(at, path) for _ in range(3)]
+        until(lambda: at.waiting == 3)
+        started = time.monotonic()
+        at.service.should_exit = True
+        for stream in streams:
+            stream.ended()
+        at.thread.join(SOON)
+        assert not at.thread.is_alive()
+        assert time.monotonic() - started < SOON
+
+
+def test_a_stream_opened_while_the_service_stops_sends_what_there_is_and_ends(
+    projects: Projects, lab: Project
+) -> None:
+    commit(lab)
+    app = application(projects)
+    app.state.changes.close()
+    with TestClient(app) as asked:
+        reply = asked.get(events(lab.project_id, 0, lab.store.lineage))
+    assert [each["id"] for each in blocks(reply.text)] == ["1"]
+
+
+def test_a_client_that_leaves_a_stream_stops_waiting(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with served(application(projects), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        until(lambda: at.waiting == 1)
+        stream.close()
+        until(lambda: at.waiting == 0)
+
+
+def test_a_client_that_reads_nothing_and_leaves_stops_waiting(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What it does not read holds the send, so the stream stands there, and not in its
+    wait, when the client leaves."""
+    uris = [f"isd://{lab.uuid}/dataset/{n}?v=sha256:{'0' * 64}" for n in range(1000)]
+    for _ in range(30):  # some 3 MB, more than the buffers on the way take
+        with lab.store.transaction(PERSON, "files.changed") as tx:
+            for uri in uris:
+                tx.changed(uri)
+    with served(application(projects), monkeypatch) as at:
+        path = events(lab.project_id, 0, lab.store.lineage)
+        client = socket.create_connection(("127.0.0.1", at.port))
+        client.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode())
+        until(lambda: at.waiting == 1)
+        time.sleep(1)
+        client.close()
+        until(lambda: at.waiting == 0)
+
+
+def test_a_reader_streams_what_the_owner_commits_and_restores(
+    reader: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(lab)
+    with served(application(reader), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        assert stream.ids(1) == ["1"]
+        until(lambda: at.waiting == 1)
+        commit(lab)
+        assert stream.ids(1) == ["2"]
+        lab.store.set_lineage(another(lab.store.lineage))
+        assert stream.event()["event"] == "reset"
+        stream.ended()
+
+
+@pytest.mark.parametrize(
+    "service,by",
+    [
+        ("owner", "owner"),
+        ("reader", "reader"),
+        ("reader", "owner"),
+        ("owner", "reader"),
+    ],
+)
+def test_a_project_forgotten_ends_the_stream(
+    projects: Projects,
+    reader: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    service: str,
+    by: str,
+) -> None:
+    """An owner that another service's forgetting passes by learns of it at a
+    heartbeat."""
+    monkeypatch.setattr(changes_api, "HEARTBEAT", 0.05)
+    services = {"owner": projects, "reader": reader}
+    serving = services[service]
+    path = events(lab.project_id, 0, lab.store.lineage)
+    with served(application(serving), monkeypatch) as at:
+        stream = Listening(at, path)
+        until(lambda: at.waiting == 1)
+        time.sleep(0.2)
+        services[by].forget(lab.project_id)
+        stream.ended()
+        until(lambda: at.waiting == 0)
+        assert answer(at.send(path))[0] == 404  # which the next connection is told
+    assert serving.live(lab.project_id) is None  # the stream did not open it again
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not remove an open file")
+def test_a_stream_listens_to_the_store_that_a_heartbeat_opened_anew(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lock file that someone deleted guards nothing, so the owner opens the project
+    again: the same log, in another store, whose commits the stream has to hear."""
+    monkeypatch.setattr(changes_api, "HEARTBEAT", 0.05)
+    with served(application(projects), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        until(lambda: at.waiting == 1)
+        (lab.folder / ".isd" / "lock").unlink()
+        until(lambda: lab.store.closed)
+        now = projects.get(lab.project_id)
+        assert now is not lab
+        until(lambda: len(now.store._listeners) == 1)
+        commit(now)
+        assert stream.ids(1) == ["1"]
+        stream.close()
+
+
+def test_a_project_closed_by_its_owner_ends_the_stream(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with served(application(projects), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        until(lambda: at.waiting == 1)
+        time.sleep(0.2)
+        projects.close()
+        stream.ended()
+    assert projects.live(lab.project_id) is None
+
+
 def test_the_released_application_does_not_serve_it(projects: Projects) -> None:
     """A route without a row in ``policy/v1.py`` is refused (ADR 0006, section 4), so the
-    application includes this one only once it has one, with a caller for it (#117)."""
+    application includes these only once they have one, with a caller for them (#117)."""
     router = changes_router(projects)
     assert [route.path for route in router.routes if isinstance(route, APIRoute)] == [
-        "/workspace/projects/{project}/changes"
+        "/workspace/projects/{project}/changes",
+        "/workspace/projects/{project}/events",
     ]
     paths = runtime.app.openapi()["paths"]
     assert "/workspace/projects" in paths  # the document is the application's own
-    assert not [path for path in paths if path.endswith("/changes")]
+    assert not [path for path in paths if path.endswith(("/changes", "/events"))]

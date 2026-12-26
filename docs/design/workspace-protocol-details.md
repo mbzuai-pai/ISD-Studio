@@ -98,9 +98,9 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 |---|---|---|
 | `applied` | the command took effect | 200; 201 when it created a resource |
 | `pending_approval` | `authorize` asked; follow it with `workspace_command` or the stream | 202 |
-| `replayed` | a retry of a known command ID by its sender, the person or a caller with the service secret ([ADR 0010](../adr/0010-another-session-is-not-shown-a-commands-result.md)) | the status of the original result |
-| `invalid` | bad arguments, unknown operation, an unpinned target, a reused ID with a different body, a session's reuse of another sender's ID, with any body ([ADR 0010](../adr/0010-another-session-is-not-shown-a-commands-result.md)), a reference outside the folder | 422 |
-| `not_found` | a reference is `unresolved` (ADR section 1); a session reads another sender's command ID, which is answered as an ID that the project does not have is ([ADR 0010](../adr/0010-another-session-is-not-shown-a-commands-result.md)) | 404 |
+| `replayed` | a retry of a known command ID | the status of the original result |
+| `invalid` | bad arguments, unknown operation, an unpinned target, a reused ID with a different body, a reference outside the folder | 422 |
+| `not_found` | a reference is `unresolved` (ADR section 1) | 404 |
 | `stale` | a pinned target's version, `absent` included, differs from the one computed at apply time | 409 |
 | `gone` | the source version of `artifacts.restore` is no longer kept | 410 |
 | `conflict` | a path or label is taken | 409 |
@@ -121,6 +121,14 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 - A service that does not own the project hears nothing of the owner's commits, so while a client waits there it looks once a second.
 - A wait ends with 404 when the project is forgotten: at once when the owner that serves the wait forgot it, and within a second when the service only reads the project. It ends with 503 when the owner closes the project. An owner that another service's forgetting passes by notices at the next request.
 - A service that stops answers its waiting clients first, with what it has.
+
+`GET /workspace/projects/{project}/events?after=<rev>&lineage=<lineage>` is the same log as server-sent events: the revisions after `after`, then each one as it is committed.
+
+- A revision is `event: revision` with `id: <rev>` and the revision as its data. Nothing else carries an `id`, because a client that connects again is sent on from the last one.
+- `lineage` goes on every one of these URLs, with `after=0` too. A browser that loses the connection asks for the same URL again and adds `Last-Event-ID`, which wins over `after`. Without the lineage in the URL, that first reconnect would be refused; with it, a restore since the connection was made is told.
+- `reset` is `event: reset`, with the body that `changes` answers, so the client can open the next stream from its `rev` and `lineage`. The stream then ends. It says `retry: 5000`, so that a client that does not read the event does not connect again in a tight loop; it gets `reset` again each time, and no revision of the new log.
+- A heartbeat is a comment, sent every 15 seconds. At each, an owner looks whether its database was replaced under it, as it does at every request, so a backup restored while the stream is open ends it with `reset`.
+- The stream also ends when the project is forgotten or closed, when it cannot be read, and when the service stops. A client that connects again is told by the status of a forgotten project (404) and of one that cannot be read (503), since no stream begins before its first page has been read. A project that was only closed is opened again.
 
 ## v1 routes as commands (section 3)
 

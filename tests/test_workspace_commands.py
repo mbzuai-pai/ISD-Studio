@@ -803,6 +803,17 @@ def test_a_service_that_cannot_write_takes_no_answer(
     assert status(project, sent) == "pending_approval"
 
 
+def test_a_kind_that_is_not_known_is_shown_no_one_elses(
+    project: Project, commands: Commands
+) -> None:
+    sent = command(project)
+    run(commands, project, sent, PERSON)
+    stranger = Actor(kind="somebody")  # as a newer Studio might add
+    assert commands.status(project, sent.id, stranger) is None
+    assert error(run(commands, project, sent, stranger)) == ("invalid", 422)
+    assert commands.status(project, sent.id, Actor(kind="studio")) is not None
+
+
 # A service that cannot write ---------------------------------------------------------------
 
 
@@ -854,3 +865,43 @@ def test_a_database_replaced_behind_the_service_takes_no_command(
     database.write_bytes(b"not a database" * 100)
     assert error(run(commands, project, sent)) == ("unavailable", 503)
     assert database.read_bytes() == b"not a database" * 100
+
+
+def test_a_send_never_takes_a_waiting_command_over(
+    project: Project, commands: Commands, gate: Gate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other one was stored after this one looked."""
+    sent = command(project)
+    gate.answer = Asked("made_by_another")
+    run(commands, project, sent, AGENT)
+    real = commands._replay
+    missed: list[None] = []
+
+    def miss_once(*args: Any) -> Reply | None:
+        if not missed:
+            missed.append(None)
+            return None
+        return real(*args)
+
+    monkeypatch.setattr(commands, "_replay", miss_once)
+    gate.answer = Allowed()
+    before = count(project)
+    other = run(commands, project, sent, Actor(kind="agent", session="s2"))
+    assert error(other) == ("invalid", 422)
+    assert count(project) == before
+    waiting = commands.status(project, sent.id, AGENT)
+    assert waiting is not None and waiting.result.status == "pending_approval"
+
+
+def test_another_session_leaves_a_question_from_before_a_restart_as_it_was(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    gate.answer = Asked("made_by_another")
+    sent = command(project)
+    run(commands, project, sent, AGENT)
+    stored = project.store.command(sent.id)
+    restarted = Commands(gate, {"test.touch": TOUCH})
+    other = Actor(kind="agent", session="s2")
+    assert restarted.status(project, sent.id, other) is None
+    assert error(run(restarted, project, sent, other)) == ("invalid", 422)
+    assert project.store.command(sent.id) == stored
