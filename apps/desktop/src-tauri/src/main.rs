@@ -2,6 +2,7 @@
 
 mod prediction;
 mod science;
+mod stream;
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -255,6 +256,7 @@ fn serve_package_checks(window: tauri::WebviewWindow) {
 fn main() {
     let builder = tauri::Builder::default()
         .manage(RuntimeState::default())
+        .manage(stream::Streams::default())
         .invoke_handler(tauri::generate_handler![
             connect_runtime,
             report_package_check,
@@ -264,7 +266,9 @@ fn main() {
             prediction::export_prediction,
             science::scientific_request,
             science::export_scientific_result,
-            science::export_comparison_report
+            science::export_comparison_report,
+            stream::stream_open,
+            stream::stream_close
         ]);
     #[cfg(target_os = "macos")]
     let builder = builder.menu(menu_with_notices);

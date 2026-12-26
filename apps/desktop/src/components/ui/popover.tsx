@@ -23,8 +23,8 @@ export function PopoverContent({
 				className={cn(
 					"z-50 min-w-48 floating rounded-lg p-1 shadow-pop outline-none",
 					"origin-(--radix-popover-content-transform-origin) duration-150",
+					// It fades in and goes at once: while it faded it would still have focus, and Enter would choose what was just dismissed.
 					"data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97",
-					"data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-97",
 					"data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1",
 					className,
 				)}

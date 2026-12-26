@@ -22,6 +22,16 @@ function store(page: Page) {
 	);
 }
 
+const projects = (page: Page) =>
+	page.evaluate(
+		() =>
+			(
+				JSON.parse(localStorage.getItem("test-store") ?? "{}") as {
+					projects?: { name: string }[];
+				}
+			).projects ?? [],
+	);
+
 test("a dataset of 300,000 records shows its preview", async ({ page }) => {
 	// WebKit, which runs the desktop app on macOS and Linux, rejects a call with more than 65,536 arguments, and V8
 	// overflows its stack at a few hundred thousand: per-record values must never be spread into one call.
@@ -125,6 +135,28 @@ test("run and export shortcuts do nothing while a dialog is open", async ({
 	await page.getByRole("heading", { name: "Predict", exact: true }).click();
 	await page.keyboard.press("ControlOrMeta+Enter");
 	await expect.poll(async () => (await store(page)).jobs.length).toBe(2);
+});
+
+test("Escape in New project, then Enter, and no project is created", async ({
+	page,
+}) => {
+	await open(page, "projects", { seed: "demo" });
+	const switcher = page.getByRole("button", { name: /Switch project$/ });
+	const dialog = page.getByRole("dialog", { name: "New project" });
+	const { length } = await projects(page);
+	for (const pause of [0, 40, 80, 120]) {
+		await switcher.click();
+		await page.getByRole("option", { name: "New project" }).click();
+		await dialog.getByRole("textbox").fill("Dismissed");
+		await page.keyboard.press("Escape");
+		await page.waitForTimeout(pause);
+		await page.keyboard.press("Enter");
+		await page.waitForTimeout(300);
+		expect(await projects(page), `${pause} ms`).toHaveLength(length);
+		// Focus may be back on the switcher by then, and Enter opens it.
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+	}
 });
 
 test("⌘/Ctrl+. cancels a running job from the Jobs page", async ({ page }) => {
