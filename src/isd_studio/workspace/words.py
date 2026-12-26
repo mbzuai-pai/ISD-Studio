@@ -342,6 +342,23 @@ SENTENCES: Final[dict[str, str]] = {
     "session.",
     "denied_not_for_agents": "An agent cannot do this. Nothing was changed.",
     "denied_person_only": "Only the person can do this, in Studio. Nothing was changed.",
+    "denied_settings_unreadable": "Studio cannot read this project's permission settings, "
+    "so no agent session may do anything in it. Nothing was changed. The project's "
+    "permission settings in Studio say why.",
+    # A project's permission settings, which are kept in Studio's data folder
+    "settings_damaged": "Studio cannot read the permission settings of '{name}', because "
+    "the file {path} is damaged. No agent session can do anything in this project until "
+    "the file is repaired or deleted; deleting it brings back the default settings. "
+    "Nothing was changed.",
+    "settings_newer": "A newer version of Studio has written the permission settings of "
+    "'{name}'. This version leaves them as they are, and no agent session can do anything "
+    "in this project here. Update Studio. Nothing was changed.",
+    "settings_not_private": "Studio cannot keep its permission settings private in "
+    "{data_folder}, so it does not use them. Check that the folder is on a local disk and "
+    "that only your account can change it. Nothing was changed.",
+    "settings_not_written": "Studio could not save the permission settings of '{name}'. "
+    "Check that the disk has room and that your account may write in Studio's data "
+    "folder. Nothing was changed.",
     "label_new": "Label {thing} '{label}'.",
     "label_change": "Change the label of {thing} from '{was}' to '{label}'.",
     "label_removal": "Remove the label '{was}' from {thing}.",

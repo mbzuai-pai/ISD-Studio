@@ -250,9 +250,12 @@ class TokenService:
         if self._forgets(holder.project) != token.forgets:
             self._end([token], closing=True)
             return None
-        session = self._snapshot().sessions.get(holder.session)
+        snapshot = self._snapshot()
+        session = snapshot.sessions.get(holder.session)
         if session is None and holder.external:  # revoked, perhaps in another service
-            self._end([token])
+            # not where the settings cannot be read: the token is refused and kept
+            if holder.project not in snapshot.unreadable:
+                self._end([token])
             return None
         if session is None or session.closed or session.project != holder.project:
             return None
