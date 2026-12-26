@@ -18,11 +18,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from leaks import Canary, assert_absent, found
 from pydantic import SecretStr
 from test_service_secret import Service, bearer, call, free_port, sidecar
 
-from isd_studio import safeguards
+from isd_studio import credentials_api, safeguards
 from isd_studio.credentials import store
 from isd_studio.credentials.calls import Calls, Look, session_credentials
 from isd_studio.credentials.store import MemoryStore, NoStore, Status, StoreError
@@ -328,6 +330,72 @@ def test_one_call_is_in_the_system_at_a_time() -> None:
     found_key = calls.value(ITEM)
     assert found_key is not None and found_key.get_secret_value() == "a-stored-key"
     assert held.entered == 2
+
+
+class Late(MemoryStore):
+    """A store that makes a change only once the test has answered its dialog."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.answered = threading.Event()
+        self.asked = 0
+
+    def put(self, item: store.Item, value: SecretStr) -> None:
+        self.asked += 1
+        self.answered.wait(30)
+        super().put(item, value)
+
+    def delete(self, item: store.Item) -> None:
+        self.asked += 1
+        self.answered.wait(30)
+        super().delete(item)
+
+
+@pytest.mark.parametrize(
+    ("method", "verb", "stored_after"),
+    [("PUT", "save", True), ("DELETE", "remove", False)],
+)
+def test_a_change_that_was_given_up_on_is_not_said_to_have_failed(
+    method: str, verb: str, stored_after: bool
+) -> None:
+    held = Late()
+    if not stored_after:  # something to remove
+        MemoryStore.put(held, ITEM, SecretStr("a-key"))
+    app = FastAPI()  # the routes alone: who may call them is the policy's business
+    app.include_router(credentials_api.router)
+    app.state.credentials = Calls(held, limit=0.2)
+    client = TestClient(app)
+    body = {"value": "a-key"} if method == "PUT" else None
+
+    def change() -> tuple[int, Any]:
+        response = client.request(method, PATH, json=body)
+        return response.status_code, response.json()
+
+    assert change() == (
+        409,
+        {
+            "detail": "The system's credential store has not answered yet, and may "
+            f"still {verb} the key. Look at its state again.",
+            "state": "locked",
+            "change": "pending",
+        },
+    )
+    # one that finds it in flight never reaches the store, and "did not" is true
+    assert change() == (
+        409,
+        {
+            "detail": f"The system's credential store did not {verb} the key.",
+            "state": "locked",
+        },
+    )
+    assert held.asked == 1
+    held.answered.set()
+    until = time.monotonic() + 5
+    while (seen := client.get("/credentials").json())["state"] == "locked":
+        assert time.monotonic() < until
+        time.sleep(0.01)
+    assert seen["items"][ITEM]["stored"] is stored_after  # it was done after all
+    assert held.asked == 1
 
 
 @pytest.mark.parametrize("raised", [RuntimeError, SystemExit])

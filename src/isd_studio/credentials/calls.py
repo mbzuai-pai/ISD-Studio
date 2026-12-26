@@ -32,7 +32,8 @@ class Look:
 class Calls:
     """The one way to a store. A locked one may show the system's dialog and wait for the
     person, so a caller waits only so long, and a call stays the only one until the system
-    returns, whatever became of its caller: there is never a second dialog."""
+    returns, whatever became of its caller: there is never a second dialog. A change that
+    a caller gave up on may still be made, and its StoreError says ``unanswered``."""
 
     def __init__(self, store: CredentialStore, limit: float = LIMIT) -> None:
         self.store = store
@@ -96,8 +97,8 @@ class Calls:
         threading.Thread(target=run, name="credential-store", daemon=True).start()
         try:
             return answer.result(self._limit)
-        except TimeoutError:  # what comes later is dropped
-            raise StoreError("locked") from None
+        except TimeoutError:  # what comes later is dropped, though the call goes on
+            raise StoreError("locked", unanswered=True) from None
 
 
 def session_credentials(calls: Calls, *, in_environment: bool) -> dict[str, SecretStr]:

@@ -31,12 +31,16 @@ class Status:
 
 
 class StoreError(Exception):
-    """The store did not do it. It carries a state and never the system's own text, which
-    may name items and paths."""
+    """The store did not do it, or with ``unanswered`` has not said yet. It carries a
+    state and never the system's own text, which may name items and paths."""
 
-    def __init__(self, state: State, code: str | None = None) -> None:
+    def __init__(
+        self, state: State, code: str | None = None, *, unanswered: bool = False
+    ) -> None:
         super().__init__(state if code is None else f"{state}({code})")
         self.status = Status(state, code)
+        # the call was given up on and goes on in the system, which may still do it
+        self.unanswered = unanswered
 
 
 class CredentialStore(Protocol):

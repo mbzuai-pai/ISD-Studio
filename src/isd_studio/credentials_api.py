@@ -42,10 +42,17 @@ def _told(look: Look) -> dict[str, Any]:
 
 
 def _refused(verb: str, error: StoreError) -> JSONResponse:
-    detail = f"The system's credential store did not {verb} the key."
-    return JSONResponse(
-        status_code=409, content={"detail": detail, **_state(error.status)}
-    )
+    said = _state(error.status)
+    if error.unanswered:
+        # "did not" would not be true: the person may still answer the system's dialog
+        detail = (
+            f"The system's credential store has not answered yet, and may still {verb} "
+            "the key. Look at its state again."
+        )
+        said["change"] = "pending"
+    else:
+        detail = f"The system's credential store did not {verb} the key."
+    return JSONResponse(status_code=409, content={"detail": detail, **said})
 
 
 @router.get("/credentials")
