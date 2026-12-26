@@ -4,6 +4,7 @@ Every test talks to a real service process over loopback HTTP, as the desktop sh
 SDK, CLI and MCP server do. Secrets are generated at test time.
 """
 
+import contextlib
 import http.client
 import http.server
 import importlib
@@ -674,7 +675,9 @@ def test_the_secret_is_absent_from_logs_records_exports_and_tool_results(
     visible: list[str] = []
     with serve_command(port, log) as process:
         secret = service_secret.read_secret(port)
-        # Process arguments and, where the system shows it, the environment.
+        # Process arguments and, where the system shows it, the environment. On Linux
+        # the service forbids other processes to read it, so test_safeguards asks the
+        # service itself what its environment holds.
         visible.append(
             subprocess.run(
                 ["ps", "-ww", "-o", "command=", "-p", str(process.pid)],
@@ -683,7 +686,7 @@ def test_the_secret_is_absent_from_logs_records_exports_and_tool_results(
                 text=True,
             ).stdout
         )
-        if Path(f"/proc/{process.pid}/environ").exists():
+        with contextlib.suppress(OSError):
             visible.append(Path(f"/proc/{process.pid}/environ").read_bytes().decode())
         sdk = StudioClient(url)
         project = sdk.create_project("Leak check")["id"]

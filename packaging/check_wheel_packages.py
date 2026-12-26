@@ -3,8 +3,8 @@
     python packaging/check_wheel_packages.py dist/isd_studio-*.whl
 
 ``[tool.uv.build-backend] module-name`` lists the import packages of the one wheel
-(ADR 0003, section 7): ``isd_studio``, ``isd_workspace_protocol`` and, once the agent
-bridge arrives, ``isd_agent_bridge``. The check reads that list and the wheel's file
+(ADR 0003, section 7): ``isd_studio``, ``isd_workspace_protocol`` and
+``isd_agent_bridge``. The check reads that list and the wheel's file
 list, so it needs none of their extras: ``isd_workspace_protocol`` cannot be imported
 without pydantic, which the base install does not have. For each listed package the
 wheel must hold its ``__init__.py``; no other top-level package may be in it; and the

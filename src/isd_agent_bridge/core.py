@@ -4,6 +4,9 @@ An adapter drives a runtime. The core is what the service talks to. It gives eac
 session Studio's own ID and each event its number, adds the events that only it can
 (``input.sent``, ``session.configured``), records an item that never completed
 (ADR 0007), and hands a session's stream to whoever listens, from any point of it.
+No event it publishes holds a value of the session's secrets (ADR 0002, section 4); a
+value that arrived split over two pieces of a live stream is only removed from what
+records them.
 
     core = Core({"codex": adapter})
     info = await core.start("codex", spec, secrets, run_id=run_id)
@@ -47,6 +50,7 @@ from isd_agent_bridge.interface import (
     UserTurn,
 )
 from isd_agent_bridge.payloads import DELTA_KINDS
+from isd_agent_bridge.redact import Redactor
 
 _log = logging.getLogger(__name__)
 
@@ -97,7 +101,8 @@ class MemoryLog:
 class _Text:
     """Text that arrives in pieces: its start and its end, at most ``cap`` characters."""
 
-    def __init__(self, cap: int) -> None:
+    def __init__(self, cap: int, redact: Redactor) -> None:
+        self._redact = redact
         self._head_cap = cap // 4
         self._tail_cap = cap - self._head_cap
         self._head = ""
@@ -123,16 +128,28 @@ class _Text:
 
     def read(self) -> tuple[str, int]:
         """What is kept, and how many characters are not."""
-        tail = "".join(self._tail)
-        over = max(0, len(tail) - self._tail_cap)
-        return self._head + tail[over:], self._dropped + over
+        head, tail, left_out = self._ends()
+        return head + tail, left_out
 
     def held(self) -> Json:
         """The fields of ``Held`` for what ``read`` gives."""
-        _, left_out = self.read()
+        head, _, left_out = self._ends()
         if not left_out:
             return {}
-        return {"left_out": left_out, "left_out_at": len(self._head)}
+        return {"left_out": left_out, "left_out_at": len(self._redact.text(head))}
+
+    def _ends(self) -> tuple[str, str, int]:
+        """What is kept of the start and of the end, and how many characters are not."""
+        tail = "".join(self._tail)
+        over = max(0, len(tail) - self._tail_cap)
+        head, tail, left_out = self._head, tail[over:], self._dropped + over
+        if not left_out:
+            return head, tail, 0
+        # The cut may fall inside a secret that came in pieces: that part goes too.
+        kept_head = self._redact.before_a_gap(head)
+        kept_tail = self._redact.after_a_gap(tail)
+        left_out += len(head) - len(kept_head) + len(tail) - len(kept_tail)
+        return kept_head, kept_tail, left_out
 
 
 ItemKind = Literal["message", "reasoning", "tool", "command", "change"]
@@ -149,16 +166,21 @@ class _Item:
     """An item that has not completed: what arrived of it."""
 
     def __init__(
-        self, item_id: str, kind: ItemKind, turn_id: str | None, cap: int
+        self,
+        item_id: str,
+        kind: ItemKind,
+        turn_id: str | None,
+        cap: int,
+        redact: Redactor,
     ) -> None:
         self.item_id = item_id
         self.kind: ItemKind = kind
         self.turn_id = turn_id
         self.started: Json = {}  # the data of the event that opened it
-        self.text = _Text(cap)
+        self.text = _Text(cap, redact)
         # reasoning has two texts, which share the cap
-        self.summary = _Text(cap // 2)
-        self.content = _Text(cap // 2)
+        self.summary = _Text(cap // 2, redact)
+        self.content = _Text(cap // 2, redact)
         self._section: dict[str, Any] = {}
         # characters that had arrived when it was last recorded; None: never recorded
         self.recorded: int | None = None
@@ -226,10 +248,13 @@ class _Session:
         after_seq: int,
         cap: int,
         clock: Callable[[], datetime],
+        secrets: Sequence[str],
     ) -> None:
         self.adapter = adapter
         self.native_session = native_session  # the adapter's ID of the live session
         self.info = info
+        self.secrets = list(dict.fromkeys(secrets))  # every value it was ever given
+        self.redact = Redactor(self.secrets)
         self.log = log
         self.seq = after_seq
         self.cap = cap
@@ -268,9 +293,9 @@ class _Session:
             item_id=item_id,
             at=at or self.clock(),
             kind=kind,
-            data=data,
+            data=self.redact(data),
             provider=self.adapter.provider,
-            raw=raw or [],
+            raw=self.redact(raw or []),
         )
         if kind not in DELTA_KINDS:
             self.log.append(event)
@@ -358,7 +383,9 @@ class _Session:
     def _item(self, item_id: str, kind: ItemKind, turn_id: str | None) -> _Item:
         item = self.items.get(item_id)
         if item is None:
-            item = self.items[item_id] = _Item(item_id, kind, turn_id, self.cap)
+            item = self.items[item_id] = _Item(
+                item_id, kind, turn_id, self.cap, self.redact
+            )
         return item
 
     def _follow(self, event: BridgeEvent, data: Json) -> None:
@@ -495,7 +522,10 @@ class Core:
         logs: Callable[[SessionInfo], EventLog] = lambda info: MemoryLog(),
         clock: Callable[[], datetime] | None = None,
         item_cap: int = ITEM_CAP,
+        own_secrets: Sequence[str] = (),
     ) -> None:
+        """``own_secrets`` are the service's own: no session's events hold them."""
+        self._own_secrets = tuple(own_secrets)
         self._adapters = dict(adapters)
         self._render = render
         self._logs = logs
@@ -518,7 +548,9 @@ class Core:
         adapter = self._adapter(provider)
         with self._taken(session_id):
             info = await adapter.start(spec, secrets)
-            return self._open(adapter, info, session_id, run_id, after_seq=0)
+            return self._open(
+                adapter, info, session_id, run_id, secrets.revealed(), after_seq=0
+            )
 
     async def resume(
         self,
@@ -540,7 +572,14 @@ class Core:
         adapter = self._adapter(provider)
         with self._taken(session_id):
             info = await adapter.resume(native_id, spec, secrets)
-            return self._open(adapter, info, session_id, run_id, after_seq=after_seq)
+            return self._open(
+                adapter,
+                info,
+                session_id,
+                run_id,
+                secrets.revealed(),
+                after_seq=after_seq,
+            )
 
     async def fork(
         self,
@@ -552,7 +591,9 @@ class Core:
     ) -> SessionInfo:
         source = self._session(session_id)
         info = await source.adapter.fork(source.info.native_id, spec, secrets)
-        return self._open(source.adapter, info, None, run_id, after_seq=0)
+        # the fork's history is the source's, which may quote what the source was given
+        values = [*source.secrets, *secrets.revealed()]
+        return self._open(source.adapter, info, None, run_id, values, after_seq=0)
 
     async def close(self, session_id: str) -> None:
         s = self._session(session_id)
@@ -747,6 +788,7 @@ class Core:
         info: SessionInfo,
         session_id: str | None,
         run_id: str,
+        secrets: Sequence[str],
         *,
         after_seq: int,
     ) -> SessionInfo:
@@ -754,6 +796,10 @@ class Core:
         session_id = session_id or f"agent-{uuid.uuid4().hex}"
         info = info.model_copy(update={"session_id": session_id, "run_id": run_id})
         before = self._sessions.get(session_id)  # closed, and still held here
+        # opened again, it has its history, and what that may quote
+        held = [*(before.secrets if before else self._own_secrets), *secrets]
+        if info.title is not None:  # the runtime's name for it, which may quote one
+            info = info.model_copy(update={"title": Redactor(held).text(info.title)})
         s = self._sessions[session_id] = _Session(
             adapter,
             native_session,
@@ -762,7 +808,8 @@ class Core:
             after_seq=max(after_seq, before.seq if before else 0),
             cap=self._cap,
             clock=self._clock,
+            secrets=held,
         )
         # subscribed before the loop runs again: an adapter's stream is live
         s.reader = asyncio.create_task(s.read(adapter.events(native_session)))
-        return info
+        return s.info

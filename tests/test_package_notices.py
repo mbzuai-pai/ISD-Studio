@@ -219,10 +219,13 @@ def test_studios_own_packages_are_not_attributed_to_a_distribution(
     notices: Any, tmp_path: Path
 ) -> None:
     root = Path(notices.ROOT)
-    for name in ("isd_studio/runtime.py", "isd_workspace_protocol/refs.py"):
+    for name in (
+        "isd_studio/runtime.py",
+        "isd_workspace_protocol/refs.py",
+        "isd_agent_bridge/redact.py",
+    ):
         assert notices.is_studio_source((root / "src" / name).resolve()), name
     for other in (
-        root / "src" / "isd_agent_bridge" / "models.py",  # not in the service yet
         root / "src" / "isd_studio_look_alike" / "x.py",
         tmp_path / "isd_workspace_protocol" / "refs.py",
     ):
@@ -273,6 +276,7 @@ def test_the_notices_account_for_every_package_of_ours_that_the_service_imports(
     assert (
         "isd_workspace_protocol" in found
     )  # the queue's record of who submitted a job
+    assert "isd_agent_bridge" in found  # the redactor of what the service logs
 
     # The build's bootloader, which the function always lists, is not installed for tests.
     installed = metadata.distribution

@@ -498,7 +498,7 @@ class CodexAdapter:
         codex = await self._install(spec.working_directory)
         await self.recover()
         session_id = f"codex-{uuid.uuid4().hex[:12]}"
-        scrub = Scrubber(_secret_values(secrets))
+        scrub = Scrubber(secrets.revealed())
         ctx = Context(
             codex=codex,
             prefix=self._prefix,
@@ -591,10 +591,3 @@ class CodexAdapter:
 # test can set them.
 PROJECT_PRESET_TESTED = True
 FULL_PRESET_TESTED = True
-
-
-def _secret_values(secrets: SessionSecrets) -> list[str]:
-    values = [secrets.session_token.get_secret_value()]
-    values += [v.get_secret_value() for v in secrets.credentials.values()]
-    values += [v.get_secret_value() for v in secrets.server_secrets.values()]
-    return values
