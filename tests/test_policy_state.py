@@ -704,6 +704,26 @@ def test_a_link_in_the_files_place_is_moved_and_its_target_left(
     assert file.is_file() and not file.is_symlink()
 
 
+def test_a_good_file_that_only_cannot_be_opened_is_left_where_it_is(
+    store: SettingsStore, file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(ANOTHER, "far", made=datetime.now(UTC))
+    before = file.read_bytes()
+    kind = service_secret._PosixFolder if POSIX else service_secret._WindowsFolder
+    real = kind.read
+
+    def closed(folder: Any, name: str, *args: Any) -> bytes | None:
+        return None if name == file.name else real(folder, name, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(kind, "read", closed)
+        assert_gives_nothing(store, file, "settings_not_opened")
+        assert refused(lambda: store.start_again(PROJECT)) == "settings_not_opened"
+        assert file.read_bytes() == before and beside(file) == [file.name]
+    assert session(store) is not None
+
+
 def test_a_folder_in_the_files_place_is_moved(store: SettingsStore, file: Path) -> None:
     store.start_session(PROJECT, "s1", made=datetime.now(UTC))
     file.unlink()

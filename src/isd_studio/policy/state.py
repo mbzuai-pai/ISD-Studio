@@ -450,10 +450,11 @@ class SettingsStore:
                     move(grant, "folder")
 
     def start_again(self, project: str) -> Path:
-        """Start the settings of ``project`` again with the defaults, because they cannot
-        be read. The file is moved aside, never deleted, and nothing in it is used again.
+        """Start the settings of ``project`` again with the defaults, because they are
+        damaged. The file is moved aside, never deleted, and nothing in it is used again.
         Returns where it is now. Raises :class:`SettingsRefused` where the settings can be
-        read, and where a newer Studio wrote them, which leaves them as they are."""
+        read, where the file could not be opened, and where a newer Studio wrote them; all
+        three leave it as it is."""
         entry = self._entry(project)
         name = f"{project}.json"
         aside = f"{project}.damaged-{secrets.token_hex(8)}.json"
@@ -557,9 +558,13 @@ class SettingsStore:
             return _document(folder, name, status)
         except _Newer:
             raise SettingsRefused("settings_newer", name=entry.name) from None
-        except (_Damaged, OSError) as exc:
+        except _Damaged as exc:
             raise SettingsRefused(
                 "settings_damaged", name=entry.name, detail=str(exc), path=path
+            ) from exc
+        except OSError as exc:  # it may be good, so it is never moved aside
+            raise SettingsRefused(
+                "settings_not_opened", name=entry.name, detail=str(exc), path=path
             ) from exc
 
     def _look(self) -> None:

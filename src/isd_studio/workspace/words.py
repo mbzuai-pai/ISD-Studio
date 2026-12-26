@@ -350,6 +350,9 @@ SENTENCES: Final[dict[str, str]] = {
     "the file {path} is damaged. No agent session can do anything in this project until "
     "the file is repaired, or until you start the settings again with the defaults, which "
     "keeps the damaged file under another name. Nothing was changed.",
+    "settings_not_opened": "Studio could not open the permission settings of '{name}'. No "
+    "agent session can do anything in this project meanwhile. Check that your account may "
+    "read {path}, then try again. Nothing was changed.",
     "settings_newer": "A newer version of Studio has written the permission settings of "
     "'{name}'. This version leaves them as they are, and no agent session can do anything "
     "in this project here. Use that newer version, or update this one. Nothing was "
