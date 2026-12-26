@@ -155,6 +155,12 @@ MATRIX: list[tuple[str, dict[str, Any], tuple[str, ...]]] = [
         made("own", label="person"),
         asks("ask changes_person_label", "changes_person_label"),
     ),
+    # the service secret's label: a script changes its own, and an agent asks
+    (
+        "workspace.label",
+        made("own", label="local"),
+        asks("yes", "changes_person_label"),
+    ),
     ("artifacts.register", {}, WRITE),
     ("artifacts.create", {}, WRITE),
     ("experiments.create", {}, WRITE),
@@ -291,22 +297,23 @@ def test_replacing_someone_elses_version_is_asked_about(
 
 
 @pytest.mark.parametrize(
-    ("setter", "expected"),
+    ("setter", "local", "agent"),
     [
-        ("person", "ask"),
-        ("migration", "ask"),
-        ("unknown", "ask"),
-        ("own", "yes"),
-        ("local", "yes"),
+        ("person", "ask", "ask"),
+        ("migration", "ask", "ask"),
+        ("unknown", "ask", "ask"),
+        # under ``isd-studio serve`` the person is ``local``
+        ("local", "yes", "ask"),
+        ("own", "yes", "yes"),
+        ("other-agent", "yes", "yes"),
     ],
 )
 def test_a_label_the_person_may_have_set_is_asked_about(
-    setter: str, expected: str
+    setter: str, local: str, agent: str
 ) -> None:
-    decision = decide(
-        call("workspace.label", **made("own", label=setter)), session("project")
-    )
-    assert said(decision).split()[0] == expected
+    for actor, expected in ((LOCAL, local), (AGENT, agent)):
+        asked = call("workspace.label", actor, **made("own", label=setter))
+        assert said(decide(asked, session("project"))).split()[0] == expected
 
 
 def test_a_request_to_the_person_names_what_it_is_about() -> None:

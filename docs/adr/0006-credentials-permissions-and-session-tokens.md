@@ -1,6 +1,6 @@
 # ADR 0006: Credentials, permissions and session tokens
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by 0008 (2026-12-26)
 - **Date:** 2026-12-25
 - **Issue:** F02 (#140)
 - **Supersedes:** nine texts of two accepted records, one item each and in the form of `docs/adr/README.md`. Each item says what takes the text's place; what still holds of a text is restated there, and everything not quoted stands.
