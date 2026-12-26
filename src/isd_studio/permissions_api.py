@@ -163,7 +163,6 @@ def _session(
         ),
         "preset": held.preset,
         "preset_in_force": in_force,
-        "preset_words": _preset_words(in_force),
         "grants": grants,
         "lapsed": lapsed,
         "notes": notes,
@@ -190,12 +189,6 @@ def _lapsed(read: SettingsRead, was: str | None) -> str:
     return say("unused_moved", old=was, folder=read.entry.folder)
 
 
-def _preset_words(preset: str) -> str:
-    if preset not in PRESETS:
-        return say("preset_unknown")
-    return say(f"preset_{preset.replace('-', '_')}")
-
-
 def _settings(
     store: SettingsStore, uuid: str, notes: tuple[str, ...] = ()
 ) -> dict[str, Any]:
@@ -204,7 +197,7 @@ def _settings(
     return {
         "project": uuid,
         "name": read.entry.name,
-        "new_sessions": {"preset": start, "words": _preset_words(start)},
+        "new_sessions": {"preset": start},
         "full": {
             "allowed": read.held.full_allowed,
             "warning": say("full_warning"),

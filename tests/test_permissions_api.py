@@ -132,16 +132,12 @@ def test_a_project_nobody_has_changed_is_told_in_words(
         {
             "project": PROJECT,
             "name": "Thesis",
-            "new_sessions": {
-                "preset": "project",
-                "words": "It edits files and runs commands inside the project. Before "
-                "it writes elsewhere or uses the network, it asks you.",
-            },
+            "new_sessions": {"preset": "project"},
             "full": {
                 "lapsed": None,
                 "allowed": False,
-                "warning": "With full access an agent's commands run without a sandbox "
-                "and without asking you. They can read and change any file that your "
+                "warning": "Under No limits an agent's commands run unconfined and "
+                "without asking you. They can read and change any file that your "
                 "account can, Studio's own settings among them, and use the network.",
             },
             "trust": {
@@ -265,7 +261,6 @@ def test_full_is_given_to_a_session_only_where_the_project_allows_it(
     assert studio.person("PATCH", PROJECT_PATH, json={"full_allowed": True})[0] == 200
     assert studio.person("PATCH", SESSION_PATH, json={"preset": "full"})[0] == 200
     assert studio.view()["preset_in_force"] == "full"
-    assert studio.view()["preset_words"] == "No sandbox and no questions."
     studio.person("PATCH", PROJECT_PATH, json={"full_allowed": False})
     assert studio.view()["preset_in_force"] == "project"
 
@@ -300,8 +295,8 @@ def test_grants_are_told_with_what_is_in_use(studio: Service, tmp_path: Path) ->
         f"Write new files directly in {export} without asking you.",
         "Submit models.predict jobs without asking you.",
         (
-            "See what you are looking at in Studio: your focus, your tabs and your "
-            "selection."
+            "See what you are looking at in Studio: the tab in front, your other tabs "
+            "and your selection."
         ),
     ]
     assert all(g["in_force"] for g in studio.view()["grants"])  # ``ask`` keeps them
@@ -310,7 +305,7 @@ def test_grants_are_told_with_what_is_in_use(studio: Service, tmp_path: Path) ->
     assert held["workspace.view"]["in_force"]  # it only reads
     for operation in ("jobs.submit", "artifacts.export"):
         assert not held[operation]["in_force"]
-        assert held[operation]["why_not"].startswith("This session may only read")
+        assert held[operation]["why_not"].startswith("Not in force under Read only.")
     studio.person("PATCH", SESSION_PATH, json={"preset": "project"})
     assert all(g["in_force"] for g in studio.view()["grants"])  # they were kept
 
