@@ -28,8 +28,14 @@ def another_actors(call: Call, maker: Maker) -> bool:
     return maker.kind != actor  # "job" and "unknown" are no actor's kind
 
 
+# A call that changes something and names no target does not say whose it is: each of
+# the three below takes it to be someone else's.
+
+
 def _overwrites(call: Call) -> str | None:
-    if any(another_actors(call, target.made_by) for target in call.targets):
+    if not call.targets or any(
+        another_actors(call, target.made_by) for target in call.targets
+    ):
         return "overwrites_other_actors_version"
     return None
 
@@ -40,6 +46,8 @@ def _changes_a_label(call: Call) -> str | None:
     persons: tuple[str, ...] = ("person", "migration", "unknown")
     if call.actor.kind == "agent":
         persons += ("local",)
+    if not call.targets:
+        return "changes_person_label"
     for target in call.targets:
         setter = target.label_set_by
         if setter is not None and setter.kind in persons:
@@ -48,13 +56,15 @@ def _changes_a_label(call: Call) -> str | None:
 
 
 def _cancels(call: Call) -> str | None:
-    if any(another_actors(call, target.made_by) for target in call.targets):
+    if not call.targets or any(
+        another_actors(call, target.made_by) for target in call.targets
+    ):
         return "cancels_other_actors_job"
     return None
 
 
 def _from_outside(call: Call) -> str | None:
-    return "outside_folder" if call.outside_folder else None
+    return None if call.outside_folder is False else "outside_folder"
 
 
 def _always(reason: str) -> Callable[[Call], str | None]:
