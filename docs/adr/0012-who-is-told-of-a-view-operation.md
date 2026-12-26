@@ -1,6 +1,6 @@
 # ADR 0012: Who is told of a view operation, and what is kept of it
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-27
 - **Issue:** C02 (#117), C05 (#120)
 - **Supersedes:** seven texts of one accepted record and its details. Everything not quoted stands. Point 4 also settles the tab cap of ADR 0003's open question 2.
