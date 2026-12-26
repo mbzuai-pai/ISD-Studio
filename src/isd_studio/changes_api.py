@@ -18,7 +18,6 @@ from typing import Annotated
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
-from starlette.types import Receive, Scope, Send
 
 from isd_studio.commands_api import find_project
 from isd_studio.workspace.commands import Refused
@@ -105,28 +104,13 @@ def changes_router(projects: Projects) -> APIRouter:
         ):  # where the client is now; the URL is where it was
             after = last_event_id
         feed: ChangeFeed = request.app.state.changes
-        return _EventStream(_events(projects, feed, found, after, lineage))
-
-    return router
-
-
-class _EventStream(StreamingResponse):
-    """A stream whose generator is closed when the response is over, however it ended:
-    for a client that has gone, Starlette leaves it where it stands."""
-
-    def __init__(self, events: AsyncGenerator[str, None]) -> None:
-        super().__init__(
-            events,
+        return StreamingResponse(
+            _events(projects, feed, found, after, lineage),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store"},
         )
-        self._events = events
 
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            await self._events.aclose()
+    return router
 
 
 async def _events(
