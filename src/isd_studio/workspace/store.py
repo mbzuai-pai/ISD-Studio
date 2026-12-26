@@ -530,6 +530,15 @@ class Snapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class LogPage:
+    """Where the revision log stands, and some of its revisions, from one moment."""
+
+    lineage: str
+    rev: int  # the latest, 0 for a log with none
+    revisions: list[StoredRevision]
+
+
+@dataclass(frozen=True, slots=True)
 class StoreInfo:
     """What a store file says about itself, read without opening it for writing."""
 
@@ -1291,6 +1300,8 @@ class ProjectStore:
             self._file_key, self._file = held
         self._closed = False  # no read starts once it is (:meth:`_reading`)
         self._reads_lock = threading.Lock()
+        self._listeners: list[Callable[[], None]] = []
+        self._listeners_lock = threading.Lock()
         if db is not None:
             try:
                 if self._file is None:  # a file that this connection made
@@ -1562,6 +1573,47 @@ class ProjectStore:
                 (after, -1 if limit is None else limit),
             ).fetchall()
         return [_revision(row, lineage) for row in rows]
+
+    def log_after(self, after: int, limit: int) -> LogPage:
+        """The log's lineage and latest revision, and up to ``limit`` of the revisions
+        after ``after``, oldest first, in one snapshot."""
+        with self._snapshot() as db:
+            lineage = _lineage(db)
+            top = db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0] or 0
+            rows = db.execute(
+                "SELECT * FROM revisions WHERE rev > ? ORDER BY rev LIMIT ?",
+                (after, limit),
+            ).fetchall()
+        return LogPage(lineage, top, [_revision(row, lineage) for row in rows])
+
+    @property
+    def closed(self) -> bool:
+        """Whether this store has been closed: it starts no further read."""
+        return self._closed
+
+    def listen(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call ``listener`` after this store commits a revision, takes a new lineage or
+        closes, so that whoever waits can look again. It is called in the thread that made
+        the change and must not block. A commit by another process is not heard. Returns
+        what stops the calls."""
+        with self._listeners_lock:
+            self._listeners.append(listener)
+
+        def stop() -> None:
+            with self._listeners_lock:
+                if listener in self._listeners:
+                    self._listeners.remove(listener)
+
+        return stop
+
+    def _tell_listeners(self) -> None:
+        with self._listeners_lock:
+            listeners = tuple(self._listeners)
+        for listener in listeners:
+            try:
+                listener()
+            except Exception:
+                log.exception("A change of %s was not reported", self.folder)
 
     def snapshot(self) -> Snapshot:
         """Lineage, revision, ``state_rev`` and the workspace state from one moment.
@@ -1950,6 +2002,7 @@ class ProjectStore:
                 log.exception(
                     "The commit of revision %s was not reported", revision.rev
                 )
+        self._tell_listeners()
 
     @contextmanager
     def change_state(self) -> Iterator[StateChange]:
@@ -2011,10 +2064,17 @@ class ProjectStore:
             raise ValueError(f"{lineage!r} is not a lineage")
         with self._writing() as db:
             db.execute("UPDATE meta SET value = ? WHERE key = 'lineage'", (lineage,))
+        self._tell_listeners()
 
     # Closing -------------------------------------------------------------------------
 
     def close(self) -> None:
+        try:
+            self._close()
+        finally:
+            self._tell_listeners()
+
+    def _close(self) -> None:
         """Checkpoint the WAL with truncation, so that the project is ``studio.sqlite3``
         alone, and close.
 

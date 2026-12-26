@@ -83,7 +83,8 @@ type Action =
 	| "split"
 	| "atlas"
 	| "features"
-	| "probe";
+	| "probe"
+	| "changes";
 type Args = {
 	projectId?: number;
 	datasetId?: number;
