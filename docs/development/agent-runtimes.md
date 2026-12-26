@@ -295,6 +295,21 @@ After a service restart, `thread/resume` answers "no rollout found" both for a t
 
 **How this relates to ADR 0002, section 3.** The section says that runtimes belong to the service's job object. The runtime's own job nests inside any job the service is in, so the runtime belongs to that one too; kill-on-close makes it end with the service even when the service is in none. The cleanup is narrower than section 3 in three places: it compares a member's start with the time its group was recorded, not the record's last write; it first trusts the leader's start token; and it ends a runtime only from the same boot and only if it leads its own session.
 
+### How often a Stop told a running command ended (A04)
+
+Counted on macOS, 12 cores, at a load of 14 to 19, against the stand-in for Codex (`tests/agent_bridge_fake_codex.py`), which starts a command's process 85 ms before it announces the command, as 0.160.1 does. Nothing here ran against a real Codex. "Before" is the adapter before [ADR 0013](../adr/0013-a-command-is-told-ended-only-where-studio-found-it.md).
+
+| | Before | With ADR 0013 |
+| --- | --- | --- |
+| Told ended while the command ran: 200 Stops as the command was announced and 200 half a second later, the stand-in leaving its commands running | 0 of 400 | 0 of 400 |
+| Told ended where the stand-in ends its commands | 200 of 200 | 200 of 200 |
+| A Stop, median | 0.09 to 0.13 s | 0.08 to 0.13 s |
+| A Stop, the slowest | 0.32 s | 1.23 s |
+
+In 600 further Stops with ADR 0013, at the same load, no Stop looked again, and the slowest look took 0.03 s at the median and 0.31 s at worst: the slow Stops were not the looks'.
+
+So at a normal load the fault did not show. It needs a look at the process table that is late, fails or misses the command, a record that is not written in time, or a command announced late. `tests/test_agent_bridge_codex_ended.py` forces each, and without ADR 0013 a running command is then told ended every time. Unforced it was seen once, on a heavily loaded machine.
+
 ## Sources
 
 All retrieved on 2026-12-10, except prototype A02's findings.
