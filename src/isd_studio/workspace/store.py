@@ -1191,6 +1191,21 @@ class Transaction:
         ).fetchone()
         return None if row is None else _maker(rev, row[0], row[1])
 
+    def label_setter(self, rev: int) -> tuple[Maker, bool]:
+        """Whose the label counts as that the revision ``rev`` set or took off, and whether
+        that was kept from an earlier one: where the person approved an agent's change of
+        a label that was protected from it, the command holds the revision whose maker the
+        label goes on counting as (ADR 0011). What the log cannot tell is ``unknown``."""
+        row = self.db.execute(
+            "SELECT commands.result FROM revisions JOIN commands "
+            "ON commands.id = revisions.command WHERE revisions.rev = ?",
+            (rev,),
+        ).fetchone()
+        kept = None if row is None else json.loads(row[0]).get("label_set_in")
+        found = self.made_in(rev if kept is None else kept)
+        unknown = Maker({"kind": "unknown"}, 0, "", None)  # no revision is numbered 0
+        return found or unknown, kept is not None
+
     def pending_version(self) -> str:
         """The version this transaction's revision will have, ``r<rev>.<lineage>``, for a
         reference to what it changes. The transaction holds the write lock, so no other
