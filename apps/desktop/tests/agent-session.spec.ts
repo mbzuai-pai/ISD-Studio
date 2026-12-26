@@ -68,6 +68,16 @@ const drawnForm = (page: Page) =>
 			}),
 		};
 	});
+/** The page's own menu, for what a session comes to only by itself. */
+const pageMenu = async (
+	page: Page,
+	role: "menuitemradio" | "menuitemcheckbox",
+	name: string,
+) => {
+	await page.getByRole("button", { name: /^Project Stand-in/ }).click();
+	await page.getByRole(role, { name, exact: true }).click();
+	await expect(page.getByRole("menu")).toHaveCount(0);
+};
 /** A message that is held, with the chip that was selected. */
 async function holdOne(page: Page, text = "Then label the families") {
 	await messageField(page).fill(text);
@@ -90,8 +100,8 @@ test.describe("the limits and the model", () => {
 	}) => {
 		await openShell(page, { ...WIDE, agent: "finished" });
 		await choose(page, "Read only");
-		await messageField(page).fill("Go on");
-		await messageField(page).press("Enter");
+		// A turn that stands still: one that a message begins is over after a few seconds.
+		await pageMenu(page, "menuitemradio", "Agent working");
 		await choose(page, "Work in this project");
 		await expect(limits(page)).toHaveAccessibleName("Limits: Read only");
 		await expect(lines(page)).toHaveText(
@@ -388,16 +398,6 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 		"Work in this project": { counts: true, network: "Network: off" },
 		"No limits": { counts: false, network: "Network: on" },
 	} as const;
-	/** The page's own menu, for what a session comes to only by itself. */
-	const pageMenu = async (
-		page: Page,
-		role: "menuitemradio" | "menuitemcheckbox",
-		name: string,
-	) => {
-		await page.getByRole("button", { name: /^Project Stand-in/ }).click();
-		await page.getByRole(role, { name, exact: true }).click();
-		await expect(page.getByRole("menu")).toHaveCount(0);
-	};
 	const card = (page: Page) => slot(page, "request-card");
 	/** A session under these limits, in a turn that stands still. Where the limits let one ask, a request waits. */
 	const under = async (
@@ -1179,11 +1179,6 @@ test.describe("what a session is called", () => {
 			}
 			return [...names];
 		});
-	const pageMenu = async (page: Page, name: string) => {
-		await page.getByRole("button", { name: /^Project Stand-in/ }).click();
-		await page.getByRole("menuitemcheckbox", { name }).click();
-		await expect(page.getByRole("menu")).toHaveCount(0);
-	};
 
 	test("Agent while the project has started one, and from the second on its number everywhere, which stays", async ({
 		page,
@@ -1199,7 +1194,7 @@ test.describe("what a session is called", () => {
 		await expect(sidebar).not.toContainText(/Agent \d/);
 		expect(await named(page)).toEqual(["Agent"]);
 
-		await pageMenu(page, "Two sessions");
+		await pageMenu(page, "menuitemcheckbox", "Two sessions");
 		await expect(slot(page, "request-card").getByRole("heading")).toHaveText(
 			"Agent 1 (Codex) asks to run a command",
 		);
