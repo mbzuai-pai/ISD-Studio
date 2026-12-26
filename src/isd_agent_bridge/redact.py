@@ -18,6 +18,11 @@ MIN_SECRET = 6
 # message may quote a key that Studio never held (one that was typed in a sign-in, a
 # token in a header). Each pattern keeps what is not secret.
 TOKEN_SHAPES: tuple[tuple[re.Pattern[str], str], ...] = (
+    # a session token of Studio's: its id is no secret and stays (ADR 0006, section 7)
+    (
+        re.compile(r"(?<![A-Za-z0-9])(ist1\.[0-9a-f]{16}\.)[0-9a-f]{64}"),
+        r"\1" + REMOVED,
+    ),
     # an OpenAI-style key: sk-..., sk-proj-...
     (re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_\-]{16,}"), REMOVED),
     # a bearer credential in a header or a message
