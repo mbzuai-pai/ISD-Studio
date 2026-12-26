@@ -239,6 +239,16 @@ def test_a_signal_ends_the_desktop_service_and_removes_its_record(
     assert "Fatal Python error" not in running.log.read_text()
 
 
+def test_one_ctrl_c_that_arrives_twice_is_one(tmp_path: Path) -> None:
+    """A terminal sends it to the whole group, and the package's launcher passes it on."""
+    with command_line(tmp_path) as running:
+        running.end(signal.SIGINT)
+        time.sleep(0.02)
+        running.end(signal.SIGINT)
+        assert running.status(within=30) == 130, running.log.read_text()
+        assert not running.recorded()
+
+
 @pytest.mark.parametrize("number", END_SIGNALS)
 def test_a_signal_ends_the_command_line_service_and_removes_its_record(
     tmp_path: Path, number: signal.Signals
@@ -379,6 +389,56 @@ def test_a_clean_up_that_hangs_does_not_keep_the_service_up(
         expected = 128 + how if isinstance(how, signal.Signals) else 1
         assert status == expected, running.log.read_text()
         assert stopped(provider) and stopped(job)
+    assert "did not stop in time" in running.log.read_text()
+
+
+def test_the_limit_holds_for_the_command_line_service_too(tmp_path: Path) -> None:
+    code = (
+        stand_ins(tmp_path)
+        + hang(tmp_path, "runtime.riboloop.stop_predictions")
+        + "service_end.LIMIT = 2.0\n"
+    )
+    with command_line(tmp_path, code) as running:
+        running.end(signal.SIGTERM)
+        status = running.status(within=30)
+        assert status == 128 + signal.SIGTERM, running.log.read_text()
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        # what is said at the limit goes into a pipe that is full and that nobody reads
+        """
+def stuck(*arguments):
+    import os
+    read_end, write_end = os.pipe()
+    os.set_blocking(write_end, False)
+    for size in (65536, 4096, 1):
+        try:
+            while True:
+                os.write(write_end, b"x" * size)
+        except BlockingIOError:
+            pass
+    os.set_blocking(write_end, True)
+    os.dup2(write_end, 2)
+    time.sleep(60)
+runtime.riboloop.stop_predictions = stuck
+""",
+        # killing what runs fails
+        """
+runtime.riboloop.stop_predictions = lambda: time.sleep(60)
+runtime.riboloop.kill_predictions = lambda: 1 / 0
+""",
+    ],
+    ids=["nobody reads stderr", "the kill fails"],
+)
+def test_the_limit_ends_the_service_whatever_happens_as_it_does(
+    tmp_path: Path, launch_secret: str, broken: str
+) -> None:
+    code = stand_ins(tmp_path) + broken + "service_end.LIMIT = 2.0\n"
+    with desktop(tmp_path, launch_secret, code) as running:
+        running.end("window")
+        assert running.status(within=30) == 1, running.log.read_text()
 
 
 def test_a_job_that_ignores_cancelling_does_not_keep_the_service_up(
@@ -470,3 +530,27 @@ print("alive", seen)
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.split() == ["alive", "[True]"], done.stderr
+
+
+def test_a_program_that_serves_and_goes_on_is_not_ended() -> None:
+    code = """
+import time
+from isd_studio import runtime, service_end
+service_end.LIMIT = 0.2
+server = runtime.server(log_config=None)
+
+def ready(port):
+    server.should_exit = True
+
+runtime.serve(server, 0, "a" * 64, ready)
+time.sleep(1)  # several times the limit
+print("alive")
+"""
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=60,
+    )
+    assert (done.returncode, done.stdout.split()) == (0, ["alive"]), done.stderr

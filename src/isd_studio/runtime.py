@@ -303,13 +303,15 @@ def serve(
     ready: Callable[[int], None],
     desktop_secret: str | None = None,
     end: Ending | None = None,
+    ends_process: bool = False,
 ) -> None:
     """Bind the loopback port, record the service for its user's clients, then serve.
 
     The record is written only once the port is bound, so a service that cannot bind
     never replaces the record of the one already listening, and it is removed on stop.
     ``desktop_secret`` is the desktop shell's own; a service without a desktop has none.
-    A signal ends the service through ``end``, after the clean-up below.
+    A signal ends the service through ``end``, after the clean-up below. A caller that
+    ends its process with the service says so, and the end then has a limit.
     """
     secrets = [secret] if desktop_secret is None else [secret, desktop_secret]
     if not all(service_secret.is_secret(value) for value in secrets):
@@ -342,7 +344,7 @@ def serve(
         app.state.location_warnings = []
         end = end or ending(service)
         with (
-            end.signals(),
+            end.signals(ends_process),
             service_secret.service_record(bound, secret, app.state.location_warnings),
         ):
             try:
@@ -394,7 +396,15 @@ def main(desktop: bool = False) -> None:
 
     try:
         port = int(os.environ.get("ISD_STUDIO_PORT", "0"))
-        serve(service, port, secret, ready, desktop_secret=own, end=end)
+        serve(
+            service,
+            port,
+            secret,
+            ready,
+            desktop_secret=own,
+            end=end,
+            ends_process=True,
+        )
     except (service_secret.UnsafeLocation, StartError) as exc:
         refuse_to_start(str(exc))
 

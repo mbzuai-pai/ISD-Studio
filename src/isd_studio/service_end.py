@@ -23,6 +23,9 @@ import uvicorn
 # The desktop shell kills its service 10 seconds after closing its input, and a service
 # killed that way leaves the programs it started running: it ends itself before that.
 LIMIT = 8.0
+# A launcher can pass on a Ctrl+C that the terminal also sent here, as the one-file
+# program of the package does: signals this close together are one.
+TOGETHER = 0.3
 # The signals that uvicorn would otherwise take for itself while it serves.
 SIGNALS: tuple[int, ...] = (signal.SIGINT, signal.SIGTERM)
 if sys.platform == "win32":
@@ -42,6 +45,7 @@ class Ending:
         self._stop = stop
         self._kill = kill
         self._signal: int | None = None  # the first one received
+        self._since = 0.0  # and when
         self._owns_process = False
         # A signal handler may put into this queue while the thread it interrupted
         # does; an Event could deadlock there.
@@ -60,29 +64,37 @@ class Ending:
         threading.Thread(target=self._stop, daemon=True).start()
         time.sleep(LIMIT)
         if self._owns_process:
-            self._kill()
-            os._exit(1 if self._signal is None else 128 + self._signal)
+            try:
+                self._kill()
+                _say(b"ISD Studio did not stop in time and has been ended.\n")
+            finally:
+                os._exit(1 if self._signal is None else 128 + self._signal)
 
     def _signalled(self, sig: int, frame: FrameType | None) -> None:
         if self._signal is not None:
+            if time.monotonic() - self._since < TOGETHER:
+                return
             self._kill()
             signal.signal(sig, signal.SIG_DFL)
             signal.raise_signal(sig)
+        self._since = time.monotonic()
         self._signal = sig
         self.ask()
 
     @contextmanager
-    def signals(self) -> Iterator[None]:
+    def signals(self, ends_process: bool) -> Iterator[None]:
         """Take the signals that end the service while the caller holds it, then raise
         the first again, so that the process ends as that signal ends it.
 
         Only the main thread can take signals. A service held by another thread is not
-        this process's to end: it gets no handler and no limit.
+        this process's to end: it gets no handler and no limit. The limit is only for
+        a caller that ends the process with the service (``ends_process``), for it goes
+        on counting after the service has stopped.
         """
         if threading.current_thread() is not threading.main_thread():
             yield
             return
-        self._owns_process = True
+        self._owns_process = ends_process
         previous: dict[int, Any] = {
             number: signal.signal(number, self._signalled) for number in SIGNALS
         }
@@ -95,6 +107,15 @@ class Ending:
                 signal.signal(number, handler)
             if self._signal is not None:
                 _raise_again(self._signal, previous[self._signal])
+
+
+def _say(line: bytes) -> None:
+    """One line to stderr that the end does not wait for. Not through print or logging,
+    whose lock what hangs may hold, and on a thread of its own, since a pipe that nobody
+    reads blocks whoever writes to it."""
+    writer = threading.Thread(target=os.write, args=(2, line), daemon=True)
+    writer.start()
+    writer.join(0.1)
 
 
 def _raise_again(number: int, previous: Any) -> None:
