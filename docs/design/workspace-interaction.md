@@ -144,7 +144,7 @@ The context tray lists every attachment that will go with the message, one chip 
 
 ## 4. Requests and questions
 
-Two things ask the person to decide. A runtime asks before an action that its preset does not cover (ADR 0002). Studio's workspace policy asks before a consequential operation that an agent sends through Studio's tools (ADR 0003, section 3): replacing a version made by another actor (the person, another session, a local tool, or a change Studio could not attribute), removing or exporting an artifact, submitting a job, importing from outside the project folder, or changing a label the person set. An agent that replaces its own earlier version is not asked. What an agent changes with its own tools is not asked either; section 5 says how that shows.
+Two things ask the person to decide. A runtime asks before an action that its preset does not cover (ADR 0002). Studio's workspace policy asks before a consequential operation that an agent sends through Studio's tools (ADR 0003, section 3): replacing a version made by another actor (the person, another session, a local tool, or a change Studio could not attribute), removing or exporting an artifact, submitting a job, importing from outside the project folder, or changing a label that the person or a local tool set (ADR 0008). An agent that replaces its own earlier version is not asked. What an agent changes with its own tools is not asked either; section 5 says how that shows.
 
 ```text
 ┌ Request 1 of 2 ─────────────────────────────────── ‹ › ┐

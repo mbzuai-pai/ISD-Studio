@@ -28,4 +28,4 @@ A label whose setter is unknown counts as one the person set, as before. To an `
 ## Alternatives
 
 - **Leaving the rule as it is.** A version that `local` wrote would stay protected while its label was not.
-- **Asking `local` about its own labels too.** A script would be refused wherever no one can answer, and could not change a label it had set itself. Not asking leaves a limit: a Codex agent, whose reads are not confined, can read the service record and is then `local` (ADR 0002, section 7 and Consequences; ADR 0006, section 7), so it changes these labels unasked. Both records leave that to F03.
+- **Asking `local` about its own labels too.** A script would be refused wherever no one can answer, and could not change a label it had set itself. Not asking leaves a limit: an agent that runs commands and can read the service record is then `local` and changes these labels unasked (ADR 0003, section 8). A Codex agent can, since its reads are not confined (ADR 0002, section 7 and Consequences; ADR 0006, section 7). The records leave this to F03.
