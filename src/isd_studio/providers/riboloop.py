@@ -99,6 +99,13 @@ def stop_predictions() -> None:
             _active.wait(timeout=3)
 
 
+def kill_predictions() -> None:
+    """Kill a running prediction, taking no lock and waiting for nothing: for an end
+    that cannot wait."""
+    if (process := _active) is not None:
+        process.kill()
+
+
 def uv_program() -> str:
     """uv, at least version MIN_UV; setup's only installer."""
     uv = shutil.which("uv")

@@ -67,6 +67,7 @@ def serve(port: Annotated[int, typer.Option(min=1, max=65535)] = 8765) -> None:
             port,
             service_secret.new_secret(),
             ready,
+            ends_process=True,
         )
     except (service_secret.UnsafeLocation, runtime.StartError) as exc:
         raise SystemExit(str(exc)) from exc

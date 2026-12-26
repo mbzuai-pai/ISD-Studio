@@ -332,6 +332,13 @@ class Jobs:
                     )
         return self.get(job_id)
 
+    def kill_processes(self) -> None:
+        """Kill the programs that jobs are running, taking no lock and waiting for
+        nothing: for an end that cannot wait."""
+        for context in list(self._contexts.values()):
+            if (process := context._process) is not None:
+                process.kill()
+
     def close(self) -> None:
         with self._lock:
             self._closed = True
