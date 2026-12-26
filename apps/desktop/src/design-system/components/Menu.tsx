@@ -387,13 +387,14 @@ function MenuBody({
 	return <Entries entries={entries} P={P} />;
 }
 
+// It fades in and goes at once: while it faded out it would still have focus, and Enter would run what was just dismissed.
 // At most as tall as the room the menu has on the side it opened (Radix's measure, which keeps the window's 8 px margin), and
 // scrolling inside that: a menu that grows with its entries (the list of all tabs) never leaves the screen. Both strings are
 // written out so that the stylesheet scanner finds them.
 const contentClass = cn(
 	"z-50 floating min-w-[200px] max-w-[min(360px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-lg p-1.5 shadow-pop outline-none",
 	"forced-colors:[&_svg]:text-[color:CanvasText]",
-	"data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 duration-(--motion-duration)",
+	"data-[state=open]:animate-in data-[state=open]:fade-in-0 duration-(--motion-duration)",
 );
 const dropdownRoom = "max-h-(--radix-dropdown-menu-content-available-height)";
 const contextRoom = "max-h-(--radix-context-menu-content-available-height)";

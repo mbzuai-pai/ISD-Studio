@@ -180,7 +180,7 @@ Everything in `call` is derived by the service, never read from the caller's bod
 | The session record, for an `agent` | The snapshot: the preset (below), grants, origin (`internal` or `external`), open or closed. | The current grants (ADR 0003 section 3). |
 | Project overrides | The snapshot: the preset new sessions start with, whether `full` is allowed. | Tighter-only for presets (ADR 0002 section 7). There is no per-project `local` policy in 2.0: it had no route, page or decision. |
 
-**What the service leaves out does not allow.** `artifacts.update`, `artifacts.restore`, `jobs.cancel` and `workspace.label` with no target are asked about, as reaching what someone else made or labelled. A source that is not said to lie inside the folder lies outside it. A project that the service has not said it knows is unknown. A session record has to say whether the session is closed, and a target who set its label.
+**What the service leaves out does not allow.** `artifacts.update`, `artifacts.restore`, `jobs.cancel` and `workspace.label` with no target are asked about, as reaching what someone else made or labelled (`local` still cancels unasked, as in version 1, and the person is never asked). A source that is not said to lie inside the folder lies outside it. A project that the service has not said it knows is unknown. A session record has to say whether the session is closed, and a target who set its label.
 
 The snapshot is immutable and versioned. It is rebuilt and swapped when a setting changes, and a freshness check on each decision (section 4.7) covers a change made by another service.
 
