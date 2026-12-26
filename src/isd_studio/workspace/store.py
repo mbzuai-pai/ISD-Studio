@@ -162,7 +162,10 @@ __all__ = [
     "StoredRevision",
     "Transaction",
     "damaged",
+    "head",
     "kept_logs",
+    "made_in",
+    "makers_in",
     "new_lineage",
     "peek",
     "schema_version",
@@ -1183,15 +1186,12 @@ class Transaction:
     ) -> list[Maker | None]:
         """:meth:`ProjectStore.makers` inside this write, for a decision that must not be
         overtaken. What this transaction changes is not in it until it has committed."""
-        return _makers(self.db, targets)
+        return makers_in(self.db, targets)
 
     def made_in(self, rev: int) -> Maker | None:
         """Who made the revision ``rev``, for what keeps its own revision as a label does;
         None when the log has no such revision."""
-        row = self.db.execute(
-            "SELECT actor, op FROM revisions WHERE rev = ?", (rev,)
-        ).fetchone()
-        return None if row is None else _maker(rev, row[0], row[1])
+        return made_in(self.db, rev)
 
     def pending_version(self) -> str:
         """The version this transaction's revision will have, ``r<rev>.<lineage>``, for a
@@ -1561,7 +1561,7 @@ class ProjectStore:
         works on :meth:`open_reader`'s store too.
         """
         with self._snapshot() as db:
-            return _makers(db, targets)
+            return makers_in(db, targets)
 
     def revisions(
         self, after: int = 0, limit: int | None = None
@@ -2387,9 +2387,22 @@ def _within(reference: str) -> str:
     return reference.removeprefix("isd://").partition("/")[2]
 
 
-def _makers(
+def head(db: sqlite3.Connection) -> tuple[str, int]:
+    """The log's lineage and latest revision, for a reader of :meth:`ProjectStore.read`."""
+    top = db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0]
+    return _lineage(db), 0 if top is None else int(top)
+
+
+def made_in(db: sqlite3.Connection, rev: int) -> Maker | None:
+    """:meth:`Transaction.made_in`, for a reader of :meth:`ProjectStore.read`."""
+    row = db.execute("SELECT actor, op FROM revisions WHERE rev = ?", (rev,)).fetchone()
+    return None if row is None else _maker(rev, row[0], row[1])
+
+
+def makers_in(
     db: sqlite3.Connection, targets: Iterable[tuple[str, Aspect, str | None]]
 ) -> list[Maker | None]:
+    """:meth:`ProjectStore.makers`, for a reader of :meth:`ProjectStore.read`."""
     answers: list[Maker | None] = []
     for resource, aspect, version in targets:
         row = db.execute(

@@ -106,6 +106,8 @@ OPERATIONS: dict[str, Operation] = {
     "workspace.dismiss": _PERSONS_VIEW,
     "workspace.follow": _PERSONS_VIEW,
     "workspace.freeze": _PERSONS_VIEW,
+    # the person's answer to a command that waits (R2)
+    "approvals.decide": Operation("write", person_only=True),
     "workspace.label": Operation("write", why=_changes_a_label),
     "artifacts.register": _V1_WRITE,  # version 1 registers an experiment's files
     "artifacts.create": Operation("write"),

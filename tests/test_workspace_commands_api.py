@@ -60,6 +60,8 @@ class Service:
 
     def _gate(self, question: Question) -> Allowed | Asked:
         self.asked.append(question)
+        if question.operation == "approvals.decide":
+            return Allowed()  # the caller is the person
         return self.answer
 
 
@@ -93,6 +95,25 @@ def body(uri: str, label: str = "Main", id_: str | None = None) -> dict[str, Any
 def route(project: object, command_id: str | None = None) -> str:
     path = f"/workspace/projects/{project}/commands"
     return path if command_id is None else f"{path}/{command_id}"
+
+
+def test_the_persons_answer_applies_what_waited(
+    projects: Projects, service: Service
+) -> None:
+    number, _, dataset = make(projects)
+    service.answer = Asked("changes_person_label")
+    sent = body(dataset)
+    assert service.client.post(route(number), json=sent).status_code == 202
+    decision = f"{route(number, sent['id'])}/decision"
+    for wrong in ({}, {"allow": "yes"}, {"allow": True, "extra": 1}):
+        assert service.client.post(decision, json=wrong).status_code == 422, wrong
+    reply = service.client.post(decision, json={"allow": True})
+    assert (reply.status_code, reply.json()["status"]) == (200, "applied")
+    assert reply.json()["replayed"] is False
+    read = service.client.get(route(number, sent["id"])).json()
+    assert read["status"] == "applied" and read["rev"] == reply.json()["rev"]
+    unknown = f"{route(number, new_ulid())}/decision"
+    assert service.client.post(unknown, json={"allow": True}).status_code == 404
 
 
 @pytest.mark.parametrize("name", ["number", "uuid"])
@@ -302,6 +323,7 @@ def test_the_released_application_does_not_serve_these_routes(
     )
     assert [route.path for route in router.routes if isinstance(route, APIRoute)] == [
         "/workspace/projects/{project}/commands",
+        "/workspace/projects/{project}/commands/{command_id}/decision",
         "/workspace/projects/{project}/commands/{command_id}",
     ]
     served = runtime.app.openapi()["paths"]
