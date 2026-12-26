@@ -226,8 +226,9 @@ test.describe("version 1's pages in this window", () => {
 		).toEqual([true, true]);
 	});
 
-	/** The colours of what the page draws in a part of the window. */
-	const coloursIn = async (
+	/** How far the colours in a part of the window are apart, in steps of 255. Not how many there are: under the top bar, which
+	 *  is a tenth transparent and blurs what is behind it, one plain colour comes out one step apart on some systems. */
+	const contrastIn = async (
 		page: Page,
 		clip: { x: number; y: number; width: number; height: number },
 	) => {
@@ -243,12 +244,15 @@ test.describe("version 1's pages in this window", () => {
 			if (!on) throw new Error("no canvas");
 			on.drawImage(image, 0, 0);
 			const { data } = on.getImageData(0, 0, canvas.width, canvas.height);
-			const colours = new Set<string>();
-			for (let i = 0; i < data.length; i += 4)
-				colours.add([data[i], data[i + 1], data[i + 2]].join());
-			return colours.size;
+			let apart = 0;
+			for (let i = 0; i < data.length; i++)
+				apart = Math.max(apart, Math.abs(data[i] - data[i % 4]));
+			return apart;
 		}, png);
 	};
+
+	const PLAIN = 2;
+	const LINE = 8;
 
 	// The buttons stand at 16 to 70 px (76 with the newest SDK) and the narrow sidebar is 56 px wide.
 	for (const [width, state] of [
@@ -266,7 +270,7 @@ test.describe("version 1's pages in this window", () => {
 			});
 			await expect(nav).toHaveCSS("width", width === 640 ? "56px" : "264px");
 			const buttons = { x: 8, y: 0, width: 72, height: 44 };
-			expect(await coloursIn(page, buttons)).toBe(1);
+			expect(await contrastIn(page, buttons)).toBeLessThanOrEqual(PLAIN);
 			// Also when the page has been scrolled under them.
 			await page.mouse.move(width - 100, 400);
 			await page.mouse.wheel(0, 300);
@@ -274,10 +278,12 @@ test.describe("version 1's pages in this window", () => {
 				.poll(() => page.evaluate(() => window.scrollY))
 				.toBeGreaterThan(0);
 			// As far as the narrow sidebar's edge: beside it the page shows through the top bar.
-			expect(await coloursIn(page, { ...buttons, width: 49 })).toBe(1);
+			expect(
+				await contrastIn(page, { ...buttons, width: 49 }),
+			).toBeLessThanOrEqual(PLAIN);
 			// Under that row the sidebar has its edge.
 			const edge = { x: width === 640 ? 54 : 262, y: 48, width: 4, height: 8 };
-			expect(await coloursIn(page, edge)).toBeGreaterThan(1);
+			expect(await contrastIn(page, edge)).toBeGreaterThan(LINE);
 		});
 
 	test("in a browser the narrow sidebar's edge runs to the top", async ({
@@ -290,8 +296,8 @@ test.describe("version 1's pages in this window", () => {
 			page.getByRole("navigation", { name: "Workspace navigation" }),
 		).toHaveCSS("width", "56px");
 		expect(
-			await coloursIn(page, { x: 54, y: 0, width: 4, height: 8 }),
-		).toBeGreaterThan(1);
+			await contrastIn(page, { x: 54, y: 0, width: 4, height: 8 }),
+		).toBeGreaterThan(LINE);
 	});
 
 	for (const [name, platform, app] of [
