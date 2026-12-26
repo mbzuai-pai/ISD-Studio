@@ -12,6 +12,7 @@ The import package `isd_workspace_protocol` is in `src/` beside `isd_studio` and
 | `src/isd_workspace_protocol/state.py` | `Actor`, `WorkspaceState`, `WorkspaceView` and what they hold (tabs, selection, marks). |
 | `src/isd_workspace_protocol/commands.py` | `Command` and its `Target`, `Result`, `CommandError` and the error codes with their HTTP statuses. |
 | `src/isd_workspace_protocol/revisions.py` | `Revision`, one entry of a project's log. |
+| `src/isd_workspace_protocol/reads.py` | What `workspace.resolve` and `workspace.get` answer. |
 | `src/isd_workspace_protocol/v1.py` | Version 1's resource shapes (`Project`, `Dataset`, `DatasetRecord`, `Experiment`, `Artifact`, `Job`), typed as the database has them. |
 | `src/isd_workspace_protocol/jobs.py` | The parameters of the six scientific job operations (`models.predict`, `models.embed`, `atlas.inspect`, `models.train_probe`, `models.apply_probe`, `bench.compare`), and `JOB_PARAMETERS`, which names the model of each. The service checks a job with them. They are version 1's requests: `tests/test_v1_contract.py` holds what they accept and refuse, and the service's OpenAPI document, to what `tests/fixtures/v1/` recorded, and says how to record a change that is meant. |
 | `src/isd_workspace_protocol/json_schema.py` | The list of exported models and the JSON Schema export. |
