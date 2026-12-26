@@ -234,6 +234,56 @@ def test_a_pin_of_another_version_is_gone_and_is_left_as_it_was_asked(
         assert matches(lab, asked) == [(asked, "gone")], asked
 
 
+@pytest.mark.parametrize("path", ["experiment/1", "artifact/1"])
+def test_a_pin_from_before_a_rename_is_stale(lab: Lab, path: str) -> None:
+    """Nothing of what it named is lost: only the label has changed since."""
+    before = lab.ref(path, lab.after())
+    lab.label(before, "One")
+    assert matches(lab, before) == [(before, "stale")]
+    answer = ask(lab.projects, lab, "resource", before).json()
+    assert (answer["state"], answer["label"]["text"], answer["ref"]["uri"]) == (
+        "stale",
+        "One",
+        lab.ref(path, lab.after(1)),
+    )
+    named = lab.ref(path, lab.after(1))
+    assert matches(lab, named) == [(named, "current")]
+    lab.label(named, None)  # the label taken off again
+    for old in (before, named):
+        assert matches(lab, old) == [(old, "stale")]
+    assert ask(lab.projects, lab, "resource", before).json()["label"] is None
+    # before the thing was made, past what it has, and of another log
+    for pin in (lab.after(-1), lab.after(9), f"r{lab.made}.00000000"):
+        never = lab.ref(path, pin)
+        assert matches(lab, never) == [(never, "gone")], pin
+
+
+@pytest.mark.parametrize("path", ["experiment/1", "artifact/1"])
+def test_a_pin_from_before_the_thing_itself_changed_is_gone(
+    lab: Lab, path: str
+) -> None:
+    before = lab.ref(path, lab.after())
+    lab.label(before, "One")
+    named = lab.ref(path, lab.after(1))
+    with lab.project.store.transaction(PERSON.model_dump(), "test") as tx:
+        tx.changed(named, made=("details",))  # as an update of its details will
+    for old in (before, named):
+        assert matches(lab, old) == [(old, "gone")]
+    changed = lab.ref(path, lab.after(2))
+    assert matches(lab, changed) == [(changed, "current")]
+    lab.label(changed, "Two")
+    assert matches(lab, changed) == [(changed, "stale")]
+    assert matches(lab, named) == [(named, "gone")]
+
+
+def test_what_cannot_be_read_is_missing_and_not_stale(lab: Lab) -> None:
+    before = lab.ref("artifact/2", lab.after())  # outside the project's folder
+    lab.label(before, "Away")
+    assert matches(lab, before) == [(before, "stale")]
+    session = Actor(kind="agent", session="s-1")
+    assert matches(lab, before, session) == [(before, "missing")]
+
+
 def test_both_versions_of_an_artifact_are_current(lab: Lab) -> None:
     for pin in (lab.after(), CONTENT):
         asked = lab.ref("artifact/1", pin)
@@ -246,7 +296,7 @@ def test_a_label_moves_the_version_of_an_experiment_and_not_of_a_dataset(
     before = lab.after()
     lab.label(lab.ref("experiment/1", before), "Screen-A")
     lab.label(lab.ref("dataset/1", lab.dataset()), "Set-A")
-    assert state_of(lab, "experiment/1", before) == "gone"
+    assert state_of(lab, "experiment/1", before) == "stale"
     assert matches(lab, lab.ref("experiment/1")) == [
         (lab.ref("experiment/1", lab.after(1)), "current")
     ]
@@ -618,7 +668,7 @@ def test_the_state_is_of_the_reference_and_the_rest_is_the_latest(lab: Lab) -> N
     before = lab.after()
     lab.label(lab.ref("experiment/1", before), "Screen-A")
     resource = got(lab, "experiment/1", before)
-    assert resource.state == "gone"
+    assert resource.state == "stale"
     assert resource.ref.uri == lab.ref("experiment/1", lab.after(1))
     assert resource.label is not None and resource.label.text == "Screen-A"
 

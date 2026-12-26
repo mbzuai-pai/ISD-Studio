@@ -49,6 +49,7 @@ from isd_workspace_protocol.refs import (
     ResourceRef,
     Segment,
     format_revision,
+    parse_revision,
 )
 from isd_workspace_protocol.state import Actor
 from isd_workspace_protocol.v1 import DatasetRecord
@@ -114,11 +115,24 @@ class _Found:
     """Its path in the project, where it is of a kind that a label can name."""
     within: ResourceRef | None = None
     """A record's dataset."""
+    changed: int | None = None
+    """For an experiment or an artifact, the revision that last changed the thing itself,
+    apart from its label."""
 
     def state(self, pin: str | None) -> ReferenceState:
         if not self.readable:
             return "missing"
-        return "current" if pin in (None, self.latest, self.also) else "gone"
+        if pin in (None, self.latest, self.also):
+            return "current"
+        return "stale" if self._renamed_since(pin) else "gone"
+
+    def _renamed_since(self, pin: str) -> bool:
+        """Only the label has changed since ``pin``: nothing of what it named is lost."""
+        if self.changed is None or self.latest is None or not pin.startswith("r"):
+            return False
+        rev, lineage = parse_revision(pin)
+        latest, current = parse_revision(self.latest)
+        return lineage == current and self.changed <= rev < latest
 
 
 def resolve(view: View, asked: ResourceRef) -> Resolved:
@@ -509,6 +523,7 @@ def _experiment(view: View, number: int) -> _Found | None:
         resource_version(view.db, view.lineage, "experiment", str(number)),
         info,
         labelled=resource,
+        changed=details_revision(view.db, resource),
     )
 
 
@@ -544,6 +559,7 @@ def _artifact(view: View, number: int) -> _Found | None:
         also=row["hash"],
         readable=_readable(view, row["storage"], row["path"]),
         labelled=resource,
+        changed=details_revision(view.db, resource),
     )
 
 

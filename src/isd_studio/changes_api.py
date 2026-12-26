@@ -101,12 +101,13 @@ def changes_router(projects: Projects, reader: Callable[..., Reader]) -> APIRout
     @router.get("/state")
     def state(project: str, reading: Reading) -> WorkspaceState:
         found = open_to_read(projects, project)  # a read: nothing migrates
+        saw_view = reading.sees_view()
         with readable(found):
             if not found.owner:
                 _listed(projects, found)
             now = found.store.snapshot()
             whole = workspace_state(now.lineage, now.rev, now.state_rev, now.state)
-        return visible(whole, reading.actor, reading.sees_view())
+        return visible(whole, reading.actor, reading.sees_view() and saw_view)
 
     @router.get("/changes")
     async def changes(
@@ -374,9 +375,9 @@ def _page(
     )
     state, then = None, follows
     if follows is not None and log.state is not None and not reset:
-        # Asked once more, after the read: what was read was there before this answer, so
-        # nothing that was made after a withdrawal is sent.
-        saw_view = follows.reader.sees_view()
+        # Asked once more, after the read, and both answers must be yes: nothing made
+        # after a withdrawal is sent, nor what was read while the view was off.
+        saw_view = follows.reader.sees_view() and saw_view
         whole = workspace_state(log.lineage, log.rev, log.state_rev, log.state)
         seen = visible(whole, follows.reader.actor, saw_view)
         shown = seen.model_dump_json(exclude={"state_rev", "rev"})
