@@ -106,6 +106,8 @@ class _Found:
     readable: bool = True
     labelled: str | None = None
     """Its path in the project, where it is of a kind that a label can name."""
+    within: ResourceRef | None = None
+    """A record's dataset."""
 
     def state(self, pin: str | None) -> ReferenceState:
         if not self.readable:
@@ -124,19 +126,19 @@ def resolve(view: View, asked: ResourceRef) -> Resolved:
     uri = asked.uri
     if state == "current" and ref.version is None and found.latest is not None:
         uri = str(ref.pinned(found.latest))
-    return Resolved(ref=ResourceRef(uri=uri, label=found.name), state=state)
+    return Resolved(
+        ref=ResourceRef(uri=uri, label=found.name), state=state, within=found.within
+    )
 
 
 def mentioned(view: View, text: str) -> list[Resolved]:
     """Everything that the mention ``@text`` names (the details, "Mention forms"), which
     may be nothing. The forms that need the view (``@Dataset``, ``@selection``), a file or
     a model are not read yet."""
-    numbered = _NUMBERED.fullmatch(text)
-    if numbered is not None and int(numbered[2]) > 0:
-        match = _resolved(view, view.ref((numbered[1].lower(), int(numbered[2]))))
-        if match.state != "unresolved":  # reserved: it names this and nothing else
-            return [match]
     refs: list[ParsedRef] = []
+    numbered = _NUMBERED.fullmatch(text)
+    if numbered is not None and int(numbered[2]) > 0:  # no label can take such a name
+        refs.append(view.ref((numbered[1].lower(), int(numbered[2]))))
     labelled = None
     if len(text) <= _LONGEST_LABEL_TYPED:
         labelled = view.db.execute(
@@ -246,9 +248,10 @@ def _shown(view: View, resource: str, name: str) -> str:
 def _by(maker: Maker | None) -> Attribution | None:
     if maker is None:
         return None
-    return Attribution(
-        actor=Actor.model_validate(maker.actor), rev=maker.rev, op=maker.op
-    )
+    # The watcher's revision is Studio's, which recorded it, and who wrote the file is
+    # not known.
+    actor = {"kind": "unknown"} if maker.studio == "watcher" else maker.actor
+    return Attribution(actor=Actor.model_validate(actor), rev=maker.rev, op=maker.op)
 
 
 def _made(
@@ -305,6 +308,9 @@ def _record(
     if parent is None or row is None:
         return None
     sequence, name, covered = str(row["sequence"]), record, None
+    within = view.pinned("dataset", dataset).model_copy(
+        update={"label": _shown(view, f"dataset/{dataset}", parent["name"])}
+    )
     if part is not None:
         kind, first, last = part
         if last > len(sequence):
@@ -318,7 +324,7 @@ def _record(
     def info() -> RecordInfo:
         return RecordInfo(
             kind="record",
-            dataset=view.pinned("dataset", dataset),
+            dataset=within,
             position=row["position"],
             record=DatasetRecord(
                 id=row["id"],
@@ -330,7 +336,7 @@ def _record(
             part=covered,
         )
 
-    return _Found(name, parent["version"], info)
+    return _Found(name, parent["version"], info, within=within)
 
 
 def _experiment(view: View, number: int) -> _Found | None:
