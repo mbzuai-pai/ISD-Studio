@@ -1488,6 +1488,8 @@ test.describe("tab strip", () => {
 			).toBeLessThanOrEqual(8);
 			await page.keyboard.press("Escape");
 			await expect(menu).toHaveCount(0);
+			// Focus comes back a moment after the menu has gone, and the next key is for the tab.
+			await expect(figure).toBeFocused();
 		}
 	});
 
