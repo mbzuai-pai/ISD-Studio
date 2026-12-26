@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import secrets
+import signal
 import subprocess
 import sys
 import threading
@@ -23,7 +24,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from leaks import Canary, assert_absent, found
 from pydantic import SecretStr
-from test_service_secret import Service, bearer, call, free_port, sidecar
+from test_service_secret import POSIX, Service, bearer, call, free_port, sidecar
 
 from isd_studio import credentials_api, safeguards
 from isd_studio.credentials import store
@@ -425,6 +426,52 @@ def test_quitting_the_window_ends_a_wait_for_the_store(tmp_path: Path) -> None:
         status, body = waiting.result(timeout=10)
         assert (status, body["change"]) == (409, "pending")
         service.process.wait(timeout=10)
+
+
+# the desktop's service with no thread that waits for its window to close its end: what
+# a later read by the core is on a service without a window
+SERVED = """
+import sys
+from isd_studio import runtime
+
+secret, own = sys.stdin.readline().strip(), sys.stdin.readline().strip()
+service = runtime.server(log_config=None, timeout_graceful_shutdown=2)
+ready = lambda port: print(port, flush=True)
+runtime.serve(service, 0, secret, ready, desktop_secret=own)
+"""
+
+
+@pytest.mark.skipif(not POSIX, reason="Windows sends a child no SIGINT")
+def test_a_service_ended_by_a_signal_does_not_wait_for_the_store(
+    tmp_path: Path,
+) -> None:
+    secret, own = secrets.token_hex(32), secrets.token_hex(32)
+    env = {**os.environ, "ISD_STUDIO_DATA_DIR": str(tmp_path)}
+    with subprocess.Popen(
+        [sys.executable, "-c", UNANSWERED + SERVED],
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,  # the interrupt's traceback
+        text=True,
+    ) as process:
+        try:
+            assert process.stdin is not None and process.stdout is not None
+            process.stdin.write(f"{secret}\n{own}\n")
+            process.stdin.flush()
+            service = Service(process, int(process.stdout.readline()), secret)
+            with ThreadPoolExecutor(1) as apart:
+                waiting = apart.submit(ask, service, own, "PUT", PATH, {"value": "k"})
+                until = time.monotonic() + 10
+                while ask(service, own, "GET", "/credentials")[1]["state"] != "locked":
+                    assert time.monotonic() < until
+                    time.sleep(0.02)
+                process.send_signal(signal.SIGINT)
+                # the server gives a request two seconds; the store's limit is sixty
+                process.wait(timeout=20)
+                assert waiting.exception(timeout=10) is not None  # it got no answer
+        finally:
+            process.kill()
 
 
 def test_after_closing_nothing_more_is_begun_in_the_store() -> None:

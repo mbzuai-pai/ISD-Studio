@@ -320,7 +320,10 @@ def serve(
         app.state.location_warnings = []
         with service_secret.service_record(bound, secret, app.state.location_warnings):
             ready(bound)
-            service.run(sockets=[listener])
+            try:
+                service.run(sockets=[listener])
+            finally:  # however the service was ended, nobody waits for the store
+                app.state.credentials.close()
 
 
 def refuse_to_start(reason: str) -> NoReturn:
