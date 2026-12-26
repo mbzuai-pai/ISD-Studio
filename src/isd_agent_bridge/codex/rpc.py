@@ -54,6 +54,8 @@ class RpcClosed(ConnectionError):
 
 Notification = Callable[[Json], None]
 Request = Callable[[Json], None]
+# A code, and the output it is about, whole: whoever keeps it removes the secrets first and
+# shortens it after, since no search finds a part of a value
 Problem = Callable[[str, str], None]
 
 
@@ -204,12 +206,10 @@ class AppServer:
         try:
             message = json.loads(line)
         except (json.JSONDecodeError, UnicodeDecodeError):
-            self._on_problem(
-                "unparseable-output", line[:200].decode("utf-8", "replace")
-            )
+            self._on_problem("unparseable-output", line.decode("utf-8", "replace"))
             return
         if not isinstance(message, dict):
-            self._on_problem("unparseable-output", repr(message)[:200])
+            self._on_problem("unparseable-output", repr(message))
             return
         try:
             if "method" in message and "id" in message:
@@ -219,7 +219,7 @@ class AppServer:
             elif "id" in message:
                 self._on_response(message)
             else:
-                self._on_problem("unparseable-output", repr(message)[:200])
+                self._on_problem("unparseable-output", repr(message))
         except Exception as error:  # noqa: BLE001 - a callback's failure must not end the reader
             # Only what kind of error and where: its text may quote what Codex sent, which
             # may hold a secret, and a log is not scrubbed
@@ -242,7 +242,7 @@ class AppServer:
             if not (type(answered) is int and 1 <= answered < self._next_id):
                 # an answer to a request that was never sent: Codex is confused, or this is
                 # not Codex; a late answer to a request that gave up is expected and silent
-                self._on_problem("response-to-unsent-request", repr(answered)[:40])
+                self._on_problem("response-to-unsent-request", repr(answered))
             return
         method, future = entry
         if future.done():
