@@ -264,15 +264,24 @@ export function Conversation({
 			row.isConnected && row.getClientRects().length > 0 && !folded;
 		if (isThere) {
 			const moved = at(row) - top;
-			if (Math.abs(moved) < 0.5) return;
-			el.scrollTop += moved;
-		} else if (group?.isConnected) {
-			el.scrollTop += Math.min(0, at(group) - AT_END);
-			// From here on that is what is read.
-			keep();
+			if (Math.abs(moved) >= 0.5) {
+				el.scrollTop += moved;
+				own.current = el.scrollTop;
+			}
+		} else {
+			if (group?.isConnected) {
+				el.scrollTop += Math.min(0, at(group) - AT_END);
+				// From here on that is what is read.
+				keep();
+			}
+			own.current = el.scrollTop;
 		}
-		own.current = el.scrollTop;
-		if (kept.current) kept.current.scrolled = el.scrollTop;
+		// Also where nothing had to move: turns that were hidden are back where they were, and in another form of the panel another
+		// part scrolls. Neither is the person's scroll.
+		if (kept.current) {
+			kept.current.within = el;
+			kept.current.scrolled = el.scrollTop;
+		}
 	}, [scroller, follow, keep]);
 
 	/** Try each way in its order, and stay with the first that fits. */

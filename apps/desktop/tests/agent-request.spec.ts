@@ -2344,9 +2344,9 @@ test.describe("under the answers there is one place for words, always there", ()
 		await expect(under(page)).toHaveText(TOO_EARLY);
 		await expect(card(page).getByRole("status")).toHaveText(TOO_EARLY);
 		// At the end of the second itself a second click could still be the double one.
-		await page.clock.runFor(380);
+		await page.clock.runFor(480);
 		await waits(page);
-		await page.clock.runFor(320);
+		await page.clock.runFor(140);
 		await live(page);
 		// It stays until something else has to be said, and says what the answer does once the pointer has been away.
 		await expect(under(page)).toHaveText(TOO_EARLY);

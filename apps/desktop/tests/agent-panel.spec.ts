@@ -1131,6 +1131,85 @@ test.describe("the turns", () => {
 		await expect.poll(() => turns(page).evaluate((el) => el.scrollTop)).toBe(0);
 	});
 
+	test("what is being read is there again when a request that took the room of the turns is answered", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 512, agent: "finished" });
+		// The last message at the top of what is in sight.
+		const reading = slot(page, "person-message").last();
+		await turns(page).evaluate((el) => {
+			const all = el.querySelectorAll("[data-slot=person-message]");
+			el.scrollTop +=
+				all[all.length - 1].getBoundingClientRect().top -
+				el.getBoundingClientRect().top -
+				20;
+		});
+		await expect(latest(page)).toBeVisible();
+		await settle(page);
+		const at = (await boxOf(reading)).y;
+		await page.evaluate(() => window.shellDev?.ask());
+		await expect(slot(page, "request-card")).toBeVisible();
+		await expect(turns(page)).toBeHidden();
+		// The one answer that needs nothing to be read first, however wide the letters are.
+		const deny = button(page, "Deny and stop");
+		await expect(deny).not.toHaveAttribute("aria-disabled", { timeout: 3000 });
+		await deny.click();
+		await expect(turns(page)).toBeVisible();
+		await settle(page);
+		expect(Math.abs((await boxOf(reading)).y - at)).toBeLessThanOrEqual(1);
+	});
+
+	// The browser moves the turns first and sends the event after. Where it scrolls on the page's own thread, as on Linux, what is
+	// drawn in between falls into every scroll; here it does on any system.
+	for (const [form, heights] of [
+		["a high window", [860]],
+		["a low one, where all scrolls as one", [450]],
+		["one that was made low", [860, 450]],
+		["one that was low", [450, 860]],
+	] as const)
+		test(`a scroll stays where it has got to when the panel draws before the browser tells of it, in ${form}`, async ({
+			page,
+		}) => {
+			/** Scroll, and draw the panel again in the same moment, by a letter in the message; how far that is from where it was put. */
+			const putBack = (by: number) =>
+				page.evaluate(async (by) => {
+					const panel = document.querySelector("[data-slot=conversation]");
+					const field = document.querySelector<HTMLTextAreaElement>(
+						"[data-region=agent] textarea",
+					);
+					const el = panel?.hasAttribute("data-one")
+						? panel.firstElementChild
+						: panel?.querySelector("[role=log]");
+					if (!el || !field) throw new Error("no turns");
+					const to = el.scrollTop + by;
+					el.scrollTop = to;
+					Object.getOwnPropertyDescriptor(
+						HTMLTextAreaElement.prototype,
+						"value",
+					)?.set?.call(field, field.value === "a" ? "b" : "a");
+					field.dispatchEvent(new Event("input", { bubbles: true }));
+					for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+					return Math.round(el.scrollTop - to);
+				}, by);
+			await openShell(page, {
+				width: 1360,
+				height: heights[0],
+				agent: "finished",
+			});
+			// The first letter can change what stands under the message, and with it the height of the turns.
+			await messageField(page).fill("a");
+			await drawn(page);
+			// Away from the end, and so far that a higher window does not reach it again.
+			expect(await putBack(-380)).toBe(0);
+			await expect(latest(page)).toBeVisible();
+			for (const height of heights.slice(1)) {
+				await page.setViewportSize({ width: 1360, height });
+				await drawn(page);
+			}
+			// And on, from what is read.
+			for (const by of [-30, -40, 50]) expect(await putBack(by)).toBe(0);
+		});
+
 	const line = (page: Page, n: number) =>
 		slot(page, "activity-group").nth(n).getByRole("button").first();
 
