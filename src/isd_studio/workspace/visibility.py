@@ -50,8 +50,11 @@ def visible(state: WorkspaceState, actor: Actor, sees_view: bool) -> WorkspaceSt
 
 
 def _opened_by(tab: OpenTab, actor: Actor) -> bool:
+    """An agent session opened it, and it is this one."""
     by = tab.opened_by
-    return by is not None and actor.session is not None and by.session == actor.session
+    if by is None or by.kind != "agent" or actor.session is None:
+        return False
+    return by.session == actor.session
 
 
 def _is_the_persons(tab: OpenTab) -> bool:
