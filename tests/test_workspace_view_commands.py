@@ -27,6 +27,7 @@ from test_workspace_commands import (
 )
 
 from isd_studio.workspace.commands import (
+    Applied,
     Asked,
     Commands,
     Denied,
@@ -53,11 +54,11 @@ def aim(
     args: Args,
     targets: tuple[ParsedRef, ...],
     actor: Actor,
-) -> list[ResourceRef]:
+) -> Applied:
     change.put("test", args.note)
     if args.note == "taken":  # after the write: a refusal keeps nothing of it
         raise Refused("conflict", "That is taken.")
-    return [ResourceRef(uri=f"isd://{project.uuid}/experiment/1")]
+    return Applied([ResourceRef(uri=f"isd://{project.uuid}/experiment/1")], "opened")
 
 
 AIM = ViewOperation(Args, aim)
@@ -127,7 +128,7 @@ def test_it_sets_the_state_and_leaves_no_revision_and_no_row(
     sent = aimed(project)
     reply = run(commands, project, sent, actor)
     assert told(reply) == ("applied", 200, False)
-    assert reply.result.rev is None
+    assert reply.result.rev is None and reply.result.effect == "opened"
     assert [ref.uri for ref in reply.result.refs] == [
         f"isd://{project.uuid}/experiment/1"
     ]
@@ -151,7 +152,7 @@ def test_a_retry_is_answered_from_memory_and_changes_nothing(
     before = place(project)
     again = run(commands, project, sent, ONE)
     assert told(again) == ("applied", 200, True)
-    assert again.result.refs == first.result.refs
+    assert again.result == first.result.model_copy(update={"replayed": True})
     assert place(project) == before and len(gate.asked) == 2
     for found in (
         commands.status(project, sent.id, ONE),
@@ -296,7 +297,7 @@ def test_a_command_sent_twice_at_once_is_applied_once(
         args: Args,
         targets: tuple[ParsedRef, ...],
         actor: Actor,
-    ) -> list[ResourceRef]:
+    ) -> Applied:
         applied.append(args.note)
         applying.set()
         assert go.wait(10)
@@ -332,7 +333,7 @@ def test_a_project_does_not_wait_for_another_s(
         args: Args,
         targets: tuple[ParsedRef, ...],
         actor: Actor,
-    ) -> list[ResourceRef]:
+    ) -> Applied:
         if inner.uuid == project.uuid:
             applying.set()
             assert go.wait(10)

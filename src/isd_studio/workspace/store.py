@@ -1224,6 +1224,11 @@ class StateChange:
         self.changed = False
         """Whether any row changed; the counter ``state_rev`` rises only then."""
 
+    def count(self) -> None:
+        """Have ``state_rev`` rise though no row changes, where the counter is not to tell
+        whether one did (ADR 0012, point 2)."""
+        self.changed = True
+
     def keys(self) -> list[str]:
         return [
             row[0] for row in self._db.execute("SELECT key FROM state ORDER BY key")

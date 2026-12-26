@@ -230,7 +230,10 @@ export type OpenTab = {
 	viewer: string;
 	/** Who opened it, when it was not the person. */
 	opened_by?: Actor | null;
-	/** For a tab another actor opened: whether it has been in front of its group. */
+	/**
+	 * For a tab another actor opened: whether it has been in front of its group. Null for
+	 * a session that may not see the person's view.
+	 */
 	visited?: boolean | null;
 };
 
@@ -349,6 +352,11 @@ export type Result = {
 	approval_id?: string | null;
 	/** True when this is the stored result of a command ID the service already knew. */
 	replayed?: boolean;
+	/**
+	 * For a command that only sets the view, what it did (ADR 0003, section 5); null for
+	 * any other command.
+	 */
+	effect?: "opened" | "closed" | (string & Record<never, never>) | null;
 };
 
 /**

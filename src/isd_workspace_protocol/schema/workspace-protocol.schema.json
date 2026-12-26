@@ -893,7 +893,7 @@
             }
           ],
           "default": null,
-          "description": "For a tab another actor opened: whether it has been in front of its group."
+          "description": "For a tab another actor opened: whether it has been in front of its group. Null for\na session that may not see the person's view."
         }
       },
       "required": [
@@ -1309,6 +1309,25 @@
           "default": false,
           "description": "True when this is the stored result of a command ID the service already knew.",
           "type": "boolean"
+        },
+        "effect": {
+          "anyOf": [
+            {
+              "enum": [
+                "opened",
+                "closed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a command that only sets the view, what it did (ADR 0003, section 5); null for\nany other command."
         }
       },
       "required": [

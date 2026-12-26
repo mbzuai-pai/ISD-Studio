@@ -366,6 +366,14 @@ SENTENCES: Final[dict[str, str]] = {
     "about, so it was not done. Nothing was changed. Ask again if you still want it.",
     "person_denied": "The person did not approve this, so it was not done. Nothing was "
     "changed.",
+    "one_target": "This takes one reference. Nothing was changed.",
+    "viewer_unknown": "Studio has no viewer of that name. Nothing was changed.",
+    "tab_not_open": "No tab of that is open. Nothing was changed.",
+    "tab_not_yours": "You have no tab of that to close. Nothing was changed.",
+    "tabs_not_looked_at": "{count} tabs you opened have not been looked at; close one "
+    "first. Nothing was changed.",
+    "tabs_not_closed": "{count} tabs you opened are not closed, and the limit is {cap}; "
+    "close some first. Nothing was changed.",
 }
 
 TO_ALLOW: Final[dict[str, str | None]] = {

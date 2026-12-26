@@ -1,10 +1,12 @@
 """What a client sees of a project's workspace state (ADR 0003, section 5; ADR 0006,
 section 4).
 
-The person, ``local`` and the service see all of it. An agent session sees the tabs it
-opened itself and the marks; the person's focus, tabs and selection only with the
-``workspace.view`` grant; and never a tab that another actor opened and the person has not
-visited. Every answer that gives a client the state passes it through :func:`visible`.
+The person, ``local`` and the service see all of it but the hidden entries, which are sent
+to their opener alone. An agent session sees the tabs it opened itself and the marks; and
+with the ``workspace.view`` grant the person's focus, selection and tabs, which are those
+the person has an entry for. Without the grant it is also not told which of its own tabs the
+person has looked at, nor anything of Follow (ADR 0012, point 5). Every answer that gives a
+client the state passes it through :func:`visible`.
 """
 
 from typing import Any
@@ -37,16 +39,24 @@ def visible(state: WorkspaceState, actor: Actor, sees_view: bool) -> WorkspaceSt
     """``state`` as ``actor`` may see it; ``sees_view``: whether an agent session holds
     ``workspace.view`` now. An actor of a kind that is not known sees what a session does."""
     if actor.kind in _SEE_ALL:
-        return state
+        return state.model_copy(
+            update={"open": [t for t in state.open if not t.hidden]}
+        )
     tabs = [
         tab
         for tab in state.open
         if _opened_by(tab, actor) or (sees_view and _is_the_persons(tab))
     ]
-    hidden: dict[str, Any] = {"open": tabs}
-    if not sees_view:
-        hidden.update(focus=None, selection=None)
-    return state.model_copy(update=hidden)
+    if sees_view:
+        return state.model_copy(update={"open": tabs})
+    held_back: dict[str, Any] = {
+        "open": [tab.model_copy(update={"visited": None}) for tab in tabs],
+        "focus": None,
+        "selection": None,
+        "follow_agent": None,
+        "follow_paused": False,
+    }
+    return state.model_copy(update=held_back)
 
 
 def _opened_by(tab: OpenTab, actor: Actor) -> bool:
@@ -58,6 +68,6 @@ def _opened_by(tab: OpenTab, actor: Actor) -> bool:
 
 
 def _is_the_persons(tab: OpenTab) -> bool:
-    """The person opened it, or has had it in front since another actor did."""
+    """The person's own entry: what they opened or brought to the front."""
     by = tab.opened_by
-    return by is None or by.kind == "person" or tab.visited is True
+    return by is None or by.kind == "person"

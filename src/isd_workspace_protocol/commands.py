@@ -25,6 +25,7 @@ __all__ = [
     "CommandError",
     "ErrorCode",
     "Result",
+    "ResultEffect",
     "ResultStatus",
     "Target",
 ]
@@ -44,6 +45,10 @@ ErrorCode = Literal[
 
 ResultStatus = Literal["applied", "rejected", "pending_approval"]
 """The statuses of protocol 1. A reader accepts any string (see ``Result``)."""
+
+ResultEffect = Literal["opened", "closed"]
+"""What a command that only sets the view can have done. A reader accepts any string (see
+``Result``)."""
 
 ERROR_HTTP_STATUS: Final[dict[str, int | None]] = {
     "invalid": 422,
@@ -134,6 +139,9 @@ class Result(ProtocolModel):
     """The approval to follow, when the status is ``pending_approval``."""
     replayed: bool = False
     """True when this is the stored result of a command ID the service already knew."""
+    effect: ResultEffect | str | None = None
+    """For a command that only sets the view, what it did (ADR 0003, section 5); null for
+    any other command."""
 
     @model_validator(mode="after")
     def _a_rejection_has_an_error(self) -> "Result":

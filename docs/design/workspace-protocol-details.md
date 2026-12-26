@@ -172,20 +172,22 @@ Every v1 write route becomes a command with a revision, a stream event and `auth
 
 ## Viewers (section 6; D04)
 
-| Detected by | Viewer | Rendering rule |
-|---|---|---|
-| `.py`, `.R`, `.js` | code editor | edits go through `artifacts.update` |
-| `.csv`, `.tsv`, `.parquet` | data table | paged through the service; read in a subprocess with limits |
-| `.md` | research document | no raw HTML and no remote images; `isd://` links become chips |
-| `.png`, `.svg`, `.pdf` | figure viewer | SVG as an image, never inline in the page; PDF with scripting off |
-| `.vl.json`, `.vg.json`, `.plotly.json`, or a JSON `$schema` | interactive plot | Studio's renderer, data from the file only; no `url` data |
-| `.fa`, `.fasta`, `.fna` | sequence viewer | |
-| `.pdb`, `.mmcif`, and `.cif` with an `_atom_site` loop | 3D structure viewer | selected by `residue`; view state kept with exported figures |
-| `.dbn`, `.ct`, `.bpseq` | 2D structure viewer | selected by `region` and `pair`; view state kept with exported figures |
-| `.npy`, `.npz`, `.safetensors` | numerical inspector | header, shape, dtype and statistics only, in a subprocess with memory and time limits; never unpickled |
-| `.html` | sandboxed custom view | a frame from a separate custom-protocol origin with its own CSP (`default-src 'none'`, inline scripts only, `connect-src 'none'`), `sandbox="allow-scripts"` only, no Tauri IPC or network |
-| `.ipynb` | notebook viewer (P1) | outputs rendered as the types above |
-| anything else | file details | |
+| Detected by | Viewer | Name | Rendering rule |
+|---|---|---|---|
+| `.py`, `.R`, `.js` | code editor | `code` | edits go through `artifacts.update` |
+| `.csv`, `.tsv`, `.parquet` | data table | `table` | paged through the service; read in a subprocess with limits |
+| `.md` | research document | `document` | no raw HTML and no remote images; `isd://` links become chips |
+| `.png`, `.svg`, `.pdf` | figure viewer | `figure` | SVG as an image, never inline in the page; PDF with scripting off |
+| `.vl.json`, `.vg.json`, `.plotly.json`, or a JSON `$schema` | interactive plot | `plot` | Studio's renderer, data from the file only; no `url` data |
+| `.fa`, `.fasta`, `.fna` | sequence viewer | `sequence` | |
+| `.pdb`, `.mmcif`, and `.cif` with an `_atom_site` loop | 3D structure viewer | `structure-3d` | selected by `residue`; view state kept with exported figures |
+| `.dbn`, `.ct`, `.bpseq` | 2D structure viewer | `structure-2d` | selected by `region` and `pair`; view state kept with exported figures |
+| `.npy`, `.npz`, `.safetensors` | numerical inspector | `numbers` | header, shape, dtype and statistics only, in a subprocess with memory and time limits; never unpickled |
+| `.html` | sandboxed custom view | `page` | a frame from a separate custom-protocol origin with its own CSP (`default-src 'none'`, inline scripts only, `connect-src 'none'`), `sandbox="allow-scripts"` only, no Tauri IPC or network |
+| `.ipynb` | notebook viewer (P1) | `notebook` | outputs rendered as the types above |
+| anything else | file details | `details` | |
+
+The name is the `viewer` of a tab and the one that `workspace.open` takes. It also takes `default`, the one that the window picks by the rules above.
 
 ## MCP tools (section 9; C03)
 

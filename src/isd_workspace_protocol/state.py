@@ -3,6 +3,7 @@
 from typing import Any, Literal, get_args
 
 from pydantic import Field, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from isd_workspace_protocol.base import Lineage, ProtocolModel, Ulid
 from isd_workspace_protocol.refs import RefError, ResourceRef, parse_ref
@@ -53,7 +54,11 @@ class OpenTab(ProtocolModel):
     opened_by: Actor | None = None
     """Who opened it, when it was not the person."""
     visited: bool | None = None
-    """For a tab another actor opened: whether it has been in front of its group."""
+    """For a tab another actor opened: whether it has been in front of its group. Null for
+    a session that may not see the person's view."""
+    hidden: SkipJsonSchema[bool] = Field(default=False, exclude=True)
+    """The service's own, never sent: the person closed this tab, which only its opener is
+    still sent (ADR 0012, point 3)."""
 
 
 class SelectionShape(ProtocolModel):

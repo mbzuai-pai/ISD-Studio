@@ -62,6 +62,7 @@ from isd_workspace_protocol.state import Actor
 __all__ = [
     "Affected",
     "Allowed",
+    "Applied",
     "Asked",
     "Commands",
     "Denied",
@@ -198,15 +199,22 @@ class Operation:
 
 
 @dataclass(frozen=True)
+class Applied:
+    """What a command that only sets the view did."""
+
+    refs: list[ResourceRef]
+    effect: str | None = None
+    """As :attr:`~isd_workspace_protocol.commands.Result.effect`."""
+
+
+@dataclass(frozen=True)
 class ViewOperation:
     """An operation that only sets the view: ``workspace.open`` and its like."""
 
     args: type[RequestModel]
-    apply: Callable[
-        [StateChange, Project, Any, tuple[ParsedRef, ...], Actor], list[ResourceRef]
-    ]
-    """Set it as the actor may, and return the references it was about. It may raise
-    :class:`Refused`, and then nothing of it is kept."""
+    apply: Callable[[StateChange, Project, Any, tuple[ParsedRef, ...], Actor], Applied]
+    """Set it as the actor may, and say what it did. It may raise :class:`Refused`, and
+    then nothing of it is kept."""
 
 
 class _Remembered:
@@ -347,13 +355,14 @@ class Commands:
                     )
                     if not isinstance(decision, Allowed):  # nothing here waits
                         raise Refused("denied", _denial(decision.reason))
-                    refs = operation.apply(change, project, args, targets, actor)
+                    done = operation.apply(change, project, args, targets, actor)
                 result = Result(
                     command=command.id,
                     status="applied",
                     rev=None,
-                    refs=refs,
+                    refs=done.refs,
                     error=None,
+                    effect=done.effect,
                 )
                 reply = Reply(result, 200)
             except Refused as refused:
