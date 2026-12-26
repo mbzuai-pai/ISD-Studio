@@ -37,6 +37,7 @@ from isd_studio.paths import data_directory
 from isd_studio.policy import v1 as policy_v1
 from isd_studio.providers import models_api, resources, riboloop
 from isd_studio.service_end import Ending
+from isd_studio.workspace.feed import ChangeFeed
 from isd_studio.workspace_api import router as workspace_router
 from isd_workspace_protocol import Actor
 
@@ -135,6 +136,7 @@ app = FastAPI(
     dependencies=[policy_v1.GATE],
 )
 app.state.credentials = Calls(credential_store.NoStore())  # until serve() opens one
+app.state.changes = ChangeFeed()  # server() makes one for each run
 app.include_router(credentials_api.router)
 app.include_router(jobs_api.router)
 app.include_router(atlas_api.router)
@@ -268,9 +270,19 @@ def predict_rna(body: PredictionInput) -> dict[str, JsonValue]:
     }
 
 
+class _Server(uvicorn.Server):
+    """uvicorn waits for the requests under way before it ends the application, so a
+    client that waits for a change is answered first."""
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        app.state.changes.close()
+        await super().shutdown(sockets)
+
+
 def server(**options: Any) -> uvicorn.Server:
+    app.state.changes = ChangeFeed()  # the one of an earlier run has ended its waits
     config = uvicorn.Config(app, loop="asyncio", http="h11", ws="none", **options)
-    return uvicorn.Server(config)
+    return _Server(config)
 
 
 class StartError(RuntimeError):
