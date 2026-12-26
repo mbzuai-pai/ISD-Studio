@@ -1,0 +1,432 @@
+"""Apply a command to a project: the one way in (ADR 0003, section 3; ADR 0006, section 4).
+
+:meth:`Commands.execute` takes a validated ``Command``, the actor that the credential says
+and whether the caller can wait for the person. It checks the targets' versions, asks the
+permission gate and applies the operation in one transaction with the stored result, so that
+a retry of the same command ID changes nothing and asks nobody a second time.
+
+A rejection and a question to the person are stored too. What is not stored is a refusal
+that says nothing about the command: another service owns the project, or it cannot be
+written now.
+
+The gate and the operations are given to :class:`Commands`. Its routes are in
+``isd_studio/commands_api.py``, which the released app does not include yet.
+"""
+
+import hashlib
+import json
+import sqlite3
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass
+from typing import Any, Final
+
+from pydantic import ValidationError
+
+from isd_studio.workspace.ids import new_ulid
+from isd_studio.workspace.projects import Project
+from isd_studio.workspace.store import (
+    CommandExists,
+    Maker,
+    StoreReadOnly,
+    Transaction,
+)
+from isd_studio.workspace.words import SENTENCES, say
+from isd_workspace_protocol.base import RequestModel
+from isd_workspace_protocol.commands import (
+    ERROR_HTTP_STATUS,
+    Command,
+    CommandError,
+    Result,
+)
+from isd_workspace_protocol.refs import ParsedRef, ResourceRef, parse_ref
+from isd_workspace_protocol.state import Actor
+
+__all__ = [
+    "Affected",
+    "Allowed",
+    "Asked",
+    "Commands",
+    "Denied",
+    "Found",
+    "Gate",
+    "Operation",
+    "Plan",
+    "Question",
+    "Refused",
+    "Reply",
+    "rejection",
+]
+
+_PENDING: Final = "pending_approval"
+
+
+@dataclass(frozen=True)
+class Reply:
+    result: Result
+    status: int
+    """The HTTP status that goes with the result."""
+    request: dict[str, Any] | None = None
+    """What the person was asked to decide, kept with a command that had to ask."""
+
+
+@dataclass(frozen=True)
+class Found:
+    """A target as the project holds it now."""
+
+    version: str
+    """What a pin of it names now."""
+    made_by: Maker | None
+    """Who made that version; None is "not known"."""
+    label: str | None = None
+    label_set_by: Maker | None = None
+    """Who set ``label``; None is "not known" when there is a label."""
+
+
+@dataclass(frozen=True)
+class Affected:
+    """A target of a command, with who made what is current."""
+
+    uri: str
+    made_by: Maker | None
+    label: str | None
+    label_set_by: Maker | None
+
+
+@dataclass(frozen=True)
+class Question:
+    """What the permission gate is asked. Nothing in it is a caller's word."""
+
+    actor: Actor
+    operation: str
+    project: str
+    targets: tuple[Affected, ...]
+    can_wait: bool
+
+
+@dataclass(frozen=True)
+class Allowed:
+    pass
+
+
+@dataclass(frozen=True)
+class Denied:
+    reason: str
+
+
+@dataclass(frozen=True)
+class Asked:
+    """The person is to decide."""
+
+    reason: str
+    grant: str | None = None
+    """What would allow it without asking, in words that can follow "To allow it, ". None
+    where nothing would, as for a person's label: only the person can then do it."""
+
+
+Gate = Callable[[Question], Allowed | Denied | Asked]
+
+
+class Refused(Exception):
+    """An operation or a check stops the command; nothing of it is kept.
+
+    ``code`` is one of the protocol's error codes.
+    """
+
+    def __init__(
+        self, code: str, message: str, current: dict[str, Any] | None = None
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.current = current
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What a command would change, worked out before anyone is asked."""
+
+    words: str
+    """As the person reads it, such as "Change the label of dataset 7 from 'Main' to
+    'Baseline'."."""
+    replaces: dict[str, Any]
+    """What is there now and would be replaced, as ``words`` shows it. Whoever decides the
+    question later refuses when a fresh check finds something else: a dataset's pin, for
+    one, does not move when its label does."""
+
+
+@dataclass(frozen=True)
+class Operation:
+    args: type[RequestModel]
+    find: Callable[[Transaction, ParsedRef], Found | None]
+    """The target as it is now, or None when the project has no such thing."""
+    check: Callable[
+        [Transaction, Any, tuple[ParsedRef, ...], tuple[Affected, ...]], Plan | None
+    ]
+    """Raise :class:`Refused` for a command that cannot succeed, before the gate is asked.
+    None where the project already is as the command would leave it: nobody is then asked,
+    though the gate may still deny it."""
+    apply: Callable[
+        [Transaction, Project, Any, tuple[ParsedRef, ...]], list[ResourceRef]
+    ]
+    """Do it, list what changed with :meth:`Transaction.changed` and return the references,
+    pinned. It may raise :class:`Refused`."""
+    creates: bool = False
+
+
+class _Ask(Exception):
+    def __init__(self, asked: Asked, plan: Plan, args: RequestModel) -> None:
+        super().__init__(asked.reason)
+        self.asked = asked
+        self.plan = plan
+        self.args_asked = args
+
+
+class Commands:
+    """The commands of one service."""
+
+    def __init__(self, gate: Gate, operations: Mapping[str, Operation]) -> None:
+        self._gate = gate
+        self._operations = operations
+        self._service = new_ulid()  # a question asked before a restart is void
+
+    def execute(
+        self, project: Project, command: Command, actor: Actor, *, can_wait: bool
+    ) -> Reply:
+        digest = _digest(command)
+        try:
+            replay = self._replay(project, command.id, digest)
+            if replay is not None:
+                return replay
+            operation = self._operations.get(command.op)
+            if operation is None:
+                message = say("operation_unknown", operation=command.op)
+                raise Refused("invalid", message)
+            try:
+                args = operation.args.model_validate(command.args)
+            except ValidationError as exc:
+                message = say("arguments_invalid", operation=command.op)
+                raise Refused("invalid", message) from exc
+            targets = _targets(project, command)
+            return self._apply(
+                project, command, digest, operation, args, targets, actor, can_wait
+            )
+        except Refused as refused:
+            return self._reject(project, command, digest, refused)
+        except _Ask as ask:
+            return self._wait(project, command, digest, actor, ask)
+        except CommandExists:  # sent twice at once: the other one was first
+            replay = self._replay(project, command.id, digest)
+            assert replay is not None
+            return replay
+        except StoreReadOnly:
+            return _not_now(project, command.id)
+
+    def status(self, project: Project, command_id: str) -> Reply | None:
+        """The stored result of a command, or None for an ID the project does not have."""
+        return self._replay(project, command_id, None)
+
+    def _apply(
+        self,
+        project: Project,
+        command: Command,
+        digest: str,
+        operation: Operation,
+        args: RequestModel,
+        targets: tuple[ParsedRef, ...],
+        actor: Actor,
+        can_wait: bool,
+    ) -> Reply:
+        status = 201 if operation.creates else 200
+        who = actor.model_dump(exclude_none=True)
+        with project.store.transaction(who, command.op, command=command.id) as tx:
+            affected = _affected(tx, operation, command, targets)
+            plan = operation.check(tx, args, targets, affected)
+            decision = self._gate(
+                Question(actor, command.op, project.uuid, affected, can_wait)
+            )
+            if isinstance(decision, Denied):
+                raise Refused("denied", _denial(decision.reason))
+            if isinstance(decision, Asked) and plan is not None:
+                if can_wait:
+                    raise _Ask(decision, plan, args)
+                if decision.grant is None:
+                    raise Refused("denied", say("needs_the_person_only"))
+                message = say("needs_the_person", grant=decision.grant)
+                raise Refused("denied", message)
+            refs = operation.apply(tx, project, args, targets)
+            result = Result(
+                command=command.id, status="applied", rev=None, refs=refs, error=None
+            )
+            tx.save_command(command.id, digest, "applied", _stored(result, status))
+        assert tx.revision is not None
+        return Reply(result.model_copy(update={"rev": tx.revision.rev}), status)
+
+    def _replay(
+        self, project: Project, command_id: str, digest: str | None
+    ) -> Reply | None:
+        stored = project.store.command(command_id)
+        if stored is None:
+            return None
+        if digest is not None and stored.digest != digest:
+            return rejection(command_id, Refused("invalid", say("command_id_reused")))
+        if stored.status == _PENDING and stored.result["service"] != self._service:
+            self._expire(project, command_id, stored.result)
+            stored = project.store.command(command_id)
+            assert stored is not None
+        result = Result.model_validate(
+            {**stored.result["result"], "rev": stored.rev, "replayed": True}
+        )
+        return Reply(result, stored.result["http"], stored.result.get("request"))
+
+    def _expire(
+        self, project: Project, command_id: str, stored: dict[str, Any]
+    ) -> None:
+        """A question that was asked by a service that has since stopped."""
+        if project.why_read_only() is not None:
+            return  # the owner says it; a reader shows the question as it was stored
+        expired = _rejected(command_id, Refused("expired", say("question_expired")))
+        record = {**stored, "result": _stored(expired, 0)["result"]}
+        # Refused by the store when another request has expired it since it was read.
+        with suppress(sqlite3.IntegrityError):
+            project.store.decide_command(command_id, "rejected", record)
+
+    def _reject(
+        self, project: Project, command: Command, digest: str, refused: Refused
+    ) -> Reply:
+        result = _rejected(command.id, refused)
+        status = _status(refused.code)
+        return self._record(project, command, digest, "rejected", result, status, {})
+
+    def _wait(
+        self,
+        project: Project,
+        command: Command,
+        digest: str,
+        actor: Actor,
+        ask: _Ask,
+    ) -> Reply:
+        result = Result(
+            command=command.id,
+            status=_PENDING,
+            rev=None,
+            refs=[],
+            error=None,
+            approval_id=new_ulid(),
+        )
+        request = {  # what the person needs to decide, and what would then be applied
+            "operation": command.op,
+            "words": ask.plan.words,
+            "replaces": ask.plan.replaces,
+            "args": ask.args_asked.model_dump(mode="json"),
+            "targets": [target.uri for target in command.targets],
+            "actor": actor.model_dump(exclude_none=True),
+            "reason": ask.asked.reason,
+            "grant": ask.asked.grant,
+        }
+        extra = {"request": request, "service": self._service}
+        return self._record(project, command, digest, _PENDING, result, 202, extra)
+
+    def _record(
+        self,
+        project: Project,
+        command: Command,
+        digest: str,
+        state: str,
+        result: Result,
+        status: int,
+        extra: dict[str, Any],
+    ) -> Reply:
+        record = {**_stored(result, status), **extra}
+        try:
+            project.store.record_command(command.id, digest, state, record)
+        except CommandExists:
+            replay = self._replay(project, command.id, digest)
+            assert replay is not None
+            return replay
+        except StoreReadOnly:
+            return _not_now(project, command.id)
+        return Reply(result, status)
+
+
+def _digest(command: Command) -> str:
+    """Of the body, so that the order of its keys and its spacing do not matter."""
+    body = json.dumps(
+        command.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(body.encode("ascii")).hexdigest()
+
+
+def _targets(project: Project, command: Command) -> tuple[ParsedRef, ...]:
+    """The targets taken apart: each pinned, and each this project's."""
+    targets = tuple(parse_ref(target.uri) for target in command.targets)
+    for ref in targets:
+        if ref.project != project.uuid:
+            message = say("target_missing", name=project.entry.name)
+            raise Refused("not_found", message)
+        if ref.version is None:
+            raise Refused("invalid", say("target_unpinned"))
+    return targets
+
+
+def _affected(
+    tx: Transaction,
+    operation: Operation,
+    command: Command,
+    targets: tuple[ParsedRef, ...],
+) -> tuple[Affected, ...]:
+    """The targets as they are inside this transaction, so that nothing can change them
+    between the check, the question to the gate and the write."""
+    affected = []
+    current: dict[str, Any] = {}
+    for target, ref in zip(command.targets, targets, strict=True):
+        found = operation.find(tx, ref)
+        if found is None:
+            raise Refused("not_found", say("target_not_there"))
+        if found.version != ref.version:
+            current[target.uri] = found.version
+        affected.append(
+            Affected(target.uri, found.made_by, found.label, found.label_set_by)
+        )
+    if current:
+        raise Refused("stale", say("target_stale"), current)
+    return tuple(affected)
+
+
+def _denial(reason: str) -> str:
+    """Why the gate said no, with what to do where there is a sentence for its reason."""
+    code = f"denied_{reason}"
+    return say(code if code in SENTENCES else "denied")
+
+
+def rejection(command_id: str, refused: Refused) -> Reply:
+    """The answer to a command that was not applied; nothing is stored."""
+    return Reply(_rejected(command_id, refused), _status(refused.code))
+
+
+def _rejected(command_id: str, refused: Refused) -> Result:
+    error = CommandError(
+        code=refused.code, message=refused.message, current=refused.current
+    )
+    return Result(command=command_id, status="rejected", rev=None, refs=[], error=error)
+
+
+def _status(code: str) -> int:
+    status = ERROR_HTTP_STATUS[code]
+    assert status is not None
+    return status
+
+
+def _stored(result: Result, status: int) -> dict[str, Any]:
+    """What the store keeps of a result. The revision is in a column of its own."""
+    kept = result.model_dump(mode="json", exclude={"rev", "replayed"})
+    return {"result": kept, "http": status}
+
+
+def _not_now(project: Project, command_id: str) -> Reply:
+    """This service cannot write the project, which says nothing about the command."""
+    notice = project.why_read_only()
+    reason = project.read_only_reason
+    error = "not_owner" if reason == "not_owner" else "unavailable"
+    message = say("closed", name=project.entry.name) if notice is None else str(notice)
+    return rejection(command_id, Refused(error, message))

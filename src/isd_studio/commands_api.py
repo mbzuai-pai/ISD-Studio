@@ -1,0 +1,94 @@
+"""The two command routes (ADR 0003, section 3): send a command, and read what came of one.
+
+The released app does not include them yet: #173 gives the project store its first caller,
+and who sends a command is read from the credential by F02's dependency, which
+:func:`command_router` is given.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
+
+from isd_studio.workspace.commands import Commands, Refused, Reply, rejection
+from isd_studio.workspace.migrate import MigrationError
+from isd_studio.workspace.projects import Project, ProjectError, Projects
+from isd_studio.workspace.registry import RegistryBusy, RegistryError, UnknownProject
+from isd_studio.workspace.store import StoreReadOnly
+from isd_studio.workspace.words import say
+from isd_workspace_protocol.commands import ERROR_HTTP_STATUS, Command
+from isd_workspace_protocol.state import Actor
+
+__all__ = ["Caller", "command_router"]
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who sends a command, as the credential says, and whether they can wait for the
+    person: an external session and a headless service cannot (ADR 0006, section 4)."""
+
+    actor: Actor
+    can_wait: bool
+
+
+def command_router(
+    commands: Commands, projects: Projects, caller: Callable[..., Caller]
+) -> APIRouter:
+    router = APIRouter(prefix="/workspace/projects/{project}/commands")
+    Sender = Annotated[Caller, Depends(caller)]
+
+    @router.post("")
+    def send(project: str, command: Command, sender: Sender) -> JSONResponse:
+        try:
+            # A write: a project of version 1.0 is migrated by its first one.
+            found = _project(projects, project, projects.use)
+        except Refused as refused:
+            return _answer(rejection(command.id, refused))
+        return _answer(
+            commands.execute(found, command, sender.actor, can_wait=sender.can_wait)
+        )
+
+    @router.get("/{command_id}")
+    def read(project: str, command_id: str, sender: Sender) -> JSONResponse:
+        """200 whatever came of the command: the body says it."""
+        try:
+            found = _project(projects, project, projects.get)
+        except Refused as refused:
+            status = ERROR_HTTP_STATUS[refused.code]
+            raise HTTPException(status or 503, refused.message) from refused
+        try:
+            reply = commands.status(found, command_id)
+        except StoreReadOnly as exc:  # closed under this request
+            raise HTTPException(503, str(exc)) from exc
+        if reply is None:
+            raise HTTPException(404, say("command_unknown"))
+        body = reply.result.model_dump(mode="json")
+        if reply.request is not None:  # what the person needs to decide
+            body["request"] = reply.request
+        return JSONResponse(body)
+
+    return router
+
+
+def _project(projects: Projects, name: str, open_: Callable[[int], Project]) -> Project:
+    """The project that the path names by its integer or its UUID."""
+    try:
+        if name.isascii() and name.isdecimal() and len(name) <= 18:  # SQLite's
+            return open_(int(name))
+        entry = projects.registry.by_uuid(name)
+        if entry is None:
+            raise Refused("not_found", say("project_unknown"))
+        return open_(entry.project_id)
+    except UnknownProject as exc:
+        raise Refused("not_found", str(exc)) from exc
+    except ProjectError as exc:
+        code = "not_found" if exc.code == "project_missing" else "unavailable"
+        raise Refused(code, str(exc)) from exc
+    except (MigrationError, RegistryBusy, RegistryError) as exc:
+        raise Refused("unavailable", str(exc)) from exc
+
+
+def _answer(reply: Reply) -> JSONResponse:
+    return JSONResponse(reply.result.model_dump(mode="json"), status_code=reply.status)

@@ -315,6 +315,45 @@ SENTENCES: Final[dict[str, str]] = {
     "there. Studio will not move it for you.",
     "network": "This folder is on a network drive. Open this project on one computer at a "
     "time: two at once can lose work.",
+    # A command, answered to the window and to an agent
+    "command_id_reused": "Another request has already used this command ID. Nothing was "
+    "changed. Send this request with a new ID.",
+    "operation_unknown": "Studio has no operation called {operation}. Nothing was changed.",
+    "arguments_invalid": "These are not the arguments that {operation} takes. Nothing was "
+    "changed.",
+    "target_unpinned": "The request does not say which version it read, so Studio cannot tell "
+    "whether anything changed since. Read it again and send the version you got. Nothing was "
+    "changed.",
+    "target_missing": "The request names something that is not in '{name}'. Nothing was "
+    "changed.",
+    "target_not_there": "The project has nothing that the request names. Nothing was "
+    "changed.",
+    "target_stale": "It has changed since you read it. Nothing was changed. Read it again, "
+    "then try again.",
+    "denied": "The permission settings do not allow this. Nothing was changed.",
+    "needs_the_person": "This needs the person's approval, and there is no way to ask for it "
+    "here. To allow it, {grant}. Nothing was changed.",
+    "needs_the_person_only": "Only the person can do this, in Studio. Nothing was changed.",
+    "denied_session_read_only": "This session may only read. Nothing was changed. To let it "
+    "make changes, give the session another permission setting.",
+    "denied_session_closed": "This session has ended. Nothing was changed. Start a new "
+    "session.",
+    "denied_not_for_agents": "An agent cannot do this. Nothing was changed.",
+    "denied_person_only": "Only the person can do this, in Studio. Nothing was changed.",
+    "label_new": "Label {thing} '{label}'.",
+    "label_change": "Change the label of {thing} from '{was}' to '{label}'.",
+    "label_removal": "Remove the label '{was}' from {thing}.",
+    "project_unknown": "Studio has no such project in its list. Nothing was changed.",
+    "command_unknown": "This project has no command with that ID.",
+    "label_invalid": "That cannot be a label. A label is at most 100 characters on one "
+    "line, does not start or end with a space or start with @, and is not a name such as "
+    "Dataset-7, which Studio gives itself. Nothing was changed.",
+    "label_taken": "'{label}' already labels something else in this project. Nothing was "
+    "changed. Choose another label, or remove it there first.",
+    "cannot_label": "Only a dataset, an experiment or an artifact can be labelled so far. "
+    "Nothing was changed.",
+    "question_expired": "Studio was restarted before this was approved, so it was not done. "
+    "Nothing was changed. Ask again if you still want it.",
 }
 
 WHY_NOT_ADDED: Final[dict[str, str]] = {
