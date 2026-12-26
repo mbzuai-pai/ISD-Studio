@@ -22,7 +22,7 @@ from test_service_secret import POSIX, bearer, call, free_port, serve_command, s
 
 from isd_agent_bridge.host import MintedToken
 from isd_agent_bridge.interface import SessionSecrets
-from isd_studio import service_secret
+from isd_studio import runtime, service_secret
 from isd_studio.cli.app import app as cli_app
 
 # Routes that fail the way careless ones would: the secret and a token that nobody
@@ -277,6 +277,22 @@ def test_a_field_named_like_a_secret_is_a_secret_type() -> None:
         r.__module__.split(".")[0] for r, _ in records()
     }
     assert "SessionSecrets.session_token" in seen  # the walk does reach the models
+
+
+def test_no_route_takes_a_secret_in_its_address() -> None:
+    """A path and a query string reach the access logs that a server or a proxy
+    writes."""
+    declared = set()
+    for path, methods in runtime.app.openapi()["paths"].items():
+        declared |= set(re.findall(r"{(\w+)", path))
+        for operation in methods.values():
+            declared |= {
+                parameter["name"]
+                for parameter in operation.get("parameters", [])
+                if parameter["in"] in ("path", "query")
+            }
+    assert "project_id" in declared  # the walk does reach the routes
+    assert not [name for name in sorted(declared) if named_like_a_secret(name)]
 
 
 def test_the_modules_the_walk_leaves_out_hold_no_record() -> None:

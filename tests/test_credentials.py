@@ -475,6 +475,25 @@ def test_a_stores_own_text_goes_nowhere(
     assert found([key], shown=shown, log=caplog.text) == []
 
 
+def test_what_a_stores_own_error_came_from_goes_nowhere(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    key = Canary("key")
+
+    class Chained(MemoryStore):
+        def get(self, item: store.Item) -> SecretStr | None:
+            try:  # as a system's store does: its state, from an error with a text
+                raise RuntimeError(f"item ISD Studio:{item} of {key.value}")
+            except RuntimeError as cause:
+                raise StoreError("failed", "5") from cause
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(StoreError) as refused:
+        Calls(Chained()).value(ITEM)
+    assert refused.value.status == Status("failed", "5")
+    shown = "".join(traceback.format_exception(refused.value))
+    assert found([key], shown=shown, log=caplog.text) == []
+
+
 def test_a_store_that_says_why_is_believed() -> None:
     class Refusing(MemoryStore):
         def status(self) -> Status:

@@ -52,7 +52,7 @@ Studio never logs a credential, sends one anywhere but to the process that needs
 
 ### 2. The credential store
 
-The store is one small interface, `isd_studio/credentials/`: `status()`, `get(item)`, `put(item, value)`, `delete(item)` (absent is not an error) and `present()` (names only). An item name is a closed set: `anthropic-api-key`, and `siwc` reserved. Values are `SecretStr` from end to end. There are three implementations: `MemoryStore` for tests, which no environment variable can select; `NoStore`, which reports `unavailable` and keeps `main` working before the platform stores land; and the platform store.
+The store is one small interface, `isd_studio/credentials/`: `status()`, `get(item)`, `put(item, value)`, `delete(item)` (absent is not an error), `present()` (names only) and `since(item)` (when it was saved, which the Settings page shows). An item name is a closed set: `anthropic-api-key`, and `siwc` reserved. Values are `SecretStr` from end to end. There are three implementations: `MemoryStore` for tests, which no environment variable can select; `NoStore`, which reports `unavailable` and keeps `main` working before the platform stores land; and the platform store.
 
 **States.** A person can tell these apart, so these are the states and no more:
 
