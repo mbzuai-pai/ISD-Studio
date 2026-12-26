@@ -536,6 +536,8 @@ class LogPage:
     lineage: str
     rev: int  # the latest, 0 for a log with none
     revisions: list[StoredRevision]
+    state_rev: int
+    state: dict[str, Any] | None  # the state's rows, where they were asked for
 
 
 @dataclass(frozen=True, slots=True)
@@ -1574,9 +1576,17 @@ class ProjectStore:
             ).fetchall()
         return [_revision(row, lineage) for row in rows]
 
-    def log_after(self, after: int, limit: int) -> LogPage:
-        """The log's lineage and latest revision, and up to ``limit`` of the revisions
-        after ``after``, oldest first, in one snapshot."""
+    def log_after(
+        self,
+        after: int,
+        limit: int,
+        *,
+        with_state: bool = False,
+        known_state: int | None = None,
+    ) -> LogPage:
+        """The log's lineage and latest revision, up to ``limit`` of the revisions after
+        ``after``, oldest first, and ``state_rev``, in one snapshot. ``with_state`` reads
+        the state's rows in the same one, unless ``state_rev`` is ``known_state``."""
         with self._snapshot() as db:
             lineage = _lineage(db)
             top = db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0] or 0
@@ -1584,7 +1594,11 @@ class ProjectStore:
                 "SELECT * FROM revisions WHERE rev > ? ORDER BY rev LIMIT ?",
                 (after, limit),
             ).fetchall()
-        return LogPage(lineage, top, [_revision(row, lineage) for row in rows])
+            counter = _state_rev(db)
+            wanted = with_state and counter != known_state
+            state = _state(db) if wanted else None
+        revisions = [_revision(row, lineage) for row in rows]
+        return LogPage(lineage, top, revisions, counter, state)
 
     @property
     def closed(self) -> bool:
@@ -1592,10 +1606,10 @@ class ProjectStore:
         return self._closed
 
     def listen(self, listener: Callable[[], None]) -> Callable[[], None]:
-        """Call ``listener`` after this store commits a revision, takes a new lineage or
-        closes, so that whoever waits can look again. It is called in the thread that made
-        the change and must not block. A commit by another process is not heard. Returns
-        what stops the calls."""
+        """Call ``listener`` after this store commits a revision or a change of its state,
+        takes a new lineage or closes, so that whoever waits can look again. It is called in
+        the thread that made the change and must not block. A commit by another process is
+        not heard. Returns what stops the calls."""
         with self._listeners_lock:
             self._listeners.append(listener)
 
@@ -1628,17 +1642,10 @@ class ProjectStore:
                 lineage = _lineage(db)
                 top = db.execute("SELECT MAX(rev) FROM revisions").fetchone()[0] or 0
                 counter = _state_rev(db)
-                rows = db.execute(
-                    "SELECT key, value FROM state ORDER BY key"
-                ).fetchall()
+                state = _state(db)
             finally:
                 db.execute("COMMIT")
-        return Snapshot(
-            lineage,
-            top,
-            counter,
-            {row["key"]: json.loads(row["value"]) for row in rows},
-        )
+        return Snapshot(lineage, top, counter, state)
 
     def command(self, command_id: str) -> StoredCommand | None:
         with self._reading() as db:
@@ -2016,6 +2023,8 @@ class ProjectStore:
                     "UPDATE meta SET value = CAST(value AS INTEGER) + 1 "
                     "WHERE key = 'state_rev'"
                 )
+        if change.changed:
+            self._tell_listeners()
 
     def decide_command(
         self, command_id: str, status: str, result: dict[str, Any]
@@ -2339,6 +2348,11 @@ def _is_waiting(db: sqlite3.Connection, command_id: str, digest: str) -> bool:
 
 def _lineage(db: sqlite3.Connection) -> str:
     return str(db.execute("SELECT value FROM meta WHERE key = 'lineage'").fetchone()[0])
+
+
+def _state(db: sqlite3.Connection) -> dict[str, Any]:
+    rows = db.execute("SELECT key, value FROM state ORDER BY key").fetchall()
+    return {row["key"]: json.loads(row["value"]) for row in rows}
 
 
 def _state_rev(db: sqlite3.Connection) -> int:
