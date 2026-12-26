@@ -516,6 +516,21 @@ def test_studio_is_the_maker_of_what_it_made(lab: Lab, op: str) -> None:
     assert (info.content_made_by.actor.kind, info.content_made_by.op) == ("studio", op)
 
 
+@pytest.mark.parametrize(
+    "typed", ["@Data\u017fet-1", "@art\u0131fact-1", "@EXPER\u0130MENT-1"]
+)
+def test_a_letter_that_only_folds_to_an_ascii_one_names_nothing(
+    lab: Lab, typed: str
+) -> None:
+    assert matches(lab, typed) == []
+
+
+def test_a_record_that_no_reference_can_name_is_no_candidate(lab: Lab) -> None:
+    text = 'id,sequence\n"r\x00",ACGU\n'
+    lab.content.import_dataset(lab.number, filename="n.csv", text=text)
+    assert matches(lab, "@r\x00") == []
+
+
 def test_a_label_matches_however_its_letters_are_cased(lab: Lab) -> None:
     lab.label(lab.ref("artifact/1", lab.after()), "Figure-É")
     found = [(lab.ref("artifact/1", lab.after(1)), "current")]
