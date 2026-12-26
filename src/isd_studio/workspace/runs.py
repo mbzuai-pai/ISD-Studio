@@ -8,6 +8,9 @@ the project and whether the folder at its path is still the project's, nothing h
 folder above ``runs/``, and nothing is read or written through a link.
 
 Nothing here writes a revision or a command's result; the caller does.
+
+The migration is the one other writer (:func:`write_past_run`): it builds a project that no
+service owns yet.
 """
 
 import json
@@ -40,6 +43,7 @@ __all__ = [
     "RunOver",
     "Runs",
     "UnknownRun",
+    "write_past_run",
 ]
 
 LOG_NAMES: Final = ("stdout.txt", "stderr.txt")
@@ -319,6 +323,25 @@ class Runs:
         return RunError("run_damaged", name=self.project.entry.name, run_id=run_id)
 
 
+def write_past_run(isd: Path, record: Run, result: str | None) -> None:
+    """Write a run that is over into ``isd``, the ``.isd/`` of a project being built.
+
+    The migration's way in: no service owns that folder, so nothing is asked, and the
+    caller flushes the whole tree before the folder gets its name. What version 1.0 stored
+    is kept as it was stored: the text of its result, and a NaN in its parameters, which a
+    new run may not have.
+    """
+    folder = isd / "runs" / record.id
+    folder.mkdir(parents=True)
+    record = record.model_copy(
+        update={"result": None if result is None else "result.json"}
+    )
+    if result is not None:
+        (folder / "result.json").write_text(result, encoding="utf-8", newline="\n")
+    text = _text(record.model_dump(), allow_nan=True)
+    (folder / "run.json").write_text(text, encoding="utf-8", newline="\n")
+
+
 def _is_folder(path: Path) -> bool:
     try:
         status = path.lstat()
@@ -345,8 +368,8 @@ def _pinned(pins: Sequence[_P]) -> list[_P]:
     return list(pins)
 
 
-def _text(value: object) -> str:
-    return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+def _text(value: object, *, allow_nan: bool = False) -> str:
+    return json.dumps(value, indent=2, ensure_ascii=False, allow_nan=allow_nan) + "\n"
 
 
 def _now() -> str:

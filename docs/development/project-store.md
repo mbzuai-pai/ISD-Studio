@@ -16,7 +16,7 @@
 | `store.py` | The project store, `.isd/studio.sqlite3`. |
 | `hazard.py` | Recognising cloud-synced and network folders. |
 | `projects.py` | `Projects`, what a service holds for one data directory: `open`, `create`, `get`, `use`, `locate`, `forget`, `rename`, and the folder identity rules. |
-| `runs.py` | `Runs`, the run records in `.isd/runs/`: the record, its result and its logs, written by the owner alone. Nothing calls it yet. |
+| `runs.py` | `Runs`, the run records in `.isd/runs/`: the record, its result and its logs, written by the owner alone. The migration writes version 1.0's jobs as past runs; nothing else calls it yet. |
 | `words.py` | Every sentence a person is told about a project folder, each with a code. |
 | `ids.py` | ULIDs, for runs and commands. |
 | `legacy.py` | `LegacyReader`: version 1.0's tables and queue, read and never written. |

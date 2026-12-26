@@ -10,6 +10,7 @@ import errno
 import hashlib
 import http.server
 import json
+import math
 import os
 import shutil
 import socket
@@ -62,6 +63,7 @@ from isd_studio.workspace.registry import (
     UnknownProject,
     is_studio_database,
 )
+from isd_studio.workspace.runs import Runs
 from isd_studio.workspace.store import Aspect, ProjectStore, StoreError, peek
 from isd_workspace_protocol import Revision, parse_ref
 
@@ -256,6 +258,30 @@ def test_every_job_of_the_project_gets_a_run_and_other_jobs_none(
         "error": "Runtime stopped before completion"
     }
     assert all(d["actor"] == {"kind": "unknown"} for d in documents)
+
+
+def test_a_moved_jobs_run_is_read_as_any_run_is(v1: V1Data, parent: Path) -> None:
+    """A NaN that version 1.0 stored is carried, though a new run may not have one."""
+    with closing(sqlite3.connect(v1.jobs_db)) as db, db:
+        db.execute(
+            "UPDATE jobs SET parameters = ?, result = ? WHERE id = 1",
+            ('{"rate": NaN}', '{"loss": NaN}'),
+        )
+    folder = migrate(v1, parent).entry.folder
+    projects = Projects(v1.data_dir)
+    try:
+        runs = Runs(projects.get(v1.ids["alpha"]))
+        first, second, third = runs.ids()
+        assert [runs.read(run).job for run in (first, second, third)] == [1, 2, 3]
+        record = runs.read(first)
+        assert (record.status, record.actor) == ("succeeded", {"kind": "unknown"})
+        assert math.isnan(record.config["parameters"]["rate"])
+        assert math.isnan(runs.result(first)["loss"])
+        stored = folder / ".isd" / "runs" / first / "result.json"
+        assert stored.read_bytes() == b'{"loss": NaN}'
+        assert runs.result(second) == {"error": "boom"}
+    finally:
+        projects.close()
 
 
 def test_a_job_that_is_still_running_in_a_live_service_is_waited_for(
