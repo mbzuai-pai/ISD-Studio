@@ -33,7 +33,7 @@ from test_service_secret import routes
 from test_workspace_commands_api import body, make, no_hazard
 
 from isd_studio import caller, runtime, service_secret, workspace
-from isd_studio.changes_api import changes_router
+from isd_studio.changes_api import Reader, changes_router
 from isd_studio.commands_api import Caller, command_router
 from isd_studio.policy import v1
 from isd_studio.policy.model import SessionRecord, Snapshot
@@ -88,9 +88,12 @@ class Studio:
         def sender(request: Request) -> Caller:
             return Caller(request.state.actor, True)
 
+        def reads(request: Request) -> Reader:
+            return Reader(request.state.actor)
+
         commands = Commands(policy_gate(self.sessions.snapshot), OPERATIONS)
         app.include_router(command_router(commands, self.projects, sender))
-        app.include_router(changes_router(self.projects))
+        app.include_router(changes_router(self.projects, reads))
         app.include_router(caller.session_router())
         app.add_middleware(runtime.RequireSecret)
         return app
@@ -221,7 +224,7 @@ def version_2_routers() -> list[APIRouter]:
     nothing: Any = None  # the routers are only read
     return [
         command_router(nothing, nothing, nothing),
-        changes_router(nothing),
+        changes_router(nothing, nothing),
         caller.session_router(),
     ]
 
