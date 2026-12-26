@@ -84,7 +84,10 @@ type Action =
 	| "atlas"
 	| "features"
 	| "probe"
-	| "changes";
+	| "changes"
+	| "state"
+	| "resolve"
+	| "resource";
 type Args = {
 	projectId?: number;
 	datasetId?: number;

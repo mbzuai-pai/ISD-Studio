@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { parseColour } from "../src/design-system/colour";
+import { hold } from "./clock";
 import {
 	DEV,
 	focused,
@@ -754,13 +755,19 @@ test.describe("reference chips and peeks", () => {
 	test("a peek that opens loading is placed again when its preview arrives, and does not grow over its anchor", async ({
 		page,
 	}) => {
+		// The clock is held once the page is there: the preview arrives when the test says so, and not while it still looks at the
+		// card that loads.
+		await page.clock.install();
 		await openGallery(page);
+		await hold(page);
 		const loads = section(page, DARK, "Peek card").getByRole("button", {
 			name: "A peek that loads",
 		});
 		// At the bottom of the window, so that the card goes above the button.
 		await loads.evaluate((el) => el.scrollIntoView({ block: "end" }));
+		await page.clock.runFor(1000);
 		await loads.hover();
+		await page.clock.runFor(500);
 		await expect(tooltip(page).getByRole("status")).toBeVisible();
 		const rects = async () => {
 			const [button, card] = await Promise.all([
@@ -774,6 +781,7 @@ test.describe("reference chips and peeks", () => {
 		expect(loading.card.y + loading.card.height).toBeLessThanOrEqual(
 			loading.button.y,
 		);
+		await page.clock.runFor(500);
 		await expect(
 			tooltip(page).locator('[data-slot="peek-preview"]'),
 		).toBeVisible();
@@ -3075,7 +3083,9 @@ test.describe("loading keeps its room", () => {
 	const openHeld = async (page: Page) => {
 		await page.clock.install();
 		await openGallery(page);
-		await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+		await hold(page);
+		// On a fast machine the page is younger than 200 ms here, and what loads there has no skeleton yet.
+		await page.clock.runFor(1000);
 	};
 	const pulses = (what: Locator) => what.locator(".animate-pulse");
 	/** Some time after the skeleton came. A transition runs by the browser's own clock, which nothing holds. */

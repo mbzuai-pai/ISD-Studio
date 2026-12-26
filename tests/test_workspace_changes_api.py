@@ -1,5 +1,5 @@
-"""A project's changes (ADR 0003, section 4): the long-poll ``…/changes`` and the stream of
-server-sent events ``…/events``."""
+"""A project's changes and state (ADR 0003, sections 4 and 5): ``…/state``, the long-poll
+``…/changes`` and the stream of server-sent events ``…/events``."""
 
 import asyncio
 import http.client
@@ -25,13 +25,16 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from isd_studio import changes_api, client, runtime
-from isd_studio.changes_api import changes_router
+from isd_studio.changes_api import Reader, changes_router
+from isd_studio.workspace import store as project_store
 from isd_studio.workspace.feed import ChangeFeed
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.projects import Project, Projects
 from isd_studio.workspace.store import ProjectStore
+from isd_studio.workspace.visibility import visible, workspace_state
 from isd_studio.workspace.words import say
 from isd_workspace_protocol.revisions import Changes
+from isd_workspace_protocol.state import Actor
 
 PERSON = {"kind": "person"}
 # Well under the waits these tests ask for, so that an answer that came only because a wait
@@ -71,12 +74,18 @@ def commit(project: Project, count: int = 1) -> None:
             pass
 
 
-def application(projects: Projects) -> FastAPI:
+def the_person() -> Reader:
+    return Reader(Actor(kind="person"))
+
+
+def application(
+    projects: Projects, reading: Callable[[], Reader] = the_person
+) -> FastAPI:
     app = FastAPI()
     app.state.changes = ChangeFeed()
     # As the released application has it, between the server and the route.
     app.add_middleware(runtime.RefuseCrossOrigin)
-    app.include_router(changes_router(projects))
+    app.include_router(changes_router(projects, reading))
 
     @app.get("/ping")
     def ping() -> str:  # a route that needs a thread of the pool
@@ -189,6 +198,7 @@ def test_nothing_new_is_an_empty_answer_and_no_wait_unless_asked(
         "rev": 2,
         "revisions": [],
         "reset": False,
+        "state": None,
     }
 
 
@@ -294,7 +304,7 @@ def test_a_longer_wait_is_cut_to_the_longest(
 def test_a_store_that_cannot_be_read_is_said_without_the_error(
     projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(self: ProjectStore, after: int, limit: int) -> None:
+    def broken(self: ProjectStore, *args: object, **more: object) -> None:
         raise sqlite3.DatabaseError("database disk image is malformed")
 
     monkeypatch.setattr(ProjectStore, "log_after", broken)
@@ -321,18 +331,16 @@ def test_what_happens_between_joining_and_sleeping_is_not_missed(
     mine = lab.store.lineage
     new = "00000000" if mine != "00000000" else "11111111"
     read = changes_api._page
-    calls: list[int] = []
+    calls: list[object] = []
 
     def happens() -> None:
         commit(lab) if what == "a commit" else lab.store.set_lineage(new)
 
-    def page(
-        registry: Projects, project: Project, after: int, lineage: str | None
-    ) -> Changes:
-        calls.append(after)
+    def page(*args: Any) -> Any:
+        calls.append(args)
         if len(calls) == 1 and when == "before the read":
             happens()
-        found = read(registry, project, after, lineage)
+        found = read(*args)
         if len(calls) == 1 and when == "after the read":
             happens()
         return found
@@ -517,8 +525,8 @@ def test_a_store_closed_under_a_request_is_taken_anew(
     closed: str,
 ) -> None:
     commit(lab)
-    look, read = changes_api._open, changes_api._page
-    calls: list[int] = []
+    look, read = changes_api.open_to_read, changes_api._page
+    calls: list[object] = []
 
     def opened_anew() -> None:
         projects.close()
@@ -530,15 +538,13 @@ def test_a_store_closed_under_a_request_is_taken_anew(
             opened_anew()
         return found
 
-    def page(
-        registry: Projects, project: Project, after: int, lineage: str | None
-    ) -> Changes:
-        calls.append(after)
+    def page(*args: Any) -> Any:
+        calls.append(args)
         if len(calls) == 1 and closed == "during the read":
             opened_anew()
-        return read(registry, project, after, lineage)
+        return read(*args)
 
-    monkeypatch.setattr(changes_api, "_open", opened)
+    monkeypatch.setattr(changes_api, "open_to_read", opened)
     monkeypatch.setattr(changes_api, "_page", page)
     with TestClient(application(projects)) as asked:
         reply = asked.get(changes(lab.project_id, 0, wait=25))
@@ -624,25 +630,25 @@ class Listening:
             block += line
         return None
 
-    def event(self) -> dict[str, str]:
-        """The next event, heartbeats passed over. It may not wait for one of those:
-        an event that only a heartbeat brought along came too late."""
+    def event(self, *, states: bool = False) -> dict[str, str]:
+        """The next event, heartbeats passed over, and ``state`` events unless ``states``.
+        It may not wait for a heartbeat: an event that only one brought came too late."""
         started = time.monotonic()
         while True:
             block = self.next()
             assert block is not None, "the stream ended"
             assert time.monotonic() - started < SOON, "the event was slow to come"
-            if "event" in block:
+            if "event" in block and (states or block["event"] != "state"):
                 return block
 
     def ids(self, count: int) -> list[str]:
         return [self.event()["id"] for _ in range(count)]
 
     def ended(self) -> None:
-        """Wait for the end of a stream that has no more events."""
+        """Wait for the end of a stream that has no more events but a ``state``."""
         deadline = time.monotonic() + SOON
         while (block := self.next()) is not None:
-            assert "event" not in block, block
+            assert block.get("event") in (None, "state"), block
             assert time.monotonic() < deadline, "it did not end"
 
     def close(self) -> None:
@@ -706,6 +712,8 @@ def test_only_a_revision_moves_the_clients_place(
     with served(application(projects), monkeypatch) as at:
         stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
         assert stream.ids(2) == ["1", "2"]
+        state = stream.event(states=True)
+        assert state["event"] == "state" and "id" not in state
         assert [stream.next(), stream.next()] == [{"": "heartbeat"}] * 2
         lab.store.set_lineage(another(lab.store.lineage))
         reset = stream.event()
@@ -858,7 +866,7 @@ def test_there_is_no_stream_of_a_project_the_list_does_not_have(
 def test_a_store_that_cannot_be_read_is_said_by_the_status_of_a_stream(
     projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(*args: object) -> Changes:
+    def broken(*args: object) -> None:
         raise sqlite3.OperationalError("disk I/O error at /somewhere")
 
     monkeypatch.setattr(changes_api, "_page", broken)
@@ -875,7 +883,7 @@ def test_a_store_that_can_no_longer_be_read_ends_the_stream(
     read = changes_api._page
     asked_of_it: list[int] = []
 
-    def once(*args: Any) -> Changes:
+    def once(*args: Any) -> Any:
         asked_of_it.append(1)
         if len(asked_of_it) > 2:  # the answer's look, then the stream's first page
             raise sqlite3.OperationalError("disk I/O error")
@@ -886,7 +894,12 @@ def test_a_store_that_can_no_longer_be_read_ends_the_stream(
     with TestClient(application(projects)) as asked:
         reply = asked.get(events(lab.project_id, 0, lab.store.lineage))
     assert reply.status_code == 200
-    assert [each.get("id") for each in blocks(reply.text) if "event" in each] == ["1"]
+    sent = [
+        (each["event"], each.get("id"))
+        for each in blocks(reply.text)
+        if "event" in each
+    ]
+    assert sent == [("revision", "1"), ("state", None)]
 
 
 def test_a_service_that_stops_ends_its_streams(
@@ -914,7 +927,10 @@ def test_a_stream_opened_while_the_service_stops_sends_what_there_is_and_ends(
     app.state.changes.close()
     with TestClient(app) as asked:
         reply = asked.get(events(lab.project_id, 0, lab.store.lineage))
-    assert [each["id"] for each in blocks(reply.text)] == ["1"]
+    assert [(each["event"], each.get("id")) for each in blocks(reply.text)] == [
+        ("revision", "1"),
+        ("state", None),
+    ]
 
 
 def test_a_client_that_leaves_a_stream_stops_waiting(
@@ -1031,11 +1047,730 @@ def test_a_project_closed_by_its_owner_ends_the_stream(
 def test_the_released_application_does_not_serve_it(projects: Projects) -> None:
     """A route without a row in ``policy/v1.py`` is refused (ADR 0006, section 4), so the
     application includes these only once they have one, with a caller for them (#117)."""
-    router = changes_router(projects)
-    assert [route.path for route in router.routes if isinstance(route, APIRoute)] == [
+    router = changes_router(projects, the_person)
+    mine = [route.path for route in router.routes if isinstance(route, APIRoute)]
+    assert mine == [
+        "/workspace/projects/{project}/state",
         "/workspace/projects/{project}/changes",
         "/workspace/projects/{project}/events",
     ]
     paths = runtime.app.openapi()["paths"]
     assert "/workspace/projects" in paths  # the document is the application's own
-    assert not [path for path in paths if path.endswith(("/changes", "/events"))]
+    assert not set(mine) & set(paths)
+
+
+# The workspace state ---------------------------------------------------------------
+
+
+def ref(name: str) -> dict[str, str]:
+    return {"uri": f"isd://{'0' * 8}-0000-4000-8000-{'0' * 12}/artifact/{name}"}
+
+
+ONE = {"kind": "agent", "session": "s-1"}
+TWO = {"kind": "agent", "session": "s-2"}
+
+
+def tab(number: str, by: dict[str, str] | None = None, visited: bool = False) -> Any:
+    opened = {} if by is None else {"opened_by": by, "visited": visited}
+    return {"ref": ref(number), "viewer": "figure", **opened}
+
+
+# What C05's view operations will write: a row for each key.
+ROWS: dict[str, Any] = {
+    "focus": ref("1"),
+    "open": [
+        tab("1"),  # the person's
+        tab("2", ONE),
+        tab("3", ONE, visited=True),
+        tab("4", TWO),
+        tab("5", TWO, visited=True),
+        tab("6", {"kind": "local"}),
+    ],
+    "follow_agent": "s-1",
+    "follow_paused": True,
+    "selection": {
+        "id": "current",
+        "source": ref("1"),
+        "items": [ref("1")],
+        "shape": None,
+        "summary": "three rows",
+    },
+    "marks": [
+        {
+            "id": "01JF7A0000000000000000000A",
+            "source": ref("5"),
+            "items": [ref("5")],
+            "summary": "an outlier",
+            "actor": TWO,
+        }
+    ],
+}
+
+
+def put(project: Project, **rows: Any) -> None:
+    with project.store.change_state() as change:
+        for key, value in rows.items():
+            change.put(key, value)
+
+
+def tabs(state: dict[str, Any]) -> str:
+    return "".join(each["ref"]["uri"].rsplit("/", 1)[1] for each in state["open"])
+
+
+class Session:
+    """An agent session, whose ``workspace.view`` grant a test gives and takes away."""
+
+    def __init__(self, view: bool, name: str = "s-1") -> None:
+        self.view = view
+        self.actor = Actor(kind="agent", session=name)
+
+    def __call__(self) -> Reader:
+        return Reader(self.actor, lambda: self.view)
+
+
+@pytest.mark.parametrize(
+    "who, view, seen",
+    [
+        (Actor(kind="person"), False, "123456"),
+        (Actor(kind="local"), False, "123456"),
+        (Actor(kind="studio"), False, "123456"),
+        (Actor(kind="agent", session="s-1"), False, "23"),
+        (Actor(kind="agent", session="s-1"), True, "1235"),
+        (Actor(kind="agent", session="s-2"), False, "45"),
+        (Actor(kind="agent", session="s-2"), True, "1345"),
+        (Actor(kind="agent", session="s-3"), False, ""),
+        (Actor(kind="agent", session="s-3"), True, "135"),
+        (Actor(kind="of a newer Studio"), False, ""),
+        (Actor(kind="of a newer Studio"), True, "135"),
+    ],
+)
+def test_what_a_reader_sees_of_the_state(who: Actor, view: bool, seen: str) -> None:
+    whole = workspace_state("00000000", 4, 2, ROWS)
+    given = visible(whole, who, view).model_dump(mode="json")
+    assert tabs(given) == seen
+    all_of_it = who.kind in ("person", "local", "studio")
+    for kept in ("focus", "selection"):
+        assert (given[kept] is not None) == (all_of_it or view), kept
+    everything = whole.model_dump(mode="json")
+    assert tabs(everything) == "123456"  # the state that was filtered stays whole
+    for kept in ("marks", "follow_agent", "follow_paused", "rev", "state_rev"):
+        assert given[kept] == everything[kept]
+
+
+def test_a_key_that_is_not_known_is_left_out_and_one_without_a_row_is_empty() -> None:
+    """A row cannot say where the state stands: that is the store's own to say."""
+    rows = {
+        "of a newer Studio": {"x": 1},
+        "lineage": "11111111",
+        "rev": 9,
+        "state_rev": 9,
+    }
+    state = workspace_state("00000000", 0, 1, rows)
+    assert state.model_dump(mode="json") == {
+        "lineage": "00000000",
+        "state_rev": 1,
+        "rev": 0,
+        "focus": None,
+        "open": [],
+        "follow_agent": None,
+        "follow_paused": False,
+        "selection": None,
+        "marks": [],
+    }
+
+
+def state_of(project: object) -> str:
+    return f"/workspace/projects/{project}/state"
+
+
+def test_the_state_is_what_the_store_holds(projects: Projects, lab: Project) -> None:
+    commit(lab, 2)
+    with TestClient(application(projects)) as asked:
+        before = asked.get(state_of(lab.project_id)).json()
+        put(lab, **ROWS)
+        after = asked.get(state_of(lab.project_id)).json()
+    place = {"lineage": lab.store.lineage, "rev": 2}
+    assert before == {
+        **workspace_state(lab.store.lineage, 2, 0, {}).model_dump(mode="json"),
+        **place,
+    }
+    assert after == workspace_state(lab.store.lineage, 2, 1, ROWS).model_dump(
+        mode="json"
+    )
+
+
+@pytest.mark.parametrize("view", [False, True])
+def test_every_way_to_the_state_gives_a_session_the_same_fields(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch, view: bool
+) -> None:
+    """ADR 0006, section 4: one function says what a session sees."""
+    put(lab, **ROWS)
+    mine = lab.store.lineage
+    with served(application(projects, Session(view)), monkeypatch) as at:
+        read = answer(at.send(state_of(lab.project_id)))[1]
+        polled = answer(at.send(f"{changes(lab.project_id, 0)}&state_after=0"))[1]
+        stream = Listening(at, events(lab.project_id, 0, mine))
+        sent = stream.event(states=True)
+        stream.close()
+    assert read == polled["state"] == json.loads(sent["data"])
+    assert tabs(read) == ("1235" if view else "23")
+    assert (read["selection"] is None) != view
+
+
+def test_a_state_that_cannot_be_read_is_said_and_the_log_is_still_given(
+    projects: Projects, lab: Project
+) -> None:
+    commit(lab)
+    put(lab, open="not a list of tabs")
+    with TestClient(application(projects)) as asked:
+        refused = asked.get(state_of(lab.project_id))
+        waited = asked.get(f"{changes(lab.project_id, 0)}&state_after=0")
+        streamed = asked.get(events(lab.project_id, 0, lab.store.lineage))
+        log = asked.get(changes(lab.project_id, 0))
+    for reply in (refused, waited, streamed):
+        assert reply.status_code == 503
+        assert reply.json() == {"detail": say("unreadable_now", name="lab")}
+    assert revisions(log.json()) == [1]
+
+
+def test_there_is_no_state_of_a_project_the_list_does_not_have(
+    projects: Projects,
+) -> None:
+    with TestClient(application(projects)) as asked:
+        assert asked.get(state_of("nothing")).status_code == 404
+
+
+def test_a_service_that_only_reads_the_project_follows_the_owners_state(
+    projects: Projects, lab: Project, reader: Projects, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = lab.store.lineage
+    with served(application(reader), monkeypatch) as at:
+        waiting = at.send(
+            f"{changes(lab.project_id, 0)}&state_after=0&lineage={mine}&wait=25"
+        )
+        stream = Listening(at, events(lab.project_id, 0, mine))
+        first = stream.event(states=True)
+        until(lambda: at.waiting == 2)
+        started = time.monotonic()
+        put(lab, follow_paused=True)
+        polled = answer(waiting)[1]
+        second = stream.event(states=True)
+        read = answer(at.send(state_of(lab.project_id)))[1]
+        assert time.monotonic() - started < SOON
+        stream.close()
+    assert json.loads(first["data"])["state_rev"] == 0
+    assert polled["state"] == json.loads(second["data"]) == read
+    assert (read["state_rev"], read["follow_paused"]) == (1, True)
+
+
+# Waiting for the state --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("named", [{}, {"after": 0}])
+def test_a_waiting_client_is_answered_by_a_change_of_state(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    named: dict[str, int],
+) -> None:
+    query = urlencode({"state_after": 0, "wait": 25, **named})
+    with served(application(projects), monkeypatch) as at:
+        waiting = at.send(f"/workspace/projects/{lab.project_id}/changes?{query}")
+        until(lambda: at.waiting == 1)
+        started = time.monotonic()
+        put(lab, follow_paused=True)
+        status, body = answer(waiting)
+        assert time.monotonic() - started < SOON
+    assert status == 200
+    assert (body["revisions"], body["reset"]) == ([], False)
+    assert (body["state"]["state_rev"], body["state"]["follow_paused"]) == (1, True)
+
+
+def test_a_revision_alone_is_answered_without_the_state(
+    projects: Projects, lab: Project
+) -> None:
+    put(lab, follow_paused=True)
+    commit(lab)
+    query = f"&state_after=1&lineage={lab.store.lineage}"
+    with TestClient(application(projects)) as asked:
+        body = asked.get(changes(lab.project_id, 0) + query).json()
+    assert revisions(body) == [1] and body["state"] is None
+
+
+def test_without_state_after_alone_there_are_no_revisions(
+    projects: Projects, lab: Project
+) -> None:
+    commit(lab, 2)
+    path = f"/workspace/projects/{lab.project_id}/changes?state_after=0"
+    with TestClient(application(projects)) as asked:
+        body = asked.get(path).json()
+    assert (body["rev"], body["revisions"], body["state"]) == (2, [], None)
+
+
+@pytest.mark.parametrize("named", [{}, {"after": 0}])
+def test_a_change_of_state_does_not_answer_who_did_not_ask_for_the_state(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    named: dict[str, int],
+) -> None:
+    query = urlencode({"after": 0, "wait": 1.5, **named})
+    with served(application(projects), monkeypatch) as at:
+        started = time.monotonic()
+        waiting = at.send(f"/workspace/projects/{lab.project_id}/changes?{query}")
+        until(lambda: at.waiting == 1)
+        put(lab, follow_paused=True)
+        body = answer(waiting)[1]
+        assert time.monotonic() - started >= 1.4
+    assert (body["revisions"], body["state"]) == ([], None)
+
+
+@pytest.mark.parametrize(
+    "query, status",
+    [
+        ("", 422),
+        ("state_after=-1", 422),
+        ("state_after=1", 422),  # a number of which log?
+        ("state_after=0", 200),
+    ],
+)
+def test_what_a_request_for_the_state_must_name(
+    projects: Projects, lab: Project, query: str, status: int
+) -> None:
+    with TestClient(application(projects)) as asked:
+        reply = asked.get(f"/workspace/projects/{lab.project_id}/changes?{query}")
+    assert reply.status_code == status, reply.text
+
+
+@pytest.mark.parametrize("what", ["a counter past the state's", "another lineage"])
+def test_a_place_the_state_does_not_have_is_answered_with_reset(
+    projects: Projects, lab: Project, what: str
+) -> None:
+    put(lab, follow_paused=True)
+    mine = lab.store.lineage
+    counter, named = (2, mine) if what.startswith("a counter") else (1, another(mine))
+    path = f"/workspace/projects/{lab.project_id}/changes"
+    with TestClient(application(projects)) as asked:
+        started = time.monotonic()
+        body = asked.get(f"{path}?state_after={counter}&lineage={named}&wait=25").json()
+        assert time.monotonic() - started < SOON
+    assert (body["reset"], body["lineage"], body["state"]) == (True, mine, None)
+
+
+# The state in the stream -----------------------------------------------------------
+
+
+def places(seen: list[dict[str, str]]) -> list[tuple[str, int]]:
+    """Each event, with the revision or the state's counter that it carries."""
+    counter = {"revision": "rev", "state": "state_rev"}
+    return [
+        (each["event"], json.loads(each["data"])[counter[each["event"]]])
+        for each in seen
+    ]
+
+
+def test_a_stream_sends_the_state_after_the_replay_and_at_each_change(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(changes_api, "PAGE", 2)  # the replay takes two reads
+    commit(lab, 3)
+    with served(application(projects), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        seen = [stream.event(states=True) for _ in range(4)]
+        until(lambda: at.waiting == 1)
+        put(lab, follow_paused=True)
+        seen.append(stream.event(states=True))
+        commit(lab)  # which leaves the state as it was
+        seen.append(stream.event(states=True))
+        put(lab, follow_paused=False)
+        seen.append(stream.event(states=True))
+        stream.close()
+    assert places(seen) == [
+        ("revision", 1),
+        ("revision", 2),
+        ("revision", 3),
+        ("state", 0),
+        ("state", 1),
+        ("revision", 4),
+        ("state", 2),
+    ]
+    assert all(("id" in each) == (each["event"] == "revision") for each in seen)
+    assert json.loads(seen[3]["data"])["rev"] == 3
+
+
+def test_a_client_that_connects_again_is_sent_the_state_as_it_is(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    put(lab, follow_paused=True)
+    commit(lab)
+    with served(application(projects), monkeypatch) as at:
+        path = events(lab.project_id, 0, lab.store.lineage)
+        for _ in range(2):
+            stream = Listening(at, path, last=1)
+            state = stream.event(states=True)
+            assert places([state]) == [("state", 1)]
+            stream.close()
+
+
+def test_a_reset_comes_without_the_state(projects: Projects, lab: Project) -> None:
+    put(lab, **ROWS)
+    with TestClient(application(projects)) as asked:
+        reply = asked.get(events(lab.project_id, 0, another(lab.store.lineage)))
+    (only,) = blocks(reply.text)
+    assert only["event"] == "reset" and json.loads(only["data"])["state"] is None
+
+
+@pytest.mark.parametrize("how", ["woken", "at a heartbeat", "with a revision"])
+def test_a_withdrawn_grant_reaches_a_stream_that_is_open(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """ADR 0006, section 8: at once in the service that made the change, and elsewhere at
+    the stream's next delivery or heartbeat."""
+    if how == "at a heartbeat":
+        monkeypatch.setattr(changes_api, "HEARTBEAT", 0.3)
+    put(lab, **ROWS)
+    session = Session(view=True)
+    app = application(projects, session)
+    with served(app, monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        seen = json.loads(stream.event(states=True)["data"])
+        until(lambda: at.waiting == 1)
+        session.view = False
+        if how == "woken":
+            app.state.changes.wake_all()
+        elif how == "with a revision":
+            commit(lab)
+            assert stream.event(states=True)["event"] == "revision"
+        left = json.loads(stream.event(states=True)["data"])
+        session.view = True
+        app.state.changes.wake_all()
+        again = json.loads(stream.event(states=True)["data"])
+        stream.close()
+    assert (tabs(seen), seen["focus"] is None) == ("1235", False)
+    assert (tabs(left), left["focus"], left["selection"]) == ("23", None, None)
+    assert left["state_rev"] == seen["state_rev"]  # the state is as it was
+    assert tabs(again) == "1235"
+
+
+@pytest.mark.parametrize("asked_for", ["state", "changes?state_after=0"])
+def test_a_selection_made_after_a_withdrawal_is_not_sent(
+    projects: Projects, lab: Project, asked_for: str
+) -> None:
+    """The person switches the view off and selects while the answer is being made."""
+    put(lab, **ROWS)
+    later = {**ROWS["selection"], "summary": "after the switch"}
+    looks: list[None] = []
+
+    def sees() -> bool:
+        looks.append(None)
+        if len(looks) > 1:
+            return False
+        put(lab, selection=later)
+        return True
+
+    session = Actor(kind="agent", session="s-1")
+    with TestClient(application(projects, lambda: Reader(session, sees))) as asked:
+        body = asked.get(f"/workspace/projects/{lab.project_id}/{asked_for}").json()
+    assert body.get("state", body)["selection"] is None
+
+
+def test_a_row_that_is_not_json_is_said_to_be_unreadable(
+    projects: Projects, lab: Project
+) -> None:
+    put(lab, follow_paused=True)
+    paths = (
+        state_of(lab.project_id),
+        f"{changes(lab.project_id, 0)}&state_after=0",
+        events(lab.project_id, 0, lab.store.lineage),
+    )
+    for broken in ("{", "9" * 5000, "[" * 100_000 + "]" * 100_000):
+        with lab.store.change_state() as change:
+            change._db.execute("UPDATE state SET value = ?", (broken,))
+        with TestClient(application(projects)) as asked:
+            assert [asked.get(path).status_code for path in paths] == [503] * 3
+
+
+def test_another_sessions_tab_that_does_not_say_visited_is_hidden() -> None:
+    """``visited`` may be left out."""
+    unsaid = {"ref": ref("7"), "viewer": "figure", "opened_by": TWO}
+    whole = workspace_state("00000000", 0, 1, {"open": [unsaid]})
+    assert visible(whole, Actor(kind="agent", session="s-1"), True).open == []
+
+
+def test_a_tab_is_a_sessions_own_only_when_an_agent_session_opened_it() -> None:
+    by = {"kind": "of a newer Studio", "session": "s-1"}
+    unknown = {"ref": ref("8"), "viewer": "figure", "opened_by": by}
+    whole = workspace_state("00000000", 0, 1, {"open": [unknown]})
+    assert visible(whole, Actor(kind="agent", session="s-1"), True).open == []
+
+
+def test_the_state_and_the_log_are_read_at_one_moment(
+    lab: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = project_store._state_rev
+
+    def meanwhile(db: sqlite3.Connection) -> int:
+        """A commit and a change of state, after the revisions have been read."""
+        monkeypatch.setattr(project_store, "_state_rev", read)
+        commit(lab)
+        put(lab, follow_paused=True)
+        return read(db)
+
+    monkeypatch.setattr(project_store, "_state_rev", meanwhile)
+    page = lab.store.log_after(0, 10, with_state=True)
+    assert (page.rev, page.state_rev, page.state) == (0, 0, {})
+
+
+# What a reader may not see is not told to it -------------------------------------
+
+# A session without ``workspace.view`` sees neither the person's selection nor their tabs.
+SELECTED = ROWS["selection"]
+OWN = [tab("2", ONE)]
+
+
+@pytest.fixture
+def looked(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The state's counter after each read for a client that follows the state, so that a
+    test can tell that a change was taken up and not delivered."""
+    counters: list[int] = []
+    read = changes_api._page
+
+    def spy(*args: Any) -> Any:
+        page, then = read(*args)
+        if then is not None and then.state_rev is not None:
+            counters.append(then.state_rev)
+        return page, then
+
+    monkeypatch.setattr(changes_api, "_page", spy)
+    return counters
+
+
+def taken_up(looked: list[int], counter: int) -> None:
+    until(lambda: looked[-1:] == [counter])
+
+
+def test_a_stream_says_nothing_of_a_change_that_its_reader_does_not_see(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
+) -> None:
+    session = Session(view=False)
+    with served(application(projects, session), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        first = stream.event(states=True)
+        put(lab, selection=SELECTED)
+        taken_up(looked, 1)
+        put(lab, focus=ref("1"), open=[tab("1")])
+        taken_up(looked, 2)
+        put(lab, open=[tab("1"), *OWN])
+        then = stream.event(states=True)
+        stream.close()
+    assert places([first, then]) == [("state", 0), ("state", 3)]
+    state = json.loads(then["data"])
+    assert (tabs(state), state["focus"], state["selection"]) == ("2", None, None)
+
+
+def test_a_long_poll_waits_through_a_change_that_its_reader_does_not_see(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
+) -> None:
+    query = urlencode({"state_after": 0, "wait": 25})
+    with served(application(projects, Session(view=False)), monkeypatch) as at:
+        waiting = at.send(f"/workspace/projects/{lab.project_id}/changes?{query}")
+        taken_up(looked, 0)  # the first read, which it waits from
+        put(lab, selection=SELECTED)
+        taken_up(looked, 1)
+        put(lab, focus=ref("1"))
+        taken_up(looked, 2)
+        assert at.waiting == 1
+        started = time.monotonic()
+        put(lab, open=OWN)
+        body = answer(waiting)[1]
+        assert time.monotonic() - started < SOON
+    assert (tabs(body["state"]), body["state"]["state_rev"]) == ("2", 3)
+
+
+def test_a_long_poll_whose_wait_is_over_says_the_counter_as_it_is(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
+) -> None:
+    query = urlencode({"state_after": 0, "wait": 1.5})
+    with served(application(projects, Session(view=False)), monkeypatch) as at:
+        started = time.monotonic()
+        waiting = at.send(f"/workspace/projects/{lab.project_id}/changes?{query}")
+        taken_up(looked, 0)  # the first read, which it waits from
+        put(lab, selection=SELECTED)
+        body = answer(waiting)[1]
+        assert time.monotonic() - started >= 1.4
+    assert (body["state"]["state_rev"], body["state"]["selection"]) == (1, None)
+
+
+def test_a_long_poll_that_comes_with_an_older_counter_is_answered_at_once(
+    projects: Projects, lab: Project
+) -> None:
+    put(lab, selection=SELECTED)
+    path = f"/workspace/projects/{lab.project_id}/changes?state_after=0&wait=25"
+    with TestClient(application(projects, Session(view=False))) as asked:
+        started = time.monotonic()
+        body = asked.get(path).json()
+        assert time.monotonic() - started < SOON
+    assert (body["state"]["state_rev"], body["state"]["selection"]) == (1, None)
+
+
+@pytest.mark.parametrize("who", ["a session that may see the view", "the person"])
+def test_who_sees_a_selection_hears_of_it(
+    projects: Projects, lab: Project, monkeypatch: pytest.MonkeyPatch, who: str
+) -> None:
+    reading = the_person if who == "the person" else Session(view=True)
+    with served(application(projects, reading), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        stream.event(states=True)
+        query = urlencode({"state_after": 0, "wait": 25})
+        waiting = at.send(f"/workspace/projects/{lab.project_id}/changes?{query}")
+        until(lambda: at.waiting == 2)
+        put(lab, selection=SELECTED)
+        sent = json.loads(stream.event(states=True)["data"])
+        polled = answer(waiting)[1]["state"]
+        stream.close()
+    assert sent == polled and sent["selection"]["summary"] == "three rows"
+
+
+def test_a_grant_that_changes_nothing_in_sight_is_not_told(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
+) -> None:
+    """Nor is the next change of state taken for one because of the grant."""
+    put(lab, open=OWN)
+    session = Session(view=True)
+    app = application(projects, session)
+    with served(app, monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        first = stream.event(states=True)
+        until(lambda: at.waiting == 1)
+        read = len(looked)
+        session.view = False
+        app.state.changes.wake_all()
+        until(lambda: len(looked) > read)
+        put(lab, follow_paused=True)
+        then = stream.event(states=True)
+        stream.close()
+    assert places([first, then]) == [("state", 1), ("state", 2)]
+
+
+def test_a_withdrawal_answers_a_waiting_long_poll(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
+) -> None:
+    """As it reaches a stream: at once, under the same counter."""
+    put(lab, **ROWS)
+    session = Session(view=True)
+    app = application(projects, session)
+    query = urlencode({"state_after": 1, "lineage": lab.store.lineage, "wait": 25})
+    with served(app, monkeypatch) as at:
+        waiting = at.send(f"/workspace/projects/{lab.project_id}/changes?{query}")
+        taken_up(looked, 1)  # the first read, which it waits from
+        started = time.monotonic()
+        session.view = False
+        app.state.changes.wake_all()
+        body = answer(waiting)[1]
+        assert time.monotonic() - started < SOON
+    state = body["state"]
+    assert (tabs(state), state["selection"], state["state_rev"]) == ("23", None, 1)
+
+
+def test_a_change_that_was_passed_over_is_not_read_again(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
+) -> None:
+    filtered: list[None] = []
+
+    def spy(*args: Any) -> Any:
+        filtered.append(None)
+        return visible(*args)
+
+    monkeypatch.setattr(changes_api, "visible", spy)
+    with served(application(projects, Session(view=False)), monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        stream.event(states=True)
+        put(lab, selection=SELECTED)
+        taken_up(looked, 1)
+        read = len(filtered)
+        commit(lab)
+        assert stream.event(states=True)["event"] == "revision"
+        put(lab, open=OWN)
+        assert places([stream.event(states=True)]) == [("state", 2)]
+        stream.close()
+    assert len(filtered) == read + 1
+
+
+def test_a_new_grant_shows_what_was_passed_over(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    looked: list[int],
+) -> None:
+    session = Session(view=False)
+    app = application(projects, session)
+    with served(app, monkeypatch) as at:
+        stream = Listening(at, events(lab.project_id, 0, lab.store.lineage))
+        stream.event(states=True)
+        put(lab, selection=SELECTED)
+        taken_up(looked, 1)
+        session.view = True
+        app.state.changes.wake_all()
+        shown = json.loads(stream.event(states=True)["data"])
+        stream.close()
+    assert (shown["state_rev"], shown["selection"]["summary"]) == (1, "three rows")
+
+
+@pytest.mark.parametrize(
+    "path, read", [("state", "snapshot"), ("changes?state_after=0", "log_after")]
+)
+def test_what_was_read_while_the_view_was_off_is_not_sent_when_it_is_on_again(
+    projects: Projects,
+    lab: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    read: str,
+) -> None:
+    put(lab, **ROWS)
+    on = [False]
+    real = getattr(ProjectStore, read)
+
+    def then_cleared_and_on(store: ProjectStore, *args: Any, **kwargs: Any) -> Any:
+        """Once it has read: the person clears the selection and switches the view on."""
+        got = real(store, *args, **kwargs)
+        put(lab, selection=None)
+        on[0] = True
+        return got
+
+    monkeypatch.setattr(ProjectStore, read, then_cleared_and_on)
+    session = Actor(kind="agent", session="s-1")
+    reading = lambda: Reader(session, lambda: on[0])
+    with TestClient(application(projects, reading)) as asked:
+        body = asked.get(f"/workspace/projects/{lab.project_id}/{path}").json()
+    assert body.get("state", body)["selection"] is None
+
+
+def test_the_store_tells_of_a_change_of_state_and_not_of_none(lab: Project) -> None:
+    told: list[int] = []
+    stop = lab.store.listen(lambda: told.append(lab.store.state_rev))
+    put(lab, follow_paused=True)
+    put(lab, follow_paused=True)  # the same: nothing changes
+    with pytest.raises(RuntimeError), lab.store.change_state() as change:
+        change.put("follow_paused", False)
+        raise RuntimeError("given up")
+    put(lab, follow_paused=False)
+    stop()
+    assert told == [1, 2]

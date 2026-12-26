@@ -28,7 +28,7 @@ from isd_workspace_protocol.refs import (
     parse_revision,
 )
 
-__all__ = ["OPERATIONS"]
+__all__ = ["OPERATIONS", "folded_label"]
 
 _LONGEST_LABEL: Final = 100
 _RESERVED: Final = re.compile(
@@ -50,7 +50,7 @@ class _LabelArgs(RequestModel):
         return unicodedata.normalize("NFC", value)
 
 
-def _folded(label: str) -> str:
+def folded_label(label: str) -> str:
     """What two labels that a person cannot tell apart have in common."""
     decomposed = unicodedata.normalize("NFD", label).casefold()
     return unicodedata.normalize("NFC", decomposed)
@@ -103,7 +103,7 @@ def _check_label(
             raise Refused("invalid", say("label_invalid"))
         taken = tx.db.execute(
             "SELECT 1 FROM labels WHERE folded = ? AND resource != ?",
-            (_folded(label), resource),
+            (folded_label(label), resource),
         ).fetchone()
         if taken is not None:
             raise Refused("conflict", say("label_taken", label=label))
@@ -140,7 +140,7 @@ def _label(
             (
                 resource,
                 label,
-                None if label is None else _folded(label),
+                None if label is None else folded_label(label),
                 parse_revision(tx.pending_version())[0],
             ),
         )
