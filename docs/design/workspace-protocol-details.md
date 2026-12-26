@@ -111,7 +111,7 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 
 ## Reading changes (section 4)
 
-`GET /workspace/projects/{project}/changes?after=<rev>&lineage=<lineage>&wait=<seconds>` answers with `{protocol, lineage, rev, revisions, reset}`.
+`GET /workspace/projects/{project}/changes?after=<rev>&lineage=<lineage>&wait=<seconds>` answers with `{protocol, lineage, rev, revisions, reset, state}`.
 
 - `revisions` are those after `after`, oldest first, at most 500. `rev` is the log's latest, so a client that has not reached it asks again at once.
 - The answer comes at once when there is something after `after`. Otherwise it comes when the next revision is committed, or after `wait` seconds: at most 25, a larger value being cut to that, and none when `wait` is left out. An empty `revisions` is not an error.
@@ -121,14 +121,28 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 - A service that does not own the project hears nothing of the owner's commits, so while a client waits there it looks once a second.
 - A wait ends with 404 when the project is forgotten: at once when the owner that serves the wait forgot it, and within a second when the service only reads the project. It ends with 503 when the owner closes the project. An owner that another service's forgetting passes by notices at the next request.
 - A service that stops answers its waiting clients first, with what it has.
+- With `state_after=<state_rev>`, the answer also comes when what the reader sees of the state changes. `state` is the state when its counter is other than `state_after`, or when a change of grants during the wait altered what the reader sees; otherwise it is null. A change that the reader does not see does not end a wait (below). `after` may be left out, and no revisions are sent then. `lineage` goes with a `state_after` above 0 as with `after`, and one past the counter is a `reset`.
 
-`GET /workspace/projects/{project}/events?after=<rev>&lineage=<lineage>` is the same log as server-sent events: the revisions after `after`, then each one as it is committed.
+`GET /workspace/projects/{project}/events?after=<rev>&lineage=<lineage>` is the same log as server-sent events: the revisions after `after`, one `state` event, then each revision as it is committed and the state each time it changes.
 
 - A revision is `event: revision` with `id: <rev>` and the revision as its data. Nothing else carries an `id`, because a client that connects again is sent on from the last one.
 - `lineage` goes on every one of these URLs, with `after=0` too. A browser that loses the connection asks for the same URL again and adds `Last-Event-ID`, which wins over `after`. Without the lineage in the URL, that first reconnect would be refused; with it, a restore since the connection was made is told.
 - `reset` is `event: reset`, with the body that `changes` answers, so the client can open the next stream from its `rev` and `lineage`. The stream then ends. It says `retry: 5000`, so that a client that does not read the event does not connect again in a tight loop; it gets `reset` again each time, and no revision of the new log.
 - A heartbeat is a comment, sent every 15 seconds. At each, an owner looks whether its database was replaced under it, as it does at every request, so a backup restored while the stream is open ends it with `reset`.
 - The stream also ends when the project is forgotten or closed, when it cannot be read, and when the service stops. A client that connects again is told by the status of a forgotten project (404) and of one that cannot be read (503), since no stream begins before its first page has been read. A project that was only closed is opened again.
+
+## Reading the state (section 5)
+
+`GET /workspace/projects/{project}/state` answers with the `WorkspaceState`, from one moment with its `rev`. The `state` event and `state_after` give the same.
+
+- It names its `lineage`, which the ADR's example leaves out: `rev` and `state_rev` are numbers of one log, and a restored project can count to them again.
+- Each key is a row of its own in the store. A key with no row is empty.
+- What a client sees of it is one function, `workspace/visibility.py`. The person, `local` and the service see all of it. An agent session sees the tabs it opened itself; the person's `focus`, tabs and `selection` with `workspace.view` only; and never a tab that another actor opened and the person has not visited. Marks and the follow switches are not the view, and every reader sees them.
+- A field a session may not see is empty, not absent, and `state_rev` counts the whole state: it moves for a change that the session does not see.
+- **Such a change is not delivered.** When a person is at work is part of what they take back with `workspace.view`, so the stream sends a `state` event, and a waiting long-poll is answered, only when what the reader sees has changed: the filtered state apart from `state_rev` and `rev`. A stream's first `state` event is always sent. A withdrawn or new grant reaches a stream, and a waiting long-poll, only where it changes what the reader sees.
+- **What still shows.** `state_rev` counts for all readers alike, so the next state a session gets says how many changes there were since the last. A long-poll that waited is answered with the counter as it is when its wait ends, at most 25 seconds after a hidden change, and one that comes with an older `state_after` is answered at once: a session that asks learns that something changed, not what.
+- The grant is asked before and after every read of the state, and both answers must be yes. A service that changes one wakes its open streams; elsewhere they take it up at their next delivery or heartbeat (ADR 0006, section 8).
+- After a change of grants the same `state_rev` can come again, with other fields. A client takes each state it is sent and does not skip one for a number it has seen. A long-poll that was not waiting when a grant changed learns of it with the next change of state; `GET …/state` has it at once.
 
 ## v1 routes as commands (section 3)
 

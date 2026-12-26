@@ -113,6 +113,18 @@
           "default": false,
           "description": "The caller's place is not one of this log: another lineage, or a revision the log\ndoes not have. ``revisions`` is empty; the caller reads the project again and goes on\nfrom ``rev`` and ``lineage``.",
           "type": "boolean"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkspaceState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The workspace state, where the caller named a ``state_after`` that is no longer the\nstate's ``state_rev``."
         }
       },
       "required": [
@@ -1308,6 +1320,11 @@
     "WorkspaceState": {
       "description": "What the person has in front of them: one per project.",
       "properties": {
+        "lineage": {
+          "description": "The log that ``rev`` and ``state_rev`` are numbers of. The caller sends it back with\n``state_after``.",
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
         "state_rev": {
           "description": "Counts changes to this state; view operations change it, not ``rev``.",
           "minimum": 0,
@@ -1370,6 +1387,7 @@
         }
       },
       "required": [
+        "lineage",
         "state_rev",
         "rev",
         "focus",
