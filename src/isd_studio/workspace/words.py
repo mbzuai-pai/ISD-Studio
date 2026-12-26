@@ -327,6 +327,8 @@ SENTENCES: Final[dict[str, str]] = {
     "denied": "The permission settings do not allow this. Nothing was changed.",
     "needs_the_person": "This needs the person's approval, and there is no way to ask for it "
     "here. To allow it, {grant}. Nothing was changed.",
+    "project_unknown": "Studio has no such project in its list. Nothing was changed.",
+    "command_unknown": "This project has no command with that ID.",
     "label_invalid": "'{label}' cannot be a label. A label is at most 100 characters on one "
     "line, does not start or end with a space or start with @, and is not a name such as "
     "Dataset-7, which Studio gives itself. Nothing was changed.",

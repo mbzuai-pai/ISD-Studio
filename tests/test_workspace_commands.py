@@ -458,11 +458,30 @@ def test_a_question_is_void_after_a_restart(
     restarted = Commands(gate, {"test.touch": TOUCH})
     reply = restarted.status(project, sent.id)
     assert reply is not None and error(reply) == ("expired", 202)
+    assert reply.request is not None and reply.request["grant"] == "x"
     assert run(restarted, project, sent, AGENT).result == reply.result
     assert len(gate.asked) == 1
     stored = project.store.command(sent.id)
     assert stored is not None and stored.status == "rejected"
     assert stored.result["request"]["words"] == "change an experiment"
+
+
+def test_two_requests_that_expire_one_question_both_answer(
+    project: Project, commands: Commands, gate: Gate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate.answer = Asked("changes_person_label", "x")
+    sent = command(project)
+    run(commands, project, sent, AGENT)
+    restarted = Commands(gate, {"test.touch": TOUCH})
+    decide = project.store.decide_command
+
+    def late(command_id: str, status: str, result: dict[str, Any]) -> None:
+        decide(command_id, status, result)  # the other request was first
+        decide(command_id, status, result)
+
+    monkeypatch.setattr(project.store, "decide_command", late)
+    reply = restarted.status(project, sent.id)
+    assert reply is not None and error(reply) == ("expired", 202)
 
 
 # A service that cannot write ---------------------------------------------------------------

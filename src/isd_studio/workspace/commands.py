@@ -9,12 +9,15 @@ A rejection and a question to the person are stored too. What is not stored is a
 that says nothing about the command: another service owns the project, or it cannot be
 written now.
 
-The gate and the operations are given to :class:`Commands`; no route calls it yet.
+The gate and the operations are given to :class:`Commands`. Its routes are in
+``isd_studio/commands_api.py``, which the released app does not include yet.
 """
 
 import hashlib
 import json
+import sqlite3
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -51,6 +54,7 @@ __all__ = [
     "Question",
     "Refused",
     "Reply",
+    "rejection",
 ]
 
 _PENDING: Final = "pending_approval"
@@ -61,6 +65,8 @@ class Reply:
     result: Result
     status: int
     """The HTTP status that goes with the result."""
+    request: dict[str, Any] | None = None
+    """What the person was asked to decide, kept with a command that had to ask."""
 
 
 @dataclass(frozen=True)
@@ -239,8 +245,7 @@ class Commands:
         if stored is None:
             return None
         if digest is not None and stored.digest != digest:
-            refused = Refused("invalid", say("command_id_reused"))
-            return Reply(_rejected(command_id, refused), _status(refused.code))
+            return rejection(command_id, Refused("invalid", say("command_id_reused")))
         if stored.status == _PENDING and stored.result["service"] != self._service:
             self._expire(project, command_id, stored.result)
             stored = project.store.command(command_id)
@@ -248,7 +253,7 @@ class Commands:
         result = Result.model_validate(
             {**stored.result["result"], "rev": stored.rev, "replayed": True}
         )
-        return Reply(result, stored.result["http"])
+        return Reply(result, stored.result["http"], stored.result.get("request"))
 
     def _expire(
         self, project: Project, command_id: str, stored: dict[str, Any]
@@ -258,7 +263,9 @@ class Commands:
             return  # the owner says it; a reader shows the question as it was stored
         expired = _rejected(command_id, Refused("expired", say("question_expired")))
         record = {**stored, "result": _stored(expired, 0)["result"]}
-        project.store.decide_command(command_id, "rejected", record)
+        # Refused by the store when another request has expired it since it was read.
+        with suppress(sqlite3.IntegrityError):
+            project.store.decide_command(command_id, "rejected", record)
 
     def _reject(
         self, project: Project, command: Command, digest: str, refused: Refused
@@ -360,6 +367,11 @@ def _affected(
     return tuple(affected)
 
 
+def rejection(command_id: str, refused: Refused) -> Reply:
+    """The answer to a command that was not applied; nothing is stored."""
+    return Reply(_rejected(command_id, refused), _status(refused.code))
+
+
 def _rejected(command_id: str, refused: Refused) -> Result:
     error = CommandError(
         code=refused.code, message=refused.message, current=refused.current
@@ -385,4 +397,4 @@ def _not_now(project: Project, command_id: str) -> Reply:
     reason = project.read_only_reason
     error = "not_owner" if reason == "not_owner" else "unavailable"
     message = say("closed", name=project.entry.name) if notice is None else str(notice)
-    return Reply(_rejected(command_id, Refused(error, message)), _status(error))
+    return rejection(command_id, Refused(error, message))
