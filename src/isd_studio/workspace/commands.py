@@ -6,8 +6,8 @@ permission gate and applies the operation in one transaction with the stored res
 a retry of the same command ID changes nothing and asks nobody a second time.
 
 A command that waits is settled by :meth:`Commands.answer`, the person's alone, which
-decides it again at that moment. It is void once the session that asked has ended, its turn
-was stopped or the service has restarted.
+decides it again at that moment. It is void once the session that asked has ended, the turn
+that asked was stopped or the service has restarted.
 
 A rejection and a question to the person are stored too. What is not stored is a refusal
 that says nothing about the command: another service owns the project, or it cannot be
@@ -23,7 +23,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 
 from pydantic import ValidationError
@@ -196,16 +196,16 @@ class Commands:
         self._gate = gate
         self._operations = operations
         self._service = new_ulid()  # a question asked before a restart is void
-        # for each session whose waiting commands were voided, a number that no earlier
-        # voiding had; a command notes the one in force when it was sent
-        self._voided: dict[str, int] = {}
-        self._voidings = itertools.count(1)
+        # orders what is sent against what is voided; for each session, the spans of
+        # that order whose commands can no longer be approved
+        self._order = itertools.count(1)
+        self._voided: dict[str, list[range]] = {}
 
     def execute(
         self, project: Project, command: Command, actor: Actor, *, can_wait: bool
     ) -> Reply:
         digest = _digest(command)
-        voided = self._voided.get(actor.session or "", 0)
+        sent = next(self._order)  # before anything: a voiding from here on reaches it
         try:
             replay = self._replay(project, command.id, digest, actor)
             if replay is not None:
@@ -226,7 +226,7 @@ class Commands:
         except Refused as refused:
             return self._reject(project, command, digest, actor, refused)
         except _Ask as ask:
-            return self._wait(project, command, digest, actor, voided, ask)
+            return self._wait(project, command, digest, actor, sent, ask)
         except CommandExists:  # sent twice at once: the other one was first
             replay = self._replay(project, command.id, digest, actor)
             assert replay is not None
@@ -260,23 +260,37 @@ class Commands:
             found = self._replay(project, command_id, None, actor)
             if found is None or found.result.status != _PENDING:
                 return found
-            self._settle(project, command_id, allow)
-            return self._replay(project, command_id, None, actor)
+            by_this_one = self._settle(project, command_id, allow)
+            reply = self._replay(project, command_id, None, actor)
+            if reply is None or not by_this_one:
+                return reply
+            # what this answer settled is news to whoever gave it, not a retry's result
+            first = reply.result.model_copy(update={"replayed": False})
+            return replace(reply, result=first)
         except StoreReadOnly as exc:  # closed under this request
             raise _cannot_write(project) from exc
 
-    def void_waiting(self, session_id: str) -> None:
-        """The session has ended, or the person stopped the turn that asked: none of its
-        commands that wait now can be approved (ADR 0003, section 3). The next read of
-        one, or answer to it, writes that down."""
-        self._voided[session_id] = next(self._voidings)
+    def mark(self) -> int:
+        """A point in this service's run. A turn takes one as it starts, so that stopping
+        it voids what it asked and leaves what earlier turns asked."""
+        return next(self._order)
 
-    def _settle(self, project: Project, command_id: str, allow: bool) -> None:
-        """Apply or reject the command that waits under ``command_id``."""
+    def void_waiting(self, session_id: str, since: int = 0) -> None:
+        """None of the session's commands sent from ``since`` until now can be approved
+        (ADR 0003, section 3): give no ``since`` when the session has ended, and the
+        stopped turn's :meth:`mark` when the person stops a turn. The next read of one, or
+        answer to it, writes that down. An answer already past its last check is written
+        all the same, as a command that is being applied runs to completion."""
+        span = range(since, next(self._order))
+        self._voided.setdefault(session_id, []).append(span)
+
+    def _settle(self, project: Project, command_id: str, allow: bool) -> bool:
+        """Apply or reject the command that waits under ``command_id``. False where it
+        had been settled by the time this came to write."""
         stored = project.store.command(command_id)
         assert stored is not None
         if stored.status != _PENDING:
-            return  # settled since it was read
+            return False  # settled since it was read
         record = stored.result
         try:
             if not allow:
@@ -289,8 +303,11 @@ class Commands:
             kept = {**record, **_stored(result, status)}
             with suppress(sqlite3.IntegrityError):  # settled while this was at work
                 project.store.decide_command(command_id, "rejected", kept)
+                return True
+            return False
         except CommandExists:  # likewise
-            pass
+            return False
+        return True
 
     def _apply_asked(
         self, project: Project, command_id: str, digest: str, record: dict[str, Any]
@@ -342,7 +359,7 @@ class Commands:
         if record["service"] != self._service:
             return "question_expired"
         session = record["request"]["actor"].get("session")
-        if record["voided"] != self._voided.get(session or "", 0):
+        if any(record["sent"] in span for span in self._voided.get(session or "", ())):
             return "question_void"
         return None
 
@@ -442,7 +459,7 @@ class Commands:
         command: Command,
         digest: str,
         actor: Actor,
-        voided: int,
+        sent: int,
         ask: _Ask,
     ) -> Reply:
         result = Result(
@@ -463,7 +480,7 @@ class Commands:
             "reason": ask.asked.reason,
             "grant": ask.asked.grant,
         }
-        extra = {"request": request, "service": self._service, "voided": voided}
+        extra = {"request": request, "service": self._service, "sent": sent}
         return self._record(
             project, command, digest, actor, _PENDING, result, 202, extra
         )

@@ -109,6 +109,7 @@ def test_the_persons_answer_applies_what_waited(
         assert service.client.post(decision, json=wrong).status_code == 422, wrong
     reply = service.client.post(decision, json={"allow": True})
     assert (reply.status_code, reply.json()["status"]) == (200, "applied")
+    assert reply.json()["replayed"] is False
     read = service.client.get(route(number, sent["id"])).json()
     assert read["status"] == "applied" and read["rev"] == reply.json()["rev"]
     unknown = f"{route(number, new_ulid())}/decision"

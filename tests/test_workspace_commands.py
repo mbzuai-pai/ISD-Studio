@@ -578,6 +578,7 @@ def test_what_the_person_allows_is_applied_once_as_its_senders(
     # the gate would still ask: the person's answer is the answer
     reply = commands.answer(project, sent.id, PERSON, allow=True)
     assert reply is not None and (reply.status, reply.result.status) == (200, "applied")
+    assert not reply.result.replayed  # the answer that settled it is no retry
     assert count(project) == before + 1 and reply.result.rev == before + 1
     revision = project.store.revisions()[-1]
     assert (revision.actor, revision.command) == (
@@ -589,9 +590,10 @@ def test_what_the_person_allows_is_applied_once_as_its_senders(
         (PERSON, "approvals.decide"),
         (AGENT, "test.touch"),
     ]
-    assert run(commands, project, sent, AGENT).result == reply.result
+    again = reply.result.model_copy(update={"replayed": True})
+    assert run(commands, project, sent, AGENT).result == again
     second = commands.answer(project, sent.id, PERSON, allow=False)
-    assert second is not None and second.result == reply.result
+    assert second is not None and second.result == again
     assert count(project) == before + 1
 
 
@@ -605,7 +607,9 @@ def test_what_the_person_denies_is_rejected(
     assert reply.result.error.message == say("person_denied")
     assert reply.request is not None  # what was asked is kept
     assert count(project) == before and status(project, sent) == "rejected"
-    assert run(commands, project, sent, AGENT).result == reply.result
+    assert not reply.result.replayed
+    again = reply.result.model_copy(update={"replayed": True})
+    assert run(commands, project, sent, AGENT).result == again
 
 
 def test_the_command_is_decided_again_at_the_answer(
@@ -648,6 +652,22 @@ def test_what_the_person_was_told_must_still_be_so(
     assert reply is not None and error(reply) == ("stale", 409)
     assert reply.result.error is not None
     assert reply.result.error.message == say("question_outdated")
+    assert count(project) == before
+
+
+def test_a_sentence_that_would_read_otherwise_now_is_not_applied(
+    project: Project, gate: Gate
+) -> None:
+    words = ["change an experiment"]
+
+    def told(*_: object) -> Plan:
+        return Plan(words[0], {"note": "as it was"})
+
+    commands = Commands(gate, {"test.touch": Operation(Args, find, told, touch)})
+    sent, before = waiting(commands, project, gate), count(project)
+    words[0] = "change two experiments"
+    reply = commands.answer(project, sent.id, PERSON, allow=True)
+    assert reply is not None and error(reply) == ("stale", 409)
     assert count(project) == before
 
 
@@ -696,6 +716,19 @@ def test_voiding_a_sessions_questions_is_for_good(
     for sent in (theirs, later):  # neither another session's nor one sent since
         reply = commands.answer(project, sent.id, PERSON, allow=False)
         assert reply is not None and error(reply) == ("denied", 403)
+
+
+def test_stopping_a_turn_leaves_what_an_earlier_turn_asked(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    earlier = waiting(commands, project, gate)
+    turn = commands.mark()
+    stopped = waiting(commands, project, gate)
+    commands.void_waiting("s1", since=turn)
+    gate.answer = Allowed()
+    void(commands.answer(project, stopped.id, PERSON, allow=True))
+    reply = commands.answer(project, earlier.id, PERSON, allow=True)
+    assert reply is not None and reply.result.status == "applied"
 
 
 def test_a_voiding_while_a_command_is_sent_reaches_it(project: Project) -> None:
@@ -775,6 +808,7 @@ def test_of_two_answers_at_once_one_counts(
     for thread in threads:
         thread.join(10)
     assert [r.result.status for r in replies if r] == ["applied", "applied"]
+    assert sorted(r.result.replayed for r in replies if r) == [False, True]
     assert count(project) == before + 1
 
 
@@ -784,7 +818,8 @@ def test_an_answer_to_a_question_settled_since_it_was_read_changes_nothing(
     sent = waiting(commands, project, gate)
     commands.answer(project, sent.id, PERSON, allow=True)
     before = count(project)
-    commands._settle(project, sent.id, True)  # as one that read it while it waited
+    # as one that read it while it waited
+    assert commands._settle(project, sent.id, True) is False
     assert count(project) == before and status(project, sent) == "applied"
 
 
