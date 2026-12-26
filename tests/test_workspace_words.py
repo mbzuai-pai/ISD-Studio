@@ -31,6 +31,7 @@ FIELDS = {
     "pid": 41,
     "needed": "3 MB",
     "free": "1 MB",
+    "run_id": "01JF6M3Z0000000000000000AB",
 }
 
 
@@ -58,6 +59,8 @@ def codes_in(source: Path) -> set[str]:
         "ProjectFileError",
         "LockFileRefused",
         "FileLockRefused",
+        "RunError",
+        "UnknownRun",
         "Notice",
         "say",
         "MigrationError",
