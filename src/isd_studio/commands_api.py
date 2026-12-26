@@ -21,7 +21,7 @@ from isd_studio.workspace.words import say
 from isd_workspace_protocol.commands import ERROR_HTTP_STATUS, Command
 from isd_workspace_protocol.state import Actor
 
-__all__ = ["Caller", "command_router"]
+__all__ = ["Caller", "command_router", "find_project"]
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,7 @@ def command_router(
     def send(project: str, command: Command, sender: Sender) -> JSONResponse:
         try:
             # A write: a project of version 1.0 is migrated by its first one.
-            found = _project(projects, project, projects.use)
+            found = find_project(projects, project, projects.use)
         except Refused as refused:
             return _answer(rejection(command.id, refused))
         return _answer(
@@ -54,7 +54,7 @@ def command_router(
     def read(project: str, command_id: str, sender: Sender) -> JSONResponse:
         """200 whatever came of the command: the body says it."""
         try:
-            found = _project(projects, project, projects.get)
+            found = find_project(projects, project, projects.get)
         except Refused as refused:
             status = ERROR_HTTP_STATUS[refused.code]
             raise HTTPException(status or 503, refused.message) from refused
@@ -72,8 +72,10 @@ def command_router(
     return router
 
 
-def _project(projects: Projects, name: str, open_: Callable[[int], Project]) -> Project:
-    """The project that the path names by its integer or its UUID."""
+def find_project(
+    projects: Projects, name: str, open_: Callable[[int], Project]
+) -> Project:
+    """The project that the path names by its integer or its UUID, or :class:`Refused`."""
     try:
         if name.isascii() and name.isdecimal() and len(name) <= 18:  # SQLite's
             return open_(int(name))

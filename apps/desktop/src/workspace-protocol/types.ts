@@ -26,6 +26,26 @@ export type Artifact = {
 	path: string;
 };
 
+/** What `GET …/changes` answers: the revisions after the one the caller named. */
+export type Changes = {
+	protocol?: 1;
+	/** The log that the numbers here are of. The caller sends it back with `after`. */
+	lineage: string;
+	/**
+	 * The log's latest revision, 0 before the first. Where it is more than the last of
+	 * `revisions`, there is another page.
+	 */
+	rev: number;
+	/** Those after `after`, oldest first, up to a page. None means nothing new. */
+	revisions: Revision[];
+	/**
+	 * The caller's place is not one of this log: another lineage, or a revision the log
+	 * does not have. `revisions` is empty; the caller reads the project again and goes on
+	 * from `rev` and `lineage`.
+	 */
+	reset?: boolean;
+};
+
 /** A change to state Studio holds, sent to `POST /workspace/projects/{project}/commands`. */
 export type Command = {
 	protocol: 1;

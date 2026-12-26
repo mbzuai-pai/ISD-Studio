@@ -78,9 +78,14 @@ const live = (page: Page) =>
 	expect(card(page)).not.toHaveAttribute("data-settling", { timeout: 5000 });
 const waits = (page: Page) =>
 	expect(card(page)).toHaveAttribute("data-settling");
-/** The page's clock stands still from here on, and goes only as far as it is told. */
-const hold = async (page: Page) =>
-	page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100);
+/**
+ * The page's clock stands still from here on, and goes only as far as it is told. Where the page stalls for longer than these 100 ms
+ * the moment is over and Playwright refuses, but the clock stands by then, and the next try holds.
+ */
+const hold = (page: Page) =>
+	expect(async () =>
+		page.clock.pauseAt((await page.evaluate(() => Date.now())) + 100),
+	).toPass();
 const isWaiting = async (page: Page) =>
 	(await card(page).getAttribute("data-settling")) !== null;
 /** How long the answers go on waiting, in the page's own milliseconds, to the next 50. */
@@ -2382,7 +2387,7 @@ test.describe("under the answers there is one place for words, always there", ()
 		await page.keyboard.press("Escape");
 		await expect(page.getByRole("menu")).toHaveCount(0);
 		const menu = await waited(page);
-		expect(menu).toBeGreaterThan(400);
+		expect(menu).toBeGreaterThan(500);
 		expect(menu).toBeLessThan(700);
 		await page.clock.resume();
 
@@ -2393,7 +2398,7 @@ test.describe("under the answers there is one place for words, always there", ()
 		await page.keyboard.press("Escape");
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 		const palette = await waited(page);
-		expect(palette).toBeGreaterThan(900);
+		expect(palette).toBeGreaterThan(1000);
 		expect(palette).toBeLessThan(1200);
 	});
 

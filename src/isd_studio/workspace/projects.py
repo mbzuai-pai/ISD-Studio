@@ -780,6 +780,14 @@ class Projects:
                 raise ProjectMissing(entry)
             return self._open(entry.folder, None)
 
+    def live(self, project_id: int) -> Project | None:
+        """The project as this service holds it open at this moment, or None. Only a
+        project it owns is held: one it only reads is opened anew by every :meth:`get`.
+        Nothing is checked or opened, so a caller whose store was closed under it can tell
+        whether the project was opened again since."""
+        with self._lock:
+            return self._live.get(project_id)
+
     def use(self, project_id: int) -> Project:
         """Open a project by the integer v1 clients use, migrating it first if it is one
         of version 1.0's that has not been migrated yet.
