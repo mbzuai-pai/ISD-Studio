@@ -98,9 +98,9 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 |---|---|---|
 | `applied` | the command took effect | 200; 201 when it created a resource |
 | `pending_approval` | `authorize` asked; follow it with `workspace_command` or the stream | 202 |
-| `replayed` | a retry of a known command ID | the status of the original result |
-| `invalid` | bad arguments, unknown operation, an unpinned target, a reused ID with a different body, a reference outside the folder | 422 |
-| `not_found` | a reference is `unresolved` (ADR section 1) | 404 |
+| `replayed` | a retry of a known command ID by its sender, the person or a caller with the service secret ([ADR 0010](../adr/0010-another-session-is-not-shown-a-commands-result.md)) | the status of the original result |
+| `invalid` | bad arguments, unknown operation, an unpinned target, a reused ID with a different body, a session's reuse of another sender's ID, with any body ([ADR 0010](../adr/0010-another-session-is-not-shown-a-commands-result.md)), a reference outside the folder | 422 |
+| `not_found` | a reference is `unresolved` (ADR section 1); a session reads another sender's command ID, which is answered as an ID that the project does not have is ([ADR 0010](../adr/0010-another-session-is-not-shown-a-commands-result.md)) | 404 |
 | `stale` | a pinned target's version, `absent` included, differs from the one computed at apply time | 409 |
 | `gone` | the source version of `artifacts.restore` is no longer kept | 410 |
 | `conflict` | a path or label is taken | 409 |

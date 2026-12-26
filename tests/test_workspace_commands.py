@@ -208,7 +208,7 @@ def test_a_command_is_applied_once_and_a_retry_gets_its_result(
     assert again.result == first.result.model_copy(update={"replayed": True})
     assert again.status == 200 and count(project) == before + 1
     assert len(gate.asked) == 1
-    stored = commands.status(project, sent.id)
+    stored = commands.status(project, sent.id, AGENT)
     assert stored is not None and stored.result == again.result
 
 
@@ -473,7 +473,7 @@ def test_a_question_is_void_after_a_restart(
     sent = command(project)
     run(commands, project, sent, AGENT)
     restarted = Commands(gate, {"test.touch": TOUCH})
-    reply = restarted.status(project, sent.id)
+    reply = restarted.status(project, sent.id, AGENT)
     assert reply is not None and error(reply) == ("expired", 202)
     assert reply.request is not None and reply.request["grant"] == "x"
     assert run(restarted, project, sent, AGENT).result == reply.result
@@ -497,8 +497,56 @@ def test_two_requests_that_expire_one_question_both_answer(
         decide(command_id, status, result)
 
     monkeypatch.setattr(project.store, "decide_command", late)
-    reply = restarted.status(project, sent.id)
+    reply = restarted.status(project, sent.id, AGENT)
     assert reply is not None and error(reply) == ("expired", 202)
+
+
+# Whose command it is -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("outcome", ["applied", "rejected", "pending_approval"])
+def test_a_session_is_shown_its_own_commands_alone(
+    project: Project, commands: Commands, gate: Gate, outcome: str
+) -> None:
+    other = Actor(kind="agent", session="s2")
+    if outcome == "pending_approval":
+        gate.answer = Asked("changes_person_label", "x")
+    op = "test.nothing" if outcome == "rejected" else "test.touch"
+    for sender in (AGENT, PERSON):
+        sent = command(project, op=op)
+        # a person is not asked to approve a command of their own here; the gate is a stand-in
+        first = run(commands, project, sent, sender)
+        assert first.result.status == outcome
+        before = count(project), len(gate.asked)
+        strangers = [other] if sender == AGENT else [other, AGENT]
+        for stranger in strangers:
+            assert commands.status(project, sent.id, stranger) is None
+            again = run(commands, project, sent, stranger)  # the very same command
+            assert error(again) == ("invalid", 422)
+            assert again.request is None and again.result.refs == []
+        assert (count(project), len(gate.asked)) == before
+        for reader in (sender, PERSON, Actor(kind="local")):
+            shown = commands.status(project, sent.id, reader)
+            assert shown is not None and shown.result.status == outcome
+        assert run(commands, project, sent, sender).result.replayed
+
+
+def test_a_command_that_says_no_sender_is_no_sessions(
+    project: Project, commands: Commands
+) -> None:
+    sent = command(project)
+    record = {
+        "result": {
+            "command": sent.id,
+            "status": "rejected",
+            "refs": [],
+            "error": {"code": "invalid", "message": "no"},
+        },
+        "http": 422,
+    }
+    project.store.record_command(sent.id, "digest", "rejected", record)
+    assert commands.status(project, sent.id, AGENT) is None
+    assert commands.status(project, sent.id, PERSON) is not None
 
 
 # A service that cannot write ---------------------------------------------------------------
@@ -538,7 +586,7 @@ def test_a_reader_shows_a_question_as_it_was_stored(
     try:
         theirs = other.open(project.folder)
         assert theirs.why_read_only() is not None
-        reply = Commands(gate, {"test.touch": TOUCH}).status(theirs, sent.id)
+        reply = Commands(gate, {"test.touch": TOUCH}).status(theirs, sent.id, PERSON)
         assert reply is not None and reply.result.status == "pending_approval"
     finally:
         other.close()

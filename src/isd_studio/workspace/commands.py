@@ -195,7 +195,7 @@ class Commands:
     ) -> Reply:
         digest = _digest(command)
         try:
-            replay = self._replay(project, command.id, digest)
+            replay = self._replay(project, command.id, digest, actor)
             if replay is not None:
                 return replay
             operation = self._operations.get(command.op)
@@ -212,19 +212,20 @@ class Commands:
                 project, command, digest, operation, args, targets, actor, can_wait
             )
         except Refused as refused:
-            return self._reject(project, command, digest, refused)
+            return self._reject(project, command, digest, actor, refused)
         except _Ask as ask:
             return self._wait(project, command, digest, actor, ask)
         except CommandExists:  # sent twice at once: the other one was first
-            replay = self._replay(project, command.id, digest)
+            replay = self._replay(project, command.id, digest, actor)
             assert replay is not None
             return replay
         except StoreReadOnly:
             return _not_now(project, command.id)
 
-    def status(self, project: Project, command_id: str) -> Reply | None:
-        """The stored result of a command, or None for an ID the project does not have."""
-        return self._replay(project, command_id, None)
+    def status(self, project: Project, command_id: str, actor: Actor) -> Reply | None:
+        """The stored result of a command, or None for an ID the project does not have,
+        and for a session that did not send that command."""
+        return self._replay(project, command_id, None, actor)
 
     def _apply(
         self,
@@ -238,7 +239,7 @@ class Commands:
         can_wait: bool,
     ) -> Reply:
         status = 201 if operation.creates else 200
-        who = actor.model_dump(exclude_none=True)
+        who = _who(actor)
         with project.store.transaction(who, command.op, command=command.id) as tx:
             affected = _affected(tx, operation, command, targets)
             plan = operation.check(tx, args, targets, affected)
@@ -258,17 +259,21 @@ class Commands:
             result = Result(
                 command=command.id, status="applied", rev=None, refs=refs, error=None
             )
-            tx.save_command(command.id, digest, "applied", _stored(result, status))
+            record = {**_stored(result, status), "actor": who}
+            tx.save_command(command.id, digest, "applied", record)
         assert tx.revision is not None
         return Reply(result.model_copy(update={"rev": tx.revision.rev}), status)
 
     def _replay(
-        self, project: Project, command_id: str, digest: str | None
+        self, project: Project, command_id: str, digest: str | None, actor: Actor
     ) -> Reply | None:
         stored = project.store.command(command_id)
         if stored is None:
             return None
-        if digest is not None and stored.digest != digest:
+        another = not _may_read(actor, stored.result)
+        if another and digest is None:
+            return None
+        if digest is not None and (another or stored.digest != digest):
             return rejection(command_id, Refused("invalid", say("command_id_reused")))
         if stored.status == _PENDING and stored.result["service"] != self._service:
             self._expire(project, command_id, stored.result)
@@ -292,11 +297,18 @@ class Commands:
             project.store.decide_command(command_id, "rejected", record)
 
     def _reject(
-        self, project: Project, command: Command, digest: str, refused: Refused
+        self,
+        project: Project,
+        command: Command,
+        digest: str,
+        actor: Actor,
+        refused: Refused,
     ) -> Reply:
         result = _rejected(command.id, refused)
         status = _status(refused.code)
-        return self._record(project, command, digest, "rejected", result, status, {})
+        return self._record(
+            project, command, digest, actor, "rejected", result, status, {}
+        )
 
     def _wait(
         self,
@@ -320,33 +332,46 @@ class Commands:
             "replaces": ask.plan.replaces,
             "args": ask.args_asked.model_dump(mode="json"),
             "targets": [target.uri for target in command.targets],
-            "actor": actor.model_dump(exclude_none=True),
+            "actor": _who(actor),
             "reason": ask.asked.reason,
             "grant": ask.asked.grant,
         }
         extra = {"request": request, "service": self._service}
-        return self._record(project, command, digest, _PENDING, result, 202, extra)
+        return self._record(
+            project, command, digest, actor, _PENDING, result, 202, extra
+        )
 
     def _record(
         self,
         project: Project,
         command: Command,
         digest: str,
+        actor: Actor,
         state: str,
         result: Result,
         status: int,
         extra: dict[str, Any],
     ) -> Reply:
-        record = {**_stored(result, status), **extra}
+        record = {**_stored(result, status), "actor": _who(actor), **extra}
         try:
             project.store.record_command(command.id, digest, state, record)
         except CommandExists:
-            replay = self._replay(project, command.id, digest)
+            replay = self._replay(project, command.id, digest, actor)
             assert replay is not None
             return replay
         except StoreReadOnly:
             return _not_now(project, command.id)
         return Reply(result, status)
+
+
+def _who(actor: Actor) -> dict[str, str]:
+    return actor.model_dump(exclude_none=True)
+
+
+def _may_read(actor: Actor, record: Mapping[str, Any]) -> bool:
+    """Whether ``actor`` may be shown this record of a command. A session is shown its
+    own alone, and a record that names no sender is another's."""
+    return actor.kind != "agent" or record.get("actor") == _who(actor)
 
 
 def _digest(command: Command) -> str:
