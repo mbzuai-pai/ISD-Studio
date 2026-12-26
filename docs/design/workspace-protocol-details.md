@@ -67,6 +67,7 @@ Forms are tried in this order. When a mention matches several resources, every m
   "replayable": true,                       // true only for kind job
   "actor": {"kind": "agent", "session": "…"},
   "job": 12, "operation": "models.train_probe", "status": "succeeded",
+  "progress": 1.0, "message": "",           // as the job ended
   "started": "…", "finished": "…",
   "inputs":  [{"uri": "isd://6f1e…/dataset/7?v=sha256:5f1a…"}],
   "models":  [{"uri": "isd:model/10M-Alpha?v=<commit>", "runtime_revision": "…"}],
