@@ -48,6 +48,8 @@ __all__ = [
     "RECONNECT",
     "Reader",
     "changes_router",
+    "open_to_read",
+    "readable",
 ]
 
 PAGE = 500
@@ -94,8 +96,8 @@ def changes_router(projects: Projects, reader: Callable[..., Reader]) -> APIRout
 
     @router.get("/state")
     def state(project: str, reading: Reading) -> WorkspaceState:
-        found = _open(projects, project)  # a read: nothing migrates
-        with _readable(found):
+        found = open_to_read(projects, project)  # a read: nothing migrates
+        with readable(found):
             if not found.owner:
                 _listed(projects, found)
             now = found.store.snapshot()
@@ -124,7 +126,7 @@ def changes_router(projects: Projects, reader: Callable[..., Reader]) -> APIRout
         until = loop.time() + min(wait, LONGEST_WAIT)
         feed: ChangeFeed = request.app.state.changes
         # The loop never waits for a file or a lock: what reads runs in the thread pool.
-        found = await run_in_threadpool(_open, projects, project)
+        found = await run_in_threadpool(open_to_read, projects, project)
         gone: asyncio.Task[None] | None = None
         try:
             with feed.waiter() as waiter:
@@ -158,7 +160,7 @@ def changes_router(projects: Projects, reader: Callable[..., Reader]) -> APIRout
         lineage: Lineage,
         last_event_id: Annotated[int | None, Header(ge=0, le=_LAST)] = None,
     ) -> StreamingResponse:
-        found = await run_in_threadpool(_open, projects, project)
+        found = await run_in_threadpool(open_to_read, projects, project)
         if (
             last_event_id is not None
         ):  # where the client is now; the URL is where it was
@@ -251,7 +253,7 @@ async def _read(
             waiter.listen(found.store)
             continue
         try:
-            with _readable(found):
+            with readable(found):
                 page, saw_view = await run_in_threadpool(
                     _page, projects, found, after, lineage, follows
                 )
@@ -271,7 +273,7 @@ async def _read(
 
 
 @contextlib.contextmanager
-def _readable(found: Project) -> Iterator[None]:
+def readable(found: Project) -> Iterator[None]:
     """Answer 503, with words, where the project cannot be read."""
     try:
         yield
@@ -290,7 +292,7 @@ def _checked(projects: Projects, found: Project) -> Project:
     looks at the list and the file at every read."""
     if not found.owner or found.store.closed:
         return found
-    return _open(projects, str(found.project_id))
+    return open_to_read(projects, str(found.project_id))
 
 
 async def _until_gone(request: Request) -> None:
@@ -299,7 +301,7 @@ async def _until_gone(request: Request) -> None:
         pass
 
 
-def _open(projects: Projects, name: str) -> Project:
+def open_to_read(projects: Projects, name: str) -> Project:
     try:
         return find_project(projects, name, projects.get)  # a read: nothing migrates
     except Refused as refused:

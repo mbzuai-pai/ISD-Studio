@@ -141,6 +141,18 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 - A field a session may not see is empty, not absent, and `state_rev` counts the whole state: it moves for a change that the session does not see.
 - The grant is asked at every read. A service that changes one wakes its open streams; elsewhere they take it up at their next delivery or heartbeat (ADR 0006, section 8).
 
+## Resolving and getting (section 1)
+
+`GET /workspace/projects/{project}/resolve?q=<reference or mention>` answers with `{lineage, rev, matches}`, each match a `{ref, state}`: one for a reference, any number for a mention. `GET /workspace/projects/{project}/resource?ref=<reference>` is `workspace.get`: `{lineage, rev, ref, state, label, info}`, where `info` is the dataset, record, experiment or artifact, told apart by its `kind`. It answers 404 for what is `unresolved`, and for the project itself, which only resolves.
+
+- **Pins.** A reference with no pin comes back pinned at the latest version, in the form that a command's target takes: a dataset's fingerprint, and an experiment's or an artifact's revision. A current pin is left as asked, so an artifact's content pin stays one. In `resource`, `ref` is always the latest, `state` is of the reference asked, and the rest is the latest whatever `state` says.
+- **States.** Studio keeps no earlier version of these yet, so another pin than the latest is `gone` and nothing is `stale`. A label moves an experiment's and an artifact's revision, so a pin made before it is `gone`.
+- **Read so far.** A dataset, its records and their regions and pairs, an experiment and an artifact, and the project's own reference. A file, what is inside a file, a job, a run, a selection, a mark and the installation's resources are `unresolved`.
+- **An artifact's file** is looked for, and not hashed: its `content` is what Studio last recorded. It is `missing` when the file is not there to be read. A path that `.isd/` names is followed only to a file inside the folder and outside `.isd/`, and an external file is looked at for the person and `local` only (ADR 0006, section 4).
+- **For an agent session**, besides: an external artifact is `missing` and its `path` null, and a dataset's `source` is the file name alone.
+- **Who.** `made_by`, `content_made_by` and a label's `set_by` are the recorded actor, revision and operation, and null where nothing is recorded. A label whose setter is null counts as the person's, and to an agent so does one that `local` set (ADR 0008).
+- **Mentions** are exact, not prefixes. A name Studio gave (`@Artifact-31`) matches that thing alone. A label matches however its letters are cased, and a record ID every dataset that has it, both as an ID and as a region where it can be read as either. The forms of the table above that need the view or a model, and file paths, are not read yet.
+
 ## v1 routes as commands (section 3)
 
 Every v1 write route becomes a command with a revision, a stream event and `authorize`. The service pins its targets when the request arrives, so the last writer wins as in v1, and `ask` resolves to deny. Its response keeps the v1 shape. On a service that does not own the project, each of these writes that arrived as `local` is forwarded to the owner, and answered with 409 `not_owner` only when the owner cannot be reached.

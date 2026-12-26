@@ -1,0 +1,669 @@
+"""``workspace.resolve`` and ``workspace.get`` over HTTP (ADR 0003, sections 1 and 3)."""
+
+import hashlib
+import os
+import sqlite3
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import pytest
+from fastapi import FastAPI
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+
+from isd_studio import runtime
+from isd_studio.changes_api import Reader
+from isd_studio.commands_api import Caller, command_router
+from isd_studio.reads_api import LONGEST_QUERY, reads_router
+from isd_studio.workspace import reads
+from isd_studio.workspace.commands import Allowed, Commands
+from isd_studio.workspace.content import Content
+from isd_studio.workspace.hazard import Hazard
+from isd_studio.workspace.ids import new_ulid
+from isd_studio.workspace.operations import OPERATIONS
+from isd_studio.workspace.projects import Project, Projects
+from isd_studio.workspace.store import ProjectStore
+from isd_studio.workspace.words import say
+from isd_workspace_protocol.reads import Resolution, Resource
+from isd_workspace_protocol.state import Actor
+
+PERSON = Actor(kind="person")
+LOCAL = Actor(kind="local")
+AGENT = Actor(kind="agent", session="01JF0000000000000000000000")
+NOWHERE = "00000000-0000-4000-8000-000000000000"
+ZERO = "sha256:" + "0" * 64
+SCORES = b"id,score\nr1,0.5\n"
+CONTENT = "sha256:" + hashlib.sha256(SCORES).hexdigest()
+
+
+def no_hazard(folder: Path) -> list[Hazard]:
+    return []
+
+
+@pytest.fixture
+def projects(private_data_directory: Path) -> Iterator[Projects]:
+    made = Projects(private_data_directory, port=4100, detector=no_hazard)
+    yield made
+    made.close()
+
+
+@dataclass
+class Lab:
+    """A project with two datasets, an experiment, and three artifacts of it: one in the
+    folder, one outside it and one whose name is its own."""
+
+    projects: Projects
+    content: Content
+    number: int
+    project: Project
+    scores: Path
+    outside: Path
+    made: int = 0
+    """The revision that made the experiment and its artifacts."""
+
+    @property
+    def uuid(self) -> str:
+        return self.project.uuid
+
+    def ref(self, path: str, pin: str | None = None) -> str:
+        uri = f"isd://{self.uuid}/{path}"
+        return uri if pin is None else f"{uri}?v={pin}"
+
+    def change(self, sql: str, *args: object) -> None:
+        """Write what no operation writes yet."""
+        with self.project.store.transaction(PERSON.model_dump(), "test") as tx:
+            tx.db.execute(sql, args)
+
+    def value(self, sql: str, *args: object) -> Any:
+        with self.project.store.read() as db:
+            return db.execute(sql, args).fetchone()[0]
+
+    def dataset(self, number: int = 1) -> str:
+        return str(self.value("SELECT version FROM datasets WHERE id = ?", number))
+
+    def rev(self, number: int | None = None) -> str:
+        """``r<N>.<lineage>`` of revision ``number``, or of the latest."""
+        rev = self.project.store.rev if number is None else number
+        return f"r{rev}.{self.project.store.lineage}"
+
+    def after(self, steps: int = 0) -> str:
+        """``r<N>.<lineage>``, ``steps`` revisions after the experiment was made."""
+        return self.rev(self.made + steps)
+
+    def label(self, uri: str, label: str | None, actor: Actor = PERSON) -> None:
+        """Send ``workspace.label`` for ``uri``, as a client does with what it read."""
+        app = FastAPI()
+        app.include_router(
+            command_router(
+                Commands(lambda question: Allowed(), OPERATIONS),
+                self.projects,
+                lambda: Caller(actor, True),
+            )
+        )
+        sent = TestClient(app).post(
+            f"/workspace/projects/{self.number}/commands",
+            json={
+                "protocol": 1,
+                "id": new_ulid(),
+                "op": "workspace.label",
+                "targets": [{"uri": uri}],
+                "args": {"label": label},
+            },
+        )
+        assert sent.json()["status"] == "applied", sent.text
+
+
+@pytest.fixture
+def lab(projects: Projects, tmp_path: Path) -> Lab:
+    content = Content(projects)
+    number = content.create_project("Lab")["id"]
+    assert isinstance(number, int)
+    content.import_dataset(
+        number,
+        filename="a.csv",
+        text="id,sequence,target\nr1,ACGUACGUAC,1.5\nr2,GGGG,\nchr1,ACGUACGUAC,\n"
+        "chr1:2-3,UU,\nshared,AC,\nDataset-9,A,\n",
+    )
+    given = tmp_path / "b.csv"
+    given.write_text("id,sequence\nshared,ACGUAC\nseq with space,AC\n")
+    content.import_dataset(number, path=given)
+    project = projects.get(number)
+    scores = project.folder / "results" / "scores.csv"
+    scores.parent.mkdir()
+    scores.write_bytes(SCORES)
+    outside = tmp_path / "outside.csv"
+    outside.write_bytes(SCORES)
+    content.save_experiment(
+        number,
+        1,
+        "screen",
+        [
+            ("scores", "predictions", scores),
+            ("elsewhere", "predictions", outside),
+            ("scores again", "report", scores),
+        ],
+    )
+    return Lab(projects, content, number, project, scores, outside, project.store.rev)
+
+
+def application(projects: Projects, actor: Actor = PERSON) -> FastAPI:
+    app = FastAPI()
+    app.add_middleware(runtime.RefuseCrossOrigin)
+    app.include_router(reads_router(projects, lambda: Reader(actor)))
+    return app
+
+
+def ask(
+    projects: Projects, lab: Lab, route: str, text: str, actor: Actor = PERSON
+) -> Any:
+    name = "q" if route == "resolve" else "ref"
+    with TestClient(application(projects, actor)) as asked:
+        return asked.get(
+            f"/workspace/projects/{lab.number}/{route}?{name}={quote(text, safe='')}"
+        )
+
+
+def matches(lab: Lab, text: str, actor: Actor = PERSON) -> list[tuple[str, str]]:
+    """What ``resolve`` answers for ``text``: each reference and its state."""
+    reply = ask(lab.projects, lab, "resolve", text, actor)
+    assert reply.status_code == 200, reply.text
+    body = Resolution.model_validate(reply.json())
+    assert (body.lineage, body.rev) == (
+        lab.project.store.lineage,
+        lab.project.store.rev,
+    )
+    return [(match.ref.uri, match.state) for match in body.matches]
+
+
+def state_of(lab: Lab, path: str, pin: str | None = None, actor: Actor = PERSON) -> str:
+    ((_, state),) = matches(lab, lab.ref(path, pin), actor)
+    return state
+
+
+def got(lab: Lab, path: str, pin: str | None = None, actor: Actor = PERSON) -> Resource:
+    reply = ask(lab.projects, lab, "resource", lab.ref(path, pin), actor)
+    assert reply.status_code == 200, reply.text
+    return Resource.model_validate(reply.json())
+
+
+# References ------------------------------------------------------------------------
+
+
+def test_a_reference_with_no_pin_is_pinned_at_the_latest_version(lab: Lab) -> None:
+    for path, latest in (
+        ("dataset/1", lab.dataset()),
+        ("dataset/1/record/r1", lab.dataset()),
+        ("dataset/1/record/r1/region/3-6", lab.dataset()),
+        ("dataset/1/record/r1/pair/1-10", lab.dataset()),
+        ("experiment/1", lab.after()),
+        ("artifact/1", lab.after()),
+    ):
+        assert matches(lab, lab.ref(path)) == [(lab.ref(path, latest), "current")], path
+
+
+def test_a_match_is_shown_by_its_label_or_its_name(lab: Lab) -> None:
+    def shown(path: str) -> str | None:
+        reply = ask(lab.projects, lab, "resolve", lab.ref(path))
+        name = reply.json()["matches"][0]["ref"]["label"]
+        return None if name is None else str(name)
+
+    assert shown("dataset/1") == "a.csv"
+    assert shown("dataset/1/record/r1") == "r1"
+    assert shown("dataset/1/record/r1/region/3-6") == "r1:3-6"
+    assert shown("dataset/1/record/r1/pair/1-10") == "r1:1-10 pair"
+    assert shown("artifact/1") == "scores"
+    lab.label(lab.ref("artifact/1", lab.after()), "Figure-2")
+    assert shown("artifact/1") == "Figure-2"
+
+
+def test_a_pin_of_another_version_is_gone_and_is_left_as_it_was_asked(
+    lab: Lab,
+) -> None:
+    for path, pin in (
+        ("dataset/1", ZERO),
+        ("dataset/1/record/r1", ZERO),
+        ("experiment/1", lab.after(-1)),
+        ("artifact/1", lab.rev(1)),
+        ("artifact/1", ZERO),
+        ("artifact/1", "r3.00000000"),  # the same number of another log
+    ):
+        asked = lab.ref(path, pin)
+        assert matches(lab, asked) == [(asked, "gone")], asked
+
+
+def test_both_versions_of_an_artifact_are_current(lab: Lab) -> None:
+    for pin in (lab.after(), CONTENT):
+        asked = lab.ref("artifact/1", pin)
+        assert matches(lab, asked) == [(asked, "current")]
+
+
+def test_a_label_moves_the_version_of_an_experiment_and_not_of_a_dataset(
+    lab: Lab,
+) -> None:
+    before = lab.after()
+    lab.label(lab.ref("experiment/1", before), "Screen-A")
+    lab.label(lab.ref("dataset/1", lab.dataset()), "Set-A")
+    assert state_of(lab, "experiment/1", before) == "gone"
+    assert matches(lab, lab.ref("experiment/1")) == [
+        (lab.ref("experiment/1", lab.after(1)), "current")
+    ]
+    assert state_of(lab, "dataset/1", lab.dataset()) == "current"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "dataset/3",
+        "dataset/1/record/nothing",
+        "dataset/2/record/r1",  # the record of another dataset
+        "dataset/3/record/r1",
+        "dataset/1/record/r1/region/10-11",  # ten long
+        "dataset/1/record/r1/pair/1-11",
+        "experiment/2",
+        "artifact/4",
+        # not read yet
+        "file/results%2Fscores.csv",
+        "artifact/1/row/1",
+        "job/1",
+        "run/01JF0000000000000000000000",
+        "selection/current",
+    ],
+)
+def test_what_is_not_there_is_unresolved(lab: Lab, path: str) -> None:
+    asked = lab.ref(path)
+    assert matches(lab, asked) == [(asked, "unresolved")]
+    refused = ask(lab.projects, lab, "resource", asked)
+    assert refused.status_code == 404
+    assert refused.json() == {"detail": say("target_not_there")}
+
+
+def test_a_reference_this_studio_does_not_know_keeps_its_own_text(lab: Lab) -> None:
+    for asked in (
+        lab.ref("cell/3"),  # a kind a newer Studio may add
+        lab.ref("dataset/007"),
+        lab.ref("dataset/1", "newer:form"),
+        "isd:model/160M-Beta",
+    ):
+        assert matches(lab, asked) == [(asked, "unresolved")]
+
+
+def test_another_projects_reference_is_unresolved_and_that_project_is_not_opened(
+    projects: Projects, lab: Lab, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = projects.create("other", tmp_path)
+    asked = f"isd://{other.uuid}/dataset/1"
+    opened: list[int] = []
+    get = Projects.get
+
+    def noting(self: Projects, project_id: int) -> Project:
+        opened.append(project_id)
+        return get(self, project_id)
+
+    monkeypatch.setattr(Projects, "get", noting)
+    assert matches(lab, asked) == [(asked, "unresolved")]
+    assert matches(lab, f"isd://{NOWHERE}/dataset/1")[0][1] == "unresolved"
+    assert ask(projects, lab, "resource", asked).status_code == 404
+    assert set(opened) == {lab.number}
+
+
+def test_the_project_itself_resolves_and_is_not_something_to_get(lab: Lab) -> None:
+    uri = f"isd://{lab.uuid}"
+    ((pinned, state),) = matches(lab, uri)
+    assert state == "current" and pinned.endswith(f"?v={lab.rev()}")
+    assert matches(lab, f"{uri}?v={lab.rev(1)}")[0][1] == "gone"
+    assert ask(lab.projects, lab, "resource", uri).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "scores",
+        "https://example.org/dataset/1",
+        "isd://lab/dataset/1",
+        "isd://00000000-0000-4000-8000-000000000000/file/..%2Fsecret",
+        "isd://00000000-0000-4000-8000-000000000000/dataset",
+    ],
+)
+def test_what_cannot_be_read_as_a_reference_is_refused(lab: Lab, asked: str) -> None:
+    for route in ("resolve", "resource"):
+        refused = ask(lab.projects, lab, route, asked)
+        assert refused.status_code == 422, route
+        assert refused.json() == {"detail": say("reference_unreadable")}
+
+
+def test_a_query_has_a_longest_length(lab: Lab) -> None:
+    longest = "@" + "a" * (LONGEST_QUERY - 1)
+    assert matches(lab, longest) == []
+    for route in ("resolve", "resource"):
+        assert ask(lab.projects, lab, route, longest + "a").status_code == 422
+        assert ask(lab.projects, lab, route, "").status_code == 422
+
+
+# Files -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("pin", [None, "rev", "content", "other"])
+def test_an_artifact_whose_file_is_gone_is_missing(lab: Lab, pin: str | None) -> None:
+    lab.scores.unlink()
+    pins = {"rev": lab.after(), "content": CONTENT, "other": ZERO}
+    asked = None if pin is None else pins[pin]
+    assert state_of(lab, "artifact/1", asked) == "missing"
+    resource = got(lab, "artifact/1", asked)
+    assert resource.state == "missing"
+    assert resource.info.kind == "artifact" and resource.info.content == CONTENT
+
+
+def test_a_file_outside_the_folder_is_read_for_the_person_and_local_only(
+    lab: Lab,
+) -> None:
+    for actor in (PERSON, LOCAL):
+        assert state_of(lab, "artifact/2", actor=actor) == "current"
+        info = got(lab, "artifact/2", actor=actor).info
+        assert info.kind == "artifact" and info.storage == "external"
+        assert info.path == str(lab.outside)
+    for actor in (AGENT, Actor(kind="studio"), Actor(kind="something newer")):
+        assert state_of(lab, "artifact/2", actor=actor) == "missing"
+        info = got(lab, "artifact/2", actor=actor).info
+        assert info.kind == "artifact" and info.path is None
+    assert state_of(lab, "artifact/1", actor=AGENT) == "current"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
+def test_a_link_that_leaves_the_folder_is_not_followed(lab: Lab) -> None:
+    lab.scores.unlink()
+    lab.scores.symlink_to(lab.outside)
+    assert state_of(lab, "artifact/1") == "missing"
+    lab.scores.unlink()
+    lab.scores.symlink_to(lab.project.folder / ".isd" / "project.json")
+    assert state_of(lab, "artifact/1") == "missing"
+    lab.scores.unlink()
+    inside = lab.scores.with_name("kept.csv")
+    inside.write_bytes(SCORES)
+    lab.scores.symlink_to(inside)
+    assert state_of(lab, "artifact/1") == "current"
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "../outside.csv",
+        ".isd/project.json",
+        ".ISD/project.json",
+        ".",
+        "results",
+        "a\0b",
+    ],
+)
+def test_a_stored_path_that_is_no_file_of_the_project_is_missing(
+    lab: Lab, stored: str
+) -> None:
+    lab.change("UPDATE artifacts SET path = ? WHERE id = 1", stored)
+    assert state_of(lab, "artifact/1") == "missing"
+
+
+# Mentions --------------------------------------------------------------------------
+
+
+def test_a_name_studio_gave_matches_that_thing_alone(lab: Lab) -> None:
+    for typed, path, latest in (
+        ("@Dataset-1", "dataset/1", lab.dataset()),
+        ("@experiment-001", "experiment/1", lab.after()),
+        ("@ARTIFACT-3", "artifact/3", lab.after()),
+    ):
+        assert matches(lab, typed) == [(lab.ref(path, latest), "current")], typed
+    # there is no ninth dataset, so the name is only a record's
+    record = lab.ref("dataset/1/record/Dataset-9", lab.dataset())
+    assert matches(lab, "@Dataset-9") == [(record, "current")]
+    assert matches(lab, "@Dataset-0") == []
+
+
+def test_a_label_matches_however_its_letters_are_cased(lab: Lab) -> None:
+    lab.label(lab.ref("artifact/1", lab.after()), "Figure-É")
+    found = [(lab.ref("artifact/1", lab.after(1)), "current")]
+    assert matches(lab, "@figure-é") == found
+    assert matches(lab, "@FIGURE-E\u0301") == found
+    assert matches(lab, "@Figure-E") == []
+    lab.label(lab.ref("artifact/1", lab.after(1)), None)
+    assert matches(lab, "@figure-é") == []
+
+
+def test_every_match_of_a_name_is_returned(lab: Lab) -> None:
+    lab.label(lab.ref("experiment/1", lab.after()), "shared")
+    assert matches(lab, "@shared") == [
+        (lab.ref("experiment/1", lab.after(1)), "current"),
+        (lab.ref("dataset/1/record/shared", lab.dataset()), "current"),
+        (lab.ref("dataset/2/record/shared", lab.dataset(2)), "current"),
+    ]
+
+
+def test_a_record_and_a_region_of_it(lab: Lab) -> None:
+    record = lab.ref("dataset/1/record/r1", lab.dataset())
+    assert matches(lab, "@r1") == [(record, "current")]
+    assert matches(lab, "@r1:3-6") == [
+        (
+            lab.ref("dataset/1/record/r1/region/3-6", lab.dataset()),
+            "current",
+        )
+    ]
+    for typed in ("@r1:6-3", "@r1:3-11", "@r1:0-3", "@R1", "@r", "@", "@ r1"):
+        assert matches(lab, typed) == [], typed
+    # the second dataset's record is long enough and the first's is not
+    assert [uri for uri, _ in matches(lab, "@shared:1-4")] == [
+        lab.ref("dataset/2/record/shared/region/1-4", lab.dataset(2))
+    ]
+
+
+def test_an_id_with_a_colon_is_both_itself_and_a_region(lab: Lab) -> None:
+    assert [uri for uri, _ in matches(lab, "@chr1:2-3")] == [
+        lab.ref("dataset/1/record/chr1%3A2-3", lab.dataset()),
+        lab.ref("dataset/1/record/chr1/region/2-3", lab.dataset()),
+    ]
+
+
+def test_an_id_with_a_space_is_picked_and_not_typed(lab: Lab) -> None:
+    assert matches(lab, "@seq with space") == []
+    assert state_of(lab, "dataset/2/record/seq%20with%20space") == "current"
+
+
+# The resource itself ---------------------------------------------------------------
+
+
+def test_a_dataset(lab: Lab) -> None:
+    resource = got(lab, "dataset/2")
+    assert resource.ref.uri == lab.ref("dataset/2", lab.dataset(2))
+    assert (resource.state, resource.label) == ("current", None)
+    info = resource.info
+    assert info.kind == "dataset" and info.name == "b.csv" and info.record_count == 2
+    assert info.source.endswith(os.sep + "b.csv") and info.created
+    assert info.made_by is not None
+    assert (info.made_by.actor.kind, info.made_by.rev, info.made_by.op) == (
+        "local",
+        lab.made - 1,
+        "datasets.import",
+    )
+    seen = got(lab, "dataset/2", actor=AGENT).info
+    assert seen.kind == "dataset" and seen.source == "b.csv"
+
+
+@pytest.mark.parametrize(
+    "stored", ["C:\\Users\\someone\\b.csv", "/home/someone/b.csv", "b.csv"]
+)
+def test_an_agent_is_given_the_file_name_of_a_source(lab: Lab, stored: str) -> None:
+    lab.change("UPDATE datasets SET source = ? WHERE id = 2", stored)
+    info = got(lab, "dataset/2", actor=AGENT).info
+    assert info.kind == "dataset" and info.source == "b.csv"
+
+
+def test_a_record_and_the_part_of_it_that_was_named(lab: Lab) -> None:
+    info = got(lab, "dataset/1/record/r1").info
+    assert info.kind == "record" and info.position == 1 and info.part is None
+    assert info.dataset.uri == lab.ref("dataset/1", lab.dataset())
+    assert info.record.model_dump() == {
+        "id": "r1",
+        "sequence": "ACGUACGUAC",
+        "target": "1.5",
+        "group": None,
+        "split": None,
+    }
+    for path, part in (
+        ("dataset/1/record/r1/region/3-6", "GUAC"),
+        ("dataset/1/record/r1/region/10-10", "C"),
+        ("dataset/1/record/r1/pair/2-3", "CG"),
+    ):
+        resource = got(lab, path)
+        assert resource.ref.uri == lab.ref(path, lab.dataset())
+        assert resource.info.kind == "record" and resource.info.part == part
+    second = got(lab, "dataset/1/record/r2").info
+    assert second.kind == "record" and second.position == 2
+
+
+def test_an_experiment(lab: Lab) -> None:
+    lab.label(lab.ref("artifact/1", lab.after()), "Figure-2")
+    info = got(lab, "experiment/1").info
+    assert info.kind == "experiment" and info.name == "screen" and info.created
+    assert info.dataset.uri == lab.ref("dataset/1", lab.dataset())
+    assert [(each.uri, each.label) for each in info.artifacts] == [
+        (lab.ref("artifact/1", lab.after(1)), "Figure-2"),
+        (lab.ref("artifact/2", lab.after()), "elsewhere"),
+        (lab.ref("artifact/3", lab.after()), "scores again"),
+    ]
+    assert info.made_by is not None
+    assert (info.made_by.rev, info.made_by.op) == (lab.made, "experiments.create")
+
+
+def test_an_artifact_and_who_made_it(lab: Lab) -> None:
+    resource = got(lab, "artifact/1")
+    info = resource.info
+    assert resource.ref.uri == lab.ref("artifact/1", lab.after())
+    assert info.kind == "artifact"
+    assert (info.name, info.artifact_kind, info.storage, info.content) == (
+        "scores",
+        "predictions",
+        "project",
+        CONTENT,
+    )
+    assert info.path == "results/scores.csv"
+    assert info.experiment.uri == lab.ref("experiment/1", lab.after())
+    assert info.made_by is not None and info.made_by.actor.kind == "local"
+    # registering a file that was there does not make its content anyone's
+    assert info.content_made_by is None
+
+
+def test_a_label_says_who_set_it(lab: Lab) -> None:
+    lab.label(lab.ref("artifact/1", lab.after()), "Figure-2", AGENT)
+    resource = got(lab, "artifact/1")
+    assert resource.label is not None and resource.ref.label == "Figure-2"
+    assert resource.label.text == "Figure-2" and resource.label.set_by is not None
+    setter = resource.label.set_by
+    assert (setter.actor, setter.rev, setter.op) == (
+        AGENT,
+        lab.made + 1,
+        "workspace.label",
+    )
+    # where nothing is recorded, nothing is made up
+    lab.change("UPDATE labels SET rev = 0 WHERE resource = 'artifact/1'")
+    assert got(lab, "artifact/1").label.set_by is None  # type: ignore[union-attr]
+
+
+def test_the_state_is_of_the_reference_and_the_rest_is_the_latest(lab: Lab) -> None:
+    before = lab.after()
+    lab.label(lab.ref("experiment/1", before), "Screen-A")
+    resource = got(lab, "experiment/1", before)
+    assert resource.state == "gone"
+    assert resource.ref.uri == lab.ref("experiment/1", lab.after(1))
+    assert resource.label is not None and resource.label.text == "Screen-A"
+
+
+@pytest.mark.parametrize("path", ["dataset/1", "experiment/1", "artifact/1"])
+def test_what_is_read_is_accepted_as_a_commands_target(lab: Lab, path: str) -> None:
+    lab.label(got(lab, path).ref.uri, "First")
+    lab.label(got(lab, path).ref.uri, "Second")
+    ((pinned, _),) = matches(lab, lab.ref(path))
+    lab.label(pinned, "Third")
+    assert matches(lab, "@Third")[0][0] == got(lab, path).ref.uri
+
+
+# Which service, and when it cannot -------------------------------------------------
+
+
+def test_a_row_that_names_nothing_is_a_project_that_cannot_be_read(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``.isd/`` is writable by some agents, and another writer need not hold to the
+    foreign keys."""
+    monkeypatch.setattr(reads, "resource_version", lambda *args: None)
+    reply = ask(lab.projects, lab, "resource", lab.ref("experiment/1"))
+    assert reply.status_code == 503
+    assert reply.json() == {"detail": say("unreadable_now", name="Lab")}
+
+
+def test_a_service_that_only_reads_the_project_answers(lab: Lab) -> None:
+    other = Projects(lab.projects.data_dir, port=4200, detector=no_hazard)
+    try:
+        assert not other.open(lab.project.folder).owner
+        reply = ask(other, lab, "resolve", "@r2")
+        assert reply.json()["matches"][0]["state"] == "current"
+    finally:
+        other.close()
+
+
+@pytest.mark.parametrize("service", ["owner", "reader"])
+def test_a_project_that_the_other_service_forgot_is_not_read(
+    lab: Lab, service: str
+) -> None:
+    other = Projects(lab.projects.data_dir, port=4200, detector=no_hazard)
+    try:
+        assert not other.open(lab.project.folder).owner
+        asked, forgets = (
+            (lab.projects, other) if service == "owner" else (other, lab.projects)
+        )
+        forgets.forget(lab.number)
+        for route in ("resolve", "resource"):
+            gone = ask(asked, lab, route, lab.ref("dataset/1"))
+            assert gone.status_code == 404
+    finally:
+        other.close()
+
+
+def test_a_label_that_was_removed_is_no_label(lab: Lab) -> None:
+    lab.label(lab.ref("artifact/1", lab.after()), "Figure-2")
+    lab.label(lab.ref("artifact/1", lab.after(1)), None)
+    resource = got(lab, "artifact/1")
+    assert resource.label is None and resource.ref.label == "scores"
+
+
+def test_a_read_writes_nothing(lab: Lab) -> None:
+    before = (lab.project.store.rev, lab.project.store.state_rev)
+    matches(lab, "@shared")
+    got(lab, "experiment/1")
+    assert (lab.project.store.rev, lab.project.store.state_rev) == before
+
+
+@pytest.mark.parametrize("route", ["resolve", "resource"])
+def test_a_store_that_cannot_be_read_is_said_without_the_error(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    def broken(self: ProjectStore) -> None:
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(ProjectStore, "read", broken)
+    reply = ask(lab.projects, lab, route, lab.ref("dataset/1"))
+    assert reply.status_code == 503
+    assert reply.json() == {"detail": say("unreadable_now", name="Lab")}
+
+
+def test_the_released_application_does_not_serve_them(projects: Projects) -> None:
+    """A route without a row in ``policy/v1.py`` is refused (ADR 0006, section 4), so the
+    application includes these only once they have one, with a reader for them (#117)."""
+    router = reads_router(projects, lambda: Reader(PERSON))
+    mine = [route.path for route in router.routes if isinstance(route, APIRoute)]
+    assert mine == [
+        "/workspace/projects/{project}/resolve",
+        "/workspace/projects/{project}/resource",
+    ]
+    paths = runtime.app.openapi()["paths"]
+    assert "/workspace/projects" in paths  # the document is the application's own
+    assert not set(mine) & set(paths)

@@ -524,7 +524,7 @@ def test_a_store_closed_under_a_request_is_taken_anew(
     closed: str,
 ) -> None:
     commit(lab)
-    look, read = changes_api._open, changes_api._page
+    look, read = changes_api.open_to_read, changes_api._page
     calls: list[object] = []
 
     def opened_anew() -> None:
@@ -543,7 +543,7 @@ def test_a_store_closed_under_a_request_is_taken_anew(
             opened_anew()
         return read(*args)
 
-    monkeypatch.setattr(changes_api, "_open", opened)
+    monkeypatch.setattr(changes_api, "open_to_read", opened)
     monkeypatch.setattr(changes_api, "_page", page)
     with TestClient(application(projects)) as asked:
         reply = asked.get(changes(lab.project_id, 0, wait=25))

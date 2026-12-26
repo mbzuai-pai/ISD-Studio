@@ -1,0 +1,424 @@
+"""What a reference or a mention names in a project now, and what a read shows of it
+(ADR 0003, section 1).
+
+Everything is asked of one snapshot of the store, so that what an answer holds agrees.
+Datasets, their records, experiments and artifacts are read; a reference to anything else,
+and to what is inside a file, is ``unresolved`` so far.
+
+Studio keeps no earlier version of any of these yet, so a pin that is not the latest is
+``gone``, and ``stale`` is not answered.
+"""
+
+import os
+import re
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from isd_studio.workspace.operations import folded_label
+from isd_studio.workspace.projectfile import ISD_FOLDER
+from isd_studio.workspace.store import (
+    Aspect,
+    Maker,
+    StoreError,
+    made_in,
+    makers_in,
+)
+from isd_studio.workspace.versions import details_revision, resource_version
+from isd_workspace_protocol.reads import (
+    ArtifactInfo,
+    Attribution,
+    DatasetInfo,
+    ExperimentInfo,
+    Label,
+    RecordInfo,
+    ReferenceState,
+    Resolved,
+    Resource,
+)
+from isd_workspace_protocol.refs import (
+    ParsedRef,
+    ResourceRef,
+    Segment,
+    format_revision,
+)
+from isd_workspace_protocol.state import Actor
+from isd_workspace_protocol.v1 import DatasetRecord
+
+__all__ = ["View", "get", "mentioned", "resolve"]
+
+# ``@Dataset-7`` and its like: the names Studio gives itself, which no label can take.
+_NUMBERED: Final = re.compile(
+    r"(dataset|experiment|artifact)-0*([0-9]{1,15})", re.IGNORECASE
+)
+# ``@RNA-001:35-52``. A record ID may itself hold a colon, so both are tried.
+_WITH_REGION: Final = re.compile(r"(.+):([1-9][0-9]{0,14})-([1-9][0-9]{0,14})")
+# No label is longer once composed, and composing takes time with the square of a run of
+# combining marks (see ``operations``).
+_LONGEST_LABEL_TYPED: Final = 400
+
+_Info = DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo
+
+
+@dataclass(frozen=True)
+class View:
+    """One snapshot of a project, and who reads it."""
+
+    db: sqlite3.Connection
+    """From :meth:`~isd_studio.workspace.store.ProjectStore.read`."""
+    lineage: str
+    rev: int
+    uuid: str
+    folder: Path
+    actor: Actor
+
+    @property
+    def sees_outside(self) -> bool:
+        """Whether what lies outside the project folder is read for this actor: only for
+        the person and ``local`` (ADR 0006, section 4)."""
+        return self.actor.kind in ("person", "local")
+
+    def ref(self, *path: tuple[str, object]) -> ParsedRef:
+        return ParsedRef(self.uuid, tuple(Segment(k, str(i)) for k, i in path))
+
+    def pinned(self, kind: str, number: int) -> ResourceRef:
+        """A reference to a dataset, experiment or artifact that a row names, at its
+        latest."""
+        version = resource_version(self.db, self.lineage, kind, str(number))
+        if version is None:  # something else than Studio wrote the database
+            raise StoreError(f"{kind}/{number} is referred to and is not there")
+        return ResourceRef(uri=str(self.ref((kind, number)).pinned(version)))
+
+
+@dataclass(frozen=True)
+class _Found:
+    """What a reference without its pin names."""
+
+    name: str
+    """What to show for it."""
+    latest: str | None
+    """The version that a command's target takes; None where there is none yet."""
+    info: Callable[[], _Info] | None = None
+    also: str | None = None
+    """Another pin that names the latest: the content of an artifact."""
+    readable: bool = True
+    labelled: str | None = None
+    """Its path in the project, where it is of a kind that a label can name."""
+
+    def state(self, pin: str | None) -> ReferenceState:
+        if not self.readable:
+            return "missing"
+        return "current" if pin in (None, self.latest, self.also) else "gone"
+
+
+def resolve(view: View, asked: ResourceRef) -> Resolved:
+    """The state of one reference. A reference that this Studio does not understand keeps
+    its own text."""
+    ref = asked.parsed()
+    found = _find(view, ref)
+    if found is None:
+        return Resolved(ref=ResourceRef(uri=asked.uri), state="unresolved")
+    state = found.state(ref.version)
+    uri = asked.uri
+    if state == "current" and ref.version is None and found.latest is not None:
+        uri = str(ref.pinned(found.latest))
+    return Resolved(ref=ResourceRef(uri=uri, label=found.name), state=state)
+
+
+def mentioned(view: View, text: str) -> list[Resolved]:
+    """Everything that the mention ``@text`` names (the details, "Mention forms"), which
+    may be nothing. The forms that need the view (``@Dataset``, ``@selection``), a file or
+    a model are not read yet."""
+    numbered = _NUMBERED.fullmatch(text)
+    if numbered is not None and int(numbered[2]) > 0:
+        match = _resolved(view, view.ref((numbered[1].lower(), int(numbered[2]))))
+        if match.state != "unresolved":  # reserved: it names this and nothing else
+            return [match]
+    refs: list[ParsedRef] = []
+    labelled = None
+    if len(text) <= _LONGEST_LABEL_TYPED:
+        labelled = view.db.execute(
+            "SELECT resource FROM labels WHERE folded = ?", (folded_label(text),)
+        ).fetchone()
+    if labelled is not None:
+        kind, _, number = str(labelled["resource"]).partition("/")
+        refs.append(view.ref((kind, number)))
+    if " " not in text:  # a record ID with a space is picked from a list, never typed
+        refs += [view.ref(("dataset", d), ("record", text)) for d in _with(view, text)]
+        region = _WITH_REGION.fullmatch(text)
+        if region is not None and int(region[2]) <= int(region[3]):
+            record, start, end = region[1], region[2], region[3]
+            refs += [
+                view.ref(
+                    ("dataset", d), ("record", record), ("region", f"{start}-{end}")
+                )
+                for d in _with(view, record)
+            ]
+    matches = [_resolved(view, ref) for ref in refs]
+    return [match for match in matches if match.state != "unresolved"]
+
+
+def get(view: View, ref: ParsedRef) -> Resource | None:
+    """What the reference names, as it is now, and the state of the reference. None where
+    it is ``unresolved``."""
+    found = _find(view, ref)
+    if found is None or found.info is None:
+        return None
+    latest = ref.unpinned() if found.latest is None else ref.pinned(found.latest)
+    return Resource(
+        lineage=view.lineage,
+        rev=view.rev,
+        ref=ResourceRef(uri=str(latest), label=found.name),
+        state=found.state(ref.version),
+        label=None if found.labelled is None else _label(view, found.labelled),
+        info=found.info(),
+    )
+
+
+def _resolved(view: View, ref: ParsedRef) -> Resolved:
+    return resolve(view, ResourceRef(uri=str(ref)))
+
+
+def _with(view: View, record: str) -> list[int]:
+    """The datasets that have a record of this ID."""
+    # CROSS JOIN keeps the datasets outside, so that each is asked by its index of IDs
+    rows = view.db.execute(
+        "SELECT d.id FROM datasets d CROSS JOIN records r "
+        "ON r.dataset_id = d.id AND r.id = ? ORDER BY d.id",
+        (record,),
+    )
+    return [int(row["id"]) for row in rows]
+
+
+def _find(view: View, ref: ParsedRef) -> _Found | None:
+    # A reference to another project is not looked up, and that project is not opened.
+    if ref.unknown or ref.project != view.uuid:
+        return None
+    kinds = tuple(segment.kind for segment in ref.path)
+    ids = [segment.id for segment in ref.path]
+    match kinds:
+        case ():
+            return _project(view)
+        case ("dataset",):
+            return _dataset(view, int(ids[0]))
+        case ("dataset", "record"):
+            return _record(view, int(ids[0]), ids[1])
+        case ("dataset", "record", "region" | "pair"):
+            first, _, last = ids[2].partition("-")
+            return _record(
+                view, int(ids[0]), ids[1], part=(kinds[2], int(first), int(last))
+            )
+        case ("experiment",):
+            return _experiment(view, int(ids[0]))
+        case ("artifact",):
+            return _artifact(view, int(ids[0]))
+    return None
+
+
+def _project(view: View) -> _Found:
+    latest = None if view.rev == 0 else format_revision(view.rev, view.lineage)
+    return _Found("project", latest)
+
+
+def _row(view: View, table: str, number: int) -> sqlite3.Row | None:
+    row: sqlite3.Row | None = view.db.execute(
+        f"SELECT * FROM {table} WHERE id = ?", (number,)
+    ).fetchone()
+    return row
+
+
+def _label(view: View, resource: str) -> Label | None:
+    row = view.db.execute(
+        "SELECT label, rev FROM labels WHERE resource = ?", (resource,)
+    ).fetchone()
+    if row is None or row["label"] is None:
+        return None
+    return Label(text=row["label"], set_by=_by(made_in(view.db, row["rev"])))
+
+
+def _shown(view: View, resource: str, name: str) -> str:
+    label = _label(view, resource)
+    return name if label is None else label.text
+
+
+def _by(maker: Maker | None) -> Attribution | None:
+    if maker is None:
+        return None
+    return Attribution(
+        actor=Actor.model_validate(maker.actor), rev=maker.rev, op=maker.op
+    )
+
+
+def _made(
+    view: View, resource: str, aspect: Aspect, version: str
+) -> Attribution | None:
+    (maker,) = makers_in(view.db, [(f"isd://{view.uuid}/{resource}", aspect, version)])
+    return _by(maker)
+
+
+def _details_made(view: View, resource: str) -> Attribution | None:
+    rev = details_revision(view.db, resource)
+    return _made(view, resource, "details", format_revision(rev, view.lineage))
+
+
+def _dataset(view: View, number: int) -> _Found | None:
+    row = _row(view, "datasets", number)
+    if row is None:
+        return None
+    resource = f"dataset/{number}"
+
+    def info() -> DatasetInfo:
+        count = view.db.execute(
+            "SELECT COUNT(*) FROM records WHERE dataset_id = ?", (number,)
+        ).fetchone()[0]
+        source = str(row["source"])
+        if not view.sees_outside:  # a path of this computer, or of another's
+            source = re.split(r"[\\/]", source)[-1]
+        return DatasetInfo(
+            kind="dataset",
+            name=row["name"],
+            source=source,
+            record_count=count,
+            created=row["created"],
+            made_by=_made(view, resource, "content", row["version"]),
+        )
+
+    return _Found(
+        _shown(view, resource, row["name"]),
+        row["version"],
+        info,
+        labelled=resource,
+    )
+
+
+def _record(
+    view: View, dataset: int, record: str, *, part: tuple[str, int, int] | None = None
+) -> _Found | None:
+    parent = _row(view, "datasets", dataset)
+    row = view.db.execute(
+        'SELECT position, id, sequence, target, "group", split FROM records '
+        "WHERE dataset_id = ? AND id = ?",
+        (dataset, record),
+    ).fetchone()
+    if parent is None or row is None:
+        return None
+    sequence, name, covered = str(row["sequence"]), record, None
+    if part is not None:
+        kind, first, last = part
+        if last > len(sequence):
+            return None
+        if kind == "region":
+            name, covered = f"{record}:{first}-{last}", sequence[first - 1 : last]
+        else:
+            name = f"{record}:{first}-{last} pair"
+            covered = sequence[first - 1] + sequence[last - 1]
+
+    def info() -> RecordInfo:
+        return RecordInfo(
+            kind="record",
+            dataset=view.pinned("dataset", dataset),
+            position=row["position"],
+            record=DatasetRecord(
+                id=row["id"],
+                sequence=sequence,
+                target=row["target"],
+                group=row["group"],
+                split=row["split"],
+            ),
+            part=covered,
+        )
+
+    return _Found(name, parent["version"], info)
+
+
+def _experiment(view: View, number: int) -> _Found | None:
+    row = _row(view, "experiments", number)
+    if row is None:
+        return None
+    resource = f"experiment/{number}"
+
+    def info() -> ExperimentInfo:
+        artifacts = view.db.execute(
+            "SELECT id, name FROM artifacts WHERE experiment_id = ? ORDER BY id",
+            (number,),
+        ).fetchall()
+        return ExperimentInfo(
+            kind="experiment",
+            name=row["name"],
+            dataset=view.pinned("dataset", row["dataset_id"]),
+            artifacts=[
+                view.pinned("artifact", each["id"]).model_copy(
+                    update={
+                        "label": _shown(view, f"artifact/{each['id']}", each["name"])
+                    }
+                )
+                for each in artifacts
+            ],
+            created=row["created"],
+            made_by=_details_made(view, resource),
+        )
+
+    return _Found(
+        _shown(view, resource, row["name"]),
+        resource_version(view.db, view.lineage, "experiment", str(number)),
+        info,
+        labelled=resource,
+    )
+
+
+def _artifact(view: View, number: int) -> _Found | None:
+    row = _row(view, "artifacts", number)
+    if row is None:
+        return None
+    resource = f"artifact/{number}"
+    external = row["storage"] == "external"
+
+    def info() -> ArtifactInfo:
+        return ArtifactInfo(
+            kind="artifact",
+            name=row["name"],
+            artifact_kind=row["kind"],
+            experiment=view.pinned("experiment", row["experiment_id"]),
+            storage=row["storage"],
+            path=None if external and not view.sees_outside else row["path"],
+            content=row["hash"],
+            created=row["created"],
+            made_by=_details_made(view, resource),
+            content_made_by=(
+                None
+                if row["hash"] is None
+                else _made(view, resource, "content", row["hash"])
+            ),
+        )
+
+    return _Found(
+        _shown(view, resource, row["name"]),
+        resource_version(view.db, view.lineage, "artifact", str(number)),
+        info,
+        also=row["hash"],
+        readable=_readable(view, row["storage"], row["path"]),
+        labelled=resource,
+    )
+
+
+def _readable(view: View, storage: str, path: str) -> bool:
+    """Whether the artifact's file is there to be read by this actor. The path is what
+    ``.isd/`` says, so a file of the project is looked at only where it really lies inside
+    the folder, outside ``.isd/``, and one outside only for the person and ``local``."""
+    try:
+        if storage == "external":
+            if not view.sees_outside:
+                return False
+            file = Path(path)
+        else:
+            folder = view.folder.resolve(strict=True)
+            file = (folder / path).resolve(strict=True)
+            parts = file.relative_to(folder).parts
+            # ``.ISD`` is the same folder where names are matched without their case
+            if not parts or parts[0].casefold() == ISD_FOLDER:
+                return False
+        return file.is_file() and os.access(file, os.R_OK)
+    except (OSError, ValueError, RuntimeError):  # RuntimeError: a loop of links
+        return False
