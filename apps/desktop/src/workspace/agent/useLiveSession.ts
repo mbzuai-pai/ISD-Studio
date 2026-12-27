@@ -54,21 +54,32 @@ const OPTIONS = Object.fromEntries(
 	Object.entries(ANSWERS).map(([option, answer]) => [answer, option]),
 ) as Record<RequestAnswer, string>;
 
-/** Where no answer came the service may have done it: the same is asked again with the same ID, which counts once. */
+/**
+ * Where no answer came the service may have done it: the same is asked again, while it is still what the person wants. Only for what
+ * it does once however often it is asked. That is not so for Stop: a second one would end the turn that has begun since.
+ */
 const TRIES = 3;
 const BETWEEN = 700;
-async function surely<Answer>(ask: () => Promise<Answer>): Promise<Answer> {
+async function surely<Answer>(
+	ask: () => Promise<Answer>,
+	still = () => true,
+): Promise<Answer> {
 	for (let tries = 1; ; tries++)
 		try {
 			return await ask();
 		} catch (error) {
-			if ((error as AgentFailure).status !== null || tries === TRIES)
-				throw error;
+			if (!unanswered(error) || tries === TRIES) throw error;
 			await new Promise((go) => setTimeout(go, BETWEEN));
+			if (!still()) throw error;
 		}
 }
+/** Nobody knows whether it was done. */
+const unanswered = (error: unknown) => (error as AgentFailure).status === null;
 const reasonOf = (error: unknown) =>
 	(error as AgentFailure).detail || String(error);
+/** `not`: what is so where the service refused it. `unknown`: what is not known where no answer came. */
+const wentWrong = (error: unknown, not: string, unknown: string) =>
+	`${unanswered(error) ? `Studio does not know whether ${unknown}` : not}: ${reasonOf(error)}`;
 
 /** The last value that said something else: what is drawn from it is not drawn again for each piece of the agent's words. */
 function useSame<Value>(value: Value): Value {
@@ -193,22 +204,30 @@ export function useLiveSession({
 		chosen.limits !== undefined &&
 		strictness(chosen.limits) < strictness(runs.limits);
 
-	const failed = (what: string) => (error: unknown) => {
-		const line = `${what}: ${reasonOf(error)}`;
+	const failed = (not: string, unknown: string) => (error: unknown) => {
+		const line = wentWrong(error, not, unknown);
 		setTrouble(line);
 		say(line);
 	};
+	/** How often the person has chosen: what they chose before is not asked for again after that. */
+	const choices = useRef(0);
 	const choose = (what: Partial<Choice>) => {
 		setTrouble(undefined);
-		live
-			.choose({ preset: what.limits, model: what.model })
+		const nth = ++choices.current;
+		const isLast = () => nth === choices.current;
+		surely(
+			() => live.choose({ preset: what.limits, model: what.model }),
+			isLast,
+		)
 			.then(() => {
 				const ends =
 					what.limits && endingWith(what.limits, last?.limits, anyInForce);
 				const words = [busy && fromNextTurn(what), ends?.line];
 				say(words.filter(Boolean).join(". "));
 			})
-			.catch(failed("Not changed"));
+			.catch((error) => {
+				if (isLast()) failed("Not changed", "this was changed")(error);
+			});
 	};
 
 	// ---- The message ----
@@ -316,15 +335,27 @@ export function useLiveSession({
 		if (!heldMessage || !held) return;
 		setTrouble(undefined);
 		surely(() => routes.withdrawMessage(id, heldMessage.message_id))
+			.catch((error) => {
+				// It was given back, and only the answer that said so was lost.
+				const given = live
+					.get()
+					.session.returned.find(
+						(one) =>
+							one.reason === "person" &&
+							idsOf(one).includes(heldMessage.message_id),
+					);
+				if (!given) throw error;
+				return given;
+			})
 			.then(({ text }) => then({ ...held, text }))
-			.catch(failed("Still held"));
+			.catch(failed("Still held", "the message is still held"));
 	};
 
 	// ---- Requests ----
 	/** The request that the person has answered, until the service has told it. */
 	const answering = useRef<string>(undefined);
 	const [onItsWay, setOnItsWay] = useState<string>();
-	const [notArrived, setNotArrived] = useState<{ id: string; why: string }>();
+	const [notArrived, setNotArrived] = useState<AgentSession["notArrived"]>();
 	const reasonComesBack = draft.trim() === "" && !held;
 	/** A reason that nobody got: in the message box if nothing else is there, and else at the record of its request. */
 	const keep = (request: string, comesBack: boolean) => {
@@ -334,6 +365,13 @@ export function useLiveSession({
 		if (!comesBack)
 			setNotSent((all) => ({ ...all, [`record-${request}`]: why }));
 		return why;
+	};
+	/** The request is over. Its reason went along with a denial, or else it is the person's again. */
+	const settle = (request: string, now: Followed) => {
+		const one = now.requests.find(({ asked }) => asked.approval_id === request);
+		if (one?.answered?.message) return void reasons.current.delete(request);
+		const words = keep(request, reasonComesBack);
+		if (words && reasonComesBack) back({ text: words, chips: [] });
 	};
 	const answer = (request: Request, what: RequestAnswer, why?: string) => {
 		// The first answer counts, and it is on its way.
@@ -364,7 +402,18 @@ export function useLiveSession({
 				answering.current = undefined;
 				setOnItsWay(undefined);
 				if (what === "stop") setStopAt(undefined);
-				setNotArrived({ id: request.id, why: reasonOf(error) });
+				const { session: now } = live.get();
+				// It has been answered all the same, by this answer or by another: the turn says how.
+				if (!waitingOf(now, place).some(({ id }) => id === request.id))
+					return settle(request.id, now);
+				setNotArrived({
+					id: request.id,
+					words: wentWrong(
+						error,
+						"Your answer did not reach the agent",
+						"your answer reached the agent",
+					),
+				});
 			});
 	};
 	const stop = () => {
@@ -374,13 +423,16 @@ export function useLiveSession({
 		say("Stopping");
 		routes.interruptSession(id).catch((error) => {
 			setStopAt(undefined);
-			failed("Studio could not stop the turn")(error);
+			failed("Studio could not stop the turn", "the turn is stopped")(error);
 		});
 	};
 	const revoke = (approval: string) => {
 		const one = approved.find((one) => one.id === approval);
-		routes
-			.revokeApproval(id, approval)
+		surely(() => routes.revokeApproval(id, approval))
+			.catch(async (error) => {
+				await live.list();
+				if (live.get().listed.has(approval)) throw error;
+			})
 			.then(() => {
 				live.list();
 				say(
@@ -389,7 +441,7 @@ export function useLiveSession({
 						: `You revoked your approval of ${one?.command ?? "it"}`,
 				);
 			})
-			.catch(failed("Not revoked"));
+			.catch(failed("Not revoked", "this was revoked"));
 	};
 
 	// ---- What happens, as it is told ----
@@ -412,12 +464,11 @@ export function useLiveSession({
 				"[data-slot=request-card]",
 			);
 			if (inCard || over.includes(answering.current ?? "")) goTo.current = true;
-			for (const id of over)
-				if (id !== answering.current) {
-					const words = keep(id, reasonComesBack);
-					if (words && reasonComesBack) back({ text: words, chips: [] });
-				}
-			if (over.includes(answering.current ?? "")) answering.current = undefined;
+			for (const id of over) if (id !== answering.current) settle(id, now);
+			if (over.includes(answering.current ?? "")) {
+				answering.current = undefined;
+				setOnItsWay(undefined);
+			}
 			setAt(0);
 		}
 		const asks = waits.filter(({ id }) => !waited.has(id));

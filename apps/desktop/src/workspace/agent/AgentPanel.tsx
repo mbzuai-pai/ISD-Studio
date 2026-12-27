@@ -60,6 +60,7 @@ import {
 	FOR_ALL,
 	LIMITS,
 	limitsOf,
+	NOT_ARRIVED,
 	nameOf,
 	START,
 } from "./words";
@@ -636,12 +637,18 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 								onNext: () => session.setAt((at + 1) % requests.length),
 							}}
 							reason={request.reason}
-							earlier={request.earlier}
+							// One and the same answer: what it says of it stands where the hand is.
+							earlier={
+								session.notArrived?.id === request.id &&
+								request.earlier === NOT_ARRIVED
+									? undefined
+									: request.earlier
+							}
 							onAnswer={(what, why) => session.answer(request, what, why)}
 							going={session.answering === request.id}
 							failed={
 								session.notArrived?.id === request.id
-									? session.notArrived.why
+									? session.notArrived.words
 									: undefined
 							}
 							onReason={(why) => session.writeReason(request, why)}

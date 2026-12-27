@@ -158,6 +158,52 @@ test.describe("a request", () => {
 		await expect(card(page)).toHaveCount(0);
 	});
 
+	test("whose answer the runtime did not take comes back, and that is said once", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Run touch one.txt");
+		await expect(card(page)).toBeVisible();
+		await does(page, (service) => service.takesNoAnswer());
+		await answer(page, "Allow once");
+		await expect(card(page)).toContainText(
+			"Your answer did not reach the agent: The runtime did not take it.",
+		);
+		await expect(
+			card(page).locator("p:not([role=status])", { hasText: "did not reach" }),
+		).toHaveCount(1);
+		await answer(page, "Allow once");
+		await expect(turns(page)).toContainText("Done.");
+	});
+
+	test("whose answer arrived, with only the reply to it lost, is over: a reason comes back once, or went along", async ({
+		page,
+	}) => {
+		await open(page);
+		const deny = async (how: "Deny" | "Deny and stop", why: string) => {
+			await say(page, "Run touch one.txt");
+			await expect(card(page)).toBeVisible();
+			await does(page, (service) =>
+				service.breaks("replyToRequest", undefined, true),
+			);
+			await answer(page, "Deny…");
+			await page.getByRole("textbox", { name: /reason|why/i }).fill(why);
+			// Only a denial takes a reason along.
+			if (how === "Deny and stop") await answer(page, "Back");
+			await answer(page, new RegExp(`^${how}$`));
+			await expect(card(page)).toHaveCount(0);
+			// It is asked again, and refused: the request does not wait any more.
+			await page.waitForTimeout(1000);
+			await expect(composer(page)).not.toContainText("your answer");
+		};
+		await deny("Deny and stop", "Use the other folder");
+		await expect(field(page)).toHaveText("Use the other folder");
+		await field(page).fill("");
+		await deny("Deny", "Keep it");
+		await expect(field(page)).toHaveText("");
+		await expect(turns(page).last()).toContainText("Your reason: Keep it");
+	});
+
 	test("that is denied takes the reason along", async ({ page }) => {
 		await open(page);
 		await say(page, "Run rm -r results");
@@ -232,8 +278,13 @@ test.describe("a turn", () => {
 		await does(page, (service) => service.breaks("interruptSession"));
 		await panel(page).getByRole("button", { name: "Stop" }).click();
 		await expect(composer(page)).toContainText(
-			"Studio could not stop the turn: The service did not answer.",
+			"Studio does not know whether the turn is stopped: The service did not answer.",
 		);
+		// It is not asked again by itself: by then another turn may have begun.
+		await page.waitForTimeout(900);
+		expect(
+			(await asked(page)).filter(({ route }) => route === "interruptSession"),
+		).toHaveLength(1);
 		await panel(page).getByRole("button", { name: "Stop" }).click();
 		await expect(turns(page)).toContainText("Stopped by you");
 	});
@@ -273,6 +324,22 @@ test.describe("a message while a turn runs", () => {
 			"Not sent: the turn was stopped",
 		);
 	});
+});
+
+test("a message that is taken back is there again, also where the reply to that is lost", async ({
+	page,
+}) => {
+	await open(page, "none");
+	await say(page, "Work");
+	await expect(turns(page)).toHaveCount(1);
+	await say(page, "First after");
+	await does(page, (service) =>
+		service.breaks("withdrawMessage", undefined, true),
+	);
+	await held(page).getByRole("button", { name: "Edit" }).click();
+	await expect(field(page)).toHaveText("First after");
+	await expect(held(page)).toHaveCount(0);
+	await expect(composer(page)).not.toContainText("still held");
 });
 
 test.describe("a message that does not arrive", () => {
@@ -377,4 +444,29 @@ test("tighter limits hold from the next turn on, and end what was allowed", asyn
 	await say(page, "Again");
 	await expect(turns(page).last()).toContainText("You wrote: Again");
 	await expect(limits(page)).toHaveAccessibleName(/^Limits: Read only/);
+});
+
+test("limits that were chosen before are not asked for again after others were chosen", async ({
+	page,
+}) => {
+	await open(page);
+	const choose = async (name: RegExp) => {
+		await limits(page).click();
+		await page.getByRole("menuitemradio", { name }).click();
+	};
+	await does(page, (service) => service.breaks("configureSession"));
+	await choose(/^Work in this project/);
+	await choose(/^Read only/);
+	await page.waitForTimeout(1000);
+	expect((await asked(page)).map(({ rest }) => rest[0])).toEqual([
+		{ preset: "project" },
+		{ preset: "read-only" },
+	]);
+	await expect(limits(page)).toHaveAccessibleName(/^Limits: Read only/);
+	await expect(composer(page)).not.toContainText("does not know");
+	// Alone it is asked for again, and nobody has to hear of it.
+	await does(page, (service) => service.breaks("configureSession"));
+	await choose(/^Ask first/);
+	await expect(limits(page)).toHaveAccessibleName(/^Limits: Ask first/);
+	expect(await asked(page)).toHaveLength(4);
 });

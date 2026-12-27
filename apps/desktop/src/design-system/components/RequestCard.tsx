@@ -177,7 +177,7 @@ export type RequestCardProps = {
 	onAnswer: (answer: RequestAnswer, why?: string) => void;
 	/** An answer was given, and what it was given to has not said yet that it has it. */
 	going?: boolean;
-	/** The last answer did not arrive: why. It stands where the hand is, for the card would move if it stood below. */
+	/** What became of the last answer where it did not arrive. It stands where the hand is, for the card would move if it stood below. */
 	failed?: string;
 	/**
 	 * The reason as it is written. Only a denial takes it along. Whoever stops the turn has most likely written what they want to say
@@ -454,7 +454,7 @@ function Card({
 		? "Your answer is on its way."
 		: refused
 			? refusedWords(refused, subjectName)
-			: failed && `Your answer did not reach the agent: ${failed}`;
+			: failed;
 	const asked =
 		subject ??
 		changes

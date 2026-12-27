@@ -62,6 +62,7 @@ export class ServiceStandIn {
 	#model = "small";
 	#next: ConfigureSession = {};
 	#over = false;
+	#takesNoAnswer = false;
 
 	constructor({ takes = "queue" as Capabilities["mid_turn_input"] } = {}) {
 		this.#capabilities = {
@@ -81,6 +82,10 @@ export class ServiceStandIn {
 	/** The next time that this is asked for, it goes wrong. `done`: the service did it all the same, and only its answer is lost. */
 	breaks(route: keyof AgentRoutes, as = NO_ANSWER, done = false) {
 		this.#faults.push({ route, as, done });
+	}
+	/** The runtime does not take the next answer: all have heard of it by then, and hear that it did not arrive. */
+	takesNoAnswer() {
+		this.#takesNoAnswer = true;
 	}
 	/** The command that "Work" runs ends, and with it the turn. */
 	finish() {
@@ -414,6 +419,19 @@ export class ServiceStandIn {
 			);
 		const how = { option, source: "person" };
 		this.#answered(request, message ? { ...how, message } : how);
+		if (this.#takesNoAnswer) {
+			this.#takesNoAnswer = false;
+			this.#tell(
+				"notice",
+				{
+					code: "approval-not-given",
+					approval_id: id,
+					message: "The answer did not reach the runtime.",
+				},
+				{ turn: this.#turn },
+			);
+			throw refused(409, "refused", "The runtime did not take it.");
+		}
 		if (option === "allow-session" && request.kind === "command")
 			this.#approvals.push({
 				session_approval_id: `session-approval-${++this.#count.given}`,
