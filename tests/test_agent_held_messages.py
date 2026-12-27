@@ -28,6 +28,7 @@ from isd_agent_bridge import (
     AdapterError,
     ApprovalReply,
     DeliveryUnknownError,
+    MessageIdReusedError,
     PreparedTurn,
     ReferenceAttachment,
     SessionInfo,
@@ -525,7 +526,7 @@ def test_what_is_known_of_a_message_that_was_not_given_is_said(
         back = await stream.until("input.withdrawn")
         assert back.data["reason"] == "send-failed"
         assert back.data.get("may_have_arrived", False) is unknown
-        assert "from_altered_record" not in back.data
+        assert "record" not in back.data
         await settle()
         assert len(of(stream.seen, "input.sent")) == 1  # nothing sends it again
         await core.close(info.session_id)
@@ -602,6 +603,287 @@ def test_codex_says_whether_it_is_known_that_a_message_did_not_arrive(
     asyncio.run(run())
 
 
+# -- a message asked again
+
+
+def other(*attachments: Any) -> list[UserTurn]:
+    """Under the ID ``m1``, what is not the message "go"."""
+    return [
+        message("gone"),
+        UserTurn(message_id="m1", text="go", attachments=list(attachments)),
+    ]
+
+
+@scenario
+async def test_a_message_that_is_asked_again_is_not_sent_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, fake, info, stream = await opened(tmp_path)
+    fake.script(Say("done"))
+    turn_id = await core.send(info.session_id, message("go"))
+    await stream.until("turn.ended")
+    assert await core.send(info.session_id, message("go")) == turn_id
+    for turn in other(reference("a.fasta", 0, 2)):
+        with pytest.raises(MessageIdReusedError):
+            await core.send(info.session_id, turn)
+    await settle()
+    assert texts(fake) == ["go"]
+    assert len(of(stream.seen, "input.sent")) == 1
+    await core.close(info.session_id)
+
+
+@scenario
+async def test_a_held_one_that_is_asked_again_with_other_words_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, _fake, info, stream, _ = await busy(tmp_path)
+    await core.send(info.session_id, message("then this", "m2"))
+    await core.send(info.session_id, message("and this", "m3"))
+    for one in ("m2", "m3"):
+        with pytest.raises(MessageIdReusedError):
+            await core.send(info.session_id, message("something else", one))
+    await settle()
+    assert len(of(stream.seen, "input.held")) == 2
+    await core.close(info.session_id)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        AdapterError("refused"),
+        DeliveryUnknownError("no answer in time"),
+        RuntimeError("a fault of the adapter's"),
+    ],
+    ids=["refused", "not known", "a fault"],
+)
+def test_one_that_may_have_arrived_is_not_sent_a_second_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    async def run() -> None:
+        core, fake, info, stream = await opened(tmp_path)
+        tried: list[str] = []
+
+        async def fails(session_id: str, turn: PreparedTurn) -> str:
+            tried.append(turn.text)
+            raise error
+
+        monkeypatch.setattr(fake, "send", fails)
+        unsure = str(error) != "refused"
+        with pytest.raises(type(error)):
+            await core.send(info.session_id, message("go"))
+        with pytest.raises(DeliveryUnknownError if unsure else AdapterError):
+            await core.send(info.session_id, message("go"))
+        await settle()
+        assert tried == (["go"] if unsure else ["go", "go"])
+        back = of(stream.seen, "input.withdrawn")
+        assert [e.data["message_id"] for e in back] == (["m1"] if unsure else [])
+        if unsure:
+            assert back[0].data["reason"] == "send-failed"
+            assert back[0].data["may_have_arrived"] is True
+            with pytest.raises(MessageIdReusedError):
+                await core.send(info.session_id, message("other words"))
+        await core.close(info.session_id)
+
+    asyncio.run(run())
+
+
+@scenario
+async def test_a_send_that_was_given_up_may_have_arrived(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, fake, info, stream = await opened(tmp_path)
+    reached = asyncio.Event()
+
+    async def stuck(session_id: str, turn: PreparedTurn) -> str:
+        reached.set()
+        await asyncio.Event().wait()
+        raise AssertionError  # not reached
+
+    real = fake.send
+    monkeypatch.setattr(fake, "send", stuck)
+    sending = asyncio.create_task(core.send(info.session_id, message("go")))
+    await reached.wait()
+    sending.cancel()  # whoever asked went away
+    with pytest.raises(asyncio.CancelledError):
+        await sending
+    monkeypatch.setattr(fake, "send", real)
+    with pytest.raises(DeliveryUnknownError):
+        await core.send(info.session_id, message("go"))
+    assert (await stream.until("input.withdrawn")).data["may_have_arrived"] is True
+    await core.close(info.session_id)
+
+
+@scenario
+async def test_a_close_records_a_message_on_its_way_and_takes_no_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, fake, info, _ = await opened(tmp_path)
+    reached, ended = asyncio.Event(), asyncio.Event()
+    tried: list[str] = []
+
+    async def cut_off(session_id: str, turn: PreparedTurn) -> str:
+        tried.append(turn.text)
+        reached.set()
+        await ended.wait()
+        for _ in range(20):
+            await asyncio.sleep(0)
+        raise DeliveryUnknownError("its process ended")
+
+    real = fake.close
+
+    async def close(session_id: str) -> None:
+        ended.set()
+        await real(session_id)
+
+    monkeypatch.setattr(fake, "send", cut_off)
+    monkeypatch.setattr(fake, "close", close)
+    first = asyncio.create_task(core.send(info.session_id, message("go")))
+    await reached.wait()
+    second = asyncio.create_task(core.send(info.session_id, message("more", "m2")))
+    await settle()  # it waits behind the first
+    await core.close(info.session_id)
+    back = [
+        e
+        for e in core._sessions[info.session_id].log.after(0)
+        if e.kind == "input.withdrawn"
+    ]
+    assert [e.data["message_id"] for e in back] == ["m1"]
+    with pytest.raises(DeliveryUnknownError):
+        await first
+    with pytest.raises(UnknownSessionError):
+        await second
+    assert tried == ["go"]
+
+
+def test_a_message_is_not_taken_twice_after_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def run() -> None:
+        lab = Lab(tmp_path)
+        fake = FakeAdapter(capabilities=queueless())
+        before = Service(lab, fake)
+        run_id = await before.start()
+        stream = Listening(before.core.events("agent-1"))
+        fake.script(Ask("command", "Run it?"), Say("done"))
+        first = await before.core.send("agent-1", message("go"))
+        await stream.until("approval.requested")
+        await before.core.send("agent-1", message("then this", "m2"))
+        await before.core.send("agent-1", message("and this", "m3"))
+        await finish(before.core, before.core.info("agent-1"), stream)
+        second = (await stream.until("input.sent", 2)).turn_id
+        await stream.until("turn.ended", 2)
+        real = fake.send
+
+        async def unsure(session_id: str, turn: PreparedTurn) -> str:
+            raise DeliveryUnknownError("no answer in time")
+
+        monkeypatch.setattr(fake, "send", unsure)
+        with pytest.raises(DeliveryUnknownError):
+            await before.core.send("agent-1", message("lost?", "m4"))
+        monkeypatch.setattr(fake, "send", real)
+        native_id = (await before.row()).native_id
+        await crashed(before)
+
+        after = Service(lab, fake)
+        await after.resume(native_id, run_id)
+        sent = len(fake.sent)
+        assert await after.core.send("agent-1", message("go")) == first
+        assert await after.core.send("agent-1", message("then this", "m2")) == second
+        assert await after.core.send("agent-1", message("and this", "m3")) == second
+        with pytest.raises(DeliveryUnknownError):
+            await after.core.send("agent-1", message("lost?", "m4"))
+        for one in ("m1", "m2", "m3", "m4"):
+            with pytest.raises(MessageIdReusedError):
+                await after.core.send("agent-1", message("other words", one))
+        assert len(fake.sent) == sent
+        # closed and opened again by the same service, it still knows them
+        await after.core.close("agent-1")
+        await after.resume(native_id, run_id)
+        assert await after.core.send("agent-1", message("go")) == first
+        await after.core.close("agent-1")
+        lab.projects.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("gone", [False, True], ids=["waiting", "on its way"])
+def test_after_a_restart_only_what_cannot_have_arrived_is_taken_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gone: bool
+) -> None:
+    async def run() -> None:
+        lab = Lab(tmp_path)
+        fake, before, run_id, stream = await held_in_a_recorded_session(
+            lab, Say("done")
+        )
+        await before.core.send("agent-1", message("and this", "m3"))
+        native_id = (await before.row()).native_id
+        real = fake.send
+        if gone:
+            reached = asyncio.Event()
+
+            async def stuck(session_id: str, turn: PreparedTurn) -> str:
+                reached.set()
+                await asyncio.Event().wait()
+                raise AssertionError  # not reached
+
+            monkeypatch.setattr(fake, "send", stuck)
+            await finish(before.core, before.core.info("agent-1"), stream)
+            await reached.wait()
+        await crashed(before)
+        monkeypatch.setattr(fake, "send", real)
+
+        after = Service(lab, fake)
+        await after.resume(native_id, run_id)
+        again = after.core.send("agent-1", message("then this", "m2"))
+        if gone:
+            with pytest.raises(DeliveryUnknownError):
+                await again
+            # and so for what was added to it
+            with pytest.raises(DeliveryUnknownError):
+                await after.core.send("agent-1", message("and this", "m3"))
+            with pytest.raises(MessageIdReusedError):
+                await after.core.send("agent-1", message("other words", "m3"))
+        else:
+            assert await again is not None
+        await after.core.close("agent-1")
+        lab.projects.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_what_the_record_leaves_out_is_left_out_of_what_tells_messages_apart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restart: bool
+) -> None:
+    async def run() -> None:
+        lab = Lab(tmp_path)
+        fake = FakeAdapter(capabilities=queueless())
+        service = Service(lab, fake)
+        run_id = await service.start()
+        fake.script(Say("done"))
+        # shaped like a key, and the session's own value
+        pairs = [
+            ("m1", "a sk-aaaaaaaaaaaaaaaaaaaaaaaa", "a sk-bbbbbbbbbbbbbbbbbbbbbbbb"),
+            ("m2", "b contract-session-token", "b contract-api-key"),
+        ]
+        stream = Listening(service.core.events("agent-1"))
+        turns = []
+        for number, (one, words, _) in enumerate(pairs, 1):
+            turns.append(await service.core.send("agent-1", message(words, one)))
+            await stream.until("turn.ended", number)
+        if restart:
+            native_id = (await service.row()).native_id
+            await service.core.close("agent-1")
+            service = Service(lab, fake)
+            await service.resume(native_id, run_id)
+        for turn_id, (one, _, again) in zip(turns, pairs, strict=True):
+            assert await service.core.send("agent-1", message(again, one)) == turn_id
+        await service.core.close("agent-1")
+        lab.projects.close()
+
+    asyncio.run(run())
+
+
 # -- after a restart
 
 
@@ -645,23 +927,25 @@ async def given_back(
     return data
 
 
-@pytest.mark.parametrize("altered", [False, True])
-def test_words_from_a_record_that_was_changed_are_marked(
-    tmp_path: Path, altered: bool
+@pytest.mark.parametrize("record", [None, "altered", "unchecked"])
+def test_words_from_a_record_that_studio_cannot_answer_for_are_marked(
+    tmp_path: Path, record: str | None
 ) -> None:
     async def run() -> None:
         lab = Lab(tmp_path)
         fake, before, run_id, _ = await held_in_a_recorded_session(lab)
         native_id = (await before.row()).native_id
         await crashed(before)
-        if altered:
+        if record == "altered":
             path = lab.path(run_id)
             content = path.read_bytes()
             path.write_bytes(content.replace(b"then this", b"then that"))
+        elif record == "unchecked":  # a copied project, or a lost data folder
+            lab.kept(run_id).unlink()
 
         data = await given_back(lab, fake, native_id, run_id)
-        assert data.get("from_altered_record", False) is altered
-        assert data["text"] == ("then that" if altered else "then this")
+        assert data.get("record") == record
+        assert data["text"] == ("then that" if record == "altered" else "then this")
         # its turn never completed, so the runtime cannot have it
         assert "may_have_arrived" not in data
         lab.projects.close()

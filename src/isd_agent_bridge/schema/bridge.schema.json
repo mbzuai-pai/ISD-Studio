@@ -1311,6 +1311,12 @@
           },
           "type": "array"
         },
+        "digests": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
         "message_id": {
           "type": "string"
         },
@@ -1355,6 +1361,12 @@
           },
           "type": "array"
         },
+        "digests": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
         "how": {
           "enum": [
             "new-turn",
@@ -1380,8 +1392,14 @@
     },
     "InputWithdrawnData": {
       "additionalProperties": false,
-      "description": "A held message that was not sent: it goes back to the composer (ADR 0007).",
+      "description": "A message that is not known to be sent: it goes back to the composer. A held one\n(ADR 0007), or one sent straight away whose arrival is not known.",
       "properties": {
+        "added": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "attachments": {
           "items": {
             "discriminator": {
@@ -1402,9 +1420,11 @@
           },
           "type": "array"
         },
-        "from_altered_record": {
-          "default": false,
-          "type": "boolean"
+        "digests": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "may_have_arrived": {
           "default": false,
@@ -1423,6 +1443,21 @@
             "service-restarted"
           ],
           "type": "string"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "enum": [
+                "altered",
+                "unchecked"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "text": {
           "type": "string"

@@ -305,7 +305,15 @@ async def test_a_message_is_recorded_as_sent_and_says_how_it_went(
     second = await core.send(info.session_id, message("also this", "m2"))
     assert first == second
     await stream.until("input.sent", 2)
-    assert [(e.turn_id, e.data) for e in of(stream.seen, "input.sent")] == [
+    sent = [
+        (e.turn_id, {k: v for k, v in e.data.items() if k != "digests"})
+        for e in of(stream.seen, "input.sent")
+    ]
+    assert [list(e.data["digests"]) for e in of(stream.seen, "input.sent")] == [
+        ["m1"],
+        ["m2"],
+    ]
+    assert sent == [
         (
             first,
             {"message_id": "m1", "how": "new-turn", "text": "go", "attachments": []},

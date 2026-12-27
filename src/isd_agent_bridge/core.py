@@ -26,6 +26,8 @@ Everything runs on one event loop.
 import asyncio
 import bisect
 import contextlib
+import hashlib
+import json
 import logging
 import uuid
 from collections import deque
@@ -64,6 +66,7 @@ from isd_agent_bridge.errors import (
     AdapterError,
     ApprovalRefusedError,
     DeliveryUnknownError,
+    MessageIdReusedError,
     MessageNotHeldError,
     UnknownSessionError,
 )
@@ -147,6 +150,11 @@ class EventLog(Protocol):
         """Something other than Studio has changed what was kept."""
         ...
 
+    @property
+    def unchecked(self) -> bool:
+        """Studio had nothing to check what was kept against, so it cannot tell."""
+        ...
+
     def watch(self, report: Callable[[str, str], None]) -> None:
         """``report(code, message)`` tells the person what they have to know of the
         record."""
@@ -168,6 +176,7 @@ class EventLog(Protocol):
 
 class MemoryLog:
     altered = False  # nobody else writes it
+    unchecked = False
 
     def __init__(self) -> None:
         self._events: list[BridgeEvent] = []
@@ -220,6 +229,10 @@ _UNLISTED = (
 
 _NOT_HELD: Final = (
     "This message is not held: it was sent or withdrawn already, or never held."
+)
+_REUSED: Final = "This message's ID is another message's already: it was not sent."
+_UNSURE: Final = (
+    "It is not known whether the agent got this message: it is not sent again."
 )
 _REVOKED: Final = "You revoked an approval for this session: the agent asks again."
 _SUSPENDED: Final = (
@@ -440,7 +453,10 @@ class _Session:
         self.requests = Requests()
         self.held: UserTurn | None = None  # the message that waits for a turn's end
         self.added: list[str] = []  # the IDs of the messages added to it
-        self.gone: dict[str, str] = {}  # of each ID that was held, the turn it went to
+        # of each ID that is held or went out: a hash of what the client sent under it,
+        # and, once it is out, its turn; None where it is not known that it arrived
+        self.said: dict[str, str] = {}
+        self.gone: dict[str, str | None] = {}
         self.free_at: set[object] = set()  # the Stops pressed when that turn ended
         # sends the held message, once what says that its turn completed is written
         self.freed: Callable[[Awaitable[None] | None], None] | None = None
@@ -581,13 +597,35 @@ class _Session:
     def hold(self, turn: UserTurn, added: Sequence[str] = ()) -> None:
         """Keep a message until the turn that runs has ended (ADR 0007, point 4)."""
         self.held, self.added = turn, list(added)
-        self.publish("input.held", {**_words(turn), **_added(self.added)})
+        self.publish("input.held", self.message(turn, self.added))
 
-    def withdraw(self, reason: str, **more: bool) -> None:
+    def withdraw(self, reason: str) -> None:
         """The held message is not sent: it goes back, whole (ADR 0007, point 5)."""
-        turn, self.held, self.added = self.held, None, []
+        turn, self.held, added, self.added = self.held, None, self.added, []
         if turn is not None:
-            self.publish("input.withdrawn", {**_words(turn), "reason": reason, **more})
+            self.back(turn, added, reason)
+
+    def back(
+        self,
+        turn: UserTurn,
+        added: Sequence[str],
+        reason: str,
+        *,
+        may_have_arrived: bool = False,
+    ) -> None:
+        """A message goes back to who sent it, whole. Where it is not known that the
+        runtime does not have it, that is said, and none of its IDs is sent again."""
+        data = {**self.message(turn, added), "reason": reason}
+        if may_have_arrived:
+            data["may_have_arrived"] = True
+            self.gone.update(dict.fromkeys((turn.message_id, *added)))
+        self.publish("input.withdrawn", data)
+
+    def message(self, turn: UserTurn, added: Sequence[str]) -> Json:
+        """A message as an ``input`` event holds it, with the hash of each of its IDs."""
+        ids = (turn.message_id, *added)
+        digests = {one: self.said[one] for one in ids}
+        return {**_words(turn), **_added(added), "digests": digests}
 
     def turn_over(
         self, turn_id: str, status: object, written: Awaitable[None] | None
@@ -1075,6 +1113,22 @@ def _added(ids: Sequence[str]) -> Json:
     return {"added": list(ids)} if ids else {}
 
 
+def _digest(s: _Session, turn: UserTurn) -> str:
+    """What tells a message that is asked again from another under its ID: a hash of
+    the words and attachments as the client sent them. What the record leaves out is
+    left out first, so that the hash tells nothing that the record does not."""
+    sent = turn.model_dump(mode="json", exclude={"message_id"})
+    text = s.log.clean(json.dumps(s.redact(sent), sort_keys=True))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _may_have_arrived(error: BaseException) -> bool:
+    """An adapter says where it knows that a message did not arrive: any
+    ``AdapterError`` but ``DeliveryUnknownError``."""
+    known = isinstance(error, AdapterError)
+    return not known or isinstance(error, DeliveryUnknownError)
+
+
 def _words(turn: UserTurn) -> Json:
     """A message as an event holds it."""
     return {
@@ -1239,11 +1293,36 @@ def _close_left_open(s: _Session) -> None:
             "text": waiting.data.get("text", ""),
             "attachments": waiting.data.get("attachments", []),
         }
+        for name in ("added", "digests"):
+            if name in waiting.data:
+                data[name] = waiting.data[name]
         if message_id in freed:  # it may have been on its way to the runtime
             data["may_have_arrived"] = True
         if s.log.altered:  # the words may not be the person's
-            data["from_altered_record"] = True
+            data["record"] = "altered"
+        elif s.log.unchecked:  # nobody can tell whose they are
+            data["record"] = "unchecked"
         s.publish("input.withdrawn", data, turn_id=waiting.turn_id)
+
+
+def _recall_messages(s: _Session) -> None:
+    """What the session's log says went out, or may have: none of those IDs is sent
+    again. The log is a file, so what it holds is taken as it is found."""
+    for event in s.log.after(0):
+        data = event.data
+        if event.kind == "input.sent":
+            turn_id = event.turn_id
+        elif event.kind == "input.withdrawn" and data.get("may_have_arrived"):
+            turn_id = None
+        else:
+            continue
+        added, digests = data.get("added"), data.get("digests")
+        for one in (data.get("message_id"), *(added if type(added) is list else ())):
+            if not isinstance(one, str):
+                continue
+            s.gone[one] = turn_id
+            if isinstance(digests, dict) and isinstance(digests.get(one), str):
+                s.said[one] = digests[one]
 
 
 def _follow_requests(s: _Session, before: _Session | None) -> None:
@@ -1505,8 +1584,11 @@ class Core:
         except BaseException:
             s.closing = False
             raise
-        if s.writing and s.delivering is not None:  # what became of it is recorded
-            await asyncio.wait([s.delivering], timeout=RECORD_LIMIT)
+        if s.writing:  # what became of the message on its way is recorded
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(RECORD_LIMIT):
+                    async with s.sending:
+                        pass
         assert s.reader is not None
         await s.reader
         await s.settle()
@@ -1543,15 +1625,28 @@ class Core:
         already, to which it is added.
 
         A Stop that is pressed while the message is on its way stops its turn too.
+
+        An ID is not taken twice. Asked again, a message that went out answers its
+        turn, a held one answers None, and one that may have arrived raises
+        ``DeliveryUnknownError`` again; nothing is sent. Another message under such an
+        ID raises ``MessageIdReusedError``.
         """
         s = self._live(session_id)
         before = set(s.presses)
         async with s.sending:
-            # asked again: a message that is held, or was, is not taken twice
-            if s.held is not None and turn.message_id in (s.held.message_id, *s.added):
-                return None
-            if turn.message_id in s.gone:
-                return s.gone[turn.message_id]
+            self._live(session_id)  # one that waited here while it was closed
+            # of what the client sent: asked again, it is pinned as it was then
+            one, digest = turn.message_id, _digest(s, turn)
+            waits = s.held is not None and one in (s.held.message_id, *s.added)
+            if waits or one in s.gone:
+                if s.said.get(one, digest) != digest:
+                    raise MessageIdReusedError(_REUSED)
+                if waits:
+                    return None
+                if (turn_id := s.gone[one]) is None:
+                    raise DeliveryUnknownError(_UNSURE)
+                return turn_id
+            s.said[one] = digest
             turn = await self._pinned(turn)
             takes = (await s.adapter.capabilities()).mid_turn_input
             if s.held is not None or (s.turns and (after_turn or takes == "none")):
@@ -1608,21 +1703,13 @@ class Core:
                 return
             added = s.added
             s.held, s.added = None, []  # the runtime's from here: nobody takes it back
-            s.writing = True
             try:
-                turn_id = await s.adapter.send(s.native_session, prepared)
+                turn_id = await self._hand_over(s, prepared)
             except Exception as error:  # noqa: BLE001 - whatever sends it
                 _log.warning("a held message was not sent: %s", type(error).__name__)
-                # an adapter says where it knows that the message did not arrive
-                unknown = isinstance(error, DeliveryUnknownError)
-                unknown = unknown or not isinstance(error, AdapterError)
-                s.held, s.added, s.writing = turn, added, False
-                s.withdraw(
-                    "send-failed", **({"may_have_arrived": True} if unknown else {})
-                )
+                unsure = _may_have_arrived(error)
+                s.back(turn, added, "send-failed", may_have_arrived=unsure)
                 return
-            s.writing = False
-            s.gone.update(dict.fromkeys((turn.message_id, *added), turn_id))
             await self._sent(s, turn, turn_id, set(), s.free_at, added)
 
     async def _give(
@@ -1631,9 +1718,23 @@ class Core:
         """Hand a message to the runtime and record it as sent. ``before`` holds the
         Stops that had been pressed when it set out."""
         running = set(s.turns)
-        turn_id = await s.adapter.send(s.native_session, prepared)
+        try:
+            turn_id = await self._hand_over(s, prepared)
+        except BaseException as error:  # a cancelled send too
+            if _may_have_arrived(error):
+                s.back(turn, (), "send-failed", may_have_arrived=True)
+            raise
         await self._sent(s, turn, turn_id, running, before)
         return turn_id
+
+    async def _hand_over(self, s: _Session, prepared: PreparedTurn) -> str:
+        """Give a message to the runtime. ``close`` waits for what follows to be
+        recorded."""
+        s.writing = True
+        try:
+            return await s.adapter.send(s.native_session, prepared)
+        finally:
+            s.writing = False
 
     async def _sent(
         self,
@@ -1645,6 +1746,7 @@ class Core:
         added: Sequence[str] = (),
     ) -> None:
         """Record a message that the runtime has, in the turn that it went to."""
+        s.gone.update(dict.fromkeys((turn.message_id, *added), turn_id))
         if turn_id not in s.ended:
             s.turns.add(turn_id)
         # a Stop that came before this turn was known has not marked it
@@ -1652,7 +1754,7 @@ class Core:
         how = "new-turn"
         if turn_id in running:
             how = (await s.adapter.capabilities()).mid_turn_input
-        data = {**_words(turn), **_added(added), "how": how}
+        data = {**s.message(turn, added), "how": how}
         s.publish("input.sent", data, turn_id=turn_id)
         if missed:
             try:
@@ -2055,6 +2157,7 @@ class Core:
         log.watch(partial(_tell_of_the_record, s))
         if before is None:  # not held here: the service may have stopped in its midst
             _close_left_open(s)
+        _recall_messages(s)
         if identifiers is None:
             _tell_of_the_record(s, "log-identifiers", _UNIDENTIFIED)
         s.listing, s.holding = self._listing, True

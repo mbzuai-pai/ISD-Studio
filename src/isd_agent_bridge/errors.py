@@ -29,6 +29,10 @@ class DeliveryUnknownError(AdapterError):
     ``send`` raises says that it did not."""
 
 
+class MessageIdReusedError(AdapterError):
+    """A message under an ID that another message has: nothing was sent."""
+
+
 class UnknownApprovalError(AdapterError):
     """No request with this ID is pending: it was answered, voided or never made."""
 
