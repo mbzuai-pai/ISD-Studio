@@ -28,14 +28,16 @@ export type OpenOptions = {
 	hosted?: Hosted[];
 	/** What the agent is doing; it waits for the person when left out. */
 	agent?: "needs-you" | "working" | "finished" | "failed" | "stopped" | "idle";
-	/** What waits while the agent waits for the person: two requests at once, a long one, or one that hides what it does. */
-	requests?: 2 | "long" | "hiding";
+	/** What waits while the agent waits for the person: two requests at once, a long one, one that hides what it does, or one of which Studio hid a part. */
+	requests?: 2 | "long" | "hiding" | "key";
 	/** How many sessions the project has started; two when left out. */
 	sessions?: 1;
 	/** How many jobs run; two when left out. */
 	jobs?: number;
 	/** A session uses No limits. */
 	limits?: "none";
+	/** The runtime does not react to Stop: the turn ends ten seconds after it. No option changes what is there before that. */
+	stop?: "slow";
 	/** The service has stopped: the line under the title row says so. */
 	notice?: "service";
 	/** The window has no buttons over the title row, as on Windows and Linux. */
@@ -62,6 +64,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 		sessions,
 		jobs,
 		limits,
+		stop,
 		notice,
 		buttons,
 		holds,
@@ -84,6 +87,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 	if (sessions) query.set("sessions", String(sessions));
 	if (jobs !== undefined) query.set("jobs", String(jobs));
 	if (limits) query.set("limits", limits);
+	if (stop) query.set("stop", stop);
 	if (notice) query.set("notice", notice);
 	if (buttons) query.set("buttons", buttons);
 	if (holds) query.set("canvas", holds);
@@ -141,9 +145,12 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 	if (requests)
 		await expect(
 			page.getByText(
-				{ 2: "Request 1 of 2", long: "python - <<", hiding: "convert.py" }[
-					requests
-				],
+				{
+					2: "Request 1 of 2",
+					long: "python - <<",
+					hiding: "convert.py",
+					key: "curl -H",
+				}[requests],
 			),
 			"the requests option",
 		).toHaveCount(1);
