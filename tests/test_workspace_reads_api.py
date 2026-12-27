@@ -119,17 +119,18 @@ class Lab:
 @pytest.fixture
 def lab(projects: Projects, tmp_path: Path) -> Lab:
     content = Content(projects)
-    number = content.create_project("Lab")["id"]
+    number = content.create_project("Lab", actor=LOCAL)["id"]
     assert isinstance(number, int)
     content.import_dataset(
         number,
         filename="a.csv",
         text="id,sequence,target\nr1,ACGUACGUAC,1.5\nr2,GGGG,\nchr1,ACGUACGUAC,\n"
         "chr1:2-3,UU,\nshared,AC,\nDataset-9,A,\n",
+        actor=LOCAL,
     )
     given = tmp_path / "b.csv"
     given.write_text("id,sequence\nshared,ACGUAC\nseq with space,AC\n")
-    content.import_dataset(number, path=given)
+    content.import_dataset(number, path=given, actor=LOCAL)
     project = projects.get(number)
     scores = project.folder / "results" / "scores.csv"
     scores.parent.mkdir()
@@ -145,6 +146,7 @@ def lab(projects: Projects, tmp_path: Path) -> Lab:
             ("elsewhere", "predictions", outside),
             ("scores again", "report", scores),
         ],
+        actor=LOCAL,
     )
     return Lab(projects, content, number, project, scores, outside, project.store.rev)
 
@@ -472,7 +474,7 @@ def test_a_name_studio_gave_matches_that_thing(lab: Lab) -> None:
 
 def test_a_record_spelled_like_a_name_studio_gave_is_listed_after_it(lab: Lab) -> None:
     lab.content.import_dataset(
-        lab.number, filename="c.csv", text="id,sequence\nArtifact-1,A\n"
+        lab.number, filename="c.csv", text="id,sequence\nArtifact-1,A\n", actor=LOCAL
     )
     assert [uri for uri, _ in matches(lab, "@Artifact-1")] == [
         lab.ref("artifact/1", lab.after()),
@@ -527,7 +529,7 @@ def test_a_letter_that_only_folds_to_an_ascii_one_names_nothing(
 
 def test_a_record_that_no_reference_can_name_is_no_candidate(lab: Lab) -> None:
     text = 'id,sequence\n"r\x00",ACGU\n'
-    lab.content.import_dataset(lab.number, filename="n.csv", text=text)
+    lab.content.import_dataset(lab.number, filename="n.csv", text=text, actor=LOCAL)
     assert matches(lab, "@r\x00") == []
 
 
@@ -771,7 +773,9 @@ def test_a_page_can_start_at_any_record(lab: Lab) -> None:
 def test_what_is_written_between_two_pages_is_on_a_later_one(lab: Lab) -> None:
     first = listed_page(lab, "kind=dataset&limit=1")
     assert first.next == 1
-    lab.content.import_dataset(lab.number, filename="c.csv", text="id,sequence\nz,A\n")
+    lab.content.import_dataset(
+        lab.number, filename="c.csv", text="id,sequence\nz,A\n", actor=LOCAL
+    )
     lab.label(lab.ref("dataset/1", lab.dataset()), "First")
     second = listed_page(lab, f"kind=dataset&limit=1&after={first.next}")
     third = listed_page(lab, f"kind=dataset&limit=1&after={second.next}")
@@ -805,7 +809,7 @@ def test_the_experiments_and_artifacts(lab: Lab) -> None:
 
 def test_the_artifacts_of_one_experiment(lab: Lab) -> None:
     lab.content.save_experiment(
-        lab.number, 2, "second", [("more", "report", lab.scores)]
+        lab.number, 2, "second", [("more", "report", lab.scores)], actor=LOCAL
     )
     first = listed_page(lab, "kind=artifact&experiment=1")
     second = listed_page(lab, "kind=artifact&experiment=2")
@@ -831,7 +835,7 @@ def test_every_listed_reference_can_be_got(lab: Lab, query: str) -> None:
 
 
 def test_an_empty_list(lab: Lab) -> None:
-    lab.content.create_project("Empty")
+    lab.content.create_project("Empty", actor=LOCAL)
     with TestClient(application(lab.projects)) as asked:
         for kind in ("dataset", "experiment", "artifact"):
             body = asked.get(f"/workspace/projects/2/resources?kind={kind}").json()
@@ -870,7 +874,7 @@ def test_a_list_in_what_is_not_there_is_not_found(lab: Lab, query: str) -> None:
 
 def test_a_page_is_a_hundred_unless_asked(lab: Lab) -> None:
     text = "id,sequence\n" + "".join(f"n{i},A\n" for i in range(LONGEST_PAGE + 1))
-    lab.content.import_dataset(lab.number, filename="big.csv", text=text)
+    lab.content.import_dataset(lab.number, filename="big.csv", text=text, actor=LOCAL)
     page = listed_page(lab, "kind=record&dataset=3")
     assert (len(page.items), page.next, page.total) == (PAGE, PAGE, LONGEST_PAGE + 1)
     most = listed_page(lab, f"kind=record&dataset=3&limit={LONGEST_PAGE}")
@@ -973,7 +977,10 @@ def test_a_record_whose_id_no_reference_can_hold_does_not_stop_the_list(
     lab: Lab,
 ) -> None:
     lab.content.import_dataset(
-        lab.number, filename="n.csv", text="id,sequence\nok1,AC\nbad\0id,AC\nok2,AC\n"
+        lab.number,
+        filename="n.csv",
+        text="id,sequence\nok1,AC\nbad\0id,AC\nok2,AC\n",
+        actor=LOCAL,
     )
     page = listed_page(lab, "kind=record&dataset=3")
     assert [(item.position, item.id) for item in page.items] == [(1, "ok1"), (3, "ok2")]  # type: ignore[union-attr]

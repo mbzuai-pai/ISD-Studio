@@ -130,7 +130,10 @@ def test_a_focus_of_the_followed_session_is_shown(
         ("r1", "figure", "person", None),
     ]
     assert done(focus(lab, ONE, "r2")) == ("shown" if sighted else None)
-    assert [tab[2] for tab in lab.sent(PERSON)] == ["s1", "person", "person"]
+    assert lab.sent(PERSON) == [  # Follow's one tab has moved on
+        ("r1", "figure", "s1", True),
+        ("r2", "default", "person", None),
+    ]
     assert heard == []  # the state says it
     done(focus(lab, PERSON, "r1"))
     assert focused(lab) == ("r1", None)

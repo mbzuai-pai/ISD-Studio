@@ -1374,7 +1374,7 @@ def test_a_big_project_is_migrated_one_record_at_a_time(
 ) -> None:
     """Version 1.0 data of 20,000 records: holding them in lists takes ~20 MB at the least
     (a million took 1.4 GB); streamed, the peak is a few."""
-    from isd_studio import workspace
+    from isd_studio.workspace import v1 as workspace
 
     lines = "\n".join(
         f"r{n},{'ACGU' * 15},{n % 7},g{n % 11},train" for n in range(20_000)
@@ -2205,7 +2205,7 @@ def test_another_project_is_not_kept_waiting_by_a_migration_in_the_same_process(
 
 def write_in_version_1(v1: V1Data, what: str, mutable: dict[str, int]) -> None:
     """What a Studio of version 1.0 that starts, writes and stops during a build does."""
-    from isd_studio import workspace
+    from isd_studio.workspace import v1 as workspace
 
     alpha = v1.ids["alpha"]
     number = mutable["count"] = mutable.get("count", 0) + 1
@@ -2314,7 +2314,7 @@ def test_the_digest_sees_what_a_migration_reads_and_nothing_of_another_project(
     write_in_version_1(v1, "a dataset", state)
     assert reader.digest(alpha) != first
     other = reader.digest(beta)
-    from isd_studio import workspace
+    from isd_studio.workspace import v1 as workspace
 
     workspace.import_dataset(
         alpha,

@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -119,6 +119,9 @@ def _owner_alive(pid: int) -> bool:
     return True
 
 
+INTERRUPTED = "Runtime stopped before completion"
+
+
 class Jobs:
     def __init__(
         self,
@@ -132,6 +135,7 @@ class Jobs:
         self.checks = checks or {}
         self._lock = threading.RLock()
         self._contexts: dict[int, JobContext] = {}
+        self._given_up: set[int] = set()  # these record nothing more of themselves
         self._closed = False
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="isd-job")
         with self._db() as db:
@@ -156,9 +160,9 @@ class Jobs:
             for (pid,) in owners.fetchall():
                 if not _owner_alive(pid):
                     db.execute(
-                        """UPDATE jobs SET status='failed',error='Runtime stopped before completion'
+                        """UPDATE jobs SET status='failed',error=?
                         WHERE owner=? AND status IN ('running','queued')""",
-                        (pid,),
+                        (INTERRUPTED, pid),
                     )
 
     @contextmanager
@@ -302,16 +306,25 @@ class Jobs:
             logging.getLogger(__name__).exception("Job %d failed", job_id)
             status, error = "failed", str(exc) or type(exc).__name__
         finally:
-            with self._lock, self._db() as db:
-                try:
-                    ctx.checkpoint()
-                except CancelledError:
-                    status, result, error = "cancelled", None, None
-                db.execute(
-                    """UPDATE jobs SET status=?,result=?,error=?,
-                    progress=CASE WHEN ?='succeeded' THEN 1 ELSE progress END WHERE id=?""",
-                    (status, result, error, status, job_id),
-                )
+            with self._lock:
+                if job_id in self._given_up:
+                    logging.getLogger(__name__).warning(
+                        "Job %d ended after Studio had stopped, and stays recorded as "
+                        "interrupted",
+                        job_id,
+                    )
+                else:
+                    with self._db() as db:
+                        try:
+                            ctx.checkpoint()
+                        except CancelledError:
+                            status, result, error = "cancelled", None, None
+                        db.execute(
+                            """UPDATE jobs SET status=?,result=?,error=?,
+                            progress=CASE WHEN ?='succeeded' THEN 1 ELSE progress END
+                            WHERE id=?""",
+                            (status, result, error, status, job_id),
+                        )
                 self._contexts.pop(job_id, None)
 
     def cancel(self, job_id: int) -> dict[str, JsonValue]:
@@ -345,3 +358,28 @@ class Jobs:
             for ctx in self._contexts.values():
                 ctx.cancel()
         self._pool.shutdown(wait=True)
+
+    def give_up(self) -> tuple[int, ...]:
+        """Stop waiting for the jobs that have not ended, and return their numbers: each
+        is logged, and records nothing more of itself. For a service that stops and cannot
+        wait; it takes no lock and writes nothing, so that nothing can hold it up."""
+        late = tuple(self._contexts)
+        self._given_up.update(late)
+        for job_id in late:
+            logging.getLogger(__name__).warning(
+                "Job %d had not ended when Studio stopped, and is recorded as interrupted",
+                job_id,
+            )
+        return late
+
+    def record_interrupted(self, job_ids: Sequence[int]) -> None:
+        """Say of the jobs that were given up what the next start says of a job whose
+        process is gone."""
+        if not job_ids:
+            return
+        with self._db() as db:
+            db.executemany(
+                """UPDATE jobs SET status='failed',error=?
+                WHERE id=? AND status IN ('running','queued')""",
+                [(INTERRUPTED, job_id) for job_id in job_ids],
+            )
