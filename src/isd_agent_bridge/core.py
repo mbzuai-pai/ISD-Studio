@@ -777,8 +777,10 @@ class _Session:
                 {
                     "code": "approval-revoked",
                     "session_approval_id": given,
+                    "approval_id": pending.request.approval_id,  # what was refused
                     "message": _REFUSED,
                 },
+                turn_id=pending.request.turn_id,
             )
         if ended:
             self.note_approvals()

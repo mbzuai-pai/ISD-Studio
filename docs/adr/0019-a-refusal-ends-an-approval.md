@@ -14,14 +14,14 @@ A request that an approval of the session covers can still be put to the person:
 
 An approval for the session also ends by the person's Revoke, at once, and, from the next turn, by a preset tighter than the one in force, for good: it stays listed with `suspended_by` until revoked.
 
-**It ends as well when the person refuses a request that it covers**, with Deny or with Deny and stop. Every approval in force that covers the request ends, with that press, before the refusal is given to whoever asked, and whether or not they get it. It is told as a Revoke is: a `notice` `approval-revoked` for each, with the approval's ID in `session_approval_id`, before the request's `approval.resolved`. The approval is no longer listed.
+**It ends as well when the person refuses a request that it covers**, with Deny or with Deny and stop. Every approval in force that covers the request ends, with that press, before the refusal is given to whoever asked, and whether or not they get it. It is told as a Revoke is: a `notice` `approval-revoked` for each, with the approval's ID in `session_approval_id`, before the request's `approval.answered` and `approval.resolved`. It also names the refused request in `approval_id`, which the notice of a Revoke does not. The approval is no longer listed.
 
 "Allow once" leaves it as it is. A request that ends with no answer of the person's, because its turn ended or its session closed, ends none. A refusal that does not count, as one of a request that is answered already, ends none.
 
 ## Consequences
 
 - To allow the command again for the session, the person says so again, on the next request of it.
-- A panel shows the approval gone from the same event as after a Revoke. The notice's words say that it was the refusal.
+- A panel shows the approval gone from the same event as after a Revoke, and can say on the refused request what it took back. Where the answer was then not given, the notice stands and the request waits again.
 - A refusal that arrives while an approval is answering the request does not count and ends nothing: the request then says that the approval answered it, and Revoke takes the approval back.
 
 ## Alternatives

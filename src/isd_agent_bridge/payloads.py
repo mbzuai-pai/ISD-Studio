@@ -431,7 +431,8 @@ class NoticeData(Held):
     status: str | None = None
     # approval-revoked, approval-suspended
     session_approval_id: str | None = None
-    # approval-not-given, approval-unrecorded: the request it is about
+    # approval-not-given, approval-unrecorded: the request it is about; approval-revoked,
+    # where a refusal ended the approval: the refused request
     approval_id: str | None = None
     # thread-started-again
     native_id: str | None = None

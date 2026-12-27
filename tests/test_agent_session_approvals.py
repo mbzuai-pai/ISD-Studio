@@ -1171,8 +1171,15 @@ async def test_a_refusal_ends_the_approval_that_covers_the_request(
     assert had == [0] and s.core.session_approvals(s.id) == []
     (told,) = await revoked(s)
     assert told.data["session_approval_id"] == approval.session_approval_id
+    assert told.data["approval_id"] == request["approval_id"]
     resolved = await s.stream.until("approval.resolved", 2)
-    assert told.seq < resolved.seq
+    (answer,) = [
+        e
+        for e in of(s.stream.seen, "approval.answered")
+        if e.data["approval_id"] == request["approval_id"]
+        and e.data["option"] == option
+    ]
+    assert told.seq < answer.seq < resolved.seq
     await s.stream.until("turn.ended", 2)
     await asked_again(s, run())
     await s.core.close(s.id)
