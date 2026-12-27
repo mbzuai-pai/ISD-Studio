@@ -10,6 +10,7 @@ import {
 	mayHideAPart,
 	signsBy,
 	signsOfRequest,
+	signsSay,
 } from "../src/design-system/components/AgentText";
 import { AnswerRecord } from "../src/design-system/components/AnswerRecord";
 import { ActivityRow, LiveLine } from "../src/design-system/components/Turns";
@@ -1581,7 +1582,7 @@ test.describe("what the card shows stands whole", () => {
 			],
 			[
 				"own-sign",
-				/^The agent wrote the word <secret> itself/,
+				/^The agent wrote the word <secret> in this command/,
 				"as it says <secret>",
 			],
 			["hiding", /^Contains 4 hidden characters/, once],
@@ -1641,7 +1642,7 @@ test.describe("what the card shows stands whole", () => {
 	}) => {
 		await openShell(page, { ...WIDE, requests: "own-sign" });
 		await expect(slot(page, "hidden-parts")).toHaveText(
-			"The agent wrote the word <secret> itself: Studio hides nothing. Outside quotes, it reads the file “secret” and can overwrite the file whose name follows.",
+			"The agent wrote the word <secret> in this command itself: no part of the command is hidden. A shell can read the file “secret” here and overwrite the file whose name follows.",
 		);
 		// It warns of nothing.
 		await expect(slot(page, "hidden-parts").locator("svg")).toHaveClass(
@@ -1662,7 +1663,7 @@ test.describe("what the card shows stands whole", () => {
 		const record = records(page).last();
 		await record.getByRole("button").first().click();
 		await expect(record.locator("[data-slot=hidden-parts]")).toHaveText(
-			"The agent wrote the word <secret> itself: Studio hid nothing. Outside quotes, it reads the file “secret” and can overwrite the file whose name follows.",
+			"The agent wrote the word <secret> in this command itself: no part of the command was hidden. A shell can read the file “secret” here and overwrite the file whose name follows.",
 		);
 		await expect(framed).toHaveCount(0);
 		const ran = slot(page, "activity-group").last();
@@ -1726,51 +1727,54 @@ test.describe("what the card shows stands whole", () => {
 		expect(signsBy([{ shown: one, own: 1 }, { shown: one }])).toBeUndefined();
 	});
 
-	test("that Studio hides nothing is never said where a sign on the card may be Studio's", () => {
+	test("what is said of the signs names what it is about, and is said only where every sign in that is the agent's", () => {
 		const own = {
-			title: "Agent asks to run a command",
 			subject: "sort <secret> families.txt",
-			facts: [{ name: "Runs in", value: "the project folder" }],
-			reason: "I sort the names.",
+			facts: [{ value: "the project folder" }],
 			agentSigns: { subject: 1 },
 		};
-		const by = (more: object) => signsOfRequest({ ...own, ...more }).by;
-		expect(by({})).toBe("agent");
-		// In what the agent says, in the title, in the folder, in the whole of a short form, and in a change to a file.
-		expect(by({ reason: "I use the token <secret>." })).toBeUndefined();
-		expect(by({ title: "Agent asks to use <secret>" })).toBeUndefined();
-		for (const fact of [
-			{ value: "/tmp/<secret>" },
-			{ value: "the project folder", full: "/tmp/<secret>" },
-			{ value: "/tmp/<secret>", agentSigns: 0 },
-		])
-			expect(by({ facts: [fact] })).toBeUndefined();
+		const signs = (more: object = {}) => signsOfRequest({ ...own, ...more });
+		const does =
+			"A shell can read the file “secret” here and overwrite the file whose name follows.";
+		// The title, the reason and what the person said before can have signs of their own: this is said of the command alone.
+		expect(signsSay(signs())).toBe(
+			`The agent wrote the word <secret> in this command itself: no part of the command is hidden. ${does}`,
+		);
+		// In the folder, in the whole of a short form, where that is empty, and in a change to a file.
 		const change = { path: "a.txt", difference: "+ <secret>" };
-		expect(by({ change })).toBeUndefined();
-		// Each of them the agent's own, where that is known.
-		expect(
-			by({
-				reason: "I read <secret>.",
-				facts: [{ value: "/tmp/<secret>", agentSigns: 1 }],
-				change,
-				agentSigns: { subject: 1, reason: 1, change: 1 },
-			}),
-		).toBe("agent");
-		// What Studio did hide in the command stays certain, whatever the reason has.
-		expect(
-			by({ agentSigns: { subject: 0 }, reason: "I use the token <secret>." }),
-		).toBe("studio");
-		// A reason is not what is allowed: with a sign only there the card has nothing to say of the command.
-		expect(
-			signsOfRequest({ ...own, subject: "ls", reason: "It is <secret>." }).any,
-		).toBe(false);
-		// What a shell does with it is said of a command that has it, and of nothing else.
-		expect(signsOfRequest(own).inCommand).toBe(true);
 		for (const more of [
-			{ subject: "ls", facts: [{ value: "/tmp/<secret>" }] },
+			{ facts: [{ value: "/tmp/<secret>" }] },
+			{ facts: [{ value: "the project folder", full: "/tmp/<secret>" }] },
+			{ facts: [{ value: "/tmp/<secret>", full: "" }] },
+			{ facts: [{ value: "/tmp/<secret>", agentSigns: 0 }] },
+			{ change },
+		]) {
+			expect(signs(more).any).toBe(true);
+			expect(signsSay(signs(more))).toContain("may be hiding");
+		}
+		// Each of them the agent's own, where that is known.
+		const all = signs({
+			facts: [{ value: "/tmp/<secret>", agentSigns: 1 }],
+			change,
+			agentSigns: { subject: 1, change: 1 },
+		});
+		expect(signsSay(all)).toBe(
+			`The agent wrote the word <secret> itself in what you would allow: no part of that is hidden. ${does}`,
+		);
+		expect(signsSay(all, true)).toContain(
+			"in what was asked for: no part of that was hidden.",
+		);
+		// What a shell does with it is said of a command that has it, and of nothing else.
+		for (const more of [
+			{ subject: "ls", facts: [{ value: "/tmp/<secret>", agentSigns: 1 }] },
 			{ subjectName: "Tool" },
-		])
-			expect(signsOfRequest({ ...own, ...more }).inCommand).toBe(false);
+		]) {
+			expect(signs(more).by).toBe("agent");
+			expect(signsSay(signs(more))).not.toContain("A shell");
+			expect(signsSay(signs(more))).not.toContain("command");
+		}
+		// It stands in quotes for whoever reads it, and not for the shell that is given the quoted text.
+		expect(signsSay(signs())).not.toMatch(/quotes/i);
 	});
 
 	test("the record and the row go by the text that they show, not by what the card said", () => {

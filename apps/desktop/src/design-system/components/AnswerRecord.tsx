@@ -83,7 +83,6 @@ export function AnswerRecord({
 		subjectName: name,
 		change,
 		facts,
-		reason,
 		agentSigns,
 	});
 	return (

@@ -413,17 +413,14 @@ const factsOf = ({
 
 /** The signs of a hidden part in a request as its card shows it. Of a folder the stand-in does not know whose they are. */
 const signsIn = (
-	request: Pick<Request, "command" | "change" | "own" | "where" | "under"> & {
-		reason?: string;
-	},
+	request: Pick<Request, "command" | "change" | "own" | "where" | "under">,
 ) =>
 	signsOfRequest({
 		subject: request.command,
 		facts: factsOf(request),
-		reason: request.reason,
 		agentSigns: { subject: request.own },
 	});
-/** Why such a request can be allowed only once: the bridge keeps no approval of a text that has the sign in it. */
+/** Why such a command can be allowed only once: the bridge keeps no approval of one that has the sign in it. */
 const ONLY_ONCE = {
 	studio: "Only once, as a part is hidden",
 	agent: "Only once, as it says <secret>",

@@ -127,11 +127,7 @@ export type RequestCardProps = {
 	 * How many of the `<secret>`s in each text the agent wrote itself, as the bridge counted them before it hid anything
 	 * (`agent_signs`): 0 where it wrote none, and left out where that is not known. The card compares them with what it shows.
 	 */
-	agentSigns?: {
-		subject?: number | null;
-		change?: number | null;
-		reason?: number | null;
-	};
+	agentSigns?: { subject?: number | null; change?: number | null };
 	/** The agent's reason, in its own words, where the runtime gives one. */
 	reason?: string;
 	/** What the person said to the same command before: "You denied this at 22:58: no network today". */
@@ -406,12 +402,10 @@ function Card({
 		subject ?? (change ? `${change.path}\n${change.difference}` : "");
 	const hidden = hiddenIn(asked);
 	const signs = signsOfRequest({
-		title,
 		subject,
 		subjectName,
 		change,
 		facts,
-		reason,
 		agentSigns,
 	});
 
