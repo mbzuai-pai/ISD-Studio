@@ -9,6 +9,7 @@ import builtins
 import io
 import logging
 import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -18,6 +19,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import unquote
+from uuid import uuid4
 
 import pytest
 from test_project_routes import (  # noqa: F401
@@ -34,10 +36,12 @@ from isd_studio import paths, preview, project_routes, runtime
 from isd_studio.policy.state import SettingsStore
 from isd_studio.workspace import answering
 from isd_studio.workspace import projects as project_module
+from isd_studio.workspace import registry as registry_module
 from isd_studio.workspace.answering import Unanswered
 from isd_studio.workspace.hazard import Hazard
+from isd_studio.workspace.projectfile import read_info
 from isd_studio.workspace.projects import ProjectError, Projects
-from isd_studio.workspace.registry import UnknownProject, same_folder
+from isd_studio.workspace.registry import Registry, UnknownProject, same_folder
 
 STUDIO = {"kind": "studio"}
 SOON = 8.0  # what an unhindered call takes at most, on a busy machine
@@ -49,7 +53,7 @@ class Drive:
     """Folders that stop answering: what looks into one waits until it answers again."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self._hung: dict[str, tuple[str, ...]] = {}
+        self._hung: dict[str, tuple[tuple[str, ...], bool]] = {}
         self._answers = threading.Event()
         self.reached = threading.Event()
         self.waiting = 0
@@ -71,8 +75,13 @@ class Drive:
         def call(*args: Any, **kwargs: Any) -> Any:
             if self._hung and args and not isinstance(args[0], int):
                 asked = unquote(os.fsdecode(args[0]))  # a path, or a database's URI
-                for folder, only in list(self._hung.items()):
-                    if folder in asked and (not only or name in only):
+                looking = threading.current_thread().name == "isd-look"
+                for folder, (only, looks) in list(self._hung.items()):
+                    if (
+                        folder in asked
+                        and (not only or name in only)
+                        and (looking or not looks)
+                    ):
                         self.waiting += 1
                         self.reached.set()
                         self._answers.wait(60)
@@ -80,9 +89,10 @@ class Drive:
 
         return call
 
-    def hang(self, folder: Path, *only: str) -> None:
-        """The folder stops answering; with ``only``, to those calls."""
-        self._hung[str(folder)] = only
+    def hang(self, folder: Path, *only: str, looks: bool = False) -> None:
+        """The folder stops answering; with ``only``, to those calls, and with ``looks``,
+        to the looks that are made on threads of their own."""
+        self._hung[str(folder)] = only, looks
 
     def answer(self) -> None:
         self._hung.clear()
@@ -515,6 +525,211 @@ def test_a_preview_starts_past_a_listed_folder_that_does_not_answer(
         assert started.held() == []
     finally:
         started.close()
+
+
+# A comparison with no answer changes nothing ------------------------------------------
+
+
+@pytest.mark.usefixtures("quick")
+def test_no_copy_is_made_of_a_folder_that_does_not_answer(
+    projects: Projects, work: Path, drive: Drive
+) -> None:
+    """Saying which project a copy is rewrites its ``project.json``."""
+    alpha = projects.create("alpha", work)
+    projects.close()
+    copy = work / "elsewhere"
+    shutil.copytree(alpha.folder, copy)
+    drive.hang(copy, looks=True)
+    with pytest.raises(Unanswered):
+        timed(lambda: projects.open(copy))
+    info = read_info(copy)
+    assert info is not None and info.uuid == alpha.uuid
+    assert [entry.folder for entry in projects.entries()] == [alpha.folder]
+    drive.answer()
+    assert projects.open(copy).uuid != alpha.uuid
+
+
+@pytest.mark.usefixtures("quick")
+def test_a_held_project_is_not_closed_for_want_of_an_answer(
+    projects: Projects, work: Path, drive: Drive
+) -> None:
+    alpha = projects.create("alpha", work)
+    (work / "elsewhere").mkdir()
+    projects.registry.relocate(alpha.project_id, work / "elsewhere")  # another service
+    drive.hang(alpha.folder, looks=True)
+    with pytest.raises(Unanswered):
+        timed(lambda: projects.get(alpha.project_id))
+    assert projects.live(alpha.project_id) is alpha and not alpha.store.closed
+
+
+def test_folders_spelled_a_case_apart_are_waited_for(
+    work: Path, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One drive, so one folder or two, and which of the two says what is written."""
+    there, other = work / "Proj", work / "proj"
+    there.mkdir()
+    if not other.exists():  # a disk that tells the two apart
+        other.symlink_to(there)
+    registry = Registry(data_dir)
+    registry.new_project("a", str(uuid4()), there, "k7m2q9xd")
+    monkeypatch.setattr(
+        registry_module, "looks", lambda paths, look, **kinds: [None] * len(paths)
+    )
+    assert same_folder(there, other)
+    assert registry.by_folder(other) is not None
+    assert not same_folder(there, work / "another")  # spelled differently: two
+    with pytest.raises(Unanswered):
+        same_folder(there, work / "another", answer_from=(there,))
+
+
+@pytest.mark.usefixtures("quick")
+def test_the_wait_for_folders_spelled_a_case_apart_turns_others_away(
+    work: Path, drive: Drive
+) -> None:
+    there, other = work / "Proj", work / "proj"
+    there.mkdir()
+    if not other.exists():
+        other.symlink_to(there)
+    drive.hang(there)
+    drive.hang(other)
+    waiting = begin(lambda: same_folder(there, other))
+    time.sleep(answering.LOOK + answering.STUCK * 1.5)
+    for path in (there, other):
+        with pytest.raises(Unanswered):
+            answering.folder_of(path).refuse()
+    drive.answer()
+    assert waiting.result(SOON)
+
+
+# Between a close and the open that follows it -----------------------------------------
+
+
+def _held_up(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> tuple[threading.Event, threading.Event]:
+    """``Projects.<name>`` waits: the event set when it is reached, and the one to set."""
+    reached, go = threading.Event(), threading.Event()
+    real = getattr(Projects, name)
+
+    def held_up(self: Projects, *args: Any, **kwargs: Any) -> Any:
+        reached.set()
+        assert go.wait(60)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Projects, name, held_up)
+    return reached, go
+
+
+@pytest.mark.parametrize("how", ["moved", "replaced"])
+def test_an_open_keeps_the_gate_of_what_it_closes_to_open_again(
+    projects: Projects,
+    work: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+) -> None:
+    alpha = projects.create("alpha", work)
+    folder = alpha.folder
+    if how == "moved":
+        folder = work / "moved"
+        alpha.folder.rename(folder)
+    else:
+        database = folder / ".isd" / "studio.sqlite3"
+        projects.close()  # which leaves the database whole in its one file
+        shutil.copyfile(database, tmp_path / "copy")
+        alpha = projects.get(alpha.project_id)
+        os.replace(tmp_path / "copy", database)
+    # paused where it next asks for a gate once it has closed the project: that is where
+    # the gate was free
+    between, go = threading.Event(), threading.Event()
+    gate_of = Projects._gate
+
+    def paused(self: Projects, uuid: str) -> Any:
+        opening_now = threading.current_thread() is not threading.main_thread()
+        if opening_now and alpha.store.closed and not between.is_set():
+            between.set()
+            assert go.wait(60)
+        return gate_of(self, uuid)
+
+    monkeypatch.setattr(Projects, "_gate", paused)
+    opening = begin(lambda: projects.open(folder))
+    assert between.wait(SOON)
+    assert projects.held() == [] and not projects.let_go(alpha.uuid)
+    go.set()
+    anew = opening.result(SOON)
+    assert anew.uuid == alpha.uuid and anew is not alpha
+
+
+def test_a_forget_while_a_folder_is_being_opened_stands(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alpha = projects.create("alpha", work)
+    projects.close()
+    between, go = _held_up(monkeypatch, "_settle")
+    opening = begin(lambda: projects.open(alpha.folder))
+    assert between.wait(SOON)
+    timed(lambda: projects.forget(alpha.project_id))
+    go.set()
+    with pytest.raises(UnknownProject):
+        opening.result(SOON)
+    assert projects.entries() == [] and projects.held() == []
+    again = timed(lambda: projects.open(alpha.folder))  # asked for anew, it comes back
+    assert again.project_id == alpha.project_id
+
+
+@pytest.mark.usefixtures("quick")
+def test_much_to_do_in_a_folder_is_called_busy_and_not_gone(tmp_path: Path) -> None:
+    folder = answering.folder_of(tmp_path / "busy")
+    go = threading.Event()
+    inside: list[bool] = []
+
+    def one() -> None:
+        with folder.call():
+            inside.append(True)
+            go.wait(60)
+
+    calls = [begin(one) for _ in range(answering.CROWD)]
+    until(lambda: len(inside) == answering.CROWD)
+    folder.refuse()  # not slow yet
+    for waited, code in (
+        (answering.SLOW * 1.5, "project_busy_now"),
+        (answering.STUCK, "folder_not_answering"),
+    ):
+        time.sleep(waited)
+        with pytest.raises(Unanswered) as refused:
+            folder.refuse()
+        assert refused.value.code == code
+    go.set()
+    for call in calls:
+        call.result(SOON)
+
+
+def test_a_late_look_at_a_project_serves_no_token_once_it_was_let_go(
+    projects: Projects, work: Path
+) -> None:
+    alpha = projects.create("alpha", work)
+
+    class Asks(_NoSessions):
+        closes = False
+
+        def standing_externals(self, project: str) -> list[str]:
+            if self.closes:
+                projects.close()  # while the thread is on its way to serve the session
+            return ["s1"]
+
+        def serves(self, session: str) -> bool:
+            return False
+
+        def serve_external(self, session: str, project: str) -> None:
+            self.kept.append(session)
+
+    nothing = Asks()
+    upkeep = project_routes._Upkeep(projects, nothing, nothing, nothing)  # type: ignore[arg-type]
+    upkeep._keep(alpha)
+    assert nothing.kept == ["s1"]
+    nothing.closes = True
+    upkeep._keep(alpha)
+    assert nothing.kept == ["s1"]
 
 
 # Over HTTP ----------------------------------------------------------------------------

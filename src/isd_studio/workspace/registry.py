@@ -41,9 +41,9 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
-from isd_studio.workspace.answering import looks
+from isd_studio.workspace.answering import Unanswered, folder_of, looks
 from isd_studio.workspace.database_files import one_at_a_time
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.store import STORE_FILE
@@ -242,32 +242,67 @@ class Entry:
     again keeps it."""
 
 
-def same_folder(a: Path, b: Path) -> bool:
+def same_folder(a: Path, b: Path, *, answer_from: Sequence[Path] = ()) -> bool:
     """Whether two paths name one existing folder, or else spell one path. Each is looked
-    at on a thread of its own, for a moment (:func:`~isd_studio.workspace.answering.looks`):
-    one that does not answer is known by its path alone."""
+    at on a thread of its own, for a moment (:func:`~isd_studio.workspace.answering.looks`).
+    Where one of them does not answer in that moment:
+
+    - two paths that differ only as a disk without letter case reads them are on one
+      drive, and the answer is waited for: taking one folder for two can rewrite what says
+      which project it is;
+    - others are taken for two, unless the one that did not answer is in ``answer_from``,
+      which raises :class:`~isd_studio.workspace.answering.Unanswered`: for a caller that
+      changes or closes something on a no."""
     if a == b:
         return True
-    first, second = looks([a, b], os.stat)
+    first, second = looks([a, b], _status)
     if first is None or second is None:
+        if _folded(str(a)) == _folded(str(b)):
+            return _one_file(a, b)
+        for path, found in ((a, first), (b, second)):
+            if found is None and path in answer_from:
+                raise Unanswered("folder_not_answering", path, 15)
+        return False
+    if first is False or second is False:
         return False
     return os.path.samestat(first, second)
+
+
+def _status(path: Path) -> os.stat_result | Literal[False]:
+    """What is at ``path``; False where there is nothing, or it cannot be told."""
+    try:
+        return os.stat(path)
+    except OSError:
+        return False
+
+
+def _one_file(a: Path, b: Path) -> bool:
+    """Whether the two paths lead to one folder, waited for as long as it takes. It is
+    noted as a call in both, so that others are turned away where it hangs."""
+    with folder_of(a).call(), folder_of(b).call():
+        try:
+            return a.samefile(b)
+        except OSError:
+            return False
 
 
 def _those_that_are(folder: Path, listed: Sequence[Path]) -> Callable[[Path], bool]:
     """Look at ``folder`` and at every ``listed`` one, all together and each on a thread of
     its own, and give what says of a listed path whether it is that folder. A path that was
-    not looked at, or did not answer, is compared as it is spelled."""
+    not looked at, or did not answer, is compared as it is spelled; one that is spelled as
+    ``folder`` but for what a disk without letter case ignores is waited for, as in
+    :func:`same_folder`. All of that happens here: what is given looks at nothing, and may
+    be asked inside a write of the list."""
     target, *found = looks([folder, *listed], os.stat)
-    seen = {str(path): there for path, there in zip(listed, found, strict=True)}
+    same: dict[str, bool] = {}
+    for path, there in zip(listed, found, strict=True):
+        if there is not None and target is not None:
+            same[str(path)] = os.path.samestat(there, target)
+        elif _folded(str(path)) == _folded(str(folder)):
+            same[str(path)] = _one_file(path, folder)
 
     def is_it(other: Path) -> bool:
-        if other == folder:
-            return True
-        there = seen.get(str(other))
-        return (
-            there is not None and target is not None and os.path.samestat(there, target)
-        )
+        return other == folder or same.get(str(other), False)
 
     return is_it
 
@@ -568,14 +603,17 @@ class Registry:
             raise ParentInsideData(
                 "parent_inside_data", folder=folder, data=self.data_dir
             )
+        chosen = None  # looked at before the write, which no folder may hold up
+        if folder is not None:
+            chosen = str(folder.expanduser().resolve())
         with self._connect(write=True) as db:
-            if folder is None:
+            if chosen is None:
                 db.execute("DELETE FROM registry_meta WHERE key = 'migration_parent'")
             else:
                 db.execute(
                     "INSERT OR REPLACE INTO registry_meta(key, value) VALUES "
                     "('migration_parent', ?)",
-                    (str(folder.expanduser().resolve()),),
+                    (chosen,),
                 )
 
     def v1_project(self, project_id: int) -> str | None:
@@ -701,12 +739,23 @@ class Registry:
             raise UnknownProject(project_id)
         return self._entry(row)
 
-    def relocate(self, project_id: int, folder: Path) -> Entry:
-        """Point a registered project at the folder it was moved to; register it again."""
+    def relocate(
+        self, project_id: int, folder: Path, *, forgets: int | None = None
+    ) -> Entry:
+        """Point a registered project at the folder it was moved to; register it again.
+        ``forgets`` is the count the caller read with what it decided on: where the project
+        was forgotten since, :class:`UnknownProject`, and it stays forgotten."""
         folder = folder.resolve()
         is_it = self._listed_at(folder)
         with self._connect(write=True) as db:
             self._require_free(db, folder, project_id, is_it)
+            if forgets is not None:
+                row = db.execute(
+                    "SELECT forgets FROM project_registry WHERE project_id = ?",
+                    (project_id,),
+                ).fetchone()
+                if row is not None and int(row["forgets"]) != forgets:
+                    raise UnknownProject(project_id)
             self._update(
                 db, project_id, "folder = ?, state = 'registered'", (str(folder),)
             )

@@ -92,8 +92,10 @@ class Folder:
             return
         with self._lock:
             ages = self._ages(time.monotonic())
-        if ages and (max(ages) > STUCK or sum(age > SLOW for age in ages) >= CROWD):
+        if ages and max(ages) > STUCK:
             raise Unanswered("folder_not_answering", self.path, 15)
+        if sum(age > SLOW for age in ages) >= CROWD:  # slow, or only much to do
+            raise Unanswered("project_busy_now", self.path, 5)
 
     @contextmanager
     def call(self) -> Iterator[None]:

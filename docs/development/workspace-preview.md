@@ -46,7 +46,7 @@ When a session ends, Follow of it goes off and what it asked can no longer be ap
 
 A folder on a drive that has stopped answering (a network share, a drive that was pulled) holds up its own project. Other projects are read and written as before, sessions are ended and changed, and a stop closes them.
 
-A request of the project gets 503 with `Retry-After`, "The folder of this project does not answer", once a call in that folder has taken 15 seconds, or four have taken 2 seconds. Before that, once one has taken 2 seconds, at most four more wait for it, and the next is told that the project is busy. The same words are said of a healthy project where one operation takes that long, such as the import of a very large file. Nothing is closed or released for a folder that does not answer: the service goes on when it answers again.
+A request of the project gets 503 with `Retry-After`, "The folder of this project does not answer", once a call in that folder has taken 15 seconds. Before that it is told that the project is busy: at once where four calls in the folder have taken 2 seconds, and where one has, at most four more wait for it. The same words are said of a healthy project where one operation takes that long, such as the import of a very large file. Nothing is closed or released for a folder that does not answer: the service goes on when it answers again.
 
 **A write that is still going after 8 seconds**, when a stop ends the process:
 

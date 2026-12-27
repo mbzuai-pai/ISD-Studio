@@ -16,6 +16,7 @@ import pytest
 
 from isd_studio import workspace
 from isd_studio.workspace import registry as registry_module
+from isd_studio.workspace.database_files import database_file
 from isd_studio.workspace.registry import (
     FolderTaken,
     ParentInsideData,
@@ -211,6 +212,61 @@ def test_a_listed_folder_that_is_slow_to_answer_holds_no_read_of_the_registry(
         answers.set()
         made.join(30)
     assert [entry.name for entry in registry.entries()] == ["a", "b"]
+
+
+def test_a_relocate_decided_before_a_forget_leaves_the_project_forgotten(
+    registry: Registry, tmp_path: Path
+) -> None:
+    made = registry.new_project("a", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    registry.forget(made.project_id)
+    moved = folder(tmp_path, "b")
+    with pytest.raises(UnknownProject):
+        registry.relocate(made.project_id, moved, forgets=made.forgets)
+    read = registry.entry(made.project_id)
+    assert read is not None and read.forgotten
+    back = registry.relocate(made.project_id, moved, forgets=read.forgets)
+    assert not back.forgotten and back.folder == moved.resolve()
+
+
+def test_a_folder_spelled_alike_is_waited_for_before_the_write(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry.new_project("a", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
+    second = registry.new_project("b", UUID_B, folder(tmp_path, "b"), "k7m2q9xe")
+    turns = database_file(registry.path)
+    inside: list[bool] = []
+
+    def one_file(a: Path, b: Path) -> bool:
+        inside.append(turns._turn._is_owned())  # type: ignore[attr-defined]
+        return False
+
+    monkeypatch.setattr(registry_module, "_one_file", one_file)
+    monkeypatch.setattr(registry_module, "_folded", lambda text: "")  # all alike
+    monkeypatch.setattr(
+        registry_module, "looks", lambda paths, look, **kinds: [None] * len(paths)
+    )
+    registry.relocate(second.project_id, folder(tmp_path, "c"))
+    assert inside and not any(inside)
+
+
+def test_the_folder_to_migrate_into_is_looked_at_before_the_write(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inside it, a folder that does not answer would hold every read of the registry."""
+    chosen = folder(tmp_path, "chosen")
+    registry.set_migration_parent(None)  # the data folder is there from here on
+    turns = database_file(registry.path)
+    inside: list[bool] = []
+    real = Path.resolve
+
+    def watched(self: Path, strict: bool = False) -> Path:
+        if self == chosen:
+            inside.append(turns._turn._is_owned())  # type: ignore[attr-defined]
+        return real(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", watched)
+    registry.set_migration_parent(chosen)
+    assert inside and not any(inside)
 
 
 def test_a_folder_spelled_through_a_symlink_is_the_same_folder(

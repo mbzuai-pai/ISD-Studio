@@ -221,4 +221,7 @@ class _Upkeep:
             end_follow(project, followed)
         for session_id in self._settings.standing_externals(project.uuid):
             if not self._sessions.tokens.serves(session_id):
-                self._sessions.tokens.serve_external(session_id, project.uuid)
+                # under the lock of what ends the tokens of a project that was let go
+                with self._lock:
+                    if self._projects.live(project.project_id) is project:
+                        self._sessions.tokens.serve_external(session_id, project.uuid)

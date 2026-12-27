@@ -67,7 +67,7 @@ import unicodedata
 import uuid as uuidlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
 
@@ -542,6 +542,9 @@ class _Asked:
     """The project that the folder was seen to be a copy of, on the way in: that answer
     stays. Asked again, after the original had been moved in between, it would make the
     copy the owner without the lock of the project."""
+    noted: int = 0
+    """How many projects this service had forgotten when the open began: one that is
+    forgotten later stays forgotten."""
 
 
 class Project:
@@ -826,33 +829,49 @@ class Projects:
                     folder=folder,
                 )
         with self._doors(folder) as calls:
-            for live in self._moved():
-                # Renamed or replaced while it was open: it still holds the lock of the
-                # folder it was, which may be the one that is being opened. One that is
-                # busy is left as it is.
-                gate = self._gate(live.uuid)
-                if gate.acquire(blocking=False):
-                    try:
-                        self._close_live(live.project_id)
-                    finally:
-                        gate.release()
-            for live in self.held():
-                if same_folder(live.folder, folder):
-                    with calls.waited(self._gate(live.uuid)), calls.call():
-                        if self._still_ours(live):
-                            return live
             with calls.call():
                 uuid, copy = self._seen_in(folder)
-            # A copy becomes a project of its own, and is not to wait for the original.
-            behind = (
-                nullcontext()
-                if uuid is None or copy
-                else calls.waited(self._gate(uuid))
-            )
-            with behind, calls.call():
-                return self._open(
-                    folder, None, asked=_Asked(copy_of=uuid if copy else None)
+            # The gate of a project that is closed here to be opened at this folder is kept
+            # until it has been: between the two nothing is to take it for let go.
+            again: list[threading.RLock] = []
+            try:
+                for live in self._moved():
+                    # Renamed or replaced while it was open: it still holds the lock of
+                    # the folder it was, which may be the one that is being opened. One
+                    # that is busy is left as it is.
+                    gate = self._gate(live.uuid)
+                    if gate.acquire(blocking=False):
+                        opened_here = live.uuid == uuid and not copy
+                        if opened_here:
+                            again.append(gate)
+                        try:
+                            self._close_live(live.project_id)
+                        finally:
+                            if not opened_here:
+                                gate.release()
+                for live in self.held():
+                    if same_folder(live.folder, folder):
+                        gate = self._gate(live.uuid)
+                        with calls.waited(gate), calls.call():
+                            if self._still_ours(live):
+                                return live
+                            if live.uuid == uuid and not copy:
+                                gate.acquire()  # ours already, so at once
+                                again.append(gate)
+                # A copy becomes a project of its own, and is not to wait for the
+                # original.
+                behind = (
+                    nullcontext()
+                    if uuid is None or copy
+                    else calls.waited(self._gate(uuid))
                 )
+                with behind, calls.call():
+                    return self._open(
+                        folder, None, asked=_Asked(copy_of=uuid if copy else None)
+                    )
+            finally:
+                for gate in again:
+                    gate.release()
 
     def _seen_in(self, folder: Path) -> tuple[str | None, bool]:
         """The UUID of the project that ``folder`` says it is, or None, and whether the
@@ -1084,9 +1103,13 @@ class Projects:
                     log.warning(
                         "The lock of project %s cannot be had: %s", project_id, exc
                     )
-                    return self.registry.relocate(project_id, folder)
+                    return self.registry.relocate(
+                        project_id, folder, forgets=entry.forgets
+                    )
                 try:
-                    return self.registry.relocate(project_id, folder)
+                    return self.registry.relocate(
+                        project_id, folder, forgets=entry.forgets
+                    )
                 finally:
                     identity.release()
 
@@ -1229,7 +1252,10 @@ class Projects:
         if (
             entry is not None
             and not entry.forgotten
-            and same_folder(entry.folder, live.folder)
+            # no answer closes nothing: it is raised, and the project stays as it is
+            and same_folder(
+                entry.folder, live.folder, answer_from=(entry.folder, live.folder)
+            )
             and self._locks_in_place(live)
             and live.store.check() in (None, "newer")
         ):
@@ -1253,7 +1279,8 @@ class Projects:
         return (
             entry is not None
             and not entry.forgotten
-            and not same_folder(entry.folder, folder)
+            # no copy is made of a folder that does not answer
+            and not same_folder(entry.folder, folder, answer_from=(folder,))
             and self._holds(entry.folder, uuid)
         )
 
@@ -1352,7 +1379,9 @@ class Projects:
             self._opening += 1
             noted, port = self._forgets, self.port
         try:
-            project = self._open_and_say(folder, name, hazards, asked)
+            project = self._open_and_say(
+                folder, name, hazards, replace(asked, noted=noted)
+            )
             if project.lock is not None:  # only an owned project is kept open
                 self._publish(project, noted, port)
             return project
@@ -1651,7 +1680,8 @@ class Projects:
                     return _Refusal.data_folder(lock_file, cannot)
                 elif held_by is not None:
                     if info is None or (
-                        entry is not None and same_folder(entry.folder, folder)
+                        entry is not None
+                        and same_folder(entry.folder, folder, answer_from=(folder,))
                     ):
                         return _Refusal.owned(held_by)
                     original = (known, info.name if entry is None else entry.name)
@@ -1759,9 +1789,7 @@ class Projects:
             )
         try:
             if original is None:
-                entry = self._settle(
-                    folder, info, store, events, made_store, asked.explicit
-                )
+                entry = self._settle(folder, info, store, events, made_store, asked)
             else:
                 entry, info = self._copied(folder, original, identity.uuid, store)
                 events.append("copied")
@@ -1827,21 +1855,27 @@ class Projects:
         store: ProjectStore,
         events: list[Event],
         made_store: bool,
-        explicit: bool,
+        asked: _Asked,
     ) -> Entry:
         """Make the registry say that this folder is the project its ``project.json`` says:
         a folder that is no copy."""
         entry = self.registry.by_uuid(info.uuid)
         if entry is None:
             return self._register(folder, info, store, events)
+        with self._table:
+            since = self._forgotten.get(entry.project_id, 0) > asked.noted
+        if since:  # forgotten after this open began, which is not to bring it back
+            raise UnknownProject(entry.project_id)
         if same_folder(entry.folder, folder):
             if entry.forgotten:
-                if not explicit:  # forgotten while it was being opened by its number
+                if not asked.explicit:  # forgotten, and only its number was asked for
                     raise UnknownProject(entry.project_id)
-                entry = self.registry.relocate(entry.project_id, folder)
+                entry = self.registry.relocate(
+                    entry.project_id, folder, forgets=entry.forgets
+                )
                 events.append("reregistered")
             return self._reconcile(entry, store, events, made_store)
-        entry = self.registry.relocate(entry.project_id, folder)
+        entry = self.registry.relocate(entry.project_id, folder, forgets=entry.forgets)
         events.append("moved")
         return self._reconcile(entry, store, events, made_store)
 
