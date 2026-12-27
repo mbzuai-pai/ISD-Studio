@@ -246,6 +246,10 @@ export type ActivityState =
 	| "done"
 	| "failed"
 	| "stopped"
+	/** It went on when the turn had ended, and nothing is known of it since. */
+	| "left"
+	/** Nothing told its end, and nothing will. */
+	| "lost"
 	| "denied"
 	| "cancelled";
 
@@ -255,6 +259,8 @@ const activityWord: Record<ActivityState, string> = {
 	done: "done",
 	failed: "failed",
 	stopped: "stopped",
+	left: "left running",
+	lost: "end not known",
 	denied: "denied",
 	cancelled: "cancelled",
 };

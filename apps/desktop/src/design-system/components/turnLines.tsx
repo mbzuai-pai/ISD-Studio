@@ -3,17 +3,40 @@
 import type { ReactNode } from "react";
 
 export type TurnRecord = {
-	/** Each command that the agent ran or asked to run, and each change that it asked Studio to make and did not get. */
+	/** Each command that the agent ran or asked to run, and each change, or anything else, that it asked for and did not get. */
 	acts: readonly {
-		what: "command" | "change";
+		what: "command" | "change" | "request";
 		/** "unknown": the person allowed it, and nobody knows whether the agent got the answer, or whether Studio made the change. */
-		became: "done" | "failed" | "stopped" | "unknown" | "denied" | "cancelled";
+		became:
+			| "done"
+			| "failed"
+			| "stopped"
+			/** It went on when the turn had ended. */
+			| "left"
+			/** Nothing told its end. */
+			| "lost"
+			| "unknown"
+			| "denied"
+			| "cancelled";
 		/** The session's limits did not hold it, whichever answer let it run. */
 		unlimited?: boolean;
 	}[];
 	/** The turn ran under No limits: there were none to run without. */
 	noLimits?: boolean;
-	changed: readonly { name: string; from?: string; to: string }[];
+	changed: readonly {
+		name: string;
+		/** The versions, of what Studio keeps versions of. */
+		from?: string;
+		to?: string;
+		/** What was done to it, where no versions say it. */
+		did?: "Created" | "Changed" | "Deleted" | "Moved";
+	}[];
+	/** More was changed than is named. */
+	more?: number;
+	/** Something ran that can change a file and need not tell: "nothing changed" would say more than anyone knows. */
+	mayWrite?: boolean;
+	/** Studio did not look at the project folder: what is known of changes is what the runtime reported. */
+	reportedOnly?: boolean;
 	/** What it read, and where that went: "riboswitch-set.csv (412 records)", "OpenAI". */
 	read: readonly string[];
 	to: string;
@@ -36,6 +59,9 @@ export function turnLines({
 	acts,
 	noLimits = false,
 	changed,
+	more = 0,
+	mayWrite = false,
+	reportedOnly = false,
 	read,
 	to,
 	worked,
@@ -49,7 +75,7 @@ export function turnLines({
 		({ what, became, unlimited }) =>
 			what === "command" &&
 			unlimited &&
-			(became === "done" || became === "failed" || became === "stopped"),
+			["done", "failed", "stopped", "left", "lost"].includes(became),
 	).length;
 	const open = acts.filter(({ became }) => became === "unknown");
 	const maybe = open.filter(({ what }) => what === "command");
@@ -57,46 +83,73 @@ export function turnLines({
 	const without = `without ${noLimits ? "limits" : "this session's limits"}`;
 	const words = {
 		stopped: "stopped",
-		unknown: { command: "may have run", change: "may have been made" },
+		left: "left running",
+		lost: "whose end is not known",
+		unknown: {
+			command: "may have run",
+			change: "may have been made",
+			request: "may have been granted",
+		},
 		denied: "denied",
 		cancelled: "cancelled",
 	};
 	const counts = [
 		ran > 0 &&
 			`Ran ${several(ran, "command")}${failed > 0 ? `, ${failed} failed` : ""}`,
-		...(["stopped", "unknown", "denied", "cancelled"] as const).flatMap(
-			(became) =>
-				(["command", "change"] as const).map((what) => {
-					const n = count(what, became);
-					// Commands go on from those that ran: "1 more may have run".
-					const more = what === "command" && ran > 0;
-					const said = words[became];
-					return (
-						n > 0 &&
-						`${more ? n : several(n, what)}${more && (became === "stopped" || became === "unknown") ? " more" : ""} ${typeof said === "string" ? said : said[what]}`
-					);
-				}),
+		...(
+			["stopped", "left", "lost", "unknown", "denied", "cancelled"] as const
+		).flatMap((became) =>
+			(["command", "change", "request"] as const).map((what) => {
+				const n = count(what, became);
+				// Commands go on from those that ran: "1 more may have run".
+				const more = what === "command" && ran > 0;
+				const said = words[became];
+				return (
+					n > 0 &&
+					`${more ? n : several(n, what)}${more && became !== "denied" && became !== "cancelled" ? " more" : ""} ${typeof said === "string" ? said : said[what]}`
+				);
+			}),
 		),
 	].filter(Boolean);
 	return [
 		...(changed.length > 0
-			? changed.map(({ name, from, to }) => ({
-					id: `changed-${name}`,
-					text: (
-						<>
-							{from ? "Changed" : "Created"}{" "}
-							<b className="font-medium text-chalk">
-								{name} {from ? `${from} → ${to}` : to}
-							</b>
-						</>
-					),
-				}))
+			? [
+					...changed.map(({ name, from, to, did }) => ({
+						id: `changed-${name}`,
+						text: (
+							<>
+								{did ?? (from ? "Changed" : "Created")}{" "}
+								<b className="font-medium text-chalk">
+									{[name, from ? `${from} → ${to}` : to]
+										.filter(Boolean)
+										.join(" ")}
+								</b>
+							</>
+						),
+					})),
+					...(more > 0
+						? [
+								{
+									id: "more",
+									text: `and ${several(more, "more file")}`,
+								},
+							]
+						: []),
+				]
 			: [
 					{
 						id: "none",
 						text:
-							free + open.length + count("command", "stopped") > 0
-								? "No change seen in the project folder"
+							mayWrite ||
+							free +
+								open.length +
+								count("command", "stopped") +
+								count("command", "left") +
+								count("command", "lost") >
+								0
+								? reportedOnly
+									? "No change to a file was reported"
+									: "No change seen in the project folder"
 								: "This turn changed nothing",
 					},
 				]),

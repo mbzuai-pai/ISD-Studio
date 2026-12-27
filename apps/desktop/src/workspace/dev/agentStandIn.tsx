@@ -35,13 +35,25 @@ import type {
 	Words,
 } from "../agent/session";
 import {
+	ALSO_REVOKED,
+	ANSWERED,
+	BY_APPROVAL,
+	CUT_OFF,
+	ENDED,
 	limitsOf,
+	maybeGiven,
+	NOT_GIVEN,
 	nameOf,
+	RUNTIME_STOPPED,
+	SERVICE_STOPPED,
 	SHUT_DOWN,
 	START,
 	same,
 	signsIn,
 	strictness,
+	UNRECORDED,
+	WITHDRAWN,
+	WITHOUT_LIMITS,
 } from "../agent/words";
 import { REQUEST_KEY } from "../keys";
 import {
@@ -319,7 +331,7 @@ function rowOf(id: string, asked: Ask, limits: LimitsId, how?: string): Row {
 		ran: "without",
 		...(limits === "full"
 			? { preset: limitsOf(limits).label }
-			: { note: "Ran without this session's limits", how }),
+			: { note: WITHOUT_LIMITS, how }),
 	};
 }
 function ranOf(rows: Row[], id = `ran-${rows[0].id}`): Part {
@@ -424,13 +436,6 @@ export const BECAME = [
 	"unchecked-maybe-sent",
 ] as const;
 export type Became = (typeof BECAME)[number];
-const NOT_GIVEN =
-	"You allowed this for the session, but that answer did not reach the agent. Please answer here. If you deny it, what you allowed for the session ends too.";
-const UNRECORDED =
-	"The agent got this answer before Studio could write it into this session's record.";
-const ALSO_REVOKED = "This also took back your approval for the session.";
-const MAYBE_GIVEN =
-	"It is not known whether the agent got this answer: Studio's service stopped. The command may have run: ask the agent to check.";
 /** Where a restart of the service left it open; where the runtime did, it says "Sending it failed, and Studio does not know how far it got." */
 const MAYBE_SENT =
 	"The agent may have this message already: Studio's service stopped before it knew whether this was sent. If you send it again, the agent may do the work twice.";
@@ -476,16 +481,16 @@ const interrupted = (became: Became, limits: LimitsId): Turn => {
 					? {
 							said: `You allowed this once · ${NOW}`,
 							became: "unknown",
-							doubt: MAYBE_GIVEN,
+							doubt: maybeGiven("service", of),
 						}
 					: {
-							said: `Cancelled: Studio's service stopped · ${NOW}`,
+							said: `${CUT_OFF} · ${NOW}`,
 							became: "cancelled",
 						}),
 			},
 		],
-		ended: ENDS.interrupted.words(NOW),
-		because: "Studio's service stopped",
+		ended: endedAt("interrupted", NOW),
+		because: SERVICE_STOPPED,
 	});
 };
 const fromRecord = (became?: Became): FromRecord | null => {
@@ -564,14 +569,14 @@ function start(
 			);
 		case "stopped":
 			return last(
-				{ state: "stopped", ended: ENDS.stopped.words(NOW) },
-				record(`${ENDS.stopped.record} · ${NOW}`, "cancelled"),
+				{ state: "stopped", ended: endedAt("stopped", NOW) },
+				record(`${ENDED.stopped.request} · ${NOW}`, "cancelled"),
 			);
 		case "failed":
 			return last(
 				{
 					state: "failed",
-					ended: ENDS.failed.words(NOW),
+					ended: endedAt("failed", NOW),
 					because: ENDS.failed.because,
 				},
 				triedAgain(limits),
@@ -600,30 +605,20 @@ const sentence = (words: string) => (/[.…]$/.test(words) ? words : `${words}.`
 
 /** The error in the runtime's own words, as Studio passes it on. */
 const RUNTIME_ERROR = "stream disconnected before completion";
-/** What is said of a turn that does not end as Done, in the turn, in the record of a request that waited, and at the draft. */
+/** Why a turn ends here that is not done, and what assistive technology is told of it. */
 const ENDS = {
-	stopped: {
-		words: (at: string) => `Stopped by you · ${at}`,
-		because: undefined,
-		record: "Cancelled: you stopped the turn",
-		told: "Stopped by you",
-		notSent: "Not sent: the turn was stopped",
-	},
+	stopped: { because: undefined, told: ENDED.stopped.turn },
 	failed: {
-		words: (at: string) => `Failed · ${at}`,
 		because: RUNTIME_ERROR,
-		record: "Closed: the turn ended before you answered",
-		told: `Failed: ${RUNTIME_ERROR}`,
-		notSent: "Not sent: the turn failed",
+		told: `${ENDED.failed.turn}: ${RUNTIME_ERROR}`,
 	},
 	interrupted: {
-		words: (at: string) => `Interrupted · ${at}`,
-		because: "The runtime stopped",
-		record: "Closed: the turn ended before you answered",
+		because: RUNTIME_STOPPED,
 		told: "Interrupted: the runtime stopped",
-		notSent: "Not sent: the turn was interrupted",
 	},
 } as const;
+const endedAt = (how: keyof typeof ENDED, at: string) =>
+	`${ENDED[how].turn} · ${at}`;
 
 /** What is chosen for the turn after this one, in the composer and to assistive technology. Nothing where nothing is. */
 const fromNextTurn = ({
@@ -1019,7 +1014,7 @@ export function useAgentStandIn({
 				({ command, since }) => command === what.command && !since,
 			)
 		)
-			run(rowOf(id(), what, limits, "Allowed by your session approval"), goOn);
+			run(rowOf(id(), what, limits, BY_APPROVAL), goOn);
 		else ask(what);
 	};
 	/** After the install the figure is drawn. It takes the place of the person's, about which Studio asks under No limits here. */
@@ -1087,7 +1082,7 @@ export function useAgentStandIn({
 		shutDown = false,
 	) => {
 		quiet();
-		const { words, record, notSent } = ENDS[how];
+		const { request: record, message: notSent } = ENDED[how];
 		const told = shutDown ? `${ENDS[how].told}. ${SHUT_DOWN}` : ENDS[how].told;
 		const { records, comesBack } = refuse(record, answered);
 		change(
@@ -1118,7 +1113,7 @@ export function useAgentStandIn({
 							: []),
 						...records,
 					],
-					ended: words(time()),
+					ended: endedAt(how, time()),
 					...(shutDown ? { forced: true } : { because: ENDS[how].because }),
 				}),
 			() => [],
@@ -1153,7 +1148,7 @@ export function useAgentStandIn({
 		if (last?.stopping) return;
 		quiet();
 		// What waited is refused at once; the turn ends when the runtime does.
-		const { records, comesBack } = refuse(ENDS.stopped.record, answered);
+		const { records, comesBack } = refuse(ENDED.stopped.request, answered);
 		change(
 			(t) => ({
 				...t,
@@ -1178,12 +1173,7 @@ export function useAgentStandIn({
 		later(SHUTS_DOWN_AFTER * 1000, () => forced.current());
 	};
 	const answer = (request: Request, what: RequestAnswer, why?: string) => {
-		const words = {
-			once: "You allowed this once",
-			session: "You allowed this for the session",
-			deny: "You denied this",
-			stop: "You denied this and stopped the turn",
-		}[what];
+		const words = ANSWERED[what];
 		const denied = what === "deny" || what === "stop";
 		/** One that is in force for this command already is the approval: a second would outlive its Revoke. */
 		const there = now.current.approvals.find(
@@ -1340,7 +1330,7 @@ export function useAgentStandIn({
 					{
 						id: id(),
 						kind: "record",
-						said: `Withdrawn: the agent no longer needs an answer · ${time()}`,
+						said: `${WITHDRAWN} · ${time()}`,
 						of: gone,
 						became: "cancelled",
 						whyNotSent: reasonFor(gone),
