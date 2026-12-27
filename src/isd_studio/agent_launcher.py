@@ -520,13 +520,16 @@ class AgentLauncher:
             await asyncio.to_thread(self._settings.change, project, choose)
 
     async def _as_its_source(self, project: str, session_id: str, source: str) -> None:
-        """A fork has its source's preset. Not ``full``, which the person chooses for
-        each session (ADR 0002, section 7): the fork then has what new sessions have,
-        as has one whose source has no record."""
+        """A fork has its source's preset where that is tighter than what new sessions
+        start with, and else theirs: it is never looser than either. So never ``full``,
+        which the person chooses for each session (ADR 0002, section 7), and a source
+        with no record gives it nothing."""
         with _worded("Studio could not read this session's settings"):
             read = await asyncio.to_thread(self._settings.read, project)
         held = read.held
-        if source in held.sessions and (preset := held.preset_of(source)) != "full":
+        if source in held.sessions and tighter(
+            preset := held.preset_of(source), held.preset_of(session_id)
+        ):
             await self._choose(project, session_id, preset)
 
     async def _without_project(

@@ -657,6 +657,37 @@ async def test_a_fork_does_not_take_full_from_its_source(tmp_path: Path) -> None
     await service.launcher.shutdown()
 
 
+@pytest.mark.parametrize(
+    ("chosen", "then", "gets"),
+    [("project", "read-only", "read-only"), ("read-only", "ask", "read-only")],
+)
+@scenario
+async def test_a_fork_is_never_looser_than_its_source_or_a_new_session(
+    tmp_path: Path, chosen: str, then: str, gets: str
+) -> None:
+    service = Service(Lab(tmp_path))
+    source = await service.start(preset=chosen)
+    # what new sessions start with is changed after the source started
+    service.change(lambda draft: draft.set_default_preset(then))
+    fork = await service.fork(source.session_id)
+    assert service.preset(fork.session_id) == gets
+    assert service.runtime.started[-1].policy.preset == gets
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_a_fork_of_a_session_the_person_revoked_takes_nothing_looser_from_it(
+    tmp_path: Path,
+) -> None:
+    service = Service(Lab(tmp_path))
+    service.change(lambda draft: draft.set_default_preset("ask"))
+    source = await service.start(preset="project")
+    service.change(lambda draft: draft.revoke(source.session_id))
+    fork = await service.fork(source.session_id)
+    assert service.preset(fork.session_id) == "ask"
+    await service.launcher.shutdown()
+
+
 def without_project(lab: Lab) -> Service:
     """A service whose runtime reports what Codex does on Linux: no ``project``."""
     reported = default_capabilities().model_copy(
