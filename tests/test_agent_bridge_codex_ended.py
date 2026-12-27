@@ -486,6 +486,8 @@ async def test_a_command_that_ended_after_the_last_look_keeps_its_record_from_an
 ) -> None:
     # The scan records the first command's group and never sees the second's; once the
     # first has ended, no look can be made, so its record stays. The app-server dies.
+    # The first is ended here, once it is on record, not on a clock: a slow look may
+    # come after a command of a second.
     def answer(found: set[int]) -> set[int]:
         mine = pids(fake)
         if mine and not process_is_alive(mine[0]):
@@ -496,7 +498,15 @@ async def test_a_command_that_ended_after_the_last_look_keeps_its_record_from_an
     fake, _, info, stream = await opened(tmp_path)
     children: list[int] = []
     try:
-        first, second, children = await two_at_once(fake, stream, info.session_id, 1.0)
+        first, second, children = await two_at_once(fake, stream, info.session_id, 60)
+        await wait_until(
+            lambda: any(
+                g.pgid == children[0] and g.kind == COMMAND
+                for g in fake.adapter.registry.commands(info.session_id)
+            ),
+            what="the first one's record as a command's",
+        )
+        os.killpg(children[0], signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
         await stream.until(
             lambda e: e.kind == "command.ended" and e.item_id == first.item_id
         )
@@ -612,7 +622,15 @@ async def test_a_record_that_cannot_be_dropped_stays_its_own_commands(
     fake, _, info, stream = await opened(tmp_path)
     children: list[int] = []
     try:
-        first, second, children = await two_at_once(fake, stream, info.session_id, 1.0)
+        first, second, children = await two_at_once(fake, stream, info.session_id, 60)
+        await wait_until(
+            lambda: any(
+                g.pgid == children[0] and g.kind == COMMAND
+                for g in fake.adapter.registry.commands(info.session_id)
+            ),
+            what="the first one's record as a command's",
+        )
+        os.killpg(children[0], signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
         await stream.until(
             lambda e: e.kind == "command.ended" and e.item_id == first.item_id
         )
