@@ -40,6 +40,7 @@ from isd_agent_bridge.errors import (
     MessageNotHeldError,
     RequestIdReusedError,
     SessionClosedError,
+    SettingsChangedError,
     UnknownApprovalError,
     UnknownSessionError,
 )
@@ -120,6 +121,7 @@ __all__ = [
     "SessionSecrets",
     "SessionSpec",
     "SessionTokens",
+    "SettingsChangedError",
     "UnknownApprovalError",
     "UnknownSessionError",
     "UserTurn",

@@ -33,6 +33,7 @@ from isd_agent_bridge.errors import (
     MessageNotHeldError,
     RequestIdReusedError,
     SessionClosedError,
+    SettingsChangedError,
     UnknownApprovalError,
     UnknownSessionError,
 )
@@ -85,6 +86,7 @@ _ANSWERS: Final[dict[type[AdapterError], tuple[int, AgentErrorCode]]] = {
     UnknownApprovalError: (404, "unknown_approval"),
     ApprovalRefusedError: (409, "approval_refused"),
     MessageNotHeldError: (409, "not_held"),
+    SettingsChangedError: (409, "settings_changed"),
 }
 
 
@@ -224,7 +226,10 @@ def agent_router(agents: Agents, projects: Projects) -> APIRouter:
     @router.post("/sessions/{session_id}/messages")
     async def send(session_id: str, ask: MessageRequest) -> Sent:
         turn_id = await agents.core.send(
-            session_id, ask.turn(), after_turn=ask.after_turn
+            session_id,
+            ask.turn(),
+            after_turn=ask.after_turn,
+            runs_with=ask.runs_with,
         )
         return Sent(turn_id=turn_id)
 

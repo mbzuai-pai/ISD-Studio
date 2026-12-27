@@ -7,7 +7,7 @@ import type { ResourceRef, WorkspaceView } from "../workspace-protocol/types";
 
 /** Why an `/agent/*` route did not do what it was asked. */
 export type AgentError = {
-	code: "denied" | "unknown_session" | "unknown_approval" | "session_closed" | "message_id_reused" | "request_id_reused" | "delivery_unknown" | "approval_refused" | "not_held" | "refused";
+	code: "denied" | "unknown_session" | "unknown_approval" | "session_closed" | "message_id_reused" | "request_id_reused" | "delivery_unknown" | "approval_refused" | "not_held" | "settings_changed" | "refused";
 	detail: string;
 	record?: RequestRecord | null;
 };
@@ -373,6 +373,8 @@ export type MessageRequest = {
 	after_turn?: boolean;
 	attachments?: (ReferenceAttachment | WorkspaceViewAttachment)[];
 	message_id: string;
+	/** What the person saw that this message is worked on with. Of a message that begins a turn or is held, that is what the next turn gets; of one that joins the running turn, what that turn runs with. A field that is null is not compared, nor is one that the service does not know, such as a model that nobody named. Where one differs, the message is refused with `settings_changed`: nothing is sent, held or recorded, and the same `message_id` may be sent again. A message asked again under an ID that has gone out or is held is not compared. */
+	runs_with?: RunSettings | null;
 	text: string;
 };
 

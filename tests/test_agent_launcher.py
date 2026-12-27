@@ -22,6 +22,7 @@ from isd_agent_bridge import (
     SessionInfo,
     SessionSecrets,
     SessionSpec,
+    SettingsChangedError,
     UnknownSessionError,
     UserTurn,
 )
@@ -33,6 +34,7 @@ from isd_agent_bridge.wire import (
     ConfigureSession,
     ForkSession,
     ResumeSession,
+    RunSettings,
     StartSession,
 )
 from isd_studio import agent_launcher
@@ -458,6 +460,27 @@ async def test_a_resume_goes_on_with_what_the_settings_hold(tmp_path: Path) -> N
 
 
 @scenario
+async def test_a_message_is_not_sent_into_a_resume_that_took_another_preset(
+    tmp_path: Path,
+) -> None:
+    """The window showed the session as it was closed; the resume takes what the
+    settings hold, which another window may have changed."""
+    service = Service(Lab(tmp_path))
+    info = await service.start(preset="ask")
+    await service.launcher.close(info.session_id)
+    service.change(lambda draft: draft.set_preset(info.session_id, "project"))
+    await service.resume(info.session_id)
+    message = UserTurn(message_id="m1", text="go")
+    shown = RunSettings(preset="ask", network="off")
+    with pytest.raises(SettingsChangedError):
+        await service.core.send(info.session_id, message, runs_with=shown)
+    assert service.runtime.sent == []
+    shown = RunSettings(preset="project", network="off")
+    assert await service.core.send(info.session_id, message, runs_with=shown)
+    await service.launcher.shutdown()
+
+
+@scenario
 async def test_a_resume_of_an_open_session_answers_it(tmp_path: Path) -> None:
     service = Service(Lab(tmp_path))
     info = await service.start()
@@ -786,6 +809,23 @@ async def test_where_project_is_not_reported_a_start_without_a_preset_gets_ask(
     assert service.runtime.started[-1].policy.preset == gets
     held = service.settings.read(service.lab.project.uuid).held
     assert held.default_preset == default  # the project's own is not rewritten
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_where_project_is_not_reported_a_message_is_compared_with_what_it_gets(
+    tmp_path: Path,
+) -> None:
+    service = without_project(Lab(tmp_path))
+    info = (
+        await service.start()
+    )  # the project's default is ``project``: it gets ``ask``
+    message = UserTurn(message_id="m1", text="go")
+    shown = RunSettings(preset="project", network="off")
+    with pytest.raises(SettingsChangedError):
+        await service.core.send(info.session_id, message, runs_with=shown)
+    shown = RunSettings(preset="ask", network="off")
+    assert await service.core.send(info.session_id, message, runs_with=shown)
     await service.launcher.shutdown()
 
 

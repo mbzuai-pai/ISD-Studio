@@ -335,6 +335,21 @@ def test_a_message_is_sent_once_and_another_under_its_id_is_a_conflict(
         assert len(lab.fake.sent) == 1
 
 
+def test_a_message_that_would_run_with_other_limits_is_a_conflict(lab: Lab) -> None:
+    with window(lab) as w:
+        looser = {"preset": "project", "network": "off"}
+        status, said = w.send("go", runs_with=looser)
+        assert (status, said["code"]) == (409, "settings_changed")
+        assert "not sent" in said["detail"]
+        assert lab.fake.sent == []
+        lab.fake.script(Say("done"))
+        shown = w.ask("GET", w.at, SERVICE)[1]["settings"]["now"]
+        status, said = w.send("go", runs_with=shown)  # under the same ID
+        assert status == 200 and said["turn_id"]
+        # an ID that has gone out answers as it did, whatever is said with it
+        assert w.send("go", runs_with=looser) == (200, said)
+
+
 def test_a_held_message_is_withdrawn_once(lab: Lab) -> None:
     with window(lab) as w:
         lab.fake.script(Hang())

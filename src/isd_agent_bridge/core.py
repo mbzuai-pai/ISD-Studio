@@ -72,6 +72,7 @@ from isd_agent_bridge.errors import (
     MessageIdReusedError,
     MessageNotHeldError,
     SessionClosedError,
+    SettingsChangedError,
     UnknownSessionError,
 )
 from isd_agent_bridge.host import WorkspaceApprovals
@@ -245,6 +246,10 @@ _NOT_HELD: Final = (
 _REUSED: Final = "This message's ID is another message's already: it was not sent."
 _UNSURE: Final = (
     "It is not known whether the agent got this message: it is not sent again."
+)
+_OTHER_SETTINGS: Final = (
+    "What this session runs with is not what you saw when you sent the message, so the "
+    "message was not sent. Look at its settings and send it again."
 )
 _REVOKED: Final = "You revoked an approval for this session: the agent asks again."
 _REFUSED: Final = (
@@ -851,23 +856,44 @@ class _Session:
         self.note()
 
     def settings(self) -> SessionSettings:
-        """What the session runs with and what its next turn changes, with no secret
-        and no path: a model's name is a client's word or the runtime's."""
-
-        def shown(values: Json) -> RunSettings:
-            return RunSettings.model_validate(
-                {
-                    name: self.log.clean(self.redact.text(value))
-                    if name in ("model", "reasoning_effort")
-                    else value
-                    for name, value in values.items()
-                }
-            )
-
+        """What the session runs with and what its next turn changes."""
         ended = self.closing or self.info.state in OVER  # there is no next turn
         change = {} if ended or self.change is None else self.change[0]
         then = {k: v for k, v in change.items() if self.runs.get(k) != v}
-        return SessionSettings(now=shown(self.runs), next=shown(then) if then else None)
+        return SessionSettings(
+            now=self._shown_settings(self.runs),
+            next=self._shown_settings(then) if then else None,
+        )
+
+    def _shown_settings(self, values: Json) -> RunSettings:
+        """``values`` as they are told, with no secret and no path: a model's name is a
+        client's word or the runtime's."""
+        return RunSettings.model_validate(
+            {
+                name: self.log.clean(self.redact.text(value))
+                if name in ("model", "reasoning_effort")
+                else value
+                for name, value in values.items()
+            }
+        )
+
+    def as_seen(self, seen: RunSettings | None, *, held: bool) -> None:
+        """Refuse a message that would be worked on with other than ``seen``, which is
+        what its sender saw. A value that is not known on either side is no difference.
+
+        A ``held`` message, and one that begins a turn, gets what the next turn gets.
+        One that joins a running turn gets what that turn runs with."""
+        if seen is None:
+            return
+        change, without = self.change or ({}, set())
+        # A turn that began after the change has it, also before it has said so
+        joins = bool(self.turns) and not held
+        gets = self.runs if joins and self.turns <= without else {**self.runs, **change}
+        given = self._shown_settings(gets)
+        for name in RunSettings.model_fields:
+            saw, got = getattr(seen, name), getattr(given, name)
+            if saw is not None and got is not None and saw != got:
+                raise SettingsChangedError(_OTHER_SETTINGS)
 
     # ---- its line in the list ---------------------------------------------------
 
@@ -1909,7 +1935,12 @@ class Core:
     # ---- turns ------------------------------------------------------------------
 
     async def send(
-        self, session_id: str, turn: UserTurn, *, after_turn: bool = False
+        self,
+        session_id: str,
+        turn: UserTurn,
+        *,
+        after_turn: bool = False,
+        runs_with: RunSettings | None = None,
     ) -> str | None:
         """Give the person's message to the runtime; its turn's ID, or None where it
         is held instead (ADR 0007, point 4): where a turn runs and the runtime takes no
@@ -1922,6 +1953,10 @@ class Core:
         answers its turn, a held one answers None, and one that may have arrived raises
         ``DeliveryUnknownError`` again; nothing is sent. Another message under such an
         ID raises ``MessageIdReusedError``.
+
+        ``runs_with`` is what the person saw that a new message is worked on with.
+        Where it would be worked on with something else, ``SettingsChangedError`` is
+        raised and nothing is sent or held.
         """
         s = self._live(session_id)
         before = set(s.presses)
@@ -1945,12 +1980,18 @@ class Core:
             takes = (await s.adapter.capabilities()).mid_turn_input
             if s.held is not None or (s.turns and (after_turn or takes == "none")):
                 self._live(session_id)  # nothing is held by a session that is closing
+                s.as_seen(runs_with, held=True)
                 if s.held is None:
                     s.hold(turn)
                 else:
                     s.hold(_joined(s.held, turn), [*s.added, turn.message_id])
                 return None
             prepared = await self._render(turn)
+            if runs_with is not None and s.turns:
+                # A turn that the adapter has ended is not joined: what it has told is
+                # taken in before this looks
+                await asyncio.sleep(0)
+            s.as_seen(runs_with, held=False)  # nothing is awaited from here to the hand
             return await self._give(s, turn, prepared, before)
 
     async def withdraw(
