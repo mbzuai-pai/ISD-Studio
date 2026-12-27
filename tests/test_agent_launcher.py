@@ -718,6 +718,23 @@ async def test_where_project_is_not_reported_a_resume_and_a_fork_get_what_is(
 
 
 @scenario
+async def test_a_request_that_waits_for_an_offer_is_answered_at_the_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = Service(Lab(tmp_path))
+
+    async def never() -> Any:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(service.runtime, "list_models", never)
+    waiting = asyncio.ensure_future(service.core.offers())
+    await asyncio.sleep(0.05)
+    await service.launcher.shutdown()
+    (offer,) = await asyncio.wait_for(waiting, 1)
+    assert set(offer.problems) == {"models"}
+
+
+@scenario
 async def test_a_fork_that_fails_takes_back_what_it_made(tmp_path: Path) -> None:
     service = Service(Lab(tmp_path))
     source = await service.start()

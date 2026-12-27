@@ -51,6 +51,7 @@ from isd_agent_bridge.wire import (
     ConfigureSession,
     ForkSession,
     MessageRequest,
+    ProviderOffer,
     ReplyRequest,
     ResumeSession,
     Sent,
@@ -140,6 +141,14 @@ def agent_router(agents: Agents, projects: Projects) -> APIRouter:
 
     At = Annotated[ResourceRef, Depends(at)]
     By = Annotated[Actor, Depends(asker)]
+
+    # ---- before there is a session --------------------------------------------
+
+    @router.get("/providers")
+    async def providers(fresh: bool = False) -> list[ProviderOffer]:
+        """What there is to start a session with. It starts no session and no sign-in;
+        the account and the models are asked of the runtime, and kept for a while."""
+        return await agents.core.offers(fresh=fresh)
 
     # ---- the sessions of a project --------------------------------------------
 

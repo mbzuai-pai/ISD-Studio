@@ -2512,6 +2512,91 @@
       "title": "PlanUpdatedData",
       "type": "object"
     },
+    "ProviderAuth": {
+      "additionalProperties": false,
+      "description": ":class:`~isd_agent_bridge.interface.AuthStatus` without the runtime's answer.",
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "how_to_sign_in": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sign_in_pending": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "signed-in",
+            "signed-out",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "subscription": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "method",
+        "subscription",
+        "plan",
+        "sign_in_pending",
+        "error",
+        "how_to_sign_in"
+      ],
+      "title": "ProviderAuth",
+      "type": "object"
+    },
     "ProviderData": {
       "additionalProperties": false,
       "properties": {
@@ -2539,6 +2624,103 @@
         }
       },
       "title": "ProviderData",
+      "type": "object"
+    },
+    "ProviderModel": {
+      "additionalProperties": false,
+      "description": "A model that a session can be started with.",
+      "properties": {
+        "default": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "reasoning_efforts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "default",
+        "reasoning_efforts"
+      ],
+      "title": "ProviderModel",
+      "type": "object"
+    },
+    "ProviderOffer": {
+      "additionalProperties": false,
+      "description": "What one runtime offers before there is a session of it. A part that cannot be had\nis None, and ``problems`` says why, under the part's name.",
+      "properties": {
+        "auth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderAuth"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "capabilities": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Capabilities"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "models": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ProviderModel"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problems": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuntimeStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "status",
+        "auth",
+        "capabilities",
+        "models",
+        "problems"
+      ],
+      "title": "ProviderOffer",
       "type": "object"
     },
     "RateLimit": {
