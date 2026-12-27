@@ -117,10 +117,13 @@ function watchPointer() {
 }
 
 /** The request that was answered last in this window: whatever is asked after it is another one, unless that answer did not arrive. */
-let answered: string | undefined;
+let answered: { request: string; answer: string } | undefined;
 /** Whether a card for this request comes now after another one was answered. */
 export const comesAfterAnAnswer = (request: string) =>
-	answered !== undefined && answered !== request;
+	answered !== undefined && answered.request !== request;
+/** The answer that was given last, where it was one to this request: its card can have gone and come again since. */
+export const lastAnswerTo = (request: string) =>
+	answered?.request === request ? answered.answer : undefined;
 
 /** Why a press on an answer gave none: it came too early, or it was for the request that stood here before. */
 export type NoAnswer = "early" | "another";
@@ -132,7 +135,7 @@ const presses = (event: KeyboardEvent) =>
 /**
  * The guard of the answers in `group`. `live` is whether they can be given now; `refuses()` is asked by the handler of a click and
  * says why the press that made it does not count, or null if it does; `again()` begins the second anew; `gave()` is told when an
- * answer is given, and to which request; `ready()` looks now whether one can be; `held()` says whether the Enter or Space that is being dealt with was down before. `another` is whether this
+ * answer is given, to which request, and which one; `ready()` looks now whether one can be; `held()` says whether the Enter or Space that is being dealt with was down before. `another` is whether this
  * request came after another one was answered. `onView` runs while the answers are in view: what else the person has in front of
  * them then.
  */
@@ -322,8 +325,8 @@ export function useAnswerGuard(
 		return "early";
 	}, [look, wait, again]);
 	const gave = useCallback(
-		(request: string) => {
-			answered = request;
+		(request: string, answer: string) => {
+			answered = { request, answer };
 			again();
 		},
 		[again],

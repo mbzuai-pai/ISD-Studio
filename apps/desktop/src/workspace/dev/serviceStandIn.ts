@@ -31,6 +31,7 @@ const OPTIONS = [
 const TO_A_QUESTION = OPTIONS.filter(({ id }) =>
 	["allow-once", "deny-and-stop"].includes(id),
 );
+const isOwn = ({ kind }: ApprovalRequest) => kind === "workspace";
 const refused = (
 	status: number | null,
 	code: AgentFailure["code"],
@@ -419,7 +420,10 @@ export class ServiceStandIn {
 			for (const one of rest.split(" and ")) this.#runs(one);
 		else if (first === "Ask") this.#asks(rest);
 		else if (first === "Work") this.#starts("sleep 60");
-		else if (first === "Fail")
+		else if (first === "Own") {
+			for (const one of rest.split(" and ")) this.#asksForItself(one);
+			this.#starts("sleep 60");
+		} else if (first === "Fail")
 			this.#endTurn("failed", { error: "The model is overloaded." });
 		else {
 			this.#says(`You wrote: ${message.text}`);
@@ -496,6 +500,15 @@ export class ServiceStandIn {
 			options: TO_A_QUESTION,
 		});
 	}
+	/** Studio's own request, which holds nobody up. */
+	#asksForItself(target: string) {
+		this.#requests({
+			kind: "workspace",
+			title: `Delete ${target}`,
+			item_id: null,
+			detail: { command: { name: "delete" }, targets: [target] },
+		});
+	}
 	#requests(what: object) {
 		const request = {
 			approval_id: `approval-${++this.#count.approval}`,
@@ -524,10 +537,12 @@ export class ServiceStandIn {
 			{ turn: this.#turn, item: item_id ?? undefined },
 		);
 	}
-	/** None of them waits any more, and nobody has answered. */
+	/** Studio's own wait on. None of the others does any more, and nobody has answered. */
 	#void(reason: "stopped" | "service-restarted") {
-		for (const request of this.#waits.splice(0))
-			this.#resolved(request, { source: "void", reason });
+		const all = this.#waits;
+		this.#waits = all.filter(isOwn);
+		for (const request of all)
+			if (!isOwn(request)) this.#resolved(request, { source: "void", reason });
 	}
 	#resolved({ approval_id, item_id }: ApprovalRequest, how: object) {
 		this.#tell(
@@ -571,7 +586,10 @@ export class ServiceStandIn {
 				rule: { ...request.session_scope },
 				command: request.detail.command ?? "",
 			});
-		if (option.startsWith("allow")) this.#allowed(request, how);
+		if (isOwn(request)) {
+			this.#waits = this.#waits.filter((one) => one !== request);
+			this.#resolved(request, { ...how, reason: "answered" });
+		} else if (option.startsWith("allow")) this.#allowed(request, how);
 		else {
 			this.#isOver(request, how, "declined");
 			if (option === "deny-and-stop") this.#stop();

@@ -184,7 +184,7 @@ export function useLiveSession({
 	}, []);
 	/** Messages whose words went back into the box before the service told what became of them, by their IDs. */
 	const gaveBack = useRef(
-		new Map<string, { text: string; said: SaidOfWords }>(),
+		new Map<string, { text: string; said: SaidOfWords; isHeld?: true }>(),
 	);
 	const [withdrawn, setWithdrawn] = useState<Words | null>(null);
 	const [sent, setSent] = useState(0);
@@ -640,7 +640,7 @@ export function useLiveSession({
 						: { line: notSentAs(cameBack.reason) };
 			// What is held can still come back. Where the box has nothing else, it is cleared, and then its words come again.
 			if (isHeld && writing.text !== text)
-				gaveBack.current.set(id, { text, said: knows });
+				gaveBack.current.set(id, { text, said: knows, isHeld });
 			else gaveBack.current.delete(id);
 			if (knows.line === said.line) continue;
 			if (writing.parts.some((part) => part.said === said)) say(knows.line);
@@ -695,10 +695,13 @@ export function useLiveSession({
 			(one.turn !== (now.turns.at(-1)?.id ?? null) || sentAfter(now, one))
 		)
 			return;
-		// Its words are there already: the answer to sending it was here before this event. The person can have taken them out since.
+		// Its words came back already: the answer to sending it was here before this event. What the person has done with them since, such
+		// as sending them again, stands. Only of one that Studio held they were told that it was there, and that is over now.
 		const isThere = (id: string) => {
-			const said = gaveBack.current.get(id)?.said;
-			return said && writing.parts.some((part) => part.said === said);
+			const { said, isHeld } = gaveBack.current.get(id) ?? {};
+			return isHeld
+				? writing.parts.some((part) => part.said === said)
+				: said !== undefined;
 		};
 		if (idsOf(one).every(isThere)) return;
 		const parts = partsOf(one, known.current);

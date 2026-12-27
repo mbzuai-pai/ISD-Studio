@@ -325,6 +325,16 @@ test("a failed answer makes room for what an answer does, once the person goes t
 	await answer(page, "Allow once");
 	const words = card(page).locator("[data-slot=under-the-answers]");
 	await expect(words).toContainText("The runtime is busy.");
+	// A hand is never quite still.
+	const box = await card(page)
+		.getByRole("button", { name: "Allow once" })
+		.boundingBox();
+	if (!box) throw new Error("no answer");
+	const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+	await page.mouse.move(x + 3, y + 1);
+	await page.mouse.move(x + 6, y);
+	await page.waitForTimeout(100);
+	await expect(words).toContainText("The runtime is busy.");
 	await card(page)
 		.getByRole("button", { name: /session/ })
 		.hover();
@@ -357,6 +367,22 @@ test.describe("the first answer counts", () => {
 		expect(await card(page).getByRole("textbox").count()).toBe(0);
 		await expect(card(page)).toContainText("Your answer is on its way.");
 		await expect(turns(page)).toContainText("Done.");
+		expect(await answers(page)).toHaveLength(1);
+	});
+
+	test("and an Enter in its reason gives no other one", async ({ page }) => {
+		await open(page);
+		await say(page, "Run touch one.txt");
+		await answer(page, "Deny…");
+		await page.keyboard.type("Keep it");
+		await page.waitForTimeout(1100);
+		await slow(page);
+		await page.keyboard.press("Enter");
+		await page.waitForTimeout(1300);
+		await page.keyboard.press("Enter");
+		await page.waitForTimeout(200);
+		await expect(card(page)).toContainText("Your answer is on its way.");
+		await expect(turns(page)).toContainText("Then I leave it.");
 		expect(await answers(page)).toHaveLength(1);
 	});
 });
@@ -419,6 +445,30 @@ test.describe("focus after an answer", () => {
 		expect(await focusIn(page)).toBe("request-card");
 		await press("Deny and stop");
 		await expect(field(page)).toBeFocused();
+	});
+
+	test("goes from one of Studio's own requests to the next after a stop, which ended none of them", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Own Figure-1 and Figure-2");
+		await expect(card(page)).toContainText("Figure-1");
+		await panel(page)
+			.getByRole("button", { name: "Stop", exact: true })
+			.click();
+		await expect(turns(page)).toContainText("Stopped");
+		const press = async () => {
+			const once = card(page).getByRole("button", { name: "Allow once" });
+			await expect(once).not.toHaveAttribute("aria-disabled");
+			await once.focus();
+			await page.keyboard.press("Enter");
+		};
+		await press();
+		await expect(card(page)).toContainText("Figure-2");
+		expect(await focusIn(page)).toBe("request-card");
+		await press();
+		await expect(card(page)).toHaveCount(0);
+		expect(await focusIn(page)).toBe("agent-turn");
 	});
 
 	test("stays in the message box with whoever answers with the pointer while they write", async ({
@@ -664,6 +714,42 @@ test.describe("a held message", () => {
 			"The agent has this message already, as you sent it.",
 		);
 		await expect(field(page)).toHaveText("First after, and more");
+	});
+});
+
+test.describe("words that came back before the end of their message is told", () => {
+	/** The runtime loses the message while nothing is heard of the session. */
+	const lost = async (page: Page) => {
+		await open(page);
+		await say(page, "First");
+		await expect(turns(page)).toHaveCount(1);
+		await does(page, (service) => {
+			service.tells(false);
+			service.losesMessage();
+		});
+		await say(page, "Submit the job");
+		await expect(composer(page)).toContainText("may have this message", {
+			timeout: 4000,
+		});
+		await expect(field(page)).toHaveText("Submit the job");
+	};
+
+	test("do not come again once they have been sent again", async ({ page }) => {
+		await lost(page);
+		await field(page).press("Enter");
+		await expect(field(page)).toHaveText("");
+		await does(page, (service) => service.tells(true));
+		await expect(turns(page).last()).toContainText("You wrote: Submit the job");
+		await page.waitForTimeout(300);
+		await expect(field(page)).toHaveText("");
+	});
+
+	test("do not come into what the person writes instead", async ({ page }) => {
+		await lost(page);
+		await field(page).fill("Something else");
+		await does(page, (service) => service.tells(true));
+		await page.waitForTimeout(500);
+		await expect(field(page)).toHaveText("Something else");
 	});
 });
 

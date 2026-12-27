@@ -48,6 +48,7 @@ import {
 } from "./AgentText";
 import {
 	comesAfterAnAnswer,
+	lastAnswerTo,
 	type NoAnswer,
 	useAnswerGuard,
 } from "./answerGuard";
@@ -368,7 +369,7 @@ function Card({
 		given.current = true;
 		setRefused(null);
 		setRead(undefined);
-		gave(request);
+		gave(request, what);
 		onAnswer(what, reason);
 	};
 	const answer = (what: RequestAnswer) => {
@@ -736,7 +737,7 @@ function Card({
 								}}
 								onEnter={() => {
 									// The key that opened the field, still down.
-									if (held()) return;
+									if (held() || going) return;
 									// A second press at once, with nothing written yet or with the denial on its way.
 									if ((given.current || !why.trim()) && !ready()) none("early");
 									else deny();
@@ -804,9 +805,10 @@ function Card({
 									// Not "enter": React does not tell that of an answer that comes under a pointer that rests.
 									onPointerOver={() => goes("pointer", what)}
 									onPointerOut={() => goes("pointer", null)}
-									// The words of an answer that did not arrive give way to whoever points at another one, and not under a
-									// pointer that rests where it pressed: nobody has read them by then.
+									// The words of an answer that did not arrive give way to whoever points at another one. Under a pointer that
+									// rests, or that is still on the one it pressed, nobody has read them yet.
 									onPointerMove={({ movementX, movementY }) => {
+										if (what === lastAnswerTo(request)) return;
 										if (movementX || movementY) setRead(failed);
 									}}
 									onFocus={() => goes("focus", what)}
