@@ -50,6 +50,16 @@ Changes within protocol version 1 only add: a new field is optional or has a def
 
 The generator opens a set of literal strings only where the set stands inline beside a plain string, which is what `Literal[...] | str` gives. A set reached through a `$ref` (a Python `Enum`, say) would not be opened, and `X | string` would be printed. Use `Literal` for a closed set that readers accept any string for.
 
+## Recorded agent events
+
+The files in `apps/desktop/tests/fixtures/agent-events/` hold what a session's event stream sends in one scenario each, so that the window's tests read the service's own output and not events made up by hand. `packaging/record_agent_events.py` writes them: it drives the bridge's core with the Codex adapter against the stand-in `codex` of the Python tests, and starts no real runtime. After a change that alters an event, write them again and commit them with the change (macOS or Linux):
+
+```sh
+uv run --no-sync python packaging/record_agent_events.py
+```
+
+`tests/test_agent_recorded_events.py`, which CI runs, records them again, fails where a file differs, and checks each event against its kind's model. Times, IDs and folders are replaced by fixed ones and `raw` is empty. Biome does not format these files (`apps/desktop/biome.json`).
+
 ## Changing the reference grammar
 
 References have two parsers, `refs.py` and `refs.ts`, and one specification (ADR 0003, section 1, and the details' "Reference spelling and validity"). Neither parser uses a general URL parser, because those remove dot segments.

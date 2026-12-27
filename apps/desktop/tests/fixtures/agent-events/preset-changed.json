@@ -1,0 +1,456 @@
+{
+  "about": "The preset is changed between two turns.",
+  "events": [
+    {
+      "seq": 1,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:00Z",
+      "kind": "provider",
+      "data": {
+        "method": "remoteControl/status/changed"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 2,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:01Z",
+      "kind": "provider",
+      "data": {
+        "method": "thread/started"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 3,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:02Z",
+      "kind": "notice",
+      "data": {
+        "code": "runtime-config",
+        "message": "This session runs the user's Codex configuration: their rules, hooks, plugins and MCP servers apply, and approvals they decide never reach Studio.",
+        "studio_config_only": null,
+        "layers": [
+          {
+            "name": {
+              "type": "user",
+              "file": "<home>/.codex/config.toml"
+            },
+            "disabled": null
+          }
+        ],
+        "mcp_servers": [],
+        "mcp_loaded": [
+          {
+            "name": "isd",
+            "status": "connected"
+          }
+        ],
+        "withheld": [],
+        "model": "fake-small"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 4,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:03Z",
+      "kind": "input.sent",
+      "data": {
+        "message_id": "message-1",
+        "text": "What may you do?",
+        "attachments": [],
+        "digests": {
+          "message-1": "2036e2ee540087b5d712afe543ca58024ce02d921620f40f85921d5075c44891"
+        },
+        "how": "new-turn"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 5,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:04Z",
+      "kind": "turn.started",
+      "data": {
+        "model": null,
+        "reasoning_effort": null,
+        "preset": "ask",
+        "network": "off"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 6,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:05Z",
+      "kind": "session.state",
+      "data": {
+        "state": "running"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 7,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:06Z",
+      "kind": "provider",
+      "data": {
+        "method": "item/started",
+        "item_type": "agentMessage"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 8,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:07Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "I "
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 9,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:08Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "can "
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 10,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:09Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "ask "
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 11,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:10Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "before "
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 12,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:11Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "I "
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 13,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:12Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "change "
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 14,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:13Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "things."
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 15,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:14Z",
+      "kind": "message.completed",
+      "data": {
+        "text": "I can ask before I change things.",
+        "phase": "final_answer"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 16,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:15Z",
+      "kind": "turn.ended",
+      "data": {
+        "status": "completed",
+        "error": null,
+        "forced_shutdown": false
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 17,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:16Z",
+      "kind": "session.state",
+      "data": {
+        "state": "idle"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 18,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:17Z",
+      "kind": "provider",
+      "data": {
+        "method": "remoteControl/status/changed"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 19,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:18Z",
+      "kind": "provider",
+      "data": {
+        "method": "thread/started"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 20,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": null,
+      "at": "2026-01-01T00:00:19Z",
+      "kind": "input.sent",
+      "data": {
+        "message_id": "message-2",
+        "text": "And now?",
+        "attachments": [],
+        "digests": {
+          "message-2": "ee67da306a18749a349f57944b0231258f6b157d805ee1c18c13d86eeeda2447"
+        },
+        "how": "new-turn"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 21,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": null,
+      "at": "2026-01-01T00:00:20Z",
+      "kind": "turn.started",
+      "data": {
+        "model": null,
+        "reasoning_effort": null,
+        "preset": "read-only",
+        "network": "off"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 22,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": null,
+      "at": "2026-01-01T00:00:21Z",
+      "kind": "session.configured",
+      "data": {
+        "status": "applied",
+        "preset": "read-only",
+        "network": "off"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 23,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": null,
+      "at": "2026-01-01T00:00:22Z",
+      "kind": "session.state",
+      "data": {
+        "state": "running"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 24,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": "item-2",
+      "at": "2026-01-01T00:00:23Z",
+      "kind": "provider",
+      "data": {
+        "method": "item/started",
+        "item_type": "agentMessage"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 25,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": "item-2",
+      "at": "2026-01-01T00:00:24Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "Now "
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 26,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": "item-2",
+      "at": "2026-01-01T00:00:25Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "I "
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 27,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": "item-2",
+      "at": "2026-01-01T00:00:26Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "only "
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 28,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": "item-2",
+      "at": "2026-01-01T00:00:27Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "read."
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 29,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": "item-2",
+      "at": "2026-01-01T00:00:28Z",
+      "kind": "message.completed",
+      "data": {
+        "text": "Now I only read.",
+        "phase": "final_answer"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 30,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": null,
+      "at": "2026-01-01T00:00:29Z",
+      "kind": "turn.ended",
+      "data": {
+        "status": "completed",
+        "error": null,
+        "forced_shutdown": false
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 31,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:30Z",
+      "kind": "session.state",
+      "data": {
+        "state": "idle"
+      },
+      "provider": "codex",
+      "raw": []
+    }
+  ]
+}
