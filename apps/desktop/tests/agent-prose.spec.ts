@@ -351,9 +351,10 @@ test("a list whose items come apart while it is being written keeps what is mark
 	page,
 }) => {
 	const loose = () => prose(page).locator("ol:not([data-tight])");
+	const tight = () => prose(page).locator("ol[data-tight]");
 	await open(page, { agent: "working", says: "steps" });
 	await expect(prose(page).getByText(/the 412 records/)).toBeVisible();
-	await expect(prose(page).locator("ol[data-tight]")).toHaveCount(1);
+	await expect(tight()).toHaveCount(1);
 	const marked = await prose(page).evaluate((el) => {
 		const words = document
 			.createTreeWalker(
@@ -372,7 +373,7 @@ test("a list whose items come apart while it is being written keeps what is mark
 	await prose(page).getByRole("button", { name: "Rfam" }).click();
 	const address = page.getByRole("dialog", { name: "Address" });
 	await expect(address).toBeVisible();
-	await expect(prose(page).locator("ol[data-tight]")).toHaveCount(1);
+	await expect(tight()).toHaveCount(1);
 	await expect(loose()).toHaveCount(1, { timeout: 15_000 });
 	await expect(address).toBeVisible();
 	await page.keyboard.press("Escape");
@@ -560,6 +561,48 @@ test("marking that began outside the turns holds them too, and whoever goes to t
 		timeout: 20_000,
 	});
 	expect(await marked()).toBeGreaterThan(0);
+});
+
+test("whoever goes to the end while a line comes has reached it, though the end is further down by then", async ({
+	page,
+}) => {
+	await open(page, { agent: "working" });
+	await expect(prose(page).getByRole("table")).toBeVisible();
+	await turns(page).hover();
+	await page.mouse.wheel(0, -300);
+	await expect(latest(page)).toBeVisible();
+	/** Scrolls when the next line has come: to where the end was before it, or to some other place. */
+	const arrives = (where: "end" | "above") =>
+		turns(page).evaluate(
+			(el, where) =>
+				new Promise<void>((done) => {
+					const end = () => el.scrollHeight - el.clientHeight;
+					let was = end();
+					const lines = new MutationObserver(() => {
+						const now = end();
+						if (now - was > 24) {
+							lines.disconnect();
+							el.scrollTop = where === "end" ? was : was - 60;
+							done();
+						}
+						was = now;
+					});
+					lines.observe(el, {
+						subtree: true,
+						childList: true,
+						characterData: true,
+					});
+				}),
+			where,
+		);
+	await arrives("above");
+	await page.waitForTimeout(300);
+	await expect(latest(page)).toBeVisible();
+	await arrives("end");
+	await expect(latest(page)).toHaveCount(0);
+	await expect(prose(page).getByText(SAID)).toBeInViewport({
+		timeout: 20_000,
+	});
 });
 
 test("whoever reads further up while it writes stays there", async ({
