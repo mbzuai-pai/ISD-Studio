@@ -1,4 +1,5 @@
 // A session as its events tell it (`src/workspace/agent/follow.ts`): whatever the stream does, the state after an event is the same.
+import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import type { BridgeEvent, BridgeEventData } from "../src/agent-bridge/types";
 import {
@@ -303,3 +304,36 @@ test("a choice holds from the next turn on, and then it is in force", () => {
 	expect(applied).toEqual({ model: "a", preset: "ask" });
 	expect(chosen).toEqual({ model: "b" });
 });
+
+/** What the service really sent, from a stand-in for Codex (`packaging/record_agent_events.py`). */
+const PIECED = ["message", "reasoning", "command", "tool"];
+const FOLDER = new URL("./fixtures/agent-events/", import.meta.url);
+for (const file of readdirSync(FOLDER))
+	test(`a recorded session is the same however it was cut: ${file}`, () => {
+		const { events } = JSON.parse(
+			readFileSync(new URL(file, FOLDER), "utf-8"),
+		) as { events: BridgeEvent[] };
+		const whole = all(events);
+		for (let cut = 0; cut <= events.length; cut++) {
+			const before = all(events.slice(0, cut));
+			expect(all(kept(events.slice(cut)), before)).toEqual(whole);
+			expect(all(events, before)).toEqual(whole);
+		}
+		// Nothing is left open in a session whose last turn has ended.
+		expect(whole.turns.every(({ end }) => end)).toBe(true);
+		expect(whole.requests.map(stateOf)).toEqual(
+			whole.requests.map(() => "ended"),
+		);
+		expect(whole.held).toEqual([]);
+		for (const { items, sent } of whole.turns) {
+			expect(sent).toBeDefined();
+			// After a restart nobody knows what became of a command that ran: no end of it is told.
+			const open = file === "service-restart.json" ? ["command"] : [];
+			expect(
+				items
+					.filter(({ kind }) => PIECED.includes(kind))
+					.filter((item) => !("end" in item))
+					.map(({ kind }) => kind),
+			).toEqual(open);
+		}
+	});
