@@ -10,6 +10,8 @@ chosen and neither is the account's own, so that nobody's data is opened by tryi
 import logging
 import os
 import secrets
+import sqlite3
+import threading
 import unicodedata
 from pathlib import Path
 from typing import Final
@@ -66,7 +68,7 @@ def check() -> tuple[Path, Path]:
         registry = Registry(data)
         listed = [entry.folder for entry in registry.entries()]
         chosen = registry.migration_parent()
-    except (RegistryError, OSError) as exc:
+    except (RegistryError, OSError, sqlite3.Error) as exc:
         raise Refused(f"The preview cannot read the list of projects: {exc}") from exc
     for folder in listed:
         _refuse_the_accounts_own(folder, "The list of projects in the data folder has")
@@ -90,17 +92,29 @@ def open_projects(port: int | None) -> Projects:
 def stop(jobs: Jobs) -> None:
     """End a preview's work, in order. The streams have ended by now (``runtime._Server``).
 
-    The jobs are cancelled and waited for a little. The projects are closed whatever came
-    of that, so that each is left as one file and no job that is still on its thread writes
-    to one. A job that has not ended by then is recorded as interrupted."""
-    try:
-        jobs.close(within=JOBS_WAIT)
-    except Exception:
-        log.exception("The jobs could not be closed")
+    The jobs are cancelled and waited for a little, on a thread of their own, so that
+    neither a job nor the jobs' database can hold up what follows. What has not ended by
+    then is logged and records nothing more of itself. The projects are closed, so that
+    each is left as one file and no job that is still on its thread writes to one. Only then
+    are those jobs recorded as interrupted."""
+    closing = threading.Thread(target=_close, args=(jobs,), daemon=True)
+    closing.start()
+    closing.join(JOBS_WAIT)
+    late = jobs.give_up()
     try:
         workspace.shutdown()
     finally:
-        jobs.abandon()
+        try:
+            jobs.record_interrupted(late)
+        except Exception:  # the next start says the same of them
+            log.exception("The interrupted jobs could not be recorded")
+
+
+def _close(jobs: Jobs) -> None:
+    try:
+        jobs.close()
+    except Exception:
+        log.exception("The jobs could not be closed")
 
 
 def _refuse_the_accounts_own(folder: Path, said: str) -> None:

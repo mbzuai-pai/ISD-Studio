@@ -591,23 +591,121 @@ def test_a_job_that_ends_in_time_is_recorded_as_it_ended(
     assert "had not ended" not in caplog.text
 
 
-def test_the_projects_are_closed_where_closing_the_jobs_fails(
+def test_a_job_that_ends_while_the_projects_are_closing_is_interrupted_too(
+    previews: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    private_data_directory: Path,
+) -> None:
+    """It is refused what it would save, so it must not read as though it had ended."""
+    monkeypatch.setattr(preview, "JOBS_WAIT", 0.2)
+    release, started = threading.Event(), threading.Event()
+    close_projects = workspace.shutdown
+    held: list[Jobs] = []
+
+    def closing_slowly() -> None:
+        release.set()
+        held[0]._pool.shutdown(wait=True)  # the job ends before the projects are closed
+        close_projects()
+
+    with a_stubborn_job(runtime.JOB_HANDLERS, release, started):
+
+        def submit(service: FastAPI) -> int:
+            held.append(service.state.jobs)
+            job = held[0].submit("test.stubborn", {}, "cpu")["id"]
+            assert started.wait(10)
+            stopping.setattr(workspace, "shutdown", closing_slowly)
+            return int(str(job))
+
+        with monkeypatch.context() as stopping, caplog.at_level(logging.WARNING):
+            job = run_service(submit)
+    record = Jobs.read(private_data_directory / "jobs.sqlite3", job)
+    assert (record["status"], record["error"]) == ("failed", INTERRUPTED)
+    assert f"Job {job} had not ended when Studio stopped" in caplog.text
+    assert f"Job {job} ended after Studio had stopped" in caplog.text
+
+
+@pytest.mark.parametrize("trouble", ["fails", "hangs"])
+def test_the_projects_are_closed_where_closing_the_jobs_fails_or_hangs(
+    trouble: str,
     previews: None,
     private_data_directory: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    def fails(self: Jobs, within: float | None = None) -> None:
-        raise OSError("the queue cannot be written")
+    monkeypatch.setattr(preview, "JOBS_WAIT", 0.2)
+    over = threading.Event()
 
-    monkeypatch.setattr(Jobs, "close", fails)
-    number = run_service(lambda _: workspace.create_project("Alpha", actor=LOCAL)["id"])
-    assert "The jobs could not be closed" in caplog.text
+    def troubled(self: Jobs) -> None:
+        if trouble == "fails":
+            raise OSError("the queue cannot be written")
+        over.wait(20)
+
+    monkeypatch.setattr(Jobs, "close", troubled)
+    before = time.monotonic()
+    try:
+        number = run_service(
+            lambda _: workspace.create_project("Alpha", actor=LOCAL)["id"]
+        )
+        assert time.monotonic() - before < 10
+    finally:
+        over.set()
+    assert ("The jobs could not be closed" in caplog.text) is (trouble == "fails")
     other = Projects(private_data_directory)
     try:
         assert other.get(number).owner
     finally:
         other.close()
+
+
+def test_a_jobs_database_in_use_does_not_hold_up_the_projects(
+    previews: None,
+    private_data_directory: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Another program holds it as the service stops, and frees it once the projects are
+    closed: nothing that closes them waits for it."""
+    monkeypatch.setattr(preview, "JOBS_WAIT", 0.2)
+    release, started = threading.Event(), threading.Event()
+    close_projects = workspace.shutdown
+    queue = private_data_directory / "jobs.sqlite3"
+    with (
+        a_stubborn_job(runtime.JOB_HANDLERS, release, started),
+        closing(sqlite3.connect(":memory:")) as other,
+    ):
+
+        def submit(service: FastAPI) -> int:
+            job = service.state.jobs.submit("test.stubborn", {}, "cpu")["id"]
+            assert started.wait(10)
+            other.execute("ATTACH DATABASE ? AS queue", (str(queue),))
+            other.execute("BEGIN EXCLUSIVE")
+
+            def close_and_free() -> None:
+                close_projects()
+                other.execute("ROLLBACK")
+
+            stopping.setattr(workspace, "shutdown", close_and_free)
+            return int(str(job))
+
+        before = time.monotonic()
+        with monkeypatch.context() as stopping:
+            job = run_service(submit)
+        assert time.monotonic() - before < 10
+    record = Jobs.read(queue, job)
+    assert (record["status"], record["error"]) == ("failed", INTERRUPTED)
+
+
+@pytest.mark.parametrize("damage", ["not a database", "a folder"])
+def test_a_damaged_list_of_projects_is_a_reason_not_to_start(
+    damage: str, previews: None, private_data_directory: Path
+) -> None:
+    listed = private_data_directory / "workspace.sqlite3"
+    if damage == "a folder":
+        listed.mkdir()
+    else:
+        listed.write_bytes(b"this is no database " * 100)
+    with pytest.raises(preview.Refused, match="cannot read the list of projects"):
+        preview.check()
 
 
 # Moving a project of version 1.0 ----------------------------------------------------

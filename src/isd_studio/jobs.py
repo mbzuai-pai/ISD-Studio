@@ -7,8 +7,8 @@ import sqlite3
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Iterator, Mapping
-from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import get_args
@@ -135,8 +135,7 @@ class Jobs:
         self.checks = checks or {}
         self._lock = threading.RLock()
         self._contexts: dict[int, JobContext] = {}
-        self._pending: set[Future[None]] = set()
-        self._abandoned: set[int] = set()  # recorded as interrupted, and no more
+        self._given_up: set[int] = set()  # these record nothing more of themselves
         self._closed = False
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="isd-job")
         with self._db() as db:
@@ -282,11 +281,9 @@ class Jobs:
 
             context = JobContext(device, project_id, report)
             self._contexts[job_id] = context
-            pending = self._pool.submit(
+            self._pool.submit(
                 self._run, job_id, self.handlers[operation], parameters, context
             )
-            self._pending.add(pending)
-            pending.add_done_callback(self._pending.discard)
         return self.get(job_id)
 
     def _run(
@@ -310,7 +307,7 @@ class Jobs:
             status, error = "failed", str(exc) or type(exc).__name__
         finally:
             with self._lock:
-                if job_id in self._abandoned:
+                if job_id in self._given_up:
                     logging.getLogger(__name__).warning(
                         "Job %d ended after Studio had stopped, and stays recorded as "
                         "interrupted",
@@ -355,35 +352,34 @@ class Jobs:
             if (process := context._process) is not None:
                 process.kill()
 
-    def close(self, within: float | None = None) -> None:
-        """Cancel every job and wait for the one that is running, for ``within`` seconds
-        where that is given. What has not ended by then is left for :meth:`abandon`."""
+    def close(self) -> None:
         with self._lock:
             self._closed = True
             for ctx in self._contexts.values():
                 ctx.cancel()
-        self._pool.shutdown(wait=within is None)
-        if within is not None:
-            wait(list(self._pending), timeout=within)
+        self._pool.shutdown(wait=True)
 
-    def abandon(self) -> None:
-        """Record every job that has not ended as interrupted, which is what the next
-        start says of a job whose process is gone, and record nothing more of it: for a
-        service that stops and cannot wait."""
-        with self._lock:
-            late = [(job_id,) for job_id in self._contexts]
-            if not late:
-                return
-            for (job_id,) in late:
-                self._abandoned.add(job_id)
-                logging.getLogger(__name__).warning(
-                    "Job %d had not ended when Studio stopped, and is recorded as "
-                    "interrupted",
-                    job_id,
-                )
-            with self._db() as db:
-                db.executemany(
-                    """UPDATE jobs SET status='failed',error=?
-                    WHERE id=? AND status IN ('running','queued')""",
-                    [(INTERRUPTED, job_id) for (job_id,) in late],
-                )
+    def give_up(self) -> tuple[int, ...]:
+        """Stop waiting for the jobs that have not ended, and return their numbers: each
+        is logged, and records nothing more of itself. For a service that stops and cannot
+        wait; it takes no lock and writes nothing, so that nothing can hold it up."""
+        late = tuple(self._contexts)
+        self._given_up.update(late)
+        for job_id in late:
+            logging.getLogger(__name__).warning(
+                "Job %d had not ended when Studio stopped, and is recorded as interrupted",
+                job_id,
+            )
+        return late
+
+    def record_interrupted(self, job_ids: Sequence[int]) -> None:
+        """Say of the jobs that were given up what the next start says of a job whose
+        process is gone."""
+        if not job_ids:
+            return
+        with self._db() as db:
+            db.executemany(
+                """UPDATE jobs SET status='failed',error=?
+                WHERE id=? AND status IN ('running','queued')""",
+                [(INTERRUPTED, job_id) for job_id in job_ids],
+            )
