@@ -182,6 +182,9 @@ async def test_the_persons_name_stays_and_taking_it_back_shows_what_was_there(
     info = await service.start()
     named = await rename(service, info.session_id, "  Probe\u202e run ")
     assert known_by(named) == ("Probe run", True, True)
+    with closing(sqlite3.connect(database(service.lab.folder))) as db:
+        stored = db.execute("SELECT given_name FROM agent_sessions").fetchall()
+    assert stored == [("Probe run",)]  # made fit to show where it is written too
     await say(service, info.session_id, "Look at the data", "m1")
     assert known_by(await line(service, info.session_id)) == ("Probe run", True, False)
     back = await rename(service, info.session_id, "")
