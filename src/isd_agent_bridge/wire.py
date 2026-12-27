@@ -112,11 +112,43 @@ class ReplyRequest(BridgeModel):
         return ApprovalReply(approval_id=approval_id, **dict(self))
 
 
+class RunSettings(BridgeModel):
+    """The limits and the model of a session's turns. None: not known, which for the
+    model and the effort is also where nobody chose one and no turn has named it."""
+
+    preset: Literal["read-only", "ask", "project", "full"] | None = None
+    network: Literal["off", "allowlist", "on"] | None = None
+    model: str | None = None
+    reasoning_effort: str | None = None
+
+
+class SessionSettings(BridgeModel):
+    """What a session runs with. A change applies from the next turn (ADR 0002,
+    section 9), so there may be two."""
+
+    now: RunSettings  # of a session that has ended: what it ran with last
+    next: RunSettings | None = None  # only what the next turn changes
+
+
 class SessionView(BridgeModel):
-    """A session and what its runtime can do, which the composer asks before typing."""
+    """A session, what its runtime can do, which the composer asks before typing, and
+    what it runs with."""
 
     info: SessionInfo
     capabilities: Capabilities
+    settings: SessionSettings
+    last_seq: int = Field(
+        ge=0,
+        description=(
+            "Where the past ends: the number of the last event that a stream of the "
+            "session had to give when this view was made, 0 where it had none. A stream "
+            "from the start, opened after this answer, has told the past once it has "
+            "given this number or a higher one, or has ended. The pieces of an item "
+            "that has ended are not told again; its end is. An event that had its "
+            "number and still waited for the disk counts as news: for a moment this "
+            "number may be low, and it is never high."
+        ),
+    )
 
 
 class _Choice(BridgeModel):

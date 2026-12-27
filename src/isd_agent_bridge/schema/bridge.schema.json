@@ -2919,6 +2919,69 @@
       "title": "ResumeSession",
       "type": "object"
     },
+    "RunSettings": {
+      "additionalProperties": false,
+      "description": "The limits and the model of a session's turns. None: not known, which for the\nmodel and the effort is also where nobody chose one and no turn has named it.",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "network": {
+          "anyOf": [
+            {
+              "enum": [
+                "off",
+                "allowlist",
+                "on"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "enum": [
+                "read-only",
+                "ask",
+                "project",
+                "full"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "RunSettings",
+      "type": "object"
+    },
     "RuntimeStatus": {
       "additionalProperties": false,
       "properties": {
@@ -3203,6 +3266,31 @@
       "title": "SessionScope",
       "type": "object"
     },
+    "SessionSettings": {
+      "additionalProperties": false,
+      "description": "What a session runs with. A change applies from the next turn (ADR 0002,\nsection 9), so there may be two.",
+      "properties": {
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "now": {
+          "$ref": "#/$defs/RunSettings"
+        }
+      },
+      "required": [
+        "now"
+      ],
+      "title": "SessionSettings",
+      "type": "object"
+    },
     "SessionSpec": {
       "additionalProperties": false,
       "properties": {
@@ -3297,18 +3385,28 @@
     },
     "SessionView": {
       "additionalProperties": false,
-      "description": "A session and what its runtime can do, which the composer asks before typing.",
+      "description": "A session, what its runtime can do, which the composer asks before typing, and\nwhat it runs with.",
       "properties": {
         "capabilities": {
           "$ref": "#/$defs/Capabilities"
         },
         "info": {
           "$ref": "#/$defs/SessionInfo"
+        },
+        "last_seq": {
+          "description": "Where the past ends: the number of the last event that a stream of the session had to give when this view was made, 0 where it had none. A stream from the start, opened after this answer, has told the past once it has given this number or a higher one, or has ended. The pieces of an item that has ended are not told again; its end is. An event that had its number and still waited for the disk counts as news: for a moment this number may be low, and it is never high.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "settings": {
+          "$ref": "#/$defs/SessionSettings"
         }
       },
       "required": [
         "info",
-        "capabilities"
+        "capabilities",
+        "settings",
+        "last_seq"
       ],
       "title": "SessionView",
       "type": "object"
