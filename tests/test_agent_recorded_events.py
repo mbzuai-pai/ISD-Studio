@@ -45,6 +45,8 @@ def test_the_files_are_what_the_bridge_sends_now(
         asyncio.run(recorder.write(tmp_path))
     now = {path.name: path.read_text("utf-8") for path in tmp_path.glob("*.json")}
     kept = {path.name: path.read_text("utf-8") for path in FILES.glob("*.json")}
+    unwritten = sorted(set(kept) - set(now))
+    assert not unwritten, f"no scenario writes these, so remove them: {unwritten}"
     assert sorted(kept) == sorted(now), f"write the files again: {AGAIN}"
     for name, text in now.items():
         changed = "".join(

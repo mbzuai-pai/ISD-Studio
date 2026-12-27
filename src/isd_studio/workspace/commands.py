@@ -36,6 +36,7 @@ from typing import Any, Final
 
 from pydantic import ValidationError
 
+from isd_studio.workspace.answering import folder_of
 from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.projects import Project
 from isd_studio.workspace.store import (
@@ -351,7 +352,8 @@ class Commands:
     ) -> Reply:
         # One at a time, so that a command sent again while the first is at work finds
         # what the first came to.
-        with self._setting.setdefault(project.uuid, threading.Lock()):
+        calls = folder_of(project.folder)
+        with calls.waited(self._setting.setdefault(project.uuid, threading.Lock())):
             replay = self._replay(project, command.id, digest, actor)
             if replay is not None:
                 return replay

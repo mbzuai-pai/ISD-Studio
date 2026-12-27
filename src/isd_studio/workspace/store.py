@@ -129,7 +129,9 @@ from pathlib import Path, PurePath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final, Literal, get_args
 from urllib.parse import quote
 
+from isd_studio.workspace.answering import Folder, folder_of
 from isd_studio.workspace.database_files import (
+    DatabaseFile,
     TurnBusy,
     database_file,
     one_at_a_time,
@@ -616,9 +618,11 @@ class StoreInfo:
 class _HeldFile:
     """The process's own descriptor of one database file, and who holds it."""
 
-    __slots__ = ("descriptors", "holders")
+    __slots__ = ("descriptors", "file", "holders")
 
-    def __init__(self) -> None:
+    def __init__(self, file: DatabaseFile) -> None:
+        self.file = file
+        """Whose :meth:`DatabaseFile.descriptors` is held while one is opened or closed."""
         self.descriptors: list[int] = []
         """One, except where the file at a path changed between the look and the open: a
         second descriptor of a file cannot be closed before the first."""
@@ -628,6 +632,7 @@ class _HeldFile:
 _HELD_FILES: dict[object, _HeldFile] = {}
 """By device and inode (:func:`_hold_the_file`)."""
 _HELD_FILES_LOCK = threading.Lock()
+"""Over the table alone: nothing is opened, closed or waited for under it."""
 
 
 def _file_key(status: os.stat_result) -> object:
@@ -645,17 +650,28 @@ def _hold_the_file(path: Path) -> tuple[object, int]:
     SQLite holds on it here: a store's own descriptor, closed when the last read of that
     store ended, took the lock of the store that had been opened on the file since. It is
     closed when the last holder lets go, and a holder lets go after its connections.
+
+    The file is opened, and closed, under a lock of its own
+    (:meth:`DatabaseFile.descriptors`), so that a folder that does not answer holds up its
+    own file and no other, and no descriptor is closed after a later owner of the file has
+    connected. Raises :class:`TurnBusy` when another thread's opening or closing of the
+    file does not end.
     """
-    with _HELD_FILES_LOCK:
+    file = database_file(path)
+    with file.descriptors(_BUSY_SECONDS):
         key = _file_key(os.stat(path))
-        held = _HELD_FILES.get(key)
-        if held is None:
-            descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
-            key = _file_key(os.fstat(descriptor))  # another may have taken the path
-            held = _HELD_FILES.setdefault(key, _HeldFile())
+        with _HELD_FILES_LOCK:
+            held = _HELD_FILES.get(key)
+            if held is not None:
+                held.holders += 1
+                return key, held.descriptors[0]
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        key = _file_key(os.fstat(descriptor))  # another may have taken the path
+        with _HELD_FILES_LOCK:
+            held = _HELD_FILES.setdefault(key, _HeldFile(file))
             held.descriptors.append(descriptor)
-        held.holders += 1
-        return key, held.descriptors[0]
+            held.holders += 1
+            return key, held.descriptors[0]
 
 
 def _let_the_file_go(key: object) -> None:
@@ -663,11 +679,16 @@ def _let_the_file_go(key: object) -> None:
         held = _HELD_FILES.get(key)
         if held is None:
             return  # a forked child's, which forgot them
-        held.holders -= 1
-        if not held.holders:
+    # Counted until it is under the file's lock, so the entry stays. A descriptor must be
+    # closed, so this waits for as long as it takes.
+    with held.file.descriptors(None):
+        with _HELD_FILES_LOCK:
+            held.holders -= 1
+            if held.holders:
+                return
             del _HELD_FILES[key]
-            for descriptor in held.descriptors:
-                os.close(descriptor)
+        for descriptor in held.descriptors:
+            os.close(descriptor)
 
 
 def _hold_for_a_read(path: Path) -> tuple[object, int] | None:
@@ -681,15 +702,25 @@ def _hold_for_a_read(path: Path) -> tuple[object, int] | None:
 
 @contextmanager
 def _read_through(
-    path: Path, held: tuple[object, int] | None, **how: bool
+    path: Path,
+    held: tuple[object, int] | None,
+    *,
+    folder: Folder | None = None,
+    **how: bool,
 ) -> Iterator[sqlite3.Connection]:
     """A connection that only reads (:func:`_read_connection`), closed before the read lets go
     of ``held``. While a read holds the file, the process's descriptor of it is not closed,
     whoever else lets go: closing it would drop the lock of this connection, and SQLite would
-    go on counting it as held."""
+    go on counting it as held. ``folder`` is the project's, for a read of an open store: it
+    waits and is counted as that folder's calls are."""
     try:
         connect = partial(_read_connection, path, **how)
-        with database_file(path).read(connect, _BUSY_SECONDS) as db:
+        with database_file(path).read(
+            connect,
+            _BUSY_SECONDS,
+            through=None if folder is None else folder.waited,
+            counted=nullcontext if folder is None else folder.call,
+        ) as db:
             yield db
     finally:
         if held is not None:
@@ -1424,6 +1455,10 @@ class ProjectStore:
         self._closed = False  # no read starts once it is (:meth:`_reading`)
         # Kept, not looked up again: the folder may be renamed under an open store.
         self._database_file = database_file(self.path)
+        self._answering = folder_of(folder)
+        """The calls under way in the folder: what waits for this store waits through it,
+        and what does I/O for it is counted there (:mod:`~isd_studio.workspace.answering`).
+        A close is never turned away."""
         self._reads_lock = threading.Lock()
         self._listeners: list[Callable[[], None]] = []
         self._hearers: list[Callable[[Signal], None]] = []
@@ -1630,14 +1665,23 @@ class ProjectStore:
     def _reading(self) -> Iterator[sqlite3.Connection]:
         """A connection for one read. A read takes its own hold on the file or it is refused:
         a store that was closed starts no read, and one that is under way at the close
-        finishes. The look and the hold are one step, so no read slips in between."""
+        finishes. The file is held before the look, outside the lock: a read that passes
+        the look has its hold, and a close that comes after keeps the descriptor for it.
+        Raises :class:`~isd_studio.workspace.answering.Unanswered`."""
+        self._answering.refuse()
+        with self._answering.call():
+            held = _hold_for_a_read(self.path)
         with self._reads_lock:
-            if self._closed:
-                raise self._refused("closed")
+            closed = self._closed
             # An owner's log is its own while it has the store open (``needs_content``).
             needs_content = self._db is not None
-            held = _hold_for_a_read(self.path)
-        with _read_through(self.path, held, needs_content=needs_content) as db:
+        if closed:
+            if held is not None:
+                _let_the_file_go(held[0])
+            raise self._refused("closed")
+        with _read_through(
+            self.path, held, folder=self._answering, needs_content=needs_content
+        ) as db:
             yield db
 
     @contextmanager
@@ -1974,15 +2018,22 @@ class ProjectStore:
     def check(self) -> str | None:
         """Look for a replaced or modified file; return the read-only reason, or None.
 
-        The first problem found is kept: the store writes nothing more.
+        The first problem found is kept: the store writes nothing more. A write that is
+        under way has just looked, and is not waited for.
         """
-        with self._lock:
+        self._answering.refuse()
+        if not self._lock.acquire(blocking=False):
+            return self.read_only_reason
+        try:
             if self._reason is None and self._db is not None:
                 try:
-                    self._reason = self._find_replacement(waiting=False)
+                    with self._answering.call():
+                        self._reason = self._find_replacement(waiting=False)
                 except TurnBusy:
                     pass  # another use of the file goes on; the next look is soon enough
             return self.read_only_reason
+        finally:
+            self._lock.release()
 
     def _find_replacement(self, *, waiting: bool = True) -> str | None:
         try:
@@ -2056,7 +2107,9 @@ class ProjectStore:
         connection holds a lock of its own and takes no turn."""
         if self._wal_mode:
             return nullcontext()
-        return self._database_file.one(_BUSY_SECONDS if waiting else 0)
+        return self._database_file.one(
+            _BUSY_SECONDS if waiting else 0, through=self._answering.waited
+        )
 
     @contextmanager
     def writing_beside(self) -> Iterator[None]:
@@ -2066,9 +2119,11 @@ class ProjectStore:
         The checks of a write are made first, the look for a replaced file among them, and
         the store's lock is held for the block, so that :meth:`close` waits for it. No
         transaction is opened: the block may take its time, and SQLite's write lock is not
-        held. Raises :class:`StoreReadOnly`.
+        held. Raises :class:`StoreReadOnly`, and
+        :class:`~isd_studio.workspace.answering.Unanswered`.
         """
-        with self._lock:
+        self._answering.refuse()
+        with self._answering.waited(self._lock), self._answering.call():
             self._the_writers_connection()
             self._reason = self._find_replacement()
             if self._reason is not None:
@@ -2091,9 +2146,10 @@ class ProjectStore:
         connection can commit, so ``data_version`` is exact, and a commit that landed
         between a check and the lock cannot be built upon.
         """
-        with self._lock:
+        self._answering.refuse()
+        with self._answering.waited(self._lock):
             db = self._the_writers_connection()
-            with self._for_the_writer():
+            with self._for_the_writer(), self._answering.call():
                 db.execute("BEGIN IMMEDIATE")
                 try:
                     self._reason = self._find_replacement()
@@ -2310,8 +2366,9 @@ class ProjectStore:
         It does not wait for the readers of a WAL database: one that holds an older snapshot
         keeps the WAL from being truncated, which is logged, and the next owner's close
         tries again. In a network folder, where the database has a rollback journal, it does
-        wait for a read that is under way, which has the file's turn. It does wait for a write that is under way, reads made inside its block included. Once
-        it has the write lock the store starts no read; one that is under way finishes.
+        wait for a read that is under way, which has the file's turn. It does wait for a
+        write that is under way, reads made inside its block included. Once it has the write
+        lock the store starts no read; one that is under way finishes.
 
         A file that was replaced, or overwritten in place, is not the one this WAL belongs
         to, and the WAL must not be written into it, which SQLite does when the last
@@ -2329,7 +2386,9 @@ class ProjectStore:
         because of that: the close looks again, and closes as normal if the file can be read
         and is the owner's.
         """
-        with self._lock:
+        # Waited for as long as it takes, and never turned away: a close that gave up
+        # would leave the project half closed.
+        with self._lock, self._answering.call():
             # Marked after the write lock is taken: a write that reads inside its own block
             # must not find its store closed while the close is still waiting for it.
             with self._reads_lock:

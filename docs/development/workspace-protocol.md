@@ -67,7 +67,7 @@ The files in `apps/desktop/tests/fixtures/agent-events/` hold what a session's e
 uv run --no-sync python packaging/record_agent_events.py
 ```
 
-`tests/test_agent_recorded_events.py`, which CI runs, records them again, fails where a file differs, and checks each event against its kind's model. Times, IDs and folders are replaced by fixed ones and `raw` is empty. Biome does not format these files (`apps/desktop/biome.json`).
+`tests/test_agent_recorded_events.py`, which CI runs, records them again, fails where a file differs or where a file is there that no scenario writes, and checks each event against its kind's model. Times, IDs and folders are replaced by fixed ones and `raw` is empty. The recorder deletes no file, so remove the file of a scenario that you remove. Biome does not format these files (`apps/desktop/biome.json`).
 
 ## Changing the reference grammar
 
