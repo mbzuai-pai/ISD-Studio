@@ -801,17 +801,23 @@ test.describe("the button of the limits", () => {
 		await answer(page, "Allow for this session");
 		await expect(button(page, "Stop")).toBeVisible();
 		await expect(signs(/^Limits:/)).toBeVisible();
-		// How much room is left depends on the font: the row is made narrower, until there is too little for both.
+		// How much room is left depends on the font: it is taken away, until there is too little for both signs. The turn still runs
+		// after that, or what Stop leaves behind would not be told from it.
 		await signs(/^Model:/).evaluate(async (sign) => {
-			const row = sign.closest("button")?.parentElement as HTMLElement;
+			const model = sign.closest("button") as HTMLElement;
+			const row = model.parentElement as HTMLElement;
+			const named = row.querySelector("[data-slot=preset]") as HTMLElement;
 			const drawn = () => new Promise((then) => requestAnimationFrame(then));
-			for (let wide = row.offsetWidth; sign.getClientRects().length > 0; ) {
-				wide -= 4;
-				row.style.maxWidth = `${wide}px`;
+			while (sign.getClientRects().length > 0) {
+				const room =
+					model.getBoundingClientRect().left -
+					named.getBoundingClientRect().right;
+				row.style.maxWidth = `${row.offsetWidth - Math.max(4, room)}px`;
 				await drawn();
 				await drawn();
 			}
 		});
+		await expect(button(page, "Stop")).toBeVisible();
 		await expect(signs(/^Limits:/)).toBeVisible();
 		await expect(button(page, "Stop")).toHaveCount(0, { timeout: 10_000 });
 		await expect(signs(/^Limits:/)).toBeVisible();
