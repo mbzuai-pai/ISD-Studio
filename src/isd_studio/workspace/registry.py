@@ -37,12 +37,13 @@ The data directory is an argument. Nothing here asks ``paths.data_directory()``.
 import os
 import sqlite3
 import unicodedata
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
+from isd_studio.workspace.answering import Unanswered, folder_of, looks
 from isd_studio.workspace.database_files import one_at_a_time
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.store import STORE_FILE
@@ -241,12 +242,73 @@ class Entry:
     again keeps it."""
 
 
-def same_folder(a: Path, b: Path) -> bool:
-    """Whether two paths name one existing folder, or else spell one path."""
+def same_folder(a: Path, b: Path, *, answer_from: Sequence[Path] = ()) -> bool:
+    """Whether two paths name one existing folder, or else spell one path. Each is looked
+    at on a thread of its own, for a moment (:func:`~isd_studio.workspace.answering.looks`).
+    Where one of them does not answer in that moment:
+
+    - two paths that differ only as a disk without letter case reads them are on one
+      drive, and the answer is waited for: taking one folder for two can rewrite what says
+      which project it is;
+    - others are taken for two, unless the one that did not answer is in ``answer_from``,
+      which raises :class:`~isd_studio.workspace.answering.Unanswered`: for a caller that
+      changes or closes something on a no."""
+    if a == b:
+        return True
+    first, second = looks([a, b], _status)
+    if first is None or second is None:
+        if _folded(str(a)) == _folded(str(b)):
+            return _one_file(a, b)
+        for path, found in ((a, first), (b, second)):
+            if found is None and path in answer_from:
+                raise Unanswered("folder_not_answering", path, 15)
+        return False
+    if first is False or second is False:
+        return False
+    return os.path.samestat(first, second)
+
+
+def _status(path: Path) -> os.stat_result | Literal[False]:
+    """What is at ``path``; False where there is nothing, or it cannot be told."""
     try:
-        return a.samefile(b)
+        return os.stat(path)
     except OSError:
-        return a == b
+        return False
+
+
+def _one_file(a: Path, b: Path) -> bool:
+    """Whether the two paths lead to one folder, waited for as long as it takes. It is
+    noted as a call in both, so that others are turned away where it hangs."""
+    with folder_of(a).call(), folder_of(b).call():
+        try:
+            return a.samefile(b)
+        except OSError:
+            return False
+
+
+def _those_that_are(folder: Path, listed: Sequence[Path]) -> Callable[[Path], bool]:
+    """Look at ``folder`` and at every ``listed`` one, all together and each on a thread of
+    its own, and give what says of a listed path whether it is that folder. A path that was
+    not looked at, or did not answer, is compared as it is spelled; one that is spelled as
+    ``folder`` but for what a disk without letter case ignores is waited for, as in
+    :func:`same_folder`. All of that happens here: what is given looks at nothing, and may
+    be asked inside a write of the list."""
+    target, *found = looks([folder, *listed], os.stat)
+    same: dict[str, bool] = {}
+    for path, there in zip(listed, found, strict=True):
+        if there is not None and target is not None:
+            same[str(path)] = os.path.samestat(there, target)
+        elif path != folder and _folded(str(path)) == _folded(str(folder)):
+            same[str(path)] = _one_file(path, folder)
+
+    def is_it(other: Path) -> bool:
+        return other == folder or same.get(str(other), False)
+
+    return is_it
+
+
+def _realpath(path: Path) -> str:
+    return os.path.realpath(path)
 
 
 def _folded(text: str) -> str:
@@ -255,16 +317,18 @@ def _folded(text: str) -> str:
     return unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
 
 
-def _at_one_path(listed: Path, folder: Path) -> bool:
+def _at_one_path(listed: Path, real: str | None, folder: Path) -> bool:
     """Whether the list's folder ``listed``, there or not, is at the path ``folder``, links
-    followed. On a volume that tells ``A`` from ``a`` this says yes to more than is one
-    path, which costs a new folder a number after its name and nothing else."""
-    listed, folder = Path(os.path.realpath(listed)), Path(os.path.realpath(folder))
-    if _folded(listed.name) != _folded(folder.name):
+    followed: ``real`` is where it leads, or None where it did not answer. On a volume
+    that tells ``A`` from ``a`` this says yes to more than is one path, which costs a new
+    folder a number after its name and nothing else."""
+    there = listed if real is None else Path(real)
+    folder = Path(os.path.realpath(folder))
+    if _folded(there.name) != _folded(folder.name):
         return False
-    return same_folder(listed.parent, folder.parent) or _folded(
-        str(listed.parent)
-    ) == _folded(str(folder.parent))
+    if _folded(str(there.parent)) == _folded(str(folder.parent)):
+        return True
+    return real is not None and same_folder(there.parent, folder.parent)
 
 
 def inside_data_folder(folder: Path, data_dir: Path) -> bool:
@@ -470,10 +534,9 @@ class Registry:
     def by_folder(self, folder: Path) -> Entry | None:
         """The registered, not forgotten, project whose folder is ``folder``."""
         folder = folder.resolve()
-        for entry in self.entries():
-            if same_folder(entry.folder, folder):
-                return entry
-        return None
+        entries = self.entries()
+        is_it = _those_that_are(folder, [entry.folder for entry in entries])
+        return next((entry for entry in entries if is_it(entry.folder)), None)
 
     def free_folders(self, parent: Path, names: Iterable[str]) -> Iterator[Path]:
         """Of ``names`` in ``parent``, in their order, those that are free: nothing is on
@@ -483,10 +546,12 @@ class Registry:
         does not say: a project whose folder was moved or deleted is still on the list, and
         a new folder of its name would be taken for that project's."""
         listed = [entry.folder for entry in self.entries()]
+        real = looks(listed, _realpath)
         for name in names:
             folder = parent / name
             if not os.path.lexists(folder) and not any(
-                _at_one_path(other, folder) for other in listed
+                _at_one_path(other, there, folder)
+                for other, there in zip(listed, real, strict=True)
             ):
                 yield folder
 
@@ -538,14 +603,17 @@ class Registry:
             raise ParentInsideData(
                 "parent_inside_data", folder=folder, data=self.data_dir
             )
+        chosen = None  # looked at before the write, which no folder may hold up
+        if folder is not None:
+            chosen = str(folder.expanduser().resolve())
         with self._connect(write=True) as db:
-            if folder is None:
+            if chosen is None:
                 db.execute("DELETE FROM registry_meta WHERE key = 'migration_parent'")
             else:
                 db.execute(
                     "INSERT OR REPLACE INTO registry_meta(key, value) VALUES "
                     "('migration_parent', ?)",
-                    (str(folder.expanduser().resolve()),),
+                    (chosen,),
                 )
 
     def v1_project(self, project_id: int) -> str | None:
@@ -639,15 +707,9 @@ class Registry:
             ) from exc
 
     def _listed_at(self, folder: Path) -> Callable[[Path], bool]:
-        """What :meth:`_require_free` compares the listed paths with: the folders are
-        looked at before the write transaction, which would otherwise hold every read of
-        the registry for as long as one of them does not answer."""
-        found = {
-            str(entry.folder)
-            for entry in self.entries()
-            if same_folder(entry.folder, folder)
-        }
-        return lambda listed: listed == folder or str(listed) in found
+        """What :meth:`_require_free` compares the listed paths with: looked at before the
+        write transaction, which no folder may hold up."""
+        return _those_that_are(folder, [entry.folder for entry in self.entries()])
 
     def _require_free(
         self,
@@ -677,12 +739,23 @@ class Registry:
             raise UnknownProject(project_id)
         return self._entry(row)
 
-    def relocate(self, project_id: int, folder: Path) -> Entry:
-        """Point a registered project at the folder it was moved to; register it again."""
+    def relocate(
+        self, project_id: int, folder: Path, *, forgets: int | None = None
+    ) -> Entry:
+        """Point a registered project at the folder it was moved to; register it again.
+        ``forgets`` is the count the caller read with what it decided on: where the project
+        was forgotten since, :class:`UnknownProject`, and it stays forgotten."""
         folder = folder.resolve()
         is_it = self._listed_at(folder)
         with self._connect(write=True) as db:
             self._require_free(db, folder, project_id, is_it)
+            if forgets is not None:
+                row = db.execute(
+                    "SELECT forgets FROM project_registry WHERE project_id = ?",
+                    (project_id,),
+                ).fetchone()
+                if row is not None and int(row["forgets"]) != forgets:
+                    raise UnknownProject(project_id)
             self._update(
                 db, project_id, "folder = ?, state = 'registered'", (str(folder),)
             )

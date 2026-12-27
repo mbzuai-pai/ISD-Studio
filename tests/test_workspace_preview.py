@@ -606,10 +606,10 @@ def test_a_job_that_ends_while_the_projects_are_closing_is_interrupted_too(
     close_projects = workspace.shutdown
     held: list[Jobs] = []
 
-    def closing_slowly() -> None:
+    def closing_slowly(until: float | None = None) -> None:
         release.set()
         held[0]._pool.shutdown(wait=True)  # the job ends before the projects are closed
-        close_projects()
+        close_projects(until)
 
     with a_stubborn_job(runtime.JOB_HANDLERS, release, started):
 
@@ -683,8 +683,8 @@ def test_a_jobs_database_in_use_does_not_hold_up_the_projects(
             other.execute("ATTACH DATABASE ? AS queue", (str(queue),))
             other.execute("BEGIN EXCLUSIVE")
 
-            def close_and_free() -> None:
-                close_projects()
+            def close_and_free(until: float | None = None) -> None:
+                close_projects(until)
                 other.execute("ROLLBACK")
 
             stopping.setattr(workspace, "shutdown", close_and_free)

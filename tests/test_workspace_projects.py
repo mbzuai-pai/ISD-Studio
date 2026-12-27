@@ -2499,12 +2499,12 @@ def test_two_copies_opened_at_once_do_not_both_become_the_moved_project(
     relocate = Registry.relocate
 
     def relocate_while_another_opens(
-        self: Registry, number: int, where: Path
+        self: Registry, number: int, where: Path, *, forgets: int | None = None
     ) -> object:
         if not inside:
             monkeypatch.setattr(Registry, "relocate", relocate)
             inside.append(other.open(second_copy))
-        return relocate(self, number, where)
+        return relocate(self, number, where, forgets=forgets)
 
     monkeypatch.setattr(Registry, "relocate", relocate_while_another_opens)
     first = projects.open(copy)
@@ -2886,7 +2886,9 @@ def test_a_project_that_could_not_be_made_leaves_no_folder(
 def test_taking_back_a_new_folder_removes_only_what_studio_wrote(
     projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch, when: str
 ) -> None:
-    def fail(self: Projects, folder: Path, name: str, hazards: list[Hazard]) -> None:
+    def fail(
+        self: Projects, folder: Path, name: str, hazards: list[Hazard], asked: object
+    ) -> None:
         create_layout(folder)
         (folder / "notes.md").write_text("mine")
         (folder / ".isd" / "mine.txt").write_text("mine")

@@ -49,6 +49,7 @@ from isd_studio.paths import data_directory
 from isd_studio.policy import v1 as policy_v1
 from isd_studio.providers import models_api, resources, riboloop
 from isd_studio.service_end import Ending
+from isd_studio.workspace.answering import Unanswered
 from isd_studio.workspace.feed import ChangeFeed
 from isd_studio.workspace.registry import RegistryBusy, RegistryError
 from isd_studio.workspace.words import say
@@ -130,6 +131,9 @@ class RequireSecret:
         if scope["type"] == "http" and scope["path"] not in OPEN_ROUTES:
             try:
                 asked = await _asked_by(scope)
+            except Unanswered as exc:
+                await _not_now(exc)(scope, receive, send)
+                return
             except _SettingsUnreadable:
                 # to the holder of a good token alone, and with no path in it
                 told = say("denied_settings_unreadable")
@@ -243,6 +247,21 @@ app.include_router(workspace_router)
 app.add_middleware(RequireSecret)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 app.add_middleware(RefuseCrossOrigin)  # the last added is the first a request meets
+
+
+def _not_now(exc: Unanswered) -> JSONResponse:
+    """503 for a call that was not made because a project's folder does not answer, or
+    too many wait for the project: with when to ask again."""
+    return JSONResponse(
+        status_code=503,
+        content={"detail": str(exc)},
+        headers={"Retry-After": str(exc.retry_after)},
+    )
+
+
+@app.exception_handler(Unanswered)
+async def refuse_unanswered(request: Request, exc: Unanswered) -> JSONResponse:
+    return _not_now(exc)
 
 
 @app.exception_handler(RequestValidationError)

@@ -34,6 +34,7 @@ from isd_studio import service_secret
 from isd_studio.paths import data_directory
 from isd_studio.policy.model import Grant, SessionRecord, Snapshot
 from isd_studio.policy.trust import Unreadable, trust_files
+from isd_studio.workspace.answering import looks
 from isd_studio.workspace.registry import Entry, Registry, RegistryBusy
 from isd_studio.workspace.words import Said
 
@@ -402,11 +403,14 @@ class SettingsStore:
         """Whether the folder of ``project`` is trusted now. Raises
         :class:`SettingsRefused`."""
         read = self.read(project)
-        try:
-            files = trust_files(read.entry.folder)
-        except Unreadable as exc:
-            return Trust(None, read.held.trust, exc.path)
-        return Trust(files, read.held.trust)
+        # On a thread of its own, for a moment: a folder that does not answer is one
+        # whose files cannot be read.
+        [found] = looks([read.entry.folder], _files_or_why_not, kind="trust")
+        if found is None:
+            return Trust(None, read.held.trust, read.entry.folder)
+        if isinstance(found, Unreadable):
+            return Trust(None, read.held.trust, found.path)
+        return Trust(found, read.held.trust)
 
     def standing_externals(self, project: str) -> list[str]:
         """The external sessions of ``project`` that have not ended: the service that
@@ -743,6 +747,13 @@ class SettingsStore:
                     self._seen[uuid] = _Seen(stamp, None)
                 except OSError:  # perhaps for a moment only: look again next time
                     self._seen[uuid] = _Seen(None, None)
+
+
+def _files_or_why_not(folder: Path) -> "dict[str, str | None] | Unreadable":
+    try:
+        return trust_files(folder)
+    except Unreadable as exc:
+        return exc
 
 
 def _held_of(seen: _Seen, entry: Entry) -> ProjectSettings:
