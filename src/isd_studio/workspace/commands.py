@@ -20,7 +20,7 @@ minutes, at most 100 results of one sender, which is what a retry needs. After t
 after a restart, the same command ID is a new command.
 
 The gate and the operations are given to :class:`Commands`. Its routes are in
-``isd_studio/commands_api.py``, which the released app does not include yet.
+``isd_studio/commands_api.py``, which the released app includes only in a preview.
 """
 
 import hashlib
@@ -303,6 +303,7 @@ class Commands:
         # that order whose commands can no longer be approved
         self._order = itertools.count(1)
         self._voided: dict[str, list[range]] = {}
+        self._askers: set[tuple[str, str]] = set()  # a project and a session in it
 
     def execute(
         self, project: Project, command: Command, actor: Actor, *, can_wait: bool
@@ -449,6 +450,16 @@ class Commands:
         all the same, as a command that is being applied runs to completion."""
         span = range(since, next(self._order))
         self._voided.setdefault(session_id, []).append(span)
+        if not since:  # it has ended: what it asked needs no further look
+            for asker in self._askers.copy():
+                if asker[1] == session_id:
+                    self._askers.discard(asker)
+
+    def askers(self) -> set[tuple[str, str]]:
+        """The sessions that have a question of this run's that their end has not yet
+        voided, each as its project's UUID and its ID. Whoever serves the commands asks,
+        to :meth:`void_waiting` those of a session that has ended."""
+        return self._askers.copy()
 
     def _settle(self, project: Project, command_id: str, allow: bool) -> bool:
         """Apply or reject the command that waits under ``command_id``. False where it
@@ -660,6 +671,8 @@ class Commands:
             "grant": ask.asked.grant,
         }
         extra = {"request": request, "service": self._service, "sent": sent}
+        if actor.session is not None:
+            self._askers.add((project.uuid, actor.session))
         return self._record(
             project, command, digest, actor, _PENDING, result, 202, extra
         )

@@ -167,7 +167,8 @@ function closeMenu(menu: HTMLElement) {
 }
 
 /** A dialog that holds the window behind it out of reach. A sheet is one too, and it is a region of the frame. */
-const MODAL = '[aria-modal="true"]:not([data-region], [data-state="closed"])';
+export const MODAL =
+	'[aria-modal="true"]:not([data-region], [data-state="closed"])';
 
 /** Where focus goes once what the last action changed has been drawn. */
 type Landing = {

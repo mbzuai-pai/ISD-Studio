@@ -17,7 +17,7 @@ from starlette.routing import compile_path
 
 from isd_studio import service_secret
 from isd_studio.changes_api import Reader
-from isd_studio.commands_api import project_number
+from isd_studio.commands_api import Caller, project_number
 from isd_studio.policy.model import Snapshot
 from isd_studio.policy.state import VIEW
 from isd_studio.session_tokens import Holder, TokenService
@@ -31,6 +31,7 @@ __all__ = [
     "TOKEN_ROUTES",
     "Sessions",
     "reader",
+    "sender",
     "session_router",
 ]
 
@@ -189,6 +190,16 @@ def reader(request: Request) -> Reader:
         partial(sessions.sees_view, holder),
         partial(sessions.stands, holder),
     )
+
+
+def sender(request: Request) -> Caller:
+    """The dependency of ``command_router``: who sends, by the credential, and whether they
+    can wait for the person's answer. An external session cannot, and nobody can where there
+    is no window to answer in (ADR 0006, section 4)."""
+    holder: Holder | None = request.state.holder
+    window = getattr(request.app.state, "desktop_secret", None) is not None
+    external = holder is not None and holder.external
+    return Caller(request.state.actor, window and not external)
 
 
 def _forgets(registry: Registry, uuid: str) -> int | None:
