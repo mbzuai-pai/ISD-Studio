@@ -4,12 +4,15 @@ import sqlite3
 import subprocess
 import sys
 import tracemalloc
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 from legacy_data import DEAD_OWNER, V1Data, build_v1, tree_hashes
 
 from isd_studio.workspace import legacy
+from isd_studio.workspace import v1 as workspace_v1
+from isd_studio.workspace.database_files import one_at_a_time
 from isd_studio.workspace.legacy import (
     LegacyError,
     LegacyReader,
@@ -180,6 +183,42 @@ def test_version_1s_file_is_free_to_a_writer_while_the_view_is_read(
         assert "written-meanwhile" not in first
     with reader.read(v1.ids["alpha"], tmp_path / "scratch") as again:
         assert "written-meanwhile" in [r["id"] for r in again.records(csv_set)]
+
+
+def test_version_1s_file_is_let_go_between_the_batches_of_the_copy(
+    v1: V1Data, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A large copy does not keep the file for itself: between two batches another
+    request has its turn at it, and version 1.0 writes. The copy holds what there was
+    when it began."""
+    csv_set, alpha = v1.ids["csv_set"], v1.ids["alpha"]
+    between: list[int] = []
+
+    def others() -> None:
+        def take() -> None:
+            with one_at_a_time(v1.workspace_db, 0.05):
+                pass
+
+        with ThreadPoolExecutor(1) as elsewhere:
+            elsewhere.submit(take).result(timeout=30)
+            if not between:  # an import of version 1.0's, in the middle of the copy
+                elsewhere.submit(
+                    workspace_v1.import_dataset,
+                    alpha,
+                    filename="late.csv",
+                    text="id,sequence\nz,ACGU",
+                ).result(timeout=30)
+        between.append(1)
+
+    monkeypatch.setattr(legacy, "_BATCH", 1)
+    monkeypatch.setattr(legacy, "_give_way", others)
+    with LegacyReader(v1.data_dir).read(alpha, tmp_path / "scratch") as view:
+        assert [r["id"] for r in view.records(csv_set)] == ["r1", "r2", "r3", "r,4"]
+        assert [r["id"] for r in view.records(v1.ids["fasta_set"])] == ["s1", "s2"]
+        assert "late.csv" not in [d.name for d in view.project.datasets]
+    assert len(between) >= 4  # one batch a record, and the file free after each
+    with LegacyReader(v1.data_dir).read(alpha, tmp_path / "scratch") as after:
+        assert "late.csv" in [d.name for d in after.project.datasets]
 
 
 def test_the_copy_is_private_made_where_asked_and_gone_when_the_block_ends(
