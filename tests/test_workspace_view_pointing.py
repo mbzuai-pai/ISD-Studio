@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from test_workspace_commands import count, no_hazard
 from test_workspace_gate import Settings
 from test_workspace_view_tabs import (
@@ -20,6 +22,8 @@ from test_workspace_view_tabs import (
     refused,
 )
 
+from isd_studio.changes_api import Reader
+from isd_studio.reads_api import reads_router
 from isd_studio.workspace.commands import Commands, Reply
 from isd_studio.workspace.gate import policy_gate
 from isd_studio.workspace.ids import new_ulid
@@ -28,6 +32,14 @@ from isd_studio.workspace.projects import Projects
 from isd_studio.workspace.view import view_operations
 from isd_studio.workspace.visibility import visible, workspace_state
 from isd_workspace_protocol.commands import Command, Target
+from isd_workspace_protocol.reads import (
+    ListedSelection,
+    Listing,
+    MarkInfo,
+    Resolution,
+    Resource,
+    SelectionInfo,
+)
 from isd_workspace_protocol.state import Actor, WorkspaceState
 
 
@@ -342,12 +354,8 @@ def test_a_copy_of_the_folder_takes_its_marks_and_selections_along(
         assert lab.project.uuid in text and original.uuid not in text
     done(select(lab, ONE, "r4"))  # on the same resource, so in place of the mark
     assert marked(lab) == [("s1", ["r4"])]
-    done(
-        dismiss(
-            lab, PERSON, mark.replace(original.uuid, lab.project.uuid), dismissed=False
-        )
-    )
-    assert marked(lab) == [("s1", ["r2"])]
+    assert rows(lab, "SELECT replaced FROM marks ORDER BY number") == [(1,), (0,)]
+    done(dismiss(lab, PERSON, mark.replace(original.uuid, lab.project.uuid)))
 
 
 # Dismissing -------------------------------------------------------------------------
@@ -448,3 +456,161 @@ def test_dismiss_and_freeze_are_the_persons(lab: Lab) -> None:
         done(select(lab, actor, "r2"))
     done(dismiss(lab, PERSON, mark, dismissed=False))
     done(point(lab, PERSON, "freeze", items=["r1"], summary="s"))
+
+
+# Reading ----------------------------------------------------------------------------
+
+
+class Asks:
+    """The three read routes, as one reader."""
+
+    def __init__(self, lab: Lab, actor: Actor, sees: bool = False) -> None:
+        app = FastAPI()
+        reader = Reader(actor, lambda: sees)
+        app.include_router(reads_router(lab.projects, lambda: reader))
+        self.client = TestClient(app)
+        self.root = f"/workspace/projects/{lab.project.project_id}"
+
+    def state(self, uri: str) -> str:
+        reply = self.client.get(f"{self.root}/resolve", params={"q": uri})
+        (match,) = Resolution.model_validate(reply.json()).matches
+        return match.state
+
+    def get(self, uri: str) -> Resource | None:
+        reply = self.client.get(f"{self.root}/resource", params={"ref": uri})
+        if reply.status_code == 404:
+            return None
+        return Resource.model_validate(reply.json())
+
+    def selections(self, **page: int) -> Listing:
+        params: dict[str, str | int] = {"kind": "selection", **page}
+        reply = self.client.get(f"{self.root}/resources", params=params)
+        return Listing.model_validate(reply.json())
+
+
+def test_a_mark_reads_for_everyone_whether_it_stands_or_not(lab: Lab) -> None:
+    mark = made(select(lab, ONE, "r1/region/1-3", summary="a stem"))
+    for actor in (PERSON, LOCAL, ONE, TWO):
+        asks = Asks(lab, actor)
+        assert asks.state(mark) == "current"
+        found = asks.get(mark)
+        assert found is not None and found.label is None and found.marks == []
+        assert (found.ref.uri, found.ref.label) == (mark, "a stem")
+        assert isinstance(found.info, MarkInfo)
+        assert names(found.info.items) == ["r1/region/1-3"]
+        assert (found.info.actor, found.info.dismissed, found.info.replaced) == (
+            ONE,
+            False,
+            False,
+        )
+    done(dismiss(lab, PERSON, mark))
+    found = Asks(lab, TWO).get(mark)
+    assert found is not None and isinstance(found.info, MarkInfo)
+    assert (found.info.dismissed, found.info.replaced) == (True, False)
+    done(select(lab, ONE, "r2"))
+    found = Asks(lab, TWO).get(mark)
+    assert found is not None and isinstance(found.info, MarkInfo)
+    assert (found.info.dismissed, found.info.replaced) == (True, True)
+
+
+def test_a_resource_is_given_with_the_marks_on_it(lab: Lab) -> None:
+    def on(source: str) -> list[tuple[str, str, bool]]:
+        found = Asks(lab, TWO).get(lab.uri(source))
+        assert found is not None
+        return [
+            (mark.actor.session or mark.actor.kind, mark.summary, mark.dismissed)
+            for mark in found.marks
+        ]
+
+    first = made(select(lab, ONE, "r1", summary="first"))
+    done(select(lab, TWO, "r2", summary="second"))
+    done(point(lab, LOCAL, "select", "r3", items=["r3"], summary="on a record"))
+    assert on("d") == [("s1", "first", False), ("s2", "second", False)]
+    assert on("r3") == on("r3/region/1-2") == [("local", "on a record", False)]
+    assert on("r4") == []
+    done(dismiss(lab, PERSON, first))  # hidden, and still listed, to be shown again
+    assert on("d") == [("s1", "first", True), ("s2", "second", False)]
+    done(select(lab, ONE, "r4", summary="third"))  # in place of the hidden one
+    assert on("d") == [("s2", "second", False), ("s1", "third", False)]
+    done(dismiss(lab, PERSON, first, dismissed=False))
+    assert on("d") == [("s1", "first", False), ("s2", "second", False)]
+
+
+def test_showing_again_does_not_pass_the_bound(lab: Lab) -> None:
+    mark = made(select(lab, ONE, *["r1"] * ITEMS_CAP))
+    done(dismiss(lab, PERSON, mark))
+    done(point(lab, ONE, "select", "r2", items=["r2"], summary="s"))
+    code, message = refused(dismiss(lab, PERSON, mark, dismissed=False))
+    assert code == "conflict" and str(ITEMS_CAP) in message
+    assert [whose for whose, _ in marked(lab)] == ["s1"]
+
+
+def test_show_again_leaves_a_mark_that_was_not_hidden(lab: Lab) -> None:
+    first = made(select(lab, ONE, "r1"))
+    done(select(lab, ONE, "r2"))
+    counter = lab.counter
+    done(dismiss(lab, PERSON, first, dismissed=False))  # replaced, not hidden
+    assert (marked(lab), lab.counter) == ([("s1", ["r2"])], counter)
+
+
+def test_a_frozen_selection_reads_for_the_person_alone(lab: Lab) -> None:
+    shape = {"type": "rect", "axes": ["x", "y"], "coords": [0, 1.5, 2, 3]}
+    frozen = made(
+        point(lab, PERSON, "freeze", items=["r1"], shape=shape, summary="kept")
+    )
+    person = Asks(lab, PERSON)
+    assert person.state(frozen) == "current"
+    found = person.get(frozen)
+    assert found is not None and isinstance(found.info, SelectionInfo)
+    assert names(found.info.items) == ["r1"] and found.marks == []
+    assert found.info.shape is not None
+    assert found.info.shape.model_dump(mode="json") == shape
+    for actor in (LOCAL, ONE):
+        asks = Asks(lab, actor, sees=True)
+        assert (asks.state(frozen), asks.get(frozen)) == ("unresolved", None)
+        assert asks.selections().model_dump()["items"] == []
+        assert (asks.selections().total, asks.selections().next) == (0, None)
+
+
+def test_the_persons_frozen_selections_are_listed(lab: Lab) -> None:
+    uris = [
+        made(point(lab, PERSON, "freeze", items=["r1"], summary=f"number {n}"))
+        for n in range(3)
+    ]
+    person = Asks(lab, PERSON)
+    first = person.selections(limit=2)
+    rest = person.selections(limit=2, after=first.next or 0)
+    assert (first.total, rest.total, rest.next) == (3, 3, None)
+    listed = [*first.items, *rest.items]
+    assert [item.ref.uri for item in listed] == uris
+    one = listed[0]
+    assert isinstance(one, ListedSelection)
+    assert (one.summary, one.ref.label) == ("number 0", "number 0")
+    assert one.source.uri.startswith(lab.uri("d") + "?v=sha256:")
+
+
+def test_the_current_selection_reads_as_the_view_does(lab: Lab) -> None:
+    current = f"isd://{lab.project.uuid}/selection/current"
+    assert Asks(lab, PERSON).state(current) == "unresolved"  # nothing is selected
+    done(select(lab, PERSON, "r1", summary="now"))
+    for asks in (Asks(lab, PERSON), Asks(lab, LOCAL), Asks(lab, ONE, sees=True)):
+        assert asks.state(current) == "current"
+        found = asks.get(current)
+        assert found is not None and isinstance(found.info, SelectionInfo)
+        assert found.info.summary == "now"
+    without = Asks(lab, ONE)
+    assert (without.state(current), without.get(current)) == ("unresolved", None)
+
+
+def test_no_view_operation_takes_a_mark_or_a_selection(lab: Lab) -> None:
+    mark = made(select(lab, ONE, "r1"))
+    frozen = made(point(lab, PERSON, "freeze", items=["r1"], summary="s"))
+    for uri in (mark, frozen):
+        items = {"items": [{"uri": uri}], "summary": "s"}
+        for reply in (
+            lab.send(PERSON, "workspace.open", uri),
+            lab.send(PERSON, "workspace.highlight", uri),
+            lab.send(PERSON, "workspace.select", uri, args={"summary": "s"} | items),
+            lab.send(PERSON, "workspace.select", lab.uri("d"), args=items),
+        ):
+            assert refused(reply)[0] == "not_found"

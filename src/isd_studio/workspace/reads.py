@@ -9,6 +9,7 @@ Studio keeps no earlier version of any of these yet, so a pin that is not the la
 ``gone``, and ``stale`` is not answered.
 """
 
+import json
 import os
 import re
 import sqlite3
@@ -27,6 +28,7 @@ from isd_studio.workspace.store import (
     makers_in,
 )
 from isd_studio.workspace.versions import details_revision, resource_version
+from isd_studio.workspace.visibility import SEE_ALL
 from isd_workspace_protocol.reads import (
     ArtifactInfo,
     Attribution,
@@ -38,11 +40,15 @@ from isd_workspace_protocol.reads import (
     ListedExperiment,
     ListedKind,
     ListedRecord,
+    ListedSelection,
     Listing,
+    MarkInfo,
     RecordInfo,
     ReferenceState,
     Resolved,
     Resource,
+    ResourceMark,
+    SelectionInfo,
 )
 from isd_workspace_protocol.refs import (
     ParsedRef,
@@ -54,7 +60,20 @@ from isd_workspace_protocol.refs import (
 from isd_workspace_protocol.state import Actor
 from isd_workspace_protocol.v1 import DatasetRecord
 
-__all__ = ["View", "get", "listing", "mentioned", "resolve"]
+__all__ = [
+    "View",
+    "get",
+    "listing",
+    "mentioned",
+    "path_in_project",
+    "resolve",
+    "resource_of",
+]
+
+# What a reference can name inside a resource.
+_PARTS: Final = frozenset({"region", "pair", "residue", "row", "point"})
+# What points at resources and is none itself.
+_POINTERS: Final = frozenset({"mark", "selection"})
 
 # ``@Dataset-7`` and its like: the names Studio gives itself, which no label can take.
 # ASCII: caseless matching would else take ``ſ`` for ``s`` and ``ı`` and ``İ`` for ``i``,
@@ -68,7 +87,9 @@ _WITH_REGION: Final = re.compile(r"(.+):([1-9][0-9]{0,14})-([1-9][0-9]{0,14})")
 # combining marks (see ``operations``).
 _LONGEST_LABEL_TYPED: Final = 400
 
-_Info = DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo
+_Info = (
+    DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo | MarkInfo | SelectionInfo
+)
 
 
 @dataclass(frozen=True)
@@ -82,6 +103,9 @@ class View:
     uuid: str
     folder: Path
     actor: Actor
+    sees_view: Callable[[], bool] = lambda: False
+    """Whether an agent session holds ``workspace.view`` now; not used for another
+    actor."""
 
     @property
     def sees_outside(self) -> bool:
@@ -193,6 +217,7 @@ def get(view: View, ref: ParsedRef) -> Resource | None:
     if found is None or found.info is None:
         return None
     latest = ref.unpinned() if found.latest is None else ref.pinned(found.latest)
+    pointer = ref.path[0].kind in _POINTERS
     return Resource(
         lineage=view.lineage,
         rev=view.rev,
@@ -200,7 +225,36 @@ def get(view: View, ref: ParsedRef) -> Resource | None:
         state=found.state(ref.version),
         label=None if found.labelled is None else _label(view, found.labelled),
         info=found.info(),
+        marks=[] if pointer else _marks_on(view, ref),
     )
+
+
+def resource_of(ref: ParsedRef) -> ParsedRef:
+    """The resource that ``ref`` is in: ``ref`` without its pin and the part."""
+    path = ref.path
+    while path and path[-1].kind in _PARTS:
+        path = path[:-1]
+    return ParsedRef(ref.project, path, None, ref.unknown)
+
+
+def path_in_project(ref: ParsedRef) -> str:
+    """``ref`` without the project, as rows keep it: a copy of the folder, which gets
+    another UUID, keeps what it knew."""
+    return str(ref).removeprefix(f"isd://{ref.project}").removeprefix("/")
+
+
+def _marks_on(view: View, ref: ParsedRef) -> list[ResourceMark]:
+    rows = view.db.execute(
+        "SELECT mark, dismissed FROM marks WHERE resource = ? AND replaced = 0 "
+        "ORDER BY number",
+        (path_in_project(resource_of(ref)),),
+    )
+    return [
+        ResourceMark.model_validate(
+            {**json.loads(row["mark"]), "dismissed": bool(row["dismissed"])}
+        )
+        for row in rows
+    ]
 
 
 # For each kind that is listed: its table, the column that orders it, and the column that
@@ -210,6 +264,7 @@ _LISTS: Final[dict[ListedKind, tuple[str, str, str | None]]] = {
     "record": ("records", "position", "dataset_id"),
     "experiment": ("experiments", "id", None),
     "artifact": ("artifacts", "id", "experiment_id"),
+    "selection": ("selections", "number", None),
 }
 _PARENTS: Final = {"dataset_id": "datasets", "experiment_id": "experiments"}
 
@@ -230,6 +285,9 @@ def listing(
     between two pages is on a later page or on none, and nothing comes twice.
     """
     assert within is not None or kind != "record"  # positions are a dataset's
+    # A frozen selection is the person's until it is sent with a message.
+    if kind == "selection" and view.actor.kind != "person":
+        return Listing(lineage=view.lineage, rev=view.rev, total=0, items=[], next=None)
     table, order, parent = _LISTS[kind]
     where = ""
     held: tuple[int, ...] = ()
@@ -263,7 +321,9 @@ def listing(
 
 def _items(
     view: View, kind: ListedKind, rows: list[sqlite3.Row]
-) -> list[ListedDataset | ListedRecord | ListedExperiment | ListedArtifact]:
+) -> list[
+    ListedDataset | ListedRecord | ListedExperiment | ListedArtifact | ListedSelection
+]:
     def shown(number: int, name: str) -> ResourceRef:
         ref = view.pinned(kind, number)
         return ref.model_copy(update={"label": _shown(view, f"{kind}/{number}", name)})
@@ -321,6 +381,20 @@ def _items(
                 )
                 for row in rows
             ]
+        case "selection":
+            frozen = [json.loads(row["selection"]) for row in rows]
+            return [
+                ListedSelection(
+                    kind=kind,
+                    ref=ResourceRef(
+                        uri=str(view.ref(("selection", each["id"]))),
+                        label=each["summary"],
+                    ),
+                    source=each["source"],
+                    summary=each["summary"],
+                )
+                for each in frozen
+            ]
         case "artifact":
             return [
                 ListedArtifact(
@@ -375,7 +449,44 @@ def _find(view: View, ref: ParsedRef) -> _Found | None:
             return _experiment(view, int(ids[0]))
         case ("artifact",):
             return _artifact(view, int(ids[0]))
+        case ("mark",):
+            return _mark(view, ids[0])
+        case ("selection",):
+            return _selection(view, ids[0])
     return None
+
+
+def _mark(view: View, name: str) -> _Found | None:
+    row = view.db.execute(
+        "SELECT mark, dismissed, replaced FROM marks WHERE id = ?", (name,)
+    ).fetchone()
+    if row is None:
+        return None
+    mark = json.loads(row["mark"])
+    flags = {key: bool(row[key]) for key in ("dismissed", "replaced")}
+    info = {**mark, **flags, "kind": "mark"}
+    return _Found(mark["summary"], None, lambda: MarkInfo.model_validate(info))
+
+
+def _selection(view: View, name: str) -> _Found | None:
+    """The current one for whoever sees the person's view; a frozen one for the person
+    alone, until it is sent with a message (ADR 0003, section 5)."""
+    if name == "current":
+        if view.actor.kind not in SEE_ALL and not view.sees_view():
+            return None
+        query, held = "SELECT value FROM state WHERE key = ?", "selection"
+    elif view.actor.kind == "person":
+        query, held = "SELECT selection FROM selections WHERE id = ?", name
+    else:
+        return None
+    row = view.db.execute(query, (held,)).fetchone()
+    selection = None if row is None else json.loads(row[0])
+    if selection is None:  # never made, or nothing is selected
+        return None
+    info = {**selection, "kind": "selection"}
+    return _Found(
+        selection["summary"], None, lambda: SelectionInfo.model_validate(info)
+    )
 
 
 def _project(view: View) -> _Found:

@@ -18,7 +18,12 @@ from isd_studio.workspace.commands import Applied, Refused, ViewOperation
 from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.projects import Project
 from isd_studio.workspace.store import StateChange, timestamp
-from isd_studio.workspace.viewrefs import found, one, resource_of
+from isd_studio.workspace.viewrefs import (
+    found,
+    one,
+    path_in_project,
+    resource_of,
+)
 from isd_studio.workspace.words import say
 from isd_workspace_protocol.base import RequestModel
 from isd_workspace_protocol.commands import Target
@@ -91,13 +96,8 @@ def pointing_operations() -> Mapping[str, ViewOperation]:
         source, items = _checked(project, target, args, actor)
         standing = change.get("marks") or []
         sender = _sender(actor.model_dump(exclude_none=True))
-        resource = _within(target)
-        theirs = [m for m in standing if _sender(m["actor"]) == sender]
-        old = [m for m in theirs if _marked(m) == resource]
-        held = sum(len(m["items"]) for m in theirs if m not in old)
-        if held + len(items) > ITEMS_CAP:
-            message = say("marks_full", count=held, cap=ITEMS_CAP)
-            raise Refused("conflict", message)
+        resource = path_in_project(resource_of(target))
+        old = _bounded(standing, resource, sender, len(items), "marks_full")
         mark = {
             "id": new_ulid(),
             "source": {"uri": source},
@@ -105,10 +105,7 @@ def pointing_operations() -> Mapping[str, ViewOperation]:
             "summary": args.summary,
             "actor": actor.model_dump(exclude_none=True),
         }
-        for replaced in old:
-            change.db.execute(
-                "UPDATE marks SET replaced = 1 WHERE id = ?", (replaced["id"],)
-            )
+        _replace(change, resource, sender)
         change.db.execute(
             "INSERT INTO marks(id, resource, sender, mark) VALUES (?, ?, ?, ?)",
             (mark["id"], resource, sender, json.dumps(mark, sort_keys=True)),
@@ -127,36 +124,28 @@ def pointing_operations() -> Mapping[str, ViewOperation]:
         if [segment.kind for segment in target.path] != ["mark"]:
             raise Refused("invalid", say("not_a_mark"))
         row = change.db.execute(
-            "SELECT resource, sender, mark FROM marks WHERE id = ?",
+            "SELECT resource, sender, mark, dismissed FROM marks WHERE id = ?",
             (target.path[0].id,),
         ).fetchone()
         if row is None:
             raise Refused("not_found", say("mark_not_there"))
         mark = json.loads(row["mark"])
-        standing = [m for m in change.get("marks") or [] if m["id"] != mark["id"]]
+        standing = change.get("marks") or []
         if args.dismissed:
             change.db.execute(
                 "UPDATE marks SET dismissed = 1 WHERE id = ?", (mark["id"],)
             )
-        else:  # it stands again, and in the place of what came after it
-            for other in standing:
-                if _sender(other["actor"]) == row["sender"] and (
-                    _marked(other) == row["resource"]
-                ):
-                    change.db.execute(
-                        "UPDATE marks SET replaced = 1 WHERE id = ?", (other["id"],)
-                    )
-            standing = [
-                m
-                for m in standing
-                if _sender(m["actor"]) != row["sender"] or _marked(m) != row["resource"]
-            ]
-            standing.append(mark)
+            change.put("marks", [m for m in standing if m["id"] != mark["id"]])
+        elif row["dismissed"]:  # it stands again, in the place of what came after it
+            resource, sender = row["resource"], row["sender"]
+            count = len(mark["items"])
+            old = _bounded(standing, resource, sender, count, "marks_full_shown")
+            _replace(change, resource, sender)
             change.db.execute(
                 "UPDATE marks SET dismissed = 0, replaced = 0 WHERE id = ?",
                 (mark["id"],),
             )
-        change.put("marks", standing)
+            change.put("marks", [*(m for m in standing if m not in old), mark])
         return Applied([_ref(project, f"mark/{mark['id']}")], "set")
 
     def freeze(
@@ -187,6 +176,31 @@ def pointing_operations() -> Mapping[str, ViewOperation]:
                 _SelectionArgs, freeze, keeps=lambda actor: True
             ),
         }
+    )
+
+
+def _bounded(
+    standing: list[dict[str, Any]],
+    resource: str,
+    sender: str,
+    count: int,
+    refusal: str,
+) -> list[dict[str, Any]]:
+    """The standing marks that one of ``count`` items would replace, or the refusal that
+    its sender's marks would then hold too much."""
+    theirs = [m for m in standing if _sender(m["actor"]) == sender]
+    old = [m for m in theirs if _marked(m) == resource]
+    held = sum(len(m["items"]) for m in theirs if m not in old)
+    if held + count > ITEMS_CAP:
+        raise Refused("conflict", say(refusal, count=held, cap=ITEMS_CAP))
+    return old
+
+
+def _replace(change: StateChange, resource: str, sender: str) -> None:
+    """Every mark of this sender on this resource, hidden ones too, gives way."""
+    change.db.execute(
+        "UPDATE marks SET replaced = 1 WHERE resource = ? AND sender = ?",
+        (resource, sender),
     )
 
 
@@ -236,13 +250,6 @@ def _sender(actor: Mapping[str, Any]) -> str:
     return f"{actor.get('kind')}:{actor.get('session') or ''}"
 
 
-def _within(ref: ParsedRef) -> str:
-    """The resource of ``ref`` as its path in the project, which a copy of the folder
-    keeps."""
-    resource = resource_of(ref)
-    return str(resource).removeprefix(f"isd://{resource.project}").removeprefix("/")
-
-
 def _marked(mark: Mapping[str, Any]) -> str:
     """The resource that a mark is on."""
-    return _within(parse_ref(mark["source"]["uri"]))
+    return path_in_project(resource_of(parse_ref(mark["source"]["uri"])))

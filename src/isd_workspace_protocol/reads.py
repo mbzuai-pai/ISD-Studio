@@ -8,9 +8,11 @@ as it is, and is null where the project has none.
 
 from typing import Literal
 
+from pydantic import Field
+
 from isd_workspace_protocol.base import Lineage, ProtocolModel
 from isd_workspace_protocol.refs import ResourceRef
-from isd_workspace_protocol.state import Actor
+from isd_workspace_protocol.state import Actor, Mark, SelectionShape
 from isd_workspace_protocol.v1 import DatasetRecord
 
 __all__ = [
@@ -24,18 +26,22 @@ __all__ = [
     "ListedExperiment",
     "ListedKind",
     "ListedRecord",
+    "ListedSelection",
     "Listing",
+    "MarkInfo",
     "RecordInfo",
     "ReferenceState",
     "Resolution",
     "Resolved",
     "Resource",
+    "ResourceMark",
+    "SelectionInfo",
 ]
 
 ReferenceState = Literal["current", "stale", "gone", "missing", "unresolved"]
 """The five states of a reference (ADR 0003, section 1)."""
 
-ListedKind = Literal["dataset", "record", "experiment", "artifact"]
+ListedKind = Literal["dataset", "record", "experiment", "artifact", "selection"]
 
 
 class Attribution(ProtocolModel):
@@ -130,6 +136,37 @@ class ArtifactInfo(ProtocolModel):
     content_made_by: Attribution | None
 
 
+class MarkInfo(ProtocolModel):
+    """A mark, standing or not: a mark does not change."""
+
+    kind: Literal["mark"]
+    source: ResourceRef
+    items: list[ResourceRef]
+    summary: str
+    actor: Actor
+    dismissed: bool
+    """The person hid it."""
+    replaced: bool
+    """A later mark of its sender on the same resource took its place."""
+
+
+class SelectionInfo(ProtocolModel):
+    """The person's selection, or a frozen one."""
+
+    kind: Literal["selection"]
+    source: ResourceRef
+    items: list[ResourceRef]
+    shape: SelectionShape | None
+    summary: str
+
+
+class ResourceMark(Mark):
+    """A mark as it is listed with the resource it is on."""
+
+    dismissed: bool
+    """The person hid it, and can show it again."""
+
+
 class Resource(ProtocolModel):
     """``GET /workspace/projects/{project}/resource``."""
 
@@ -140,7 +177,17 @@ class Resource(ProtocolModel):
     state: ReferenceState
     """Of the reference that was asked. What follows is the latest, whatever it says."""
     label: Label | None
-    info: DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo
+    info: (
+        DatasetInfo
+        | RecordInfo
+        | ExperimentInfo
+        | ArtifactInfo
+        | MarkInfo
+        | SelectionInfo
+    )
+    marks: list[ResourceMark] = Field(default_factory=list)
+    """The marks on the resource, or on the one the part is in, in the order they were
+    made: those that stand, and those that the person hid."""
 
 
 class ListedDataset(ProtocolModel):
@@ -181,6 +228,15 @@ class ListedArtifact(ProtocolModel):
     storage: Literal["project", "external"]
 
 
+class ListedSelection(ProtocolModel):
+    """A frozen selection without its items, which ``resource`` gives."""
+
+    kind: Literal["selection"]
+    ref: ResourceRef
+    source: ResourceRef
+    summary: str
+
+
 class Listing(ProtocolModel):
     """``GET /workspace/projects/{project}/resources``: one page of a list."""
 
@@ -188,7 +244,13 @@ class Listing(ProtocolModel):
     rev: int
     total: int
     """How many the whole list holds, on this and other pages."""
-    items: list[ListedDataset | ListedRecord | ListedExperiment | ListedArtifact]
+    items: list[
+        ListedDataset
+        | ListedRecord
+        | ListedExperiment
+        | ListedArtifact
+        | ListedSelection
+    ]
     """Records in the order of their dataset, others in the order they were made."""
     next: int | None
     """Send it as ``after`` for the next page; null on the last."""

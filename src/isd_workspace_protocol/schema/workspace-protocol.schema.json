@@ -990,6 +990,32 @@
       "title": "ListedRecord",
       "type": "object"
     },
+    "ListedSelection": {
+      "description": "A frozen selection without its items, which ``resource`` gives.",
+      "properties": {
+        "kind": {
+          "const": "selection",
+          "type": "string"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "source": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "ref",
+        "source",
+        "summary"
+      ],
+      "title": "ListedSelection",
+      "type": "object"
+    },
     "Listing": {
       "description": "``GET /workspace/projects/{project}/resources``: one page of a list.",
       "properties": {
@@ -1019,6 +1045,9 @@
               },
               {
                 "$ref": "#/$defs/ListedArtifact"
+              },
+              {
+                "$ref": "#/$defs/ListedSelection"
               }
             ]
           },
@@ -1077,6 +1106,49 @@
         "actor"
       ],
       "title": "Mark",
+      "type": "object"
+    },
+    "MarkInfo": {
+      "description": "A mark, standing or not: a mark does not change.",
+      "properties": {
+        "kind": {
+          "const": "mark",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "dismissed": {
+          "description": "The person hid it.",
+          "type": "boolean"
+        },
+        "replaced": {
+          "description": "A later mark of its sender on the same resource took its place.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "source",
+        "items",
+        "summary",
+        "actor",
+        "dismissed",
+        "replaced"
+      ],
+      "title": "MarkInfo",
       "type": "object"
     },
     "OpenTab": {
@@ -1412,8 +1484,21 @@
             },
             {
               "$ref": "#/$defs/ArtifactInfo"
+            },
+            {
+              "$ref": "#/$defs/MarkInfo"
+            },
+            {
+              "$ref": "#/$defs/SelectionInfo"
             }
           ]
+        },
+        "marks": {
+          "description": "The marks on the resource, or on the one the part is in, in the order they were\nmade: those that stand, and those that the person hid.",
+          "items": {
+            "$ref": "#/$defs/ResourceMark"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -1425,6 +1510,44 @@
         "info"
       ],
       "title": "Resource",
+      "type": "object"
+    },
+    "ResourceMark": {
+      "description": "A mark as it is listed with the resource it is on.",
+      "properties": {
+        "id": {
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "dismissed": {
+          "description": "The person hid it, and can show it again.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "items",
+        "summary",
+        "actor",
+        "dismissed"
+      ],
+      "title": "ResourceMark",
       "type": "object"
     },
     "ResourceRef": {
@@ -1637,6 +1760,46 @@
         "more"
       ],
       "title": "Revision",
+      "type": "object"
+    },
+    "SelectionInfo": {
+      "description": "The person's selection, or a frozen one.",
+      "properties": {
+        "kind": {
+          "const": "selection",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        },
+        "shape": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SelectionShape"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "source",
+        "items",
+        "shape",
+        "summary"
+      ],
+      "title": "SelectionInfo",
       "type": "object"
     },
     "SelectionShape": {

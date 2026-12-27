@@ -486,6 +486,10 @@ SENTENCES: Final[dict[str, str]] = {
         "Your marks already hold {count} items, and the limit is {cap}; mark fewer. "
         "Nothing was changed."
     ),
+    "marks_full_shown": (
+        "The marks of this sender already hold {count} items, and the limit is {cap}; "
+        "hide one first. Nothing was changed."
+    ),
     "not_a_mark": "Only a mark can be dismissed. Nothing was changed.",
     "mark_not_there": "There is no such mark. Nothing was changed.",
     "tab_not_open": "No tab of that is open. Nothing was changed.",

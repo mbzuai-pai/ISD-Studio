@@ -40,6 +40,7 @@ class Lab:
         rows = "".join(f"r{n},ACGU\n" for n in range(1, 21))
         content.import_dataset(number, filename="a.csv", text="id,sequence\n" + rows)
         self.project: Project = projects.get(number)
+        self.projects = projects
         self.sighted: set[str] = set()
         self.ended: set[str] = set()
         operations = view_operations(self.sighted.__contains__, self.ended.__contains__)
