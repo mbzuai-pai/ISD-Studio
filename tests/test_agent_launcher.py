@@ -1091,3 +1091,25 @@ async def test_a_resume_given_up_just_after_it_went_on_keeps_its_record(
     (session_id,) = service.records()  # the one it went on under, closed
     assert session_id != info.session_id
     assert service.runtime.running() == 0
+
+
+@scenario
+async def test_a_shutdown_while_a_close_is_under_way_closes_the_runtime_once(
+    tmp_path: Path,
+) -> None:
+    service = Service(Lab(tmp_path))
+    one = await service.start(request_id="r1")
+    closed: list[str] = []
+    close = service.runtime.close
+
+    async def counted(session_id: str) -> None:
+        closed.append(session_id)
+        await asyncio.sleep(0.2)  # a runtime takes a while to end
+        await close(session_id)
+
+    service.runtime.close = counted  # type: ignore[method-assign]
+    closing = asyncio.ensure_future(service.launcher.close(one.session_id))
+    await asyncio.sleep(0.05)  # the person's close is under way
+    await service.launcher.shutdown()
+    await closing
+    assert len(closed) == 1

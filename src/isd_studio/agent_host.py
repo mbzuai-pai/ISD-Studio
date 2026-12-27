@@ -33,10 +33,11 @@ NO_ATTACHMENTS = (
 NO_TOOLS = "An agent session cannot use ISD's own tools yet."
 
 # A variable that says by its name that it holds a credential: these endings, and the
-# names that ADR 0006 gives which have none of them
+# names that ADR 0006 or a much used program gives which have none of them
 _CREDENTIAL = re.compile(
-    r"(?:^|_)(?:API_?KEY|TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PASSWORD)$"
-    r"|^PGPASSWORD$|^AWS_BEARER_TOKEN_BEDROCK$",
+    r"(?:^|_)(?:API_?KEY|API_?TOKEN|ACCESS_?TOKEN|TOKEN|PAT|PASSWORD"
+    r"|SECRET|SECRET_KEY|SECRET_KEY_BASE|ACCESS_KEY|PRIVATE_KEY)$"
+    r"|^(?:PGPASSWORD|MYSQL_PWD|OPENAI_KEY|AWS_BEARER_TOKEN_BEDROCK)$",
     re.IGNORECASE,
 )
 SHORTEST_CREDENTIAL = 12

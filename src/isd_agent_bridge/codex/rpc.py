@@ -89,6 +89,7 @@ class AppServer:
         self._reader: asyncio.Task[None] | None = None
         self.output_ended = asyncio.Event()
         self._unread = False  # an answer was not written in time
+        self._unwritten: set[asyncio.Task[None]] = set()  # such answers, until written
 
     @classmethod
     async def launch(
@@ -145,13 +146,21 @@ class AppServer:
         runtime that reads nothing: a write to a full pipe waits until it is read or the
         process ends, and a close answers what is pending before it ends the process.
         What is not written in time stays in line and is written if the runtime reads
-        again. After one that was not, the next are not waited for, so that several
-        requests cost the wait once."""
-        try:
-            async with asyncio.timeout(0 if self._unread else ANSWER_LIMIT):
-                await self._send(message)
-        except TimeoutError:
+        again. After one that was not, the next are not waited for until it is, so that
+        several requests cost the wait once."""
+        write = asyncio.ensure_future(self._send(message))
+        self._unwritten.add(write)
+        write.add_done_callback(self._written)
+        await asyncio.wait({write}, timeout=0 if self._unread else ANSWER_LIMIT)
+        if write.done():
+            write.result()
+        else:  # it goes on, and once it is written the next are waited for again
             self._unread = True
+
+    def _written(self, write: "asyncio.Task[None]") -> None:
+        self._unwritten.discard(write)
+        if not write.cancelled():
+            write.exception()  # an input that closed meanwhile: nothing waits for it
 
     async def notify(self, method: str, params: Json | None = None) -> None:
         message: Json = {"method": method}

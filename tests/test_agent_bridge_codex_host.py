@@ -13,7 +13,12 @@ from typing import Any
 import pytest
 from agent_bridge_codex_support import FAKE_CODEX, FakeCodex, cleanup, server_pids
 from agent_bridge_contract import Stream
-from agent_bridge_process_support import process_is_alive, scenario
+from agent_bridge_process_support import (
+    process_is_alive,
+    runtime_environment,
+    scenario,
+    wait_until,
+)
 from test_agent_event_log import Lab
 
 from isd_agent_bridge import (
@@ -25,7 +30,7 @@ from isd_agent_bridge import (
 )
 from isd_agent_bridge.codex import CodexAdapter
 from isd_agent_bridge.codex.rpc import ANSWER_LIMIT, AppServer
-from isd_agent_bridge.process.runtime import EXIT_GRACE
+from isd_agent_bridge.process.runtime import EXIT_GRACE, RuntimeProcess
 from isd_agent_bridge.redact import REMOVED
 from isd_agent_bridge.wire import StartSession
 from isd_studio import safeguards, service_end
@@ -180,6 +185,13 @@ def test_which_values_of_an_environment_no_event_may_hold() -> None:
         "CLIENT_SECRET": "y" * 12,
         "PGPASSWORD": "z" * 12,
         "password": "p" * 12,
+        "MYSQL_PWD": "a" * 12,
+        "OPENAI_KEY": "b" * 12,
+        "DEPLOY_PRIVATE_KEY": "c" * 12,
+        "SECRET_KEY_BASE": "d" * 12,
+        "GITHUB_PAT": "e" * 12,
+        "SYSTEM_ACCESSTOKEN": "f" * 12,
+        "CF_APITOKEN": "g" * 12,
     }
     other = {
         "SHORT_TOKEN": "s" * 11,  # it would be found in ordinary words
@@ -188,6 +200,9 @@ def test_which_values_of_an_environment_no_event_may_hold() -> None:
         "AWS_ACCESS_KEY_ID": "i" * 20,
         "SSH_AUTH_SOCK": "/somewhere/agent.sock",
         "PATH": "/usr/bin:/bin",
+        "GOOGLE_APPLICATION_CREDENTIALS": "/somewhere/account.json",  # a path
+        "CACHE_KEY": "k" * 20,
+        "OLDPWD": "/somewhere/before",
     }
     assert credential_values(held | other) == list(held.values())
     assert child_environment({"ISD_STUDIO_DATA_DIR": "d", "isd_studio_x": "e"}) == {}
@@ -300,3 +315,31 @@ async def test_several_answers_that_are_not_read_are_waited_for_once() -> None:
     began = time.monotonic()
     await server.respond(6, {})
     assert time.monotonic() - began >= ANSWER_LIMIT
+
+
+@scenario
+async def test_an_answer_is_waited_for_again_once_a_real_runtime_reads(
+    tmp_path: Path,
+) -> None:
+    """With a process of its own, whose input is written by a thread: an answer that
+    was given up is still written, and that ends the time of not waiting."""
+    reads_later = "import sys, time; time.sleep(3); sys.stdin.buffer.read()"
+    process = await RuntimeProcess.start(
+        [sys.executable, "-c", reads_later], cwd=tmp_path, env=runtime_environment()
+    )
+    try:
+        server = AppServer(
+            process,
+            on_notification=lambda message: None,
+            on_request=lambda message: None,
+            on_problem=lambda code, text: None,
+            on_end=lambda: None,
+        )
+        began = time.monotonic()
+        await server.respond(1, {"fill": "x" * 400_000})  # more than the pipe holds
+        assert ANSWER_LIMIT <= time.monotonic() - began < 2 * ANSWER_LIMIT
+        assert server._unread
+        # it reads in the end, that answer too: the next one is waited for again
+        await wait_until(lambda: not server._unread, what="the late write")
+    finally:
+        await process.stop()
