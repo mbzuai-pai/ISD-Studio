@@ -40,6 +40,7 @@ test("each function asks the shell for its own operation, by name and IDs", asyn
 		)) as typeof import("../src/agent-bridge/client");
 		await agent.listSessions(3);
 		await agent.startSession(3, { request_id: "r1", provider: "codex" });
+		await agent.withdrawStart(3, "r1");
 		await agent.resumeSession(3, "s1", { request_id: "r2" });
 		await agent.openSession(3, "s1");
 		await agent.renameSession(3, "s1", "Probe run");
@@ -64,6 +65,7 @@ test("each function asks the shell for its own operation, by name and IDs", asyn
 			...project,
 			body: { request_id: "r1", provider: "codex" },
 		},
+		{ action: "withdraw_start", ...project, body: { request_id: "r1" } },
 		{
 			action: "resume",
 			...project,

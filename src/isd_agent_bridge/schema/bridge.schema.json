@@ -4025,6 +4025,45 @@
       "title": "UserTurn",
       "type": "object"
     },
+    "WithdrawStart": {
+      "additionalProperties": false,
+      "description": "A start to take back, by the ``request_id`` it was asked under.",
+      "properties": {
+        "request_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "title": "WithdrawStart",
+      "type": "object"
+    },
+    "Withdrawn": {
+      "additionalProperties": false,
+      "description": "What became of a start that was taken back.",
+      "properties": {
+        "kept": {
+          "default": false,
+          "type": "boolean"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "Withdrawn",
+      "type": "object"
+    },
     "WorkspaceDetail": {
       "additionalProperties": false,
       "description": "What the workspace service asks about (ADR 0003's ``authorize``).",

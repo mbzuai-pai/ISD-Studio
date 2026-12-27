@@ -36,6 +36,7 @@ from isd_agent_bridge.wire import (
     MAX_REASON,
     MAX_TEXT,
     AgentErrorCode,
+    Withdrawn,
 )
 from isd_studio import agent_api, caller, changes_api, runtime, safeguards
 from isd_studio.policy import v1 as policy_v1
@@ -82,6 +83,10 @@ class Service:
         self.asked.append(("start", project.uri, ask.request_id, ask.preset))
         given = spec(self.folder).model_copy(update={"project": project})
         return await self.core.start(ask.provider, given, secrets(), run_id="run")
+
+    async def withdraw_start(self, project: ResourceRef, request_id: str) -> Withdrawn:
+        self.asked.append(("withdraw", project.uri, request_id))
+        return Withdrawn(session_id="s", kept=True)
 
     async def resume(
         self, project: ResourceRef, session_id: str, ask: Any
@@ -217,7 +222,7 @@ def test_every_route_of_the_router_has_a_row(lab: Lab) -> None:
         for route in agent_api.agent_router(lab.service, cast(Projects, None)).routes
         for method in route.methods  # type: ignore[attr-defined]
     }
-    assert routes == set(ROUTES) and len(ROUTES) == 16
+    assert routes == set(ROUTES) and len(ROUTES) == 17
     for route in ROUTES:
         expected = "agent.read" if route in READS else "agent.control"
         assert policy_v1.PROJECT_ROUTES[route] == expected, route
@@ -263,6 +268,10 @@ def test_what_starts_or_changes_a_runtime_is_the_service_s(lab: Lab) -> None:
         assert w.ask("GET", lab.sessions_of_project) == (200, [])
         assert w.ask("POST", f"{stored}/open")[0] == 200
         assert w.ask("POST", f"{stored}/resume", json={"request_id": "r2"})[0] == 200
+        taken = w.ask(
+            "POST", f"{lab.sessions_of_project}/withdraw", json={"request_id": "r4"}
+        )
+        assert taken == (200, {"session_id": "s", "kept": True})
         status, line = w.ask("POST", f"{stored}/name", json={"name": "Probe run"})
         assert (status, line["title"], line["named"]) == (200, "Probe run", True)
         assert w.ask("POST", f"{w.at}/fork", json={"request_id": "r3"})[0] == 200
@@ -274,6 +283,7 @@ def test_what_starts_or_changes_a_runtime_is_the_service_s(lab: Lab) -> None:
             ("listed", lab.uri),
             ("open", lab.uri, w.id),
             ("resume", lab.uri, w.id, "r2"),
+            ("withdraw", lab.uri, "r4"),
             ("rename", lab.uri, w.id, "Probe run"),
             ("fork", w.id, "r3"),
             ("configure", w.id, "read-only", "m"),

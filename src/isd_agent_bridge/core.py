@@ -222,6 +222,8 @@ class Listing(Protocol):
         self, project: ResourceRef, row: ListedSession, opening: str | None = None
     ) -> None: ...
     async def hold(self, project: ResourceRef, run_id: str, held: bool) -> None: ...
+    async def said(self, project: ResourceRef, session_id: str) -> bool: ...
+    async def remove(self, project: ResourceRef, session_id: str) -> None: ...
     async def settle(
         self, project: ResourceRef, held: Collection[str]
     ) -> Sequence[ListedSession]: ...
@@ -1733,6 +1735,54 @@ class Core:
         await s.reader
         await s.settle()
         s.closed = True
+
+    # ---- a session nothing was said in ------------------------------------------
+
+    async def close_unsaid(self, session_id: str) -> bool:
+        """Close a session in which nothing was ever said, to take it away. False where
+        something was, or is on its way, and then nothing is changed."""
+        s = self._sessions.get(session_id)
+        if s is None:
+            return True  # nothing is held of it
+        async with s.sending:  # a message on its way is waited for: it is being said
+            if await self._spoken(s):
+                return False
+            s.closing = True  # no message gets in from here on
+        await self.close(session_id)
+        return True
+
+    async def forget(self, session_id: str) -> bool:
+        """Take a session that is over, and in which nothing was ever said, out of its
+        project's list and out of this service. False where it stays: no session that
+        has a message is ever removed."""
+        s = self._sessions.get(session_id)
+        if s is None:
+            return True
+        if not s.over or await self._spoken(s):
+            return False
+        while s.lister is not None and not s.lister.done():
+            await s.noted()  # what is being written of its line is written
+        s.listing = None  # and nothing is written after it
+        if self._listing is not None:
+            await self._listing.remove(s.info.project, session_id)
+        del self._sessions[session_id]
+        return True
+
+    async def _spoken(self, s: _Session) -> bool:
+        """Has anything been said in this session? What is held here, the session's
+        record and its line in the list are asked, and any of them is enough."""
+        if s.opening is not None or s.held is not None or s.gone or s.turns or s.ended:
+            return True
+        # a runtime names what was said to it; a session that is only read shows the
+        # list's name, which may be one the person gave without ever speaking
+        if s.info.title is not None and not s.from_record:
+            return True
+        # a session that was opened again to be read has its messages in its record only
+        if any(_said(event.kind, event.data) for event in s.log.after(0)):
+            return True
+        if self._listing is None:
+            return False
+        return await self._listing.said(s.info.project, s.info.session_id)
 
     async def settle_listing(self, project: ResourceRef) -> list[str]:
         """Set right what a service that stopped left as running in a project's list

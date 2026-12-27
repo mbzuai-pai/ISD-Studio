@@ -122,6 +122,16 @@ class SessionIndex:
         rows = await self.sessions(project)
         return next((row for row in rows if row.session_id == session_id), None)
 
+    async def said(self, project: ResourceRef, session_id: str) -> bool:
+        """Whether the list's line of a session says that something was said in it."""
+        rows = await self.sessions(project)
+        return any(r.session_id == session_id and not r.unused for r in rows)
+
+    async def remove(self, project: ResourceRef, session_id: str) -> None:
+        """Take out of the list a session in which nothing was said; the line of one
+        that was said something stays."""
+        await asyncio.to_thread(self._remove, project, session_id)
+
     async def hold(self, project: ResourceRef, run_id: str, held: bool) -> None:
         """Say in the session's run whether Studio holds it open (ADR 0016, point 2)."""
         if held:
@@ -163,6 +173,14 @@ class SessionIndex:
         ]
         with self.runs.database(project) as db:
             db.execute(_PUT, (*values, opening))
+
+    def _remove(self, project: ResourceRef, session_id: str) -> None:
+        with self.runs.database(project) as db:
+            db.execute(
+                "DELETE FROM agent_sessions WHERE session_id = ? "
+                "AND opening IS NULL AND title IS NULL",
+                (session_id,),
+            )
 
     def _rename(self, project: ResourceRef, session_id: str, name: str) -> None:
         with self.runs.database(project) as db:

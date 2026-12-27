@@ -482,6 +482,7 @@ CLOSED = frozenset(
     {
         ("GET", "/agent/projects/{project}/sessions"),
         ("POST", "/agent/projects/{project}/sessions"),
+        ("POST", "/agent/projects/{project}/sessions/withdraw"),
         ("POST", "/agent/projects/{project}/sessions/{session_id}/name"),
         ("POST", "/agent/projects/{project}/sessions/{session_id}/resume"),
         ("POST", "/agent/projects/{project}/sessions/{session_id}/open"),

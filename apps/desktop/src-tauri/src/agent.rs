@@ -63,6 +63,7 @@ fn operation(
         "resume" => (Method::POST, format!("{}/{}/resume", project()?, id()?)),
         "open" => (Method::POST, format!("{}/{}/open", project()?, id()?)),
         "rename" => (Method::POST, format!("{}/{}/name", project()?, id()?)),
+        "withdraw_start" => (Method::POST, format!("{}/withdraw", project()?)),
         "session" => (Method::GET, session()?),
         "session_approvals" => (Method::GET, format!("{}/session-approvals", session()?)),
         "send" => (Method::POST, format!("{}/messages", session()?)),
@@ -152,6 +153,7 @@ mod tests {
             ("resume", Method::POST, format!("{project}/s1/resume")),
             ("open", Method::POST, format!("{project}/s1/open")),
             ("rename", Method::POST, format!("{project}/s1/name")),
+            ("withdraw_start", Method::POST, format!("{project}/withdraw")),
             ("session", Method::GET, session.to_string()),
             (
                 "session_approvals",

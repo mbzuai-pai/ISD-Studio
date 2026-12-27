@@ -59,6 +59,8 @@ from isd_agent_bridge.wire import (
     StartSession,
     StreamEnd,
     StreamReset,
+    Withdrawn,
+    WithdrawStart,
 )
 from isd_studio import changes_api, safeguards
 from isd_studio.workspace.feed import ChangeFeed
@@ -114,6 +116,9 @@ class Agents(Protocol):
         self, project: ResourceRef, session_id: str, name: str
     ) -> ListedSession: ...
     async def start(self, project: ResourceRef, ask: StartSession) -> SessionInfo: ...
+    async def withdraw_start(
+        self, project: ResourceRef, request_id: str
+    ) -> Withdrawn: ...
     async def resume(
         self, project: ResourceRef, session_id: str, ask: ResumeSession
     ) -> SessionInfo:
@@ -154,6 +159,10 @@ def agent_router(agents: Agents, projects: Projects) -> APIRouter:
     @router.post("/projects/{project}/sessions")
     async def start(where: At, ask: StartSession) -> SessionInfo:
         return await agents.start(where, ask)
+
+    @router.post("/projects/{project}/sessions/withdraw")
+    async def withdraw_start(where: At, ask: WithdrawStart) -> Withdrawn:
+        return await agents.withdraw_start(where, ask.request_id)
 
     @router.post("/projects/{project}/sessions/{session_id}/name")
     async def rename(where: At, session_id: str, ask: NameSession) -> ListedSession:
