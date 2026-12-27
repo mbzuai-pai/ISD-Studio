@@ -1363,6 +1363,61 @@ async def test_a_stream_that_ends_by_itself_is_a_failed_session(
 
 
 @scenario
+async def test_a_message_held_over_codex_is_sent_after_the_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeCodex(tmp_path)
+    core = Core({"codex": fake.adapter})
+    info = await core.start("codex", spec(tmp_path), secrets())
+    try:
+        stream = Listening(core.events(info.session_id))
+        fake.play({"ask": "command"}, {"say": "done"})
+        fake.play({"say": "and again"})
+        await core.send(info.session_id, message("go"))
+        request = (await stream.until("approval.requested")).data
+        later = message("then this", "m2")
+        assert await core.send(info.session_id, later, after_turn=True) is None
+        reply = ApprovalReply(approval_id=request["approval_id"], option="allow-once")
+        await core.reply(info.session_id, reply, actor=PERSON)
+        await stream.until("turn.ended", 2)
+        sent = [
+            (e.data["message_id"], e.data["how"]) for e in of(stream.seen, "input.sent")
+        ]
+        assert sent == [("m1", "new-turn"), ("m2", "new-turn")]
+        assert not of(stream.seen, "input.withdrawn")
+        await core.close(info.session_id)
+    finally:
+        cleanup(fake)
+
+
+@scenario
+async def test_a_stop_over_codex_gives_the_held_message_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeCodex(tmp_path)
+    core = Core({"codex": fake.adapter})
+    info = await core.start("codex", spec(tmp_path), secrets())
+    try:
+        stream = Listening(core.events(info.session_id))
+        fake.play({"ask": "command"}, {"say": "done"})
+        await core.send(info.session_id, message("go"))
+        asked = (await stream.until("approval.requested")).data["approval_id"]
+        later = message("then this", "m2")
+        assert await core.send(info.session_id, later, after_turn=True) is None
+        await core.interrupt(info.session_id)
+        back = await stream.until("input.withdrawn")
+        assert back.data["reason"] == "turn-interrupted"
+        await stream.until("turn.ended")
+        await settle()
+        assert len(of(stream.seen, "input.sent")) == 1
+        assert core.request(info.session_id, asked).state == "ended"
+        assert core.requests(info.session_id) == []
+        await core.close(info.session_id)
+    finally:
+        cleanup(fake)
+
+
+@scenario
 async def test_a_codex_turn_comes_through_the_core(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

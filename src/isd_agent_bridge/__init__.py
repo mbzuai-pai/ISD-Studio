@@ -33,7 +33,9 @@ Notes for whoever builds on this package:
 
 from isd_agent_bridge.errors import (
     AdapterError,
+    ApprovalRefusedError,
     ConversationGoneError,
+    MessageNotHeldError,
     UnknownApprovalError,
     UnknownSessionError,
 )
@@ -80,6 +82,7 @@ __all__ = [
     "AgentAdapter",
     "ApprovalKind",
     "ApprovalOption",
+    "ApprovalRefusedError",
     "ApprovalReply",
     "ApprovalRequest",
     "Attachment",
@@ -95,6 +98,7 @@ __all__ = [
     "Json",
     "LogStamp",
     "McpServer",
+    "MessageNotHeldError",
     "MintedToken",
     "ModelOption",
     "PreparedTurn",

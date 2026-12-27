@@ -1214,11 +1214,9 @@ class Core:
                 s.hold(_joined(s.held, turn))
                 return None
             if s.turns and (after_turn or takes == "none"):
+                s.hold(turn)
                 if s.presses - before:  # a Stop came: what waits for the turn goes back
-                    s.hold(turn)
                     s.withdraw("turn-interrupted")
-                else:
-                    s.hold(turn)
                 return None
             prepared = await self._render(turn)
             return await self._give(s, turn, prepared, before)
