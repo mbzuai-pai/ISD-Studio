@@ -494,7 +494,7 @@ SENTENCES: Final[dict[str, str]] = {
     "mark_lists_items": "A mark lists its items, without a shape. Nothing was changed.",
     "marks_full": (
         "Your other marks hold {count} items, and yours may hold {cap} in all. Replace "
-        "one of them with a smaller one, or ask the person to hide one. "
+        "some of them with smaller ones, or ask the person to hide some. "
         "Nothing was changed."
     ),
     "marks_full_shown": (

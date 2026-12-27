@@ -21,6 +21,9 @@ from isd_studio.probe_worker import (
     calibration_slope,
     metrics,
 )
+from isd_workspace_protocol import Actor
+
+LOCAL = Actor(kind="local")
 
 
 def test_regression_warning_names_partition_and_both_errors() -> None:
@@ -87,7 +90,7 @@ def test_calibration_slope_is_the_slope_of_targets_on_predictions() -> None:
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[int]:
     monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
-    created = workspace.create_project("Selection rules")["id"]
+    created = workspace.create_project("Selection rules", actor=LOCAL)["id"]
     assert isinstance(created, int)
     yield created
 
@@ -98,7 +101,10 @@ def _dataset(project: int) -> int:
         for i, p in enumerate(["train"] * 4 + ["validation"] * 2 + ["test"] * 2)
     )
     data = workspace.import_dataset(
-        project, filename="gc.csv", text="id,sequence,target,split\n" + rows
+        project,
+        filename="gc.csv",
+        text="id,sequence,target,split\n" + rows,
+        actor=LOCAL,
     )["id"]
     assert isinstance(data, int)
     return data

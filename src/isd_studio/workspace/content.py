@@ -4,8 +4,9 @@
 the same return values and the same errors, over ``Projects`` instead of ``workspace.sqlite3``:
 ``list_projects``, ``create_project``, ``project``, ``import_dataset``, ``records``,
 ``save_experiment``, ``artifact`` and ``dataset_source``. Each write is one transaction on
-the project's store that appends one revision, by the actor ``local``: version 1's routes
-carry the service secret, which is what ``local`` is (ADR 0003, section 3).
+the project's store that appends one revision, by the actor its caller names. A route takes
+that from the request's credential (ADR 0003, section 3): ``person`` for the desktop,
+``local`` for the CLI, SDK, MCP server and REST. A job of Studio's is ``studio``.
 
 **What differs from version 1.0, on purpose.**
 
@@ -32,7 +33,7 @@ import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, TypeVar
+from typing import Any, TypeVar
 
 from isd_studio.workspace.datafiles import (
     dataset_file,
@@ -58,15 +59,11 @@ from isd_studio.workspace.v1 import (
     open_input,
     parse_records,
 )
+from isd_workspace_protocol import Actor
 
-__all__ = ["LOCAL", "Content", "ProjectsFolderError"]
+__all__ = ["Content", "ProjectsFolderError"]
 
 log = logging.getLogger(__name__)
-
-LOCAL: Final = {"kind": "local"}
-"""Who version 1.0's writes are recorded as: the holder of the service secret."""
-_STUDIO: Final = {"kind": "studio"}
-"""The actor of a v1 route: the service secret, which is what ``local`` names."""
 
 _Found = TypeVar("_Found")
 
@@ -190,7 +187,7 @@ class Content:
             for number, name in self.projects.registry.listing()
         ]
 
-    def create_project(self, name: str) -> dict[str, object]:
+    def create_project(self, name: str, *, actor: Actor) -> dict[str, object]:
         if not name.strip():
             raise ValueError("A project name is required")
         name = name.strip()
@@ -207,7 +204,7 @@ class Content:
             if not isinstance(exc.__cause__, OSError):
                 raise
             raise ProjectsFolderError(name, parent, exc.__cause__) from exc.__cause__
-        with project.store.transaction(LOCAL, "projects.create") as tx:
+        with project.store.transaction(_written(actor), "projects.create") as tx:
             tx.changed(f"isd://{project.uuid}/", name, made=("label",))
         return {"id": project.project_id, "name": name}
 
@@ -256,6 +253,7 @@ class Content:
         self,
         project_id: int,
         *,
+        actor: Actor,
         path: Path | None = None,
         filename: str | None = None,
         text: str | None = None,
@@ -293,7 +291,7 @@ class Content:
         staged = stage_csv(project.folder / "data", records)
         published: Path | None = None
         try:
-            with project.store.transaction(LOCAL, "datasets.import") as tx:
+            with project.store.transaction(_written(actor), "datasets.import") as tx:
                 key = tx.db.execute(
                     "INSERT INTO datasets(name, source, version, file, created) "
                     "VALUES (?, ?, ?, '', ?)",
@@ -385,21 +383,21 @@ class Content:
         name: str,
         artifacts: Sequence[tuple[str, str, Path]],
         *,
-        from_job: bool = False,
+        actor: Actor,
     ) -> tuple[int, list[int]]:
         """Link an experiment and its (name, kind, local path) outputs in one transaction.
 
-        ``from_job`` says that a job of Studio's wrote the files in the same operation, and
-        only then does their content have a maker: Studio, under :data:`JOBS_FINISH`.
-        Otherwise the files existed before, so their details and label are the caller's and
-        their content stays unknown (ADR 0006, section 4): registering a person's file must
-        not make it the caller's to replace unasked. A job's names are not Studio's choice,
-        so who set its labels stays unknown, which counts as the person.
+        ``actor`` is who asked. ``studio`` says that a job of Studio's wrote the files in
+        the same operation, and only then does their content have a maker: Studio, under
+        :data:`JOBS_FINISH`. Otherwise the files existed before, so their details and label
+        are the caller's and their content stays unknown (ADR 0006, section 4): registering
+        a person's file must not make it the caller's to replace unasked. A job's names are
+        not Studio's choice, so who set its labels stays unknown, which counts as the person.
         """
-        actor, op = LOCAL, "experiments.create"
+        op = "experiments.create"
         made: tuple[Aspect, ...] = ("details", "label")
-        if from_job:
-            actor, op = _STUDIO, JOBS_FINISH
+        if actor.kind == "studio":
+            op = JOBS_FINISH
             made = ("content", "details")
         project = self._open(project_id, unknown=_no_dataset(project_id, dataset_id))
         self._writable(project)
@@ -408,7 +406,7 @@ class Content:
         # only if it changed in between.
         data_dir = self.projects.data_dir
         prepared = [_prepare(project, given, data_dir) for _, _, given in artifacts]
-        with project.store.transaction(actor, op) as tx:
+        with project.store.transaction(_written(actor), op) as tx:
             _require_dataset(tx.db, project_id, dataset_id)
             now = timestamp()
             key = tx.db.execute(
@@ -469,6 +467,11 @@ class Content:
 
 
 # Helpers -----------------------------------------------------------------------------
+
+
+def _written(actor: Actor) -> dict[str, Any]:
+    """``actor`` as the store takes it."""
+    return actor.model_dump(exclude_none=True)
 
 
 def _collected(rows: Any, source: str) -> list[Record]:

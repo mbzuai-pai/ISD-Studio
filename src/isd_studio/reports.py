@@ -21,6 +21,7 @@ from isd_studio.core.provider import JsonValue
 from isd_studio.jobs import JobContext, Jobs
 from isd_studio.paths import data_directory
 from isd_studio.probe_worker import metrics
+from isd_workspace_protocol import Actor
 from isd_workspace_protocol import jobs as job_models
 
 # Job parameters and their parts, under the names they have had here.
@@ -1072,6 +1073,7 @@ def compare_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
             cs[0]["dataset"]["id"],
             request.name,
             [(path.name, FILES[k][2], path) for k, path in paths.items()],
+            actor=Actor(kind="studio"),
         )
     except BaseException:
         shutil.rmtree(dest)

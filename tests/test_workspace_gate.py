@@ -179,9 +179,11 @@ def no_hazard(folder: Path) -> list[Hazard]:
 def project(private_data_directory: Path) -> Iterator[Project]:
     """A project with one dataset."""
     content = Content(Projects(private_data_directory, port=4100, detector=no_hazard))
-    number = content.create_project("Lab")["id"]
+    number = content.create_project("Lab", actor=LOCAL)["id"]
     assert isinstance(number, int)
-    content.import_dataset(number, filename="a.csv", text="id,sequence\nr1,ACGU\n")
+    content.import_dataset(
+        number, filename="a.csv", text="id,sequence\nr1,ACGU\n", actor=LOCAL
+    )
     yield content.projects.get(number)
     content.close()
 
@@ -438,9 +440,11 @@ def test_an_approved_change_is_still_marked_after_a_restart(
         return Content(Projects(private_data_directory, port=4100, detector=no_hazard))
 
     first = opened()
-    number = first.create_project("Lab")["id"]
+    number = first.create_project("Lab", actor=LOCAL)["id"]
     assert isinstance(number, int)
-    first.import_dataset(number, filename="a.csv", text="id,sequence\nr1,ACGU\n")
+    first.import_dataset(
+        number, filename="a.csv", text="id,sequence\nr1,ACGU\n", actor=LOCAL
+    )
     project = first.projects.get(number)
     commands = Commands(gate.policy_gate(Settings(project.uuid)), OPERATIONS)
     assert label(commands, project, PERSON, "Main").result.status == "applied"
