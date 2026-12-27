@@ -24,6 +24,7 @@ from agent_bridge_process_support import scenario, wait_until
 
 from isd_agent_bridge import ApprovalReply, BridgeEvent
 from isd_agent_bridge.codex import events as mapping
+from isd_agent_bridge.codex import session as codex_session
 
 RECORDINGS = Path(__file__).parent / "fixtures" / "agent" / "codex"
 REPLAY = Path(__file__).with_name("agent_bridge_replay_codex.py")
@@ -275,8 +276,11 @@ async def test_every_message_of_a_recording_becomes_an_event_that_keeps_it(
 )
 @scenario
 async def test_the_answers_the_adapter_sends_are_the_ones_the_recording_holds(
-    tmp_path: Path, name: str
+    tmp_path: Path, name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # After a cancel the adapter gives the turn a moment to end by itself and then sends
+    # turn/interrupt as well. A slow machine plays the recorded end later than that.
+    monkeypatch.setattr(codex_session, "CANCEL_SETTLE", 10.0)
     driver = Driver(tmp_path, name)
     try:
         await driver.run()

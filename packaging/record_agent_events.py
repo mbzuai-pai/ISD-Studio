@@ -10,11 +10,13 @@ or ``claude`` is started. It writes one file per scenario into
 them (``GET /agent/sessions/{id}/events``), deltas included. It needs the development
 dependencies, and macOS or Linux.
 
-So that the same code gives the same bytes: the times count from 2026-01-01T00:00:00Z,
-one second for each event; the IDs are numbered in the order in which they appear; the
-project folder reads ``/project`` and the data folder ``/data``; ``raw`` is empty, since
-the window does not read it. ``tests/test_agent_recorded_events.py`` records again and
-compares.
+So that the same code gives the same bytes: the times count from
+2026-01-01T00:00:00.123456Z, one second for each event, written as the service writes a
+time; the IDs are numbered in the order in which they appear; the project folder reads
+``/project`` and the data folder ``/data``; ``raw`` is empty, since the window does not
+read it. Where the order of two events would depend on how fast the machine is, the
+stand-in waits until the recorder has seen the one that comes first (``STAND_IN``).
+``tests/test_agent_recorded_events.py`` records again and compares.
 """
 
 import argparse
@@ -54,37 +56,93 @@ from isd_workspace_protocol import Actor, ResourceRef
 OUT = ROOT / "apps/desktop/tests/fixtures/agent-events"
 
 PERSON = Actor(kind="person")
-START = datetime(2026, 1, 1, tzinfo=UTC)
-QUIET = 0.3
-"""Seconds without a new action before the next one, and before a scenario ends: what
-the runtime still has to say has arrived by then."""
+# with microseconds that are not zero: a time without any is written shorter
+START = datetime(2026, 1, 1, microsecond=123456, tzinfo=UTC)
 TIMEOUT = 30.0
+"""Seconds that a wait of the recorder's, or of the stand-in's, may take."""
+LAST = 0.1
+"""Seconds before a scenario's events are taken. No order depends on it: it lets an
+event show that a change of the bridge added after the last one that is waited for."""
+# longer than any wait above, so that no turn and no exit is cut short by them on a slow
+# machine, which would change ``forced_shutdown``; and no longer, for a recording that
+# fails ends only after them
+GRACES: dict[str, Any] = {"interrupt_grace": 60.0, "exit_grace": 60.0}
 
-# The stand-in as it is, but slower in two places, so that the order of the events is the
-# same in every recording. It acts on an answer, and reports a turn's start, after a
-# pause. Without one, on a busy machine, what follows can reach the bridge before the
-# thread that wrote to the runtime has said so: "approval.resolved" then comes after
-# the end of its turn, or "input.sent" after "turn.started".
-UNHURRIED = f"""\
+# The stand-in as it is, but it waits for a sign of the recorder's, a file in the
+# scenario's folder, before it goes on:
+#
+# * it reports a turn's start and what follows once the message is recorded as sent,
+#   so "input.sent" comes before "turn.started";
+# * it acts on an answer once the request is recorded as resolved, so "approval.resolved"
+#   comes before what the answer leads to;
+# * a step ``{"wait": <kind>}`` holds its turn until an event of that kind has come;
+# * a command that asked for a connection ends once the answer to that has been acted on.
+#
+# A sign that does not come in time ends the recording with an error.
+STAND_IN = """\
 import asyncio, sys
-sys.path.insert(0, {str(FAKE_CODEX.parent)!r})
-import {FAKE_CODEX.stem} as fake
+from pathlib import Path
 
-handle, play = fake.Server.handle, fake.Server.play
+sys.path.insert(0, {tests!r})
+import {fake} as fake
+
+SIGNS = Path({signs!r})
+Server = fake.Server
+handle, play, step = Server.handle, Server.play, Server.step
+ask_network, wait_for = Server.ask_network, Server.wait_for
+# those that a process before this one had: the recorder counts all of a scenario's
+answers = len(list(SIGNS.glob("approval.resolved-*")))
+connection = None  # set once a request for one has been answered
 
 
-async def handle_later(self, message):
+async def sign(name):
+    try:
+        async with asyncio.timeout({timeout!r}):
+            while not (SIGNS / name).exists():
+                await asyncio.sleep(0.005)
+    except TimeoutError:
+        (SIGNS / "fault").write_text(name)
+        raise
+
+
+async def handle_after(self, message):
+    global answers
     if "method" not in message:  # an answer to a request of the runtime's
-        await asyncio.sleep(0.2)
+        answers += 1
+        await sign(f"approval.resolved-{{answers}}")
     await handle(self, message)
 
 
-async def play_later(self, turn_id, steps):
-    await asyncio.sleep(0.2)
+async def play_after(self, turn_id, steps):
+    await sign(f"input.sent-{{turn_id}}")
     await play(self, turn_id, steps)
 
 
-fake.Server.handle, fake.Server.play = handle_later, play_later
+async def step_or_wait(self, turn_id, one):
+    if "wait" in one:
+        return await sign(one["wait"])
+    return await step(self, turn_id, one)
+
+
+async def ask_network_and_say(self, turn_id, item_id):
+    global connection
+    connection = asyncio.Event()
+    await ask_network(self, turn_id, item_id)
+    connection.set()
+
+
+async def wait_for_answer(self, child, survives_interrupt):
+    if connection is None:
+        return await wait_for(self, child, survives_interrupt)
+    async with asyncio.timeout({timeout!r}):
+        await connection.wait()
+    child.kill()
+    child.wait()
+    child.returncode = 0  # it did what it was for
+
+
+Server.handle, Server.play, Server.step = handle_after, play_after, step_or_wait
+Server.ask_network, Server.wait_for = ask_network_and_say, wait_for_answer
 fake.main()
 """
 
@@ -96,9 +154,18 @@ class Window:
         self.project = folder / "project"
         self.data = folder / "data"
         self.project.mkdir(parents=True)
-        self.script = folder / "unhurried_codex.py"
-        self.script.write_text(UNHURRIED, encoding="utf-8")
-        self.fake = FakeCodex(folder, script=self.script)
+        self.signs = folder / "signs"
+        self.signs.mkdir()
+        self.script = folder / "stand_in_codex.py"
+        stand_in = STAND_IN.format(
+            tests=str(FAKE_CODEX.parent),
+            fake=FAKE_CODEX.stem,
+            signs=str(self.signs),
+            timeout=TIMEOUT,
+        )
+        self.script.write_text(stand_in, encoding="utf-8")
+        self.fake = FakeCodex(folder, script=self.script, **GRACES)
+        self.resolved = 0
         self.core = Core({"codex": self.fake.adapter})
         self.id = ""
         self.seen: list[BridgeEvent] = []
@@ -118,8 +185,21 @@ class Window:
         async def read() -> None:
             async for event in stream:
                 self.seen.append(event)
+                self.sign(event)
 
         self.watching.append(asyncio.create_task(read()))
+
+    def sign(self, event: BridgeEvent) -> None:
+        """Tell the stand-in that ``event`` has come."""
+        name: str = event.kind
+        if event.kind == "input.sent":
+            name = f"{name}-{event.turn_id}"
+        elif event.kind == "approval.resolved":
+            if event.data.get("reason") == "service-restarted":
+                return  # nobody answered it: the process that asked has gone
+            self.resolved += 1
+            name = f"{name}-{self.resolved}"
+        (self.signs / name).touch()
 
     def of(self, kind: str) -> list[BridgeEvent]:
         return [event for event in self.seen if event.kind == kind]
@@ -131,13 +211,18 @@ class Window:
                 await asyncio.sleep(0.005)
         return self.of(kind)[count - 1]
 
+    async def state(self, state: str) -> None:
+        """Until ``state`` is the session's last reported state."""
+        async with asyncio.timeout(TIMEOUT):
+            while not (told := self.of("session.state")) or (
+                told[-1].data["state"] != state
+            ):
+                await asyncio.sleep(0.005)
+
     async def idle(self, turns: int = 1) -> None:
         """Until ``turns`` turns have ended and the session waits for the person."""
         await self.until("turn.ended", turns)
-        async with asyncio.timeout(TIMEOUT):
-            while self.of("session.state")[-1].data["state"] != "idle":
-                await asyncio.sleep(0.005)
-        await asyncio.sleep(QUIET)
+        await self.state("idle")
 
     async def send(
         self, text: str, number: int = 1, *, after_turn: bool = False
@@ -148,7 +233,7 @@ class Window:
     async def answer(self, option: str, count: int = 1, **more: Any) -> None:
         """Answer the ``count``-th request, after what came with it has arrived."""
         request = await self.until("approval.requested", count)
-        await asyncio.sleep(QUIET)
+        await self.state("awaiting-approval")
         reply = ApprovalReply(
             approval_id=request.data["approval_id"], option=option, **more
         )
@@ -277,7 +362,6 @@ async def turn_stopped(window: Window) -> None:
     await window.until("command.started")
     (native,) = window.fake.adapter._sessions
     await command_recorded(window.fake, window.fake.adapter, native)
-    await asyncio.sleep(QUIET)
     await window.core.interrupt(window.id)
     await window.idle()
 
@@ -307,8 +391,8 @@ async def file_change(window: Window) -> None:
     "A running command asks to run again with access to a host, and is allowed.",
 )
 async def network_request(window: Window) -> None:
-    # long enough that the answer comes while the command still runs
-    window.fake.play({"command": True, "seconds": 3, "asks_network": True})
+    # it ends once the answer has been acted on (``STAND_IN``), long before its time
+    window.fake.play({"command": True, "seconds": 60, "asks_network": True})
     await window.send("Download the reference.")
     await window.answer("allow-once")
     await window.until("command.ended")
@@ -368,7 +452,7 @@ async def hold_a_message(window: Window, *steps: dict[str, Any]) -> None:
     "A message is held while a turn runs and sent after it completes.",
 )
 async def held_and_sent(window: Window) -> None:
-    window.fake.play({"pause": 1.0}, {"say": "Read."})
+    window.fake.play({"wait": "input.held"}, {"say": "Read."})
     window.fake.play({"say": "Plotted."})
     await window.send("Read the data.")
     await window.until("turn.started")
@@ -378,7 +462,7 @@ async def held_and_sent(window: Window) -> None:
 
 @scenario("message-held-withdrawn", "The person takes a held message back.")
 async def held_withdrawn(window: Window) -> None:
-    await hold_a_message(window, {"pause": 1.0}, {"say": "Read."})
+    await hold_a_message(window, {"wait": "input.withdrawn"}, {"say": "Read."})
     await window.until("input.held")
     await window.core.withdraw(window.id, "message-2", actor=PERSON)
     await window.idle()
@@ -391,7 +475,6 @@ async def held_withdrawn(window: Window) -> None:
 async def held_returned(window: Window) -> None:
     await hold_a_message(window, {"hang": True})
     await window.until("input.held")
-    await asyncio.sleep(QUIET)
     await window.core.interrupt(window.id)
     await window.idle()
 
@@ -433,7 +516,7 @@ async def service_restart(window: Window) -> None:
     window.fake.play(command_line(window))
     await window.send("Make one.txt.")
     await window.until("approval.requested")
-    await asyncio.sleep(QUIET)
+    await window.state("awaiting-approval")
     native = window.core.info(window.id).native_id
     # as the tests stop a service without a word: nothing is closed, nothing more read
     before = window.core._sessions[window.id]
@@ -449,6 +532,7 @@ async def service_restart(window: Window) -> None:
         executable=Path(sys.executable),
         launch_prefix=(str(window.script),),
         temp_root=window.project.parent / "tmp",
+        **GRACES,
     )
     window.core = Core({"codex": again}, logs=logs)
     await window.core.resume(
@@ -462,7 +546,7 @@ async def service_restart(window: Window) -> None:
     )
     window.watch(after=window.seen[-1].seq)
     await window.until("turn.ended")
-    await asyncio.sleep(QUIET)
+    await window.until("notice", 2)  # the last that a resume tells
 
 
 # ---- recording -----------------------------------------------------------------------
@@ -523,8 +607,8 @@ def _stable(window: Window) -> list[dict[str, Any]]:
     stable = _Stable(window, {e.turn_id for e in window.seen if e.turn_id})
     events = []
     for number, event in enumerate(window.seen):
-        sent = json.loads(event.model_dump_json())
-        sent["at"] = (START + timedelta(seconds=number)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        timed = event.model_copy(update={"at": START + timedelta(seconds=number)})
+        sent = json.loads(timed.model_dump_json())  # as the stream writes it
         sent["raw"] = []
         if event.kind == "approval.requested":
             sent["data"]["raw"] = {}
@@ -554,6 +638,9 @@ async def _record(name: str, folder: Path) -> str:
         if play is not service_restart:  # which starts its session with a log on disk
             await window.start()
         await play(window)
+        await asyncio.sleep(LAST)
+        if (fault := window.signs / "fault").exists():
+            raise RuntimeError(f"{name}: the stand-in waited for {fault.read_text()}")
         events = _stable(window)
     finally:
         await window.end()
@@ -573,13 +660,8 @@ async def record() -> AsyncIterator[tuple[str, str]]:
 
 async def write(out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    written = set()
     async for name, text in record():
         (out / f"{name}.json").write_bytes(text.encode())
-        written.add(f"{name}.json")
-    for old in out.glob("*.json"):
-        if old.name not in written:
-            old.unlink()
 
 
 def main() -> None:

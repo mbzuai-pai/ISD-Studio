@@ -1427,6 +1427,61 @@ test("the summary counts what was denied by what it was, and says of what may ha
 	]);
 });
 
+test("a question is left out of the count only where its command has a row and no answer is lost by it", () => {
+	const again = asks("p2", "c1", { about: "rerun", command: null });
+	const counted = (...told: Told[]) =>
+		summary(shown(...begin, runs("c1", "curl x"), ...told, ends())).find(
+			(one) => /command|request/.test(one) && !one.startsWith("What"),
+		);
+	// A denial counts, though the command went on: also one of which nobody knows whether it arrived.
+	expect(counted(asks("p1", "c1"), ...denied("p1"), ran("c1"))).toBe(
+		"Ran 1 command; 1 denied",
+	);
+	expect(
+		counted(
+			asks("p1", "c1"),
+			answers("p1", "deny"),
+			over("p1", "withdrawn"),
+			ran("c1"),
+		),
+	).toBe("Ran 1 command; 1 denied");
+	// A yes of which that is not known is told by what came of it.
+	expect(
+		counted(
+			asks("p1", "c1"),
+			answers("p1", "allow-once"),
+			over("p1", "withdrawn"),
+			ran("c1"),
+		),
+	).toBe("Ran 1 command");
+	// One that was allowed to run again goes on after its turn as any other does.
+	expect(counted(again, ...once("p2"))).toBe("1 command left running");
+});
+
+test("a yes after a denial that did not arrive says what that denial ended", () => {
+	const turn = shown(
+		...begin,
+		runs("c1", "pip install"),
+		asks("p1", "c1"),
+		answers("p1", "deny"),
+		[
+			"notice",
+			{
+				code: "approval-revoked",
+				session_approval_id: "k1",
+				approval_id: "p1",
+			},
+		],
+		["notice", { code: "approval-not-given", approval_id: "p1" }],
+		...once("p1"),
+		ran("c1"),
+		ends(),
+	);
+	expect(read(turn)[0]).toBe(
+		"You allowed this once: pip install | Your denial before this did not reach the agent, but it revoked your approval for the session.",
+	);
+});
+
 test("two requests that waited at once waited once", () => {
 	const turn = shown(
 		...begin,
