@@ -315,7 +315,9 @@ class RequestDetail(BridgeModel):
 
     # The signs in the rest of ``detail`` that the agent wrote, looked for before Studio
     # removed anything: every other sign there is one that Studio put there. ``at`` is
-    # within ``detail``. None, or left out: not known, as in a record from before this.
+    # within ``detail``. None, or left out: not known, as in a record from before this,
+    # or where hiding made one name of two. The request's ``title`` is not looked at:
+    # whose the signs in it are is not known.
     agent_signs: list[AgentSigns] | None = None
 
 

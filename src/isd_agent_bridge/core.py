@@ -2014,7 +2014,7 @@ class Core:
         if turn_id is None and len(s.turns) == 1:
             turn_id = next(iter(s.turns))
         detail = request.detail
-        if "agent_signs" not in detail:  # nothing has been removed from it yet
+        if detail.get("agent_signs") is None:  # nothing has been removed from it yet
             detail = {**detail, "agent_signs": written_signs(detail)}
         asked = request.model_copy(
             update={"session_id": session_id, "turn_id": turn_id, "detail": detail}

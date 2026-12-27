@@ -141,16 +141,10 @@ class LogScrubber(Redactor):
             found = sorted(spellings, key=len, reverse=True)
             self._account = re.compile("|".join(map(re.escape, found)), re.IGNORECASE)
 
-    def __call__(self, value: Any) -> Any:
-        if not isinstance(value, dict):
-            return super().__call__(value)
-        scrubbed: dict[Any, Any] = {}
-        for key, item in value.items():
-            name = self.text(key) if isinstance(key, str) else key
-            while name in scrubbed:  # two spellings of one folder: keep both entries
-                name = f"{name} (again)"
-            scrubbed[name] = self(item)
-        return scrubbed
+    def _second(self, name: Any, taken: dict[Any, Any]) -> Any:
+        while name in taken:  # two spellings of one folder: keep both entries
+            name = f"{name} (again)"
+        return name
 
     def text(self, value: str) -> str:
         value = super().text(value)
