@@ -568,16 +568,11 @@ export function useLiveSession({
 					"your answer reached the agent",
 				);
 				setNotArrived((all) => ({ ...all, [request.id]: line }));
-				// Its card says it. Whoever has turned to another request is told where they are.
-				if (lookedAt.current !== request.id) {
-					const text = `An answer that you gave before counts for nothing yet. ${line}`;
-					setTrouble({
-						text,
-						at: request.id,
-						until: (now) => !isWaiting(now),
-					});
-					say(text);
-				}
+				// Its card shows it. Whoever has turned to another request is told where they are.
+				if (lookedAt.current === request.id) return say(line);
+				const text = `An answer that you gave before counts for nothing yet. ${line}`;
+				setTrouble({ text, at: request.id, until: (now) => !isWaiting(now) });
+				say(text);
 			}
 		} finally {
 			underWay.current.delete(request.id);

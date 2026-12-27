@@ -455,14 +455,12 @@ function Card({
 		: on
 			? doing(on)
 			: scope;
-	const refusal = slow
+	/** What became of a press here. That an answer did not arrive is the host's to announce: the card can have been gone meanwhile. */
+	const pressSays = slow
 		? "Your answer is on its way."
-		: refused
-			? refusedWords(refused, subjectName)
-			: // What an answer does is said again to whoever points at one.
-				on && read === failed
-				? undefined
-				: failed;
+		: refused && refusedWords(refused, subjectName);
+	// What an answer does is said again to whoever points at one.
+	const refusal = pressSays ?? (on && read === failed ? undefined : failed);
 	const asked =
 		subject ??
 		changes
@@ -850,7 +848,9 @@ function Card({
 					)}
 				</div>
 				<p role="status" className="sr-only">
-					{refusal && <span key={slow ? "slow" : refused?.n}>{refusal}</span>}
+					{pressSays && (
+						<span key={slow ? "slow" : refused?.n}>{pressSays}</span>
+					)}
 				</p>
 			</div>
 		</section>

@@ -124,6 +124,8 @@ test.describe("a request", () => {
 		await expect(words).toHaveText(
 			"Your answer did not reach the agent: The runtime is busy.",
 		);
+		// The card says it, and nothing else says it again.
+		await expect(composer(page)).not.toContainText("The runtime is busy.");
 		// It fits, and is no stop for the keyboard.
 		await expect(words.locator("[tabindex]")).toHaveCount(0);
 		// It stays, and nothing else comes under the pointer.
@@ -175,7 +177,7 @@ test.describe("a request", () => {
 			)
 			.toBeLessThanOrEqual(1);
 		// It is read out whole.
-		await expect(card(page).getByRole("status").last()).toContainText(
+		await expect(page.locator("[data-slot=announcer]")).toContainText(
 			"with something else. The runtime is busy with something else.",
 		);
 	});

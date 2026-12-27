@@ -174,6 +174,7 @@ test.describe("an answer that fails", () => {
 		const once = card(page).getByRole("button", { name: "Allow once" });
 		await expect(once).not.toHaveAttribute("aria-disabled");
 		await does(page, (service) => service.takesNoAnswer(600));
+		const heard = await hears(page);
 		await once.focus();
 		await page.keyboard.press("Enter");
 		await expect(card(page)).toHaveCount(0);
@@ -181,6 +182,10 @@ test.describe("an answer that fails", () => {
 		expect(await focusIn(page)).toBe("request-card");
 		await page.waitForTimeout(1500);
 		await expect(card(page)).toContainText(REFUSED);
+		// It is no new request.
+		const all = (await heard()).join();
+		expect(all).toContain("did not reach the agent");
+		expect(all).not.toContain("asks to run");
 	});
 });
 
@@ -462,6 +467,7 @@ test.describe("a held message", () => {
 			service.tells(false);
 			service.end();
 		});
+		const heard = await hears(page);
 		await held(page).getByRole("button", { name: "Edit" }).click();
 		await page.waitForTimeout(300);
 		await does(page, (service) => service.tells(true));
@@ -469,7 +475,53 @@ test.describe("a held message", () => {
 		await expect(held(page)).toHaveCount(0);
 		await page.waitForTimeout(1600);
 		await expect(composer(page)).not.toContainText("still held");
+		expect((await heard()).join()).not.toMatch(/still held/i);
 		await expect(field(page)).toHaveText("First after");
+	});
+
+	test("comes once where that is told before the reply is here", async ({
+		page,
+	}) => {
+		await hold(page);
+		await does(page, (service) => {
+			const { withdrawMessage } = service.routes;
+			Object.assign(service.routes, {
+				withdrawMessage: async (session: string, message: string) => {
+					const reply = await withdrawMessage(session, message);
+					await new Promise((go) => setTimeout(go, 800));
+					return reply;
+				},
+			});
+		});
+		await held(page).getByRole("button", { name: "Edit" }).click();
+		await expect(field(page)).toHaveText("First after");
+		await field(page).fill("Something else");
+		await page.waitForTimeout(1000);
+		await expect(field(page)).toHaveText("Something else");
+	});
+
+	test("that could not be taken back does not come later, when another window takes it back", async ({
+		page,
+	}) => {
+		await hold(page);
+		await does(page, (service) =>
+			service.breaks("withdrawMessage", {
+				status: 409,
+				code: "refused",
+				detail: "Not now.",
+				record: null,
+			}),
+		);
+		await held(page).getByRole("button", { name: "Edit" }).click();
+		await expect(composer(page)).toContainText("Still held: Not now.");
+		await does(page, (service) => {
+			const held = service.events.find(({ kind }) => kind === "input.held");
+			const { message_id } = (held?.data ?? {}) as { message_id: string };
+			void service.routes.withdrawMessage("session-1", message_id);
+		});
+		await expect(held(page)).toHaveCount(0);
+		await page.waitForTimeout(300);
+		await expect(field(page)).toHaveText("");
 	});
 
 	test("whose words were back in the box and are gone from it comes back when the turn ends", async ({
@@ -579,6 +631,80 @@ test("a service that has gone is noticed with the first thing asked of it, and t
 	await expect(turns(page)).toHaveCount(2);
 });
 
+test.describe("a service that has gone is noticed too", () => {
+	const lost = (page: Page) =>
+		composer(page).getByText("What you see may be out of date");
+
+	test("with a choice of limits", async ({ page }) => {
+		await open(page);
+		await does(page, (service) => service.isThere(false));
+		await limits(page).click();
+		await page.getByRole("menuitemradio", { name: /^Read only/ }).click();
+		await expect(lost(page)).toBeVisible({ timeout: 9000 });
+	});
+
+	test("with an answer", async ({ page }) => {
+		await open(page);
+		await say(page, "Run touch one.txt");
+		await expect(card(page)).toBeVisible();
+		await does(page, (service) => service.isThere(false));
+		await answer(page, "Allow once");
+		await expect(lost(page)).toBeVisible({ timeout: 9000 });
+	});
+});
+
+test("that nobody is told anything is said once, and again to whoever tries it again", async ({
+	page,
+}) => {
+	test.setTimeout(40_000);
+	await open(page);
+	await say(page, "Work");
+	const live = turns(page).locator("[data-slot=live-line]");
+	await expect(live).toContainText("Running: sleep 60");
+	const heard = await hears(page);
+	const times = async () =>
+		(await heard()).filter((words) => words.includes("out of date")).length;
+	await does(page, (service) => {
+		for (let i = 0; i < 3; i++)
+			service.breaks("followSession", {
+				status: null,
+				code: null,
+				detail: "The service cannot be reached.",
+				record: null,
+			});
+		service.disconnect();
+	});
+	await expect.poll(times).toBe(1);
+	const follows = () =>
+		page.evaluate(
+			() =>
+				window.shellDev?.service.asked.filter(
+					({ route }) => route === "followSession",
+				).length,
+		);
+	const before = (await follows()) ?? 0;
+	// It is tried again by itself, and that is no news.
+	await expect.poll(follows, { timeout: 9000 }).toBe(before + 1);
+	await page.waitForTimeout(500);
+	expect(await times()).toBe(1);
+	await composer(page).getByRole("button", { name: "Try again" }).click();
+	await expect.poll(times).toBe(2);
+	// Until something has been told, no clock goes on for what may be over.
+	await does(page, (service) => {
+		service.late = 1500;
+		service.delay = 1500;
+	});
+	await composer(page).getByRole("button", { name: "Try again" }).click();
+	await expect.poll(times).toBe(3);
+	await composer(page).getByRole("button", { name: "Try again" }).click();
+	await page.waitForTimeout(700);
+	await expect(live).toHaveText("Last known: Running: sleep 60");
+	await expect(live).toContainText(/^Running: sleep 60· \d:\d\d$/, {
+		timeout: 9000,
+	});
+	expect(await times()).toBe(3);
+});
+
 test("a connection that was lost comes back by itself, and until then nothing goes on for show", async ({
 	page,
 }) => {
@@ -627,6 +753,25 @@ test.describe("a stop", () => {
 		expect(
 			(await asked(page)).filter(({ route }) => route === "interruptSession"),
 		).toHaveLength(1);
+	});
+
+	test("whose reply was lost is not in doubt where it is told of a moment later", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Work");
+		await expect(turns(page)).toHaveCount(1);
+		const heard = await hears(page);
+		await does(page, (service) => {
+			service.tells(false);
+			service.breaks("interruptSession", undefined, true);
+		});
+		await panel(page).getByRole("button", { name: "Stop" }).click();
+		await page.waitForTimeout(400);
+		await expect(composer(page)).not.toContainText("does not know");
+		await does(page, (service) => service.tells(true));
+		await expect(turns(page)).toContainText("Stopped by you");
+		expect((await heard()).join()).not.toContain("does not know");
 	});
 
 	test("that the end of the turn was quicker than says nothing of what is being written", async ({
