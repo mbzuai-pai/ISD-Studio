@@ -14,6 +14,7 @@ from isd_agent_bridge.interface import (
     BridgeModel,
     Capabilities,
     Json,
+    RuntimeStatus,
     SessionInfo,
     UserTurn,
 )
@@ -148,6 +149,45 @@ class SessionView(BridgeModel):
             "number and still waited for the disk counts as news: for a moment this "
             "number may be low, and it is never high."
         ),
+    )
+
+
+class ProviderAuth(BridgeModel):
+    """:class:`~isd_agent_bridge.interface.AuthStatus` without the runtime's answer."""
+
+    state: Literal["signed-in", "signed-out", "unknown"]
+    method: str | None
+    subscription: bool | None
+    plan: str | None
+    sign_in_pending: str | None
+    error: str | None
+    how_to_sign_in: str | None
+
+
+class ProviderModel(BridgeModel):
+    """A model that a session can be started with."""
+
+    id: str
+    label: str
+    default: bool
+    reasoning_efforts: list[str]
+
+
+class ProviderOffer(BridgeModel):
+    """What one runtime offers before there is a session of it. A part that cannot be had
+    is None, and ``problems`` says why, under the part's name."""
+
+    provider: str
+    status: RuntimeStatus | None
+    auth: ProviderAuth | None
+    capabilities: Capabilities | None
+    models: list[ProviderModel] | None
+    problems: dict[str, str]
+    tested_version: str | None = Field(
+        description=(
+            "The version of the runtime to install: the newest that Studio was tested "
+            "with. None where Studio holds it to no range."
+        )
     )
 
 

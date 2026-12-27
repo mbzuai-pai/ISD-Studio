@@ -53,6 +53,12 @@ Codex facts come from two places: the documentation, which describes the current
 | `configure` | The next `turn/start` carries `model`, `effort`, `approvalPolicy` and `sandboxPolicy`. `turn/start` takes no `config`, so a change of `network` between turns is applied by resuming the thread in a new process with the new `web_search` in its `config` (not tested within a session). | A restart between turns with `--resume` and the new flags. |
 | `call` | Features named in `capabilities.features`, for example `review/start` and `thread/compact/start`. | Provider features that A03 finds usable in `-p`. |
 
+### Before there is a session
+
+`GET /agent/providers` tells the window what it can offer: for each runtime its status, the account without the runtime's own answer, its capabilities and its models. It starts no session and no sign-in. Each part is asked for by itself, and one that cannot be had is null, with the reason in `problems`. `tested_version` is the version to install, for a runtime that Studio holds to a tested range.
+
+For Codex, `discover` runs `codex --version`, and a login shell where `codex` is not on `PATH`; the account and the models are each asked of a short-lived `app-server` with no thread. Codex keeps its own state in its home, so such a process may write there; Studio writes nothing. Those two answers are kept for 60 seconds, or asked again with `?fresh=true`; a part is waited for at most 20 seconds.
+
 ## Approval requests and replies
 
 In every adapter an item's start comes before the request that asks about it: a command's `command.started` goes out before the `approval.requested` for it, with the same `item_id`, so a panel has the item to show the request on. A request need not be about an item: the ID of a network proxy's prompt is no item's.
@@ -222,7 +228,7 @@ A04 ran the real `codex app-server` 0.160.1 on macOS in an isolated, signed-out 
 | Presets, in the sandbox | `project` as the adapter sends it (`workspaceWrite` with the session's temporary folder as a writable root, `excludeTmpdirEnvVar` and `excludeSlashTmp` true, and `TMPDIR` of the app-server set to that folder): writes into the project and the session's temporary folder ran, writes into the system's temporary folder and to a folder outside the project were refused with no request, as `command/exec` and as a command of a real turn. `full` wrote to all four places, `read-only` to none. |
 | Preset and network change | The sandbox policy rides on `turn/start` and took effect each time: on one thread, `full`, `read-only`, `full` and `project` in four turns; and, with `workspaceWrite`, network off, on and off in three turns (a loopback request failed, succeeded, failed). The thread's own `danger-full-access` was not kept. The adapter still resumes the thread in a new process for a change of preset or network, because the thread's `web_search` setting cannot be changed on a turn (not measured); that is safe and slower. |
 
-The adapter reports `project_preset` and `full_preset` on macOS because of this, and not on another system. Nothing here ran on Linux or Windows, with another Codex version, from the Finder, with a signed-in home, or against a real model.
+The adapter reports `project_preset` and `full_preset` on macOS because of this, and not on another system. Where `project` is not reported, a new session that nobody chose a preset for gets `ask`, and the project's stored default stays as it is; a fork has its source's preset where that is tighter than what new sessions start with, and theirs where it is not, so never `full`, which the person chooses for each session. Asking for `project` by name is still refused there. Nothing here ran on Linux or Windows, with another Codex version, from the Finder, with a signed-in home, or against a real model.
 
 A04 also defines how the adapter tells the core about a planned exit, and which turn was open (ADR 0002, section 3).
 

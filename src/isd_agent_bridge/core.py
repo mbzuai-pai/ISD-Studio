@@ -96,6 +96,7 @@ from isd_agent_bridge.interface import (
     UserTurn,
     WorkspaceViewAttachment,
 )
+from isd_agent_bridge.offers import Offers, ProviderOffer
 from isd_agent_bridge.payloads import DELTA_KINDS, EndReason, RequestRecord
 from isd_agent_bridge.redact import Redactor, written_signs
 from isd_agent_bridge.wire import RunSettings, SessionSettings
@@ -1543,6 +1544,7 @@ class Core:
         self._own_secrets = tuple(own_secrets)
         self._identify_timeout = identify_timeout
         self._adapters = dict(adapters)
+        self._offers = Offers(self._adapters)
         self._render = render
         self._pin = pin
         self._check = check
@@ -1768,6 +1770,18 @@ class Core:
                 s.holding = True  # opened while the list was looked over
                 s.note()
         return [row.session_id for row in left]
+
+    async def offers(self, *, fresh: bool = False) -> list[ProviderOffer]:
+        """What each runtime offers before there is a session of it."""
+        return await self._offers.all(fresh=fresh)
+
+    async def stop_offers(self) -> None:
+        """The service stops: nothing more is asked of a runtime for an offer."""
+        await self._offers.close()
+
+    async def provider_capabilities(self, provider: str) -> Capabilities:
+        """What a runtime can do, before there is a session of it."""
+        return await self._adapter(provider).capabilities()
 
     def info(self, session_id: str) -> SessionInfo:
         return self._session(session_id).info
