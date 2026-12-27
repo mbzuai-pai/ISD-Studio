@@ -501,6 +501,22 @@ test.describe("a message that is taken back", () => {
 			await expect(composer(page)).not.toContainText("still held");
 		});
 
+	test("by two presses is there once", async ({ page }) => {
+		await open(page, "none");
+		await say(page, "Work");
+		await expect(turns(page)).toHaveCount(1);
+		await say(page, "First after");
+		await expect(held(page)).toContainText("First after");
+		await does(page, (service) => {
+			service.delay = 300;
+		});
+		await held(page).getByRole("button", { name: "Edit" }).dblclick();
+		await expect(field(page)).toHaveText("First after");
+		await page.waitForTimeout(700);
+		await expect(field(page)).toHaveText("First after");
+		expect((await asked(page)).at(-1)?.route).toBe("withdrawMessage");
+	});
+
 	test("too late says that it was sent", async ({ page }) => {
 		await open(page, "none");
 		await say(page, "Work");

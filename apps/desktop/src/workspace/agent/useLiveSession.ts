@@ -381,11 +381,15 @@ export function useLiveSession({
 				: null,
 		[heldMessage],
 	);
+	/** The message that is being taken back, by its ID: a second press would bring its words again. */
+	const comes = useRef<string>(undefined);
 	/** Takes the held message back, and does this with its words. */
 	const takeBack = async (then: (words: Words) => void) => {
 		if (!heldMessage || !held) return;
-		setTrouble(undefined);
 		const { message_id } = heldMessage;
+		if (comes.current === message_id) return;
+		comes.current = message_id;
+		setTrouble(undefined);
 		const isIt = (one: Message) => idsOf(one).includes(message_id);
 		try {
 			const { text } = await surely(() =>
@@ -415,6 +419,8 @@ export function useLiveSession({
 			const line = "The message was sent before you took it back";
 			setTrouble(line);
 			say(line);
+		} finally {
+			comes.current = undefined;
 		}
 	};
 
