@@ -104,6 +104,17 @@ class Sessions:
             and VIEW in session.grants
         )
 
+    def ended(self, project: str, session_id: str) -> bool:
+        """Whether ``session_id`` is no session of the project with the UUID ``project``
+        any more, as the view operations ask: it has no record there, which is how a
+        copy sees its original's sessions, or it was ended, or it ran out. Not said where
+        the project's settings cannot be read, since what follows removes its tabs."""
+        snapshot = self.snapshot()
+        if project in snapshot.unreadable:
+            return False
+        session = snapshot.sessions.get(session_id)
+        return session is None or session.closed or session.project != project
+
     def stands(self, holder: Holder) -> bool:
         """Whether the token of ``holder`` is still live, for a read that has been
         waiting. Where the settings cannot be read, it raises what the door would say."""

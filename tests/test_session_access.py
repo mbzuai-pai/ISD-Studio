@@ -195,6 +195,19 @@ def test_a_session_is_asked_about_its_view_at_every_read(studio: Studio) -> None
     assert focus() is None
 
 
+def test_a_session_has_ended_where_its_project_has_no_record_of_it(
+    studio: Studio,
+) -> None:
+    ended = studio.sessions.ended
+    assert not ended(studio.uuid, "s1")
+    assert ended(studio.other_uuid, "s1")  # as a copy sees its original's session
+    assert ended(studio.uuid, "never-there")
+    studio.record("s1", studio.uuid, closed=True)
+    assert ended(studio.uuid, "s1")
+    forget_the_view(studio)
+    assert not ended(studio.uuid, "s1")  # not known, so nothing of it is removed
+
+
 class Asking(Listening):
     """A stream that a token's holder has open."""
 
