@@ -7,7 +7,8 @@ read as permission. An agent can write the project folder, so a row may say anyt
 what it says is shown, and a row that cannot be read is left out.
 
 It holds no secret: of an MCP server its name and kind, never its arguments,
-environment or address. ``grants`` and ``session_approvals`` are written by who gives
+environment or address. ``session_approvals`` shows what the session was given while it
+was last held open, and grants nothing (ADR 0017). ``grants`` are written by who gives
 them, which is not the core, and a write of the core leaves them as they are.
 """
 
@@ -67,6 +68,7 @@ _WRITTEN: Final = (
     "policy",
     "mcp_servers",
     "use_runtime_config",
+    "session_approvals",
 )
 _JSON: Final = ("policy", "mcp_servers", "grants", "session_approvals")
 # the time a session was made stays, and so does a name that is not given this time
@@ -141,7 +143,7 @@ class SessionIndex:
             )
 
     def _read(self, project: ResourceRef) -> list[ListedSession]:
-        names = (*_WRITTEN, "grants", "session_approvals")
+        names = (*_WRITTEN, "grants")
         with self.runs.database(project) as db:
             found = db.execute(
                 f"SELECT {', '.join(names)} FROM agent_sessions "

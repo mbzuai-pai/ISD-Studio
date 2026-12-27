@@ -688,11 +688,15 @@ class Server:
         item: Json
         if kind == "command":
             line = str(step.get("command_line", "touch one.txt"))
+            cwd = str(step.get("cwd", "<project>"))
+            more = {}
+            if "extra_permissions" in step:
+                more["additionalPermissions"] = step["extra_permissions"]
             item = {
                 "type": "commandExecution",
                 "id": item_id,
                 "command": line,
-                "cwd": "<project>",
+                "cwd": cwd,
                 "commandActions": [{"type": "unknown", "command": line}],
                 "status": "inProgress",
                 "processId": None,
@@ -711,7 +715,8 @@ class Server:
                     "itemId": item_id,
                     "reason": "May I create one.txt outside the sandbox?",
                     "command": line,
-                    "cwd": "<project>",
+                    "cwd": cwd,
+                    **more,
                     "commandActions": [{"type": "unknown", "command": line}],
                     "availableDecisions": ["accept", "cancel"],
                 },
@@ -736,9 +741,10 @@ class Server:
                 "type": "fileChange",
                 "id": item_id,
                 "status": "inProgress",
-                "changes": [
-                    {"path": "a.txt", "kind": {"type": "add"}, "diff": "+hi\n"}
-                ],
+                "changes": step.get(
+                    "changes",
+                    [{"path": "a.txt", "kind": {"type": "add"}, "diff": "+hi\n"}],
+                ),
             }
             self.item(turn_id, item, True)
             answer = await self.request(
@@ -787,6 +793,24 @@ class Server:
                 return "interrupted"
             return None
         if kind == "mcp-elicitation":
+            # where the step names a tool, the request is that tool's approval: Codex
+            # reports the call first, and names the tool in the request's sentence only
+            call, meta = None, {}
+            if tool := step.get("tool"):
+                call = {
+                    "type": "mcpToolCall",
+                    "id": item_id,
+                    "server": "isd",
+                    "tool": tool,
+                    "arguments": step.get("arguments", {}),
+                    "status": "inProgress",
+                }
+                if beside := step.get("beside"):
+                    # another call of the server's, with the same arguments, under way
+                    other = {**call, "id": f"{item_id}-beside", "tool": beside}
+                    self.item(step.get("beside_turn", turn_id), other, True)
+                self.item(turn_id, call, True)
+                meta = {"tool_params": call["arguments"]}
             answer = await self.request(
                 "mcpServer/elicitation/request",
                 {
@@ -797,6 +821,7 @@ class Server:
                     "_meta": {
                         "codex_approval_kind": "mcp_tool_call",
                         "persist": ["session", "always"],
+                        **meta,
                     },
                     "message": 'Allow the isd MCP server to run tool "workspace_command"?',
                     "requestedSchema": {"type": "object", "properties": {}},
@@ -805,6 +830,8 @@ class Server:
             log({"event": "answered", "kind": kind, "answer": answer.get("result")})
             if answer.get("interrupted"):
                 return "interrupted"
+            if call is not None:
+                self.item(turn_id, {**call, "status": "completed"}, False)
             return None  # a cancel dismisses the request and the turn goes on
         if kind == "user-input":
             answer = await self.request(
@@ -814,9 +841,8 @@ class Server:
                     "turnId": turn_id,
                     "itemId": item_id,
                     "isBlocking": bool(step.get("blocking", True)),
-                    "questions": [
-                        {"id": "q1", "header": "Colour", "question": "Which colour?"}
-                    ],
+                    "questions": step.get("questions")
+                    or [{"id": "q1", "header": "Colour", "question": "Which colour?"}],
                 },
             )
             log({"event": "answered", "kind": kind, "answer": answer.get("result")})

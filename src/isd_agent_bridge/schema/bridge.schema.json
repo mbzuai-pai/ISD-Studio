@@ -39,6 +39,104 @@
       "title": "Actor",
       "type": "object"
     },
+    "ApprovalAnsweredData": {
+      "additionalProperties": false,
+      "description": "An answer as it was given, written before whoever asked gets it: the record of\nwhat was allowed. It does not say that they have it; ``approval.resolved`` does.",
+      "properties": {
+        "answers": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "approval_id": {
+          "type": "string"
+        },
+        "granted": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "option": {
+          "type": "string"
+        },
+        "secret_answers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session_approval_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "enum": [
+            "person",
+            "session-approval"
+          ],
+          "type": "string"
+        },
+        "updated_input": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "approval_id",
+        "option",
+        "source"
+      ],
+      "title": "ApprovalAnsweredData",
+      "type": "object"
+    },
     "ApprovalOption": {
       "additionalProperties": false,
       "properties": {
@@ -180,6 +278,17 @@
         "session_id": {
           "type": "string"
         },
+        "session_scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "title": {
           "type": "string"
         },
@@ -210,6 +319,7 @@
     },
     "ApprovalResolvedData": {
       "additionalProperties": false,
+      "description": "A request is over. With ``source`` \"person\" or \"session-approval\" and ``reason``\n\"answered\", whoever asked has the answer. With such a source and another ``reason``,\nan answer was given and it is not known whether they got it.",
       "properties": {
         "approval_id": {
           "type": "string"
@@ -399,6 +509,7 @@
             "command.ended",
             "file.changed",
             "approval.requested",
+            "approval.answered",
             "approval.resolved",
             "usage",
             "notice",
@@ -598,6 +709,17 @@
           ],
           "default": null
         },
+        "environment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "network": {
           "anyOf": [
             {
@@ -607,6 +729,9 @@
               "type": "null"
             }
           ],
+          "default": null
+        },
+        "permissions": {
           "default": null
         },
         "reason": {
@@ -799,6 +924,128 @@
       "title": "CommandStartedData",
       "type": "object"
     },
+    "CoveredCommand": {
+      "additionalProperties": false,
+      "description": "This command line, in this folder, asked about in this way, and no other.",
+      "properties": {
+        "about": {
+          "type": "string"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "cwd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "environment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "permissions": {
+          "default": null
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "about"
+      ],
+      "title": "CoveredCommand",
+      "type": "object"
+    },
+    "CoveredFile": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "enum": [
+            "add",
+            "update"
+          ],
+          "type": "string"
+        },
+        "move_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "change"
+      ],
+      "title": "CoveredFile",
+      "type": "object"
+    },
+    "CoveredTool": {
+      "additionalProperties": false,
+      "description": "This tool of this server, whatever its arguments.",
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "server",
+        "tool"
+      ],
+      "title": "CoveredTool",
+      "type": "object"
+    },
     "ErrorData": {
       "additionalProperties": false,
       "properties": {
@@ -922,6 +1169,17 @@
           ],
           "default": null
         },
+        "move_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "path": {
           "anyOf": [
             {
@@ -940,6 +1198,20 @@
     "FileChangeDetail": {
       "additionalProperties": false,
       "properties": {
+        "changes": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/FileChange"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "grant_root": {
           "anyOf": [
             {
@@ -1184,6 +1456,17 @@
           ],
           "default": null
         },
+        "tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "url": {
           "anyOf": [
             {
@@ -1400,6 +1683,17 @@
       "additionalProperties": false,
       "description": "``code`` says which notice, and which of the other fields it has.",
       "properties": {
+        "approval_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "code": {
           "type": "string"
         },
@@ -1589,6 +1883,17 @@
           "default": null
         },
         "server": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session_approval_id": {
           "anyOf": [
             {
               "type": "string"
@@ -2177,6 +2482,17 @@
         },
         "session_approval_id": {
           "type": "string"
+        },
+        "suspended_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -2326,6 +2642,28 @@
         "resumable"
       ],
       "title": "SessionInfo",
+      "type": "object"
+    },
+    "SessionScope": {
+      "additionalProperties": false,
+      "description": "What \"allow for this session\" would cover: the data that the bridge's rule\nmatches, and nothing else is covered (ADR 0017). ``payloads.SCOPE_ITEMS`` says what\n``items`` holds for each ``kind``; a kind that the reader does not know is not\napplied.",
+      "properties": {
+        "items": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "items"
+      ],
+      "title": "SessionScope",
       "type": "object"
     },
     "SessionSpec": {
@@ -3046,6 +3384,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ISD Studio agent bridge",
   "x-eventData": {
+    "approval.answered": "#/$defs/ApprovalAnsweredData",
     "approval.requested": "#/$defs/ApprovalRequest",
     "approval.resolved": "#/$defs/ApprovalResolvedData",
     "command.ended": "#/$defs/CommandEndedData",
@@ -3080,5 +3419,10 @@
     "tool": "#/$defs/ToolDetail",
     "user-input": "#/$defs/UserInputDetail",
     "workspace": "#/$defs/WorkspaceDetail"
+  },
+  "x-scopeItems": {
+    "command": "#/$defs/CoveredCommand",
+    "file-change": "#/$defs/CoveredFile",
+    "tool": "#/$defs/CoveredTool"
   }
 }

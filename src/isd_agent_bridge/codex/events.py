@@ -179,15 +179,19 @@ def _status(status: Any) -> Any:
 
 
 def _changes(changes: Any) -> list[Json]:
-    return [
-        {
-            "path": change.get("path"),
-            "kind": (change.get("kind") or {}).get("type"),
-            "diff": change.get("diff"),
-        }
-        for change in changes or []
-        if isinstance(change, dict)
-    ]
+    out: list[Json] = []
+    for change in changes or []:
+        if isinstance(change, dict):
+            kind = change.get("kind") or {}
+            mapped = {
+                "path": change.get("path"),
+                "kind": kind.get("type"),
+                "diff": change.get("diff"),
+            }
+            if kind.get("move_path") is not None:  # an update that moves the file
+                mapped["move_to"] = kind["move_path"]
+            out.append(mapped)
+    return out
 
 
 def turn_error(error: Any) -> Json:

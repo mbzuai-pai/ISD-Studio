@@ -78,7 +78,7 @@ ADR 0002 offers allow, `deny` and `deny-and-stop`, built from what each request 
 | Kind | Allow | `deny` / `deny-and-stop` |
 | --- | --- | --- |
 | Codex `command`, `file-change` | `accept` | `decline` / `cancel`, which ends the turn by itself, then the rest of the stop (ADR 0002, section 3), so that any other command of the turn ends too |
-| Codex `permissions` | `{permissions: granted, scope: "turn"}` whatever scope the reply carries: "allow for this session" is the bridge's to keep (ADR 0002, section 8), so `allow-session` is answered with a grant for the turn and the bridge answers the next request itself | An empty grant / an empty grant and `turn/interrupt` |
+| Codex `permissions` | `{permissions: granted, scope: "turn"}` whatever scope the reply carries, so that Codex keeps no choice of the person's; Studio offers no "allow for this session" for permissions ([ADR 0017](../adr/0017-answers-and-approvals-for-a-session.md), point 3) | An empty grant / an empty grant and `turn/interrupt` |
 | Codex `mcp-elicitation` | `{action: "accept", content}`; for an MCP tool approval, without a persist choice | `{action: "decline"}` / `{action: "cancel"}`, then `turn/interrupt`; MCP's `cancel` dismisses the request but does not stop the turn |
 | Codex `user-input` (labelled EXPERIMENTAL) | `{answers}` | None for a question that blocks the turn: the person answers or stops the turn. A question with `isBlocking: false` has `deny`, labelled "Skip", which sends empty answers; whether a real Codex accepts an empty answer was not run (see below) |
 | Claude `command`, `file-change`, `tool` | `{"behavior": "allow"}`, optionally with `updatedInput` | `{"behavior": "deny", "message": …}` / the same, then interrupt |
