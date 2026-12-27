@@ -72,6 +72,7 @@ _NAME: Final = re.compile(
 _SESSION: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _TEMPORARY: Final = re.compile(r"\.settings-[0-9a-f]{16}\.tmp")
 _NATIVE_LIMIT: Final = 256  # the runtimes' IDs of a conversation are far shorter
+_ACROSS: Final = "projects.lock"  # taken before a project's own lock, never after
 _TEMPORARY_AGE: Final = 60  # seconds after which a temporary file is a crash's leftover
 
 
@@ -459,7 +460,8 @@ class SettingsStore:
                 raise SettingsRefused("session_id_taken")
             self._add_internal(draft, session_id)
 
-        return self.change(project, apply)
+        with self._across(project):
+            return self.change(project, apply)
 
     def resume_session(self, project: str, native: str) -> Resumed:
         """Which session the conversation that the runtime calls ``native`` is in
@@ -492,7 +494,8 @@ class SettingsStore:
                 draft.add_native(session_id, native)
             resumed.append(Resumed(session_id, fork))
 
-        self.change(project, apply)
+        with self._across(project):
+            self.change(project, apply)
         return resumed[0]
 
     def note_native(self, project: str, session_id: str, native: str) -> None:
@@ -514,7 +517,8 @@ class SettingsStore:
                 raise SettingsRefused("conversation_taken")
             draft.add_native(session_id, native)
 
-        self.change(project, apply)
+        with self._across(project):
+            self.change(project, apply)
 
     def carry(self, project: str, was: Path) -> None:
         """The person pointed Studio at the folder that ``project`` was moved to
@@ -601,6 +605,20 @@ class SettingsStore:
             yield folder
         finally:
             folder.close()
+
+    @contextmanager
+    def _across(self, project: str) -> Iterator[None]:
+        """Held while what other projects' files say decides what is written in the file
+        of ``project``, so that two services do not give two projects the same thing."""
+        entry = self._entry(project)
+        with self._folder(entry) as folder:
+            try:
+                with folder.locked(_ACROSS):
+                    yield
+            except OSError as exc:
+                raise SettingsRefused(
+                    "settings_not_written", name=entry.name, detail=str(exc)
+                ) from exc
 
     @contextmanager
     def _writing(self, project: str) -> Iterator[tuple[Entry, dict[str, Any]]]:

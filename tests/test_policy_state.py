@@ -5,6 +5,8 @@ import asyncio
 import json
 import os
 import stat
+import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -606,6 +608,28 @@ def test_a_resume_in_a_copy_has_an_id_of_its_own_the_defaults_and_a_fork(
     again = store.resume_session(ANOTHER, "n1-forked")
     assert again == Resumed(resumed.session_id, fork=False)
     assert store.resume_session(PROJECT, "n1") == Resumed("s1", fork=False)
+
+
+def test_two_projects_that_resume_one_conversation_at_once_do_not_both_go_on_in_it(
+    registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = (SettingsStore(Registry(registry.data_dir)) for _ in range(2))
+    looked = threading.Event()
+    real = first._elsewhere
+
+    def slow(project: str) -> tuple[list[tuple[str, Any]], bool]:
+        found = real(project)
+        looked.set()
+        time.sleep(0.3)  # the other service resumes meanwhile
+        return found
+
+    monkeypatch.setattr(first, "_elsewhere", slow)
+    with ThreadPoolExecutor(2) as pool:
+        one = pool.submit(first.resume_session, PROJECT, "n1")
+        assert looked.wait(30)
+        two = pool.submit(second.resume_session, ANOTHER, "n1")
+        forks = [one.result(timeout=30).fork, two.result(timeout=30).fork]
+    assert forks == [False, True]
 
 
 def test_a_conversation_from_elsewhere_that_nothing_holds_is_not_forked(
