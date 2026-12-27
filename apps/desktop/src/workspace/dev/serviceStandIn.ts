@@ -248,6 +248,8 @@ export class ServiceStandIn {
 					title: null,
 					updated_at: this.events.at(-1)?.at ?? "",
 				},
+				last_seq: this.#seq,
+				settings: this.#settings(),
 			})),
 		sessionApprovals: (...asked) =>
 			this.#answers("sessionApprovals", asked, () =>
@@ -310,6 +312,17 @@ export class ServiceStandIn {
 		const answer = await does();
 		if (fault) throw fault.as;
 		return answer;
+	}
+
+	/** What it runs with, and what of it the next turn changes. */
+	#settings() {
+		const now = { preset: this.#preset, model: this.#model };
+		const next = Object.fromEntries(
+			Object.entries(this.#next).filter(
+				([name, value]) => value !== now[name as keyof typeof now],
+			),
+		);
+		return { now, next: Object.keys(next).length > 0 ? next : null };
 	}
 
 	#tell<Kind extends keyof BridgeEventData>(
