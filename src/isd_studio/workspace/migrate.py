@@ -279,6 +279,7 @@ class Migrator:
         services: Callable[[], list[RecordedService]] | None = None,
         answers: Callable[[int, str | None], bool] | None = None,
         wait: float = 60.0,
+        own_run: str | None = None,
     ) -> None:
         self.data_dir = data_dir
         self.reader = LegacyReader(data_dir)
@@ -289,6 +290,7 @@ class Migrator:
         self._services = services
         self._answers = answers
         self._wait = wait
+        self._own_run = own_run  # in the record of the service this migrator is part of
         self._value = ""  # the data folder's own, read before anything is compared
 
     # Finding what is left ------------------------------------------------------------
@@ -520,6 +522,8 @@ class Migrator:
 
     def _refuse_while_v1_runs(self, name: str) -> None:
         for service in self._running(name):
+            if self._own_run is not None and service.run == self._own_run:
+                continue  # this service's own record, which has no generation yet
             if service.pid is None:
                 # A record that cannot be read, with a Studio answering on its port.
                 raise ServiceRunning(

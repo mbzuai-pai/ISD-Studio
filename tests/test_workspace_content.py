@@ -29,7 +29,7 @@ from isd_studio.bench import dataset_fingerprint
 from isd_studio.workspace import content as content_module
 from isd_studio.workspace import datafiles, v1
 from isd_studio.workspace import projects as projects_module
-from isd_studio.workspace.content import LOCAL, Content, ProjectsFolderError
+from isd_studio.workspace.content import Content, ProjectsFolderError
 from isd_studio.workspace.lock import NotOwner
 from isd_studio.workspace.projects import (
     ProjectError,
@@ -38,7 +38,10 @@ from isd_studio.workspace.projects import (
 )
 from isd_studio.workspace.registry import Registry
 from isd_studio.workspace.store import Aspect, StoreReadOnly, Transaction
-from isd_workspace_protocol import Revision, parse_ref
+from isd_workspace_protocol import Actor, Revision, parse_ref
+
+LOCAL = Actor(kind="local")
+STUDIO = Actor(kind="studio")
 
 Outcome = tuple[str, Any]
 
@@ -52,13 +55,18 @@ def attempt(call: Callable[[], Any]) -> Outcome:
 
 
 class Surface:
-    """The eight functions, version 1.0's or the content API's."""
+    """The eight functions, version 1.0's or the content API's. Those of the content API's
+    that write also take who asked, which here is ``local``."""
 
     def __init__(self, source: Any) -> None:
         self.source = source
 
     def __getattr__(self, name: str) -> Callable[..., Any]:
-        return getattr(self.source, name)  # type: ignore[no-any-return]
+        function = getattr(self.source, name)
+        writes = ("create_project", "import_dataset", "save_experiment")
+        if isinstance(self.source, Content) and name in writes:
+            return partial(function, actor=LOCAL)
+        return function  # type: ignore[no-any-return]
 
 
 def scenario(api: Surface, work: Path) -> list[Outcome]:
@@ -514,7 +522,7 @@ def revisions(content: Content, project_id: int) -> list[Revision]:
 def test_a_new_project_is_a_folder_and_its_creation_is_revision_1(
     content: Content, parent: Path
 ) -> None:
-    made = content.create_project("  Whale songs ")
+    made = content.create_project("  Whale songs ", actor=LOCAL)
     assert made == {"id": 1, "name": "Whale songs"}
     folder = parent / "Whale songs"
     assert (folder / ".isd" / "project.json").is_file()
@@ -522,24 +530,30 @@ def test_a_new_project_is_a_folder_and_its_creation_is_revision_1(
     assert first.actor.kind == "local" and first.op == "projects.create"
     assert [parse_ref(r.uri).kind for r in first.refs] == ["project"]
     assert first.refs[0].label == "Whale songs"
-    assert content.create_project("Whale songs")["id"] == 2
+    assert content.create_project("Whale songs", actor=LOCAL)["id"] == 2
     assert (parent / "Whale songs 2").is_dir()  # a name already taken gets a number
 
 
 def test_each_write_is_one_revision_that_a_failure_does_not_make(
     content: Content, tmp_path: Path
 ) -> None:
-    content.create_project("Alpha")
+    content.create_project("Alpha", actor=LOCAL)
     artifact = tmp_path / "out.json"
     artifact.write_text("{}")
     imported = content.import_dataset(
-        1, filename="a.csv", text=CSV, target_column="target"
+        1, filename="a.csv", text=CSV, target_column="target", actor=LOCAL
     )
     with pytest.raises(ValueError):
-        content.import_dataset(1, filename="bad.csv", text="id,sequence\nd,AC\nd,GU\n")
-    key, ids = content.save_experiment(1, 1, "First", [("out", "file", artifact)])
+        content.import_dataset(
+            1, filename="bad.csv", text="id,sequence\nd,AC\nd,GU\n", actor=LOCAL
+        )
+    key, ids = content.save_experiment(
+        1, 1, "First", [("out", "file", artifact)], actor=LOCAL
+    )
     with pytest.raises(ValueError):
-        content.save_experiment(1, 1, "Broken", [("out", "file", tmp_path / "nope")])
+        content.save_experiment(
+            1, 1, "Broken", [("out", "file", tmp_path / "nope")], actor=LOCAL
+        )
     log = revisions(content, 1)
     assert [r.op for r in log] == [
         "projects.create",
@@ -559,11 +573,11 @@ def test_each_write_is_one_revision_that_a_failure_does_not_make(
 def test_each_write_records_who_made_what_it_made(
     content: Content, tmp_path: Path
 ) -> None:
-    content.create_project("Alpha")
+    content.create_project("Alpha", actor=LOCAL)
     artifact = tmp_path / "out.json"
     artifact.write_text("{}")
-    content.import_dataset(1, filename="a.csv", text=CSV)
-    content.save_experiment(1, 1, "First", [("out", "file", artifact)])
+    content.import_dataset(1, filename="a.csv", text=CSV, actor=LOCAL)
+    content.save_experiment(1, 1, "First", [("out", "file", artifact)], actor=LOCAL)
     project = content.projects.get(1)
     base = f"isd://{project.uuid}"
     with project.store.read() as db:
@@ -583,7 +597,7 @@ def test_each_write_records_who_made_what_it_made(
     assert project.store.makers([(f"{base}/artifact/1", "content", digest)]) == [None]
     answers = project.store.makers([(r, a, v) for r, a, v, _ in expected])
     assert [(a.rev, a.actor) if a else None for a in answers] == [
-        (rev, LOCAL) for *_, rev in expected
+        (rev, {"kind": "local"}) for *_, rev in expected
     ]
     with project.store.read() as db:
         assert db.execute("SELECT COUNT(*) FROM made").fetchone()[0] == len(expected)
@@ -593,11 +607,11 @@ def test_a_jobs_own_output_is_made_by_the_job(content: Content, tmp_path: Path) 
     """A job of Studio's wrote the file, so its content has a maker (ADR 0006, section 4):
     Studio, under the operation that tells a job's output from Studio's other writes. The
     name is not Studio's choice, so who set the label is left unknown."""
-    content.create_project("Alpha")
-    content.import_dataset(1, filename="a.csv", text=CSV)
+    content.create_project("Alpha", actor=LOCAL)
+    content.import_dataset(1, filename="a.csv", text=CSV, actor=LOCAL)
     written = tmp_path / "probe.json"
     written.write_text("{}")
-    content.save_experiment(1, 1, "Probe", [("out", "probe", written)], from_job=True)
+    content.save_experiment(1, 1, "Probe", [("out", "probe", written)], actor=STUDIO)
     project = content.projects.get(1)
     base = f"isd://{project.uuid}"
     with project.store.read() as db:
@@ -620,10 +634,10 @@ def test_a_jobs_own_output_is_made_by_the_job(content: Content, tmp_path: Path) 
 
 
 def test_ids_belong_to_the_project(content: Content) -> None:
-    content.create_project("A")
-    content.create_project("B")
-    first = content.import_dataset(1, filename="a.csv", text=CSV)
-    second = content.import_dataset(2, filename="b.csv", text=CSV)
+    content.create_project("A", actor=LOCAL)
+    content.create_project("B", actor=LOCAL)
+    first = content.import_dataset(1, filename="a.csv", text=CSV, actor=LOCAL)
+    second = content.import_dataset(2, filename="b.csv", text=CSV, actor=LOCAL)
     assert first["id"] == 1 and second["id"] == 1  # version 1.0 would have said 2
     assert content.records(2, 1)[0]["id"] == "r1"
     with pytest.raises(v1.NotFound, match="Dataset 2 does not exist in project 2"):
@@ -633,8 +647,10 @@ def test_ids_belong_to_the_project(content: Content) -> None:
 def test_a_dataset_has_a_version_a_copy_in_the_folder_and_positions_from_1(
     content: Content, parent: Path
 ) -> None:
-    content.create_project("Alpha")
-    content.import_dataset(1, filename="train.csv", text=CSV, target_column="target")
+    content.create_project("Alpha", actor=LOCAL)
+    content.import_dataset(
+        1, filename="train.csv", text=CSV, target_column="target", actor=LOCAL
+    )
     project = content.projects.get(1)
     with project.store.read() as db:
         row = db.execute("SELECT * FROM datasets").fetchone()
@@ -652,8 +668,8 @@ def test_a_dataset_has_a_version_a_copy_in_the_folder_and_positions_from_1(
 def test_an_artifact_inside_the_folder_is_the_projects_and_one_outside_is_external(
     content: Content, parent: Path, tmp_path: Path
 ) -> None:
-    content.create_project("Alpha")
-    content.import_dataset(1, filename="a.csv", text=CSV)
+    content.create_project("Alpha", actor=LOCAL)
+    content.import_dataset(1, filename="a.csv", text=CSV, actor=LOCAL)
     folder = (parent / "Alpha").resolve()
     (folder / "results").mkdir()
     inside = folder / "results" / "probe.json"
@@ -667,6 +683,7 @@ def test_an_artifact_inside_the_folder_is_the_projects_and_one_outside_is_extern
         1,
         "E",
         [("in", "probe", inside), ("hid", "file", hidden), ("out", "file", outside)],
+        actor=LOCAL,
     )
     with content.projects.get(1).store.read() as db:
         rows = {r["name"]: dict(r) for r in db.execute("SELECT * FROM artifacts")}
@@ -702,7 +719,9 @@ def test_listing_shows_a_project_of_version_1_without_migrating_it_and_hides_for
         "Alpha",
     ]
     assert list(parent.iterdir()) == []
-    content.create_project("New one")  # a project of version 2.0 has the next integer
+    content.create_project(
+        "New one", actor=LOCAL
+    )  # a project of version 2.0 has the next integer
     assert [p["id"] for p in content.list_projects()] == [
         *sorted(data.ids[k] for k in ("alpha", "beta", "twin")),
         4,
@@ -736,21 +755,23 @@ def test_the_first_use_of_a_project_of_version_1_migrates_it_and_nothing_is_lost
     assert moved == (parent / "Alpha").resolve() / "results" / "probe-xyz.json"
     assert moved.read_bytes() == old_probe.read_bytes()
     assert tree_hashes(data.data_dir / "artifacts") == before
-    assert content.create_project("After")["id"] == 4  # the integers go on from 1.0's
+    assert (
+        content.create_project("After", actor=LOCAL)["id"] == 4
+    )  # the integers go on from 1.0's
 
 
 def test_a_write_on_a_project_another_service_owns_is_refused_and_a_read_is_not(
     content: Content, private_data_directory: Path
 ) -> None:
-    content.create_project("Alpha")
-    content.import_dataset(1, filename="a.csv", text=CSV)
+    content.create_project("Alpha", actor=LOCAL)
+    content.import_dataset(1, filename="a.csv", text=CSV, actor=LOCAL)
     other = Content(Projects(private_data_directory))
     try:
         assert other.records(1, 1) == content.records(1, 1)
         assert other.project(1)["name"] == "Alpha"
         for write in (
-            lambda: other.import_dataset(1, filename="b.csv", text=CSV),
-            lambda: other.save_experiment(1, 1, "E", []),
+            lambda: other.import_dataset(1, filename="b.csv", text=CSV, actor=LOCAL),
+            lambda: other.save_experiment(1, 1, "E", [], actor=LOCAL),
         ):
             # ``NotOwner``, which says who and on which port: forwarding will need it.
             with pytest.raises(NotOwner) as refused:
@@ -771,13 +792,13 @@ def test_a_write_on_a_project_another_service_owns_is_refused_and_a_read_is_not(
 def test_a_write_on_a_project_that_can_only_be_read_says_why(
     content: Content, parent: Path
 ) -> None:
-    content.create_project("Alpha")
+    content.create_project("Alpha", actor=LOCAL)
     content.projects.close()
     isd = parent / "Alpha" / ".isd"
     isd.chmod(0o555)
     try:
         with pytest.raises(StoreReadOnly) as refused:
-            content.import_dataset(1, filename="a.csv", text=CSV)
+            content.import_dataset(1, filename="a.csv", text=CSV, actor=LOCAL)
     finally:
         isd.chmod(0o755)
     assert (refused.value.reason, refused.value.code) == ("read_only_folder",) * 2
@@ -787,7 +808,7 @@ def test_a_write_on_a_project_that_can_only_be_read_says_why(
 def test_a_project_whose_folder_is_gone_is_not_found_and_says_where_it_was(
     content: Content, parent: Path
 ) -> None:
-    content.create_project("Alpha")
+    content.create_project("Alpha", actor=LOCAL)
     content.projects.close()
     shutil.rmtree(parent / "Alpha")
     with pytest.raises(v1.NotFound) as refused:
@@ -796,17 +817,13 @@ def test_a_project_whose_folder_is_gone_is_not_found_and_says_where_it_was(
     assert getattr(refused.value.__cause__, "code", None) == "project_missing"
 
 
-def test_the_actor_of_a_route_is_local() -> None:
-    assert LOCAL == {"kind": "local"}
-
-
 def test_the_database_of_version_1_gets_only_registry_rows(
     content: Content, tmp_path: Path
 ) -> None:
     data = build_v1(content.projects.data_dir, tmp_path / "outside")
     before = _v1_rows(data)
     content.records(data.ids["alpha"], data.ids["csv_set"])
-    content.create_project("New")
+    content.create_project("New", actor=LOCAL)
     after = _v1_rows(data)
     assert {k: v for k, v in after.items() if k != "projects"} == {
         k: v for k, v in before.items() if k != "projects"
@@ -875,7 +892,7 @@ def test_a_folder_for_projects_that_cannot_be_written_is_named_and_nothing_is_ma
     Registry(content.projects.data_dir).set_migration_parent(broken)
     try:
         with pytest.raises(ProjectsFolderError) as refused:
-            content.create_project("Whale songs")
+            content.create_project("Whale songs", actor=LOCAL)
         message = str(refused.value)
         assert str(broken) in message  # which folder
         assert (
@@ -888,7 +905,10 @@ def test_a_folder_for_projects_that_cannot_be_written_is_named_and_nothing_is_ma
             assert "disk is full" in message
         monkeypatch.undo()  # the folder can be written again, or another is chosen
         Registry(content.projects.data_dir).set_migration_parent(parent)
-        assert content.create_project("Whale songs") == {"id": 1, "name": "Whale songs"}
+        assert content.create_project("Whale songs", actor=LOCAL) == {
+            "id": 1,
+            "name": "Whale songs",
+        }
     finally:
         if kind == "read-only":
             broken.chmod(0o700)
@@ -899,15 +919,15 @@ def test_a_database_that_studio_keeps_cannot_be_an_artifact(
     content: Content, parent: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     """Hashing it would close a descriptor of it, and that drops SQLite's locks."""
-    content.create_project("A")
-    content.import_dataset(1, filename="a.csv", text=CSV)
+    content.create_project("A", actor=LOCAL)
+    content.import_dataset(1, filename="a.csv", text=CSV, actor=LOCAL)
     database = parent / "A" / name
     if name == "registry":
         database = content.projects.data_dir / "workspace.sqlite3"
     hashed: list[Path] = []
     monkeypatch.setattr(content_module, "hash_file", hashed.append)
     with pytest.raises(ValueError, match="database"):
-        content.save_experiment(1, 1, "run", [("mine", "file", database)])
+        content.save_experiment(1, 1, "run", [("mine", "file", database)], actor=LOCAL)
     assert hashed == []
     assert revisions(content, 1)[-1].op != "experiments.create"
 
@@ -921,8 +941,21 @@ def test_a_file_in_the_way_of_the_folder_for_projects_is_the_one_named(
     for chosen in (blocker, blocker / "deeper" / "projects"):
         Registry(content.projects.data_dir).set_migration_parent(chosen)
         with pytest.raises(ProjectsFolderError) as refused:
-            content.create_project("Whale songs")
+            content.create_project("Whale songs", actor=LOCAL)
         assert f"({blocker.resolve()} is a file, not a folder)" in str(refused.value)
+
+
+@pytest.mark.parametrize("number", [errno.ENOSPC, errno.EDQUOT], ids=["disk", "quota"])
+def test_a_folder_for_projects_that_cannot_be_made_for_want_of_room_says_so(
+    content: Content, monkeypatch: pytest.MonkeyPatch, number: int
+) -> None:
+    def no_room(parent: Path, **_: object) -> None:
+        raise OSError(number, os.strerror(number), str(parent))
+
+    monkeypatch.setattr(content_module, "ready_projects_folder", no_room)
+    with pytest.raises(ProjectsFolderError) as refused:
+        content.create_project("Whale songs", actor=LOCAL)
+    assert "(the disk is full or the account's quota is used up)" in str(refused.value)
 
 
 @pytest.mark.parametrize("by", ["in Studio", "with the variable"])
@@ -942,13 +975,13 @@ def test_a_chosen_folder_for_projects_that_is_not_there_is_not_made(
     content = Content(Projects(private_data_directory))
     try:
         with pytest.raises(ProjectsFolderMissing) as refused:
-            content.create_project("Whale songs")
+            content.create_project("Whale songs", actor=LOCAL)
         error = refused.value
         assert (error.code, error.name) == ("projects_folder_missing", "Whale songs")
         assert error.folder == content.projects.migration_parent()
         assert not chosen.parent.exists() and content.list_projects() == []
         chosen.mkdir(parents=True)  # the drive is connected again
-        assert content.create_project("Whale songs")["id"] == 1
+        assert content.create_project("Whale songs", actor=LOCAL)["id"] == 1
     finally:
         content.close()
 
@@ -961,7 +994,7 @@ def test_the_default_folder_for_projects_is_made_for_the_first_one(
     monkeypatch.setattr("isd_studio.paths.default_projects_directory", lambda: default)
     content = Content(Projects(private_data_directory))
     try:
-        content.create_project("Whale songs")
+        content.create_project("Whale songs", actor=LOCAL)
         assert (default / "Whale songs").is_dir()
     finally:
         content.close()
@@ -988,7 +1021,7 @@ def test_artifacts_are_hashed_and_the_csv_is_written_before_the_write_transactio
 ) -> None:
     """Before both ran inside the transaction, which holds the project's store: a big
     dataset or many large artifacts kept every other write waiting for as long."""
-    content.create_project("A")
+    content.create_project("A", actor=LOCAL)
     project = content.projects.get(1)
     artifact = tmp_path / "out.json"
     artifact.write_text("{}")
@@ -1005,8 +1038,8 @@ def test_artifacts_are_hashed_and_the_csv_is_written_before_the_write_transactio
 
     monkeypatch.setattr("isd_studio.workspace.content.hash_file", hashing)
     monkeypatch.setattr("isd_studio.workspace.content.stage_csv", staging)
-    content.import_dataset(1, filename="a.csv", text=CSV)
-    content.save_experiment(1, 1, "E", [("out", "file", artifact)])
+    content.import_dataset(1, filename="a.csv", text=CSV, actor=LOCAL)
+    content.save_experiment(1, 1, "E", [("out", "file", artifact)], actor=LOCAL)
     assert seen == [("csv", True), ("hash", True)]
 
 
@@ -1014,8 +1047,8 @@ def test_artifacts_are_hashed_and_the_csv_is_written_before_the_write_transactio
 def test_a_file_that_changed_after_it_was_hashed_is_hashed_again_inside_the_transaction(
     content: Content, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    content.create_project("A")
-    content.import_dataset(1, filename="a.csv", text=CSV)
+    content.create_project("A", actor=LOCAL)
+    content.import_dataset(1, filename="a.csv", text=CSV, actor=LOCAL)
     artifact = tmp_path / "out.json"
     artifact.write_text("first")
     real_hash = datafiles.hash_file
@@ -1033,7 +1066,7 @@ def test_a_file_that_changed_after_it_was_hashed_is_hashed_again_inside_the_tran
         return digest
 
     monkeypatch.setattr("isd_studio.workspace.content.hash_file", hashing)
-    content.save_experiment(1, 1, "E", [("out", "file", artifact)])
+    content.save_experiment(1, 1, "E", [("out", "file", artifact)], actor=LOCAL)
     with content.projects.get(1).store.read() as db:
         stored = db.execute("SELECT hash FROM artifacts").fetchone()[0]
     assert len(hashed) == 2 and stored == real_hash(artifact) != hashed[0]
@@ -1042,8 +1075,8 @@ def test_a_file_that_changed_after_it_was_hashed_is_hashed_again_inside_the_tran
 def test_a_file_that_did_not_change_is_hashed_once(
     content: Content, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    content.create_project("A")
-    content.import_dataset(1, filename="a.csv", text=CSV)
+    content.create_project("A", actor=LOCAL)
+    content.import_dataset(1, filename="a.csv", text=CSV, actor=LOCAL)
     artifact = tmp_path / "out.json"
     artifact.write_text("{}")
     real_hash, hashed = datafiles.hash_file, []
@@ -1053,7 +1086,7 @@ def test_a_file_that_did_not_change_is_hashed_once(
         return real_hash(path)
 
     monkeypatch.setattr("isd_studio.workspace.content.hash_file", hashing)
-    content.save_experiment(1, 1, "E", [("out", "file", artifact)] * 2)
+    content.save_experiment(1, 1, "E", [("out", "file", artifact)] * 2, actor=LOCAL)
     assert len(hashed) == 2  # once for each of the two entries, and not again
 
 
@@ -1061,7 +1094,7 @@ def test_a_file_that_did_not_change_is_hashed_once(
 def test_a_dataset_that_is_not_made_leaves_no_file_in_data(
     content: Content, monkeypatch: pytest.MonkeyPatch, point: str
 ) -> None:
-    content.create_project("A")
+    content.create_project("A", actor=LOCAL)
     project = content.projects.get(1)
     before = len(revisions(content, 1))
 
@@ -1073,7 +1106,7 @@ def test_a_dataset_that_is_not_made_leaves_no_file_in_data(
     else:
         monkeypatch.setattr(Transaction, "changed", boom)
     with pytest.raises(RuntimeError, match="transaction failed"):
-        content.import_dataset(1, filename="a.csv", text=CSV)
+        content.import_dataset(1, filename="a.csv", text=CSV, actor=LOCAL)
     assert list((project.folder / "data").iterdir()) == []  # not even a temporary one
     assert len(revisions(content, 1)) == before
     with project.store.read() as db:
@@ -1087,14 +1120,16 @@ def test_a_dataset_that_is_not_made_leaves_no_file_in_data(
 def test_an_artifact_that_is_there_and_cannot_be_read_is_registered_missing_with_a_warning(
     content: Content, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    content.create_project("A")
-    content.import_dataset(1, filename="a.csv", text=CSV)
+    content.create_project("A", actor=LOCAL)
+    content.import_dataset(1, filename="a.csv", text=CSV, actor=LOCAL)
     locked = tmp_path / "locked.bin"
     locked.write_bytes(b"secret")
     locked.chmod(0)
     try:
         with caplog.at_level(logging.WARNING, logger=content_module.__name__):
-            key, ids = content.save_experiment(1, 1, "E", [("locked", "file", locked)])
+            key, ids = content.save_experiment(
+                1, 1, "E", [("locked", "file", locked)], actor=LOCAL
+            )
     finally:
         locked.chmod(0o600)
     assert (key, ids) == (1, [1])
@@ -1102,6 +1137,33 @@ def test_an_artifact_that_is_there_and_cannot_be_read_is_registered_missing_with
         row = db.execute("SELECT state, hash, storage FROM artifacts").fetchone()
     assert (row["state"], row["hash"], row["storage"]) == ("missing", None, "external")
     assert any("Could not read" in r.getMessage() for r in caplog.records)
+
+
+def test_several_requests_on_a_project_of_version_1_migrate_it_once(
+    content: Content, tmp_path: Path, parent: Path
+) -> None:
+    import threading
+
+    data = build_v1(content.projects.data_dir, tmp_path / "outside")
+    answers: list[object] = []
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(6)
+
+    def ask() -> None:
+        try:
+            barrier.wait()
+            answers.append(content.records(data.ids["alpha"], data.ids["csv_set"]))
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=ask) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(120)
+    assert errors == [] and len(answers) == 6 and all(a == answers[0] for a in answers)
+    assert sorted(p.name for p in parent.iterdir()) == ["Alpha"]
+    assert [e.project_id for e in content.projects.entries()] == [data.ids["alpha"]]
 
 
 # A store that is closed between the look and the read ---------------------------------
@@ -1120,9 +1182,11 @@ EACH_READ = pytest.mark.parametrize(
 def a_project_with_a_dataset_and_an_artifact(content: Content, work: Path) -> None:
     out = work / "out.json"
     out.write_text("{}")
-    content.create_project("Alpha")
-    content.import_dataset(1, filename="a.csv", text=CSV, target_column="target")
-    content.save_experiment(1, 1, "First", [("out", "file", out)])
+    content.create_project("Alpha", actor=LOCAL)
+    content.import_dataset(
+        1, filename="a.csv", text=CSV, target_column="target", actor=LOCAL
+    )
+    content.save_experiment(1, 1, "First", [("out", "file", out)], actor=LOCAL)
     content.projects.close()
 
 
@@ -1157,7 +1221,7 @@ def test_a_read_of_a_database_that_another_request_found_replaced_reads_the_new_
     database = parent / "Alpha" / ".isd" / "studio.sqlite3"
     backup = database.read_bytes()
     expected = read(content)
-    content.import_dataset(1, filename="later.csv", text=CSV)
+    content.import_dataset(1, filename="later.csv", text=CSV, actor=LOCAL)
     content.projects.close()
     before = content.projects.get(1)
 
@@ -1210,7 +1274,7 @@ def test_a_read_is_asked_twice_and_no_more_and_a_write_once(
     assert refused.value.code == "closed" and looks == [1, 1]
     looks.clear()
     with pytest.raises(StoreReadOnly) as refused:
-        content.import_dataset(1, filename="b.csv", text=CSV)
+        content.import_dataset(1, filename="b.csv", text=CSV, actor=LOCAL)
     assert refused.value.code == "closed" and looks == [1]
 
 
@@ -1243,3 +1307,36 @@ def test_a_project_of_version_1_is_not_migrated_after_a_shutdown(
         content.project(data.ids["alpha"])
     assert refused.value.code == "studio_closing"
     assert list(parent.iterdir()) == []
+
+
+def test_a_moved_project_keeps_version_1s_numbers_though_it_was_not_the_first(
+    content: Content, tmp_path: Path
+) -> None:
+    """Numbers are per project now, and were one sequence for all projects in version 1.0.
+    What a script or a note names keeps its number; only what is made after the move is
+    numbered within the project."""
+    data = build_v1(content.projects.data_dir, tmp_path / "outside")
+    beta, beta_set = data.ids["beta"], data.ids["beta_set"]
+    head = tmp_path / "outside" / "beta.json"
+    head.write_text("{}", encoding="utf-8")
+    experiment, artifacts = v1.save_experiment(
+        beta, beta_set, "Beta probe", [("head", "probe", head)]
+    )
+    assert min(beta_set, experiment, artifacts[0]) > 1  # or renumbering would pass too
+
+    def numbers(shown: dict[str, object]) -> object:
+        experiments = shown["experiments"]
+        assert isinstance(experiments, list)
+        return (
+            [d["id"] for d in _datasets(shown)],
+            [
+                (e["id"], e["dataset_id"], [a["id"] for a in e["artifacts"]])
+                for e in experiments
+            ],
+        )
+
+    before = numbers(v1.project(beta))
+    assert numbers(content.project(beta)) == before  # the first use moves it
+    assert content.records(beta, beta_set)
+    added = content.import_dataset(beta, filename="more.csv", text=CSV, actor=LOCAL)
+    assert added["id"] == beta_set + 1  # no number is used twice

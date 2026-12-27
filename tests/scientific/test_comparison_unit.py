@@ -17,6 +17,9 @@ ROWS = [
 ]
 # The unit a comparison should analyse for heads trained on each split.
 UNIT = {"random": "record", "group": "group", "similarity": "group"}
+from isd_workspace_protocol import Actor
+
+LOCAL = Actor(kind="local")
 
 
 @pytest.fixture
@@ -24,12 +27,14 @@ def queue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[Jobs, int]]:
     monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
-    project = workspace.create_project("Units")["id"]
+    project = workspace.create_project("Units", actor=LOCAL)["id"]
     assert isinstance(project, int)
     text = "id,sequence,target,group\n" + "".join(
         f"{i},{s},{t},{g}\n" for i, s, t, g in ROWS
     )
-    dataset = workspace.import_dataset(project, filename="rna.csv", text=text)["id"]
+    dataset = workspace.import_dataset(
+        project, filename="rna.csv", text=text, actor=LOCAL
+    )["id"]
     assert isinstance(dataset, int)
 
     def train(params: dict[str, JsonValue], ctx: JobContext) -> JsonValue:

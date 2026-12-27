@@ -36,10 +36,12 @@ class Lab:
 
     def __init__(self, projects: Projects, name: str = "Lab") -> None:
         content = Content(projects)
-        number = content.create_project(name)["id"]
+        number = content.create_project(name, actor=LOCAL)["id"]
         assert isinstance(number, int)
         rows = "".join(f"r{n},ACGU\n" for n in range(1, 21))
-        content.import_dataset(number, filename="a.csv", text="id,sequence\n" + rows)
+        content.import_dataset(
+            number, filename="a.csv", text="id,sequence\n" + rows, actor=LOCAL
+        )
         self.project: Project = projects.get(number)
         self.projects = projects
         self.sighted: set[str] = set()

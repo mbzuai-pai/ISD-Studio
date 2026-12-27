@@ -62,6 +62,9 @@ from isd_workspace_protocol import ResourceRef
 SERVICE, DESKTOP = secrets.token_hex(32), secrets.token_hex(32)
 ADDRESS = "http://127.0.0.1:4100"
 REFUSAL = (401, {"detail": runtime.REFUSED}, "Bearer")
+from isd_workspace_protocol import Actor
+
+LOCAL = Actor(kind="local")
 
 
 class Studio:
@@ -396,7 +399,9 @@ def test_a_reference_into_another_project_reads_as_nothing_there(
 def test_a_refused_token_opens_and_migrates_nothing(
     studio: Studio, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    old = workspace.create_project("Old")["id"]  # version 1's, in no list yet
+    old = workspace.create_project("Old", actor=LOCAL)[
+        "id"
+    ]  # version 1's, in no list yet
     client = TestClient(studio.app)
     token = studio.token()
     opened: list[object] = []
