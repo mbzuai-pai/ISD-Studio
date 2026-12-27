@@ -1,5 +1,5 @@
 // What the agent panel draws, and what a session has to offer it. The stand-in at /?shell is one such session; the service's
-// events make the other.
+// events are to make the other.
 import type { ReactNode, RefObject } from "react";
 import type {
 	ActivityRowProps,
@@ -124,8 +124,11 @@ export type Turn = {
 	ended?: string;
 	/** The runtime's error, in its own words. */
 	because?: string;
-	/** How long it worked, in seconds. */
+	/** Studio had to shut the runtime down to end it. */
+	forced?: boolean;
+	/** In seconds, once it has ended and where they are known: how long it worked, and how long it waited for the person. */
 	worked?: number;
+	waited?: number;
 	/** What the person did after it had ended. */
 	after?: Part[];
 };

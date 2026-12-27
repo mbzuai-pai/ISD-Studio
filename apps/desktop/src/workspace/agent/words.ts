@@ -4,7 +4,7 @@ import {
 	type RequestCardProps,
 	signsOfRequest,
 } from "@/design-system/components";
-import type { Chip, Request } from "./session";
+import type { Chip, Request, Turn } from "./session";
 
 export const FOR_THIS_SESSION = [
 	"“For this session”: exactly this command, each time without limits, until you close the session, quit Studio or revoke it.",
@@ -105,6 +105,9 @@ export const ONLY_ONCE = {
 export const clockOf = (ms: number) =>
 	`${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
-/** Under "Stopped by you", where the bridge says that it took force (`turn.ended.forced_shutdown`). */
+/** Under "Stopped by you", where it took force. */
 export const SHUT_DOWN =
 	"The agent did not stop by itself, so Studio shut it down. Your next message starts it again, with this conversation.";
+/** Why a turn ended as it did: Studio's words where it took force, and else the runtime's own. */
+export const becauseOf = ({ forced, because }: Turn) =>
+	forced ? SHUT_DOWN : because;

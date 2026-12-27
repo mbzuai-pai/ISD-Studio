@@ -42,6 +42,7 @@ import { MODAL } from "../Shell";
 import type { AgentSession, Part, Turn, Words } from "./session";
 import { summaryOf } from "./summary";
 import {
+	becauseOf,
 	COVERED,
 	COVERS,
 	clockOf,
@@ -55,7 +56,6 @@ import {
 	nameOf,
 	ONCE_WITHOUT_LIMITS,
 	ONLY_ONCE,
-	SHUT_DOWN,
 	START,
 	signsIn,
 } from "./words";
@@ -264,9 +264,10 @@ async function copySummary(turn: Turn) {
 	const text = document.querySelector<HTMLElement>(
 		`[data-turn="${turn.n}"] [data-slot=turn-summary]`,
 	);
+	const because = becauseOf(turn);
 	const lines = [
 		turn.ended,
-		...(turn.because ? [turn.because] : []),
+		...(because ? [because] : []),
 		...[...(text?.querySelectorAll("li") ?? [])].map((li) => li.textContent),
 	];
 	try {
@@ -611,7 +612,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 								{turn.ended && (
 									<TurnSummary
 										ended={turn.ended}
-										because={turn.because}
+										because={becauseOf(turn)}
 										lines={summaryOf(turn, session.runtime.to)}
 										last={turn === last}
 										onReview={session.opens.review}
@@ -704,7 +705,7 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 	}, [here, busy, last?.n]);
 	const ended =
 		last && !busy && last.n === ran && last.ended
-			? `${last.ended}${last.because === SHUT_DOWN ? " · your next message restarts the agent" : ""}`
+			? `${last.ended}${last.forced ? " · your next message restarts the agent" : ""}`
 			: undefined;
 	useStopKey(session);
 	return (

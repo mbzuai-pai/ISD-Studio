@@ -448,11 +448,22 @@ const givenBefore: Approval = {
 	when: "06:58",
 };
 
+/** A turn that has ended, with the times that a runtime would have taken: every one here is the same. */
+const timed = (turn: Turn): Turn => ({
+	...turn,
+	worked: 72,
+	waited: turn.parts.some(
+		(part) => part.kind === "record" && part.became !== "revoked",
+	)
+		? 40
+		: 0,
+});
+
 /** The session after Studio's service stopped in the turn: what was asked had an answer, or a message waited with it. */
 const interrupted = (became: Became, limits: LimitsId): Turn => {
 	const turn = question(limits);
 	const of: Request = { ...pip, id: "asked-0", under: limits };
-	return {
+	return timed({
 		...turn,
 		state: "interrupted",
 		parts: [
@@ -475,7 +486,7 @@ const interrupted = (became: Became, limits: LimitsId): Turn => {
 		],
 		ended: ENDS.interrupted.words(NOW),
 		because: "Studio's service stopped",
-	};
+	});
 };
 const fromRecord = (became?: Became): FromRecord | null => {
 	const [record] = became?.split("-") ?? [];
@@ -522,10 +533,10 @@ function start(
 		became,
 		of: requests[0],
 	});
-	const last = (now: Partial<Turn>, ...parts: Part[]) => ({
-		turns: [earlierTurn, { ...turn, ...now, parts: [...turn.parts, ...parts] }],
-		requests: [],
-	});
+	const last = (now: Partial<Turn>, ...parts: Part[]) => {
+		const it = { ...turn, ...now, parts: [...turn.parts, ...parts] };
+		return { turns: [earlierTurn, it.ended ? timed(it) : it], requests: [] };
+	};
 	switch (state) {
 		case "idle":
 			return { turns: [], requests: [] };
@@ -1018,13 +1029,15 @@ export function useAgentStandIn({
 		else finish(true);
 	};
 	const finish = (made: boolean) => {
-		change((t) => ({
-			...t,
-			state: "done",
-			now: undefined,
-			parts: made ? [...t.parts, ...answered] : t.parts,
-			ended: `Done · ${time()}`,
-		}));
+		change((t) =>
+			timed({
+				...t,
+				state: "done",
+				now: undefined,
+				parts: made ? [...t.parts, ...answered] : t.parts,
+				ended: `Done · ${time()}`,
+			}),
+		);
 		tell("finished");
 		say("Done");
 		apply();
@@ -1075,39 +1088,39 @@ export function useAgentStandIn({
 	) => {
 		quiet();
 		const { words, record, notSent } = ENDS[how];
-		const because = shutDown ? SHUT_DOWN : ENDS[how].because;
 		const told = shutDown ? `${ENDS[how].told}. ${SHUT_DOWN}` : ENDS[how].told;
 		const { records, comesBack } = refuse(record, answered);
 		change(
-			(t) => ({
-				...t,
-				state: how,
-				now: undefined,
-				parts: [
-					...t.parts,
-					// A command that was running may have done part of its work: it is on record as stopped.
-					...(t.now
-						? [
-								ranOf(
-									[
-										{
-											...t.now,
-											id: id(),
-											state: "stopped" as const,
-											time: `${secondsOf(t)} s`,
-											output: undefined,
-											note: t.now.state === "failed" ? undefined : t.now.note,
-										},
-									],
-									id(),
-								),
-							]
-						: []),
-					...records,
-				],
-				ended: words(time()),
-				because,
-			}),
+			(t) =>
+				timed({
+					...t,
+					state: how,
+					now: undefined,
+					parts: [
+						...t.parts,
+						// A command that was running may have done part of its work: it is on record as stopped.
+						...(t.now
+							? [
+									ranOf(
+										[
+											{
+												...t.now,
+												id: id(),
+												state: "stopped" as const,
+												time: `${secondsOf(t)} s`,
+												output: undefined,
+												note: t.now.state === "failed" ? undefined : t.now.note,
+											},
+										],
+										id(),
+									),
+								]
+							: []),
+						...records,
+					],
+					ended: words(time()),
+					...(shutDown ? { forced: true } : { because: ENDS[how].because }),
+				}),
 			() => [],
 		);
 		// What was held was to be sent when the turn is done: it goes back to the message field, whole.

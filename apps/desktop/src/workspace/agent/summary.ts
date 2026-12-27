@@ -34,9 +34,6 @@ export function summaryOf(turn: Turn, to: string) {
 		),
 	];
 	const read = rows.flatMap((row) => row.read ?? []);
-	const asked = turn.parts.some(
-		(part) => part.kind === "record" && part.became !== "revoked",
-	);
 	return turnLines({
 		acts,
 		noLimits: turn.limits === "full",
@@ -50,7 +47,7 @@ export function summaryOf(turn: Turn, to: string) {
 			(a, b) => Number(a === "your view") - Number(b === "your view"),
 		),
 		to,
-		worked: turn.worked ?? 72,
-		waited: asked ? 40 : 0,
+		worked: turn.worked,
+		waited: turn.waited,
 	});
 }
