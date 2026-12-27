@@ -882,18 +882,24 @@ class _Session:
         what its sender saw. A value that is not known on either side is no difference.
 
         A ``held`` message, and one that begins a turn, gets what the next turn gets.
-        One that joins a running turn gets what that turn runs with."""
+        One that joins a running turn gets what that turn runs with; where the person
+        has stopped that turn, it may begin the next one instead, so both count."""
         if seen is None:
             return
         change, without = self.change or ({}, set())
+        after = {**self.runs, **change}
         # A turn that began after the change has it, also before it has said so
         joins = bool(self.turns) and not held
-        gets = self.runs if joins and self.turns <= without else {**self.runs, **change}
-        given = self._shown_settings(gets)
-        for name in RunSettings.model_fields:
-            saw, got = getattr(seen, name), getattr(given, name)
-            if saw is not None and got is not None and saw != got:
-                raise SettingsChangedError(_OTHER_SETTINGS)
+        gets = [self.runs if joins and self.turns <= without else after]
+        if joins and self.turns <= self.stopped:
+            # the adapter may find the turn over by the time the message reaches it
+            gets.append(after)
+        for values in gets:
+            given = self._shown_settings(values)
+            for name in RunSettings.model_fields:
+                saw, got = getattr(seen, name), getattr(given, name)
+                if saw is not None and got is not None and saw != got:
+                    raise SettingsChangedError(_OTHER_SETTINGS)
 
     # ---- its line in the list ---------------------------------------------------
 

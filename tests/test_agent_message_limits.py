@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from agent_bridge_codex_support import FakeCodex, cleanup
 from agent_bridge_contract import secrets, spec
+from agent_bridge_process_support import wait_until
 from test_agent_bridge_core import (
     PERSON,
     Listening,
@@ -25,6 +26,7 @@ from isd_agent_bridge import (
     SettingsChangedError,
     UserTurn,
 )
+from isd_agent_bridge.codex.rpc import AppServer
 from isd_agent_bridge.core import Core, plain_turn
 from isd_agent_bridge.fake import Ask, Hang, Say
 from isd_agent_bridge.wire import RunSettings
@@ -190,6 +192,85 @@ def test_a_turn_that_the_runtime_has_ended_is_not_joined(tmp_path: Path) -> None
                 await core.send(sid, message("more", "m2"), runs_with=saw("ask"))
             await core.close(sid)
         finally:
+            cleanup(fake)
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("seen", ["ask", "project"])
+def test_a_message_to_a_stopped_turn_must_fit_the_next_turn_too(
+    tmp_path: Path, seen: str
+) -> None:
+    """A turn that the person stopped may be over before the message reaches the
+    runtime, which then begins the next turn with it: until the stopped turn has
+    ended, a message fits only where both turns have what its sender saw."""
+
+    async def body() -> None:
+        fake = FakeCodex(tmp_path)
+        core = Core({"codex": fake.adapter})
+        info = await core.start("codex", spec(tmp_path), secrets())
+        sid = info.session_id
+        try:
+            stream = Listening(core.events(sid))
+            fake.play({"ask": "command"}, {"say": "x"})
+            await core.send(sid, message("go"))
+            asked = (await stream.until("approval.requested")).data["approval_id"]
+            stop = ApprovalReply(approval_id=asked, option="deny-and-stop")
+            await core.reply(sid, stop, actor=PERSON)
+            await core.configure(sid, policy=PROJECT)  # from the next turn
+            with pytest.raises(SettingsChangedError):
+                await core.send(sid, message("more", "m2"), runs_with=saw(seen))
+            await stream.until("turn.ended")
+            fake.play({"say": "done"})
+            assert await core.send(sid, message("more", "m2"), runs_with=saw("project"))
+            assert (await stream.until("turn.started", 2)).data["preset"] == "project"
+            await core.close(sid)
+        finally:
+            cleanup(fake)
+
+    asyncio.run(body())
+
+
+def test_a_stop_that_ends_the_process_leaves_no_turn_to_join(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Stop of a running command ends Codex, and a message that comes before the
+    turn's end is told begins a turn in a new process."""
+
+    async def body() -> None:
+        fake = FakeCodex(tmp_path)
+        core = Core({"codex": fake.adapter})
+        info = await core.start("codex", spec(tmp_path), secrets())
+        sid = info.session_id
+        release = asyncio.Event()
+        closed = AppServer.closed
+
+        async def held_open(server: AppServer) -> None:
+            await closed(server)
+            await release.wait()  # the process has ended, and the Stop is not done
+
+        try:
+            stream = Listening(core.events(sid))
+            fake.play({"command": True, "seconds": 600})
+            await core.send(sid, message("go"))
+            await stream.until("command.started")
+            await wait_until(lambda: bool(fake.events("command")), what="the command")
+            monkeypatch.setattr(AppServer, "closed", held_open)
+            stopping = asyncio.create_task(core.interrupt(sid))
+            session = fake.adapter._sessions[core._sessions[sid].native_session]
+            link = session._link
+            assert link is not None
+            await wait_until(lambda: link.ended, what="the end of the process")
+            await core.configure(sid, policy=PROJECT)
+            try:
+                with pytest.raises(SettingsChangedError):
+                    await core.send(sid, message("more", "m2"), runs_with=saw("ask"))
+            finally:
+                release.set()
+            await stopping
+            await core.close(sid)
+        finally:
+            release.set()
             cleanup(fake)
 
     asyncio.run(body())

@@ -373,7 +373,7 @@ export type MessageRequest = {
 	after_turn?: boolean;
 	attachments?: (ReferenceAttachment | WorkspaceViewAttachment)[];
 	message_id: string;
-	/** What the person saw that this message is worked on with. Of a message that begins a turn or is held, that is what the next turn gets; of one that joins the running turn, what that turn runs with. A field that is null is not compared, nor is one that the service does not know, such as a model that nobody named. Where one differs, the message is refused with `settings_changed`: nothing is sent, held or recorded, and the same `message_id` may be sent again. A message asked again under an ID that has gone out or is held is not compared. */
+	/** What the person saw that this message is worked on with. Of a message that begins a turn or is held, that is what the next turn gets; of one that joins the running turn, what that turn runs with, and where the person has stopped that turn, also what the next turn gets. A field that is null is not compared, nor is one that the service does not know, such as a model that nobody named. Where one differs, the message is refused with `settings_changed`: nothing is sent, held or recorded, and the same `message_id` may be sent again. A message asked again under an ID that has gone out or is held is not compared. */
 	runs_with?: RunSettings | null;
 	text: string;
 };
