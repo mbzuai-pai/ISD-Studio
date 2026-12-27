@@ -1,7 +1,8 @@
 """The one tab that Follow reuses (ADR 0003, section 5; ADR 0012).
 
 A followed request replaces the entry that Follow gave the person last, unless the person
-has done something with that tab since, or changed whom they follow: then it is theirs.
+has done something with that tab since, a pause while it is focused included, or changed
+whom they follow: then it is theirs.
 """
 
 import random
@@ -98,15 +99,17 @@ def test_another_part_of_follows_resource_keeps_it_follows(lab: Lab) -> None:
 
 
 def test_a_request_that_only_asks_leaves_follows_tab(lab: Lab) -> None:
+    done(lab.open(PERSON, "d"))
     followed(lab, "r1")
     assert focus(lab, TWO, "r2") is None  # not followed
     assert focus(lab, LOCAL, "r2") == "asked"
+    focus(lab, PERSON, "d")
     follow(lab, paused=True)
     assert focus(lab, ONE, "r2") is None
-    assert persons(lab) == ["r1"] and follows(lab) == "r1"
+    assert persons(lab) == ["d", "r1"] and follows(lab) == "r1"
     follow(lab, paused=False)
     followed(lab, "r2")
-    assert persons(lab) == ["r2"] and follows(lab) == "r2"
+    assert persons(lab) == ["d", "r2"] and follows(lab) == "r2"
 
 
 # What makes the tab the person's ----------------------------------------------------
@@ -116,7 +119,19 @@ def _mark(lab: Lab) -> str:
     return made(select(lab, TWO, "r1/region/1-3", source="r1"))
 
 
+def _types(lab: Lab) -> None:
+    """The keyboard goes into the canvas, on the focused tab, and leaves it again."""
+    follow(lab, paused=True)
+    follow(lab, paused=False)
+
+
+def _types_in_another(lab: Lab) -> None:
+    focus(lab, PERSON, "d")
+    _types(lab)
+
+
 _ACTS: dict[str, Callable[[Lab], object]] = {
+    "has the keyboard in it": _types,
     "brings it to the front": lambda lab: focus(lab, PERSON, "r1"),
     "focuses a part of it": lambda lab: focus(lab, PERSON, "r1/region/1-3"),
     "opens it": lambda lab: done(lab.open(PERSON, "r1")),
@@ -167,6 +182,8 @@ _LEAVES: dict[str, Callable[[Lab], object]] = {
         lab.send(PERSON, "workspace.highlight", lab.uri("r1"))
     ),
     "follows the same again": lambda lab: follow(lab, session="s1"),
+    "has the keyboard in another": _types_in_another,
+    "ends a pause": lambda lab: follow(lab, paused=False),
 }
 
 
@@ -261,6 +278,7 @@ class _Model:
     def __init__(self) -> None:
         self.tabs: list[str] = []
         self.own: str | None = None  # Follow's
+        self.focus: str | None = None
         self.agent: str | None = None
         self.paused = False
 
@@ -270,11 +288,17 @@ class _Model:
                 self.own = None
             self.agent = args["session"]
         self.paused = args.get("paused", self.paused)
+        if args.get("paused") and self.focus is not None:
+            self.touched(self.focus)
 
     def persons_open(self, name: str) -> None:
         if name not in self.tabs:
             self.tabs.append(name)
         self.touched(name)
+
+    def persons_focus(self, name: str) -> None:
+        self.persons_open(name)
+        self.focus = name
 
     def touched(self, name: str) -> None:
         if self.own == name:
@@ -283,9 +307,14 @@ class _Model:
     def close(self, name: str) -> None:
         self.tabs.remove(name)
         self.touched(name)
+        if self.focus == name:
+            self.focus = None
 
     def asked(self, session: str, name: str) -> None:
-        if session != self.agent or self.paused or name in self.tabs:
+        if session != self.agent or self.paused:
+            return
+        self.focus = name
+        if name in self.tabs:
             return
         if self.own is None:
             self.tabs.append(name)
@@ -315,6 +344,7 @@ def test_random_acts_keep_one_tab_for_follow(projects: Projects, seed: int) -> N
             ["asks"] * 10
             + ["switch"] * 2
             + ["close"] * 3
+            + ["type"] * 2
             + ["open", "focus", "select", "clear", "dismiss", "mark"]
             + ["their open", "their close"]
         )
@@ -333,7 +363,11 @@ def test_random_acts_keep_one_tab_for_follow(projects: Projects, seed: int) -> N
             model.follow(args)
         elif act in ("open", "focus"):
             done(lab.send(PERSON, f"workspace.{act}", lab.uri(name)))
-            model.persons_open(name)
+            getattr(model, f"persons_{act}")(name)
+        elif act == "type":
+            for paused in (True, False):
+                follow(lab, paused=paused)
+                model.follow({"paused": paused})
         elif act == "close":
             # The person can close a tab that is in the window: theirs or another's.
             closed = lab.close(PERSON, name).result.status == "applied"
@@ -355,6 +389,9 @@ def test_random_acts_keep_one_tab_for_follow(projects: Projects, seed: int) -> N
         elif act == "their close":
             lab.close(rng.choice([ONE, TWO, LOCAL]), name)
         where = (seed, step, act, name)
-        assert (persons(lab), follows(lab)) == (model.tabs, model.own), where
+        now = state(lab).focus
+        focused = None if now is None else named(now.uri)
+        got = (persons(lab), follows(lab), focused)
+        assert got == (model.tabs, model.own, model.focus), where
         assert visible(state(lab), ONE, False).follow_tab is None, where
         assert visible(state(lab), TWO, True).follow_tab is None, where

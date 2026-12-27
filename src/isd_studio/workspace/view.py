@@ -19,7 +19,8 @@ and following is not paused; otherwise it is a signal, which the window may offe
 
 Follow keeps one tab of its own, ``follow_tab``: an entry of the person's that a followed
 ``focus`` gave them. The next such ``focus`` that has to give them one takes it away, until
-the person does something with that tab, or changes whom they follow: then it is theirs.
+the person does something with that tab, or changes whom they follow: then it is theirs. A
+pause that arrives while it is the focused one says that their keyboard is in it.
 """
 
 from collections.abc import Callable, Mapping
@@ -249,6 +250,9 @@ def view_operations(
             change.put("follow_agent", args.session)
         if args.paused is not None:
             change.put("follow_paused", args.paused)
+        focus = change.get("focus")
+        if args.paused and focus is not None:  # their keyboard is in the focused tab
+            acted_on(change, path_in_project(resource_of(parse_ref(focus["uri"]))))
         return Applied([], "set")
 
     def highlight(
