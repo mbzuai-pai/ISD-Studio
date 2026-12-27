@@ -562,8 +562,13 @@ class Core:
         session_id: str,
         run_id: str = "",
         after_seq: int,
+        fork: bool = False,
     ) -> SessionInfo:
         """Open a stored session again, under its own ID (section 11).
+
+        With ``fork`` the runtime leaves the conversation as it is and the session goes
+        on in a new one that begins with its history: what a resume in a copied project
+        is, whose conversation is another project's (ADR 0014).
 
         ``after_seq`` is a number that none of the session's events was above: its
         events number on from there (ADR 0007, point 1). A service that has not been
@@ -571,7 +576,8 @@ class Core:
         """
         adapter = self._adapter(provider)
         with self._taken(session_id):
-            info = await adapter.resume(native_id, spec, secrets)
+            opened = adapter.fork if fork else adapter.resume
+            info = await opened(native_id, spec, secrets)
             return self._open(
                 adapter,
                 info,
