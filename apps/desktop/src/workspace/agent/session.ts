@@ -62,7 +62,8 @@ export type Row = ActivityRowProps & {
 	mayWrite?: boolean;
 };
 export type Part =
-	| { id: string; kind: "prose"; text: ReactNode }
+	/** What the agent said, in its Markdown. `live`: more of it is on its way. */
+	| { id: string; kind: "prose"; text: string; live?: boolean }
 	/** What the person wrote while it ran, and it took. */
 	| { id: string; kind: "sent"; words: Words; at: string }
 	| {

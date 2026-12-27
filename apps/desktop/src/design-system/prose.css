@@ -1,0 +1,166 @@
+/* The agent's words (docs/design/design-system.md, section 6, `Prose`): text on --leading-prose, and what stands between it in the
+   sizes of the interface. Everything is for a narrow panel: what is wide scrolls by itself, and headings are told by weight and
+   room, not by size. */
+@layer components {
+	[data-slot="prose"] {
+		font-size: var(--font-size-prose);
+		line-height: var(--leading-prose);
+		overflow-wrap: break-word;
+
+		:is(p, ul, ol, blockquote, .prose-code, .prose-table) {
+			margin-block: 8px;
+		}
+		> :first-child {
+			margin-top: 0;
+		}
+		> :last-child {
+			margin-bottom: 0;
+		}
+
+		:is(h1, h2, h3, h4, h5, h6) {
+			margin: 18px 0 6px;
+			font-size: var(--font-size-prose);
+			line-height: 1.4;
+			font-weight: 600;
+		}
+		:is([data-level="1"], [data-level="2"]) {
+			font-size: 16px;
+		}
+		:is([data-level="4"], [data-level="5"], [data-level="6"]) {
+			font-weight: 500;
+		}
+
+		strong {
+			font-weight: 600;
+		}
+		del {
+			color: var(--quiet);
+		}
+
+		ul {
+			list-style: disc;
+		}
+		ol {
+			list-style: decimal;
+		}
+		:is(ul, ol) {
+			padding-left: 22px;
+		}
+		:is(ul, ol) :is(ul, ol) {
+			margin-block: 2px;
+		}
+		li {
+			margin-block: 3px;
+			padding-left: 2px;
+		}
+		li::marker {
+			color: var(--quiet);
+			font-variant-numeric: tabular-nums;
+		}
+		li[data-task] {
+			position: relative;
+			list-style: none;
+		}
+		.task-box {
+			position: absolute;
+			left: -18px;
+			top: 0.34em;
+			display: grid;
+			place-items: center;
+			width: 14px;
+			height: 14px;
+			border-radius: 4px;
+			box-shadow: inset 0 0 0 1px var(--outline);
+		}
+		.task-box svg {
+			width: 10px;
+			height: 10px;
+			stroke-width: 3;
+		}
+
+		blockquote {
+			padding-left: 12px;
+			border-left: 2px solid var(--line-2);
+			color: var(--quiet);
+		}
+		hr {
+			margin-block: 16px;
+			border: 0;
+			border-top: 1px solid var(--line-2);
+		}
+
+		code {
+			padding: 1px 4px;
+			border-radius: 4px;
+			background: var(--fill);
+			font-family: var(--font-code);
+			font-size: 0.9em;
+			/* A path or a name breaks where it must, and keeps its ground on both lines. */
+			box-decoration-break: clone;
+			-webkit-box-decoration-break: clone;
+		}
+
+		.prose-code {
+			overflow: hidden;
+			border-radius: 10px;
+			background: var(--fill);
+		}
+		pre {
+			width: max-content;
+			min-width: 100%;
+			margin: 0;
+			padding: 0 12px 10px;
+			font-family: var(--font-code);
+			font-size: 12px;
+			line-height: 18px;
+			white-space: pre;
+		}
+
+		table {
+			width: max-content;
+			min-width: 100%;
+			border-collapse: collapse;
+			font-size: 13px;
+			line-height: 20px;
+			font-variant-numeric: tabular-nums;
+		}
+		:is(th, td) {
+			max-width: 280px;
+			padding: 5px 16px 5px 0;
+			border-bottom: 1px solid var(--line);
+			vertical-align: top;
+		}
+		:is(th, td):last-child {
+			padding-right: 2px;
+		}
+		th {
+			font-weight: 500;
+			color: var(--quiet);
+			border-bottom-color: var(--line-2);
+		}
+		tbody tr:last-child td {
+			border-bottom: 0;
+		}
+
+		.prose-link {
+			display: inline;
+			text-align: left;
+			overflow-wrap: anywhere;
+			text-decoration: underline;
+			text-decoration-color: var(--outline);
+			text-decoration-thickness: 1px;
+			text-underline-offset: 3px;
+			border-radius: 3px;
+			user-select: text;
+		}
+		.prose-link:is(:hover, [data-state="open"]) {
+			text-decoration-color: currentcolor;
+		}
+
+		@media (forced-colors: active) {
+			:is(.prose-code, .task-box) {
+				border: 1px solid;
+			}
+		}
+	}
+}

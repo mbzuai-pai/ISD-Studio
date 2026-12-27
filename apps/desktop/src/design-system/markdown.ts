@@ -1,0 +1,737 @@
+// Markdown as agents write it, read into a tree (`Markdown.tsx` draws it): headings, lists, tables, code, quotes, emphasis and
+// links. It follows CommonMark and the tables of GitHub's dialect, with these differences, all on purpose:
+//
+// - There is no HTML. A tag is text like any other, but for `<br>`, which is how a line is broken in a table.
+// - A picture is a link to it: nothing is fetched because an agent wrote an address.
+// - A list inside a list may be indented by two spaces, whatever the marker above it: agents write "1. " with "  - " under it.
+// - A line of dashes under a paragraph is a rule, and never makes a heading of what stands above it.
+// - "*.csv" and "data/*" are patterns of files, and begin and end no emphasis.
+// - There are no reference definitions ("[1]: https://…"): they stay in sight.
+//
+// Nothing that was written is ever lost: what is no Markdown stays text. Its time grows with the length of the text and with
+// nothing else, whatever is written (`tests/markdown.spec.ts`).
+
+export type Inline =
+	| { kind: "text" | "code"; text: string }
+	| { kind: "strong" | "em" | "del"; of: Inline[] }
+	/** `to` is what was written: an address, or a path. */
+	| { kind: "link"; to: string; of: Inline[]; picture?: boolean }
+	| { kind: "break" };
+export type Align = "left" | "center" | "right" | undefined;
+export type Block =
+	| { kind: "paragraph"; of: Inline[] }
+	| { kind: "heading"; level: number; of: Inline[] }
+	| { kind: "code"; text: string; language?: string }
+	| { kind: "quote"; of: Block[] }
+	| {
+			kind: "list";
+			/** The number of the first item, where they are numbered. */
+			start?: number;
+			/** There is an empty line between them, or in one of them. */
+			loose: boolean;
+			items: {
+				/** Of an item with a box: whether it is ticked. */
+				done?: boolean;
+				of: Block[];
+			}[];
+	  }
+	| { kind: "table"; align: Align[]; head: Inline[][]; rows: Inline[][][] }
+	| { kind: "rule" };
+
+/** Lists and quotes in one another, no deeper than this: what is further in stays text. */
+const DEEP = 16;
+/** Signs of emphasis in one paragraph. Nobody writes that many, and more are only text. */
+const MANY = 2000;
+
+/**
+ * `live`: more of it is on its way. What is open at the end of it is taken as closed there, so that "**" and "`" do not stand in
+ * sight until their other half has come.
+ */
+export function markdown(text: string, live = false): Block[] {
+	const lines = text
+		.replace(/\r\n?/g, "\n")
+		.split("\n")
+		.map((line) =>
+			line.replace(/^[ \t]+/, (room) =>
+				// To the next stop of four, as a tab goes.
+				[...room].reduce(
+					(all, one) =>
+						all + (one === "\t" ? " ".repeat(4 - (all.length % 4)) : one),
+					"",
+				),
+			),
+		);
+	return blocksOf(lines, live, 0).blocks;
+}
+
+const FENCE = /^( {0,3})(`{3,}|~{3,})([^\n]*)$/;
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
+const RULE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+const QUOTE = /^ {0,3}> ?/;
+const MARK = /^( *)([-*+]|(\d{1,9})[.)])( +|$)/;
+const BOX = /^\[([ xX])\] +/;
+const isEmpty = (line: string) => line.trim() === "";
+const indentOf = (line: string) => line.length - line.trimStart().length;
+
+const fenceOf = (line: string) => {
+	const found = FENCE.exec(line);
+	// "```x```" on one line is code within a line.
+	return found && !(found[2][0] === "`" && found[3].includes("`"))
+		? {
+				indent: found[1].length,
+				sign: found[2],
+				language: found[3].trim().split(/\s/)[0] || undefined,
+			}
+		: undefined;
+};
+const closes = (line: string, sign: string) => {
+	const end = line.trim();
+	return (
+		indentOf(line) < 4 &&
+		end.length >= sign.length &&
+		end === sign[0].repeat(end.length)
+	);
+};
+
+/** "Title ##" is "Title": the signs at its end are for whoever reads the source. */
+function withoutEnd(heading: string) {
+	const words = heading.trim();
+	let end = words.length;
+	while (words[end - 1] === "#") end--;
+	return end === 0 || /[ \t]/.test(words[end - 1])
+		? words.slice(0, end).trimEnd()
+		: words;
+}
+
+/** Whether a line begins something else in the middle of a paragraph. Only "1." begins a list there: "2026. " can end a sentence. */
+function interrupts(line: string) {
+	const mark = MARK.exec(line);
+	return (
+		fenceOf(line) !== undefined ||
+		HEADING.test(line) ||
+		RULE.test(line) ||
+		QUOTE.test(line) ||
+		(mark !== null &&
+			mark[0].length < line.length &&
+			(mark[3] === undefined || mark[3] === "1"))
+	);
+}
+
+function blocksOf(
+	lines: readonly string[],
+	live: boolean,
+	depth: number,
+): {
+	blocks: Block[];
+	/** There is an empty line between two of them. */
+	apart: boolean;
+} {
+	const blocks: Block[] = [];
+	let apart = false;
+	let at = 0;
+	while (at < lines.length) {
+		const line = lines[at];
+		if (isEmpty(line)) {
+			at++;
+			apart ||= blocks.length > 0 && at < lines.length && !isEmpty(lines[at]);
+			continue;
+		}
+		const fence = fenceOf(line);
+		if (fence) {
+			let end = at + 1;
+			while (end < lines.length && !closes(lines[end], fence.sign)) end++;
+			blocks.push({
+				kind: "code",
+				language: fence.language,
+				text: lines
+					.slice(at + 1, end)
+					.map((one) => one.slice(Math.min(fence.indent, indentOf(one))))
+					.join("\n"),
+			});
+			at = end + 1;
+			continue;
+		}
+		const heading = HEADING.exec(line);
+		if (heading) {
+			at++;
+			blocks.push({
+				kind: "heading",
+				level: heading[1].length,
+				of: inlineOf(withoutEnd(heading[2] ?? ""), live && at === lines.length),
+			});
+			continue;
+		}
+		if (RULE.test(line)) {
+			at++;
+			blocks.push({ kind: "rule" });
+			continue;
+		}
+		if (depth < DEEP && QUOTE.test(line)) {
+			const from = at;
+			while (at < lines.length && QUOTE.test(lines[at])) at++;
+			blocks.push({
+				kind: "quote",
+				of: blocksOf(
+					lines.slice(from, at).map((one) => one.replace(QUOTE, "")),
+					live && at === lines.length,
+					depth + 1,
+				).blocks,
+			});
+			continue;
+		}
+		if (depth < DEEP && MARK.test(line)) {
+			const [list, end] = listAt(lines, at, live, depth);
+			blocks.push(list);
+			at = end;
+			continue;
+		}
+		if (indentOf(line) >= 4) {
+			let end = at;
+			while (
+				end < lines.length &&
+				(isEmpty(lines[end]) || indentOf(lines[end]) >= 4)
+			)
+				end++;
+			blocks.push({
+				kind: "code",
+				text: lines
+					.slice(at, end)
+					.map((one) => one.slice(4))
+					.join("\n")
+					.trimEnd(),
+			});
+			at = end;
+			continue;
+		}
+		const columns = tableAt(lines, at);
+		if (columns) {
+			let end = at + 2;
+			while (
+				end < lines.length &&
+				!isEmpty(lines[end]) &&
+				!interrupts(lines[end])
+			)
+				end++;
+			const row = (one: string) => {
+				const cells = cellsOf(one);
+				return columns.map((_, i) => inlineOf(cells[i] ?? "", false));
+			};
+			blocks.push({
+				kind: "table",
+				align: columns,
+				head: row(line),
+				rows: lines.slice(at + 2, end).map(row),
+			});
+			at = end;
+			continue;
+		}
+		const from = at++;
+		while (
+			at < lines.length &&
+			!isEmpty(lines[at]) &&
+			!interrupts(lines[at]) &&
+			!tableAt(lines, at)
+		)
+			at++;
+		blocks.push({
+			kind: "paragraph",
+			of: inlineOf(
+				lines
+					.slice(from, at)
+					.map((one) => one.trimStart())
+					.join("\n")
+					.trimEnd(),
+				live && at === lines.length,
+			),
+		});
+	}
+	return { blocks, apart };
+}
+
+function listAt(
+	lines: readonly string[],
+	from: number,
+	live: boolean,
+	depth: number,
+): [Block, number] {
+	const typeOf = (mark: RegExpExecArray) => mark[2].slice(-1);
+	const first = MARK.exec(lines[from]) as RegExpExecArray;
+	const items: { done?: boolean; lines: string[] }[] = [];
+	let loose = false;
+	let at = from;
+	while (at < lines.length) {
+		const mark = MARK.exec(lines[at]);
+		if (!mark || typeOf(mark) !== typeOf(first) || RULE.test(lines[at])) break;
+		const base = mark[1].length;
+		const past = base + mark[2].length;
+		// More than four spaces after the marker are the beginning of code in it.
+		const inside =
+			mark[4].length === 0 || mark[4].length > 4 ? past + 1 : mark[0].length;
+		const head = lines[at].slice(inside);
+		const box = BOX.exec(head);
+		const own = [box ? head.slice(box[0].length) : head];
+		let fence = fenceOf(own[0])?.sign;
+		at++;
+		while (at < lines.length) {
+			const line = lines[at];
+			if (isEmpty(line)) {
+				// It belongs to the item if what follows it does.
+				let next = at;
+				while (next < lines.length && isEmpty(lines[next])) next++;
+				if (next === lines.length || !isWithin(lines[next], base, inside)) {
+					if (next < lines.length && isNext(lines[next], first, base, inside))
+						loose = true;
+					break;
+				}
+				while (at < next) {
+					own.push("");
+					at++;
+				}
+				continue;
+			}
+			if (isWithin(line, base, inside)) {
+				const one = line.slice(Math.min(inside, indentOf(line)));
+				if (fence) {
+					if (closes(one, fence)) fence = undefined;
+				} else fence = fenceOf(one)?.sign;
+				own.push(one);
+			} else if (
+				!fence &&
+				!isEmpty(own[own.length - 1]) &&
+				!MARK.test(line) &&
+				!interrupts(line)
+			)
+				// The rest of a paragraph, that was broken without indenting it.
+				own.push(line.trimStart());
+			else break;
+			at++;
+		}
+		items.push({
+			done: box ? box[1] !== " " : undefined,
+			lines: own,
+		});
+		let next = at;
+		while (next < lines.length && isEmpty(lines[next])) next++;
+		if (next === lines.length || !isNext(lines[next], first, base, inside))
+			break;
+		at = next;
+	}
+	const read = items.map(({ done, lines: own }, i) => ({
+		done,
+		...blocksOf(
+			own,
+			live && at >= lines.length && i === items.length - 1,
+			depth + 1,
+		),
+	}));
+	return [
+		{
+			kind: "list",
+			start: first[3] === undefined ? undefined : Number(first[3]),
+			loose: loose || read.some(({ apart }) => apart),
+			items: read.map(({ done, blocks }) => ({
+				...(done !== undefined && { done }),
+				of: blocks,
+			})),
+		},
+		at,
+	];
+
+	/** In the item: as far in as its text, or at least two spaces, for another kind of list or for what is no list. */
+	function isWithin(line: string, base: number, inside: number) {
+		const indent = indentOf(line);
+		if (indent >= inside) return true;
+		if (indent < base + 2) return false;
+		const mark = MARK.exec(line);
+		return !mark || typeOf(mark) !== typeOf(first);
+	}
+	function isNext(
+		line: string,
+		first: RegExpExecArray,
+		base: number,
+		inside: number,
+	) {
+		const mark = MARK.exec(line);
+		return (
+			mark !== null &&
+			typeOf(mark) === typeOf(first) &&
+			!isWithin(line, base, inside) &&
+			!RULE.test(line)
+		);
+	}
+}
+
+/** How the columns stand, where a table begins at this line: a row of names, and under it a row of dashes with as many cells. */
+function tableAt(lines: readonly string[], at: number): Align[] | undefined {
+	const under = lines[at + 1];
+	if (
+		under === undefined ||
+		!lines[at].includes("|") ||
+		!/^ {0,3}[|:-][|: \t-]*$/.test(under) ||
+		!under.includes("-")
+	)
+		return undefined;
+	const cells = cellsOf(under);
+	if (
+		!cells.every((cell) => /^:?-+:?$/.test(cell)) ||
+		cells.length !== cellsOf(lines[at]).length
+	)
+		return undefined;
+	return cells.map((cell) =>
+		cell.endsWith(":")
+			? cell.startsWith(":")
+				? "center"
+				: "right"
+			: cell.startsWith(":")
+				? "left"
+				: undefined,
+	);
+}
+
+/** The cells of a row. A "|" in a cell is written "\|", also in code. */
+function cellsOf(line: string): string[] {
+	const cells = [""];
+	const row = line.trim();
+	for (let i = row.startsWith("|") ? 1 : 0; i < row.length; i++) {
+		if (row[i] === "\\" && row[i + 1] === "|") {
+			cells[cells.length - 1] += "|";
+			i++;
+		} else if (row[i] !== "|") cells[cells.length - 1] += row[i];
+		else if (i < row.length - 1) cells.push("");
+	}
+	return cells.map((cell) => cell.trim());
+}
+
+/** A run of "*", "_" or "~" that may begin or end an emphasis. */
+type Run = {
+	kind: "run";
+	sign: string;
+	n: number;
+	/** How many it had at first. */
+	was: number;
+	opens: boolean;
+	closes: boolean;
+};
+type Open = { at: number; picture: boolean; live: boolean };
+
+const ENTITIES: Record<string, string> = {
+	amp: "&",
+	lt: "<",
+	gt: ">",
+	quot: '"',
+	apos: "'",
+	"#39": "'",
+	nbsp: "\u00a0",
+};
+const PLAIN = /[^\\`<!&[\]*_~\nh]+/y;
+const TICKS = /`+/g;
+const PUNCTUATION = /[\p{P}\p{S}]/u;
+const ADDRESS = /https?:\/\/[^\s<>[\]`]+/y;
+const IN_ANGLES = /<((?:https?:\/\/|mailto:)[^\s<>]+)>/y;
+const BREAK = /<br\s*\/?>/iy;
+const ENTITY = /&(amp|lt|gt|quot|apos|#39|nbsp);/y;
+/** "(address "title")" after a "]": an address in angles can have spaces, and any other has its brackets in pairs. */
+const TARGET =
+	/\([ \t\n]*(?:<([^<>\n]*)>|((?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*))(?:[ \t\n]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'))?[ \t\n]*\)/y;
+
+export function inlineOf(source: string, live = false): Inline[] {
+	const text = live ? endedNow(source) : source;
+	const out: (Inline | Run)[] = [];
+	const open: Open[] = [];
+	/** Where a run of so many "`" stands, from the last to the first: each is looked at once. */
+	const ticks = new Map<number, number[]>();
+	for (const { 0: run, index } of text.matchAll(TICKS))
+		ticks.set(run.length, [index, ...(ticks.get(run.length) ?? [])]);
+	let runs = 0;
+	const say = (words: string) => {
+		const last = out[out.length - 1];
+		if (last?.kind === "text") last.text += words;
+		else if (words) out.push({ kind: "text", text: words });
+	};
+	const match = (pattern: RegExp, at: number) => {
+		pattern.lastIndex = at;
+		return pattern.exec(text);
+	};
+	let at = 0;
+	while (at < text.length) {
+		const plain = match(PLAIN, at);
+		if (plain) {
+			say(plain[0]);
+			at += plain[0].length;
+			continue;
+		}
+		const sign = text[at];
+		switch (sign) {
+			case "\\": {
+				const next = text[at + 1];
+				if (next === "\n") out.push({ kind: "break" });
+				else if (next !== undefined && /[!-/:-@[-`{-~]/.test(next)) say(next);
+				else {
+					say(sign);
+					at++;
+					continue;
+				}
+				at += 2;
+				continue;
+			}
+			case "\n": {
+				// Two spaces at the end of a line break it; without them it goes on.
+				const last = out[out.length - 1];
+				const wide = last?.kind === "text" && / {2,}$/.test(last.text);
+				if (last?.kind === "text") last.text = last.text.trimEnd();
+				if (wide) out.push({ kind: "break" });
+				else say(" ");
+				at++;
+				continue;
+			}
+			case "`": {
+				let n = 1;
+				while (text[at + n] === "`") n++;
+				const same = ticks.get(n) ?? [];
+				while (same.length > 0 && same[same.length - 1] <= at) same.pop();
+				const end = same[same.length - 1];
+				if (end === undefined) {
+					say("`".repeat(n));
+					at += n;
+					continue;
+				}
+				const code = text.slice(at + n, end).replaceAll("\n", " ");
+				out.push({
+					kind: "code",
+					// One space at each end is there to keep a "`" from the signs.
+					text:
+						/^ .* $/.test(code) && code.trim() !== ""
+							? code.slice(1, -1)
+							: code,
+				});
+				at = end + n;
+				continue;
+			}
+			case "<": {
+				const broken = match(BREAK, at);
+				const link = !broken && match(IN_ANGLES, at);
+				if (broken) out.push({ kind: "break" });
+				else if (link)
+					out.push({
+						kind: "link",
+						to: link[1],
+						of: [{ kind: "text", text: link[1].replace(/^mailto:/, "") }],
+					});
+				else say(sign);
+				at += (broken || link || sign)[0].length;
+				continue;
+			}
+			case "&": {
+				const entity = match(ENTITY, at);
+				say(entity ? ENTITIES[entity[1]] : sign);
+				at += entity?.[0].length ?? 1;
+				continue;
+			}
+			case "h": {
+				const found =
+					!/[\p{L}\p{N}]/u.test(text[at - 1] ?? " ") && match(ADDRESS, at);
+				const address = found && addressOf(found[0]);
+				if (address)
+					out.push({
+						kind: "link",
+						to: address,
+						of: [{ kind: "text", text: address }],
+					});
+				else say(sign);
+				at += address ? address.length : 1;
+				continue;
+			}
+			case "!":
+			case "[": {
+				const picture = sign === "!";
+				if (picture && text[at + 1] !== "[") {
+					say(sign);
+					at++;
+					continue;
+				}
+				open.push({ at: out.length, picture, live: true });
+				// By itself, so that it can become the beginning of a link.
+				out.push({ kind: "text", text: picture ? "![" : "[" });
+				out.push({ kind: "text", text: "" });
+				at += picture ? 2 : 1;
+				continue;
+			}
+			case "]": {
+				const from = open.pop();
+				const target = from?.live && match(TARGET, at + 1);
+				if (!from || !target) {
+					say(sign);
+					at++;
+					continue;
+				}
+				const of = withoutLinks(emphasised(out.splice(from.at).slice(1)));
+				const to = (target[1] ?? target[2] ?? "").replace(
+					/\\([!-/:-@[-`{-~])/g,
+					"$1",
+				);
+				out.push({
+					kind: "link",
+					to,
+					of: of.length > 0 ? of : [{ kind: "text", text: to }],
+					...(from.picture && { picture: true }),
+				});
+				// No link stands in another.
+				if (!from.picture)
+					for (const one of open) if (!one.picture) one.live = false;
+				at += 1 + target[0].length;
+				continue;
+			}
+			default: {
+				let n = 1;
+				while (text[at + n] === sign) n++;
+				const before = charBefore(text, at);
+				const after = text[at + n] ?? " ";
+				const [space, mark] = [/\s/, PUNCTUATION];
+				const left =
+					!space.test(after) &&
+					(!mark.test(after) || space.test(before) || mark.test(before));
+				const right =
+					!space.test(before) &&
+					(!mark.test(before) || space.test(after) || mark.test(after));
+				const files =
+					sign === "*" && n === 1 && (after === "." || before === "/");
+				if ((sign === "~" && n !== 2) || files || ++runs > MANY)
+					say(sign.repeat(n));
+				else
+					out.push({
+						kind: "run",
+						sign,
+						n,
+						was: n,
+						// "snake_case_name" has no emphasis in it.
+						opens: left && (sign !== "_" || !right || mark.test(before)),
+						closes: right && (sign !== "_" || !left || mark.test(after)),
+					});
+				at += n;
+			}
+		}
+	}
+	return emphasised(out);
+}
+
+/** An address in the words of a link is a part of these words: the link leads where it says that it does. */
+const withoutLinks = (all: readonly Inline[]): Inline[] =>
+	all.flatMap((one) =>
+		one.kind === "link" && !one.picture
+			? withoutLinks(one.of)
+			: "of" in one
+				? [{ ...one, of: withoutLinks(one.of) }]
+				: [one],
+	);
+
+const charBefore = (text: string, at: number) => {
+	const before = text[at - 1] ?? " ";
+	// The second half of a sign that takes two.
+	return /[\udc00-\udfff]/.test(before) && at > 1
+		? text.slice(at - 2, at)
+		: before;
+};
+
+/** Without what ends the sentence that an address stands in, and without a ")" that was opened before it. */
+function addressOf(found: string) {
+	let end = found.length;
+	let closed = 0;
+	for (const sign of found) closed += sign === ")" ? 1 : sign === "(" ? -1 : 0;
+	for (; end > 0; end--) {
+		const last = found[end - 1];
+		if (last === ")" && closed > 0) closed--;
+		else if (!/[?!.,:;*_~'"\]”’»]/.test(last)) break;
+	}
+	return end > "https://".length ? found.slice(0, end) : "";
+}
+
+/** The runs of "*", "_" and "~" in pairs, by the rules of CommonMark, and what is left of them as text. */
+function emphasised(all: readonly (Inline | Run)[]): Inline[] {
+	const out: (Inline | Run)[] = [];
+	/** The runs in `out` that can still open one. */
+	const openers: { at: number; run: Run }[] = [];
+	/** Below this many of them there is none for a run of this kind: nothing is looked through twice. */
+	const none = new Map<string, number>();
+	for (const one of all) {
+		if (one.kind !== "run") {
+			out.push(one);
+			continue;
+		}
+		const run = { ...one };
+		const kind = `${run.sign}${run.opens}${run.was % 3}`;
+		while (run.closes && run.n > 0) {
+			let i = openers.length - 1;
+			const bottom = none.get(kind) ?? 0;
+			while (i >= bottom && !pairs(openers[i].run, run)) i--;
+			if (i < bottom) {
+				none.set(kind, openers.length);
+				break;
+			}
+			const { at, run: from } = openers[i];
+			const n = run.sign === "~" ? 2 : Math.min(2, from.n, run.n);
+			const of = asText(out.splice(at + 1));
+			openers.length = i + 1;
+			for (const [key, value] of none)
+				if (value > i) none.set(key, Math.min(value, i));
+			from.n -= n;
+			run.n -= n;
+			if (from.n === 0) {
+				openers.pop();
+				out.pop();
+			}
+			out.push({
+				kind: run.sign === "~" ? "del" : n === 2 ? "strong" : "em",
+				of,
+			});
+		}
+		if (run.n === 0) continue;
+		if (run.opens) openers.push({ at: out.length, run });
+		out.push(run);
+	}
+	return asText(out);
+}
+
+const pairs = (from: Run, to: Run) =>
+	from.sign === to.sign &&
+	!(
+		(from.closes || to.opens) &&
+		(from.was + to.was) % 3 === 0 &&
+		(from.was % 3 !== 0 || to.was % 3 !== 0)
+	);
+
+/** Without the runs, which are only signs now, and with texts that stand beside each other as one. */
+function asText(all: readonly (Inline | Run)[]): Inline[] {
+	const out: Inline[] = [];
+	for (const one of all) {
+		const text =
+			one.kind === "run"
+				? one.sign.repeat(one.n)
+				: one.kind === "text"
+					? one.text
+					: undefined;
+		const last = out[out.length - 1];
+		if (text === undefined) out.push(one as Inline);
+		else if (last?.kind === "text")
+			out[out.length - 1] = { kind: "text", text: last.text + text };
+		else if (text) out.push({ kind: "text", text });
+	}
+	return out;
+}
+
+/** The end of a text that is still being written: what stands open there is closed, and a sign with nothing after it waits. */
+function endedNow(text: string) {
+	// "[the paper](https://exam": the words, until the address is whole.
+	let now = text
+		.replace(/!?\[([^[\]\n]*)\]\([^()\s]*$/, "$1")
+		.replace(/(?:^|(?<=[\s([]))[*_~`]+$/, "");
+	const ticks = now.match(TICKS) ?? [];
+	const odd = ticks.filter((run) => run.length === 1).length % 2 === 1;
+	if (odd) return `${now.replace(/`$/, "")}${now.endsWith("`") ? "" : "`"}`;
+	const outside = now.replace(/`[^`\n]*`/g, "");
+	if ((outside.match(/\*\*/g) ?? []).length % 2 === 1) {
+		now = now.replace(/\*$/, "");
+		if ((now.replace(/`[^`\n]*`/g, "").match(/\*\*/g) ?? []).length % 2 === 1)
+			now = `${now.trimEnd()}**`;
+	}
+	return now;
+}

@@ -357,19 +357,7 @@ const earlierTurn: Turn = {
 		{
 			id: "p",
 			kind: "prose",
-			text: (
-				<>
-					<p>
-						31 of the 412 records have one. They fall into three families, and
-						all but two are longer than 60 nt.
-					</p>
-					<p>
-						I counted a pseudoknot where at least two pairs cross a stem. The
-						column <code>pseudoknot</code> in the dataset agrees with that in
-						every record.
-					</p>
-				</>
-			),
+			text: "31 of the 412 records have one. They fall into three families, and all but two are longer than 60 nt.\n\nI counted a pseudoknot where at least two pairs cross a stem. The column `pseudoknot` in the dataset agrees with that in every record.",
 		},
 	],
 	state: "done",
@@ -397,13 +385,7 @@ const question = (limits: LimitsId): Turn => ({
 		{
 			id: "p",
 			kind: "prose",
-			text: (
-				<p>
-					Stem 3 is in 377 of the 412 records. For the map I need UMAP, which is
-					not installed here, so I will{" "}
-					{limits === "full" ? "install it" : "ask to install it"}.
-				</p>
-			),
+			text: `Stem 3 is in 377 of the 412 records. For the map I need UMAP, which is not installed here, so I will ${limits === "full" ? "install it" : "ask to install it"}.`,
 		},
 		...(limits === "full"
 			? [ranOf([rowOf("r-pip", pip, limits), rowOf("r-embed", embed, limits)])]
@@ -512,12 +494,7 @@ const answered: Part[] = [
 	{
 		id: "p-end",
 		kind: "prose",
-		text: (
-			<p>
-				Stem 3 is conserved: 377 of 412 records have it, and the 35 that do not
-				lie together at the left of the map. Its closing pair varies most.
-			</p>
-		),
+		text: "Stem 3 is conserved: 377 of 412 records have it, and the 35 that do not lie together at the left of the map. Its closing pair varies most.",
 	},
 	{
 		id: "a-end",
@@ -1005,9 +982,7 @@ export function useAgentStandIn({
 					{
 						id: id(),
 						kind: "prose",
-						text: (
-							<p>I will look at the dataset and at your selection first.</p>
-						),
+						text: "I will look at the dataset and at your selection first.",
 					},
 				],
 			})),
@@ -1028,12 +1003,7 @@ export function useAgentStandIn({
 					{
 						id: id(),
 						kind: "prose",
-						text: (
-							<p>
-								UMAP is not installed here, so I will{" "}
-								{limits === "full" ? "install it" : "ask to install it"}.
-							</p>
-						),
+						text: `UMAP is not installed here, so I will ${limits === "full" ? "install it" : "ask to install it"}.`,
 					},
 				],
 			}));
@@ -1127,12 +1097,7 @@ export function useAgentStandIn({
 					{
 						id: id(),
 						kind: "prose",
-						text: (
-							<p>
-								I cannot install UMAP while this session may only read. Nothing
-								was drawn.
-							</p>
-						),
+						text: "I cannot install UMAP while this session may only read. Nothing was drawn.",
 					},
 				],
 			}));

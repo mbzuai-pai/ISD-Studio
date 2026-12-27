@@ -534,10 +534,9 @@ function Turns() {
 							rows={rows}
 						/>
 						<Prose>
-							<p>
-								Stem 3 is in 377 of the 412 records. I counted it where the
-								column <code>stem_3</code> says so.
-							</p>
+							{
+								"Stem 3 is in 377 of the 412 records. I counted it where the column `stem_3` says so."
+							}
 						</Prose>
 						<AnswerRecord
 							said="You allowed this once · 07:12"
@@ -909,7 +908,7 @@ function Conversations() {
 						<AgentTurn name="Agent 1" turn={2}>
 							<ActivityGroup label="Read 1 file" rows={rows.slice(1, 2)} />
 							<Prose>
-								<p>For the map I need UMAP, which is not installed here.</p>
+								For the map I need UMAP, which is not installed here.
 							</Prose>
 							<LiveLine
 								state="waiting"

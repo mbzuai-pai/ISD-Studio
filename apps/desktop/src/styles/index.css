@@ -5,6 +5,7 @@
 @import "sonner/dist/styles.css";
 @import "../design-system/tokens.css";
 @import "../design-system/focus.css";
+@import "../design-system/prose.css";
 @import "./fonts.css";
 
 /* The dark variant follows the theme attribute (design system, section 5.1). */

@@ -378,7 +378,11 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 	const draw = (part: Part, turn: Turn) => {
 		switch (part.kind) {
 			case "prose":
-				return <Prose key={part.id}>{part.text}</Prose>;
+				return (
+					<Prose key={part.id} live={part.live}>
+						{part.text}
+					</Prose>
+				);
 			case "sent":
 				return (
 					<PersonMessage key={part.id} time={part.at}>
