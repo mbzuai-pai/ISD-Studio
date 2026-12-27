@@ -1460,7 +1460,8 @@ def _stopped_by_person(s: _Session, but: str | None = None) -> Iterator[None]:
         for pending in crossed:
             pending.crossed = False
         for pending in s.requests.open():  # one waits after all, whose answer failed
-            if pending.untold and not s.stopping(pending.request.turn_id):
+            ends = s.closing or s.stopping(pending.request.turn_id)
+            if pending.untold and not ends:
                 pending.untold = False
                 s.not_given(pending, _NOT_DELIVERED)
         raise

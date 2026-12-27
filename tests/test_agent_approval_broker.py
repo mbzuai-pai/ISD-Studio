@@ -370,7 +370,45 @@ async def test_a_stop_that_fails_leaves_the_lost_answer_to_be_told(
     (told,) = noticed(stream.seen, "approval-not-given")
     assert told.data["approval_id"] == runtime
     assert core.request(session, runtime).state == "waiting"
+    there, stop = a_call_that_fails(monkeypatch, fake, "interrupt")
+    stopping = asyncio.ensure_future(core.interrupt(session))
+    await there.wait()
+    stop.set()
+    with pytest.raises(AdapterError):
+        await stopping
+    await settle()
+    assert len(noticed(stream.seen, "approval-not-given")) == 1  # it was told
     await core.close(session)
+
+
+@scenario
+async def test_a_stop_that_fails_under_a_close_leaves_nothing_to_tell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The close ends the request, which says so itself."""
+    core, fake, session, stream, runtime, _workspace = await waiting(tmp_path)
+    reached, release = a_call_that_fails(monkeypatch, fake)
+    answering = asyncio.ensure_future(
+        core.reply(session, answer(runtime), actor=PERSON)
+    )
+    await reached.wait()
+    there, stop = a_call_that_fails(monkeypatch, fake, "interrupt")
+    stopping = asyncio.ensure_future(core.interrupt(session))
+    await there.wait()
+    release.set()
+    with pytest.raises(AdapterError):
+        await answering
+    _there, closed = held(monkeypatch, fake, "close")
+    closing = asyncio.ensure_future(core.close(session))
+    await settle()
+    stop.set()  # as where the runtime goes
+    with pytest.raises(AdapterError):
+        await stopping
+    closed.set()
+    await closing
+    assert noticed(stream.seen, "approval-not-given") == []
+    (resolved,) = of(stream.seen, "approval.resolved")
+    assert resolved.data["reason"] == "session-closed"
 
 
 @scenario
