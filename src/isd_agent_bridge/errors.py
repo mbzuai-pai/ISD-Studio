@@ -37,6 +37,11 @@ class MessageIdReusedError(AdapterError):
     """A message under an ID that another message has: nothing was sent."""
 
 
+class RequestIdReusedError(AdapterError):
+    """A start, resume or fork under a ``request_id`` that asked for something else:
+    nothing was started."""
+
+
 class UnknownApprovalError(AdapterError):
     """No request with this ID is pending: it was answered, voided or never made."""
 
