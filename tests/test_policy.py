@@ -134,6 +134,8 @@ MATRIX: list[tuple[str, dict[str, Any], tuple[str, ...]]] = [
     ),
     ("providers.riboloop", {}, NOT_AGENTS),
     ("service.status", {}, NOT_AGENTS),
+    ("agent.read", {}, NOT_AGENTS),
+    ("agent.control", {}, PERSONS),
     ("service.devices", {}, NOT_AGENTS),
     ("predictions.compute", {}, NOT_AGENTS),
     ("projects.list", {}, NOT_AGENTS),

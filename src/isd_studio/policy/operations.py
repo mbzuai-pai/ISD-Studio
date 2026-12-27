@@ -155,6 +155,10 @@ OPERATIONS: dict[str, Operation] = {
     "credentials.status": Operation("read", person_only=True),
     "credentials.save": Operation("write", person_only=True),
     "credentials.remove": Operation("write", person_only=True),
+    # Studio's own agent sessions (ADR 0002, section 1): the desktop's secret changes
+    # them and either secret reads them; no session's token opens a route of theirs
+    "agent.read": Operation("read", not_for_agents=True),
+    "agent.control": Operation("write", person_only=True),
     # a project's permission settings
     "permissions.read": Operation("read", person_only=True),
     "permissions.change": Operation("write", person_only=True),

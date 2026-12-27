@@ -38,6 +38,7 @@ from isd_agent_bridge.errors import (
     DeliveryUnknownError,
     MessageIdReusedError,
     MessageNotHeldError,
+    SessionClosedError,
     UnknownApprovalError,
     UnknownSessionError,
 )
@@ -112,6 +113,7 @@ __all__ = [
     "RunRecords",
     "RuntimeStatus",
     "SessionApproval",
+    "SessionClosedError",
     "SessionInfo",
     "SessionSecrets",
     "SessionSpec",
