@@ -87,7 +87,8 @@ type Action =
 	| "changes"
 	| "state"
 	| "resolve"
-	| "resource";
+	| "resource"
+	| "resources";
 type Args = {
 	projectId?: number;
 	datasetId?: number;

@@ -71,8 +71,12 @@ def _target(affected: Affected) -> TargetInfo:
     return TargetInfo(
         ref=affected.uri,
         made_by=_maker(affected.made_by),
-        # To the policy, no setter means no label: one whose setter is not known has one.
-        label_set_by=None if affected.label is None else _maker(affected.label_set_by),
+        # To the policy, no setter means no label to protect. A label whose setter is not
+        # known has one, and so has the place of one that was taken off with the person's
+        # yes (ADR 0011).
+        label_set_by=None
+        if affected.label is None and affected.label_set_by is None
+        else _maker(affected.label_set_by),
     )
 
 

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Final, Self
 
 __all__ = [
+    "LIMIT_LABELS",
     "SENTENCES",
     "TO_ALLOW",
     "WHY_NOT_ADDED",
@@ -337,11 +338,112 @@ SENTENCES: Final[dict[str, str]] = {
     "gets this refusal again. Nothing was changed.",
     "needs_the_person_only": "Only the person can do this, in Studio. Nothing was changed.",
     "denied_session_read_only": "This session may only read. Nothing was changed. To let it "
-    "make changes, give the session another permission setting.",
+    "make changes, choose other limits for the session.",
     "denied_session_closed": "This session has ended. Nothing was changed. Start a new "
     "session.",
     "denied_not_for_agents": "An agent cannot do this. Nothing was changed.",
     "denied_person_only": "Only the person can do this, in Studio. Nothing was changed.",
+    "denied_settings_unreadable": "Studio cannot read this project's permission settings, "
+    "so no agent session may do anything in it. Nothing was changed. Ask the person to "
+    "look at the project's permission settings in Studio.",
+    # A project's permission settings, which are kept in Studio's data folder
+    "settings_damaged": "Studio cannot read the permission settings of '{name}', because "
+    "the file {path} is damaged. No agent session can do anything in this project until "
+    "the file is repaired, or until you start the settings again with the defaults, which "
+    "keeps the damaged file under another name. Nothing was changed.",
+    "settings_not_opened": "Studio could not open the permission settings of '{name}'. No "
+    "agent session can do anything in this project meanwhile. Check that your account may "
+    "read {path}, then try again. Nothing was changed.",
+    "settings_newer": "A newer version of Studio has written the permission settings of "
+    "'{name}'. This version leaves them as they are, and no agent session can do anything "
+    "in this project here. Use that newer version, or update this one. Nothing was "
+    "changed.",
+    "settings_readable": "Studio can read the permission settings of '{name}', so it does "
+    "not start them again. Nothing was changed.",
+    "began_again": "The permission settings have started again with the defaults. The old "
+    "file is kept as {path}. Agent sessions from before cannot use Studio any more, and "
+    "nothing that they were allowed is allowed now: start new ones.",
+    "session_before_start_again": "This session is from before the project's permission "
+    "settings were started again, so it cannot use Studio. Nothing was changed. Start a "
+    "new session.",
+    "settings_not_private": "Studio cannot keep its permission settings private in "
+    "{data_folder}, so it does not use them. Check that the folder is on a local disk and "
+    "that only your account can change it. Nothing was changed.",
+    "settings_not_written": "Studio could not save the permission settings of '{name}'. "
+    "Check that the disk has room and that your account may write in Studio's data "
+    "folder. Nothing was changed.",
+    # why a change to them was refused
+    "session_unknown": "This project has no permission settings for that session. "
+    "Nothing was changed.",
+    "session_revoked": "You ended this session's use of Studio, so its settings stay as "
+    "they are. Start a new session. Nothing was changed.",
+    "preset_unknown": "The limits of a session are one of read-only, ask, project and "
+    "full. Nothing was changed.",
+    "default_preset_not_tighter": "New sessions start with Work in this project, or with "
+    "something tighter: Ask first or Read only. Nothing was changed.",
+    "full_not_allowed": "No limits is not turned on for '{name}'. Turn it on for the "
+    "project first. Nothing was changed.",
+    "grant_unknown": "Studio can grant three things: seeing your view, submitting one "
+    "kind of job, and writing new files into one folder. Nothing was changed.",
+    "grant_folder_not_absolute": "A grant to write files needs the whole path of the "
+    "folder, from the top of the disk. Nothing was changed.",
+    "external_not_served": "This Studio does not take programs from outside yet. Nothing "
+    "was changed.",
+    "external_not_owner": "'{name}' is not open in this Studio, so it cannot serve a "
+    "program from outside. Open the project here, or do this in the Studio that has it "
+    "open. Nothing was changed.",
+    "external_not_made": "Studio could not write the file that the program would read, so "
+    "no session was made. Nothing was changed.",
+    "trust_files_changed": "The files changed since you looked at them. Look again, then "
+    "trust the folder if you still do. Nothing was changed.",
+    "trust_refused_unreadable": "Studio cannot read {path}, which trust would cover, "
+    "because it is not an ordinary file of a sensible size, or your account may not read "
+    "it. Nothing was changed.",
+    # trust in a project's folder, and programs from outside
+    "trust_none": "You have not said that you trust this folder.",
+    "trust_given": "You trust this folder, for the files as they are now.",
+    "trust_lapsed": "These files changed since you trusted the folder: {files}. Until you "
+    "trust it again, Studio treats it as a folder that nobody has trusted.",
+    "trust_moved": "You trusted this folder at {old}. The project is now at {folder}, so "
+    "trust it again if you still do.",
+    "trust_file_unreadable": "Studio cannot read {path}, which trust would cover, because "
+    "it is not an ordinary file of a sensible size, or your account may not read it. The "
+    "folder cannot be trusted until it can.",
+    "trust_not_loaded_yet": "Studio does not yet load a project's Claude settings or "
+    "servers, trusted or not.",
+    "external_token_file": "Give the program the path of this session's file. It works "
+    "while the project is open in Studio. It stops after 24 hours without use, and 30 "
+    "days after it was made.",
+    "external_ended_idle": "It was not used for 24 hours, so it has ended. Make a new "
+    "one.",
+    "external_ended_age": "It was made more than 30 days ago, so it has ended. Make a "
+    "new one.",
+    # what a session's limits and grants let an agent do. What each preset allows is
+    # told by the window, for each runtime, and by no sentence here
+    "full_warning": "Under No limits an agent's commands run unconfined and without "
+    "asking you. They can read and change any file that your account can, Studio's own "
+    "settings among them, and use the network.",
+    "grant_view": "See what you are looking at in Studio: the tab in front, your other "
+    "tabs and your selection.",
+    "grant_jobs": "Submit {operation} jobs without asking you.",
+    "grant_export": "Write new files directly in {path} without asking you.",
+    # why something that was allowed is not in use
+    "unused_read_only": "Not in force under Read only. It is kept for when the session "
+    "may make changes again.",
+    "unused_moved": "This was allowed for the folder at {old}. The project is now at "
+    "{folder}, so allow it again if you still want it.",
+    "unused_forgotten": "Studio forgot this project after this was allowed, so it no "
+    "longer holds. Allow it again if you still want it.",
+    "unused_revoked": "You ended this session's use of Studio.",
+    "full_not_in_force": "No limits is not turned on for this project, so this session "
+    "has the limits that new sessions start with: {label}.",
+    "session_outside": "A program outside Studio uses this session. It cannot ask you "
+    "anything, so what would need your yes is refused.",
+    "session_ended_by_you": "You ended this session's use of Studio. Start a new session "
+    "if you want an agent to use Studio again.",
+    "applies_next_request": "Studio's own tools follow this from the session's next "
+    "request. The agent's own commands follow new limits from its next turn. What "
+    "Studio had already allowed finishes, and a job already submitted is not cancelled.",
     "label_new": "Label {thing} '{label}'.",
     "label_change": "Change the label of {thing} from '{was}' to '{label}'.",
     "label_removal": "Remove the label '{was}' from {thing}.",
@@ -372,7 +474,7 @@ TO_ALLOW: Final[dict[str, str | None]] = {
     # For each reason the policy gives for asking: what would let such a call through
     # unasked, in words that follow "To allow it, " (needs_the_person). None where nothing
     # would, and only the person can do it.
-    "preset_asks": "give the session another permission setting",
+    "preset_asks": "choose wider limits for the session",
     "submits_job": "let this session run {scope} jobs",
     "exports": "let this session export to {scope}",
     "changes_person_label": None,
@@ -382,6 +484,15 @@ TO_ALLOW: Final[dict[str, str | None]] = {
     "removes": None,
 }
 
+
+# What the window calls each preset (docs/design/workspace-interaction.md, section 4),
+# for the sentences that name one.
+LIMIT_LABELS: Final[dict[str, str]] = {
+    "read-only": "Read only",
+    "ask": "Ask first",
+    "project": "Work in this project",
+    "full": "No limits",
+}
 
 WHY_NOT_ADDED: Final[dict[str, str]] = {
     "no_lock": "The disk it is on cannot tell Studio whether someone else is using it; choose "

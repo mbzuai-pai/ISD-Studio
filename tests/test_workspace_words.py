@@ -2,6 +2,7 @@
 
 import ast
 import pickle
+import re
 import string
 from pathlib import Path
 
@@ -9,7 +10,14 @@ import pytest
 
 import isd_studio.workspace
 from isd_studio.workspace import words
-from isd_studio.workspace.words import SENTENCES, WHY_NOT_ADDED, Notice, Said
+from isd_studio.workspace.words import (
+    LIMIT_LABELS,
+    SENTENCES,
+    TO_ALLOW,
+    WHY_NOT_ADDED,
+    Notice,
+    Said,
+)
 
 FIELDS = {
     "name": "Thesis",
@@ -37,6 +45,7 @@ FIELDS = {
     "was": "Figure-1",
     "thing": "dataset 7",
     "grant": "give the session that permission",
+    "files": ".mcp.json",
 }
 
 
@@ -54,6 +63,26 @@ def test_every_sentence_is_whole_and_has_no_machine_words(code: str) -> None:
     for variable in ("ISD_STUDIO_DATA_DIR", "ISD_STUDIO_PROJECTS_DIR"):
         plain = plain.replace(variable, "")  # names a person types
     assert "Errno" not in text and "_" not in plain
+
+
+def test_the_limits_of_a_session_are_named_as_the_window_labels_them() -> None:
+    page = Path(__file__).parents[1] / "docs/design/workspace-interaction.md"
+    row = r"^\| `(read-only|ask|project|full)` \| ([^|]+?) \|"
+    labels = dict(re.findall(row, page.read_text(encoding="utf-8"), re.MULTILINE))
+    assert labels == LIMIT_LABELS
+    for code, presets in {
+        "full_not_allowed": ["full"],
+        "full_not_in_force": ["full"],
+        "full_warning": ["full"],
+        "default_preset_not_tighter": ["project", "ask", "read-only"],
+        "unused_read_only": ["read-only"],
+    }.items():
+        for preset in presets:
+            assert labels[preset] in SENTENCES[code], (code, preset)
+    every = " ".join([*SENTENCES.values(), *filter(None, TO_ALLOW.values())])
+    assert not re.search(
+        r"full access|project access|permission setting\b", every, re.IGNORECASE
+    )
 
 
 def codes_in(source: Path) -> set[str]:

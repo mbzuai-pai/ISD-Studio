@@ -27,6 +27,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from pydantic import SecretStr
 
@@ -77,6 +78,18 @@ class _Token:
     expires: float | None
     name: str  # of its file
     content: bytes = field(repr=False)  # what was written there: it holds the token
+
+
+def external_file(session_id: str) -> Path:
+    """Where the token of an external session is written, by whichever service owns its
+    project: the path that the person gives the outside program."""
+    return (service_secret.run_directory() / _FOLDER / _external(session_id)).absolute()
+
+
+def _external(session_id: str) -> str:
+    if not _SESSION.fullmatch(session_id):  # it is part of a file's name
+        raise ValueError("A session ID has letters, digits, '_' and '-' only.")
+    return f"external-{session_id}.token"
 
 
 def holder_proof(token: str, challenge: str) -> str:
@@ -136,40 +149,50 @@ class TokenService:
 
     async def revoke(self, session_id: str) -> None:
         """The session has ended or was revoked: its token and its file are gone."""
-        await asyncio.to_thread(self._end, self._of(session=session_id))
+        await asyncio.to_thread(self.end, session_id)
+
+    def end(self, session_id: str) -> None:
+        """:meth:`revoke`, for a caller that is already in a worker thread."""
+        self._end(self._of(session=session_id))
 
     def serve_external(self, session_id: str, project: str) -> MintedToken:
         """Write a new token for an external session at its own path, for the service
         that owns ``project``, a UUID. The file is replaced, never deleted first."""
-        if not _SESSION.fullmatch(session_id):
-            raise ValueError("A session ID has letters, digits, '_' and '-' only.")
+        _external(session_id)
         return self._make(session_id, project, external=True)
+
+    def discard_external(self, session_id: str) -> None:
+        """An external session was revoked, and this service owns its project: its
+        token here is dead and the file at its path goes, whoever wrote it."""
+        self.end(session_id)
+        with self._folder() as folder:
+            folder.remove(_external(session_id))
 
     def check(self, token: str) -> Holder | None:
         """Who sends ``token``, or None where it is not a live token of this service."""
-        found = _TOKEN.fullmatch(token)
-        if found is None:
-            return None
-        token_id, secret = found.groups()
-        with self._lock:
-            held = self._tokens.get(token_id)
-        # the secret first: who only knows an id learns and changes nothing
-        if held is None or not hmac.compare_digest(_digest(secret), held.digest):
-            return None
-        return self._live(held)
+        held = self._matching(token)
+        return None if held is None else self._live(held)
+
+    def unread(self, token: str) -> Holder | None:
+        """Its holder where ``token`` is this service's and is refused only because the
+        settings of its project cannot be read, so that the holder can be told so. It
+        opens nothing."""
+        held = self._matching(token)
+        return held.holder if held is not None and self._unread(held) else None
 
     def proof(self, token_id: str, challenge: str) -> str | None:
-        """Shows the holder of a live token that this service knows it; None for any
-        other id."""
+        """Shows the holder of a token that is live, or waits for settings that cannot
+        be read, that this service knows it; None for any other id."""
         with self._lock:
             held = self._tokens.get(token_id)
-        if held is None or self._live(held) is None:
+        if held is None or not (self._live(held) or self._unread(held)):
             return None
         return _proof(held.digest, challenge)
 
     def close_project(self, project: str) -> None:
-        """The project was closed here or forgotten: its tokens are dead, and the file
-        of an external session says that it is closed."""
+        """The project was closed here or forgotten, or its settings were started again:
+        its tokens are dead, and the file of an external session says that it is
+        closed."""
         self._end(self._of(project=project), closing=True)
 
     def close(self) -> None:
@@ -197,6 +220,29 @@ class TokenService:
 
     # -- within
 
+    def _matching(self, token: str) -> _Token | None:
+        """What is held of ``token``, where its secret is right."""
+        found = _TOKEN.fullmatch(token)
+        if found is None:
+            return None
+        token_id, secret = found.groups()
+        with self._lock:
+            held = self._tokens.get(token_id)
+        # the secret first: who only knows an id learns and changes nothing
+        if held is None or not hmac.compare_digest(_digest(secret), held.digest):
+            return None
+        return held
+
+    def _unread(self, token: _Token) -> bool:
+        """Whether ``token`` would be asked about settings that cannot be read: not
+        lapsed, its project not forgotten since, and that project's file unreadable."""
+        holder = token.holder
+        if token.expires is not None and self._clock() >= token.expires:
+            return False
+        if self._forgets(holder.project) != token.forgets:
+            return False
+        return holder.project in self._snapshot().unreadable
+
     def _make(self, session_id: str, project: str, *, external: bool) -> MintedToken:
         forgets = self._forgets(project)
         if forgets is None:
@@ -206,7 +252,7 @@ class TokenService:
         safeguards.SECRETS.add(token, secret)  # before it is anywhere
         written = json.dumps({"url": self._url, "token": token}).encode("ascii")
         launch = f"{os.getpid()}-{token_id}"
-        name = f"external-{session_id}.token" if external else f"{launch}.token"
+        name = _external(session_id) if external else f"{launch}.token"
         made = _Token(
             Holder(token_id, session_id, project, external),
             _digest(secret),
@@ -233,7 +279,12 @@ class TokenService:
     def _renew(self, session_id: str) -> None:
         with self._lock:
             self._end(self._lapsed())
-            held = [t for t in self._of(session=session_id) if self._live(t)]
+            held = [
+                t
+                for t in self._of(session=session_id)
+                # one that waits for its settings is kept, so that its holder is told why
+                if self._live(t) or self._unread(t)
+            ]
             if not held:
                 raise LookupError("This session has no token to renew.")
             for token in held:
@@ -250,9 +301,12 @@ class TokenService:
         if self._forgets(holder.project) != token.forgets:
             self._end([token], closing=True)
             return None
-        session = self._snapshot().sessions.get(holder.session)
+        snapshot = self._snapshot()
+        session = snapshot.sessions.get(holder.session)
         if session is None and holder.external:  # revoked, perhaps in another service
-            self._end([token])
+            # not where the settings cannot be read: the token is refused and kept
+            if holder.project not in snapshot.unreadable:
+                self._end([token])
             return None
         if session is None or session.closed or session.project != holder.project:
             return None

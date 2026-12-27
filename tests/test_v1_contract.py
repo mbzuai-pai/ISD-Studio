@@ -265,8 +265,23 @@ def recorded(name: str) -> Any:
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
 
-ADDED_PATHS = {"/credentials", "/credentials/anthropic-api-key"}
-ADDED_SCHEMAS = {"Key"}
+ADDED_PATHS = {
+    "/credentials",
+    "/credentials/anthropic-api-key",
+    "/permissions/projects/{project}",
+    "/permissions/projects/{project}/external-sessions",
+    "/permissions/projects/{project}/sessions/{session_id}",
+    "/permissions/projects/{project}/start-again",
+    "/permissions/projects/{project}/trust",
+}
+ADDED_SCHEMAS = {
+    "ExternalAsked",
+    "GrantAsked",
+    "Key",
+    "ProjectChange",
+    "SessionChange",
+    "TrustGiven",
+}
 
 
 def version_1s_part(document: dict[str, Any]) -> dict[str, Any]:

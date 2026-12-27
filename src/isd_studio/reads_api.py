@@ -1,5 +1,5 @@
-"""What a reference names, for a client that asks (ADR 0003, sections 1 and 3):
-``workspace.resolve`` and ``workspace.get``.
+"""What a reference names and what a project holds, for a client that asks (ADR 0003,
+sections 1 and 3): ``workspace.resolve``, ``workspace.get`` and ``workspace.list``.
 
 ``GET /workspace/projects/{project}/resolve?q=<reference or mention>`` answers with what
 ``q`` names and in what state: one match for a reference, any number for a mention.
@@ -7,8 +7,12 @@
 ``GET /workspace/projects/{project}/resource?ref=<reference>`` answers with the dataset,
 record, experiment or artifact itself.
 
-Both only read: nothing migrates and nothing is written. The released app includes neither
-yet.
+``GET /workspace/projects/{project}/resources?kind=<kind>&after=<next>&limit=<n>`` answers
+with one page of the datasets, experiments or artifacts, or, with ``dataset=<id>``, of the
+records of a dataset. ``experiment=<id>`` lists the artifacts of one experiment.
+
+All three only read: nothing migrates and nothing is written. The released app includes
+none of them yet.
 """
 
 import contextlib
@@ -20,23 +24,34 @@ from pydantic import ValidationError
 
 from isd_studio.changes_api import Reader, open_to_read, readable
 from isd_studio.workspace.projects import Projects
-from isd_studio.workspace.reads import View, get, mentioned, resolve
+from isd_studio.workspace.reads import View, get, listing, mentioned, resolve
 from isd_studio.workspace.store import head
 from isd_studio.workspace.words import say
-from isd_workspace_protocol.reads import Resolution, Resource
+from isd_workspace_protocol.reads import (
+    ListedKind,
+    Listing,
+    Resolution,
+    Resource,
+)
 from isd_workspace_protocol.refs import ResourceRef
 from isd_workspace_protocol.state import Actor
 
-__all__ = ["LONGEST_QUERY", "reads_router"]
+__all__ = ["LONGEST_PAGE", "LONGEST_QUERY", "PAGE", "reads_router"]
 
 LONGEST_QUERY = 2000
 """Characters of a reference or a mention."""
+PAGE = 100
+"""Items of a page that no ``limit`` was asked of."""
+LONGEST_PAGE = 1000
+
+_LAST = 2**63 - 1  # SQLite's largest number
+_Id = Annotated[int | None, Query(ge=1, le=_LAST)]
 
 _Query = Annotated[str, Query(min_length=1, max_length=LONGEST_QUERY)]
 
 
 def reads_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter:
-    """The two routes. ``reader`` is the dependency that says who reads, as
+    """The three routes. ``reader`` is the dependency that says who reads, as
     :func:`~isd_studio.changes_api.changes_router` takes it."""
     router = APIRouter(prefix="/workspace/projects/{project}")
     Reading = Annotated[Reader, Depends(reader)]
@@ -59,6 +74,28 @@ def reads_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter
         if found is None:
             raise HTTPException(404, say("target_not_there"))
         return found
+
+    @router.get("/resources")
+    def resources(
+        project: str,
+        reading: Reading,
+        kind: ListedKind,
+        dataset: _Id = None,
+        experiment: _Id = None,
+        after: Annotated[int, Query(ge=0, le=_LAST)] = 0,
+        limit: Annotated[int, Query(ge=1, le=LONGEST_PAGE)] = PAGE,
+    ) -> Listing:
+        if (dataset is not None) != (kind == "record"):
+            raise HTTPException(422, "Send 'dataset' with kind=record, and only then.")
+        if experiment is not None and kind != "artifact":
+            raise HTTPException(422, "Send 'experiment' only with kind=artifact.")
+        with _view(projects, project, reading.actor) as view:
+            page = listing(
+                view, kind, within=dataset or experiment, after=after, limit=limit
+            )
+        if page is None:
+            raise HTTPException(404, say("target_not_there"))
+        return page
 
     return router
 
