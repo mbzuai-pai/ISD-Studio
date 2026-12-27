@@ -13,11 +13,11 @@ writer of a project in a network folder keeps its connection open: it takes the 
 it and to close it, and in between for each transaction and each statement outside one
 (``ProjectStore.check`` reads ``data_version`` on it), and holds no lock between.
 
-In WAL mode an open connection holds a shared lock on the file for as long as it lives, and
-while any connection holds a lock SQLite puts off the close of every descriptor. So beside a
-writer of this process that keeps its connection (:meth:`DatabaseFile.keep`), readers go on
-together and take no turn. The one moment that is not covered is the writer's own close,
-while a reader has not yet taken its lock: the close waits for the readers that are opening.
+In WAL mode a connection takes a shared lock on the file at its first read and keeps it
+until it closes, and while any connection holds a lock SQLite puts off the close of every
+descriptor. So a WAL connection needs the turn to be made and read once, and to close
+(:meth:`DatabaseFile.read`). In between its own lock keeps it, and readers and the writer go
+on together.
 
 A thread that has a turn may take it again and make a second connection, as a command does
 that reads inside its own write. That is safe: one thread takes its locks one after another,
@@ -37,7 +37,7 @@ import os
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from pathlib import Path
 
 Through = Callable[
@@ -63,9 +63,6 @@ class DatabaseFile:
     def __init__(self) -> None:
         self._turn = threading.RLock()
         self._descriptors = threading.Lock()
-        self._state = threading.Condition()  # guards the two counts
-        self._kept = 0  # writers that keep a connection open in WAL mode
-        self._opening = 0  # readers beside them that have not yet taken their lock
 
     @contextmanager
     def one(
@@ -103,41 +100,29 @@ class DatabaseFile:
         counted: Callable[[], AbstractContextManager[None]] = nullcontext,
     ) -> Iterator[sqlite3.Connection]:
         """The connection that ``connect`` makes, closed at the end of the block.
-        ``connect`` has read the file when it returns, so the connection holds what lock it
-        is going to hold. ``counted`` is entered once there is nothing left to wait for, and
-        lasts while the connection does; ``through`` is as in :meth:`one`."""
-        with self._state:
-            beside = self._kept > 0
-            if beside:
-                self._opening += 1
-        if not beside:
-            with self.one(wait, through=through), counted(), closing(connect()) as db:
-                yield db
-            return
-        with counted():
-            try:
+        ``connect`` has read the file when it returns. A WAL connection holds its lock from
+        then on, so only its connect and its close take the turn; any other holds the turn
+        until it has closed. ``counted`` is entered once there is nothing left to wait for
+        before the connect, and lasts while the connection does; ``through`` is as in
+        :meth:`one`."""
+        with ExitStack() as while_open:
+            with self.one(wait, through=through):
+                while_open.enter_context(counted())
                 db = connect()
-            finally:
-                with self._state:
-                    self._opening -= 1
-                    self._state.notify_all()
-            with closing(db):
-                yield db
-
-    def keep(self) -> None:
-        """A writer keeps a connection open in WAL mode from now on. Called by the thread
-        that has the turn, once the connection has read the file."""
-        with self._state:
-            self._kept += 1
-
-    def unkeep(self, wait: float) -> None:
-        """That writer is about to close. Called by the thread that has the turn, so no
-        reader starts to open after this; those that are opening are waited for, for up to
-        ``wait`` seconds. One that takes longer reads without the protection, and reads
-        only."""
-        with self._state:
-            self._kept -= 1
-            self._state.wait_for(lambda: not self._opening, timeout=wait)
+                wal = False
+                try:
+                    wal = db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+                    if not wal:
+                        yield db
+                finally:
+                    if not wal:
+                        db.close()
+            if wal:
+                try:
+                    yield db
+                finally:
+                    with self.one(None):
+                        db.close()
 
 
 def _busy() -> TurnBusy:
@@ -166,11 +151,16 @@ def database_file(path: Path) -> DatabaseFile:
     The file itself need not exist yet. Whoever keeps a connection keeps what this returned:
     the path may be renamed under it."""
     name = path.name.casefold()  # a disk that ignores case has one file for both
+    key: tuple[int, int, str] | str
     try:
         folder = os.stat(path.parent)
-        key: tuple[int, int, str] | str = (folder.st_dev, folder.st_ino, name)
     except OSError:
         key = os.path.abspath(path).casefold()  # the connection says what is wrong
+    else:
+        if folder.st_ino:
+            key = (folder.st_dev, folder.st_ino, name)
+        else:  # a file system with no numbers for its files: the path has to do
+            key = os.path.realpath(path).casefold()
     with _FILES_LOCK:
         found = _FILES.get(key)
         if found is None:

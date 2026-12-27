@@ -1459,7 +1459,6 @@ class ProjectStore:
         """The calls under way in the folder: what waits for this store waits through it,
         and what does I/O for it is counted there (:mod:`~isd_studio.workspace.answering`).
         A close is never turned away."""
-        self._kept = False  # whether readers go on beside this store's connection
         self._reads_lock = threading.Lock()
         self._listeners: list[Callable[[], None]] = []
         self._hearers: list[Callable[[Signal], None]] = []
@@ -1558,9 +1557,6 @@ class ProjectStore:
                 lock=lock,
                 held=held,
             )
-            if store._wal_mode:  # it has read the file, and holds its shared lock
-                file.keep()
-                store._kept = True
             return store
 
     @classmethod
@@ -2032,14 +2028,14 @@ class ProjectStore:
             if self._reason is None and self._db is not None:
                 try:
                     with self._answering.call():
-                        self._reason = self._find_replacement(wait=0)
+                        self._reason = self._find_replacement(waiting=False)
                 except TurnBusy:
                     pass  # another use of the file goes on; the next look is soon enough
             return self.read_only_reason
         finally:
             self._lock.release()
 
-    def _find_replacement(self, wait: float = _BUSY_SECONDS) -> str | None:
+    def _find_replacement(self, *, waiting: bool = True) -> str | None:
         try:
             identity = self._stat_identity()
         except FileNotFoundError:
@@ -2065,7 +2061,8 @@ class ProjectStore:
                 return _UNREADABLE
             if log_identity != self._wal_identity:
                 return _LOG_REPLACED
-        with self._for_the_writer(wait):  # outside the try: a busy turn is no damage
+        # outside the try: a busy turn is no damage
+        with self._for_the_writer(waiting=waiting):
             try:
                 version = self._read_data_version()
             except sqlite3.DatabaseError:
@@ -2104,15 +2101,15 @@ class ProjectStore:
             raise self._refused(self._reason)
         return self._db
 
-    def _for_the_writer(
-        self, wait: float = _BUSY_SECONDS
-    ) -> AbstractContextManager[None]:
+    def _for_the_writer(self, *, waiting: bool = True) -> AbstractContextManager[None]:
         """The writer's turn at its file, which it takes for each use when it has a
         rollback journal (:mod:`~isd_studio.workspace.database_files`). In WAL mode its
         connection holds a lock of its own and takes no turn."""
         if self._wal_mode:
             return nullcontext()
-        return self._database_file.one(wait, through=self._answering.waited)
+        return self._database_file.one(
+            _BUSY_SECONDS if waiting else 0, through=self._answering.waited
+        )
 
     @contextmanager
     def writing_beside(self) -> Iterator[None]:
@@ -2366,9 +2363,10 @@ class ProjectStore:
         """Checkpoint the WAL with truncation, so that the project is ``studio.sqlite3``
         alone, and close.
 
-        It does not wait for readers: a reader that holds an older snapshot keeps the WAL
-        from being truncated, which is logged, and the next owner's close tries again. It
-        does wait for a write that is under way, reads made inside its block included. Once
+        It does not wait for the readers of a WAL database: one that holds an older snapshot
+        keeps the WAL from being truncated, which is logged, and the next owner's close
+        tries again. In a network folder, where the database has a rollback journal, it does
+        wait for a read that is under way, which has the file's turn. It does wait for a write that is under way, reads made inside its block included. Once
         it has the write lock the store starts no read; one that is under way finishes.
 
         A file that was replaced, or overwritten in place, is not the one this WAL belongs
@@ -2399,9 +2397,6 @@ class ProjectStore:
                 return
             # No other connection is made to the file, or closed, while this one closes.
             with self._database_file.one(None):
-                if self._kept:
-                    self._kept = False
-                    self._database_file.unkeep(_BUSY_SECONDS)
                 reason = self._the_file_at_close()
                 replaced = (
                     reason is not None

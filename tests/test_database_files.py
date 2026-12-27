@@ -6,6 +6,7 @@ to the file are made and closed side by side; with the file's turn it never does
 """
 
 import contextlib
+import os
 import sqlite3
 import subprocess
 import sys
@@ -92,58 +93,77 @@ def test_one_file_has_one_turn_by_whatever_name_it_is_reached(tmp_path: Path) ->
         assert database_file(tmp_path / "link" / "a.sqlite3") is file
 
 
-def test_readers_go_together_only_beside_a_writer_that_keeps_its_connection(
-    tmp_path: Path,
+def _database(path: Path, mode: str) -> None:
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        db.execute(f"PRAGMA journal_mode={mode}")
+        db.execute("CREATE TABLE t(x)")
+        db.commit()
+
+
+@pytest.mark.parametrize("mode", ["wal", "delete"])
+def test_only_a_wal_read_leaves_the_turn_free_while_it_is_on(
+    tmp_path: Path, mode: str
 ) -> None:
     path = tmp_path / "a.sqlite3"
+    _database(path, mode)
     file = database_file(path)
 
     def read() -> str:
         with file.read(_connecting(path), 0.05):
             return "read"
 
-    with file.read(_connecting(path), 1), pytest.raises(TurnBusy):
-        _elsewhere(read)
-    with file.one(1):
-        file.keep()
     with file.read(_connecting(path), 1):
-        assert _elsewhere(read) == "read"
-    with file.one(1):
-        file.unkeep(1)
-    with file.read(_connecting(path), 1), pytest.raises(TurnBusy):
+        if mode == "wal":
+            assert _elsewhere(read) == "read"
+        else:
+            with pytest.raises(TurnBusy):
+                _elsewhere(read)
+    with file.one(1), pytest.raises(TurnBusy):  # no connection is made meanwhile
         _elsewhere(read)
 
 
-def test_the_writers_close_waits_for_a_reader_that_is_opening(tmp_path: Path) -> None:
+def test_the_close_of_a_wal_read_takes_the_turn(tmp_path: Path) -> None:
+    """However long ago the connection was made: the writer it read beside may have gone
+    and another come."""
     path = tmp_path / "a.sqlite3"
+    _database(path, "wal")
     file = database_file(path)
-    with file.one(1):
-        file.keep()
-    opening, go, unkept = threading.Event(), threading.Event(), threading.Event()
-
-    def slow() -> sqlite3.Connection:
-        opening.set()
-        assert go.wait(30)
-        return sqlite3.connect(path, check_same_thread=False)
+    inside, go, closed = threading.Event(), threading.Event(), threading.Event()
 
     def read() -> None:
-        with file.read(slow, 1):
-            pass
+        with file.read(_connecting(path), 1):
+            inside.set()
+            assert go.wait(30)
+        closed.set()
 
-    def close() -> None:
-        with file.one(1):
-            file.unkeep(30)
-        unkept.set()
-
-    reader, closer = threading.Thread(target=read), threading.Thread(target=close)
+    reader = threading.Thread(target=read)
     reader.start()
-    assert opening.wait(30)
-    closer.start()
-    assert not unkept.wait(0.2)
-    go.set()
-    assert unkept.wait(30)
+    assert inside.wait(30)
+    with file.one(1):
+        go.set()
+        assert not closed.wait(0.3)
+    assert closed.wait(30)
     reader.join(30)
-    closer.join(30)
+
+
+def test_folders_without_numbers_for_their_files_have_their_own_turns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    real = os.stat
+
+    def numberless(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        status = real(path, *args, **kwargs)
+        if Path(path) not in (first, second):
+            return status
+        return os.stat_result((status.st_mode, 0, *status[2:10]))
+
+    monkeypatch.setattr(os, "stat", numberless)
+    file = database_file(first / "a.sqlite3")
+    assert database_file(second / "a.sqlite3") is not file
+    assert database_file(first / "A.sqlite3") is file
 
 
 def _path_of(database: object) -> Path:
@@ -155,8 +175,8 @@ def _path_of(database: object) -> Path:
 def test_every_connection_to_a_studio_database_is_under_its_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Made, used and closed: by the thread that has the file's turn, or beside a writer
-    of this process that keeps a WAL connection to it."""
+    """Made and closed by the thread that has the file's turn, and used by it unless the
+    connection is in WAL mode, where its own lock keeps it."""
     data, outside = tmp_path / "data", tmp_path / "outside"
     monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(data))
     built = build_v1(data, outside)
@@ -165,8 +185,7 @@ def test_every_connection_to_a_studio_database_is_under_its_turn(
     bare: list[str] = []
 
     def covered(path: Path) -> bool:
-        file = database_file(path)
-        return file._turn._is_owned() or file._kept > 0  # type: ignore[attr-defined]
+        return bool(database_file(path)._turn._is_owned())  # type: ignore[attr-defined]
 
     def watched(database: Any, *args: Any, **kwargs: Any) -> sqlite3.Connection:
         path = _path_of(database)
@@ -178,7 +197,10 @@ def test_every_connection_to_a_studio_database_is_under_its_turn(
 
         class Watched(sqlite3.Connection):
             def execute(self, sql: str, *more: Any) -> sqlite3.Cursor:
-                look(sql[:40])
+                if studio and not covered(path):
+                    mode = super().execute("PRAGMA journal_mode").fetchone()[0]
+                    if mode != "wal":
+                        bare.append(f"{sql[:40]} {path.name}")
                 if sql.startswith("ATTACH") and not covered(built.workspace_db):
                     bare.append("version 1.0's file attached")
                 return super().execute(sql, *more)
@@ -261,7 +283,11 @@ def test_a_look_that_cannot_have_the_turn_does_not_call_the_file_damaged(
         store = ProjectStore.open_owner(folder, lock, network=True)
         monkeypatch.setattr(store_module, "_BUSY_SECONDS", 0.05)
         with database_file(store.path).one(1):
-            assert _elsewhere(store.check) is None
+            monkeypatch.setattr(store_module, "_BUSY_SECONDS", 20.0)
+            started = time.monotonic()
+            assert _elsewhere(store.check) is None  # and it does not wait for the turn
+            assert time.monotonic() - started < 10
+            monkeypatch.setattr(store_module, "_BUSY_SECONDS", 0.05)
 
             def write() -> None:
                 with store.writing_sessions():

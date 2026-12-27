@@ -14,7 +14,7 @@ import time
 import warnings
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import quote
@@ -4065,18 +4065,21 @@ def test_every_read_under_way_holds_the_file(
     commit_one(owner)
     path = db_path(folder)
     go, inside = threading.Event(), threading.Event()
-    real = store_module._read_connection
+    real = store_module._read_through
     late: list[threading.Thread] = []
 
-    def slow(file: Path, *, needs_content: bool = False) -> sqlite3.Connection:
-        db = real(file, needs_content=needs_content)
-        if threading.current_thread() in late:
-            db.execute("BEGIN")
-            db.execute("SELECT COUNT(*) FROM meta").fetchone()
-            inside.set()
-            go.wait(30)
-            db.execute("COMMIT")
-        return db
+    @contextmanager
+    def slow(
+        file: Path, held: tuple[object, int] | None, **how: Any
+    ) -> Iterator[sqlite3.Connection]:
+        with real(file, held, **how) as db:
+            if threading.current_thread() in late:
+                db.execute("BEGIN")
+                db.execute("SELECT COUNT(*) FROM meta").fetchone()
+                inside.set()
+                go.wait(30)
+                db.execute("COMMIT")
+            yield db
 
     reader = ProjectStore.open_reader(folder)
     looks: dict[str, Callable[[], object]] = {
@@ -4085,7 +4088,7 @@ def test_every_read_under_way_holds_the_file(
         "a_check_of_the_database": lambda: store_module.damaged(folder),
     }
     late.append(threading.Thread(target=looks[what]))
-    monkeypatch.setattr(store_module, "_read_connection", slow)
+    monkeypatch.setattr(store_module, "_read_through", slow)
     late[0].start()
     assert inside.wait(30)
     owner.close()  # lets go while the read is on

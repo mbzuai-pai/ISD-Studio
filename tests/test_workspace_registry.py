@@ -1,10 +1,13 @@
 """The project registry in workspace.sqlite3 (ADR 0003, section 2, "IDs")."""
 
 import hashlib
+import os
 import sqlite3
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -177,6 +180,37 @@ def test_two_projects_never_share_a_folder(registry: Registry, tmp_path: Path) -
         registry.relocate(other.project_id, where)
     # No integer was spent on the refused project.
     assert registry.high_water() == other.project_id == 2
+
+
+def test_a_listed_folder_that_is_slow_to_answer_holds_no_read_of_the_registry(
+    registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The listed folders are looked at before the write, which the reads wait for."""
+    listed = folder(tmp_path, "listed")
+    registry.new_project("a", UUID_A, listed, "k7m2q9xd")
+    other = folder(tmp_path, "other")
+    looking, answers = threading.Event(), threading.Event()
+    real, hung = os.stat, str(listed.resolve())
+
+    def slow(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if str(path) == hung and not answers.is_set():
+            looking.set()
+            answers.wait(60)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", slow)
+    made = threading.Thread(
+        target=lambda: registry.new_project("b", UUID_B, other, "abcdefgh")
+    )
+    made.start()
+    try:
+        assert looking.wait(30)
+        with ThreadPoolExecutor(1) as pool:
+            assert [e.name for e in pool.submit(registry.entries).result(5)] == ["a"]
+    finally:
+        answers.set()
+        made.join(30)
+    assert [entry.name for entry in registry.entries()] == ["a", "b"]
 
 
 def test_a_folder_spelled_through_a_symlink_is_the_same_folder(
