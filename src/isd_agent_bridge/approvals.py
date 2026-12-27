@@ -183,11 +183,13 @@ class Approvals:
         self._given: dict[str, _Given] = {}
 
     def covering(self, scope: SessionScope, real: dict[str, str]) -> str | None:
-        """The approval in force that covers all of ``scope``, by its ID."""
-        for given_id, given in self._given.items():
-            if given.covers(scope, real):
-                return given_id
-        return None
+        """An approval in force that covers all of ``scope``, by its ID."""
+        return next(iter(self.every_covering(scope, real)), None)
+
+    def every_covering(self, scope: SessionScope, real: dict[str, str]) -> list[str]:
+        """Each of them. Two may cover the same: one given for two files does, after
+        one that was given for the first."""
+        return [i for i, given in self._given.items() if given.covers(scope, real)]
 
     def give(
         self,

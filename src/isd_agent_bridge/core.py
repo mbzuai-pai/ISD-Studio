@@ -238,6 +238,10 @@ _UNSURE: Final = (
     "It is not known whether the agent got this message: it is not sent again."
 )
 _REVOKED: Final = "You revoked an approval for this session: the agent asks again."
+_REFUSED: Final = (
+    "You refused what an approval for this session covered, so it has ended: the "
+    "agent asks again."
+)
 _SUSPENDED: Final = (
     "An approval for this session is no longer in force, because the session's limits "
     "are tighter now. It does not come back: the agent asks again."
@@ -759,6 +763,25 @@ class _Session:
         if made is not None:
             self.note_approvals()
         return made
+
+    def refused(self, pending: Pending) -> None:
+        """The person said no to a request: every approval in force that covers it has
+        ended with that (ADR 0019)."""
+        if pending.scope is None:  # nothing could cover it
+            return
+        ended = self.approvals.every_covering(pending.scope, pending.real)
+        for given in ended:
+            self.approvals.revoke(given)
+            self.publish(
+                "notice",
+                {
+                    "code": "approval-revoked",
+                    "session_approval_id": given,
+                    "message": _REFUSED,
+                },
+            )
+        if ended:
+            self.note_approvals()
 
     def shown(self, approval: SessionApproval) -> SessionApproval:
         """``approval`` with no secret in what it names."""
@@ -1847,6 +1870,8 @@ class Core:
             raise AdapterError("an approval for the session does not change the input")
         pending.answer, pending.covered_by = reply.option, None
         pending.source = "person"
+        if reply.option in REFUSING:  # before whoever asked has it, and if not too
+            s.refused(pending)
         try:
             if reply.option != "deny-and-stop":
                 await self._hand(s, pending, reply)
