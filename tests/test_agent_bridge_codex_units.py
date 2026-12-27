@@ -1,5 +1,6 @@
 """The pure parts of the Codex adapter: finding ``codex``, its version range, its settings, its scrubbing."""
 
+import asyncio
 import os
 import stat
 import sys
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from agent_bridge_codex_support import FAKE_CODEX
-from agent_bridge_process_support import ON_WINDOWS, runtime_environment
+from agent_bridge_process_support import ON_WINDOWS, runtime_environment, scenario
 
 from isd_agent_bridge import AdapterError, ExecutionPolicy, McpServer
 from isd_agent_bridge.codex import (
@@ -21,6 +22,7 @@ from isd_agent_bridge.codex import (
     settings,
 )
 from isd_agent_bridge.codex.events import item_data
+from isd_agent_bridge.codex.rpc import AppServer
 from isd_agent_bridge.codex.scrub import Scrubber
 
 
@@ -380,3 +382,83 @@ def test_a_change_that_moves_a_file_says_where_to() -> None:
         "/work/b.txt",
     )
     assert "move_to" not in added
+
+
+# What the app-server says, held back while an answer is told -------------------------
+
+
+class _Output:
+    """The lines of a runtime that is no process: None ends them."""
+
+    def __init__(self) -> None:
+        self.lines_given: asyncio.Queue[bytes | None] = asyncio.Queue()
+
+    def lines(self) -> "_Output":
+        return self
+
+    def __aiter__(self) -> "_Output":
+        return self
+
+    async def __anext__(self) -> bytes:
+        line = await self.lines_given.get()
+        if line is None:
+            raise StopAsyncIteration
+        return line
+
+
+def _reading() -> tuple[AppServer, _Output, list[bytes]]:
+    output = _Output()
+    taken: list[bytes] = []
+    server = AppServer(
+        output,  # type: ignore[arg-type]
+        on_notification=lambda message: None,
+        on_request=lambda message: None,
+        on_problem=lambda kind, text: None,
+        on_end=lambda: None,
+    )
+    server._dispatch = taken.append  # type: ignore[method-assign,assignment]
+    return server, output, taken
+
+
+async def _a_while() -> None:
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+
+@scenario
+async def test_nothing_is_taken_in_while_any_hold_lasts_or_between_two() -> None:
+    server, output, taken = _reading()
+    reader = asyncio.ensure_future(server._read())
+    first, second = server.holding_output(), server.holding_output()
+    first.__enter__()
+    second.__enter__()
+    output.lines_given.put_nowait(b"one")
+    first.__exit__(None, None, None)
+    await _a_while()
+    assert taken == []  # the other still holds
+    second.__exit__(None, None, None)
+    await _a_while()
+    assert taken == [b"one"]
+    # one after another with nothing awaited between, as the refusals at a Stop
+    output.lines_given.put_nowait(b"two")
+    with server.holding_output():
+        await _a_while()
+    with server.holding_output():
+        await _a_while()
+        assert taken == [b"one"]
+    await _a_while()
+    assert taken == [b"one", b"two"]
+    output.lines_given.put_nowait(None)
+    await reader
+
+
+@scenario
+async def test_the_end_of_the_output_is_taken_in_after_a_hold() -> None:
+    server, output, _ = _reading()
+    reader = asyncio.ensure_future(server._read())
+    with server.holding_output():
+        output.lines_given.put_nowait(None)
+        await _a_while()
+        assert not server.output_ended.is_set()
+    await asyncio.wait_for(reader, 1)
+    assert server.output_ended.is_set()
