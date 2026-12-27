@@ -1,6 +1,6 @@
 # ADR 0019: A person's no ends the approval that covers the request
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-27
 - **Issue:** #100
 - **Supersedes:** one sentence of one accepted record. Everything not quoted stands.
