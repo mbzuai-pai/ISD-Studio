@@ -263,18 +263,6 @@ def test_what_starts_or_changes_a_runtime_is_the_service_s(lab: Lab) -> None:
         assert nowhere[0] == 404 and set(nowhere[1]) == {"detail"}
 
 
-def test_what_can_be_started_is_told_before_there_is_a_session(lab: Lab) -> None:
-    client = TestClient(lab.app)
-    reply = client.get("/agent/providers", headers=bearer(SERVICE))
-    assert reply.status_code == 200
-    (offer,) = reply.json()
-    assert (offer["provider"], offer["problems"]) == ("fake", {})
-    assert "raw" not in offer["auth"] and offer["models"][0]["default"]
-    again = client.get("/agent/providers?fresh=true", headers=bearer(DESKTOP))
-    assert again.status_code == 200
-    assert lab.service.asked == [] and lab.fake.sent == []
-
-
 def test_a_session_says_what_its_runtime_can_do(lab: Lab) -> None:
     with window(lab) as w:
         status, said = w.ask("GET", w.at, SERVICE)
@@ -665,3 +653,15 @@ def test_a_reader_that_falls_behind_is_ended_without_end(
     text = asyncio.run(run())
     assert [block["event"] for block in blocks(text) if "event" in block]
     assert "event: end" not in text
+
+
+def test_what_can_be_started_is_told_before_there_is_a_session(lab: Lab) -> None:
+    client = TestClient(lab.app)
+    reply = client.get("/agent/providers", headers=bearer(SERVICE))
+    assert reply.status_code == 200
+    (offer,) = reply.json()
+    assert (offer["provider"], offer["problems"]) == ("fake", {})
+    assert "raw" not in offer["auth"] and offer["models"][0]["default"]
+    again = client.get("/agent/providers?fresh=true", headers=bearer(DESKTOP))
+    assert again.status_code == 200
+    assert lab.service.asked == [] and lab.fake.sent == []
