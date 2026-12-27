@@ -1358,8 +1358,16 @@ async def test_a_stream_that_ends_by_itself_is_a_failed_session(
         queue.put_nowait(None)
     await stream.task
 
-    assert kinds(stream.seen)[-3:] == ["error", "session.state", "message.completed"]
-    assert stream.seen[-1].data["partial"] is True
+    assert kinds(stream.seen)[-4:] == [
+        "error",
+        "session.state",
+        "message.completed",
+        "turn.ended",
+    ]
+    partial, ended = stream.seen[-2:]
+    assert partial.data["partial"] is True
+    assert ended.turn_id == partial.turn_id
+    assert ended.data == {"status": "interrupted"}
     assert core.info(info.session_id).state == "failed"
     with pytest.raises(UnknownSessionError):
         await core.send(info.session_id, message("on", "m2"))

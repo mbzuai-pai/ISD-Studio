@@ -1,6 +1,7 @@
 // What the agent panel says of limits, approvals and ends, in one place: the panel and whatever keeps a session both say it.
 import {
 	type LimitsId,
+	type RequestAnswer,
 	type RequestCardProps,
 	signsOfRequest,
 } from "@/design-system/components";
@@ -111,3 +112,93 @@ export const SHUT_DOWN =
 /** Why a turn ended as it did: Studio's words where it took force, and else the runtime's own. */
 export const becauseOf = ({ forced, because }: Turn) =>
 	forced ? SHUT_DOWN : because;
+
+/** What is said of a turn that does not end as done: in the turn, in the record of a request that waited, and at the draft. */
+export const ENDED = {
+	stopped: {
+		turn: "Stopped by you",
+		request: "Cancelled: you stopped the turn",
+		message: "Not sent: the turn was stopped",
+	},
+	failed: {
+		turn: "Failed",
+		request: "Closed: the turn ended before you answered",
+		message: "Not sent: the turn failed",
+	},
+	interrupted: {
+		turn: "Interrupted",
+		request: "Closed: the turn ended before you answered",
+		message: "Not sent: the turn was interrupted",
+	},
+} as const;
+export const RUNTIME_STOPPED = "The runtime stopped";
+export const SERVICE_STOPPED = "Studio's service stopped";
+
+/** An answer, in its record and in the row of what it let run. */
+export const ANSWERED: Record<RequestAnswer, string> = {
+	once: "You allowed this once",
+	session: "You allowed this for the session",
+	deny: "You denied this",
+	stop: "You denied this and stopped the turn",
+};
+export const BY_APPROVAL = "Allowed by your session approval";
+export const WITHOUT_LIMITS = "Ran without this session's limits";
+/** The end of a request that nobody answered, where its turn's end does not say it. */
+export const WITHDRAWN = "Withdrawn: the agent no longer needs an answer";
+export const CUT_OFF = `Cancelled: ${SERVICE_STOPPED}`;
+
+/** An approval for the session was there, and the request still waits for the person. */
+export const NOT_GIVEN =
+	"You allowed this for the session, but that answer did not reach the agent. Please answer here. If you deny it, what you allowed for the session ends too.";
+export const UNRECORDED =
+	"The agent got this answer before Studio could write it into this session's record.";
+export const ALSO_REVOKED =
+	"This also took back your approval for the session.";
+/** They allowed it after all, when the denial had not arrived. */
+export const REVOKED_BEFORE =
+	"Your denial before this did not reach the agent, but it took back your approval for the session.";
+/** The denial itself went the way of the turn, and what it took back stays taken back. */
+export const ONLY_REVOKED =
+	"Your denial did not reach the agent before that, but it took back your approval for the session.";
+/** Of an answer that may not have arrived: what cut it off, where that is known, and what may have come of it. */
+export const maybeGiven = (
+	why: "service" | "unknown",
+	{ kind, runs }: Pick<Request, "kind" | "runs">,
+) =>
+	`It is not known whether the agent got this answer${why === "service" ? `: ${SERVICE_STOPPED}` : ""}. ${
+		kind === undefined && !runs
+			? "The command may have run"
+			: kind === "files"
+				? "The change may have been made"
+				: kind === "tool"
+					? "The tool may have been used"
+					: "It may have gone on with it"
+	}: ask the agent to check.`;
+/** To a question the answers are other ones. */
+export const TO_QUESTION: Partial<Record<RequestAnswer, string>> = {
+	once: "You answered this",
+	deny: "You skipped this",
+	stop: "You stopped the turn instead of answering",
+};
+/** An answer of the person's that did not get there. */
+export const NOT_ARRIVED =
+	"Your answer did not reach the agent. Please answer again.";
+/** What a row says of its limits, where the session's own did not hold all of it, or held it off. */
+export const PART_WITHOUT = "A part of it ran without this session's limits";
+export const WITHIN_WIDER =
+	"Not asked: within the wider limits that you allowed for this turn";
+export const BLOCKED = "This session's limits stopped it";
+export const REFUSED = "Refused without asking you";
+/** The runtime went on without the answer that it had asked for. */
+export const UNASKED = "Ran without your answer";
+export const LIMITS_UNKNOWN = "Which limits it had is not known";
+/** Of a command whose end nothing tells any more. */
+export const MAY_STILL_RUN = "It may still be running";
+export const ASKED_AT_ONCE =
+	"Several calls ran at once, and the runtime did not say which one you were asked about";
+/** Of what is not here whole. */
+export const NO_BEGINNING = (what: string) =>
+	`The beginning of ${what} is not here`;
+export const BREAKS_OFF = "This message broke off here.";
+export const leftOut = (n: number, of: string) =>
+	`${n.toLocaleString("en")} characters of ${of} are left out`;
