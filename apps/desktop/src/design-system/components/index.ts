@@ -7,6 +7,7 @@ export {
 	agentWords,
 	firstLine,
 	hiddenIn,
+	inOneParagraph,
 	signsOfRequest,
 } from "./AgentText";
 export { useAnnouncer } from "./Announcer";
@@ -127,6 +128,7 @@ export {
 	refUnreadable,
 } from "./RefChip";
 export {
+	type FileChange,
 	type RequestAnswer,
 	RequestCard,
 	type RequestCardProps,

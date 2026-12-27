@@ -20,6 +20,7 @@ import {
 	TriangleAlert,
 } from "lucide-react";
 import {
+	Fragment,
 	type RefObject,
 	useCallback,
 	useContext,
@@ -95,6 +96,15 @@ const REASON_GOES = {
 	record: "Your reason stays on the record.",
 } as const;
 
+/** What is to become of a file: its path, and the difference with a sign before each line that goes or comes. */
+export type FileChange = {
+	path: string;
+	/** What it does to the file, where that is no change of what stands in it: "new file". */
+	did?: string;
+	/** Left out where the runtime did not tell it: the card says so. */
+	difference?: string;
+};
+
 export type RequestCardProps = {
 	/** The request's own id. With a new one the card starts anew, and with the same one too where something else is asked. */
 	id: string;
@@ -113,8 +123,10 @@ export type RequestCardProps = {
 	subject?: string;
 	/** What the subject is, for assistive technology and in "Not allowed yet": "Command". */
 	subjectName?: string;
-	/** A change to a file, in place of a command: its path, and the difference with a sign before each line that goes or comes. */
-	change?: { path: string; difference: string };
+	/** The first line of the subject is the name of what the lines under it are for, as a tool's is over its input. */
+	headed?: boolean;
+	/** What it would change in files, in place of a command. */
+	changes?: readonly FileChange[];
 	/** "Needs", then "Runs in": what the runtime reported, and nothing that Studio guessed. `full` is the whole of a short form. */
 	facts: readonly {
 		name: string;
@@ -127,11 +139,13 @@ export type RequestCardProps = {
 	 * How many of the `<secret>`s in each text the agent wrote itself, as the bridge counted them before it hid anything
 	 * (`agent_signs`): 0 where it wrote none, and left out where that is not known. The card compares them with what it shows.
 	 */
-	agentSigns?: { subject?: number | null; change?: number | null };
+	agentSigns?: { subject?: number | null; changes?: number | null };
 	/** The agent's reason, in its own words, where the runtime gives one. */
 	reason?: string;
 	/** What the person said to the same command before: "You denied this at 22:58: no network today". */
 	earlier?: string;
+	/** What "Allow once" is called where it covers more than one time: "Allow for this turn". */
+	onceLabel?: string;
 	/**
 	 * What "Allow once" does where it lifts a limit: "Runs this once without limits: it can change any file and use the network." It
 	 * stands under the answers while that one has the pointer or focus, and what the request needs may have scrolled out of sight.
@@ -163,13 +177,12 @@ export function RequestCard(props: RequestCardProps) {
 	const way = useRef<Way | null>(null);
 	/** What was written as the reason for a denial, by request: Back and the way to another request leave it there. */
 	const written = useRef(new Map<string, string>());
-	const { id, subject, change, facts } = props;
+	const { id, subject, changes, facts } = props;
 	// What has been in view, and since when the answers count, is known of this and of nothing else.
 	const asked = JSON.stringify([
 		id,
 		subject,
-		change?.path,
-		change?.difference,
+		changes,
 		facts.map(({ value, full }) => [value, full]),
 		// What it says of hidden parts is a part of what is decided on.
 		signsOfRequest(props).by,
@@ -219,6 +232,8 @@ type Refused = { n: number } & (
 			left: number;
 			/** Something lies over some of them, and no more can be said of those that are left. */
 			covered: boolean;
+			/** The next press allows it. */
+			again: boolean;
 	  }
 );
 
@@ -228,12 +243,14 @@ function Card({
 	after,
 	place,
 	subject,
+	headed,
 	subjectName = subject === undefined ? "Change" : "Command",
-	change,
+	changes,
 	facts,
 	agentSigns,
 	reason,
 	earlier,
+	onceLabel,
 	onceDoes,
 	scope,
 	sessionLabel,
@@ -335,7 +352,9 @@ function Card({
 			return setDenying(true);
 		}
 		const lines = what === "stop" ? 0 : (command.current?.unseen() ?? 0);
-		if (lines === 0) return give(what);
+		// Each line of a command can do harm. A difference can be thousands of lines long, and of that it is enough to be told once.
+		if (lines === 0 || (changes && refused?.why === "unseen"))
+			return give(what);
 		// What was never shown is shown now, and nothing is allowed by this press. An open reason gives its room back first.
 		flushSync(() => setReasonOpen(false));
 		bringIn(
@@ -346,7 +365,14 @@ function Card({
 			left: 0,
 			covered: false,
 		};
-		setRefused({ n: numbered(refused), why: "unseen", lines, left, covered });
+		setRefused({
+			n: numbered(refused),
+			why: "unseen",
+			lines,
+			left,
+			covered,
+			again: changes !== undefined,
+		});
 		again();
 	};
 	const none = (why: NoAnswer) => {
@@ -399,12 +425,18 @@ function Card({
 			: scope;
 	const refusal = refused && refusedWords(refused, subjectName);
 	const asked =
-		subject ?? (change ? `${change.path}\n${change.difference}` : "");
+		subject ??
+		changes
+			?.map(({ path, difference = "" }) => `${path}\n${difference}`)
+			.join("\n") ??
+		"";
+	const untold =
+		changes?.filter(({ difference }) => difference === undefined).length ?? 0;
 	const hidden = hiddenIn(asked);
 	const signs = signsOfRequest({
 		subject,
 		subjectName,
-		change,
+		changes,
 		facts,
 		agentSigns,
 	});
@@ -416,7 +448,11 @@ function Card({
 	const describedBy = (what: RequestAnswer) =>
 		[
 			...(what === "once" || what === "session"
-				? [signs.any && `${id}-parts`, hidden > 0 && `${id}-characters`]
+				? [
+						signs.any && `${id}-parts`,
+						hidden > 0 && `${id}-characters`,
+						untold > 0 && `${id}-untold`,
+					]
 				: []),
 			does(what) && `${id}-${what}`,
 			what === "once" && without.session && `${id}-no-session`,
@@ -544,16 +580,16 @@ function Card({
 							ref={command}
 							beside={inRow && further}
 						>
-							<AgentCommand>{subject}</AgentCommand>
+							<AgentCommand headed={headed}>{subject}</AgentCommand>
 						</CommandText>
 					)}
-					{change && (
+					{changes && (
 						<CommandText
 							name={subjectName}
 							ref={command}
 							beside={inRow && further}
 						>
-							<Difference {...change} />
+							<Differences changes={changes} />
 						</CommandText>
 					)}
 					{signs.any && (
@@ -575,6 +611,15 @@ function Card({
 							{hidden === 1
 								? "Contains 1 hidden character, shown in a frame. It can make a command look like another one."
 								: `Contains ${hidden} hidden characters, shown in frames. They can make a command look like another one.`}
+						</Warning>
+					)}
+					{untold > 0 && (
+						<Warning id={`${id}-untold`} slot="untold-changes" part="Not told">
+							{changes?.length === 1
+								? "The runtime did not say what changes in this file."
+								: untold === changes?.length
+									? "The runtime did not say what changes in these files."
+									: `The runtime did not say what changes in ${untold} of these ${changes?.length} files.`}
 						</Warning>
 					)}
 					{facts.length > 0 && (
@@ -710,7 +755,9 @@ function Card({
 									onBlur={() => goes("focus", null)}
 									{...press}
 								>
-									{what === "session" ? (sessionLabel ?? label) : label}
+									{(what === "once" && onceLabel) ||
+										(what === "session" && sessionLabel) ||
+										label}
 								</button>
 							);
 						})}
@@ -926,7 +973,7 @@ function refusedWords(refused: Refused, name: string) {
 		return refused.why === "early"
 			? "Too early: nothing was answered. Press again."
 			: "This is another request. Press again to answer it.";
-	const { lines, left, covered } = refused;
+	const { lines, left, covered, again } = refused;
 	if (left === lines && !covered)
 		return `Not allowed yet: there is no room to show the ${name.toLowerCase()} here. Make the window larger.`;
 	const what = `Not allowed yet: ${lines} more ${lines === 1 ? "line" : "lines"} of the ${name.toLowerCase()}.`;
@@ -934,7 +981,10 @@ function refusedWords(refused: Refused, name: string) {
 	if (left === 0)
 		return `${what} ${lines === 1 ? "It is" : "They are"} shown now.`;
 	const now = lines - left;
-	return `${what} The next ${now === 1 ? "one is" : `${now} are`} shown now.`;
+	const next = `The next ${now === 1 ? "one is" : `${now} are`} shown now`;
+	return again
+		? `${what} ${next}. Press again to allow it with ${left} unseen.`
+		: `${what} ${next}.`;
 }
 
 /** Studio's own words, right under what they are about. */
@@ -1014,32 +1064,37 @@ function Fact({
 	);
 }
 
-/** A change to a file: its path, and then line by line what goes and what comes. The sign says it, never the tone alone. */
-export function Difference({
-	path,
-	difference,
-}: {
-	path: string;
-	difference: string;
-}) {
-	return (
-		<>
+/** Changes to files: the path of each, and then line by line what goes and what comes. The sign says it, never the tone alone. */
+export function Differences({ changes }: { changes: readonly FileChange[] }) {
+	return changes.map(({ path, did, difference }, nth) => (
+		<Fragment
+			// biome-ignore lint/suspicious/noArrayIndexKey: what a request would change never changes
+			key={nth}
+		>
+			{/* A whole line, for the lines of the block are counted. */}
+			{changes[nth - 1]?.difference !== undefined && (
+				<span className="block h-[1lh]" />
+			)}
 			<span className="block font-medium">
 				<AgentText>{path}</AgentText>
+				{did && <span className="font-normal text-quiet"> · {did}</span>}
 			</span>
-			{difference.split("\n").map((line, at) => (
-				<span
-					// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a difference never change
-					key={at}
-					data-sign={/^[+-]/.exec(line)?.[0]}
-					style={hang(line.replace(/^[+-]/, " "))}
-					className={cn(HANGS, "min-h-[1lh] data-[sign=-]:text-quiet")}
-				>
-					<AgentText>{line}</AgentText>
-				</span>
-			))}
-		</>
-	);
+			{difference
+				?.replace(/\n$/, "")
+				.split("\n")
+				.map((line, at) => (
+					<span
+						// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a difference never change
+						key={at}
+						data-sign={/^[+-]/.exec(line)?.[0]}
+						style={hang(line.replace(/^[+-]/, " "))}
+						className={cn(HANGS, "min-h-[1lh] data-[sign=-]:text-quiet")}
+					>
+						<AgentText>{line}</AgentText>
+					</span>
+				))}
+		</Fragment>
+	));
 }
 
 /** Why the person denies it: one line, and up to three as they write. Enter denies, Shift+Enter breaks the line. */

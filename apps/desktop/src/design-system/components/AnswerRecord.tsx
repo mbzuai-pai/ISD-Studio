@@ -21,7 +21,7 @@ import {
 	WhoseSigns,
 } from "./AgentText";
 import { AGENT_SAYS, CommandAgain } from "./LongText";
-import { Difference, type RequestCardProps } from "./RequestCard";
+import { Differences, type RequestCardProps } from "./RequestCard";
 import { showWhole } from "./showWhole";
 
 /** An Enter that was meant for the answer comes within this time of it, in ms. */
@@ -35,7 +35,13 @@ export type AnswerRecordProps = {
 	/** What had been asked for, as the card had it. */
 	asked: Pick<
 		RequestCardProps,
-		"subject" | "subjectName" | "change" | "facts" | "agentSigns" | "reason"
+		| "subject"
+		| "subjectName"
+		| "headed"
+		| "changes"
+		| "facts"
+		| "agentSigns"
+		| "reason"
 	>;
 	/** What the person gave as the reason for a denial. Its first line is in sight, for it tells two denials of one command apart. */
 	why?: string;
@@ -62,7 +68,7 @@ export type AnswerRecordProps = {
 export function AnswerRecord({
 	said,
 	saidAfter,
-	asked: { subject, subjectName, change, facts, agentSigns, reason },
+	asked: { subject, subjectName, headed, changes, facts, agentSigns, reason },
 	why,
 	doubt,
 	note,
@@ -75,13 +81,13 @@ export function AnswerRecord({
 	const came = useRef(0);
 	const noteId = useId();
 	const more = doubt || note;
-	const what = subject ?? change?.path ?? "";
+	const what = subject ?? changes?.map(({ path }) => path).join(", ") ?? "";
 	const name = subjectName ?? (subject === undefined ? "Change" : "Command");
 	/** What the card said of hidden parts stays on record, by the texts as they stand here. */
 	const signs = signsOfRequest({
 		subject,
 		subjectName: name,
-		change,
+		changes,
 		facts,
 		agentSigns,
 	});
@@ -152,10 +158,10 @@ export function AnswerRecord({
 					<CollapsibleContent>
 						<div className="mt-0.5 mb-2 ml-2.5 grid gap-1.5 border-line-2 border-l pl-3.5">
 							<CommandAgain name={name} lines={12}>
-								{change ? (
-									<Difference {...change} />
+								{changes ? (
+									<Differences changes={changes} />
 								) : (
-									<AgentCommand>{what}</AgentCommand>
+									<AgentCommand headed={headed}>{what}</AgentCommand>
 								)}
 							</CommandAgain>
 							{signs.any && (

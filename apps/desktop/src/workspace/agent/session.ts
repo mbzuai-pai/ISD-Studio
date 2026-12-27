@@ -10,7 +10,6 @@ import type {
 	Offered,
 	RefChipProps,
 	RequestAnswer,
-	RequestCardProps,
 } from "@/design-system/components";
 import type { Part as KnownPart } from "../returnedWords";
 import type { About } from "./about";
@@ -24,14 +23,13 @@ export type Words = {
 };
 /** What a request is about: a command that the runtime asks for, or a change that Studio asks about before its own tool makes it. */
 export type Ask = {
-	/** What it is, where it is no command. */
-	kind?: Exclude<About["kind"], "command">;
-	/** What stands in its field: the command, the paths, the tool. */
+	/** What it is named by in one line: the command, the paths, the tool. */
 	command: string;
+	/** Left out for a command that is to start in the project's folder. */
+	about?: About;
+	/** The runtime's own line for it, where its kind has no words of Studio's. */
+	says?: string;
 	reason: string;
-	change?: true;
-	/** A folder that is not the project's. */
-	where?: string;
 	/** How many of the `<secret>`s in the command the agent wrote itself, where the bridge knows it (`agent_signs`). */
 	own?: number;
 };
@@ -42,6 +40,8 @@ export type Request = Ask & {
 	after?: "next" | "again";
 	/** What happened to an answer that was given before: the person's own denial, or an approval that could not answer. */
 	earlier?: string;
+	/** The answers that it takes. Left out, it takes them all. */
+	answers?: readonly RequestAnswer[];
 };
 export type Row = ActivityRowProps & {
 	id: string;
@@ -74,10 +74,7 @@ export type Part =
 			kind: "record";
 			said: string;
 			saidAfter?: string;
-			of: Pick<
-				Request,
-				"kind" | "command" | "change" | "under" | "own" | "where"
-			> & {
+			of: Pick<Request, "command" | "about" | "says" | "under" | "own"> & {
 				reason?: string;
 			};
 			became: "allowed" | "unknown" | "denied" | "cancelled" | "revoked";
@@ -149,8 +146,6 @@ export type Turn = {
 	after?: Part[];
 };
 
-/** What a request is about, as its card and its record have it. */
-export type Asked = Pick<Request, "command" | "change" | "where" | "under">;
 /** The limits and the model of a turn. */
 export type Choice = { limits: LimitsId; model: string };
 
@@ -167,11 +162,8 @@ export interface AgentSession {
 		where: string;
 		models: readonly string[];
 	};
-	/** The first line of a request's card, and the facts under its command. */
-	describe: (asked: Asked) => {
-		title: string;
-		facts: RequestCardProps["facts"];
-	};
+	/** The project's folder. */
+	folder: string;
 
 	turns: readonly Turn[];
 	last: Turn | undefined;

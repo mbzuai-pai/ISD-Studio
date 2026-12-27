@@ -39,6 +39,7 @@ import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
 import { useShell } from "../context";
 import { boundByEditor, focusKindOf, reachesStudio } from "../keys";
 import { MODAL } from "../Shell";
+import { cardOf, wordsOf } from "./card";
 import type { AgentSession, Part, Turn, Words } from "./session";
 import { summaryOf } from "./summary";
 import {
@@ -47,17 +48,10 @@ import {
 	COVERS,
 	clockOf,
 	FOR_ALL,
-	FOR_THIS_CHANGE,
-	FOR_THIS_SESSION,
-	FOR_THIS_TURN,
 	LIMITS,
 	limitsOf,
-	NOT_WITH_A_KEY,
 	nameOf,
-	ONCE_WITHOUT_LIMITS,
-	ONLY_ONCE,
 	START,
-	signsIn,
 } from "./words";
 
 /** A clock that goes on while a turn that the person started runs or waits. */
@@ -171,7 +165,7 @@ const limitsMenu = (session: AgentSession): MenuEntry[] => [
 				{
 					type: "note",
 					id: "limits-waits",
-					label: `The ${session.requests.some(({ change }) => change) ? "request" : "command"} that waits is yours to decide either way.`,
+					label: `The ${session.requests.some(({ about }) => about) ? "request" : "command"} that waits is yours to decide either way.`,
 				},
 			] as const)
 		: []),
@@ -330,8 +324,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 	useGoOn(session, panel);
 	const { turns, requests, at, last, held } = session;
 	const request = requests[at];
-	const described = request && session.describe(request);
-	const signs = described && signsIn(request, described.facts);
+	const card = request && cardOf(request, session);
 	const count =
 		turns.reduce(
 			(n, turn) => n + 1 + turn.parts.length + (turn.ended ? 1 : 0),
@@ -404,10 +397,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 						said={part.said}
 						saidAfter={part.saidAfter}
 						asked={{
-							subject: part.of.command,
-							subjectName: part.of.change && "Change",
-							facts: session.describe(part.of).facts,
-							agentSigns: { subject: part.of.own },
+							...wordsOf(part.of, session),
 							reason: part.of.reason,
 						}}
 						why={part.why}
@@ -448,11 +438,10 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 				short={shown.agent.short}
 				request={
 					request &&
-					described &&
-					signs && (
+					card && (
 						<RequestCard
+							{...card}
 							id={request.id}
-							title={described.title}
 							after={request.after}
 							place={{
 								at: at + 1,
@@ -461,30 +450,8 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 									session.setAt((at + requests.length - 1) % requests.length),
 								onNext: () => session.setAt((at + 1) % requests.length),
 							}}
-							subject={request.command}
-							subjectName={request.change && "Change"}
-							facts={described.facts}
-							agentSigns={{ subject: request.own }}
 							reason={request.reason}
 							earlier={request.earlier}
-							{...(request.change
-								? {
-										without: { session: "Not offered for replacing a version" },
-										scope: FOR_THIS_CHANGE,
-									}
-								: signs.any
-									? {
-											without: {
-												session: ONLY_ONCE[signs.by ?? "unknown"],
-											},
-											scope: NOT_WITH_A_KEY,
-										}
-									: {
-											scope: session.tighter
-												? FOR_THIS_TURN(session.tighter)
-												: FOR_THIS_SESSION,
-										})}
-							onceDoes={request.change ? undefined : ONCE_WITHOUT_LIMITS}
 							onAnswer={(what, why) => session.answer(request, what, why)}
 							onReason={(why) => session.writeReason(request, why)}
 							reasonGoes={session.reasonComesBack ? "box" : "record"}

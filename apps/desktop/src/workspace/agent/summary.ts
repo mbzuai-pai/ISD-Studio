@@ -4,8 +4,22 @@ import type { Request, Row, Turn } from "./session";
 /** More files than this are counted and not named: Review has them all. */
 const NAMED = 5;
 
-const whatOf = ({ kind, change }: Pick<Request, "kind" | "change">) =>
-	change || kind === "files" ? "change" : kind ? "request" : "command";
+const whatOf = ({ about }: Pick<Request, "about">) => {
+	switch (about?.kind) {
+		case undefined:
+			return "command";
+		case "command":
+			// What is typed into a command, or whether it may reach an address, is not whether one runs.
+			return about.how === "input" || about.how === "connection"
+				? "request"
+				: "command";
+		case "files":
+		case "workspace":
+			return "change";
+		default:
+			return "request";
+	}
+};
 
 /** The turn's own record, whatever ended it: what the summary says is counted from the rows and records that stand above it. */
 export function summaryOf(turn: Turn, to: string) {

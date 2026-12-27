@@ -16,6 +16,7 @@ import {
 	signsAt,
 	subjectOf,
 } from "./about";
+import { shortIn } from "./card";
 import {
 	type Followed,
 	type FollowedRequest,
@@ -27,6 +28,7 @@ import type { Part, Request, Row, Turn } from "./session";
 import {
 	ALSO_REVOKED,
 	ANSWERED,
+	answeredAs,
 	BY_APPROVAL,
 	CUT_OFF,
 	ENDED,
@@ -36,7 +38,6 @@ import {
 	NOT_GIVEN,
 	RUNTIME_STOPPED,
 	SERVICE_STOPPED,
-	TO_QUESTION,
 	UNRECORDED,
 	WITHDRAWN,
 	WITHOUT_LIMITS,
@@ -52,8 +53,6 @@ export type Place = {
 
 /** A request that waits, with all that its card needs. */
 export type Waiting = Request & {
-	/** The runtime's own line for it. */
-	title: string;
 	about: About;
 	/** The answers that it takes, and no others. */
 	answers: readonly RequestAnswer[];
@@ -102,8 +101,6 @@ export function waitingOf(session: Followed, place: Place): Waiting[] {
 				...recordOf(one, turn, place),
 				id: one.asked.approval_id,
 				reason: reasonOf(one.asked) ?? "",
-				title: one.asked.title,
-				about,
 				answers: one.asked.options.flatMap(({ id }) => ANSWERS[id] ?? []),
 				...(last?.over?.source === "person" &&
 					last.asked.turn_id === one.asked.turn_id && {
@@ -123,6 +120,31 @@ const denialOf = ({ answered, over }: FollowedRequest) =>
 		? `You denied this at ${clock(answered.at)}${answered.message ? `: ${answered.message}` : ""}`
 		: undefined;
 
+/**
+ * How many of the signs of a hidden part in what its card shows the agent wrote itself. It is not known of what was looked up
+ * elsewhere, as the difference of a change is.
+ */
+function signsOf({ asked: { kind, detail } }: FollowedRequest) {
+	const signs = detail.agent_signs;
+	if (!signs) return undefined;
+	const within = (...path: string[]) =>
+		signs
+			.filter(({ at }) => path.every((key, i) => at[i] === key))
+			.reduce((n, { count }) => n + count, 0);
+	switch (kind) {
+		case "command":
+			return detail.command == null ? undefined : within("command");
+		case "permissions":
+			return within("permissions");
+		case "tool":
+			return within("tool") + within("server") + within("arguments");
+		case "mcp-elicitation":
+			return within("tool") + within("server") + within("meta", "tool_params");
+		default:
+			return undefined;
+	}
+}
+
 /** What the record of a request says that it was about. */
 function recordOf(
 	one: FollowedRequest,
@@ -131,16 +153,11 @@ function recordOf(
 ) {
 	const { asked } = one;
 	const about = aboutOf(one, turn);
-	const folder = about.kind === "command" ? about.folder : undefined;
 	return {
-		...(about.kind !== "command" && { kind: about.kind }),
+		about,
+		says: asked.title,
 		command: subjectOf(about, asked.title, short(place)),
-		...(asked.kind === "workspace" && { change: true as const }),
-		...(folder && folder !== place.folder && { where: folder }),
-		own:
-			asked.kind === "command" && asked.detail.command != null
-				? signsAt(asked.detail.agent_signs, "command")
-				: undefined,
+		own: signsOf(one),
 		reason: reasonOf(asked),
 		under: limitsIn(turn),
 	};
@@ -325,10 +342,7 @@ function answerOf(
 			answered.source === "session-approval"
 				? BY_APPROVAL
 				: answer
-					? (
-							(of.kind === "question" && TO_QUESTION[answer]) ||
-								ANSWERED[answer]
-						)
+					? answeredAs(answer, of.about.kind)
 					: `You answered “${optionOf(one)}”`
 		} · ${clock(answered.at)}`,
 		of,
@@ -338,7 +352,7 @@ function answerOf(
 			lost && !denied
 				? maybeGiven(
 						over.reason === "service-restarted" ? "service" : "unknown",
-						of.kind,
+						of.about.kind,
 					)
 				: undefined,
 		note: refused.has(asked.approval_id)
@@ -680,9 +694,4 @@ export const clock = (at: string) =>
 	});
 
 /** A path from the project's folder on, where it lies in it. */
-const short =
-	({ folder }: Place) =>
-	(path: string) =>
-		path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`)
-			? path.slice(folder.length + 1)
-			: path;
+const short = ({ folder }: Place) => shortIn(folder);

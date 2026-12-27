@@ -97,13 +97,13 @@ export function signsBy(
 type Allowed = {
 	subject?: string;
 	subjectName?: string;
-	change?: { path: string; difference: string };
+	changes?: readonly { path: string; difference?: string }[];
 	facts: readonly {
 		value: string;
 		full?: string;
 		agentSigns?: number | null;
 	}[];
-	agentSigns?: { subject?: number | null; change?: number | null };
+	agentSigns?: { subject?: number | null; changes?: number | null };
 };
 
 /**
@@ -114,14 +114,16 @@ type Allowed = {
 export function signsOfRequest({
 	subject = "",
 	subjectName = "Command",
-	change,
+	changes = [],
 	facts,
 	agentSigns = {},
 }: Allowed) {
 	const rest = [
 		{
-			shown: change ? `${change.path}\n${change.difference}` : "",
-			own: agentSigns.change,
+			shown: changes
+				.map(({ path, difference = "" }) => `${path}\n${difference}`)
+				.join("\n"),
+			own: agentSigns.changes,
 		},
 		// An empty `full` is none: the card shows `value` then.
 		...facts.map(({ value, full, agentSigns: own }) => ({
@@ -188,11 +190,22 @@ export const hang = (line: string) => {
 export const HANGS = "block pl-(--in) -indent-(--in)";
 
 /** A command, line by line. The rest of a line that breaks stands further in: it cannot pass for the next one. */
-export function AgentCommand({ children }: { children: string }) {
+export function AgentCommand({
+	headed = false,
+	children,
+}: {
+	/** Its first line names what the others belong to. */
+	headed?: boolean;
+	children: string;
+}) {
 	const all = children.replace(/\r\n/g, "\n").split("\n");
 	return all.map((line, at) => (
 		// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a command never change
-		<span key={at} className={HANGS} style={hang(line)}>
+		<span
+			key={at}
+			className={cn(HANGS, headed && at === 0 && "font-medium")}
+			style={hang(line)}
+		>
 			{/* The end of a line stays in the text: without it a line with nothing on it would have no height. */}
 			<AgentText>{at < all.length - 1 ? `${line}\n` : line}</AgentText>
 		</span>

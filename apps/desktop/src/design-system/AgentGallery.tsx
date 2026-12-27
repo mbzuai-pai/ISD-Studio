@@ -596,11 +596,13 @@ function Turns() {
 					<AnswerRecord
 						said="You allowed this once · 07:13"
 						asked={{
-							change: {
-								path: "analysis/embed.py",
-								difference:
-									'-reducer = PCA(n_components=2)\n+reducer = UMAP(n_neighbors=15, metric="jaccard")',
-							},
+							changes: [
+								{
+									path: "analysis/embed.py",
+									difference:
+										'-reducer = PCA(n_components=2)\n+reducer = UMAP(n_neighbors=15, metric="jaccard")',
+								},
+							],
 							facts: [{ name: "Runs in", value: "the project folder" }],
 						}}
 					/>
@@ -783,11 +785,13 @@ function Requests() {
 					<RequestCard
 						id="change"
 						title="Agent 1 (Codex) asks to change a file"
-						change={{
-							path: "/data/shared/families.csv",
-							difference:
-								" family,records\n-purine,48\n+purine,47\n+purine\u202e(vsc.kcehcnu)\u202c,1",
-						}}
+						changes={[
+							{
+								path: "/data/shared/families.csv",
+								difference:
+									" family,records\n-purine,48\n+purine,47\n+purine\u202e(vsc.kcehcnu)\u202c,1",
+							},
+						]}
 						facts={[
 							{ name: "Needs", value: "to write outside the project folder" },
 						]}

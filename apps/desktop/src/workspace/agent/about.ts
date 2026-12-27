@@ -8,6 +8,7 @@ import type {
 	McpElicitationDetail,
 	PermissionsDetail,
 	ToolDetail,
+	UserInputDetail,
 } from "@/agent-bridge/types";
 import type { FollowedRequest, FollowedTurn, Item, ItemOf } from "./follow";
 
@@ -29,6 +30,8 @@ export type About =
 			folder?: string;
 			/** The host that it wants to reach. */
 			host?: string;
+			/** The command that runs already, of which this is a part, or that gets this as its input. */
+			within?: string;
 	  }
 	| {
 			kind: "files";
@@ -38,10 +41,17 @@ export type About =
 	  }
 	| { kind: "permissions"; asked: unknown }
 	| { kind: "tool"; tool: string; server?: string; input?: unknown }
-	/** Something that has to be written or chosen, and that no yes can answer. */
-	| { kind: "question" }
-	/** Studio's own question, and any that this window does not know: it has its title. */
-	| { kind: "other" };
+	/** Something that has to be written or chosen, and that no yes can answer: what is asked, and an address that it names. */
+	| { kind: "question"; asks: readonly string[] }
+	/** Studio's own question, before one of its tools changes something of the person's. */
+	| {
+			kind: "workspace";
+			/** "replaces your v1 of Figure-2" */
+			before: string;
+			facts: readonly { name: string; value: string }[];
+	  }
+	/** Any that this window does not know: it has its title, and what else it says as it says it. */
+	| { kind: "other"; says?: unknown };
 
 export type Act = ItemOf<"command" | "tool" | "files">;
 const isAct = (item: Item): item is Act =>
@@ -91,6 +101,8 @@ export function aboutOf(
 				command: detail.command ?? ran?.start?.command ?? undefined,
 				folder: detail.cwd ?? ran?.start?.cwd ?? undefined,
 				host: detail.network?.host,
+				within:
+					(!ran && act?.kind === "command" && act.start?.command) || undefined,
 			};
 		}
 		case "file-change": {
@@ -111,10 +123,11 @@ export function aboutOf(
 			const { tool, server, arguments: input } = asked.detail as ToolDetail;
 			return tool
 				? { kind: "tool", tool, server: server ?? undefined, input }
-				: { kind: "other" };
+				: { kind: "other", says: asked.detail };
 		}
 		case "mcp-elicitation": {
-			const { tool, server, meta } = asked.detail as McpElicitationDetail;
+			const { tool, server, meta, message, url } =
+				asked.detail as McpElicitationDetail;
 			// Whether a tool may be used, asked in the form of a form: a yes answers it. Any other form has to be filled in.
 			return tool
 				? {
@@ -123,12 +136,20 @@ export function aboutOf(
 						server: server ?? undefined,
 						input: (meta as { tool_params?: unknown } | null)?.tool_params,
 					}
-				: { kind: "question" };
+				: {
+						kind: "question",
+						asks: [message, url].flatMap((one) => one ?? []),
+					};
 		}
 		case "user-input":
-			return { kind: "question" };
+			return {
+				kind: "question",
+				asks: ((asked.detail as UserInputDetail).questions ?? []).flatMap(
+					(one) => (one as { question?: string } | null)?.question ?? [],
+				),
+			};
 		default:
-			return { kind: "other" };
+			return { kind: "other", says: asked.detail };
 	}
 }
 
