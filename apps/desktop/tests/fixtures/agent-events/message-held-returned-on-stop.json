@@ -1,0 +1,178 @@
+{
+  "about": "A held message is given back because the person stops the turn.",
+  "events": [
+    {
+      "seq": 1,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:00Z",
+      "kind": "provider",
+      "data": {
+        "method": "remoteControl/status/changed"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 2,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:01Z",
+      "kind": "provider",
+      "data": {
+        "method": "thread/started"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 3,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:02Z",
+      "kind": "notice",
+      "data": {
+        "code": "runtime-config",
+        "message": "This session runs the user's Codex configuration: their rules, hooks, plugins and MCP servers apply, and approvals they decide never reach Studio.",
+        "studio_config_only": null,
+        "layers": [
+          {
+            "name": {
+              "type": "user",
+              "file": "<home>/.codex/config.toml"
+            },
+            "disabled": null
+          }
+        ],
+        "mcp_servers": [],
+        "mcp_loaded": [
+          {
+            "name": "isd",
+            "status": "connected"
+          }
+        ],
+        "withheld": [],
+        "model": "fake-small"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 4,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:03Z",
+      "kind": "input.sent",
+      "data": {
+        "message_id": "message-1",
+        "text": "Read the data.",
+        "attachments": [],
+        "digests": {
+          "message-1": "45c74a7ce7b3b6a7cd805e9a30d8cb77ddeaad4b2f16ab45d9132e9ca4d3fb89"
+        },
+        "how": "new-turn"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 5,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:04Z",
+      "kind": "turn.started",
+      "data": {
+        "model": null,
+        "reasoning_effort": null,
+        "preset": "ask",
+        "network": "off"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 6,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:05Z",
+      "kind": "session.state",
+      "data": {
+        "state": "running"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 7,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:06Z",
+      "kind": "input.held",
+      "data": {
+        "message_id": "message-2",
+        "text": "Then plot it.",
+        "attachments": [],
+        "digests": {
+          "message-2": "6f183784820019600a495cc645df088940104aa5553b27b109d0c912b5d4499a"
+        }
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 8,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:07Z",
+      "kind": "turn.ended",
+      "data": {
+        "status": "interrupted",
+        "error": null,
+        "forced_shutdown": false,
+        "stopped_by": "person"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 9,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:08Z",
+      "kind": "input.withdrawn",
+      "data": {
+        "message_id": "message-2",
+        "text": "Then plot it.",
+        "attachments": [],
+        "digests": {
+          "message-2": "6f183784820019600a495cc645df088940104aa5553b27b109d0c912b5d4499a"
+        },
+        "reason": "turn-interrupted"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 10,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:09Z",
+      "kind": "session.state",
+      "data": {
+        "state": "idle"
+      },
+      "provider": "codex",
+      "raw": []
+    }
+  ]
+}

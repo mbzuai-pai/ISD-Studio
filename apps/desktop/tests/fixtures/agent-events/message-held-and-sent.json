@@ -1,0 +1,316 @@
+{
+  "about": "A message is held while a turn runs and sent after it completes.",
+  "events": [
+    {
+      "seq": 1,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:00Z",
+      "kind": "provider",
+      "data": {
+        "method": "remoteControl/status/changed"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 2,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:01Z",
+      "kind": "provider",
+      "data": {
+        "method": "thread/started"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 3,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:02Z",
+      "kind": "notice",
+      "data": {
+        "code": "runtime-config",
+        "message": "This session runs the user's Codex configuration: their rules, hooks, plugins and MCP servers apply, and approvals they decide never reach Studio.",
+        "studio_config_only": null,
+        "layers": [
+          {
+            "name": {
+              "type": "user",
+              "file": "<home>/.codex/config.toml"
+            },
+            "disabled": null
+          }
+        ],
+        "mcp_servers": [],
+        "mcp_loaded": [
+          {
+            "name": "isd",
+            "status": "connected"
+          }
+        ],
+        "withheld": [],
+        "model": "fake-small"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 4,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:03Z",
+      "kind": "input.sent",
+      "data": {
+        "message_id": "message-1",
+        "text": "Read the data.",
+        "attachments": [],
+        "digests": {
+          "message-1": "45c74a7ce7b3b6a7cd805e9a30d8cb77ddeaad4b2f16ab45d9132e9ca4d3fb89"
+        },
+        "how": "new-turn"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 5,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:04Z",
+      "kind": "turn.started",
+      "data": {
+        "model": null,
+        "reasoning_effort": null,
+        "preset": "ask",
+        "network": "off"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 6,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:05Z",
+      "kind": "session.state",
+      "data": {
+        "state": "running"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 7,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:06Z",
+      "kind": "input.held",
+      "data": {
+        "message_id": "message-2",
+        "text": "Then plot it.",
+        "attachments": [],
+        "digests": {
+          "message-2": "6f183784820019600a495cc645df088940104aa5553b27b109d0c912b5d4499a"
+        }
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 8,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:07Z",
+      "kind": "provider",
+      "data": {
+        "method": "item/started",
+        "item_type": "agentMessage"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 9,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:08Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "Read."
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 10,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:09Z",
+      "kind": "message.completed",
+      "data": {
+        "text": "Read.",
+        "phase": "final_answer"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 11,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:10Z",
+      "kind": "turn.ended",
+      "data": {
+        "status": "completed",
+        "error": null,
+        "forced_shutdown": false
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 12,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:11Z",
+      "kind": "session.state",
+      "data": {
+        "state": "idle"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 13,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": null,
+      "at": "2026-01-01T00:00:12Z",
+      "kind": "input.sent",
+      "data": {
+        "message_id": "message-2",
+        "text": "Then plot it.",
+        "attachments": [],
+        "digests": {
+          "message-2": "6f183784820019600a495cc645df088940104aa5553b27b109d0c912b5d4499a"
+        },
+        "how": "new-turn"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 14,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": null,
+      "at": "2026-01-01T00:00:13Z",
+      "kind": "turn.started",
+      "data": {
+        "model": null,
+        "reasoning_effort": null,
+        "preset": "ask",
+        "network": "off"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 15,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": null,
+      "at": "2026-01-01T00:00:14Z",
+      "kind": "session.state",
+      "data": {
+        "state": "running"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 16,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": "item-2",
+      "at": "2026-01-01T00:00:15Z",
+      "kind": "provider",
+      "data": {
+        "method": "item/started",
+        "item_type": "agentMessage"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 17,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": "item-2",
+      "at": "2026-01-01T00:00:16Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "Plotted."
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 18,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": "item-2",
+      "at": "2026-01-01T00:00:17Z",
+      "kind": "message.completed",
+      "data": {
+        "text": "Plotted.",
+        "phase": "final_answer"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 19,
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "item_id": null,
+      "at": "2026-01-01T00:00:18Z",
+      "kind": "turn.ended",
+      "data": {
+        "status": "completed",
+        "error": null,
+        "forced_shutdown": false
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 20,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:19Z",
+      "kind": "session.state",
+      "data": {
+        "state": "idle"
+      },
+      "provider": "codex",
+      "raw": []
+    }
+  ]
+}

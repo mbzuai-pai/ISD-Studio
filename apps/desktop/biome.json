@@ -13,7 +13,8 @@
 		{
 			"includes": [
 				"src/workspace-protocol/types.ts",
-				"src/agent-bridge/types.ts"
+				"src/agent-bridge/types.ts",
+				"tests/fixtures/agent-events/*.json"
 			],
 			"formatter": { "enabled": false }
 		}

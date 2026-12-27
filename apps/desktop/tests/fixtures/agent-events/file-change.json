@@ -1,0 +1,350 @@
+{
+  "about": "A change to a file is asked about, allowed and made.",
+  "events": [
+    {
+      "seq": 1,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:00Z",
+      "kind": "provider",
+      "data": {
+        "method": "remoteControl/status/changed"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 2,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:01Z",
+      "kind": "provider",
+      "data": {
+        "method": "thread/started"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 3,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:02Z",
+      "kind": "notice",
+      "data": {
+        "code": "runtime-config",
+        "message": "This session runs the user's Codex configuration: their rules, hooks, plugins and MCP servers apply, and approvals they decide never reach Studio.",
+        "studio_config_only": null,
+        "layers": [
+          {
+            "name": {
+              "type": "user",
+              "file": "<home>/.codex/config.toml"
+            },
+            "disabled": null
+          }
+        ],
+        "mcp_servers": [],
+        "mcp_loaded": [
+          {
+            "name": "isd",
+            "status": "connected"
+          }
+        ],
+        "withheld": [],
+        "model": "fake-small"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 4,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:03Z",
+      "kind": "input.sent",
+      "data": {
+        "message_id": "message-1",
+        "text": "Start a file of notes.",
+        "attachments": [],
+        "digests": {
+          "message-1": "185306cbf8d03f4983d417346e24659f50ac89c9863f1430859a2b6dbd06774d"
+        },
+        "how": "new-turn"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 5,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:04Z",
+      "kind": "turn.started",
+      "data": {
+        "model": null,
+        "reasoning_effort": null,
+        "preset": "ask",
+        "network": "off"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 6,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:05Z",
+      "kind": "session.state",
+      "data": {
+        "state": "running"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 7,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:06Z",
+      "kind": "file.changed",
+      "data": {
+        "status": "in-progress",
+        "changes": [
+          {
+            "path": "/project/notes.md",
+            "kind": "add",
+            "diff": "+# Notes\n"
+          }
+        ],
+        "agent_signs": []
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 8,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:07Z",
+      "kind": "approval.requested",
+      "data": {
+        "approval_id": "approval-1",
+        "session_id": "session-1",
+        "turn_id": "turn-1",
+        "item_id": "item-1",
+        "kind": "file-change",
+        "title": "Apply file changes",
+        "detail": {
+          "reason": null,
+          "grant_root": null,
+          "changes": [
+            {
+              "path": "/project/notes.md",
+              "kind": "add"
+            }
+          ],
+          "agent_signs": []
+        },
+        "options": [
+          {
+            "id": "allow-once",
+            "label": "Allow once"
+          },
+          {
+            "id": "allow-session",
+            "label": "Allow for this session"
+          },
+          {
+            "id": "deny",
+            "label": "Deny"
+          },
+          {
+            "id": "deny-and-stop",
+            "label": "Deny and stop the turn"
+          }
+        ],
+        "raw": {},
+        "session_scope": {
+          "kind": "file-change",
+          "items": [
+            {
+              "path": "/project/notes.md",
+              "change": "add"
+            }
+          ]
+        }
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 9,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:08Z",
+      "kind": "session.state",
+      "data": {
+        "state": "awaiting-approval"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 10,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:09Z",
+      "kind": "approval.answered",
+      "data": {
+        "approval_id": "approval-1",
+        "option": "allow-once",
+        "source": "person"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 11,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:10Z",
+      "kind": "approval.resolved",
+      "data": {
+        "approval_id": "approval-1",
+        "source": "person",
+        "reason": "answered",
+        "option": "allow-once"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 12,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:11Z",
+      "kind": "session.state",
+      "data": {
+        "state": "running"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 13,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:12Z",
+      "kind": "provider",
+      "data": {
+        "method": "serverRequest/resolved"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 14,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:13Z",
+      "kind": "file.changed",
+      "data": {
+        "status": "completed",
+        "changes": [
+          {
+            "path": "/project/notes.md",
+            "kind": "add",
+            "diff": "+# Notes\n"
+          }
+        ],
+        "agent_signs": []
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 15,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-2",
+      "at": "2026-01-01T00:00:14Z",
+      "kind": "provider",
+      "data": {
+        "method": "item/started",
+        "item_type": "agentMessage"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 16,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-2",
+      "at": "2026-01-01T00:00:15Z",
+      "kind": "message.delta",
+      "data": {
+        "text": "Written."
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 17,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-2",
+      "at": "2026-01-01T00:00:16Z",
+      "kind": "message.completed",
+      "data": {
+        "text": "Written.",
+        "phase": "final_answer"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 18,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:17Z",
+      "kind": "turn.ended",
+      "data": {
+        "status": "completed",
+        "error": null,
+        "forced_shutdown": false
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 19,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:18Z",
+      "kind": "session.state",
+      "data": {
+        "state": "idle"
+      },
+      "provider": "codex",
+      "raw": []
+    }
+  ]
+}
