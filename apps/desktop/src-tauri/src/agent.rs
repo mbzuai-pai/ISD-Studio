@@ -153,7 +153,11 @@ mod tests {
             ("resume", Method::POST, format!("{project}/s1/resume")),
             ("open", Method::POST, format!("{project}/s1/open")),
             ("rename", Method::POST, format!("{project}/s1/name")),
-            ("withdraw_start", Method::POST, format!("{project}/withdraw")),
+            (
+                "withdraw_start",
+                Method::POST,
+                format!("{project}/withdraw"),
+            ),
             ("session", Method::GET, session.to_string()),
             (
                 "session_approvals",
