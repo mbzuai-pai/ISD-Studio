@@ -1558,7 +1558,7 @@ test.describe("what the card shows stands whole", () => {
 	}) => {
 		await openShell(page, { ...WIDE, requests: "maybe-key" });
 		await expect(slot(page, "hidden-parts")).toHaveText(
-			"Where it says <secret>, Studio may be hiding a key or password that the agent has. You may not see all of what you allow.",
+			"Where it says <secret>, Studio may be hiding what looks like a key or password, or the agent wrote it so. You may not see all of what you allow.",
 		);
 		const part = card(page).locator("[data-slot=hidden-part]");
 		await expect(part).toHaveAttribute("title", /The agent can write it too/);
@@ -1573,7 +1573,7 @@ test.describe("what the card shows stands whole", () => {
 	}) => {
 		await openShell(page, { ...WIDE, requests: "own-sign" });
 		await expect(slot(page, "hidden-parts")).toHaveText(
-			"The agent wrote <secret> itself: Studio hides nothing here.",
+			"<secret> is the agent's own text. Studio hides nothing. It runs as it stands: outside quotes, < reads a file and > overwrites one.",
 		);
 		// It warns of nothing.
 		await expect(slot(page, "hidden-parts").locator("svg")).toHaveClass(
@@ -1583,17 +1583,63 @@ test.describe("what the card shows stands whole", () => {
 		await expect(card(page).locator("[data-slot=hidden-part]")).toHaveCount(0);
 		await expect(answer(page, "Allow for this session")).toBeVisible();
 		await live(page);
-		await answer(page, "Allow once").click();
-		await expect(records(page).last()).toContainText("sort <secret>");
-		await expect(
-			records(page).last().locator("[data-slot=hidden-part]"),
-		).toHaveCount(0);
+		await answer(page, "Allow for this session").click();
+		// So it is wherever the command stands from then on: in the line of what runs, on record, in the list of what is allowed,
+		// and in the list of what ran.
+		const framed = page.locator("[data-slot=hidden-part]");
+		await expect(slot(page, "live-line")).toContainText("sort <secret>");
+		// At once: when the command is done there is none in any case.
+		expect(await framed.count()).toBe(0);
+		const record = records(page).last();
+		await record.getByRole("button").first().click();
+		await expect(record.locator("[data-slot=hidden-parts]")).toHaveText(
+			"<secret> is the agent's own text. Studio hid nothing.",
+		);
+		await expect(framed).toHaveCount(0);
+		await page.getByRole("button", { name: /^Limits: / }).click();
+		await page
+			.getByRole("menuitem", { name: "Permissions of this session…" })
+			.click();
+		await expect(page.locator("[data-slot=permission-list]")).toContainText(
+			"sort <secret>",
+		);
+		await expect(framed).toHaveCount(0);
+		await page.keyboard.press("Escape");
+		const ran = slot(page, "activity-group").last();
+		await expect(ran).toContainText("Ran 1 command", { timeout: 10_000 });
+		await ran.getByRole("button").first().click();
+		await expect(ran).toContainText("sort <secret>");
+		await expect(framed).toHaveCount(0);
 		// In another folder, of which nobody knows whose the sign in it is, that is no longer said.
 		await openShell(page, { ...WIDE, requests: "own-sign" });
 		await page.evaluate(() => window.shellDev?.askInstead("/tmp/<secret>"));
 		await expect(slot(page, "hidden-parts")).toContainText("may be hiding");
 		await expect(answer(page, "Allow for this session")).toHaveCount(0);
 	});
+
+	for (const [requests, said] of [
+		[
+			"key",
+			"Where it says <secret>, Studio hid what looks like a key or password.",
+		],
+		[
+			"maybe-key",
+			"Where it says <secret>, Studio may have hidden what looks like a key or password.",
+		],
+	] as const)
+		test(`what the card said of the sign stays on record: ${requests}`, async ({
+			page,
+		}) => {
+			await openShell(page, { ...WIDE, requests });
+			await live(page);
+			await answer(page, "Allow once").click();
+			const record = records(page).last();
+			await record.getByRole("button").first().click();
+			await expect(record.locator("[data-slot=hidden-parts]")).toHaveText(said);
+			await expect(
+				record.locator("[data-slot=hidden-part]").last(),
+			).toBeVisible();
+		});
 
 	test("whose the signs are is said only where it is known of every one of them", () => {
 		const one = "cat <secret> keys";

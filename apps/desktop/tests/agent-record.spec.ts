@@ -890,6 +890,10 @@ test("the summary says no more than is known of an answer that may not have arri
 	expect(renderToStaticMarkup(two?.text)).toContain(
 		"1 of the 2 commands that may have run had none of this session",
 	);
+	// What a command wrote that was stopped halfway is not known either.
+	expect(of([{ what: "command", became: "stopped" }]).changed).toBe(
+		"No change seen in the project folder",
+	);
 	expect(of([{ what: "command", became: "denied" }]).changed).toBe(
 		"This turn changed nothing",
 	);

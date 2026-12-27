@@ -45,6 +45,7 @@ import {
 	inOneParagraph,
 	mayHideAPart,
 	type SignsBy,
+	signsSay,
 	WhoseSigns,
 } from "./AgentText";
 import {
@@ -94,15 +95,6 @@ const REASON_GOES = {
 	box: "Your reason comes back to the message box.",
 	record: "Your reason stays on the record.",
 } as const;
-
-/** What the sign `<secret>` in a request means for whoever decides on it. */
-const SIGNS_SAY: Record<SignsBy | "unknown", string> = {
-	studio:
-		"Where it says <secret>, Studio hides what looks like a key or password. You do not see all of what you allow.",
-	agent: "The agent wrote <secret> itself: Studio hides nothing here.",
-	unknown:
-		"Where it says <secret>, Studio may be hiding a key or password that the agent has. You may not see all of what you allow.",
-};
 
 export type RequestCardProps = {
 	/** The request's own id. With a new one the card starts anew, and with the same one too where something else is asked. */
@@ -541,7 +533,7 @@ function Card({
 							part={signsBy === "agent" ? "About <secret>" : "Hidden parts"}
 							harmless={signsBy === "agent"}
 						>
-							{SIGNS_SAY[signsBy ?? "unknown"]}
+							{signsSay(signsBy, { command: subjectName === "Command" })}
 						</Warning>
 					)}
 					{hidden > 0 && (

@@ -16,6 +16,8 @@ import {
 	AgentText,
 	firstLine,
 	inOneParagraph,
+	mayHideAPart,
+	signsSay,
 	WhoseSigns,
 } from "./AgentText";
 import { AGENT_SAYS, CommandAgain } from "./LongText";
@@ -74,6 +76,14 @@ export function AnswerRecord({
 	const noteId = useId();
 	const more = doubt || note;
 	const what = subject ?? change?.path ?? "";
+	/** The sign of a hidden part is in it: what the card said of that stays on record. */
+	const signs = mayHideAPart(
+		[
+			subject ?? "",
+			change ? JSON.stringify(change) : "",
+			...facts.map(({ value, full }) => `${value}\n${full ?? ""}`),
+		].join("\n"),
+	);
 	const name = subjectName ?? (subject === undefined ? "Change" : "Command");
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
@@ -148,6 +158,11 @@ export function AnswerRecord({
 									<AgentCommand>{what}</AgentCommand>
 								)}
 							</CommandAgain>
+							{signs && (
+								<p data-slot="hidden-parts">
+									{signsSay(signsBy, { past: true })}
+								</p>
+							)}
 							<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5">
 								{facts.map(({ name, value, full }) => (
 									<About key={name} name={name}>

@@ -93,6 +93,23 @@ export function signsBy(
 	return by.every((one) => one === by[0]) ? by[0] : undefined;
 }
 
+/** What the sign in a request means for whoever decides on it, and `past` for whoever reads what they decided. */
+export const signsSay = (
+	by: SignsBy | undefined,
+	{ command, past }: { command?: boolean; past?: boolean } = {},
+) => {
+	const like = "what looks like a key or password";
+	if (by === "agent")
+		return past
+			? "<secret> is the agent's own text. Studio hid nothing."
+			: `<secret> is the agent's own text. Studio hides nothing.${command ? " It runs as it stands: outside quotes, < reads a file and > overwrites one." : ""}`;
+	if (past)
+		return `Where it says <secret>, Studio ${by ? "hid" : "may have hidden"} ${like}.`;
+	return by
+		? `Where it says <secret>, Studio hides ${like}. You do not see all of what you allow.`
+		: `Where it says <secret>, Studio may be hiding ${like}, or the agent wrote it so. You may not see all of what you allow.`;
+};
+
 /** For the texts below it. */
 export const WhoseSigns = createContext<SignsBy | undefined>(undefined);
 

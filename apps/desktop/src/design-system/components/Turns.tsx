@@ -11,7 +11,13 @@ import {
 } from "@/components/ui/collapsible";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { AgentLine, AgentText, firstLine } from "./AgentText";
+import {
+	AgentLine,
+	AgentText,
+	firstLine,
+	type SignsBy,
+	WhoseSigns,
+} from "./AgentText";
 import { DropdownMenu, type MenuEntry } from "./Menu";
 
 const smallButton = growingButton({ size: "sm" });
@@ -264,6 +270,8 @@ export const withinLimits = (then: string, now: string) =>
 export type ActivityRowProps = {
 	/** The command as it was asked, whole and with its line breaks; or the path, or what was read. */
 	text: string;
+	/** Who wrote each `<secret>` in it, where that is known: of a command that was asked for, as its card had it. */
+	signsBy?: SignsBy;
 	/** A command or a path is in monospace. */
 	mono?: boolean;
 	state: ActivityState;
@@ -279,6 +287,7 @@ export type ActivityRowProps = {
 
 export function ActivityRow({
 	text,
+	signsBy,
 	mono,
 	state,
 	time,
@@ -306,7 +315,9 @@ export function ActivityRow({
 						className="mr-1 inline size-3 align-[-1px] text-danger forced-colors:text-[color:CanvasText]"
 					/>
 				)}
-				<AgentText>{text}</AgentText>
+				<WhoseSigns value={signsBy}>
+					<AgentText>{text}</AgentText>
+				</WhoseSigns>
 			</span>
 			<span className="text-quiet">
 				{/* The word that says it is in the tone, and what it speaks of keeps its ink. */}
@@ -429,6 +440,8 @@ export type LiveLineProps = {
 	state: "running" | "waiting" | "stopping";
 	/** What it does now: "pip install umap-learn==0.5.7". Of a longer command the line has the first line. */
 	action?: string;
+	/** Who wrote each `<secret>` in it, where that is known. */
+	signsBy?: SignsBy;
 	/** The last line of its output. */
 	output?: string;
 	/** The time in this state: "0:02". A stop is given one only once it takes long (about three seconds). */
@@ -445,6 +458,7 @@ export type LiveLineProps = {
 export function LiveLine({
 	state,
 	action,
+	signsBy,
 	output,
 	time,
 	note,
@@ -454,7 +468,10 @@ export function LiveLine({
 	const words = {
 		running: action ? (
 			<>
-				Running: <AgentLine>{action}</AgentLine>
+				Running:{" "}
+				<WhoseSigns value={signsBy}>
+					<AgentLine>{action}</AgentLine>
+				</WhoseSigns>
 			</>
 		) : (
 			"Running"

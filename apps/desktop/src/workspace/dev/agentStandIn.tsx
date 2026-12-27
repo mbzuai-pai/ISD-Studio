@@ -48,6 +48,7 @@ import {
 	type RefChipProps,
 	type RequestAnswer,
 	RequestCard,
+	type SignsBy,
 	signsBy,
 	TurnNote,
 	type TurnRecord,
@@ -231,6 +232,7 @@ type Part =
 type Approval = {
 	id: string;
 	command: string;
+	signsBy?: SignsBy;
 	under: LimitsId;
 	when: string;
 	since?: LimitsId;
@@ -531,15 +533,11 @@ const question = (limits: LimitsId): Turn => ({
 });
 
 /** A command that has run, or that runs: whose answer let it, and that nothing limited it. */
-function rowOf(
-	id: string,
-	{ command }: Ask,
-	limits: LimitsId,
-	how?: string,
-): Row {
+function rowOf(id: string, asked: Ask, limits: LimitsId, how?: string): Row {
 	return {
 		id,
-		text: command,
+		text: asked.command,
+		signsBy: signsOf(asked),
 		mono: true,
 		state: "done",
 		time: "3 s",
@@ -849,7 +847,7 @@ const sentence = (words: string) => (/[.…]$/.test(words) ? words : `${words}.`
 const RUNTIME_ERROR = "stream disconnected before completion";
 /** Under "Stopped by you", where the bridge says that it took force (`turn.ended.forced_shutdown`). */
 const SHUT_DOWN =
-	"The agent did not stop by itself, so Studio shut it down. Your next message starts it again.";
+	"The agent did not stop by itself, so Studio shut it down. Your next message starts it again, with this conversation.";
 /** What is said of a turn that does not end as Done, in the turn, in the record of a request that waited, and at the draft. */
 const ENDS = {
 	stopped: {
@@ -1401,6 +1399,7 @@ export function useAgentStandIn({
 				? {
 						id: id(),
 						command: request.command,
+						signsBy: signsOf(request),
 						under: request.under,
 						when: time(),
 					}
@@ -1473,6 +1472,7 @@ export function useAgentStandIn({
 					: what !== "deny" &&
 							request.command !== embed.command &&
 							request.command !== hiding.command &&
+							request.command !== ownSign.command &&
 							!now.current.approvals.some(
 								(a) => a.command === embed.command && !a.since,
 							)
@@ -1913,6 +1913,7 @@ function Live({ turn, inTurn }: { turn: Turn; inTurn?: boolean }) {
 		<LiveLine
 			state={turn.state === "waiting" ? "waiting" : "running"}
 			action={turn.action}
+			signsBy={turn.now?.signsBy}
 			inTurn={inTurn}
 			time={
 				turn.since === undefined

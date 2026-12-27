@@ -1605,7 +1605,7 @@ test.describe("a Stop that takes long", () => {
 		await page.clock.runFor(10_500);
 		// How it ended, for whoever looked away: it took force, and nothing is lost by it.
 		const shutDown =
-			"The agent did not stop by itself, so Studio shut it down. Your next message starts it again.";
+			"The agent did not stop by itself, so Studio shut it down. Your next message starts it again, with this conversation.";
 		await expect(slot(page, "turn-summary").last()).toContainText(
 			"Stopped by you",
 		);
