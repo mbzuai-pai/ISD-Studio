@@ -30,9 +30,11 @@
 
    | Request | Covered | Not offered |
    | --- | --- | --- |
-   | Command | The same command line, folder, kind of question (start, run again, input, part of a command, connection), host and protocol, and the same extra permissions and place to run where named. A request to run again that names no command is matched with its item's; a connection that names none, by host and protocol. | Nothing names a command or a host. |
+   | Command | The same command line, folder, kind of question (start, run again, part of a command, connection), host and protocol, and the same extra permissions and place to run where named. A request to run again that names no command is matched with its item's; a connection that names none, by host and protocol. | Nothing names a command or a host; input typed into a running command, since the request's line says what is typed and not what it goes into. |
    | File change | The files of the approved change, each with the same kind of change (add or update) and the same move target, while each path leads where it led. | A file is removed; a whole folder is asked for; no file is named; a path goes through a link below the working folder, or leads outside it by one. |
    | Tool, MCP tool | The same server and tool, with any arguments, and the card says so. | The request does not name both. |
+
+   Nothing is offered, and no approval covers a request, where any part of what the rule would name was hidden (`<secret>`), by the runtime's adapter or by the bridge's own redaction: two commands that differ only in that part would be one command to the rule, and the person cannot see which of them they allow.
 
    It is offered for no other request: not permissions, questions, forms or the workspace service's requests, which have their own grants. A runtime's own "for this session" is not passed on. A command line is matched as it is written: Studio does not read it to guess whether it removes or exports anything.
 

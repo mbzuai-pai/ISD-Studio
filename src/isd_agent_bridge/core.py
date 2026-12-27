@@ -47,6 +47,7 @@ from isd_agent_bridge.approvals import (
     ALLOW_SESSION,
     Approvals,
     asks,
+    hidden,
     leads_to,
     scope_of,
     tighter,
@@ -581,6 +582,9 @@ class _Session:
             data.get("detail") or {},
             command=self.commands.get(item_id or ""),
         )
+        # by the adapter, or by the redaction that the card goes through
+        if scope is not None and hidden(self.redact(scope.items)):
+            scope = None
         real = None if scope is None else leads_to(self.folder, scope)
         if scope is None or real is None:
             return None

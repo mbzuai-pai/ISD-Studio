@@ -688,11 +688,15 @@ class Server:
         item: Json
         if kind == "command":
             line = str(step.get("command_line", "touch one.txt"))
+            cwd = str(step.get("cwd", "<project>"))
+            more = {}
+            if "extra_permissions" in step:
+                more["additionalPermissions"] = step["extra_permissions"]
             item = {
                 "type": "commandExecution",
                 "id": item_id,
                 "command": line,
-                "cwd": "<project>",
+                "cwd": cwd,
                 "commandActions": [{"type": "unknown", "command": line}],
                 "status": "inProgress",
                 "processId": None,
@@ -711,7 +715,8 @@ class Server:
                     "itemId": item_id,
                     "reason": "May I create one.txt outside the sandbox?",
                     "command": line,
-                    "cwd": "<project>",
+                    "cwd": cwd,
+                    **more,
                     "commandActions": [{"type": "unknown", "command": line}],
                     "availableDecisions": ["accept", "cancel"],
                 },
@@ -736,9 +741,10 @@ class Server:
                 "type": "fileChange",
                 "id": item_id,
                 "status": "inProgress",
-                "changes": [
-                    {"path": "a.txt", "kind": {"type": "add"}, "diff": "+hi\n"}
-                ],
+                "changes": step.get(
+                    "changes",
+                    [{"path": "a.txt", "kind": {"type": "add"}, "diff": "+hi\n"}],
+                ),
             }
             self.item(turn_id, item, True)
             answer = await self.request(

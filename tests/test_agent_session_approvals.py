@@ -182,6 +182,7 @@ async def test_an_approval_answers_the_same_again_and_nothing_else(
         ),
         ("command", {"about": "rerun", "network": {"host": "h"}}, None, None),
         ("command", {"about": "start"}, "make", None),
+        ("command", {"about": "input", "command": "write_stdin 1 y"}, None, None),
         ("command", {"about": "start", "network": {"host": "h"}}, None, None),
         ("command", {"about": "connection"}, None, None),
         (
@@ -867,6 +868,100 @@ def test_a_form_s_secret_fields_are_only_named() -> None:
     typed, marked = _typed(request, given)
     assert typed == {"name": "a"}
     assert list(marked) == ["token", "pass", "unasked"]
+
+
+# ---- what is hidden -----------------------------------------------------------------
+
+# each is shaped like a key, and is a part of an ordinary name
+FIRST, SECOND = "sk-learn-cluster-results.py", "sk-somebody-elses-notes.py"
+
+
+def command(line: str, **more: Any) -> dict[str, Any]:
+    return {"ask": "command", "command_line": line, **more}
+
+
+def change(path: str, **kind: str) -> dict[str, Any]:
+    one = {"path": path, "kind": {"type": "update", **kind}, "diff": "+x"}
+    return {"ask": "file-change", "changes": [one]}
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [
+            command("python sk-learn-cluster-results.py"),
+            command("python sk-delete-everything-here.py"),
+        ],
+        [
+            command("rm bearer results/old-table"),
+            command("rm bearer ../../other/project"),
+        ],
+        [change(FIRST), change(SECOND)],
+        [command("ls", cwd=f"/w/{FIRST}")],
+        [change("a.txt", move_path=FIRST)],
+        [command("ls", extra_permissions={"fileSystem": {"write": [f"/w/{FIRST}"]}})],
+        [{"ask": "mcp-elicitation", "tool": "sk-abcdefghijklmnopqrstu"}],
+        [command(f"curl -H {secrets().session_token.get_secret_value()} x")],
+    ],
+    ids=[
+        "a command",
+        "a bearer",
+        "a file",
+        "a folder",
+        "a move",
+        "more permissions",
+        "a tool",
+        "the session's token",
+    ],
+)
+def test_over_codex_what_is_hidden_is_offered_nothing(
+    tmp_path: Path, steps: list[dict[str, Any]]
+) -> None:
+    async def body() -> None:
+        fake = FakeCodex(tmp_path)
+        core = Core({"codex": fake.adapter})
+        info = await core.start("codex", spec(tmp_path), secrets())
+        try:
+            stream = Listening(core.events(info.session_id))
+            fake.play(*steps)
+            await core.send(info.session_id, message("go"))
+            for number in range(1, len(steps) + 1):
+                request = (await stream.until("approval.requested", number)).data
+                assert "<secret>" in json.dumps(request["detail"])  # it was hidden
+                options = [o["id"] for o in request["options"]]
+                assert "allow-once" in options and "allow-session" not in options
+                assert request.get("session_scope") is None
+                reply = ApprovalReply(
+                    approval_id=request["approval_id"], option="allow-once"
+                )
+                await core.reply(info.session_id, reply, actor=PERSON)
+            await stream.until("turn.ended")
+            assert core.session_approvals(info.session_id) == []
+            await core.close(info.session_id)
+        finally:
+            cleanup(fake)
+
+    asyncio.run(body())
+
+
+@scenario
+async def test_what_the_bridge_itself_would_hide_is_offered_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    token = secrets().session_token.get_secret_value()
+    typed = "a-typed-secret"
+    ask = Ask("user-input", "?", {"questions": [{"id": "p", "isSecret": True}]})
+    await s.turn(ask, run({"command": f"login {typed}"}), run({"command": token}))
+    first = await s.asked()
+    await s.answer(first, "allow-once", answers={"p": typed})
+    for number in (2, 3):
+        request = await s.asked(number)
+        assert "<secret>" in request["detail"]["command"]
+        assert "allow-session" not in s.offers(request)
+        assert request.get("session_scope") is None
+        await s.answer(request, "deny")
+    await s.core.close(s.id)
 
 
 # ---- over the Codex adapter ---------------------------------------------------------
