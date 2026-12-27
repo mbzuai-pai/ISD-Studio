@@ -346,7 +346,10 @@ def _again(projects: Projects, before: Project) -> Project:
     """The project, after the store that a wait was reading has closed: that of an owner,
     who closed or forgot the project, or opened it anew because its files were replaced.
     The wait goes on with the project opened anew. It opens none itself."""
-    now = projects.live(before.project_id)
+    try:
+        now = projects.settled(before)
+    except Unanswered as exc:
+        raise _later(exc) from exc
     if now is not None and not now.store.closed:
         return now
     entry = _listed(projects, before)

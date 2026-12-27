@@ -415,6 +415,7 @@ class _NoSessions:
 
     def __init__(self) -> None:
         self.kept: list[str] = []
+        self.closed: list[str] = []
         self.tokens = self
 
     def askers(self) -> set[tuple[str, str]]:
@@ -425,7 +426,7 @@ class _NoSessions:
         return []
 
     def close_project(self, project: str) -> None:
-        pass
+        self.closed.append(project)
 
 
 def test_the_upkeep_of_one_project_is_not_held_up_by_another(
@@ -444,6 +445,38 @@ def test_the_upkeep_of_one_project_is_not_held_up_by_another(
 
     drive.answer()
     until(lambda: alpha.uuid in nothing.kept)
+
+
+def test_the_upkeep_does_not_take_a_project_that_is_opened_anew_for_let_go(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its external sessions would find their token files closed."""
+    alpha = projects.create("alpha", work)
+    nothing = _NoSessions()
+    upkeep = project_routes._Upkeep(projects, nothing, nothing, nothing)  # type: ignore[arg-type]
+    timed(upkeep.look)
+    between, go = threading.Event(), threading.Event()
+    reopen = Projects._open
+
+    def held_up(self: Projects, *args: Any, **kwargs: Any) -> Any:
+        between.set()
+        assert go.wait(60)
+        return reopen(self, *args, **kwargs)
+
+    monkeypatch.setattr(Projects, "_open", held_up)
+    monkeypatch.setattr(Projects, "_locks_in_place", staticmethod(lambda live: False))
+    anew = begin(lambda: projects.get(alpha.project_id))
+    assert between.wait(SOON)
+    assert projects.held() == []  # closed, and not yet opened again
+    timed(upkeep.look)
+    go.set()
+    assert anew.result(SOON) is not alpha
+    timed(upkeep.look)
+    assert nothing.closed == []
+
+    projects.close()  # and one that is let go for good is told
+    timed(upkeep.look)
+    assert nothing.closed == [alpha.uuid]
 
 
 @pytest.mark.usefixtures("quick")

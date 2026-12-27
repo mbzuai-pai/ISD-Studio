@@ -179,9 +179,13 @@ class _Upkeep:
 
     def _keep_projects(self) -> list[threading.Thread]:
         held = {project.uuid: project for project in self._projects.held()}
+        opening = set()  # not held just now, and not let go either
         for uuid in self._held - held.keys():
-            self._sessions.tokens.close_project(uuid)
-        self._held = set(held)
+            if self._projects.let_go(uuid):
+                self._sessions.tokens.close_project(uuid)
+            else:
+                opening.add(uuid)
+        self._held = set(held) | opening
         out = []
         for uuid, project in held.items():
             keeping = self._out.get(uuid)

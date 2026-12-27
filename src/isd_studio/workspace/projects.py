@@ -916,6 +916,28 @@ class Projects:
                 return None
             return self._live.get(project_id)
 
+    def settled(self, project: Project) -> Project | None:
+        """:meth:`live`, once what is being closed or opened behind the doors of
+        ``project`` has been: one whose files were replaced is closed and opened again
+        there, and is not held between the two. Nothing is opened. Raises
+        :class:`~isd_studio.workspace.answering.Unanswered` when its folder does not
+        answer."""
+        with self._doors(project.folder, project.uuid):
+            return self.live(project.project_id)
+
+    def let_go(self, uuid: str) -> bool:
+        """Whether the project of ``uuid`` is no longer held and is not about to be held
+        again. Asked behind its gate, which a project that is closed to be opened again
+        keeps: where that is busy the answer is no, for another time. Nothing is waited
+        for."""
+        gate = self._gate(uuid)
+        if not gate.acquire(blocking=False):
+            return False
+        try:
+            return all(project.uuid != uuid for project in self.held())
+        finally:
+            gate.release()
+
     def held(self) -> list[Project]:
         """The projects that this service owns and holds open at this moment. Nothing is
         checked, opened or waited for."""

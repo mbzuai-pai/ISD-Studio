@@ -81,7 +81,8 @@ class Sessions:
     """Told the project and the session when an external session's token is taken."""
     holds: Callable[[str], bool] = _nobody
     """Whether this service owns the project of a UUID and holds it open now. Nothing is
-    opened to tell: what a way out asks, which must not wait for a project's folder."""
+    opened to tell: what a way out asks, which must not wait for a project's folder. Left
+    out of :meth:`of`, it is ``owns``, which is right where asking that opens nothing."""
 
     @classmethod
     def of(
@@ -92,11 +93,11 @@ class Sessions:
         *,
         owns: Callable[[str], bool] = _nobody,
         used: Callable[[str, str], None] = _unnoted,
-        holds: Callable[[str], bool] = _nobody,
+        holds: Callable[[str], bool] | None = None,
     ) -> "Sessions":
         """For the service at ``url``, with a token service of its own."""
         tokens = TokenService(url, snapshot, partial(_forgets, registry))
-        return cls(tokens, registry, snapshot, owns, used, holds)
+        return cls(tokens, registry, snapshot, owns, used, holds or owns)
 
     def sees_view(self, holder: Holder) -> bool:
         """Whether the session of ``holder`` holds ``workspace.view`` now."""
