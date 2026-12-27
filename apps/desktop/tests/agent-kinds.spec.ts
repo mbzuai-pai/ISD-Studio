@@ -1,6 +1,7 @@
 // The card of each kind of request that is no command to start, at /?shell (docs/design/workspace-interaction.md, section 4,
 // "Other kinds of request"). What a card says of each kind is held by agent-card.spec.ts; here is what a person sees of it.
 import { expect, type Page, test } from "@playwright/test";
+import { hold } from "./clock";
 import {
 	DEV,
 	KINDS,
@@ -333,10 +334,23 @@ test("question: neither does one on the button that leads to the message box, pr
 	await expect(slot(page, "person-message").last()).toContainText(draft);
 });
 
+/**
+ * A question that has just come into view, by a clock that stands: what is written counts from a second after that, and on a slow
+ * machine the second is over before the page has opened.
+ */
+const justCome = async (page: Page) => {
+	await page.clock.install();
+	await openShell(page, { ...WIDE, requests: "then-question" });
+	await live(page);
+	await hold(page);
+	await card(page).getByRole("button", { name: "Next request" }).click();
+	await expect(card(page)).toContainText("asks a question");
+};
+
 test("question: a message that was begun before it came is not taken for its answer unasked", async ({
 	page,
 }) => {
-	await open(page, "question");
+	await justCome(page);
 	const send = region(page, "agent").getByRole("button", { name: "Send" });
 	const told = slot(page, "composer-lines").getByText(
 		"Not sent: the agent asks a question. Send again to answer it with this, which ends the turn.",
@@ -359,12 +373,14 @@ test("question: a message that was begun before it came is not taken for its ans
 	// Without the message there is nothing more to say of it, and one that is written now is an answer.
 	await message(page).fill("");
 	await expect(told).toHaveCount(0);
-	await page.waitForTimeout(1100);
+	await page.clock.runFor(1100);
 	await message(page).fill("RNA-118.");
 	await page.keyboard.press("Enter");
-	await expect(slot(page, "answer-record")).toContainText(
-		"You ended the turn at this question",
-	);
+	await page.clock.resume();
+	const record = slot(page, "answer-record");
+	await expect(
+		record.filter({ hasText: "You ended the turn at this question" }),
+	).toHaveCount(1);
 	await expect(slot(page, "person-message").last()).toContainText("RNA-118.");
 });
 
@@ -394,15 +410,17 @@ test("question: a message that waited in its box as the question came goes out o
 test("question: whoever sends it again after they were told answers with it", async ({
 	page,
 }) => {
-	await open(page, "question");
+	await justCome(page);
 	await message(page).fill("RNA-118.");
 	await page.keyboard.press("Enter");
 	await expect(slot(page, "composer-lines")).toContainText("Not sent:");
-	await page.waitForTimeout(1100);
+	await page.clock.runFor(1100);
 	await page.keyboard.press("Enter");
-	await expect(slot(page, "answer-record")).toContainText(
-		"You ended the turn at this question",
-	);
+	await page.clock.resume();
+	const record = slot(page, "answer-record");
+	await expect(
+		record.filter({ hasText: "You ended the turn at this question" }),
+	).toHaveCount(1);
 	await expect(slot(page, "composer-lines")).toHaveCount(0);
 });
 
