@@ -42,6 +42,7 @@ test("each function asks the shell for its own operation, by name and IDs", asyn
 		await agent.startSession(3, { request_id: "r1", provider: "codex" });
 		await agent.resumeSession(3, "s1", { request_id: "r2" });
 		await agent.openSession(3, "s1");
+		await agent.renameSession(3, "s1", "Probe run");
 		await agent.readSession("s1");
 		await agent.sessionApprovals("s1");
 		await agent.sendMessage("s1", { message_id: "m1", text: "Hi" });
@@ -70,6 +71,12 @@ test("each function asks the shell for its own operation, by name and IDs", asyn
 			body: { request_id: "r2" },
 		},
 		{ action: "open", ...project, ...session },
+		{
+			action: "rename",
+			...project,
+			...session,
+			body: { name: "Probe run" },
+		},
 		{ action: "session", ...session },
 		{ action: "session_approvals", ...session },
 		{

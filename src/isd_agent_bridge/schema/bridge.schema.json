@@ -1693,6 +1693,10 @@
           ],
           "default": null
         },
+        "named": {
+          "default": false,
+          "type": "boolean"
+        },
         "native_id": {
           "type": "string"
         },
@@ -1740,6 +1744,10 @@
             }
           ],
           "default": null
+        },
+        "unused": {
+          "default": false,
+          "type": "boolean"
         },
         "updated_at": {
           "format": "date-time",
@@ -2061,6 +2069,21 @@
         "raw"
       ],
       "title": "ModelOption",
+      "type": "object"
+    },
+    "NameSession": {
+      "additionalProperties": false,
+      "description": "The person's name for a session; an empty one takes it back.",
+      "properties": {
+        "name": {
+          "maxLength": 80,
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "NameSession",
       "type": "object"
     },
     "NetworkHost": {

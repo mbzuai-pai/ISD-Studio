@@ -100,6 +100,14 @@ export const resumeSession = (
 export const openSession = (projectId: number, sessionId: string) =>
 	ask<SessionInfo>("open", { projectId, sessionId });
 
+/** Give a session the person's name, or with an empty one take it back. It may be
+ * closed; the answer is its line in the list. */
+export const renameSession = (
+	projectId: number,
+	sessionId: string,
+	name: string,
+) => ask<ListedSession>("rename", { projectId, sessionId, body: { name } });
+
 export const readSession = (sessionId: string) =>
 	ask<SessionView>("session", { sessionId });
 

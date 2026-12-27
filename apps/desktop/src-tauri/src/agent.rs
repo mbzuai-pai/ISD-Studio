@@ -62,6 +62,7 @@ fn operation(
         "start" => (Method::POST, project()?),
         "resume" => (Method::POST, format!("{}/{}/resume", project()?, id()?)),
         "open" => (Method::POST, format!("{}/{}/open", project()?, id()?)),
+        "rename" => (Method::POST, format!("{}/{}/name", project()?, id()?)),
         "session" => (Method::GET, session()?),
         "session_approvals" => (Method::GET, format!("{}/session-approvals", session()?)),
         "send" => (Method::POST, format!("{}/messages", session()?)),
@@ -150,6 +151,7 @@ mod tests {
             ("start", Method::POST, project.to_string()),
             ("resume", Method::POST, format!("{project}/s1/resume")),
             ("open", Method::POST, format!("{project}/s1/open")),
+            ("rename", Method::POST, format!("{project}/s1/name")),
             ("session", Method::GET, session.to_string()),
             (
                 "session_approvals",
@@ -184,7 +186,7 @@ mod tests {
         for bad in [
             "", ".", "..", "a/b", "/", "a\nb", "a\0b", "a\u{7f}b", "a\u{85}b",
         ] {
-            for action in ["resume", "session", "send", "withdraw"] {
+            for action in ["resume", "rename", "session", "send", "withdraw"] {
                 assert!(asked(action, bad, "i1").is_err(), "{action} {bad:?}");
             }
             for action in ["withdraw", "reply", "revoke"] {

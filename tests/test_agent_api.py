@@ -9,6 +9,7 @@ import pkgutil
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast, get_args
 
@@ -26,7 +27,9 @@ from isd_agent_bridge import core as core_module
 from isd_agent_bridge.core import Core
 from isd_agent_bridge.errors import AdapterError, DeliveryUnknownError
 from isd_agent_bridge.fake import Ask, FakeAdapter, Hang, Say
+from isd_agent_bridge.index import ListedSession
 from isd_agent_bridge.interface import SessionInfo, UserTurn
+from isd_agent_bridge.names import MAX_NAME
 from isd_agent_bridge.wire import (
     MAX_ATTACHMENTS,
     MAX_BODY,
@@ -57,6 +60,23 @@ class Service:
     async def listed(self, project: ResourceRef) -> list[Any]:
         self.asked.append(("listed", project.uri))
         return []
+
+    async def rename(
+        self, project: ResourceRef, session_id: str, name: str
+    ) -> ListedSession:
+        self.asked.append(("rename", project.uri, session_id, name))
+        return ListedSession(
+            session_id=session_id,
+            native_id="n",
+            run_id="run",
+            provider="fake",
+            title=name,
+            named=True,
+            created_at=datetime(2026, 1, 2, tzinfo=UTC),
+            updated_at=datetime(2026, 1, 2, tzinfo=UTC),
+            state="closed",
+            policy={},
+        )
 
     async def start(self, project: ResourceRef, ask: Any) -> SessionInfo:
         self.asked.append(("start", project.uri, ask.request_id, ask.preset))
@@ -197,7 +217,7 @@ def test_every_route_of_the_router_has_a_row(lab: Lab) -> None:
         for route in agent_api.agent_router(lab.service, cast(Projects, None)).routes
         for method in route.methods  # type: ignore[attr-defined]
     }
-    assert routes == set(ROUTES) and len(ROUTES) == 15
+    assert routes == set(ROUTES) and len(ROUTES) == 16
     for route in ROUTES:
         expected = "agent.read" if route in READS else "agent.control"
         assert policy_v1.PROJECT_ROUTES[route] == expected, route
@@ -243,6 +263,8 @@ def test_what_starts_or_changes_a_runtime_is_the_service_s(lab: Lab) -> None:
         assert w.ask("GET", lab.sessions_of_project) == (200, [])
         assert w.ask("POST", f"{stored}/open")[0] == 200
         assert w.ask("POST", f"{stored}/resume", json={"request_id": "r2"})[0] == 200
+        status, line = w.ask("POST", f"{stored}/name", json={"name": "Probe run"})
+        assert (status, line["title"], line["named"]) == (200, "Probe run", True)
         assert w.ask("POST", f"{w.at}/fork", json={"request_id": "r3"})[0] == 200
         chosen = {"preset": "read-only", "model": "m"}
         assert w.ask("POST", f"{w.at}/configure", json=chosen) == (204, None)
@@ -252,10 +274,14 @@ def test_what_starts_or_changes_a_runtime_is_the_service_s(lab: Lab) -> None:
             ("listed", lab.uri),
             ("open", lab.uri, w.id),
             ("resume", lab.uri, w.id, "r2"),
+            ("rename", lab.uri, w.id, "Probe run"),
             ("fork", w.id, "r3"),
             ("configure", w.id, "read-only", "m"),
             ("close", w.id),
         ]
+        # a name is not longer than a name is, and is not left out
+        for wrong in ({"name": "x" * (MAX_NAME + 1)}, {}, {"name": None}):
+            assert w.ask("POST", f"{stored}/name", json=wrong)[0] == 422
         # a start, a resume and a fork say which one they are
         for path in (lab.sessions_of_project, f"{stored}/resume", f"{w.at}/fork"):
             assert w.ask("POST", path, json={"provider": "fake"})[0] == 422

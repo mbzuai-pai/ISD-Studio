@@ -98,6 +98,7 @@ PROJECT_ROUTES: dict[tuple[str, str], str] = {
     # the agent sessions, which no application includes yet (``agent_api``)
     ("GET", "/agent/projects/{project}/sessions"): "agent.read",
     ("POST", "/agent/projects/{project}/sessions"): "agent.control",
+    ("POST", "/agent/projects/{project}/sessions/{session_id}/name"): "agent.control",
     (
         "POST",
         "/agent/projects/{project}/sessions/{session_id}/resume",
