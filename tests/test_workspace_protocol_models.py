@@ -36,6 +36,8 @@ SHA = "sha256:" + "9c0d3e5f7a1b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a3b5c7d9e1f2a4b6
 ULID = "01JF3Z8Y9QH7K2M4N6P8R0S2T4"
 ISD = f"isd://{PROJECT}"
 
+LOCAL = Actor(kind="local")
+
 
 def test_a_command_is_the_adr_example() -> None:
     body = {
@@ -257,7 +259,7 @@ def test_a_revision_names_its_log() -> None:
 
 
 def test_v1_shapes_accept_what_v1_returns(tmp_path: Path) -> None:
-    created = workspace.create_project("Shapes")
+    created = workspace.create_project("Shapes", actor=LOCAL)
     project_id = created["id"]
     assert isinstance(project_id, int)
     dataset = workspace.import_dataset(
@@ -266,13 +268,14 @@ def test_v1_shapes_accept_what_v1_returns(tmp_path: Path) -> None:
         text="id,sequence,target,group\nrna-1,ACGU,0.5,g1\nrna-2,GGCC,,\n",
         target_column="target",
         group_column="group",
+        actor=LOCAL,
     )
     dataset_id = dataset["id"]
     assert isinstance(dataset_id, int)
     output = tmp_path / "scores.json"
     output.write_text("{}", encoding="utf-8")
     workspace.save_experiment(
-        project_id, dataset_id, "Run", [("Scores", "file", output)]
+        project_id, dataset_id, "Run", [("Scores", "file", output)], actor=LOCAL
     )
 
     detail = ProjectDetail.model_validate(workspace.project(project_id))

@@ -647,12 +647,14 @@ class Projects:
         *,
         port: int | None = None,
         detector: Callable[[Path], list[Hazard]] = detect,
+        own_run: str | None = None,
     ) -> None:
         self.data_dir = data_dir
         self.registry = Registry(data_dir)
         self.installation = installation_id(data_dir)
         self.port = port
         self._detect = detector
+        self._own_run = own_run  # what this service's record says of this run, if any
         self._live: dict[int, Project] = {}
         self._lock = threading.RLock()
         self._migrator: Migrator | None = None
@@ -851,6 +853,7 @@ class Projects:
                     installation=self.installation,
                     registry=self.registry,
                     detector=self._detect,
+                    own_run=self._own_run,
                 )
             return self._migrator
 

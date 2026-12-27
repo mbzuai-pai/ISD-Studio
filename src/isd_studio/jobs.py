@@ -8,7 +8,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator, Mapping
-from concurrent.futures import CancelledError, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import get_args
@@ -119,6 +119,9 @@ def _owner_alive(pid: int) -> bool:
     return True
 
 
+INTERRUPTED = "Runtime stopped before completion"
+
+
 class Jobs:
     def __init__(
         self,
@@ -132,6 +135,8 @@ class Jobs:
         self.checks = checks or {}
         self._lock = threading.RLock()
         self._contexts: dict[int, JobContext] = {}
+        self._pending: set[Future[None]] = set()
+        self._abandoned: set[int] = set()  # recorded as interrupted, and no more
         self._closed = False
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="isd-job")
         with self._db() as db:
@@ -156,9 +161,9 @@ class Jobs:
             for (pid,) in owners.fetchall():
                 if not _owner_alive(pid):
                     db.execute(
-                        """UPDATE jobs SET status='failed',error='Runtime stopped before completion'
+                        """UPDATE jobs SET status='failed',error=?
                         WHERE owner=? AND status IN ('running','queued')""",
-                        (pid,),
+                        (INTERRUPTED, pid),
                     )
 
     @contextmanager
@@ -277,9 +282,11 @@ class Jobs:
 
             context = JobContext(device, project_id, report)
             self._contexts[job_id] = context
-            self._pool.submit(
+            pending = self._pool.submit(
                 self._run, job_id, self.handlers[operation], parameters, context
             )
+            self._pending.add(pending)
+            pending.add_done_callback(self._pending.discard)
         return self.get(job_id)
 
     def _run(
@@ -302,16 +309,25 @@ class Jobs:
             logging.getLogger(__name__).exception("Job %d failed", job_id)
             status, error = "failed", str(exc) or type(exc).__name__
         finally:
-            with self._lock, self._db() as db:
-                try:
-                    ctx.checkpoint()
-                except CancelledError:
-                    status, result, error = "cancelled", None, None
-                db.execute(
-                    """UPDATE jobs SET status=?,result=?,error=?,
-                    progress=CASE WHEN ?='succeeded' THEN 1 ELSE progress END WHERE id=?""",
-                    (status, result, error, status, job_id),
-                )
+            with self._lock:
+                if job_id in self._abandoned:
+                    logging.getLogger(__name__).warning(
+                        "Job %d ended after Studio had stopped, and stays recorded as "
+                        "interrupted",
+                        job_id,
+                    )
+                else:
+                    with self._db() as db:
+                        try:
+                            ctx.checkpoint()
+                        except CancelledError:
+                            status, result, error = "cancelled", None, None
+                        db.execute(
+                            """UPDATE jobs SET status=?,result=?,error=?,
+                            progress=CASE WHEN ?='succeeded' THEN 1 ELSE progress END
+                            WHERE id=?""",
+                            (status, result, error, status, job_id),
+                        )
                 self._contexts.pop(job_id, None)
 
     def cancel(self, job_id: int) -> dict[str, JsonValue]:
@@ -339,9 +355,35 @@ class Jobs:
             if (process := context._process) is not None:
                 process.kill()
 
-    def close(self) -> None:
+    def close(self, within: float | None = None) -> None:
+        """Cancel every job and wait for the one that is running, for ``within`` seconds
+        where that is given. What has not ended by then is left for :meth:`abandon`."""
         with self._lock:
             self._closed = True
             for ctx in self._contexts.values():
                 ctx.cancel()
-        self._pool.shutdown(wait=True)
+        self._pool.shutdown(wait=within is None)
+        if within is not None:
+            wait(list(self._pending), timeout=within)
+
+    def abandon(self) -> None:
+        """Record every job that has not ended as interrupted, which is what the next
+        start says of a job whose process is gone, and record nothing more of it: for a
+        service that stops and cannot wait."""
+        with self._lock:
+            late = [(job_id,) for job_id in self._contexts]
+            if not late:
+                return
+            for (job_id,) in late:
+                self._abandoned.add(job_id)
+                logging.getLogger(__name__).warning(
+                    "Job %d had not ended when Studio stopped, and is recorded as "
+                    "interrupted",
+                    job_id,
+                )
+            with self._db() as db:
+                db.executemany(
+                    """UPDATE jobs SET status='failed',error=?
+                    WHERE id=? AND status IN ('running','queued')""",
+                    [(INTERRUPTED, job_id) for (job_id,) in late],
+                )

@@ -26,6 +26,8 @@ from isd_workspace_protocol.state import Actor
 ELSEWHERE = f"isd://00000000-0000-4000-8000-000000000000/dataset/1?v=sha256:{'0' * 64}"
 """A dataset of a project that is not the one asked."""
 
+LOCAL = Actor(kind="local")
+
 
 def no_hazard(folder: Path) -> list[Hazard]:
     return []
@@ -73,9 +75,11 @@ def service(projects: Projects) -> Service:
 def make(projects: Projects) -> tuple[int, str, str]:
     """A project with one dataset: its integer, its UUID and the dataset's pinned URI."""
     content = Content(projects)
-    number = content.create_project("Lab")["id"]
+    number = content.create_project("Lab", actor=LOCAL)["id"]
     assert isinstance(number, int)
-    content.import_dataset(number, filename="a.csv", text="id,sequence\nr1,ACGU\n")
+    content.import_dataset(
+        number, filename="a.csv", text="id,sequence\nr1,ACGU\n", actor=LOCAL
+    )
     project = projects.get(number)
     with project.store.read() as db:
         version = db.execute("SELECT version FROM datasets").fetchone()[0]

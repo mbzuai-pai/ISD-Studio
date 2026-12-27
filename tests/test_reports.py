@@ -22,6 +22,9 @@ CONTEXT = JobContext("cpu", None, lambda *_: None)
 # A fixed coverage table for tests that pin wording, so that they do not change with the
 # committed simulation: labelled from 30 units, approximate from 10, withheld below.
 PINNED = {5: (0.85, 0.99), 10: (0.92, 0.97), 30: (0.95, 0.97)}
+from isd_workspace_protocol import Actor
+
+LOCAL = Actor(kind="local")
 
 
 @pytest.fixture
@@ -29,10 +32,12 @@ def stored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[Jobs, int, int]]:
     monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
-    project = workspace.create_project("Probe study")["id"]
+    project = workspace.create_project("Probe study", actor=LOCAL)["id"]
     assert isinstance(project, int)
     data = "id,sequence,target,group,split\nr0,AA,A,g0,train\nr1,CC,B,g1,validation\nr2,GG,A,g2,test\nr3,UU,B,g3,test\nr4,GA,B,g3,test\n"
-    dataset = workspace.import_dataset(project, filename="rna.csv", text=data)["id"]
+    dataset = workspace.import_dataset(
+        project, filename="rna.csv", text=data, actor=LOCAL
+    )["id"]
     assert isinstance(dataset, int)
 
     def train(params: dict[str, JsonValue], ctx: JobContext) -> JsonValue:
@@ -265,13 +270,15 @@ def grouped(
 ) -> Iterator[Callable[..., dict[str, Any]]]:
     """Train toy regression heads on 24 families of 3 related RNAs; return a comparison runner."""
     monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
-    project = workspace.create_project("Families")["id"]
+    project = workspace.create_project("Families", actor=LOCAL)["id"]
     assert isinstance(project, int)
     rows = _families(24, 3, 1)
     text = "id,sequence,target,group\n" + "".join(
         f"{i},{s},{n / 10},{g}\n" for n, (i, s, g) in enumerate(rows)
     )
-    dataset = workspace.import_dataset(project, filename="rna.csv", text=text)["id"]
+    dataset = workspace.import_dataset(
+        project, filename="rna.csv", text=text, actor=LOCAL
+    )["id"]
     assert isinstance(dataset, int)
     target = {i: n / 10 for n, (i, _s, _g) in enumerate(rows)}
 

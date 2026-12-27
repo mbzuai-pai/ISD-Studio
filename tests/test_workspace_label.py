@@ -27,6 +27,9 @@ from isd_workspace_protocol.state import Actor
 
 PERSON = Actor(kind="person")
 AGENT = Actor(kind="agent", session="s1")
+from isd_workspace_protocol import Actor
+
+LOCAL = Actor(kind="local")
 
 
 def no_hazard(folder: Path) -> list[Hazard]:
@@ -43,12 +46,16 @@ def content(private_data_directory: Path) -> Iterator[Content]:
 @pytest.fixture
 def project(content: Content, tmp_path: Path) -> Project:
     """One dataset, one experiment and one artifact, as version 1.0's routes make them."""
-    number = content.create_project("Lab")["id"]
+    number = content.create_project("Lab", actor=LOCAL)["id"]
     assert isinstance(number, int)
-    content.import_dataset(number, filename="a.csv", text="id,sequence\nr1,ACGU\n")
+    content.import_dataset(
+        number, filename="a.csv", text="id,sequence\nr1,ACGU\n", actor=LOCAL
+    )
     output = tmp_path / "out.txt"
     output.write_text("x", encoding="utf-8")
-    content.save_experiment(number, 1, "First", [("out", "report", output)])
+    content.save_experiment(
+        number, 1, "First", [("out", "report", output)], actor=LOCAL
+    )
     return content.projects.get(number)
 
 
