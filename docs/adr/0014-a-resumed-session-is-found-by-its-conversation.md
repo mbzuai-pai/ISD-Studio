@@ -28,7 +28,7 @@ ADR 0006 keeps every permission setting in the data folder, because an agent can
 ## Consequences
 
 - A moved project keeps its UUID and so its file: its sessions resume under their IDs. A copy has a new UUID and no file: a session resumed there is a new one, and a fork while the original's file has the conversation. Another installation has neither: a new session with the defaults.
-- A record of a fork has the fork's name and not its source's. In a copy, the row of the original conversation, chosen again, is forked again, unless what builds the list points the row at the fork.
+- A record of a fork has the fork's name and not its source's. The row of the conversation that was forked, chosen again, is forked again, unless what builds the list points the row at the fork. That happens in a copy. Once any project's settings were started again, it also happens in every other project with every conversation that it has no record of, a terminal's included: Studio forks those from then on.
 - After the settings were started again, Studio resumes no conversation that was begun in a terminal before or since. The terminal still does.
 - The files in the data folder hold the runtimes' names of conversations. They are not secrets, and the files are the person's alone.
 - **The fork was tried against a stand-in only.** A stand-in for Codex's app-server shows `thread/fork` asked with the new session's folder as its working directory and the source's entry unchanged after a turn on the fork. That the original's conversation is untouched is the promise here; a real Codex has to show it before the window offers a resume in a copied project. There is no Claude Code adapter yet, so nothing of this was tried with it.
