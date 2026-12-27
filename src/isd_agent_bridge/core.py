@@ -238,6 +238,10 @@ _UNSURE: Final = (
     "It is not known whether the agent got this message: it is not sent again."
 )
 _REVOKED: Final = "You revoked an approval for this session: the agent asks again."
+_REFUSED: Final = (
+    "You refused what an approval for this session covered, so it has ended: the "
+    "agent asks again."
+)
 _SUSPENDED: Final = (
     "An approval for this session is no longer in force, because the session's limits "
     "are tighter now. It does not come back: the agent asks again."
@@ -468,6 +472,8 @@ class _Session:
         self.workspace: WorkspaceApprovals | None = None
         self.expiring: set[asyncio.Task[None]] = set()
         self.approvals = Approvals()  # for this session, while it is held open
+        # what the person refused that an approval could cover, in order (ADR 0019)
+        self.refusals: list[tuple[SessionScope, dict[str, str], ApprovalRequest]] = []
         self.preset = ""  # the preset that turns run under
         self.commands: dict[str, str] = {}  # by item ID, what it runs
         # by item ID, the files it changes and the agent's own signs in their names
@@ -758,6 +764,48 @@ class _Session:
         )
         if made is not None:
             self.note_approvals()
+        return made
+
+    def refused(self, pending: Pending) -> None:
+        """The person said no to a request: every approval in force that covers it has
+        ended with that (ADR 0019)."""
+        if pending.scope is None:  # nothing could cover it
+            return
+        self.refusals.append((pending.scope, pending.real, pending.request))
+        ended = self.approvals.every_covering(pending.scope, pending.real)
+        for given in ended:
+            self.approvals.revoke(given)
+            self.publish(
+                "notice",
+                {
+                    "code": "approval-revoked",
+                    "session_approval_id": given,
+                    "approval_id": pending.request.approval_id,  # what was refused
+                    "message": _REFUSED,
+                },
+                turn_id=pending.request.turn_id,
+            )
+        if ended:
+            self.note_approvals()
+
+    def refused_since(self, made: str | None, mark: int) -> str | None:
+        """``made``, an approval of an "allow for this session" that waited for the disk,
+        unless a refusal that came meanwhile covers it: that refusal ends it as well."""
+        for scope, real, request in self.refusals[mark:]:
+            if made is not None and self.approvals.covers(made, scope, real):
+                self.approvals.revoke(made)
+                self.publish(
+                    "notice",
+                    {
+                        "code": "approval-revoked",
+                        "session_approval_id": made,
+                        "approval_id": request.approval_id,  # what was refused
+                        "message": _REFUSED,
+                    },
+                    turn_id=request.turn_id,
+                )
+                self.note_approvals()
+                return None
         return made
 
     def shown(self, approval: SessionApproval) -> SessionApproval:
@@ -1847,6 +1895,8 @@ class Core:
             raise AdapterError("an approval for the session does not change the input")
         pending.answer, pending.covered_by = reply.option, None
         pending.source = "person"
+        if reply.option in REFUSING:  # before whoever asked has it, and if not too
+            s.refused(pending)
         try:
             if reply.option != "deny-and-stop":
                 await self._hand(s, pending, reply)
@@ -1868,6 +1918,7 @@ class Core:
     async def _hand(self, s: _Session, pending: Pending, reply: ApprovalReply) -> None:
         """Give an answer to whoever asked: after it is in the record, if it allows."""
         before = set(s.presses)
+        refusals = len(s.refusals)  # a later one may end what this makes
         wait = s.answering(pending, reply)
         if wait is not None and reply.option not in REFUSING:
             try:
@@ -1886,9 +1937,10 @@ class Core:
             # disk
             if pending.reason or pending.crossed or s.closing or s.presses - before:
                 raise pending.refusal()
-            covered_by = pending.covered_by
-            if covered_by is not None and not s.approvals.in_force(covered_by):
-                raise pending.refusal()
+        # also where nothing was waited for: a no or a Revoke may have ended it
+        covered_by = pending.covered_by
+        if covered_by is not None and not s.approvals.in_force(covered_by):
+            raise pending.refusal()
         pending.handed = True
         if pending.request.kind != "workspace":
             # Made before the runtime has the answer, so that what it asks next is
@@ -1896,7 +1948,7 @@ class Core:
             # approval that is dropped if giving fails: the person allowed it.
             made = None
             if pending.source == "person" and pending.answer == ALLOW_SESSION.id:
-                made = s.give(pending)
+                made = s.refused_since(s.give(pending), refusals)
             if reply.option == ALLOW_SESSION.id:  # the runtime keeps nothing of it
                 reply = reply.model_copy(update={"option": "allow-once"})
             try:
