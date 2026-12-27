@@ -45,6 +45,8 @@ export type Request = Ask & {
 };
 export type Row = ActivityRowProps & {
 	id: string;
+	/** What the live line says before its text while it runs, where it is no command: "Changing", "Using" (`LiveLine`). */
+	doing?: string;
 	/** Nobody was asked, because that preset allowed it. */
 	preset?: string;
 	/** It is a command, and the session's limits held it or did not. */

@@ -3,9 +3,12 @@
 import type { ReactNode } from "react";
 
 export type TurnRecord = {
-	/** Each command that the agent ran or asked to run, and each change, or anything else, that it asked for and did not get. */
+	/**
+	 * Each command that the agent ran or asked to run, each change, or anything else, that it asked for and did not get, and each
+	 * question that it got no answer to.
+	 */
 	acts: readonly {
-		what: "command" | "change" | "request";
+		what: "command" | "change" | "request" | "question";
 		/** "unknown": the person allowed it, and nobody knows whether the agent got the answer, or whether Studio made the change. */
 		became:
 			| "done"
@@ -46,6 +49,14 @@ export type TurnRecord = {
 
 export type TurnLine = { id: string; text: ReactNode };
 
+type What = TurnRecord["acts"][number]["what"];
+/** The same is said of each of them. */
+const all = (said: string): Record<What, string> => ({
+	command: said,
+	change: said,
+	request: said,
+	question: said,
+});
 const several = (n: number, what: string) =>
 	`${n} ${what}${n === 1 ? "" : "s"}`;
 
@@ -80,29 +91,29 @@ export function turnLines({
 	const maybeFree = maybe.filter(({ unlimited }) => unlimited).length;
 	const without = `without ${noLimits ? "limits" : "this session's limits"}`;
 	const words = {
-		stopped: "stopped",
-		left: "left running",
+		stopped: all("stopped"),
+		left: all("left running"),
 		unknown: {
 			command: "may have run",
 			change: "may have been made",
 			request: "may have been granted",
+			question: "may have been answered",
 		},
-		denied: "denied",
-		cancelled: "cancelled",
+		denied: { ...all("denied"), question: "not answered" },
+		cancelled: { ...all("cancelled"), question: "not answered" },
 	};
 	const counts = [
 		ran > 0 &&
 			`Ran ${several(ran, "command")}${failed > 0 ? `, ${failed} failed` : ""}`,
 		...(["stopped", "left", "unknown", "denied", "cancelled"] as const).flatMap(
 			(became) =>
-				(["command", "change", "request"] as const).map((what) => {
+				(["command", "change", "request", "question"] as const).map((what) => {
 					const n = count(what, became);
 					// Commands go on from those that ran: "1 more may have run".
 					const more = what === "command" && ran > 0;
-					const said = words[became];
 					return (
 						n > 0 &&
-						`${more ? n : several(n, what)}${more && became !== "denied" && became !== "cancelled" ? " more" : ""} ${typeof said === "string" ? said : said[what]}`
+						`${more ? n : several(n, what)}${more && became !== "denied" && became !== "cancelled" ? " more" : ""} ${words[became][what]}`
 					);
 				}),
 		),

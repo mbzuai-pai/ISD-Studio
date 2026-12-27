@@ -18,6 +18,18 @@ export const FIVE_WINDOWS = [
 ] as const;
 
 export const THEMES = ["dark", "light"] as const;
+/** The kinds of request that are no command to start, each with the heading of its card. */
+export const KINDS = {
+	files: "asks to change 2 files",
+	rerun: "asks to run a command again",
+	part: "asks to run a part of a command",
+	input: "asks to type into a running command",
+	address: "asks to reach an address",
+	permissions: "asks for wider limits",
+	tool: "asks to use a tool",
+	question: "asks a question",
+	other: "asks for something that Studio does not know",
+};
 
 export type OpenOptions = {
 	width: number;
@@ -28,8 +40,15 @@ export type OpenOptions = {
 	hosted?: Hosted[];
 	/** What the agent is doing; it waits for the person when left out. */
 	agent?: "needs-you" | "working" | "finished" | "failed" | "stopped" | "idle";
-	/** What waits while the agent waits for the person: two requests at once, a long one, one that hides what it does, or one with the sign of a hidden part: Studio's, the agent's own, or not known whose. */
-	requests?: 2 | "long" | "hiding" | "key" | "own-sign" | "maybe-key";
+	/** What waits while the agent waits for the person: two requests at once, a long one, one that hides what it does, or one with the sign of a hidden part: Studio's, the agent's own, or not known whose. Or one of another kind than a command to start. */
+	requests?:
+		| 2
+		| "long"
+		| "hiding"
+		| "key"
+		| "own-sign"
+		| "maybe-key"
+		| keyof typeof KINDS;
 	/** How many sessions the project has started; two when left out. */
 	sessions?: 1;
 	/** How many jobs run; two when left out. */
@@ -167,6 +186,7 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 					key: "curl -H",
 					"own-sign": "sort <secret>",
 					"maybe-key": "curl -H",
+					...KINDS,
 				}[requests],
 			),
 			"the requests option",

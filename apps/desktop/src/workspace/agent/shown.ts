@@ -665,6 +665,7 @@ function rowOf(
 			const files = state === "done" ? didOf(changes, place) : [];
 			return {
 				...row,
+				doing: "Changing",
 				text: filesOf(changes, place),
 				mono: true,
 				note: notes(),
@@ -683,8 +684,9 @@ function rowOf(
 			const query = item.start?.query;
 			return {
 				...row,
+				doing: query ? "Searching for" : "Using",
 				text: query
-					? `Searched for “${query}”`
+					? `${state === "running" ? "" : "Searched for "}“${query}”`
 					: told?.server
 						? `${told.server}: ${told.tool}`
 						: (told?.tool ?? "A tool"),

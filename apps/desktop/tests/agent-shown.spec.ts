@@ -813,6 +813,21 @@ test("a turn that may have changed something never says that it did not", () => 
 		ends(),
 	);
 	expect(summary(search)[0]).toBe("This turn changed nothing");
+	// While it is on its way the live line says what it does, and that it runs only of a command.
+	const now = (data: object, kind = "tool") => {
+		const [{ now }] = turns(
+			events(
+				["turn.started", { preset: "ask" }],
+				[`${kind}.started`, data, "u1"],
+			),
+		);
+		return `${now?.doing ?? "Running:"} ${now?.text}`;
+	};
+	expect(now({ tool: "web_search", query: "UMAP" })).toBe(
+		"Searching for “UMAP”",
+	);
+	expect(now({ tool: "get", server: "ena" })).toBe("Using ena: get");
+	expect(now({ command: "ls" }, "command")).toBe("Running: ls");
 });
 
 test("words that are not whole say so", () => {

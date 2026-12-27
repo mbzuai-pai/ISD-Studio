@@ -580,14 +580,9 @@ function Card({
 							ref={command}
 							beside={inRow && further}
 						>
-							{prose ? (
-								// In rows of the same height: the lines of the block are counted.
-								<span className="block font-sans text-sm/[18px]">
-									<AgentText prose>{subject}</AgentText>
-								</span>
-							) : (
-								<AgentCommand headed={headed}>{subject}</AgentCommand>
-							)}
+							<Subject headed={headed} prose={prose}>
+								{subject}
+							</Subject>
 						</CommandText>
 					)}
 					{changes && (
@@ -1068,6 +1063,22 @@ function Fact({
 				)}
 			</dd>
 		</>
+	);
+}
+
+/** What is asked for, as code or as words to be read. */
+export function Subject({
+	prose,
+	headed,
+	children,
+}: Pick<RequestCardProps, "prose" | "headed"> & { children: string }) {
+	return prose ? (
+		// In rows of the same height as code: the lines of the block are counted.
+		<span className="block font-sans text-sm/[18px]">
+			<AgentText prose>{children}</AgentText>
+		</span>
+	) : (
+		<AgentCommand headed={headed}>{children}</AgentCommand>
 	);
 }
 

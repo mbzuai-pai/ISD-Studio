@@ -97,6 +97,7 @@ function Live({
 		<LiveLine
 			state={turn.state === "waiting" ? "waiting" : "running"}
 			action={turn.action}
+			doing={turn.now?.doing}
 			agentSigns={turn.now?.agentSigns}
 			requestWaiting={requestWaiting}
 			inTurn={inTurn}

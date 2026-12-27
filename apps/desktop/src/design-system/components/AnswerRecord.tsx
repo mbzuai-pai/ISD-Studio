@@ -11,7 +11,6 @@ import {
 } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import {
-	AgentCommand,
 	AgentLine,
 	AgentText,
 	firstLine,
@@ -21,7 +20,7 @@ import {
 	WhoseSigns,
 } from "./AgentText";
 import { AGENT_SAYS, CommandAgain } from "./LongText";
-import { Differences, type RequestCardProps } from "./RequestCard";
+import { Differences, type RequestCardProps, Subject } from "./RequestCard";
 import { showWhole } from "./showWhole";
 
 /** An Enter that was meant for the answer comes within this time of it, in ms. */
@@ -38,6 +37,7 @@ export type AnswerRecordProps = {
 		| "subject"
 		| "subjectName"
 		| "headed"
+		| "prose"
 		| "changes"
 		| "facts"
 		| "agentSigns"
@@ -68,7 +68,16 @@ export type AnswerRecordProps = {
 export function AnswerRecord({
 	said,
 	saidAfter,
-	asked: { subject, subjectName, headed, changes, facts, agentSigns, reason },
+	asked: {
+		subject,
+		subjectName,
+		prose,
+		headed,
+		changes,
+		facts,
+		agentSigns,
+		reason,
+	},
 	why,
 	doubt,
 	note,
@@ -127,7 +136,12 @@ export function AnswerRecord({
 					>
 						<span>{said}</span>
 						<span className="flex min-w-[min(100%,144px)] flex-1 items-center gap-1.5">
-							<span className="min-w-0 truncate font-mono text-xs">
+							<span
+								className={cn(
+									"min-w-0 truncate",
+									!prose && "font-mono text-xs",
+								)}
+							>
 								<AgentLine>{what}</AgentLine>
 							</span>
 							{saidAfter && <span className="shrink-0">{saidAfter}</span>}
@@ -161,7 +175,9 @@ export function AnswerRecord({
 								{changes ? (
 									<Differences changes={changes} />
 								) : (
-									<AgentCommand headed={headed}>{what}</AgentCommand>
+									<Subject headed={headed} prose={prose}>
+										{what}
+									</Subject>
 								)}
 							</CommandAgain>
 							{signs.any && (

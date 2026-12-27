@@ -1740,7 +1740,8 @@ test.describe("what the card shows stands whole", () => {
 			facts: [{ value: "the project folder" }],
 			agentSigns: { subject: 1 },
 		};
-		const signs = (more: object = {}) => signsOfRequest({ ...own, ...more });
+		const signs = (more: Partial<Parameters<typeof signsOfRequest>[0]> = {}) =>
+			signsOfRequest({ ...own, ...more });
 		const does =
 			"A shell can read the file “secret” here and overwrite the file whose name follows.";
 		// The title, the reason and what the person said before can have signs of their own: this is said of the command alone.
@@ -1748,13 +1749,16 @@ test.describe("what the card shows stands whole", () => {
 			`The agent wrote the word <secret> in this command itself: Studio hid no part of the command. ${does}`,
 		);
 		// In the folder, in the whole of a short form, where that is empty, and in a change to a file.
-		const change = { path: "a.txt", difference: "+ <secret>" };
+		const changes = [
+			{ path: "a.txt", difference: "+ one" },
+			{ path: "b.txt", difference: "+ <secret>" },
+		];
 		for (const more of [
 			{ facts: [{ value: "/tmp/<secret>" }] },
 			{ facts: [{ value: "the project folder", full: "/tmp/<secret>" }] },
 			{ facts: [{ value: "/tmp/<secret>", full: "" }] },
 			{ facts: [{ value: "/tmp/<secret>", agentSigns: 0 }] },
-			{ change },
+			{ changes },
 		]) {
 			expect(signs(more).any).toBe(true);
 			expect(signsSay(signs(more))).toContain("may be hiding");
@@ -1762,8 +1766,8 @@ test.describe("what the card shows stands whole", () => {
 		// Each of them the agent's own, where that is known.
 		const all = signs({
 			facts: [{ value: "/tmp/<secret>", agentSigns: 1 }],
-			change,
-			agentSigns: { subject: 1, change: 1 },
+			changes,
+			agentSigns: { subject: 1, changes: 1 },
 		});
 		expect(signsSay(all)).toBe(
 			`The agent wrote the word <secret> itself in what you would allow: Studio hid no part of that. ${does}`,

@@ -14,6 +14,8 @@ const whatOf = ({ about }: Pick<Request, "about">) => {
 		case "files":
 		case "workspace":
 			return "change";
+		case "question":
+			return "question";
 		default:
 			return "request";
 	}

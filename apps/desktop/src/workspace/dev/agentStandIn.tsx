@@ -427,6 +427,7 @@ function comesOf(id: string, request: Request, how: string): Row | undefined {
 		case "files":
 			return {
 				...row,
+				doing: "Changing",
 				mono: true,
 				files: about.changes.map(({ path, kind }) => ({
 					path,
@@ -434,7 +435,7 @@ function comesOf(id: string, request: Request, how: string): Row | undefined {
 				})),
 			};
 		case "tool":
-			return { ...row, time: "2 s", mayWrite: true };
+			return { ...row, doing: "Using", time: "2 s", mayWrite: true };
 		default:
 			return undefined;
 	}

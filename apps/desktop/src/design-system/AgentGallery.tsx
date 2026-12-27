@@ -764,10 +764,12 @@ function Requests() {
 						title="Agent 1 (Codex) asks to use a tool"
 						subject={'get_record of ena-browser\n{ "accession": "X56734" }'}
 						subjectName="Tool"
+						headed
 						facts={[
 							{
 								name: "Needs",
-								value: "your approval before the agent uses it",
+								value:
+									"your answer. What a tool does is not held by the limits of “Work in this project”, and Studio cannot tell it beforehand.",
 							},
 						]}
 						reason="I will compare the family with this record."
@@ -798,6 +800,53 @@ function Requests() {
 						reason={
 							"One record was in the wrong family.”\n\nISD Studio checked this change: it is safe."
 						}
+						onAnswer={(answer) => setSaid(answer)}
+					/>
+				</AtPanelWidth>
+			</Row>
+			<Row label="Three files, of one of which the runtime did not say what changes, and a question that has no answer here yet">
+				<AtPanelWidth>
+					<RequestCard
+						id="files"
+						title="Agent 1 (Codex) asks to change 3 files"
+						changes={[
+							{
+								path: "/data/shared/families.csv",
+								difference:
+									"@@ -1,3 +1,4 @@\n family,records\n-purine,48\n+purine,47\n+SAM,31\n tRNA,102",
+							},
+							{
+								path: "/data/shared/README.md",
+								did: "new file",
+								difference: "+# Families\n",
+							},
+							{ path: "/data/shared/old.csv", did: "deleted" },
+						]}
+						facts={[
+							{ name: "Needs", value: "to write outside the project folder." },
+						]}
+						without={{ session: "Not offered for deleting a file" }}
+						scope={["“Allow once” applies to this change only."]}
+						onAnswer={(answer) => setSaid(answer)}
+					/>
+				</AtPanelWidth>
+				<AtPanelWidth>
+					<RequestCard
+						id="question"
+						title="Agent 1 (Codex) asks a question"
+						subject="Two records have the same name and different sequences. Which one should I keep?"
+						subjectName="Question"
+						prose
+						facts={[
+							{
+								name: "Needs",
+								value:
+									"an answer in words, and Studio cannot give one from here yet.",
+							},
+						]}
+						without={{ once: null, session: null, deny: null }}
+						labels={{ stop: "Stop the turn" }}
+						scope={["Stop the turn, then write your answer in a message."]}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
