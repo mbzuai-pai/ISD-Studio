@@ -406,8 +406,9 @@ function Card({
 	const none = (why: NoAnswer) => {
 		if (!given.current) setRefused((was) => ({ n: numbered(was), why }));
 	};
-	/** A press on an answer: it is given, or the person is told why not. */
+	/** A press on an answer: it is given, or the person is told why not. While one is on its way that is said, and no other counts. */
 	const pressed = (what: () => void) => () => {
+		if (going) return;
 		const why = refuses();
 		if (why) none(why);
 		else what();
@@ -737,7 +738,7 @@ function Card({
 								}}
 								onEnter={() => {
 									// The key that opened the field, still down.
-									if (held()) return;
+									if (held() || going) return;
 									// A second press at once, with nothing written yet or with the denial on its way.
 									if ((given.current || !why.trim()) && !ready()) none("early");
 									else deny();

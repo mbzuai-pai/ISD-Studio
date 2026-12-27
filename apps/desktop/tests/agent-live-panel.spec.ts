@@ -80,18 +80,19 @@ test.describe("a request", () => {
 		await open(page);
 		await say(page, "Run touch one.txt");
 		await does(page, (service) => {
-			service.delay = 1500;
+			service.delay = 2500;
 		});
 		await answer(page, "Allow once");
 		const words = card(page).locator("[data-slot=under-the-answers]");
 		await expect(words).toHaveText("Your answer is on its way.");
 		const once = card(page).getByRole("button", { name: "Allow once" });
 		await expect(once).toHaveAttribute("aria-disabled", "true");
-		// Another press says nothing else, and gives no other answer.
-		await card(page)
-			.getByRole("button", { name: "Deny and stop" })
-			.click({ force: true });
+		// Another press says nothing else, and gives no other answer, also once the second is over in which every press waits.
+		await page.waitForTimeout(1100);
+		for (const name of ["Deny and stop", "Deny…"])
+			await card(page).getByRole("button", { name }).click({ force: true });
 		await expect(words).toHaveText("Your answer is on its way.");
+		await expect(once).toBeVisible();
 		await expect(card(page)).toHaveCount(0);
 		await expect(turns(page)).toContainText("Done.");
 		const replies = (await asked(page)).filter(

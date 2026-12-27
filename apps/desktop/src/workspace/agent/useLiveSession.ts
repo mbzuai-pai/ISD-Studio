@@ -523,6 +523,7 @@ export function useLiveSession({
 		why?: string,
 	) => {
 		// The first answer counts, and it is on its way.
+		if (answering.current.has(request.id)) return;
 		isOnItsWay(request.id, true);
 		underWay.current.add(request.id);
 		setNotArrived(({ [request.id]: _, ...others }) => others);
