@@ -149,6 +149,8 @@ test.describe("a request", () => {
 		await expect(words).toHaveText(
 			"Your answer did not reach the agent: The runtime is busy.",
 		);
+		// It fits, and is no stop for the keyboard.
+		await expect(words.locator("[tabindex]")).toHaveCount(0);
 		// It stays, and nothing else comes under the pointer.
 		expect(await once.boundingBox()).toEqual(place);
 		await page.mouse.move(0, 0);
@@ -177,6 +179,19 @@ test.describe("a request", () => {
 		await answer(page, "Allow once");
 		await expect(card(page)).toContainText("The runtime is busy");
 		expect(await once.boundingBox()).toEqual(place);
+		// The keyboard gets to the end of it as well.
+		const why = card(page).getByRole("group", {
+			name: "Why your answer did not count",
+		});
+		await why.focus();
+		await page.keyboard.press("End");
+		await expect
+			.poll(() =>
+				why.evaluate(
+					(el) => el.scrollHeight - el.clientHeight - Math.round(el.scrollTop),
+				),
+			)
+			.toBeLessThanOrEqual(1);
 		// It is read out whole.
 		await expect(card(page).getByRole("status").last()).toContainText(
 			"with something else. The runtime is busy with something else.",
@@ -265,9 +280,9 @@ test.describe("a request", () => {
 		await expect(card(page)).toContainText(
 			"Your answer did not reach the agent: The runtime did not take it.",
 		);
-		await expect(
-			card(page).locator("p:not([role=status])", { hasText: "did not reach" }),
-		).toHaveCount(1);
+		await expect(card(page).locator("[data-card-body]")).not.toContainText(
+			"did not reach",
+		);
 		await answer(page, "Allow once");
 		await expect(turns(page)).toContainText("Done.");
 	});

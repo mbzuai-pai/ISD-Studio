@@ -822,23 +822,20 @@ function Card({
 						))}
 					</div>
 				)}
-				<p
+				<div
 					data-slot="under-the-answers"
 					className={cn(
 						// Nothing moves for what is said here: another answer would come under the pointer.
-						"mt-1.5 h-8 overflow-hidden text-xs/4 in-data-tiny:mt-1",
+						"mt-1.5 h-8 text-xs/4 in-data-tiny:mt-1",
 						refusal ? "font-medium" : "text-quiet",
 					)}
 				>
 					{refusal ? (
-						// What is so comes first. The rest of a long reason is in its tip, and is read out whole.
-						<span title={refusal} className="line-clamp-2">
-							{refusal}
-						</span>
+						<Refusal key={refusal}>{refusal}</Refusal>
 					) : (
 						words && <InTwoRows forms={words} />
 					)}
-				</p>
+				</div>
 				<p role="status" className="sr-only">
 					{refusal && <span key={slow ? "slow" : refused?.n}>{refusal}</span>}
 				</p>
@@ -955,6 +952,42 @@ function focusOnce(el: HTMLElement) {
 	el.addEventListener("blur", () => el.removeAttribute("tabindex"), {
 		once: true,
 	});
+}
+
+/** Two rows of why an answer did not count. The reason can be as long as the service has it: then it scrolls, by the keyboard too. */
+function Refusal({ children }: { children: string }) {
+	const box = useRef<HTMLDivElement>(null);
+	const [long, setLong] = useState(false);
+	const [end, setEnd] = useState(false);
+	useLayoutEffect(() => {
+		const el = box.current;
+		if (!el) return;
+		const look = () => setLong(el.scrollHeight > el.clientHeight + 1);
+		look();
+		const observer = new ResizeObserver(look);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
+	return (
+		<div
+			ref={box}
+			{...(long && {
+				role: "group",
+				"aria-label": "Why your answer did not count",
+				tabIndex: 0,
+			})}
+			onScroll={({ currentTarget: el }) =>
+				setEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 1)
+			}
+			className={cn(
+				"h-full overflow-y-auto rounded-xs",
+				// With focus its ring shows that there is more, and would fade too.
+				long && !end && "not-focus-visible:mask-b-from-50%",
+			)}
+		>
+			{children}
+		</div>
+	);
 }
 
 /** The first of the forms that two rows are enough for. */
