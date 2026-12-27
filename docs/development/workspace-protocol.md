@@ -46,9 +46,28 @@ uv run --no-sync python packaging/generate_workspace_protocol.py
 
 CI runs the same script with `--check` and fails when either file differs from what the models generate, so the desktop's types cannot drift from the service's. The script writes the TypeScript from the committed schema with its own small generator. It stops, instead of guessing a type, at any JSON Schema keyword it does not know and at a node that puts a reference, a union or a constant beside the structure of an object or an array. Teach it the case, with a test, before you use one.
 
+There are two such generations now. The agent bridge's types, `apps/desktop/src/agent-bridge/types.ts`, are written from `src/isd_agent_bridge/schema/bridge.schema.json` by `packaging/generate_agent_bridge_types.py`, which uses this generator. After a change to a bridge model, write its schema and then the types:
+
+```sh
+uv run --no-sync python -m isd_agent_bridge.schema_export --write
+uv run --no-sync python packaging/generate_agent_bridge_types.py
+```
+
+The script has `--check` too, which a Python test runs; no step of CI names it. In the types, an event, a request and a session scope are unions by `kind`, and `ResourceRef` and `WorkspaceView` are the protocol's own. A newer service may send a kind the window does not have, so a reader asks `events.ts`, written by hand beside them, before it reads by kind. Only kinds are guarded: a `reason`, `state`, `status` or error `code` that a newer service adds is typed as impossible, so a reader of one keeps a `default`.
+
 Changes within protocol version 1 only add: a new field is optional or has a default, and a reader ignores fields it does not know (`ProtocolModel`). A message that the service validates before it acts, such as `Command` and its `Target`, refuses unknown fields. The rule above covers values.
 
 The generator opens a set of literal strings only where the set stands inline beside a plain string, which is what `Literal[...] | str` gives. A set reached through a `$ref` (a Python `Enum`, say) would not be opened, and `X | string` would be printed. Use `Literal` for a closed set that readers accept any string for.
+
+## Recorded agent events
+
+The files in `apps/desktop/tests/fixtures/agent-events/` hold what a session's event stream sends in one scenario each, so that the window's tests read the service's own output and not events made up by hand. `packaging/record_agent_events.py` writes them: it drives the bridge's core with the Codex adapter against the stand-in `codex` of the Python tests, and starts no real runtime. After a change that alters an event, write them again and commit them with the change (macOS or Linux):
+
+```sh
+uv run --no-sync python packaging/record_agent_events.py
+```
+
+`tests/test_agent_recorded_events.py`, which CI runs, records them again, fails where a file differs or where a file is there that no scenario writes, and checks each event against its kind's model. Times, IDs and folders are replaced by fixed ones and `raw` is empty. The recorder deletes no file, so remove the file of a scenario that you remove. Biome does not format these files (`apps/desktop/biome.json`).
 
 ## Changing the reference grammar
 

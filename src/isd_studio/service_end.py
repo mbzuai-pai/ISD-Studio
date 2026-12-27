@@ -29,6 +29,8 @@ LAST_LINE = 1.0
 # A launcher can pass on a Ctrl+C that the terminal also sent here, as the one-file
 # program of the package does: signals this close together are one.
 TOGETHER = 0.3
+# When this process will be ended (``time.monotonic``), once its end has been asked for.
+_ends_at: float | None = None
 # The signals that uvicorn would otherwise take for itself while it serves.
 SIGNALS: tuple[int, ...] = (signal.SIGINT, signal.SIGTERM)
 if sys.platform == "win32":
@@ -63,6 +65,9 @@ class Ending:
 
     def _watch(self) -> None:
         self._asked.get()
+        if self._owns_process:
+            global _ends_at
+            _ends_at = time.monotonic() + LIMIT
         # On a thread of its own, so that a hang there does not hold up the limit.
         threading.Thread(target=self._stop, daemon=True).start()
         time.sleep(LIMIT)
@@ -110,6 +115,12 @@ class Ending:
                 signal.signal(number, handler)
             if self._signal is not None:
                 _raise_again(self._signal, previous[self._signal])
+
+
+def ends_at() -> float | None:
+    """When the process will be ended whatever it is doing (``time.monotonic``), or None
+    where nothing has asked for its end."""
+    return _ends_at
 
 
 def _say(line: bytes) -> None:
