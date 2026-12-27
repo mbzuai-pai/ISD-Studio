@@ -352,7 +352,7 @@ async def test_a_runtime_that_ignores_both_requests_is_killed_after_the_grace_pe
     fake = await start_fake(tmp_path, cleanup, "--ignore-eof", "--ignore-term")
     report = await fake.process.stop(grace=0.5)
     assert report.outcome == "killed"
-    assert report.waited >= 0.5
+    assert 0.5 <= report.waited < 30.5  # not before the grace, and not at any time
     assert not process_is_alive(fake.process.pid)
     assert report.output_ended
 

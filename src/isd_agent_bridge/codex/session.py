@@ -204,6 +204,13 @@ class _Link:
         self.seen: dict[int, float] = {}
         # when its commands' groups that were below it, as its stop began, were first seen
         self.below: list[float] | None = None
+        # when the look that ``below`` is from was asked, and when the last look that
+        # dropped the records of gone groups was: a command that Codex said ended after
+        # it may have its group among them
+        self.below_asked = float("-inf")
+        self.forgot_asked = float("-inf")
+        # (since, ended at) of its commands that Codex said ended
+        self.finished: list[tuple[float, float]] = []
         self.in_job = False  # Windows: a job object holds what it starts
         self.report: StopReport | None = None
         self.stopping: asyncio.Future[StopReport | None] | None = None
@@ -1040,7 +1047,14 @@ class CodexSession:
                 # its end has been told: one command never ends twice
                 self._provider(method, message, params)
                 return
-            self._open_commands.pop(item_id, None)
+            done = self._open_commands.pop(item_id, None)
+            if (
+                done is not None
+                and done.generation == link.generation
+                and not done.item.refused  # one that never ran has no group to keep
+                and item_id not in self._waiting()
+            ):
+                link.finished.append((done.since, asyncio.get_running_loop().time()))
         if method == "item/started" and item_id and tracked is None:
             tracked = self.items[item_id] = _Item(item_id, type_, turn_id)
             if type_ == "commandExecution":
@@ -1159,10 +1173,12 @@ class CodexSession:
                 link.wake.clear()
                 await link.wake.wait()  # a command opens, or the process ends
                 continue
+            asked = loop.time()
             found = await self._scan(link, server.process.pid)
             if found is not None and loop.time() - checked >= SCAN_SLOW:
                 checked = loop.time()
-                await self._forget_gone(found)
+                if await self._forget_gone(found):
+                    link.forgot_asked = asked
             period = (
                 SCAN_EVERY
                 if now < link.fast_until
@@ -1207,21 +1223,30 @@ class CodexSession:
             # a command's item started while the group was being written
             await self._promote(pgid)
 
-    async def _forget_gone(self, found: set[int]) -> None:
-        """Drop the record of a group that a scan shows nobody alive in."""
+    async def _forget_gone(self, found: set[int]) -> bool:
+        """Drop the record of a group that a scan shows nobody alive in.
+
+        False if one may be gone and is still recorded: that could not be told, or the
+        record could not be written.
+        """
+        all_dropped = True
         for pgid, group in list(self._groups.items()):
             if pgid in found:
                 continue  # below the app-server: alive
             alive = await asyncio.to_thread(is_alive, group)
+            if alive is None:
+                all_dropped = False
             if alive is False:
                 try:
                     self.ctx.registry.command_ended(self.session_id, pgid)
                 except ProcessError:
                     pass  # no record of the session: there is nothing to forget
                 except OSError:
+                    all_dropped = False
                     continue  # the record could not be written: try again at the next look
                 self._groups.pop(pgid, None)
                 self._seen_at.pop(pgid, None)
+        return all_dropped
 
     def _resync_groups(self) -> None:
         """Read the groups back from the registry after something else wrote them."""
@@ -1565,6 +1590,7 @@ class CodexSession:
         except BaseException:
             link.stopping = None  # the fault may pass: the next caller stops again
             link.below = None  # and looks again
+            link.below_asked = float("-inf")
             if not link.ended:
                 link.planned = False  # this stop did not end it: a later end is news
             raise
@@ -1587,6 +1613,7 @@ class CodexSession:
         while not link.ended:
             ran = [] if link.in_job else self._ran(link)
             until = began + (max(grace, SCAN_BEFORE_STOP) if ran else SCAN_BEFORE_STOP)
+            asked = loop.time()
             with contextlib.suppress(Exception):
                 async with asyncio.timeout(until - loop.time()):
                     found = await self._scan(link, root)
@@ -1594,30 +1621,48 @@ class CodexSession:
                         if ran:
                             await self._claim_recent(min(c.since for c in ran), found)
                         link.below = self._command_groups(link, found)
+                        link.below_asked = asked
             ran = [] if link.in_job else self._ran(link)  # one may have ended, or begun
             if not ran:
                 break
-            if link.below is not None and not _lacks_a_group(ran, link.below):
+            if link.below is not None and not _lacks_a_group(
+                self._needing(link, link.below_asked), link.below
+            ):
                 break
             if loop.time() + SCAN_EVERY >= until:
                 break
             await asyncio.sleep(SCAN_EVERY)
         if link.below is None:  # no look could be made: what earlier ones recorded
             link.below = self._command_groups(link)
+            link.below_asked = link.forgot_asked
 
-    def _ran(self, link: _Link) -> list[_OpenCommand]:
-        """The open commands of ``link`` that have run: not refused, not waiting to start."""
-        waiting = {
+    def _waiting(self) -> set[str | None]:
+        """The items that wait to be allowed to start."""
+        return {
             entry.request.item_id
             for entry in self.pending.values()
             if _asks_to_start(entry.request)
         }
+
+    def _ran(self, link: _Link) -> list[_OpenCommand]:
+        """The open commands of ``link`` that have run: not refused, not waiting to start."""
+        waiting = self._waiting()
         return [
             command
             for item_id, command in self._open_commands.items()
             if command.generation == link.generation
             and not command.item.refused
             and item_id not in waiting
+        ]
+
+    def _needing(self, link: _Link, asked: float) -> list[float]:
+        """When each command that needs a group of its own could first have a process.
+
+        Those of ``link`` that run, and those Codex said ended after the look that the
+        groups are from was asked: a group that look found, or kept, may be theirs.
+        """
+        return [c.since for c in self._ran(link)] + [
+            since for since, at in link.finished if at >= asked
         ]
 
     def _command_groups(
@@ -1647,10 +1692,10 @@ class CodexSession:
         # is recorded as: from here on it is spoken of as a command's
         after = min((command.after for command in ran), default=float("inf"))
         self._came_in_turn |= {p for p, first in link.seen.items() if first >= after}
-        below = link.below
+        below, asked = link.below, link.below_asked
         if below is None:  # it was not stopped: what the looks had recorded
-            below = self._command_groups(link)
-        if link.in_job or not _lacks_a_group(ran, below):
+            below, asked = self._command_groups(link), link.forgot_asked
+        if link.in_job or not _lacks_a_group(self._needing(link, asked), below):
             for command in ran:
                 command.accounted = True
 
@@ -2017,14 +2062,15 @@ def _ended_every_command(report: StopReport, its_own: list[CommandGroup]) -> boo
     return not any(g.kind == COMMAND and g.pgid in survived for g in its_own)
 
 
-def _lacks_a_group(commands: list[_OpenCommand], seen: list[float]) -> bool:
-    """True unless each of ``commands`` has a group of its own among those ``seen`` then.
+def _lacks_a_group(sinces: list[float], seen: list[float]) -> bool:
+    """True unless each command (from when it could have a process) has a group of its
+    own among those ``seen`` then.
 
     A command's group is first seen no earlier than ``CLAIM_WINDOW`` before the command
     opens.
     """
     free = sorted(seen)
-    for since in sorted(command.since for command in commands):
+    for since in sorted(sinces):
         while free and free[0] < since - CLAIM_WINDOW:
             free.pop(0)
         if not free:

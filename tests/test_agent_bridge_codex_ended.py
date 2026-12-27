@@ -34,6 +34,7 @@ from agent_bridge_process_support import (
 from isd_agent_bridge import BridgeEvent
 from isd_agent_bridge.codex import session as session_module
 from isd_agent_bridge.process import COMMAND, HELPER, CommandGroup
+from isd_agent_bridge.process.commands import is_alive
 from isd_agent_bridge.process.groups import command_groups
 
 pytestmark = pytest.mark.skipif(ON_WINDOWS, reason="process groups are POSIX")
@@ -432,4 +433,198 @@ async def test_a_helpers_group_that_came_with_the_turn_holds_the_end_back(
         with contextlib.suppress(Exception):
             await adapter.close(info.session_id)
         end_all(child)
+        cleanup(fake)
+
+
+IGNORES = {"FAKE_CODEX_IGNORE_EOF": "1", "FAKE_CODEX_IGNORE_TERM": "1"}
+
+
+async def two_at_once(
+    fake: FakeCodex, stream: Stream, session_id: str, first_seconds: float
+) -> tuple[BridgeEvent, BridgeEvent, list[int]]:
+    fake.play({"commands": [{"seconds": first_seconds}, {"seconds": 60}]})
+    await fake.adapter.send(session_id, turn("run them"))
+    first = await stream.kind("command.started")
+    second = await stream.until(
+        lambda e: e.kind == "command.started" and e.item_id != first.item_id
+    )
+    await wait_until(lambda: len(pids(fake)) == 2, what="both commands")
+    return first, second, pids(fake)
+
+
+@scenario
+async def test_a_command_that_ended_after_the_look_keeps_its_group_from_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The looks miss the second command's group. The first ends by itself after them,
+    # while the app-server takes its grace: its group, which they found, is not the
+    # second one's.
+    only_the_stop_looks(monkeypatch)
+    hidden: list[int] = []
+    looks(monkeypatch, lambda found: found - set(hidden))
+    fake, adapter, info, stream = await opened(
+        tmp_path, environment={**LEAVES, **IGNORES}
+    )
+    children: list[int] = []
+    try:
+        first, second, children = await two_at_once(fake, stream, info.session_id, 4.5)
+        hidden.append(children[1])
+        await adapter.interrupt(info.session_id)
+        await stream.kind("turn.ended")
+        assert process_is_alive(children[1])
+        assert [e.item_id for e in ends(stream)] == [first.item_id]  # Codex's own
+        (notice,) = left(stream)
+        assert notice["unconfirmed"] == [second.item_id]
+    finally:
+        end_all(*children)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_command_that_ended_after_the_last_look_keeps_its_record_from_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The scan records the first command's group and never sees the second's; once the
+    # first has ended, no look can be made, so its record stays. The app-server dies.
+    def answer(found: set[int]) -> set[int]:
+        mine = pids(fake)
+        if mine and not process_is_alive(mine[0]):
+            raise OSError("no process table")
+        return found & set(mine[:1])
+
+    looks(monkeypatch, answer)
+    fake, _, info, stream = await opened(tmp_path)
+    children: list[int] = []
+    try:
+        first, second, children = await two_at_once(fake, stream, info.session_id, 1.0)
+        await stream.until(
+            lambda e: e.kind == "command.ended" and e.item_id == first.item_id
+        )
+        os.kill(server_pids(fake)[-1], signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
+        assert (await stream.kind("turn.ended")).data["status"] == "failed"
+        await closed(fake, info.session_id, stream)
+        assert process_is_alive(children[1])
+        assert [e.item_id for e in ends(stream)] == [first.item_id]
+        assert left(stream)[-1]["unconfirmed"] == [second.item_id]
+    finally:
+        end_all(*children)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_group_held_as_a_helpers_until_the_stop_lets_its_command_be_told_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The group is on record as a helper's until the stop's own look writes it again as
+    # the command's; the app-server then ends the command as it exits.
+    fake, adapter, info, stream = await opened(tmp_path)
+    real = adapter.registry.command_started
+    written: list[str] = []
+    stopping = False
+
+    def held(session_id: str, pgid: int, *, kind: str = COMMAND) -> CommandGroup:
+        if not written:
+            kind = HELPER  # as if it was seen before its command was announced
+        elif not stopping:
+            raise OSError("the record could not be written")
+        written.append(kind)
+        return real(session_id, pgid, kind=kind)
+
+    monkeypatch.setattr(adapter.registry, "command_started", held)
+    monkeypatch.setattr(session_module, "SCAN_BEFORE_STOP", 30.0)  # a loaded machine
+    child = 0
+    try:
+        started, child = await running(fake, stream, info.session_id)
+        await wait_until(lambda: bool(written), what="the record")
+        stopping = True
+        await adapter.interrupt(info.session_id)
+        await stream.kind("turn.ended")
+        assert not process_is_alive(child)
+        (told,) = ends(stream)
+        assert told.item_id == started.item_id
+        assert told.data == {"status": "stopped", "ended_by": "studio"}
+        assert written[-1] == COMMAND  # the stop wrote it again
+    finally:
+        end_all(child)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_command_declined_at_the_stop_needs_no_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # One command runs and another waits to be allowed. The Stop refuses the second,
+    # which Codex completes after the stop's look: it never ran, and has no group to
+    # keep from the first.
+    only_the_stop_looks(monkeypatch)
+    real = session_module.CodexSession._look_before_stop
+
+    async def then_the_refused_one_ends(self: Any, *args: Any) -> None:
+        await real(self, *args)
+        await wait_until(lambda: bool(ends(stream)), what="the refused command's end")
+
+    monkeypatch.setattr(
+        session_module.CodexSession, "_look_before_stop", then_the_refused_one_ends
+    )
+    monkeypatch.setattr(session_module, "SCAN_BEFORE_STOP", 30.0)  # a loaded machine
+    fake, adapter, info, stream = await opened(tmp_path)
+    child = 0
+    try:
+        fake.play(
+            {"command": True, "seconds": 60, "outlives_turn": True},
+            {"ask": "command", "declines_after": 0.5},
+        )
+        await adapter.send(info.session_id, turn("run it"))
+        started = await stream.kind("command.started")
+        await stream.kind("approval.requested")
+        await wait_until(lambda: bool(pids(fake)), what="the command")
+        child = pids(fake)[0]
+        await adapter.interrupt(info.session_id)
+        await stream.kind("turn.ended")
+        assert not process_is_alive(child)
+        refused, running_one = ends(stream)
+        assert refused.data["status"] == "declined"
+        assert running_one.item_id == started.item_id
+        assert running_one.data == {"status": "stopped", "ended_by": "studio"}
+    finally:
+        end_all(child)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_record_that_cannot_be_dropped_stays_its_own_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The first command ends, and whether its group is gone cannot be told, so its
+    # record stays; no look sees the second's. The app-server dies.
+    looks(monkeypatch, lambda found: found & set(pids(fake)[:1]))
+    real = is_alive
+    could_not_tell: list[int] = []
+
+    def unknown(group: CommandGroup) -> bool | None:
+        mine = pids(fake)
+        if mine and group.pgid == mine[0] and not process_is_alive(mine[0]):
+            could_not_tell.append(group.pgid)
+            return None
+        return real(group)
+
+    monkeypatch.setattr(session_module, "is_alive", unknown)
+    fake, _, info, stream = await opened(tmp_path)
+    children: list[int] = []
+    try:
+        first, second, children = await two_at_once(fake, stream, info.session_id, 1.0)
+        await stream.until(
+            lambda e: e.kind == "command.ended" and e.item_id == first.item_id
+        )
+        await wait_until(
+            lambda: len(could_not_tell) > 1, what="two looks after its end"
+        )
+        os.kill(server_pids(fake)[-1], signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
+        assert (await stream.kind("turn.ended")).data["status"] == "failed"
+        await closed(fake, info.session_id, stream)
+        assert process_is_alive(children[1])
+        assert [e.item_id for e in ends(stream)] == [first.item_id]
+        assert left(stream)[-1]["unconfirmed"] == [second.item_id]
+    finally:
+        end_all(*children)
         cleanup(fake)
