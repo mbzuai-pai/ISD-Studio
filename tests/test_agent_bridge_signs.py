@@ -16,7 +16,7 @@ from isd_agent_bridge.core import Core
 from isd_agent_bridge.eventlog import LogScrubber
 from isd_agent_bridge.fake import Ask, Hang
 from isd_agent_bridge.payloads import CommandDetail
-from isd_agent_bridge.redact import written_signs
+from isd_agent_bridge.redact import Redactor, written_signs
 
 KEY = SECRETS[1]  # a value of the session's that is hidden wherever it stands
 
@@ -183,6 +183,37 @@ async def test_a_request_of_the_workspace_s_is_looked_at_before_anything_is_hidd
     await core.close(info.session_id)
 
 
+def test_two_names_that_come_to_be_one_leave_the_agent_s_signs_not_known() -> None:
+    """The later value stands in the earlier one's place, so a count taken for the
+    earlier one would be taken of the later one's signs, which Studio may have put."""
+    env = {"<secret>": "cat <secret> keys", KEY: f"use {KEY}"}
+    detail = {"actions": [{"env": env}]}
+    data = {"detail": {**detail, "agent_signs": written_signs(detail)}}
+    shown = Redactor([KEY])(data)["detail"]
+    assert shown["actions"] == [{"env": {"<secret>": "use <secret>"}}]
+    assert shown["agent_signs"] is None
+    # one name for each, of whatever is hidden: the count stays
+    detail = {"actions": [{"env": {KEY: "cat <secret> keys"}}]}
+    data = {"detail": {**detail, "agent_signs": written_signs(detail)}}
+    shown = Redactor([KEY])(data)["detail"]
+    assert own(shown["agent_signs"]) == {("actions", 0, "env", "<secret>"): 1}
+
+
+@scenario
+async def test_a_request_of_the_workspace_s_that_says_none_is_looked_at_too(
+    tmp_path: Path,
+) -> None:
+    """``WorkspaceDetail(...).model_dump()`` holds the key, with None."""
+    core, fake, info, stream = await opened(tmp_path, workspace=Workspace())
+    fake.script(Hang())
+    await core.send(info.session_id, message("go"))
+    detail = {"reason": "cat <secret> keys", "agent_signs": None}
+    core.ask_workspace(info.session_id, asked().model_copy(update={"detail": detail}))
+    told = (await stream.until("approval.requested")).data["detail"]
+    assert own(told["agent_signs"]) == {("reason",): 1}
+    await core.close(info.session_id)
+
+
 @scenario
 async def test_an_adapter_that_does_not_say_leaves_it_not_known(
     tmp_path: Path,
@@ -207,4 +238,33 @@ def test_what_the_record_hides_later_is_not_counted_as_the_agent_s(
     data = {"detail": {**detail, "agent_signs": written_signs(detail)}}
     kept = LogScrubber(project=tmp_path, home=tmp_path / "home")(data)["detail"]
     assert kept["command"] == "cat <secret> <secret>"
+    assert kept["agent_signs"] == [{"at": ["command"], "count": 1}]
+
+
+def test_a_name_that_the_record_tells_apart_leaves_the_agent_s_signs_not_known(
+    tmp_path: Path,
+) -> None:
+    """Two spellings of one folder are two names in the record, ``(again)`` on the second:
+    ``at`` leads to the first, so the record does not say whose the signs are."""
+    home = tmp_path / "home"
+    project = home / "proj"
+    detail = {
+        "requested_schema": {
+            "properties": {
+                f"{project}/a": {"description": "plain"},
+                "<project>/a": {"description": "cat <secret> keys"},
+            }
+        }
+    }
+    data = {"detail": {**detail, "agent_signs": written_signs(detail)}}
+    kept = LogScrubber(project=project, home=home)(data)["detail"]
+    assert list(kept["requested_schema"]["properties"]) == [
+        "<project>/a",
+        "<project>/a (again)",
+    ]
+    assert kept["agent_signs"] is None
+    # one name for each: the count stays
+    plain = {"command": "cat <secret> keys", "cwd": str(project)}
+    data = {"detail": {**plain, "agent_signs": written_signs(plain)}}
+    kept = LogScrubber(project=project, home=home)(data)["detail"]
     assert kept["agent_signs"] == [{"at": ["command"], "count": 1}]
