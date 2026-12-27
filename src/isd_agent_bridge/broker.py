@@ -7,14 +7,14 @@ way, and that a Stop or a close is under way, during which no answer counts. The
 answers, voids and publishes; nothing here does.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Final
 
 from pydantic import ValidationError
 
 from isd_agent_bridge.errors import ApprovalRefusedError, UnknownApprovalError
-from isd_agent_bridge.interface import ApprovalRequest, BridgeEvent
+from isd_agent_bridge.interface import ApprovalRequest, BridgeEvent, SessionScope
 from isd_agent_bridge.payloads import EndReason, RequestRecord, RequestState
 
 __all__ = ["RECORD_LIMIT", "REFUSING", "Pending", "Requests"]
@@ -27,7 +27,7 @@ RECORD_LIMIT: Final = 2.0
 """Seconds that an answer which allows waits to be on the disk before the runtime gets
 it. A refusal does not wait."""
 
-_PERSON_ONLY: Final = "Only you can answer this request, in Studio's window."
+_PERSON_ONLY: Final = "Only you can do this, in Studio's window."
 _ANSWERING: Final = "This request has its answer, which is on its way."
 _STOPPING: Final = "A Stop came first, so this request is not answered."
 _NOT_PENDING: Final = "No request with this ID is waiting."
@@ -48,6 +48,10 @@ class Pending:
 
     request: ApprovalRequest
     answer: str | None = None  # the option, once someone has answered
+    source: str = "person"  # who: the person, or an approval for this session
+    covered_by: str | None = None  # that approval's ID
+    scope: SessionScope | None = None  # what "allow for this session" would cover
+    real: dict[str, str] = field(default_factory=dict)  # where its paths lead
     handed: bool = False  # the runtime, or the workspace service, has been given it
     crossed: bool = False  # a Stop or a close is under way, which voids it
     reason: EndReason | None = None  # set once it has ended

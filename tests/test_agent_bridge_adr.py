@@ -1,7 +1,8 @@
 """The bridge's models match the interface block of ADR 0002, field for field.
 
 The ADR is accepted and is not edited, so its code block is the specification, with the
-method that ADR 0016 adds to the protocol: this test reads both, and fails when a model gains, loses, reorders, retypes or re-defaults
+method that ADR 0016 adds to the protocol and the types that ADR 0017 adds or changes:
+this test reads all three, and fails when a model gains, loses, reorders, retypes or re-defaults
 a field, when an alias such as ``EventKind`` changes, or when a method of
 ``AgentAdapter`` changes its parameters or its result.
 """
@@ -16,6 +17,7 @@ from isd_agent_bridge import interface
 ROOT = Path(__file__).resolve().parents[1]
 ADR = ROOT / "docs" / "adr" / "0002-agent-adapter-interface.md"
 ADDS = ROOT / "docs" / "adr" / "0016-a-sessions-log-and-run.md"
+CHANGES = ROOT / "docs" / "adr" / "0017-answers-and-approvals-for-a-session.md"
 
 # What this module defines that the ADR's block does not.
 NOT_IN_ADR = {"BridgeModel"}  # the shared base of every model; see its docstring
@@ -92,7 +94,19 @@ def added_methods() -> dict[str, Method]:
     return definitions(textwrap.dedent(block.group(1)))[2]["AgentAdapter"]
 
 
+def changed_types() -> tuple[dict[str, list[Field]], dict[str, str]]:
+    """The classes and aliases that ADR 0017 adds or writes anew."""
+    text = CHANGES.read_text(encoding="utf-8")
+    block = re.search(r"```python\n(.*?)```", text, re.DOTALL)
+    assert block is not None, "ADR 0017 holds its types as Python"
+    classes, aliases, _ = definitions(block.group(1))
+    return classes, aliases
+
+
 ADR_CLASSES, ADR_ALIASES, ADR_METHODS = definitions(adr_interface_block())
+CHANGED_CLASSES, CHANGED_ALIASES = changed_types()
+ADR_CLASSES |= CHANGED_CLASSES
+ADR_ALIASES |= CHANGED_ALIASES
 OUR_CLASSES, OUR_ALIASES, OUR_METHODS = definitions(
     Path(interface.__file__).read_text("utf-8")
 )

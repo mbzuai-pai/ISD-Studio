@@ -800,6 +800,15 @@ class FakeAdapter:
                 item_id=item_id,
                 data={"command": detail.get("command", title), "cwd": cwd},
             )
+        if kind == "file-change" and detail.get("changes"):
+            # and a change to a file
+            self._emit(
+                s,
+                "file.changed",
+                turn_id=turn_id,
+                item_id=item_id,
+                data={"changes": detail["changes"], "status": "inProgress"},
+            )
         self._emit(
             s,
             "approval.requested",
