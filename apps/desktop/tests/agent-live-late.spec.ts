@@ -154,8 +154,24 @@ test.describe("an answer that fails", () => {
 		await page.keyboard.press("Enter");
 		await expect(card(page)).toContainText("touch a");
 		expect(await focusIn(page)).toBe("request-card");
-		// It leads there once: from then on whoever is on an answer stays on it.
+	});
+
+	test("leads there once: whoever is on an answer after that stays on it", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Both touch a and touch b");
 		const once = card(page).getByRole("button", { name: "Allow once" });
+		await expect(once).not.toHaveAttribute("aria-disabled");
+		await does(page, (service) => service.takesNoAnswer(600));
+		await once.focus();
+		await page.keyboard.press("Enter");
+		await expect(card(page)).toContainText("touch b");
+		expect(await focusIn(page)).toBe("request-card");
+		const show = composer(page).getByRole("button", { name: "Show" });
+		await show.focus();
+		await page.keyboard.press("Enter");
+		await expect(card(page)).toContainText("touch a");
 		await once.focus();
 		await does(page, (service) => {
 			void service.routes.replyToRequest("session-1", "approval-2", {

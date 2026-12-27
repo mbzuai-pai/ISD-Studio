@@ -335,7 +335,6 @@ function useGoOn(
 		const goesOn = isOver && inCard.current && isFree;
 		if (isOver) inCard.current = false;
 		if (goesOn) left.current = was;
-		else if (isBack) left.current = undefined;
 		if (goesOn) {
 			// Whoever stops a turn has something to say next, and a reason that they wrote stands there already. One that had been
 			// stopped before was not stopped by this answer.
@@ -358,9 +357,10 @@ function useGoOn(
 		)
 			go(requests.length > 0 ? "request" : "answer");
 	}, [requests, last?.state]);
-	// The card of another request is no end of the one before it.
+	// The card of another request is no end of the one before it, and whoever sees the one again that they had left is back there.
 	useLayoutEffect(() => {
 		had.current = request;
+		if (request === left.current) left.current = undefined;
 	}, [request]);
 	return write;
 }
