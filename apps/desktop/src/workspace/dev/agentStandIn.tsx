@@ -6,6 +6,7 @@ import {
 	type ReactNode,
 	useCallback,
 	useEffect,
+	useEffectEvent,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -47,9 +48,19 @@ import {
 	WithdrawnMessage,
 	withinLimits,
 } from "@/design-system/components";
-import { spokenShortcut } from "@/design-system/shortcuts";
+import {
+	detectPlatform,
+	matchesShortcut,
+	spokenShortcut,
+} from "@/design-system/shortcuts";
 import { useShell } from "../context";
-import { REQUEST_KEY } from "../keys";
+import {
+	boundByEditor,
+	focusKindOf,
+	REQUEST_KEY,
+	reachesStudio,
+} from "../keys";
+import { MODAL } from "../Shell";
 import type { AgentStatus } from "../TitleRow";
 
 export type AgentState = AgentStatus | "idle";
@@ -109,7 +120,7 @@ const FOR_ALL = [
 const START: LimitsId = "project";
 /** What an approval for the session covers, where the card is not there to say the folder. */
 const COVERS =
-	"Exactly this command, started in the project folder, each time without this session's limits.";
+	"Exactly this command, started in the project folder, each time without this session's limits, until you close the session or quit Studio.";
 /** What leads out of this piece says so, and leaves a trace for the tests. */
 export const leadsOut =
 	(what: string, words = `${what} opens here`) =>
@@ -986,6 +997,26 @@ export function useAgentStandIn({
 	const reasonComesBack = draft.trim() === "" && !heldMessage;
 	const notSentWith = (request: Request) =>
 		reasonComesBack ? undefined : reasonFor(request);
+	/** The records of the requests that the end of the turn refuses, and what was written for them, in the message field. */
+	const refuse = (said: string, answered?: Request) => {
+		const records = requests
+			.filter((request) => request !== answered)
+			.map(
+				(of): Part => ({
+					id: id(),
+					kind: "record",
+					said: `${said} · ${time()}`,
+					of,
+					became: "cancelled",
+					whyNotSent: notSentWith(of),
+				}),
+			);
+		const written = requests.flatMap((request) => reasonFor(request) ?? []);
+		const comesBack = reasonComesBack && written.length > 0;
+		if (comesBack) setDraft(written.join("\n"));
+		reasons.current.clear();
+		return { records, comesBack };
+	};
 	/** The turn ends otherwise than as Done: by the person's Stop, as Failed, or because the runtime went. */
 	const end = (
 		how: "stopped" | "failed" | "interrupted",
@@ -994,6 +1025,7 @@ export function useAgentStandIn({
 	) => {
 		quiet();
 		const { words, because, record, told, notSent } = ENDS[how];
+		const { records, comesBack } = refuse(record, answered);
 		change(
 			(t) => ({
 				...t,
@@ -1019,18 +1051,7 @@ export function useAgentStandIn({
 								),
 							]
 						: []),
-					...requests
-						.filter((request) => request !== answered)
-						.map(
-							(of): Part => ({
-								id: id(),
-								kind: "record",
-								said: `${record} · ${time()}`,
-								of,
-								became: "cancelled",
-								whyNotSent: notSentWith(of),
-							}),
-						),
+					...records,
 				],
 				ended: words(time()),
 				because,
@@ -1043,10 +1064,6 @@ export function useAgentStandIn({
 			setHeld(null);
 			setNotSent(notSent);
 		}
-		const written = requests.flatMap((request) => reasonFor(request) ?? []);
-		const comesBack = reasonComesBack && written.length > 0;
-		if (comesBack) setDraft(written.join("\n"));
-		reasons.current.clear();
 		apply();
 		tell(how === "stopped" ? "stopped" : "failed");
 		say(
@@ -1064,31 +1081,22 @@ export function useAgentStandIn({
 		if (last?.stopping) return;
 		quiet();
 		// What waited is refused at once; the turn ends when the runtime does.
+		const { records, comesBack } = refuse(ENDS.stopped.record, answered);
 		change(
 			(t) => ({
 				...t,
 				state: "running",
 				stopping: Date.now(),
-				parts: [
-					...t.parts,
-					...requests
-						.filter((request) => request !== answered)
-						.map(
-							(of): Part => ({
-								id: id(),
-								kind: "record",
-								said: `${ENDS.stopped.record} · ${time()}`,
-								of,
-								became: "cancelled",
-								whyNotSent: reasonFor(of),
-							}),
-						),
-				],
+				parts: [...t.parts, ...records],
 			}),
 			() => [],
 		);
 		tell("working");
-		say("Stopping");
+		say(
+			comesBack
+				? "Stopping. Your reason comes back to the message box."
+				: "Stopping",
+		);
 		later(10_000, () => forced.current());
 	};
 	const answer = (request: Request, what: RequestAnswer, why?: string) => {
@@ -1146,8 +1154,9 @@ export function useAgentStandIn({
 							...request,
 							id: id(),
 							after: "again",
-							reason:
-								"Without UMAP I can only draw the first two principal components.",
+							reason: request.hides
+								? "Without the table I cannot compare the families."
+								: "Without UMAP I can only draw the first two principal components.",
 							earlier: `You denied this at ${time()}${why ? `: ${why}` : ""}`,
 						}
 					: what !== "deny" &&
@@ -1199,7 +1208,12 @@ export function useAgentStandIn({
 		setSession((before) => ({
 			...before,
 			requests: before.requests.map((request, i) =>
-				i > 0 ? request : { ...request, ...(where ? { where } : embed) },
+				i > 0
+					? request
+					: {
+							...request,
+							...(where ? { where } : { hides: undefined, ...embed }),
+						},
 			),
 		}));
 
@@ -1403,9 +1417,10 @@ export function useAgentStandIn({
 					{
 						id: "next",
 						text: fromNextTurn(chosen),
-						action: tighter
-							? { label: "Stop the turn and apply now", onSelect: stop }
-							: undefined,
+						action:
+							tighter && !last?.stopping
+								? { label: "Stop the turn and apply now", onSelect: stop }
+								: undefined,
 					},
 				]
 			: []),
@@ -1492,11 +1507,18 @@ export function useAgentStandIn({
 		added: added > 0,
 		first: turns.length === 0,
 		goTo,
-		unavailable: draft.trim() === "" ? "Write a message first" : undefined,
-		meaning: busy ? "Will be held until this turn ends" : undefined,
-		placeholder: busy
-			? "Will be held until this turn ends"
-			: "Ask about your data…",
+		// What is held goes only after a turn that completes, and this one will not.
+		unavailable:
+			draft.trim() === ""
+				? "Write a message first"
+				: busy && last?.stopping !== undefined
+					? "The agent is stopping. You can send this in a moment."
+					: undefined,
+		meaning: busy ? "Sent when the agent is done" : undefined,
+		placeholder:
+			busy && last?.stopping === undefined
+				? "Sent when the agent is done"
+				: "Ask about your data…",
 	};
 }
 
@@ -1519,7 +1541,7 @@ function Live({ turn, inTurn }: { turn: Turn; inTurn?: boolean }) {
 				state="stopping"
 				// Most stops are over before anyone could read a time.
 				time={passed < 3000 ? undefined : clockOf(passed)}
-				note="Studio ends it by force if it does not react"
+				note="If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything."
 				inTurn={inTurn}
 			/>
 		);
@@ -1694,13 +1716,32 @@ function Notice({ limits }: { limits: LimitsId }) {
 	);
 }
 
-/** `Mod+.` is Stop's key, from anywhere in the panel and in the strip. */
-const stopKey =
-	(session: AgentStandInSession) => (event: React.KeyboardEvent) => {
-		if (event.key !== "." || !(event.metaKey || event.ctrlKey)) return;
+/**
+ * `Mod+.` is Stop's key, from wherever focus is, while a Stop is in sight: its tooltip names the key and no place. In the lower panel
+ * and in a tool's tab it is a job's, whether one runs or not, and a dialog holds the window out of reach.
+ */
+function useStopKey({ busy, stopping, stop }: AgentStandInSession) {
+	const onKey = useEffectEvent((event: KeyboardEvent) => {
+		const platform = detectPlatform();
+		if (event.defaultPrevented || !matchesShortcut(event, "Mod+.", platform))
+			return;
+		const at = event.target;
+		const bound = boundByEditor(event, platform);
+		if (!reachesStudio("studio", focusKindOf(at), platform, bound)) return;
+		if (at instanceof Element && at.closest('[data-region="dock"]')) return;
+		if (document.querySelector(MODAL)) return;
+		const inSight = [...document.querySelectorAll("[data-slot=stop]")].some(
+			(button) => button.getClientRects().length > 0,
+		);
+		if (!inSight) return;
 		event.preventDefault();
-		if (session.busy && !session.stopping) session.stop();
-	};
+		if (busy && !stopping) stop();
+	});
+	useEffect(() => {
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, []);
+}
 
 /** The agent panel under its header. */
 export function AgentPanelStandIn({
@@ -1808,14 +1849,9 @@ export function AgentPanelStandIn({
 				);
 		}
 	};
+	useStopKey(session);
 	return (
-		// biome-ignore lint/a11y/noStaticElementInteractions: the key is Stop's, from anywhere in the panel
-		<div
-			ref={panel}
-			data-stand-in="Agent panel"
-			className="h-full"
-			onKeyDown={stopKey(session)}
-		>
+		<div ref={panel} data-stand-in="Agent panel" className="h-full">
 			<Conversation
 				count={count}
 				short={shown.agent.short}
@@ -1845,7 +1881,8 @@ export function AgentPanelStandIn({
 								: request.hides
 									? {
 											without: {
-												session: "Not for this session: a part is hidden",
+												session:
+													"Only once, as a part may be hidden",
 											},
 											scope: NOT_WITH_A_KEY,
 										}
@@ -1952,9 +1989,8 @@ export function AgentPanelStandIn({
 							runtime: "Codex",
 							entries: modelMenu,
 						}}
-						onStop={
-							session.busy && !session.stopping ? session.stop : undefined
-						}
+						onStop={session.busy ? session.stop : undefined}
+						stopping={session.stopping}
 						onSend={session.send}
 						unavailable={session.unavailable}
 						meaning={session.meaning}
@@ -2054,11 +2090,19 @@ export function AgentPanelStandIn({
 
 /** The same message at the canvas's foot, where one main region shows at a time. */
 export function StripStandIn({ session }: { session: AgentStandInSession }) {
-	const { setMain, openAgentAt } = useShell();
-	const { last, requests } = session;
+	const { shown, setMain, openAgentAt } = useShell();
+	const { last, requests, busy } = session;
+	/** The turn that ran here: how it ended is said here too, until the next one or until the person is in the agent's half. */
+	const [ran, setRan] = useState<number>();
+	const here = shown.main === "canvas";
+	useEffect(() => {
+		if (!here) setRan(undefined);
+		else if (busy) setRan(last?.n);
+	}, [here, busy, last?.n]);
+	const ended = last && !busy && last.n === ran ? last.ended : undefined;
+	useStopKey(session);
 	return (
-		// biome-ignore lint/a11y/noStaticElementInteractions: the key is Stop's, from anywhere in the strip
-		<div onKeyDown={stopKey(session)}>
+		<div>
 			<ComposerStrip
 				label={`Write to ${session.name}`}
 				attached={attachedTo(session)}
@@ -2067,7 +2111,9 @@ export function StripStandIn({ session }: { session: AgentStandInSession }) {
 				onAttached={() => setMain("agent")}
 				notice={session.first && <Notice limits={session.limits} />}
 				live={last && session.busy && <Live turn={last} inTurn={false} />}
-				onStop={session.busy && !session.stopping ? session.stop : undefined}
+				onStop={session.busy ? session.stop : undefined}
+				stopping={session.stopping}
+				ended={ended}
 				waiting={
 					requests.length > 0
 						? `${requests.length} ${requests.length === 1 ? "request" : "requests"} waiting`

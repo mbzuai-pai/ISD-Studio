@@ -51,7 +51,7 @@ export function PersonMessage({
 				{held ? "Your held message" : `You · ${time}`}
 			</h3>
 			{held && (
-				<p className="text-xs text-quiet">Held · sent when this turn is done</p>
+				<p className="text-xs text-quiet">Held · sent when the agent is done</p>
 			)}
 			<div
 				className={cn(
@@ -342,7 +342,7 @@ export type LiveLineProps = {
 	output?: string;
 	/** The time in this state: "0:02". A stop is given one only once it takes long (about three seconds). */
 	time?: string;
-	/** Of a stop that takes long: what happens if it goes on, "Studio ends it by force if it does not react". */
+	/** Of a stop that takes long: what happens if it goes on, "If it has not stopped by 0:10, Studio shuts the agent down.". */
 	note?: string;
 	/** A request of this turn still waits while the agent works on. */
 	requestWaiting?: boolean;
@@ -372,8 +372,7 @@ export function LiveLine({
 		waiting: `Waiting ${time ? `${time} ` : ""}for your decision`,
 		stopping: time ? `Stopping… ${time}` : "Stopping…",
 	}[state];
-	// The strip has one line, and there the clock alone says that the stop is not stuck.
-	const slow = state === "stopping" && time && inTurn ? note : undefined;
+	const slow = state === "stopping" && time ? note : undefined;
 	return (
 		<p
 			data-slot="live-line"
@@ -383,7 +382,7 @@ export function LiveLine({
 			className={cn(
 				"flex min-w-0 items-center gap-2 text-sm text-agent",
 				inTurn && "-ml-2 rounded-sm px-2 py-px",
-				slow && "items-start",
+				slow && inTurn && "items-start",
 			)}
 		>
 			<span
@@ -391,7 +390,7 @@ export function LiveLine({
 				className={cn(
 					"size-2 shrink-0 rounded-full bg-current forced-colors:bg-[CanvasText]",
 					state === "running" && "motion-safe:animate-pulse",
-					slow && "mt-1.5",
+					slow && inTurn && "mt-1.5",
 				)}
 			/>
 			{output && state === "running" ? (
@@ -406,7 +405,8 @@ export function LiveLine({
 					</span>
 				</span>
 			) : slow ? (
-				<span className="min-w-0 tabular-nums">
+				// The strip has one line, whose end may be cut: the time and what happens come first.
+				<span className={cn("min-w-0 tabular-nums", !inTurn && "truncate")}>
 					{words} <span className="ml-1 text-quiet">{slow}</span>
 				</span>
 			) : (

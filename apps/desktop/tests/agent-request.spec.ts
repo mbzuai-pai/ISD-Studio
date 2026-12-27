@@ -5,7 +5,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	agentWords,
 	firstLine,
-	hiddenPartsIn,
+	mayHideAPart,
 } from "../src/design-system/components/AgentText";
 import { hold } from "./clock";
 import {
@@ -1517,22 +1517,20 @@ test.describe("what the card shows stands whole", () => {
 		expect(firstLine("ls \\\n -l")).toBe("ls …");
 	});
 
-	test("a part that Studio hid stands in a frame, and Studio says that not all of the command can be seen", async ({
+	test("the sign of a part that Studio hid stands in a frame, and Studio says what it may mean", async ({
 		page,
 	}) => {
 		await openShell(page, { ...WIDE, requests: "key" });
 		const line = slot(page, "hidden-parts");
 		await expect(line).toHaveText(
-			"Studio hid a part that looks like a key or password. You cannot see all of what you allow.",
+			"Where it says <secret>, Studio may be hiding a key or password that the agent has. You may not see all of what you allow.",
 		);
 		await expect(line.locator("svg")).toHaveCount(1);
 		const part = card(page).locator("[data-slot=hidden-part]");
-		await expect(part).toHaveText("hidden part");
+		await expect(part).toHaveText("<secret>");
 		await expect(part).toHaveCSS("box-shadow", /0px 0px 0px 1px inset/);
-		// The sign that stands for it in what the agent's side sends is nobody's to read.
-		await expect(card(page)).not.toContainText("<secret>");
 		await expect(command(page)).toContainText(
-			'curl -H "Authorization: Bearer hidden part" https://data.example.org/families.csv',
+			'curl -H "Authorization: Bearer <secret>" https://data.example.org/families.csv',
 		);
 		// What is drawn in its place makes no line of the command higher than the others.
 		const text = command(page).locator("[data-text]");
@@ -1548,22 +1546,45 @@ test.describe("what the card shows stands whole", () => {
 		await expect(answer(page, "Allow once")).toBeVisible();
 		await expect(answer(page, "Allow for this session")).toHaveCount(0);
 		await expect(card(page)).toContainText(
-			"Not for this session: a part is hidden",
+			"Only once, as a part may be hidden",
 		);
 		await expect(slot(page, "hidden-characters")).toHaveCount(0);
 		await openShell(page, { ...WIDE, requests: "hiding" });
 		await expect(line).toHaveCount(0);
 	});
 
-	test("a hidden part has words of its own where only text can stand, and more than one is counted", () => {
-		expect(agentWords("curl -H 'Bearer <secret>' a")).toBe(
-			"curl -H 'Bearer (hidden part)' a",
-		);
-		expect(firstLine("curl -u <secret> \\\n -o b")).toBe(
-			"curl -u (hidden part) …",
-		);
-		expect(hiddenPartsIn("a <secret> b <secret>")).toBe(2);
-		expect(hiddenPartsIn("a secret")).toBe(0);
+	test("the sign is shown as it is written wherever only text can stand: an agent can write it too, and a shell acts on it", () => {
+		for (const command of ["cat <secret> keys", "curl -u <secret>"]) {
+			expect(agentWords(command)).toBe(command);
+			expect(firstLine(command)).toBe(command);
+			expect(mayHideAPart(command)).toBe(true);
+		}
+		expect(mayHideAPart("a secret > b")).toBe(false);
+	});
+
+	test("the sign has its frame in the record of the answer too, and the next request says nothing of a hidden part", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "key" });
+		await live(page);
+		await answer(page, "Allow once").click();
+		await expect(
+			records(page).last().locator("[data-slot=hidden-part]").first(),
+		).toHaveText("<secret>");
+		await expect(card(page)).toContainText("Next request");
+		await expect(slot(page, "hidden-parts")).toHaveCount(0);
+		await expect(answer(page, "Allow for this session")).toBeVisible();
+	});
+
+	test("something else asked under the same id can be allowed for the session again", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "key" });
+		await expect(answer(page, "Allow for this session")).toHaveCount(0);
+		await page.evaluate(() => window.shellDev?.askInstead());
+		await expect(slot(page, "hidden-parts")).toHaveCount(0);
+		await expect(answer(page, "Allow for this session")).toBeVisible();
+		await expect(card(page)).not.toContainText("a part may be hidden");
 	});
 
 	test("Studio says under a command how many of its characters are hidden, and of no other command anything", async ({
@@ -1789,7 +1810,13 @@ test.describe("the four answers", () => {
 		test(`their edge has 3:1 on the card once they can be given, and all look alike before, ${theme}`, async ({
 			page,
 		}) => {
+			// The answers wait a second from the moment the card is there: on a slow machine that is over before the page has opened,
+			// so they are made to wait anew, by a clock that stands.
+			await page.clock.install();
 			await openShell(page, { ...WIDE, theme });
+			await live(page);
+			await hold(page);
+			await page.evaluate(() => window.shellDev?.askInstead());
 			const edge = () =>
 				card(page).evaluate((card) => {
 					const rgb = (c: string) => {
@@ -1821,8 +1848,10 @@ test.describe("the four answers", () => {
 					);
 				});
 			await waits(page);
-			await settle(page);
+			await page.clock.runFor(500);
+			await waits(page);
 			expect(new Set(await edge()).size).toBe(1);
+			await page.clock.runFor(1500);
 			await live(page);
 			await expect
 				.poll(async () => Math.min(...(await edge())))
@@ -1938,6 +1967,29 @@ test.describe("a card that scrolls names what lies below", () => {
 			expect(await boxOf(answer(page, "Allow once"))).toEqual(answersAt);
 			await expect(records(page)).toHaveCount(0);
 		});
+
+	test("and whoever comes to the answers from its end by a key has the command in sight again", async ({
+		page,
+	}) => {
+		await (
+			await openLow(page, { width: 720, height: 450, requests: "key" })
+		).click();
+		await live(page);
+		await heading(page).focus();
+		for (let presses = 0; presses < 8; presses++) {
+			await page.keyboard.press("Tab");
+			await drawn(page);
+			if (
+				await page.evaluate(() =>
+					document.activeElement?.matches("[data-answer=once]"),
+				)
+			)
+				break;
+		}
+		await expect(answer(page, "Allow once")).toBeFocused();
+		await expect(command(page)).toBeInViewport({ ratio: 1 });
+		await expect(slot(page, "hidden-parts")).toBeInViewport({ ratio: 1 });
+	});
 
 	test("and one that stands whole says nothing of the kind", async ({
 		page,

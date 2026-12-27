@@ -533,7 +533,7 @@ test.describe("a request", () => {
 		await expect(field).toHaveValue("and by family");
 		await expect(field).toHaveAttribute(
 			"placeholder",
-			"Will be held until this turn ends",
+			"Sent when the agent is done",
 		);
 		await page.keyboard.press("Enter");
 		const held = slot(page, "person-message").last();

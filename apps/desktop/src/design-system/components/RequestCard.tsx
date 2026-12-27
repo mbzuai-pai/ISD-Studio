@@ -41,8 +41,8 @@ import {
 	HANGS,
 	hang,
 	hiddenIn,
-	hiddenPartsIn,
 	inOneParagraph,
+	mayHideAPart,
 } from "./AgentText";
 import {
 	comesAfterAnAnswer,
@@ -120,6 +120,11 @@ export type RequestCardProps = {
 	earlier?: string;
 	/** What "Allow for this session" covers, and until when; and shorter forms of the same, for a panel in which it has over two rows. */
 	scope?: readonly [string, ...string[]];
+	/**
+	 * What "Allow for this session" is called where it covers more than what the card shows: "Allow this tool for the session",
+	 * whose every use has an input of its own.
+	 */
+	sessionLabel?: string;
 	/** An answer that this request does not take, with the line that stands in its place. */
 	without?: Partial<Record<RequestAnswer, string>>;
 	/** `why` is the reason for a denial, if the person gave one. */
@@ -208,6 +213,7 @@ function Card({
 	reason,
 	earlier,
 	scope,
+	sessionLabel,
 	without = {},
 	onAnswer,
 	onReason,
@@ -370,7 +376,7 @@ function Card({
 	const asked =
 		subject ?? (change ? `${change.path}\n${change.difference}` : "");
 	const hidden = hiddenIn(asked);
-	const parts = hiddenPartsIn(
+	const mayHide = mayHideAPart(
 		[asked, ...facts.map(({ value, full }) => full ?? value)].join("\n"),
 	);
 
@@ -505,11 +511,11 @@ function Card({
 						<Difference {...change} />
 					</CommandText>
 				)}
-				{parts > 0 && (
+				{mayHide && (
 					<Warning slot="hidden-parts" part="Hidden parts">
-						{parts === 1
-							? "Studio hid a part that looks like a key or password. You cannot see all of what you allow."
-							: `Studio hid ${parts} parts that look like keys or passwords. You cannot see all of what you allow.`}
+						{
+							"Where it says <secret>, Studio may be hiding a key or password that the agent has. You may not see all of what you allow."
+						}
 					</Warning>
 				)}
 				{hidden > 0 && (
@@ -612,6 +618,16 @@ function Card({
 						ref={group}
 						role="group"
 						aria-label="Answers"
+						onFocus={({ currentTarget, relatedTarget: from }) => {
+							// A key leads here from the end of a card that has scrolled: what is asked is in sight again for the answer.
+							if (
+								from &&
+								!byPointer() &&
+								!currentTarget.contains(from) &&
+								whole.current?.contains(from)
+							)
+								toStart();
+						}}
 						// More room between allowing and denying than between two that allow.
 						className="grid grid-cols-2 gap-x-2 gap-y-3.5 low:gap-y-2.5 in-data-tiny:gap-y-2"
 					>
@@ -640,7 +656,7 @@ function Card({
 									onBlur={() => goes("focus", null)}
 									{...press}
 								>
-									{label}
+									{what === "session" ? (sessionLabel ?? label) : label}
 								</button>
 							);
 						})}
@@ -867,7 +883,6 @@ function refusedWords(refused: Refused, name: string) {
 	return `${what} The next ${now === 1 ? "one is" : `${now} are`} shown now.`;
 }
 
-/** What is asked beyond the limits, and where. A short form has the whole of it in its tooltip. */
 /** Studio's own words, right under what they are about. */
 function Warning({
 	slot,

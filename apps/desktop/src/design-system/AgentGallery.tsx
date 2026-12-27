@@ -165,7 +165,7 @@ function Message({
 			onSend={nothing}
 			onStop={running ? nothing : undefined}
 			unavailable={draft.trim() ? undefined : "Write a message first"}
-			meaning={running ? "Will be held until this turn ends" : undefined}
+			meaning={running ? "Sent when the agent is done" : undefined}
 			low={low}
 		>
 			<MessageField
@@ -214,7 +214,7 @@ function Composers() {
 				<AtPanelWidth>
 					<Message
 						name="Session 3"
-						placeholder="Will be held until this turn ends"
+						placeholder="Sent when the agent is done"
 						running
 						preset={{
 							label: "No limits",
@@ -369,7 +369,7 @@ function Strips() {
 						attached={["Your view"]}
 						onAttached={nothing}
 						onSend={nothing}
-						meaning="Will be held until this turn ends"
+						meaning="Sent when the agent is done"
 						live={
 							<LiveLine
 								state="waiting"
@@ -385,7 +385,7 @@ function Strips() {
 							value={second}
 							onChange={setSecond}
 							label="Message to Session 6"
-							placeholder="Will be held until this turn ends"
+							placeholder="Sent when the agent is done"
 						/>
 					</ComposerStrip>
 				</div>
@@ -402,7 +402,7 @@ function Strips() {
 							<LiveLine
 								state="stopping"
 								time="0:04"
-								note="Studio ends it by force if it does not react"
+								note="If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything."
 								inTurn={false}
 							/>
 						}
@@ -639,7 +639,7 @@ function Turns() {
 					<LiveLine
 						state="stopping"
 						time="0:04"
-						note="Studio ends it by force if it does not react"
+						note="If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything."
 					/>
 				</AtPanelWidth>
 			</Row>
@@ -707,7 +707,10 @@ function Requests() {
 						facts={[{ name: "Needs", value: WITHOUT_LIMITS }]}
 						reason="The families are in a table that needs your key."
 						scope={["“Allow once” applies to this command only."]}
-						without={{ session: "Not for this session: a part is hidden" }}
+						without={{
+							session:
+								"Only once, as a part may be hidden",
+						}}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
@@ -717,8 +720,14 @@ function Requests() {
 						title="Agent 1 (Codex) asks to use a tool"
 						subject={'get_record of ena-browser\n{ "accession": "X56734" }'}
 						subjectName="Tool"
-						facts={[{ name: "Needs", value: "your approval for each use" }]}
+						facts={[
+							{
+								name: "Needs",
+								value: "your approval before the agent uses it",
+							},
+						]}
 						reason="I will compare the family with this record."
+						sessionLabel="Allow this tool for the session"
 						scope={[
 							"“For this session”: get_record of ena-browser, with any input, until you close the session, quit Studio or revoke it.",
 							"“For this session”: this tool, with any input, until you close it, quit Studio or revoke it.",
@@ -794,7 +803,7 @@ function Conversations() {
 						composer={
 							<Message
 								name="Session 8"
-								placeholder="Will be held until this turn ends"
+								placeholder="Sent when the agent is done"
 								running
 							/>
 						}

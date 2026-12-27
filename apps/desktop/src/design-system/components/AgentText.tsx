@@ -4,8 +4,10 @@
 // and the browser never gets to obey it. In a command that goes for a space too that is not the ordinary one: a shell does not part
 // words at it. In prose it is a space, and stays one.
 //
-// Studio hides what looks like a key or a password before it shows a command. The place of such a part has the same frame: whoever
-// decides on the command has to see that there is more to it than they can read.
+// Studio hides what looks like a key or a password before it shows a command, and leaves a sign in its place, which has the same
+// frame: whoever decides on the command has to see that there may be more to it than they can read. An agent can write the sign
+// itself, and to a shell it means something ("<secret>" reads a file and writes one). So it is shown as it is written, and
+// nothing here says that Studio did put it there.
 import { type CSSProperties, Fragment } from "react";
 import { cn } from "@/lib/utils";
 
@@ -22,8 +24,8 @@ const PICTURE = /\p{Extended_Pictographic}$/u;
 /** What a tab and the end of a line do is seen. */
 const SEEN = new Set(["\n", "\t"]);
 
-/** What the bridge leaves in the place of a part that it hid (`REMOVED` in `isd_agent_bridge/redact.py`). */
-const HIDDEN_PART = "<secret>";
+/** The sign that the bridge leaves in the place of a part that it hid (`REMOVED` in `isd_agent_bridge/redact.py`). */
+const SIGN = "<secret>";
 
 const nameOf = (character: string) =>
 	`U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
@@ -47,12 +49,11 @@ function pieces(text: string, prose = false): Piece[] {
 	return all;
 }
 
-/** The same for a name, a tooltip or an announcement: "U+202E" stands where the character was, "(hidden part)" where a part was. */
+/** The same for a name, a tooltip or an announcement: "U+202E" stands where the character was. */
 export const agentWords = (text: string) =>
 	pieces(text)
 		.map((piece) => (piece.hidden ? nameOf(piece.text) : piece.text))
-		.join("")
-		.replaceAll(HIDDEN_PART, "(hidden part)");
+		.join("");
 
 /** Without the ordinary room before and after it. Any other is a part of the command, and is marked. */
 const trimmed = (command: string) =>
@@ -70,9 +71,8 @@ export function firstLine(command: string) {
 export const hiddenIn = (text: string) =>
 	pieces(text).filter((piece) => piece.hidden).length;
 
-/** How many parts of it Studio hid, each of which `AgentText` draws in a frame. */
-export const hiddenPartsIn = (text: string) =>
-	text.split(HIDDEN_PART).length - 1;
+/** Whether the sign of a hidden part is in it, which `AgentText` draws in a frame. */
+export const mayHideAPart = (text: string) => text.includes(SIGN);
 
 /** In one paragraph: whoever writes the text does not decide where a line of the card begins. */
 export const inOneParagraph = (text: string) =>
@@ -114,7 +114,7 @@ export function AgentCommand({ children }: { children: string }) {
 const FRAME =
 	"mx-px rounded-xs px-0.5 font-mono text-[0.9em] leading-none shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:border";
 
-/** The text with a mark for every character that is not seen, or that passes for a space, and for every part that Studio hid. */
+/** The text with a mark for every character that is not seen, or that passes for a space, and round the sign of a hidden part. */
 export function AgentText({
 	prose = false,
 	children,
@@ -123,7 +123,7 @@ export function AgentText({
 	prose?: boolean;
 	children: string;
 }) {
-	const [first, ...rest] = prose ? [children] : children.split(HIDDEN_PART);
+	const [first, ...rest] = prose ? [children] : children.split(SIGN);
 	const marked = (words: string) =>
 		pieces(words, prose).map(({ at, text, hidden }) =>
 			hidden ? (
@@ -147,10 +147,10 @@ export function AgentText({
 				<Fragment key={at}>
 					<span
 						data-slot="hidden-part"
-						title="Studio hid this: it looks like a key or password"
+						title="Studio writes this in place of what looks like a key or password. The agent can write it too."
 						className={cn(FRAME, "whitespace-nowrap")}
 					>
-						hidden part
+						{SIGN}
 					</span>
 					{marked(words)}
 				</Fragment>

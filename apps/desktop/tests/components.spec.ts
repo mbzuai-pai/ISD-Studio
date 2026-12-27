@@ -495,7 +495,7 @@ test.describe("names and sizes", () => {
 			const [soon, long] = [0, 1].map((n) => stopping("Turns").nth(n));
 			await expect(soon).toHaveText("Stopping…");
 			await expect(long).toHaveText(
-				"Stopping… 0:04 Studio ends it by force if it does not react",
+				"Stopping… 0:04 If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything.",
 			);
 			// The narrowest agent panel: the second sentence goes under the first, and neither is cut.
 			for (const width of [null, "272px"]) {
@@ -521,8 +521,13 @@ test.describe("names and sizes", () => {
 				];
 			});
 			expect(starts[1]).toBe(starts[0]);
-			// The strip has one line above its field, so it has the time alone.
-			await expect(stopping("Composer strip")).toHaveText("Stopping… 0:04");
+			// The strip has one line above its field: the same words, whose end may be cut.
+			await expect(stopping("Composer strip")).toHaveText(
+				"Stopping… 0:04 If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything.",
+			);
+			expect(
+				(await stopping("Composer strip").boundingBox())?.height,
+			).toBeLessThan(24);
 		});
 
 		test(`the output beside a running command shows as words or not at all (${name})`, async ({
