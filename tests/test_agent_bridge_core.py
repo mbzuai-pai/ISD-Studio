@@ -980,6 +980,42 @@ async def test_an_event_that_waits_for_the_disk_is_not_counted_as_past(
 
 
 @scenario
+async def test_pieces_behind_an_event_that_waits_for_the_disk_are_not_past(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, fake, info, stream = await opened(tmp_path)
+    s = core._sessions[info.session_id]
+    written: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    waits: list[int] = []
+    keep = s.log.append
+
+    def append(event: BridgeEvent) -> Any:
+        keep(event)
+        if event.kind == "message.completed" and not waits:
+            waits.append(event.seq)  # the first message's end waits
+            return written
+        return None
+
+    def behind() -> bool:
+        pieces = [p.seq for item in s.items.values() for p in item.pieces]
+        return bool(waits) and any(seq > waits[0] for seq in pieces)
+
+    monkeypatch.setattr(s.log, "append", append)
+    fake.script(Say("first"), Say("two three", finish=False), Hang())
+    await core.send(info.session_id, message("go"))
+    async with asyncio.timeout(5):
+        while not behind():  # the next message's pieces wait behind it
+            await asyncio.sleep(0.001)
+    told = core.told_seq(info.session_id)
+    assert told < waits[0]
+    assert (await past(core, info, told))[-1].seq == told
+    written.set_result(None)
+    await core.interrupt(info.session_id)
+    await stream.until("turn.ended")
+    await core.close(info.session_id)
+
+
+@scenario
 async def test_a_record_with_no_event_has_no_past(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
