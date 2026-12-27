@@ -110,8 +110,9 @@ export function turnLines({
 						text: (
 							// In the ink of what matters: nothing else of the turn is as open as this.
 							<span className="text-chalk">
-								{several(maybe, "command")} may have run, {without}. Studio
-								cannot tell what {maybe === 1 ? "it" : "they"} did.
+								What may have run had{" "}
+								{noLimits ? "no limits" : "none of this session's limits"}.
+								Studio cannot tell what it did.
 							</span>
 						),
 					},

@@ -472,6 +472,8 @@ export function Conversation({
 		if (turns.current?.contains(to) || latestButton.current?.contains(to))
 			return;
 		held.current = false;
+		// Whoever has gone from a line at the end is at the end, also where the panel itself has scrolled there.
+		own.current = null;
 		onScroll();
 		setAway(!atEnd() && !isLow());
 	};

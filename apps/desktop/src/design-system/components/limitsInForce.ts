@@ -43,17 +43,17 @@ export function limitsInForce(
 	};
 }
 
-const exceptions = (n: number) =>
-	`${n} ${n === 1 ? "exception" : "exceptions"} of this session`;
+/** All of them end together, so that no line has to count them: the words of the button that allowed them. */
+const ALLOWED = "what you allowed for this session";
 
 /** What comes with tighter limits that are chosen and that no turn has had yet: at the message box, and at an approval of the list. */
-export const approvalsEnd = (n: number, chosen: string, now: string) => ({
-	line: `With the next turn, ${exceptions(n)} ${n === 1 ? "ends and does" : "end and do"} not come back.`,
+export const approvalsEnd = (chosen: string, now: string) => ({
+	line: `With the next turn, ${ALLOWED} ends and does not come back.`,
 	mark: `Ends with the next turn, as you chose ${chosen}, and does not come back. To keep it, choose ${now} again.`,
 });
 
 /** What came with them, from the turn on that had them first: in that turn, and at an approval of the list. */
-export const approvalsEnded = (n: number, chosen: string) => ({
-	line: `${exceptions(n)} ended, as you chose ${chosen}. ${n === 1 ? "It does" : "They do"} not come back.`,
-	mark: `Not in force since you chose ${chosen}. It does not come back: the agent asks again.`,
+export const approvalsEnded = (chosen: string) => ({
+	line: `W${ALLOWED.slice(1)} has ended, as you chose ${chosen}. It does not come back.`,
+	mark: `Not in force since you chose ${chosen}. It does not come back.`,
 });

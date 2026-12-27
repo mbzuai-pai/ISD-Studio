@@ -580,7 +580,7 @@ function Turns() {
 						said="You allowed this for the session · 07:13"
 						asked={install}
 					/>
-					<TurnNote>{approvalsEnded(1, "Read only").line}</TurnNote>
+					<TurnNote>{approvalsEnded("Read only").line}</TurnNote>
 					<AnswerRecord
 						said="You allowed this once · 07:13"
 						asked={install}
@@ -888,7 +888,7 @@ function Permissions() {
 							...one,
 							mark:
 								limits === "read-only"
-									? approvalsEnded(1, "Read only").mark
+									? approvalsEnded("Read only").mark
 									: undefined,
 							id: one.command,
 							covers:

@@ -452,7 +452,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 							new RegExp(`^From the next turn: ${next}`),
 							...(approved && (n || label === "No limits")
 								? [
-										"With the next turn, 1 exception of this session ends and does not come back.",
+										"With the next turn, what you allowed for this session ends and does not come back.",
 									]
 								: []),
 						]);
@@ -494,6 +494,15 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 					);
 					// Tighter limits ended it, or will with the next turn.
 					const ended = label === "Read only" || label === "Ask first";
+					// What ends with the next turn does not last until the session is closed.
+					if (approved)
+						await expect(list).toContainText(
+							ended
+								? "It covered exactly this command, started in the project folder."
+								: next
+									? "each time without this session's limits."
+									: "until you close the session or quit Studio.",
+						);
 					await expect(
 						list.getByRole("button", {
 							name: `${ended ? "Remove from the list" : "Revoke"}: pip install umap-learn==0.5.7`,
@@ -504,7 +513,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 							? []
 							: [
 									ended
-										? `Not in force since you chose ${label}. It does not come back: the agent asks again.`
+										? `Not in force since you chose ${label}. It does not come back.`
 										: `Ends with the next turn, as you chose ${next}, and does not come back. To keep it, choose ${label} again.`,
 								],
 					);
@@ -532,7 +541,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 		await answer(page, "Allow for this session");
 		await button(page, "Stop").click();
 		const ends = lines(page).getByText(
-			"With the next turn, 1 exception of this session ends and does not come back.",
+			"With the next turn, what you allowed for this session ends and does not come back.",
 		);
 		const kept = "Limits: Work in this project · 1 exception";
 		await expect(limits(page)).toHaveAccessibleName(kept);
@@ -552,7 +561,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 		await goOn();
 		await expect(ends).toHaveCount(0);
 		await expect(slot(page, "turn-note")).toHaveText(
-			"1 exception of this session ended, as you chose Read only. It does not come back.",
+			"What you allowed for this session has ended, as you chose Read only. It does not come back.",
 		);
 		await expect(slot(page, "turn-summary").last()).toContainText("Done", {
 			timeout: 10_000,
@@ -578,7 +587,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 		await openPermissions(page);
 		await expect(popover(page).locator("[data-slot=approval-mark]")).toHaveText(
 			[
-				"Not in force since you chose Read only. It does not come back: the agent asks again.",
+				"Not in force since you chose Read only. It does not come back.",
 			],
 		);
 		await expect(popover(page)).toContainText(
@@ -600,7 +609,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 		await answer(page, "Allow for this session");
 		await choose(page, "Ask first");
 		const ends =
-			"With the next turn, 1 exception of this session ends and does not come back.";
+			"With the next turn, what you allowed for this session ends and does not come back.";
 		await expect(
 			page
 				.locator("[aria-live], [role=status]")
@@ -1812,7 +1821,7 @@ test.describe("what Studio does not know, it says", () => {
 			"Ran 1 command, 1 failed; 1 more may have run",
 		);
 		await expect(slot(page, "turn-summary").last()).toContainText(
-			"1 command may have run, without this session's limits. Studio cannot tell what it did.",
+			"What may have run had none of this session's limits. Studio cannot tell what it did.",
 		);
 	});
 
@@ -1872,6 +1881,12 @@ test.describe("what Studio does not know, it says", () => {
 				"pip install umap-learn==0.5.7",
 				{ timeout: 12_000 },
 			);
+			// The person said no to this a moment ago, and need not remember it.
+			await expect(slot(page, "request-card")).toContainText(
+				no === "Deny…"
+					? /You denied this at \d\d:\d\d: not any more/
+					: /You denied this at \d\d:\d\d/,
+			);
 		});
 
 	test("a message that may have arrived is a draft, and the box says so until it is sent or emptied", async ({
@@ -1909,8 +1924,8 @@ test.describe("what Studio does not know, it says", () => {
 			? "This message may have reached the agent"
 			: "This message was not sent";
 		const sent = maybe
-			? "Studio does not send it again by itself. "
-			: undefined;
+			? "Studio's service stopped while this was sent. Studio does not send it again by itself. "
+			: "";
 
 		test(`words from a record that something else changed are shown and cannot be put back; ${heading}`, async ({
 			page,
@@ -1921,7 +1936,7 @@ test.describe("what Studio does not know, it says", () => {
 			});
 			await expect(back(page).getByRole("heading")).toHaveText(heading);
 			await expect(back(page)).toContainText(
-				`${sent ?? ""}Something other than Studio changed this session's record, so these may not be your words. To send them, write them again yourself.`,
+				`${sent}Something other than Studio changed the file that this session is kept in. What you see here may not be what happened, and these may not be your words. To send them, write them again yourself.`,
 			);
 			await expect(back(page)).toContainText(words);
 			await expect(back(page).getByRole("button")).toHaveCount(0);
@@ -1947,12 +1962,22 @@ test.describe("what Studio does not know, it says", () => {
 			});
 			await expect(back(page).getByRole("heading")).toHaveText(heading);
 			await expect(back(page)).toContainText(
-				`${sent ?? ""}Studio has nothing to check these words against. Read them before you send them.`,
+				`${sent}Studio cannot tell whether these are exactly the words you wrote. Read them before you send them.`,
 			);
 			await expect(messageField(page)).toHaveValue("");
 			await messageField(page).fill("What I was writing");
 			await putBack(page).click();
 			await expect(messageField(page)).toBeFocused();
+			// What was in the box is no part of it, and is not newer either.
+			await expect(
+				region(page, "agent").getByRole("group", {
+					name: "Still selected: RNA-001 Stem 3",
+				}),
+			).toHaveCount(1);
+			// The box has grown, and whoever was at the end of the turns still is.
+			await settle(page);
+			await expect(slot(page, "latest")).toHaveCount(0);
+			await expect(putBack(page)).toBeInViewport({ ratio: 1 });
 			// It stays, for the box can be emptied; and a second press adds nothing.
 			await putBack(page).click();
 			await expect(messageField(page)).toBeFocused();
@@ -1960,7 +1985,7 @@ test.describe("what Studio does not know, it says", () => {
 				`${words}\nWhat I was writing`,
 			);
 			await expect(lines(page)).toHaveText(
-				`${maybe ? "The agent may have this message already: Studio's service stopped while it was sent. If you send it again, the agent may do the work twice. " : ""}Studio has nothing to check these words against. Read them before you send them.`,
+				`${maybe ? "The agent may have this message already: Studio's service stopped while it was sent. If you send it again, the agent may do the work twice. " : ""}Studio cannot tell whether these are exactly the words you wrote. Read them before you send them.`,
 			);
 			// What is sent is in view, also for whoever has gone up in the turns.
 			await region(page, "agent").getByRole("log").hover();
@@ -1968,7 +1993,10 @@ test.describe("what Studio does not know, it says", () => {
 			await expect(slot(page, "latest")).toBeVisible();
 			await messageField(page).press("Enter");
 			await expect(slot(page, "person-message").last()).toBeInViewport();
-			await expect(back(page)).toHaveCount(1);
+			// And it does not go on asking for what the person has done.
+			await expect(back(page)).toContainText("You have sent these words since.");
+			await expect(back(page)).not.toContainText("Read them");
+			await expect(back(page)).not.toContainText("by itself");
 			await expect(putBack(page)).toHaveCount(0);
 		});
 	}

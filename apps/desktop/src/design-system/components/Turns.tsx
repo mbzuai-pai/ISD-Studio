@@ -105,6 +105,8 @@ export type MessageFromRecordProps = {
 	 * message stays where it is then, for what is in the box can be emptied; left out once another turn has come.
 	 */
 	onPutBack?: () => void;
+	/** They went back to the message box, and the person sent them from there. */
+	sentSince?: boolean;
 	/** The words, as the record has them. */
 	children: ReactNode;
 };
@@ -117,6 +119,7 @@ export function MessageFromRecord({
 	mayHaveArrived = false,
 	record,
 	onPutBack,
+	sentSince = false,
 	children,
 }: MessageFromRecordProps) {
 	const id = useId();
@@ -132,10 +135,19 @@ export function MessageFromRecord({
 					: "This message was not sent"}
 			</h3>
 			<p>
-				{mayHaveArrived && "Studio does not send it again by itself. "}
-				{record === "altered"
-					? "Something other than Studio changed this session's record, so these may not be your words. To send them, write them again yourself."
-					: "Studio has nothing to check these words against. Read them before you send them."}
+				{mayHaveArrived && "Studio's service stopped while this was sent. "}
+				{sentSince
+					? "You have sent these words since."
+					: [
+							mayHaveArrived && "Studio does not send it again by itself.",
+							record === "altered"
+								? "Something other than Studio changed the file that this session is kept in. What you see here may not be what happened, and these may not be your words. To send them, write them again yourself."
+								: "Studio cannot tell whether these are exactly the words you wrote.",
+							// Only where they can be sent from here.
+							onPutBack && "Read them before you send them.",
+						]
+							.filter(Boolean)
+							.join(" ")}
 			</p>
 			<div className="whitespace-pre-wrap break-words rounded-lg border border-outline border-dashed px-3 py-2 text-base/[1.6] [&_[data-slot=ref-chip]]:mx-px">
 				{children}
