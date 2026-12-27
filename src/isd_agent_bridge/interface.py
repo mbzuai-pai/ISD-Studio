@@ -292,6 +292,7 @@ EventKind = Literal[
     "command.ended",
     "file.changed",
     "approval.requested",
+    "approval.answered",
     "approval.resolved",
     "usage",
     "notice",
@@ -329,6 +330,16 @@ class ApprovalOption(BridgeModel):
     label: str
 
 
+class SessionScope(BridgeModel):
+    """What "allow for this session" would cover: the data that the bridge's rule
+    matches, and nothing else is covered (ADR 0017). ``payloads.SCOPE_ITEMS`` says what
+    ``items`` holds for each ``kind``; a kind that the reader does not know is not
+    applied."""
+
+    kind: str  # "command", "file-change" or "tool"
+    items: list[Json]
+
+
 class ApprovalRequest(BridgeModel):
     approval_id: str
     session_id: str
@@ -338,8 +349,11 @@ class ApprovalRequest(BridgeModel):
     title: str
     # command and cwd, paths and diff, tool and input, host, permissions asked
     detail: Json
-    options: list[ApprovalOption]  # only what this runtime accepts for this request
+    # only what this runtime accepts for this request, and "allow-session", which the
+    # core offers, keeps and applies itself
+    options: list[ApprovalOption]
     raw: Json
+    session_scope: SessionScope | None = None  # where "allow-session" is offered
 
 
 class ApprovalReply(BridgeModel):
@@ -361,6 +375,8 @@ class SessionApproval(BridgeModel):
     rule: Json  # what it matches; F04 owns the matching rules
     from_approval: str  # the request it answered
     given_at: datetime
+    # the preset whose limits ended its force; it covers nothing from then on
+    suspended_by: str | None = None
 
 
 class AgentAdapter(Protocol):
@@ -406,3 +422,6 @@ class AgentAdapter(Protocol):
         self, session_id: str | None, feature: str, params: Json
     ) -> Json: ...
     def events(self, session_id: str) -> AsyncIterator[BridgeEvent]: ...
+    async def account_identifiers(
+        self, session_id: str
+    ) -> list[str]: ...  # the signed-in account's e-mail and IDs (ADR 0016)

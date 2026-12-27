@@ -10,10 +10,10 @@ import pytest
 from agent_bridge_contract import SECRETS, secrets, spec
 from leaks import Canary, assert_absent
 from pydantic import SecretStr
-from test_agent_bridge_core import Listening, emit, message, of, scenario
+from test_agent_bridge_core import PERSON, Listening, emit, message, of, scenario
 
 from isd_agent_bridge import ApprovalReply, BridgeEvent, SessionInfo, SessionSecrets
-from isd_agent_bridge.core import Core, MemoryLog
+from isd_agent_bridge.core import Core
 from isd_agent_bridge.fake import (
     Ask,
     Fail,
@@ -85,6 +85,7 @@ async def test_no_event_of_a_session_holds_its_secrets_or_the_services(
     await core.reply(
         info.session_id,
         ApprovalReply(approval_id=request["approval_id"], option="allow-once"),
+        actor=PERSON,
     )
     await stream.until("turn.ended")
     await core.close(info.session_id)
@@ -248,15 +249,9 @@ async def test_the_name_the_runtime_gives_a_session_holds_no_secret(
         return info.model_copy(update={"title": f"about {token.value}"})
 
     monkeypatch.setattr(FakeAdapter, "start", named)
-    logged: list[SessionInfo] = []
-
-    def log(info: SessionInfo) -> MemoryLog:
-        logged.append(info)
-        return MemoryLog()
-
-    core, _, info, _ = await opened(tmp_path, planted(token), logs=log)
-    held = [info, core.info(info.session_id), *core.sessions(), *logged]
-    assert [i.title for i in held] == [f"about {REMOVED}"] * 4
+    core, _, info, _ = await opened(tmp_path, planted(token))
+    held = [info, core.info(info.session_id), *core.sessions()]
+    assert [i.title for i in held] == [f"about {REMOVED}"] * 3
     await core.close(info.session_id)
 
 

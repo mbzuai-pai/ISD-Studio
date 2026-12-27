@@ -16,6 +16,9 @@ from isd_studio.workspace.legacy import (
     copy_folder_prefix,
 )
 from isd_studio.workspace.store import _uri as stores_uri
+from isd_workspace_protocol import Actor
+
+LOCAL = Actor(kind="local")
 
 
 @pytest.fixture
@@ -206,7 +209,7 @@ def test_records_come_in_position_order_or_in_the_order_the_fingerprint_is_taken
     data = private_data_directory
     from isd_studio import workspace
 
-    project = workspace.create_project("Order")["id"]
+    project = workspace.create_project("Order", actor=LOCAL)["id"]
     assert isinstance(project, int)
     ids = ["b", "a", "\u00e9", "B", "z", "\U0001f9ec", "10", "9"]
     rows = "\n".join(f"{name},ACGU,1,g,train" for name in ids)
@@ -217,6 +220,7 @@ def test_records_come_in_position_order_or_in_the_order_the_fingerprint_is_taken
         target_column="target",
         group_column="group",
         split_column="split",
+        actor=LOCAL,
     )
     assert data.is_dir()
     with LegacyReader(data).read(project, tmp_path / "scratch") as view:

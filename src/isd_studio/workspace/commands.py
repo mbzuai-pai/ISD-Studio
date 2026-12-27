@@ -220,6 +220,9 @@ class ViewOperation:
     apply: Callable[[StateChange, Project, Any, tuple[ParsedRef, ...], Actor], Applied]
     """Set it as the actor may, and say what it did. It may raise :class:`Refused`, and
     then nothing of it is kept."""
+    keeps: Callable[[Actor], bool] = lambda actor: False
+    """Whether this actor's command is stored like any other, applied or refused: it
+    makes something that can be referred to later (ADR 0012, point 7)."""
 
 
 _Kept = tuple[StoredCommand, Callable[[Actor, Result], Result] | None]
@@ -352,6 +355,7 @@ class Commands:
             if replay is not None:
                 return replay
             recall = None
+            kept_like_any = operation.keeps(actor)
             try:
                 try:
                     args = operation.args.model_validate(command.args)
@@ -366,20 +370,27 @@ class Commands:
                     if not isinstance(decision, Allowed):  # nothing here waits
                         raise Refused("denied", _denial(decision.reason))
                     done = operation.apply(change, project, args, targets, actor)
+                    result = Result(
+                        command=command.id,
+                        status="applied",
+                        rev=None,
+                        refs=done.refs,
+                        error=None,
+                        effect=done.effect,
+                    )
+                    if kept_like_any:
+                        record = {**_stored(result, 200), "actor": _who(actor)}
+                        change.keep_command(command.id, digest, "applied", record)
                 if done.signal is not None:
                     project.store.signal(done.signal)
                 recall = done.recall
-                result = Result(
-                    command=command.id,
-                    status="applied",
-                    rev=None,
-                    refs=done.refs,
-                    error=None,
-                    effect=done.effect,
-                )
                 reply = Reply(result, 200)
             except Refused as refused:
+                if kept_like_any:
+                    return self._reject(project, command, digest, actor, refused)
                 reply = rejection(command.id, refused)
+            if kept_like_any:
+                return reply
             record = {**_stored(reply.result, reply.status), "actor": _who(actor)}
             kept = StoredCommand(
                 command.id, digest, reply.result.status, None, record, timestamp()

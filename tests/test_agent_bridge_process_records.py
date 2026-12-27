@@ -476,7 +476,9 @@ async def test_a_group_whose_members_started_after_the_record_was_written_is_lef
     await fake.process.wait()
     report = await registry.end_left_by_previous_service(grace=0.3)
     assert report.groups_ended == []
-    assert any("no member started before" in line for line in report.skipped)
+    assert any("no member started before" in line for line in report.skipped), (
+        report.skipped
+    )
     assert process_is_alive(member)
     # it may still be what was recorded, so the record stays (ADR 0005, point 4)
     assert report.records_removed == 0

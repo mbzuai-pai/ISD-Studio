@@ -35,6 +35,7 @@ from pydantic import SecretStr
 
 from isd_agent_bridge.errors import (
     AdapterError,
+    ConversationGoneError,
     UnknownApprovalError,
     UnknownSessionError,
 )
@@ -216,6 +217,7 @@ class FakeAdapter:
         self._signed_in = True
         self._login: str | None = None
         self._sign_in_error: str | None = None
+        self.account: list[str] = []  # the e-mail and IDs of who is signed in
         # what tests look at
         self.sent: list[PreparedTurn] = []
         self.replies: list[ApprovalReply] = []
@@ -309,7 +311,7 @@ class FakeAdapter:
         self, native_id: str, spec: SessionSpec, secrets: SessionSecrets
     ) -> SessionInfo:
         if native_id not in self._native:
-            raise AdapterError("the runtime no longer holds that session")
+            raise ConversationGoneError("the runtime no longer holds that session")
         return self._open(native_id, spec)
 
     async def fork(
@@ -322,6 +324,10 @@ class FakeAdapter:
         forked = f"native-{next(self._ids)}"
         self._native[forked] = spec.working_directory
         return self._open(forked, spec)
+
+    async def account_identifiers(self, session_id: str) -> list[str]:
+        self._session(session_id)
+        return list(self.account)
 
     async def native_sessions(self, working_directory: Path) -> list[Json]:
         return [
@@ -793,6 +799,15 @@ class FakeAdapter:
                 turn_id=turn_id,
                 item_id=item_id,
                 data={"command": detail.get("command", title), "cwd": cwd},
+            )
+        if kind == "file-change" and detail.get("changes"):
+            # and a change to a file
+            self._emit(
+                s,
+                "file.changed",
+                turn_id=turn_id,
+                item_id=item_id,
+                data={"changes": detail["changes"], "status": "inProgress"},
             )
         self._emit(
             s,

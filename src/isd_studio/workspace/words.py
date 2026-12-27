@@ -363,9 +363,14 @@ SENTENCES: Final[dict[str, str]] = {
     "began_again": "The permission settings have started again with the defaults. The old "
     "file is kept as {path}. Agent sessions from before cannot use Studio any more, and "
     "nothing that they were allowed is allowed now: start new ones.",
-    "session_before_start_again": "This session is from before the project's permission "
-    "settings were started again, so it cannot use Studio. Nothing was changed. Start a "
-    "new session.",
+    "session_before_start_again": "Studio cannot continue this session: the project's "
+    "permission settings were once started again, and nothing says any more what this "
+    "one was allowed. Start a new session; the old conversation stays readable. Nothing "
+    "was changed.",
+    "session_id_taken": "Another project has a session with this ID, so Studio did not "
+    "take it over. Nothing was changed.",
+    "conversation_taken": "Another session has this conversation, so Studio did not give "
+    "it to this one. Nothing was changed.",
     "settings_not_private": "Studio cannot keep its permission settings private in "
     "{data_folder}, so it does not use them. Check that the folder is on a local disk and "
     "that only your account can change it. Nothing was changed.",
@@ -461,6 +466,8 @@ SENTENCES: Final[dict[str, str]] = {
     "Nothing was changed.",
     "question_expired": "Studio was restarted before this was approved, so it was not done. "
     "Nothing was changed. Ask again if you still want it.",
+    "question_copied": "This was asked in the project that this folder is a copy of, so "
+    "it was not done here. Nothing was changed. Ask again if you still want it.",
     "question_void": "The session that asked has ended, or its turn was stopped, before "
     "this was approved, so it was not done. Nothing was changed. Ask again if you still "
     "want it.",
@@ -472,6 +479,30 @@ SENTENCES: Final[dict[str, str]] = {
     "viewer_unknown": "Studio has no viewer of that name. Nothing was changed.",
     "no_target": "This takes no reference. Nothing was changed.",
     "targets_between": "This takes from 1 to {cap} references. Nothing was changed.",
+    "selection_empty": "A selection names items or a shape. Nothing was changed.",
+    "selection_too_large": (
+        "A selection holds at most {items} items and {ranges} ranges. "
+        "Nothing was changed."
+    ),
+    "chain_too_long": (
+        "A chain's name has at most {cap} characters. Nothing was changed."
+    ),
+    "summary_unfit": (
+        "A summary is one line of at most {cap} characters that can all be seen. "
+        "Nothing was changed."
+    ),
+    "mark_lists_items": "A mark lists its items, without a shape. Nothing was changed.",
+    "marks_full": (
+        "Your other marks hold {count} items, and yours may hold {cap} in all. Replace "
+        "some of them with smaller ones, or ask the person to hide some. "
+        "Nothing was changed."
+    ),
+    "marks_full_shown": (
+        "The marks of this sender already hold {count} items, and the limit is {cap}; "
+        "hide one first. Nothing was changed."
+    ),
+    "not_a_mark": "Only a mark can be dismissed. Nothing was changed.",
+    "mark_not_there": "There is no such mark. Nothing was changed.",
     "tab_not_open": "No tab of that is open. Nothing was changed.",
     "tab_not_yours": "You have no tab of that to close. Nothing was changed.",
     "tabs_not_looked_at": "{count} tabs you opened have not been looked at; close one "

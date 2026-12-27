@@ -127,7 +127,11 @@ def _unsafe(reason: str) -> UnsafeLocation:
 
 @contextmanager
 def service_record(
-    port: int, secret: str, warnings: list[str] | None = None
+    port: int,
+    secret: str,
+    warnings: list[str] | None = None,
+    *,
+    run: str | None = None,
 ) -> Iterator[Path]:
     """Record a bound service for local clients until the block ends.
 
@@ -136,11 +140,14 @@ def service_record(
     nothing is written. There is no weaker fallback. Records of services that are no
     longer running, and temporary files left by a crash, are removed first. Concerns
     that do not prevent the record, such as a group-writable data folder, are logged
-    and appended to `warnings`.
+    and appended to `warnings`. A preview of the workspace also writes ``run``.
     """
     if not is_secret(secret):
         raise ValueError("A service secret has 64 lowercase hexadecimal characters.")
-    content = json.dumps({"port": port, "pid": os.getpid(), "secret": secret}).encode()
+    record: dict[str, int | str] = {"port": port, "pid": os.getpid(), "secret": secret}
+    if run is not None:
+        record["run"] = run
+    content = json.dumps(record).encode()
     name = f"service-{port}.json"
     folder = _WindowsFolder() if os.name == "nt" else _PosixFolder()
     for warning in folder.warnings:
@@ -527,6 +534,8 @@ class RecordedService:
     """None when the record could not be read."""
     workspace: int | None
     """The record's ``workspace`` field. None for version 1.0, which wrote none."""
+    run: str | None = None
+    """The record's ``run`` field, by which a service knows its own (``preview.RUN``)."""
 
 
 _HEALTH_ANSWER_LIMIT = (
@@ -611,7 +620,7 @@ def running_services(
         try:
             record = json.loads(_read_private_file(name))
             pid, generation = record["pid"], record.get("workspace")
-            secret = record["secret"]
+            secret, run = record["secret"], record.get("run")
             if (
                 type(pid) is not int
                 or (generation is not None and type(generation) is not int)
@@ -626,7 +635,8 @@ def running_services(
                 services.append(RecordedService(name, None, None))
             continue
         if answers(port, secret):
-            services.append(RecordedService(name, pid, generation))
+            run = run if isinstance(run, str) else None
+            services.append(RecordedService(name, pid, generation, run))
     return services
 
 

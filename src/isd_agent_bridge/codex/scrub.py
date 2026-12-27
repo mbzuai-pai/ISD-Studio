@@ -24,6 +24,21 @@ ACCOUNT_KEYS = frozenset(
 )
 
 
+def account_identifiers(answer: object) -> list[str]:
+    """The e-mail and the IDs that an ``account/read`` answer holds."""
+    found: list[str] = []
+    if isinstance(answer, dict):
+        for key, value in answer.items():
+            if key in ACCOUNT_KEYS and isinstance(value, str):
+                found.append(value)
+            else:
+                found.extend(account_identifiers(value))
+    elif isinstance(answer, list):
+        for item in answer:
+            found.extend(account_identifiers(item))
+    return found
+
+
 class Scrubber(Redactor):
     """Removes account fields, the session's secret values and what looks like a token
     from provider messages."""

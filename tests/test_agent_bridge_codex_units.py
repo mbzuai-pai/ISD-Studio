@@ -20,6 +20,7 @@ from isd_agent_bridge.codex import (
     parse_version,
     settings,
 )
+from isd_agent_bridge.codex.events import item_data
 from isd_agent_bridge.codex.scrub import Scrubber
 
 
@@ -357,3 +358,23 @@ def test_codexs_own_interrupt_grace_is_the_adapters_and_the_layers_default_is_a_
 
 def test_the_fake_codex_script_exists_where_the_tests_expect_it() -> None:
     assert FAKE_CODEX.is_file() and os.path.isabs(FAKE_CODEX)
+
+
+def test_a_change_that_moves_a_file_says_where_to() -> None:
+    update = {"type": "update", "move_path": "/work/b.txt"}
+    item = {
+        "type": "fileChange",
+        "id": "item-1",
+        "status": "inProgress",
+        "changes": [
+            {"path": "/work/a.txt", "kind": update, "diff": ""},
+            {"path": "/work/c.txt", "kind": {"type": "add"}, "diff": "+hi"},
+        ],
+    }
+    moved, added = item_data("item/started", item)["changes"]
+    assert (moved["path"], moved["kind"], moved["move_to"]) == (
+        "/work/a.txt",
+        "update",
+        "/work/b.txt",
+    )
+    assert "move_to" not in added

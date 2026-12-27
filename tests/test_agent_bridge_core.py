@@ -38,7 +38,9 @@ from isd_agent_bridge.fake import (
     default_capabilities,
 )
 from isd_agent_bridge.payloads import DELTA_KINDS, check_event
-from isd_workspace_protocol import ResourceRef
+from isd_workspace_protocol import Actor, ResourceRef
+
+PERSON = Actor(kind="person")
 
 
 def scenario(test: Any) -> Any:
@@ -147,6 +149,7 @@ async def test_the_core_numbers_every_event_without_a_gap_under_its_own_id(
     await core.reply(
         info.session_id,
         ApprovalReply(approval_id=request["approval_id"], option="allow-once"),
+        actor=PERSON,
     )
     await stream.until("turn.ended")
     await core.close(info.session_id)
@@ -226,6 +229,31 @@ async def test_it_numbers_from_above_what_it_has_given(
     await again.until("turn.ended")
     assert again.seen[0].seq == given + 1
     await core.close(info.session_id)
+
+
+@scenario
+async def test_a_conversation_that_is_another_s_is_resumed_as_a_fork_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, _, info, stream = await opened(tmp_path)
+    await core.send(info.session_id, message("go"))
+    await stream.until("turn.ended")
+    await core.close(info.session_id)
+    copy = await core.resume(
+        "fake",
+        info.native_id,
+        spec(tmp_path),
+        secrets(),
+        session_id="of-the-copy",
+        after_seq=0,
+        fork=True,
+    )
+    assert copy.session_id == "of-the-copy" and copy.native_id != info.native_id
+    other = Listening(core.events("of-the-copy"))
+    await core.send("of-the-copy", message("here", "m2"))
+    await other.until("turn.ended")
+    assert other.seen[0].seq == 1
+    await core.close("of-the-copy")
 
 
 @scenario
@@ -385,6 +413,7 @@ async def test_deny_and_stop_is_a_stop_by_the_person(
     await core.reply(
         info.session_id,
         ApprovalReply(approval_id=request["approval_id"], option="deny-and-stop"),
+        actor=PERSON,
     )
     ended = await stream.until("turn.ended")
     assert (ended.data["status"], ended.data["stopped_by"]) == ("interrupted", "person")
@@ -489,6 +518,7 @@ async def test_deny_and_stop_takes_a_message_that_is_on_its_way(
     await core.reply(
         info.session_id,
         ApprovalReply(approval_id=request["approval_id"], option="deny-and-stop"),
+        actor=PERSON,
     )
     await stream.until("turn.ended")
     release.set()
@@ -517,7 +547,7 @@ async def test_a_deny_and_stop_that_is_refused_stops_no_message_on_its_way(
     monkeypatch.setattr(fake, "reply", refuse)
     answer = ApprovalReply(approval_id=request["approval_id"], option="deny-and-stop")
     with pytest.raises(AdapterError):
-        await core.reply(info.session_id, answer)
+        await core.reply(info.session_id, answer, actor=PERSON)
     await reply(answer.model_copy(update={"option": "allow-once"}))
     await stream.until("turn.ended")
     release.set()
@@ -546,7 +576,7 @@ async def test_a_refused_deny_and_stop_does_not_take_back_a_stop_pressed_since(
 
     monkeypatch.setattr(fake, "reply", refuse)
     answer = ApprovalReply(approval_id=request["approval_id"], option="deny-and-stop")
-    replying = asyncio.create_task(core.reply(info.session_id, answer))
+    replying = asyncio.create_task(core.reply(info.session_id, answer, actor=PERSON))
     await asked.wait()
     sending = asyncio.create_task(core.send(info.session_id, message("and", "m2")))
     await reached.wait()
@@ -1142,6 +1172,7 @@ async def test_a_window_that_comes_back_at_any_event_ends_where_the_others_do(
     await core.reply(
         info.session_id,
         ApprovalReply(approval_id=request["approval_id"], option="allow-once"),
+        actor=PERSON,
     )
     await stream.until("turn.ended")
     fake.script(*UNFINISHED, GOES_ON, Hang())
@@ -1340,6 +1371,7 @@ async def test_a_codex_turn_comes_through_the_core(
         await core.reply(
             info.session_id,
             ApprovalReply(approval_id=request["approval_id"], option="allow-once"),
+            actor=PERSON,
         )
         ended = await stream.until("turn.ended")
         assert (ended.turn_id, ended.data["status"]) == (turn_id, "completed")

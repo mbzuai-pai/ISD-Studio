@@ -5,6 +5,7 @@ version is the revision that changed them last.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -432,6 +433,48 @@ def test_a_denial_is_kept_and_a_retry_asks_nobody(
     assert again.result.replayed and error(again) == ("denied", 403)
     assert len(gate.asked) == 1 and count(project) == before
     assert run(commands, project, command(project), AGENT).status == 200
+
+
+@pytest.mark.parametrize("without_project_json", [False, True])
+def test_a_copy_has_no_question_waiting_and_follows_nobody(
+    projects: Projects,
+    project: Project,
+    commands: Commands,
+    gate: Gate,
+    tmp_path: Path,
+    without_project_json: bool,
+) -> None:
+    """The questions and the person's Follow were about sessions of the original."""
+    gate.answer = Asked("changes_person_label")
+    asked = command(project)
+    assert run(commands, project, asked, AGENT).status == 202
+    follow = {
+        "follow_agent": "s1",
+        "follow_paused": True,
+        "focus_by": {"kind": "agent", "session": "s1"},
+        "follow_tab": {"uri": f"isd://{project.uuid}/dataset/1"},
+    }
+    with project.store.change_state() as change:
+        for key, value in follow.items():
+            change.put(key, value)
+    projects.close()
+    shutil.copytree(project.folder, tmp_path / "a copy")
+    if without_project_json:
+        (tmp_path / "a copy" / ".isd" / "project.json").unlink()
+
+    copy = projects.open(tmp_path / "a copy")
+    decided = copy.store.command(asked.id)
+    assert decided is not None and decided.status == "rejected"
+    reply = run(commands, copy, asked, AGENT)
+    assert error(reply) == ("expired", 202) and reply.result.replayed
+    assert reply.result.error is not None
+    assert reply.result.error.message == say("question_copied")
+    assert not follow.keys() & copy.store.snapshot().state.keys()
+
+    original = projects.open(project.folder)
+    waiting = original.store.command(asked.id)
+    assert waiting is not None and waiting.status == "pending_approval"
+    assert original.store.snapshot().state == follow
 
 
 def test_a_question_that_nobody_can_answer_is_a_denial_that_says_what_would_allow_it(

@@ -34,10 +34,11 @@ from typing import Any, Literal
 from isd_agent_bridge.codex import events as mapping
 from isd_agent_bridge.codex import settings
 from isd_agent_bridge.codex.rpc import REQUEST_TIMEOUT, AppServer, RpcClosed, RpcError
-from isd_agent_bridge.codex.scrub import Scrubber
+from isd_agent_bridge.codex.scrub import Scrubber, account_identifiers
 from isd_agent_bridge.codex.unused import UnusedThreads
 from isd_agent_bridge.errors import (
     AdapterError,
+    ConversationGoneError,
     UnknownApprovalError,
 )
 from isd_agent_bridge.host import BridgeHost
@@ -152,6 +153,8 @@ class _Item:
     completed: bool = False
     approvals: set[str] = field(default_factory=set)  # pending requests to run it
     refused: bool = False  # the bridge answered decline or cancel: it will not run
+    # of an MCP tool's call: the server, the tool and its arguments
+    call: tuple[Any, Any, Any] | None = None
 
     @property
     def open_command(self) -> bool:
@@ -525,7 +528,11 @@ class CodexSession:
             await self._keep_mark(mode, again, ephemeral=bool(thread.get("ephemeral")))
         except (RpcError, RpcClosed, TimeoutError) as error:
             await self._abandon(link)
-            raise AdapterError(self.scrub.text(_reason(error, mode))) from error
+            gone = (
+                mode == "resume" and isinstance(error, RpcError) and _no_record(error)
+            )
+            failed = ConversationGoneError if gone else AdapterError
+            raise failed(self.scrub.text(_reason(error, mode))) from error
         except BaseException:
             await self._abandon(link)
             raise
@@ -862,6 +869,20 @@ class CodexSession:
             await self._end_process(link)  # a change of preset or network
         await self._launch("resume", self.native_id)
 
+    async def account_identifiers(self) -> list[str]:
+        """Who Codex says is signed in, for the session's log to leave out. The values
+        go nowhere else, and neither does what Codex says where it fails (ADR 0016)."""
+        link = self._link
+        if link is None:
+            raise AdapterError("the Codex process has ended")
+        try:
+            answer = await self._server(link).request(
+                "account/read", {"refreshToken": False}
+            )
+        except (RpcError, RpcClosed, TimeoutError):
+            raise AdapterError("Codex did not say who is signed in") from None
+        return account_identifiers(answer)
+
     def _server(self, link: _Link) -> AppServer:
         if link.server is None or link.ended:
             raise AdapterError("the Codex process has ended")
@@ -1057,6 +1078,12 @@ class CodexSession:
                 link.finished.append((done.since, asyncio.get_running_loop().time()))
         if method == "item/started" and item_id and tracked is None:
             tracked = self.items[item_id] = _Item(item_id, type_, turn_id)
+            if type_ == "mcpToolCall":
+                tracked.call = (
+                    item.get("server"),
+                    item.get("tool"),
+                    item.get("arguments"),
+                )
             if type_ == "commandExecution":
                 self._open_commands[item_id] = _OpenCommand(
                     tracked,
@@ -1261,6 +1288,27 @@ class CodexSession:
 
     # ---- approvals --------------------------------------------------------------
 
+    def _tool_asked(self, turn_id: str | None, params: Json) -> str | None:
+        """The tool that a tool's approval is about. Codex 0.160.1 names it only in its
+        sentence to the person; the call that it has reported and not completed says it,
+        where one tool alone fits the server and the arguments."""
+        meta = params.get("_meta")
+        if not isinstance(meta, dict):
+            return None
+        if meta.get("codex_approval_kind") != "mcp_tool_call":
+            return None  # a server's own request, which names no tool
+        asked = params.get("serverName"), meta.get("tool_params")
+        tools = {
+            item.call[1]
+            for item in self.items.values()
+            if item.call is not None
+            and not item.completed
+            and item.turn_id == turn_id
+            and (item.call[0], item.call[2]) == asked
+        }
+        tool = tools.pop() if len(tools) == 1 else None
+        return tool if isinstance(tool, str) else None
+
     def _on_request(self, link: _Link, message: Json) -> None:
         if not self._live(link):
             return
@@ -1277,6 +1325,9 @@ class CodexSession:
         turn_id = _turn_of(params) or self.turn_id
         item_id = _item_of(params)
         item = self.items.get(item_id or "")
+        detail = _detail(kind, params, item)
+        if kind == "mcp-elicitation" and (tool := self._tool_asked(turn_id, params)):
+            detail["tool"] = tool
         request = ApprovalRequest(
             approval_id=f"codex-approval-{uuid.uuid4().hex[:12]}",
             session_id=self.session_id,
@@ -1285,7 +1336,7 @@ class CodexSession:
             kind=kind,
             # cleaned before it is shortened: no search finds a part of a value
             title=_title(kind, self.scrub(params), item),
-            detail=self.scrub(_detail(kind, params, item)),
+            detail=self.scrub(detail),
             options=_options(kind, params),
             raw=self.scrub({"method": method, "params": params}),
         )
@@ -2131,7 +2182,8 @@ def _network(params: Json) -> Json | None:
     context = params.get("networkApprovalContext")
     if not isinstance(context, dict):
         return None
-    return {"host": str(context.get("host")), "protocol": context.get("protocol")}
+    host = str(context.get("host") or "")  # empty, not "None", where it names none
+    return {"host": host, "protocol": context.get("protocol")}
 
 
 def _title(kind: ApprovalKind, params: Json, item: "_Item | None") -> str:
@@ -2179,7 +2231,7 @@ def _asks_to_start(request: ApprovalRequest) -> bool:
 def _detail(kind: ApprovalKind, params: Json, item: "_Item | None") -> Json:
     if kind == "command":
         network = _network(params)
-        return {
+        detail = {
             "about": _about(params, item),
             "command": params.get("command"),
             "cwd": params.get("cwd"),
@@ -2187,6 +2239,14 @@ def _detail(kind: ApprovalKind, params: Json, item: "_Item | None") -> Json:
             "actions": params.get("commandActions"),
             "network": network,
         }
+        # what else the command is to have, and where it is to run, where it is said
+        for name, field_name in (
+            ("permissions", "additionalPermissions"),
+            ("environment", "environmentId"),
+        ):
+            if params.get(field_name) is not None:
+                detail[name] = params[field_name]
+        return detail
     if kind == "file-change":
         return {"reason": params.get("reason"), "grant_root": params.get("grantRoot")}
     if kind == "permissions":
@@ -2259,10 +2319,9 @@ def _result(kind: ApprovalKind, params: Json, reply: ApprovalReply) -> Json:
         granted = asked if reply.granted is None else reply.granted
         if not _subset(granted, asked):
             raise AdapterError("the grant is wider than what Codex asked for")
-        # Codex is always answered with one grant for the turn. "Allow for this session"
-        # is the bridge's to keep and to apply (ADR 0002, section 8): the next request
-        # for the same thing is answered by the bridge, which Codex then sees as a new
-        # single grant, so that the person's choice is not Codex's to remember.
+        # Codex is always answered with one grant for the turn: it keeps no choice of the
+        # person's (ADR 0002, section 8), and Studio offers none for permissions
+        # (ADR 0017).
         return {"permissions": granted, "scope": "turn"}
     if kind == "mcp-elicitation":
         if option == "allow-once":

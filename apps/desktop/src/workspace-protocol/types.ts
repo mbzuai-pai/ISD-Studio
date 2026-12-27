@@ -253,6 +253,14 @@ export type ListedRecord = {
 	split: string | null;
 };
 
+/** A frozen selection without its items, which `resource` gives. */
+export type ListedSelection = {
+	kind: "selection";
+	ref: ResourceRef;
+	source: ResourceRef;
+	summary: string;
+};
+
 /** `GET /workspace/projects/{project}/resources`: one page of a list. */
 export type Listing = {
 	lineage: string;
@@ -260,7 +268,7 @@ export type Listing = {
 	/** How many the whole list holds, on this and other pages. */
 	total: number;
 	/** Records in the order of their dataset, others in the order they were made. */
-	items: (ListedDataset | ListedRecord | ListedExperiment | ListedArtifact)[];
+	items: (ListedDataset | ListedRecord | ListedExperiment | ListedArtifact | ListedSelection)[];
 	/** Send it as `after` for the next page; null on the last. */
 	next: number | null;
 };
@@ -272,6 +280,19 @@ export type Mark = {
 	items: ResourceRef[];
 	summary: string;
 	actor: Actor;
+};
+
+/** A mark, standing or not: a mark does not change. */
+export type MarkInfo = {
+	kind: "mark";
+	source: ResourceRef;
+	items: ResourceRef[];
+	summary: string;
+	actor: Actor;
+	/** The person hid it. */
+	dismissed: boolean;
+	/** A later mark of its sender on the same resource took its place. */
+	replaced: boolean;
 };
 
 /** A resource open in the workspace. */
@@ -361,7 +382,23 @@ export type Resource = {
 	/** Of the reference that was asked. What follows is the latest, whatever it says. */
 	state: "current" | "stale" | "gone" | "missing" | "unresolved";
 	label: Label | null;
-	info: DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo;
+	info: DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo | MarkInfo | SelectionInfo;
+	/**
+	 * The marks on the resource, or on the one the part is in, in the order they were
+	 * made: those that stand, and those that the person hid.
+	 */
+	marks?: ResourceMark[];
+};
+
+/** A mark as it is listed with the resource it is on. */
+export type ResourceMark = {
+	id: string;
+	source: ResourceRef;
+	items: ResourceRef[];
+	summary: string;
+	actor: Actor;
+	/** The person hid it, and can show it again. */
+	dismissed: boolean;
 };
 
 /**
@@ -408,7 +445,7 @@ export type Result = {
 	 * any other command, and for the `workspace.focus` of a session that may not see the
 	 * person's view, which is not told whether it was shown (ADR 0012, point 5).
 	 */
-	effect?: "opened" | "closed" | "shown" | "asked" | "highlighted" | "set" | (string & Record<never, never>) | null;
+	effect?: "opened" | "closed" | "shown" | "asked" | "highlighted" | "set" | "selected" | "marked" | "frozen" | (string & Record<never, never>) | null;
 };
 
 /**
@@ -436,6 +473,15 @@ export type Revision = {
 	 * interface may say "probably the agent", never that it was.
 	 */
 	observed_actor?: Actor | null;
+};
+
+/** The person's selection, or a frozen one. */
+export type SelectionInfo = {
+	kind: "selection";
+	source: ResourceRef;
+	items: ResourceRef[];
+	shape: SelectionShape | null;
+	summary: string;
 };
 
 /**
@@ -565,6 +611,13 @@ export type WorkspaceState = {
 	follow_agent: string | null;
 	/** Set by the desktop while keyboard focus is in the canvas. */
 	follow_paused: boolean;
+	/**
+	 * Follow's tab: one of the person's, named as that tab's `ref` is, which a followed
+	 * request gave them and which they have done nothing with. The next followed request that
+	 * needs a tab takes its place. Sent to the person and `local` only: a session that may
+	 * see the person's view sees it as their tab.
+	 */
+	follow_tab?: ResourceRef | null;
 	/** The person's; the only current selection. */
 	selection: WorkspaceSelection | null;
 	/**

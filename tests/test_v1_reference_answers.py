@@ -7,10 +7,16 @@ RiboLoop is stood in for by ``examples/provider_double.py`` and probe fitting by
 the one recorded from ``main`` in ``fixtures/v1/answers.json``. Version 2's MCP tools
 have to give the same answers.
 
-    python tests/test_v1_reference_answers.py --write
+The preview of the workspace service (``isd_studio.preview``) answers the same routes
+from project folders, and is compared with the same answers but for the values that
+``fixtures/v1/answers-preview.json`` lists: where each is, what version 1.0 answers there
+and what the preview answers.
 
-writes the file again from the source tree it runs on. Do that only for a change to
-version 1 that is meant, and read the difference.
+    python tests/test_v1_reference_answers.py --write
+    python tests/test_v1_reference_answers.py --write-preview
+
+write one file or the other again from the source tree they run on. Do that only for a
+change to version 1 that is meant, and read the difference.
 
 A long list of numbers is recorded as its size, its first values and its sums, one of
 them weighted by place so that a change of order shows. Numbers are compared to nine
@@ -23,19 +29,24 @@ import csv
 import importlib
 import json
 import math
+import os
 import re
 import shlex
+import sqlite3
 import sys
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from isd_studio import preview
 from isd_studio.client import StudioClient
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).parent / "fixtures" / "v1" / "answers.json"
+PREVIEW_FIXTURE = FIXTURE.with_name("answers-preview.json")
 DOUBLE = Path(__file__).with_name("v1_probe_double.py")
 SAE = "RiboLoop-SAE-10M16X-Final"
 
@@ -292,30 +303,96 @@ def differences(before: Any, now: Any, where: str = "") -> list[str]:
     return [] if before == now else [f"{where}: {before!r} became {now!r}"]
 
 
-def test_the_reference_examples_are_answered_as_on_main(
-    private_data_directory: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(private_data_directory))
-    before = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    now = run_examples(private_data_directory, tmp_path)
-    assert [e["request"] for e in now] == [e["request"] for e in before]
-    found = [
+def revisions(project: Path) -> list[tuple[str, str]]:
+    """The operation of each revision of a project folder, and who made it."""
+    with closing(sqlite3.connect(project / ".isd" / "studio.sqlite3")) as db:
+        rows = db.execute("SELECT op, actor FROM revisions ORDER BY rowid")
+        return [(op, json.loads(actor)["kind"]) for op, actor in rows]
+
+
+def apart(before: list[dict[str, Any]], now: list[dict[str, Any]]) -> list[str]:
+    """Where two runs' exchanges differ."""
+    assert len(now) == len(before)
+    return [
         line
         for old, new in zip(before, now, strict=True)
         for line in differences(old, new, old["request"])
     ]
+
+
+def changed(before: Any, now: Any, at: tuple[str | int, ...] = ()) -> list[Any]:
+    """The values that differ between two recorded answers, each with the way to it."""
+    if not differences(before, now):
+        return []
+    if isinstance(before, dict) and isinstance(now, dict) and list(before) == list(now):
+        return [c for k in before for c in changed(before[k], now[k], (*at, k))]
+    if isinstance(before, list) and isinstance(now, list) and len(before) == len(now):
+        pairs = enumerate(zip(before, now, strict=True))
+        return [c for i, (a, b) in pairs for c in changed(a, b, (*at, i))]
+    return [{"at": list(at), "was": before, "is": now}]
+
+
+def expected(previewing: bool) -> list[dict[str, Any]]:
+    """The recorded answers of one of the service's two ways."""
+    answers: list[dict[str, Any]] = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    if previewing:
+        for change in json.loads(PREVIEW_FIXTURE.read_text(encoding="utf-8")):
+            *way, last = change["at"]
+            node: Any = answers
+            for step in way:
+                node = node[step]
+            assert node[last] == change["was"] != change["is"], change["at"]
+            node[last] = change["is"]
+    return answers
+
+
+@pytest.mark.parametrize(
+    "previewing", [False, True], ids=["version 1.0", "workspace preview"]
+)
+def test_the_reference_examples_are_answered_as_on_main(
+    previewing: bool,
+    private_data_directory: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(private_data_directory))
+    monkeypatch.delenv(preview.VARIABLE, raising=False)
+    if previewing:
+        monkeypatch.setenv(preview.VARIABLE, "1")
+    found = apart(expected(previewing), run_examples(private_data_directory, tmp_path))
     assert not found, "\n".join(found[:30])
+    made = list(Path(os.environ["ISD_STUDIO_PROJECTS_DIR"]).iterdir())
+    assert bool(made) is previewing  # the run used the store that it was to use
+    if previewing:  # what a job wrote is recorded as Studio's own, a client's as its
+        written = {each for folder in made for each in revisions(folder)}
+        assert written == {
+            ("projects.create", "local"),
+            ("datasets.import", "local"),
+            ("jobs.finish", "studio"),  # every experiment here is a job's
+        }
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] != ["--write"]:
+    if sys.argv[1:] not in (["--write"], ["--write-preview"]):
         sys.exit(__doc__)
+    previewing = sys.argv[1] == "--write-preview"
     with tempfile.TemporaryDirectory(prefix="isd-v1-") as temporary:
         data, work = Path(temporary) / "data", Path(temporary) / "work"
         data.mkdir()
         work.mkdir()
+        os.environ.pop(preview.VARIABLE, None)
+        if previewing:
+            (Path(temporary) / "projects").mkdir()
+            os.environ["ISD_STUDIO_PROJECTS_DIR"] = str(Path(temporary) / "projects")
+            os.environ[preview.VARIABLE] = "1"
         exchanges = run_examples(data, work)
-    FIXTURE.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(exchanges, indent=1, ensure_ascii=False) + "\n"
-    FIXTURE.write_text(text, encoding="utf-8", newline="\n")
-    print(f"wrote {len(exchanges)} exchanges")
+    target: Path = FIXTURE
+    written: object = exchanges
+    if previewing:
+        target, kept = PREVIEW_FIXTURE, expected(False)
+        assert len(exchanges) == len(kept)
+        written = changed(kept, exchanges)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(written, indent=1, ensure_ascii=False) + "\n"
+    target.write_text(text, encoding="utf-8", newline="\n")
+    print(f"wrote {target.name}")

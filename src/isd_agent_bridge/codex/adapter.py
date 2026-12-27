@@ -552,6 +552,9 @@ class CodexAdapter:
     async def send(self, session_id: str, turn: PreparedTurn) -> str:
         return await self._session(session_id).send(turn)
 
+    async def account_identifiers(self, session_id: str) -> list[str]:
+        return await self._session(session_id).account_identifiers()
+
     async def interrupt(self, session_id: str) -> None:
         await self._session(session_id).interrupt()
 

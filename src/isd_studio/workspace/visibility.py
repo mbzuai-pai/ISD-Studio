@@ -5,7 +5,8 @@ The person, ``local`` and the service see all of it but the hidden entries, whic
 to their opener alone. An agent session sees the tabs it opened itself and the marks; and
 with the ``workspace.view`` grant the person's focus, selection and tabs, which are those
 the person has an entry for. Without the grant it is also not told which of its own tabs the
-person has looked at, nor anything of Follow (ADR 0012, point 5). Every answer that gives a
+person has looked at, nor anything of Follow (ADR 0012, point 5). No session is told which of the
+person's tabs is Follow's. Every answer that gives a
 client the state passes it through :func:`visible`.
 """
 
@@ -15,7 +16,8 @@ from isd_workspace_protocol.state import Actor, OpenTab, WorkspaceState
 
 __all__ = ["visible", "workspace_state"]
 
-_SEE_ALL = frozenset({"person", "local", "studio"})
+SEE_ALL = frozenset({"person", "local", "studio"})
+"""Who sees the person's view without a grant."""
 
 
 def workspace_state(
@@ -29,6 +31,7 @@ def workspace_state(
         "open": [],
         "follow_agent": None,
         "follow_paused": False,
+        "follow_tab": None,
         "selection": None,
         "marks": [],
     }
@@ -39,7 +42,7 @@ def workspace_state(
 def visible(state: WorkspaceState, actor: Actor, sees_view: bool) -> WorkspaceState:
     """``state`` as ``actor`` may see it; ``sees_view``: whether an agent session holds
     ``workspace.view`` now. An actor of a kind that is not known sees what a session does."""
-    if actor.kind in _SEE_ALL:
+    if actor.kind in SEE_ALL:
         return state.model_copy(
             update={"open": [t for t in state.open if not t.hidden]}
         )
@@ -49,7 +52,7 @@ def visible(state: WorkspaceState, actor: Actor, sees_view: bool) -> WorkspaceSt
         if _opened_by(tab, actor) or (sees_view and _is_the_persons(tab))
     ]
     if sees_view:
-        return state.model_copy(update={"open": tabs})
+        return state.model_copy(update={"open": tabs, "follow_tab": None})
     held_back: dict[str, Any] = {
         "open": [tab.model_copy(update={"visited": None}) for tab in tabs],
         "focus": None,
@@ -57,6 +60,7 @@ def visible(state: WorkspaceState, actor: Actor, sees_view: bool) -> WorkspaceSt
         "selection": None,
         "follow_agent": None,
         "follow_paused": False,
+        "follow_tab": None,
     }
     return state.model_copy(update=held_back)
 

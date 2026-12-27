@@ -95,18 +95,54 @@ class References(Protocol):
     async def freeze_selection(self, project: ResourceRef) -> ResourceRef: ...
 
 
+class LogStamp(NamedTuple):
+    """What shows that a file is not as it was left, without reading it."""
+
+    device: int
+    inode: int
+    size: int
+    modified_ns: int
+    changed_ns: int
+
+
+class RunLog(Protocol):
+    """The event log of one run, ``.isd/runs/<run id>/events.jsonl`` (section 11),
+    reached under the service's checks: the project is still this service's, the folder
+    at its path is still the project's, and nothing on the way is a link. Every method
+    blocks, is called in a thread and by one task at a time, and raises where it may not
+    or cannot."""
+
+    def read(self) -> bytes | None:
+        """What the file holds, or None where there is none."""
+        ...
+
+    def stamp(self) -> LogStamp | None: ...
+    def append(self, data: bytes) -> LogStamp:
+        """Add ``data`` at the end, the file made if there is none, and have it on the
+        disk before returning."""
+        ...
+
+    def mark_altered(self) -> None:
+        """Say in the run's record that its log was changed by someone else."""
+        ...
+
+
 class RunRecords(Protocol):
     """ADR 0002, section 1: "run records and access to `studio.sqlite3`".
 
     Every agent session is a run of kind ``session`` (section 11). ``start`` makes the
-    run and returns its ID, which ``SessionInfo.run_id`` carries; ``finish`` closes it.
+    run and returns its ID, which ``SessionInfo.run_id`` carries; ``finish`` says that
+    the session has closed and ``reopen`` that it is open again. Who started a run also
+    finishes it where the session then fails to open. ``events`` is the run's event log.
     ``database`` opens the project's ``.isd/studio.sqlite3``, which holds the session
     index, the table ``agent_sessions``: a connection set up as the service's own, and
     the bridge reads and writes only ``agent_sessions``.
     """
 
     async def start(self, project: ResourceRef, session_id: str) -> str: ...
-    async def finish(self, run_id: str) -> None: ...
+    async def finish(self, project: ResourceRef, run_id: str) -> None: ...
+    async def reopen(self, project: ResourceRef, run_id: str) -> None: ...
+    def events(self, project: ResourceRef, run_id: str) -> RunLog: ...
     def database(
         self, project: ResourceRef
     ) -> AbstractContextManager[sqlite3.Connection]: ...

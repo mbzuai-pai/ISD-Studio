@@ -1,6 +1,7 @@
 """Discovery, sign-in, models, and what a Codex session sends the runtime (ADR 0002, sections 4 to 7)."""
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -24,13 +25,16 @@ from agent_bridge_process_support import (
 
 from isd_agent_bridge import (
     AdapterError,
+    ConversationGoneError,
     ExecutionPolicy,
     McpServer,
     PreparedTurn,
+    UserTurn,
 )
 from isd_agent_bridge.codex import CodexAdapter, discovery
 from isd_agent_bridge.codex import adapter as adapter_module
 from isd_agent_bridge.codex import session as session_module
+from isd_agent_bridge.core import Core
 
 
 def studio_server() -> McpServer:
@@ -494,6 +498,16 @@ async def test_the_sessions_temporary_folder_is_removed_when_it_closes(
 
 
 @scenario
+async def test_who_is_signed_in_is_asked_of_the_session_s_codex(
+    tmp_path: Path,
+) -> None:
+    _, adapter, info, _ = await opened(tmp_path)
+    identifiers = await adapter.account_identifiers(info.session_id)
+    assert identifiers == ["user@example.invalid", "acct-0000000000000"]
+    await adapter.close(info.session_id)
+
+
+@scenario
 async def test_a_status_read_is_not_ended_under_it_when_the_sign_in_completes(
     tmp_path: Path,
 ) -> None:
@@ -612,7 +626,7 @@ async def test_a_thread_the_runtime_holds_no_record_of_and_this_service_never_ma
     fake = FakeCodex(tmp_path)
     gone = "00000000-0000-4000-8000-000000000000"
     try:
-        with pytest.raises(AdapterError, match="no longer holds"):
+        with pytest.raises(ConversationGoneError, match="no longer holds"):
             await fake.adapter.resume(gone, spec(tmp_path), secrets())
         (resume,) = fake.received("thread/resume")
         assert resume["threadId"] == gone
@@ -637,6 +651,49 @@ async def test_native_sessions_are_the_threads_of_the_project_folder(
         assert await adapter.native_sessions(tmp_path / "elsewhere") == []
     finally:
         await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_copy_s_session_forks_the_original_s_thread_and_leaves_it(
+    tmp_path: Path,
+) -> None:
+    """What a resume in a copied project does (ADR 0014), against the stand-in."""
+    original, copy = tmp_path / "original", tmp_path / "copy"
+    original.mkdir()
+    copy.mkdir()
+    fake = FakeCodex(tmp_path)
+    core = Core({"codex": fake.adapter})
+    info = await core.start("codex", spec(original), secrets())
+    stream = Stream(core, info.session_id)  # type: ignore[arg-type]  # read alike
+    try:
+        fake.next_turn_says("one")
+        await core.send(info.session_id, UserTurn(message_id="m1", text="a"))
+        await stream.whole_turn()  # a thread with no turn has no record to fork
+        await core.close(info.session_id)
+        store = fake.state / "threads.json"
+        before = json.loads(store.read_text())[info.native_id]
+        forked = await core.resume(
+            "codex",
+            info.native_id,
+            spec(copy),
+            secrets(),
+            session_id="of-the-copy",
+            after_seq=0,
+            fork=True,
+        )
+        assert forked.native_id != info.native_id
+        (asked,) = fake.received("thread/fork")
+        assert (asked["threadId"], asked["cwd"]) == (info.native_id, str(copy))
+        assert not fake.received("thread/resume")
+        other = Stream(core, forked.session_id)  # type: ignore[arg-type]
+        fake.next_turn_says("two")
+        await core.send(forked.session_id, UserTurn(message_id="m2", text="b"))
+        await other.whole_turn()
+        await core.close(forked.session_id)
+        assert json.loads(store.read_text())[info.native_id] == before
+        assert fake.received("turn/start")[-1]["threadId"] == forked.native_id
+    finally:
         cleanup(fake)
 
 
