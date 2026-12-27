@@ -97,6 +97,12 @@ SENTENCES: Final[dict[str, str]] = {
     "unreadable_now": "Studio could not read the database of '{name}', so it has stopped "
     "writing to it. Close the project and open it again.",
     "closed": "'{name}' is closed. Open it again.",
+    "folder_not_answering": "The folder of this project does not answer: {folder}. Its drive "
+    "may be slow or disconnected. Nothing was done; try again once the folder answers.",
+    "project_busy_now": "The project in {folder} is busy. Nothing was done; try again in a "
+    "moment.",
+    "preview_own_data": "{folder} is in the account's own data or projects folder, or holds "
+    "one. The preview opens nobody's own data. Nothing was changed.",
     "registry_busy": "Another program is using version 1.0's data, where Studio keeps its "
     "list of projects. Close that program, then try again.",
     "project_busy": "Project {project_id} was not opened: another program is using version "

@@ -506,6 +506,13 @@ def test_a_wait_goes_on_when_the_owner_opens_the_project_anew(
         until(lambda: at.waiting == 1)
         time.sleep(0.2)
         os.replace(tmp_path / "copy", database)
+        reopen = Projects._open
+
+        def slowly(self: Projects, *args: Any, **kwargs: Any) -> Project:
+            time.sleep(0.5)  # the old store is closed, and the new one not yet held
+            return reopen(self, *args, **kwargs)
+
+        monkeypatch.setattr(Projects, "_open", slowly)
         anew = projects.get(lab.project_id)  # finds the file replaced
         assert anew is not opened and anew.owner and opened.store.closed
         time.sleep(0.2)

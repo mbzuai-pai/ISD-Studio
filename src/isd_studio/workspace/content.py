@@ -117,9 +117,10 @@ class Content:
         """Checkpoint every open project and release its lock."""
         self.projects.close()
 
-    def shutdown(self) -> None:
-        """:meth:`close`, for good: no project is opened afterwards."""
-        self.projects.shutdown()
+    def shutdown(self, until: float | None = None) -> None:
+        """:meth:`close`, for good: no project is opened afterwards. ``until`` is as in
+        :meth:`~isd_studio.workspace.projects.Projects.shutdown`."""
+        self.projects.shutdown(until)
 
     # Opening -------------------------------------------------------------------------
 
