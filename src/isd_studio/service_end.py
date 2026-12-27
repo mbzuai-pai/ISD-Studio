@@ -2,7 +2,7 @@
 
 The desktop asks for the end by closing the service's input, anyone else by a signal.
 The server then stops and the running work with it. From that moment the process has
-LIMIT seconds, whatever hangs, and then at most LAST_LINE to say why it ends. A second
+LIMIT seconds, whatever hangs, and then about LAST_LINE to say why it ends. A second
 signal ends it at once. Before the process is ended in either of these two ways, the
 programs that its jobs and predictions are running are killed.
 """
@@ -23,8 +23,8 @@ import uvicorn
 # The desktop shell kills its service 10 seconds after closing its input, and a service
 # killed that way leaves the programs it started running: it ends itself before that.
 LIMIT = 8.0
-# How long the end then waits for its last line to be written. A busy machine can start
-# the thread that writes it late, and a pipe that nobody reads never takes it.
+# How long the end then waits for its last line to be written. On a busy machine the
+# thread that writes it can be late, and a pipe that nobody reads never takes it.
 LAST_LINE = 1.0
 # A launcher can pass on a Ctrl+C that the terminal also sent here, as the one-file
 # program of the package does: signals this close together are one.

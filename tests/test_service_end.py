@@ -395,7 +395,7 @@ def test_a_clean_up_that_hangs_does_not_keep_the_service_up(
 def test_a_slow_machine_does_not_lose_what_is_said_at_the_limit(
     tmp_path: Path, launch_secret: str
 ) -> None:
-    """It is written by a thread that a busy machine may start late."""
+    """The thread that writes it can be late."""
     code = (
         stand_ins(tmp_path)
         + hang(tmp_path, "runtime.riboloop.stop_predictions")
