@@ -13,7 +13,8 @@
 // be given, until the person changes the size of the panel or answers.
 //
 // What it follows. It shows the newest words while the person is at the end. Scrolling up stops that, and so does focus that the
-// person puts on a line; focus that Studio puts there does not. Then the button "Latest" says how much is new.
+// person puts on a line, and marking words in the turns; focus that Studio puts there does not. Then the button "Latest" says how
+// much is new.
 //
 // What stays where it is. While it does not follow, the first row in view keeps its place when something above it opens, folds
 // or grows.
@@ -23,11 +24,13 @@ import {
 	type ReactNode,
 	useCallback,
 	useEffect,
+	useEffectEvent,
 	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
 import { growingButton } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { movedByKey } from "../navigation-key";
 import { AIR, FOOT_ROW, PanelFit, tellHeights } from "./panelFit";
@@ -51,6 +54,8 @@ const WAYS = [
 ] as const;
 /** So near to the end counts as the end. */
 const AT_END = 24;
+/** For so long (ms) a scroll can be on its way to where the end was when it set out. */
+const ON_ITS_WAY = 500;
 /** What is brought into sight stands this far from the edges of the turns, where they fade. */
 const CLEAR = 22;
 /** Three lines of what the agent says, with the room above and below them. */
@@ -170,6 +175,8 @@ export function Conversation({
 	const following = useRef(true);
 	/** The person put focus on a line of the turns: it stays in view. */
 	const held = useRef(false);
+	/** Words in the turns are marked: what is marked is read or about to be copied, and stays where it is. */
+	const marked = useRef(false);
 	const pressed = useRef(false);
 	/** "Latest": while it has focus it stays, and nothing scrolls. */
 	const latestButton = useRef<HTMLButtonElement>(null);
@@ -190,6 +197,8 @@ export function Conversation({
 	const end = useRef<number | null>(null);
 	/** Where a scroll of the person's has got to that is still close to the end. */
 	const leaving = useRef<number | null>(null);
+	/** Where the end is, and where it was a moment ago, with when it left there. */
+	const ends = useRef({ at: 0, were: [] as { at: number; left: number }[] });
 	const [behind, setBehind] = useState<{ since: number } | null>(null);
 	const latest = useRef(count);
 	latest.current = count;
@@ -205,6 +214,24 @@ export function Conversation({
 		const el = scroller();
 		return el ? el.scrollHeight - el.clientHeight : 0;
 	}, [scroller]);
+	/**
+	 * The person has gone to the end, by a scroll of this far. While the agent writes, that arrives where the end was when it set
+	 * out: taken for a place above the end, it would leave them there, and they would have to scroll once for every line.
+	 */
+	const reachesEnd = useCallback(
+		(by: number) => {
+			const top = scroller()?.scrollTop ?? 0;
+			const now = performance.now();
+			const at = newest();
+			const were = ends.current.were.filter(
+				({ left }) => now - left < ON_ITS_WAY,
+			);
+			if (at !== ends.current.at) were.push({ at: ends.current.at, left: now });
+			ends.current = { at, were };
+			return by >= 1 && were.some((end) => Math.abs(end.at - top) < 1);
+		},
+		[scroller, newest],
+	);
 	const follow = useCallback(() => {
 		const el = scroller();
 		if (!el || !following.current) return;
@@ -248,16 +275,22 @@ export function Conversation({
 			const now = el.scrollTop;
 			const isOwn = own.current !== null && Math.abs(now - own.current) < 1;
 			if (!isOwn && newest() === end.current) leaving.current = now;
+			reachesEnd(0);
 			return;
 		}
 		if (!was || was.within !== el) return;
 		const by = el.scrollTop - was.scrolled;
+		if (reachesEnd(by) && !held.current && !marked.current) {
+			following.current = true;
+			setBehind(null);
+			return;
+		}
 		// Where there is less to scroll than before, the browser has brought it to the end: that is not theirs.
 		if (Math.abs(by) < 1 || (by < 0 && newest() - el.scrollTop < 1)) return;
 		own.current = null;
 		was.top -= by;
 		was.scrolled = el.scrollTop;
-	}, [scroller, newest]);
+	}, [scroller, newest, reachesEnd]);
 	/** What has the person's focus and was in sight stays in sight where a request takes room from the turns. */
 	const holdInSight = useCallback(() => {
 		const el = scroller();
@@ -473,8 +506,11 @@ export function Conversation({
 			return;
 		own.current = null;
 		end.current = newest();
-		const isAtEnd = end.current - el.scrollTop <= AT_END;
-		if (isAtEnd && !held.current) {
+		const by = el.scrollTop - (kept.current?.scrolled ?? el.scrollTop);
+		const isAtEnd =
+			end.current - el.scrollTop <= AT_END ||
+			(reachesEnd(by) && !following.current);
+		if (isAtEnd && !held.current && !marked.current) {
 			following.current = true;
 			setBehind(null);
 		} else if (!isAtEnd && following.current) {
@@ -482,6 +518,8 @@ export function Conversation({
 			setBehind({ since: latest.current });
 		}
 		if (!following.current) keep();
+		// Also where it was a key that took the person away: focus goes to a line, and the turns go with it.
+		offerLatest();
 	};
 	const press = () => {
 		pressed.current = true;
@@ -509,6 +547,32 @@ export function Conversation({
 		onScroll();
 		setAway(!atEnd() && !isLow());
 	};
+	const onMark = useEffectEvent(() => {
+		const marks = document.getSelection();
+		// Also where the marking began or ended outside the turns, and where all there is was marked.
+		const now =
+			marks !== null &&
+			!marks.isCollapsed &&
+			list.current !== null &&
+			marks.getRangeAt(0).intersectsNode(list.current);
+		if (now === marked.current) return;
+		marked.current = now;
+		if (now) {
+			if (!following.current) return;
+			following.current = false;
+			setBehind({ since: latest.current });
+			keep();
+		} else if (!held.current) {
+			// Whoever has gone from words at the end goes on with what comes.
+			own.current = null;
+			onScroll();
+			offerLatest();
+		}
+	});
+	useEffect(() => {
+		document.addEventListener("selectionchange", onMark);
+		return () => document.removeEventListener("selectionchange", onMark);
+	}, []);
 	const toLatest = () => {
 		held.current = false;
 		following.current = true;
@@ -521,6 +585,8 @@ export function Conversation({
 			preventScroll: true,
 		});
 		held.current = false;
+		// What is still marked is left behind with it. Marking more of it holds the turns again.
+		marked.current = false;
 		following.current = true;
 		end.current = null;
 		setBehind(null);
@@ -536,6 +602,7 @@ export function Conversation({
 		follow();
 	}, [sent, follow]);
 	const added = behind ? count - behind.since : 0;
+	const latestName = added > 0 ? `Latest, ${added} new` : "Latest";
 	/** The button is there while the end is out of sight. It is not taken from under the person: it goes when focus has left it. */
 	const offerLatest = () => {
 		if (latestButton.current?.matches(":focus")) return;
@@ -581,7 +648,7 @@ export function Conversation({
 							"scroll-pt-5 scroll-pb-7",
 							"[mask-image:linear-gradient(transparent,black_14px,black_calc(100%-22px),transparent)] forced-colors:[mask-image:none]",
 							// Its own ring stands inside its edge, where the text fades out.
-							"focus-visible:[mask-image:none]",
+							"focus-visible:[mask-image:none] data-focus-moved:focus:[mask-image:none]",
 							"group-data-away/panel:hidden",
 							"group-data-one/panel:overflow-visible group-data-one/panel:[mask-image:none]",
 						)}
@@ -596,20 +663,24 @@ export function Conversation({
 					// It stands at the right end: at the left of the last line is what the agent does now.
 					<div className="pointer-events-none sticky bottom-0 z-1 h-0">
 						<div className="absolute inset-x-0 bottom-2 flex justify-end px-[max(16px,calc((100%-720px)/2))]">
-							<button
-								ref={latestButton}
-								type="button"
-								data-slot="latest"
-								onClick={toLatest}
-								onBlur={onBlur}
-								className={cn(
-									growingButton({ size: "sm" }),
-									"pointer-events-auto floating rounded-full shadow-card",
-								)}
-							>
-								Latest{added > 0 && ` · ${added} new`}
-								<ArrowDown aria-hidden />
-							</button>
+							<Tooltip content={latestName}>
+								<button
+									ref={latestButton}
+									type="button"
+									data-slot="latest"
+									onClick={toLatest}
+									onBlur={onBlur}
+									// It lies on what is read: no larger than it must be.
+									aria-label={latestName}
+									className={cn(
+										growingButton({ size: added > 0 ? "sm" : "icon-sm" }),
+										"pointer-events-auto floating rounded-full shadow-card",
+									)}
+								>
+									{added > 0 && "New"}
+									<ArrowDown aria-hidden />
+								</button>
+							</Tooltip>
 						</div>
 					</div>
 				)}

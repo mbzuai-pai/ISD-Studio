@@ -370,7 +370,7 @@ def test_a_change_that_moves_a_file_says_where_to() -> None:
         "status": "inProgress",
         "changes": [
             {"path": "/work/a.txt", "kind": update, "diff": ""},
-            {"path": "/work/c.txt", "kind": {"type": "add"}, "diff": "+hi"},
+            {"path": "/work/c.txt", "kind": {"type": "add"}, "diff": "hi\n"},
         ],
     }
     moved, added = item_data("item/started", item)["changes"]
@@ -380,3 +380,29 @@ def test_a_change_that_moves_a_file_says_where_to() -> None:
         "/work/b.txt",
     )
     assert "move_to" not in added
+
+
+@pytest.mark.parametrize(
+    ("kind", "sent", "said"),
+    [
+        ("add", "hi\n", "+hi\n"),
+        ("add", "+1 to that\n-2\n\n", "++1 to that\n+-2\n+\n"),
+        ("add", "one\ntwo", "+one\n+two"),  # no break at its end
+        ("add", "a\r\nb\r\n", "+a\r\n+b\r\n"),
+        ("add", "", ""),
+        ("delete", "-gone\nand this", "--gone\n-and this"),
+        ("update", "@@ -1 +1 @@\n-a\n+b\n", "@@ -1 +1 @@\n-a\n+b\n"),
+    ],
+)
+def test_an_added_or_deleted_file_is_said_as_lines_of_a_difference(
+    kind: str, sent: str, said: str
+) -> None:
+    change = {"path": "/work/a.txt", "kind": {"type": kind}, "diff": sent}
+    item = {
+        "type": "fileChange",
+        "id": "i",
+        "status": "inProgress",
+        "changes": [change],
+    }
+    (mapped,) = item_data("item/started", item)["changes"]
+    assert mapped["diff"] == said

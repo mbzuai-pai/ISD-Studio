@@ -2165,6 +2165,17 @@
           ],
           "default": null
         },
+        "from_approval": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "helpers": {
           "anyOf": [
             {

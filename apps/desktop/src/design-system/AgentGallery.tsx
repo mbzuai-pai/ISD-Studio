@@ -487,6 +487,27 @@ const thumbnail = (
 	</svg>
 );
 
+/** Every kind of Markdown that has a look of its own. */
+const SAYS = `Stem 3 is in **377 of the 412** records. I counted it where the column \`stem_3\` says so, as [Rfam](https://rfam.org) does.
+
+### By family
+
+| Family | Records | With it |
+| --- | ---: | ---: |
+| SAM | 128 | 128 |
+| *preQ1* | 48 | 17 |
+
+1. Read the table
+2. Draw the map
+   - [x] of all records
+   - [ ] of each family
+
+\`\`\`python
+has_it = records["stem_3"].sum()
+\`\`\`
+
+> ~~Two~~ Three records have no family.`;
+
 function Turns() {
 	return (
 		<Section title="Turns">
@@ -533,12 +554,7 @@ function Turns() {
 							time="1 s"
 							rows={rows}
 						/>
-						<Prose>
-							<p>
-								Stem 3 is in 377 of the 412 records. I counted it where the
-								column <code>stem_3</code> says so.
-							</p>
-						</Prose>
+						<Prose>{SAYS}</Prose>
 						<AnswerRecord
 							said="You allowed this once · 07:12"
 							asked={install}
@@ -926,7 +942,7 @@ function Conversations() {
 						<AgentTurn name="Agent 1" turn={2}>
 							<ActivityGroup label="Read 1 file" rows={rows.slice(1, 2)} />
 							<Prose>
-								<p>For the map I need UMAP, which is not installed here.</p>
+								For the map I need UMAP, which is not installed here.
 							</Prose>
 							<LiveLine
 								state="waiting"

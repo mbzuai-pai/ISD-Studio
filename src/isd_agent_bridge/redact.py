@@ -59,9 +59,16 @@ class Redactor:
     def add(self, *secrets: str) -> None:
         known = set(self._secrets)
         for secret in secrets:
-            if len(secret) >= MIN_SECRET:
-                known.add(secret)
-                known.add(json.dumps(secret)[1:-1])  # as it reads inside JSON text
+            if len(secret) < MIN_SECRET:
+                continue
+            forms = [secret]
+            # as one of several lines reads in a difference, where each of them begins
+            # with a mark
+            if "\n" in (lines := secret.rstrip("\n")):
+                forms += [lines.replace("\n", "\n" + mark) for mark in "+- "]
+            for form in forms:
+                known.add(form)
+                known.add(json.dumps(form)[1:-1])  # as it reads inside JSON text
         # longest first, so that a secret that contains another is removed whole; the
         # tuple is replaced, not changed, so that another thread may be reading it
         self._secrets = tuple(sorted(known, key=len, reverse=True))
