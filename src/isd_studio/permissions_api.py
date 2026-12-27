@@ -92,7 +92,11 @@ def _store(request: Request) -> SettingsStore:
 def _wake(request: Request) -> None:
     """Have every waiting read look again, so that what was just ended or withdrawn is
     taken up at once and not at the next heartbeat (ADR 0006, section 8). A service that
-    did not make the change takes it up at that."""
+    did not make the change takes it up at that. Where the project routes are served, what
+    a session's end calls for is done first."""
+    changed = getattr(request.app.state, "sessions_changed", None)
+    if changed is not None:
+        changed()
     feed: ChangeFeed | None = getattr(request.app.state, "changes", None)
     if feed is not None:
         feed.wake_all()

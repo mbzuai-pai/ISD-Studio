@@ -1,11 +1,13 @@
 """The two command routes (ADR 0003, section 3): send a command, and read what came of one.
 
-The released app does not include them yet: #173 gives the project store its first caller,
-and who sends a command is read from the credential by F02's dependency, which
+The released app includes them only in a preview (``project_routes.py``); #173 makes them
+the app's own. Who sends a command is read from the credential by F02's dependency, which
 :func:`command_router` is given.
 """
 
+import logging
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -13,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import StrictBool
 
+from isd_studio import service_secret
 from isd_studio.workspace.commands import Commands, Refused, Reply, rejection
 from isd_studio.workspace.migrate import MigrationError
 from isd_studio.workspace.projects import Project, ProjectError, Projects
@@ -24,6 +27,10 @@ from isd_workspace_protocol.commands import ERROR_HTTP_STATUS, Command
 from isd_workspace_protocol.state import Actor
 
 __all__ = ["Caller", "command_router", "find_project"]
+
+log = logging.getLogger(__name__)
+# what the permission settings raise where they cannot be read, as the gate asks them
+_UNCHECKED = (RegistryBusy, RegistryError, OSError, service_secret.UnsafeLocation)
 
 
 @dataclass(frozen=True)
@@ -54,9 +61,15 @@ def command_router(
             found = find_project(projects, project, projects.use)
         except Refused as refused:
             return _answer(rejection(command.id, refused))
-        return _answer(
-            commands.execute(found, command, sender.actor, can_wait=sender.can_wait)
-        )
+        try:
+            reply = commands.execute(
+                found, command, sender.actor, can_wait=sender.can_wait
+            )
+        except _UNCHECKED:
+            log.warning("A command's permission could not be checked", exc_info=True)
+            unchecked = Refused("unavailable", say("policy_unavailable"))
+            return _answer(rejection(command.id, unchecked))
+        return _answer(reply)
 
     @router.post("/{command_id}/decision")
     def decide(
@@ -70,6 +83,9 @@ def command_router(
         except Refused as refused:
             status = ERROR_HTTP_STATUS[refused.code]
             raise HTTPException(status or 503, refused.message) from refused
+        except _UNCHECKED as exc:
+            log.warning("A command's permission could not be checked", exc_info=True)
+            raise HTTPException(503, say("policy_unavailable")) from exc
         if reply is None:
             raise HTTPException(404, say("command_unknown"))
         return JSONResponse(reply.result.model_dump(mode="json"))
@@ -116,12 +132,24 @@ def find_project(
             number = entry.project_id
         return open_(number)
     except UnknownProject as exc:
-        raise Refused("not_found", str(exc)) from exc
+        raise Refused("not_found", _unknown(projects, name, exc)) from exc
     except ProjectError as exc:
         code = "not_found" if exc.code == "project_missing" else "unavailable"
         raise Refused(code, str(exc)) from exc
     except (MigrationError, RegistryBusy, RegistryError) as exc:
         raise Refused("unavailable", str(exc)) from exc
+
+
+def _unknown(projects: Projects, name: str, unknown: UnknownProject) -> str:
+    """What to say of an integer that no project folder has. A project of version 1.0 that
+    nothing has used yet is in the list and has no folder, which a read does not make."""
+    number = project_number(name)
+    with suppress(RegistryBusy, RegistryError):
+        if number is not None and projects.registry.entry(number) is None:
+            held = projects.registry.v1_project(number)
+            if held is not None:
+                return say("project_not_copied", name=held)
+    return str(unknown)
 
 
 def _answer(reply: Reply) -> JSONResponse:

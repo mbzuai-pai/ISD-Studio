@@ -81,7 +81,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/workspace/projects/{project_id}/experiments"): "experiments.create",
 }
 
-# The routes of version 2's projects, which the released application does not include yet
+# The routes of version 2's projects, which the released application includes only in a preview
 PROJECT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/session"): "workspace.get",
     ("GET", "/workspace/projects/{project}/commands/{command_id}"): "workspace.get",

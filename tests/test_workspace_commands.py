@@ -774,6 +774,22 @@ def test_stopping_a_turn_leaves_what_an_earlier_turn_asked(
     assert reply is not None and reply.result.status == "applied"
 
 
+def test_who_has_a_question_is_known_until_their_end_voids_it(
+    project: Project, commands: Commands, gate: Gate
+) -> None:
+    """Whoever serves the commands asks, to void the questions of an ended session."""
+    assert commands.askers() == set()
+    waiting(commands, project, gate)
+    waiting(commands, project, gate, Actor(kind="agent", session="s2"))
+    both = {(project.uuid, "s1"), (project.uuid, "s2")}
+    assert commands.askers() == both
+    # a turn was stopped, and what an earlier turn asked can still be approved
+    commands.void_waiting("s1", since=commands.mark())
+    assert commands.askers() == both
+    commands.void_waiting("s1")  # the session ended
+    assert commands.askers() == {(project.uuid, "s2")}
+
+
 def test_a_voiding_while_a_command_is_sent_reaches_it(project: Project) -> None:
     def stopped_meanwhile(question: Question) -> Asked:
         core.void_waiting("s1")
