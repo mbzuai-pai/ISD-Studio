@@ -2,6 +2,7 @@
 // and the model can be changed, Permissions opens, a message that was held comes back whole, nothing that can be pressed does
 // nothing, and what happens is told once to assistive technology. The session is a stand-in; there is no runtime.
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { hold } from "./clock";
 import {
 	DEV,
 	goAndPress,
@@ -1419,4 +1420,58 @@ test.describe("a window with one pane", () => {
 		for (let i = 0; i < 3; i++) await page.keyboard.press("F6");
 		await expect(strip(page).getByLabel("Message to Agent 1")).toBeFocused();
 	});
+});
+
+test.describe("a Stop that takes long", () => {
+	const live = (page: Page) => slot(page, "live-line");
+	for (const [asked, press] of [
+		["by its button", (page: Page) => goAndPress(button(page, /^Stop/))],
+		["by its key", (page: Page) => page.keyboard.press(`${MOD}+.`)],
+		[
+			"by the answer that stops",
+			(page: Page) => goAndPress(button(page, "Deny and stop")),
+		],
+	] as const)
+		test(`says so, then for how long and what comes next, and cannot be asked for twice: ${asked}`, async ({
+			page,
+		}) => {
+			await page.clock.install();
+			await openShell(page, { ...WIDE, requests: 2, stop: "slow" });
+			await expect(button(page, "Allow once")).not.toHaveAttribute(
+				"aria-disabled",
+			);
+			await hold(page);
+			await messageField(page).focus();
+			await press(page);
+			await expect(live(page)).toHaveText("Stopping…");
+			// What waited is refused at once: nothing can be allowed any more.
+			await expect(slot(page, "request-card")).toHaveCount(0);
+			await expect(button(page, /^Stop/)).toHaveCount(0);
+			await page.clock.runFor(2500);
+			await expect(live(page)).toHaveText("Stopping…");
+			await page.clock.runFor(1500);
+			await expect(live(page)).toHaveText(
+				/^Stopping… 0:0[34] Studio ends it by force if it does not react$/,
+			);
+			// Whoever stopped it by the keyboard is still in the panel.
+			expect(
+				await region(page, "agent").evaluate((panel) =>
+					panel.contains(document.activeElement),
+				),
+			).toBe(true);
+			// The key does not begin it anew.
+			await messageField(page).focus();
+			await page.keyboard.press(`${MOD}+.`);
+			await page.clock.runFor(6200);
+			await expect(live(page)).toHaveCount(0);
+			await expect(slot(page, "turn-summary").last()).toContainText(
+				"Stopped by you",
+			);
+			const cancelled = slot(page, "answer-record").filter({
+				hasText: "Cancelled: you stopped the turn",
+			});
+			await expect(cancelled).toHaveCount(
+				asked === "by the answer that stops" ? 1 : 2,
+			);
+		});
 });

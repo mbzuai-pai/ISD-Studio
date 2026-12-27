@@ -3,7 +3,11 @@
 // none ends, or are not there for the eye at all. In what a person decides on such a character is drawn as a mark with its number,
 // and the browser never gets to obey it. In a command that goes for a space too that is not the ordinary one: a shell does not part
 // words at it. In prose it is a space, and stays one.
+//
+// Studio hides what looks like a key or a password before it shows a command. The place of such a part has the same frame: whoever
+// decides on the command has to see that there is more to it than they can read.
 import { type CSSProperties, Fragment } from "react";
+import { cn } from "@/lib/utils";
 
 /**
  * Control characters, and everything Unicode says has no look of its own: the marks that set the direction, spaces of no width,
@@ -17,6 +21,9 @@ const LIKE_A_SPACE = /(?! )\p{Zs}/u;
 const PICTURE = /\p{Extended_Pictographic}$/u;
 /** What a tab and the end of a line do is seen. */
 const SEEN = new Set(["\n", "\t"]);
+
+/** What the bridge leaves in the place of a part that it hid (`REMOVED` in `isd_agent_bridge/redact.py`). */
+const HIDDEN_PART = "<secret>";
 
 const nameOf = (character: string) =>
 	`U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
@@ -40,11 +47,12 @@ function pieces(text: string, prose = false): Piece[] {
 	return all;
 }
 
-/** The same for a name, a tooltip or an announcement: "U+202E" stands where the character was. */
+/** The same for a name, a tooltip or an announcement: "U+202E" stands where the character was, "(hidden part)" where a part was. */
 export const agentWords = (text: string) =>
 	pieces(text)
 		.map((piece) => (piece.hidden ? nameOf(piece.text) : piece.text))
-		.join("");
+		.join("")
+		.replaceAll(HIDDEN_PART, "(hidden part)");
 
 /** Without the ordinary room before and after it. Any other is a part of the command, and is marked. */
 const trimmed = (command: string) =>
@@ -61,6 +69,10 @@ export function firstLine(command: string) {
 /** How many characters of it are not seen, each of which `AgentText` draws in a frame. */
 export const hiddenIn = (text: string) =>
 	pieces(text).filter((piece) => piece.hidden).length;
+
+/** How many parts of it Studio hid, each of which `AgentText` draws in a frame. */
+export const hiddenPartsIn = (text: string) =>
+	text.split(HIDDEN_PART).length - 1;
 
 /** In one paragraph: whoever writes the text does not decide where a line of the card begins. */
 export const inOneParagraph = (text: string) =>
@@ -98,7 +110,11 @@ export function AgentCommand({ children }: { children: string }) {
 	));
 }
 
-/** The text with a mark for every character that is not seen, or that passes for a space. */
+/** What stands in the text and is no part of it. Its smaller letters do not make its line any higher: the lines of a command are counted. */
+const FRAME =
+	"mx-px rounded-xs px-0.5 font-mono text-[0.9em] leading-none shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:border";
+
+/** The text with a mark for every character that is not seen, or that passes for a space, and for every part that Studio hid. */
 export function AgentText({
 	prose = false,
 	children,
@@ -107,23 +123,38 @@ export function AgentText({
 	prose?: boolean;
 	children: string;
 }) {
+	const [first, ...rest] = prose ? [children] : children.split(HIDDEN_PART);
+	const marked = (words: string) =>
+		pieces(words, prose).map(({ at, text, hidden }) =>
+			hidden ? (
+				<span
+					key={at}
+					data-slot="hidden-character"
+					title={`A character that is not seen, ${nameOf(text)}`}
+					className={FRAME}
+				>
+					{nameOf(text)}
+				</span>
+			) : (
+				<Fragment key={at}>{text}</Fragment>
+			),
+		);
 	return (
 		<>
-			{pieces(children, prose).map(({ at, text, hidden }) =>
-				hidden ? (
+			{marked(first)}
+			{rest.map((words, at) => (
+				// biome-ignore lint/suspicious/noArrayIndexKey: the parts of a text never change
+				<Fragment key={at}>
 					<span
-						key={at}
-						data-slot="hidden-character"
-						title={`A character that is not seen, ${nameOf(text)}`}
-						// Its smaller letters do not make the line that it stands in any higher: the lines of a command are counted.
-						className="mx-px rounded-xs px-0.5 font-mono text-[0.9em] leading-none shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:border"
+						data-slot="hidden-part"
+						title="Studio hid this: it looks like a key or password"
+						className={cn(FRAME, "whitespace-nowrap")}
 					>
-						{nameOf(text)}
+						hidden part
 					</span>
-				) : (
-					<Fragment key={at}>{text}</Fragment>
-				),
-			)}
+					{marked(words)}
+				</Fragment>
+			))}
 		</>
 	);
 }

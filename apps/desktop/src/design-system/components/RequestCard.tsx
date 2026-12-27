@@ -7,7 +7,7 @@
 // heading takes focus and does nothing on Enter; an answer counts only from a second after the answers came into view, by when
 // its press began, and not where the press was for the request before (`answerGuard.ts`); nothing is allowed while a line of the command has never been shown (`LongText.tsx`);
 // a reason for a denial is asked for in the place of the answers; and characters that hide or turn round what is written are
-// drawn and not obeyed (`AgentText.tsx`), and a line of Studio's says so. What gives way in a low panel is decided by the panel
+// drawn and not obeyed (`AgentText.tsx`), and a line of Studio's says so, as it does where Studio hid a part. What gives way in a low panel is decided by the panel
 // (`Conversation.tsx`): the answers never do.
 //
 // Under the answers there is one place for words, two rows high in every window. What "for this session" covers, what the answer
@@ -41,6 +41,7 @@ import {
 	HANGS,
 	hang,
 	hiddenIn,
+	hiddenPartsIn,
 	inOneParagraph,
 } from "./AgentText";
 import {
@@ -366,8 +367,11 @@ function Card({
 			? doing(on)
 			: scope;
 	const refusal = refused && refusedWords(refused, subjectName);
-	const hidden = hiddenIn(
-		subject ?? (change ? `${change.path}\n${change.difference}` : ""),
+	const asked =
+		subject ?? (change ? `${change.path}\n${change.difference}` : "");
+	const hidden = hiddenIn(asked);
+	const parts = hiddenPartsIn(
+		[asked, ...facts.map(({ value, full }) => full ?? value)].join("\n"),
 	);
 
 	const further = below && (
@@ -501,21 +505,19 @@ function Card({
 						<Difference {...change} />
 					</CommandText>
 				)}
+				{parts > 0 && (
+					<Warning slot="hidden-parts" part="Hidden parts">
+						{parts === 1
+							? "Studio hid a part that looks like a key or password. You cannot see all of what you allow."
+							: `Studio hid ${parts} parts that look like keys or passwords. You cannot see all of what you allow.`}
+					</Warning>
+				)}
 				{hidden > 0 && (
-					// Studio's own words, right under what they are about.
-					<p
-						data-slot="hidden-characters"
-						data-part="Hidden characters"
-						className="mx-4 mt-2 flex shrink-0 gap-1.5 text-sm"
-					>
-						<TriangleAlert
-							aria-hidden
-							className="mt-0.5 size-4 shrink-0 text-warning forced-colors:text-[color:CanvasText]"
-						/>
+					<Warning slot="hidden-characters" part="Hidden characters">
 						{hidden === 1
 							? "Contains 1 hidden character, shown in a frame. It can make a command look like another one."
 							: `Contains ${hidden} hidden characters, shown in frames. They can make a command look like another one.`}
-					</p>
+					</Warning>
 				)}
 				{facts.length > 0 && (
 					<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[56px_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
@@ -866,6 +868,31 @@ function refusedWords(refused: Refused, name: string) {
 }
 
 /** What is asked beyond the limits, and where. A short form has the whole of it in its tooltip. */
+/** Studio's own words, right under what they are about. */
+function Warning({
+	slot,
+	part,
+	children,
+}: {
+	slot: string;
+	part: string;
+	children: string;
+}) {
+	return (
+		<p
+			data-slot={slot}
+			data-part={part}
+			className="mx-4 mt-2 flex shrink-0 gap-1.5 text-sm"
+		>
+			<TriangleAlert
+				aria-hidden
+				className="mt-0.5 size-4 shrink-0 text-warning forced-colors:text-[color:CanvasText]"
+			/>
+			{children}
+		</p>
+	);
+}
+
 function Fact({
 	name,
 	value,

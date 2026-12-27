@@ -5,6 +5,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	agentWords,
 	firstLine,
+	hiddenPartsIn,
 } from "../src/design-system/components/AgentText";
 import { hold } from "./clock";
 import {
@@ -694,18 +695,20 @@ test.describe("all four answers are in view, whole", () => {
 		[320, 256],
 	])
 		test(`at ${width} × ${height}, whatever waits`, async ({ page }) => {
-			for (const requests of [undefined, 2, "long", "hiding"] as const) {
+			for (const requests of [undefined, 2, "long", "hiding", "key"] as const) {
 				const show = await openLow(page, { width, height, requests });
 				if (width < 868) await show.click();
 				await expect(card(page)).toBeVisible();
-				expect(await inReach(page), String(requests)).toEqual([...ANSWERS]);
+				// A command of which a part is hidden cannot be allowed for longer.
+				const all = ANSWERS.filter(
+					(name) => requests !== "key" || name !== "Allow for this session",
+				);
+				expect(await inReach(page), String(requests)).toEqual(all);
 				await expect(slot(page, "composer")).toBeInViewport({ ratio: 1 });
 				// Written in, a low composer shows its chips.
 				await messageField(page).focus();
 				await drawn(page);
-				expect(await inReach(page), `${requests}, written in`).toEqual([
-					...ANSWERS,
-				]);
+				expect(await inReach(page), `${requests}, written in`).toEqual(all);
 			}
 		});
 
@@ -1514,6 +1517,55 @@ test.describe("what the card shows stands whole", () => {
 		expect(firstLine("ls \\\n -l")).toBe("ls …");
 	});
 
+	test("a part that Studio hid stands in a frame, and Studio says that not all of the command can be seen", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "key" });
+		const line = slot(page, "hidden-parts");
+		await expect(line).toHaveText(
+			"Studio hid a part that looks like a key or password. You cannot see all of what you allow.",
+		);
+		await expect(line.locator("svg")).toHaveCount(1);
+		const part = card(page).locator("[data-slot=hidden-part]");
+		await expect(part).toHaveText("hidden part");
+		await expect(part).toHaveCSS("box-shadow", /0px 0px 0px 1px inset/);
+		// The sign that stands for it in what the agent's side sends is nobody's to read.
+		await expect(card(page)).not.toContainText("<secret>");
+		await expect(command(page)).toContainText(
+			'curl -H "Authorization: Bearer hidden part" https://data.example.org/families.csv',
+		);
+		// What is drawn in its place makes no line of the command higher than the others.
+		const text = command(page).locator("[data-text]");
+		expect((await boxOf(text)).height % 18).toBe(0);
+		const [is, says, needs] = [
+			await boxOf(command(page)),
+			await boxOf(line),
+			await boxOf(card(page).locator("dt").first()),
+		];
+		expect(says.y).toBeGreaterThanOrEqual(is.y + is.height);
+		expect(needs.y).toBeGreaterThanOrEqual(says.y + says.height);
+		// It can be allowed once, and not for longer: two commands that differ only there would look the same.
+		await expect(answer(page, "Allow once")).toBeVisible();
+		await expect(answer(page, "Allow for this session")).toHaveCount(0);
+		await expect(card(page)).toContainText(
+			"Not for this session: a part is hidden",
+		);
+		await expect(slot(page, "hidden-characters")).toHaveCount(0);
+		await openShell(page, { ...WIDE, requests: "hiding" });
+		await expect(line).toHaveCount(0);
+	});
+
+	test("a hidden part has words of its own where only text can stand, and more than one is counted", () => {
+		expect(agentWords("curl -H 'Bearer <secret>' a")).toBe(
+			"curl -H 'Bearer (hidden part)' a",
+		);
+		expect(firstLine("curl -u <secret> \\\n -o b")).toBe(
+			"curl -u (hidden part) …",
+		);
+		expect(hiddenPartsIn("a <secret> b <secret>")).toBe(2);
+		expect(hiddenPartsIn("a secret")).toBe(0);
+	});
+
 	test("Studio says under a command how many of its characters are hidden, and of no other command anything", async ({
 		page,
 	}) => {
@@ -1787,7 +1839,12 @@ test.describe("a card that scrolls names what lies below", () => {
 			const body = card.querySelector("[data-card-body]") as HTMLElement;
 			const parts: [string, Element[]][] = [
 				["Command", [card.querySelector("[role=group][aria-label=Command]")]],
-				["Hidden characters", [body.querySelector("p")]],
+				...[...body.querySelectorAll("p[data-part]")].map(
+					(line): [string, (Element | null)[]] => [
+						line.getAttribute("data-part") ?? "",
+						[line],
+					],
+				),
 				...[...body.querySelectorAll("dt")].map(
 					(dt): [string, (Element | null)[]] => [
 						dt.textContent ?? "",
@@ -1825,6 +1882,8 @@ test.describe("a card that scrolls names what lies below", () => {
 		[700, 520, "long"],
 		[640, 480, "hiding"],
 		[640, 440, "hiding"],
+		[640, 480, "key"],
+		[640, 440, "key"],
 	] as const)
 		test(`by the parts that are not whole in sight, and leads to them, at ${width} × ${height}, ${requests}`, async ({
 			page,
@@ -2132,7 +2191,7 @@ test.describe("under the answers there is one place for words, always there", ()
 	const says = {
 		"Allow once": "The agent does this once and goes on.",
 		"Allow for this session":
-			"“For this session”: exactly this command, each time without this session's limits, until the session ends or you revoke it.",
+			"“For this session”: exactly this command, each time without limits, until you close the session, quit Studio or revoke it.",
 		"Deny…": "The agent goes on without it. You can say why.",
 		"Deny and stop": "Stops the agent. What it did so far stays.",
 	};
@@ -2771,7 +2830,7 @@ test.describe("what is recorded is what was pressed", () => {
 			AGENT_SAYS,
 			"UMAP is not installed.",
 			// In the form that has room: with wider letters it is a shorter one, which says the same.
-			/exactly this command, (each time without this session's|without) limits, until .* you revoke it\.$/,
+			/exactly this command, (each time )?without limits, until .*revoke it\.$/,
 		]) {
 			const at = card(page)
 				.locator(":not([hidden])")

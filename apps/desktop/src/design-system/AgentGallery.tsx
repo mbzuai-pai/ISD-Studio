@@ -672,9 +672,9 @@ function Requests() {
 						]}
 						reason={REASON}
 						scope={[
-							"“For this session”: exactly this command, each time without this session's limits, until the session ends or you revoke it.",
-							"“For this session”: exactly this command, without limits, until the session ends or you revoke it.",
-							"“For this session”: exactly this command, without limits, until it ends or you revoke it.",
+							"“For this session”: exactly this command, each time without limits, until you close the session, quit Studio or revoke it.",
+							"“For this session”: exactly this command, without limits, until you close it, quit Studio or revoke it.",
+							"“For this session”: exactly this command, without limits, until it closes or you revoke it.",
 						]}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
@@ -692,6 +692,37 @@ function Requests() {
 						without={{
 							session: "Codex does not let this command be allowed for longer.",
 						}}
+						onAnswer={(answer) => setSaid(answer)}
+					/>
+				</AtPanelWidth>
+			</Row>
+			<Row label="A command of which Studio hid a part, and a tool">
+				<AtPanelWidth>
+					<RequestCard
+						id="hidden-part"
+						title="Agent 1 (Codex) asks to run a command"
+						subject={
+							'curl -H "Authorization: Bearer <secret>" https://data.example.org/families.csv \\\n  -o data/families.csv'
+						}
+						facts={[{ name: "Needs", value: WITHOUT_LIMITS }]}
+						reason="The families are in a table that needs your key."
+						scope={["“Allow once” applies to this command only."]}
+						without={{ session: "Not for this session: a part is hidden" }}
+						onAnswer={(answer) => setSaid(answer)}
+					/>
+				</AtPanelWidth>
+				<AtPanelWidth>
+					<RequestCard
+						id="tool"
+						title="Agent 1 (Codex) asks to use a tool"
+						subject={'get_record of ena-browser\n{ "accession": "X56734" }'}
+						subjectName="Tool"
+						facts={[{ name: "Needs", value: "your approval for each use" }]}
+						reason="I will compare the family with this record."
+						scope={[
+							"“For this session”: get_record of ena-browser, with any input, until you close the session, quit Studio or revoke it.",
+							"“For this session”: this tool, with any input, until you close it, quit Studio or revoke it.",
+						]}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
