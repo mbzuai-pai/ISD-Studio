@@ -151,6 +151,12 @@ class ProviderOffer(BridgeModel):
     capabilities: Capabilities | None
     models: list[ProviderModel] | None
     problems: dict[str, str]
+    tested_version: str | None = Field(
+        description=(
+            "The version of the runtime to install: the newest that Studio was tested "
+            "with. None where Studio holds it to no range."
+        )
+    )
 
 
 class _Choice(BridgeModel):

@@ -59,6 +59,7 @@ def test_an_offer_has_every_part_and_no_answer_of_the_runtimes_own() -> None:
         assert offer.models is not None
         assert [m.id for m in offer.models if m.default] == ["fake-small"]
         assert '"raw"' not in offer.model_dump_json()
+        assert offer.tested_version is None  # no range, so no version to ask for
 
     run(test)
 

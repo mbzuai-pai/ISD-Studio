@@ -2710,6 +2710,17 @@
               "type": "null"
             }
           ]
+        },
+        "tested_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The version of the runtime to install: the newest that Studio was tested with. None where Studio holds it to no range."
         }
       },
       "required": [
@@ -2718,7 +2729,8 @@
         "auth",
         "capabilities",
         "models",
-        "problems"
+        "problems",
+        "tested_version"
       ],
       "title": "ProviderOffer",
       "type": "object"

@@ -105,6 +105,7 @@ class Offers:
             capabilities=capabilities,
             models=models,
             problems=problems,
+            tested_version=getattr(adapter, "tested_version", None),
         )
 
     async def _had(

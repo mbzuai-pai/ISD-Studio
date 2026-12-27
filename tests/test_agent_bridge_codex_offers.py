@@ -18,6 +18,7 @@ async def test_an_offer_reads_the_account_and_the_models_and_nothing_else(
         (offer,) = await Core({"codex": fake.adapter}).offers()
         assert offer.problems == {}
         assert offer.status is not None and offer.status.version == "0.160.1"
+        assert offer.tested_version == "0.160.1"
         assert offer.auth is not None and offer.auth.state == "signed-in"
         assert offer.models is not None
         assert [m.id for m in offer.models] == ["fake-small"]

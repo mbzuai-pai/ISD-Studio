@@ -471,6 +471,8 @@ export type ProviderOffer = {
 	problems: { [key: string]: string };
 	provider: string;
 	status: RuntimeStatus | null;
+	/** The version of the runtime to install: the newest that Studio was tested with. None where Studio holds it to no range. */
+	tested_version: string | null;
 };
 
 export type RateLimit = {

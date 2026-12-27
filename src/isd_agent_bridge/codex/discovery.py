@@ -34,6 +34,8 @@ from pathlib import Path
 TESTED_FROM = (0, 160, 1)
 TESTED_BEFORE = (0, 161, 0)
 TESTED_RANGE = ">=0.160.1,<0.161.0"
+# the newest of the range that was run, which is the one to tell a person to install
+TESTED_VERSION = "0.160.1"
 
 Version = tuple[int, int, int]
 

@@ -55,7 +55,7 @@ Codex facts come from two places: the documentation, which describes the current
 
 ### Before there is a session
 
-`GET /agent/providers` tells the window what it can offer: for each runtime its status, the account without the runtime's own answer, its capabilities and its models. It starts no session and no sign-in. Each part is asked for by itself, and one that cannot be had is null, with the reason in `problems`.
+`GET /agent/providers` tells the window what it can offer: for each runtime its status, the account without the runtime's own answer, its capabilities and its models. It starts no session and no sign-in. Each part is asked for by itself, and one that cannot be had is null, with the reason in `problems`. `tested_version` is the version to install, for a runtime that Studio holds to a tested range.
 
 For Codex, `discover` runs `codex --version`, and a login shell where `codex` is not on `PATH`; the account and the models are each asked of a short-lived `app-server` with no thread. Codex keeps its own state in its home, so such a process may write there; Studio writes nothing. Those two answers are kept for 60 seconds, or asked again with `?fresh=true`; a part is waited for at most 20 seconds.
 
