@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -190,7 +191,7 @@ ROUTES = [
 def test_only_the_desktop_secret_opens_the_settings(
     studio: Service, method: str, path: str
 ) -> None:
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     before = studio.store.read(PROJECT).held
     bodies: dict[str, dict[str, Any]] = {
         "PATCH": {"full_allowed": True},
@@ -218,7 +219,7 @@ def test_new_sessions_start_with_what_was_chosen(studio: Service) -> None:
     )
     assert status == 200 and said["new_sessions"]["preset"] == "read-only", said
     assert said["notes"] and "next request" in said["notes"][0]
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     assert studio.view()["preset"] == "read-only"
     status, said = studio.person(
         "PATCH", PROJECT_PATH, json={"default_preset": "project"}
@@ -253,7 +254,7 @@ def test_a_body_of_another_shape_is_not_accepted(
 def test_full_is_given_to_a_session_only_where_the_project_allows_it(
     studio: Service,
 ) -> None:
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     status, said = studio.person("PATCH", SESSION_PATH, json={"preset": "full"})
     assert (status, said["code"]) == (409, "full_not_allowed"), said
     assert "'Thesis'" in said["detail"]
@@ -267,14 +268,14 @@ def test_full_is_given_to_a_session_only_where_the_project_allows_it(
 
 @pytest.mark.parametrize("preset", ["locked", "FULL", ""])
 def test_a_preset_that_does_not_exist_is_refused(studio: Service, preset: str) -> None:
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     status, said = studio.person("PATCH", SESSION_PATH, json={"preset": preset})
     assert (status, said["code"]) == (409, "preset_unknown")
     assert studio.view()["preset"] == "project"
 
 
 def test_grants_are_told_with_what_is_in_use(studio: Service, tmp_path: Path) -> None:
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     (tmp_path / "out").mkdir()
     grants = [
         {"operation": "workspace.view"},
@@ -328,7 +329,7 @@ def test_grants_are_told_with_what_is_in_use(studio: Service, tmp_path: Path) ->
 def test_only_the_three_grants_are_given(
     studio: Service, grant: dict[str, str], code: str
 ) -> None:
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     status, said = studio.person(
         "PATCH", SESSION_PATH, json={"preset": "read-only", "grants": [grant]}
     )
@@ -347,7 +348,7 @@ def test_a_session_that_is_not_listed_is_not_made(studio: Service, method: str) 
 
 
 def test_a_change_holds_from_the_next_request(studio: Service) -> None:
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     assert isinstance(studio.decides("jobs.submit"), Ask)
     job = {"operation": "jobs.submit", "scope": "models.predict"}
     studio.person("PATCH", SESSION_PATH, json={"grants": [job]})
@@ -361,7 +362,7 @@ def test_a_change_holds_from_the_next_request(studio: Service) -> None:
 def test_revoking_a_session_of_studios_keeps_it_listed_as_ended(
     studio: Service,
 ) -> None:
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     token = studio.token()
     assert studio.admits(token) == 200
     status, said = studio.person("DELETE", SESSION_PATH)
@@ -371,9 +372,7 @@ def test_revoking_a_session_of_studios_keeps_it_listed_as_ended(
     assert ended["ended"] and ended["notes"][0].startswith("You ended")
     assert [g["in_force"] for g in ended["grants"]] == [False]
     assert studio.decides("workspace.state") == Deny("session_closed")
-    studio.store.start_session(
-        PROJECT, "s1", made=utcnow()
-    )  # a resume does not bring it back
+    studio.store.start_session(PROJECT, "s1")  # a resume does not bring it back
     assert studio.decides("workspace.state") == Deny("session_closed")
     status, said = studio.person("PATCH", SESSION_PATH, json={"preset": "ask"})
     assert (status, said["code"]) == (409, "session_revoked")
@@ -390,6 +389,23 @@ def made(studio: Service, **asked: Any) -> tuple[str, Path, str]:
     assert token not in json.dumps(said)  # the page is given the path alone
     assert said["notes"][0].startswith("Give the program the path")
     return session_id, file, token
+
+
+def test_what_ends_or_withdraws_has_every_waiting_read_look_again(
+    studio: Service, private_data_directory: Path
+) -> None:
+    woken: list[None] = []
+    studio.app.state.changes = SimpleNamespace(wake_all=lambda: woken.append(None))
+    studio.store.start_session(PROJECT, "s1")
+    assert studio.person("PATCH", SESSION_PATH, json={"grants": []})[0] == 200
+    assert len(woken) == 1
+    assert studio.person("DELETE", SESSION_PATH)[0] == 200
+    assert len(woken) == 2
+    assert studio.person("PATCH", SESSION_PATH, json={"grants": []})[0] == 409
+    assert len(woken) == 2  # nothing changed, so nobody is woken
+    break_settings(private_data_directory)
+    assert studio.person("POST", f"{PROJECT_PATH}/start-again")[0] == 200
+    assert len(woken) == 3
 
 
 def test_revoking_an_external_session_takes_its_record_and_its_token(
@@ -438,7 +454,7 @@ def test_full_that_is_not_in_force_says_which_limits_are(
 ) -> None:
     studio.person("PATCH", PROJECT_PATH, json={"default_preset": "read-only"})
     studio.person("PATCH", PROJECT_PATH, json={"full_allowed": True})
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     studio.person("PATCH", SESSION_PATH, json={"preset": "full"})
     # allowed anew while the project is elsewhere, and then moved back: the session's
     # choice was for this folder, and the project's yes is now for the other one
@@ -459,7 +475,7 @@ def test_what_a_move_left_behind_is_told(
     studio: Service, number: int, folder: Path, tmp_path: Path
 ) -> None:
     studio.person("PATCH", PROJECT_PATH, json={"full_allowed": True})
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     studio.person("PATCH", SESSION_PATH, json={"preset": "full"})
     (tmp_path / "moved").mkdir()
     entry = studio.store.registry.relocate(number, tmp_path / "moved")
@@ -485,7 +501,7 @@ def test_what_a_move_left_behind_is_told(
 
 
 def test_what_a_forget_took_is_told(studio: Service, number: int, folder: Path) -> None:
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     studio.store.registry.forget(number)
     assert studio.person("GET", PROJECT_PATH)[0] == 404
     studio.store.registry.relocate(number, folder)  # opened again
@@ -502,7 +518,7 @@ def test_what_a_forget_took_is_told(studio: Service, number: int, folder: Path) 
 def test_a_file_that_cannot_be_read_is_told_and_left(
     studio: Service, private_data_directory: Path
 ) -> None:
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     file = private_data_directory / "permissions" / f"{PROJECT}.json"
     file.write_text(json.dumps({"schema": 2}))
     for method, path, body in (
@@ -752,7 +768,7 @@ def test_noting_a_use_brings_nothing_back(studio: Service) -> None:
     studio.store.used(PROJECT, session_id)
     studio.store.used("00000000-0000-4000-8000-000000000000", session_id)
     assert studio.store.read(PROJECT).held.sessions == {}
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     before = studio.store.read(PROJECT).held
     studio.store.used(PROJECT, "s1")  # one of Studio's own has no such limit
     assert studio.store.read(PROJECT).held == before
@@ -762,7 +778,7 @@ def test_a_new_owner_writes_a_new_token_at_the_same_path(
     studio: Service, private_data_directory: Path
 ) -> None:
     session_id, file, old = made(studio)
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     studio.sessions.tokens.close()  # its owner stops
     assert file.read_bytes() == b'1\n{"closed": true}\n'
     successor = service(private_data_directory)
@@ -800,7 +816,7 @@ def break_settings(data: Path, content: bytes = b"{") -> Path:
 def test_damaged_settings_are_started_again_by_the_person(
     studio: Service, private_data_directory: Path
 ) -> None:
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     token = studio.token()
     _, outside_file, outside = made(studio)
     studio.person("PATCH", PROJECT_PATH, json={"full_allowed": True})
@@ -817,14 +833,14 @@ def test_damaged_settings_are_started_again_by_the_person(
     assert studio.admits(token) == 401 and studio.admits(outside) == 401
     assert outside_file.read_bytes() == b'1\n{"closed": true}\n'
     # a record of the same name, made after, does not bring the old token to life
-    studio.store.start_session(PROJECT, "s1", made=utcnow() + timedelta(seconds=1))
+    studio.store.start_session(PROJECT, "s1")
     assert studio.admits(token) == 401
 
 
 def test_a_newer_studios_settings_are_not_started_again(
     studio: Service, private_data_directory: Path
 ) -> None:
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     file = break_settings(private_data_directory, b'{"schema": 2}')
     status, said = studio.person("POST", f"{PROJECT_PATH}/start-again")
     assert (status, said["code"]) == (409, "settings_newer"), said
@@ -837,7 +853,7 @@ def test_a_newer_studios_settings_are_not_started_again(
 def test_an_agent_session_is_told_why_and_no_path(
     studio: Service, private_data_directory: Path, content: bytes
 ) -> None:
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     token = studio.token()
     _, _, outside = made(studio)
     token_id = token.split(".")[1]
@@ -870,7 +886,7 @@ def test_an_agent_session_is_told_why_and_no_path(
 def test_a_token_that_would_not_open_a_route_is_told_nothing(
     studio: Service, private_data_directory: Path
 ) -> None:
-    studio.store.start_session(PROJECT, "s1", made=utcnow())
+    studio.store.start_session(PROJECT, "s1")
     token = studio.token()
     break_settings(private_data_directory)
     for path in (

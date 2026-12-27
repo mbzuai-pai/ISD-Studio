@@ -22,6 +22,7 @@ import secrets
 import stat
 import threading
 import time
+import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -44,12 +45,14 @@ __all__ = [
     "Draft",
     "Lapsed",
     "ProjectSettings",
+    "Resumed",
     "SessionSettings",
     "SettingsRead",
     "SettingsRefused",
     "SettingsStore",
     "Trust",
     "expiry",
+    "new_session_id",
 ]
 
 SCHEMA: Final = 1
@@ -68,6 +71,8 @@ _NAME: Final = re.compile(
 )
 _SESSION: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _TEMPORARY: Final = re.compile(r"\.settings-[0-9a-f]{16}\.tmp")
+_NATIVE_LIMIT: Final = 256  # the runtimes' IDs of a conversation are far shorter
+_ACROSS: Final = "projects.lock"  # taken before a project's own lock, never after
 _TEMPORARY_AGE: Final = 60  # seconds after which a temporary file is a crash's leftover
 
 
@@ -112,6 +117,8 @@ class SessionSettings:
     lapsed: tuple[Lapsed, ...] = ()
     full_was: str | None = None
     """The other folder for which ``full`` was chosen."""
+    native: tuple[str, ...] = ()
+    """What the runtime has called this session's conversation, each name it has had."""
 
 
 @dataclass(frozen=True)
@@ -147,6 +154,34 @@ class ProjectSettings:
         if session.preset == "full" and not allowed:
             return self.new_session_preset
         return session.preset
+
+
+@dataclass(frozen=True)
+class Resumed:
+    """Which session a conversation that is resumed is, here."""
+
+    session_id: str
+    fork: bool
+    """The conversation is another project's: the runtime forks it and does not go on in
+    it."""
+    new: bool = False
+    """This call made the session's record, with the defaults, which the panel says. Only
+    such a record may be taken away again where the resume fails."""
+
+
+def _conversation(native: str) -> str:
+    """``native`` in the one spelling that records hold. A runtime takes a UUID in several
+    (Codex: capitals, no hyphens, braces, ``urn:uuid:``), and a record has to be found by
+    all of them."""
+    try:
+        return str(uuid.UUID(native))
+    except ValueError:
+        return native
+
+
+def new_session_id() -> str:
+    """The ID of a new session, in the form the Agent Bridge gives its own."""
+    return f"agent-{uuid.uuid4().hex}"
 
 
 @dataclass(frozen=True)
@@ -245,6 +280,14 @@ class Draft:
         self._document["sessions"][session_id] = record
         self.set_preset(session_id, preset)
         record["grants"] = _written(grants, [], self.entry)
+
+    def add_native(self, session_id: str, native: str) -> None:
+        """One more name of the session's conversation; the earlier ones stay."""
+        if not 0 < len(native) <= _NATIVE_LIMIT:
+            raise ValueError("A conversation's ID has between 1 and 256 characters.")
+        names = self._document["sessions"][session_id].setdefault("native", [])
+        if native not in names:
+            names.append(native)
 
     def set_preset(self, session_id: str, preset: str) -> None:
         session = self._document["sessions"][session_id]
@@ -413,28 +456,85 @@ class SettingsStore:
             apply(Draft(document, entry))
         return _parse(document, entry)
 
-    def start_session(
-        self, project: str, session_id: str, *, made: datetime
-    ) -> ProjectSettings:
-        """The record of a session that runs inside Studio and was first made at ``made``.
-        One that is new here gets the preset that new sessions start with and the view
-        grant; one that is already here, which is being resumed, keeps what it has. One
-        from before the settings were last started again gets none."""
+    def start_session(self, project: str, session_id: str) -> ProjectSettings:
+        """The record of a session that Studio is about to start inside ``project``, with
+        the preset that new sessions start with and the view grant. Call it before the
+        runtime starts, so that the session's token is known from the first.
+
+        A session that this project holds already keeps what it has. An ID that another
+        project holds is not taken over. What a resumed conversation is, is
+        :meth:`resume_session`'s to say."""
+
+        def apply(draft: Draft) -> None:
+            if session_id in draft.settings.sessions:
+                return
+            others, _ = self._elsewhere(project)
+            if any(other == session_id for other, _ in others):
+                raise SettingsRefused("session_id_taken")
+            self._add_internal(draft, session_id)
+
+        with self._across(project):
+            return self.change(project, apply)
+
+    def resume_session(self, project: str, native: str) -> Resumed:
+        """Which session the conversation that the runtime calls ``native`` is in
+        ``project``, by what the data folder says and never by an ID from ``.isd/``, which
+        an agent can write (ADR 0014).
+
+        A conversation that this project has a record of goes on under that record's ID,
+        with what it holds. Any other is from elsewhere: it gets a new ID with the
+        defaults, and is forked where another project holds it, or where that cannot be
+        told (:meth:`_elsewhere`), so that nothing done here is written into that one's
+        conversation. The
+        caller then says what the fork is called (:meth:`note_native`). Once the settings
+        have been started again, a conversation with no record is refused."""
+        native = _conversation(native)
+        resumed: list[Resumed] = []
 
         def apply(draft: Draft) -> None:
             settings = draft.settings
-            if session_id in settings.sessions:
-                return
-            if settings.begun_again is not None and made <= settings.begun_again:
+            for session_id, session in settings.sessions.items():
+                if native in session.native:
+                    resumed.append(Resumed(session_id, fork=False))
+                    return
+            if settings.begun_again is not None:
                 raise SettingsRefused("session_before_start_again")
-            draft.add_session(
-                session_id,
-                origin="internal",
-                preset=settings.new_session_preset,
-                grants=frozenset({VIEW}),
+            others, unread = self._elsewhere(project)
+            fork = unread or any(
+                native in record.get("native", []) for _, record in others
             )
+            session_id = new_session_id()
+            self._add_internal(draft, session_id)
+            if not fork:
+                draft.add_native(session_id, native)
+            resumed.append(Resumed(session_id, fork, new=True))
 
-        return self.change(project, apply)
+        with self._across(project):
+            self.change(project, apply)
+        return resumed[0]
+
+    def note_native(self, project: str, session_id: str, native: str) -> None:
+        """Note what the runtime calls a session's conversation: after it starts or forks
+        it, and whenever it puts another in its place. A conversation that another session
+        has, here or in another project, is refused: it is what a fork would be that came
+        back as what it was made from."""
+        native = _conversation(native)
+
+        def apply(draft: Draft) -> None:
+            sessions = draft.settings.sessions
+            if session_id not in sessions:
+                raise SettingsRefused("session_unknown")
+            if native in sessions[session_id].native:
+                return
+            others, _ = self._elsewhere(project)
+            if any(native in session.native for session in sessions.values()) or any(
+                native in record.get("native", []) for _, record in others
+            ):
+                raise SettingsRefused("conversation_taken")
+            draft.add_native(session_id, native)
+
+        with self._across(project):
+            self.change(project, apply)
 
     def carry(self, project: str, was: Path) -> None:
         """The person pointed Studio at the folder that ``project`` was moved to
@@ -523,6 +623,20 @@ class SettingsStore:
             folder.close()
 
     @contextmanager
+    def _across(self, project: str) -> Iterator[None]:
+        """Held while what other projects' files say decides what is written in the file
+        of ``project``, so that two services do not give two projects the same thing."""
+        entry = self._entry(project)
+        with self._folder(entry) as folder:
+            try:
+                with folder.locked(_ACROSS):
+                    yield
+            except OSError as exc:
+                raise SettingsRefused(
+                    "settings_not_written", name=entry.name, detail=str(exc)
+                ) from exc
+
+    @contextmanager
     def _writing(self, project: str) -> Iterator[tuple[Entry, dict[str, Any]]]:
         """The entry and the file's document, held under the file's lock and written back
         when the block ends without an error."""
@@ -571,6 +685,32 @@ class SettingsStore:
             raise SettingsRefused(
                 "settings_not_opened", name=entry.name, detail=str(exc), path=path
             ) from exc
+
+    def _add_internal(self, draft: Draft, session_id: str) -> None:
+        draft.add_session(
+            session_id,
+            origin="internal",
+            preset=draft.settings.new_session_preset,
+            grants=frozenset({VIEW}),
+        )
+
+    def _elsewhere(self, project: str) -> tuple[list[tuple[str, Any]], bool]:
+        """The sessions' records of every project but ``project``, forgotten ones too,
+        and whether not all are known: a file cannot be read, or one was started again."""
+        with self._lock:
+            self._look()
+            others: list[tuple[str, Any]] = []
+            unread = False
+            for name, seen in self._seen.items():
+                if name == project:
+                    continue
+                if seen.document is None:
+                    unread = True
+                else:
+                    # a start-again set aside the records, and what they had with them
+                    unread = unread or "begun_again" in seen.document
+                    others.extend(seen.document["sessions"].items())
+            return others, unread
 
     def _look(self) -> None:
         """Read again every file that is not as it was."""
@@ -661,6 +801,9 @@ def _parse(document: object, entry: Entry | None = None) -> ProjectSettings:
         session = _object(value)
         preset, origin = session.get("preset"), session.get("origin")
         grants, revoked = session.get("grants", []), session.get("revoked", False)
+        native = session.get("native", [])
+        if not isinstance(native, list) or not all(isinstance(n, str) for n in native):
+            raise _Damaged("a session's conversation")
         if not isinstance(preset, str) or not isinstance(origin, str):
             raise _Damaged("a session's preset or origin")
         if not isinstance(grants, list) or type(revoked) is not bool:
@@ -682,6 +825,7 @@ def _parse(document: object, entry: Entry | None = None) -> ProjectSettings:
             _when(session.get("last_used")),
             tuple(lapsed),
             chosen_for if preset == "full" and chosen_for != here else None,
+            tuple(native),
         )
     trust, trust_for = _trust(top.get("trust"))
     return ProjectSettings(
