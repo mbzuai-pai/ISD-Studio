@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -63,6 +64,7 @@ class Seen:
         self.core, self.fake, self.info, self.stream = core, fake, info, stream
         self.id = info.session_id
         self.given: list[str] = []
+        self.monkeypatch = monkeypatch
         real = fake.reply
 
         async def reply(answer: ApprovalReply) -> None:
@@ -1306,24 +1308,40 @@ async def test_a_request_that_ends_unanswered_ends_no_approval(
     await s.core.close(s.id)
 
 
-@scenario
-async def test_a_no_that_comes_while_a_yes_for_the_session_is_recorded_ends_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The yes was pressed first, the no after it: the no is the person's last word on
-    the command, although the approval is made only once the yes is on the disk."""
-    s = await session(tmp_path, monkeypatch)
+def held_writes(monkeypatch: pytest.MonkeyPatch) -> dict[str, asyncio.Event]:
+    """Each answer's write into the record is done only once its event is set."""
+    gates: defaultdict[str, asyncio.Event] = defaultdict(asyncio.Event)
+    answering = _Session.answering
+
+    def held(self: _Session, pending: Any, answer: ApprovalReply) -> Any:
+        done = answering(self, pending, answer)
+
+        async def written() -> None:
+            if done is not None:
+                await done
+            await gates[answer.approval_id].wait()
+
+        return asyncio.ensure_future(written())
+
+    monkeypatch.setattr(_Session, "answering", held)
+    return gates
+
+
+async def two_waiting(
+    s: Seen, second: dict[str, Any] = PIP
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """Two requests of a command that wait at once, "w1" and "w2", and their turn."""
     turn_id = await s.turn(Hang())
     await s.stream.until("turn.started")
-    for n in (1, 2):
+    for name, detail in (("w1", PIP), ("w2", second)):
         request = ApprovalRequest(
-            approval_id=f"w{n}",
+            approval_id=name,
             session_id=s.id,
             turn_id=turn_id,
             item_id=None,
             kind="command",
             title="Run it?",
-            detail=dict(PIP),
+            detail=dict(detail),
             options=[
                 ApprovalOption(id="allow-once", label="Allow once"),
                 ApprovalOption(id="deny", label="Deny"),
@@ -1332,25 +1350,33 @@ async def test_a_no_that_comes_while_a_yes_for_the_session_is_recorded_ends_it(
         )
         data = request.model_dump(mode="json")
         emit(s.core, s.fake, s.info, "approval.requested", turn_id=turn_id, data=data)
-    first, second = await s.asked(1), await s.asked(2)
 
-    async def reply(answer: ApprovalReply) -> None:
+    async def reply(answer: ApprovalReply) -> None:  # and says that it has it
         s.given.append(answer.option)
+        data = {
+            "approval_id": answer.approval_id,
+            "source": "person",
+            "reason": "answered",
+            "option": answer.option,
+        }
+        emit(s.core, s.fake, s.info, "approval.resolved", turn_id=turn_id, data=data)
 
-    monkeypatch.setattr(s.fake, "reply", reply)
-    answering = _Session.answering
+    s.monkeypatch.setattr(s.fake, "reply", reply)
+    return turn_id, await s.asked(1), await s.asked(2)
 
-    def slowly(self: _Session, pending: Any, answer: ApprovalReply) -> Any:
-        done = answering(self, pending, answer)
 
-        async def written() -> None:  # the disk takes a while
-            if done is not None:
-                await done
-            await asyncio.sleep(0.3)
-
-        return asyncio.ensure_future(written())
-
-    monkeypatch.setattr(_Session, "answering", slowly)
+@pytest.mark.parametrize(
+    "written", [("w1", "w2"), ("w2", "w1")], ids=["the-yes-first", "the-no-first"]
+)
+@parametrized
+async def test_a_no_that_comes_while_a_yes_for_the_session_is_written_ends_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: tuple[str, str]
+) -> None:
+    """The yes was pressed first, the no while the yes was on its way to the disk: the
+    no is the person's last word, in whichever order the two are written."""
+    s = await session(tmp_path, monkeypatch)
+    _, first, second = await two_waiting(s)
+    gates = held_writes(monkeypatch)
     noted: list[int] = []  # how many the list's line was last given
     note = _Session.note_approvals
 
@@ -1360,18 +1386,24 @@ async def test_a_no_that_comes_while_a_yes_for_the_session_is_recorded_ends_it(
 
     monkeypatch.setattr(_Session, "note_approvals", noting)
     allowing = asyncio.ensure_future(s.answer(first, "allow-session"))
-    await asyncio.sleep(0.05)  # it waits for the disk
-    await s.answer(second, "deny")
+    await settle()
+    assert not allowing.done() and s.given == []  # held at its write
+    await s.answer(second, "deny")  # which waits for no write
+    assert s.given == ["deny"] and s.core.session_approvals(s.id) == []
+    for name in written:
+        gates[name].set()
+        await settle()
     await allowing
+
     assert s.given == ["deny", "allow-once"]
-    assert s.core.session_approvals(s.id) == []
-    assert noted[-1] == 0
-    told = [
-        (event.data["code"], event.data.get("approval_id"))
-        for event in s.core._sessions[s.id].log.after(0)
-        if event.kind == "notice"
-    ]
-    assert ("approval-revoked", "w2") in told
+    assert s.core.session_approvals(s.id) == [] and noted[-1] == 0
+    await s.stream.until("approval.resolved", 2)
+    (told,) = await revoked(s)
+    assert told.data["approval_id"] == "w2"
+    assert told.data["message"].startswith("You refused")
+    # the notice comes when the approval is made, which is after the no was delivered
+    refused = of(s.stream.seen, "approval.resolved")[0]
+    assert refused.data["approval_id"] == "w2" and refused.seq < told.seq
     await s.core.close(s.id)
 
 
@@ -1446,56 +1478,22 @@ async def test_a_no_that_is_not_the_last_word_on_the_command_leaves_the_yes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     s = await session(tmp_path, monkeypatch)
-    turn_id = await s.turn(Hang())
-    await s.stream.until("turn.started")
     other = {"command": "pip install y", "cwd": "/w"}
-    for name, detail in (
-        ("w1", PIP),
-        ("w2", other if case == "of-another-command" else PIP),
-    ):
-        request = ApprovalRequest(
-            approval_id=name,
-            session_id=s.id,
-            turn_id=turn_id,
-            item_id=None,
-            kind="command",
-            title="Run it?",
-            detail=dict(detail),
-            options=[
-                ApprovalOption(id="allow-once", label="Allow once"),
-                ApprovalOption(id="deny", label="Deny"),
-            ],
-            raw={},
-        )
-        data = request.model_dump(mode="json")
-        emit(s.core, s.fake, s.info, "approval.requested", turn_id=turn_id, data=data)
-    first, second = await s.asked(1), await s.asked(2)
-
-    async def reply(answer: ApprovalReply) -> None:
-        s.given.append(answer.option)
-
-    monkeypatch.setattr(s.fake, "reply", reply)
+    _, first, second = await two_waiting(
+        s, other if case == "of-another-command" else PIP
+    )
+    gates = held_writes(monkeypatch)
     if case == "before-the-yes":
         await s.answer(second, "deny")
+        gates["w1"].set()
         await s.answer(first, "allow-session")
     else:
-        answering = _Session.answering
-
-        def slowly(self: _Session, pending: Any, answer: ApprovalReply) -> Any:
-            done = answering(self, pending, answer)
-
-            async def written() -> None:
-                if done is not None:
-                    await done
-                await asyncio.sleep(0.3)
-
-            return asyncio.ensure_future(written())
-
-        monkeypatch.setattr(_Session, "answering", slowly)
         allowing = asyncio.ensure_future(s.answer(first, "allow-session"))
-        await asyncio.sleep(0.05)
-        await s.answer(second, "deny")
+        await settle()
+        await s.answer(second, "deny")  # while the yes is held at its write
+        gates["w1"].set()
         await allowing
+    gates["w2"].set()
     (approval,) = s.core.session_approvals(s.id)
     assert approval.from_approval == "w1"
     await s.core.close(s.id)
