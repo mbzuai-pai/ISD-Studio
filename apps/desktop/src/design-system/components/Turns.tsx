@@ -446,6 +446,8 @@ export type LiveLineProps = {
 	state: "running" | "waiting" | "stopping";
 	/** What it does now: "pip install umap-learn==0.5.7". Of a longer command the line has the first line. */
 	action?: string;
+	/** What it does with that, where it is no command: "Changing" a file, "Using" a tool. */
+	doing?: string;
 	/** As for a row (`ActivityRow`). */
 	agentSigns?: number | null;
 	/** The last line of its output. */
@@ -464,6 +466,7 @@ export type LiveLineProps = {
 export function LiveLine({
 	state,
 	action,
+	doing = "Running:",
 	agentSigns,
 	output,
 	time,
@@ -474,7 +477,7 @@ export function LiveLine({
 	const words = {
 		running: action ? (
 			<>
-				Running:{" "}
+				{doing}{" "}
 				<WhoseSigns value={signsBy([{ shown: action, own: agentSigns }])}>
 					<AgentLine>{action}</AgentLine>
 				</WhoseSigns>
@@ -482,8 +485,8 @@ export function LiveLine({
 		) : (
 			"Running"
 		),
-		// The time within the sentence: after it, it could be what is left.
-		waiting: `Waiting ${time ? `${time} ` : ""}for your decision`,
+		// The time by itself could be what is left.
+		waiting: `Waiting for your decision${time ? `, ${time} so far` : ""}`,
 		stopping: time ? `Stopping… ${time}` : "Stopping…",
 	}[state];
 	const slow = state === "stopping" && time ? note : undefined;

@@ -7,6 +7,7 @@ export {
 	agentWords,
 	firstLine,
 	hiddenIn,
+	inOneParagraph,
 	signsOfRequest,
 } from "./AgentText";
 export { useAnnouncer } from "./Announcer";
@@ -21,6 +22,7 @@ export {
 	type ShownActor,
 	type ShownSession,
 } from "./actors";
+export { SETTLES } from "./answerGuard";
 export {
 	Composer,
 	type ComposerLine,
@@ -68,6 +70,7 @@ export {
 export {
 	approvalsEnd,
 	approvalsEnded,
+	type Exceptions,
 	type LimitsId,
 	type LimitsInForce,
 	limitsInForce,
@@ -127,6 +130,8 @@ export {
 	refUnreadable,
 } from "./RefChip";
 export {
+	type FileChange,
+	linesIn,
 	type RequestAnswer,
 	RequestCard,
 	type RequestCardProps,

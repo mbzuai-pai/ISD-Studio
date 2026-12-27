@@ -1,22 +1,38 @@
 // What the agent panel says of limits, approvals and ends, in one place: the panel and whatever keeps a session both say it.
-import {
-	type LimitsId,
-	type RequestAnswer,
-	type RequestCardProps,
-	signsOfRequest,
-} from "@/design-system/components";
-import type { Chip, Request, Turn } from "./session";
+import type { LimitsId, RequestAnswer } from "@/design-system/components";
+import type { About } from "./about";
+import type { Chip, Turn } from "./session";
 
-export const FOR_THIS_SESSION = [
-	"“For this session”: exactly this command, each time without limits, until you close the session, quit Studio or revoke it.",
-	"“For this session”: exactly this command, without limits, until you close it, quit Studio or revoke it.",
-	"“For this session”: exactly this command, without limits, until it closes or you revoke it.",
-] as const;
-/** Where tighter limits are chosen for the next turn, an approval given now ends with this one (ADR 0017). */
-export const FOR_THIS_TURN = (chosen: string): [string, ...string[]] => [
-	`“For this session”: exactly this command, each time without limits, until the next turn, as you chose ${chosen} for it.`,
-	`“For this session”: exactly this command, without limits, until the next turn has ${chosen}.`,
-];
+/**
+ * What an approval for the session covers, and until when, with shorter forms. Where tighter limits are chosen for the next turn it
+ * ends with this one (ADR 0017).
+ */
+export const forThisSession = (
+	{ what, free }: { what: string; free?: boolean },
+	chosen: string,
+): [string, ...string[]] => {
+	/** What such a command runs can be another thing by then: the agent may change the files of the project. */
+	const changed = free ? "even if a script that it runs has changed, " : "";
+	const whole = `“For this session”: ${what}, ${free ? "each time without limits, " : ""}${changed}until`;
+	const short = `“For this session”: ${what}, ${free ? "without limits, " : ""}until`;
+	return chosen
+		? [
+				`${whole} the next turn, as you chose ${chosen} for it.`,
+				`${short} the next turn has ${chosen}.`,
+			]
+		: [
+				`${whole} you close the session, quit Studio or revoke it in Permissions.`,
+				...(free
+					? [
+							// The button itself says that it has no limits.
+							`“For this session”: ${what}, ${changed}until the session closes or you revoke it.`,
+						]
+					: [`${short} you close the session, quit Studio or revoke it.`]),
+				`${short} the session closes or you revoke it.`,
+				// The smallest window: that it ends with the session its name says too.
+				`${short} you revoke it.`,
+			];
+};
 export const FOR_THIS_CHANGE = [
 	"“Allow once” applies to this change only.",
 ] as const;
@@ -73,28 +89,12 @@ export const FOR_ALL = [
 ];
 /** What new sessions of this project start with. */
 export const START: LimitsId = "project";
-/** What an approval for the session covers, where the card is not there to say the folder. */
-export const COVERS =
-	"Exactly this command, started in the project folder, each time without this session's limits";
-export const COVERED =
-	"It covered exactly this command, started in the project folder.";
-
 export const nameOf = (chip: Chip) =>
 	chip.range ? `${chip.label}:${chip.range}` : chip.label;
 /** The same thing at the same version. */
 export const same = (a: Chip, b: Chip) =>
 	nameOf(a) === nameOf(b) && a.version === b.version;
 
-/** The signs of a hidden part in a request, as its card shows it with these facts. */
-export const signsIn = (
-	request: Pick<Request, "command" | "own">,
-	facts: RequestCardProps["facts"],
-) =>
-	signsOfRequest({
-		subject: request.command,
-		facts,
-		agentSigns: { subject: request.own },
-	});
 /** Why such a command can be allowed only once: the bridge keeps no approval of one that has the sign in it. */
 export const ONLY_ONCE = {
 	studio: "Only once, as a part is hidden",
@@ -152,34 +152,43 @@ export const NOT_GIVEN =
 	"You allowed this for the session, but that answer did not reach the agent. Please answer here. If you deny it, what you allowed for the session ends too.";
 export const UNRECORDED =
 	"The agent got this answer before Studio could write it into this session's record.";
-export const ALSO_REVOKED =
-	"This also took back your approval for the session.";
+export const ALSO_REVOKED = "This also revoked your approval for the session.";
 /** They allowed it after all, when the denial had not arrived. */
 export const REVOKED_BEFORE =
-	"Your denial before this did not reach the agent, but it took back your approval for the session.";
-/** The denial itself went the way of the turn, and what it took back stays taken back. */
+	"Your denial before this did not reach the agent, but it revoked your approval for the session.";
+/** The denial itself went the way of the turn, and what it revoked stays revoked. */
 export const ONLY_REVOKED =
-	"Your denial did not reach the agent before that, but it took back your approval for the session.";
+	"Your denial did not reach the agent before that, but it revoked your approval for the session.";
+const STARTS: About = { kind: "command", how: "start" };
 /** Of an answer that may not have arrived: what cut it off, where that is known, and what may have come of it. */
-export const maybeGiven = (
-	why: "service" | "unknown",
-	{ kind, runs }: Pick<Request, "kind" | "runs">,
-) =>
+export const maybeGiven = (why: "service" | "unknown", about: About = STARTS) =>
 	`It is not known whether the agent got this answer${why === "service" ? `: ${SERVICE_STOPPED}` : ""}. ${
-		kind === undefined && !runs
+		about.kind === "command" && about.how === "start"
 			? "The command may have run"
-			: kind === "files"
+			: about.kind === "files"
 				? "The change may have been made"
-				: kind === "tool"
+				: about.kind === "tool"
 					? "The tool may have been used"
 					: "It may have gone on with it"
 	}: ask the agent to check.`;
-/** To a question the answers are other ones. */
-export const TO_QUESTION: Partial<Record<RequestAnswer, string>> = {
-	once: "You answered this",
-	deny: "You skipped this",
-	stop: "You stopped the turn instead of answering",
-};
+/** An answer to what is no single act is called something else. */
+export const answeredAs = (
+	answer: RequestAnswer,
+	kind?: About["kind"],
+): string =>
+	(kind === "question" &&
+		{
+			once: "You answered this",
+			deny: "You skipped this",
+			session: "",
+			// The answer may be the message that follows: the turn's own events do not tell.
+			stop: "You ended the turn at this question",
+		}[answer]) ||
+	(kind === "permissions" &&
+		answer === "once" &&
+		"You allowed this for the turn") ||
+	(kind === "other" && answer === "once" && "You allowed this") ||
+	ANSWERED[answer];
 /** An answer of the person's that did not get there. */
 export const NOT_ARRIVED =
 	"Your answer did not reach the agent. Please answer again.";
