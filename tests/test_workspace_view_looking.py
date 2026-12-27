@@ -136,6 +136,16 @@ def test_a_focus_of_the_followed_session_is_shown(
     assert focused(lab) == ("r1", None)
 
 
+def test_follow_shows_the_version_that_was_asked_for(lab: Lab) -> None:
+    """Another session's pin of the tab does not decide what the followed one shows."""
+    old = lab.uri("d") + "?v=sha256:" + "0" * 64
+    done(lab.send(TWO, "workspace.open", old))
+    done(follow(lab, PERSON, session="s1"))
+    done(focus(lab, ONE, "d"))
+    stored = lab.project.store.snapshot().state["open"]
+    assert [e["ref"]["uri"] for e in stored if "opened_by" not in e] == [lab.uri("d")]
+
+
 @pytest.mark.parametrize(
     "who, switch",
     [

@@ -184,7 +184,9 @@ def view_operations(
             entries = _entries(change, ended)
             same = [e for e in entries if _resource(e) == _tab_of(target)]
             mine = next((e for e in same if _opener(e) is None), None)
-            _persons_open(entries, same, mine, target, None)  # it is brought to front
+            # A session that is followed asks for a version, the latest where it names
+            # none; the person who brings a tab to the front keeps the one it showed.
+            _persons_open(entries, same, mine, target, None, keep_version=who is None)
             change.put("open", entries)
             change.put("focus", {"uri": str(target)})
             by = None if who is None else actor.model_dump(exclude_none=True)
@@ -251,13 +253,15 @@ def _persons_open(
     mine: _Entry | None,
     target: ParsedRef,
     viewer: str | None,
+    *,
+    keep_version: bool = True,
 ) -> None:
     """The person opens a resource, or brings another's tab to the front."""
     if mine is None:
         shown = [e for e in same if not e.get("hidden")]
         if viewer is None:  # what the tab showed
             viewer = shown[-1]["viewer"] if shown else "default"
-        if target.version is None and shown:  # the version that the tab showed
+        if keep_version and target.version is None and shown:  # what the tab showed
             was = parse_ref(shown[-1]["ref"]["uri"]).version
             target = target if was is None else target.pinned(was)
         entries.append({"ref": {"uri": str(target)}, "viewer": viewer})
