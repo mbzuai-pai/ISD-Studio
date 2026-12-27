@@ -46,6 +46,8 @@ FIELDS = {
     "thing": "dataset 7",
     "grant": "give the session that permission",
     "files": ".mcp.json",
+    "count": 12,
+    "cap": 8,
 }
 
 

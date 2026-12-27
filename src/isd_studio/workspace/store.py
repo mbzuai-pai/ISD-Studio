@@ -1241,6 +1241,11 @@ class StateChange:
         self.changed = False
         """Whether any row changed; the counter ``state_rev`` rises only then."""
 
+    def count(self) -> None:
+        """Have ``state_rev`` rise though no row changes, where the counter is not to tell
+        whether one did (ADR 0012, point 2)."""
+        self.changed = True
+
     def keys(self) -> list[str]:
         return [
             row[0] for row in self._db.execute("SELECT key FROM state ORDER BY key")
@@ -1424,6 +1429,9 @@ class ProjectStore:
     @staticmethod
     def _configure(db: sqlite3.Connection, *, network: bool) -> None:
         db.execute("PRAGMA foreign_keys = ON")
+        # What is replaced or deleted is overwritten, so that a project folder, which
+        # people copy, does not keep what the person looked at before (ADR 0012).
+        db.execute("PRAGMA secure_delete = ON")
         # The owner decides when the log is moved into the file (``_checkpoint_when_due``),
         # so that it knows when the file was written. SQLite's own checkpoint at 1,000 pages
         # would write it behind the owner's back.
@@ -2092,6 +2100,17 @@ class ProjectStore:
             db.execute("UPDATE meta SET value = ? WHERE key = 'lineage'", (lineage,))
         self._tell_listeners()
 
+    def readdress(self, project: str) -> None:
+        """Give the references in the state the UUID that a copy of the folder is getting:
+        what they name came with the folder, so the tabs of a copy are the copy's."""
+        with self._writing() as db:
+            for row in db.execute("SELECT key, value FROM state").fetchall():
+                db.execute(
+                    "UPDATE state SET value = ? WHERE key = ?",
+                    (_in_project(row["value"], project), row["key"]),
+                )
+        self._tell_listeners()
+
     # Closing -------------------------------------------------------------------------
 
     def close(self) -> None:
@@ -2361,6 +2380,26 @@ def _is_waiting(db: sqlite3.Connection, command_id: str, digest: str) -> bool:
     if row[1] != "pending_approval" or row[0] != digest:
         raise CommandExists(command_id, row[1], row[0] == digest)
     return True
+
+
+# The UUID of the project that a reference is in.
+_PROJECT_OF: Final = re.compile(r"(?<=^isd://)[0-9a-f-]{36}(?=$|[/?])")
+
+
+def _in_project(text: str, project: str) -> str:
+    """The JSON ``text`` with every reference under a ``uri`` in ``project``. What cannot
+    be read stays as it is, for whoever reads it to say so."""
+
+    def moved(value: dict[str, Any]) -> dict[str, Any]:
+        uri = value.get("uri")
+        if isinstance(uri, str):
+            value["uri"] = _PROJECT_OF.sub(project, uri)
+        return value
+
+    try:
+        return _json(json.loads(text, object_hook=moved))
+    except (ValueError, RecursionError):
+        return text
 
 
 def _lineage(db: sqlite3.Connection) -> str:
