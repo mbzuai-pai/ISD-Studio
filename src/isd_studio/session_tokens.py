@@ -173,6 +173,23 @@ class TokenService:
         held = self._matching(token)
         return None if held is None else self._live(held)
 
+    def stands(self, holder: Holder) -> bool:
+        """Whether the token that ``holder`` came with is still live, for a request that
+        is still being answered. What would refuse it at the door ends it here too."""
+        held = self._held(holder)
+        return held is not None and self._live(held) is not None
+
+    def waits(self, holder: Holder) -> bool:
+        """Whether the token of ``holder`` is refused only because the settings of its
+        project cannot be read."""
+        held = self._held(holder)
+        return held is not None and self._unread(held)
+
+    def _held(self, holder: Holder) -> _Token | None:
+        with self._lock:
+            held = self._tokens.get(holder.id)
+        return held if held is not None and held.holder == holder else None
+
     def unread(self, token: str) -> Holder | None:
         """Its holder where ``token`` is this service's and is refused only because the
         settings of its project cannot be read, so that the holder can be told so. It

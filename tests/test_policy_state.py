@@ -5,6 +5,8 @@ import asyncio
 import json
 import os
 import stat
+import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -21,6 +23,7 @@ from isd_studio.policy.state import (
     VIEW,
     Draft,
     Lapsed,
+    Resumed,
     SettingsRefused,
     SettingsStore,
 )
@@ -93,7 +96,7 @@ def test_a_project_with_no_file_has_the_defaults_and_reading_writes_none(
 def test_a_session_started_inside_studio_may_see_the_view_and_nothing_more(
     store: SettingsStore, file: Path
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     assert session(store) == SessionRecord(
         "s1", PROJECT, "project", frozenset({VIEW}), closed=False
     )
@@ -116,10 +119,10 @@ def test_a_session_started_inside_studio_may_see_the_view_and_nothing_more(
 
 def test_resuming_a_session_keeps_what_it_has(store: SettingsStore) -> None:
     store.change(PROJECT, lambda d: d.set_default_preset("ask"))
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     store.change(PROJECT, lambda d: d.set_grants("s1", frozenset({JOB})))
     store.change(PROJECT, lambda d: d.set_default_preset(None))
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     held = session(store)
     assert held is not None and (held.preset, held.grants) == ("ask", frozenset({JOB}))
 
@@ -127,7 +130,7 @@ def test_resuming_a_session_keeps_what_it_has(store: SettingsStore) -> None:
 def test_what_this_version_does_not_know_is_written_back(
     store: SettingsStore, file: Path
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     document = written(file)
     document["later"] = {"a": [1]}
     document["sessions"]["s1"]["note"] = "kept"
@@ -200,10 +203,7 @@ def assert_gives_nothing(store: SettingsStore, file: Path, code: str) -> None:
     assert snapshot.unreadable == {PROJECT}
     assert "s1" not in snapshot.sessions and "far" in snapshot.sessions
     assert refused(lambda: store.read(PROJECT)) == code
-    assert (
-        refused(lambda: store.start_session(PROJECT, "s2", made=datetime.now(UTC)))
-        == code
-    )
+    assert refused(lambda: store.start_session(PROJECT, "s2")) == code
     assert (
         refused(lambda: store.change(PROJECT, lambda d: d.set_full_allowed(False)))
         == code
@@ -216,8 +216,8 @@ def assert_gives_nothing(store: SettingsStore, file: Path, code: str) -> None:
 def test_a_damaged_file_admits_no_session_and_is_left_as_it_is(
     store: SettingsStore, file: Path, damage: str
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
-    store.start_session(ANOTHER, "far", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
+    store.start_session(ANOTHER, "far")
     assert session(store) is not None
     changed = DAMAGE[damage](written(file))
     file.write_bytes(
@@ -230,8 +230,8 @@ def test_a_damaged_file_admits_no_session_and_is_left_as_it_is(
 def test_a_newer_studios_file_admits_no_session_and_is_left_as_it_is(
     store: SettingsStore, file: Path, schema: int
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
-    store.start_session(ANOTHER, "far", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
+    store.start_session(ANOTHER, "far")
     file.write_text(json.dumps({"schema": schema, "sessions": "another shape"}))
     assert_gives_nothing(store, file, "settings_newer")
 
@@ -241,8 +241,8 @@ def test_a_newer_studios_file_admits_no_session_and_is_left_as_it_is(
 def test_only_a_file_of_a_sensible_size_is_read(
     store: SettingsStore, file: Path, tmp_path: Path, kind: str
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
-    store.start_session(ANOTHER, "far", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
+    store.start_session(ANOTHER, "far")
     whole = file.read_bytes()
     assert session(store) is not None
     file.unlink()
@@ -261,7 +261,7 @@ def test_only_a_file_of_a_sensible_size_is_read(
 def test_a_file_that_is_repaired_or_deleted_is_read_again(
     store: SettingsStore, file: Path
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     whole = file.read_bytes()
     file.write_bytes(b"{")
     assert store.snapshot().unreadable == {PROJECT}
@@ -275,7 +275,7 @@ def test_a_change_in_one_service_is_in_the_others_next_snapshot(
     store: SettingsStore, registry: Registry, file: Path
 ) -> None:
     other = SettingsStore(Registry(registry.data_dir))
-    other.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    other.start_session(PROJECT, "s1")
     assert session(store) is not None
     version = store.snapshot().version
     assert store.snapshot().version == version  # nothing changed, nothing new
@@ -297,9 +297,7 @@ def test_writers_at_the_same_moment_lose_nothing(registry: Registry) -> None:
 
     def start(number: int) -> None:
         for one in range(8):
-            stores[number].start_session(
-                PROJECT, f"s{number}-{one}", made=datetime.now(UTC)
-            )
+            stores[number].start_session(PROJECT, f"s{number}-{one}")
 
     with ThreadPoolExecutor(4) as pool:
         for done in [pool.submit(start, number) for number in range(4)]:
@@ -308,7 +306,7 @@ def test_writers_at_the_same_moment_lose_nothing(registry: Registry) -> None:
 
 
 def test_a_change_that_fails_writes_nothing(store: SettingsStore, file: Path) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     before = file.read_bytes()
 
     def half(draft: Draft) -> None:
@@ -325,7 +323,7 @@ def test_a_change_that_fails_writes_nothing(store: SettingsStore, file: Path) ->
 def test_nothing_is_written_that_this_version_could_not_read(
     store: SettingsStore, file: Path
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     before = file.read_bytes()
     with pytest.raises(Exception, match="full_allowed"):
         store.change(PROJECT, lambda d: d.set_full_allowed("yes"))  # type: ignore[arg-type]
@@ -336,7 +334,7 @@ def test_nothing_is_written_that_this_version_could_not_read(
 def test_a_write_that_the_disk_refuses_leaves_the_file_whole(
     store: SettingsStore, file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     before = file.read_bytes()
 
     def full(*args: Any) -> None:
@@ -355,16 +353,13 @@ def test_a_forget_takes_the_grants_at_once_and_keeps_the_presets(
     store: SettingsStore, registry: Registry, file: Path
 ) -> None:
     store.change(PROJECT, lambda d: d.set_default_preset("ask"))
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     grant(store)
     entry = store.read(PROJECT).entry
     registry.forget(entry.project_id)
     assert session(store) is None
     assert refused(lambda: store.read(PROJECT)) == "project_unknown"
-    assert (
-        refused(lambda: store.start_session(PROJECT, "s2", made=datetime.now(UTC)))
-        == "project_unknown"
-    )
+    assert refused(lambda: store.start_session(PROJECT, "s2")) == "project_unknown"
     registry.relocate(entry.project_id, entry.folder)  # opened again
     held = session(store)
     assert held is not None and (held.preset, held.grants) == ("ask", frozenset())
@@ -384,7 +379,7 @@ def test_a_forget_takes_the_grants_at_once_and_keeps_the_presets(
 def loosened(store: SettingsStore) -> Path:
     """A session with ``full`` and two grants in a trusted folder; the folder."""
     store.change(PROJECT, lambda d: d.set_full_allowed(True))
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     grant(store)
     store.change(PROJECT, lambda d: d.set_preset("s1", "full"))
     held = session(store)
@@ -423,7 +418,7 @@ def test_a_write_after_a_move_erases_nothing(
     (tmp_path / "moved").mkdir()
     registry.relocate(project_id, tmp_path / "moved")
     store.change(PROJECT, lambda d: d.set_default_preset("ask"))
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     registry.relocate(project_id, was)  # back where it was given
     held = session(store)
     assert held is not None and (held.preset, held.grants) == (
@@ -504,7 +499,7 @@ def test_locate_carries_only_what_held_where_the_project_was_listed(
 def test_full_holds_only_while_the_project_allows_it(
     store: SettingsStore, file: Path
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     store.change(PROJECT, lambda d: d.set_preset("s1", "full"))
     held = session(store)
     assert held is not None and held.preset == "project"
@@ -533,22 +528,191 @@ def test_a_default_that_is_not_known_starts_sessions_read_only(
     store: SettingsStore, file: Path, said: str | None, starts_with: str
 ) -> None:
     store.change(PROJECT, lambda d: d.set_default_preset(said))
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     held = session(store)
     assert held is not None and held.preset == starts_with
 
 
 def test_an_id_in_two_projects_files_is_neither(store: SettingsStore) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
-    store.start_session(ANOTHER, "s1", made=datetime.now(UTC))
-    store.start_session(ANOTHER, "far", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
+    store.change(  # as a file put there by hand would have it
+        ANOTHER,
+        lambda d: d.add_session(
+            "s1", origin="internal", preset="ask", grants=frozenset()
+        ),
+    )
+    store.start_session(ANOTHER, "far")
     assert set(store.snapshot().sessions) == {"far"}
+
+
+def test_an_id_that_another_project_holds_is_not_taken_over(
+    store: SettingsStore,
+) -> None:
+    store.start_session(PROJECT, "s1")
+    assert refused(partial(store.start_session, ANOTHER, "s1")) == "session_id_taken"
+    held = session(store)
+    assert held is not None and (held.project, held.closed) == (PROJECT, False)
+    assert store.read(ANOTHER).held.sessions == {}
+
+
+def conversation(store: SettingsStore, project: str = PROJECT) -> None:
+    """A session ``s1`` whose conversation is ``n1``, held back to ``ask`` with no view."""
+    store.start_session(project, "s1")
+    store.note_native(project, "s1", "n1")
+    store.change(project, lambda d: d.set_preset("s1", "ask"))
+    store.change(project, lambda d: d.set_grants("s1", frozenset()))
+
+
+def test_a_conversation_with_a_record_goes_on_with_what_it_holds(
+    store: SettingsStore,
+) -> None:
+    conversation(store)
+    assert store.resume_session(PROJECT, "n1") == Resumed("s1", fork=False)
+    held = session(store)
+    assert held is not None and (held.preset, held.grants) == ("ask", frozenset())
+    store.change(PROJECT, lambda d: d.revoke("s1"))
+    assert store.resume_session(PROJECT, "n1") == Resumed("s1", fork=False)
+    held = session(store)
+    assert held is not None and held.closed
+
+
+def test_each_name_that_a_conversation_has_had_finds_its_record(
+    store: SettingsStore,
+) -> None:
+    conversation(store)
+    store.note_native(PROJECT, "s1", "n2")  # the runtime put another in its place
+    store.note_native(PROJECT, "s1", "n2")
+    assert store.read(PROJECT).held.sessions["s1"].native == ("n1", "n2")
+    for native in ("n1", "n2"):
+        assert store.resume_session(PROJECT, native) == Resumed("s1", fork=False)
+
+
+def test_a_resume_in_a_copy_has_an_id_of_its_own_the_defaults_and_a_fork(
+    store: SettingsStore,
+) -> None:
+    conversation(store)
+    before = session(store)
+    resumed = store.resume_session(ANOTHER, "n1")
+    assert resumed.fork and resumed.new and resumed.session_id != "s1"
+    copy = session(store, resumed.session_id)
+    assert copy is not None
+    assert (copy.project, copy.preset, copy.grants) == (
+        ANOTHER,
+        "project",
+        frozenset({VIEW}),
+    )
+    assert session(store) == before  # the original keeps its ID and what it holds
+    # the fork is not recorded as the original's conversation, only under its own name
+    assert store.read(ANOTHER).held.sessions[resumed.session_id].native == ()
+    store.note_native(ANOTHER, resumed.session_id, "n1-forked")
+    again = store.resume_session(ANOTHER, "n1-forked")
+    assert again == Resumed(resumed.session_id, fork=False)
+    assert store.resume_session(PROJECT, "n1") == Resumed("s1", fork=False)
+
+
+def test_two_projects_that_resume_one_conversation_at_once_do_not_both_go_on_in_it(
+    registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = (SettingsStore(Registry(registry.data_dir)) for _ in range(2))
+    looked = threading.Event()
+    real = first._elsewhere
+
+    def slow(project: str) -> tuple[list[tuple[str, Any]], bool]:
+        found = real(project)
+        looked.set()
+        time.sleep(0.3)  # the other service resumes meanwhile
+        return found
+
+    monkeypatch.setattr(first, "_elsewhere", slow)
+    with ThreadPoolExecutor(2) as pool:
+        one = pool.submit(first.resume_session, PROJECT, "n1")
+        assert looked.wait(30)
+        two = pool.submit(second.resume_session, ANOTHER, "n1")
+        forks = [one.result(timeout=30).fork, two.result(timeout=30).fork]
+    assert forks == [False, True]
+
+
+@pytest.mark.parametrize(
+    "spell",
+    [
+        str.upper,
+        lambda one: one.replace("-", ""),
+        "{{{}}}".format,
+        "urn:uuid:{}".format,
+    ],
+)
+def test_a_conversation_is_found_however_its_id_is_spelled(
+    store: SettingsStore, spell: Callable[[str], str]
+) -> None:
+    named = "01999a3c-7b2e-7c41-9f0d-2a6b8c4d1e5f"
+    store.start_session(PROJECT, "s1")
+    store.note_native(PROJECT, "s1", named)
+    store.change(PROJECT, lambda d: d.revoke("s1"))
+    assert store.resume_session(PROJECT, spell(named)) == Resumed("s1", fork=False)
+    assert store.resume_session(ANOTHER, spell(named)).fork
+
+
+def test_a_conversation_from_elsewhere_that_nothing_holds_is_not_forked(
+    store: SettingsStore,
+) -> None:
+    resumed = store.resume_session(PROJECT, "from-a-terminal")
+    assert resumed.new and not resumed.fork
+    held = session(store, resumed.session_id)
+    assert held is not None and (held.preset, held.grants) == (
+        "project",
+        frozenset({VIEW}),
+    )
+    again = store.resume_session(PROJECT, "from-a-terminal")
+    assert again == Resumed(resumed.session_id, fork=False, new=False)
+
+
+def test_a_conversation_is_forked_where_another_project_cannot_be_read(
+    store: SettingsStore, file: Path
+) -> None:
+    file.with_name(f"{ANOTHER}.json").parent.mkdir(exist_ok=True)
+    store.start_session(PROJECT, "s1")
+    file.with_name(f"{ANOTHER}.json").write_bytes(b"{")
+    assert store.resume_session(PROJECT, "from-a-terminal").fork
+
+
+def test_a_conversation_is_forked_where_another_project_s_records_were_set_aside(
+    store: SettingsStore, file: Path
+) -> None:
+    store.start_session(ANOTHER, "s1")
+    store.note_native(ANOTHER, "s1", "n1")
+    file.with_name(f"{ANOTHER}.json").write_bytes(b"{")
+    store.start_again(ANOTHER)
+    assert store.resume_session(PROJECT, "n1").fork
+
+
+@pytest.mark.parametrize("project", [PROJECT, ANOTHER])
+def test_a_conversation_that_another_session_has_is_not_given_to_a_second(
+    store: SettingsStore, project: str
+) -> None:
+    conversation(store)
+    store.start_session(project, "s2")
+    note = partial(store.note_native, project, "s2", "n1")
+    assert refused(note) == "conversation_taken"  # a fork that came back unforked
+    assert store.read(project).held.sessions["s2"].native == ()
+    assert refused(partial(store.note_native, project, "gone", "n3")) == (
+        "session_unknown"
+    )
+
+
+@pytest.mark.parametrize("native", ["", "x" * 257])
+def test_a_conversation_has_a_name_of_a_sensible_length(
+    store: SettingsStore, native: str
+) -> None:
+    store.start_session(PROJECT, "s1")
+    with pytest.raises(ValueError, match="between 1 and 256"):
+        store.note_native(PROJECT, "s1", native)
+    assert store.read(PROJECT).held.sessions["s1"].native == ()
 
 
 def test_a_leftover_of_a_crash_goes_with_a_later_write(
     store: SettingsStore, file: Path
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     old = file.parent / f".settings-{'0' * 16}.tmp"
     new = file.parent / f".settings-{'1' * 16}.tmp"
     for leftover in (old, new):
@@ -566,10 +730,7 @@ def test_a_folder_that_cannot_keep_the_files_private_is_not_an_empty_snapshot(
     with pytest.raises(service_secret.UnsafeLocation):
         store.snapshot()
     assert refused(lambda: store.read(PROJECT)) == "settings_not_private"
-    assert (
-        refused(lambda: store.start_session(PROJECT, "s1", made=datetime.now(UTC)))
-        == "settings_not_private"
-    )
+    assert refused(lambda: store.start_session(PROJECT, "s1")) == "settings_not_private"
 
 
 # -- what the policy and the token service do with it
@@ -586,7 +747,7 @@ def asked(operation: str, project: str = PROJECT, session_id: str = "s1") -> Cal
 
 
 def test_decide_reads_the_settings_as_they_are_now(store: SettingsStore) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     submit = asked("jobs.submit")
     assert isinstance(decide(submit, store.snapshot()), Ask)
     grant(store)
@@ -598,7 +759,7 @@ def test_decide_reads_the_settings_as_they_are_now(store: SettingsStore) -> None
 def test_an_unreadable_project_is_not_said_to_have_ended_its_sessions(
     store: SettingsStore, file: Path
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     file.write_bytes(b"{")
     snapshot = store.snapshot()
     assert decide(asked("workspace.state"), snapshot) == Deny("settings_unreadable")
@@ -658,7 +819,7 @@ def test_an_outside_session_that_does_not_say_when_it_was_made_has_ended(
 def test_an_internal_token_stands_for_the_settings_of_now(
     store: SettingsStore, file: Path
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     tokens = TokenService("http://127.0.0.1:4100", store.snapshot, lambda uuid: 0)
     made = asyncio.run(tokens.mint("s1", ResourceRef(uri=f"isd://{PROJECT}/")))
     token = made.token.get_secret_value()
@@ -694,17 +855,17 @@ def test_damaged_settings_start_again_and_bring_nothing_back(
     assert (held.sessions, held.full_allowed, held.default_preset) == ({}, False, None)
     assert held.trust is None and held.begun_again == AT
     assert session(store) is None and store.snapshot().unreadable == frozenset()
-    for made in (AT - SECOND, AT):  # a session from before cannot be resumed
-        assert (
-            refused(partial(store.start_session, PROJECT, "s1", made=made))
-            == "session_before_start_again"
-        )
-    assert session(store) is None
-    store.start_session(PROJECT, "s2", made=AT + SECOND)
+    # no conversation without a record can be resumed, whenever it was made
+    resume = partial(store.resume_session, PROJECT, "from-before")
+    assert refused(resume) == "session_before_start_again"
+    assert store.read(PROJECT).held.sessions == {}
+    store.start_session(PROJECT, "s2")
     held_now = session(store, "s2")
     assert held_now is not None and held_now.grants == {VIEW}
-    # the mark stays through later writes, and a resume of the new one works
-    store.start_session(PROJECT, "s2", made=AT - SECOND)
+    # the mark stays through later writes, and a resume of a new one works
+    store.note_native(PROJECT, "s2", "made-after")
+    assert store.resume_session(PROJECT, "made-after") == Resumed("s2", fork=False)
+    assert refused(resume) == "session_before_start_again"
     assert store.read(PROJECT).held.begun_again == AT
     assert aside.read_bytes() == b"{"
 
@@ -715,7 +876,7 @@ def test_only_damaged_settings_start_again(
 ) -> None:
     code = "settings_readable"
     if state != "no file":
-        store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+        store.start_session(PROJECT, "s1")
     else:
         store.read(PROJECT)
     if state == "a newer file":
@@ -731,7 +892,7 @@ def test_only_damaged_settings_start_again(
 def test_a_link_in_the_files_place_is_moved_and_its_target_left(
     store: SettingsStore, file: Path, tmp_path: Path
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     (tmp_path / "elsewhere").write_text("mine")
     file.unlink()
     file.symlink_to(tmp_path / "elsewhere")
@@ -743,8 +904,8 @@ def test_a_link_in_the_files_place_is_moved_and_its_target_left(
 def test_a_good_file_that_only_cannot_be_opened_is_left_where_it_is(
     store: SettingsStore, file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
-    store.start_session(ANOTHER, "far", made=datetime.now(UTC))
+    store.start_session(ANOTHER, "far")
+    store.start_session(PROJECT, "s1")  # last, so that the store has not read it since
     before = file.read_bytes()
     kind = service_secret._PosixFolder if POSIX else service_secret._WindowsFolder
     real = kind.read
@@ -762,7 +923,7 @@ def test_a_good_file_that_only_cannot_be_opened_is_left_where_it_is(
 
 
 def test_a_folder_in_the_files_place_is_moved(store: SettingsStore, file: Path) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     file.unlink()
     (file / "inside").mkdir(parents=True)
     aside = store.start_again(PROJECT)
@@ -774,7 +935,7 @@ def test_a_folder_in_the_files_place_is_moved(store: SettingsStore, file: Path) 
 def test_a_start_again_that_the_disk_refuses_moves_nothing(
     store: SettingsStore, file: Path, monkeypatch: pytest.MonkeyPatch, fails: str
 ) -> None:
-    store.start_session(PROJECT, "s1", made=datetime.now(UTC))
+    store.start_session(PROJECT, "s1")
     file.write_bytes(b"{")
     real = getattr(service_secret._PosixFolder, fails)
 
@@ -795,7 +956,7 @@ def test_a_file_without_sessions_still_takes_every_change(
     file.write_text('{"schema": 1}')
     store.change(PROJECT, lambda draft: draft.set_full_allowed(False))
     file.write_text('{"schema": 1}')
-    store.start_session(PROJECT, "s1", made=store.now())
+    store.start_session(PROJECT, "s1")
     assert session(store) is not None
 
 

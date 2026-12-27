@@ -30,14 +30,24 @@ from fastapi.testclient import TestClient
 from leaks import Canary, assert_absent
 from starlette.routing import compile_path
 from test_service_secret import routes
+from test_workspace_changes_api import (
+    Listening,
+    answer,
+    changes,
+    commit,
+    events,
+    served,
+    until,
+)
 from test_workspace_commands_api import body, make, no_hazard
 
 from isd_studio import caller, runtime, service_secret, workspace
-from isd_studio.changes_api import Reader, changes_router
+from isd_studio.changes_api import changes_router
 from isd_studio.commands_api import Caller, command_router
 from isd_studio.policy import v1
-from isd_studio.policy.model import SessionRecord, Snapshot
+from isd_studio.policy.model import Grant, SessionRecord, Snapshot
 from isd_studio.policy.operations import OPERATIONS as POLICY_OPERATIONS
+from isd_studio.policy.state import VIEW
 from isd_studio.reads_api import reads_router
 from isd_studio.session_tokens import LIFETIME, holder_proof
 from isd_studio.workspace.commands import Commands
@@ -46,6 +56,7 @@ from isd_studio.workspace.gate import policy_gate
 from isd_studio.workspace.operations import OPERATIONS
 from isd_studio.workspace.projects import Projects
 from isd_studio.workspace.registry import RegistryBusy
+from isd_studio.workspace.words import say
 from isd_workspace_protocol import ResourceRef
 
 SERVICE, DESKTOP = secrets.token_hex(32), secrets.token_hex(32)
@@ -62,18 +73,28 @@ class Studio:
         self.other_number, self.other_uuid, _ = make(projects)
         self.now = 1000.0
         self.records: dict[str, SessionRecord] = {}
+        self.unreadable: frozenset[str] = frozenset()
         self.record("s1", self.uuid)
         self.record("s2", self.other_uuid)
         self.sessions = caller.Sessions.of(
-            ADDRESS, projects.registry, lambda: Snapshot(self.records)
+            ADDRESS,
+            projects.registry,
+            lambda: Snapshot(self.records, unreadable=self.unreadable),
         )
         self.sessions.tokens._clock = lambda: self.now
         self.app = self._composed()
 
     def record(
-        self, session: str, project: str, preset: str = "project", closed: bool = False
+        self,
+        session: str,
+        project: str,
+        preset: str = "project",
+        closed: bool = False,
+        grants: frozenset[Grant] = frozenset(),
     ) -> None:
-        self.records[session] = SessionRecord(session, project, preset, closed=closed)
+        self.records[session] = SessionRecord(
+            session, project, preset, grants, closed=closed
+        )
 
     def token(self, session: str = "s1") -> str:
         project = ResourceRef(uri=f"isd://{self.records[session].project}/")
@@ -89,13 +110,10 @@ class Studio:
         def sender(request: Request) -> Caller:
             return Caller(request.state.actor, True)
 
-        def reads(request: Request) -> Reader:
-            return Reader(request.state.actor)
-
         commands = Commands(policy_gate(self.sessions.snapshot), OPERATIONS)
         app.include_router(command_router(commands, self.projects, sender))
-        app.include_router(changes_router(self.projects, reads))
-        app.include_router(reads_router(self.projects, reads))
+        app.include_router(changes_router(self.projects, caller.reader))
+        app.include_router(reads_router(self.projects, caller.reader))
         app.include_router(caller.session_router())
         app.add_middleware(runtime.RequireSecret)
         return app
@@ -155,6 +173,96 @@ def test_a_token_reads_the_state_as_its_session(studio: Studio) -> None:
         assert (status, said["focus"], said["open"]) == (200, None, []), said
     status, said, _ = asked(client, "GET", path, SERVICE)
     assert (status, len(said["open"])) == (200, 1), said
+
+
+def test_a_session_is_asked_about_its_view_at_every_read(studio: Studio) -> None:
+    thing = {"uri": f"isd://{studio.uuid}/artifact/1"}
+    with studio.projects.get(studio.number).store.change_state() as change:
+        change.put("focus", thing)
+    client = TestClient(studio.app)
+    token = studio.token()
+    path = f"/workspace/projects/{studio.number}/state"
+
+    def focus() -> Any:
+        status, said, _ = asked(client, "GET", path, token)
+        assert status == 200, said
+        return said["focus"]
+
+    assert focus() is None
+    studio.record("s1", studio.uuid, grants=frozenset({VIEW}))
+    assert focus()["uri"] == thing["uri"]
+    studio.record("s1", studio.uuid)  # withdrawn
+    assert focus() is None
+
+
+def test_a_session_has_ended_where_its_project_has_no_record_of_it(
+    studio: Studio,
+) -> None:
+    ended = studio.sessions.ended
+    assert not ended(studio.uuid, "s1")
+    assert ended(studio.other_uuid, "s1")  # as a copy sees its original's session
+    assert ended(studio.uuid, "never-there")
+    studio.record("s1", studio.uuid, closed=True)
+    assert ended(studio.uuid, "s1")
+    forget_the_view(studio)
+    assert not ended(studio.uuid, "s1")  # not known, so nothing of it is removed
+
+
+class Asking(Listening):
+    """A stream that a token's holder has open."""
+
+    def __init__(self, port: int, path: str, token: str) -> None:
+        self.connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        self.connection.request("GET", path, headers=bearer(token))
+        self.reply = self.connection.getresponse()
+
+
+def forget_the_view(studio: Studio) -> None:
+    del studio.records["s1"]
+    studio.unreadable = frozenset({studio.uuid})
+
+
+ENDINGS: dict[str, tuple[Any, int, str]] = {
+    "revoked": (
+        lambda s: s.record("s1", s.uuid, closed=True),
+        401,
+        "denied_session_closed",
+    ),
+    "its token ended": (
+        lambda s: s.sessions.tokens.end("s1"),
+        401,
+        "denied_session_closed",
+    ),
+    "lapsed": (
+        lambda s: setattr(s, "now", s.now + LIFETIME),
+        401,
+        "denied_session_closed",
+    ),
+    "its settings unreadable": (forget_the_view, 403, "denied_settings_unreadable"),
+}
+
+
+@pytest.mark.parametrize("how", sorted(ENDINGS))
+def test_what_waits_sends_nothing_read_after_the_token_stops_standing(
+    studio: Studio, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    end, status, word = ENDINGS[how]
+    project = studio.projects.get(studio.number)
+    now = project.store.snapshot()
+    token = studio.token()
+    with served(studio.app, monkeypatch) as at:
+        path = events(studio.number, now.rev, now.lineage)
+        stream = Asking(at.port, path, token)
+        assert stream.event(states=True)["event"] == "state"
+        poll = http.client.HTTPConnection("127.0.0.1", at.port, timeout=30)
+        query = changes(studio.number, now.rev, lineage=now.lineage, wait=25)
+        poll.request("GET", query, headers=bearer(token))
+        until(lambda: at.waiting == 2)
+        end(studio)
+        commit(project)  # wakes both, which read it and may not send it
+        assert answer(poll) == (status, {"detail": say(word)})
+        assert stream.next() is None  # ended, with nothing more
+        stream.close()
 
 
 def test_a_command_is_decided_as_the_sessions(studio: Studio) -> None:
