@@ -443,9 +443,43 @@ export type PlanUpdatedData = {
 	text?: string | null;
 };
 
+/** :class:`~isd_agent_bridge.interface.AuthStatus` without the runtime's answer. */
+export type ProviderAuth = {
+	error: string | null;
+	how_to_sign_in: string | null;
+	method: string | null;
+	plan: string | null;
+	sign_in_pending: string | null;
+	state: "signed-in" | "signed-out" | "unknown";
+	subscription: boolean | null;
+};
+
 export type ProviderData = {
 	item_type?: string | null;
 	method?: string | null;
+};
+
+/** A model that a session can be started with. */
+export type ProviderModel = {
+	default: boolean;
+	id: string;
+	label: string;
+	reasoning_efforts: string[];
+};
+
+/**
+ * What one runtime offers before there is a session of it. A part that cannot be had
+ * is None, and `problems` says why, under the part's name.
+ */
+export type ProviderOffer = {
+	auth: ProviderAuth | null;
+	capabilities: Capabilities | null;
+	models: ProviderModel[] | null;
+	problems: { [key: string]: string };
+	provider: string;
+	status: RuntimeStatus | null;
+	/** The version of the runtime to install: the newest that Studio was tested with. None where Studio holds it to no range. */
+	tested_version: string | null;
 };
 
 export type RateLimit = {

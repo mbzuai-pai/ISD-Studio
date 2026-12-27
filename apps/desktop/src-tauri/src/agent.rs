@@ -42,12 +42,14 @@ pub fn segment(id: Option<&str>, what: &str) -> Result<String, String> {
 }
 
 /// The request that each operation is. `item_id` names the message, the request for approval
-/// or the approval for the session.
+/// or the approval for the session, and `fresh` asks past what the service keeps of the
+/// runtimes.
 fn operation(
     action: &str,
     project_id: Option<u64>,
     session_id: Option<&str>,
     item_id: Option<&str>,
+    fresh: Option<bool>,
 ) -> Result<(Method, String), String> {
     let project = || {
         project_id
@@ -58,6 +60,8 @@ fn operation(
     let session = || id().map(|id| format!("/agent/sessions/{id}"));
     let item = |what| segment(item_id, what);
     Ok(match action {
+        "providers" if fresh == Some(true) => (Method::GET, "/agent/providers?fresh=true".into()),
+        "providers" => (Method::GET, "/agent/providers".into()),
         "list" => (Method::GET, project()?),
         "start" => (Method::POST, project()?),
         "resume" => (Method::POST, format!("{}/{}/resume", project()?, id()?)),
@@ -118,6 +122,7 @@ pub async fn agent_request(
     session_id: Option<String>,
     item_id: Option<String>,
     body: Option<Value>,
+    fresh: Option<bool>,
 ) -> Result<Value, Value> {
     let unsent = |words: String| failure(None, &json!({ "detail": words }));
     let (method, path) = operation(
@@ -125,6 +130,7 @@ pub async fn agent_request(
         project_id,
         session_id.as_deref(),
         item_id.as_deref(),
+        fresh,
     )
     .map_err(unsent)?;
     let mut builder = request(&app, method, &path).map_err(unsent)?;
@@ -140,7 +146,7 @@ mod tests {
     use crate::stream::stand_in::service;
 
     fn asked(action: &str, session: &str, item: &str) -> Result<(Method, String), String> {
-        operation(action, Some(7), Some(session), Some(item))
+        operation(action, Some(7), Some(session), Some(item), None)
     }
 
     #[test]
@@ -148,6 +154,7 @@ mod tests {
         let project = "/agent/projects/7/sessions";
         let session = "/agent/sessions/s1";
         for (action, method, path) in [
+            ("providers", Method::GET, "/agent/providers".to_string()),
             ("list", Method::GET, project.to_string()),
             ("start", Method::POST, project.to_string()),
             ("resume", Method::POST, format!("{project}/s1/resume")),
@@ -182,9 +189,27 @@ mod tests {
         for action in ["", "events", "jobs", "/agent/sessions/s1", "../jobs"] {
             assert!(asked(action, "s1", "i1").is_err(), "{action}");
         }
-        assert!(operation("list", None, None, None).is_err());
-        assert!(operation("close", Some(7), None, None).is_err());
-        assert!(operation("reply", Some(7), Some("s1"), None).is_err());
+        assert!(operation("list", None, None, None, None).is_err());
+        assert!(operation("close", Some(7), None, None, None).is_err());
+        assert!(operation("reply", Some(7), Some("s1"), None, None).is_err());
+    }
+
+    #[test]
+    fn the_runtimes_are_asked_afresh_only_where_the_window_says_so() {
+        let asked = |fresh| operation("providers", None, None, None, fresh).unwrap().1;
+        assert_eq!(asked(None), "/agent/providers");
+        assert_eq!(asked(Some(false)), "/agent/providers");
+        assert_eq!(asked(Some(true)), "/agent/providers?fresh=true");
+        // and it arrives as a query, not as a part of the path
+        let (url, seen) = service(vec![OK]);
+        ask(Method::GET, format!("{url}{}", asked(Some(true))), None).unwrap();
+        let line = seen.lock().unwrap()[0].lines().next().unwrap().to_string();
+        assert_eq!(line, "GET /agent/providers?fresh=true HTTP/1.1");
+        // and no other operation takes it
+        let close = operation("close", None, Some("s1"), None, Some(true))
+            .unwrap()
+            .1;
+        assert_eq!(close, "/agent/sessions/s1/close");
     }
 
     #[test]
