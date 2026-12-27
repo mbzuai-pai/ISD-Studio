@@ -3,7 +3,16 @@
 - **Status:** Proposed
 - **Date:** 2026-12-27
 - **Issue:** #100
-- **Supersedes:** one sentence of one accepted record. Everything not quoted stands.
+- **Supersedes:** four texts of two accepted records. Everything not quoted stands.
+  - [ADR 0002](0002-agent-adapter-interface.md), section 2, this line of `UserTurn`. Point 1 below says what still holds and what is new.
+    ```
+        message_id: str  # set by the panel; joins input.held and input.sent
+    ```
+  - [ADR 0002](0002-agent-adapter-interface.md), section 9, the table's row for `input.sent`. Point 2 below restates it.
+    ```
+    | `input.sent` | Each message, when it reaches the runtime: its `message_id`, the `turn_id`, and how it went (`new-turn`, `steer`, `queue`). |
+    ```
+  - [ADR 0007](0007-event-numbers-unfinished-items-and-held-messages.md), Decision, point 4: "A session holds one message: what is sent while it is held is added to it." Point 1 below restates it.
   - [ADR 0007](0007-event-numbers-unfinished-items-and-held-messages.md), Decision, point 5: "After any other ending, when the session closes, and, after a restart of the service, when the session is next opened, a message that is still held is not sent: the core emits `input.withdrawn` with why, and with the message and its attachments, which go back to the composer as a draft." Point 4 below restates it.
 
 ## Context
@@ -14,12 +23,12 @@
 
 ## Decision
 
-1. **A message's ID is taken once.** It is taken while the bridge holds the message, and once the runtime has it or may have it; so is each ID added to a held message, which `input.held`, `input.sent` and `input.withdrawn` list in `added`. Asked again with the same words and attachments, nothing is sent: a message that went out answers its turn, a held one stays held and is not added again, and one that may have arrived fails again as not known. Asked with other words or attachments, a taken ID is refused. An ID whose message is known not to have reached the runtime is free. To send again what may have arrived takes a new ID.
+1. **A message's ID is taken once.** `message_id` is set by the panel and joins `input.held`, `input.sent` and `input.withdrawn`. It is taken while the bridge holds the message, and once the runtime has it or may have it. A session holds one message: what is sent while it is held, under an ID that is not taken, is added to it, and that ID is taken with it; the three events list the added IDs in `added`. Asked again with the same words and attachments, nothing is sent: a message that went out answers its turn, a held one stays held and is not added again, and one that may have arrived fails again as not known. Asked with other words or attachments, a taken ID is refused. An ID whose message is known not to have reached the runtime is free. To send again what may have arrived takes a new ID.
 
-2. **The words are told apart by a hash.** `input.held`, `input.sent` and `input.withdrawn` carry `digests`, for each ID a hash of the words and attachments as the client sent them, before anything is pinned and after what the record leaves out is left out. Two messages that differ only in a hidden value are one to this rule, and the hash tells nothing that the record does not. After a restart the IDs and their hashes are read from the session's log.
+2. **The words are told apart by a hash.** `input.sent` comes for each message when it reaches the runtime, with its `message_id`, the `turn_id` and how it went (`new-turn`, `steer`, `queue`). It, `input.held` and `input.withdrawn` carry `digests`, for each ID a hash of the words and attachments as the client sent them, before anything is pinned and after what the record leaves out is left out. Two messages that differ only in a hidden value are one to this rule, and the hash tells nothing that the record does not. After a restart the IDs and their hashes are read from the session's log.
 
 3. **`may_have_arrived`** on `input.withdrawn` says that it is not known that the runtime does not have the message. Nothing sends it again by itself.
-   - With `send-failed`: the adapter's `send` raised `DeliveryUnknownError`, or something that is no `AdapterError`; or whoever sent a message straight away gave the send up. Any other `AdapterError` says that the message did not arrive. A message sent straight away leaves this event too, and its caller gets the error.
+   - With `send-failed`: the adapter's `send` raised `DeliveryUnknownError`, or something that is no `AdapterError`; or whoever sent a message straight away gave the send up. Any other `AdapterError` says that the message did not arrive. A message sent straight away whose arrival is not known leaves this event too, and its caller gets the error.
    - With `service-restarted`: the held message's turn had completed, so it may have been handed over. Before it hands the message over, the bridge waits until the turn's end is on the disk, for two seconds at most. The mark is set also where the hand-over had not begun.
    - **Limit:** nothing is written to the disk before a message that is sent straight away is handed over, and its `input.sent` is not waited for. A service that stops in between leaves no trace of it, and the same request repeated after the restart sends it again.
 
