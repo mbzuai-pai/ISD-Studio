@@ -31,6 +31,7 @@ export function summaryOf(turn: Turn, to: string) {
 		),
 		...turn.parts.flatMap((part) =>
 			part.kind === "record" &&
+			!part.ranAnyway &&
 			(part.became === "denied" ||
 				part.became === "cancelled" ||
 				part.became === "unknown")

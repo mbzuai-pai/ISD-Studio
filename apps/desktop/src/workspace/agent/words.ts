@@ -154,6 +154,9 @@ export const UNRECORDED =
 	"The agent got this answer before Studio could write it into this session's record.";
 export const ALSO_REVOKED =
 	"This also took back your approval for the session.";
+/** They allowed it after all, when the denial had not arrived. */
+export const REVOKED_BEFORE =
+	"Your denial before this did not reach the agent, but it took back your approval for the session.";
 /** The denial itself went the way of the turn, and what it took back stays taken back. */
 export const ONLY_REVOKED =
 	"Your denial did not reach the agent before that, but it took back your approval for the session.";
@@ -191,8 +194,8 @@ export const UNASKED = "Ran without your answer";
 export const LIMITS_UNKNOWN = "Which limits it had is not known";
 /** Of a command whose end nothing tells any more. */
 export const MAY_STILL_RUN = "It may still be running";
-export const ASKED_ABOUT_ONE =
-	"You were asked about one of the calls that ran at once. Which one is not known.";
+export const ASKED_AT_ONCE =
+	"Several calls ran at once, and the runtime did not say which one you were asked about";
 /** Of what is not here whole. */
 export const NO_BEGINNING = (what: string) =>
 	`The beginning of ${what} is not here`;
