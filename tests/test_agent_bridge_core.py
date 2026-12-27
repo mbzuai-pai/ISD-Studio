@@ -229,6 +229,31 @@ async def test_it_numbers_from_above_what_it_has_given(
 
 
 @scenario
+async def test_a_conversation_that_is_another_s_is_resumed_as_a_fork_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, _, info, stream = await opened(tmp_path)
+    await core.send(info.session_id, message("go"))
+    await stream.until("turn.ended")
+    await core.close(info.session_id)
+    copy = await core.resume(
+        "fake",
+        info.native_id,
+        spec(tmp_path),
+        secrets(),
+        session_id="of-the-copy",
+        after_seq=0,
+        fork=True,
+    )
+    assert copy.session_id == "of-the-copy" and copy.native_id != info.native_id
+    other = Listening(core.events("of-the-copy"))
+    await core.send("of-the-copy", message("here", "m2"))
+    await other.until("turn.ended")
+    assert other.seen[0].seq == 1
+    await core.close("of-the-copy")
+
+
+@scenario
 async def test_a_fork_is_another_session_with_its_own_numbers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

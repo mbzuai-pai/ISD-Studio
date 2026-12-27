@@ -79,6 +79,10 @@ class Reader:
     """Whether an agent session holds ``workspace.view``; for any other actor what it says
     is not used. It is called at every read, in a thread, so that a withdrawal is taken up
     (ADR 0006, section 8)."""
+    stands: Callable[[], bool] = lambda: True
+    """Whether the credential still stands: False once a session's token has ended. It is
+    asked after each read of a long-poll and of a stream, in a thread, so that they send
+    nothing that was read after the end."""
 
 
 @dataclass(frozen=True)
@@ -139,7 +143,7 @@ def changes_router(projects: Projects, reader: Callable[..., Reader]) -> APIRout
                 waiter.listen(found.store)  # before the read: see ``feed``
                 while True:
                     found, page, then = await _read(
-                        projects, waiter, found, after, lineage, follows
+                        projects, waiter, found, after, lineage, follows, reading
                     )
                     remaining = until - loop.time()
                     if page.reset or page.revisions or page.state is not None:
@@ -149,7 +153,7 @@ def changes_router(projects: Projects, reader: Callable[..., Reader]) -> APIRout
                         # it rose by changes that the reader does not see.
                         if then is not None and then.state_rev != state_after:
                             _, page, _ = await _read(
-                                projects, waiter, found, after, lineage, asked
+                                projects, waiter, found, after, lineage, asked, reading
                             )
                         return page
                     follows = then  # what it has seen, and with which grant
@@ -260,6 +264,7 @@ async def _read(
     after: int | None,
     lineage: str | None,
     follows: _Follows | None,
+    reading: Reader | None = None,
 ) -> tuple[Project, Changes, _Follows | None]:
     """The page after ``after``, from the project as it is held now, and what ``follows``
     is once the page is delivered. ``waiter`` listens to that store from before the read,
@@ -273,7 +278,7 @@ async def _read(
         try:
             with readable(found):
                 page, then = await run_in_threadpool(
-                    _page, projects, found, after, lineage, follows
+                    _page, projects, found, after, lineage, follows, reading
                 )
         except HTTPException:
             if found.store.closed:
@@ -355,7 +360,11 @@ def _page(
     after: int | None,
     lineage: str | None,
     follows: _Follows | None,
+    reading: Reader | None = None,
 ) -> tuple[Changes, _Follows | None]:
+    """``reading``: who reads where ``follows`` is None and so does not say."""
+    reader = reading if follows is None else follows.reader
+    assert reader is not None
     if not project.owner:
         _listed(projects, project)  # a reader is not told that it was forgotten
     saw_view, known = False, None
@@ -369,6 +378,10 @@ def _page(
         with_state=follows is not None,
         known_state=known,
     )
+    if not reader.stands():  # after the read: an end while it ran is seen
+        raise HTTPException(
+            401, say("denied_session_closed"), {"WWW-Authenticate": "Bearer"}
+        )
     # The log is never cut (ADR 0003), so a revision it lacks is one past its latest. The
     # state's counter only rises, so one past it is not of this state either.
     reset = (

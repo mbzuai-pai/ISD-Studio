@@ -80,7 +80,7 @@ async def lifespan(service: FastAPI) -> AsyncIterator[None]:
 # record, so that the client checks the service before sending the secret itself.
 OPEN_ROUTES = frozenset({"/health"})
 # One fixed sentence for every refusal: it depends on nothing in the request.
-CANNOT_CHECK = "Studio cannot check this session's token just now."
+CANNOT_CHECK = caller.CANNOT_CHECK
 REFUSED = (
     "This ISD Studio service needs its per-launch secret, which Studio clients from "
     "this version on send for you (for other programs, see `isd-studio auth-header`)."
