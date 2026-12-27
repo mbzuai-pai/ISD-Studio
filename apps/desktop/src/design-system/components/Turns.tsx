@@ -482,8 +482,8 @@ export function LiveLine({
 		) : (
 			"Running"
 		),
-		// The time within the sentence: after it, it could be what is left.
-		waiting: `Waiting ${time ? `${time} ` : ""}for your decision`,
+		// The time by itself could be what is left.
+		waiting: `Waiting for your decision${time ? `, ${time} so far` : ""}`,
 		stopping: time ? `Stopping… ${time}` : "Stopping…",
 	}[state];
 	const slow = state === "stopping" && time ? note : undefined;

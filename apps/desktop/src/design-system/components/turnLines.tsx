@@ -34,6 +34,12 @@ export type TurnRecord = {
 	}[];
 	/** More was changed than is named. */
 	more?: number;
+	/** What the person allowed every command of it, beyond the session's limits: "use the network", "write in /data/shared". */
+	granted?: readonly string[];
+	/** The addresses that they let it reach. */
+	reached?: readonly string[];
+	/** The tools that it used, whose doings nobody but they can tell. */
+	tools?: readonly string[];
 	/** Something ran that can change a file and need not tell: "nothing changed" would say more than anyone knows. */
 	mayWrite?: boolean;
 	/** Studio did not look at the project folder: what is known of changes is what the runtime reported. */
@@ -69,6 +75,9 @@ export function turnLines({
 	noLimits = false,
 	changed,
 	more = 0,
+	granted = [],
+	reached = [],
+	tools = [],
 	mayWrite = false,
 	reportedOnly = false,
 	read,
@@ -148,6 +157,7 @@ export function turnLines({
 						id: "none",
 						text:
 							mayWrite ||
+							granted.length + tools.length > 0 ||
 							free +
 								open.length +
 								count("command", "stopped") +
@@ -187,6 +197,30 @@ export function turnLines({
 					},
 				]
 			: []),
+		...(granted.length > 0
+			? [
+					{
+						id: "granted",
+						text: `You let every command ${listOf(granted)}. Studio cannot tell what they read, wrote or reached.`,
+					},
+				]
+			: []),
+		...(reached.length > 0
+			? [
+					{
+						id: "reached",
+						text: `You let it reach ${listOf(reached)}. Studio cannot tell what was sent there.`,
+					},
+				]
+			: []),
+		...(tools.length > 0
+			? [
+					{
+						id: "tools",
+						text: `Used ${listOf(tools)}. Studio cannot tell what ${tools.length === 1 ? "that tool" : "those tools"} changed or sent.`,
+					},
+				]
+			: []),
 		...(read.length > 0
 			? [
 					{
@@ -200,6 +234,14 @@ export function turnLines({
 			: [{ id: "time", text: turnTime(worked, waited) }]),
 	];
 }
+
+/** "a, b and c", and of more than four "a, b, c and 3 more". */
+const listOf = (all: readonly string[]) => {
+	const some = all.length > 4 ? [...all.slice(0, 3), `${all.length - 3} more`] : all;
+	return some.length > 1
+		? `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`
+		: some[0];
+};
 
 const span = (seconds: number) => {
 	const min = Math.floor(seconds / 60);
