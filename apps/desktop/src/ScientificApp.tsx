@@ -128,7 +128,9 @@ export function ScientificApp() {
 		projectList.find((p) => p.id === projectId) ??
 		(detail ? { id: detail.id, name: detail.name } : null);
 	const native = isTauri();
+	const shown = useRef(page);
 	const go = useCallback((p: PageName) => {
+		shown.current = p;
 		setCommands(false);
 		setRailOpen(false);
 		if (p !== "Single sequence")
@@ -141,7 +143,11 @@ export function ScientificApp() {
 		[],
 	);
 	useEffect(() => {
-		const handle = () => go(pageFromHash());
+		const handle = () => {
+			// The browser tells of the hash that `go` wrote only later: what was opened since then stays open.
+			const to = pageFromHash();
+			if (to !== shown.current) go(to);
+		};
 		window.addEventListener("hashchange", handle);
 		return () => window.removeEventListener("hashchange", handle);
 	}, [go]);

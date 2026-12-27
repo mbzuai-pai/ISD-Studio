@@ -1075,16 +1075,20 @@ def tab(number: str, by: dict[str, str] | None = None, visited: bool = False) ->
     return {"ref": ref(number), "viewer": "figure", **opened}
 
 
-# What C05's view operations will write: a row for each key.
+# What the view operations write: a row for each key, and in ``open`` an entry for each
+# resource and opener (ADR 0012).
 ROWS: dict[str, Any] = {
     "focus": ref("1"),
     "open": [
         tab("1"),  # the person's
         tab("2", ONE),
         tab("3", ONE, visited=True),
+        tab("3"),  # the person's too, since they looked at it
         tab("4", TWO),
         tab("5", TWO, visited=True),
+        tab("5"),
         tab("6", {"kind": "local"}),
+        {**tab("7", ONE), "hidden": True},  # one that the person closed
     ],
     "follow_agent": "s-1",
     "follow_paused": True,
@@ -1131,13 +1135,13 @@ class Session:
 @pytest.mark.parametrize(
     "who, view, seen",
     [
-        (Actor(kind="person"), False, "123456"),
-        (Actor(kind="local"), False, "123456"),
-        (Actor(kind="studio"), False, "123456"),
-        (Actor(kind="agent", session="s-1"), False, "23"),
-        (Actor(kind="agent", session="s-1"), True, "1235"),
+        (Actor(kind="person"), False, "12334556"),
+        (Actor(kind="local"), False, "12334556"),
+        (Actor(kind="studio"), False, "12334556"),
+        (Actor(kind="agent", session="s-1"), False, "237"),
+        (Actor(kind="agent", session="s-1"), True, "123357"),
         (Actor(kind="agent", session="s-2"), False, "45"),
-        (Actor(kind="agent", session="s-2"), True, "1345"),
+        (Actor(kind="agent", session="s-2"), True, "13455"),
         (Actor(kind="agent", session="s-3"), False, ""),
         (Actor(kind="agent", session="s-3"), True, "135"),
         (Actor(kind="of a newer Studio"), False, ""),
@@ -1148,13 +1152,20 @@ def test_what_a_reader_sees_of_the_state(who: Actor, view: bool, seen: str) -> N
     whole = workspace_state("00000000", 4, 2, ROWS)
     given = visible(whole, who, view).model_dump(mode="json")
     assert tabs(given) == seen
+    assert not any("hidden" in each for each in given["open"])
     all_of_it = who.kind in ("person", "local", "studio")
-    for kept in ("focus", "selection"):
-        assert (given[kept] is not None) == (all_of_it or view), kept
     everything = whole.model_dump(mode="json")
-    assert tabs(everything) == "123456"  # the state that was filtered stays whole
-    for kept in ("marks", "follow_agent", "follow_paused", "rev", "state_rev"):
+    assert tabs(everything) == "123345567"  # nothing is taken from it
+    for kept in ("marks", "rev", "state_rev"):
         assert given[kept] == everything[kept]
+    if all_of_it or view:
+        for kept in ("focus", "selection", "follow_agent", "follow_paused"):
+            assert given[kept] == everything[kept] is not None, kept
+    else:
+        # nor which of its own tabs the person has looked at, nor anything of Follow
+        assert [each["visited"] for each in given["open"]] == [None] * len(seen)
+        assert (given["focus"], given["selection"]) == (None, None)
+        assert (given["follow_agent"], given["follow_paused"]) == (None, False)
 
 
 def test_a_key_that_is_not_known_is_left_out_and_one_without_a_row_is_empty() -> None:
@@ -1194,9 +1205,8 @@ def test_the_state_is_what_the_store_holds(projects: Projects, lab: Project) -> 
         **workspace_state(lab.store.lineage, 2, 0, {}).model_dump(mode="json"),
         **place,
     }
-    assert after == workspace_state(lab.store.lineage, 2, 1, ROWS).model_dump(
-        mode="json"
-    )
+    whole = workspace_state(lab.store.lineage, 2, 1, ROWS)
+    assert after == visible(whole, Actor(kind="person"), False).model_dump(mode="json")
 
 
 @pytest.mark.parametrize("view", [False, True])
@@ -1213,7 +1223,7 @@ def test_every_way_to_the_state_gives_a_session_the_same_fields(
         sent = stream.event(states=True)
         stream.close()
     assert read == polled["state"] == json.loads(sent["data"])
-    assert tabs(read) == ("1235" if view else "23")
+    assert tabs(read) == ("123357" if view else "237")
     assert (read["selection"] is None) != view
 
 
@@ -1446,10 +1456,10 @@ def test_a_withdrawn_grant_reaches_a_stream_that_is_open(
         app.state.changes.wake_all()
         again = json.loads(stream.event(states=True)["data"])
         stream.close()
-    assert (tabs(seen), seen["focus"] is None) == ("1235", False)
-    assert (tabs(left), left["focus"], left["selection"]) == ("23", None, None)
+    assert (tabs(seen), seen["focus"] is None) == ("123357", False)
+    assert (tabs(left), left["focus"], left["selection"]) == ("237", None, None)
     assert left["state_rev"] == seen["state_rev"]  # the state is as it was
-    assert tabs(again) == "1235"
+    assert tabs(again) == "123357"
 
 
 @pytest.mark.parametrize("asked_for", ["state", "changes?state_after=0"])
@@ -1647,7 +1657,8 @@ def test_a_grant_that_changes_nothing_in_sight_is_not_told(
     looked: list[int],
 ) -> None:
     """Nor is the next change of state taken for one because of the grant."""
-    put(lab, open=OWN)
+    unsaid = [{"ref": ref("2"), "viewer": "figure", "opened_by": ONE}]
+    put(lab, open=unsaid)
     session = Session(view=True)
     app = application(projects, session)
     with served(app, monkeypatch) as at:
@@ -1658,7 +1669,7 @@ def test_a_grant_that_changes_nothing_in_sight_is_not_told(
         session.view = False
         app.state.changes.wake_all()
         until(lambda: len(looked) > read)
-        put(lab, follow_paused=True)
+        put(lab, marks=ROWS["marks"])  # a change that every reader is sent
         then = stream.event(states=True)
         stream.close()
     assert places([first, then]) == [("state", 1), ("state", 2)]
@@ -1684,7 +1695,7 @@ def test_a_withdrawal_answers_a_waiting_long_poll(
         body = answer(waiting)[1]
         assert time.monotonic() - started < SOON
     state = body["state"]
-    assert (tabs(state), state["selection"], state["state_rev"]) == ("23", None, 1)
+    assert (tabs(state), state["selection"], state["state_rev"]) == ("237", None, 1)
 
 
 def test_a_change_that_was_passed_over_is_not_read_again(

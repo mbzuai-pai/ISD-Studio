@@ -153,7 +153,7 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 - **Read so far.** A dataset, its records and their regions and pairs, an experiment and an artifact, and the project's own reference. A file, what is inside a file, a job, a run, a selection, a mark and the installation's resources are `unresolved`.
 - **An artifact's file** is looked for, and not hashed: its `content` is what Studio last recorded. It is `missing` when the file is not there to be read. A path that `.isd/` names is followed only to a file inside the folder and outside `.isd/`, and an external file is looked at for the person and `local` only (ADR 0006, section 4).
 - **For an agent session**, besides: an external artifact is `missing` and its `path` null, and a dataset's `source` is the file name alone.
-- **Who.** `made_by`, `content_made_by` and a label's `set_by` are the recorded actor, revision and operation, and null where nothing is recorded. A version that the watcher saw appear is recorded and its maker is not known: its actor's kind is `unknown` (ADR 0003, section 8), which is not the same as null. A label whose setter is null counts as the person's, and to an agent so does one that `local` set (ADR 0008).
+- **Who.** `made_by`, `content_made_by` and a label's `set_by` are the recorded actor, revision and operation, and null where nothing is recorded. A version that the watcher saw appear is recorded and its maker is not known: its actor's kind is `unknown` (ADR 0003, section 8), which is not the same as null. A label whose setter is null counts as the person's, and to an agent so does one that `local` set (ADR 0008). `set_by` is who the log says set the label, which is not always whose it counts as: after an approved change of a label that was protected from its sender, it goes on counting as whose it was (ADR 0011).
 - **Mentions** are exact, not prefixes. Every candidate is listed and none is picked: none, one or several. A record match names its dataset in `within`. A name Studio gave (`@Artifact-31`) comes first, and a record ID spelled like it after it. A label matches however its letters are cased, and a record ID every dataset that has it, both as an ID and as a region where it can be read as either. The forms of the table above that need the view or a model, and file paths, are not read yet.
 
 `GET /workspace/projects/{project}/resources?kind=<dataset|record|experiment|artifact>` is `workspace.list`: `{lineage, rev, total, items, next}`, one page of the list.
@@ -179,20 +179,22 @@ Every v1 write route becomes a command with a revision, a stream event and `auth
 
 ## Viewers (section 6; D04)
 
-| Detected by | Viewer | Rendering rule |
-|---|---|---|
-| `.py`, `.R`, `.js` | code editor | edits go through `artifacts.update` |
-| `.csv`, `.tsv`, `.parquet` | data table | paged through the service; read in a subprocess with limits |
-| `.md` | research document | no raw HTML and no remote images; `isd://` links become chips |
-| `.png`, `.svg`, `.pdf` | figure viewer | SVG as an image, never inline in the page; PDF with scripting off |
-| `.vl.json`, `.vg.json`, `.plotly.json`, or a JSON `$schema` | interactive plot | Studio's renderer, data from the file only; no `url` data |
-| `.fa`, `.fasta`, `.fna` | sequence viewer | |
-| `.pdb`, `.mmcif`, and `.cif` with an `_atom_site` loop | 3D structure viewer | selected by `residue`; view state kept with exported figures |
-| `.dbn`, `.ct`, `.bpseq` | 2D structure viewer | selected by `region` and `pair`; view state kept with exported figures |
-| `.npy`, `.npz`, `.safetensors` | numerical inspector | header, shape, dtype and statistics only, in a subprocess with memory and time limits; never unpickled |
-| `.html` | sandboxed custom view | a frame from a separate custom-protocol origin with its own CSP (`default-src 'none'`, inline scripts only, `connect-src 'none'`), `sandbox="allow-scripts"` only, no Tauri IPC or network |
-| `.ipynb` | notebook viewer (P1) | outputs rendered as the types above |
-| anything else | file details | |
+| Detected by | Viewer | Name | Rendering rule |
+|---|---|---|---|
+| `.py`, `.R`, `.js` | code editor | `code` | edits go through `artifacts.update` |
+| `.csv`, `.tsv`, `.parquet` | data table | `table` | paged through the service; read in a subprocess with limits |
+| `.md` | research document | `document` | no raw HTML and no remote images; `isd://` links become chips |
+| `.png`, `.svg`, `.pdf` | figure viewer | `figure` | SVG as an image, never inline in the page; PDF with scripting off |
+| `.vl.json`, `.vg.json`, `.plotly.json`, or a JSON `$schema` | interactive plot | `plot` | Studio's renderer, data from the file only; no `url` data |
+| `.fa`, `.fasta`, `.fna` | sequence viewer | `sequence` | |
+| `.pdb`, `.mmcif`, and `.cif` with an `_atom_site` loop | 3D structure viewer | `structure-3d` | selected by `residue`; view state kept with exported figures |
+| `.dbn`, `.ct`, `.bpseq` | 2D structure viewer | `structure-2d` | selected by `region` and `pair`; view state kept with exported figures |
+| `.npy`, `.npz`, `.safetensors` | numerical inspector | `numbers` | header, shape, dtype and statistics only, in a subprocess with memory and time limits; never unpickled |
+| `.html` | sandboxed custom view | `page` | a frame from a separate custom-protocol origin with its own CSP (`default-src 'none'`, inline scripts only, `connect-src 'none'`), `sandbox="allow-scripts"` only, no Tauri IPC or network |
+| `.ipynb` | notebook viewer (P1) | `notebook` | outputs rendered as the types above |
+| anything else | file details | `details` | |
+
+The name is the `viewer` of a tab and the one that `workspace.open` takes. It also takes `default`, the one that the window picks by the rules above.
 
 ## MCP tools (section 9; C03)
 
