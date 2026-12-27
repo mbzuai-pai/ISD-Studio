@@ -166,6 +166,16 @@ class Resumed:
     it."""
 
 
+def _conversation(native: str) -> str:
+    """``native`` in the one spelling that records hold. A runtime takes a UUID in several
+    (Codex: capitals, no hyphens, braces, ``urn:uuid:``), and a record has to be found by
+    all of them."""
+    try:
+        return str(uuid.UUID(native))
+    except ValueError:
+        return native
+
+
 def new_session_id() -> str:
     """The ID of a new session, in the form the Agent Bridge gives its own."""
     return f"agent-{uuid.uuid4().hex}"
@@ -474,6 +484,7 @@ class SettingsStore:
         told, so that nothing done here is written into that one's conversation. The
         caller then says what the fork is called (:meth:`note_native`). Once the settings
         have been started again, a conversation with no record is refused."""
+        native = _conversation(native)
         resumed: list[Resumed] = []
 
         def apply(draft: Draft) -> None:
@@ -503,6 +514,7 @@ class SettingsStore:
         it, and whenever it puts another in its place. A conversation that another session
         has, here or in another project, is refused: it is what a fork would be that came
         back as what it was made from."""
+        native = _conversation(native)
 
         def apply(draft: Draft) -> None:
             sessions = draft.settings.sessions

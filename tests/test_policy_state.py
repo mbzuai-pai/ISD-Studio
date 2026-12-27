@@ -632,6 +632,26 @@ def test_two_projects_that_resume_one_conversation_at_once_do_not_both_go_on_in_
     assert forks == [False, True]
 
 
+@pytest.mark.parametrize(
+    "spell",
+    [
+        str.upper,
+        lambda one: one.replace("-", ""),
+        "{{{}}}".format,
+        "urn:uuid:{}".format,
+    ],
+)
+def test_a_conversation_is_found_however_its_id_is_spelled(
+    store: SettingsStore, spell: Callable[[str], str]
+) -> None:
+    named = "01999a3c-7b2e-7c41-9f0d-2a6b8c4d1e5f"
+    store.start_session(PROJECT, "s1")
+    store.note_native(PROJECT, "s1", named)
+    store.change(PROJECT, lambda d: d.revoke("s1"))
+    assert store.resume_session(PROJECT, spell(named)) == Resumed("s1", fork=False)
+    assert store.resume_session(ANOTHER, spell(named)).fork
+
+
 def test_a_conversation_from_elsewhere_that_nothing_holds_is_not_forked(
     store: SettingsStore,
 ) -> None:
