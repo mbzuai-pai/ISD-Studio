@@ -250,6 +250,9 @@ _NOT_GIVEN: Final = (
     "An approval for this session could not answer this request, so it waits for "
     "your answer."
 )
+_NOT_DELIVERED: Final = (
+    "Your answer did not reach the agent. Please answer this request again."
+)
 _UNRECORDED = (
     "Your answer went to the agent before Studio could write it into the record of "
     "this session."
@@ -1127,6 +1130,12 @@ class _Session:
                 for pending in self.requests.open():
                     self.void(pending, "session-closed")
                 self.approvals.clear()
+                # A turn whose end the adapter has not told: nothing will tell it now
+                for turn_id in sorted(self.turns):
+                    data: Json = {"status": "interrupted"}
+                    if turn_id in self.stopped:
+                        data["stopped_by"] = "person"
+                    self.publish("turn.ended", data, turn_id=turn_id)
             await self.log.check()  # what it finds it tells, which is an event too
             await self.settle()
             self.over = True
@@ -1915,8 +1924,22 @@ class Core:
                 except BaseException:
                     s.presses.discard(press)  # its own only
                     raise
-        except BaseException:
+        except BaseException as error:
             pending.answer, pending.handed = None, False  # it waits again
+            # Whoever answered gets the error; everyone else has only heard of the
+            # answer. A request that ended, or that a close ends, says so itself, and
+            # of a cancelled call it is not known whether the answer arrived
+            failed = isinstance(error, Exception)
+            if failed and pending.reason is None and not s.closing:
+                s.publish(
+                    "notice",
+                    {
+                        "code": "approval-not-given",
+                        "approval_id": pending.request.approval_id,
+                        "message": _NOT_DELIVERED,
+                    },
+                    turn_id=pending.request.turn_id,
+                )
             raise
         return pending.record()
 
