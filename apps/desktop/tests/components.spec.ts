@@ -595,8 +595,9 @@ test.describe("names and sizes", () => {
 			await openGallery(page);
 			const small = await panel(page, name).evaluate((root) => {
 				const out: string[] = [];
+				// A link in a sentence is as high as its line (WCAG 2.5.8 leaves those out).
 				for (const el of root.querySelectorAll(
-					'button, [role="tab"], [role="option"]',
+					'button:not([data-slot="prose-link"]), [role="tab"], [role="option"]',
 				)) {
 					const box = el.getBoundingClientRect();
 					if (box.width === 0 || box.height === 0) continue;

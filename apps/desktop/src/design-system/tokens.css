@@ -42,7 +42,7 @@
 	--ramp-4: #ca4a5d;
 	--ramp-5: #ad3448;
 	--ramp-6: #8c2b3b;
-	--accent: #d8606c; /* the ramp's middle: data, the ISD mark and text selection; the same in both themes */
+	--accent: #d8606c; /* the ramp's middle: data and the ISD mark; the same in both themes */
 
 	/* Type, shape, space, motion and focus (section 5.4, section 8): the values are the document's, the names marked
 	   "named here" are not. Inter with the system monospace. A name is medium; the word after a name, and running text,
