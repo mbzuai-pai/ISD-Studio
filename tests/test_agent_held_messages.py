@@ -1012,6 +1012,41 @@ def test_a_message_left_by_a_turn_that_failed_has_not_arrived(
     asyncio.run(run())
 
 
+def test_a_message_that_is_known_not_to_have_arrived_is_not_said_to_have(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def run() -> None:
+        lab = Lab(tmp_path)
+        fake, before, run_id, stream = await held_in_a_recorded_session(
+            lab, Say("done")
+        )
+        native_id = (await before.row()).native_id
+
+        async def refuses(session_id: str, turn: PreparedTurn) -> str:
+            raise AdapterError("refused")  # it did not arrive
+
+        monkeypatch.setattr(fake, "send", refuses)
+        await finish(before.core, before.core.info("agent-1"), stream)
+        assert (await stream.until("input.withdrawn")).data["reason"] == "send-failed"
+        monkeypatch.undo()
+        # sent again under its ID, held again, and its turn never completes
+        fake.script(Ask("command", "Again?"))
+        await before.core.send("agent-1", message("go again", "m3"))
+        await stream.until("approval.requested", 2)
+        assert await before.core.send("agent-1", message("then this", "m2")) is None
+        await crashed(before)
+
+        after = Service(lab, fake)
+        await after.resume(native_id, run_id)
+        await after.core.close("agent-1")
+        *_, back = [e for e in recorded(lab, run_id) if e["kind"] == "input.withdrawn"]
+        assert back["data"]["reason"] == "service-restarted"
+        assert "may_have_arrived" not in back["data"]
+        lab.projects.close()
+
+    asyncio.run(run())
+
+
 @scenario
 async def test_a_turn_that_the_runtime_began_meanwhile_is_waited_for(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

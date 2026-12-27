@@ -1268,6 +1268,7 @@ def _close_left_open(s: _Session) -> None:
             held[str(data.get("message_id"))] = event
         elif kind in ("input.sent", "input.withdrawn"):
             held.pop(str(data.get("message_id")), None)
+            freed.discard(str(data.get("message_id")))  # what it did is known
     for approval_id, asked in requests.items():
         over: Json = {"approval_id": approval_id, "source": "void"}
         given = answered.get(approval_id, {})
