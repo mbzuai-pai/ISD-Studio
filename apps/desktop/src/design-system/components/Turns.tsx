@@ -248,6 +248,8 @@ export type ActivityState =
 	| "stopped"
 	/** It went on when the turn had ended, and nothing is known of it since. */
 	| "left"
+	/** Nothing told its end, and nothing will. */
+	| "lost"
 	| "denied"
 	| "cancelled";
 
@@ -258,6 +260,7 @@ const activityWord: Record<ActivityState, string> = {
 	failed: "failed",
 	stopped: "stopped",
 	left: "left running",
+	lost: "end not known",
 	denied: "denied",
 	cancelled: "cancelled",
 };
@@ -482,8 +485,8 @@ export function LiveLine({
 		) : (
 			"Running"
 		),
-		// The time within the sentence: after it, it could be what is left.
-		waiting: `Waiting ${time ? `${time} ` : ""}for your decision`,
+		// The time by itself could be what is left.
+		waiting: `Waiting for your decision${time ? `, ${time} so far` : ""}`,
 		stopping: time ? `Stopping… ${time}` : "Stopping…",
 	}[state];
 	const slow = state === "stopping" && time ? note : undefined;

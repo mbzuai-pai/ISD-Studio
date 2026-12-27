@@ -8,27 +8,19 @@ import type { Chip, Turn } from "./session";
  * ends with this one (ADR 0017).
  */
 export const forThisSession = (
-	{
-		what,
-		free,
-		of = "this",
-	}: {
-		what: string;
-		free?: boolean;
-		/** As the answer is called: "Allow for this session", or "Allow this tool for the session". */
-		of?: "this" | "the";
-	},
+	{ what, free }: { what: string; free?: boolean },
 	chosen: string,
 ): [string, ...string[]] => {
-	const whole = `“For ${of} session”: ${what}, ${free ? "each time without limits, " : ""}until`;
-	const short = `“For ${of} session”: ${what}, ${free ? "without limits, " : ""}until`;
+	const whole = `“For this session”: ${what}, ${free ? "each time without limits, " : ""}until`;
+	const short = `“For this session”: ${what}, ${free ? "without limits, " : ""}until`;
 	return chosen
 		? [
 				`${whole} the next turn, as you chose ${chosen} for it.`,
 				`${short} the next turn has ${chosen}.`,
 			]
 		: [
-				`${whole} you close the session, quit Studio or revoke it.`,
+				`${whole} you close the session, quit Studio or revoke it in Permissions.`,
+				`${short} you close it, quit Studio or revoke it in Permissions.`,
 				`${short} you close it, quit Studio or revoke it.`,
 				`${short} it closes or you revoke it.`,
 			];
@@ -89,12 +81,6 @@ export const FOR_ALL = [
 ];
 /** What new sessions of this project start with. */
 export const START: LimitsId = "project";
-/** What an approval for the session covers, where the card is not there to say the folder. */
-export const COVERS =
-	"Exactly this command, started in the project folder, each time without this session's limits";
-export const COVERED =
-	"It covered exactly this command, started in the project folder.";
-
 export const nameOf = (chip: Chip) =>
 	chip.range ? `${chip.label}:${chip.range}` : chip.label;
 /** The same thing at the same version. */
@@ -158,8 +144,13 @@ export const NOT_GIVEN =
 	"You allowed this for the session, but that answer did not reach the agent. Please answer here. If you deny it, what you allowed for the session ends too.";
 export const UNRECORDED =
 	"The agent got this answer before Studio could write it into this session's record.";
-export const ALSO_REVOKED =
-	"This also took back your approval for the session.";
+export const ALSO_REVOKED = "This also revoked your approval for the session.";
+/** They allowed it after all, when the denial had not arrived. */
+export const REVOKED_BEFORE =
+	"Your denial before this did not reach the agent, but it revoked your approval for the session.";
+/** The denial itself went the way of the turn, and what it revoked stays revoked. */
+export const ONLY_REVOKED =
+	"Your denial did not reach the agent before that, but it revoked your approval for the session.";
 const STARTS: About = { kind: "command", how: "start" };
 /** Of an answer that may not have arrived: what cut it off, where that is known, and what may have come of it. */
 export const maybeGiven = (why: "service" | "unknown", about: About = STARTS) =>
@@ -200,7 +191,10 @@ export const REFUSED = "Refused without asking you";
 /** The runtime went on without the answer that it had asked for. */
 export const UNASKED = "Ran without your answer";
 export const LIMITS_UNKNOWN = "Which limits it had is not known";
-export const END_UNKNOWN = "How it ended is not known";
+/** Of a command whose end nothing tells any more. */
+export const MAY_STILL_RUN = "It may still be running";
+export const ASKED_AT_ONCE =
+	"Several calls ran at once, and the runtime did not say which one you were asked about";
 /** Of what is not here whole. */
 export const NO_BEGINNING = (what: string) =>
 	`The beginning of ${what} is not here`;

@@ -13,6 +13,7 @@ import threading
 import time
 import warnings
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -3858,6 +3859,62 @@ def test_a_read_that_is_under_way_at_close_keeps_its_lock(
 
 
 @posix_locks
+def test_a_descriptor_that_is_being_closed_is_closed_before_the_next_owner_connects(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The close can wait for a drive. A descriptor of the file that were closed after the
+    next owner had connected would drop that owner's lock."""
+    ProjectStore.open_owner(folder, lock).close()
+    path = db_path(folder)
+    key, descriptor = store_module._hold_the_file(path)  # a read, the only holder
+    closing, go = threading.Event(), threading.Event()
+    close = os.close
+
+    def slow(number: int) -> None:
+        if number == descriptor and not go.is_set():
+            closing.set()
+            assert go.wait(30)
+        close(number)
+
+    monkeypatch.setattr(os, "close", slow)
+    letting_go = threading.Thread(target=store_module._let_the_file_go, args=(key,))
+    letting_go.start()
+    assert closing.wait(30)
+    with ThreadPoolExecutor(1) as pool:
+        owner = pool.submit(ProjectStore.open_owner, folder, lock)
+        with pytest.raises(TimeoutError):
+            owner.result(timeout=0.3)  # it waits for the close
+        go.set()
+        second = owner.result(timeout=30)
+    letting_go.join(30)
+    assert sqlite_holds_a_lock_on(path)
+    second.close()
+
+
+def test_the_table_of_held_files_is_never_locked_over_the_file_system(
+    folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    under: list[str] = []
+
+    def watched(name: str, real: Callable[..., Any]) -> Callable[..., Any]:
+        def looked(*args: Any, **more: Any) -> Any:
+            if store_module._HELD_FILES_LOCK.locked():
+                under.append(name)
+            return real(*args, **more)
+
+        return looked
+
+    for name in ("stat", "open", "close"):
+        monkeypatch.setattr(os, name, watched(name, getattr(os, name)))
+    store = ProjectStore.open_owner(folder, lock)
+    commit_one(store)
+    with store.read() as db:
+        db.execute("SELECT COUNT(*) FROM state").fetchone()
+    store.close()
+    assert not under
+
+
+@posix_locks
 def test_a_read_that_outlives_its_store_leaves_the_next_owners_lock(
     folder: Path, lock: OwnerLock
 ) -> None:
@@ -4013,7 +4070,7 @@ def test_every_read_under_way_holds_the_file(
 
     @contextmanager
     def slow(
-        file: Path, held: tuple[object, int] | None, **how: bool
+        file: Path, held: tuple[object, int] | None, **how: Any
     ) -> Iterator[sqlite3.Connection]:
         with real(file, held, **how) as db:
             if threading.current_thread() in late:
@@ -4045,27 +4102,31 @@ def test_every_read_under_way_holds_the_file(
     assert not sqlite_holds_a_lock_on(path)
 
 
-def test_a_close_cannot_come_between_a_reads_look_and_its_hold(
+def test_a_close_that_comes_while_a_read_takes_its_hold_refuses_the_read(
     folder: Path, lock: OwnerLock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Were they two steps, a close in between would let a read start on a closed store."""
+    """The read takes its hold first and looks afterwards, so that no lock is held over
+    the folder, and a close in between never lets a read start on a closed store."""
     owner = ProjectStore.open_owner(folder, lock)
     commit_one(owner)
     real = store_module._hold_for_a_read
-    closer = threading.Thread(target=owner.close)
-    waited: list[bool] = []
+    closed: list[bool] = []
 
     def hold(path: Path) -> tuple[object, int] | None:
-        if not waited:
+        held = real(path)
+        if not closed:
+            closer = threading.Thread(target=owner.close)
             closer.start()
-            closer.join(1)
-            waited.append(closer.is_alive())
-        return real(path)
+            closer.join(30)
+            closed.append(not closer.is_alive())  # it did not wait for this read
+        return held
 
+    status = db_path(folder).stat()
     monkeypatch.setattr(store_module, "_hold_for_a_read", hold)
-    assert owner.rev == 1
-    closer.join(30)
-    assert waited == [True] and not closer.is_alive()
+    with pytest.raises(StoreReadOnly):
+        assert owner.rev
+    assert closed == [True]
+    assert (status.st_dev, status.st_ino) not in store_module._HELD_FILES
 
 
 def noted(store: ProjectStore, closer: threading.Thread) -> threading.Event:
@@ -4080,6 +4141,13 @@ def noted(store: ProjectStore, closer: threading.Thread) -> threading.Event:
             real.acquire()
 
         def __exit__(self, *exc: object) -> None:
+            real.release()
+
+        # what a call that does not close waits with (``Folder.waited``)
+        def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+            return real.acquire(blocking, timeout)
+
+        def release(self) -> None:
             real.release()
 
     store._lock = Noted()  # type: ignore[assignment]

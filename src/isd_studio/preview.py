@@ -12,13 +12,16 @@ import os
 import secrets
 import sqlite3
 import threading
+import time
 import unicodedata
+from functools import partial
 from pathlib import Path
 from typing import Final
 
-from isd_studio import paths, workspace
+from isd_studio import paths, service_end, workspace
 from isd_studio.jobs import Jobs
-from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.answering import looks
+from isd_studio.workspace.projects import ProjectError, Projects
 from isd_studio.workspace.registry import Registry, RegistryError
 
 __all__ = ["VARIABLE", "Refused", "check", "open_projects", "stop", "wanted"]
@@ -34,6 +37,8 @@ JOBS_WAIT: Final = 2.0
 """Seconds a stop waits for a job before it closes the projects all the same. The requests
 under way have had up to four by then (``isd-studio serve``; the desktop's service gives
 them two), and ``service_end.LIMIT`` ends the process after eight."""
+
+_RECORD_SECONDS: Final = 1.0  # kept of the stop's limit for recording the jobs
 
 log = logging.getLogger(__name__)
 
@@ -70,10 +75,24 @@ def check() -> tuple[Path, Path]:
         chosen = registry.migration_parent()
     except (RegistryError, OSError, sqlite3.Error) as exc:
         raise Refused(f"The preview cannot read the list of projects: {exc}") from exc
-    for folder in listed:
-        _refuse_the_accounts_own(folder, "The list of projects in the data folder has")
+    # A folder that does not answer is not waited for here: it is asked again when it is
+    # first opened (``open_projects``).
+    looks(
+        listed,
+        partial(
+            _refuse_the_accounts_own, said="The list of projects in the data folder has"
+        ),
+        kind="preview, listed",
+    )
     if chosen is not None:
-        _refuse_the_accounts_own(chosen, "The data folder's choice for new projects is")
+        looks(
+            [chosen],
+            partial(
+                _refuse_the_accounts_own,
+                said="The data folder's choice for new projects is",
+            ),
+            kind="preview, chosen",
+        )
     return data, projects
 
 
@@ -86,7 +105,17 @@ def open_projects(port: int | None) -> Projects:
         data,
         projects,
     )
-    return Projects(data, port=port, own_run=RUN)
+    return Projects(data, port=port, own_run=RUN, vet=_vet)
+
+
+def _vet(folder: Path) -> None:
+    """Keep the preview off the account's own folders, at every folder it opens or makes
+    a project in: one that did not answer at the start was not asked then."""
+    try:
+        _refuse_the_accounts_own(folder, "This is")
+    except Refused as refused:
+        log.warning("%s", refused)
+        raise ProjectError("preview_own_data", folder=folder) from refused
 
 
 def stop(jobs: Jobs) -> None:
@@ -96,13 +125,20 @@ def stop(jobs: Jobs) -> None:
     neither a job nor the jobs' database can hold up what follows. What has not ended by
     then is logged and records nothing more of itself. The projects are closed, so that
     each is left as one file and no job that is still on its thread writes to one. Only then
-    are those jobs recorded as interrupted."""
+    are those jobs recorded as interrupted.
+
+    The process is ended ``service_end.LIMIT`` seconds after it was asked to end, whatever
+    hangs. The projects are waited for until a second before that, so that a folder that
+    does not answer leaves time to record the jobs."""
+    ends = service_end.ends_at()
+    if ends is None:  # not asked by a signal or a closed input: the same time from now
+        ends = time.monotonic() + service_end.LIMIT
     closing = threading.Thread(target=_close, args=(jobs,), daemon=True)
     closing.start()
     closing.join(JOBS_WAIT)
     late = jobs.give_up()
     try:
-        workspace.shutdown()
+        workspace.shutdown(ends - _RECORD_SECONDS)
     finally:
         try:
             jobs.record_interrupted(late)

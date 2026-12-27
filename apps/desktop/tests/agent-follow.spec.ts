@@ -273,6 +273,77 @@ test("a message that comes back names the last turn, where nobody says which it 
 	expect([back(null), back("t0")]).toEqual(["t1", "t0"]);
 });
 
+test("a window that was opened in the middle of something says that its beginning is gone", () => {
+	// In this order the service tells it: the first thing that is heard of the item is that a part of it is gone.
+	const gone = (id: string) =>
+		["notice", { code: "events-left-out" }, { item: id }] as const;
+	const events = numbered(
+		[...gone("a1")],
+		["message.delta", { text: "the end." }, { item: "a1" }],
+		[...gone("r1")],
+		["reasoning.delta", { text: "so", part: "content" }, { item: "r1" }],
+		[...gone("c1")],
+		["command.output", { text: "epoch 9" }, { item: "c1" }],
+		["message.delta", { text: "Whole." }, { item: "a2" }],
+	);
+	expect(
+		items(events).map((item) => [item.id, "missing" in item && item.missing]),
+	).toEqual([
+		["a1", true],
+		["r1", true],
+		["c1", true],
+		["a2", false],
+	]);
+	const [end] = numbered(["message.completed", { text: "All of it." }]);
+	const [whole] = items([...events, { ...end, seq: 8, item_id: "a1" }]);
+	expect(whole).toMatchObject({ text: "All of it." });
+	expect(whole).not.toHaveProperty("missing");
+});
+
+test("nothing that comes late is added to what has ended", () => {
+	const [message, reasoning, tool] = items(
+		numbered(
+			["message.completed", { text: "One." }, { item: "a1" }],
+			["message.delta", { text: "One." }, { item: "a1" }],
+			["reasoning.completed", { summary: ["So"] }, { item: "r1" }],
+			["reasoning.delta", { text: "So", part: "summary" }, { item: "r1" }],
+			["tool.ended", { tool: "read", output: "a" }, { item: "u1" }],
+			["tool.updated", { text: "half" }, { item: "u1" }],
+		),
+	);
+	expect(message).toMatchObject({ text: "One." });
+	expect(reasoning).toMatchObject({ summary: ["So"] });
+	expect(tool).not.toHaveProperty("says");
+});
+
+test("each part of the reasoning grows where it belongs", () => {
+	const part = (text: string, index: number, part = "summary") =>
+		["reasoning.delta", { text, part, index }, { item: "r1" }] as const;
+	const [reasoning] = items(
+		numbered(
+			[...part("Look ", 0)],
+			[...part("Then ", 1)],
+			[...part("first", 0)],
+			[...part("raw", 0, "content")],
+			[...part("count", 1)],
+		),
+	);
+	expect(reasoning).toMatchObject({
+		summary: ["Look first", "Then count"],
+		content: ["raw"],
+	});
+});
+
+test("the progress of a file change is no tool", () => {
+	const events = numbered(
+		["file.changed", { status: "in-progress" }, { item: "f1" }],
+		["tool.updated", { text: "patching" }, { item: "f1" }],
+		["file.changed", { status: "completed" }, { item: "f1" }],
+		["tool.updated", { text: "half" }, { item: "u1" }],
+	);
+	expect(items(events).map(({ kind }) => kind)).toEqual(["files", "tool"]);
+});
+
 test("nothing that comes late is added to a command that has ended", () => {
 	const [command] = items(
 		numbered(
@@ -285,19 +356,43 @@ test("nothing that comes late is added to a command that has ended", () => {
 	expect(command).toMatchObject({ output: "a", typed: "" });
 });
 
-test("the session is over from when it broke off until it goes on", () => {
+test("a turn that the session broke off under has its end there, and keeps it when the session goes on", () => {
 	const events = numbered(
-		["session.state", { state: "running" }, { turn: null }],
+		["turn.started", { preset: "ask" }],
+		["command.started", { command: "serve" }, { item: "c0" }],
+		["turn.ended", { status: "completed" }],
+		["turn.started", { preset: "ask" }, { turn: "t2" }],
+		["command.started", { command: "make" }, { turn: "t2", item: "c1" }],
 		["session.state", { state: "failed" }, { turn: null }],
 		["session.state", { state: "closed" }, { turn: null }],
 		["session.state", { state: "idle" }, { turn: null }],
+		["turn.started", { preset: "ask" }, { turn: "t3" }],
+		["command.started", { command: "ls" }, { turn: "t3", item: "c2" }],
 	);
-	expect(events.map((_, i) => all(events.slice(0, i + 1)).overAt)).toEqual([
-		undefined,
-		events[1].at,
-		events[1].at,
+	const ends = (session: Followed) =>
+		session.turns.map(({ end }) => end && [end.status, end.at]);
+	expect(ends(all(events))).toEqual([
+		["completed", events[2].at],
+		["interrupted", events[5].at],
 		undefined,
 	]);
+	// Nothing tells the end of a command that ran then, of whichever turn.
+	const lost = (session: Followed) =>
+		session.turns.map(({ items }) => "lost" in items[0]);
+	expect(lost(all(events))).toEqual([true, true, false]);
+	// What the runtime says of an end after all is the end.
+	const [late] = numbered(["turn.ended", { status: "failed" }, { turn: "t2" }]);
+	expect(ends(all([...events, { ...late, seq: 11 }]))[1]?.[0]).toBe("failed");
+	expect(ends(all(events.slice(0, 5)))[1]).toBeUndefined();
+	// So it is with a session that was closed.
+	const [closed] = numbered([
+		"session.state",
+		{ state: "closed" },
+		{ turn: null },
+	]);
+	expect(
+		ends(all([...events.slice(0, 5), { ...closed, seq: 6 }]))[1]?.[0],
+	).toBe("interrupted");
 });
 
 test("a request is waiting, then on its way, then over; and an approval for the session ends by its name", () => {

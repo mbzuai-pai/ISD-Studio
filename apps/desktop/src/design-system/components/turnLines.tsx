@@ -16,6 +16,8 @@ export type TurnRecord = {
 			| "stopped"
 			/** It went on when the turn had ended. */
 			| "left"
+			/** Nothing told its end. */
+			| "lost"
 			| "unknown"
 			| "denied"
 			| "cancelled";
@@ -34,6 +36,12 @@ export type TurnRecord = {
 	}[];
 	/** More was changed than is named. */
 	more?: number;
+	/** What the person allowed every command of it, beyond the session's limits: "use the network", "write in /data/shared". */
+	granted?: readonly string[];
+	/** The addresses that they let it reach. */
+	reached?: readonly string[];
+	/** The tools that it used, whose doings nobody but they can tell. */
+	tools?: readonly string[];
 	/** Something ran that can change a file and need not tell: "nothing changed" would say more than anyone knows. */
 	mayWrite?: boolean;
 	/** Studio did not look at the project folder: what is known of changes is what the runtime reported. */
@@ -69,6 +77,9 @@ export function turnLines({
 	noLimits = false,
 	changed,
 	more = 0,
+	granted = [],
+	reached = [],
+	tools = [],
 	mayWrite = false,
 	reportedOnly = false,
 	read,
@@ -84,7 +95,7 @@ export function turnLines({
 		({ what, became, unlimited }) =>
 			what === "command" &&
 			unlimited &&
-			["done", "failed", "stopped", "left"].includes(became),
+			["done", "failed", "stopped", "left", "lost"].includes(became),
 	).length;
 	const open = acts.filter(({ became }) => became === "unknown");
 	const maybe = open.filter(({ what }) => what === "command");
@@ -93,6 +104,7 @@ export function turnLines({
 	const words = {
 		stopped: all("stopped"),
 		left: all("left running"),
+		lost: all("whose end is not known"),
 		unknown: {
 			command: "may have run",
 			change: "may have been made",
@@ -105,17 +117,18 @@ export function turnLines({
 	const counts = [
 		ran > 0 &&
 			`Ran ${several(ran, "command")}${failed > 0 ? `, ${failed} failed` : ""}`,
-		...(["stopped", "left", "unknown", "denied", "cancelled"] as const).flatMap(
-			(became) =>
-				(["command", "change", "request", "question"] as const).map((what) => {
-					const n = count(what, became);
-					// Commands go on from those that ran: "1 more may have run".
-					const more = what === "command" && ran > 0;
-					return (
-						n > 0 &&
-						`${more ? n : several(n, what)}${more && became !== "denied" && became !== "cancelled" ? " more" : ""} ${words[became][what]}`
-					);
-				}),
+		...(
+			["stopped", "left", "lost", "unknown", "denied", "cancelled"] as const
+		).flatMap((became) =>
+			(["command", "change", "request", "question"] as const).map((what) => {
+				const n = count(what, became);
+				// Commands go on from those that ran: "1 more may have run".
+				const more = what === "command" && ran > 0;
+				return (
+					n > 0 &&
+					`${more ? n : several(n, what)}${more && became !== "denied" && became !== "cancelled" ? " more" : ""} ${words[became][what]}`
+				);
+			}),
 		),
 	].filter(Boolean);
 	return [
@@ -148,10 +161,12 @@ export function turnLines({
 						id: "none",
 						text:
 							mayWrite ||
+							granted.length + tools.length > 0 ||
 							free +
 								open.length +
 								count("command", "stopped") +
-								count("command", "left") >
+								count("command", "left") +
+								count("command", "lost") >
 								0
 								? reportedOnly
 									? "No change to a file was reported"
@@ -187,6 +202,30 @@ export function turnLines({
 					},
 				]
 			: []),
+		...(granted.length > 0
+			? [
+					{
+						id: "granted",
+						text: `You let every command ${listOf(granted)}. Studio cannot tell what they read, wrote or reached.`,
+					},
+				]
+			: []),
+		...(reached.length > 0
+			? [
+					{
+						id: "reached",
+						text: `You let it reach ${listOf(reached)}. Studio cannot tell what was sent there.`,
+					},
+				]
+			: []),
+		...(tools.length > 0
+			? [
+					{
+						id: "tools",
+						text: `Used ${listOf(tools)}. Studio cannot tell what ${tools.length === 1 ? "that tool" : "those tools"} changed or sent.`,
+					},
+				]
+			: []),
 		...(read.length > 0
 			? [
 					{
@@ -200,6 +239,15 @@ export function turnLines({
 			: [{ id: "time", text: turnTime(worked, waited) }]),
 	];
 }
+
+/** "a, b and c", and of more than four "a, b, c and 3 more". */
+const listOf = (all: readonly string[]) => {
+	const some =
+		all.length > 4 ? [...all.slice(0, 3), `${all.length - 3} more`] : all;
+	return some.length > 1
+		? `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`
+		: some[0];
+};
 
 const span = (seconds: number) => {
 	const min = Math.floor(seconds / 60);

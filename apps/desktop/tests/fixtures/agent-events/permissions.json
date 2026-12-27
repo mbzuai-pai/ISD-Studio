@@ -6,7 +6,7 @@
       "session_id": "session-1",
       "turn_id": null,
       "item_id": null,
-      "at": "2026-01-01T00:00:00Z",
+      "at": "2026-01-01T00:00:00.123456Z",
       "kind": "provider",
       "data": {
         "method": "remoteControl/status/changed"
@@ -19,7 +19,7 @@
       "session_id": "session-1",
       "turn_id": null,
       "item_id": null,
-      "at": "2026-01-01T00:00:01Z",
+      "at": "2026-01-01T00:00:01.123456Z",
       "kind": "provider",
       "data": {
         "method": "thread/started"
@@ -32,7 +32,7 @@
       "session_id": "session-1",
       "turn_id": null,
       "item_id": null,
-      "at": "2026-01-01T00:00:02Z",
+      "at": "2026-01-01T00:00:02.123456Z",
       "kind": "notice",
       "data": {
         "code": "runtime-config",
@@ -65,7 +65,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:03Z",
+      "at": "2026-01-01T00:00:03.123456Z",
       "kind": "input.sent",
       "data": {
         "message_id": "message-1",
@@ -84,7 +84,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:04Z",
+      "at": "2026-01-01T00:00:04.123456Z",
       "kind": "turn.started",
       "data": {
         "model": null,
@@ -100,7 +100,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:05Z",
+      "at": "2026-01-01T00:00:05.123456Z",
       "kind": "session.state",
       "data": {
         "state": "running"
@@ -113,7 +113,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": "item-1",
-      "at": "2026-01-01T00:00:06Z",
+      "at": "2026-01-01T00:00:06.123456Z",
       "kind": "approval.requested",
       "data": {
         "approval_id": "approval-1",
@@ -161,7 +161,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:07Z",
+      "at": "2026-01-01T00:00:07.123456Z",
       "kind": "session.state",
       "data": {
         "state": "awaiting-approval"
@@ -174,7 +174,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": "item-1",
-      "at": "2026-01-01T00:00:08Z",
+      "at": "2026-01-01T00:00:08.123456Z",
       "kind": "approval.answered",
       "data": {
         "approval_id": "approval-1",
@@ -189,7 +189,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": "item-1",
-      "at": "2026-01-01T00:00:09Z",
+      "at": "2026-01-01T00:00:09.123456Z",
       "kind": "approval.resolved",
       "data": {
         "approval_id": "approval-1",
@@ -205,7 +205,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:10Z",
+      "at": "2026-01-01T00:00:10.123456Z",
       "kind": "session.state",
       "data": {
         "state": "running"
@@ -218,7 +218,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:11Z",
+      "at": "2026-01-01T00:00:11.123456Z",
       "kind": "provider",
       "data": {
         "method": "serverRequest/resolved"
@@ -231,7 +231,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": "item-2",
-      "at": "2026-01-01T00:00:12Z",
+      "at": "2026-01-01T00:00:12.123456Z",
       "kind": "provider",
       "data": {
         "method": "item/started",
@@ -245,7 +245,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": "item-2",
-      "at": "2026-01-01T00:00:13Z",
+      "at": "2026-01-01T00:00:13.123456Z",
       "kind": "message.delta",
       "data": {
         "text": "Thank "
@@ -258,7 +258,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": "item-2",
-      "at": "2026-01-01T00:00:14Z",
+      "at": "2026-01-01T00:00:14.123456Z",
       "kind": "message.delta",
       "data": {
         "text": "you."
@@ -271,7 +271,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": "item-2",
-      "at": "2026-01-01T00:00:15Z",
+      "at": "2026-01-01T00:00:15.123456Z",
       "kind": "message.completed",
       "data": {
         "text": "Thank you.",
@@ -285,7 +285,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:16Z",
+      "at": "2026-01-01T00:00:16.123456Z",
       "kind": "turn.ended",
       "data": {
         "status": "completed",
@@ -300,7 +300,7 @@
       "session_id": "session-1",
       "turn_id": null,
       "item_id": null,
-      "at": "2026-01-01T00:00:17Z",
+      "at": "2026-01-01T00:00:17.123456Z",
       "kind": "session.state",
       "data": {
         "state": "idle"

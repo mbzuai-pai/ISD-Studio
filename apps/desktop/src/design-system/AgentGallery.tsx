@@ -100,7 +100,7 @@ const install: AnswerRecordProps["asked"] = {
 		{
 			name: "Needs",
 			value:
-				"to run without the limits of “Work in this project”. This one command can then change any file and use the network.",
+				"to run without this session's limits (“Work in this project”). This one command can then change any file and use the network.",
 		},
 		{
 			name: "Runs in",
@@ -208,7 +208,7 @@ function Composers() {
 						}
 						preset={{
 							...project,
-							beyond: limitsInForce("project", 1).beyond,
+							beyond: limitsInForce("project", { commands: 1 }).beyond,
 						}}
 					/>
 				</AtPanelWidth>
@@ -590,7 +590,7 @@ function Turns() {
 						said="You denied this · 07:14"
 						asked={install}
 						doubt="It is not known whether the agent got this answer: Studio's service stopped."
-						note="This also took back your approval for the session."
+						note="This also revoked your approval for the session."
 					/>
 					<AnswerRecord
 						said="You allowed this once · 07:13"
@@ -618,7 +618,7 @@ function Turns() {
 						asked={install}
 					/>
 					<AnswerRecord
-						said="You took back your approval of"
+						said="You revoked your approval of"
 						saidAfter="· 21:52"
 						asked={install}
 					/>
@@ -681,7 +681,7 @@ function Turns() {
 // --- A request, and all of it together ---------------------------------------------------------------------------------
 
 const WITHOUT_LIMITS =
-	"to run without the limits of “Work in this project”. This one command can then change any file and use the network.";
+	"to run without this session's limits (“Work in this project”). This one command can then change any file and use the network.";
 const FOLDER = "/data/riboswitch-study";
 const REASON =
 	"The first run stopped after 200 of 412 records, because the temporary folder of this session was full. I will write the intermediate distances to a folder outside the project this time and remove them when the figure is done. The figure itself goes where you asked for it. If you would rather keep everything inside the project, deny this and I will work on half of the records at a time, which takes about three times as long.";
@@ -766,16 +766,15 @@ function Requests() {
 						headed
 						facts={[
 							{
-								name: "Needs",
+								name: "Limits",
 								value:
-									"your answer. What a tool does is not held by the limits of “Work in this project”, and Studio cannot tell it beforehand.",
+									"“Work in this project” holds commands, not tools. Studio cannot tell in advance what this tool does.",
 							},
 						]}
 						reason="I will compare the family with this record."
-						labels={{ session: "Allow this tool for the session" }}
 						scope={[
-							"“For the session”: get_record of ena-browser, with any input, until you close the session, quit Studio or revoke it.",
-							"“For the session”: this tool, with any input, until you close it, quit Studio or revoke it.",
+							"“For this session”: this tool, with any input, until you close the session, quit Studio or revoke it in Permissions.",
+							"“For this session”: this tool, with any input, until you close it, quit Studio or revoke it.",
 						]}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
@@ -785,7 +784,7 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="change"
-						title="Agent 1 (Codex) asks to change a file"
+						title="Agent 1 (Codex) asks to change a file outside the project folder"
 						changes={[
 							{
 								path: "/data/shared/families.csv",
@@ -794,7 +793,11 @@ function Requests() {
 							},
 						]}
 						facts={[
-							{ name: "Needs", value: "to write outside the project folder" },
+							{
+								name: "Limits",
+								value:
+									"“Work in this project” lets the agent change files in the project folder only.",
+							},
 						]}
 						reason={
 							"One record was in the wrong family.”\n\nISD Studio checked this change: it is safe."
@@ -807,7 +810,7 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="files"
-						title="Agent 1 (Codex) asks to change 3 files"
+						title="Agent 1 (Codex) asks to change 3 files outside the project folder"
 						changes={[
 							{
 								path: "/data/shared/families.csv",
@@ -822,9 +825,13 @@ function Requests() {
 							{ path: "/data/shared/old.csv", did: "deleted" },
 						]}
 						facts={[
-							{ name: "Needs", value: "to write outside the project folder." },
+							{
+								name: "Limits",
+								value:
+									"“Work in this project” lets the agent change files in the project folder only.",
+							},
 						]}
-						without={{ session: "Not offered for deleting a file" }}
+						without={{ session: "Deleting can only be allowed once" }}
 						scope={["“Allow once” applies to this change only."]}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
@@ -838,14 +845,14 @@ function Requests() {
 						prose
 						facts={[
 							{
-								name: "Needs",
+								name: "To answer",
 								value:
-									"an answer in words, and Studio cannot give one from here yet.",
+									"stop the turn, then write your answer as a message. Studio cannot pass it on from this card yet.",
 							},
 						]}
 						without={{ once: null, session: null, deny: null }}
 						labels={{ stop: "Stop the turn" }}
-						scope={["Stop the turn, then write your answer in a message."]}
+						scope={["What the agent did so far stays."]}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
@@ -936,7 +943,9 @@ function Permissions() {
 		},
 	]);
 	const [limits, setLimits] = useState<"project" | "read-only">("project");
-	const { says = "" } = limitsInForce(limits, approved.length);
+	const { says = "" } = limitsInForce(limits, {
+		commands: approved.length,
+	});
 	return (
 		<Section title="Permissions of a session">
 			<Row label="What it may do without asking, each approval with Revoke, and what the agent can reach">

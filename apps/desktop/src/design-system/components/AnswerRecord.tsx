@@ -20,7 +20,12 @@ import {
 	WhoseSigns,
 } from "./AgentText";
 import { AGENT_SAYS, CommandAgain } from "./LongText";
-import { Differences, type RequestCardProps, Subject } from "./RequestCard";
+import {
+	CODE_FACT,
+	Differences,
+	type RequestCardProps,
+	Subject,
+} from "./RequestCard";
 import { showWhole } from "./showWhole";
 
 /** An Enter that was meant for the answer comes within this time of it, in ms. */
@@ -29,7 +34,7 @@ const LATE = 1000;
 export type AnswerRecordProps = {
 	/** What became of it, and when: "You allowed this once · 07:11", "Cancelled: you stopped the turn · 07:12". */
 	said: string;
-	/** Where the words go on after what was asked for: "You took back your approval of pip install … · 21:52". */
+	/** Where the words go on after what was asked for: "You revoked your approval of pip install … · 21:52". */
 	saidAfter?: string;
 	/** What had been asked for, as the card had it. */
 	asked: Pick<
@@ -42,7 +47,10 @@ export type AnswerRecordProps = {
 		| "facts"
 		| "agentSigns"
 		| "reason"
-	>;
+	> & {
+		/** All of it in one line, where its first line would leave out what matters: "use the network; write in /data/shared". */
+		inLine?: string;
+	};
 	/** What the person gave as the reason for a denial. Its first line is in sight, for it tells two denials of one command apart. */
 	why?: string;
 	/**
@@ -50,7 +58,7 @@ export type AnswerRecordProps = {
 	 * not open the record would take the answer as given.
 	 */
 	doubt?: string;
-	/** What else came of the answer, and asks for nothing: "This also took back your approval for the session." */
+	/** What else came of the answer, and asks for nothing: "This also revoked your approval for the session." */
 	note?: string;
 	/** A reason that they had written and that went to nobody: the turn ended first, or they allowed it after all. */
 	whyNotSent?: string;
@@ -77,6 +85,7 @@ export function AnswerRecord({
 		facts,
 		agentSigns,
 		reason,
+		inLine,
 	},
 	why,
 	doubt,
@@ -108,8 +117,8 @@ export function AnswerRecord({
 			aria-describedby={more && noteId}
 			aria-label={
 				saidAfter
-					? `${said} ${firstLine(what)} ${saidAfter}`
-					: `${said}: ${firstLine(what)}`
+					? `${said} ${firstLine(inLine ?? what)} ${saidAfter}`
+					: `${said}: ${firstLine(inLine ?? what)}`
 			}
 			data-slot="answer-record"
 			data-agent-spot={last ? "answer" : undefined}
@@ -138,11 +147,12 @@ export function AnswerRecord({
 						<span className="flex min-w-[min(100%,144px)] flex-1 items-center gap-1.5">
 							<span
 								className={cn(
-									"min-w-0 truncate",
+									"min-w-0",
+									inLine ? "line-clamp-3 break-words" : "truncate",
 									!prose && "font-mono text-xs",
 								)}
 							>
-								<AgentLine>{what}</AgentLine>
+								<AgentLine>{inLine ?? what}</AgentLine>
 							</span>
 							{saidAfter && <span className="shrink-0">{saidAfter}</span>}
 							<ChevronRight
@@ -184,8 +194,8 @@ export function AnswerRecord({
 								<p data-slot="hidden-parts">{signsSay(signs, true)}</p>
 							)}
 							<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5">
-								{facts.map(({ name, value, full }) => (
-									<About key={name} name={name}>
+								{facts.map(({ name, value, full, mono }) => (
+									<About key={name} name={name} mono={mono}>
 										<AgentText>{value}</AgentText>
 										{full && (
 											<span className="block break-all font-mono text-xs/[18px]">
@@ -232,11 +242,24 @@ export function AnswerRecord({
 	);
 }
 
-function About({ name, children }: { name: string; children: ReactNode }) {
+function About({
+	name,
+	mono,
+	children,
+}: {
+	name: string;
+	mono?: boolean;
+	children: ReactNode;
+}) {
 	return (
 		<>
 			<dt>{name}</dt>
-			<dd className="min-w-0 whitespace-pre-wrap break-words text-chalk">
+			<dd
+				className={cn(
+					"min-w-0 whitespace-pre-wrap break-words text-chalk",
+					mono && CODE_FACT,
+				)}
+			>
 				{children}
 			</dd>
 		</>

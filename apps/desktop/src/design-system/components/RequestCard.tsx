@@ -32,11 +32,9 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { growingButton } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { byPointer } from "../navigation-key";
-import { formatShortcut, REQUEST_KEY } from "../shortcuts";
 import {
 	AgentCommand,
 	AgentText,
@@ -134,6 +132,8 @@ export type RequestCardProps = {
 		name: string;
 		value: string;
 		full?: string;
+		/** It is code or a command, as the subject is. */
+		mono?: boolean;
 		/** As below, for `full`, or else for `value`. */
 		agentSigns?: number | null;
 	}[];
@@ -147,15 +147,15 @@ export type RequestCardProps = {
 	/** What the person said to the same command before: "You denied this at 22:58: no network today". */
 	earlier?: string;
 	/**
-	 * What an answer is called where its usual name would say too little: "Allow for this turn" for what holds longer than once, and
-	 * "Allow this tool for the session" for what covers more than the card shows, as each use of a tool has an input of its own.
+	 * What an answer is called where its usual name would say something else: "Allow for this turn" for what holds longer than once.
 	 */
 	labels?: Partial<Record<RequestAnswer, string>>;
 	/**
-	 * What "Allow once" does where it lifts a limit: "Runs this once without limits: it can change any file and use the network." It
-	 * stands under the answers while that one has the pointer or focus, and what the request needs may have scrolled out of sight.
+	 * What an answer does here, where there is more to say than of any request: "Runs this once without limits: it can change any file
+	 * and use the network." It stands under the answers while that one has the pointer or focus, and what the request needs may have
+	 * scrolled out of sight.
 	 */
-	onceDoes?: string;
+	does?: Partial<Record<RequestAnswer, string>>;
 	/** What "Allow for this session" covers, and until when; and shorter forms of the same, for a panel in which it has over two rows. */
 	scope?: readonly [string, ...string[]];
 	/** An answer that this request does not take, with the line that stands in its place, or with nothing there. */
@@ -252,7 +252,7 @@ function Card({
 	reason,
 	earlier,
 	labels = {},
-	onceDoes,
+	does: doesHere = {},
 	scope,
 	without = {},
 	onAnswer,
@@ -407,8 +407,7 @@ function Card({
 	/** What an answer does, and shorter forms of it. */
 	const doing = (what: RequestAnswer): readonly string[] => {
 		const all =
-			(what === "once" && onceDoes) ||
-			ANSWERS.find(({ answer }) => answer === what)?.does;
+			doesHere[what] ?? ANSWERS.find(({ answer }) => answer === what)?.does;
 		if (!all) return scope ?? [];
 		if (what !== "stop" || !reasonGoes || !why.trim()) return [all];
 		const goes = REASON_GOES[reasonGoes];
@@ -542,36 +541,33 @@ function Card({
 							</span>
 						</div>
 					)}
-					<div className="relative">
-						<h3
-							id={`${id}-title`}
-							tabIndex={-1}
-							// Every way to the card leads to its heading, and never to an answer.
-							data-agent-spot="request"
-							data-card-heading
-							onFocus={(event) => {
-								// A key has led here from elsewhere. A press on the heading is no way to it.
-								if (
-									!byPointer() &&
-									!event.currentTarget
-										.closest("[data-card]")
-										?.contains(event.relatedTarget)
-								)
-									toStart();
-							}}
-							className="text-base/[19px] font-semibold"
-						>
-							{after && (
-								// Its own quiet line: beside the title it would push that onto a second one. The name keeps both.
-								<span className="block text-xs/4 font-normal text-quiet">
-									{after === "again" ? "Asked again" : "Next request"}
-									<span className="sr-only">: </span>
-								</span>
-							)}
-							<span data-title>{title}</span>
-						</h3>
-						<KeyToHere />
-					</div>
+					<h3
+						id={`${id}-title`}
+						tabIndex={-1}
+						// Every way to the card leads to its heading, and never to an answer.
+						data-agent-spot="request"
+						data-card-heading
+						onFocus={(event) => {
+							// A key has led here from elsewhere. A press on the heading is no way to it.
+							if (
+								!byPointer() &&
+								!event.currentTarget
+									.closest("[data-card]")
+									?.contains(event.relatedTarget)
+							)
+								toStart();
+						}}
+						className="text-base/[19px] font-semibold"
+					>
+						{after && (
+							// Its own quiet line: beside the title it would push that onto a second one. The name keeps both.
+							<span className="block text-xs/4 font-normal text-quiet">
+								{after === "again" ? "Asked again" : "Next request"}
+								<span className="sr-only">: </span>
+							</span>
+						)}
+						{title}
+					</h3>
 				</div>
 				<WhoseSigns value={signs.by}>
 					{subject !== undefined && (
@@ -625,13 +621,14 @@ function Card({
 						</Warning>
 					)}
 					{facts.length > 0 && (
-						<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[56px_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
-							{facts.map(({ name, value, full }) => (
+						<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[fit-content(96px)_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
+							{facts.map(({ name, value, full, mono }) => (
 								<Fact
 									key={name}
 									name={name}
 									value={value}
 									full={full}
+									mono={mono}
 									// Never on what stands above it; without a reason under it, not on an answer either.
 									side={reason ? "bottom" : "left"}
 								/>
@@ -787,41 +784,6 @@ function Card({
 	);
 }
 
-/** The key that leads here, while focus is elsewhere. It has only what the heading leaves of its line, and goes when that is too little. */
-function KeyToHere() {
-	const key = useRef<HTMLElement>(null);
-	useLayoutEffect(() => {
-		const el = key.current;
-		const row = el?.parentElement;
-		if (!el || !row) return;
-		const look = () => {
-			const lines = row.querySelector("[data-title]")?.getClientRects() ?? [];
-			el.toggleAttribute(
-				"data-crowded",
-				lines.length !== 1 ||
-					// In a panel of 400 px "Ctrl+Shift+R" has room too with letters at their exact widths. A system that rounds each letter to
-					// whole pixels, as Linux can, needs about 10 px more.
-					lines[0].right + 6 > el.getBoundingClientRect().left,
-			);
-		};
-		look();
-		const observer = new ResizeObserver(look);
-		observer.observe(row);
-		return () => observer.disconnect();
-	});
-	return (
-		<Kbd
-			ref={key}
-			aria-hidden
-			data-slot="request-key"
-			// It takes no room of its own: the heading never moves for it.
-			className="absolute right-0 bottom-0 h-[19px] data-crowded:invisible group-focus-within/card:invisible"
-		>
-			{formatShortcut(REQUEST_KEY)}
-		</Kbd>
-	);
-}
-
 /** Runs when a part is drawn again that was not: the panel has come back. */
 function useComesBack(part: RefObject<HTMLElement | null>, then: () => void) {
 	useEffect(() => {
@@ -936,7 +898,9 @@ function InTwoRows({ forms }: { forms: readonly string[] }) {
 		};
 		look();
 		const observer = new ResizeObserver(look);
-		observer.observe(all);
+		// Each form too: with the letters of another font, once that has come, it can have a row more in the same width.
+		for (const one of [all, ...all.querySelectorAll("[data-form]")])
+			observer.observe(one);
 		return () => observer.disconnect();
 	}, [forms]);
 	return (
@@ -1029,17 +993,22 @@ function Fact({
 	name,
 	value,
 	full,
+	mono,
 	side,
 }: {
 	name: string;
 	value: string;
 	full?: string;
+	mono?: boolean;
 	side: "bottom" | "left";
 }) {
 	return (
 		<>
-			<dt className="text-quiet">{name}</dt>
-			<dd data-part={name} className="min-w-0 break-words">
+			<dt className="min-w-14 text-quiet">{name}</dt>
+			<dd
+				data-part={name}
+				className={cn("min-w-0 break-words", mono && CODE_FACT)}
+			>
 				{full ? (
 					<Tooltip
 						content={
@@ -1065,6 +1034,9 @@ function Fact({
 		</>
 	);
 }
+
+/** A command among the facts, in rows of their height. */
+export const CODE_FACT = "whitespace-pre-wrap font-mono text-xs/5";
 
 /** What is asked for, as code or as words to be read. */
 export function Subject({
@@ -1105,24 +1077,19 @@ export function Differences({ changes }: { changes: readonly FileChange[] }) {
 					<span className="block h-[1lh]" />
 				)}
 				<span className="block font-medium">
-					<AgentText>{path}</AgentText>
+					<span className="me-1.5">
+						<AgentText>{path}</AgentText>
+					</span>
 					{(did || comes + goes > 0) && (
-						<span className="font-normal text-quiet">
-							{did && ` · ${did}`}
-							{comes + goes > 0 && (
-								<>
-									{" · "}
-									<span aria-hidden>
-										{[comes > 0 && `+${comes}`, goes > 0 && `−${goes}`]
-											.filter(Boolean)
-											.join(" ")}
-									</span>
-									<span className="sr-only">
-										{`${comes} added, ${goes} removed`}
-									</span>
-								</>
-							)}
-						</span>
+						<>
+							{" "}
+							{/* It comes under the path whole, and with no sign of its own left at the end of that. */}
+							<span className="inline-block font-normal font-sans text-quiet text-xs">
+								{[did, comes + goes > 0 && inLines(comes, goes)]
+									.filter(Boolean)
+									.join(" · ")}
+							</span>
+						</>
 					)}
 				</span>
 				{lines.map((line, at) => (
@@ -1137,13 +1104,27 @@ export function Differences({ changes }: { changes: readonly FileChange[] }) {
 							"min-h-[1lh] data-[sign=@@]:text-quiet data-[sign=+]:bg-added data-[sign=-]:bg-removed",
 						)}
 					>
-						<AgentText>{line}</AgentText>
+						<AgentText>{whereOf(line)}</AgentText>
 					</span>
 				))}
 			</Fragment>
 		);
 	});
 }
+
+/** "2 lines added, 1 removed": in words, for "+2 −1" is known to those who read differences every day. */
+const inLines = (comes: number, goes: number) => {
+	const lines = (n: number) => `${n} ${n === 1 ? "line" : "lines"}`;
+	return comes > 0
+		? `${lines(comes)} added${goes > 0 ? `, ${goes} removed` : ""}`
+		: `${lines(goes)} removed`;
+};
+/** "@@ -118,7 +120,9 @@ def fold" says where the lines under it stand: "Line 120 · def fold". */
+const whereOf = (line: string) =>
+	line.replace(
+		/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$/,
+		(_, at: string, near: string) => `Line ${at}${near && ` · ${near}`}`,
+	);
 
 /** Why the person denies it: one line, and up to three as they write. Enter denies, Shift+Enter breaks the line. */
 function Why({

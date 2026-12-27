@@ -12,7 +12,6 @@ import {
 	firstLine,
 	hiddenIn,
 	type LimitsId,
-	limitsInForce,
 	type MessageEdit,
 	type Offer,
 	type Offered,
@@ -35,6 +34,7 @@ import type {
 	Turn,
 	Words,
 } from "../agent/session";
+import { labelOf } from "../agent/shown";
 import {
 	ALSO_REVOKED,
 	answeredAs,
@@ -245,12 +245,13 @@ const KINDS = {
 		reason: "",
 	},
 	input: {
-		command: "write_stdin 'y\\n'",
+		command: "write_stdin --session-id 1 'y\n'",
 		about: {
 			kind: "command",
 			how: "input",
-			command: "write_stdin 'y\\n'",
+			command: "write_stdin --session-id 1 'y\n'",
 			within: "conda install -c bioconda viennarna",
+			said: "Total: 28.4 MB\nProceed ([y]/n)?",
 		},
 		reason: "conda asks whether it may go on.",
 	},
@@ -440,21 +441,14 @@ function rowOf(id: string, asked: Ask, limits: LimitsId, how?: string): Row {
 }
 function ranOf(rows: Row[], id = `ran-${rows[0].id}`): Part {
 	const stopped = rows.every((row) => row.state === "stopped");
-	const one = rows[0].files
-		? { did: "Made", what: "file change" }
-		: rows[0].ran === undefined
-			? { did: "Used", what: "tool" }
-			: { did: "Ran", what: "command" };
-	const what = `${rows.length} ${one.what}${rows.length === 1 ? "" : "s"}`;
 	return {
 		id,
 		kind: "group",
-		label: stopped
-			? `Stopped ${what} after ${rows[0].time}`
-			: `${one.did} ${what}`,
-		time: stopped
-			? undefined
-			: `${rows.reduce((sum, row) => sum + Number.parseFloat(row.time ?? "0"), 0)} s`,
+		label: `${labelOf(rows)}${stopped ? ` after ${rows[0].time}` : ""}`,
+		time:
+			stopped || !rows.some(({ time }) => time)
+				? undefined
+				: `${rows.reduce((sum, row) => sum + Number.parseFloat(row.time ?? "0"), 0)} s`,
 		rows,
 	};
 }
@@ -1278,6 +1272,8 @@ export function useAgentStandIn({
 				? {
 						id: id(),
 						command: request.command,
+						about: request.about,
+						own: request.own,
 						under: request.under,
 						when: time(),
 					}
@@ -1700,12 +1696,6 @@ export function useAgentStandIn({
 		/** What the running turn has, or the next one while none runs. */
 		limits: runs.limits,
 		noLimits: runs.limits === "full",
-		/** What these limits and the approvals say together, wherever it is told. */
-		inForce: limitsInForce(
-			runs.limits,
-			// None counts under limits that end them all with the next message.
-			ending && !chosen.limits ? 0 : inForce.length,
-		),
 		/** The page's own menu: the session as it is, with other limits. */
 		setNoLimits: (on: boolean) => {
 			const limits = on ? "full" : "project";
@@ -1738,12 +1728,12 @@ export function useAgentStandIn({
 			const record: Part = {
 				id: id(),
 				kind: "record",
-				said: "You took back your approval of",
+				said: "You revoked your approval of",
 				saidAfter: `· ${time()}`,
 				of: one,
 				became: "revoked",
 			};
-			say(`You took back your approval of ${sentence(firstLine(one.command))}`);
+			say(`You revoked your approval of ${sentence(firstLine(one.command))}`);
 			change((t) =>
 				busy
 					? { ...t, parts: [...t.parts, record] }

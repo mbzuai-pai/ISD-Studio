@@ -451,7 +451,7 @@ def test_without_the_turn_a_second_process_gets_it(
     monkeypatch.setattr(
         database_files.DatabaseFile,
         "one",
-        lambda self, wait: contextlib.nullcontext(),
+        lambda self, wait, **how: contextlib.nullcontext(),
     )
     with case(tmp_path) as (path, write, read):
         lost, done = _lost(path, write, read, rounds=10**9, seconds=30, until_one=True)

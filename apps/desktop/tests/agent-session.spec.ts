@@ -543,7 +543,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 						await expect(card(page)).not.toContainText("use the network");
 					} else if (label !== "Read only")
 						await expect(card(page)).toContainText(
-							`to run without the limits of “${label}”. This one command can then change any file and use the network.`,
+							`to run without this session's limits (“${label}”). This one command can then change any file and use the network.`,
 						);
 				});
 
@@ -719,10 +719,10 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 			.getByRole("button", { name: /^Revoke/ })
 			.click();
 		await expect(slot(page, "answer-record").last()).toHaveText(
-			/^You took back your approval ofpip install umap-learn==0\.5\.7· \d\d:\d\d$/,
+			/^You revoked your approval ofpip install umap-learn==0\.5\.7· \d\d:\d\d$/,
 		);
 		await expect(slot(page, "answer-record").last()).toHaveAccessibleName(
-			/^You took back your approval of pip install umap-learn==0\.5\.7 · \d\d:\d\d$/,
+			/^You revoked your approval of pip install umap-learn==0\.5\.7 · \d\d:\d\d$/,
 		);
 		await expect(
 			popover(page).getByRole("heading", { level: 2 }),
@@ -784,6 +784,21 @@ test.describe("the button of the limits", () => {
 			"Work in this project +1, gpt-5.5",
 			"Work in this project · 1 exception, gpt-5.5",
 		]);
+	});
+
+	test("the button of the limits keeps the sign of its menu at the width the panel opens with, and the model gets its own back when Stop has gone", async ({
+		page,
+	}) => {
+		const signs = (name: string | RegExp) =>
+			button(page, name).locator("svg.lucide-chevron-down");
+		await openShell(page, { ...WIDE, requests: "address" });
+		await answer(page, "Allow for this session");
+		await expect(button(page, "Stop")).toBeVisible();
+		await expect(signs(/^Limits:/)).toBeVisible();
+		await expect(signs(/^Model:/)).toBeHidden();
+		await expect(button(page, "Stop")).toHaveCount(0, { timeout: 10_000 });
+		await expect(signs(/^Limits:/)).toBeVisible();
+		await expect(signs(/^Model:/)).toBeVisible();
 	});
 
 	test("the name stands there without an exception too, at the narrowest panel, and needs no tooltip", async ({
@@ -1149,6 +1164,28 @@ test.describe("Latest", () => {
 		await page.mouse.wheel(0, -300);
 		await expect(latest(page)).toBeVisible();
 	};
+
+	test("what the agent does now can be read beside it, where a line was opened over the end", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 1360, height: 620, requests: "tool" });
+		await answer(page, "Allow once");
+		await region(page, "agent")
+			.locator("[data-slot=answer-record] button")
+			.last()
+			.click();
+		await expect(latest(page)).toBeVisible();
+		const live = await region(page, "agent")
+			.locator("[data-slot=live-line]")
+			.evaluate((el) => {
+				const words = document.createRange();
+				words.selectNodeContents(el);
+				return words.getBoundingClientRect().right;
+			});
+		const box = await latest(page).boundingBox();
+		if (!box) throw new Error("no button");
+		expect(live).toBeLessThan(box.x);
+	});
 
 	test("focus on it scrolls nothing, and it stays while it has focus", async ({
 		page,
@@ -2011,7 +2048,7 @@ test.describe("what Studio does not know, it says", () => {
 				await page.keyboard.press("Enter");
 			}
 			await expect(slot(page, "answer-note").first()).toHaveText(
-				"This also took back your approval for the session.",
+				"This also revoked your approval for the session.",
 			);
 			await expect(limits(page)).toHaveAccessibleName(
 				"Limits: Work in this project",
