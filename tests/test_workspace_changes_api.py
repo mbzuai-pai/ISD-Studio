@@ -1187,6 +1187,7 @@ def test_a_key_that_is_not_known_is_left_out_and_one_without_a_row_is_empty() ->
         "open": [],
         "follow_agent": None,
         "follow_paused": False,
+        "follow_tab": None,
         "selection": None,
         "marks": [],
     }

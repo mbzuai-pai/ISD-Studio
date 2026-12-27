@@ -21,6 +21,7 @@ from isd_studio.paths import data_directory
 from isd_studio.probe_worker import metrics
 from isd_studio.providers import models, riboloop
 from isd_studio.workspace_api import request_errors
+from isd_workspace_protocol import Actor
 from isd_workspace_protocol import jobs as job_models
 
 router = APIRouter(prefix="/bench")
@@ -236,7 +237,11 @@ def train_job(params: dict[str, JsonValue], context: JobContext) -> JsonValue:
     try:
         context.checkpoint()
         experiment, ids = workspace.save_experiment(
-            project_id, req.dataset_id, req.name, [(req.name, "probe", path)]
+            project_id,
+            req.dataset_id,
+            req.name,
+            [(req.name, "probe", path)],
+            actor=Actor(kind="studio"),
         )
     except BaseException:
         path.unlink(missing_ok=True)

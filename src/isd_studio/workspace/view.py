@@ -16,6 +16,11 @@ and marks those of live sessions ``hidden``, which are then sent to their opener
 
 ``focus`` by anyone else moves the person's view only where the person follows that session
 and following is not paused; otherwise it is a signal, which the window may offer.
+
+Follow keeps one tab of its own, ``follow_tab``: an entry of the person's that a followed
+``focus`` gave them. The next such ``focus`` that has to give them one takes it away, until
+the person does something with that tab, or changes whom they follow: then it is theirs. A
+pause that arrives while it is the focused one says that their keyboard is in it.
 """
 
 from collections.abc import Callable, Mapping
@@ -29,7 +34,13 @@ from isd_studio.workspace.commands import Applied, Refused, ViewOperation
 from isd_studio.workspace.pointing import pointing_operations
 from isd_studio.workspace.projects import Project
 from isd_studio.workspace.store import StateChange
-from isd_studio.workspace.viewrefs import found, one, resource_of
+from isd_studio.workspace.viewrefs import (
+    acted_on,
+    found,
+    one,
+    path_in_project,
+    resource_of,
+)
 from isd_studio.workspace.words import say
 from isd_workspace_protocol.base import RequestModel
 from isd_workspace_protocol.commands import Result
@@ -114,6 +125,7 @@ def view_operations(
         mine = next((e for e in same if _opener(e) == who), None)
         if who is None:
             _persons_open(entries, same, mine, target, args.viewer)
+            acted_on(change, path_in_project(resource_of(target)))
         else:
             blind = not _sees(actor, sees_view)
             before = _counted(entries, who, everything=blind)
@@ -156,6 +168,7 @@ def view_operations(
                     entries.remove(entry)
                 else:
                     entry["hidden"] = True  # in place: its opener is sent it as before
+            acted_on(change, path_in_project(resource_of(target)))
             focus = change.get("focus")
             if focus is not None and _tab_of(parse_ref(focus["uri"])) == _tab_of(
                 target
@@ -186,9 +199,20 @@ def view_operations(
             entries = _entries(change, partial(ended, project.uuid))
             same = [e for e in entries if _resource(e) == _tab_of(target)]
             mine = next((e for e in same if _opener(e) is None), None)
+            last = _follows_entry(change, entries)
             # A session that is followed asks for a version, the latest where it names
             # none; the person who brings a tab to the front keeps the one it showed.
-            _persons_open(entries, same, mine, target, None, keep_version=who is None)
+            tab = _persons_open(
+                entries, same, mine, target, None, keep_version=who is None
+            )
+            if who is None:
+                acted_on(change, path_in_project(resource_of(target)))
+            elif mine is None:  # a new one, where Follow's last one was
+                if last is not None:
+                    entries[entries.index(last)] = entries.pop()
+                change.put("follow_tab", tab["ref"])
+            elif mine is last:
+                change.put("follow_tab", tab["ref"])
             change.put("open", entries)
             change.put("focus", {"uri": str(target)})
             by = None if who is None else actor.model_dump(exclude_none=True)
@@ -220,9 +244,15 @@ def view_operations(
         if targets:
             raise Refused("invalid", say("no_target"))
         if "session" in args.model_fields_set:
+            another = args.session != change.get("follow_agent")
+            if another and change.get("follow_tab") is not None:
+                change.put("follow_tab", None)  # they were looking at it
             change.put("follow_agent", args.session)
         if args.paused is not None:
             change.put("follow_paused", args.paused)
+        focus = change.get("focus")
+        if args.paused and focus is not None:  # their keyboard is in the focused tab
+            acted_on(change, path_in_project(resource_of(parse_ref(focus["uri"]))))
         return Applied([], "set")
 
     def highlight(
@@ -258,8 +288,9 @@ def _persons_open(
     viewer: str | None,
     *,
     keep_version: bool = True,
-) -> None:
-    """The person opens a resource, or brings another's tab to the front."""
+) -> _Entry:
+    """The person opens a resource, or brings another's tab to the front. Their entry is
+    returned; a new one is the last."""
     if mine is None:
         shown = [e for e in same if not e.get("hidden")]
         if viewer is None:  # what the tab showed
@@ -267,13 +298,22 @@ def _persons_open(
         if keep_version and target.version is None and shown:  # what the tab showed
             was = parse_ref(shown[-1]["ref"]["uri"]).version
             target = target if was is None else target.pinned(was)
-        entries.append({"ref": {"uri": str(target)}, "viewer": viewer})
+        mine = {"ref": {"uri": str(target)}, "viewer": viewer}
+        entries.append(mine)
     else:
         mine["ref"] = {"uri": str(target)}
         mine["viewer"] = viewer or mine["viewer"]
     for entry in same:
         if _opener(entry) is not None:
             entry["visited"] = True  # it has been in front of its group
+    return mine
+
+
+def _follows_entry(change: StateChange, entries: list[_Entry]) -> _Entry | None:
+    """The person's entry that is Follow's."""
+    tab = change.get("follow_tab")
+    mine = (e for e in entries if _opener(e) is None and e["ref"] == tab)
+    return next(mine, None)
 
 
 def _entries(change: StateChange, ended: Callable[[str], bool]) -> list[_Entry]:

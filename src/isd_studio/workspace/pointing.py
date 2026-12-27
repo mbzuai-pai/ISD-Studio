@@ -19,6 +19,7 @@ from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.projects import Project
 from isd_studio.workspace.store import StateChange, timestamp
 from isd_studio.workspace.viewrefs import (
+    acted_on,
     found,
     one,
     path_in_project,
@@ -99,6 +100,7 @@ def pointing_operations() -> Mapping[str, ViewOperation]:
                 return Applied([], "selected")
             selection = _selection("current", project, target, args, actor)
             change.put("selection", selection)
+            acted_on(change, path_in_project(resource_of(target)))
             return Applied([_ref(project, "selection/current")], "selected")
         if not args.items or args.shape is not None:
             raise Refused("invalid", say("mark_lists_items"))
@@ -155,6 +157,7 @@ def pointing_operations() -> Mapping[str, ViewOperation]:
                 (mark["id"],),
             )
             change.put("marks", [*(m for m in standing if m not in old), mark])
+        acted_on(change, row["resource"])
         return Applied([_ref(project, f"mark/{mark['id']}")], "set")
 
     def freeze(

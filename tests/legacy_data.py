@@ -12,9 +12,9 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from isd_studio import workspace
 from isd_studio.jobs import Jobs
 from isd_studio.paths import data_directory
+from isd_studio.workspace import v1 as workspace
 
 CSV = (
     "id,sequence,target,group,split\n"

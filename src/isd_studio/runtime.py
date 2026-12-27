@@ -28,8 +28,10 @@ from isd_studio import (
     job_inputs,
     jobs_api,
     permissions_api,
+    preview,
     safeguards,
     service_secret,
+    workspace,
 )
 from isd_studio.atlas import api as atlas_api
 from isd_studio.atlas.acquire import resource_cli as atlas_cli
@@ -62,6 +64,12 @@ JOB_CHECKS = dict(job_inputs.CHECKS)
 
 @asynccontextmanager
 async def lifespan(service: FastAPI) -> AsyncIterator[None]:
+    workspace.start()
+    service.state.preview = False
+    if preview.wanted():  # first: what it refuses, nothing has written to
+        port = getattr(service.state, "port", None)
+        workspace.use_projects(preview.open_projects(port))
+        service.state.preview = True
     jobs = Jobs(data_directory() / "jobs.sqlite3", JOB_HANDLERS, JOB_CHECKS)
     service.state.jobs = jobs
     sessions: caller.Sessions | None = service.state.sessions
@@ -70,7 +78,10 @@ async def lifespan(service: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        jobs.close()
+        if service.state.preview:
+            preview.stop(jobs)
+        else:
+            jobs.close()
         if sessions is not None:
             sessions.tokens.close()
 
@@ -209,6 +220,7 @@ app.state.changes = ChangeFeed()  # server() makes one for each run
 app.state.sessions = None
 # Set with the sessions, whose snapshot comes from it
 app.state.permissions = None
+app.state.preview = False  # whether this run previews the workspace: the lifespan says
 app.include_router(credentials_api.router)
 app.include_router(permissions_api.router)
 app.include_router(jobs_api.router)
@@ -249,6 +261,8 @@ def operations() -> dict[str, list[str]]:
 def health(request: Request) -> dict[str, str]:
     """Liveness without the secret: only that a Studio service is listening here."""
     reply = {"status": "ok", "service": "isd-studio"}
+    if request.app.state.preview:
+        reply["preview"] = "workspace"
     challenge = request.headers.get(service_secret.CHALLENGE_HEADER, "")
     secret = getattr(request.app.state, "service_secret", None)
     token_id = request.headers.get(caller.TOKEN_ID_HEADER)
@@ -405,6 +419,12 @@ def serve(
         raise ValueError("A service secret has 64 lowercase hexadecimal characters.")
     if desktop_secret == secret:
         raise ValueError("The desktop's secret is not the service secret.")
+    previews = preview.wanted()
+    if previews:
+        try:
+            preview.check()  # before the record, which is written in the data folder
+        except preview.Refused as exc:
+            raise StartError(str(exc)) from exc
     try:
         store = credential_store.open_store()
     except ValueError as exc:
@@ -429,10 +449,16 @@ def serve(
         listener.listen()
         bound = int(listener.getsockname()[1])
         app.state.location_warnings = []
+        app.state.port = bound  # which the lock of each project names
         end = end or ending(service)
         with (
             end.signals(ends_process),
-            service_secret.service_record(bound, secret, app.state.location_warnings),
+            service_secret.service_record(
+                bound,
+                secret,
+                app.state.location_warnings,
+                run=preview.RUN if previews else None,
+            ),
         ):
             try:
                 ready(bound)

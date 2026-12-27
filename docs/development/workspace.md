@@ -1,6 +1,6 @@
 # Local projects and imported datasets
 
-Studio stores projects, imported records, experiments and artifact references in `workspace.sqlite3` under the platform application data directory. Set `ISD_STUDIO_DATA_DIR` to choose another directory. Each import snapshots the records, so the original file can move after import. Experiment artifacts refer to existing local files.
+Studio stores projects, imported records, experiments and artifact references in `workspace.sqlite3` under the platform application data directory. Set `ISD_STUDIO_DATA_DIR` to choose another directory. (In development, a [preview of the workspace service](workspace-preview.md) keeps them in project folders instead.) Each import snapshots the records, so the original file can move after import. Experiment artifacts refer to existing local files.
 
 Create a project with `POST /workspace/projects` and `{"name":"Sequence project"}`. The response contains its integer `id`. List projects with `GET /workspace/projects`; reopen one with `GET /workspace/projects/{project_id}` to see its datasets and experiments.
 
