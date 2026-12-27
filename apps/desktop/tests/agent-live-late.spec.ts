@@ -154,6 +154,16 @@ test.describe("an answer that fails", () => {
 		await page.keyboard.press("Enter");
 		await expect(card(page)).toContainText("touch a");
 		expect(await focusIn(page)).toBe("request-card");
+		// It leads there once: from then on whoever is on an answer stays on it.
+		const once = card(page).getByRole("button", { name: "Allow once" });
+		await once.focus();
+		await does(page, (service) => {
+			void service.routes.replyToRequest("session-1", "approval-2", {
+				option: "allow-once",
+			});
+		});
+		await expect(card(page)).not.toContainText("of 2");
+		await expect(once).toBeFocused();
 	});
 
 	test("leads whoever goes by the keyboard back to its card", async ({
@@ -206,6 +216,19 @@ test.describe("an Enter that is pressed twice, or held,", () => {
 			await page.keyboard.press("Enter");
 			await expect(field(page)).toHaveText("");
 		});
+
+	test("is told from the one of somebody who has just gone to the message box by Tab", async ({
+		page,
+	}) => {
+		await open(page);
+		await field(page).fill("All of it");
+		await page.keyboard.press("Shift+Tab");
+		await expect(field(page)).not.toBeFocused();
+		await page.keyboard.press("Tab");
+		await expect(field(page)).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(turns(page)).toContainText("You wrote: All of it");
+	});
 
 	test("on what stops the turn for tighter limits sends no draft", async ({
 		page,
@@ -624,6 +647,26 @@ test.describe("a stop", () => {
 		await expect(field(page)).toHaveText("And then");
 		await expect(composer(page)).not.toContainText("Not sent");
 	});
+});
+
+test("a choice whose reply was lost is not in doubt where the service has told of it", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Work");
+	await expect(turns(page)).toHaveCount(1);
+	const heard = await hears(page);
+	await does(page, (service) => {
+		for (let i = 0; i < 3; i++)
+			service.breaks("configureSession", undefined, true);
+	});
+	await limits(page).click();
+	await page.getByRole("menuitemradio", { name: /^Read only/ }).click();
+	await expect(composer(page)).toContainText("From the next turn");
+	await expect.poll(async () => (await asked(page)).length).toBe(4);
+	await page.waitForTimeout(600);
+	expect((await heard()).join()).not.toContain("does not know");
+	await expect(composer(page)).not.toContainText("does not know");
 });
 
 test("limits that are chosen as a turn has just ended are the next one's, and the window shows them", async ({
