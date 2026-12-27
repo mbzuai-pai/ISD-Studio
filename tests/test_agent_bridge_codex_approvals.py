@@ -571,3 +571,37 @@ def test_what_was_written_is_told_where_who_asked_goes_away(
             cleanup(fake)
 
     body()
+
+
+def test_a_stop_and_a_close_at_once_refuse_each_request_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each goes through what is pending, writing as it goes: what one has refused
+    the other leaves alone."""
+
+    @scenario
+    async def body() -> None:
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            two = {"asks_network": True, "asks_stdin": True}
+            fake.play({"command": True, "seconds": 600, **two})
+            await adapter.send(info.session_id, turn("go"))
+            await stream.until(
+                lambda _: sum(e.kind == "approval.requested" for e in stream.seen) == 2
+            )
+            set_out, take = not_yet_written(monkeypatch)
+            stopping = asyncio.ensure_future(adapter.interrupt(info.session_id))
+            await set_out.wait()  # the Stop is writing its first refusal
+            closing = asyncio.ensure_future(adapter.close(info.session_id))
+            await asyncio.sleep(0.1)  # and the close its own
+            take.set()
+            await asyncio.gather(stopping, closing)
+            ids = [r[0] for r in resolutions(stream)]
+            assert len(ids) == len(set(ids)) == 2
+            answered = [e["id"] for e in fake.events("response")]
+            assert len(answered) == len(set(answered))
+        finally:
+            take.set()
+            cleanup(fake)
+
+    body()

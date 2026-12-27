@@ -1610,14 +1610,18 @@ class CodexSession:
 
     async def _void_pending(self) -> bool:
         """Refuse each pending request in the form it accepts. True if one was a cancel."""
-        cancelled = False
+        waiting = list(self.pending.items())
+        # a cancel of the turn's, whoever of two callers gets to write it
+        cancelled = any(
+            e.request.kind in ("command", "file-change") for _, e in waiting
+        )
         try:
-            for approval_id, entry in list(self.pending.items()):
-                self._drop_pending(approval_id)
+            for approval_id, entry in waiting:
+                if self._drop_pending(approval_id) is None:
+                    continue  # a close or a Stop that came meanwhile refused it
                 self._answered.add(str(entry.rpc_id))
                 result = _void_result(entry.request.kind)
                 if entry.request.kind in ("command", "file-change"):
-                    cancelled = True
                     item = self.items.get(entry.request.item_id or "")
                     if item is not None and _asks_to_start(entry.request):
                         item.refused = True
