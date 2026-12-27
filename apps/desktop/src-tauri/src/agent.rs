@@ -10,7 +10,7 @@ use tauri::AppHandle;
 
 /// What the window is told when something was not done: the status, and the `code`, `detail`
 /// and `record` of the service's `AgentError`. A refusal of another kind has no code, and
-/// there is no status where no answer came.
+/// there is no status where the shell sent nothing or no answer came.
 pub fn failure(status: Option<StatusCode>, body: &Value) -> Value {
     let detail = match (body["detail"].as_str(), status) {
         (Some(detail), _) => detail.to_owned(),

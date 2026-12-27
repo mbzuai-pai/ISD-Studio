@@ -27,9 +27,12 @@ import type {
 
 /**
  * Why an operation was not done, or a stream given up: the status, and the `code`, `detail` and
- * `record` of the service's `AgentError`. A refusal of another kind has no `code`. Where
- * `status` is null no answer came: what was asked may not have arrived, or it may have been
- * done. A message or an answer is then sent again with the same IDs.
+ * `record` of the service's `AgentError`. A refusal of another kind has no `code`.
+ *
+ * `status` is null where the service said nothing. Either the shell sent nothing, because it
+ * refused the request itself or had no service to send it to, or no answer came, and then what
+ * was asked may have been done. A message or an answer sent again with the same IDs is taken
+ * once; a refusal of the shell's own comes back the same, so a caller stops after a few tries.
  */
 export type AgentFailure = {
 	status: number | null;
