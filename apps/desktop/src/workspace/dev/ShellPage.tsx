@@ -13,6 +13,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { type MenuEntry, useAnnouncer } from "@/design-system/components";
 import { setThemePreference } from "@/design-system/theme";
+import { AgentStrip } from "../agent/AgentPanel";
 import { CanvasTitleRow } from "../context";
 import { Shell } from "../Shell";
 import { createViewRegistry, type ViewRegion } from "../views";
@@ -23,7 +24,6 @@ import {
 	type Became,
 	leadsOut,
 	type AgentStandInSession as Session,
-	StripStandIn,
 	useAgentStandIn,
 } from "./agentStandIn";
 import {
@@ -269,7 +269,7 @@ export function ShellPage() {
 							<CanvasStandIn />
 						)
 					}
-					composerStrip={<StripStandIn session={session} />}
+					composerStrip={<AgentStrip session={session} />}
 					agentStatus={agent === "idle" ? null : agent}
 					noLimits={
 						noLimits
