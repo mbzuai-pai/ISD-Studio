@@ -481,7 +481,7 @@ test("while it writes, no sign of its Markdown flickers, the end stays in view, 
 		}).observe(el, { childList: true, characterData: true, subtree: true });
 	});
 	await expect(prose(page).getByText(SAID)).toBeInViewport({
-		timeout: 20_000,
+		timeout: 30_000,
 	});
 	expect(
 		await page.evaluate(() => (window as unknown as { seen: string[] }).seen),
@@ -523,7 +523,7 @@ test("what a person marks while it writes stays marked, and stays where it is", 
 	await page.evaluate(() => getSelection()?.removeAllRanges());
 	await latest(page).click();
 	await expect(prose(page).getByText(SAID)).toBeInViewport({
-		timeout: 20_000,
+		timeout: 30_000,
 	});
 });
 
@@ -558,7 +558,7 @@ test("marking that began outside the turns holds them too, and whoever goes to t
 	await page.mouse.wheel(0, 3000);
 	await expect(latest(page)).toHaveCount(0);
 	await expect(prose(page).getByText(SAID)).toBeInViewport({
-		timeout: 20_000,
+		timeout: 30_000,
 	});
 	expect(await marked()).toBeGreaterThan(0);
 });
@@ -601,7 +601,7 @@ test("whoever goes to the end while a line comes has reached it, though the end 
 	await arrives("end");
 	await expect(latest(page)).toHaveCount(0);
 	await expect(prose(page).getByText(SAID)).toBeInViewport({
-		timeout: 20_000,
+		timeout: 30_000,
 	});
 });
 

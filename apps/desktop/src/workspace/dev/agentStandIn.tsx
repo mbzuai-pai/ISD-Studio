@@ -882,8 +882,11 @@ export function useAgentStandIn({
 	useEffect(() => {
 		if (!writes) return;
 		written.current = 0;
+		const began = performance.now();
 		const timer = window.setInterval(() => {
-			written.current += 14;
+			// By the clock: where the page is slow more comes at a time, as from a model, and it is done as soon.
+			const steps = Math.floor((performance.now() - began) / 60);
+			written.current = 14 * Math.max(1, steps);
 			const text = SAID[writes].slice(0, written.current);
 			const live = written.current < SAID[writes].length;
 			setSession(({ turns, requests }) => ({
