@@ -59,6 +59,7 @@ AgentErrorCode = Literal[
     "unknown_approval",
     "session_closed",
     "message_id_reused",
+    "request_id_reused",
     "delivery_unknown",
     "approval_refused",
     "not_held",

@@ -1557,31 +1557,36 @@ class Core:
         spec: SessionSpec,
         secrets: SessionSecrets,
         *,
+        new_id: str | None = None,
         run_id: str = "",
     ) -> SessionInfo:
+        """A new session that begins with another's history. ``new_id`` is its ID, for
+        whoever has to record it and make its token before the runtime starts."""
         source = self._session(session_id)
-        new_id = _new_id()
-        log = await self._log(new_id, run_id, spec)
-        version = await self._version(source.adapter)
-        info = await source.adapter.fork(source.info.native_id, spec, secrets)
-        # the fork's history is the source's, which may quote what the source was given
-        values = [*source.secrets, *secrets.revealed()]
-        identifiers = await self._identify(source.adapter, info.session_id)
-        opened = self._open(
-            source.adapter,
-            info,
-            new_id,
-            run_id,
-            spec,
-            values,
-            log,
-            identifiers,
-            after_seq=0,
-            earlier=source.identifiers,
-            version=version,
-        )
-        await self._sessions[new_id].noted()
-        return opened
+        new_id = new_id or _new_id()
+        with self._taken(new_id):
+            log = await self._log(new_id, run_id, spec)
+            version = await self._version(source.adapter)
+            info = await source.adapter.fork(source.info.native_id, spec, secrets)
+            # the fork's history is the source's, which may quote what the source was
+            # given
+            values = [*source.secrets, *secrets.revealed()]
+            identifiers = await self._identify(source.adapter, info.session_id)
+            opened = self._open(
+                source.adapter,
+                info,
+                new_id,
+                run_id,
+                spec,
+                values,
+                log,
+                identifiers,
+                after_seq=0,
+                earlier=source.identifiers,
+                version=version,
+            )
+            await self._sessions[new_id].noted()
+            return opened
 
     async def close(self, session_id: str) -> None:
         s = self._session(session_id)

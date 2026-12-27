@@ -1,0 +1,628 @@
+"""What starts, resumes, forks and ends the agent sessions of the projects
+(``agent_api.Agents``). Nothing mounts this yet.
+
+A session's runtime is started in this order (ADR 0014): the session's record in the
+project's settings, its run, its token, the runtime, and the name of its conversation.
+Where a step fails, what the steps before it made is undone.
+
+A session is over once it was closed or its runtime's stream has ended. Both come to
+:meth:`AgentLauncher._over`, which revokes the token and tells the service.
+"""
+
+import asyncio
+import contextlib
+import logging
+import sqlite3
+from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import dataclass, field
+from functools import partial
+from pathlib import Path
+from types import TracebackType
+from typing import Any, Final, Self, TypeVar, cast
+
+from isd_agent_bridge.approvals import tighter
+from isd_agent_bridge.core import Core
+from isd_agent_bridge.errors import (
+    AdapterError,
+    ConversationGoneError,
+    RequestIdReusedError,
+    SessionClosedError,
+    UnknownSessionError,
+)
+from isd_agent_bridge.eventlog import OtherSessionsLog
+from isd_agent_bridge.host import RunRecords, SessionTokens
+from isd_agent_bridge.index import ListedSession, SessionIndex
+from isd_agent_bridge.interface import (
+    ExecutionPolicy,
+    McpServer,
+    SessionInfo,
+    SessionSecrets,
+    SessionSpec,
+)
+from isd_agent_bridge.wire import (
+    ConfigureSession,
+    ForkSession,
+    ResumeSession,
+    StartSession,
+)
+from isd_studio.policy.state import (
+    Draft,
+    Resumed,
+    SettingsRefused,
+    SettingsStore,
+    new_session_id,
+)
+from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.words import Said
+from isd_workspace_protocol import ResourceRef
+from isd_workspace_protocol.refs import read_ref
+
+__all__ = ["RENEW_EVERY", "AgentLauncher"]
+
+RENEW_EVERY: Final = 5 * 60.0
+"""Seconds between renewals of an open session's token (ADR 0006, section 7)."""
+
+_log = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
+
+_Begin = Callable[[SessionSpec, SessionSecrets], Awaitable[SessionInfo]]
+
+
+def _no_servers(project: str, session_id: str, token_file: Path) -> list[McpServer]:
+    return []
+
+
+def _nobody(project: str, session_id: str) -> None:
+    pass
+
+
+@dataclass
+class _Live:
+    """A session whose runtime was started here."""
+
+    project: str  # its UUID
+    network: str
+    """What the person chose for this run of the session. It is in no settings, so a
+    resume starts with ``off``."""
+    changing: asyncio.Lock = field(default_factory=asyncio.Lock)
+    watcher: asyncio.Task[None] | None = None
+    ending: asyncio.Task[None] | None = None
+
+
+class AgentLauncher:
+    """The service's ``Agents``. Every method runs on the service's event loop."""
+
+    def __init__(
+        self,
+        core: Core,
+        projects: Projects,
+        settings: SettingsStore,
+        tokens: SessionTokens,
+        records: RunRecords,
+        *,
+        servers: Callable[[str, str, Path], list[McpServer]] = _no_servers,
+        ended: Callable[[str, str], None] = _nobody,
+        renew_every: float = RENEW_EVERY,
+    ) -> None:
+        """``core`` keeps its list of sessions in the same ``records``
+        (``SessionIndex``), so that a run ends when its session closes.
+
+        ``servers(project, session_id, token_file)`` says which MCP servers a session
+        has. ``ended(project, session_id)`` is told of a session that is over, however
+        it ended, for whoever follows it or holds what it asked; it may block, and is
+        called in a thread. Both take the project's UUID."""
+        self._core = core
+        self._projects = projects
+        self._settings = settings
+        self._tokens = tokens
+        self._records = records
+        self._index = SessionIndex(records)
+        self._servers = servers
+        self._ended = ended
+        self._renew_every = renew_every
+        self._renewing: asyncio.Task[None] | None = None
+        self._live: dict[str, _Live] = {}
+        # by request_id: what was asked, and the start that answers it
+        self._asked: dict[str, tuple[object, asyncio.Task[SessionInfo]]] = {}
+        # by project and session ID: what is being done with it just now
+        self._busy: dict[tuple[str, str], tuple[str, asyncio.Task[object]]] = {}
+        self._stopping = False
+
+    @property
+    def core(self) -> Core:
+        return self._core
+
+    # ---- the routes' methods ----------------------------------------------------
+
+    async def listed(self, project: ResourceRef) -> list[ListedSession]:
+        with _worded("Studio could not read the project's sessions"):
+            return await self._index.sessions(project)
+
+    async def start(self, project: ResourceRef, ask: StartSession) -> SessionInfo:
+        asked = ("start", _uuid(project), ask.model_dump(exclude={"request_id"}))
+        return await self._once(
+            ask.request_id, asked, partial(self._start, project, ask)
+        )
+
+    async def resume(
+        self, project: ResourceRef, session_id: str, ask: ResumeSession
+    ) -> SessionInfo:
+        uuid = _uuid(project)
+        resume = partial(self._resume, project, session_id)
+        return await self._once(
+            ask.request_id,
+            ("resume", uuid, session_id),
+            partial(self._one, uuid, session_id, "resume", resume),
+        )
+
+    async def open(self, project: ResourceRef, session_id: str) -> SessionInfo:
+        see = partial(self._see, project, session_id)
+        return await self._one(_uuid(project), session_id, "open", see)
+
+    async def fork(self, session_id: str, ask: ForkSession) -> SessionInfo:
+        return await self._once(
+            ask.request_id, ("fork", session_id), partial(self._fork, session_id)
+        )
+
+    async def configure(self, session_id: str, ask: ConfigureSession) -> None:
+        uuid = _uuid(self._core.info(session_id).project)
+        live = self._live.get(session_id)
+        if live is None or self._core.ended(session_id):
+            raise SessionClosedError(f"the session {session_id!r} is not running")
+        async with live.changing:
+            network = ask.network or live.network
+            before = policy = None
+            if ask.preset is not None:
+                before = await self._preset(uuid, session_id)
+                await self._choose(uuid, session_id, ask.preset)
+            if ask.preset is not None or ask.network is not None:
+                preset = await self._preset(uuid, session_id)
+                policy = _policy(preset, network)
+            try:
+                await self._core.configure(
+                    session_id,
+                    model=ask.model,
+                    reasoning_effort=ask.reasoning_effort,
+                    policy=policy,
+                )
+            except BaseException:
+                # the record stays where it is tighter than what the runtime has
+                if before is not None and not tighter(cast(str, ask.preset), before):
+                    await _tried(partial(self._choose, uuid, session_id, before))
+                raise
+            live.network = network
+
+    async def close(self, session_id: str) -> None:
+        uuid = _uuid(self._core.info(session_id).project)
+        await self._one(uuid, session_id, "close", partial(self._close, session_id))
+
+    async def shutdown(self) -> None:
+        """The service stops: what is being opened is given up, and every session
+        that is open is closed, its token with it. A close under way is let finish."""
+        self._stopping = True
+        under_way: set[asyncio.Task[Any]] = {
+            task for _, task in self._asked.values() if not task.done()
+        }
+        closing = {task for doing, task in self._busy.values() if doing == "close"}
+        under_way |= {task for _, task in self._busy.values()} - closing
+        for task in under_way:
+            task.cancel()
+        if under_way | closing:
+            await asyncio.wait(under_way | closing)
+        watchers = [live.watcher for live in self._live.values() if live.watcher]
+        for session_id in list(self._live):
+            await _tried(partial(self._close, session_id))
+        if self._renewing is not None:
+            self._renewing.cancel()
+            watchers.append(self._renewing)
+        if watchers:  # a session that did not close keeps its watcher
+            _, waiting = await asyncio.wait(watchers, timeout=1)
+            for task in waiting:
+                task.cancel()
+
+    # ---- once, and one at a time ------------------------------------------------
+
+    async def _once(
+        self,
+        request_id: str,
+        asked: object,
+        make: Callable[[], Awaitable[SessionInfo]],
+    ) -> SessionInfo:
+        """One start for one ``request_id``: a client that lost the answer asks again
+        with it and gets that answer, also while it is still under way. A start that
+        failed left nothing running and is forgotten, so the ID may be asked again."""
+        held = self._asked.get(request_id)
+        if held is not None:
+            if held[0] != asked:
+                raise RequestIdReusedError(
+                    "This request_id has asked for something else already."
+                )
+            return await asyncio.shield(held[1])
+        self._refuse_if_stopping()
+        task = asyncio.ensure_future(make())
+        self._asked[request_id] = asked, task
+
+        def settled(done: asyncio.Task[SessionInfo]) -> None:
+            if done.cancelled() or done.exception() is not None:
+                del self._asked[request_id]
+
+        task.add_done_callback(settled)
+        # the start goes on where the client that asked for it goes away
+        return await asyncio.shield(task)
+
+    async def _one(
+        self,
+        project: str,
+        session_id: str,
+        doing: str,
+        make: Callable[[], Awaitable[_T]],
+    ) -> _T:
+        """Resume, open or close one session, one at a time. A second window that asks
+        for what is under way gets that answer; a resume and an open to read want
+        different sessions, so the later one is refused. Nothing overtakes a close."""
+        key = project, session_id
+        while (busy := self._busy.get(key)) is not None:
+            under_way, task = busy
+            if "close" in (under_way, doing):
+                await asyncio.wait({task})
+                continue
+            if under_way != doing:
+                being = "resumed" if under_way == "resume" else "opened to read"
+                raise AdapterError(
+                    f"This session is being {being} just now. Ask again in a moment."
+                )
+            return cast(_T, await asyncio.shield(task))
+        self._refuse_if_stopping(doing)
+        started = asyncio.ensure_future(make())
+        self._busy[key] = doing, cast("asyncio.Task[object]", started)
+
+        def settled(done: asyncio.Future[_T]) -> None:
+            del self._busy[key]
+            if not done.cancelled():
+                done.exception()  # who asked has it, if anyone still waits
+
+        started.add_done_callback(settled)
+        return await asyncio.shield(started)
+
+    def _refuse_if_stopping(self, doing: str = "start") -> None:
+        if self._stopping and doing != "close":
+            raise AdapterError("Studio is stopping.")
+
+    # ---- what is done -----------------------------------------------------------
+
+    async def _start(self, project: ResourceRef, ask: StartSession) -> SessionInfo:
+        uuid = _uuid(project)
+        session_id = new_session_id()
+        async with _Undo() as undo:
+            await self._record(uuid, session_id, undo)
+            if ask.preset is not None:
+                await self._choose(uuid, session_id, ask.preset)
+            run_id = await self._run(project, session_id, undo)
+            network = ask.network or "off"
+            return await self._begin(
+                project,
+                session_id,
+                _policy(await self._preset(uuid, session_id), network),
+                undo,
+                lambda spec, secrets: self._core.start(
+                    ask.provider,
+                    spec,
+                    secrets,
+                    session_id=session_id,
+                    run_id=run_id,
+                ),
+                model=ask.model,
+                reasoning_effort=ask.reasoning_effort,
+            )
+
+    async def _resume(self, project: ResourceRef, session_id: str) -> SessionInfo:
+        held = await self._held(project, session_id)
+        if held is not None:
+            return held
+        rows = await self.listed(project)
+        row = _row(rows, session_id)
+        # which session the conversation is, the data folder says (ADR 0014)
+        with _worded():
+            resumed = await asyncio.to_thread(
+                self._settings.resume_session, _uuid(project), row.native_id
+            )
+        resume = partial(self._resume_as, project, rows, row, resumed)
+        if resumed.session_id == session_id:
+            return await resume()
+        return await self._one(_uuid(project), resumed.session_id, "resume", resume)
+
+    async def _resume_as(
+        self,
+        project: ResourceRef,
+        rows: list[ListedSession],
+        row: ListedSession,
+        resumed: Resumed,
+    ) -> SessionInfo:
+        uuid = _uuid(project)
+        session_id = resumed.session_id
+        held = await self._held(project, session_id)
+        if held is not None:  # the conversation is open under another ID
+            return held
+        try:
+            async with _Undo() as undo:
+                if resumed.new:
+                    undo.add(partial(self._forget, uuid, session_id))
+                own = next((r for r in rows if r.session_id == session_id), None)
+                run_id = (
+                    own.run_id
+                    if own is not None
+                    else await self._run(project, session_id, undo)
+                )
+                return await self._begin(
+                    project,
+                    session_id,
+                    _policy(await self._preset(uuid, session_id), "off"),
+                    undo,
+                    lambda spec, secrets: self._core.resume(
+                        row.provider,
+                        row.native_id,
+                        spec,
+                        secrets,
+                        session_id=session_id,
+                        run_id=run_id,
+                        after_seq=0,
+                        fork=resumed.fork,
+                    ),
+                )
+        except ConversationGoneError:  # no error: it opens from its record
+            return await self._read_only(project, row, gone=True)
+        except OtherSessionsLog as error:
+            raise AdapterError(str(error)) from error
+
+    async def _see(self, project: ResourceRef, session_id: str) -> SessionInfo:
+        held = await self._held(project, session_id)
+        if held is not None:
+            return held
+        row = _row(await self.listed(project), session_id)
+        return await self._read_only(project, row, gone=False)
+
+    async def _read_only(
+        self, project: ResourceRef, row: ListedSession, *, gone: bool
+    ) -> SessionInfo:
+        spec = SessionSpec(
+            project=project,
+            working_directory=self._folder(_uuid(project)),
+            policy=_policy("read-only", "off"),
+            mcp_servers=[],
+        )
+        try:
+            return await self._core.open_record(row, spec, gone=gone)
+        except ValueError as error:  # another's log, or the ID is being opened
+            raise AdapterError(str(error)) from error
+
+    async def _fork(self, source: str) -> SessionInfo:
+        project = self._core.info(source).project
+        uuid = _uuid(project)
+        session_id = new_session_id()
+        async with _Undo() as undo:
+            await self._record(uuid, session_id, undo)
+            run_id = await self._run(project, session_id, undo)
+            return await self._begin(
+                project,
+                session_id,
+                _policy(await self._preset(uuid, session_id), "off"),
+                undo,
+                lambda spec, secrets: self._core.fork(
+                    source, spec, secrets, new_id=session_id, run_id=run_id
+                ),
+            )
+
+    async def _close(self, session_id: str) -> None:
+        await self._core.close(session_id)
+        live = self._live.get(session_id)
+        if live is not None:
+            await self._over(session_id, live)
+
+    # ---- the steps of a start ---------------------------------------------------
+
+    async def _record(self, project: str, session_id: str, undo: "_Undo") -> None:
+        with _worded():
+            await asyncio.to_thread(self._settings.start_session, project, session_id)
+        undo.add(partial(self._forget, project, session_id))
+
+    async def _forget(self, project: str, session_id: str) -> None:
+        """The record of a session that never ran."""
+
+        def forget(draft: Draft) -> None:
+            draft.remove_session(session_id)
+
+        await asyncio.to_thread(self._settings.change, project, forget)
+
+    async def _choose(self, project: str, session_id: str, preset: str) -> None:
+        """A session's preset, by the rules of the permissions' own route."""
+
+        def choose(draft: Draft) -> None:
+            session = draft.settings.sessions.get(session_id)
+            if session is None:
+                raise SettingsRefused("session_unknown")
+            if session.revoked:
+                raise SettingsRefused("session_revoked")
+            if preset == "full" and not draft.settings.full_allowed:
+                raise SettingsRefused("full_not_allowed", name=draft.entry.name)
+            draft.set_preset(session_id, preset)
+
+        with _worded():
+            await asyncio.to_thread(self._settings.change, project, choose)
+
+    async def _preset(self, project: str, session_id: str) -> str:
+        """The preset in force, as the data folder has it (ADR 0002, section 7)."""
+        with _worded("Studio could not read this session's settings"):
+            read = await asyncio.to_thread(self._settings.read, project)
+            return read.held.preset_of(session_id)
+
+    async def _run(self, project: ResourceRef, session_id: str, undo: "_Undo") -> str:
+        with _worded():
+            run_id = await self._records.start(project, session_id)
+        undo.add(partial(self._records.finish, project, run_id))
+        return run_id
+
+    async def _begin(
+        self,
+        project: ResourceRef,
+        session_id: str,
+        policy: ExecutionPolicy,
+        undo: "_Undo",
+        begin: _Begin,
+        *,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+    ) -> SessionInfo:
+        """The token, the runtime and the conversation's name."""
+        uuid = _uuid(project)
+        with _worded("Studio could not make this session's token"):
+            minted = await self._tokens.mint(session_id, project)
+        undo.add(partial(self._tokens.revoke, session_id))
+        spec = SessionSpec(
+            project=project,
+            working_directory=self._folder(uuid),
+            model=model,
+            reasoning_effort=reasoning_effort,
+            policy=policy,
+            mcp_servers=self._servers(uuid, session_id, minted.file),
+        )
+        info = await begin(spec, SessionSecrets(session_token=minted.token))
+        undo.add(partial(self._core.close, session_id))
+        with _worded():
+            await asyncio.to_thread(
+                self._settings.note_native, uuid, session_id, info.native_id
+            )
+        self._keep(uuid, session_id, policy.network)
+        return info
+
+    def _folder(self, project: str) -> Path:
+        with _worded("Studio could not read the list of projects"):
+            entry = self._projects.registry.by_uuid(project)
+        if entry is None or entry.forgotten:
+            raise UnknownSessionError("the project is no longer in Studio's list")
+        return entry.folder
+
+    async def _held(self, project: ResourceRef, session_id: str) -> SessionInfo | None:
+        """The session of this ID where it is held open, or None; what is left to do
+        for one that has ended is done first. One that is open for another project,
+        which a copied project's list can name, is not this project's."""
+        try:
+            info = self._core.info(session_id)
+        except UnknownSessionError:
+            return None
+        if self._core.ended(session_id):
+            live = self._live.get(session_id)
+            if live is not None:
+                await self._over(session_id, live)
+            return None
+        if info.project != project:
+            raise UnknownSessionError(f"no session {session_id!r} in this project")
+        return info
+
+    # ---- while a session is open, and its end -------------------------------------
+
+    def _keep(self, project: str, session_id: str, network: str) -> None:
+        live = self._live[session_id] = _Live(project, network)
+        live.watcher = asyncio.create_task(self._watch(session_id, live))
+        if self._renewing is None:
+            self._renewing = asyncio.create_task(self._renew())
+
+    async def _watch(self, session_id: str, live: _Live) -> None:
+        """Follow a session's events to their end: its runtime may end by itself, and
+        may put another conversation in the session's place."""
+        after = 0
+        # once it is over here, a session of this ID is another one
+        while live.ending is None and not self._core.ended(session_id):
+            async for event in self._core.events(session_id, after):
+                after = event.seq
+                if event.kind == "notice" and (
+                    event.data.get("code") == "thread-started-again"
+                ):
+                    await _tried(partial(self._renamed, live.project, session_id))
+        await self._over(session_id, live)
+
+    async def _renamed(self, project: str, session_id: str) -> None:
+        native = self._core.info(session_id).native_id
+        await asyncio.to_thread(self._settings.note_native, project, session_id, native)
+
+    async def _over(self, session_id: str, live: _Live) -> None:
+        """A session is over. Everything that follows from it is done here, once."""
+        if live.ending is None:
+            live.ending = asyncio.create_task(self._end(session_id, live))
+        await asyncio.shield(live.ending)
+
+    async def _end(self, session_id: str, live: _Live) -> None:
+        await _tried(partial(self._tokens.revoke, session_id))
+        await _tried(partial(asyncio.to_thread, self._ended, live.project, session_id))
+        if self._live.get(session_id) is live:
+            del self._live[session_id]
+
+    async def _renew(self) -> None:
+        while True:
+            await asyncio.sleep(self._renew_every)
+            for session_id, live in list(self._live.items()):
+                if live.ending is None:
+                    await _tried(partial(self._tokens.renew, session_id))
+
+
+class _Undo:
+    """What a start has made so far, taken back where it does not finish. Each step is
+    tried, whatever becomes of the others, and what stopped the start is what is
+    raised."""
+
+    def __init__(self) -> None:
+        self._steps: list[Callable[[], Awaitable[object]]] = []
+
+    def add(self, step: Callable[[], Awaitable[object]]) -> None:
+        self._steps.append(step)
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        if kind is not None:
+            for step in reversed(self._steps):
+                await _tried(step)
+
+
+async def _tried(step: Callable[[], Awaitable[object]]) -> None:
+    """Do a step of clearing up. Its failure is logged, by its type only, and stops
+    nothing else."""
+    try:
+        await step()
+    except Exception as error:  # noqa: BLE001 - the other steps are still to be done
+        _log.warning("a session was not cleared up: %s", type(error).__name__)
+
+
+@contextlib.contextmanager
+def _worded(
+    trouble: str = "Studio could not write this session's record",
+) -> Iterator[None]:
+    """A refusal of the settings, the run records or the token service, as one of the
+    bridge's that the routes answer with words."""
+    try:
+        yield
+    except Said as error:
+        raise AdapterError(str(error)) from error
+    except (OSError, ValueError, LookupError, RuntimeError, sqlite3.Error) as error:
+        raise AdapterError(f"{trouble}.") from error
+
+
+def _uuid(project: ResourceRef) -> str:
+    return cast(str, read_ref(project.uri).project)
+
+
+def _policy(preset: str, network: str) -> ExecutionPolicy:
+    return ExecutionPolicy.model_validate({"preset": preset, "network": network})
+
+
+def _row(rows: list[ListedSession], session_id: str) -> ListedSession:
+    for row in rows:
+        if row.session_id == session_id:
+            return row
+    raise UnknownSessionError(f"no session {session_id!r} in this project")

@@ -31,6 +31,7 @@ from isd_agent_bridge.errors import (
     DeliveryUnknownError,
     MessageIdReusedError,
     MessageNotHeldError,
+    RequestIdReusedError,
     SessionClosedError,
     UnknownApprovalError,
     UnknownSessionError,
@@ -76,6 +77,7 @@ _ANSWERS: Final[dict[type[AdapterError], tuple[int, AgentErrorCode]]] = {
     SessionClosedError: (409, "session_closed"),
     DeliveryUnknownError: (504, "delivery_unknown"),
     MessageIdReusedError: (409, "message_id_reused"),
+    RequestIdReusedError: (409, "request_id_reused"),
     UnknownApprovalError: (404, "unknown_approval"),
     ApprovalRefusedError: (409, "approval_refused"),
     MessageNotHeldError: (409, "not_held"),
@@ -87,13 +89,19 @@ class Agents(Protocol):
     knows, for whatever starts, changes or ends a runtime.
 
     Each method may raise the bridge's errors, which the routes answer. ``start``,
-    ``resume`` and ``fork`` end the run that they made where the session then fails to
+    ``resume`` and ``fork`` take back what they made where the session then fails to
     start. While the service runs, they answer a ``request_id`` that came before with
     the same body as they answered it then, also while that is still under way, and
-    refuse it with another body; after a restart nothing is running, and it is a new
-    one. ``resume`` and ``open`` of a session that is held open answer that one.
-    ``close`` ends the session in the project's settings too, so that Follow goes off
-    and what it asked becomes void.
+    refuse it with another body (``RequestIdReusedError``). A start that failed is
+    forgotten, as is every one after a restart: nothing of it is running.
+
+    ``resume`` and ``open`` of a session that is held open answer that one, and refuse
+    a session of another project (``UnknownSessionError``). A second one of either
+    for a session waits for the first; a ``resume`` and an ``open`` at once are
+    refused.
+
+    ``close``, and a runtime that ends by itself, end the session's token, and tell
+    whoever follows the session or holds what it asked.
     """
 
     @property
