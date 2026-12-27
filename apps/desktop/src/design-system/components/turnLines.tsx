@@ -1,6 +1,7 @@
 // The lines of a turn's summary (docs/design/workspace-interaction.md, section 6), from what the turn has on record. Every ending has
 // them from here, Done as much as Stopped, Interrupted and Failed: a turn that was stopped has done what it did.
 import type { ReactNode } from "react";
+import { agentWords } from "./AgentText";
 
 export type TurnRecord = {
 	/**
@@ -147,7 +148,7 @@ export function turnLines({
 							<>
 								{did ?? (from ? "Changed" : "Created")}{" "}
 								<b className="font-medium text-chalk">
-									{[name, from ? `${from} → ${to}` : to]
+									{[agentWords(name), from ? `${from} → ${to}` : to]
 										.filter(Boolean)
 										.join(" ")}
 								</b>
@@ -168,7 +169,8 @@ export function turnLines({
 						id: "none",
 						text:
 							mayWrite ||
-							granted.length + tools.length + typed + unknown > 0 ||
+							granted.length + reached.length + tools.length + typed + unknown >
+								0 ||
 							free +
 								open.length +
 								count("command", "stopped") +
@@ -253,7 +255,7 @@ export function turnLines({
 			? [
 					{
 						id: "read",
-						text: `Read ${several(read.length, "item")}: ${read.join(", ")}. ${read.length === 1 ? "It" : "They"} went to ${to}.`,
+						text: `Read ${several(read.length, "item")}: ${read.map(agentWords).join(", ")}. ${read.length === 1 ? "It" : "They"} went to ${to}.`,
 					},
 				]
 			: []),
@@ -265,8 +267,12 @@ export function turnLines({
 
 /** "a, b and c", and of more than four "a, b, c and 3 more". */
 const listOf = (all: readonly string[]) => {
+	// Names that the agent chose: a character in them that is not seen is told.
+	const names = all.map(agentWords);
 	const some =
-		all.length > 4 ? [...all.slice(0, 3), `${all.length - 3} more`] : all;
+		names.length > 4
+			? [...names.slice(0, 3), `${names.length - 3} more`]
+			: names;
 	return some.length > 1
 		? `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`
 		: some[0];

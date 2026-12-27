@@ -26,7 +26,8 @@ import {
 	signsOfRequest,
 } from "@/design-system/components";
 import { spokenShortcut } from "@/design-system/shortcuts";
-import { wordsOf } from "../agent/card";
+import { nameOfChange } from "../agent/about";
+import { shortIn, wordsOf } from "../agent/card";
 import type {
 	AgentSession,
 	Approval,
@@ -222,11 +223,28 @@ const KINDS = {
 					path: "/data/shared/README.md",
 					kind: "add",
 					difference:
-						"+# Families\n+\n+One record was in the wrong family. The counts are from 412 records.",
+						"# Families\n\n- One record was in the wrong family.\n- The counts are from 412 records.\n",
 				},
 			],
 		},
 		reason: "The shared table counts one purine riboswitch twice.",
+	},
+	folder: {
+		command: "/data/shared/families.csv",
+		about: {
+			kind: "files",
+			changes: [
+				{
+					path: "/data/shared/families.csv",
+					kind: "update",
+					difference:
+						"@@ -1,2 +1,2 @@\n family,records\n-purine,48\n+purine,47",
+				},
+			],
+			folder: "/data/shared",
+		},
+		reason: "I will keep the shared table as it is here.",
+		answers: ["once", "deny", "stop"],
 	},
 	rerun: {
 		command: "curl -O https://rfam.org/family/RF00167/alignment",
@@ -298,7 +316,7 @@ const KINDS = {
 		about: {
 			kind: "question",
 			asks: [
-				"RNA-118 and RNA-240 have the same name and different sequences: 104 nt and 97 nt. Which one should I keep?",
+				"RNA-118 and RNA-240 have the same name and different sequences: 104 nt and 97 nt. Which one should I keep?\n• RNA-118: the longer one\n• RNA-240: the one in Rfam",
 			],
 		},
 		reason: "",
@@ -430,7 +448,7 @@ const question = (limits: LimitsId): Turn => ({
 
 /** What comes of a request that was allowed, where that is something the agent does by itself. */
 function comesOf(id: string, request: Request, how: string): Row | undefined {
-	const { about, command, under } = request;
+	const { about, command, under = START } = request;
 	const row = { id, text: command, state: "done", how } as const;
 	switch (about?.kind) {
 		case undefined:
@@ -444,9 +462,9 @@ function comesOf(id: string, request: Request, how: string): Row | undefined {
 				...row,
 				doing: "Changing",
 				mono: true,
-				files: about.changes.map(({ path, kind }) => ({
-					path,
-					did: kind === "add" ? "Created" : "Changed",
+				files: about.changes.map((one) => ({
+					path: nameOfChange(one, shortIn(FOLDER)),
+					did: one.kind === "add" ? "Created" : "Changed",
 				})),
 			};
 		case "tool":
@@ -966,7 +984,8 @@ export function useAgentStandIn({
 		const ended = now.current.approvals.filter(({ since }) => !since);
 		// A held message begins its turn from a timer: the last turn is the one that has ended by then.
 		const { last } = now.current;
-		if (!last || strictness(limits) >= strictness(last.limits)) return [];
+		if (!last?.limits || strictness(limits) >= strictness(last.limits))
+			return [];
 		if (ended.length === 0) return [];
 		now.current.approvals = now.current.approvals.map((one) => ({
 			...one,

@@ -2,13 +2,15 @@
 // Each kind says what allowing it does. What Studio does not know of a request it says, or it leaves the line out.
 import {
 	type Exceptions,
+	firstLine,
 	inOneParagraph,
 	type LimitsId,
 	type RequestAnswer,
 	type RequestCardProps,
 	signsOfRequest,
 } from "@/design-system/components";
-import type { About, Changed } from "./about";
+import { type About, type Changed, nameOfChange } from "./about";
+import { linesOf, textOf } from "./plain";
 import type { Approval, Request, Turn } from "./session";
 import {
 	FOR_THIS_CHANGE,
@@ -61,9 +63,11 @@ export type Asker = {
 export const aboutIn = ({ about, command }: Pick<Asked, "about" | "command">) =>
 	about ?? ({ kind: "command", how: "start", command } satisfies About);
 
+/** Left out where nobody told the window which limits there are: then they have no name here, and are not said to be none. */
+type Under = LimitsId | undefined;
 const quoted = (under: LimitsId) => `“${limitsOf(under).label}”`;
-const limitsNow = (under: LimitsId) =>
-	`this session's limits (${quoted(under)})`;
+const limitsNow = (under: Under) =>
+	`this session's limits${under ? ` (${quoted(under)})` : ""}`;
 const count = (n: number, one: string, more: string) =>
 	n === 1 ? one : `${n} ${more}`;
 /** What a runtime asks though there are no limits that would make it ask. */
@@ -73,6 +77,11 @@ const ASKS_ANYWAY = {
 };
 const WHICH_COMMAND =
 	"a command that is running now. Studio was not told which.";
+/** In the place of what is asked for, where nobody said it. It is no code, and the runtime's title is not passed off as any. */
+const notTold = (what: string) => ({
+	subject: `The runtime did not say ${what}.`,
+	prose: true,
+});
 
 export function wordsOf(request: Asked, by: Asker): Words {
 	const about = aboutIn(request);
@@ -125,6 +134,17 @@ export function wordsOf(request: Asked, by: Asker): Words {
 				headed: true,
 				agentSigns: signs,
 				facts: [
+					...(about.tool
+						? []
+						: [
+								{
+									name: "Which",
+									lead: "not known.",
+									value: about.says
+										? `The question was: ${about.says}`
+										: "The runtime did not say which tool.",
+								},
+							]),
 					{
 						name: "Limits",
 						value: `${under === "full" ? "none, under “No limits”" : "they hold commands, not tools"}. Studio cannot tell in advance what this tool does.`,
@@ -152,6 +172,15 @@ export function wordsOf(request: Asked, by: Asker): Words {
 						value:
 							"write in the message box. Sending it ends this turn, and the agent goes on with your answer.",
 					},
+					...(about.secret
+						? [
+								{
+									name: "Secret",
+									value:
+										"it asks for something that nobody else should know. What you write in the message box stays in this session's record.",
+								},
+							]
+						: []),
 				],
 				// A yes answers nothing, and the runtime would take it for an answer.
 				without: { once: null, session: null, deny: null },
@@ -173,17 +202,26 @@ export function wordsOf(request: Asked, by: Asker): Words {
 				subject: command,
 				subjectName: "Change",
 				agentSigns: signs,
-				facts:
-					about.facts.length > 0
-						? about.facts
+				facts: [
+					...about.facts.map((one) => ({
+						mono: one.value.includes("\n"),
+						...one,
+					})),
+					...(about.before
+						? []
 						: [
 								{
 									name: "Rule",
 									value:
 										"Studio's own tools ask before they replace or remove your work, under any limits.",
 								},
-							],
-				without: { session: "Replacing a version can only be allowed once" },
+							]),
+				],
+				without: {
+					session: about.before
+						? "Replacing a version can only be allowed once"
+						: "This can only be allowed once",
+				},
 				rest: FOR_THIS_CHANGE,
 			};
 		default:
@@ -219,7 +257,28 @@ function commandWords(
 	const { command, own, under } = request;
 	const signs = { subject: own };
 	const short = shortIn(by.folder);
-	const { how, within, host, said } = about;
+	const { how, within, host, said, environment } = about;
+	/** One that nobody named is not shown as if its title were the command. */
+	const known = !request.about || about.command !== undefined;
+	const it = known
+		? { subject: command, agentSigns: signs }
+		: notTold(how === "sub-command" ? "which part" : "which command");
+	/** What it asks for beside that it may run: nothing of it may be allowed unseen. */
+	const wants = permissionsIn(about.wants, short);
+	const besides = [
+		...(known ? [] : [UNKNOWN]),
+		...(wants.length > 0
+			? [
+					{
+						name: "Also",
+						value: `asks for this: ${wants.map((one) => one.replace(/^[A-Z]/, (first) => first.toLowerCase())).join("; ")}.`,
+					},
+				]
+			: []),
+		...(host && how !== "rerun" && how !== "connection"
+			? [{ name: "Reaches", value: host }]
+			: []),
+	];
 	const folder = about.folder ?? (request.about ? undefined : by.folder);
 	const inside =
 		folder === undefined || short(folder) === folder
@@ -227,8 +286,8 @@ function commandWords(
 			: short(folder)
 				? `${short(folder)}, in the project folder`
 				: "the project folder";
-	const runsIn =
-		folder === undefined || inside === undefined
+	const runsIn = [
+		...(folder === undefined || inside === undefined
 			? []
 			: [
 					{
@@ -236,10 +295,15 @@ function commandWords(
 						value: inside,
 						full: inside === folder ? undefined : folder,
 					},
-				];
+				]),
+		...(environment ? [{ name: "Runs on", value: environment }] : []),
+	];
 	const free = (what: string) => ({
-		what: `exactly this ${what}`,
-		where: inside && `started in ${inside}`,
+		what: `exactly this ${what}${wants.length > 0 ? " with what it asks for" : ""}`,
+		where:
+			[inside && `started in ${inside}`, environment && `on ${environment}`]
+				.filter(Boolean)
+				.join(" ") || undefined,
 		free: true,
 	});
 	/** The one thing to know of it comes first, and stands out. */
@@ -261,9 +325,8 @@ function commandWords(
 		case "start":
 			return {
 				title: `${asks} to run a command`,
-				subject: command,
-				agentSigns: signs,
-				facts: [beyond("one command"), ...runsIn],
+				...it,
+				facts: [beyond("one command"), ...besides, ...runsIn],
 				does: under === "full" ? undefined : { once: ONCE_WITHOUT_LIMITS },
 				holds: holds("command"),
 				covers: free("command"),
@@ -272,8 +335,7 @@ function commandWords(
 		case "rerun":
 			return {
 				title: `${asks} to run a command again`,
-				subject: command,
-				agentSigns: signs,
+				...it,
 				facts: [
 					beyond(
 						"one command",
@@ -281,6 +343,7 @@ function commandWords(
 							? ` This session's limits kept it from ${host}.`
 							: " This session's limits stopped it the first time.",
 					),
+					...besides,
 					...runsIn,
 				],
 				does: {
@@ -293,12 +356,12 @@ function commandWords(
 		case "sub-command":
 			return {
 				title: `${asks} to run a part of a command`,
-				subject: command,
-				inLine: within && `${command} · part of ${within}`,
-				agentSigns: signs,
+				...it,
+				inLine: within && `${it.subject} · part of ${within}`,
 				facts: [
 					...(within ? [{ name: "Part of", value: within, mono: true }] : []),
 					beyond("part"),
+					...besides,
 					...runsIn,
 				],
 				does: {
@@ -310,19 +373,31 @@ function commandWords(
 				rest: NOT_WITH_A_KEY,
 			};
 		case "input": {
-			const typed = typedIn(command);
+			const typed = known ? typedIn(command) : undefined;
+			const keys = !known
+				? notTold("what it would type")
+				: typed
+					? asKeys(typed)
+					: { subject: command };
 			return {
 				title: `${asks} to type into a running command`,
-				subject: typed?.text ?? command,
-				inLine: within && `${typed?.text ?? command} · into ${within}`,
+				...keys,
+				inLine: within && `${keys.subject} · into ${within}`,
 				subjectName: "Input",
 				agentSigns: signs,
 				facts: [
-					...(typed?.ends ? [{ name: "Then", value: typed.ends }] : []),
+					...(typed?.text ? [{ name: "Then", value: endsOf(typed) }] : []),
 					within
 						? { name: "Into", value: within, mono: true }
 						: { name: "Into", value: WHICH_COMMAND },
 					...(said ? [{ name: "It printed", value: said, mono: true }] : []),
+					// Why anyone is asked at all: Codex does not ask about input to a command that the limits hold.
+					{
+						name: "Access",
+						lead: "beyond this session's limits.",
+						value:
+							"The command that gets this may change any file and use the network.",
+					},
 				],
 				does: {
 					once: "Types this, once. What happens next depends on that command.",
@@ -336,9 +411,11 @@ function commandWords(
 		case "connection":
 			return {
 				title: `${asks} to reach an address`,
-				subject: host ?? command,
+				...(host ? { subject: host } : notTold("which address")),
 				subjectName: "Address",
 				facts: [
+					...(host ? [] : [UNKNOWN]),
+					...(about.protocol ? [{ name: "Over", value: about.protocol }] : []),
 					about.command
 						? { name: "For", value: about.command, mono: true }
 						: { name: "For", value: WHICH_COMMAND },
@@ -361,44 +438,63 @@ function commandWords(
 					what: about.command
 						? "this address, from exactly this command"
 						: "this address, from any command",
+					// In the list the address stands alone.
+					where: about.command && `“${firstLine(about.command)}”`,
 				},
 			};
 		default:
 			return {
 				title: `${asks} about a command`,
-				subject: command,
-				agentSigns: signs,
-				facts: [UNKNOWN, ...runsIn],
+				...it,
+				facts: [
+					UNKNOWN,
+					...besides.filter((one) => one !== UNKNOWN),
+					...runsIn,
+				],
 				does: { once: "Allows it once. Studio cannot say what that does." },
 			};
 	}
 }
 
+type Typed = {
+	/** What stands before the last presses of Return; nothing where these are all. */
+	text: string;
+	returns: number;
+};
 /**
  * What the keys are that a runtime wants to type, from its own line for it: "write_stdin --session-id 1 'y⏎'". Nothing where that line
  * reads otherwise: then it is shown as it is.
  */
-export function typedIn(
-	command: string,
-): { text: string; ends?: string } | undefined {
+export function typedIn(command: string): Typed | undefined {
 	const [, word] =
 		/^write_stdin(?: --session-id \S+)? ([\s\S]+)$/.exec(command) ?? [];
 	if (word === undefined) return;
 	// One word as a shell has it, in single quotes or in none. A quote in it breaks it in pieces, `'"'"'`, that are put together again.
-	const quote = `'"'"'`;
-	const inside = /^'[\s\S]*'$/.test(word)
-		? word.slice(1, -1).replaceAll(quote, "\0")
+	const parts = /^'[\s\S]*'$/.test(word)
+		? word.slice(1, -1).split(`'"'"'`)
 		: /^[\w@%+=:,./-]+$/.test(word)
-			? word
+			? [word]
 			: undefined;
-	if (inside === undefined || /'/.test(inside)) return;
-	const keys = inside.replaceAll("\0", "'").replace(/\r\n?/g, "\n");
+	if (!parts || parts.some((one) => one.includes("'"))) return;
+	// A terminal takes each of the two signs that end a line for a press of Return.
+	const keys = parts.join("'").replace(/\r/g, "\n");
 	if (keys === "") return;
-	if (keys === "\n") return { text: "Return" };
-	return keys.endsWith("\n")
-		? { text: keys.slice(0, -1), ends: "presses Return" }
-		: { text: keys, ends: "does not press Return" };
+	const text = keys.replace(/\n+$/, "");
+	return { text, returns: keys.length - text.length };
 }
+const presses = (n: number) =>
+	n === 1 ? "" : n === 2 ? " twice" : ` ${n} times`;
+const endsOf = ({ returns }: Typed) =>
+	returns === 0 ? "does not press Return" : `presses Return${presses(returns)}`;
+/** The keys as words where they are Return alone: "Return" in the face of code would be the word. */
+const asKeys = ({ text, returns }: Typed) =>
+	text === ""
+		? {
+				subject: `Presses Return${presses(returns)}, and types nothing.`,
+				prose: true,
+			}
+		: // Spaces alone would be nothing to see.
+			{ subject: text.trim() === "" ? JSON.stringify(text) : text };
 
 /** What a session's approval lets happen, as its list says it. */
 export function approvedAs(
@@ -435,23 +531,49 @@ const allowedIn = <Kind extends About["kind"]>(turn: Turn, kind: Kind) =>
 			: [];
 	});
 
+/** The widest first: a list that is cut must not hide it. */
+const widthOf = (one: string) =>
+	isOfNetwork(one)
+		? 0
+		: one.startsWith(WRITE)
+			? 1
+			: one.startsWith(READ)
+				? 3
+				: 2;
 /** What the person let every command of a turn do beyond the session's limits: "Use the network", "Write in /data/shared". */
-export const grantedIn = (turn: Turn, by: Pick<Asker, "folder">) => [
+export const grantedIn = (turn: Turn, by: Pick<Asker, "folder">) =>
+	[
+		...new Set(
+			allowedIn(turn, "permissions").flatMap(({ about, says, command }) => {
+				const all = permissionsIn(about.asked, shortIn(by.folder));
+				return all.length > 0 ? all : [says ?? command];
+			}),
+		),
+	].sort((a, b) => widthOf(a) - widthOf(b) || a.length - b.length);
+
+/** The folders that a change was allowed to open for writing from then on. */
+export const openedIn = (turns: readonly Turn[], by: Pick<Asker, "folder">) => [
 	...new Set(
-		allowedIn(turn, "permissions").flatMap(({ about, says, command }) => {
-			const all = permissionsIn(about.asked, shortIn(by.folder));
-			return all.length > 0 ? all : [says ?? command];
-		}),
+		turns.flatMap((turn) =>
+			allowedIn(turn, "files").flatMap(({ about }) =>
+				about.folder
+					? [`${WRITE}${placeOf(about.folder, shortIn(by.folder))}`]
+					: [],
+			),
+		),
 	),
 ];
 
-/** The addresses that the person let it reach. */
+/** The addresses that the person let it reach, now or with an approval for the session. */
 export const reachedIn = (turn: Turn) => [
-	...new Set(
-		allowedIn(turn, "command").flatMap(({ about }) =>
-			about.how === "connection" && about.host ? [about.host] : [],
+	...new Set([
+		...allowedIn(turn, "command").flatMap(({ about }) =>
+			about.how === "connection"
+				? [about.host ?? "an address that was not named"]
+				: [],
 		),
-	),
+		...(turn.reached ?? []),
+	]),
 ];
 
 /** How often they let it type into a command: what came of that, nothing tells. */
@@ -465,6 +587,7 @@ export const unknownTimes = (turn: Turn) => allowedIn(turn, "other").length;
 export function exceptionsOf(
 	approvals: readonly Pick<Approval, "command" | "about">[],
 	granted: readonly string[],
+	opened: readonly string[] = [],
 ): Exceptions {
 	const kinds = approvals.map((one) => {
 		const about = aboutIn(one);
@@ -479,11 +602,9 @@ export function exceptionsOf(
 	return {
 		commands: of("commands"),
 		addresses: of("addresses"),
-		others: of("others"),
+		others: of("others") + opened.length,
 		turn:
-			granted.length > 0
-				? { network: granted.includes(USE_THE_NETWORK) }
-				: undefined,
+			granted.length > 0 ? { network: granted.some(isOfNetwork) } : undefined,
 	};
 }
 
@@ -554,34 +675,28 @@ function doTo(changes: readonly Changed[]) {
 
 function filesOf(
 	{ changes, folder }: Extract<About, { kind: "files" }>,
-	under: LimitsId,
+	under: Under,
 	{ folder: project }: Asker,
 	asks: string,
 	own?: number,
 ): Words {
 	const short = shortIn(project);
 	const outside = changes.filter(({ path, to }) =>
-		[path, to ?? path].some((one) => short(one) === one),
+		[path, to].some((one) => one !== undefined && short(one) === one),
 	).length;
 	const n = changes.length;
 	const all = outside > 0 && outside === n;
 	const removes = changes.some(({ kind }) => kind === "delete");
-	const wide = folder && (short(folder) || "the project folder");
+	const wide = folder && placeOf(folder, short);
+	const these = n === 1 ? "this change" : "these changes";
 	return {
 		title: `${asks} to ${doTo(changes)}${all ? " outside the project folder" : ""}`,
 		...(n > 0
 			? {
-					changes: changes.map(({ path, to, kind, difference }) => ({
-						path: to ? `${short(path)} → ${short(to)}` : short(path),
-						did:
-							kind === "add"
-								? "new file"
-								: kind === "delete"
-									? "deleted"
-									: to
-										? "moved"
-										: undefined,
-						difference,
+					changes: changes.map((one) => ({
+						path: nameOfChange(one, short),
+						...didTo(one),
+						difference: one.difference,
 					})),
 				}
 			: {
@@ -603,9 +718,11 @@ function filesOf(
 				: {
 						name: "Limits",
 						value:
-							under === "project"
-								? `${quoted(under)} lets the agent change files in the project folder only.`
-								: `${quoted(under)} changes no file without your answer.`,
+							under === undefined
+								? "Studio was not told which ones this session has."
+								: under === "project"
+									? `${quoted(under)} lets the agent change files in the project folder only.`
+									: `${quoted(under)} changes no file without your answer.`,
 					},
 			...(wide
 				? [
@@ -618,7 +735,8 @@ function filesOf(
 		],
 		does: {
 			once: wide
-				? `Makes ${n === 1 ? "this change" : "these changes"}. The agent may then write in ${wide} without asking.`
+				? // The folder has its line above: a long one would push the end of this out of its two rows.
+					`Makes ${these}. The agent may then write anywhere in that folder without asking.`
 				: `Makes ${n === 1 ? "this change" : `these ${n || ""} changes`.replace("  ", " ")} and no other.`,
 		},
 		holds: {
@@ -638,32 +756,62 @@ function filesOf(
 					? "Deleting can only be allowed once"
 					: "This can only be allowed once",
 		},
-		covers: {
-			what: `any later change to ${count(n, "this file", "files").replace(/^\d/, "these $&")}`,
-		},
-		rest: FOR_THIS_CHANGE,
+		// Nobody can tell what "for this session" would hold beside a folder that is open from then on.
+		covers: wide
+			? undefined
+			: {
+					what: `any later change to ${count(n, "this file", "files").replace(/^\d/, "these $&")}`,
+				},
+		rest: wide
+			? [
+					`“Allow once”: ${these}, and from then on any in that folder, without asking.`,
+				]
+			: FOR_THIS_CHANGE,
 	};
+}
+/** What it does to a file that is no change of what stands in it, and whose lines all come or all go. */
+function didTo({ kind, to }: Changed) {
+	switch (kind) {
+		case "add":
+			return { did: "new file", whole: "added" } as const;
+		case "delete":
+			return { did: "deleted", whole: "removed" } as const;
+		case "update":
+		case undefined:
+			return { did: to ? "moved" : undefined };
+		default:
+			return { did: `“${kind}”, which Studio does not know` };
+	}
 }
 
 const USE_THE_NETWORK = "Use the network";
 
 /** What Codex can ask for, in words, and anything else as it stands: nothing that is asked for is left out. */
 const WRITE = "Write anywhere in ";
+const READ = "Read ";
+/** Also one that is asked for in a form that the window does not know. */
+const isOfNetwork = (one: string) =>
+	one === USE_THE_NETWORK || /^network\b/.test(one);
+/** A folder or a file in words. A name that could pass for words of Studio's, or for two names, stands in quotes. */
+const placeOf = (path: string, short: (path: string) => string) => {
+	const name = short(path);
+	const own = /[\p{Cc}\p{Zl}\p{Zp}"]|[,;] | in |^\s|\s$/u.test(name)
+		? JSON.stringify(name)
+		: name;
+	// One in the project's folder says that: "out" by itself reads as a word.
+	return name === ""
+		? "the project folder"
+		: name === path
+			? own
+			: `${own}, in the project folder`;
+};
 function permissionsIn(
 	asked: unknown,
 	short: (path: string) => string,
 	at: readonly string[] = [],
 ): string[] {
 	const here = at.join(".");
-	/** One in the project's folder says that: "out" by itself reads as a word. */
-	const place = (path: string) => {
-		const name = short(path);
-		return name === ""
-			? "the project folder"
-			: name === path
-				? path
-				: `${name}, in the project folder`;
-	};
+	const place = (path: string) => placeOf(path, short);
 	if (asked === null || asked === undefined || asked === false) return [];
 	if (here === "network.enabled") return [USE_THE_NETWORK];
 	if (Array.isArray(asked))
@@ -671,7 +819,7 @@ function permissionsIn(
 			typeof one === "string" && here === "fileSystem.write"
 				? `${WRITE}${place(one)}`
 				: typeof one === "string" && here === "fileSystem.read"
-					? `Read ${place(one)}`
+					? `${READ}${place(one)}`
 					: `${here}: ${textOf(one)}`,
 		);
 	if (typeof asked === "object")
@@ -690,39 +838,6 @@ export const shortIn = (folder: string) => (path: string) => {
 		? path.slice(folder.length + 1)
 		: path;
 };
-
-/** Anything as text, without what is empty in it. */
-export function textOf(value: unknown): string {
-	if (value === null || value === undefined) return "";
-	if (typeof value === "string") return value;
-	return JSON.stringify(value, null, 2);
-}
-
-/**
- * What a tool is given, a line for each: "collection: Riboswitches". It is read faster than code and says no less: a value that
- * could pass for a line of its own, or for another kind of value, stays as code has it.
- */
-export function linesOf(value: unknown, before = ""): string {
-	if (typeof value !== "object" || value === null)
-		return typeof value === "string" ? plainly(value) : (textOf(value) ?? "");
-	const list = Array.isArray(value);
-	return Object.entries(value)
-		.map(([name, one]) => {
-			const key = `${before}${list ? "-" : `${plainly(name)}:`}`;
-			if (typeof one !== "object" || one === null)
-				return `${key} ${one === null ? "null" : linesOf(one)}`;
-			if (Object.keys(one).length === 0) return `${key} ${JSON.stringify(one)}`;
-			return `${key}\n${linesOf(one, `${before}  `)}`;
-		})
-		.join("\n");
-}
-/** Words as they are, and in quotes what is no plain word: with a line's end, a space at an end, a quote, or a number in letters. */
-const plainly = (text: string) =>
-	/[\p{Cc}\u2028\u2029]|^\s|\s$|^["-]|: |^(?:true|false|null|-?\d+(?:\.\d+)?)?$/u.test(
-		text,
-	)
-		? JSON.stringify(text)
-		: text;
 
 /** What a request says beside its title: nothing of what it leaves open, nor of Studio's own count. */
 function told(says: unknown) {

@@ -29,6 +29,7 @@ const answers = (page: Page) =>
 const FOUR = ["Allow once", "Allow for this session", "Deny…", "Deny and stop"];
 const TAKES: Record<Kind, readonly string[]> = {
 	files: FOUR,
+	folder: FOUR.filter((_, i) => i !== 1),
 	rerun: FOUR,
 	part: FOUR,
 	input: FOUR.filter((_, i) => i !== 1),
@@ -41,6 +42,7 @@ const TAKES: Record<Kind, readonly string[]> = {
 /** What the answers that allow let happen, under their names. */
 const HOLDS: Record<Kind, readonly string[]> = {
 	files: ["these 2 changes", "any later change"],
+	folder: ["and any in that folder"],
 	rerun: ["without limits", "each time without limits"],
 	part: ["without limits", "each time without limits"],
 	input: [],
@@ -65,9 +67,13 @@ for (const kind of Object.keys(KINDS) as Kind[])
 			for (const [i, name] of TAKES[kind].entries())
 				await expect(answers(page).nth(i)).toHaveAccessibleName(name);
 			await expect(slot(page, "answer-holds")).toHaveText([...HOLDS[kind]]);
-			// One row each: the two that allow stay as high as each other whatever is asked.
+			// One row each, where there is height for them; and no answer is higher than another.
 			for (const words of await slot(page, "answer-holds").all())
-				expect((await words.boundingBox())?.height).toBeLessThan(17);
+				expect((await words.boundingBox())?.height ?? 0).toBeLessThan(17);
+			const heights = await answers(page).evaluateAll((all) =>
+				all.map((el) => el.getBoundingClientRect().height),
+			);
+			expect(new Set(heights).size).toBe(1);
 			for (const button of await answers(page).all())
 				await expect(button).toBeInViewport({ ratio: 1 });
 			// No word on a button or under the answers is cut.
@@ -125,7 +131,14 @@ test("files: how many lines come and go is told in words", async ({ page }) => {
 	await open(page, "files");
 	const change = card(page).getByRole("group", { name: "Change" });
 	await expect(change).toContainText("families.csv 2 lines added, 1 removed");
-	await expect(change).toContainText("README.md new file · 3 lines added");
+	// A new file comes as what stands in it: the lines of a list are none that go.
+	await expect(change).toContainText("README.md new file · 4 lines added");
+	await expect(
+		change.locator("[data-sign]", { hasText: "One record was" }),
+	).toHaveText("+- One record was in the wrong family.");
+	await expect(
+		change.locator("[data-sign='-']", { hasText: "One record was" }),
+	).toHaveCount(0);
 	await live(page);
 	await answers(page).first().click();
 	// The row of the turn names the change and does not call it a command.
@@ -134,7 +147,7 @@ test("files: how many lines come and go is told in words", async ({ page }) => {
 	);
 	const record = slot(page, "answer-record");
 	await record.getByRole("button").click();
-	await expect(record.locator("[data-sign]")).toHaveCount(7);
+	await expect(record.locator("[data-sign]")).toHaveCount(8);
 });
 
 test("a tool that is used is not said to run", async ({ page }) => {
@@ -254,6 +267,77 @@ test("question: whoever stops the turn for it goes on in the message field, whic
 	await page.keyboard.type("The longer one.");
 	await page.keyboard.press("Enter");
 	await expect(field).not.toHaveAttribute("placeholder", /your answer/);
+});
+
+test("question: an Enter too many on its button does not send what stands in the message box", async ({
+	page,
+}) => {
+	await open(page, "question");
+	await live(page);
+	const draft = "half a thought that is not";
+	await message(page).fill(draft);
+	const before = await slot(page, "person-message").count();
+	await answers(page).last().focus();
+	await page.keyboard.press("Enter");
+	await expect(message(page)).toBeFocused();
+	for (let n = 0; n < 3; n++) {
+		await page.keyboard.press("Enter");
+		await page.waitForTimeout(120);
+	}
+	await expect(message(page)).toHaveValue(draft);
+	await expect(slot(page, "person-message")).toHaveCount(before);
+	// Whoever goes on writing sends at once.
+	await page.keyboard.type(" yet");
+	await page.keyboard.press("Enter");
+	await expect(slot(page, "person-message")).toHaveCount(before + 1);
+	await expect(slot(page, "person-message").last()).toContainText(
+		`${draft} yet`,
+	);
+});
+
+test("question: an Enter right after something was written sends it, however it was written", async ({
+	page,
+}) => {
+	await open(page, "question");
+	await live(page);
+	await answers(page).last().click();
+	await expect(message(page)).toBeFocused();
+	// No key is pressed for this.
+	await page.keyboard.insertText("RNA-118.");
+	await page.keyboard.press("Enter");
+	await expect(slot(page, "person-message").last()).toContainText("RNA-118.");
+});
+
+test("question: the Stop of the turn leaves the same place to answer it", async ({
+	page,
+}) => {
+	await open(page, "question");
+	await live(page);
+	await region(page, "agent")
+		.getByRole("button", { name: "Stop" })
+		.last()
+		.click();
+	await expect(card(page)).toHaveCount(0);
+	await expect(message(page)).toHaveAttribute(
+		"placeholder",
+		"Write your answer to the question…",
+	);
+});
+
+test("folder: what a change opens for writing is told before, and stays in the permissions", async ({
+	page,
+}) => {
+	await open(page, "folder");
+	await live(page);
+	await expect(slot(page, "under-the-answers")).toHaveText(
+		"“Allow once”: this change, and from then on any in that folder, without asking.",
+	);
+	await answers(page).first().click();
+	await page.locator("[data-slot=preset]").click();
+	await page.getByRole("menuitem", { name: /1 exception$/ }).click();
+	await expect(page.locator("[data-slot=until-closed]")).toContainText(
+		"Write anywhere in /data/shared",
+	);
 });
 
 const message = (page: Page) =>

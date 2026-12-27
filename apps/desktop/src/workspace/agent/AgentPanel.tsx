@@ -39,7 +39,14 @@ import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
 import { useShell } from "../context";
 import { boundByEditor, focusKindOf, reachesStudio } from "../keys";
 import { MODAL } from "../Shell";
-import { approvedAs, cardOf, exceptionsOf, grantedIn, wordsOf } from "./card";
+import {
+	approvedAs,
+	cardOf,
+	exceptionsOf,
+	grantedIn,
+	openedIn,
+	wordsOf,
+} from "./card";
 import type { AgentSession, Part, Turn, Words } from "./session";
 import { summaryOf } from "./summary";
 import {
@@ -195,6 +202,7 @@ const inForceIn = (session: AgentSession) =>
 				({ ended, mark }) => !ended && (!mark || session.chosen.limits),
 			),
 			grantedNow(session),
+			openedIn(session.turns, session),
 		),
 	);
 
@@ -205,6 +213,8 @@ function inSight(row: HTMLElement) {
 	return !turns || (bottom > turns.top + 1 && top < turns.bottom - 1);
 }
 
+/** So soon after focus has moved a key was meant for what had it before, in ms. */
+const LATE = 600;
 /** Focus on what the last act led to, once it is drawn: the next request's heading, or the line that records the answer. */
 function useGoOn(
 	session: AgentSession,
@@ -216,18 +226,35 @@ function useGoOn(
 	const gave = useRef<Element | null>(null);
 	/** Whether the last thing the person did here was with a key. `:focus-visible` does not tell: what was pressed has gone. */
 	const byKey = useRef(false);
+	/** When Studio put focus in the message box, until the person does something there. */
+	const gaveField = useRef<number>(undefined);
 	useEffect(() => {
 		const on = panel.current;
 		const press = () => {
 			gave.current = null;
 			byKey.current = false;
 		};
-		const key = () => {
+		const key = (event: KeyboardEvent) => {
 			byKey.current = true;
+			const since = event.timeStamp - (gaveField.current ?? -LATE);
+			// An Enter for what stood there before, pressed twice or held: it does not send what waits to be written on.
+			if (
+				event.key === "Enter" &&
+				(since < LATE || (event.repeat && gaveField.current !== undefined))
+			) {
+				gaveField.current = event.timeStamp;
+				event.preventDefault();
+			} else gaveField.current = undefined;
 		};
 		on?.addEventListener("pointerdown", press, true);
 		on?.addEventListener("keydown", key, true);
+		// What is dictated, or pasted from a menu, is written without a key.
+		const write = () => {
+			gaveField.current = undefined;
+		};
+		on?.addEventListener("input", write, true);
 		return () => {
+			on?.removeEventListener("input", write, true);
 			on?.removeEventListener("pointerdown", press, true);
 			on?.removeEventListener("keydown", key, true);
 		};
@@ -250,6 +277,7 @@ function useGoOn(
 			// Whoever stops a turn has something to say next, and a reason that they wrote stands there already.
 			if (last && isStoppedBy(last)) {
 				field.current?.focus();
+				gaveField.current = performance.now();
 				// What became of the turn stands at its end.
 				if (byKey.current) toTheEnd();
 				return;
@@ -278,7 +306,8 @@ const toAnswer = ({ requests, at, last, onItsWay }: AgentSession) => {
 	return (
 		last !== undefined &&
 		record?.kind === "record" &&
-		record.became === "denied" &&
+		// Ended with the question's own button, or with the Stop of the turn.
+		(record.became === "denied" || record.became === "cancelled") &&
 		record.of.about?.kind === "question" &&
 		isStoppedBy(last)
 	);
@@ -599,6 +628,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 										limitsOf(session.chosen.limits).label,
 								},
 								untilTurnEnds: grantedNow(session),
+								untilClosed: openedIn(session.turns, session),
 								approved: session.approvals.map((one) => ({
 									...one,
 									...approvedAs(one, session),

@@ -99,6 +99,8 @@ export type FileChange = {
 	path: string;
 	/** What it does to the file, where that is no change of what stands in it: "new file". */
 	did?: string;
+	/** The file is new, or goes: `difference` is all that stands in it, and no sign in it is one of a difference. */
+	whole?: "added" | "removed";
 	/** Left out where the runtime did not tell it: the card says so. */
 	difference?: string;
 };
@@ -444,7 +446,11 @@ function Card({
 		"";
 	const untold =
 		changes?.filter(({ difference }) => difference === undefined).length ?? 0;
-	const hidden = hiddenIn(asked);
+	// Of a fact too: what a command is typed into can be another one than it seems.
+	const hidden = facts.reduce(
+		(n, { value }) => n + hiddenIn(value),
+		hiddenIn(asked, prose),
+	);
 	const signs = signsOfRequest({
 		subject,
 		subjectName,
@@ -1098,11 +1104,25 @@ const FULL_WIDTH = "-mx-3 pr-3 pl-[calc(var(--in)+12px)]";
  * ground of its own, and the sign before it says the same: the ground is never all there is.
  */
 export function Differences({ changes }: { changes: readonly FileChange[] }) {
-	return changes.map(({ path, did, difference }, nth) => {
-		const lines = difference?.replace(/\n$/, "").split("\n") ?? [];
-		const count = (sign: string) =>
-			lines.filter((line) => line.startsWith(sign)).length;
+	return changes.map(({ path, did, whole, difference }, nth) => {
+		const all = difference?.replace(/\r?\n$/, "").split("\n") ?? [];
+		/** Each with its sign: the file's own words are never read as one, nor as Studio's line on where they stand. */
+		const lines = whole
+			? difference === ""
+				? []
+				: all.map((line) => {
+						const sign = whole === "added" ? "+" : "-";
+						return { sign, text: `${sign}${line}` };
+					})
+			: all.map((line) => ({
+					sign: /^(?:[+-]|@@)/.exec(line)?.[0],
+					text: whereOf(line),
+				}));
+		const count = (of: string) =>
+			lines.filter(({ sign }) => sign === of).length;
 		const [comes, goes] = [count("+"), count("-")];
+		const kind =
+			did && whole && difference === "" ? `${did}, nothing in it` : did;
 		return (
 			<Fragment
 				// biome-ignore lint/suspicious/noArrayIndexKey: what a request would change never changes
@@ -1116,31 +1136,31 @@ export function Differences({ changes }: { changes: readonly FileChange[] }) {
 					<span className="me-1.5">
 						<AgentText>{path}</AgentText>
 					</span>
-					{(did || comes + goes > 0) && (
+					{(kind || comes + goes > 0) && (
 						<>
 							{" "}
 							{/* It comes under the path whole, and with no sign of its own left at the end of that. */}
 							<span className="inline-block font-normal font-sans text-quiet text-xs">
-								{[did, comes + goes > 0 && inLines(comes, goes)]
+								{[kind, comes + goes > 0 && inLines(comes, goes)]
 									.filter(Boolean)
 									.join(" · ")}
 							</span>
 						</>
 					)}
 				</span>
-				{lines.map((line, at) => (
+				{lines.map(({ sign, text }, at) => (
 					<span
 						// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a difference never change
 						key={at}
-						data-sign={/^(?:[+-]|@@)/.exec(line)?.[0]}
-						style={hang(line.replace(/^[+-]/, " "))}
+						data-sign={sign}
+						style={hang(text.replace(/^[+-]/, " "))}
 						className={cn(
 							HANGS,
 							FULL_WIDTH,
 							"min-h-[1lh] data-[sign=@@]:text-quiet data-[sign=+]:bg-added data-[sign=-]:bg-removed",
 						)}
 					>
-						<AgentText>{whereOf(line)}</AgentText>
+						<AgentText>{text}</AgentText>
 					</span>
 				))}
 			</Fragment>

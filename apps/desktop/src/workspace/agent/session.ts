@@ -34,8 +34,8 @@ export type Ask = {
 };
 export type Request = Ask & {
 	id: string;
-	/** The limits that the session had when it was asked: the card and its record name them. */
-	under: LimitsId;
+	/** The limits that the session had when it was asked: the card and its record name them. Left out where nobody told them. */
+	under?: LimitsId;
 	after?: "next" | "again";
 	/** What happened to an answer that was given before: the person's own denial, or an approval that could not answer. */
 	earlier?: string;
@@ -111,7 +111,7 @@ export type Approval = {
 	/** As its request had them: they say what it covers. */
 	about?: About;
 	own?: number;
-	under: LimitsId;
+	under?: LimitsId;
 	when: string;
 	since?: LimitsId;
 };
@@ -133,8 +133,8 @@ export type Turn = {
 	/** What it does now, while it runs; and the command, if it is one that runs. */
 	action?: string;
 	now?: Row;
-	/** The limits that it has. */
-	limits: LimitsId;
+	/** The limits that it has. Left out where nobody told them. */
+	limits?: LimitsId;
 	/** When the state began, for a turn that the person started; one that was there from the start has a clock that stands. */
 	since?: number;
 	clock?: string;
@@ -150,6 +150,8 @@ export type Turn = {
 	/** In seconds, once it has ended and where they are known: how long it worked, and how long it waited for the person. */
 	worked?: number;
 	waited?: number;
+	/** The addresses that it reached with an approval for the session: no record tells of these. */
+	reached?: readonly string[];
 	/** What the person did after it had ended. */
 	after?: Part[];
 };

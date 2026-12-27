@@ -9,15 +9,20 @@ import type {
 	PermissionsDetail,
 	ToolDetail,
 	UserInputDetail,
+	WorkspaceDetail,
 } from "@/agent-bridge/types";
+import { inOneParagraph } from "@/design-system/components";
 import type { FollowedRequest, FollowedTurn, Item, ItemOf } from "./follow";
+import { linesOf, textOf } from "./plain";
 
 export type Changed = {
-	path: string;
+	/** Left out where the runtime named no file: a change that nobody can place is a change all the same. */
+	path?: string;
 	/** "add", "delete" or "update", as the runtime says it. */
 	kind?: string;
 	/** Where it moves the file. */
 	to?: string;
+	/** Of a file that is new, or that goes, all that stands in it; of any other a difference with a sign before each line. */
 	difference?: string;
 };
 export type About =
@@ -28,8 +33,13 @@ export type About =
 			command?: string;
 			/** The folder it runs in. */
 			folder?: string;
-			/** The host that it wants to reach. */
+			/** The host that it wants to reach, and over what: "socks5". */
 			host?: string;
+			protocol?: string;
+			/** What it wants beside that, as the runtime has it: more access than the turn has. */
+			wants?: unknown;
+			/** Where it runs, if that is not this computer as it is. */
+			environment?: string;
 			/** The command that runs already, of which this is a part, or that gets this as its input. */
 			within?: string;
 			/** The last lines that it printed before it was to get this input. */
@@ -42,9 +52,22 @@ export type About =
 			folder?: string;
 	  }
 	| { kind: "permissions"; asked: unknown }
-	| { kind: "tool"; tool: string; server?: string; input?: unknown }
+	| {
+			kind: "tool";
+			/** Left out where the runtime did not name it: then `says` is what the question said of it. */
+			tool?: string;
+			server?: string;
+			input?: unknown;
+			says?: string;
+	  }
 	/** Something that has to be written or chosen, and that no yes can answer: what is asked, and an address that it names. */
-	| { kind: "question"; asks: readonly string[] }
+	| {
+			kind: "question";
+			/** Each with its choices, a line for each. */
+			asks: readonly string[];
+			/** One of the answers should be known to nobody else. */
+			secret?: boolean;
+	  }
 	/** Studio's own question, before one of its tools changes something of the person's. */
 	| {
 			kind: "workspace";
@@ -119,9 +142,12 @@ export function aboutOf(
 			return {
 				kind: "command",
 				how,
-				command: detail.command ?? ran?.start?.command ?? undefined,
+				command: detail.command || ran?.start?.command || undefined,
 				folder: detail.cwd ?? ran?.start?.cwd ?? undefined,
-				host: detail.network?.host,
+				host: detail.network?.host || undefined,
+				protocol: detail.network?.protocol || undefined,
+				wants: detail.permissions ?? undefined,
+				environment: detail.environment || undefined,
 				within: into?.start?.command || undefined,
 				said: (how === "input" && into && lastOf(into.output)) || undefined,
 			};
@@ -149,55 +175,119 @@ export function aboutOf(
 		case "mcp-elicitation": {
 			const { tool, server, meta, message, url } =
 				asked.detail as McpElicitationDetail;
-			// Whether a tool may be used, asked in the form of a form: a yes answers it. Any other form has to be filled in.
-			return tool
+			const { requested_schema: form } = asked.detail as McpElicitationDetail;
+			const { codex_approval_kind: approves, tool_params: input } = {
+				...(meta as {
+					codex_approval_kind?: unknown;
+					tool_params?: unknown;
+				} | null),
+			};
+			// Whether a tool may be used, asked in the form of a form: a yes answers it, also where nobody could tell which tool.
+			// Any other form has to be filled in.
+			return tool || approves === "mcp_tool_call"
 				? {
 						kind: "tool",
-						tool,
-						server: server ?? undefined,
-						input: (meta as { tool_params?: unknown } | null)?.tool_params,
+						tool: tool || undefined,
+						server: server || undefined,
+						input,
+						says: (!tool && message) || undefined,
 					}
 				: {
 						kind: "question",
-						asks: [message, url].flatMap((one) => one ?? []),
+						asks: [message, url, ...fieldsOf(form)].flatMap((one) => one || []),
 					};
 		}
-		case "workspace":
-			return { kind: "workspace", facts: [] };
-		case "user-input":
+		case "workspace": {
+			const { command, targets } = asked.detail as WorkspaceDetail;
+			return {
+				kind: "workspace",
+				facts: [
+					{ name: "Command", value: linesOf(command) },
+					{ name: "Changes", value: linesOf(targets) },
+				].filter(({ value }) => value),
+			};
+		}
+		case "user-input": {
+			const questions = (asked.detail as UserInputDetail).questions ?? [];
 			return {
 				kind: "question",
-				asks: ((asked.detail as UserInputDetail).questions ?? []).flatMap(
-					(one) => (one as { question?: string } | null)?.question ?? [],
-				),
+				asks: questions.map(questionOf),
+				secret:
+					questions.some(
+						(one) => (one as { isSecret?: unknown } | null)?.isSecret === true,
+					) || undefined,
 			};
+		}
 		default:
 			// One of a later bridge: its kind is none of these.
 			return { kind: "other", says: request.asked.detail };
 	}
 }
 
+/** A question with its choices, a line for each. One that reads otherwise stands as it came: nothing that is asked is left out. */
+function questionOf(one: unknown): string {
+	const { question, header, options } = {
+		...(one as {
+			question?: unknown;
+			header?: unknown;
+			options?: unknown;
+		} | null),
+	};
+	const asked = question || header;
+	if (typeof asked !== "string") return linesOf(one);
+	return [asked, ...(Array.isArray(options) ? options : []).map(choice)].join(
+		"\n",
+	);
+}
+const choice = (one: unknown) => {
+	const { label, description } = {
+		...(one as { label?: unknown; description?: unknown } | null),
+	};
+	const words = [label, description].filter(Boolean).map(textOf);
+	return `• ${inOneParagraph(words.length > 0 ? words.join(": ") : textOf(one))}`;
+};
+/** What a form asks for: the name of each field, and what it says of itself. */
+function fieldsOf(form: unknown): string[] {
+	const { properties } = { ...(form as { properties?: unknown } | null) };
+	if (typeof properties !== "object" || properties === null) return [];
+	const fields = Object.entries(properties).map(([name, field]) => {
+		const { title, description, enum: values } = { ...field };
+		return choice({
+			label: title || name,
+			description: [
+				description,
+				Array.isArray(values) && `one of ${values.map(textOf).join(", ")}`,
+			]
+				.filter(Boolean)
+				.map(textOf)
+				.join(", "),
+		});
+	});
+	return fields.length > 0 ? [`It asks for:\n${fields.join("\n")}`] : [];
+}
+
+/** Codex tells where it moves a file, and writes the same under the difference. */
+const withoutMove = (diff: string, to?: string | null) => {
+	const end = `\n\nMoved to: ${to}`;
+	return to && diff.endsWith(end) ? diff.slice(0, -end.length) : diff;
+};
 /** The changes with the difference of each, which a request leaves out. */
 export const changesOf = (
 	asked: readonly FileChange[],
 	known: readonly FileChange[] = [],
 ): Changed[] =>
-	asked.flatMap(({ path, kind, move_to, diff }) =>
-		path
-			? [
-					{
-						path,
-						kind: kind ?? undefined,
-						to: move_to ?? undefined,
-						difference:
-							diff ??
-							known.find((one) => one.path === path && one.kind === kind)
-								?.diff ??
-							undefined,
-					},
-				]
-			: [],
-	);
+	asked.map(({ path, kind, move_to, diff }) => {
+		const difference =
+			diff ??
+			known.find((one) => path && one.path === path && one.kind === kind)?.diff;
+		return {
+			path: path || undefined,
+			kind: kind ?? undefined,
+			to: move_to || undefined,
+			difference:
+				difference == null ? undefined : withoutMove(difference, move_to),
+		};
+	});
 
 /**
  * How many of the signs of a hidden part in the text at `path` the agent wrote itself: none where the bridge counted and found none
@@ -216,6 +306,19 @@ export const signsAt = (
 export const reasonOf = ({ detail }: FollowedRequest["asked"]) =>
 	(detail as { reason?: string | null }).reason ?? undefined;
 
+const NO_TOOL = "a tool that was not named";
+/** What a change is to be known by: the path, and where the file goes. */
+export const nameOfChange = (
+	{ path, to }: Changed,
+	short: (path: string) => string,
+) =>
+	[
+		path === undefined ? "a file that was not named" : short(path),
+		to && short(to),
+	]
+		.filter(Boolean)
+		.join(" → ");
+
 /** How it is named in one line, where its field has it: what is asked for, and never what Studio makes of it. */
 export function subjectOf(
 	about: About,
@@ -227,14 +330,10 @@ export function subjectOf(
 			return about.command ?? title;
 		case "files":
 			return about.changes.length > 0
-				? about.changes
-						.map(({ path, to }) =>
-							to ? `${short(path)} → ${short(to)}` : short(path),
-						)
-						.join("\n")
+				? about.changes.map((one) => nameOfChange(one, short)).join("\n")
 				: title;
 		case "tool":
-			return about.server ? `${about.server}: ${about.tool}` : about.tool;
+			return [about.server, about.tool ?? NO_TOOL].filter(Boolean).join(": ");
 		case "question":
 			return about.asks.join("\n") || title;
 		default:

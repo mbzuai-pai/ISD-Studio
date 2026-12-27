@@ -13,6 +13,7 @@ import {
 	actOf,
 	callsOf,
 	changesOf,
+	nameOfChange,
 	reasonOf,
 	signsAt,
 	subjectOf,
@@ -278,6 +279,16 @@ function turnOf(
 	if (rows.length > 0) parts.push(groupOf(rows));
 
 	const { worked, waited } = timesOf(turn, requests);
+	const reached = requests.flatMap((one) => {
+		const about = aboutOf(one, turn);
+		return one.answered?.source === "session-approval" &&
+			one.over &&
+			arrived(one.over) &&
+			about.kind === "command" &&
+			about.how === "connection"
+			? [about.host ?? about.command ?? one.asked.title]
+			: [];
+	});
 	const began = Math.max(
 		...(waits.length > 0
 			? [Math.min(...waits.map(({ at }) => Date.parse(at)))]
@@ -315,6 +326,7 @@ function turnOf(
 			worked,
 			waited,
 		}),
+		...(reached.length > 0 && { reached }),
 		...(after.length > 0 && { after: once(after) }),
 	};
 }
@@ -391,13 +403,12 @@ function becauseOf(turn: FollowedTurn, { requests, returned }: Followed) {
 	}
 }
 
-/** The limits that a turn has, or the session where it is about no turn. Where they are not known it is not said that there are any. */
+/** The limits that a turn has, or the session where it is about no turn. Nothing where they are not known: that is not "No limits". */
 const limitsIn = (
 	turn: FollowedTurn | undefined,
 	{ applied }: Followed,
-): LimitsId =>
-	LIMITS.find(({ id }) => id === (turn?.runs.preset ?? applied.preset))?.id ??
-	"full";
+): LimitsId | undefined =>
+	LIMITS.find(({ id }) => id === (turn?.runs.preset ?? applied.preset))?.id;
 
 /** The record of an answer, or of the end of a request without one. None while it waits, or where an approval for the session answered. */
 function answerOf(
@@ -609,7 +620,7 @@ function rowOf(
 		by,
 	}: {
 		turn: FollowedTurn;
-		limits: LimitsId;
+		limits: LimitsId | undefined;
 		place: Place;
 		requests: readonly FollowedRequest[];
 		/** The request that let it happen (`giverOf`). */
@@ -646,7 +657,8 @@ function rowOf(
 		...(!by &&
 			!unclear &&
 			state !== "denied" &&
-			!wider && { preset: limitsOf(limits).label }),
+			!wider &&
+			limits && { preset: limitsOf(limits).label }),
 	};
 	const began = (answer ? answer.at : by?.over?.at) ?? item.at;
 	const notes = (...some: (string | false | undefined)[]) =>
@@ -778,7 +790,7 @@ function stateIn(
 
 const didOf = (changes: readonly FileChange[], place: Place) =>
 	changesOf(changes).map(({ path, kind, to }) => ({
-		path: short(place)(to ?? path),
+		path: nameOfChange({ path: to ?? path }, short(place)),
 		did: to
 			? ("Moved" as const)
 			: kind === "add"
@@ -792,9 +804,7 @@ const didOf = (changes: readonly FileChange[], place: Place) =>
 const FILES = "Files";
 const filesOf = (changes: readonly FileChange[], place: Place) =>
 	changesOf(changes)
-		.map(({ path, to }) =>
-			to ? `${short(place)(path)} → ${short(place)(to)}` : short(place)(path),
-		)
+		.map((one) => nameOfChange(one, short(place)))
 		.join("\n") || FILES;
 
 /** What a tool gave back, as text: a text by itself, the texts of an MCP result, or else all of it. */
@@ -904,9 +914,14 @@ function noteOf(
 	}
 	if (item.kind !== "notice") return [];
 	const { code, message, session_approval_id, approval_id } = item.data;
+	const limits = limitsIn(turn, session);
 	switch (code) {
 		case "approval-suspended":
-			return note(approvalsEnded(limitsOf(limitsIn(turn, session)).label).line);
+			return note(
+				approvalsEnded(
+					limits ? limitsOf(limits).label : "limits that Studio does not know",
+				).line,
+			);
 		case "approval-revoked": {
 			// One that a refusal ended is told at that answer.
 			if (approval_id) return [];
