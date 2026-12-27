@@ -67,9 +67,9 @@ export function firstLine(command: string) {
 	return rest.length > 0 ? `${begun(first)} …` : first;
 }
 
-/** How many characters of it are not seen, each of which `AgentText` draws in a frame. */
-export const hiddenIn = (text: string) =>
-	pieces(text).filter((piece) => piece.hidden).length;
+/** How many characters of it are not seen, each of which `AgentText` draws in a frame: `prose` as there. */
+export const hiddenIn = (text: string, prose = false) =>
+	pieces(text, prose).filter((piece) => piece.hidden).length;
 
 /** Whether the sign of a hidden part is in it, which `AgentText` draws in a frame. */
 export const mayHideAPart = (text: string) => text.includes(SIGN);

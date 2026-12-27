@@ -51,6 +51,8 @@ const WAYS = [
 ] as const;
 /** So near to the end counts as the end. */
 const AT_END = 24;
+/** What is brought into sight stands this far from the edges of the turns, where they fade. */
+const CLEAR = 22;
 /** Three lines of what the agent says, with the room above and below them. */
 const FEW_LINES = 100;
 /** A group of the agent's actions, and what a person can be reading: the first of these in view keeps its place. */
@@ -126,6 +128,11 @@ export type ConversationProps = {
 	children: ReactNode;
 	/** How many things there are to read. What is added while the person reads further up is counted on "Latest". */
 	count: number;
+	/**
+	 * How often the person did something that stands at the end of the turns: a message that a turn answers at once, or an answer that
+	 * they gave while they read further up. With each the turns go to their end.
+	 */
+	sent?: number;
 	/** The request that waits: a `RequestCard`. */
 	request?: ReactNode;
 	/** What has to be read before the first message: a `FirstMessageNotice`. */
@@ -140,6 +147,7 @@ export type ConversationProps = {
 export function Conversation({
 	children,
 	count,
+	sent = 0,
 	request,
 	notice,
 	composer,
@@ -174,6 +182,8 @@ export function Conversation({
 		within: Element | null;
 		scrolled: number;
 	}>(null);
+	/** How high the turns were when they last came to rest. */
+	const room = useRef(0);
 	/** Where the panel itself scrolled to: its own scrolling is not the person's, and says nothing about what they read. */
 	const own = useRef<number | null>(null);
 	/** Where the end was when the turns last stood at it or were scrolled. */
@@ -248,11 +258,35 @@ export function Conversation({
 		was.top -= by;
 		was.scrolled = el.scrollTop;
 	}, [scroller, newest]);
+	/** What has the person's focus and was in sight stays in sight where a request takes room from the turns. */
+	const holdInSight = useCallback(() => {
+		const el = scroller();
+		if (!el) return;
+		const had = room.current;
+		room.current = el.clientHeight;
+		const focus = document.activeElement;
+		if (!held.current || !focus || !turns.current?.contains(focus)) return;
+		// An opened record is read as a whole, from its beginning.
+		const at = focus.closest("[data-slot=answer-record]") ?? focus;
+		if (el.clientHeight === 0 || el.clientHeight >= had) return;
+		const edge = el.getBoundingClientRect().top;
+		const { top, bottom } = at.getBoundingClientRect();
+		if (bottom <= edge || top >= edge + had) return;
+		const under = bottom + CLEAR - (edge + el.clientHeight);
+		if (under <= 0) return;
+		// Its beginning comes before its end.
+		el.scrollTop += Math.max(0, Math.min(under, top - CLEAR - edge));
+		own.current = el.scrollTop;
+		keep();
+	}, [scroller, keep]);
 	/** After something changed its height: go on with the newest, or keep what is being read where it is. */
 	const settle = useCallback(() => {
 		const el = scroller();
 		if (!el) return;
-		if (following.current) return follow();
+		if (following.current) {
+			room.current = el.clientHeight;
+			return follow();
+		}
 		if (!kept.current) return;
 		const { el: row, top, group } = kept.current;
 		const at = (what: Element) =>
@@ -284,7 +318,8 @@ export function Conversation({
 			kept.current.within = el;
 			kept.current.scrolled = el.scrollTop;
 		}
-	}, [scroller, follow, keep]);
+		holdInSight();
+	}, [scroller, follow, keep, holdInSight]);
 
 	/** Try each way in its order, and stay with the first that fits. */
 	const fit = useCallback(() => {
@@ -448,6 +483,12 @@ export function Conversation({
 		}
 		if (!following.current) keep();
 	};
+	const press = () => {
+		pressed.current = true;
+		window.setTimeout(() => {
+			pressed.current = false;
+		});
+	};
 	const onFocus = (event: FocusEvent) => {
 		if (event.target === turns.current || !(movedByKey() || pressed.current))
 			return;
@@ -463,6 +504,8 @@ export function Conversation({
 		if (turns.current?.contains(to) || latestButton.current?.contains(to))
 			return;
 		held.current = false;
+		// Whoever has gone from a line at the end is at the end, also where the panel itself has scrolled there.
+		own.current = null;
 		onScroll();
 		setAway(!atEnd() && !isLow());
 	};
@@ -482,6 +525,16 @@ export function Conversation({
 		end.current = null;
 		setBehind(null);
 	};
+	const wentOut = useRef(sent);
+	useLayoutEffect(() => {
+		if (wentOut.current === sent) return;
+		wentOut.current = sent;
+		held.current = false;
+		following.current = true;
+		end.current = null;
+		setBehind(null);
+		follow();
+	}, [sent, follow]);
 	const added = behind ? count - behind.since : 0;
 	/** The button is there while the end is out of sight. It is not taken from under the person: it goes when focus has left it. */
 	const offerLatest = () => {
@@ -516,12 +569,11 @@ export function Conversation({
 						onScroll={onScroll}
 						onFocus={onFocus}
 						onBlur={onBlur}
-						onPointerDown={() => {
-							// The focus that a press gives comes with it; focus that comes later is Studio's.
-							pressed.current = true;
-							window.setTimeout(() => {
-								pressed.current = false;
-							});
+						// The focus that a press gives comes with it; focus that comes later is Studio's.
+						onPointerDown={press}
+						// A record that has focus from Studio goes on to what opens it by the person's own Enter.
+						onKeyDownCapture={(event) => {
+							if (event.key === "Enter" || event.key === " ") press();
 						}}
 						className={cn(
 							"focus-inside min-h-0 flex-1 overflow-y-auto overscroll-contain px-[max(16px,calc((100%-720px)/2))] pt-3 pb-4.5 [overflow-anchor:none]",

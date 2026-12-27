@@ -1,7 +1,10 @@
 // What the agent panel says of what an agent did, and how it says it, at /?shell (docs/design/workspace-interaction.md, sections
 // 3, 4 and 6; docs/design/design-system.md, section 8): the words for the limits, the record of a turn, and the look of its parts.
+
 import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { turnLines } from "../src/design-system/components/turnLines";
 import {
 	DEV,
 	drawn,
@@ -407,7 +410,7 @@ test.describe("the record of a turn", () => {
 	}) => {
 		await openShell(page, { ...WIDE, agent: "finished" });
 		await expect(summary(page)).toContainText(
-			"without this session's limits: what it read, wrote and reached is not limited and not listed",
+			"without this session's limits. Studio cannot tell what it read, wrote or reached.",
 		);
 	});
 });
@@ -416,8 +419,8 @@ test.describe("the summary says what the turn did, however it ended", () => {
 	const items = (page: Page) => summary(page).locator("li");
 	const unlimited = (n: number) =>
 		n === 1
-			? "1 command ran without this session's limits: what it read, wrote and reached is not limited and not listed"
-			: `${n} commands ran without this session's limits: what they read, wrote and reached is not limited and not listed`;
+			? "1 command ran without this session's limits. Studio cannot tell what it read, wrote or reached."
+			: `${n} commands ran without this session's limits. Studio cannot tell what they read, wrote or reached.`;
 	const deny = async (page: Page) => {
 		await settled(page);
 		await goAndPress(button(page, "Deny…"));
@@ -462,7 +465,7 @@ test.describe("the summary says what the turn did, however it ended", () => {
 			/^Stopped by you · /,
 			[
 				"No change seen in the project folder",
-				"Ran 2 commands, 1 failed; 1 stopped",
+				"Ran 2 commands, 1 failed; 1 more stopped",
 				unlimited(2),
 			],
 		],
@@ -541,7 +544,7 @@ test.describe("the summary says what the turn did, however it ended", () => {
 			"No change seen in the project folder",
 		);
 		await expect(summary(page)).toContainText(
-			"3 commands ran without limits: what they read, wrote and reached is not limited and not listed",
+			"3 commands ran without limits. Studio cannot tell what they read, wrote or reached.",
 		);
 		await expect(summary(page)).not.toContainText("this session's limits");
 	});
@@ -833,4 +836,61 @@ test.describe("the look", () => {
 		);
 		await settle(page);
 	});
+});
+
+test("the summary says no more than is known of an answer that may not have arrived", () => {
+	const of = (acts: Parameters<typeof turnLines>[0]["acts"]) => {
+		const lines = turnLines({
+			acts,
+			changed: [],
+			read: [],
+			to: "OpenAI",
+			worked: 24,
+			waited: 0,
+		});
+		return {
+			changed: lines.find(({ id }) => id === "none")?.text,
+			ran: lines.find(({ id }) => id === "ran")?.text,
+			limits: lines.some(({ id }) => id === "maybe"),
+		};
+	};
+	const seen = "No change seen in the project folder";
+	expect(of([{ what: "change", became: "unknown" }])).toEqual({
+		changed: seen,
+		ran: "1 change may have been made",
+		limits: false,
+	});
+	expect(
+		of([
+			{ what: "command", became: "done" },
+			{ what: "change", became: "unknown" },
+		]).ran,
+	).toBe("Ran 1 command; 1 change may have been made");
+	// Within the limits it had them, whether it ran or not.
+	expect(of([{ what: "command", became: "unknown" }])).toEqual({
+		changed: seen,
+		ran: "1 command may have run",
+		limits: false,
+	});
+	expect(
+		of([{ what: "command", became: "unknown", unlimited: true }]).limits,
+	).toBe(true);
+	// Of two it says which of them it is about.
+	const two = turnLines({
+		acts: [
+			{ what: "command", became: "unknown", unlimited: true },
+			{ what: "command", became: "unknown" },
+		],
+		changed: [],
+		read: [],
+		to: "OpenAI",
+		worked: 24,
+		waited: 0,
+	}).find(({ id }) => id === "maybe");
+	expect(renderToStaticMarkup(two?.text)).toContain(
+		"1 of the 2 commands that may have run had none of this session",
+	);
+	expect(of([{ what: "command", became: "denied" }]).changed).toBe(
+		"This turn changed nothing",
+	);
 });
