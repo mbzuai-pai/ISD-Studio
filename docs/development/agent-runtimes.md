@@ -84,6 +84,8 @@ ADR 0002 offers allow, `deny` and `deny-and-stop`, built from what each request 
 | Claude `command`, `file-change`, `tool` | `{"behavior": "allow"}`, optionally with `updatedInput` | `{"behavior": "deny", "message": …}` / the same, then interrupt |
 | `workspace` | Those the workspace policy accepts (F04), sent to the workspace service | The same |
 
+`ApprovalReply.message` is the person's reason for a denial. Claude's answer carries it. Codex's answers have no field for it, so after a `deny` with a reason the Codex adapter puts it into the running turn with `turn/steer`, as the person's own words. Where the turn is over, Codex refuses it or no answer comes, the adapter publishes the `reason-not-delivered` notice with the request's `approval_id`, and `may_have_arrived` where it is not known. No notice does not say that the model has read it. After `deny-and-stop` there is no turn to say it in: the window puts the reason back into the message box.
+
 ### When a request becomes void
 
 A request never times out while its session lives. It becomes void when the person stops the turn that asked, when its session ends or when the service restarts (ADR 0002, section 8). The adapter then sends:

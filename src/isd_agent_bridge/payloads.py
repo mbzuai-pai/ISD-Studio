@@ -433,6 +433,9 @@ class NoticeData(Held):
     status: str | None = None
     # approval-revoked, approval-suspended
     session_approval_id: str | None = None
+    # reason-not-delivered (of the reason given with a "deny", for ``approval_id``): no
+    # answer came, so the runtime may have it
+    may_have_arrived: bool | None = None
     # approval-not-given, approval-unrecorded: the request it is about; approval-revoked,
     # where a refusal ended the approval: the refused request
     approval_id: str | None = None

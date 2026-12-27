@@ -2201,6 +2201,17 @@
           ],
           "default": null
         },
+        "may_have_arrived": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "mcp_loaded": {
           "default": null
         },
