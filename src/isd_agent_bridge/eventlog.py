@@ -66,7 +66,14 @@ from isd_agent_bridge.interface import BridgeEvent, EventKind, SessionSpec
 from isd_agent_bridge.redact import Redactor
 from isd_workspace_protocol.refs import parse_ref
 
-__all__ = ["DURABLE", "FileLog", "LogScrubber", "file_logs", "read_event"]
+__all__ = [
+    "DURABLE",
+    "FileLog",
+    "LogScrubber",
+    "OtherSessionsLog",
+    "file_logs",
+    "read_event",
+]
 
 _log = logging.getLogger(__name__)
 
@@ -250,6 +257,11 @@ def _events(content: bytes) -> list[BridgeEvent]:
     return sorted(events, key=lambda event: event.seq)
 
 
+class OtherSessionsLog(ValueError):
+    """The run's log is another session's: the data folder says whose it is, and the
+    list of sessions, which an agent can write, may name any run (ADR 0014, point 2)."""
+
+
 class _Kept(NamedTuple):
     """What the data folder holds of a log."""
 
@@ -259,6 +271,7 @@ class _Kept(NamedTuple):
     altered: bool
     stopped: bool  # a write failed, so the log misses what came after
     reserved: int = 0  # no number above this has been given
+    session: str = ""  # whose log it is: the session that first opened it
 
 
 class FileLog:
@@ -268,8 +281,11 @@ class FileLog:
     time.
     """
 
-    def __init__(self, file: RunLog, kept: Path, scrub: LogScrubber) -> None:
+    def __init__(
+        self, file: RunLog, kept: Path, scrub: LogScrubber, session: str = ""
+    ) -> None:
         self._file = file
+        self._session = session
         self._kept = kept
         self._scrub = scrub
         self._events: list[BridgeEvent] = []
@@ -293,11 +309,16 @@ class FileLog:
         self.recording = True
 
     @classmethod
-    async def open(cls, file: RunLog, kept: Path, scrub: LogScrubber) -> "FileLog":
-        """The log of a run, new or with what it holds already."""
-        log = cls(file, kept, scrub)
+    async def open(
+        cls, file: RunLog, kept: Path, scrub: LogScrubber, session: str = ""
+    ) -> "FileLog":
+        """The log of a run, new or with what it holds already. Raises
+        ``OtherSessionsLog`` where it is another session's than ``session``."""
+        log = cls(file, kept, scrub, session)
         try:
             found = await asyncio.to_thread(log._look_at_open)
+        except OtherSessionsLog:
+            raise  # nothing of it is read or written
         except Exception as error:  # noqa: BLE001 - whatever the file or service refuses with
             log._stop(error)
         else:
@@ -501,6 +522,11 @@ class FileLog:
 
     def _look_at_open(self) -> list[str]:
         kept = _load(self._kept)
+        if kept is not None and self._session not in ("", kept.session):
+            if kept.session:
+                raise OtherSessionsLog("the record of this run is another session's")
+        elif kept is not None:
+            self._session = kept.session  # it stays whose it was
         if kept is not None:
             self._given = kept.reserved  # whatever fails from here
         try:
@@ -563,6 +589,7 @@ class FileLog:
             self.altered,
             self._stopped,
             self._reserved,
+            self._session,
         )
         _replace(self._kept, _written(kept), flush_drive=flush_drive)
 
@@ -586,6 +613,7 @@ def _load(path: Path) -> _Kept | None:
             bool(record["altered"]),
             bool(record["stopped"]),
             int(record.get("reserved", 0)),
+            str(record.get("session", "")),
         )
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -635,6 +663,7 @@ def file_logs(
             raise ValueError("a session's record needs its project and its run")
         kept = host.data_dir / "agent-logs" / project / f"{run_id}.json"
         scrub = LogScrubber(project=spec.working_directory, home=home)
-        return await FileLog.open(host.runs.events(spec.project, run_id), kept, scrub)
+        file = host.runs.events(spec.project, run_id)
+        return await FileLog.open(file, kept, scrub, session=session_id)
 
     return opened

@@ -484,6 +484,43 @@ async def test_an_edited_list_says_neither_which_session_nor_what_it_may_do(
 
 
 @scenario
+async def test_a_row_that_names_another_session_s_run_opens_nothing_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = Lab(tmp_path)
+    service = Service(lab, FakeAdapter())
+    await service.start("agent-2")
+    await service.core.close("agent-2")
+    run_id = await service.start("agent-1")
+    await service.core._sessions["agent-1"].settle()
+    before = lab.path(run_id).read_bytes()
+    with lab.records.database(lab.ref) as db:  # what an agent could write
+        db.execute(
+            "UPDATE agent_sessions SET run_id = ? WHERE session_id = 'agent-2'",
+            (run_id,),
+        )
+    row = await service.row("agent-2")
+    other = Service(lab, FakeAdapter())
+    with pytest.raises(eventlog.OtherSessionsLog):
+        await other.core.open_record(row, given_to(lab))
+    with pytest.raises(eventlog.OtherSessionsLog):
+        await other.core.resume(
+            "fake",
+            row.native_id,
+            given_to(lab),
+            secrets(),
+            session_id="agent-2",
+            run_id=run_id,
+            after_seq=0,
+        )
+    assert lab.path(run_id).read_bytes() == before
+    assert not lab.record(run_id).get("altered")
+    assert lab.record(run_id)["status"] == "running"
+    await service.core.close("agent-1")
+    lab.projects.close()
+
+
+@scenario
 async def test_a_row_that_cannot_be_read_is_left_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
