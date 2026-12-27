@@ -1,0 +1,177 @@
+{
+  "about": "The person stops a turn while its command runs.",
+  "events": [
+    {
+      "seq": 1,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:00.123456Z",
+      "kind": "provider",
+      "data": {
+        "method": "remoteControl/status/changed"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 2,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:01.123456Z",
+      "kind": "provider",
+      "data": {
+        "method": "thread/started"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 3,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:02.123456Z",
+      "kind": "notice",
+      "data": {
+        "code": "runtime-config",
+        "message": "This session runs the user's Codex configuration: their rules, hooks, plugins and MCP servers apply, and approvals they decide never reach Studio.",
+        "studio_config_only": null,
+        "layers": [
+          {
+            "name": {
+              "type": "user",
+              "file": "<home>/.codex/config.toml"
+            },
+            "disabled": null
+          }
+        ],
+        "mcp_servers": [],
+        "mcp_loaded": [
+          {
+            "name": "isd",
+            "status": "connected"
+          }
+        ],
+        "withheld": [],
+        "model": "fake-small"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 4,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:03.123456Z",
+      "kind": "input.sent",
+      "data": {
+        "message_id": "message-1",
+        "text": "Wait a minute.",
+        "attachments": [],
+        "digests": {
+          "message-1": "384ad0888f6380f1d88c12d1c93c22f36c5afdb85ff0ccfa0f5d2bb7060f5e2a"
+        },
+        "how": "new-turn"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 5,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:04.123456Z",
+      "kind": "turn.started",
+      "data": {
+        "model": null,
+        "reasoning_effort": null,
+        "preset": "ask",
+        "network": "off"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 6,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:05.123456Z",
+      "kind": "session.state",
+      "data": {
+        "state": "running"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 7,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:06.123456Z",
+      "kind": "command.started",
+      "data": {
+        "command": "sleep",
+        "cwd": "/project",
+        "codex_process_id": "424242",
+        "source": "agent",
+        "actions": [
+          {
+            "type": "unknown",
+            "command": "sleep"
+          }
+        ]
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 8,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:07.123456Z",
+      "kind": "command.ended",
+      "data": {
+        "status": "stopped",
+        "ended_by": "studio"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 9,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:08.123456Z",
+      "kind": "turn.ended",
+      "data": {
+        "status": "interrupted",
+        "error": null,
+        "forced_shutdown": false,
+        "stopped_by": "person"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 10,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:09.123456Z",
+      "kind": "session.state",
+      "data": {
+        "state": "idle"
+      },
+      "provider": "codex",
+      "raw": []
+    }
+  ]
+}
