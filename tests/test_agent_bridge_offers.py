@@ -125,6 +125,26 @@ def test_those_who_ask_at_once_share_one_asking_and_one_who_goes_ends_nothing() 
     run(test)
 
 
+def test_a_fresh_ask_is_not_answered_by_one_that_began_before_it() -> None:
+    async def test() -> None:
+        fake = Counted()
+        fake.gate = asyncio.Event()
+        offers = Offers({"fake": fake})
+        first = asyncio.ensure_future(offers.all())
+        await asyncio.sleep(0.05)
+        # the person has signed in since, and asks again
+        again = [asyncio.ensure_future(offers.all(fresh=True)) for _ in range(2)]
+        await asyncio.sleep(0.05)
+        assert sorted(fake.asked) == ["auth", "models"]
+        fake.gate.set()
+        await first
+        await asyncio.gather(*again)
+        # one asking more, which the two share
+        assert sorted(fake.asked) == ["auth", "auth", "models", "models"]
+
+    run(test)
+
+
 def test_a_part_that_does_not_answer_is_given_up(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -119,6 +119,11 @@ class Offers:
         if kept is not None and not fresh and self._clock() - kept[0] < keep:
             return kept[1]
         task = self._asking.get(key)
+        if task is not None and fresh:
+            # it began before this was asked, so its answer may be older: let it end,
+            # and share an asking that begins after it
+            await asyncio.wait({task})
+            task = self._asking.get(key)
         if task is None:
             if self._closed:
                 raise AdapterError(_STOPPING)
