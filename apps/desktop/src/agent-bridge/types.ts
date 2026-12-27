@@ -415,6 +415,7 @@ export type NoticeData = {
 	session_approval_id?: string | null;
 	status?: string | null;
 	studio_config_only?: string | null;
+	text?: string | null;
 	unconfirmed?: string[] | null;
 	withheld?: unknown;
 };

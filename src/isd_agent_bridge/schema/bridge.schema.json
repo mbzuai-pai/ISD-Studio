@@ -2346,6 +2346,17 @@
           ],
           "default": null
         },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "unconfirmed": {
           "anyOf": [
             {

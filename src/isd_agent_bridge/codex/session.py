@@ -128,6 +128,7 @@ _DENIED: dict[ApprovalKind, str] = {
 }
 _REASON_LOST = "Your reason did not reach the agent: it has only your no."
 _REASON_UNSURE = "Studio does not know whether your reason reached the agent."
+_REASON_GIVEN = "Studio gives the agent your reason, in your name."
 
 REQUEST_KINDS: dict[str, ApprovalKind] = {
     "item/commandExecution/requestApproval": "command",
@@ -305,6 +306,7 @@ class CodexSession:
             set()
         )  # str(rpc id) the bridge has answered or voided
         self._background: set[asyncio.Task[None]] = set()
+        self._saying: dict[str, ApprovalRequest] = {}  # reasons on their way
         # the stream
         self._seq = 0
         self._subscribers: list[asyncio.Queue[BridgeEvent | None]] = []
@@ -1510,6 +1512,19 @@ class CodexSession:
         # said in the person's name
         what = _DENIED.get(request.kind, "your request")
         said = f"I said no to {what}. My reason:\n{reason}"
+        self._saying[request.approval_id] = request
+        # before it is written: whatever becomes of it, the record has the words
+        self._emit(
+            "notice",
+            raw=self._marker("reason-sent"),
+            turn_id=request.turn_id,
+            data={
+                "code": "reason-sent",
+                "approval_id": request.approval_id,
+                "message": _REASON_GIVEN,
+                "text": said,
+            },
+        )
         try:
             await self._server(link).request(
                 "turn/steer",
@@ -1524,6 +1539,8 @@ class CodexSession:
             self._reason_lost(request, unsure=False)
         except Exception:  # noqa: BLE001 - whatever else: it may have it
             self._reason_lost(request, unsure=True)
+        finally:
+            self._saying.pop(request.approval_id, None)
 
     def _reason_lost(self, request: ApprovalRequest, *, unsure: bool) -> None:
         data: Json = {
@@ -2112,6 +2129,10 @@ class CodexSession:
         late = self._link
         if late is not None and late is not link:
             await self._end_process(late)
+        # the cancel below ends a steer's wait: it may have arrived
+        for waiting in self._saying.values():
+            self._reason_lost(waiting, unsure=True)
+        self._saying.clear()
         for task in list(self._background):
             task.cancel()
         await self._end_what_was_left()
