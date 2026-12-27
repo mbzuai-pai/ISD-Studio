@@ -12,6 +12,7 @@ import {
 	cardOf,
 	exceptionsOf,
 	grantedIn,
+	linesOf,
 	reachedIn,
 	shortIn,
 	typedIn,
@@ -25,6 +26,7 @@ const BY = {
 	folder: "/project",
 	tighter: "",
 };
+const NETWORK_ALONE = { network: { enabled: true } };
 const ALL: RequestAnswer[] = ["once", "session", "deny", "stop"];
 const card = (
 	about: About | undefined,
@@ -36,7 +38,9 @@ const card = (
 		{ ...BY, ...by },
 	);
 const facts = (about: About | undefined, more: Partial<Asked> = {}) =>
-	card(about, more).facts.map(({ name, value }) => `${name} ${value}`);
+	card(about, more).facts.map(({ name, lead, value }) =>
+		[name, lead, value].filter(Boolean).join(" "),
+	);
 /** The answers that it takes. */
 const takes = ({ without }: ReturnType<typeof card>) =>
 	ALL.filter((answer) => !(answer in without));
@@ -45,8 +49,8 @@ const command = (
 	more: object = {},
 ): About => ({ kind: "command", how, command: "make", ...more });
 
-const FREE = "This one command can then change any file and use the network.";
-const WITHOUT = "without this session's limits (“Work in this project”)";
+const FREE =
+	"no limits for this one command. It can then change any file and use the network.";
 
 test("a command that is to start says what it needs and where it runs", () => {
 	const plain = card(undefined);
@@ -56,7 +60,7 @@ test("a command that is to start says what it needs and where it runs", () => {
 	});
 	expect(takes(plain)).toEqual(ALL);
 	expect(facts(undefined)).toEqual([
-		`Needs to run ${WITHOUT}. ${FREE}`,
+		`Needs ${FREE}`,
 		"Runs in the project folder",
 	]);
 	expect(facts(command("start", { folder: "/project/data" }))[1]).toBe(
@@ -78,10 +82,10 @@ test("one that ran before says that, and what stopped it", () => {
 	expect(again.title).toBe("Agent 1 (Codex) asks to run a command again");
 	expect(again.does?.once).toMatch(/^Runs this once more, without limits/);
 	expect(facts(command("rerun", { host: "rfam.org" }))[0]).toBe(
-		`Needs to run again ${WITHOUT}, which kept it from rfam.org. ${FREE}`,
+		`Needs ${FREE} This session's limits kept it from rfam.org.`,
 	);
 	expect(facts(command("rerun"))[0]).toBe(
-		`Needs to run again ${WITHOUT}, which stopped it the first time. ${FREE}`,
+		`Needs ${FREE} This session's limits stopped it the first time.`,
 	);
 });
 
@@ -92,7 +96,8 @@ test("what is asked of a command that runs names that command, or that nobody di
 			{ name: "Part of", value: "make all", mono: true },
 			{
 				name: "Needs",
-				value: `to run ${WITHOUT}. This part can then change any file and use the network.`,
+				lead: "no limits for this part.",
+				value: "It can then change any file and use the network.",
 			},
 		],
 	});
@@ -196,14 +201,22 @@ test("wider limits are told one by one, and nothing that is asked for is left ou
 	});
 	expect(wider.subject?.split("\n")).toEqual([
 		"Use the network",
-		"Write in the project folder",
-		"Write in /x",
+		"Write anywhere in the project folder",
+		"Write anywhere in /x",
 		"fileSystem.globs: *.csv",
 		"macos.automation: all",
 	]);
 	expect(wider.labels).toEqual({ once: "Allow for this turn" });
 	expect(takes(wider)).toEqual(["once", "deny", "stop"]);
-	expect(wider.scope?.[0]).toContain("It ends with this turn");
+	expect(wider.scope?.[0]).toContain("Deny it and say what you would allow");
+	expect(wider.facts[0]).toMatchObject({
+		lead: "all of this, for every command until this turn ends.",
+		value: "Writing includes changing and deleting what is there.",
+	});
+	// Nothing is said of writing where it does not ask for that.
+	expect(facts({ kind: "permissions", asked: NETWORK_ALONE })[0]).not.toContain(
+		"Writing",
+	);
 });
 
 test("a tool shows its input, and Studio does not say what it does", () => {
@@ -211,13 +224,95 @@ test("a tool shows its input, and Studio does not say what it does", () => {
 		{ kind: "tool", tool: "add", server: "zotero", input: { n: 1, to: null } },
 		{ command: "zotero: add" },
 	);
-	expect(tool.subject).toBe('zotero: add\n{\n  "n": 1,\n  "to": null\n}');
+	expect(tool.subject).toBe("zotero: add\nn: 1\nto: null");
 	expect(tool.facts[0].value).toContain("Studio cannot tell in advance");
 	expect(tool.scope?.[0]).toContain("this tool, with any input");
 	// A name with a line break cannot pass for the input.
 	expect(
 		card({ kind: "tool", tool: "x" }, { command: "a\nb" }).subject,
 	).not.toContain("\n");
+});
+
+test("what a tool is given is told in lines, and no value of it passes for another line", () => {
+	expect(
+		linesOf({
+			collection: "Riboswitches",
+			dois: ["10.1038/nature02798", "x"],
+			where: { depth: 2, tags: [], more: {} },
+			ok: true,
+		}),
+	).toBe(
+		[
+			"collection: Riboswitches",
+			"dois:",
+			"  - 10.1038/nature02798",
+			"  - x",
+			"where:",
+			"  depth: 2",
+			"  tags: []",
+			"  more: {}",
+			"ok: true",
+		].join("\n"),
+	);
+	// What could be read as something else stands as code has it.
+	for (const text of [
+		"a\nto: everyone",
+		"a\rb",
+		"a\u2028b",
+		"to: everyone",
+		"true",
+		"null",
+		"12",
+		"-3.5",
+		"",
+		" a",
+		"a ",
+		"- a",
+		'"a"',
+	])
+		expect(linesOf({ x: text }), JSON.stringify(text)).toBe(
+			`x: ${JSON.stringify(text)}`,
+		);
+	expect(linesOf({ "a\nb": 1 })).toBe('"a\\nb": 1');
+	expect(linesOf([["a"], "b"])).toBe("-\n  - a\n- b");
+	// Nothing, words alone, a number alone.
+	expect([null, "a b", 3].map((one) => linesOf(one))).toEqual(["", "a b", "3"]);
+});
+
+test("the buttons say in short what the lines under them say whole", () => {
+	expect(card(undefined).holds).toEqual({
+		once: "without limits",
+		session: "each time without limits",
+	});
+	// Under No limits there is nothing to be without.
+	expect(card(undefined, { under: "full" }).holds).toEqual({
+		once: undefined,
+		session: "exactly this command",
+	});
+	const address = (command?: string): About => ({
+		kind: "command",
+		how: "connection",
+		host: "rcsb.org",
+		command,
+	});
+	expect(card(address()).holds?.session).toBe("from any command");
+	expect(card(address("curl x")).holds?.session).toBe("from this command");
+	const files = (n: number, folder?: string): About => ({
+		kind: "files",
+		changes: Array.from({ length: n }, (_, i) => ({ path: `/x/${i}` })),
+		folder,
+	});
+	expect([0, 1, 2].map((n) => card(files(n)).holds?.once)).toEqual([
+		undefined,
+		"this change",
+		"these 2 changes",
+	]);
+	expect(card(files(1, "/x")).holds?.once).toBe("and any in that folder");
+	// What runs under such an approval can be another thing by then.
+	expect(card(undefined).scope?.[0]).toContain(
+		"even if a script that it runs has changed",
+	);
+	expect(card(address()).scope?.[0]).not.toContain("script");
 });
 
 test("a question cannot be allowed", () => {
@@ -355,7 +450,7 @@ test("what the person let every command of a turn do is known from what they ans
 	const wider: About = { kind: "permissions", asked: NETWORK };
 	expect(grantedIn(turn(record(wider), record(wider)), BY)).toEqual([
 		"Use the network",
-		"Write in /x",
+		"Write anywhere in /x",
 	]);
 	for (const became of ["denied", "cancelled", "unknown"] as const)
 		expect(grantedIn(turn(record(wider, became)), BY)).toEqual([]);
@@ -366,7 +461,9 @@ test("what the person let every command of a turn do is known from what they ans
 	]);
 	// All of it in one line, for its record.
 	expect(wordsOf({ command: "", under: "project", about: wider }, BY)).toEqual(
-		expect.objectContaining({ inLine: "Use the network · Write in /x" }),
+		expect.objectContaining({
+			inLine: "Use the network · Write anywhere in /x",
+		}),
 	);
 });
 

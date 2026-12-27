@@ -247,8 +247,13 @@ function useGoOn(
 		const log = panel.current?.querySelector("[role=log]");
 		if (goTo.current) {
 			goTo.current = false;
-			// What the person stopped the turn for is to write the answer.
-			if (toAnswer(last)) return field.current?.focus();
+			// Whoever stops a turn has something to say next, and a reason that they wrote stands there already.
+			if (last && isStoppedBy(last)) {
+				field.current?.focus();
+				// What became of the turn stands at its end.
+				if (byKey.current) toTheEnd();
+				return;
+			}
 			const to = go(requests.length > 0 ? "request" : "answer");
 			// Whoever goes by the keyboard has to see where they are. With the pointer, what they read further up keeps its place.
 			if (to && byKey.current && !inSight(to)) toTheEnd();
@@ -262,18 +267,26 @@ function useGoOn(
 	}, [requests, last?.state]);
 }
 
-/** The person stopped this turn to write the answer to a question: no card can give one yet. */
-const toAnswer = (turn: Turn | undefined) => {
-	const last = turn?.parts.filter(({ kind }) => kind === "record").at(-1);
+const isStoppedBy = ({ state, stopping }: Turn) =>
+	state === "stopped" || stopping !== undefined;
+/** A question waits, or the person ended the turn at one: what they write next is the answer. */
+const toAnswer = ({ requests, at, last, onItsWay }: AgentSession) => {
+	if (onItsWay) return false;
+	if (requests.length > 0)
+		return requests[at]?.about?.kind === "question" && !last?.stopping;
+	const record = last?.parts.filter(({ kind }) => kind === "record").at(-1);
 	return (
-		last?.kind === "record" &&
-		last.became === "denied" &&
-		last.of.about?.kind === "question" &&
-		(turn?.state === "stopped" || turn?.stopping !== undefined)
+		last !== undefined &&
+		record?.kind === "record" &&
+		record.became === "denied" &&
+		record.of.about?.kind === "question" &&
+		isStoppedBy(last)
 	);
 };
-const placeholderOf = ({ last, placeholder }: AgentSession) =>
-	toAnswer(last) ? "Write your answer to the question…" : placeholder;
+const placeholderOf = (session: AgentSession) =>
+	toAnswer(session)
+		? "Write your answer to the question…"
+		: session.placeholder;
 
 /** The short line of the menu, where nothing before it says who: "It changes nothing and asks nothing: …". */
 const asSentences = (line: string) =>
@@ -358,14 +371,16 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 	const panel = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
 	useGoOn(session, panel, field);
-	const { turns, requests, at, last, held } = session;
+	const { turns, requests, at, last, held, onItsWay } = session;
 	const request = requests[at];
 	const card = request && cardOf(request, session);
 	const count =
 		turns.reduce(
 			(n, turn) => n + 1 + turn.parts.length + (turn.ended ? 1 : 0),
 			0,
-		) + (held ? 1 : 0);
+		) +
+		(held ? 1 : 0) +
+		(onItsWay ? 1 : 0);
 	const records = last?.parts.filter((part) => part.kind === "record") ?? [];
 	const lastRecord =
 		last?.state === "running" || last?.state === "waiting"
@@ -433,14 +448,32 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 						}
 					/>
 				);
-			case "record":
+			case "record": {
+				const words = wordsOf(part.of, session);
+				const inForce = session.approvals.some(
+					({ id, ended }) => id === part.approval && !ended,
+				);
 				return (
 					<AnswerRecord
 						key={part.id}
 						said={part.said}
-						saidAfter={part.saidAfter}
+						saidAfter={
+							part.approval && !inForce ? "no longer in force" : part.saidAfter
+						}
 						asked={{
-							...wordsOf(part.of, session),
+							...words,
+							facts: part.approval
+								? [
+										...words.facts,
+										{
+											name: inForce ? "Allowed" : "Was allowed",
+											value: approvedAs(
+												{ ...part.of, ended: !inForce },
+												session,
+											).covers,
+										},
+									]
+								: words.facts,
 							reason: part.of.reason,
 						}}
 						why={part.why}
@@ -448,15 +481,14 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 						note={part.note}
 						whyNotSent={part.whyNotSent}
 						onRevoke={
-							session.approvals.some(
-								({ id, ended }) => id === part.approval && !ended,
-							)
+							inForce
 								? () => session.revoke(part.approval as string)
 								: undefined
 						}
 						last={turn === last && part.id === lastRecord}
 					/>
 				);
+			}
 			case "note":
 				return <TurnNote key={part.id}>{part.text}</TurnNote>;
 			case "artifact":
@@ -497,6 +529,11 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 							earlier={request.earlier}
 							onAnswer={(what, why) => session.answer(request, what, why)}
 							onReason={(why) => session.writeReason(request, why)}
+							onWrite={
+								request.about?.kind === "question"
+									? () => field.current?.focus()
+									: undefined
+							}
 							reasonGoes={session.reasonComesBack ? "box" : "record"}
 						/>
 					)
@@ -674,6 +711,11 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 							)}
 						</div>
 					))
+				)}
+				{onItsWay && (
+					<PersonMessage time="now" state="sending">
+						<Sent words={onItsWay} peekOf={session.peekOf} />
+					</PersonMessage>
 				)}
 				{held && (
 					<PersonMessage

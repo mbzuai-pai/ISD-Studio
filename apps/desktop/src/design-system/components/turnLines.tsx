@@ -40,6 +40,10 @@ export type TurnRecord = {
 	granted?: readonly string[];
 	/** The addresses that they let it reach. */
 	reached?: readonly string[];
+	/** How many times they let it type into a command that ran. */
+	typed?: number;
+	/** How many requests they allowed whose effect Studio does not know. */
+	unknown?: number;
 	/** The tools that it used, whose doings nobody but they can tell. */
 	tools?: readonly string[];
 	/** Something ran that can change a file and need not tell: "nothing changed" would say more than anyone knows. */
@@ -79,6 +83,8 @@ export function turnLines({
 	more = 0,
 	granted = [],
 	reached = [],
+	typed = 0,
+	unknown = 0,
 	tools = [],
 	mayWrite = false,
 	reportedOnly = false,
@@ -111,12 +117,13 @@ export function turnLines({
 			request: "may have been granted",
 			question: "may have been answered",
 		},
-		denied: { ...all("denied"), question: "not answered" },
-		cancelled: { ...all("cancelled"), question: "not answered" },
+		// The answer may be the person's next message.
+		denied: { ...all("denied"), question: "not answered in this turn" },
+		cancelled: { ...all("cancelled"), question: "not answered in this turn" },
 	};
 	const counts = [
 		ran > 0 &&
-			`Ran ${several(ran, "command")}${failed > 0 ? `, ${failed} failed` : ""}`,
+			`Ran ${several(ran, "command")}${failed === 0 ? "" : ran === 1 ? ", which failed" : `, ${failed} failed`}`,
 		...(
 			["stopped", "left", "lost", "unknown", "denied", "cancelled"] as const
 		).flatMap((became) =>
@@ -161,7 +168,7 @@ export function turnLines({
 						id: "none",
 						text:
 							mayWrite ||
-							granted.length + tools.length > 0 ||
+							granted.length + tools.length + typed + unknown > 0 ||
 							free +
 								open.length +
 								count("command", "stopped") +
@@ -215,6 +222,22 @@ export function turnLines({
 					{
 						id: "reached",
 						text: `You let it reach ${listOf(reached)}. Studio cannot tell what was sent there.`,
+					},
+				]
+			: []),
+		...(typed > 0
+			? [
+					{
+						id: "typed",
+						text: `You let it type into a running command${typed > 1 ? ` ${typed} times` : ""}. Studio cannot tell what that did.`,
+					},
+				]
+			: []),
+		...(unknown > 0
+			? [
+					{
+						id: "unknown",
+						text: `You allowed ${several(unknown, "request")} that Studio does not know. It cannot tell what ${unknown === 1 ? "that" : "those"} did.`,
 					},
 				]
 			: []),

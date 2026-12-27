@@ -130,6 +130,8 @@ export type RequestCardProps = {
 	/** "Needs", then "Runs in": what the runtime reported, and nothing that Studio guessed. `full` is the whole of a short form. */
 	facts: readonly {
 		name: string;
+		/** What matters most of it, in Studio's words. It comes first and stands out: "no limits for this command." */
+		lead?: string;
 		value: string;
 		full?: string;
 		/** It is code or a command, as the subject is. */
@@ -156,10 +158,17 @@ export type RequestCardProps = {
 	 * scrolled out of sight.
 	 */
 	does?: Partial<Record<RequestAnswer, string>>;
+	/**
+	 * What an answer lets happen, in three or four words on the button itself: "without limits", "from any command". Whoever
+	 * is in a hurry reads the title, the block and the buttons. `does` and `scope` say the same whole, for assistive technology too.
+	 */
+	holds?: Partial<Record<RequestAnswer, string>>;
 	/** What "Allow for this session" covers, and until when; and shorter forms of the same, for a panel in which it has over two rows. */
 	scope?: readonly [string, ...string[]];
 	/** An answer that this request does not take, with the line that stands in its place, or with nothing there. */
 	without?: Partial<Record<RequestAnswer, string | null>>;
+	/** Leads to the message box, where the answer to this request is written. */
+	onWrite?: () => void;
 	/** `why` is the reason for a denial, if the person gave one. */
 	onAnswer: (answer: RequestAnswer, why?: string) => void;
 	/**
@@ -183,7 +192,7 @@ export function RequestCard(props: RequestCardProps) {
 		id,
 		subject,
 		changes,
-		facts.map(({ value, full }) => [value, full]),
+		facts.map(({ lead, value, full }) => [lead, value, full]),
 		// What it says of hidden parts is a part of what is decided on.
 		signsOfRequest(props).by,
 	]);
@@ -253,8 +262,10 @@ function Card({
 	earlier,
 	labels = {},
 	does: doesHere = {},
+	holds = {},
 	scope,
 	without = {},
+	onWrite,
 	onAnswer,
 	onReason,
 	reasonGoes,
@@ -387,7 +398,9 @@ function Card({
 	const deny = () => give("deny", why.trim() || undefined);
 	const button = cn(
 		growingButton(),
-		"min-h-[34px] whitespace-normal px-2 py-[3px] text-center",
+		"min-h-[34px] flex-col gap-0 whitespace-normal px-2 py-[3px] text-center",
+		// Where height is short what an answer holds stands beside its name, or only under the answers: it takes nothing from the command.
+		"low:@min-[40rem]/answers:flex-row low:@min-[40rem]/answers:gap-2",
 		// Their edge tells them from the command's block and from each other: at rest it is all they have.
 		"bg-transparent shadow-[inset_0_0_0_1px_var(--outline)] hover:bg-fill",
 		"aria-disabled:bg-transparent aria-disabled:shadow-[inset_0_0_0_1px_var(--line-2)]",
@@ -622,10 +635,11 @@ function Card({
 					)}
 					{facts.length > 0 && (
 						<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[fit-content(96px)_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
-							{facts.map(({ name, value, full, mono }) => (
+							{facts.map(({ name, lead, value, full, mono }) => (
 								<Fact
 									key={name}
 									name={name}
+									lead={lead}
 									value={value}
 									full={full}
 									mono={mono}
@@ -657,7 +671,7 @@ function Card({
 				data-slot="request-answers"
 				data-goes-on={goesOn || undefined}
 				// A line that says that what stands above it goes on underneath.
-				className="shrink-0 px-4 pt-3.5 pb-3 data-goes-on:shadow-[0_-1px_0_var(--line)] low:pt-2 low:pb-2 forced-colors:data-goes-on:border-t in-data-tiny:py-1.5"
+				className="@container/answers shrink-0 px-4 pt-3.5 pb-3 data-goes-on:shadow-[0_-1px_0_var(--line)] low:pt-2 low:pb-2 forced-colors:data-goes-on:border-t in-data-tiny:py-1.5"
 			>
 				{earlier && !denying && (
 					<p className="mb-2 text-sm font-medium">
@@ -725,9 +739,15 @@ function Card({
 							)
 								toStart();
 						}}
-						// More room between allowing and denying than between two that allow.
-						className="grid grid-cols-2 gap-x-2 gap-y-3.5 low:gap-y-2.5 in-data-tiny:gap-y-2"
+						// More room between allowing and denying than between two that allow; and all of one height, so that none is more than another.
+						className="grid auto-rows-fr grid-cols-2 gap-x-2 gap-y-3.5 low:gap-y-2.5 in-data-tiny:auto-rows-auto in-data-tiny:gap-y-2"
 					>
+						{onWrite && (
+							// No answer by itself, and no press on it can be a mistake: it waits for nothing.
+							<button type="button" onClick={onWrite} className={button}>
+								Write an answer
+							</button>
+						)}
 						{ANSWERS.map(({ answer: what, label }) => {
 							const no = without[what];
 							if (no === null) return null;
@@ -757,6 +777,15 @@ function Card({
 									{...press}
 								>
 									{labels[what] ?? label}
+									{holds[what] && (
+										<span
+											aria-hidden
+											data-slot="answer-holds"
+											className="text-xs/4 font-normal text-quiet low:hidden low:@min-[40rem]/answers:inline"
+										>
+											{holds[what]}
+										</span>
+									)}
 								</button>
 							);
 						})}
@@ -991,12 +1020,14 @@ function Warning({
 
 function Fact({
 	name,
+	lead,
 	value,
 	full,
 	mono,
 	side,
 }: {
 	name: string;
+	lead?: string;
 	value: string;
 	full?: string;
 	mono?: boolean;
@@ -1009,6 +1040,7 @@ function Fact({
 				data-part={name}
 				className={cn("min-w-0 break-words", mono && CODE_FACT)}
 			>
+				<Lead>{lead}</Lead>
 				{full ? (
 					<Tooltip
 						content={
@@ -1034,6 +1066,10 @@ function Fact({
 		</>
 	);
 }
+
+/** The words of a fact that come first. */
+export const Lead = ({ children }: { children?: string }) =>
+	children && <strong className="font-semibold">{children} </strong>;
 
 /** A command among the facts, in rows of their height. */
 export const CODE_FACT = "whitespace-pre-wrap font-mono text-xs/5";

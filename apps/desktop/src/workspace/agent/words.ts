@@ -11,7 +11,9 @@ export const forThisSession = (
 	{ what, free }: { what: string; free?: boolean },
 	chosen: string,
 ): [string, ...string[]] => {
-	const whole = `“For this session”: ${what}, ${free ? "each time without limits, " : ""}until`;
+	/** What such a command runs can be another thing by then: the agent may change the files of the project. */
+	const changed = free ? "even if a script that it runs has changed, " : "";
+	const whole = `“For this session”: ${what}, ${free ? "each time without limits, " : ""}${changed}until`;
 	const short = `“For this session”: ${what}, ${free ? "without limits, " : ""}until`;
 	return chosen
 		? [
@@ -20,9 +22,15 @@ export const forThisSession = (
 			]
 		: [
 				`${whole} you close the session, quit Studio or revoke it in Permissions.`,
-				`${short} you close it, quit Studio or revoke it in Permissions.`,
-				`${short} you close it, quit Studio or revoke it.`,
-				`${short} it closes or you revoke it.`,
+				...(free
+					? [
+							// The button itself says that it has no limits.
+							`“For this session”: ${what}, ${changed}until the session closes or you revoke it.`,
+						]
+					: [`${short} you close the session, quit Studio or revoke it.`]),
+				`${short} the session closes or you revoke it.`,
+				// The smallest window: that it ends with the session its name says too.
+				`${short} you revoke it.`,
 			];
 };
 export const FOR_THIS_CHANGE = [
@@ -173,11 +181,13 @@ export const answeredAs = (
 			once: "You answered this",
 			deny: "You skipped this",
 			session: "",
-			stop: "You stopped the turn instead of answering",
+			// The answer may be the message that follows: the turn's own events do not tell.
+			stop: "You ended the turn at this question",
 		}[answer]) ||
 	(kind === "permissions" &&
 		answer === "once" &&
 		"You allowed this for the turn") ||
+	(kind === "other" && answer === "once" && "You allowed this") ||
 	ANSWERED[answer];
 /** An answer of the person's that did not get there. */
 export const NOT_ARRIVED =

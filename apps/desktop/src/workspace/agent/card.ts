@@ -32,6 +32,7 @@ type Words = Pick<
 	| "prose"
 	| "labels"
 	| "does"
+	| "holds"
 	| "without"
 > & {
 	/** All that is asked for in one line, for its record, where the first line of it would leave something out. */
@@ -86,6 +87,7 @@ export function wordsOf(request: Asked, by: Asker): Words {
 			return filesOf(about, under, by, asks, own);
 		case "permissions": {
 			const all = permissionsIn(about.asked, short);
+			const writes = all.some((one) => one.startsWith(WRITE));
 			return {
 				title: `${asks} for wider limits`,
 				subject: all.join("\n") || request.says,
@@ -95,23 +97,27 @@ export function wordsOf(request: Asked, by: Asker): Words {
 				facts: [
 					{
 						name: "Needs",
-						value: "all of this, for every command until this turn ends.",
+						lead: "all of this, for every command until this turn ends.",
+						value: writes
+							? "Writing includes changing and deleting what is there."
+							: "",
 					},
 				],
 				labels: { once: "Allow for this turn" },
 				does: {
 					once: "Every command can do all of this without asking, until this turn ends.",
 				},
+				holds: { once: "every command" },
 				without: {
 					session: "Only for this turn: it cannot be allowed for longer",
 				},
 				rest: [
-					"It ends with this turn. You cannot allow a part of it alone: deny it, and say what you would allow.",
+					"You cannot allow a part of it alone. Deny it and say what you would allow: the agent can then ask for that.",
 				],
 			};
 		}
 		case "tool": {
-			const input = textOf(about.input);
+			const input = linesOf(about.input);
 			return {
 				title: `${asks} to use a tool`,
 				subject: [inOneParagraph(command), input].filter(Boolean).join("\n"),
@@ -121,11 +127,15 @@ export function wordsOf(request: Asked, by: Asker): Words {
 				facts: [
 					{
 						name: "Limits",
-						value: `${under === "full" ? "none, under “No limits”" : `${quoted(under)} holds commands, not tools`}. Studio cannot tell in advance what this tool does.`,
+						value: `${under === "full" ? "none, under “No limits”" : "they hold commands, not tools"}. Studio cannot tell in advance what this tool does.`,
 					},
 				],
 				does: {
 					once: `Uses this tool once${input ? ", with this input" : ""}.`,
+				},
+				holds: {
+					once: input ? "with this input" : undefined,
+					session: "with any input",
 				},
 				covers: { what: "this tool, with any input" },
 			};
@@ -140,7 +150,7 @@ export function wordsOf(request: Asked, by: Asker): Words {
 					{
 						name: "To answer",
 						value:
-							"stop the turn, then write your answer as a message. Studio cannot pass it on from this card yet.",
+							"write in the message box. Sending it ends this turn, and the agent goes on with your answer.",
 					},
 				],
 				// A yes answers nothing, and the runtime would take it for an answer.
@@ -150,11 +160,11 @@ export function wordsOf(request: Asked, by: Asker): Words {
 					: {
 							labels: { stop: "Stop the turn" },
 							does: {
-								stop: "Stops the agent. You can then write your answer as a message.",
+								stop: "Stops the agent without an answer. You can still write one afterwards.",
 							},
 						}),
 				rest: [
-					"What the agent did so far stays. Your answer goes out as your next message.",
+					"What the agent did so far stays, also when your answer ends the turn.",
 				],
 			};
 		case "workspace":
@@ -185,7 +195,9 @@ export function wordsOf(request: Asked, by: Asker): Words {
 				subjectName: "Request",
 				headed: true,
 				facts: [UNKNOWN],
-				does: { once: "Allows it once. Studio cannot say what that does." },
+				labels: { once: "Allow" },
+				does: { once: "Allows it. Studio cannot say what that does." },
+				holds: { once: "effect not known" },
 				rest: [
 					"If you deny it, the agent goes on without it. You can say why, or what to do instead.",
 				],
@@ -194,7 +206,8 @@ export function wordsOf(request: Asked, by: Asker): Words {
 }
 const UNKNOWN = {
 	name: "Effect",
-	value: "not known. Studio cannot say what allowing this does.",
+	lead: "not known.",
+	value: "Studio cannot say what allowing this does.",
 };
 
 function commandWords(
@@ -229,13 +242,21 @@ function commandWords(
 		where: inside && `started in ${inside}`,
 		free: true,
 	});
-	const beyond = (what: string, again = "") =>
+	/** The one thing to know of it comes first, and stands out. */
+	const beyond = (what: string, kept = "") =>
 		under === "full"
 			? ASKS_ANYWAY
 			: {
 					name: "Needs",
-					value: `to run${again && " again"} without ${limitsNow(under)}${again}. This ${what} can then change any file and use the network.`,
+					lead: `no limits for this ${what}.`,
+					value: `It can then change any file and use the network.${kept}`,
 				};
+	/** On the answers themselves: "without limits". */
+	const holds = (what: string) => ({
+		once: under === "full" ? undefined : "without limits",
+		session:
+			under === "full" ? `exactly this ${what}` : "each time without limits",
+	});
 	switch (how) {
 		case "start":
 			return {
@@ -244,6 +265,7 @@ function commandWords(
 				agentSigns: signs,
 				facts: [beyond("one command"), ...runsIn],
 				does: under === "full" ? undefined : { once: ONCE_WITHOUT_LIMITS },
+				holds: holds("command"),
 				covers: free("command"),
 				rest: NOT_WITH_A_KEY,
 			};
@@ -256,14 +278,15 @@ function commandWords(
 					beyond(
 						"one command",
 						host
-							? `, which kept it from ${host}`
-							: ", which stopped it the first time",
+							? ` This session's limits kept it from ${host}.`
+							: " This session's limits stopped it the first time.",
 					),
 					...runsIn,
 				],
 				does: {
 					once: "Runs this once more, without limits: it can change any file and use the network.",
 				},
+				holds: holds("command"),
 				covers: free("command"),
 				rest: NOT_WITH_A_KEY,
 			};
@@ -271,13 +294,18 @@ function commandWords(
 			return {
 				title: `${asks} to run a part of a command`,
 				subject: command,
+				inLine: within && `${command} · part of ${within}`,
 				agentSigns: signs,
 				facts: [
 					...(within ? [{ name: "Part of", value: within, mono: true }] : []),
 					beyond("part"),
 					...runsIn,
 				],
-				does: { once: ONCE_WITHOUT_LIMITS },
+				does: {
+					once: ONCE_WITHOUT_LIMITS,
+					deny: "This part does not run. The command goes on without it, or fails.",
+				},
+				holds: holds("part"),
 				covers: free("part"),
 				rest: NOT_WITH_A_KEY,
 			};
@@ -324,6 +352,10 @@ function commandWords(
 				],
 				does: {
 					once: "Allows this connection only. The next one to this address asks again.",
+				},
+				holds: {
+					once: "this connection",
+					session: about.command ? "from this command" : "from any command",
 				},
 				covers: {
 					what: about.command
@@ -421,6 +453,13 @@ export const reachedIn = (turn: Turn) => [
 		),
 	),
 ];
+
+/** How often they let it type into a command: what came of that, nothing tells. */
+export const typedTimes = (turn: Turn) =>
+	allowedIn(turn, "command").filter(({ about }) => about.how === "input")
+		.length;
+/** How often they allowed what Studio does not know. */
+export const unknownTimes = (turn: Turn) => allowedIn(turn, "other").length;
 
 /** What is allowed beyond the limits now, by what it is: only commands and addresses open the network, and not each approval is one. */
 export function exceptionsOf(
@@ -572,7 +611,7 @@ function filesOf(
 				? [
 						{
 							name: "Also",
-							value: `asks to write anywhere in ${wide} from then on, without asking.`,
+							value: `asks to write anywhere in ${wide} from then on, without asking. That includes changing and deleting what is there.`,
 						},
 					]
 				: []),
@@ -581,6 +620,16 @@ function filesOf(
 			once: wide
 				? `Makes ${n === 1 ? "this change" : "these changes"}. The agent may then write in ${wide} without asking.`
 				: `Makes ${n === 1 ? "this change" : `these ${n || ""} changes`.replace("  ", " ")} and no other.`,
+		},
+		holds: {
+			once: wide
+				? "and any in that folder"
+				: n === 0
+					? undefined
+					: n === 1
+						? "this change"
+						: `these ${n} changes`,
+			session: "any later change",
 		},
 		without: {
 			session: wide
@@ -599,6 +648,7 @@ function filesOf(
 const USE_THE_NETWORK = "Use the network";
 
 /** What Codex can ask for, in words, and anything else as it stands: nothing that is asked for is left out. */
+const WRITE = "Write anywhere in ";
 function permissionsIn(
 	asked: unknown,
 	short: (path: string) => string,
@@ -612,14 +662,14 @@ function permissionsIn(
 			? "the project folder"
 			: name === path
 				? path
-				: `${name} in the project folder`;
+				: `${name}, in the project folder`;
 	};
 	if (asked === null || asked === undefined || asked === false) return [];
 	if (here === "network.enabled") return [USE_THE_NETWORK];
 	if (Array.isArray(asked))
 		return asked.flatMap((one) =>
 			typeof one === "string" && here === "fileSystem.write"
-				? `Write in ${place(one)}`
+				? `${WRITE}${place(one)}`
 				: typeof one === "string" && here === "fileSystem.read"
 					? `Read ${place(one)}`
 					: `${here}: ${textOf(one)}`,
@@ -647,6 +697,32 @@ export function textOf(value: unknown): string {
 	if (typeof value === "string") return value;
 	return JSON.stringify(value, null, 2);
 }
+
+/**
+ * What a tool is given, a line for each: "collection: Riboswitches". It is read faster than code and says no less: a value that
+ * could pass for a line of its own, or for another kind of value, stays as code has it.
+ */
+export function linesOf(value: unknown, before = ""): string {
+	if (typeof value !== "object" || value === null)
+		return typeof value === "string" ? plainly(value) : (textOf(value) ?? "");
+	const list = Array.isArray(value);
+	return Object.entries(value)
+		.map(([name, one]) => {
+			const key = `${before}${list ? "-" : `${plainly(name)}:`}`;
+			if (typeof one !== "object" || one === null)
+				return `${key} ${one === null ? "null" : linesOf(one)}`;
+			if (Object.keys(one).length === 0) return `${key} ${JSON.stringify(one)}`;
+			return `${key}\n${linesOf(one, `${before}  `)}`;
+		})
+		.join("\n");
+}
+/** Words as they are, and in quotes what is no plain word: with a line's end, a space at an end, a quote, or a number in letters. */
+const plainly = (text: string) =>
+	/[\p{Cc}\u2028\u2029]|^\s|\s$|^["-]|: |^(?:true|false|null|-?\d+(?:\.\d+)?)?$/u.test(
+		text,
+	)
+		? JSON.stringify(text)
+		: text;
 
 /** What a request says beside its title: nothing of what it leaves open, nor of Studio's own count. */
 function told(says: unknown) {

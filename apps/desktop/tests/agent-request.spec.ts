@@ -704,7 +704,8 @@ test.describe("all four answers are in view, whole", () => {
 						].every(([x, y]) => el.contains(document.elementFromPoint(x, y)))
 					);
 				})
-				.map((el) => el.textContent),
+				// Its name, without what it lets happen.
+				.map((el) => el.firstChild?.textContent),
 		);
 
 	for (const [width, height] of [
@@ -1993,7 +1994,7 @@ test.describe("the agent's reason", () => {
 		}).toPass();
 		await more(page).click();
 		await expect.poll(top).toBeGreaterThan(20);
-		await resizeTo(page, 960, 540);
+		await resizeTo(page, 960, 500);
 		await expect(less(page)).toHaveCount(0);
 		await expect(more(page)).toBeVisible();
 	});
@@ -2321,8 +2322,8 @@ test.describe("a reason that was written is never lost", () => {
 		await expect(page.locator("[data-slot=announcer]")).toContainText(
 			`Stopped by you. ${BACK}`,
 		);
-		// It is a draft: nothing is sent, and focus is where it goes after every answer.
-		await expect(messageField(page)).not.toBeFocused();
+		// It is a draft: nothing is sent, and whoever stopped the agent is where they go on.
+		await expect(messageField(page)).toBeFocused();
 		await expect(slot(page, "person-message")).toHaveCount(2);
 		const about = await said(records(page).first());
 		expect(Object.keys(about)).toEqual(["Needs", "Runs in"]);
@@ -2432,7 +2433,7 @@ test.describe("under the answers there is one place for words, always there", ()
 		"Allow once":
 			"Runs this once without limits: it can change any file and use the network.",
 		"Allow for this session":
-			"“For this session”: exactly this command, each time without limits, until you close the session, quit Studio or revoke it.",
+			"“For this session”: exactly this command, each time without limits, even if a script that it runs has changed, until you close the session, quit Studio or revoke it in Permissions.",
 		"Deny…": "The agent goes on without it. You can say why.",
 		"Deny and stop": "Stops the agent. What it did so far stays.",
 	};
@@ -2612,7 +2613,12 @@ test.describe("under the answers there is one place for words, always there", ()
 					await page.mouse.move(...(await middle(answer(page, name))));
 				else await answer(page, name).focus();
 				await drawn(page);
-				expect(await under(page).textContent(), by).toBe(says[name]);
+				// In two rows, and so in a shorter form where the whole has no room: its button says "without limits".
+				expect(await under(page).textContent(), by).toBe(
+					name === "Allow for this session"
+						? "“For this session”: exactly this command, even if a script that it runs has changed, until the session closes or you revoke it."
+						: says[name],
+				);
 			}
 		}
 		// Longer than any tooltip waits.
@@ -2884,7 +2890,8 @@ test.describe("why it is denied", () => {
 					?.click();
 				await new Promise((done) => requestAnimationFrame(done));
 				return buttons().map(
-					(one) => `${one.textContent}: ${one.ariaDisabled ?? "live"}`,
+					(one) =>
+						`${one.firstChild?.textContent}: ${one.ariaDisabled ?? "live"}`,
 				);
 			}, name);
 		expect(await drawnAs("Deny…")).toEqual(["Deny: true", "Back: live"]);
@@ -3065,13 +3072,13 @@ test.describe("what is recorded is what was pressed", () => {
 			"Agent 1 (Codex) asks to run a command",
 			"pip install umap-learn==0.5.7",
 			"Needs",
-			"to run without",
+			"no limits for this one command.",
 			"Runs in",
 			"the project folder",
 			AGENT_SAYS,
 			"UMAP is not installed.",
 			// In the form that has room: with wider letters it is a shorter one, which says the same.
-			/exactly this command, (each time )?without limits, until .*revoke it\.$/,
+			/exactly this command, (each time )?(without limits, )?(even if a script that it runs has changed, )?until .*revoke it( in Permissions)?\.$/,
 		]) {
 			const at = card(page)
 				.locator(":not([hidden])")

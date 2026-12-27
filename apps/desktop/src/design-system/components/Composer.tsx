@@ -484,20 +484,30 @@ export function Composer({
 		event.preventDefault();
 		setPermissionsOpen(true);
 	};
+	const choices = preset.entries.filter(({ type }) => type === "radio");
+	const facts = preset.entries.filter(({ type }) => type !== "radio");
 	const limits: MenuEntry[] = [
 		{ type: "heading", id: "h-limits", label: "Limits of this session" },
-		...preset.entries,
+		// The way to the list stands under the choice and over what only tells: in a low window the menu ends before that does.
+		...choices,
 		...(preset.permissions
-			? [
+			? ([
+					{ type: "separator", id: "s-permissions" },
 					{
 						id: "permissions",
 						label: "Permissions of this session…",
+						name: ["Permissions of this session…", beyond?.words]
+							.filter(Boolean)
+							.join(", "),
+						mark: beyond?.words,
 						onSelect: () => {
 							goingOn.current = true;
 						},
 					},
-				]
+					{ type: "separator", id: "s-told" },
+				] satisfies MenuEntry[])
 			: []),
+		...facts,
 	];
 	const models: MenuEntry[] = [
 		{ type: "heading", id: "h-runtime", label: model.runtime },

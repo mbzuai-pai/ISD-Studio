@@ -157,7 +157,7 @@ test.describe("the limits and the model", () => {
 		const list = await openList();
 		await expect(
 			list.getByRole("heading", {
-				name: "Without asking: Work in this project",
+				name: "Limits: Work in this project",
 			}),
 		).toBeVisible();
 		await expect(coming).toHaveText("From the next turn: Read only");
@@ -251,7 +251,7 @@ test.describe("the limits and the model", () => {
 		await expect(menu).toContainText("A change applies from the next turn.");
 		await expect(menu.getByRole("menuitemradio")).toHaveCount(4);
 		await expect(menu.getByRole("menuitem")).toHaveText([
-			"Permissions of this session…",
+			"Permissions of this session…1 exception",
 		]);
 		// What only tells is not lost for a screen reader, which goes from entry to entry.
 		await expect(menu).toHaveAccessibleDescription(
@@ -496,8 +496,8 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 						.click();
 					const list = popover(page);
 					await expect(
-						list.getByRole("heading", { name: /^Without asking: / }),
-					).toHaveText(`Without asking: ${label}`);
+						list.getByRole("heading", { name: /^Limits: / }),
+					).toHaveText(`Limits: ${label}`);
 					const says = {
 						on: list.getByText("cannot use the network, except the one below"),
 						off: list.getByText("Its commands cannot use the network."),
@@ -543,7 +543,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 						await expect(card(page)).not.toContainText("use the network");
 					} else if (label !== "Read only")
 						await expect(card(page)).toContainText(
-							`to run without this session's limits (“${label}”). This one command can then change any file and use the network.`,
+							"no limits for this one command. It can then change any file and use the network.",
 						);
 				});
 
@@ -684,7 +684,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 		await expect(card).toContainText("until you close the session");
 		await choose(page, "Ask first");
 		await expect(card).toContainText(
-			"“For this session”: exactly this command, each time without limits, until the next turn, as you chose Ask first for it.",
+			"“For this session”: exactly this command, each time without limits, even if a script that it runs has changed, until the next turn, as you chose Ask first for it.",
 		);
 		await expect(card).not.toContainText("until you close");
 	});
@@ -1980,7 +1980,7 @@ test.describe("what Studio does not know, it says", () => {
 			"No change seen in the project folder",
 		);
 		await expect(slot(page, "turn-summary").last()).toContainText(
-			"Ran 1 command, 1 failed; 1 more may have run",
+			"Ran 1 command, which failed; 1 more may have run",
 		);
 		await expect(slot(page, "turn-summary").last()).toContainText(
 			"What may have run had none of this session's limits. Studio cannot tell what it did.",
@@ -2417,7 +2417,7 @@ test.describe("the record of an answer", () => {
 		[WIDE, "the pointer"],
 	] as const)
 		for (const how of ["Allow once", "Deny and stop"])
-			test(`whoever read further up and chose ${how} with ${by} ${by === "the pointer" ? "keeps their place" : "sees where the focus is"}, ${size.height} px high`, async ({
+			test(`whoever read further up and chose ${how} with ${by} ${by === "the pointer" ? "keeps their place" : "sees what came of it"}, ${size.height} px high`, async ({
 				page,
 			}) => {
 				const choose = async () => {
@@ -2440,7 +2440,15 @@ test.describe("the record of an answer", () => {
 				const log = region(page, "agent").getByRole("log");
 				if (by === "the pointer")
 					expect(await log.evaluate((el) => el.scrollTop)).toBe(0);
-				else await expect(log.locator(":focus")).toBeInViewport({ ratio: 1 });
+				else if (how === "Allow once")
+					await expect(log.locator(":focus")).toBeInViewport({ ratio: 1 });
+				else {
+					// They go on in the message box, with what became of the turn in sight.
+					await expect(messageField(page)).toBeFocused();
+					await expect(
+						slot(page, "turn-summary").last().getByRole("heading"),
+					).toBeInViewport({ ratio: 1 });
+				}
 			});
 
 	test("whoever scrolls up while the last command runs is not taken to the end when the turn ends", async ({
@@ -2568,16 +2576,14 @@ test.describe("the record of an answer", () => {
 		await expect(slot(page, "live-line")).toBeInViewport({ ratio: 1 });
 	});
 
-	test("Stop by its key from the card leads to what became of the turn", async ({
+	test("Stop by its key from the card leads to the message box", async ({
 		page,
 	}) => {
 		await openShell(page, WIDE);
 		await button(page, "Allow once").focus();
 		await page.keyboard.press(`${MOD}+.`);
 		await expect(slot(page, "request-card")).toHaveCount(0);
-		await expect(
-			region(page, "agent").locator('[data-agent-spot~="answer"]').last(),
-		).toBeFocused();
+		await expect(messageField(page)).toBeFocused();
 	});
 
 	test("what opens near the foot of the turns is in view", async ({ page }) => {

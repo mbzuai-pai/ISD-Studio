@@ -241,6 +241,8 @@ export interface AgentSession {
 	added: boolean;
 	peekOf: (chip: Chip) => RefChipProps["peek"];
 
+	/** The answer to a question, while the turn that asked ends: it goes out by itself. */
+	onItsWay: Words | null;
 	/** The message that waits for the turn to end. */
 	held: Words | null;
 	editHeld: () => void;

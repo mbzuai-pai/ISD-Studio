@@ -222,9 +222,9 @@ function SessionsStandIn() {
 								? "working"
 								: undefined,
 					onSelect: () => {
-						// It is in the panel already: the panel comes, with the person in it.
+						// It is in the panel already: the panel comes, with the person at what waits for them, or else at the message box.
 						document.body.dataset.standInAction = "session";
-						openAgentAt("composer");
+						openAgentAt(agent === "needs-you" ? "request" : "composer");
 					},
 				},
 				...(started > 1

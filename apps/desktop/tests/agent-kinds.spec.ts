@@ -35,8 +35,20 @@ const TAKES: Record<Kind, readonly string[]> = {
 	address: FOUR,
 	permissions: ["Allow for this turn", "Deny…", "Deny and stop"],
 	tool: FOUR,
-	question: ["Stop the turn"],
-	other: FOUR.filter((_, i) => i !== 1),
+	question: ["Write an answer", "Stop the turn"],
+	other: ["Allow", "Deny…", "Deny and stop"],
+};
+/** What the answers that allow let happen, under their names. */
+const HOLDS: Record<Kind, readonly string[]> = {
+	files: ["these 2 changes", "any later change"],
+	rerun: ["without limits", "each time without limits"],
+	part: ["without limits", "each time without limits"],
+	input: [],
+	address: ["this connection", "from any command"],
+	permissions: ["every command"],
+	tool: ["with this input", "with any input"],
+	question: [],
+	other: ["effect not known"],
 };
 
 for (const kind of Object.keys(KINDS) as Kind[])
@@ -49,7 +61,13 @@ for (const kind of Object.keys(KINDS) as Kind[])
 			const show = page.getByRole("button", { name: "Show", exact: true });
 			if (size.width < 868) await show.click();
 			await live(page);
-			await expect(answers(page)).toHaveText(TAKES[kind]);
+			await expect(answers(page)).toHaveCount(TAKES[kind].length);
+			for (const [i, name] of TAKES[kind].entries())
+				await expect(answers(page).nth(i)).toHaveAccessibleName(name);
+			await expect(slot(page, "answer-holds")).toHaveText([...HOLDS[kind]]);
+			// One row each: the two that allow stay as high as each other whatever is asked.
+			for (const words of await slot(page, "answer-holds").all())
+				expect((await words.boundingBox())?.height).toBeLessThan(17);
 			for (const button of await answers(page).all())
 				await expect(button).toBeInViewport({ ratio: 1 });
 			// No word on a button or under the answers is cut.
@@ -199,19 +217,21 @@ test("permissions: what every command may do until the turn ends is told while i
 		"Allow for this turn",
 	);
 	// All of it, and not its first line.
-	await expect(record).toContainText("Use the network · Write in /data/shared");
+	await expect(record).toContainText(
+		"Use the network · Write anywhere in /data/shared",
+	);
 	expect(name).toContain("1 exception");
 	expect(network).toBe("Network: on until this turn ends");
 	const turn = list.locator("[data-slot=until-turn-ends]");
 	await expect(turn).toContainText("Use the network");
-	await expect(turn).toContainText("Write in /data/shared");
+	await expect(turn).toContainText("Write anywhere in /data/shared");
 	await expect(turn).toContainText("To end it now, stop the turn.");
 	await expect(list).toContainText(
 		"Its commands can use the network until this turn ends.",
 	);
 	const summary = slot(page, "turn-summary").last();
 	await expect(summary).toContainText(
-		"You let every command use the network and write in /data/shared.",
+		"You let every command use the network and write anywhere in /data/shared.",
 		{ timeout: 10_000 },
 	);
 	// With the turn it is over.
@@ -224,10 +244,8 @@ test("question: whoever stops the turn for it goes on in the message field, whic
 }) => {
 	await open(page, "question");
 	await live(page);
-	await answers(page).click();
-	const field = region(page, "agent").getByRole("textbox", {
-		name: /^Message to/,
-	});
+	await answers(page).last().click();
+	const field = message(page);
 	await expect(field).toBeFocused();
 	await expect(field).toHaveAttribute(
 		"placeholder",
@@ -238,12 +256,153 @@ test("question: whoever stops the turn for it goes on in the message field, whic
 	await expect(field).not.toHaveAttribute("placeholder", /your answer/);
 });
 
+const message = (page: Page) =>
+	region(page, "agent").getByRole("textbox", { name: /^Message to/ });
+
+test("question: the message box answers it at once, and the answer is not held back until the agent is done", async ({
+	page,
+}) => {
+	await open(page, "question");
+	// It can be written at once: leading to the message box answers nothing.
+	await answers(page).first().click();
+	const field = message(page);
+	await expect(field).toBeFocused();
+	await expect(field).toHaveAttribute("placeholder", /^Write your answer/);
+	await page.keyboard.type("RNA-118, the longer one.");
+	await expect(
+		region(page, "agent").getByRole("button", { name: "Send" }),
+	).toHaveAccessibleDescription("Send your answer. It ends this turn.");
+	await page.keyboard.press("Enter");
+	await expect(card(page)).toHaveCount(0);
+	const sent = slot(page, "person-message").last();
+	await expect(sent).toContainText("RNA-118, the longer one.");
+	await expect(sent).toHaveAttribute("data-state", "sent");
+	await expect(slot(page, "answer-record")).toContainText(
+		"You ended the turn at this question",
+	);
+	// The agent goes on with it, in a turn of its own.
+	await expect(slot(page, "live-line")).toContainText("Running");
+	await expect(field).toHaveValue("");
+	await expect(field).toBeFocused();
+	await expect(field).not.toHaveAttribute("placeholder", /your answer/);
+});
+
+test("question: while the agent takes its time to stop, the answer stands there on its way, and goes out once", async ({
+	page,
+}) => {
+	await open(page, "question", { stop: "slow" });
+	await live(page);
+	await message(page).fill("RNA-118.");
+	await page.keyboard.press("Enter");
+	const mine = slot(page, "person-message").filter({ hasText: "RNA-118." });
+	await expect(mine).toHaveAttribute("data-state", "sending");
+	await expect(mine).toContainText("Sending…");
+	await expect(message(page)).not.toHaveAttribute("placeholder", /your answer/);
+	// What is written meanwhile is another message, and stays where it is.
+	await page.keyboard.type("And one more thing");
+	await expect(mine).toHaveAttribute("data-state", "sent", { timeout: 15_000 });
+	await expect(mine).toHaveCount(1);
+	await expect(message(page)).toHaveValue("And one more thing");
+});
+
+test("question: a message for later is held as ever while another request is the one that is shown", async ({
+	page,
+}) => {
+	await open(page, "files");
+	await message(page).fill("Then draw it.");
+	await page.keyboard.press("Enter");
+	await expect(slot(page, "person-message").last()).toHaveAttribute(
+		"data-state",
+		"held",
+	);
+	await expect(card(page)).toHaveCount(1);
+});
+
+test("what was allowed says so in its record, and that it does not count any more", async ({
+	page,
+}) => {
+	await open(page, "tool");
+	await live(page);
+	await answers(page).nth(1).click();
+	const record = slot(page, "answer-record").first();
+	await expect(record).not.toContainText("no longer in force");
+	await record.getByRole("button").first().click();
+	await expect(record).toContainText(
+		"This tool, with any input, until you close the session or quit Studio.",
+	);
+	await record.getByRole("button", { name: /^Revoke/ }).click();
+	await expect(record).toContainText("no longer in force");
+	await expect(record).toContainText("It covered this tool, with any input.");
+	await expect(record.getByRole("button", { name: /^Revoke/ })).toHaveCount(0);
+});
+
+for (const [kind, line] of [
+	[
+		"input",
+		"You let it type into a running command. Studio cannot tell what that did.",
+	],
+	[
+		"other",
+		"You allowed 1 request that Studio does not know. It cannot tell what that did.",
+	],
+] as const)
+	test(`${kind}: the summary says that it was allowed, and not that nothing changed`, async ({
+		page,
+	}) => {
+		await open(page, kind);
+		await live(page);
+		await answers(page).first().click();
+		const summary = slot(page, "turn-summary").last();
+		await expect(summary).toContainText(line, { timeout: 15_000 });
+		await expect(summary).not.toContainText("changed nothing");
+	});
+
+test("whoever denies and stops goes on in the message box, with the reason that they wrote", async ({
+	page,
+}) => {
+	await open(page, "files");
+	await live(page);
+	await page.getByRole("button", { name: "Deny…" }).click();
+	await page.keyboard.type("Keep them in the project");
+	await page.getByRole("button", { name: "Back" }).click();
+	await page.waitForTimeout(1100);
+	await page.getByRole("button", { name: "Deny and stop" }).click();
+	await expect(message(page)).toBeFocused();
+	await expect(message(page)).toHaveValue("Keep them in the project");
+});
+
+test("the way to the permissions is in sight in a low window, with how many exceptions there are", async ({
+	page,
+}) => {
+	await open(page, "tool", { width: 640, height: 480 });
+	await page.getByRole("button", { name: "Show", exact: true }).click();
+	await live(page);
+	await answers(page).nth(1).click();
+	await page.locator("[data-slot=preset]").click();
+	const way = page.getByRole("menuitem", { name: /^Permissions of this/ });
+	await expect(way).toHaveAccessibleName(
+		"Permissions of this session…, 1 exception",
+	);
+	await expect(way).toBeInViewport({ ratio: 1 });
+});
+
+test("the session in the sidebar leads to the request that waits in it", async ({
+	page,
+}) => {
+	await open(page, "files");
+	await region(page, "sidebar")
+		.getByRole("button", { name: /Stand-in session/ })
+		.first()
+		.click();
+	await expect(card(page).getByRole("heading")).toBeFocused();
+});
+
 test("question: it takes no yes, and stopping the turn for it is no denial", async ({
 	page,
 }) => {
 	await open(page, "question");
 	const asked =
-		"Two records have the same name and different sequences. Which one should I keep?";
+		"RNA-118 and RNA-240 have the same name and different sequences: 104 nt and 97 nt. Which one should I keep?";
 	// Words to be read, and no code.
 	const font = (name: string) =>
 		slot(page, name)
@@ -254,13 +413,11 @@ test("question: it takes no yes, and stopping the turn for it is no denial", asy
 	await live(page);
 	// Neither is there an answer that has been left out without a word, nor a hint that has nothing to say.
 	await expect(card(page).locator("[id$='-no-session']")).toHaveCount(0);
-	await answers(page).click();
+	await answers(page).last().click();
 	const record = slot(page, "answer-record");
-	await expect(record).toContainText(
-		"You stopped the turn instead of answering",
-	);
+	await expect(record).toContainText("You ended the turn at this question");
 	await expect(slot(page, "turn-summary").last()).toContainText(
-		"1 question not answered",
+		"1 question not answered in this turn",
 	);
 	await expect(slot(page, "turn-summary").last()).not.toContainText("denied");
 	await record.getByRole("button").click();

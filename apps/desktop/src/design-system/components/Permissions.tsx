@@ -77,7 +77,7 @@ export function PermissionList({
 				Permissions of this session
 			</h2>
 			<div className="mt-2.5">
-				<h3 className={head}>Without asking: {limits.label}</h3>
+				<h3 className={head}>Limits: {limits.label}</h3>
 				{limits.says.map((text) => (
 					<p key={text} className="mt-1 text-quiet">
 						{text}

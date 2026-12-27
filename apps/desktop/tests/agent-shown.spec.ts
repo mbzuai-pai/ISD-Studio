@@ -172,7 +172,7 @@ test("files, tools, permissions and questions are not called commands", () => {
 	expect(summary(permissions)).toHaveLength(3);
 	// What a grant let happen nobody has seen: the summary says that there was one.
 	expect(summary(permissions)[1]).toBe(
-		"You let every command use the network and write in out in the project folder. Studio cannot tell what they read, wrote or reached.",
+		"You let every command use the network and write anywhere in out, in the project folder. Studio cannot tell what they read, wrote or reached.",
 	);
 });
 
@@ -754,9 +754,7 @@ test("a question that was not answered says what the person did", () => {
 		over("p1", "answered"),
 		stopped,
 	);
-	expect(read(turn)[0]).toBe(
-		"You stopped the turn instead of answering: user-input",
-	);
+	expect(read(turn)[0]).toBe("You ended the turn at this question: user-input");
 });
 
 test("a message that went into the turn while it ran stands where it came", () => {
@@ -1054,7 +1052,7 @@ test("a command that ran, and was then refused a second run, is never said not t
 	]);
 	expect(summary(allowed).slice(0, 2)).toEqual([
 		"No change to a file was reported",
-		"Ran 1 command, 1 failed; 1 request denied",
+		"Ran 1 command, which failed; 1 request denied",
 	]);
 	// The same where the runtime took its first question back.
 	const withdrawn = shown(
@@ -1070,7 +1068,7 @@ test("a command that ran, and was then refused a second run, is never said not t
 	);
 	// It is counted by its row, and not by its question too.
 	expect(summary(withdrawn)[1]).toBe(
-		"Ran 1 command, 1 failed; 1 request denied",
+		"Ran 1 command, which failed; 1 request denied",
 	);
 	// What was taken back is the second question: the first run is all there was, and the limits held that one.
 	const second = shown(
