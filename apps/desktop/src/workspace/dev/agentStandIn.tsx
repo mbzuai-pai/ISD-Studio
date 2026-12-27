@@ -463,9 +463,10 @@ function ranOf(rows: Row[], id = `ran-${rows[0].id}`): Part {
 		id,
 		kind: "group",
 		label: `${labelOf(rows)}${stopped ? ` after ${rows[0].time}` : ""}`,
-		time: stopped
-			? undefined
-			: `${rows.reduce((sum, row) => sum + Number.parseFloat(row.time ?? "0"), 0)} s`,
+		time:
+			stopped || !rows.some(({ time }) => time)
+				? undefined
+				: `${rows.reduce((sum, row) => sum + Number.parseFloat(row.time ?? "0"), 0)} s`,
 		rows,
 	};
 }

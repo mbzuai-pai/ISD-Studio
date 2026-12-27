@@ -105,7 +105,9 @@ export function wordsOf(request: Asked, by: Asker): Words {
 				without: {
 					session: "Only for this turn: it cannot be allowed for longer",
 				},
-				rest: ["It ends with this turn. You cannot allow a part of it alone."],
+				rest: [
+					"It ends with this turn. You cannot allow a part of it alone: deny it, and say what you would allow.",
+				],
 			};
 		}
 		case "tool": {
@@ -151,7 +153,9 @@ export function wordsOf(request: Asked, by: Asker): Words {
 								stop: "Stops the agent. You can then write your answer as a message.",
 							},
 						}),
-				rest: ["What the agent did so far stays."],
+				rest: [
+					"What the agent did so far stays. Your answer goes out as your next message.",
+				],
 			};
 		case "workspace":
 			return {
@@ -182,7 +186,9 @@ export function wordsOf(request: Asked, by: Asker): Words {
 				headed: true,
 				facts: [UNKNOWN],
 				does: { once: "Allows it once. Studio cannot say what that does." },
-				rest: ["If you deny it, the agent goes on without it."],
+				rest: [
+					"If you deny it, the agent goes on without it. You can say why, or what to do instead.",
+				],
 			};
 	}
 }
@@ -280,6 +286,7 @@ function commandWords(
 			return {
 				title: `${asks} to type into a running command`,
 				subject: typed?.text ?? command,
+				inLine: within && `${typed?.text ?? command} · into ${within}`,
 				subjectName: "Input",
 				agentSigns: signs,
 				facts: [
@@ -293,7 +300,9 @@ function commandWords(
 					once: "Types this, once. What happens next depends on that command.",
 				},
 				without: { session: "Typing can only be allowed once" },
-				rest: ["What happens next depends on the command that gets it."],
+				rest: [
+					"What happens next depends on the command that gets it. To type something else, deny this and say what.",
+				],
 			};
 		}
 		case "connection":
@@ -373,7 +382,9 @@ export function approvedAs(
 		.filter(Boolean)
 		.join(", ");
 	return {
-		command: subject ?? one.command,
+		// Of a tool its name alone: the input was that of one use, and the approval holds with any.
+		command:
+			one.about?.kind === "tool" ? one.command : (subject ?? one.command),
 		covers: one.ended
 			? `It covered ${all}.`
 			: // One that the next turn ends says so itself.

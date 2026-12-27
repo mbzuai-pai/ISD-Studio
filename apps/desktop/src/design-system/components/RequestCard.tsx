@@ -898,7 +898,9 @@ function InTwoRows({ forms }: { forms: readonly string[] }) {
 		};
 		look();
 		const observer = new ResizeObserver(look);
-		observer.observe(all);
+		// Each form too: with the letters of another font, once that has come, it can have a row more in the same width.
+		for (const one of [all, ...all.querySelectorAll("[data-form]")])
+			observer.observe(one);
 		return () => observer.disconnect();
 	}, [forms]);
 	return (
@@ -1075,12 +1077,19 @@ export function Differences({ changes }: { changes: readonly FileChange[] }) {
 					<span className="block h-[1lh]" />
 				)}
 				<span className="block font-medium">
-					<AgentText>{path}</AgentText>
+					<span className="me-1.5">
+						<AgentText>{path}</AgentText>
+					</span>
 					{(did || comes + goes > 0) && (
-						<span className="font-normal text-quiet">
-							{did && ` · ${did}`}
-							{comes + goes > 0 && <> · {inLines(comes, goes)}</>}
-						</span>
+						<>
+							{" "}
+							{/* It comes under the path whole, and with no sign of its own left at the end of that. */}
+							<span className="inline-block font-normal font-sans text-quiet text-xs">
+								{[did, comes + goes > 0 && inLines(comes, goes)]
+									.filter(Boolean)
+									.join(" · ")}
+							</span>
+						</>
 					)}
 				</span>
 				{lines.map((line, at) => (

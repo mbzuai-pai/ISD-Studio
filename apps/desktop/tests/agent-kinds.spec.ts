@@ -106,8 +106,8 @@ for (const theme of THEMES)
 test("files: how many lines come and go is told in words", async ({ page }) => {
 	await open(page, "files");
 	const change = card(page).getByRole("group", { name: "Change" });
-	await expect(change).toContainText("families.csv · 2 lines added, 1 removed");
-	await expect(change).toContainText("README.md · new file · 3 lines added");
+	await expect(change).toContainText("families.csv 2 lines added, 1 removed");
+	await expect(change).toContainText("README.md new file · 3 lines added");
 	await live(page);
 	await answers(page).first().click();
 	// The row of the turn names the change and does not call it a command.
