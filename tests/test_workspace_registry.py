@@ -29,6 +29,9 @@ from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
 UUID_A = "6f1e2a40-3c5b-4d7e-8a19-0b2c4d6e8f10"
 UUID_B = "9a0b1c2d-3e4f-4a5b-8c6d-7e8f90a1b2c3"
 UUID_C = "11111111-2222-4333-8444-555555555555"
+from isd_workspace_protocol import Actor
+
+LOCAL = Actor(kind="local")
 
 
 @pytest.fixture
@@ -69,7 +72,7 @@ def test_v1_lists_a_project_made_in_v2_and_v2_continues_after_v1(
     private_data_directory: Path, tmp_path: Path
 ) -> None:
     registry = Registry(private_data_directory)
-    first = workspace.create_project("made in v1")
+    first = workspace.create_project("made in v1", actor=LOCAL)
     assert isinstance(first["id"], int)
     entry = registry.new_project(
         "made in v2", UUID_A, folder(tmp_path, "a"), "k7m2q9xd"
@@ -104,7 +107,7 @@ def test_the_high_water_mark_also_follows_the_projects_v1_made(
 ) -> None:
     registry = Registry(private_data_directory)
     for name in ("a", "b", "c"):
-        workspace.create_project(name)
+        workspace.create_project(name, actor=LOCAL)
     assert registry.high_water() == 3
 
 
@@ -231,7 +234,7 @@ def test_a_v1_project_is_adopted_under_its_own_integer(
     private_data_directory: Path, tmp_path: Path
 ) -> None:
     registry = Registry(private_data_directory)
-    made = workspace.create_project("v1 project")
+    made = workspace.create_project("v1 project", actor=LOCAL)
     assert isinstance(made["id"], int)
     entry = registry.adopt(made["id"], UUID_A, folder(tmp_path, "a"), "k7m2q9xd", 1)
     assert (entry.project_id, entry.name, entry.last_rev) == (
@@ -246,10 +249,13 @@ def test_a_v1_project_is_adopted_under_its_own_integer(
 def test_v1s_data_and_jobs_are_never_changed(
     private_data_directory: Path, tmp_path: Path
 ) -> None:
-    project = workspace.create_project("v1 project")
+    project = workspace.create_project("v1 project", actor=LOCAL)
     assert isinstance(project["id"], int)
     workspace.import_dataset(
-        project["id"], filename="a.csv", text="id,sequence\ns1,ACGU\ns2,GGCC\n"
+        project["id"],
+        filename="a.csv",
+        text="id,sequence\ns1,ACGU\ns2,GGCC\n",
+        actor=LOCAL,
     )
     jobs = private_data_directory / "jobs.sqlite3"
     jobs.write_bytes(b"stands in for the queue")
@@ -332,7 +338,7 @@ def test_the_listing_is_version_1s_table_without_the_forgotten_ones(
 ) -> None:
     registry = Registry(private_data_directory)
     assert registry.listing() == []
-    old = workspace.create_project("From version 1.0")[
+    old = workspace.create_project("From version 1.0", actor=LOCAL)[
         "id"
     ]  # no registry row: not migrated
     made = registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
@@ -351,8 +357,8 @@ def test_a_rename_leaves_every_v1_row(
     private_data_directory: Path, tmp_path: Path
 ) -> None:
     db = private_data_directory / "workspace.sqlite3"
-    v1 = workspace.create_project("Thesis data")
-    workspace.create_project("Other")
+    v1 = workspace.create_project("Thesis data", actor=LOCAL)
+    workspace.create_project("Other", actor=LOCAL)
     registry = Registry(private_data_directory)
     v1_id = v1["id"]
     assert isinstance(v1_id, int)
@@ -899,7 +905,7 @@ def test_a_writer_tells_what_it_wrote_without_looking_again(
     """A second look can find the database in use, and the person would be told that what
     was done was not."""
     first = registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
-    workspace.create_project("Old")
+    workspace.create_project("Old", actor=LOCAL)
     with closing(sqlite3.connect(registry.path)) as db:
         db.execute("INSERT INTO projects(id, name) VALUES (7, 'Old')")
         db.commit()

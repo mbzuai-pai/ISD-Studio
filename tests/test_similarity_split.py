@@ -17,6 +17,9 @@ from isd_studio.bench import Strategy, split_records
 from isd_studio.core.provider import JsonValue
 from isd_studio.jobs import JobContext, Jobs
 from isd_studio.workspace import Record
+from isd_workspace_protocol import Actor
+
+LOCAL = Actor(kind="local")
 
 
 def rows(*sequences: str, group: str | None = None) -> list[Record]:
@@ -121,10 +124,10 @@ def test_split_preview_reports_rule_threshold_and_components(
         lines.append(f"f{i}-a,{root},1")
         if i < 3:
             lines.append(f"f{i}-b,{root[:40]}A{root[40:]},1")  # one insertion
-    project = workspace.create_project("Split")["id"]
+    project = workspace.create_project("Split", actor=LOCAL)["id"]
     assert isinstance(project, int)
     dataset = workspace.import_dataset(
-        project, filename="s.csv", text="\n".join(lines) + "\n"
+        project, filename="s.csv", text="\n".join(lines) + "\n", actor=LOCAL
     )["id"]
     assert isinstance(dataset, int)
     preview = bench_api.preview_split(
@@ -297,12 +300,14 @@ def test_results_recorded_with_the_kmer_rule_still_open_and_name_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
-    project = workspace.create_project("Studio 0.5 project")["id"]
+    project = workspace.create_project("Studio 0.5 project", actor=LOCAL)["id"]
     assert isinstance(project, int)
     text = "id,sequence,target\n" + "".join(
         f"r{i},{'ACGU'[i % 4] * 8}{i},{'AB'[i % 2]}\n" for i in range(6)
     )
-    dataset = workspace.import_dataset(project, filename="old.csv", text=text)["id"]
+    dataset = workspace.import_dataset(
+        project, filename="old.csv", text=text, actor=LOCAL
+    )["id"]
     assert isinstance(dataset, int)
     records = workspace.records(project, dataset)
     fingerprint = split_records(records, strategy="random")["dataset_fingerprint"]
@@ -326,7 +331,7 @@ def test_results_recorded_with_the_kmer_rule_still_open_and_name_it(
         json.dumps({"architecture": "linear", "training": {"split": old_split}})
     )
     _, artifacts = workspace.save_experiment(
-        project, dataset, "old probe", [("old probe", "probe", head)]
+        project, dataset, "old probe", [("old probe", "probe", head)], actor=LOCAL
     )
 
     def old_job(params: dict[str, JsonValue], ctx: JobContext) -> JsonValue:
@@ -431,9 +436,11 @@ def test_a_training_job_stops_a_long_split_when_cancelled(
     text = "id,sequence,target\n" + "".join(
         f"r{i},{random_rna(rng.randint(300, 600), rng)},{i % 2}\n" for i in range(500)
     )
-    project = workspace.create_project("Cancel")["id"]
+    project = workspace.create_project("Cancel", actor=LOCAL)["id"]
     assert isinstance(project, int)
-    dataset = workspace.import_dataset(project, filename="big.csv", text=text)["id"]
+    dataset = workspace.import_dataset(
+        project, filename="big.csv", text=text, actor=LOCAL
+    )["id"]
     assert isinstance(dataset, int)
     queue = Jobs(tmp_path / "jobs.sqlite3", {"models.train_probe": bench_api.train_job})
     try:
@@ -469,7 +476,7 @@ def test_cluster_ids_from_external_tools_become_groups(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path / "data"))
-    project = workspace.create_project("Clustered")["id"]
+    project = workspace.create_project("Clustered", actor=LOCAL)["id"]
     assert isinstance(project, int)
     path = Path(__file__).parents[1] / "examples" / "bench" / "cluster_groups.py"
     spec = importlib.util.spec_from_file_location("cluster_groups", path)
@@ -501,7 +508,11 @@ def test_cluster_ids_from_external_tools_become_groups(
         out = tmp_path / f"grouped-{name}.csv"
         helper.main(["groups", str(table), str(tmp_path / name), str(out)])
         dataset = workspace.import_dataset(
-            project, path=out, target_column="target", group_column="cluster"
+            project,
+            path=out,
+            target_column="target",
+            group_column="cluster",
+            actor=LOCAL,
         )["id"]
         assert isinstance(dataset, int)
         imported = workspace.records(project, dataset)
@@ -564,9 +575,11 @@ def test_the_preview_keeps_the_default_work_limit(
     text = "id,sequence,target\n" + "".join(
         f"r{i},{random_rna(120, rng)},1\n" for i in range(12)
     )
-    project = workspace.create_project("Preview")["id"]
+    project = workspace.create_project("Preview", actor=LOCAL)["id"]
     assert isinstance(project, int)
-    dataset = workspace.import_dataset(project, filename="p.csv", text=text)["id"]
+    dataset = workspace.import_dataset(
+        project, filename="p.csv", text=text, actor=LOCAL
+    )["id"]
     assert isinstance(dataset, int)
     work = similarity.alignment_work([120] * 12)
     request = bench_api.SplitRequest(

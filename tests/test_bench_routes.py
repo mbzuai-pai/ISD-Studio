@@ -5,21 +5,30 @@ import pytest
 from fastapi import HTTPException
 
 from isd_studio import bench_api, workspace
+from isd_workspace_protocol import Actor
+
+LOCAL = Actor(kind="local")
 
 
 def test_export_requires_own_project_and_registered_probe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
-    first = workspace.create_project("First")["id"]
-    second = workspace.create_project("Second")["id"]
+    first = workspace.create_project("First", actor=LOCAL)["id"]
+    second = workspace.create_project("Second", actor=LOCAL)["id"]
     assert isinstance(first, int) and isinstance(second, int)
-    ds = workspace.import_dataset(first, filename="s.fa", text=">s\nAGU")["id"]
+    ds = workspace.import_dataset(first, filename="s.fa", text=">s\nAGU", actor=LOCAL)[
+        "id"
+    ]
     assert isinstance(ds, int)
     path = tmp_path / "head.json"
     path.write_text(json.dumps({"architecture": "linear"}))
     _, ids = workspace.save_experiment(
-        first, ds, "probe", [("head", "probe", path), ("ordinary", "file", path)]
+        first,
+        ds,
+        "probe",
+        [("head", "probe", path), ("ordinary", "file", path)],
+        actor=LOCAL,
     )
     assert bench_api.export_probe(first, ids[0]) == {"architecture": "linear"}
     with pytest.raises(HTTPException) as missing:
@@ -34,12 +43,13 @@ def test_preview_and_metrics_are_available_without_provider(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ISD_STUDIO_DATA_DIR", str(tmp_path))
-    p = workspace.create_project("Frozen")["id"]
+    p = workspace.create_project("Frozen", actor=LOCAL)["id"]
     assert isinstance(p, int)
     d = workspace.import_dataset(
         p,
         filename="l.csv",
         text="id,sequence,target,split\na,AA,3,train\nb,GG,4,val\nc,CC,2,test\n",
+        actor=LOCAL,
     )["id"]
     assert isinstance(d, int)
     preview = bench_api.preview_split(
