@@ -21,6 +21,7 @@ export const THEMES = ["dark", "light"] as const;
 /** The kinds of request that are no command to start, each with the heading of its card. */
 export const KINDS = {
 	files: "asks to change 2 files",
+	folder: "asks to change a file outside the project folder",
 	rerun: "asks to run a command again",
 	part: "asks to run a part of a command",
 	input: "asks to type into a running command",

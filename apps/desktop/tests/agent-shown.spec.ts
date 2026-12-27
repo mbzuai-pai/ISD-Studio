@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { BridgeEvent, SessionApproval } from "../src/agent-bridge/types";
+import { cardOf } from "../src/workspace/agent/card";
 import { type Followed, follow, NOTHING } from "../src/workspace/agent/follow";
 import type { Part, Turn } from "../src/workspace/agent/session";
 import { took, turnsOf, waitingOf } from "../src/workspace/agent/shown";
@@ -162,8 +163,9 @@ test("files, tools, permissions and questions are not called commands", () => {
 	// What a tool does to files, only the tool knows.
 	expect(summary(tool)[0]).toBe("No change to a file was reported");
 	const [question] = turns(recorded("question"));
+	// With what there was to choose from.
 	expect(read(question)[0]).toBe(
-		"You answered this: Which colour should the plot use?",
+		"You answered this: Which colour should the plot use?\n• Blue: As in the last figure\n• Grey: For print",
 	);
 	const [permissions] = turns(recorded("permissions"));
 	expect(read(permissions)[0]).toBe(
@@ -172,7 +174,7 @@ test("files, tools, permissions and questions are not called commands", () => {
 	expect(summary(permissions)).toHaveLength(3);
 	// What a grant let happen nobody has seen: the summary says that there was one.
 	expect(summary(permissions)[1]).toBe(
-		"You let every command use the network and write in out in the project folder. Studio cannot tell what they read, wrote or reached.",
+		"You let every command use the network and write anywhere in out, in the project folder. Studio cannot tell what they read, wrote or reached.",
 	);
 });
 
@@ -667,6 +669,197 @@ const wants = (
 	];
 };
 
+test("nothing that a request says is lost on the way to its card", () => {
+	const about = (...told: Told[]) =>
+		waitingOf(all(events(...begin, ...told)), PLACE)[0];
+	const of = (kind: string, detail: object, item: string | null = null) =>
+		about(wants("p", kind, detail, item));
+	expect(
+		of("command", {
+			about: "start",
+			command: "make",
+			cwd: "/project",
+			environment: "remote-gpu-7",
+			permissions: { network: { enabled: true } },
+			network: { host: "rfam.org", protocol: "socks5" },
+		}).about,
+	).toMatchObject({
+		command: "make",
+		folder: "/project",
+		environment: "remote-gpu-7",
+		wants: { network: { enabled: true } },
+		host: "rfam.org",
+		protocol: "socks5",
+	});
+	// What is typed goes with the command that gets it, and with what that printed last.
+	expect(
+		about(
+			runs("c", "conda install x"),
+			["command.output", { text: "Total: 28 MB\n\nProceed ([y]/n)? " }, "c"],
+			wants("p", "command", { about: "input", command: "write_stdin y" }, "c"),
+		).about,
+	).toMatchObject({
+		how: "input",
+		within: "conda install x",
+		said: "Total: 28 MB\nProceed ([y]/n)? ",
+	});
+	expect(
+		of("file-change", {
+			grant_root: "/data",
+			changes: [
+				{ path: "a", kind: "add", diff: "# A\n- one\n" },
+				{ path: null, kind: "delete" },
+				{ path: "", kind: "delete" },
+				{
+					path: "b",
+					kind: "update",
+					move_to: "c",
+					diff: "@@ -1 +1 @@\n-x\n+y\n\nMoved to: c",
+				},
+			],
+		}).about,
+	).toEqual({
+		kind: "files",
+		folder: "/data",
+		changes: [
+			{ path: "a", kind: "add", difference: "# A\n- one\n" },
+			{ kind: "delete" },
+			{ kind: "delete" },
+			{ path: "b", kind: "update", to: "c", difference: "@@ -1 +1 @@\n-x\n+y" },
+		],
+	});
+	// A tool that the service could not name is still one: a yes answers it, and what it gets is shown.
+	const unnamed = of("mcp-elicitation", {
+		server: "ena",
+		message: "Allow ena to run a tool?",
+		meta: { codex_approval_kind: "mcp_tool_call", tool_params: { id: "X1" } },
+	});
+	expect(unnamed.about).toEqual({
+		kind: "tool",
+		server: "ena",
+		input: { id: "X1" },
+		says: "Allow ena to run a tool?",
+	});
+	expect(unnamed.command).toBe("ena: a tool that was not named");
+	// A form and an address, with what they ask for.
+	expect(
+		of("mcp-elicitation", {
+			server: "ena",
+			message: "Who asks?",
+			url: "https://example.org/sign",
+			requested_schema: {
+				properties: {
+					mail: { title: "E-mail", description: "for the receipt" },
+					kind: { enum: ["person", "group"] },
+				},
+			},
+		}).about,
+	).toEqual({
+		kind: "question",
+		asks: [
+			"Who asks?",
+			"https://example.org/sign",
+			"It asks for:\n• E-mail: for the receipt\n• kind: one of person, group",
+		],
+	});
+	expect(
+		of("user-input", {
+			questions: [
+				{
+					question: "Which?",
+					options: [{ label: "Blue\n• Red" }, "Grey", { x: 1 }],
+				},
+				{ header: "Key", isSecret: true },
+				{ ask: "in another form" },
+				"as a text",
+			],
+		}).about,
+	).toEqual({
+		kind: "question",
+		secret: true,
+		asks: [
+			// No choice can pass for two.
+			'Which?\n• Blue • Red\n• Grey\n• { "x": 1 }',
+			"Key",
+			"ask: in another form",
+			"as a text",
+		],
+	});
+	expect(
+		of("workspace", { command: { name: "delete" }, targets: ["Figure-2"] })
+			.about,
+	).toEqual({
+		kind: "workspace",
+		facts: [
+			{ name: "Command", value: "name: delete" },
+			{ name: "Changes", value: "- Figure-2" },
+		],
+	});
+	// Where the service counted them and found none in what is asked, the agent wrote none; where it did not count, nobody knows.
+	const run = { about: "start", command: "make" };
+	expect(of("command", { ...run, agent_signs: [] }).own).toBe(0);
+	expect(of("command", run).own).toBeUndefined();
+	// The signs of a hidden part are counted wherever the card shows them.
+	const signs = (at: string[]) => [{ at, count: 2 }];
+	expect(
+		of("permissions", {
+			permissions: {},
+			agent_signs: signs(["permissions", "fileSystem"]),
+		}).own,
+	).toBe(2);
+	expect(
+		of("tool", { tool: "t", agent_signs: signs(["arguments", "id"]) }).own,
+	).toBe(2);
+	expect(
+		of("mcp-elicitation", {
+			tool: "t",
+			agent_signs: signs(["meta", "tool_params", "id"]),
+		}).own,
+	).toBe(2);
+});
+
+test("what the person let it type, and what nobody knows, is counted in the turn", () => {
+	const yes = (id: string, kind: string, detail: object): Told[] => [
+		wants(id, kind, detail),
+		answers(id, "allow-once"),
+		over(id, "answered"),
+	];
+	const turn = shown(
+		...begin,
+		...yes("p", "command", { about: "input", command: "write_stdin y" }),
+		...yes("q", "spell", { word: "a" }),
+		ends(),
+	);
+	const lines = summary(turn);
+	expect(lines).toContain(
+		"You let it type into a running command. Studio cannot tell what that did.",
+	);
+	expect(lines).toContain(
+		"You allowed 1 request that Studio does not know. It cannot tell what that did.",
+	);
+});
+
+test("an address that an approval for the session let it reach is told in the turn that reached it", () => {
+	const turn = shown(
+		...begin,
+		wants("p", "command", {
+			about: "connection",
+			network: { host: "rfam.org" },
+		}),
+		answers("p", "allow-session", {
+			source: "session-approval",
+			session_approval_id: "s1",
+		}),
+		over("p", "covered", "session-approval"),
+		ends(),
+	);
+	expect(turn.reached).toEqual(["rfam.org"]);
+	expect(summary(turn).slice(0, 2)).toEqual([
+		"No change to a file was reported",
+		"You let it reach rfam.org. Studio cannot tell what was sent there.",
+	]);
+});
+
 test("two requests are the same only where all of what they ask is", () => {
 	const again = (kind: string, first: object, second: object) => {
 		const [one] = waitingOf(
@@ -695,6 +888,24 @@ test("two requests are the same only where all of what they ask is", () => {
 		"again",
 		true,
 	]);
+	// The same command with more access, or in another place, is another request.
+	const make = { about: "start", command: "make" };
+	for (const more of [
+		{ permissions: { network: { enabled: true } } },
+		{ environment: "remote-gpu-7" },
+		{ network: { host: "rfam.org" } },
+	]) {
+		expect(again("command", make, { ...make, ...more })).toEqual([
+			"next",
+			false,
+		]);
+		expect(
+			again("command", { ...make, ...more }, { ...make, ...more }),
+		).toEqual(["again", true]);
+	}
+	// One of a kind that the window does not know goes by all that it says.
+	expect(again("spell", { word: "a" }, { word: "b" })).toEqual(["next", false]);
+	expect(again("spell", { word: "a" }, { word: "a" })).toEqual(["again", true]);
 	const ask = (question: string) => ({ questions: [{ question }] });
 	expect(again("user-input", ask("Blue?"), ask("Grey?"))).toEqual([
 		"next",
@@ -754,9 +965,7 @@ test("a question that was not answered says what the person did", () => {
 		over("p1", "answered"),
 		stopped,
 	);
-	expect(read(turn)[0]).toBe(
-		"You stopped the turn instead of answering: user-input",
-	);
+	expect(read(turn)[0]).toBe("You ended the turn at this question: user-input");
 });
 
 test("a message that went into the turn while it ran stands where it came", () => {
@@ -1054,7 +1263,7 @@ test("a command that ran, and was then refused a second run, is never said not t
 	]);
 	expect(summary(allowed).slice(0, 2)).toEqual([
 		"No change to a file was reported",
-		"Ran 1 command, 1 failed; 1 request denied",
+		"Ran 1 command, which failed; 1 request denied",
 	]);
 	// The same where the runtime took its first question back.
 	const withdrawn = shown(
@@ -1070,7 +1279,7 @@ test("a command that ran, and was then refused a second run, is never said not t
 	);
 	// It is counted by its row, and not by its question too.
 	expect(summary(withdrawn)[1]).toBe(
-		"Ran 1 command, 1 failed; 1 request denied",
+		"Ran 1 command, which failed; 1 request denied",
 	);
 	// What was taken back is the second question: the first run is all there was, and the limits held that one.
 	const second = shown(
@@ -1725,7 +1934,28 @@ test("many files are counted, and one that was changed twice is told once", () =
 
 test("limits that this window does not know are not said to be limits", () => {
 	const [turn] = turns(events(["turn.started", { preset: "gentle" }]));
-	expect(turn.limits).toBe("full");
+	// Nor to be none.
+	expect(turn.limits).toBeUndefined();
+	const [asked] = waitingOf(
+		all(
+			events(
+				["turn.started", { preset: "gentle" }],
+				runs("a", "make"),
+				asks("q", "a"),
+			),
+		),
+		PLACE,
+	);
+	const { facts } = cardOf(asked, {
+		name: "Agent 1",
+		runtime: { name: "Codex" },
+		folder: "/project",
+		tighter: "",
+	});
+	expect(facts[0]).toMatchObject({
+		name: "Needs",
+		lead: "no limits for this one command.",
+	});
 });
 
 test("a time is said as a person would", () => {

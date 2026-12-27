@@ -1,5 +1,11 @@
 import { type TurnRecord, turnLines } from "@/design-system/components";
-import { type Asker, grantedIn, reachedIn } from "./card";
+import {
+	type Asker,
+	grantedIn,
+	reachedIn,
+	typedTimes,
+	unknownTimes,
+} from "./card";
 import type { Request, Row, Turn } from "./session";
 
 /** More files than this are counted and not named: Review has them all. */
@@ -77,6 +83,8 @@ export function summaryOf(turn: Turn, to: string, by: Pick<Asker, "folder">) {
 			one.replace(/^[A-Z]/, (first) => first.toLowerCase()),
 		),
 		reached: reachedIn(turn),
+		typed: typedTimes(turn),
+		unknown: unknownTimes(turn),
 		tools: [
 			...new Set(
 				rows.flatMap(({ doing, mayWrite, state, text }) =>

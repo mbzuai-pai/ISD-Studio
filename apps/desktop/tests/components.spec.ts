@@ -360,7 +360,7 @@ test("an answer that a request does not take is not offered: a line says why in 
 		.filter({ hasText: "asks to install a package" });
 	await expect(
 		card.getByRole("group", { name: "Answers" }).getByRole("button"),
-	).toHaveText(["Allow once", "Deny…", "Deny and stop"]);
+	).toHaveText(["Allow oncewithout limits", "Deny…", "Deny and stop"]);
 	await expect(card).toContainText(
 		"Codex does not let this command be allowed for longer.",
 	);

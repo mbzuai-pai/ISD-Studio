@@ -23,6 +23,7 @@ import { AGENT_SAYS, CommandAgain } from "./LongText";
 import {
 	CODE_FACT,
 	Differences,
+	Lead,
 	type RequestCardProps,
 	Subject,
 } from "./RequestCard";
@@ -194,8 +195,9 @@ export function AnswerRecord({
 								<p data-slot="hidden-parts">{signsSay(signs, true)}</p>
 							)}
 							<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5">
-								{facts.map(({ name, value, full, mono }) => (
+								{facts.map(({ name, lead, value, full, mono }) => (
 									<About key={name} name={name} mono={mono}>
+										<Lead>{lead}</Lead>
 										<AgentText>{value}</AgentText>
 										{full && (
 											<span className="block break-all font-mono text-xs/[18px]">

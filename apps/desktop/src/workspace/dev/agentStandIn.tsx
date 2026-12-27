@@ -2,7 +2,13 @@
 // and enough of a session to use them by hand. It starts in one of five states and stands still there. After that it does what
 // the person does: a message starts a turn, the turn asks, an answer lets it go on, Stop stops it. Nothing here runs anything,
 // and none of it is in the production build; B04 puts a runtime in its place.
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useEffectEvent,
+	useRef,
+	useState,
+} from "react";
 import { toast } from "@/components/ui/sonner";
 import {
 	agentName,
@@ -20,7 +26,8 @@ import {
 	signsOfRequest,
 } from "@/design-system/components";
 import { spokenShortcut } from "@/design-system/shortcuts";
-import { wordsOf } from "../agent/card";
+import { nameOfChange } from "../agent/about";
+import { shortIn, wordsOf } from "../agent/card";
 import type {
 	AgentSession,
 	Approval,
@@ -135,7 +142,7 @@ const embed: Ask = {
 	command:
 		'python analysis/embed.py \\\n  --input "data/riboswitch-set.csv" \\\n  --metric cosine --neighbors 15 --min-dist 0.1 \\\n  --seed 20 --output figures/Figure-2.svg',
 	reason:
-		"The first run stopped after 200 of 412 records, because the temporary folder of this session was full. I will write the intermediate distances to a folder outside the project this time and remove them when the figure is done. The figure itself goes where you asked for it. If you would rather keep everything inside the project, deny this and I will work on half of the records at a time, which takes about three times as long.",
+		"The first run stopped after 200 of 412 records, because the temporary folder of this session was full. I will write the intermediate distances to /data/shared/tmp this time and remove them when the figure is done. The figure itself goes where you asked for it. If you would rather keep everything inside the project, deny this and I will work on half of the records at a time, which takes about three times as long.",
 };
 
 /** A command and a reason that are both longer than what stands of them. */
@@ -217,11 +224,28 @@ const KINDS = {
 					path: "/data/shared/README.md",
 					kind: "add",
 					difference:
-						"+# Families\n+\n+One record was in the wrong family. The counts are from 412 records.",
+						"# Families\n\n- One record was in the wrong family.\n- The counts are from 412 records.\n",
 				},
 			],
 		},
 		reason: "The shared table counts one purine riboswitch twice.",
+	},
+	folder: {
+		command: "/data/shared/families.csv",
+		about: {
+			kind: "files",
+			changes: [
+				{
+					path: "/data/shared/families.csv",
+					kind: "update",
+					difference:
+						"@@ -1,2 +1,2 @@\n family,records\n-purine,48\n+purine,47",
+				},
+			],
+			folder: "/data/shared",
+		},
+		reason: "I will keep the shared table as it is here.",
+		answers: ["once", "deny", "stop"],
 	},
 	rerun: {
 		command: "curl -O https://rfam.org/family/RF00167/alignment",
@@ -235,11 +259,11 @@ const KINDS = {
 		reason: "",
 	},
 	part: {
-		command: "rm -r build/cache",
+		command: "rm -r /data/shared/figures/cache",
 		about: {
 			kind: "command",
 			how: "sub-command",
-			command: "rm -r build/cache",
+			command: "rm -r /data/shared/figures/cache",
 			folder: FOLDER,
 			within: "make clean figures",
 		},
@@ -293,20 +317,24 @@ const KINDS = {
 		about: {
 			kind: "question",
 			asks: [
-				"Two records have the same name and different sequences. Which one should I keep?",
+				"RNA-118 and RNA-240 have the same name and different sequences: 104 nt and 97 nt. Which one should I keep?\n• RNA-118: the longer one\n• RNA-240: the one in Rfam",
 			],
 		},
 		reason: "",
 		answers: ["once", "stop"],
 	},
 	other: {
-		command: "Switch to another model",
-		says: "Switch to another model",
-		about: { kind: "other", says: { model: "gpt-5.5-mini", effort: "low" } },
+		command: "Raise the time limit of this turn",
+		says: "Raise the time limit of this turn",
+		about: { kind: "other", says: { minutes: 45, reason: "slow-tool" } },
 		reason: "",
 		answers: ["once", "deny", "stop"],
 	},
 } satisfies Record<string, Ask & Pick<Request, "answers">>;
+
+/** What the agent says of a request that was denied. It does nothing with a reason: it is no agent. */
+const WITHOUT_IT =
+	"I left out what you denied, and did nothing in its place. The figure is as it was. Tell me how you would like me to go on.";
 
 /** The first thing that a turn does, under the limits that it has. */
 const readRows = (limits: LimitsId): Row[] => [
@@ -399,7 +427,7 @@ const question = (limits: LimitsId): Turn => ({
 
 /** What comes of a request that was allowed, where that is something the agent does by itself. */
 function comesOf(id: string, request: Request, how: string): Row | undefined {
-	const { about, command, under } = request;
+	const { about, command, under = START } = request;
 	const row = { id, text: command, state: "done", how } as const;
 	switch (about?.kind) {
 		case undefined:
@@ -413,9 +441,9 @@ function comesOf(id: string, request: Request, how: string): Row | undefined {
 				...row,
 				doing: "Changing",
 				mono: true,
-				files: about.changes.map(({ path, kind }) => ({
-					path,
-					did: kind === "add" ? "Created" : "Changed",
+				files: about.changes.map((one) => ({
+					path: nameOfChange(one, shortIn(FOLDER)),
+					did: one.kind === "add" ? "Created" : "Changed",
 				})),
 			};
 		case "tool":
@@ -825,6 +853,8 @@ export function useAgentStandIn({
 		became === "not-given" ? [givenBefore] : [],
 	);
 	const [heldMessage, setHeld] = useState<Words | null>(null);
+	/** The answer to a question, until the turn that asked has ended. */
+	const [onItsWay, setOnItsWay] = useState<Words | null>(null);
 	/** A held message that the person took back, until they write the next one. */
 	const [withdrawn, setWithdrawn] = useState<Words | null>(null);
 	const [readBack, setReadBack] = useState(() => fromRecord(became));
@@ -972,7 +1002,8 @@ export function useAgentStandIn({
 		const ended = now.current.approvals.filter(({ since }) => !since);
 		// A held message begins its turn from a timer: the last turn is the one that has ended by then.
 		const { last } = now.current;
-		if (!last || strictness(limits) >= strictness(last.limits)) return [];
+		if (!last?.limits || strictness(limits) >= strictness(last.limits))
+			return [];
 		if (ended.length === 0) return [];
 		now.current.approvals = now.current.approvals.map((one) => ({
 			...one,
@@ -1275,6 +1306,14 @@ export function useAgentStandIn({
 					: told,
 		);
 	};
+	// Once the turn has ended, by whatever ended it, the answer begins the next one.
+	const goesOut = useEffectEvent(begin);
+	const ended = last?.ended !== undefined;
+	useEffect(() => {
+		if (!onItsWay || !ended) return;
+		setOnItsWay(null);
+		goesOut(onItsWay);
+	}, [onItsWay, ended]);
 	const forced = useRef(() => {});
 	forced.current = () => end("stopped", undefined, true);
 	const stop = (answered?: Request) => {
@@ -1417,7 +1456,14 @@ export function useAgentStandIn({
 		if (comes) return asked(comes, true);
 		if (!row) {
 			tell("working");
-			later(4000, () => finish(!denied));
+			later(4000, () => {
+				if (denied)
+					change((t) => ({
+						...t,
+						parts: [...t.parts, { id: id(), kind: "prose", text: WITHOUT_IT }],
+					}));
+				finish(!denied);
+			});
 		} else run(row, () => goOnAfter(request));
 	};
 
@@ -1583,6 +1629,9 @@ export function useAgentStandIn({
 		setSent((n) => n + 1);
 		begin(words);
 	};
+	/** A question waits in the card that is shown: no yes answers it, and the next message does. */
+	const isAsked =
+		requests[at]?.about?.kind === "question" && last?.stopping === undefined;
 	const send = () => {
 		const words: Words = {
 			...taken(writing),
@@ -1597,6 +1646,11 @@ export function useAgentStandIn({
 		setChips([]);
 		setTakenOut(null);
 		setOffer({ why: "Still selected", chip: SELECTIONS[selected] });
+		if (isAsked) {
+			setSent((n) => n + 1);
+			setOnItsWay(words);
+			return answer(requests[at], "stop");
+		}
 		if (busy) return hold(words);
 		setSent((n) => n + 1);
 		begin(words);
@@ -1786,6 +1840,7 @@ export function useAgentStandIn({
 					: { ...t, after: [...(t.after ?? []), record] },
 			);
 		},
+		onItsWay,
 		held: heldMessage,
 		editHeld,
 		withdraw,
@@ -1807,7 +1862,11 @@ export function useAgentStandIn({
 				: busy && last?.stopping !== undefined
 					? "The agent is stopping. You can send this in a moment."
 					: undefined,
-		meaning: busy ? "Sent when the agent is done" : undefined,
+		meaning: isAsked
+			? "Send your answer. It ends this turn."
+			: busy
+				? "Sent when the agent is done"
+				: undefined,
 		placeholder:
 			busy && last?.stopping === undefined
 				? "Sent when the agent is done"

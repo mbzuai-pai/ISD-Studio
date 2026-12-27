@@ -489,9 +489,10 @@ test.describe("a request", () => {
 	}) => {
 		await openShell(page, WIDE);
 		const all = answers(page).getByRole("button");
+		// What the two that allow let happen stands on them.
 		await expect(all).toHaveText([
-			"Allow once",
-			"Allow for this session",
+			"Allow oncewithout limits",
+			"Allow for this sessioneach time without limits",
 			"Deny…",
 			"Deny and stop",
 		]);

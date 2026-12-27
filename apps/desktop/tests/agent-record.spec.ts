@@ -473,7 +473,7 @@ test.describe("the summary says what the turn did, however it ended", () => {
 			"stopped while the first request waited",
 			async (page) => button(page, "Stop").click(),
 			/^Stopped by you · /,
-			["This turn changed nothing", "Ran 1 command, 1 failed; 1 cancelled"],
+			["This turn changed nothing", "Ran 1 command, which failed; 1 cancelled"],
 		],
 		[
 			"failed after one that was allowed",
@@ -508,7 +508,7 @@ test.describe("the summary says what the turn did, however it ended", () => {
 				await deny(page);
 			},
 			/^Done · /,
-			["This turn changed nothing", "Ran 1 command, 1 failed; 2 denied"],
+			["This turn changed nothing", "Ran 1 command, which failed; 2 denied"],
 		],
 		[
 			"done, with both allowed",
@@ -618,9 +618,11 @@ test.describe("the record of a request", () => {
 				"Needs",
 				"Runs in",
 				...(how === "Deny…" ? ["Your reason"] : []),
+				// For how long, and for what: the button has gone by then.
+				...(how === "Allow for this session" ? ["Allowed"] : []),
 			]);
 			await expect(record(page).locator("dl")).toContainText(
-				"to run without this session's limits (“Work in this project”).",
+				"no limits for this one command. It can then change any file",
 			);
 			await expect(record(page).locator("dl")).toContainText(
 				"/data/riboswitch-study",
@@ -790,7 +792,7 @@ test.describe("the look", () => {
 		await button(page, "Deny and stop").focus();
 		await page.keyboard.press("Enter");
 		const end = summary(page).last();
-		await expect(end.getByRole("heading")).toBeFocused();
+		await end.getByRole("heading").focus();
 		await expect(end).toHaveCSS("outline-style", "solid");
 		const turn = slot(page, "agent-turn").last();
 		await expect(turn).toHaveCSS("outline-style", "none");

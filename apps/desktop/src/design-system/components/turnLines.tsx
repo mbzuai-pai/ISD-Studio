@@ -1,6 +1,7 @@
 // The lines of a turn's summary (docs/design/workspace-interaction.md, section 6), from what the turn has on record. Every ending has
 // them from here, Done as much as Stopped, Interrupted and Failed: a turn that was stopped has done what it did.
 import type { ReactNode } from "react";
+import { agentWords } from "./AgentText";
 
 export type TurnRecord = {
 	/**
@@ -40,6 +41,10 @@ export type TurnRecord = {
 	granted?: readonly string[];
 	/** The addresses that they let it reach. */
 	reached?: readonly string[];
+	/** How many times they let it type into a command that ran. */
+	typed?: number;
+	/** How many requests they allowed whose effect Studio does not know. */
+	unknown?: number;
 	/** The tools that it used, whose doings nobody but they can tell. */
 	tools?: readonly string[];
 	/** Something ran that can change a file and need not tell: "nothing changed" would say more than anyone knows. */
@@ -79,6 +84,8 @@ export function turnLines({
 	more = 0,
 	granted = [],
 	reached = [],
+	typed = 0,
+	unknown = 0,
 	tools = [],
 	mayWrite = false,
 	reportedOnly = false,
@@ -111,12 +118,13 @@ export function turnLines({
 			request: "may have been granted",
 			question: "may have been answered",
 		},
-		denied: { ...all("denied"), question: "not answered" },
-		cancelled: { ...all("cancelled"), question: "not answered" },
+		// The answer may be the person's next message.
+		denied: { ...all("denied"), question: "not answered in this turn" },
+		cancelled: { ...all("cancelled"), question: "not answered in this turn" },
 	};
 	const counts = [
 		ran > 0 &&
-			`Ran ${several(ran, "command")}${failed > 0 ? `, ${failed} failed` : ""}`,
+			`Ran ${several(ran, "command")}${failed === 0 ? "" : ran === 1 ? ", which failed" : `, ${failed} failed`}`,
 		...(
 			["stopped", "left", "lost", "unknown", "denied", "cancelled"] as const
 		).flatMap((became) =>
@@ -140,7 +148,7 @@ export function turnLines({
 							<>
 								{did ?? (from ? "Changed" : "Created")}{" "}
 								<b className="font-medium text-chalk">
-									{[name, from ? `${from} → ${to}` : to]
+									{[agentWords(name), from ? `${from} → ${to}` : to]
 										.filter(Boolean)
 										.join(" ")}
 								</b>
@@ -161,7 +169,8 @@ export function turnLines({
 						id: "none",
 						text:
 							mayWrite ||
-							granted.length + tools.length > 0 ||
+							granted.length + reached.length + tools.length + typed + unknown >
+								0 ||
 							free +
 								open.length +
 								count("command", "stopped") +
@@ -218,6 +227,22 @@ export function turnLines({
 					},
 				]
 			: []),
+		...(typed > 0
+			? [
+					{
+						id: "typed",
+						text: `You let it type into a running command${typed > 1 ? ` ${typed} times` : ""}. Studio cannot tell what that did.`,
+					},
+				]
+			: []),
+		...(unknown > 0
+			? [
+					{
+						id: "unknown",
+						text: `You allowed ${several(unknown, "request")} that Studio does not know. It cannot tell what ${unknown === 1 ? "that" : "those"} did.`,
+					},
+				]
+			: []),
 		...(tools.length > 0
 			? [
 					{
@@ -230,7 +255,7 @@ export function turnLines({
 			? [
 					{
 						id: "read",
-						text: `Read ${several(read.length, "item")}: ${read.join(", ")}. ${read.length === 1 ? "It" : "They"} went to ${to}.`,
+						text: `Read ${several(read.length, "item")}: ${read.map(agentWords).join(", ")}. ${read.length === 1 ? "It" : "They"} went to ${to}.`,
 					},
 				]
 			: []),
@@ -242,8 +267,12 @@ export function turnLines({
 
 /** "a, b and c", and of more than four "a, b, c and 3 more". */
 const listOf = (all: readonly string[]) => {
+	// Names that the agent chose: a character in them that is not seen is told.
+	const names = all.map(agentWords);
 	const some =
-		all.length > 4 ? [...all.slice(0, 3), `${all.length - 3} more`] : all;
+		names.length > 4
+			? [...names.slice(0, 3), `${names.length - 3} more`]
+			: names;
 	return some.length > 1
 		? `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`
 		: some[0];

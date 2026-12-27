@@ -99,8 +99,8 @@ const install: AnswerRecordProps["asked"] = {
 	facts: [
 		{
 			name: "Needs",
-			value:
-				"to run without this session's limits (“Work in this project”). This one command can then change any file and use the network.",
+			lead: "no limits for this one command.",
+			value: "It can then change any file and use the network.",
 		},
 		{
 			name: "Runs in",
@@ -697,8 +697,12 @@ function Turns() {
 
 // --- A request, and all of it together ---------------------------------------------------------------------------------
 
-const WITHOUT_LIMITS =
-	"to run without this session's limits (“Work in this project”). This one command can then change any file and use the network.";
+const NEEDS = {
+	name: "Needs",
+	lead: "no limits for this one command.",
+	value: "It can then change any file and use the network.",
+};
+const HOLDS = { once: "without limits", session: "each time without limits" };
 const FOLDER = "/data/riboswitch-study";
 const REASON =
 	"The first run stopped after 200 of 412 records, because the temporary folder of this session was full. I will write the intermediate distances to a folder outside the project this time and remove them when the figure is done. The figure itself goes where you asked for it. If you would rather keep everything inside the project, deny this and I will work on half of the records at a time, which takes about three times as long.";
@@ -715,15 +719,16 @@ function Requests() {
 						place={{ at: 1, of: 2, onPrevious: nothing, onNext: nothing }}
 						subject="python analysis/embed.py --metric cosine --seed 20"
 						facts={[
-							{ name: "Needs", value: WITHOUT_LIMITS },
+							NEEDS,
 							{ name: "Runs in", value: "the project folder", full: FOLDER },
 						]}
 						reason={REASON}
 						scope={[
-							"“For this session”: exactly this command, each time without limits, until you close the session, quit Studio or revoke it.",
-							"“For this session”: exactly this command, without limits, until you close it, quit Studio or revoke it.",
-							"“For this session”: exactly this command, without limits, until it closes or you revoke it.",
+							"“For this session”: exactly this command, each time without limits, even if a script that it runs has changed, until you close the session, quit Studio or revoke it in Permissions.",
+							"“For this session”: exactly this command, even if a script that it runs has changed, until the session closes or you revoke it.",
+							"“For this session”: exactly this command, without limits, until the session closes or you revoke it.",
 						]}
+						holds={HOLDS}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
@@ -735,7 +740,8 @@ function Requests() {
 						title="Agent 1 (Codex) asks to install a package"
 						after="again"
 						subject="pip install umap-learn==0.5.7"
-						facts={[{ name: "Needs", value: WITHOUT_LIMITS }]}
+						facts={[NEEDS]}
+						holds={HOLDS}
 						earlier="You denied this at 22:58: no network today"
 						without={{
 							session: "Codex does not let this command be allowed for longer.",
@@ -752,7 +758,7 @@ function Requests() {
 						subject={
 							'curl -H "Authorization: Bearer <secret>" https://data.example.org/families.csv \\\n  -o data/families.csv'
 						}
-						facts={[{ name: "Needs", value: WITHOUT_LIMITS }]}
+						facts={[NEEDS]}
 						agentSigns={{ subject: 0 }}
 						reason="The families are in a table that needs your key."
 						scope={["“Allow once” applies to this command only."]}
@@ -767,7 +773,7 @@ function Requests() {
 						id="own-sign"
 						title="Agent 1 (Codex) asks to run a command"
 						subject="sort <secret> families.txt"
-						facts={[{ name: "Needs", value: WITHOUT_LIMITS }]}
+						facts={[NEEDS]}
 						agentSigns={{ subject: 1 }}
 						without={{ session: "Only once, as it says <secret>" }}
 						reason="I sort the names that I wrote to the file “secret”."
@@ -778,21 +784,22 @@ function Requests() {
 					<RequestCard
 						id="tool"
 						title="Agent 1 (Codex) asks to use a tool"
-						subject={'get_record of ena-browser\n{ "accession": "X56734" }'}
+						subject={"get_record of ena-browser\naccession: X56734"}
 						subjectName="Tool"
 						headed
 						facts={[
 							{
 								name: "Limits",
 								value:
-									"“Work in this project” holds commands, not tools. Studio cannot tell in advance what this tool does.",
+									"they hold commands, not tools. Studio cannot tell in advance what this tool does.",
 							},
 						]}
 						reason="I will compare the family with this record."
 						scope={[
 							"“For this session”: this tool, with any input, until you close the session, quit Studio or revoke it in Permissions.",
-							"“For this session”: this tool, with any input, until you close it, quit Studio or revoke it.",
+							"“For this session”: this tool, with any input, until you close the session, quit Studio or revoke it.",
 						]}
+						holds={{ once: "with this input", session: "with any input" }}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
@@ -823,7 +830,7 @@ function Requests() {
 					/>
 				</AtPanelWidth>
 			</Row>
-			<Row label="Three files, of one of which the runtime did not say what changes, and a question that has no answer here yet">
+			<Row label="Three files, of one of which the runtime did not say what changes, and a question that the message box answers">
 				<AtPanelWidth>
 					<RequestCard
 						id="files"
@@ -864,12 +871,15 @@ function Requests() {
 							{
 								name: "To answer",
 								value:
-									"stop the turn, then write your answer as a message. Studio cannot pass it on from this card yet.",
+									"write in the message box. Sending it ends this turn, and the agent goes on with your answer.",
 							},
 						]}
 						without={{ once: null, session: null, deny: null }}
 						labels={{ stop: "Stop the turn" }}
-						scope={["What the agent did so far stays."]}
+						scope={[
+							"What the agent did so far stays, also when your answer ends the turn.",
+						]}
+						onWrite={() => setSaid("the way to the message box")}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
@@ -907,7 +917,7 @@ function Conversations() {
 								title="Agent 1 (Codex) asks to install a package"
 								subject="pip install umap-learn==0.5.7"
 								facts={[
-									{ name: "Needs", value: WITHOUT_LIMITS },
+									NEEDS,
 									{
 										name: "Runs in",
 										value: "the project folder",
