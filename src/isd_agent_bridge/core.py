@@ -13,9 +13,10 @@ records them.
     stream = core.events(info.session_id)           # or after=n, to come back
     await core.send(info.session_id, UserTurn(message_id="m1", text="..."))
 
-What it keeps of a session is in ``EventLog``: here in memory; the file of ADR 0002,
-section 11, is the next piece, and so is the broker of approvals and held messages.
-Everything runs on one event loop.
+What it keeps of a session is in ``EventLog``: in memory, or in the run's file
+(``eventlog``, ADR 0002, section 11). Where the log asks for it, an event is given to
+listeners only once it is on the disk, and every later one after it. The broker of
+approvals and held messages is the next piece. Everything runs on one event loop.
 """
 
 import asyncio
@@ -33,6 +34,8 @@ from collections.abc import (
     Sequence,
 )
 from datetime import UTC, datetime
+from functools import partial
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from isd_agent_bridge.errors import UnknownSessionError
@@ -44,6 +47,7 @@ from isd_agent_bridge.interface import (
     ExecutionPolicy,
     Json,
     PreparedTurn,
+    ReferenceAttachment,
     SessionInfo,
     SessionSecrets,
     SessionSpec,
@@ -51,6 +55,7 @@ from isd_agent_bridge.interface import (
 )
 from isd_agent_bridge.payloads import DELTA_KINDS
 from isd_agent_bridge.redact import Redactor
+from isd_workspace_protocol import ResourceRef
 
 _log = logging.getLogger(__name__)
 
@@ -81,14 +86,44 @@ async def plain_turn(turn: UserTurn) -> PreparedTurn:
 class EventLog(Protocol):
     """A session's events, without the deltas, in the order of their numbers."""
 
-    def append(self, event: BridgeEvent) -> None: ...
+    @property
+    def last_seq(self) -> int:
+        """The number of the latest event it holds, or 0."""
+        ...
+
+    def append(self, event: BridgeEvent) -> Awaitable[None] | None:
+        """Keep ``event``. What is returned, if anything, is done once listeners may be
+        given the event; it does not fail."""
+        ...
 
     def after(self, seq: int) -> Sequence[BridgeEvent]: ...
+
+    def watch(self, report: Callable[[str, str], None]) -> None:
+        """``report(code, message)`` tells the person what they have to know of the
+        record."""
+        ...
+
+    def hide(self, values: Sequence[str]) -> None:
+        """Leave ``values`` out of what is written from here on: an account's e-mail and
+        IDs."""
+        ...
+
+    async def flush(self) -> None:
+        """Until everything that was appended is kept."""
+        ...
+
+    async def check(self) -> None:
+        """Once a session is closed: look over all that is kept, and report."""
+        ...
 
 
 class MemoryLog:
     def __init__(self) -> None:
         self._events: list[BridgeEvent] = []
+
+    @property
+    def last_seq(self) -> int:
+        return self._events[-1].seq if self._events else 0
 
     def append(self, event: BridgeEvent) -> None:
         self._events.append(event)
@@ -96,6 +131,30 @@ class MemoryLog:
     def after(self, seq: int) -> Sequence[BridgeEvent]:
         start = bisect.bisect_right(self._events, seq, key=lambda event: event.seq)
         return self._events[start:]
+
+    def watch(self, report: Callable[[str, str], None]) -> None:
+        pass  # memory keeps what it is given
+
+    def hide(self, values: Sequence[str]) -> None:
+        pass  # nothing is written
+
+    async def flush(self) -> None:
+        pass
+
+    async def check(self) -> None:
+        pass
+
+
+IDENTIFY_TIMEOUT = 5.0
+"""Seconds a session's opening waits to hear who is signed in (ADR 0016)."""
+_UNIDENTIFIED = (
+    "Studio could not ask who is signed in, so an account's e-mail or ID may stand in "
+    "the record of this session."
+)
+
+
+async def memory_log(session_id: str, run_id: str, spec: SessionSpec) -> EventLog:
+    return MemoryLog()
 
 
 class _Text:
@@ -245,18 +304,26 @@ class _Session:
         info: SessionInfo,
         *,
         log: EventLog,
+        folder: Path,
         after_seq: int,
         cap: int,
         clock: Callable[[], datetime],
         secrets: Sequence[str],
+        identifiers: Sequence[str],
     ) -> None:
         self.adapter = adapter
         self.native_session = native_session  # the adapter's ID of the live session
         self.info = info
         self.secrets = list(dict.fromkeys(secrets))  # every value it was ever given
         self.redact = Redactor(self.secrets)
+        # every account it was signed in to, which its log leaves out
+        self.identifiers = list(dict.fromkeys(identifiers))
         self.log = log
+        self.folder = folder  # the project's, which the log leaves out
         self.seq = after_seq
+        self.released = after_seq  # the latest number that listeners may have
+        self.outbox: deque[tuple[BridgeEvent, Awaitable[None] | None]] = deque()
+        self.sender: asyncio.Task[None] | None = None
         self.cap = cap
         self.clock = clock
         self.items: dict[str, _Item] = {}
@@ -297,20 +364,45 @@ class _Session:
             provider=self.adapter.provider,
             raw=self.redact(raw or []),
         )
-        if kind not in DELTA_KINDS:
-            self.log.append(event)
+        wait = None if kind in DELTA_KINDS else self.log.append(event)
+        if wait is None and not self.outbox:
+            self._give(event)
+        else:  # behind one that is not on the disk yet: the order is that of the numbers
+            self.outbox.append((event, wait))
+            if self.sender is None or self.sender.done():
+                self.sender = asyncio.get_running_loop().create_task(self._send())
+        return event
+
+    def _give(self, event: BridgeEvent) -> None:
+        self.released = event.seq
         for listener in list(self.listeners):
             listener.queue.put_nowait(event)
             if listener.queue.qsize() > listener.limit:
                 self.listeners.remove(listener)
                 listener.queue.put_nowait(None)
-        return event
+
+    async def _send(self) -> None:
+        while self.outbox:
+            event, wait = self.outbox[0]
+            if wait is not None:
+                await wait
+            self.outbox.popleft()
+            self._give(event)
+
+    async def settle(self) -> None:
+        """Until listeners have been given every event there is, and the log holds it."""
+        while True:
+            await self.log.flush()  # what it finds it may tell, which is an event too
+            if self.sender is None or self.sender.done():
+                return
+            await asyncio.shield(self.sender)
 
     def replay(self, after: int) -> list[BridgeEvent]:
-        """What a listener that has seen ``after`` needs before the live stream."""
-        events = list(self.log.after(after))
+        """What a listener that has seen ``after`` needs before the live stream. What
+        is not given yet it gets there."""
+        events = [e for e in self.log.after(after) if e.seq <= self.released]
         for item in self.items.values():
-            if item.dropped_seq > after:
+            if after < item.dropped_seq <= self.released:
                 # the number of a piece that is gone, so no other event has it
                 events.append(
                     BridgeEvent(
@@ -329,7 +421,9 @@ class _Session:
                         raw=[],
                     )
                 )
-            events.extend(piece for piece in item.pieces if piece.seq > after)
+            events.extend(
+                piece for piece in item.pieces if after < piece.seq <= self.released
+            )
         return sorted(events, key=lambda event: event.seq)
 
     # ---- what comes in ----------------------------------------------------------
@@ -493,10 +587,20 @@ class _Session:
                 self.publish("session.state", {"state": "failed"})
                 self.info = self.info.model_copy(update={"state": "failed"})
             self.record_open()
+            await self.log.check()  # what it finds it tells, which is an event too
+            await self.settle()
             self.over = True
             for listener in self.listeners:
                 listener.queue.put_nowait(None)
             self.listeners.clear()
+
+
+def _new_id() -> str:
+    return f"agent-{uuid.uuid4().hex}"
+
+
+def _tell_of_the_record(s: _Session, code: str, message: str) -> None:
+    s.publish("notice", {"code": code, "message": message})
 
 
 @contextlib.contextmanager
@@ -519,15 +623,22 @@ class Core:
         adapters: Mapping[str, AgentAdapter],
         *,
         render: Render = plain_turn,
-        logs: Callable[[SessionInfo], EventLog] = lambda info: MemoryLog(),
+        pin: Callable[[ResourceRef], Awaitable[ResourceRef]] | None = None,
+        logs: Callable[[str, str, SessionSpec], Awaitable[EventLog]] = memory_log,
         clock: Callable[[], datetime] | None = None,
         item_cap: int = ITEM_CAP,
         own_secrets: Sequence[str] = (),
+        identify_timeout: float = IDENTIFY_TIMEOUT,
     ) -> None:
-        """``own_secrets`` are the service's own: no session's events hold them."""
+        """``own_secrets`` are the service's own: no session's events hold them.
+
+        ``pin`` pins a reference that a message carries (``BridgeHost.references``), and
+        ``logs(session_id, run_id, spec)`` opens a session's log."""
         self._own_secrets = tuple(own_secrets)
+        self._identify_timeout = identify_timeout
         self._adapters = dict(adapters)
         self._render = render
+        self._pin = pin
         self._logs = logs
         self._clock = clock or (lambda: datetime.now(UTC))
         self._cap = item_cap
@@ -546,10 +657,21 @@ class Core:
         run_id: str = "",
     ) -> SessionInfo:
         adapter = self._adapter(provider)
+        session_id = session_id or _new_id()
         with self._taken(session_id):
+            log = await self._log(session_id, run_id, spec)
             info = await adapter.start(spec, secrets)
+            identifiers = await self._identify(adapter, info.session_id)
             return self._open(
-                adapter, info, session_id, run_id, secrets.revealed(), after_seq=0
+                adapter,
+                info,
+                session_id,
+                run_id,
+                spec,
+                secrets.revealed(),
+                log,
+                identifiers,
+                after_seq=0,
             )
 
     async def resume(
@@ -576,14 +698,19 @@ class Core:
         """
         adapter = self._adapter(provider)
         with self._taken(session_id):
+            log = await self._log(session_id, run_id, spec)
             opened = adapter.fork if fork else adapter.resume
             info = await opened(native_id, spec, secrets)
+            identifiers = await self._identify(adapter, info.session_id)
             return self._open(
                 adapter,
                 info,
                 session_id,
                 run_id,
+                spec,
                 secrets.revealed(),
+                log,
+                identifiers,
                 after_seq=after_seq,
             )
 
@@ -596,10 +723,24 @@ class Core:
         run_id: str = "",
     ) -> SessionInfo:
         source = self._session(session_id)
+        new_id = _new_id()
+        log = await self._log(new_id, run_id, spec)
         info = await source.adapter.fork(source.info.native_id, spec, secrets)
         # the fork's history is the source's, which may quote what the source was given
         values = [*source.secrets, *secrets.revealed()]
-        return self._open(source.adapter, info, None, run_id, values, after_seq=0)
+        identifiers = await self._identify(source.adapter, info.session_id)
+        return self._open(
+            source.adapter,
+            info,
+            new_id,
+            run_id,
+            spec,
+            values,
+            log,
+            identifiers,
+            after_seq=0,
+            earlier=source.identifiers,
+        )
 
     async def close(self, session_id: str) -> None:
         s = self._session(session_id)
@@ -613,6 +754,7 @@ class Core:
             raise
         assert s.reader is not None
         await s.reader
+        await s.settle()
         s.closed = True
 
     def info(self, session_id: str) -> SessionInfo:
@@ -631,6 +773,7 @@ class Core:
         s = self._live(session_id)
         before = set(s.presses)
         async with s.sending:
+            turn = await self._pinned(turn)
             prepared = await self._render(turn)
             running = set(s.turns)
             turn_id = await s.adapter.send(s.native_session, prepared)
@@ -755,6 +898,45 @@ class Core:
 
     # ---- inside -----------------------------------------------------------------
 
+    async def _log(self, session_id: str, run_id: str, spec: SessionSpec) -> EventLog:
+        """The log of a session that is opened: the one it has where it was open here
+        before, which has what was appended since. A project folder that moved since has
+        its log opened again, to know the folder to leave out of it."""
+        before = self._sessions.get(session_id)
+        if before is None or before.folder != spec.working_directory:
+            return await self._logs(session_id, run_id, spec)
+        return before.log
+
+    async def _identify(
+        self, adapter: AgentAdapter, native_session: str
+    ) -> list[str] | None:
+        """Who is signed in to the runtime, or None where it does not say in time. The
+        answer goes to the session's log alone, and nothing of the session is written
+        before it: its events wait in the adapter until they are asked for."""
+        try:
+            async with asyncio.timeout(self._identify_timeout):
+                return list(await adapter.account_identifiers(native_session))
+        except Exception:  # noqa: BLE001 - whatever it raises, whose words are not logged
+            _log.warning("%s did not say who is signed in", adapter.provider)
+            return None
+        except BaseException:  # the opening was given up: no session is left behind
+            with contextlib.suppress(Exception):
+                await adapter.close(native_session)
+            raise
+
+    async def _pinned(self, turn: UserTurn) -> UserTurn:
+        """``turn`` with its references pinned, as they are sent and recorded (section
+        5)."""
+        if self._pin is None or not turn.attachments:
+            return turn
+        attachments = [
+            a.model_copy(update={"ref": await self._pin(a.ref)})
+            if isinstance(a, ReferenceAttachment)
+            else a
+            for a in turn.attachments
+        ]
+        return turn.model_copy(update={"attachments": attachments})
+
     def _adapter(self, provider: str) -> AgentAdapter:
         try:
             return self._adapters[provider]
@@ -792,14 +974,17 @@ class Core:
         self,
         adapter: AgentAdapter,
         info: SessionInfo,
-        session_id: str | None,
+        session_id: str,
         run_id: str,
+        spec: SessionSpec,
         secrets: Sequence[str],
+        log: EventLog,
+        identifiers: list[str] | None,
         *,
         after_seq: int,
+        earlier: Sequence[str] = (),
     ) -> SessionInfo:
         native_session = info.session_id
-        session_id = session_id or f"agent-{uuid.uuid4().hex}"
         info = info.model_copy(update={"session_id": session_id, "run_id": run_id})
         before = self._sessions.get(session_id)  # closed, and still held here
         # opened again, it has its history, and what that may quote
@@ -810,12 +995,22 @@ class Core:
             adapter,
             native_session,
             info,
-            log=before.log if before else self._logs(info),
-            after_seq=max(after_seq, before.seq if before else 0),
+            log=log,
+            folder=spec.working_directory,
+            after_seq=max(after_seq, before.seq if before else 0, log.last_seq),
             cap=self._cap,
             clock=self._clock,
             secrets=held,
+            identifiers=[
+                *(before.identifiers if before else earlier),
+                *(identifiers or ()),
+            ],
         )
+        log.hide(s.identifiers)
         # subscribed before the loop runs again: an adapter's stream is live
-        s.reader = asyncio.create_task(s.read(adapter.events(native_session)))
+        stream = adapter.events(native_session)
+        log.watch(partial(_tell_of_the_record, s))
+        if identifiers is None:
+            _tell_of_the_record(s, "log-identifiers", _UNIDENTIFIED)
+        s.reader = asyncio.create_task(s.read(stream))
         return s.info

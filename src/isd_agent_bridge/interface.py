@@ -406,3 +406,6 @@ class AgentAdapter(Protocol):
         self, session_id: str | None, feature: str, params: Json
     ) -> Json: ...
     def events(self, session_id: str) -> AsyncIterator[BridgeEvent]: ...
+    async def account_identifiers(
+        self, session_id: str
+    ) -> list[str]: ...  # the signed-in account's e-mail and IDs (ADR 0016)
