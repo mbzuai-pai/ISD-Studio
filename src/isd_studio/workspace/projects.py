@@ -1402,7 +1402,7 @@ class Projects:
                     )
                 else:
                     if not made_store:
-                        self._separate_store(folder, lock, hazards)
+                        self._separate_store(folder, lock, hazards, identity.uuid)
                     info = write_info(
                         folder,
                         uuid=identity.uuid,
@@ -1458,7 +1458,7 @@ class Projects:
         return [notice]
 
     def _separate_store(
-        self, folder: Path, lock: OwnerLock, hazards: list[Hazard]
+        self, folder: Path, lock: OwnerLock, hazards: list[Hazard], uuid: str
     ) -> None:
         """Give a store that has no ``project.json`` a lineage of its own, first.
 
@@ -1476,6 +1476,7 @@ class Projects:
             if not store.owner:
                 raise ProjectError("newer_no_identity", folder=folder)
             store.set_lineage(new_lineage())
+            store.readdress(uuid)
         finally:
             store.close()
 
@@ -1574,6 +1575,7 @@ class Projects:
         fresh = new_lineage()
         with _writing_in(folder):
             store.set_lineage(fresh)  # 1. the log: no revision names two states
+            store.readdress(uuid)  # and what the state refers to
             info = update_info(  # 2. the folder
                 folder,
                 uuid=uuid,
