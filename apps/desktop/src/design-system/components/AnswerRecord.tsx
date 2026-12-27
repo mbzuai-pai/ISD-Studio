@@ -195,10 +195,10 @@ export function AnswerRecord({
 								<p data-slot="hidden-parts">{signsSay(signs, true)}</p>
 							)}
 							<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5">
-								{facts.map(({ name, lead, value, full, mono }) => (
+								{facts.map(({ name, lead, value, full, mono, printed }) => (
 									<About key={name} name={name} mono={mono}>
 										<Lead>{lead}</Lead>
-										<AgentText>{value}</AgentText>
+										<AgentText prose={printed}>{value}</AgentText>
 										{full && (
 											<span className="block break-all font-mono text-xs/[18px]">
 												<AgentText>{full}</AgentText>

@@ -3,6 +3,7 @@
 import { expect, test } from "@playwright/test";
 import {
 	limitsInForce,
+	linesIn,
 	type RequestAnswer,
 } from "../src/design-system/components";
 import type { About } from "../src/workspace/agent/about";
@@ -20,6 +21,7 @@ import {
 } from "../src/workspace/agent/card";
 import { linesOf } from "../src/workspace/agent/plain";
 import type { Part, Turn } from "../src/workspace/agent/session";
+import { summaryOf } from "../src/workspace/agent/summary";
 
 const BY = {
 	name: "Agent 1",
@@ -533,8 +535,17 @@ test("each answer says how much it lets happen, and why there is no other", () =
 	});
 	expect(card(tool())).toMatchObject({
 		does: { once: "Uses this tool once." },
-		holds: { once: undefined, session: "with any input" },
+		holds: { once: "input not known", session: "with any input" },
 	});
+	// That nobody told what it gets is not the same as that it gets nothing.
+	expect(facts(tool())[0]).toBe(
+		"Input not known. The runtime did not say what this tool gets.",
+	);
+	expect(card(tool({}))).toMatchObject({
+		does: { once: "Uses this tool once, with no input." },
+		holds: { once: "with no input" },
+	});
+	expect(facts(tool({})).join()).not.toContain("Input");
 	expect(card(files([["/project/a"]])).does?.once).toBe(
 		"Makes this change and no other.",
 	);
@@ -615,6 +626,36 @@ test("a part that is hidden is told on each kind of card, by who wrote its sign"
 	expect(card(files([["/x/a"]]), { own: 2 }).agentSigns?.changes).toBe(2);
 });
 
+test("a name cannot pass for two, and what is printed or ends a line as Windows has it is no sign to warn of", () => {
+	const names = (...changes: [string, string?, string?][]) =>
+		card(files(changes)).changes?.map(({ path }) => path);
+	expect(
+		names(
+			["/project/notes.md\nREADME.md"],
+			["/project/a → b"],
+			["/project/a", "update", "/project/ b"],
+			["/project"],
+			["/project/a, b.csv"],
+		),
+	).toEqual([
+		'"notes.md\\nREADME.md"',
+		'"a → b"',
+		'a → " b"',
+		"/project",
+		"a, b.csv",
+	]);
+	const { facts: said } = card(
+		command("input", { said: "Continuer\u00a0? [o/n]" }),
+	);
+	expect(said.find(({ name }) => name === "It printed")).toMatchObject({
+		printed: true,
+	});
+	expect(linesIn("a\r\nb\r\n", "added")).toEqual(["a", "b"]);
+	expect(linesIn("a\r\nb\nc", "added")).toEqual(["a\r", "b", "c"]);
+	expect(linesIn("-a\r\n+a\r\n")).toEqual(["-a\r", "+a"]);
+	expect(linesIn("a\nb\n", "removed")).toEqual(["a", "b"]);
+});
+
 test("nothing that a command is given beside is left out", () => {
 	const given = command("start", {
 		folder: "/project",
@@ -641,6 +682,43 @@ test("nothing that a command is given beside is left out", () => {
 	).toBe("Over socks5");
 	expect(facts(command("sub-command", { host: "x.org" }))).toContain(
 		"Reaches x.org",
+	);
+	// Whatever a command is asked about for, all that comes with it is there.
+	const { command: _, ...more } = given as Extract<About, { kind: "command" }>;
+	for (const how of [
+		"start",
+		"rerun",
+		"sub-command",
+		"input",
+		"connection",
+	] as const)
+		for (const under of ["project", "full"] as const) {
+			const about = command(how, { ...more, how, protocol: "socks5" });
+			const all = facts(about, { under });
+			expect(all, `${how}, ${under}`).toEqual(
+				expect.arrayContaining([
+					"Also asks for this: read /etc; write anywhere in /data.",
+					"Over socks5",
+					"Runs in the project folder",
+					"Runs on remote-gpu-7",
+				]),
+			);
+			const whole = card(about, { under });
+			expect([whole.subject, ...all].join("\n")).toContain("rfam.org");
+			// And in the list of what is allowed, where the card does not stand beside it.
+			const { covers } = approvedAs({ command: "make", about, under }, BY);
+			if (how !== "input") {
+				expect(covers).toContain(
+					"with what it asks for (read /etc; write anywhere in /data)",
+				);
+				expect(covers).toContain(
+					"started in the project folder on remote-gpu-7",
+				);
+			}
+			if (how === "connection") expect(covers).toContain("over socks5");
+		}
+	expect(facts(command("input"), { under: "full" }).join()).not.toContain(
+		"this session's limits",
 	);
 	// An address in the list is told with the command that may reach it.
 	expect(
@@ -728,6 +806,54 @@ test("what the person let every command of a turn do is known from what they ans
 	);
 	expect(odd("/a\nUse the network")).toBe('Read "/a\\nUse the network"');
 	expect(odd("/a b")).toBe("Read /a b");
+	const asked = (fileSystem: object, folder?: string) =>
+		card({ kind: "permissions", asked: { fileSystem }, folder }).subject;
+	// One that does not say where it begins does so in the folder that the request names.
+	expect(asked({ write: ["."] }, "/project/out")).toBe(
+		"Write anywhere in out, in the project folder",
+	);
+	expect(asked({ write: ["./a", "b"] }, "/data/")).toBe(
+		"Write anywhere in /data/a\nWrite anywhere in /data/b",
+	);
+	expect(asked({ read: ["../x", "~/y", "C:\\z"] }, "/project/a")).toBe(
+		"Read /project/a/../x\nRead ~/y\nRead C:\\z",
+	);
+	expect(asked({ write: ["."] })).toBe("Write anywhere in .");
+	// The other form of the same, and one that says more than these words would.
+	const entry = (access: string, more: object = {}) => ({
+		access,
+		path: { type: "path", path: "/" },
+		...more,
+	});
+	expect(asked({ entries: [entry("write"), entry("read")] })).toBe(
+		"Write anywhere in /\nRead /",
+	);
+	for (const other of [
+		entry("none"),
+		entry("write", { deep: true }),
+		{ access: "write", path: { type: "special", value: { kind: "root" } } },
+	]) {
+		expect(asked({ entries: [other] })).toContain("fileSystem.entries: {");
+		// It can be anything, and comes before what is known, for a list of them can be cut.
+		expect(
+			grantedIn(
+				turn(
+					record({
+						kind: "permissions",
+						asked: { fileSystem: { write: ["/a", "/b"], entries: [other] } },
+					}),
+				),
+				BY,
+			)[0],
+		).toContain("fileSystem.entries");
+	}
+	// "No" to something that the window does not know is told too. That the network is not asked for is no request.
+	expect(
+		card({
+			kind: "permissions",
+			asked: { sandbox: false, network: { enabled: false }, macos: null },
+		}).subject,
+	).toBe("sandbox: false");
 	// What was asked for without a word for it stands under the title that it had.
 	expect(
 		grantedIn(turn(record({ kind: "permissions", asked: {} })), BY),
@@ -756,7 +882,25 @@ test("what the person let every command of a turn do is known from what they ans
 		"Write anywhere in /data",
 	]);
 	expect(openedIn([turn(record(opens, "denied"))], BY)).toEqual([]);
-	expect(exceptionsOf([], [], ["Write anywhere in /data"]).others).toBe(1);
+	const opened = exceptionsOf([], [], ["Write anywhere in /data"]);
+	expect(opened).toMatchObject({ folders: 1, others: 0 });
+	// Nobody can take it back from the runtime, so that it is told under Read only too, where no approval counts.
+	for (const limits of ["project", "read-only"] as const)
+		expect(limitsInForce(limits, { ...opened, others: 0 }).beyond).toEqual({
+			words: "1 exception",
+			short: "+1",
+			says: "1 folder was opened for writing.",
+		});
+	expect(
+		limitsInForce("read-only", { commands: 1, others: 2 }).beyond,
+	).toBeUndefined();
+	expect(summaryOf(turn(record(opens)), "OpenAI", BY)).toContainEqual({
+		id: "opened",
+		text: "You let it write anywhere in /data until the session closes. Studio cannot tell what it writes there.",
+	});
+	expect(
+		summaryOf(turn(record(opens)), "OpenAI", BY).map(({ text }) => text),
+	).not.toContain("This turn changed nothing");
 	// An address that an approval let it reach in a later turn has no record there.
 	expect(reachedIn({ ...turn(), reached: ["rcsb.org"] })).toEqual(["rcsb.org"]);
 	// All of it in one line, for its record.

@@ -563,7 +563,13 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 		await choose(page, "Read only");
 		await expect(limits(page)).toHaveAccessibleName("Limits: Read only");
 		await expect(ends).toBeVisible();
+		// The record of the answer does not say that it goes on for longer.
+		const record = slot(page, "answer-record").first();
+		await record.getByRole("button").first().click();
+		await expect(record).toContainText("Exactly this command");
+		await expect(record).not.toContainText("until you close the session");
 		await choose(page, "Work in this project");
+		await expect(record).toContainText("until you close the session");
 		await expect(limits(page)).toHaveAccessibleName(kept);
 		await expect(ends).toHaveCount(0);
 

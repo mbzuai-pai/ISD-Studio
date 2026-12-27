@@ -22,6 +22,7 @@ export {
 	type ShownActor,
 	type ShownSession,
 } from "./actors";
+export { SETTLES } from "./answerGuard";
 export {
 	Composer,
 	type ComposerLine,
@@ -130,6 +131,7 @@ export {
 } from "./RefChip";
 export {
 	type FileChange,
+	linesIn,
 	type RequestAnswer,
 	RequestCard,
 	type RequestCardProps,

@@ -138,6 +138,8 @@ export type RequestCardProps = {
 		full?: string;
 		/** It is code or a command, as the subject is. */
 		mono?: boolean;
+		/** What a command printed: a space is a space in it, whichever it is. */
+		printed?: boolean;
 		/** As below, for `full`, or else for `value`. */
 		agentSigns?: number | null;
 	}[];
@@ -448,7 +450,7 @@ function Card({
 		changes?.filter(({ difference }) => difference === undefined).length ?? 0;
 	// Of a fact too: what a command is typed into can be another one than it seems.
 	const hidden = facts.reduce(
-		(n, { value }) => n + hiddenIn(value),
+		(n, { value, printed }) => n + hiddenIn(value, printed),
 		hiddenIn(asked, prose),
 	);
 	const signs = signsOfRequest({
@@ -641,7 +643,7 @@ function Card({
 					)}
 					{facts.length > 0 && (
 						<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[fit-content(96px)_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
-							{facts.map(({ name, lead, value, full, mono }) => (
+							{facts.map(({ name, lead, value, full, mono, printed }) => (
 								<Fact
 									key={name}
 									name={name}
@@ -649,6 +651,7 @@ function Card({
 									value={value}
 									full={full}
 									mono={mono}
+									printed={printed}
 									// Never on what stands above it; without a reason under it, not on an answer either.
 									side={reason ? "bottom" : "left"}
 								/>
@@ -1030,6 +1033,7 @@ function Fact({
 	value,
 	full,
 	mono,
+	printed,
 	side,
 }: {
 	name: string;
@@ -1037,6 +1041,7 @@ function Fact({
 	value: string;
 	full?: string;
 	mono?: boolean;
+	printed?: boolean;
 	side: "bottom" | "left";
 }) {
 	return (
@@ -1066,7 +1071,7 @@ function Fact({
 						</span>
 					</Tooltip>
 				) : (
-					<AgentText>{value}</AgentText>
+					<AgentText prose={printed}>{value}</AgentText>
 				)}
 			</dd>
 		</>
@@ -1096,6 +1101,15 @@ export function Subject({
 	);
 }
 
+/**
+ * The lines of a file or of a difference. Where each line of a file ends as Windows has it, that is how lines end there, and nothing to
+ * see at every one of them. In a difference, or where only some do, it can be the change.
+ */
+export const linesIn = (text: string, whole?: unknown) =>
+	text
+		.replace(/\r?\n$/, "")
+		.split(whole && !/(?:^|[^\r])\n/.test(text) ? "\r\n" : "\n");
+
 /** The width of the block, past its own padding: the ground of a line goes from edge to edge. */
 const FULL_WIDTH = "-mx-3 pr-3 pl-[calc(var(--in)+12px)]";
 
@@ -1105,7 +1119,7 @@ const FULL_WIDTH = "-mx-3 pr-3 pl-[calc(var(--in)+12px)]";
  */
 export function Differences({ changes }: { changes: readonly FileChange[] }) {
 	return changes.map(({ path, did, whole, difference }, nth) => {
-		const all = difference?.replace(/\r?\n$/, "").split("\n") ?? [];
+		const all = difference === undefined ? [] : linesIn(difference, whole);
 		/** Each with its sign: the file's own words are never read as one, nor as Studio's line on where they stand. */
 		const lines = whole
 			? difference === ""

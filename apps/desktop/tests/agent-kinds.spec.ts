@@ -295,6 +295,117 @@ test("question: an Enter too many on its button does not send what stands in the
 	);
 });
 
+test("question: neither does one on the button that leads to the message box, pressed twice or held", async ({
+	page,
+}) => {
+	await open(page, "question");
+	await live(page);
+	const draft = "half a thought that is not";
+	await message(page).fill(draft);
+	const before = await slot(page, "person-message").count();
+	const leads = answers(page).first();
+	for (const again of [
+		async () => {
+			await page.waitForTimeout(120);
+			await page.keyboard.press("Enter");
+		},
+		async () => {
+			// The first is the press itself, and the others come while it is held.
+			await page.keyboard.down("Enter");
+			for (let n = 0; n < 12; n++) {
+				await page.waitForTimeout(80);
+				await page.keyboard.down("Enter");
+			}
+			await page.keyboard.up("Enter");
+		},
+	]) {
+		await leads.focus();
+		await page.keyboard.press("Enter");
+		await expect(message(page)).toBeFocused();
+		await again();
+		await expect(message(page)).toHaveValue(draft);
+		await expect(slot(page, "person-message")).toHaveCount(before);
+		await expect(card(page)).toHaveCount(1);
+	}
+	// They know what they write: it goes out with the first Enter that is meant.
+	await page.waitForTimeout(700);
+	await page.keyboard.press("Enter");
+	await expect(slot(page, "person-message").last()).toContainText(draft);
+});
+
+test("question: a message that was begun before it came is not taken for its answer unasked", async ({
+	page,
+}) => {
+	await open(page, "question");
+	const send = region(page, "agent").getByRole("button", { name: "Send" });
+	const told = slot(page, "composer-lines").getByText(
+		"Not sent: the agent asks a question. Send again to answer it with this, which ends the turn.",
+	);
+	const waits = async (draft: string) => {
+		await expect(message(page)).toHaveValue(draft);
+		await expect(told).toBeVisible();
+		await expect(card(page)).toHaveCount(1);
+		await expect(slot(page, "answer-record")).toHaveCount(0);
+	};
+	// The question has just come: whoever sends now had begun before, or cannot have read it.
+	const draft = "also make the labels larger";
+	await message(page).fill(draft);
+	await page.keyboard.press("Enter");
+	await waits(draft);
+	// Neither does the second Enter of a double one, nor a click right after it.
+	await page.keyboard.press("Enter");
+	await send.click();
+	await waits(draft);
+	// Without the message there is nothing more to say of it, and one that is written now is an answer.
+	await message(page).fill("");
+	await expect(told).toHaveCount(0);
+	await page.waitForTimeout(1100);
+	await message(page).fill("RNA-118.");
+	await page.keyboard.press("Enter");
+	await expect(slot(page, "answer-record")).toContainText(
+		"You ended the turn at this question",
+	);
+	await expect(slot(page, "person-message").last()).toContainText("RNA-118.");
+});
+
+test("question: a message that waited in its box as the question came goes out only after they were told, however long that is ago", async ({
+	page,
+}) => {
+	await openShell(page, { ...WIDE, requests: "then-question" });
+	await live(page);
+	const draft = "also make the labels larger";
+	await message(page).fill(draft);
+	await answers(page).first().click();
+	await expect(card(page)).toContainText("asks a question");
+	await live(page);
+	await message(page).press("Enter");
+	await expect(slot(page, "composer-lines")).toContainText("Not sent:");
+	await expect(message(page)).toHaveValue(draft);
+	await expect(card(page)).toHaveCount(1);
+	// It is said in no more than one place, and heard by who does not look.
+	await expect(page.getByRole("status")).toContainText(["Not sent:"]);
+	await page.waitForTimeout(1100);
+	await message(page).press("Enter");
+	await expect(slot(page, "answer-record").last()).toContainText(
+		"You ended the turn at this question",
+	);
+});
+
+test("question: whoever sends it again after they were told answers with it", async ({
+	page,
+}) => {
+	await open(page, "question");
+	await message(page).fill("RNA-118.");
+	await page.keyboard.press("Enter");
+	await expect(slot(page, "composer-lines")).toContainText("Not sent:");
+	await page.waitForTimeout(1100);
+	await page.keyboard.press("Enter");
+	await expect(slot(page, "answer-record")).toContainText(
+		"You ended the turn at this question",
+	);
+	await expect(slot(page, "composer-lines")).toHaveCount(0);
+});
+
 test("question: an Enter right after something was written sends it, however it was written", async ({
 	page,
 }) => {

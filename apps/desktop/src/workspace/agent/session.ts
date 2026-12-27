@@ -228,6 +228,8 @@ export interface AgentSession {
 	sent: number;
 	/** The turns go to their end. */
 	toTheEnd: () => void;
+	/** Says it to whoever listens and does not look. */
+	say: (text: string) => void;
 	/** Nothing was said yet. */
 	first: boolean;
 

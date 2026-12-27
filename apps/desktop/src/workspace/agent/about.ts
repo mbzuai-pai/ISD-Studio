@@ -51,12 +51,18 @@ export type About =
 			/** A folder that it wants to write in from then on. */
 			folder?: string;
 	  }
-	| { kind: "permissions"; asked: unknown }
+	| {
+			kind: "permissions";
+			asked: unknown;
+			/** Where a path in it that does not say so begins. */
+			folder?: string;
+	  }
 	| {
 			kind: "tool";
 			/** Left out where the runtime did not name it: then `says` is what the question said of it. */
 			tool?: string;
 			server?: string;
+			/** Left out where nobody told it, which is not the same as none. */
 			input?: unknown;
 			says?: string;
 	  }
@@ -115,6 +121,10 @@ export function callsOf(
 			);
 }
 
+/** What a tool got when it was called. */
+const givenTo = (act: Act | undefined) =>
+	(act?.kind === "tool" ? act.start?.arguments : undefined) ?? undefined;
+
 /** The last three lines that a command printed: most likely what it asks. */
 const lastOf = (output: string) =>
 	output
@@ -161,15 +171,23 @@ export function aboutOf(
 				folder: detail.grant_root ?? undefined,
 			};
 		}
-		case "permissions":
+		case "permissions": {
+			const { permissions, cwd } = asked.detail as PermissionsDetail;
 			return {
 				kind: "permissions",
-				asked: (asked.detail as PermissionsDetail).permissions,
+				asked: permissions,
+				folder: cwd ?? undefined,
 			};
+		}
 		case "tool": {
 			const { tool, server, arguments: input } = asked.detail as ToolDetail;
 			return tool
-				? { kind: "tool", tool, server: server ?? undefined, input }
+				? {
+						kind: "tool",
+						tool,
+						server: server ?? undefined,
+						input: input ?? givenTo(act),
+					}
 				: { kind: "other", says: asked.detail };
 		}
 		case "mcp-elicitation": {
@@ -189,7 +207,7 @@ export function aboutOf(
 						kind: "tool",
 						tool: tool || undefined,
 						server: server || undefined,
-						input,
+						input: input ?? givenTo(act),
 						says: (!tool && message) || undefined,
 					}
 				: {
@@ -226,18 +244,21 @@ export function aboutOf(
 
 /** A question with its choices, a line for each. One that reads otherwise stands as it came: nothing that is asked is left out. */
 function questionOf(one: unknown): string {
-	const { question, header, options } = {
+	const { question, header, options, multiSelect } = {
 		...(one as {
 			question?: unknown;
 			header?: unknown;
 			options?: unknown;
+			multiSelect?: unknown;
 		} | null),
 	};
 	const asked = question || header;
 	if (typeof asked !== "string") return linesOf(one);
-	return [asked, ...(Array.isArray(options) ? options : []).map(choice)].join(
-		"\n",
-	);
+	return [
+		asked,
+		...(Array.isArray(options) ? options : []).map(choice),
+		...(multiSelect === true ? ["More than one can be chosen."] : []),
+	].join("\n");
 }
 const choice = (one: unknown) => {
 	const { label, description } = {
@@ -246,17 +267,39 @@ const choice = (one: unknown) => {
 	const words = [label, description].filter(Boolean).map(textOf);
 	return `• ${inOneParagraph(words.length > 0 ? words.join(": ") : textOf(one))}`;
 };
+/** What can be chosen in a field of a form, in the words that it has for each. */
+function choicesOf(field: unknown): string | undefined {
+	const {
+		enum: values,
+		oneOf,
+		anyOf,
+	} = {
+		...(field as { enum?: unknown; oneOf?: unknown; anyOf?: unknown } | null),
+	};
+	const all = [values, oneOf, anyOf].find(Array.isArray);
+	return all
+		?.map((one) => {
+			const { title, const: value } = {
+				...(one as { title?: unknown; const?: unknown } | null),
+			};
+			return inOneParagraph(textOf(title ?? value ?? one));
+		})
+		.join(", ");
+}
 /** What a form asks for: the name of each field, and what it says of itself. */
 function fieldsOf(form: unknown): string[] {
 	const { properties } = { ...(form as { properties?: unknown } | null) };
 	if (typeof properties !== "object" || properties === null) return [];
 	const fields = Object.entries(properties).map(([name, field]) => {
-		const { title, description, enum: values } = { ...field };
+		const { title, description, items } = { ...field };
+		const one = choicesOf(field);
+		const several = choicesOf(items);
 		return choice({
 			label: title || name,
 			description: [
 				description,
-				Array.isArray(values) && `one of ${values.map(textOf).join(", ")}`,
+				one && `one of ${one}`,
+				several && `any of ${several}`,
 			]
 				.filter(Boolean)
 				.map(textOf)
@@ -307,14 +350,19 @@ export const reasonOf = ({ detail }: FollowedRequest["asked"]) =>
 	(detail as { reason?: string | null }).reason ?? undefined;
 
 const NO_TOOL = "a tool that was not named";
+/** A name that could pass for two, or for the words beside it, stands in quotes. */
+export const asName = (name: string) =>
+	/[\p{Cc}\p{Zl}\p{Zp}"]| → |^\s|\s$/u.test(name) ? JSON.stringify(name) : name;
 /** What a change is to be known by: the path, and where the file goes. */
 export const nameOfChange = (
 	{ path, to }: Changed,
 	short: (path: string) => string,
 ) =>
 	[
-		path === undefined ? "a file that was not named" : short(path),
-		to && short(to),
+		path === undefined
+			? "a file that was not named"
+			: asName(short(path) || path),
+		to && asName(short(to) || to),
 	]
 		.filter(Boolean)
 		.join(" → ");

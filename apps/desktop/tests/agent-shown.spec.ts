@@ -751,6 +751,15 @@ test("nothing that a request says is lost on the way to its card", () => {
 				properties: {
 					mail: { title: "E-mail", description: "for the receipt" },
 					kind: { enum: ["person", "group"] },
+					rest: {
+						oneOf: [
+							{ const: "keep", title: "Keep all" },
+							{ const: "drop", title: "Delete all" },
+							{ const: "ask" },
+						],
+					},
+					where: { type: "array", items: { enum: ["here", "there"] } },
+					who: { items: { anyOf: [{ const: 1, title: "A" }] } },
 				},
 			},
 		}).about,
@@ -759,7 +768,7 @@ test("nothing that a request says is lost on the way to its card", () => {
 		asks: [
 			"Who asks?",
 			"https://example.org/sign",
-			"It asks for:\n• E-mail: for the receipt\n• kind: one of person, group",
+			"It asks for:\n• E-mail: for the receipt\n• kind: one of person, group\n• rest: one of Keep all, Delete all, ask\n• where: any of here, there\n• who: any of A",
 		],
 	});
 	expect(
@@ -768,6 +777,7 @@ test("nothing that a request says is lost on the way to its card", () => {
 				{
 					question: "Which?",
 					options: [{ label: "Blue\n• Red" }, "Grey", { x: 1 }],
+					multiSelect: true,
 				},
 				{ header: "Key", isSecret: true },
 				{ ask: "in another form" },
@@ -779,7 +789,7 @@ test("nothing that a request says is lost on the way to its card", () => {
 		secret: true,
 		asks: [
 			// No choice can pass for two.
-			'Which?\n• Blue • Red\n• Grey\n• { "x": 1 }',
+			'Which?\n• Blue • Red\n• Grey\n• { "x": 1 }\nMore than one can be chosen.',
 			"Key",
 			"ask: in another form",
 			"as a text",
