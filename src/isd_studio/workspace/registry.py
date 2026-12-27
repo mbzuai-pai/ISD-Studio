@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from isd_studio.workspace.database_files import one_at_a_time
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.store import STORE_FILE
 from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
@@ -312,9 +313,12 @@ class Registry:
     @contextmanager
     def _open_database(self, *, write: bool) -> Iterator[sqlite3.Connection]:
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        with closing(
-            sqlite3.connect(self.path, timeout=_BUSY_SECONDS, isolation_level=None)
-        ) as db:
+        with (
+            one_at_a_time(self.path, _BUSY_SECONDS),
+            closing(
+                sqlite3.connect(self.path, timeout=_BUSY_SECONDS, isolation_level=None)
+            ) as db,
+        ):
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
             db.executescript(V1_SCHEMA)
