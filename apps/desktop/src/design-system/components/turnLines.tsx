@@ -1,11 +1,15 @@
 // The lines of a turn's summary (docs/design/workspace-interaction.md, section 6), from what the turn has on record. Every ending has
 // them from here, Done as much as Stopped, Interrupted and Failed: a turn that was stopped has done what it did.
 import type { ReactNode } from "react";
+import { agentWords } from "./AgentText";
 
 export type TurnRecord = {
-	/** Each command that the agent ran or asked to run, and each change, or anything else, that it asked for and did not get. */
+	/**
+	 * Each command that the agent ran or asked to run, each change, or anything else, that it asked for and did not get, and each
+	 * question that it got no answer to.
+	 */
 	acts: readonly {
-		what: "command" | "change" | "request";
+		what: "command" | "change" | "request" | "question";
 		/** "unknown": the person allowed it, and nobody knows whether the agent got the answer, or whether Studio made the change. */
 		became:
 			| "done"
@@ -33,6 +37,18 @@ export type TurnRecord = {
 	}[];
 	/** More was changed than is named. */
 	more?: number;
+	/** What the person allowed every command of it, beyond the session's limits: "use the network", "write in /data/shared". */
+	granted?: readonly string[];
+	/** The folders that they opened for writing with a change: "/data/shared". */
+	opened?: readonly string[];
+	/** The addresses that they let it reach. */
+	reached?: readonly string[];
+	/** How many times they let it type into a command that ran. */
+	typed?: number;
+	/** How many requests they allowed whose effect Studio does not know. */
+	unknown?: number;
+	/** The tools that it used, whose doings nobody but they can tell. */
+	tools?: readonly string[];
 	/** Something ran that can change a file and need not tell: "nothing changed" would say more than anyone knows. */
 	mayWrite?: boolean;
 	/** Studio did not look at the project folder: what is known of changes is what the runtime reported. */
@@ -48,6 +64,14 @@ export type TurnRecord = {
 
 export type TurnLine = { id: string; text: ReactNode };
 
+type What = TurnRecord["acts"][number]["what"];
+/** The same is said of each of them. */
+const all = (said: string): Record<What, string> => ({
+	command: said,
+	change: said,
+	request: said,
+	question: said,
+});
 const several = (n: number, what: string) =>
 	`${n} ${what}${n === 1 ? "" : "s"}`;
 
@@ -60,6 +84,12 @@ export function turnLines({
 	noLimits = false,
 	changed,
 	more = 0,
+	granted = [],
+	opened = [],
+	reached = [],
+	typed = 0,
+	unknown = 0,
+	tools = [],
 	mayWrite = false,
 	reportedOnly = false,
 	read,
@@ -82,31 +112,32 @@ export function turnLines({
 	const maybeFree = maybe.filter(({ unlimited }) => unlimited).length;
 	const without = `without ${noLimits ? "limits" : "this session's limits"}`;
 	const words = {
-		stopped: "stopped",
-		left: "left running",
-		lost: "whose end is not known",
+		stopped: all("stopped"),
+		left: all("left running"),
+		lost: all("whose end is not known"),
 		unknown: {
 			command: "may have run",
 			change: "may have been made",
 			request: "may have been granted",
+			question: "may have been answered",
 		},
-		denied: "denied",
-		cancelled: "cancelled",
+		// The answer may be the person's next message.
+		denied: { ...all("denied"), question: "not answered in this turn" },
+		cancelled: { ...all("cancelled"), question: "not answered in this turn" },
 	};
 	const counts = [
 		ran > 0 &&
-			`Ran ${several(ran, "command")}${failed > 0 ? `, ${failed} failed` : ""}`,
+			`Ran ${several(ran, "command")}${failed === 0 ? "" : ran === 1 ? ", which failed" : `, ${failed} failed`}`,
 		...(
 			["stopped", "left", "lost", "unknown", "denied", "cancelled"] as const
 		).flatMap((became) =>
-			(["command", "change", "request"] as const).map((what) => {
+			(["command", "change", "request", "question"] as const).map((what) => {
 				const n = count(what, became);
 				// Commands go on from those that ran: "1 more may have run".
 				const more = what === "command" && ran > 0;
-				const said = words[became];
 				return (
 					n > 0 &&
-					`${more ? n : several(n, what)}${more && became !== "denied" && became !== "cancelled" ? " more" : ""} ${typeof said === "string" ? said : said[what]}`
+					`${more ? n : several(n, what)}${more && became !== "denied" && became !== "cancelled" ? " more" : ""} ${words[became][what]}`
 				);
 			}),
 		),
@@ -120,7 +151,7 @@ export function turnLines({
 							<>
 								{did ?? (from ? "Changed" : "Created")}{" "}
 								<b className="font-medium text-chalk">
-									{[name, from ? `${from} → ${to}` : to]
+									{[agentWords(name), from ? `${from} → ${to}` : to]
 										.filter(Boolean)
 										.join(" ")}
 								</b>
@@ -141,6 +172,13 @@ export function turnLines({
 						id: "none",
 						text:
 							mayWrite ||
+							granted.length +
+								opened.length +
+								reached.length +
+								tools.length +
+								typed +
+								unknown >
+								0 ||
 							free +
 								open.length +
 								count("command", "stopped") +
@@ -181,11 +219,59 @@ export function turnLines({
 					},
 				]
 			: []),
+		...(granted.length > 0
+			? [
+					{
+						id: "granted",
+						text: `You let every command ${listOf(granted)}. Studio cannot tell what they read, wrote or reached.`,
+					},
+				]
+			: []),
+		...(opened.length > 0
+			? [
+					{
+						id: "opened",
+						text: `You let it write anywhere in ${listOf(opened)} until the session closes. Studio cannot tell what it writes there.`,
+					},
+				]
+			: []),
+		...(reached.length > 0
+			? [
+					{
+						id: "reached",
+						text: `You let it reach ${listOf(reached)}. Studio cannot tell what was sent there.`,
+					},
+				]
+			: []),
+		...(typed > 0
+			? [
+					{
+						id: "typed",
+						text: `You let it type into a running command${typed > 1 ? ` ${typed} times` : ""}. Studio cannot tell what that did.`,
+					},
+				]
+			: []),
+		...(unknown > 0
+			? [
+					{
+						id: "unknown",
+						text: `You allowed ${several(unknown, "request")} that Studio does not know. It cannot tell what ${unknown === 1 ? "that" : "those"} did.`,
+					},
+				]
+			: []),
+		...(tools.length > 0
+			? [
+					{
+						id: "tools",
+						text: `Used ${listOf(tools)}. Studio cannot tell what ${tools.length === 1 ? "that tool" : "those tools"} changed or sent.`,
+					},
+				]
+			: []),
 		...(read.length > 0
 			? [
 					{
 						id: "read",
-						text: `Read ${several(read.length, "item")}: ${read.join(", ")}. ${read.length === 1 ? "It" : "They"} went to ${to}.`,
+						text: `Read ${several(read.length, "item")}: ${read.map(agentWords).join(", ")}. ${read.length === 1 ? "It" : "They"} went to ${to}.`,
 					},
 				]
 			: []),
@@ -194,6 +280,19 @@ export function turnLines({
 			: [{ id: "time", text: turnTime(worked, waited) }]),
 	];
 }
+
+/** "a, b and c", and of more than four "a, b, c and 3 more". */
+const listOf = (all: readonly string[]) => {
+	// Names that the agent chose: a character in them that is not seen is told.
+	const names = all.map(agentWords);
+	const some =
+		names.length > 4
+			? [...names.slice(0, 3), `${names.length - 3} more`]
+			: names;
+	return some.length > 1
+		? `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`
+		: some[0];
+};
 
 const span = (seconds: number) => {
 	const min = Math.floor(seconds / 60);

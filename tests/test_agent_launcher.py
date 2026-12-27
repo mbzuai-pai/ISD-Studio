@@ -23,6 +23,7 @@ from isd_agent_bridge import (
     SessionSecrets,
     SessionSpec,
     UnknownSessionError,
+    UserTurn,
 )
 from isd_agent_bridge.core import Core
 from isd_agent_bridge.eventlog import file_logs
@@ -512,6 +513,80 @@ async def test_after_a_restart_the_listed_session_is_opened_and_resumed(
 
 
 @scenario
+async def test_after_a_restart_a_session_shows_what_its_list_says_it_ran_with(
+    tmp_path: Path,
+) -> None:
+    lab = Lab(tmp_path)
+    before = Service(lab)
+    info = await before.start(preset="ask", model="fake-large", reasoning_effort="high")
+    # chosen, and no turn has started with it when the service stops
+    await before.configure(info.session_id, preset="read-only")
+    await before.launcher.shutdown()
+
+    def shown() -> tuple[Any, Any]:
+        held = after.launcher.core.settings(info.session_id)
+        return held.now.model_dump(exclude_none=True), held.next
+
+    after = Service(lab, before.runtime)
+    await after.launcher.open(lab.ref, info.session_id)
+    ran = {"preset": "ask", "network": "off", "model": "fake-large"}
+    assert shown() == (ran, None)  # the list holds no effort
+    await after.resume(info.session_id)
+    # what the person chose holds from here; no model is chosen, and none is known
+    assert shown() == ({"preset": "read-only", "network": "off"}, None)
+    await after.launcher.shutdown()
+
+
+@scenario
+async def test_after_a_restart_the_view_says_where_the_past_ends(
+    tmp_path: Path,
+) -> None:
+    lab = Lab(tmp_path)
+    before = Service(lab)
+    info = await before.start()
+    await before.core.send(info.session_id, UserTurn(message_id="m1", text="go"))
+    await before.launcher.shutdown()
+    after = Service(lab, before.runtime)
+
+    async def past(upto: int) -> list[BridgeEvent]:
+        given = after.core.events(info.session_id)
+        events: list[BridgeEvent] = []
+        async with asyncio.timeout(5):
+            while not events or events[-1].seq < upto:
+                events.append(await anext(given))
+        await given.aclose()
+        return events
+
+    # read from its record: the numbers go on far above what the record holds
+    await after.launcher.open(lab.ref, info.session_id)
+    told = after.core.told_seq(info.session_id)
+    assert [e async for e in after.core.events(info.session_id)][-1].seq == told
+    assert after.core.last_seq(info.session_id) > told
+    await after.resume(info.session_id)
+    told = after.core.told_seq(info.session_id)
+    assert (await past(told))[-1].seq == told
+    await after.launcher.shutdown()
+
+
+@scenario
+async def test_after_a_restart_no_folder_of_the_person_is_shown(tmp_path: Path) -> None:
+    lab = Lab(tmp_path)
+    before = Service(lab)
+    info = await before.start(model="fake-large")
+    await before.launcher.shutdown()
+    # the list is in the project, and says what it says
+    index = SessionIndex(lab.records)
+    (row,) = await index.sessions(lab.ref)
+    named = f"{lab.home}/models/x {lab.folder}/y"
+    await index.put(lab.ref, row.model_copy(update={"model": named}))
+    after = Service(lab, before.runtime)
+    await after.launcher.open(lab.ref, info.session_id)
+    shown = after.launcher.core.settings(info.session_id).now.model
+    assert shown == "~/models/x <project>/y"
+    await after.launcher.shutdown()
+
+
+@scenario
 async def test_a_conversation_with_no_record_is_a_new_session(tmp_path: Path) -> None:
     service = Service(Lab(tmp_path))
     info = await service.start(preset="ask")
@@ -746,6 +821,23 @@ async def test_where_project_is_not_reported_a_resume_and_a_fork_get_what_is(
     fork = await service.fork(again.session_id, "r4")
     assert service.preset(fork.session_id) == "ask"
     await service.launcher.shutdown()
+
+
+@scenario
+async def test_a_request_that_waits_for_an_offer_is_answered_at_the_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = Service(Lab(tmp_path))
+
+    async def never() -> Any:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(service.runtime, "list_models", never)
+    waiting = asyncio.ensure_future(service.core.offers())
+    await asyncio.sleep(0.05)
+    await service.launcher.shutdown()
+    (offer,) = await asyncio.wait_for(waiting, 1)
+    assert set(offer.problems) == {"models"}
 
 
 @scenario

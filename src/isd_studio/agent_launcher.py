@@ -216,6 +216,8 @@ class AgentLauncher:
         All of them at once: the service's end has a limit, and runtimes that hang
         are each waited for."""
         self._stopping = True
+        # first: a request that waits for an offer is answered before the server waits
+        await self._core.stop_offers()
         under_way: set[asyncio.Task[Any]] = {
             task for _, task in self._asked.values() if not task.done()
         }

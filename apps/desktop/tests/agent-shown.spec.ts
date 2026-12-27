@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { BridgeEvent, SessionApproval } from "../src/agent-bridge/types";
+import { cardOf } from "../src/workspace/agent/card";
 import { type Followed, follow, NOTHING } from "../src/workspace/agent/follow";
 import type { Part, Turn } from "../src/workspace/agent/session";
 import { took, turnsOf, waitingOf } from "../src/workspace/agent/shown";
@@ -55,7 +56,7 @@ const line = (part: Part): string => {
 	}
 };
 const summary = (turn: Turn) =>
-	summaryOf(turn, "OpenAI").map(({ text }) =>
+	summaryOf(turn, "OpenAI", PLACE).map(({ text }) =>
 		renderToStaticMarkup(text)
 			.replace(/<[^>]*>/g, "")
 			.replaceAll("&#x27;", "'"),
@@ -149,7 +150,7 @@ test("files, tools, permissions and questions are not called commands", () => {
 	const [files] = turns(recorded("file-change"));
 	expect(read(files)).toEqual([
 		"You allowed this once: notes.md",
-		"Made 1 file change > notes.md, done, You allowed this once",
+		"Changed 1 file > notes.md, done, You allowed this once",
 		"Written.",
 		"Done",
 	]);
@@ -162,12 +163,19 @@ test("files, tools, permissions and questions are not called commands", () => {
 	// What a tool does to files, only the tool knows.
 	expect(summary(tool)[0]).toBe("No change to a file was reported");
 	const [question] = turns(recorded("question"));
-	expect(read(question)[0]).toBe("You answered this: Codex asks a question");
+	// With what there was to choose from.
+	expect(read(question)[0]).toBe(
+		"You answered this: Which colour should the plot use?\n• Blue: As in the last figure\n• Grey: For print",
+	);
 	const [permissions] = turns(recorded("permissions"));
 	expect(read(permissions)[0]).toBe(
-		"You allowed this once: Grant extra permissions",
+		"You allowed this for the turn: Grant extra permissions",
 	);
-	expect(summary(permissions)).toHaveLength(2);
+	expect(summary(permissions)).toHaveLength(3);
+	// What a grant let happen nobody has seen: the summary says that there was one.
+	expect(summary(permissions)[1]).toBe(
+		"You let every command use the network and write anywhere in out, in the project folder. Studio cannot tell what they read, wrote or reached.",
+	);
 });
 
 /** The session up to its first request. */
@@ -187,13 +195,14 @@ test("a request has what its card needs, looked up where the runtime left it out
 		answers: ["once", "session", "deny", "stop"],
 		about: { kind: "command", how: "start", folder: "/project" },
 	});
-	expect(command).not.toHaveProperty("where");
 	// The difference is at the change itself, and the command at the one that ran.
 	const [files] = waitingOf(asking("file-change"), PLACE);
 	expect(files).toMatchObject({
-		kind: "files",
 		command: "notes.md",
-		about: { changes: [{ kind: "add", difference: "+# Notes\n" }] },
+		about: {
+			kind: "files",
+			changes: [{ kind: "add", difference: "+# Notes\n" }],
+		},
 	});
 	const [host] = waitingOf(asking("network-request"), PLACE);
 	expect(host).toMatchObject({
@@ -202,13 +211,16 @@ test("a request has what its card needs, looked up where the runtime left it out
 	});
 	const [tool] = waitingOf(asking("mcp-tool-approval"), PLACE);
 	expect(tool).toMatchObject({
-		kind: "tool",
-		about: { server: "isd", input: { command: "models.predict" } },
+		about: {
+			kind: "tool",
+			server: "isd",
+			input: { command: "models.predict" },
+		},
 	});
 	// A question takes no yes: it has only the answers that it has.
 	const [question] = waitingOf(asking("question"), PLACE);
 	expect(question).toMatchObject({
-		kind: "question",
+		about: { kind: "question" },
 		answers: ["once", "stop"],
 	});
 	const session = asking("request-denied");
@@ -657,6 +669,217 @@ const wants = (
 	];
 };
 
+test("nothing that a request says is lost on the way to its card", () => {
+	const about = (...told: Told[]) =>
+		waitingOf(all(events(...begin, ...told)), PLACE)[0];
+	const of = (kind: string, detail: object, item: string | null = null) =>
+		about(wants("p", kind, detail, item));
+	expect(
+		of("command", {
+			about: "start",
+			command: "make",
+			cwd: "/project",
+			environment: "remote-gpu-7",
+			permissions: { network: { enabled: true } },
+			network: { host: "rfam.org", protocol: "socks5" },
+		}).about,
+	).toMatchObject({
+		command: "make",
+		folder: "/project",
+		environment: "remote-gpu-7",
+		wants: { network: { enabled: true } },
+		host: "rfam.org",
+		protocol: "socks5",
+	});
+	// What is typed goes with the command that gets it, and with what that printed last.
+	expect(
+		about(
+			runs("c", "conda install x"),
+			["command.output", { text: "Total: 28 MB\n\nProceed ([y]/n)? " }, "c"],
+			wants("p", "command", { about: "input", command: "write_stdin y" }, "c"),
+		).about,
+	).toMatchObject({
+		how: "input",
+		within: "conda install x",
+		said: "Total: 28 MB\nProceed ([y]/n)? ",
+	});
+	expect(
+		of("file-change", {
+			grant_root: "/data",
+			changes: [
+				{ path: "a", kind: "add", diff: "# A\n- one\n" },
+				{ path: null, kind: "delete" },
+				{ path: "", kind: "delete" },
+				{
+					path: "b",
+					kind: "update",
+					move_to: "c",
+					diff: "@@ -1 +1 @@\n-x\n+y\n\nMoved to: c",
+				},
+			],
+		}).about,
+	).toEqual({
+		kind: "files",
+		folder: "/data",
+		changes: [
+			{ path: "a", kind: "add", difference: "# A\n- one\n" },
+			{ kind: "delete" },
+			{ kind: "delete" },
+			{ path: "b", kind: "update", to: "c", difference: "@@ -1 +1 @@\n-x\n+y" },
+		],
+	});
+	// A tool that the service could not name is still one: a yes answers it, and what it gets is shown.
+	const unnamed = of("mcp-elicitation", {
+		server: "ena",
+		message: "Allow ena to run a tool?",
+		meta: { codex_approval_kind: "mcp_tool_call", tool_params: { id: "X1" } },
+	});
+	expect(unnamed.about).toEqual({
+		kind: "tool",
+		server: "ena",
+		input: { id: "X1" },
+		says: "Allow ena to run a tool?",
+	});
+	expect(unnamed.command).toBe("ena: a tool that was not named");
+	// A form and an address, with what they ask for.
+	expect(
+		of("mcp-elicitation", {
+			server: "ena",
+			message: "Who asks?",
+			url: "https://example.org/sign",
+			requested_schema: {
+				properties: {
+					mail: { title: "E-mail", description: "for the receipt" },
+					kind: { enum: ["person", "group"] },
+					rest: {
+						oneOf: [
+							{ const: "keep", title: "Keep all" },
+							{ const: "drop", title: "Delete all" },
+							{ const: "ask" },
+						],
+					},
+					where: { type: "array", items: { enum: ["here", "there"] } },
+					who: { items: { anyOf: [{ const: 1, title: "A" }] } },
+				},
+			},
+		}).about,
+	).toEqual({
+		kind: "question",
+		asks: [
+			"Who asks?",
+			"https://example.org/sign",
+			"It asks for:\n• E-mail: for the receipt\n• kind: one of person, group\n• rest: one of Keep all, Delete all, ask\n• where: any of here, there\n• who: any of A",
+		],
+	});
+	expect(
+		of("user-input", {
+			questions: [
+				{
+					question: "Which?",
+					options: [{ label: "Blue\n• Red" }, "Grey", { x: 1 }],
+					multiSelect: true,
+				},
+				{ header: "Key", isSecret: true },
+				{ ask: "in another form" },
+				"as a text",
+			],
+		}).about,
+	).toEqual({
+		kind: "question",
+		secret: true,
+		asks: [
+			// No choice can pass for two.
+			'Which?\n• Blue • Red\n• Grey\n• { "x": 1 }\nMore than one can be chosen.',
+			"Key",
+			"ask: in another form",
+			"as a text",
+		],
+	});
+	expect(
+		of("workspace", { command: { name: "delete" }, targets: ["Figure-2"] })
+			.about,
+	).toEqual({
+		kind: "workspace",
+		facts: [
+			{ name: "Command", value: "name: delete" },
+			{ name: "Changes", value: "- Figure-2" },
+		],
+	});
+	// Where the service counted them and found none in what is asked, the agent wrote none; where it did not count, nobody knows.
+	const run = { about: "start", command: "make" };
+	expect(of("command", { ...run, agent_signs: [] }).own).toBe(0);
+	expect(of("command", run).own).toBeUndefined();
+	// The signs of a hidden part are counted wherever the card shows them.
+	const signs = (at: string[]) => [{ at, count: 2 }];
+	expect(
+		of("permissions", {
+			permissions: {},
+			agent_signs: signs(["permissions", "fileSystem"]),
+		}).own,
+	).toBe(2);
+	expect(
+		of("tool", {
+			tool: "t",
+			arguments: { id: 1 },
+			agent_signs: signs(["arguments", "id"]),
+		}).own,
+	).toBe(2);
+	// What it gets was looked up in its call then, where nobody counted for the request.
+	expect(of("tool", { tool: "t", agent_signs: [] }).own).toBeUndefined();
+	expect(
+		of("mcp-elicitation", { tool: "t", meta: {}, agent_signs: [] }).own,
+	).toBeUndefined();
+	expect(
+		of("mcp-elicitation", {
+			tool: "t",
+			meta: { tool_params: { id: 1 } },
+			agent_signs: signs(["meta", "tool_params", "id"]),
+		}).own,
+	).toBe(2);
+});
+
+test("what the person let it type, and what nobody knows, is counted in the turn", () => {
+	const yes = (id: string, kind: string, detail: object): Told[] => [
+		wants(id, kind, detail),
+		answers(id, "allow-once"),
+		over(id, "answered"),
+	];
+	const turn = shown(
+		...begin,
+		...yes("p", "command", { about: "input", command: "write_stdin y" }),
+		...yes("q", "spell", { word: "a" }),
+		ends(),
+	);
+	const lines = summary(turn);
+	expect(lines).toContain(
+		"You let it type into a running command. Studio cannot tell what that did.",
+	);
+	expect(lines).toContain(
+		"You allowed 1 request that Studio does not know. It cannot tell what that did.",
+	);
+});
+
+test("an address that an approval for the session let it reach is told in the turn that reached it", () => {
+	const turn = shown(
+		...begin,
+		wants("p", "command", {
+			about: "connection",
+			network: { host: "rfam.org" },
+		}),
+		answers("p", "allow-session", {
+			source: "session-approval",
+			session_approval_id: "s1",
+		}),
+		over("p", "covered", "session-approval"),
+		ends(),
+	);
+	expect(turn.reached).toEqual(["rfam.org"]);
+	expect(summary(turn).slice(0, 2)).toEqual([
+		"No change to a file was reported",
+		"You let it reach rfam.org. Studio cannot tell what was sent there.",
+	]);
+});
+
 test("two requests are the same only where all of what they ask is", () => {
 	const again = (kind: string, first: object, second: object) => {
 		const [one] = waitingOf(
@@ -685,6 +908,24 @@ test("two requests are the same only where all of what they ask is", () => {
 		"again",
 		true,
 	]);
+	// The same command with more access, or in another place, is another request.
+	const make = { about: "start", command: "make" };
+	for (const more of [
+		{ permissions: { network: { enabled: true } } },
+		{ environment: "remote-gpu-7" },
+		{ network: { host: "rfam.org" } },
+	]) {
+		expect(again("command", make, { ...make, ...more })).toEqual([
+			"next",
+			false,
+		]);
+		expect(
+			again("command", { ...make, ...more }, { ...make, ...more }),
+		).toEqual(["again", true]);
+	}
+	// One of a kind that the window does not know goes by all that it says.
+	expect(again("spell", { word: "a" }, { word: "b" })).toEqual(["next", false]);
+	expect(again("spell", { word: "a" }, { word: "a" })).toEqual(["again", true]);
 	const ask = (question: string) => ({ questions: [{ question }] });
 	expect(again("user-input", ask("Blue?"), ask("Grey?"))).toEqual([
 		"next",
@@ -702,7 +943,10 @@ test("Studio's own request holds nobody up, and stays when its turn is over", ()
 	expect(shown(...told).state).toBe("running");
 	const session = all(events(...told, ends()));
 	expect(waitingOf(session, PLACE)).toEqual([
-		expect.objectContaining({ id: "p1", change: true }),
+		expect.objectContaining({
+			id: "p1",
+			about: { kind: "workspace", facts: [] },
+		}),
 	]);
 	// The agent did not wait for it, so nobody is told that it did.
 	expect(summary(turnsOf(session, PLACE)[0]).at(-1)).toBe("Worked 5 s");
@@ -741,9 +985,7 @@ test("a question that was not answered says what the person did", () => {
 		over("p1", "answered"),
 		stopped,
 	);
-	expect(read(turn)[0]).toBe(
-		"You stopped the turn instead of answering: user-input",
-	);
+	expect(read(turn)[0]).toBe("You ended the turn at this question: user-input");
 });
 
 test("a message that went into the turn while it ran stands where it came", () => {
@@ -792,7 +1034,7 @@ test("a turn that may have changed something never says that it did not", () => 
 	);
 	expect(read(wider)).toEqual([
 		"Ran 1 command · 1 s > ls, done, not asked (Ask first)",
-		"You allowed this once: permissions",
+		"You allowed this for the turn: permissions",
 		"Ran 1 command · 1 s > touch out/a, done, Not asked: within the wider limits that you allowed for this turn",
 		"Done",
 	]);
@@ -805,6 +1047,21 @@ test("a turn that may have changed something never says that it did not", () => 
 		ends(),
 	);
 	expect(summary(search)[0]).toBe("This turn changed nothing");
+	// While it is on its way the live line says what it does, and that it runs only of a command.
+	const now = (data: object, kind = "tool") => {
+		const [{ now }] = turns(
+			events(
+				["turn.started", { preset: "ask" }],
+				[`${kind}.started`, data, "u1"],
+			),
+		);
+		return `${now?.doing ?? "Running:"} ${now?.text}`;
+	};
+	expect(now({ tool: "web_search", query: "UMAP" })).toBe(
+		"Searching for “UMAP”",
+	);
+	expect(now({ tool: "get", server: "ena" })).toBe("Using ena: get");
+	expect(now({ command: "ls" }, "command")).toBe("Running: ls");
 });
 
 test("words that are not whole say so", () => {
@@ -1026,7 +1283,7 @@ test("a command that ran, and was then refused a second run, is never said not t
 	]);
 	expect(summary(allowed).slice(0, 2)).toEqual([
 		"No change to a file was reported",
-		"Ran 1 command, 1 failed; 1 request denied",
+		"Ran 1 command, which failed; 1 request denied",
 	]);
 	// The same where the runtime took its first question back.
 	const withdrawn = shown(
@@ -1042,7 +1299,7 @@ test("a command that ran, and was then refused a second run, is never said not t
 	);
 	// It is counted by its row, and not by its question too.
 	expect(summary(withdrawn)[1]).toBe(
-		"Ran 1 command, 1 failed; 1 request denied",
+		"Ran 1 command, which failed; 1 request denied",
 	);
 	// What was taken back is the second question: the first run is all there was, and the limits held that one.
 	const second = shown(
@@ -1183,7 +1440,7 @@ test("a file change or a tool that did not wait for its answer is shown, and one
 			),
 		);
 	expect(change(files("completed"))[1]).toBe(
-		"Made 1 file change > a, done, Ran without your answer",
+		"Changed 1 file > a, done, Ran without your answer",
 	);
 	expect(change(files("declined"))).toHaveLength(2);
 	// Of a command its end says that it ran.
@@ -1376,7 +1633,7 @@ test("a denial that ended an approval says so, also where it did not arrive itse
 		stopped,
 	);
 	expect(read(turn)[0]).toBe(
-		"Cancelled: you stopped the turn: pip install | Your denial did not reach the agent before that, but it took back your approval for the session.",
+		"Cancelled: you stopped the turn: pip install | Your denial did not reach the agent before that, but it revoked your approval for the session.",
 	);
 });
 
@@ -1450,7 +1707,7 @@ test("a yes after a denial that did not arrive says what that denial ended", () 
 		ends(),
 	);
 	expect(read(turn)[0]).toBe(
-		"You allowed this once: pip install | Your denial before this did not reach the agent, but it took back your approval for the session.",
+		"You allowed this once: pip install | Your denial before this did not reach the agent, but it revoked your approval for the session.",
 	);
 });
 
@@ -1513,7 +1770,7 @@ test("an approval that ended is told where that was, and by what", () => {
 	expect(turn.parts[0]).toMatchObject({ kind: "record", approval: "k1" });
 	expect(turn.after).toEqual([
 		expect.objectContaining({
-			said: "You took back your approval of",
+			said: "You revoked your approval of",
 			became: "revoked",
 			of: expect.objectContaining({ command: "pip install" }),
 		}),
@@ -1536,7 +1793,7 @@ test("an approval that ended is told where that was, and by what", () => {
 		place,
 	);
 	expect(read(refused)[0]).toBe(
-		"You denied this: pip install | This also took back your approval for the session.",
+		"You denied this: pip install | This also revoked your approval for the session.",
 	);
 });
 
@@ -1552,7 +1809,8 @@ test("what a card and a record say of the place, the limits and the clock", () =
 	] as Told[];
 	const session = all(events(...told));
 	const [one, two] = waitingOf(session, PLACE);
-	expect([one.where, one.own, two.own]).toEqual(["/elsewhere", 1, undefined]);
+	expect(one).toMatchObject({ own: 1, about: { folder: "/elsewhere" } });
+	expect(two.own).toBeUndefined();
 	// The first one that waits is the one that the person has kept waiting.
 	expect(turnsOf(session, PLACE)[0].since).toBe(
 		Date.parse(session.requests[0].at),
@@ -1696,7 +1954,28 @@ test("many files are counted, and one that was changed twice is told once", () =
 
 test("limits that this window does not know are not said to be limits", () => {
 	const [turn] = turns(events(["turn.started", { preset: "gentle" }]));
-	expect(turn.limits).toBe("full");
+	// Nor to be none.
+	expect(turn.limits).toBeUndefined();
+	const [asked] = waitingOf(
+		all(
+			events(
+				["turn.started", { preset: "gentle" }],
+				runs("a", "make"),
+				asks("q", "a"),
+			),
+		),
+		PLACE,
+	);
+	const { facts } = cardOf(asked, {
+		name: "Agent 1",
+		runtime: { name: "Codex" },
+		folder: "/project",
+		tighter: "",
+	});
+	expect(facts[0]).toMatchObject({
+		name: "Needs",
+		lead: "no limits for this one command.",
+	});
 });
 
 test("a time is said as a person would", () => {
