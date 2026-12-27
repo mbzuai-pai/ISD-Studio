@@ -39,6 +39,8 @@ export type TurnRecord = {
 	more?: number;
 	/** What the person allowed every command of it, beyond the session's limits: "use the network", "write in /data/shared". */
 	granted?: readonly string[];
+	/** The folders that they opened for writing with a change: "/data/shared". */
+	opened?: readonly string[];
 	/** The addresses that they let it reach. */
 	reached?: readonly string[];
 	/** How many times they let it type into a command that ran. */
@@ -83,6 +85,7 @@ export function turnLines({
 	changed,
 	more = 0,
 	granted = [],
+	opened = [],
 	reached = [],
 	typed = 0,
 	unknown = 0,
@@ -169,7 +172,12 @@ export function turnLines({
 						id: "none",
 						text:
 							mayWrite ||
-							granted.length + reached.length + tools.length + typed + unknown >
+							granted.length +
+								opened.length +
+								reached.length +
+								tools.length +
+								typed +
+								unknown >
 								0 ||
 							free +
 								open.length +
@@ -216,6 +224,14 @@ export function turnLines({
 					{
 						id: "granted",
 						text: `You let every command ${listOf(granted)}. Studio cannot tell what they read, wrote or reached.`,
+					},
+				]
+			: []),
+		...(opened.length > 0
+			? [
+					{
+						id: "opened",
+						text: `You let it write anywhere in ${listOf(opened)} until the session closes. Studio cannot tell what it writes there.`,
 					},
 				]
 			: []),

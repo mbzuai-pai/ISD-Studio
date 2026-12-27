@@ -9,7 +9,7 @@ import {
 	type RequestCardProps,
 	signsOfRequest,
 } from "@/design-system/components";
-import { type About, type Changed, nameOfChange } from "./about";
+import { type About, asName, type Changed, nameOfChange } from "./about";
 import { linesOf, textOf } from "./plain";
 import type { Approval, Request, Turn } from "./session";
 import {
@@ -45,7 +45,11 @@ type Words = Pick<
 	 * What an approval for the session covers, and whether that is each time without limits. `where` is said where the card does not
 	 * stand beside it.
 	 */
-	covers?: Parameters<typeof forThisSession>[0] & { where?: string };
+	covers?: Parameters<typeof forThisSession>[0] & {
+		where?: string;
+		/** "What it asks for", which the card has in a line of its own. */
+		asks?: string;
+	};
 };
 export type Asked = Pick<
 	Request,
@@ -95,7 +99,7 @@ export function wordsOf(request: Asked, by: Asker): Words {
 		case "files":
 			return filesOf(about, under, by, asks, own);
 		case "permissions": {
-			const all = permissionsIn(about.asked, short);
+			const all = widestFirst(permissionsIn(about.asked, short, about.folder));
 			const writes = all.some((one) => one.startsWith(WRITE));
 			return {
 				title: `${asks} for wider limits`,
@@ -127,6 +131,7 @@ export function wordsOf(request: Asked, by: Asker): Words {
 		}
 		case "tool": {
 			const input = linesOf(about.input);
+			const told = about.input !== undefined && about.input !== null;
 			return {
 				title: `${asks} to use a tool`,
 				subject: [inOneParagraph(command), input].filter(Boolean).join("\n"),
@@ -145,16 +150,29 @@ export function wordsOf(request: Asked, by: Asker): Words {
 										: "The runtime did not say which tool.",
 								},
 							]),
+					...(told
+						? []
+						: [
+								{
+									name: "Input",
+									lead: "not known.",
+									value: "The runtime did not say what this tool gets.",
+								},
+							]),
 					{
 						name: "Limits",
 						value: `${under === "full" ? "none, under “No limits”" : "they hold commands, not tools"}. Studio cannot tell in advance what this tool does.`,
 					},
 				],
 				does: {
-					once: `Uses this tool once${input ? ", with this input" : ""}.`,
+					once: `Uses this tool once${input ? ", with this input" : told ? ", with no input" : ""}.`,
 				},
 				holds: {
-					once: input ? "with this input" : undefined,
+					once: input
+						? "with this input"
+						: told
+							? "with no input"
+							: "input not known",
 					session: "with any input",
 				},
 				covers: { what: "this tool, with any input" },
@@ -257,28 +275,25 @@ function commandWords(
 	const { command, own, under } = request;
 	const signs = { subject: own };
 	const short = shortIn(by.folder);
-	const { how, within, host, said, environment } = about;
+	const { how, within, host, said, environment, protocol } = about;
 	/** One that nobody named is not shown as if its title were the command. */
 	const known = !request.about || about.command !== undefined;
 	const it = known
 		? { subject: command, agentSigns: signs }
 		: notTold(how === "sub-command" ? "which part" : "which command");
 	/** What it asks for beside that it may run: nothing of it may be allowed unseen. */
-	const wants = permissionsIn(about.wants, short);
+	const wants = widestFirst(permissionsIn(about.wants, short, about.folder))
+		.map((one) => one.replace(/^[A-Z]/, (first) => first.toLowerCase()))
+		.join("; ");
 	const besides = [
-		...(known ? [] : [UNKNOWN]),
-		...(wants.length > 0
-			? [
-					{
-						name: "Also",
-						value: `asks for this: ${wants.map((one) => one.replace(/^[A-Z]/, (first) => first.toLowerCase())).join("; ")}.`,
-					},
-				]
-			: []),
-		...(host && how !== "rerun" && how !== "connection"
+		...(wants ? [{ name: "Also", value: `asks for this: ${wants}.` }] : []),
+		// It is what a connection is for, and what the limits kept a command from that asks again.
+		...(host && how !== "connection" && (how !== "rerun" || under === "full")
 			? [{ name: "Reaches", value: host }]
 			: []),
+		...(protocol ? [{ name: "Over", value: protocol }] : []),
 	];
+	const unknown = known ? [] : [UNKNOWN];
 	const folder = about.folder ?? (request.about ? undefined : by.folder);
 	const inside =
 		folder === undefined || short(folder) === folder
@@ -298,12 +313,17 @@ function commandWords(
 				]),
 		...(environment ? [{ name: "Runs on", value: environment }] : []),
 	];
+	const placed = [
+		inside && `started in ${inside}`,
+		environment && `on ${environment}`,
+	]
+		.filter(Boolean)
+		.join(" ");
+	const withWants = wants && " with what it asks for";
 	const free = (what: string) => ({
-		what: `exactly this ${what}${wants.length > 0 ? " with what it asks for" : ""}`,
-		where:
-			[inside && `started in ${inside}`, environment && `on ${environment}`]
-				.filter(Boolean)
-				.join(" ") || undefined,
+		what: `exactly this ${what}${withWants}`,
+		asks: wants,
+		where: placed || undefined,
 		free: true,
 	});
 	/** The one thing to know of it comes first, and stands out. */
@@ -326,7 +346,7 @@ function commandWords(
 			return {
 				title: `${asks} to run a command`,
 				...it,
-				facts: [beyond("one command"), ...besides, ...runsIn],
+				facts: [beyond("one command"), ...unknown, ...besides, ...runsIn],
 				does: under === "full" ? undefined : { once: ONCE_WITHOUT_LIMITS },
 				holds: holds("command"),
 				covers: free("command"),
@@ -343,6 +363,7 @@ function commandWords(
 							? ` This session's limits kept it from ${host}.`
 							: " This session's limits stopped it the first time.",
 					),
+					...unknown,
 					...besides,
 					...runsIn,
 				],
@@ -361,6 +382,7 @@ function commandWords(
 				facts: [
 					...(within ? [{ name: "Part of", value: within, mono: true }] : []),
 					beyond("part"),
+					...unknown,
 					...besides,
 					...runsIn,
 				],
@@ -390,14 +412,28 @@ function commandWords(
 					within
 						? { name: "Into", value: within, mono: true }
 						: { name: "Into", value: WHICH_COMMAND },
-					...(said ? [{ name: "It printed", value: said, mono: true }] : []),
+					...(said
+						? [
+								{
+									name: "It printed",
+									value: said,
+									mono: true,
+									printed: true,
+								},
+							]
+						: []),
 					// Why anyone is asked at all: Codex does not ask about input to a command that the limits hold.
 					{
 						name: "Access",
-						lead: "beyond this session's limits.",
+						lead:
+							under === "full"
+								? "no limits, under “No limits”."
+								: "beyond this session's limits.",
 						value:
 							"The command that gets this may change any file and use the network.",
 					},
+					...besides,
+					...runsIn,
 				],
 				does: {
 					once: "Types this, once. What happens next depends on that command.",
@@ -415,7 +451,7 @@ function commandWords(
 				subjectName: "Address",
 				facts: [
 					...(host ? [] : [UNKNOWN]),
-					...(about.protocol ? [{ name: "Over", value: about.protocol }] : []),
+					...besides,
 					about.command
 						? { name: "For", value: about.command, mono: true }
 						: { name: "For", value: WHICH_COMMAND },
@@ -426,6 +462,7 @@ function commandWords(
 								? "perhaps your own Codex settings: under “No limits” Studio keeps no command off the network."
 								: `${limitsNow(under)}, which keep commands off the network.`,
 					},
+					...runsIn,
 				],
 				does: {
 					once: "Allows this connection only. The next one to this address asks again.",
@@ -435,22 +472,24 @@ function commandWords(
 					session: about.command ? "from this command" : "from any command",
 				},
 				covers: {
-					what: about.command
-						? "this address, from exactly this command"
-						: "this address, from any command",
+					what: `this address, from ${about.command ? "exactly this" : "any"} command${withWants}`,
+					asks: wants,
 					// In the list the address stands alone.
-					where: about.command && `“${firstLine(about.command)}”`,
+					where:
+						[
+							about.command && `“${firstLine(about.command)}”`,
+							placed,
+							protocol && `over ${protocol}`,
+						]
+							.filter(Boolean)
+							.join(", ") || undefined,
 				},
 			};
 		default:
 			return {
 				title: `${asks} about a command`,
 				...it,
-				facts: [
-					UNKNOWN,
-					...besides.filter((one) => one !== UNKNOWN),
-					...runsIn,
-				],
+				facts: [UNKNOWN, ...besides, ...runsIn],
 				does: { once: "Allows it once. Studio cannot say what that does." },
 			};
 	}
@@ -505,8 +544,12 @@ export function approvedAs(
 	by: Asker,
 ) {
 	const { subject, covers } = wordsOf(one, by);
-	const { what = "this", where, free } = covers ?? {};
-	const all = [what, where, !one.ended && free && UNLIMITED_EACH_TIME]
+	const { what = "this", asks, where, free } = covers ?? {};
+	const all = [
+		asks ? `${what} (${asks})` : what,
+		where,
+		!one.ended && free && UNLIMITED_EACH_TIME,
+	]
 		.filter(Boolean)
 		.join(", ");
 	return {
@@ -531,38 +574,48 @@ const allowedIn = <Kind extends About["kind"]>(turn: Turn, kind: Kind) =>
 			: [];
 	});
 
-/** The widest first: a list that is cut must not hide it. */
+/** The widest first: a list that is cut must not hide it. What the window does not know can be anything. */
 const widthOf = (one: string) =>
 	isOfNetwork(one)
 		? 0
 		: one.startsWith(WRITE)
-			? 1
+			? 2
 			: one.startsWith(READ)
 				? 3
-				: 2;
+				: 1;
+const widestFirst = (all: readonly string[]) =>
+	[...all].sort((a, b) => widthOf(a) - widthOf(b) || a.length - b.length);
 /** What the person let every command of a turn do beyond the session's limits: "Use the network", "Write in /data/shared". */
 export const grantedIn = (turn: Turn, by: Pick<Asker, "folder">) =>
-	[
+	widestFirst([
 		...new Set(
 			allowedIn(turn, "permissions").flatMap(({ about, says, command }) => {
-				const all = permissionsIn(about.asked, shortIn(by.folder));
+				const all = permissionsIn(
+					about.asked,
+					shortIn(by.folder),
+					about.folder,
+				);
 				return all.length > 0 ? all : [says ?? command];
 			}),
 		),
-	].sort((a, b) => widthOf(a) - widthOf(b) || a.length - b.length);
+	]);
 
 /** The folders that a change was allowed to open for writing from then on. */
-export const openedIn = (turns: readonly Turn[], by: Pick<Asker, "folder">) => [
+export const foldersOpened = (
+	turns: readonly Turn[],
+	by: Pick<Asker, "folder">,
+) => [
 	...new Set(
 		turns.flatMap((turn) =>
 			allowedIn(turn, "files").flatMap(({ about }) =>
-				about.folder
-					? [`${WRITE}${placeOf(about.folder, shortIn(by.folder))}`]
-					: [],
+				about.folder ? [placeOf(about.folder, shortIn(by.folder))] : [],
 			),
 		),
 	),
 ];
+/** The same as Permissions lists it. */
+export const openedIn = (turns: readonly Turn[], by: Pick<Asker, "folder">) =>
+	foldersOpened(turns, by).map((folder) => `${WRITE}${folder}`);
 
 /** The addresses that the person let it reach, now or with an approval for the session. */
 export const reachedIn = (turn: Turn) => [
@@ -602,7 +655,8 @@ export function exceptionsOf(
 	return {
 		commands: of("commands"),
 		addresses: of("addresses"),
-		others: of("others") + opened.length,
+		others: of("others"),
+		folders: opened.length,
 		turn:
 			granted.length > 0 ? { network: granted.some(isOfNetwork) } : undefined,
 	};
@@ -794,10 +848,9 @@ const isOfNetwork = (one: string) =>
 	one === USE_THE_NETWORK || /^network\b/.test(one);
 /** A folder or a file in words. A name that could pass for words of Studio's, or for two names, stands in quotes. */
 const placeOf = (path: string, short: (path: string) => string) => {
+	if (path === "") return "a folder that was not named";
 	const name = short(path);
-	const own = /[\p{Cc}\p{Zl}\p{Zp}"]|[,;] | in |^\s|\s$/u.test(name)
-		? JSON.stringify(name)
-		: name;
+	const own = /[,;] | in /.test(name) ? JSON.stringify(name) : asName(name);
 	// One in the project's folder says that: "out" by itself reads as a word.
 	return name === ""
 		? "the project folder"
@@ -808,26 +861,53 @@ const placeOf = (path: string, short: (path: string) => string) => {
 function permissionsIn(
 	asked: unknown,
 	short: (path: string) => string,
+	/** Where a path begins that does not say so. */
+	folder?: string,
 	at: readonly string[] = [],
 ): string[] {
 	const here = at.join(".");
-	const place = (path: string) => placeOf(path, short);
-	if (asked === null || asked === undefined || asked === false) return [];
-	if (here === "network.enabled") return [USE_THE_NETWORK];
+	const place = (path: string) => placeOf(from(path, folder), short);
+	if (asked === null || asked === undefined) return [];
+	if (here === "network.enabled" && typeof asked === "boolean")
+		return asked ? [USE_THE_NETWORK] : [];
 	if (Array.isArray(asked))
-		return asked.flatMap((one) =>
-			typeof one === "string" && here === "fileSystem.write"
-				? `${WRITE}${place(one)}`
-				: typeof one === "string" && here === "fileSystem.read"
-					? `${READ}${place(one)}`
-					: `${here}: ${textOf(one)}`,
-		);
+		return asked.flatMap((one) => {
+			const { path, access } =
+				here === "fileSystem.write" || here === "fileSystem.read"
+					? { path: one, access: at[1] }
+					: here === "fileSystem.entries"
+						? entryIn(one)
+						: {};
+			return typeof path === "string" && access === "write"
+				? `${WRITE}${place(path)}`
+				: typeof path === "string" && access === "read"
+					? `${READ}${place(path)}`
+					: `${here}: ${textOf(one)}`;
+		});
 	if (typeof asked === "object")
 		return Object.entries(asked).flatMap(([name, value]) =>
-			permissionsIn(value, short, [...at, name]),
+			permissionsIn(value, short, folder, [...at, name]),
 		);
 	return [`${here}: ${asked}`];
 }
+/** The other form that Codex has for a folder. One that says anything more stands as it is. */
+function entryIn(one: unknown): { path?: unknown; access?: unknown } {
+	const { path: at, access, ...more } = { ...(one as Record<string, unknown>) };
+	const { type, path, ...rest } = { ...(at as Record<string, unknown>) };
+	return type === "path" && Object.keys({ ...more, ...rest }).length === 0
+		? { path, access }
+		: {};
+}
+/** A path that begins in a folder, from the start of the disk on. */
+const from = (path: string, folder?: string) => {
+	if (folder === undefined || /^(?:[\\/~]|[a-z]:[\\/])/i.test(path))
+		return path;
+	const rest = path.replace(/^\.(?:[\\/]|$)/, "");
+	// The whole disk is a folder too, and ends as it begins.
+	return rest === ""
+		? folder
+		: `${folder}${/[\\/]$/.test(folder) ? "" : "/"}${rest}`;
+};
 
 /** From the project's folder on, where it is in there: nothing for the folder itself. One with a step back in it stays as it is. */
 export const shortIn = (folder: string) => (path: string) => {

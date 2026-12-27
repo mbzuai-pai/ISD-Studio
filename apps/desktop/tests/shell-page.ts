@@ -41,9 +41,10 @@ export type OpenOptions = {
 	hosted?: Hosted[];
 	/** What the agent is doing; it waits for the person when left out. */
 	agent?: "needs-you" | "working" | "finished" | "failed" | "stopped" | "idle";
-	/** What waits while the agent waits for the person: two requests at once, a long one, one that hides what it does, or one with the sign of a hidden part: Studio's, the agent's own, or not known whose. Or one of another kind than a command to start. */
+	/** What waits while the agent waits for the person: two requests at once, a question behind a command, a long one, one that hides what it does, or one with the sign of a hidden part: Studio's, the agent's own, or not known whose. Or one of another kind than a command to start. */
 	requests?:
 		| 2
+		| "then-question"
 		| "long"
 		| "hiding"
 		| "key"
@@ -186,6 +187,7 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 			page.getByText(
 				{
 					2: "Request 1 of 2",
+					"then-question": "Request 1 of 2",
 					long: "python - <<",
 					hiding: "convert.py",
 					key: "curl -H",

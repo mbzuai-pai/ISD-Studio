@@ -21,6 +21,8 @@ export type Exceptions = {
 	addresses?: number;
 	/** Files, tools and anything else, for the session: no command has more room by them. */
 	others?: number;
+	/** Folders that were opened for writing with a change. */
+	folders?: number;
 	/** Wider limits for every command until the turn ends, and whether they let it use the network. */
 	turn?: { network: boolean };
 };
@@ -36,7 +38,10 @@ export type LimitsInForce = {
 	says?: string;
 };
 
-/** Under Read only nothing asks, and nothing is allowed beyond it (ADR 0006, R7). */
+/**
+ * Under Read only nothing asks, and no approval counts (ADR 0006, R7). A folder that was opened is told all the same: the runtime has
+ * that, and Studio can neither take it back nor tell whether it still holds.
+ */
 export function limitsInForce(
 	limits: LimitsId,
 	beyond: Exceptions = {},
@@ -46,9 +51,10 @@ export function limitsInForce(
 		commands = 0,
 		addresses = 0,
 		others = 0,
+		folders = 0,
 		turn,
-	} = limits === "read-only" ? {} : beyond;
-	const n = commands + addresses + others + (turn ? 1 : 0);
+	} = limits === "read-only" ? { folders: beyond.folders } : beyond;
+	const n = commands + addresses + others + folders + (turn ? 1 : 0);
 	const says = [
 		commands > 0 &&
 			`${several(commands, "command", "commands")} may run without these limits`,
@@ -58,6 +64,8 @@ export function limitsInForce(
 			(commands + addresses > 0
 				? `${others} more ${others === 1 ? "thing is" : "things are"} allowed`
 				: `${several(others, "thing is", "things are")} allowed for this session`),
+		folders > 0 &&
+			`${several(folders, "folder was", "folders were")} opened for writing`,
 		turn && "every command has wider limits until this turn ends",
 	].filter((one) => typeof one === "string");
 	/** What opens the network, and stands in the list. */
@@ -93,7 +101,7 @@ export function limitsInForce(
 			: `Its commands cannot use the network${
 					open === 0
 						? ""
-						: others > 0
+						: others + folders > 0
 							? ", except as allowed below"
 							: open === 1
 								? ", except the one below"

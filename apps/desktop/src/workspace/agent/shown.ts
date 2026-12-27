@@ -184,9 +184,15 @@ function signsOf({ asked: { kind, detail } }: FollowedRequest) {
 		case "permissions":
 			return within("permissions");
 		case "tool":
-			return within("tool") + within("server") + within("arguments");
+			// What it gets stands in its call then, and nobody counted there.
+			return detail.arguments == null
+				? undefined
+				: within("tool") + within("server") + within("arguments");
 		case "mcp-elicitation":
-			return within("tool") + within("server") + within("meta", "tool_params");
+			return (detail.meta as { tool_params?: unknown } | null | undefined)
+				?.tool_params == null
+				? undefined
+				: within("tool") + within("server") + within("meta", "tool_params");
 		default:
 			return undefined;
 	}

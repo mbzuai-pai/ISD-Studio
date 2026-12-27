@@ -1,6 +1,7 @@
 // The agent panel and the strip that stands for it at the canvas's foot. Both draw a session (`AgentSession`) and keep nothing of
 // it: what runs, asks and answers is behind that.
 import {
+	useCallback,
 	useEffect,
 	useEffectEvent,
 	useLayoutEffect,
@@ -15,6 +16,7 @@ import {
 	AnswerRecord,
 	ArtifactCard,
 	Composer,
+	type ComposerLine,
 	ComposerStrip,
 	ContextTray,
 	Conversation,
@@ -30,6 +32,7 @@ import {
 	Prose,
 	RefChip,
 	RequestCard,
+	SETTLES,
 	TurnNote,
 	TurnSummary,
 	WithdrawnMessage,
@@ -226,8 +229,16 @@ function useGoOn(
 	const gave = useRef<Element | null>(null);
 	/** Whether the last thing the person did here was with a key. `:focus-visible` does not tell: what was pressed has gone. */
 	const byKey = useRef(false);
-	/** When Studio put focus in the message box, until the person does something there. */
+	/** When a key on something else put focus in the message box, until the person does something there. */
 	const gaveField = useRef<number>(undefined);
+	/** Whether the last turn was stopped when the requests were drawn last. */
+	const stopped = useRef(false);
+	/** To the message box, from a button that leads there. */
+	const write = useCallback(() => {
+		field.current?.focus();
+		// After a click there is no Enter that could be pressed twice.
+		if (byKey.current) gaveField.current = performance.now();
+	}, [field]);
 	useEffect(() => {
 		const on = panel.current;
 		const press = () => {
@@ -240,6 +251,7 @@ function useGoOn(
 			// An Enter for what stood there before, pressed twice or held: it does not send what waits to be written on.
 			if (
 				event.key === "Enter" &&
+				event.target === field.current &&
 				(since < LATE || (event.repeat && gaveField.current !== undefined))
 			) {
 				gaveField.current = event.timeStamp;
@@ -249,16 +261,16 @@ function useGoOn(
 		on?.addEventListener("pointerdown", press, true);
 		on?.addEventListener("keydown", key, true);
 		// What is dictated, or pasted from a menu, is written without a key.
-		const write = () => {
+		const written = () => {
 			gaveField.current = undefined;
 		};
-		on?.addEventListener("input", write, true);
+		on?.addEventListener("input", written, true);
 		return () => {
-			on?.removeEventListener("input", write, true);
+			on?.removeEventListener("input", written, true);
 			on?.removeEventListener("pointerdown", press, true);
 			on?.removeEventListener("keydown", key, true);
 		};
-	}, [panel]);
+	}, [panel, field]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new request and an end of a turn are what it waits for
 	useLayoutEffect(() => {
 		const go = (spot: string) => {
@@ -272,12 +284,14 @@ function useGoOn(
 		};
 		const at = document.activeElement;
 		const log = panel.current?.querySelector("[role=log]");
+		const was = stopped.current;
+		stopped.current = last !== undefined && isStoppedBy(last);
 		if (goTo.current) {
 			goTo.current = false;
-			// Whoever stops a turn has something to say next, and a reason that they wrote stands there already.
-			if (last && isStoppedBy(last)) {
-				field.current?.focus();
-				gaveField.current = performance.now();
+			// Whoever stops a turn has something to say next, and a reason that they wrote stands there already. One that had been
+			// stopped before was not stopped by this answer.
+			if (stopped.current && !was) {
+				write();
 				// What became of the turn stands at its end.
 				if (byKey.current) toTheEnd();
 				return;
@@ -293,7 +307,55 @@ function useGoOn(
 		)
 			go(requests.length > 0 ? "request" : "answer");
 	}, [requests, last?.state]);
+	return write;
 }
+
+/**
+ * A question can come while the person writes a message about something else. Send would then answer it with that, and end the turn. So
+ * the first Send of such a message only tells them, as does any within a second of the question, and the next one sends it.
+ */
+function useSend(session: AgentSession) {
+	const { requests, at, last, draft, send, say } = session;
+	const request = requests[at];
+	const question =
+		request?.about?.kind === "question" && !last?.stopping
+			? request.id
+			: undefined;
+	const writes = draft.trim() !== "";
+	const [it, setIt] = useState<{
+		question?: string;
+		/** The message was begun before the question came. */
+		begun: boolean;
+		told?: number;
+		/** The question led them to the message box: they know what they write. */
+		led?: boolean;
+	}>({ question, begun: writes });
+	if (it.question !== question) setIt({ question, begun: writes });
+	else if (!writes && (it.begun || it.told !== undefined))
+		setIt({ question, begun: false, led: it.led });
+	const came = useRef(0);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: it is the coming of a question that counts
+	useEffect(() => {
+		came.current = performance.now();
+	}, [question]);
+	const lines: ComposerLine[] =
+		it.told === undefined ? [] : [{ id: "question", text: ASKED_MEANWHILE }];
+	return {
+		lines: [...lines, ...session.lines],
+		answers: () => setIt({ question, begun: false, led: true }),
+		send: () => {
+			const now = performance.now();
+			const early = now - Math.max(came.current, it.told ?? 0) < SETTLES;
+			const unasked = early || (it.begun && it.told === undefined);
+			if (question && !it.led && unasked) {
+				setIt({ ...it, told: now });
+				say(ASKED_MEANWHILE);
+			} else send();
+		},
+	};
+}
+const ASKED_MEANWHILE =
+	"Not sent: the agent asks a question. Send again to answer it with this, which ends the turn.";
 
 const isStoppedBy = ({ state, stopping }: Turn) =>
 	state === "stopped" || stopping !== undefined;
@@ -407,7 +469,8 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 	const { shown } = useShell();
 	const panel = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
-	useGoOn(session, panel, field);
+	const write = useGoOn(session, panel, field);
+	const sending = useSend(session);
 	const { turns, requests, at, last, held, onItsWay } = session;
 	const request = requests[at];
 	const card = request && cardOf(request, session);
@@ -491,9 +554,10 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 				);
 			case "record": {
 				const words = wordsOf(part.of, session);
-				const inForce = session.approvals.some(
-					({ id, ended }) => id === part.approval && !ended,
+				const approval = session.approvals.find(
+					({ id }) => id === part.approval,
 				);
+				const inForce = approval !== undefined && !approval.ended;
 				return (
 					<AnswerRecord
 						key={part.id}
@@ -509,7 +573,11 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 										{
 											name: inForce ? "Allowed" : "Was allowed",
 											value: approvedAs(
-												{ ...part.of, ended: !inForce },
+												{
+													...part.of,
+													ended: !inForce,
+													mark: approval?.mark,
+												},
 												session,
 											).covers,
 										},
@@ -572,7 +640,10 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 							onReason={(why) => session.writeReason(request, why)}
 							onWrite={
 								request.about?.kind === "question"
-									? () => field.current?.focus()
+									? () => {
+											sending.answers();
+											write();
+										}
 									: undefined
 							}
 							reasonGoes={session.reasonComesBack ? "box" : "record"}
@@ -625,7 +696,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 									]),
 						]}
 						attached={attachedTo(session)}
-						lines={session.lines}
+						lines={sending.lines}
 						preset={{
 							label: now.label,
 							beyond: inForce.beyond,
@@ -664,7 +735,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 						}}
 						onStop={session.busy ? session.stop : undefined}
 						stopping={session.stopping}
-						onSend={session.send}
+						onSend={sending.send}
 						unavailable={session.unavailable}
 						meaning={session.meaning}
 					>
@@ -682,7 +753,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 					<EmptyConversation
 						onExample={() => {
 							session.setDraft("Which records have no Stem 3?");
-							field.current?.focus();
+							write();
 						}}
 					/>
 				) : (
@@ -754,7 +825,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 											? undefined
 											: () => {
 													session.putReadBack();
-													field.current?.focus();
+													write();
 												}
 									}
 									words={session.readBack.words.text}
@@ -775,11 +846,11 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 						state="held"
 						onEdit={() => {
 							session.editHeld();
-							field.current?.focus();
+							write();
 						}}
 						onWithdraw={() => {
 							session.withdraw();
-							field.current?.focus();
+							write();
 						}}
 					>
 						<Sent words={held} peekOf={session.peekOf} />
@@ -789,7 +860,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 					<WithdrawnMessage
 						onPutBack={() => {
 							session.putBack();
-							field.current?.focus();
+							write();
 						}}
 					/>
 				)}
@@ -814,12 +885,13 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 			? `${last.ended}${last.forced ? " · your next message restarts the agent" : ""}`
 			: undefined;
 	useStopKey(session);
+	const sending = useSend(session);
 	return (
 		<div>
 			<ComposerStrip
 				label={`Write to ${session.name}`}
 				attached={attachedTo(session)}
-				lines={session.lines}
+				lines={sending.lines}
 				added={session.added}
 				onAttached={() => setMain("agent")}
 				notice={session.first && <Notice session={session} />}
@@ -843,7 +915,7 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 				}
 				// The request is what "Show" is about: its heading has focus, and not the message.
 				onShow={() => openAgentAt("request")}
-				onSend={session.send}
+				onSend={sending.send}
 				unavailable={session.unavailable}
 				meaning={session.meaning}
 			>

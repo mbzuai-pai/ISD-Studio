@@ -1,6 +1,7 @@
 import { type TurnRecord, turnLines } from "@/design-system/components";
 import {
 	type Asker,
+	foldersOpened,
 	grantedIn,
 	reachedIn,
 	typedTimes,
@@ -82,6 +83,7 @@ export function summaryOf(turn: Turn, to: string, by: Pick<Asker, "folder">) {
 		granted: grantedIn(turn, by).map((one) =>
 			one.replace(/^[A-Z]/, (first) => first.toLowerCase()),
 		),
+		opened: foldersOpened([turn], by),
 		reached: reachedIn(turn),
 		typed: typedTimes(turn),
 		unknown: unknownTimes(turn),

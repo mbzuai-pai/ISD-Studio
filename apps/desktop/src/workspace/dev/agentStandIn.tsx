@@ -529,10 +529,11 @@ const answered: Part[] = [
 	},
 ];
 /** What waits: one request, two at once, one that is long, one that hides what it does, and three with the sign of a hidden part: Studio's,
- * the agent's own, and one of which that is not known. */
+ * the agent's own, and one of which that is not known. "then-question": a question waits behind a command. */
 export type Asks =
 	| "1"
 	| "2"
+	| "then-question"
 	| "long"
 	| "hiding"
 	| "key"
@@ -542,6 +543,7 @@ export type Asks =
 const ASKS: Record<Asks, Ask[]> = {
 	"1": [pip],
 	"2": [pip, embed],
+	"then-question": [pip, KINDS.question],
 	long: [script],
 	hiding: [hiding],
 	key: [key],
@@ -1852,6 +1854,7 @@ export function useAgentStandIn({
 		/** How many messages went out that a turn answers at once. */
 		sent,
 		toTheEnd: () => setSent((n) => n + 1),
+		say,
 		select,
 		added: added > 0,
 		first: turns.length === 0,
