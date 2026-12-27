@@ -25,7 +25,7 @@ from isd_agent_bridge.fake import (
     UseTool,
 )
 from isd_agent_bridge.payloads import DELTA_KINDS
-from isd_agent_bridge.redact import REMOVED
+from isd_agent_bridge.redact import REMOVED, Redactor
 
 
 def planted(
@@ -290,3 +290,14 @@ async def test_a_session_opened_again_or_forked_still_removes_what_it_was_given(
     assert_absent(
         [first, second, third], again=written(again.seen), fork=written(fork.seen)
     )
+
+
+@pytest.mark.parametrize("mark", ["+", "-", " "])
+def test_a_secret_of_several_lines_is_found_among_the_lines_of_a_difference(
+    mark: str,
+) -> None:
+    key = "-----BEGIN MADE UP-----\nmade-up-line-one\nmade-up-line-two\n-----END-----\n"
+    marked = "".join(mark + line for line in key.splitlines(keepends=True))
+    redact = Redactor([key])
+    assert redact(marked) == mark + REMOVED + "\n"
+    assert redact(key) == REMOVED

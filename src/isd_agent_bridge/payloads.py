@@ -251,6 +251,10 @@ class AgentSigns(BridgeModel):
 class FileChange(BridgeModel):
     path: str | None = None
     kind: str | None = None  # add, delete or update
+    # Lines of a difference, whatever the runtime gives: every line of an added file
+    # begins with "+" and of a deleted one with "-", and an update is a unified diff. An
+    # adapter puts the marks in where its runtime gives such a file bare; ``raw`` keeps
+    # what the runtime sent
     diff: str | None = None
     move_to: str | None = None  # where an update moves the file
 
@@ -431,8 +435,10 @@ class NoticeData(Held):
     # the start and the status of an MCP server
     server: str | None = None
     status: str | None = None
-    # approval-revoked, approval-suspended
+    # approval-revoked, approval-suspended: the approval, and the request whose answer
+    # gave it, so that a window opened later can still say what it was for
     session_approval_id: str | None = None
+    from_approval: str | None = None
     # approval-not-given, approval-unrecorded: the request it is about; approval-revoked,
     # where a refusal ended the approval: the refused request
     approval_id: str | None = None

@@ -606,6 +606,7 @@ async def test_tighter_limits_end_it_from_the_next_turn_and_for_good(
         if e.data["code"] == "approval-suspended"
     ]
     assert told["session_approval_id"] == approval.session_approval_id
+    assert told["from_approval"] == approval.from_approval
     await s.core.configure(s.id, policy=under("project"))
     assert not await covers(4, "m4")  # it does not come back
     await s.core.close(s.id)
@@ -631,6 +632,8 @@ async def test_the_person_revokes_it_and_nobody_else(
         await settle()
         notice = of(s.stream.seen, "notice")[-1]
     assert notice.data["session_approval_id"] == name
+    assert notice.data["from_approval"] == approval.from_approval
+    assert "approval_id" not in notice.data  # nothing was refused
     await s.turn(run(), message_id="m2")
     request = await s.asked(2)
     await settle()
@@ -1173,6 +1176,7 @@ async def test_a_refusal_ends_the_approval_that_covers_the_request(
     assert had == [0] and s.core.session_approvals(s.id) == []
     (told,) = await revoked(s)
     assert told.data["session_approval_id"] == approval.session_approval_id
+    assert told.data["from_approval"] == approval.from_approval
     assert told.data["approval_id"] == request["approval_id"]
     assert told.data["message"].startswith("You refused")
     resolved = await s.stream.until("approval.resolved", 2)
@@ -1400,6 +1404,7 @@ async def test_a_no_that_comes_while_a_yes_for_the_session_is_written_ends_it(
     await s.stream.until("approval.resolved", 2)
     (told,) = await revoked(s)
     assert told.data["approval_id"] == "w2"
+    assert told.data["from_approval"] == first["approval_id"]
     assert told.data["message"].startswith("You refused")
     # the notice comes when the approval is made, which is after the no was delivered
     refused = of(s.stream.seen, "approval.resolved")[0]
