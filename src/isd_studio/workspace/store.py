@@ -2125,6 +2125,17 @@ class ProjectStore:
             db.execute("UPDATE meta SET value = ? WHERE key = 'lineage'", (lineage,))
         self._tell_listeners()
 
+    def readdress(self, project: str) -> None:
+        """Give the references in the state the UUID that a copy of the folder is getting:
+        what they name came with the folder, so the tabs of a copy are the copy's."""
+        with self._writing() as db:
+            for row in db.execute("SELECT key, value FROM state").fetchall():
+                db.execute(
+                    "UPDATE state SET value = ? WHERE key = ?",
+                    (_in_project(row["value"], project), row["key"]),
+                )
+        self._tell_listeners()
+
     # Closing -------------------------------------------------------------------------
 
     def close(self) -> None:
@@ -2394,6 +2405,26 @@ def _is_waiting(db: sqlite3.Connection, command_id: str, digest: str) -> bool:
     if row[1] != "pending_approval" or row[0] != digest:
         raise CommandExists(command_id, row[1], row[0] == digest)
     return True
+
+
+# The UUID of the project that a reference is in.
+_PROJECT_OF: Final = re.compile(r"(?<=^isd://)[0-9a-f-]{36}(?=$|[/?])")
+
+
+def _in_project(text: str, project: str) -> str:
+    """The JSON ``text`` with every reference under a ``uri`` in ``project``. What cannot
+    be read stays as it is, for whoever reads it to say so."""
+
+    def moved(value: dict[str, Any]) -> dict[str, Any]:
+        uri = value.get("uri")
+        if isinstance(uri, str):
+            value["uri"] = _PROJECT_OF.sub(project, uri)
+        return value
+
+    try:
+        return _json(json.loads(text, object_hook=moved))
+    except (ValueError, RecursionError):
+        return text
 
 
 def _lineage(db: sqlite3.Connection) -> str:
