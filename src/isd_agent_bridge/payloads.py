@@ -236,6 +236,14 @@ class CommandEndedData(Held):
     codex_process_id: str | None = None
 
 
+class AgentSigns(BridgeModel):
+    """The sign of a hidden part (``redact.REMOVED``) as an agent wrote it itself, in one
+    text of what a person decides on. Studio does not change it: a command runs with it."""
+
+    at: list[str | int]  # the keys and indexes that lead to the text
+    count: int
+
+
 class FileChange(BridgeModel):
     path: str | None = None
     kind: str | None = None  # add, delete or update
@@ -247,6 +255,8 @@ class FileChangedData(BridgeModel):
     changes: list[FileChange] | None = None
     status: str | None = None
     diff: str | None = None  # the whole turn's changes as one text
+    # as ``RequestDetail.agent_signs``, for ``changes``: ``at`` begins with "changes"
+    agent_signs: list[AgentSigns] | None = None
 
 
 # ---- requests -----------------------------------------------------------------------
@@ -296,7 +306,16 @@ class NetworkHost(BridgeModel):
     protocol: str | None = None  # as the runtime names it
 
 
-class CommandDetail(BridgeModel):
+class RequestDetail(BridgeModel):
+    """What the ``detail`` of every kind of request may hold beside what it asks."""
+
+    # The signs in the rest of ``detail`` that the agent wrote, looked for before Studio
+    # removed anything: every other sign there is one that Studio put there. ``at`` is
+    # within ``detail``. None, or left out: not known, as in a record from before this.
+    agent_signs: list[AgentSigns] | None = None
+
+
+class CommandDetail(RequestDetail):
     # What the request is about. Only ``start`` asks whether the command may start; the
     # others are about one that has started (ADR 0007, point 6).
     about: Literal[
@@ -315,25 +334,25 @@ class CommandDetail(BridgeModel):
     environment: str | None = None  # where it is to run, as the runtime names it
 
 
-class FileChangeDetail(BridgeModel):
+class FileChangeDetail(RequestDetail):
     reason: str | None = None
     grant_root: str | None = None
     changes: list[FileChange] | None = None  # the files, where the item named them
 
 
-class PermissionsDetail(BridgeModel):
+class PermissionsDetail(RequestDetail):
     permissions: Any = None
     reason: str | None = None
     cwd: str | None = None
 
 
-class ToolDetail(BridgeModel):
+class ToolDetail(RequestDetail):
     tool: str | None = None
     server: str | None = None
     arguments: Any = None
 
 
-class McpElicitationDetail(BridgeModel):
+class McpElicitationDetail(RequestDetail):
     server: str | None = None
     mode: str | None = None
     message: str | None = None
@@ -343,12 +362,12 @@ class McpElicitationDetail(BridgeModel):
     tool: str | None = None  # where it asks whether a tool may be called
 
 
-class UserInputDetail(BridgeModel):
+class UserInputDetail(RequestDetail):
     questions: list[Any] | None = None
     blocking: bool = True  # false: the turn goes on without an answer
 
 
-class WorkspaceDetail(BridgeModel):
+class WorkspaceDetail(RequestDetail):
     """What the workspace service asks about (ADR 0003's ``authorize``)."""
 
     command: Any = None

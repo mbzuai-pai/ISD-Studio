@@ -78,6 +78,7 @@ from isd_agent_bridge.process import (
     own_group,
 )
 from isd_agent_bridge.process.commands import may_run
+from isd_agent_bridge.redact import written_signs
 
 log = logging.getLogger(__name__)
 
@@ -345,6 +346,10 @@ class CodexSession:
         item_id: str | None = None,
         data: Json | None = None,
     ) -> BridgeEvent:
+        if kind == "file.changed" and data and data.get("changes"):
+            # looked for before the scrubber puts the same sign in
+            own = written_signs({"changes": data["changes"]})
+            data = {**data, "agent_signs": own}
         self._seq += 1
         event = BridgeEvent(
             seq=self._seq,
@@ -1347,7 +1352,9 @@ class CodexSession:
             kind=kind,
             # cleaned before it is shortened: no search finds a part of a value
             title=_title(kind, self.scrub(params), item),
-            detail=self.scrub(detail),
+            # the agent's own signs are looked for first: what the scrubber puts in
+            # is not the agent's
+            detail=self.scrub({**detail, "agent_signs": written_signs(detail)}),
             options=_options(kind, params),
             raw=self.scrub({"method": method, "params": params}),
         )

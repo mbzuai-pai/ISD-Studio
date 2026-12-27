@@ -95,7 +95,7 @@ from isd_agent_bridge.interface import (
     WorkspaceViewAttachment,
 )
 from isd_agent_bridge.payloads import DELTA_KINDS, EndReason, RequestRecord
-from isd_agent_bridge.redact import Redactor
+from isd_agent_bridge.redact import Redactor, written_signs
 from isd_workspace_protocol import Actor, ResourceRef
 
 _log = logging.getLogger(__name__)
@@ -470,7 +470,8 @@ class _Session:
         self.approvals = Approvals()  # for this session, while it is held open
         self.preset = ""  # the preset that turns run under
         self.commands: dict[str, str] = {}  # by item ID, what it runs
-        self.changes: dict[str, list[Json]] = {}  # by item ID, the files it changes
+        # by item ID, the files it changes and the agent's own signs in their names
+        self.changes: dict[str, tuple[list[Json], list[Json] | None]] = {}
         self.cover: Callable[[Pending], Coroutine[Any, Any, None]] | None = None
         self.covering: set[asyncio.Task[None]] = set()
 
@@ -654,7 +655,11 @@ class _Session:
         bridge keeps these approvals itself (ADR 0002, section 8). Returns what was
         offered, and where its paths lead."""
         if data.get("kind") == "file-change" and item_id in self.changes:
-            detail = {**(data.get("detail") or {}), "changes": self.changes[item_id]}
+            changes, signs = self.changes[item_id]
+            detail = {**(data.get("detail") or {}), "changes": changes}
+            own = detail.pop("agent_signs", None)
+            if own is not None and signs is not None:  # known of both, or of neither
+                detail["agent_signs"] = [*own, *signs]
             data["detail"] = detail
         options = [
             option
@@ -900,7 +905,10 @@ class _Session:
             if isinstance(command := data.get("command"), str):
                 self.commands[item_id] = command
         elif kind == "file.changed" and item_id is not None and data.get("changes"):
-            self.changes[item_id] = [_named_change(c) for c in data["changes"]]
+            self.changes[item_id] = (
+                [_named_change(c) for c in data["changes"]],
+                _named_signs(data.get("agent_signs")),
+            )
         if kind == "turn.started" and event.turn_id:
             self.turns.add(event.turn_id)
             self._forget_recorded()
@@ -1145,13 +1153,19 @@ def _words(turn: UserTurn) -> Json:
     }
 
 
+_NAMED = ("path", "kind", "move_to")  # of a file change, what is not its text
+
+
 def _named_change(change: Any) -> Json:
     """A file change without its text: the file, what is done, and where it moves."""
-    return {
-        name: change[name]
-        for name in ("path", "kind", "move_to")
-        if change.get(name) is not None
-    }
+    return {name: change[name] for name in _NAMED if change.get(name) is not None}
+
+
+def _named_signs(signs: list[Json] | None) -> list[Json] | None:
+    """Of the signs in a file change's event, those in what ``_named_change`` keeps."""
+    if signs is None:
+        return None
+    return [s for s in signs if s["at"][-1] in _NAMED]
 
 
 def _typed(request: ApprovalRequest, answers: Json) -> tuple[Json, Json]:
@@ -1972,8 +1986,11 @@ class Core:
         turn_id = request.turn_id
         if turn_id is None and len(s.turns) == 1:
             turn_id = next(iter(s.turns))
+        detail = request.detail
+        if "agent_signs" not in detail:  # nothing has been removed from it yet
+            detail = {**detail, "agent_signs": written_signs(detail)}
         asked = request.model_copy(
-            update={"session_id": session_id, "turn_id": turn_id}
+            update={"session_id": session_id, "turn_id": turn_id, "detail": detail}
         )
         s.publish(
             "approval.requested",

@@ -99,6 +99,30 @@ class Redactor:
         return value
 
 
+def written_signs(value: Any) -> list[dict[str, Any]]:
+    """Where ``value`` holds ``REMOVED``, and how often: the keys and indexes that lead
+    there, and the number. The sign in a name counts for what stands under that name.
+
+    Taken of what an agent wrote **before** anything is removed from it, this tells the
+    signs that are the agent's own from those that Studio puts there, however much is
+    removed or renamed afterwards."""
+    found: list[dict[str, Any]] = []
+
+    def look(value: Any, at: list[str | int], in_name: int) -> None:
+        count = in_name + (value.count(REMOVED) if isinstance(value, str) else 0)
+        if count:
+            found.append({"at": at, "count": count})
+        if isinstance(value, dict):
+            for key, item in value.items():
+                look(item, [*at, key], str(key).count(REMOVED))
+        elif isinstance(value, list | tuple):
+            for index, item in enumerate(value):
+                look(item, [*at, index], 0)
+
+    look(value, [], 0)
+    return found
+
+
 def _ahead_of_a_part(text: str, secrets: tuple[str, ...]) -> int:
     """How much of ``text`` stays so that it does not end with the start of a secret."""
     part = max(
