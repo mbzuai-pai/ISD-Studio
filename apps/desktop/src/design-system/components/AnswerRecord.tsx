@@ -11,7 +11,6 @@ import {
 } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import {
-	AgentCommand,
 	AgentLine,
 	AgentText,
 	firstLine,
@@ -21,7 +20,13 @@ import {
 	WhoseSigns,
 } from "./AgentText";
 import { AGENT_SAYS, CommandAgain } from "./LongText";
-import { Difference, type RequestCardProps } from "./RequestCard";
+import {
+	CODE_FACT,
+	Differences,
+	Lead,
+	type RequestCardProps,
+	Subject,
+} from "./RequestCard";
 import { showWhole } from "./showWhole";
 
 /** An Enter that was meant for the answer comes within this time of it, in ms. */
@@ -30,21 +35,33 @@ const LATE = 1000;
 export type AnswerRecordProps = {
 	/** What became of it, and when: "You allowed this once · 07:11", "Cancelled: you stopped the turn · 07:12". */
 	said: string;
-	/** Where the words go on after what was asked for: "You took back your approval of pip install … · 21:52". */
+	/** Where the words go on after what was asked for: "You revoked your approval of pip install … · 21:52". */
 	saidAfter?: string;
 	/** What had been asked for, as the card had it. */
 	asked: Pick<
 		RequestCardProps,
-		"subject" | "subjectName" | "change" | "facts" | "agentSigns" | "reason"
-	>;
+		| "subject"
+		| "subjectName"
+		| "headed"
+		| "prose"
+		| "changes"
+		| "facts"
+		| "agentSigns"
+		| "reason"
+	> & {
+		/** All of it in one line, where its first line would leave out what matters: "use the network; write in /data/shared". */
+		inLine?: string;
+	};
 	/** What the person gave as the reason for a denial. Its first line is in sight, for it tells two denials of one command apart. */
 	why?: string;
+	/** What the agent was told of it in the person's name, where that is more than the reason. Nothing is said for them unseen. */
+	whyAs?: string;
 	/**
 	 * What Studio cannot vouch for: "It is not known whether the agent got this answer: …". It is in sight always, for whoever does
 	 * not open the record would take the answer as given.
 	 */
 	doubt?: string;
-	/** What else came of the answer, and asks for nothing: "This also took back your approval for the session." */
+	/** What else came of the answer, and asks for nothing: "This also revoked your approval for the session." */
 	note?: string;
 	/** A reason that they had written and that went to nobody: the turn ended first, or they allowed it after all. */
 	whyNotSent?: string;
@@ -62,8 +79,19 @@ export type AnswerRecordProps = {
 export function AnswerRecord({
 	said,
 	saidAfter,
-	asked: { subject, subjectName, change, facts, agentSigns, reason },
+	asked: {
+		subject,
+		subjectName,
+		prose,
+		headed,
+		changes,
+		facts,
+		agentSigns,
+		reason,
+		inLine,
+	},
 	why,
+	whyAs,
 	doubt,
 	note,
 	whyNotSent,
@@ -75,13 +103,13 @@ export function AnswerRecord({
 	const came = useRef(0);
 	const noteId = useId();
 	const more = doubt || note;
-	const what = subject ?? change?.path ?? "";
+	const what = subject ?? changes?.map(({ path }) => path).join(", ") ?? "";
 	const name = subjectName ?? (subject === undefined ? "Change" : "Command");
 	/** What the card said of hidden parts stays on record, by the texts as they stand here. */
 	const signs = signsOfRequest({
 		subject,
 		subjectName: name,
-		change,
+		changes,
 		facts,
 		agentSigns,
 	});
@@ -93,8 +121,8 @@ export function AnswerRecord({
 			aria-describedby={more && noteId}
 			aria-label={
 				saidAfter
-					? `${said} ${firstLine(what)} ${saidAfter}`
-					: `${said}: ${firstLine(what)}`
+					? `${said} ${firstLine(inLine ?? what)} ${saidAfter}`
+					: `${said}: ${firstLine(inLine ?? what)}`
 			}
 			data-slot="answer-record"
 			data-agent-spot={last ? "answer" : undefined}
@@ -121,8 +149,14 @@ export function AnswerRecord({
 					>
 						<span>{said}</span>
 						<span className="flex min-w-[min(100%,144px)] flex-1 items-center gap-1.5">
-							<span className="min-w-0 truncate font-mono text-xs">
-								<AgentLine>{what}</AgentLine>
+							<span
+								className={cn(
+									"min-w-0",
+									inLine ? "line-clamp-3 break-words" : "truncate",
+									!prose && "font-mono text-xs",
+								)}
+							>
+								<AgentLine>{inLine ?? what}</AgentLine>
 							</span>
 							{saidAfter && <span className="shrink-0">{saidAfter}</span>}
 							<ChevronRight
@@ -152,19 +186,22 @@ export function AnswerRecord({
 					<CollapsibleContent>
 						<div className="mt-0.5 mb-2 ml-2.5 grid gap-1.5 border-line-2 border-l pl-3.5">
 							<CommandAgain name={name} lines={12}>
-								{change ? (
-									<Difference {...change} />
+								{changes ? (
+									<Differences changes={changes} />
 								) : (
-									<AgentCommand>{what}</AgentCommand>
+									<Subject headed={headed} prose={prose}>
+										{what}
+									</Subject>
 								)}
 							</CommandAgain>
 							{signs.any && (
 								<p data-slot="hidden-parts">{signsSay(signs, true)}</p>
 							)}
 							<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5">
-								{facts.map(({ name, value, full }) => (
-									<About key={name} name={name}>
-										<AgentText>{value}</AgentText>
+								{facts.map(({ name, lead, value, full, mono, printed }) => (
+									<About key={name} name={name} mono={mono}>
+										<Lead>{lead}</Lead>
+										<AgentText prose={printed}>{value}</AgentText>
 										{full && (
 											<span className="block break-all font-mono text-xs/[18px]">
 												<AgentText>{full}</AgentText>
@@ -173,6 +210,7 @@ export function AnswerRecord({
 									</About>
 								))}
 								{why && <About name="Your reason">{why}</About>}
+								{whyAs && <About name="Told in your name">{whyAs}</About>}
 								{whyNotSent && (
 									<About name="Your reason, not sent">{whyNotSent}</About>
 								)}
@@ -210,11 +248,24 @@ export function AnswerRecord({
 	);
 }
 
-function About({ name, children }: { name: string; children: ReactNode }) {
+function About({
+	name,
+	mono,
+	children,
+}: {
+	name: string;
+	mono?: boolean;
+	children: ReactNode;
+}) {
 	return (
 		<>
 			<dt>{name}</dt>
-			<dd className="min-w-0 whitespace-pre-wrap break-words text-chalk">
+			<dd
+				className={cn(
+					"min-w-0 whitespace-pre-wrap break-words text-chalk",
+					mono && CODE_FACT,
+				)}
+			>
 				{children}
 			</dd>
 		</>

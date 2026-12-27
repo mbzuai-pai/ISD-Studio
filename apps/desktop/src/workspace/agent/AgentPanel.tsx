@@ -1,6 +1,7 @@
 // The agent panel and the strip that stands for it at the canvas's foot. Both draw a session (`AgentSession`) and keep nothing of
 // it: what runs, asks and answers is behind that.
 import {
+	useCallback,
 	useEffect,
 	useEffectEvent,
 	useLayoutEffect,
@@ -15,6 +16,7 @@ import {
 	AnswerRecord,
 	ArtifactCard,
 	Composer,
+	type ComposerLine,
 	ComposerStrip,
 	ContextTray,
 	Conversation,
@@ -30,44 +32,49 @@ import {
 	Prose,
 	RefChip,
 	RequestCard,
+	SETTLES,
 	TurnNote,
 	TurnSummary,
 	WithdrawnMessage,
 	withinLimits,
 } from "@/design-system/components";
+import { markdown } from "@/design-system/markdown";
+import { asHtml, copyWords } from "@/design-system/markdownCopy";
 import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
 import { useShell } from "../context";
 import { boundByEditor, focusKindOf, reachesStudio } from "../keys";
 import { MODAL } from "../Shell";
+import {
+	approvedAs,
+	cardOf,
+	exceptionsOf,
+	grantedIn,
+	openedIn,
+	wordsOf,
+} from "./card";
 import type { AgentSession, Part, Turn, Words } from "./session";
 import { summaryOf } from "./summary";
 import {
 	becauseOf,
-	COVERED,
-	COVERS,
 	clockOf,
 	FOR_ALL,
-	FOR_THIS_CHANGE,
-	FOR_THIS_SESSION,
-	FOR_THIS_TURN,
 	LIMITS,
 	limitsOf,
-	NOT_WITH_A_KEY,
 	nameOf,
-	ONCE_WITHOUT_LIMITS,
-	ONLY_ONCE,
 	START,
-	signsIn,
 } from "./words";
 
 /** A clock that goes on while a turn that the person started runs or waits. */
 function Live({
 	turn,
 	shutsDownAfter,
+	requestWaiting,
 	inTurn,
 }: {
 	turn: Turn;
 	shutsDownAfter: number;
+	/** A request of the session's waits, whatever the turn does. */
+	requestWaiting?: boolean;
 	inTurn?: boolean;
 }) {
 	const since = turn.stopping ?? turn.since;
@@ -100,7 +107,9 @@ function Live({
 		<LiveLine
 			state={turn.state === "waiting" ? "waiting" : "running"}
 			action={turn.action}
+			doing={turn.now?.doing}
 			agentSigns={turn.now?.agentSigns}
+			requestWaiting={requestWaiting}
 			inTurn={inTurn}
 			time={
 				turn.since === undefined
@@ -171,7 +180,7 @@ const limitsMenu = (session: AgentSession): MenuEntry[] => [
 				{
 					type: "note",
 					id: "limits-waits",
-					label: `The ${session.requests.some(({ change }) => change) ? "request" : "command"} that waits is yours to decide either way.`,
+					label: `The ${session.requests.some(({ about }) => about) ? "request" : "command"} that waits is yours to decide either way.`,
 				},
 			] as const)
 		: []),
@@ -180,9 +189,27 @@ const limitsMenu = (session: AgentSession): MenuEntry[] => [
 	{
 		type: "note",
 		id: "network",
-		label: session.inForce.network,
+		label: inForceIn(session).network,
 	},
 ];
+
+/** What every command of the turn that runs may do beyond the session's limits. */
+const grantedNow = (session: AgentSession) =>
+	session.busy && session.last ? grantedIn(session.last, session) : [];
+
+/** What the limits and all that is allowed beyond them say together, wherever it is told. */
+const inForceIn = (session: AgentSession) =>
+	limitsInForce(
+		session.limits,
+		exceptionsOf(
+			// Those with a mark end with the next turn. While none runs, that is the one that is spoken of.
+			session.approvals.filter(
+				({ ended, mark }) => !ended && (!mark || session.chosen.limits),
+			),
+			grantedNow(session),
+			openedIn(session.turns, session),
+		),
+	);
 
 /** Whether some of it is to be seen where the turns stand. */
 function inSight(row: HTMLElement) {
@@ -191,32 +218,61 @@ function inSight(row: HTMLElement) {
 	return !turns || (bottom > turns.top + 1 && top < turns.bottom - 1);
 }
 
+/** So soon after focus has moved a key was meant for what had it before, in ms. */
+const LATE = 600;
 /** Focus on what the last act led to, once it is drawn: the next request's heading, or the line that records the answer. */
 function useGoOn(
 	session: AgentSession,
 	panel: React.RefObject<HTMLElement | null>,
+	field: React.RefObject<HTMLElement | null>,
 ) {
 	const { goTo, requests, last, toTheEnd } = session;
 	/** The record that Studio gave focus to. Whoever presses something on it is reading it, and it is theirs. */
 	const gave = useRef<Element | null>(null);
 	/** Whether the last thing the person did here was with a key. `:focus-visible` does not tell: what was pressed has gone. */
 	const byKey = useRef(false);
+	/** When a key on something else put focus in the message box, until the person does something there. */
+	const gaveField = useRef<number>(undefined);
+	/** Whether the last turn was stopped when the requests were drawn last. */
+	const stopped = useRef(false);
+	/** To the message box, from a button that leads there. */
+	const write = useCallback(() => {
+		field.current?.focus();
+		// After a click there is no Enter that could be pressed twice.
+		if (byKey.current) gaveField.current = performance.now();
+	}, [field]);
 	useEffect(() => {
 		const on = panel.current;
 		const press = () => {
 			gave.current = null;
 			byKey.current = false;
 		};
-		const key = () => {
+		const key = (event: KeyboardEvent) => {
 			byKey.current = true;
+			const since = event.timeStamp - (gaveField.current ?? -LATE);
+			// An Enter for what stood there before, pressed twice or held: it does not send what waits to be written on.
+			if (
+				event.key === "Enter" &&
+				event.target === field.current &&
+				(since < LATE || (event.repeat && gaveField.current !== undefined))
+			) {
+				gaveField.current = event.timeStamp;
+				event.preventDefault();
+			} else gaveField.current = undefined;
 		};
 		on?.addEventListener("pointerdown", press, true);
 		on?.addEventListener("keydown", key, true);
+		// What is dictated, or pasted from a menu, is written without a key.
+		const written = () => {
+			gaveField.current = undefined;
+		};
+		on?.addEventListener("input", written, true);
 		return () => {
+			on?.removeEventListener("input", written, true);
 			on?.removeEventListener("pointerdown", press, true);
 			on?.removeEventListener("keydown", key, true);
 		};
-	}, [panel]);
+	}, [panel, field]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new request and an end of a turn are what it waits for
 	useLayoutEffect(() => {
 		const go = (spot: string) => {
@@ -230,8 +286,18 @@ function useGoOn(
 		};
 		const at = document.activeElement;
 		const log = panel.current?.querySelector("[role=log]");
+		const was = stopped.current;
+		stopped.current = last !== undefined && isStoppedBy(last);
 		if (goTo.current) {
 			goTo.current = false;
+			// Whoever stops a turn has something to say next, and a reason that they wrote stands there already. One that had been
+			// stopped before was not stopped by this answer.
+			if (stopped.current && !was) {
+				write();
+				// What became of the turn stands at its end.
+				if (byKey.current) toTheEnd();
+				return;
+			}
 			const to = go(requests.length > 0 ? "request" : "answer");
 			// Whoever goes by the keyboard has to see where they are. With the pointer, what they read further up keeps its place.
 			if (to && byKey.current && !inSight(to)) toTheEnd();
@@ -243,7 +309,77 @@ function useGoOn(
 		)
 			go(requests.length > 0 ? "request" : "answer");
 	}, [requests, last?.state]);
+	return write;
 }
+
+/**
+ * A question can come while the person writes a message about something else. Send would then answer it with that, and end the turn. So
+ * the first Send of such a message only tells them, as does any within a second of the question, and the next one sends it.
+ */
+function useSend(session: AgentSession) {
+	const { requests, at, last, draft, send, say } = session;
+	const request = requests[at];
+	const question =
+		request?.about?.kind === "question" && !last?.stopping
+			? request.id
+			: undefined;
+	const writes = draft.trim() !== "";
+	const [it, setIt] = useState<{
+		question?: string;
+		/** The message was begun before the question came. */
+		begun: boolean;
+		told?: number;
+		/** The question led them to the message box: they know what they write. */
+		led?: boolean;
+	}>({ question, begun: writes });
+	if (it.question !== question) setIt({ question, begun: writes });
+	else if (!writes && (it.begun || it.told !== undefined))
+		setIt({ question, begun: false, led: it.led });
+	const came = useRef(0);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: it is the coming of a question that counts
+	useEffect(() => {
+		came.current = performance.now();
+	}, [question]);
+	const lines: ComposerLine[] =
+		it.told === undefined ? [] : [{ id: "question", text: ASKED_MEANWHILE }];
+	return {
+		lines: [...lines, ...session.lines],
+		answers: () => setIt({ question, begun: false, led: true }),
+		send: () => {
+			const now = performance.now();
+			const early = now - Math.max(came.current, it.told ?? 0) < SETTLES;
+			const unasked = early || (it.begun && it.told === undefined);
+			if (question && !it.led && unasked) {
+				setIt({ ...it, told: now });
+				say(ASKED_MEANWHILE);
+			} else send();
+		},
+	};
+}
+const ASKED_MEANWHILE =
+	"Not sent: the agent asks a question. Send again to answer it with this, which ends the turn.";
+
+const isStoppedBy = ({ state, stopping }: Turn) =>
+	state === "stopped" || stopping !== undefined;
+/** A question waits, or the person ended the turn at one: what they write next is the answer. */
+const toAnswer = ({ requests, at, last, onItsWay }: AgentSession) => {
+	if (onItsWay) return false;
+	if (requests.length > 0)
+		return requests[at]?.about?.kind === "question" && !last?.stopping;
+	const record = last?.parts.filter(({ kind }) => kind === "record").at(-1);
+	return (
+		last !== undefined &&
+		record?.kind === "record" &&
+		// Ended with the question's own button, or with the Stop of the turn.
+		(record.became === "denied" || record.became === "cancelled") &&
+		record.of.about?.kind === "question" &&
+		isStoppedBy(last)
+	);
+};
+const placeholderOf = (session: AgentSession) =>
+	toAnswer(session)
+		? "Write your answer to the question…"
+		: session.placeholder;
 
 /** The short line of the menu, where nothing before it says who: "It changes nothing and asks nothing: …". */
 const asSentences = (line: string) =>
@@ -259,7 +395,11 @@ const attachedTo = (session: AgentSession) => [
 	...session.chips.map(nameOf),
 ];
 
-/** The one thing of a turn's menu that needs nothing outside this piece. */
+/** All that the agent said in a turn, as it wrote it. */
+const answerOf = (turn: Turn) =>
+	turn.parts
+		.flatMap((part) => (part.kind === "prose" ? [part.text.trim()] : []))
+		.join("\n\n");
 async function copySummary(turn: Turn) {
 	const text = document.querySelector<HTMLElement>(
 		`[data-turn="${turn.n}"] [data-slot=turn-summary]`,
@@ -271,7 +411,7 @@ async function copySummary(turn: Turn) {
 		...[...(text?.querySelectorAll("li") ?? [])].map((li) => li.textContent),
 	];
 	try {
-		await navigator.clipboard.writeText(lines.join("\n"));
+		await copyWords(lines.join("\n"));
 		toast("Summary copied");
 	} catch {
 		toast("The summary could not be copied");
@@ -281,7 +421,7 @@ async function copySummary(turn: Turn) {
 function Notice({ session }: { session: AgentSession }) {
 	const { limits, noLimits, runtime } = session;
 	const { line, says } = limitsOf(limits);
-	const { says: network } = limitsInForce(limits, 0);
+	const { says: network } = limitsInForce(limits);
 	return (
 		<FirstMessageNotice
 			where={runtime.where}
@@ -327,16 +467,18 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 	const { shown } = useShell();
 	const panel = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
-	useGoOn(session, panel);
-	const { turns, requests, at, last, held } = session;
+	const write = useGoOn(session, panel, field);
+	const sending = useSend(session);
+	const { turns, requests, at, last, held, onItsWay } = session;
 	const request = requests[at];
-	const described = request && session.describe(request);
-	const signs = described && signsIn(request, described.facts);
+	const card = request && cardOf(request, session);
 	const count =
 		turns.reduce(
 			(n, turn) => n + 1 + turn.parts.length + (turn.ended ? 1 : 0),
 			0,
-		) + (held ? 1 : 0);
+		) +
+		(held ? 1 : 0) +
+		(onItsWay ? 1 : 0);
 	const records = last?.parts.filter((part) => part.kind === "record") ?? [];
 	const lastRecord =
 		last?.state === "running" || last?.state === "waiting"
@@ -344,6 +486,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 			: undefined;
 	/** The limits that the session has now. */
 	const now = limitsOf(session.limits);
+	const inForce = inForceIn(session);
 	const viewNote = session.view
 		? `The names of the ${session.tabs.length} tabs you have open, and which one is in front. While the switch is on, the agent can also read what is open in these tabs and what you have selected. Its answer lists what it read.`
 		: "The agent cannot see your tabs or what you have selected. What is attached to this message stays in it.";
@@ -380,7 +523,17 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 	const draw = (part: Part, turn: Turn) => {
 		switch (part.kind) {
 			case "prose":
-				return <Prose key={part.id}>{part.text}</Prose>;
+				return (
+					<Prose key={part.id} live={part.live}>
+						{part.text}
+					</Prose>
+				);
+			case "sent":
+				return (
+					<PersonMessage key={part.id} time={part.at}>
+						<Sent words={part.words} peekOf={session.peekOf} />
+					</PersonMessage>
+				);
 			case "group":
 				return (
 					<ActivityGroup
@@ -397,33 +550,53 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 						}
 					/>
 				);
-			case "record":
+			case "record": {
+				const words = wordsOf(part.of, session);
+				const approval = session.approvals.find(
+					({ id }) => id === part.approval,
+				);
+				const inForce = approval !== undefined && !approval.ended;
 				return (
 					<AnswerRecord
 						key={part.id}
 						said={part.said}
-						saidAfter={part.saidAfter}
+						saidAfter={
+							part.approval && !inForce ? "no longer in force" : part.saidAfter
+						}
 						asked={{
-							subject: part.of.command,
-							subjectName: part.of.change && "Change",
-							facts: session.describe(part.of).facts,
-							agentSigns: { subject: part.of.own },
+							...words,
+							facts: part.approval
+								? [
+										...words.facts,
+										{
+											name: inForce ? "Allowed" : "Was allowed",
+											value: approvedAs(
+												{
+													...part.of,
+													ended: !inForce,
+													mark: approval?.mark,
+												},
+												session,
+											).covers,
+										},
+									]
+								: words.facts,
 							reason: part.of.reason,
 						}}
 						why={part.why}
+						whyAs={part.whyAs}
 						doubt={part.doubt}
 						note={part.note}
 						whyNotSent={part.whyNotSent}
 						onRevoke={
-							session.approvals.some(
-								({ id, ended }) => id === part.approval && !ended,
-							)
+							inForce
 								? () => session.revoke(part.approval as string)
 								: undefined
 						}
 						last={turn === last && part.id === lastRecord}
 					/>
 				);
+			}
 			case "note":
 				return <TurnNote key={part.id}>{part.text}</TurnNote>;
 			case "artifact":
@@ -448,11 +621,10 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 				short={shown.agent.short}
 				request={
 					request &&
-					described &&
-					signs && (
+					card && (
 						<RequestCard
+							{...card}
 							id={request.id}
-							title={described.title}
 							after={request.after}
 							place={{
 								at: at + 1,
@@ -461,32 +633,18 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 									session.setAt((at + requests.length - 1) % requests.length),
 								onNext: () => session.setAt((at + 1) % requests.length),
 							}}
-							subject={request.command}
-							subjectName={request.change && "Change"}
-							facts={described.facts}
-							agentSigns={{ subject: request.own }}
 							reason={request.reason}
 							earlier={request.earlier}
-							{...(request.change
-								? {
-										without: { session: "Not offered for replacing a version" },
-										scope: FOR_THIS_CHANGE,
-									}
-								: signs.any
-									? {
-											without: {
-												session: ONLY_ONCE[signs.by ?? "unknown"],
-											},
-											scope: NOT_WITH_A_KEY,
-										}
-									: {
-											scope: session.tighter
-												? FOR_THIS_TURN(session.tighter)
-												: FOR_THIS_SESSION,
-										})}
-							onceDoes={request.change ? undefined : ONCE_WITHOUT_LIMITS}
 							onAnswer={(what, why) => session.answer(request, what, why)}
 							onReason={(why) => session.writeReason(request, why)}
+							onWrite={
+								request.about?.kind === "question"
+									? () => {
+											sending.answers();
+											write();
+										}
+									: undefined
+							}
 							reasonGoes={session.reasonComesBack ? "box" : "record"}
 						/>
 					)
@@ -537,26 +695,25 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 									]),
 						]}
 						attached={attachedTo(session)}
-						lines={session.lines}
+						lines={sending.lines}
 						preset={{
 							label: now.label,
-							beyond: session.inForce.beyond,
+							beyond: inForce.beyond,
 							noLimits: session.noLimits,
 							entries: limitsMenu(session),
 							permissions: {
 								limits: {
 									label: now.label,
-									says: [now.says, session.inForce.says ?? []].flat(),
+									says: [now.says, inForce.says ?? []].flat(),
 									next:
 										session.chosen.limits &&
 										limitsOf(session.chosen.limits).label,
 								},
+								untilTurnEnds: grantedNow(session),
+								untilClosed: openedIn(session.turns, session),
 								approved: session.approvals.map((one) => ({
 									...one,
-									covers: one.ended
-										? COVERED
-										: // One that the next turn ends says so itself.
-											`${COVERS}${one.mark ? "" : ", until you close the session or quit Studio"}.`,
+									...approvedAs(one, session),
 									onRevoke: () => session.revoke(one.id),
 								})),
 								workspace: [
@@ -577,7 +734,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 						}}
 						onStop={session.busy ? session.stop : undefined}
 						stopping={session.stopping}
-						onSend={session.send}
+						onSend={sending.send}
 						unavailable={session.unavailable}
 						meaning={session.meaning}
 					>
@@ -586,7 +743,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 							value={session.draft}
 							onChange={session.setDraft}
 							label={`Message to ${session.name}`}
-							placeholder={session.placeholder}
+							placeholder={placeholderOf(session)}
 						/>
 					</Composer>
 				}
@@ -595,7 +752,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 					<EmptyConversation
 						onExample={() => {
 							session.setDraft("Which records have no Stem 3?");
-							field.current?.focus();
+							write();
 						}}
 					/>
 				) : (
@@ -607,13 +764,17 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 							<AgentTurn name={session.name} turn={turn.n}>
 								{turn.parts.map((part) => draw(part, turn))}
 								{(turn.state === "running" || turn.state === "waiting") && (
-									<Live turn={turn} shutsDownAfter={session.shutsDownAfter} />
+									<Live
+										turn={turn}
+										shutsDownAfter={session.shutsDownAfter}
+										requestWaiting={requests.length > 0}
+									/>
 								)}
 								{turn.ended && (
 									<TurnSummary
 										ended={turn.ended}
 										because={becauseOf(turn)}
-										lines={summaryOf(turn, session.runtime.to)}
+										lines={summaryOf(turn, session.runtime.to, session)}
 										last={turn === last}
 										onReview={session.opens.review}
 										onRetry={
@@ -624,6 +785,14 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 										onUndo={
 											turn.parts.some(({ kind }) => kind === "artifact")
 												? session.opens.undo
+												: undefined
+										}
+										answer={
+											answerOf(turn)
+												? {
+														text: () => answerOf(turn),
+														html: () => asHtml(markdown(answerOf(turn))),
+													}
 												: undefined
 										}
 										menu={[
@@ -653,7 +822,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 											? undefined
 											: () => {
 													session.putReadBack();
-													field.current?.focus();
+													write();
 												}
 									}
 									words={session.readBack.words.text}
@@ -663,17 +832,22 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 						</div>
 					))
 				)}
+				{onItsWay && (
+					<PersonMessage time="now" state="sending">
+						<Sent words={onItsWay} peekOf={session.peekOf} />
+					</PersonMessage>
+				)}
 				{held && (
 					<PersonMessage
 						time=""
 						state="held"
 						onEdit={() => {
 							session.editHeld();
-							field.current?.focus();
+							write();
 						}}
 						onWithdraw={() => {
 							session.withdraw();
-							field.current?.focus();
+							write();
 						}}
 					>
 						<Sent words={held} peekOf={session.peekOf} />
@@ -683,7 +857,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 					<WithdrawnMessage
 						onPutBack={() => {
 							session.putBack();
-							field.current?.focus();
+							write();
 						}}
 					/>
 				)}
@@ -708,12 +882,13 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 			? `${last.ended}${last.forced ? " · your next message restarts the agent" : ""}`
 			: undefined;
 	useStopKey(session);
+	const sending = useSend(session);
 	return (
 		<div>
 			<ComposerStrip
 				label={`Write to ${session.name}`}
 				attached={attachedTo(session)}
-				lines={session.lines}
+				lines={sending.lines}
 				added={session.added}
 				onAttached={() => setMain("agent")}
 				notice={session.first && <Notice session={session} />}
@@ -737,7 +912,7 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 				}
 				// The request is what "Show" is about: its heading has focus, and not the message.
 				onShow={() => openAgentAt("request")}
-				onSend={session.send}
+				onSend={sending.send}
 				unavailable={session.unavailable}
 				meaning={session.meaning}
 			>
@@ -745,7 +920,7 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 					value={session.draft}
 					onChange={session.setDraft}
 					label={`Message to ${session.name}`}
-					placeholder={session.placeholder}
+					placeholder={placeholderOf(session)}
 				/>
 			</ComposerStrip>
 		</div>

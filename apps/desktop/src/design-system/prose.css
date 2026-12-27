@@ -1,0 +1,300 @@
+/* The agent's words (docs/design/design-system.md, section 6, `Prose`): text on --leading-prose, and what stands between it in the
+   sizes of the interface. Everything is for a narrow panel: what is wide scrolls by itself, and headings are told by weight and
+   room, not by size. */
+@layer components {
+	[data-slot="prose"] {
+		margin-block: 10px;
+		font-size: var(--font-size-prose);
+		line-height: var(--leading-prose);
+		overflow-wrap: break-word;
+
+		:is(p, ul, ol, blockquote, .prose-code, .prose-table) {
+			margin-block: 8px;
+		}
+		:is(blockquote, .prose-code, .prose-table) {
+			margin-block: 12px;
+		}
+		> :first-child {
+			margin-top: 0;
+		}
+		> :last-child {
+			margin-bottom: 0;
+		}
+
+		:is(h1, h2, h3, h4, h5, h6) {
+			margin: 18px 0 6px;
+			font-size: var(--font-size-prose);
+			line-height: 1.4;
+			font-weight: 600;
+		}
+		:is([data-level="1"], [data-level="2"]) {
+			font-size: 16px;
+		}
+		:is([data-level="4"], [data-level="5"], [data-level="6"]) {
+			font-weight: 500;
+		}
+
+		strong {
+			font-weight: 600;
+		}
+		/* The letters are slanted from the upright ones, and lean over the space after them. */
+		em {
+			padding-right: 0.09em;
+		}
+		del {
+			color: var(--quiet);
+		}
+
+		ul {
+			list-style: disc;
+		}
+		ol {
+			list-style: decimal;
+		}
+		:is(ul, ol) {
+			padding-left: 22px;
+		}
+		:is(ul, ol) :is(ul, ol) {
+			margin-block: 2px;
+		}
+		li {
+			margin-block: 3px;
+			padding-left: 2px;
+		}
+		/* Without empty lines between them the items stand close. */
+		[data-tight] > li > p {
+			margin-block: 0;
+		}
+		li::marker {
+			color: var(--quiet);
+			font-variant-numeric: tabular-nums;
+		}
+		li[data-task] {
+			position: relative;
+			list-style: none;
+		}
+		.task-box {
+			position: absolute;
+			left: -18px;
+			top: 0.34em;
+			display: grid;
+			place-items: center;
+			width: 14px;
+			height: 14px;
+			/* Round, as the steps of a plan are: a square would be a box to tick. */
+			border-radius: 50%;
+			box-shadow: inset 0 0 0 1px var(--line-2);
+			color: var(--quiet);
+		}
+		.task-box:has(svg) {
+			background: var(--fill);
+			box-shadow: none;
+		}
+		.task-box svg {
+			width: 10px;
+			height: 10px;
+			stroke-width: 3;
+		}
+
+		blockquote {
+			padding-left: 12px;
+			border-left: 2px solid var(--line-2);
+			color: var(--quiet);
+		}
+		hr {
+			margin-block: 16px;
+			border: 0;
+			border-top: 1px solid var(--line-2);
+		}
+
+		code {
+			padding: 1px 4px;
+			border-radius: 4px;
+			background: var(--fill);
+			font-family: var(--font-code);
+			font-size: 0.9em;
+			/* A path or a name breaks where it must, and keeps its ground on both lines. */
+			box-decoration-break: clone;
+			-webkit-box-decoration-break: clone;
+		}
+
+		/* Where there is more at a side, what is in sight fades there. */
+		.prose-wide {
+			--to-left: 0px;
+			--to-right: 0px;
+			mask-image: linear-gradient(
+				to right,
+				transparent,
+				black var(--to-left),
+				black calc(100% - var(--to-right)),
+				transparent
+			);
+		}
+		.prose-wide:is([data-more="left"], [data-more="both"]) {
+			--to-left: 28px;
+		}
+		.prose-wide:is([data-more="right"], [data-more="both"]) {
+			--to-right: 28px;
+		}
+		.prose-wide:focus-visible {
+			outline: none;
+		}
+		.prose-edge {
+			position: relative;
+			border-radius: 4px;
+		}
+		.prose-code .prose-edge {
+			border-radius: 4px 4px 10px 10px;
+		}
+		.prose-table .prose-edge::after {
+			/* Its words begin at its edge. */
+			margin: 0 -6px -2px;
+		}
+		:root:not([data-pointer])
+			&
+			.prose-edge:has(> .prose-wide:focus-visible)::after {
+			/* Over the names of the rows too, which lie on what goes by under them. */
+			position: absolute;
+			inset: 0;
+			content: "";
+			pointer-events: none;
+			border-radius: inherit;
+			outline: var(--focus-width) solid var(--ring);
+			outline-offset: calc(var(--focus-width) * -1);
+		}
+
+		/* What it is, and what can be done with it. */
+		.prose-bar {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			min-height: 32px;
+			color: var(--quiet);
+			font-size: 12px;
+			line-height: 16px;
+			/* It is Studio's, and no part of what is marked and copied. */
+			user-select: none;
+		}
+		.prose-code .prose-bar {
+			padding: 0 4px 0 12px;
+		}
+		.prose-table .prose-bar {
+			margin-bottom: -2px;
+			pointer-events: none;
+		}
+		.prose-table .prose-bar button {
+			pointer-events: auto;
+		}
+		/* Under a heading its button stands in the heading's line. */
+		:is(h1, h2, h3, h4, h5, h6):has(+ .prose-table) {
+			padding-right: 36px;
+		}
+		:is(h1, h2, h3, h4, h5, h6) + .prose-table {
+			margin-top: 0;
+		}
+		:is(h1, h2, h3, h4, h5, h6) + .prose-table .prose-bar {
+			margin-top: -32px;
+		}
+
+		.prose-code {
+			border-radius: 10px;
+			background: var(--fill);
+		}
+		pre {
+			width: max-content;
+			min-width: 100%;
+			margin: 0;
+			padding: 0 12px 10px;
+			font-family: var(--font-code);
+			font-size: 12px;
+			line-height: 18px;
+			white-space: pre;
+			tab-size: 4;
+		}
+		pre[data-wraps] {
+			width: auto;
+			white-space: pre-wrap;
+			overflow-wrap: anywhere;
+		}
+
+		table {
+			width: max-content;
+			min-width: 100%;
+			border-collapse: collapse;
+			font-size: 13px;
+			line-height: 20px;
+			font-variant-numeric: tabular-nums;
+		}
+		:is(th, td) {
+			max-width: 280px;
+			padding: 5px 12px 5px 0;
+			border-bottom: 1px solid var(--line);
+			vertical-align: top;
+		}
+		:is(th, td):last-child {
+			padding-right: 2px;
+		}
+		/* The names of the rows stay in sight while the rest goes by. */
+		:is(th, td):first-child {
+			position: sticky;
+			left: 0;
+			max-width: 160px;
+		}
+		.prose-wide[data-more] :is(th, td):first-child {
+			background: var(--ink-2);
+		}
+		.prose-table .prose-wide {
+			--to-left: 0px;
+		}
+		.prose-wide:is([data-more="left"], [data-more="both"])
+			:is(th, td):first-child::after {
+			/* A number that lost its first digit under the name is seen to be cut: "28" of "128" is a number too. */
+			position: absolute;
+			inset-block: 0;
+			left: 100%;
+			width: 24px;
+			content: "";
+			pointer-events: none;
+			background: linear-gradient(to right, var(--ink-2), transparent);
+		}
+		th {
+			font-size: 12px;
+			font-weight: 500;
+			color: var(--quiet);
+			border-bottom-color: var(--line-2);
+		}
+		tbody tr:last-child td {
+			border-bottom: 0;
+		}
+
+		.prose-link {
+			display: inline;
+			text-align: left;
+			overflow-wrap: anywhere;
+			text-decoration: underline;
+			text-decoration-color: var(--outline);
+			text-decoration-thickness: 1px;
+			text-underline-offset: 3px;
+			border-radius: 3px;
+			user-select: text;
+		}
+		.prose-link:is(:hover, [data-state="open"]) {
+			text-decoration-color: currentcolor;
+		}
+
+		@media (forced-colors: active) {
+			.prose-wide {
+				mask-image: none;
+			}
+			:is(.prose-code, .task-box) {
+				border: 1px solid;
+			}
+			.prose-wide:is([data-more="left"], [data-more="both"])
+				:is(th, td):first-child::after {
+				/* Nothing fades there: a line says where it is cut. */
+				width: 0;
+				border-left: 1px solid;
+			}
+		}
+	}
+}

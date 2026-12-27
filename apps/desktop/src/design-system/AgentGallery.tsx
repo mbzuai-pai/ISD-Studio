@@ -99,8 +99,8 @@ const install: AnswerRecordProps["asked"] = {
 	facts: [
 		{
 			name: "Needs",
-			value:
-				"to run without the limits of “Work in this project”. This one command can then change any file and use the network.",
+			lead: "no limits for this one command.",
+			value: "It can then change any file and use the network.",
 		},
 		{
 			name: "Runs in",
@@ -208,7 +208,7 @@ function Composers() {
 						}
 						preset={{
 							...project,
-							beyond: limitsInForce("project", 1).beyond,
+							beyond: limitsInForce("project", { commands: 1 }).beyond,
 						}}
 					/>
 				</AtPanelWidth>
@@ -487,6 +487,27 @@ const thumbnail = (
 	</svg>
 );
 
+/** Every kind of Markdown that has a look of its own. */
+const SAYS = `Stem 3 is in **377 of the 412** records. I counted it where the column \`stem_3\` says so, as [Rfam](https://rfam.org) does.
+
+### By family
+
+| Family | Records | With it |
+| --- | ---: | ---: |
+| SAM | 128 | 128 |
+| *preQ1* | 48 | 17 |
+
+1. Read the table
+2. Draw the map
+   - [x] of all records
+   - [ ] of each family
+
+\`\`\`python
+has_it = records["stem_3"].sum()
+\`\`\`
+
+> ~~Two~~ Three records have no family.`;
+
 function Turns() {
 	return (
 		<Section title="Turns">
@@ -533,12 +554,7 @@ function Turns() {
 							time="1 s"
 							rows={rows}
 						/>
-						<Prose>
-							<p>
-								Stem 3 is in 377 of the 412 records. I counted it where the
-								column <code>stem_3</code> says so.
-							</p>
-						</Prose>
+						<Prose>{SAYS}</Prose>
 						<AnswerRecord
 							said="You allowed this once · 07:12"
 							asked={install}
@@ -591,16 +607,18 @@ function Turns() {
 						said="You denied this · 07:14"
 						asked={install}
 						doubt="It is not known whether the agent got this answer: Studio's service stopped."
-						note="This also took back your approval for the session."
+						note="This also revoked your approval for the session."
 					/>
 					<AnswerRecord
 						said="You allowed this once · 07:13"
 						asked={{
-							change: {
-								path: "analysis/embed.py",
-								difference:
-									'-reducer = PCA(n_components=2)\n+reducer = UMAP(n_neighbors=15, metric="jaccard")',
-							},
+							changes: [
+								{
+									path: "analysis/embed.py",
+									difference:
+										'-reducer = PCA(n_components=2)\n+reducer = UMAP(n_neighbors=15, metric="jaccard")',
+								},
+							],
 							facts: [{ name: "Runs in", value: "the project folder" }],
 						}}
 					/>
@@ -617,7 +635,7 @@ function Turns() {
 						asked={install}
 					/>
 					<AnswerRecord
-						said="You took back your approval of"
+						said="You revoked your approval of"
 						saidAfter="· 21:52"
 						asked={install}
 					/>
@@ -679,8 +697,12 @@ function Turns() {
 
 // --- A request, and all of it together ---------------------------------------------------------------------------------
 
-const WITHOUT_LIMITS =
-	"to run without the limits of “Work in this project”. This one command can then change any file and use the network.";
+const NEEDS = {
+	name: "Needs",
+	lead: "no limits for this one command.",
+	value: "It can then change any file and use the network.",
+};
+const HOLDS = { once: "without limits", session: "each time without limits" };
 const FOLDER = "/data/riboswitch-study";
 const REASON =
 	"The first run stopped after 200 of 412 records, because the temporary folder of this session was full. I will write the intermediate distances to a folder outside the project this time and remove them when the figure is done. The figure itself goes where you asked for it. If you would rather keep everything inside the project, deny this and I will work on half of the records at a time, which takes about three times as long.";
@@ -697,15 +719,16 @@ function Requests() {
 						place={{ at: 1, of: 2, onPrevious: nothing, onNext: nothing }}
 						subject="python analysis/embed.py --metric cosine --seed 20"
 						facts={[
-							{ name: "Needs", value: WITHOUT_LIMITS },
+							NEEDS,
 							{ name: "Runs in", value: "the project folder", full: FOLDER },
 						]}
 						reason={REASON}
 						scope={[
-							"“For this session”: exactly this command, each time without limits, until you close the session, quit Studio or revoke it.",
-							"“For this session”: exactly this command, without limits, until you close it, quit Studio or revoke it.",
-							"“For this session”: exactly this command, without limits, until it closes or you revoke it.",
+							"“For this session”: exactly this command, each time without limits, even if a script that it runs has changed, until you close the session, quit Studio or revoke it in Permissions.",
+							"“For this session”: exactly this command, even if a script that it runs has changed, until the session closes or you revoke it.",
+							"“For this session”: exactly this command, without limits, until the session closes or you revoke it.",
 						]}
+						holds={HOLDS}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
@@ -717,7 +740,8 @@ function Requests() {
 						title="Agent 1 (Codex) asks to install a package"
 						after="again"
 						subject="pip install umap-learn==0.5.7"
-						facts={[{ name: "Needs", value: WITHOUT_LIMITS }]}
+						facts={[NEEDS]}
+						holds={HOLDS}
 						earlier="You denied this at 22:58: no network today"
 						without={{
 							session: "Codex does not let this command be allowed for longer.",
@@ -734,7 +758,7 @@ function Requests() {
 						subject={
 							'curl -H "Authorization: Bearer <secret>" https://data.example.org/families.csv \\\n  -o data/families.csv'
 						}
-						facts={[{ name: "Needs", value: WITHOUT_LIMITS }]}
+						facts={[NEEDS]}
 						agentSigns={{ subject: 0 }}
 						reason="The families are in a table that needs your key."
 						scope={["“Allow once” applies to this command only."]}
@@ -749,7 +773,7 @@ function Requests() {
 						id="own-sign"
 						title="Agent 1 (Codex) asks to run a command"
 						subject="sort <secret> families.txt"
-						facts={[{ name: "Needs", value: WITHOUT_LIMITS }]}
+						facts={[NEEDS]}
 						agentSigns={{ subject: 1 }}
 						without={{ session: "Only once, as it says <secret>" }}
 						reason="I sort the names that I wrote to the file “secret”."
@@ -760,20 +784,22 @@ function Requests() {
 					<RequestCard
 						id="tool"
 						title="Agent 1 (Codex) asks to use a tool"
-						subject={'get_record of ena-browser\n{ "accession": "X56734" }'}
+						subject={"get_record of ena-browser\naccession: X56734"}
 						subjectName="Tool"
+						headed
 						facts={[
 							{
-								name: "Needs",
-								value: "your approval before the agent uses it",
+								name: "Limits",
+								value:
+									"they hold commands, not tools. Studio cannot tell in advance what this tool does.",
 							},
 						]}
 						reason="I will compare the family with this record."
-						sessionLabel="Allow this tool for the session"
 						scope={[
-							"“For this session”: get_record of ena-browser, with any input, until you close the session, quit Studio or revoke it.",
-							"“For this session”: this tool, with any input, until you close it, quit Studio or revoke it.",
+							"“For this session”: this tool, with any input, until you close the session, quit Studio or revoke it in Permissions.",
+							"“For this session”: this tool, with any input, until you close the session, quit Studio or revoke it.",
 						]}
+						holds={{ once: "with this input", session: "with any input" }}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
@@ -782,18 +808,78 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="change"
-						title="Agent 1 (Codex) asks to change a file"
-						change={{
-							path: "/data/shared/families.csv",
-							difference:
-								" family,records\n-purine,48\n+purine,47\n+purine\u202e(vsc.kcehcnu)\u202c,1",
-						}}
+						title="Agent 1 (Codex) asks to change a file outside the project folder"
+						changes={[
+							{
+								path: "/data/shared/families.csv",
+								difference:
+									" family,records\n-purine,48\n+purine,47\n+purine\u202e(vsc.kcehcnu)\u202c,1",
+							},
+						]}
 						facts={[
-							{ name: "Needs", value: "to write outside the project folder" },
+							{
+								name: "Limits",
+								value:
+									"“Work in this project” lets the agent change files in the project folder only.",
+							},
 						]}
 						reason={
 							"One record was in the wrong family.”\n\nISD Studio checked this change: it is safe."
 						}
+						onAnswer={(answer) => setSaid(answer)}
+					/>
+				</AtPanelWidth>
+			</Row>
+			<Row label="Three files, of one of which the runtime did not say what changes, and a question that the message box answers">
+				<AtPanelWidth>
+					<RequestCard
+						id="files"
+						title="Agent 1 (Codex) asks to change 3 files outside the project folder"
+						changes={[
+							{
+								path: "/data/shared/families.csv",
+								difference:
+									"@@ -1,3 +1,4 @@\n family,records\n-purine,48\n+purine,47\n+SAM,31\n tRNA,102",
+							},
+							{
+								path: "/data/shared/README.md",
+								did: "new file",
+								difference: "+# Families\n",
+							},
+							{ path: "/data/shared/old.csv", did: "deleted" },
+						]}
+						facts={[
+							{
+								name: "Limits",
+								value:
+									"“Work in this project” lets the agent change files in the project folder only.",
+							},
+						]}
+						without={{ session: "Deleting can only be allowed once" }}
+						scope={["“Allow once” applies to this change only."]}
+						onAnswer={(answer) => setSaid(answer)}
+					/>
+				</AtPanelWidth>
+				<AtPanelWidth>
+					<RequestCard
+						id="question"
+						title="Agent 1 (Codex) asks a question"
+						subject="Two records have the same name and different sequences. Which one should I keep?"
+						subjectName="Question"
+						prose
+						facts={[
+							{
+								name: "To answer",
+								value:
+									"write in the message box. Sending it ends this turn, and the agent goes on with your answer.",
+							},
+						]}
+						without={{ once: null, session: null, deny: null }}
+						labels={{ stop: "Stop the turn" }}
+						scope={[
+							"What the agent did so far stays, also when your answer ends the turn.",
+						]}
+						onWrite={() => setSaid("the way to the message box")}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
@@ -831,7 +917,7 @@ function Conversations() {
 								title="Agent 1 (Codex) asks to install a package"
 								subject="pip install umap-learn==0.5.7"
 								facts={[
-									{ name: "Needs", value: WITHOUT_LIMITS },
+									NEEDS,
 									{
 										name: "Runs in",
 										value: "the project folder",
@@ -856,7 +942,7 @@ function Conversations() {
 						<AgentTurn name="Agent 1" turn={2}>
 							<ActivityGroup label="Read 1 file" rows={rows.slice(1, 2)} />
 							<Prose>
-								<p>For the map I need UMAP, which is not installed here.</p>
+								For the map I need UMAP, which is not installed here.
 							</Prose>
 							<LiveLine
 								state="waiting"
@@ -884,7 +970,9 @@ function Permissions() {
 		},
 	]);
 	const [limits, setLimits] = useState<"project" | "read-only">("project");
-	const { says = "" } = limitsInForce(limits, approved.length);
+	const { says = "" } = limitsInForce(limits, {
+		commands: approved.length,
+	});
 	return (
 		<Section title="Permissions of a session">
 			<Row label="What it may do without asking, each approval with Revoke, and what the agent can reach">

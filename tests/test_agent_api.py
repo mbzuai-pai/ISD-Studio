@@ -197,7 +197,7 @@ def test_every_route_of_the_router_has_a_row(lab: Lab) -> None:
         for route in agent_api.agent_router(lab.service, cast(Projects, None)).routes
         for method in route.methods  # type: ignore[attr-defined]
     }
-    assert routes == set(ROUTES) and len(ROUTES) == 15
+    assert routes == set(ROUTES) and len(ROUTES) == 16
     for route in ROUTES:
         expected = "agent.read" if route in READS else "agent.control"
         assert policy_v1.PROJECT_ROUTES[route] == expected, route
@@ -263,12 +263,21 @@ def test_what_starts_or_changes_a_runtime_is_the_service_s(lab: Lab) -> None:
         assert nowhere[0] == 404 and set(nowhere[1]) == {"detail"}
 
 
-def test_a_session_says_what_its_runtime_can_do(lab: Lab) -> None:
+def test_a_session_says_what_its_runtime_can_do(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
     with window(lab) as w:
         status, said = w.ask("GET", w.at, SERVICE)
         assert status == 200
         assert (said["info"]["session_id"], said["info"]["provider"]) == (w.id, "fake")
         assert said["capabilities"]["mid_turn_input"] == "steer"
+        unknown = {"model": None, "reasoning_effort": None}
+        now = {"preset": "ask", "network": "off", **unknown}
+        assert said["settings"] == {"now": now, "next": None}
+        core = w.lab.service.core
+        assert said["last_seq"] == core.told_seq(w.id) > 0
+        monkeypatch.setattr(core, "told_seq", lambda _: 7)  # and no other number
+        assert w.ask("GET", w.at, SERVICE)[1]["last_seq"] == 7
         assert refused(w.ask("GET", "/agent/sessions/nothing")) == (
             404,
             "unknown_session",
@@ -653,3 +662,15 @@ def test_a_reader_that_falls_behind_is_ended_without_end(
     text = asyncio.run(run())
     assert [block["event"] for block in blocks(text) if "event" in block]
     assert "event: end" not in text
+
+
+def test_what_can_be_started_is_told_before_there_is_a_session(lab: Lab) -> None:
+    client = TestClient(lab.app)
+    reply = client.get("/agent/providers", headers=bearer(SERVICE))
+    assert reply.status_code == 200
+    (offer,) = reply.json()
+    assert (offer["provider"], offer["problems"]) == ("fake", {})
+    assert "raw" not in offer["auth"] and offer["models"][0]["default"]
+    again = client.get("/agent/providers?fresh=true", headers=bearer(DESKTOP))
+    assert again.status_code == 200
+    assert lab.service.asked == [] and lab.fake.sent == []

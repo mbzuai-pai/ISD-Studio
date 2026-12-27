@@ -5,6 +5,7 @@
 @import "sonner/dist/styles.css";
 @import "../design-system/tokens.css";
 @import "../design-system/focus.css";
+@import "../design-system/prose.css";
 @import "./fonts.css";
 
 /* The dark variant follows the theme attribute (design system, section 5.1). */
@@ -161,6 +162,8 @@
 	--color-warning: var(--warning);
 	--color-danger: var(--danger);
 	--color-danger-wash: var(--danger-wash);
+	--color-added: var(--added);
+	--color-removed: var(--removed);
 }
 
 @layer base {
@@ -191,7 +194,7 @@
 		border-color: var(--border);
 	}
 	::selection {
-		background: color-mix(in oklab, var(--accent) 38%, transparent);
+		background: color-mix(in oklab, var(--chalk) 24%, transparent);
 		color: var(--chalk);
 	}
 	code,

@@ -489,9 +489,10 @@ test.describe("a request", () => {
 	}) => {
 		await openShell(page, WIDE);
 		const all = answers(page).getByRole("button");
+		// What the two that allow let happen stands on them.
 		await expect(all).toHaveText([
-			"Allow once",
-			"Allow for this session",
+			"Allow oncewithout limits",
+			"Allow for this sessioneach time without limits",
 			"Deny…",
 			"Deny and stop",
 		]);
@@ -931,7 +932,7 @@ test.describe("the turns", () => {
 		const top = await turns(page).evaluate((el) => el.scrollTop);
 		await page.clock.resume();
 		await expect(slot(page, "request-card")).toBeVisible({ timeout: 10_000 });
-		await expect(latest(page)).toHaveText(/^Latest · \d+ new$/);
+		await expect(latest(page)).toHaveAccessibleName(/^Latest, \d+ new$/);
 		expect(await turns(page).evaluate((el) => el.scrollTop)).toBe(top);
 		await latest(page).click();
 		await expect(latest(page)).toHaveCount(0);
@@ -1042,10 +1043,10 @@ test.describe("the turns", () => {
 		await expect(pressed).toHaveAttribute("aria-expanded", "true");
 		const at = (await boxOf(pressed)).y;
 		// The group has opened downwards, and the end is out of sight: that is said before anything has come.
-		await expect(latest(page)).toHaveText("Latest");
+		await expect(latest(page)).toHaveAccessibleName("Latest");
 		await page.evaluate(() => window.shellDev?.end("failed"));
 		// The command that ran then, and the end of the turn.
-		await expect(latest(page)).toHaveText("Latest · 2 new");
+		await expect(latest(page)).toHaveAccessibleName("Latest, 2 new");
 		await settle(page);
 		expect(Math.abs((await boxOf(pressed)).y - at)).toBeLessThanOrEqual(1);
 	});
@@ -1056,14 +1057,14 @@ test.describe("the turns", () => {
 		await openShell(page, WIDE);
 		await turns(page).hover();
 		await page.mouse.wheel(0, -200);
-		await expect(latest(page)).toHaveText("Latest");
+		await expect(latest(page)).toHaveAccessibleName("Latest");
 		await messageField(page).fill("Then label the families");
 		await messageField(page).evaluate((el) =>
 			el.dispatchEvent(
 				new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
 			),
 		);
-		await expect(latest(page)).toHaveText("Latest · 1 new");
+		await expect(latest(page)).toHaveAccessibleName("Latest, 1 new");
 	});
 
 	test("when the line that is being read goes, because its group folds, the group's line is in view", async ({

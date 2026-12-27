@@ -16,9 +16,7 @@ import { AnswerRecord } from "../src/design-system/components/AnswerRecord";
 import { ActivityRow, LiveLine } from "../src/design-system/components/Turns";
 import { hold } from "./clock";
 import {
-	actAs,
 	DEV,
-	divider,
 	drawn,
 	goAndPress,
 	layoutKey,
@@ -706,7 +704,8 @@ test.describe("all four answers are in view, whole", () => {
 						].every(([x, y]) => el.contains(document.elementFromPoint(x, y)))
 					);
 				})
-				.map((el) => el.textContent),
+				// Its name, without what it lets happen.
+				.map((el) => el.firstChild?.textContent),
 		);
 
 	for (const [width, height] of [
@@ -1740,7 +1739,8 @@ test.describe("what the card shows stands whole", () => {
 			facts: [{ value: "the project folder" }],
 			agentSigns: { subject: 1 },
 		};
-		const signs = (more: object = {}) => signsOfRequest({ ...own, ...more });
+		const signs = (more: Partial<Parameters<typeof signsOfRequest>[0]> = {}) =>
+			signsOfRequest({ ...own, ...more });
 		const does =
 			"A shell can read the file “secret” here and overwrite the file whose name follows.";
 		// The title, the reason and what the person said before can have signs of their own: this is said of the command alone.
@@ -1748,13 +1748,16 @@ test.describe("what the card shows stands whole", () => {
 			`The agent wrote the word <secret> in this command itself: Studio hid no part of the command. ${does}`,
 		);
 		// In the folder, in the whole of a short form, where that is empty, and in a change to a file.
-		const change = { path: "a.txt", difference: "+ <secret>" };
+		const changes = [
+			{ path: "a.txt", difference: "+ one" },
+			{ path: "b.txt", difference: "+ <secret>" },
+		];
 		for (const more of [
 			{ facts: [{ value: "/tmp/<secret>" }] },
 			{ facts: [{ value: "the project folder", full: "/tmp/<secret>" }] },
 			{ facts: [{ value: "/tmp/<secret>", full: "" }] },
 			{ facts: [{ value: "/tmp/<secret>", agentSigns: 0 }] },
-			{ change },
+			{ changes },
 		]) {
 			expect(signs(more).any).toBe(true);
 			expect(signsSay(signs(more))).toContain("may be hiding");
@@ -1762,8 +1765,8 @@ test.describe("what the card shows stands whole", () => {
 		// Each of them the agent's own, where that is known.
 		const all = signs({
 			facts: [{ value: "/tmp/<secret>", agentSigns: 1 }],
-			change,
-			agentSigns: { subject: 1, change: 1 },
+			changes,
+			agentSigns: { subject: 1, changes: 1 },
 		});
 		expect(signsSay(all)).toBe(
 			`The agent wrote the word <secret> itself in what you would allow: Studio hid no part of that. ${does}`,
@@ -1905,7 +1908,7 @@ test.describe("under No limits no command asks, and Studio does before it replac
 		);
 		await expect(answer(page, "Allow for this session")).toHaveCount(0);
 		await expect(card(page)).toContainText(
-			"Not offered for replacing a version",
+			"Replacing a version can only be allowed once",
 		);
 		await expect(under(page)).toHaveText(
 			"“Allow once” applies to this change only.",
@@ -1991,7 +1994,7 @@ test.describe("the agent's reason", () => {
 		}).toPass();
 		await more(page).click();
 		await expect.poll(top).toBeGreaterThan(20);
-		await resizeTo(page, 960, 540);
+		await resizeTo(page, 960, 500);
 		await expect(less(page)).toHaveCount(0);
 		await expect(more(page)).toBeVisible();
 	});
@@ -2268,84 +2271,6 @@ test.describe("a card that scrolls names what lies below", () => {
 			await expect(further(page)).toHaveCount(0);
 		}
 	});
-
-	/** A panel in which the longer key has room with any letters: on Linux each can be rounded to whole pixels. */
-	const ROOM_FOR_KEY = {
-		...WIDE,
-		stored: { [layoutKey("alpha")]: { version: 1, agentWidth: 424 } },
-	};
-	for (const [system, says, options, width] of [
-		["mac", "⇧⌘R", WIDE, 400],
-		["other", "Ctrl+Shift+R", ROOM_FOR_KEY, 424],
-	] as const)
-		test(`the key that leads to the card has room at its heading in a panel of ${width} px, as ${says}`, async ({
-			page,
-		}) => {
-			await actAs(page, system);
-			await openShell(page, options);
-			expect((await boxOf(region(page, "agent"))).width).toBe(width);
-			await expect(slot(page, "request-key")).toHaveText(says);
-			await expect(slot(page, "request-key")).toBeVisible();
-		});
-
-	test("the key that leads to the card stands at its heading while focus is elsewhere, and goes before the heading breaks for it", async ({
-		page,
-	}) => {
-		const key = slot(page, "request-key");
-		/** How many rows the heading has, and where the last letter of it ends. */
-		const words = () =>
-			heading(page).evaluate((el) => {
-				const range = document.createRange();
-				range.selectNodeContents(el);
-				const all = [...range.getClientRects()].filter((r) => r.width > 0);
-				return {
-					rows: new Set(all.map((r) => Math.round(r.top))).size,
-					end: Math.max(...all.map((r) => r.right)),
-				};
-			});
-		await openShell(page, ROOM_FOR_KEY);
-		await expect(key).toBeVisible();
-		await expect(key).toHaveText(/^(⇧⌘R|Ctrl\+Shift\+R)$/);
-		const [at, on, name] = [
-			await boxOf(key),
-			await boxOf(card(page)),
-			await boxOf(heading(page)),
-		];
-		// At the right end, on the heading's own line.
-		expect(on.x + on.width - (at.x + at.width)).toBe(16);
-		expect(at.y + at.height).toBe(name.y + name.height);
-		// The heading's name has no key in it.
-		await expect(heading(page)).toHaveAccessibleName(
-			"Agent 1 (Codex) asks to run a command",
-		);
-		await page.keyboard.press(`${MOD}+Shift+R`);
-		await expect(heading(page)).toBeFocused();
-		await expect(key).toBeHidden();
-		expect(await boxOf(heading(page))).toEqual(name);
-		await messageField(page).focus();
-		await expect(key).toBeVisible();
-		// A longer heading: the key is there for as long as it has room beside all of it, and no longer.
-		await openShell(page, { width: 1600, height: 860, limits: "none" });
-		const seen = new Set<boolean>();
-		const edge = await boxOf(divider(page, "agent"));
-		await page.mouse.move(edge.x + edge.width / 2, 400);
-		await page.mouse.down();
-		for (let by = -120; by <= 90; by += 6) {
-			await page.mouse.move(edge.x + by, 400);
-			await drawn(page);
-			await drawn(page);
-			const { width } = await boxOf(card(page));
-			const has = await key.isVisible();
-			seen.add(has);
-			const { rows, end } = await words();
-			const room = (await boxOf(key)).x - end;
-			expect(has, `${width} px: ${rows} rows, ${room} px`).toBe(
-				rows === 1 && room >= 6,
-			);
-		}
-		await page.mouse.up();
-		expect([...seen]).toEqual([true, false]);
-	});
 });
 
 test.describe("a reason that was written is never lost", () => {
@@ -2397,8 +2322,8 @@ test.describe("a reason that was written is never lost", () => {
 		await expect(page.locator("[data-slot=announcer]")).toContainText(
 			`Stopped by you. ${BACK}`,
 		);
-		// It is a draft: nothing is sent, and focus is where it goes after every answer.
-		await expect(messageField(page)).not.toBeFocused();
+		// It is a draft: nothing is sent, and whoever stopped the agent is where they go on.
+		await expect(messageField(page)).toBeFocused();
 		await expect(slot(page, "person-message")).toHaveCount(2);
 		const about = await said(records(page).first());
 		expect(Object.keys(about)).toEqual(["Needs", "Runs in"]);
@@ -2508,7 +2433,7 @@ test.describe("under the answers there is one place for words, always there", ()
 		"Allow once":
 			"Runs this once without limits: it can change any file and use the network.",
 		"Allow for this session":
-			"“For this session”: exactly this command, each time without limits, until you close the session, quit Studio or revoke it.",
+			"“For this session”: exactly this command, each time without limits, even if a script that it runs has changed, until you close the session, quit Studio or revoke it in Permissions.",
 		"Deny…": "The agent goes on without it. You can say why.",
 		"Deny and stop": "Stops the agent. What it did so far stays.",
 	};
@@ -2688,7 +2613,12 @@ test.describe("under the answers there is one place for words, always there", ()
 					await page.mouse.move(...(await middle(answer(page, name))));
 				else await answer(page, name).focus();
 				await drawn(page);
-				expect(await under(page).textContent(), by).toBe(says[name]);
+				// In two rows, and so in a shorter form where the whole has no room: its button says "without limits".
+				expect(await under(page).textContent(), by).toBe(
+					name === "Allow for this session"
+						? "“For this session”: exactly this command, even if a script that it runs has changed, until the session closes or you revoke it."
+						: says[name],
+				);
 			}
 		}
 		// Longer than any tooltip waits.
@@ -2960,7 +2890,8 @@ test.describe("why it is denied", () => {
 					?.click();
 				await new Promise((done) => requestAnimationFrame(done));
 				return buttons().map(
-					(one) => `${one.textContent}: ${one.ariaDisabled ?? "live"}`,
+					(one) =>
+						`${one.firstChild?.textContent}: ${one.ariaDisabled ?? "live"}`,
 				);
 			}, name);
 		expect(await drawnAs("Deny…")).toEqual(["Deny: true", "Back: live"]);
@@ -2973,7 +2904,7 @@ test.describe("why it is denied", () => {
 });
 
 test.describe("what is recorded is what was pressed", () => {
-	const WAITING = /^Waiting \d+:\d\d for your decision$/;
+	const WAITING = /^Waiting for your decision, \d+:\d\d so far$/;
 	const summary = (page: Page) => slot(page, "turn-summary").last();
 	for (const [name, words] of [
 		["Allow once", /^You allowed this once · \d\d:\d\d(.*)$/],
@@ -3141,13 +3072,13 @@ test.describe("what is recorded is what was pressed", () => {
 			"Agent 1 (Codex) asks to run a command",
 			"pip install umap-learn==0.5.7",
 			"Needs",
-			"to run without",
+			"no limits for this one command.",
 			"Runs in",
 			"the project folder",
 			AGENT_SAYS,
 			"UMAP is not installed.",
 			// In the form that has room: with wider letters it is a shorter one, which says the same.
-			/exactly this command, (each time )?without limits, until .*revoke it\.$/,
+			/exactly this command, (each time )?(without limits, )?(even if a script that it runs has changed, )?until .*revoke it( in Permissions)?\.$/,
 		]) {
 			const at = card(page)
 				.locator(":not([hidden])")

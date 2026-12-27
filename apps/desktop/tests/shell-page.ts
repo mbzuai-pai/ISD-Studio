@@ -18,6 +18,19 @@ export const FIVE_WINDOWS = [
 ] as const;
 
 export const THEMES = ["dark", "light"] as const;
+/** The kinds of request that are no command to start, each with the heading of its card. */
+export const KINDS = {
+	files: "asks to change 2 files",
+	folder: "asks to change a file outside the project folder",
+	rerun: "asks to run a command again",
+	part: "asks to run a part of a command",
+	input: "asks to type into a running command",
+	address: "asks to reach an address",
+	permissions: "asks for wider limits",
+	tool: "asks to use a tool",
+	question: "asks a question",
+	other: "asks for something that Studio does not know",
+};
 
 export type OpenOptions = {
 	width: number;
@@ -28,8 +41,16 @@ export type OpenOptions = {
 	hosted?: Hosted[];
 	/** What the agent is doing; it waits for the person when left out. */
 	agent?: "needs-you" | "working" | "finished" | "failed" | "stopped" | "idle";
-	/** What waits while the agent waits for the person: two requests at once, a long one, one that hides what it does, or one with the sign of a hidden part: Studio's, the agent's own, or not known whose. */
-	requests?: 2 | "long" | "hiding" | "key" | "own-sign" | "maybe-key";
+	/** What waits while the agent waits for the person: two requests at once, a question behind a command, a long one, one that hides what it does, or one with the sign of a hidden part: Studio's, the agent's own, or not known whose. Or one of another kind than a command to start. */
+	requests?:
+		| 2
+		| "then-question"
+		| "long"
+		| "hiding"
+		| "key"
+		| "own-sign"
+		| "maybe-key"
+		| keyof typeof KINDS;
 	/** How many sessions the project has started; two when left out. */
 	sessions?: 1;
 	/** How many jobs run; two when left out. */
@@ -51,6 +72,8 @@ export type OpenOptions = {
 		| "altered-maybe-sent"
 		| "unchecked"
 		| "unchecked-maybe-sent";
+	/** At the end it says what it found at length, with every kind of Markdown. While it works it is writing that. */
+	says?: "report" | "links" | "steps";
 	/** The service has stopped: the line under the title row says so. */
 	notice?: "service";
 	/** The window has no buttons over the title row, as on Windows and Linux. */
@@ -79,6 +102,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 		limits,
 		stop,
 		became,
+		says,
 		notice,
 		buttons,
 		holds,
@@ -103,6 +127,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 	if (limits) query.set("limits", limits);
 	if (stop) query.set("stop", stop);
 	if (became) query.set("became", became);
+	if (says) query.set("says", says);
 	if (notice) query.set("notice", notice);
 	if (buttons) query.set("buttons", buttons);
 	if (holds) query.set("canvas", holds);
@@ -162,11 +187,13 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 			page.getByText(
 				{
 					2: "Request 1 of 2",
+					"then-question": "Request 1 of 2",
 					long: "python - <<",
 					hiding: "convert.py",
 					key: "curl -H",
 					"own-sign": "sort <secret>",
 					"maybe-key": "curl -H",
+					...KINDS,
 				}[requests],
 			),
 			"the requests option",
@@ -499,8 +526,16 @@ export async function gridOf(page: Page): Promise<RegionGrid[]> {
 					);
 					if (!words || el.closest("legend, .sr-only, [role=status]")) continue;
 				}
-				const r = el.getBoundingClientRect();
-				const style = getComputedStyle(el);
+				// Words that run on in a paragraph have no box but themselves, and end where the line breaks: the paragraph has one.
+				let holds: Element = el;
+				while (
+					!control &&
+					holds.parentElement &&
+					getComputedStyle(holds).display === "inline"
+				)
+					holds = holds.parentElement;
+				const r = holds.getBoundingClientRect();
+				const style = getComputedStyle(holds);
 				const middle = (r.top + r.bottom) / 2;
 				const words = inside(el);
 				// Words in no control may fill their box: its end is where they would end.

@@ -20,6 +20,7 @@ import {
 	TriangleAlert,
 } from "lucide-react";
 import {
+	Fragment,
 	type RefObject,
 	useCallback,
 	useContext,
@@ -31,11 +32,9 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { growingButton } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { byPointer } from "../navigation-key";
-import { formatShortcut, REQUEST_KEY } from "../shortcuts";
 import {
 	AgentCommand,
 	AgentText,
@@ -95,6 +94,17 @@ const REASON_GOES = {
 	record: "Your reason stays on the record.",
 } as const;
 
+/** What is to become of a file: its path, and the difference with a sign before each line that goes or comes. */
+export type FileChange = {
+	path: string;
+	/** What it does to the file, where that is no change of what stands in it: "new file". */
+	did?: string;
+	/** The file is new, or goes: `difference` is all that stands in it, and no sign in it is one of a difference. */
+	whole?: "added" | "removed";
+	/** Left out where the runtime did not tell it: the card says so. */
+	difference?: string;
+};
+
 export type RequestCardProps = {
 	/** The request's own id. With a new one the card starts anew, and with the same one too where something else is asked. */
 	id: string;
@@ -113,13 +123,23 @@ export type RequestCardProps = {
 	subject?: string;
 	/** What the subject is, for assistive technology and in "Not allowed yet": "Command". */
 	subjectName?: string;
-	/** A change to a file, in place of a command: its path, and the difference with a sign before each line that goes or comes. */
-	change?: { path: string; difference: string };
+	/** The subject is words to be read, as a question is, and no code. */
+	prose?: boolean;
+	/** The first line of the subject is the name of what the lines under it are for, as a tool's is over its input. */
+	headed?: boolean;
+	/** What it would change in files, in place of a command. */
+	changes?: readonly FileChange[];
 	/** "Needs", then "Runs in": what the runtime reported, and nothing that Studio guessed. `full` is the whole of a short form. */
 	facts: readonly {
 		name: string;
+		/** What matters most of it, in Studio's words. It comes first and stands out: "no limits for this command." */
+		lead?: string;
 		value: string;
 		full?: string;
+		/** It is code or a command, as the subject is. */
+		mono?: boolean;
+		/** What a command printed: a space is a space in it, whichever it is. */
+		printed?: boolean;
 		/** As below, for `full`, or else for `value`. */
 		agentSigns?: number | null;
 	}[];
@@ -127,25 +147,32 @@ export type RequestCardProps = {
 	 * How many of the `<secret>`s in each text the agent wrote itself, as the bridge counted them before it hid anything
 	 * (`agent_signs`): 0 where it wrote none, and left out where that is not known. The card compares them with what it shows.
 	 */
-	agentSigns?: { subject?: number | null; change?: number | null };
+	agentSigns?: { subject?: number | null; changes?: number | null };
 	/** The agent's reason, in its own words, where the runtime gives one. */
 	reason?: string;
 	/** What the person said to the same command before: "You denied this at 22:58: no network today". */
 	earlier?: string;
 	/**
-	 * What "Allow once" does where it lifts a limit: "Runs this once without limits: it can change any file and use the network." It
-	 * stands under the answers while that one has the pointer or focus, and what the request needs may have scrolled out of sight.
+	 * What an answer is called where its usual name would say something else: "Allow for this turn" for what holds longer than once.
 	 */
-	onceDoes?: string;
+	labels?: Partial<Record<RequestAnswer, string>>;
+	/**
+	 * What an answer does here, where there is more to say than of any request: "Runs this once without limits: it can change any file
+	 * and use the network." It stands under the answers while that one has the pointer or focus, and what the request needs may have
+	 * scrolled out of sight.
+	 */
+	does?: Partial<Record<RequestAnswer, string>>;
+	/**
+	 * What an answer lets happen, in three or four words on the button itself: "without limits", "from any command". Whoever
+	 * is in a hurry reads the title, the block and the buttons. `does` and `scope` say the same whole, for assistive technology too.
+	 */
+	holds?: Partial<Record<RequestAnswer, string>>;
 	/** What "Allow for this session" covers, and until when; and shorter forms of the same, for a panel in which it has over two rows. */
 	scope?: readonly [string, ...string[]];
-	/**
-	 * What "Allow for this session" is called where it covers more than what the card shows: "Allow this tool for the session",
-	 * whose every use has an input of its own.
-	 */
-	sessionLabel?: string;
-	/** An answer that this request does not take, with the line that stands in its place. */
-	without?: Partial<Record<RequestAnswer, string>>;
+	/** An answer that this request does not take, with the line that stands in its place, or with nothing there. */
+	without?: Partial<Record<RequestAnswer, string | null>>;
+	/** Leads to the message box, where the answer to this request is written. */
+	onWrite?: () => void;
 	/** `why` is the reason for a denial, if the person gave one. */
 	onAnswer: (answer: RequestAnswer, why?: string) => void;
 	/**
@@ -163,14 +190,13 @@ export function RequestCard(props: RequestCardProps) {
 	const way = useRef<Way | null>(null);
 	/** What was written as the reason for a denial, by request: Back and the way to another request leave it there. */
 	const written = useRef(new Map<string, string>());
-	const { id, subject, change, facts } = props;
+	const { id, subject, changes, facts } = props;
 	// What has been in view, and since when the answers count, is known of this and of nothing else.
 	const asked = JSON.stringify([
 		id,
 		subject,
-		change?.path,
-		change?.difference,
-		facts.map(({ value, full }) => [value, full]),
+		changes,
+		facts.map(({ lead, value, full }) => [lead, value, full]),
 		// What it says of hidden parts is a part of what is decided on.
 		signsOfRequest(props).by,
 	]);
@@ -219,6 +245,8 @@ type Refused = { n: number } & (
 			left: number;
 			/** Something lies over some of them, and no more can be said of those that are left. */
 			covered: boolean;
+			/** The next press allows it. */
+			again: boolean;
 	  }
 );
 
@@ -228,16 +256,20 @@ function Card({
 	after,
 	place,
 	subject,
+	prose,
+	headed,
 	subjectName = subject === undefined ? "Change" : "Command",
-	change,
+	changes,
 	facts,
 	agentSigns,
 	reason,
 	earlier,
-	onceDoes,
+	labels = {},
+	does: doesHere = {},
+	holds = {},
 	scope,
-	sessionLabel,
 	without = {},
+	onWrite,
 	onAnswer,
 	onReason,
 	reasonGoes,
@@ -335,7 +367,9 @@ function Card({
 			return setDenying(true);
 		}
 		const lines = what === "stop" ? 0 : (command.current?.unseen() ?? 0);
-		if (lines === 0) return give(what);
+		// Each line of a command can do harm. A difference can be thousands of lines long, and of that it is enough to be told once.
+		if (lines === 0 || (changes && refused?.why === "unseen"))
+			return give(what);
 		// What was never shown is shown now, and nothing is allowed by this press. An open reason gives its room back first.
 		flushSync(() => setReasonOpen(false));
 		bringIn(
@@ -346,7 +380,14 @@ function Card({
 			left: 0,
 			covered: false,
 		};
-		setRefused({ n: numbered(refused), why: "unseen", lines, left, covered });
+		setRefused({
+			n: numbered(refused),
+			why: "unseen",
+			lines,
+			left,
+			covered,
+			again: changes !== undefined,
+		});
 		again();
 	};
 	const none = (why: NoAnswer) => {
@@ -361,7 +402,9 @@ function Card({
 	const deny = () => give("deny", why.trim() || undefined);
 	const button = cn(
 		growingButton(),
-		"min-h-[34px] whitespace-normal px-2 py-[3px] text-center",
+		"min-h-[34px] flex-col gap-0 whitespace-normal px-2 py-[3px] text-center",
+		// Where height is short what an answer holds stands beside its name, or only under the answers: it takes nothing from the command.
+		"low:@min-[40rem]/answers:flex-row low:@min-[40rem]/answers:gap-2",
 		// Their edge tells them from the command's block and from each other: at rest it is all they have.
 		"bg-transparent shadow-[inset_0_0_0_1px_var(--outline)] hover:bg-fill",
 		"aria-disabled:bg-transparent aria-disabled:shadow-[inset_0_0_0_1px_var(--line-2)]",
@@ -381,8 +424,7 @@ function Card({
 	/** What an answer does, and shorter forms of it. */
 	const doing = (what: RequestAnswer): readonly string[] => {
 		const all =
-			(what === "once" && onceDoes) ||
-			ANSWERS.find(({ answer }) => answer === what)?.does;
+			doesHere[what] ?? ANSWERS.find(({ answer }) => answer === what)?.does;
 		if (!all) return scope ?? [];
 		if (what !== "stop" || !reasonGoes || !why.trim()) return [all];
 		const goes = REASON_GOES[reasonGoes];
@@ -399,12 +441,24 @@ function Card({
 			: scope;
 	const refusal = refused && refusedWords(refused, subjectName);
 	const asked =
-		subject ?? (change ? `${change.path}\n${change.difference}` : "");
-	const hidden = hiddenIn(asked);
+		subject ??
+		changes
+			?.map(({ path, difference = "", whole }) =>
+				[path, ...linesIn(difference, whole)].join("\n"),
+			)
+			.join("\n") ??
+		"";
+	const untold =
+		changes?.filter(({ difference }) => difference === undefined).length ?? 0;
+	// Of a fact too: what a command is typed into can be another one than it seems.
+	const hidden = facts.reduce(
+		(n, { value, printed }) => n + hiddenIn(value, printed),
+		hiddenIn(asked, prose),
+	);
 	const signs = signsOfRequest({
 		subject,
 		subjectName,
-		change,
+		changes,
 		facts,
 		agentSigns,
 	});
@@ -416,7 +470,11 @@ function Card({
 	const describedBy = (what: RequestAnswer) =>
 		[
 			...(what === "once" || what === "session"
-				? [signs.any && `${id}-parts`, hidden > 0 && `${id}-characters`]
+				? [
+						signs.any && `${id}-parts`,
+						hidden > 0 && `${id}-characters`,
+						untold > 0 && `${id}-untold`,
+					]
 				: []),
 			does(what) && `${id}-${what}`,
 			what === "once" && without.session && `${id}-no-session`,
@@ -506,36 +564,33 @@ function Card({
 							</span>
 						</div>
 					)}
-					<div className="relative">
-						<h3
-							id={`${id}-title`}
-							tabIndex={-1}
-							// Every way to the card leads to its heading, and never to an answer.
-							data-agent-spot="request"
-							data-card-heading
-							onFocus={(event) => {
-								// A key has led here from elsewhere. A press on the heading is no way to it.
-								if (
-									!byPointer() &&
-									!event.currentTarget
-										.closest("[data-card]")
-										?.contains(event.relatedTarget)
-								)
-									toStart();
-							}}
-							className="text-base/[19px] font-semibold"
-						>
-							{after && (
-								// Its own quiet line: beside the title it would push that onto a second one. The name keeps both.
-								<span className="block text-xs/4 font-normal text-quiet">
-									{after === "again" ? "Asked again" : "Next request"}
-									<span className="sr-only">: </span>
-								</span>
-							)}
-							<span data-title>{title}</span>
-						</h3>
-						<KeyToHere />
-					</div>
+					<h3
+						id={`${id}-title`}
+						tabIndex={-1}
+						// Every way to the card leads to its heading, and never to an answer.
+						data-agent-spot="request"
+						data-card-heading
+						onFocus={(event) => {
+							// A key has led here from elsewhere. A press on the heading is no way to it.
+							if (
+								!byPointer() &&
+								!event.currentTarget
+									.closest("[data-card]")
+									?.contains(event.relatedTarget)
+							)
+								toStart();
+						}}
+						className="text-base/[19px] font-semibold"
+					>
+						{after && (
+							// Its own quiet line: beside the title it would push that onto a second one. The name keeps both.
+							<span className="block text-xs/4 font-normal text-quiet">
+								{after === "again" ? "Asked again" : "Next request"}
+								<span className="sr-only">: </span>
+							</span>
+						)}
+						{title}
+					</h3>
 				</div>
 				<WhoseSigns value={signs.by}>
 					{subject !== undefined && (
@@ -544,16 +599,18 @@ function Card({
 							ref={command}
 							beside={inRow && further}
 						>
-							<AgentCommand>{subject}</AgentCommand>
+							<Subject headed={headed} prose={prose}>
+								{subject}
+							</Subject>
 						</CommandText>
 					)}
-					{change && (
+					{changes && (
 						<CommandText
 							name={subjectName}
 							ref={command}
 							beside={inRow && further}
 						>
-							<Difference {...change} />
+							<Differences changes={changes} />
 						</CommandText>
 					)}
 					{signs.any && (
@@ -577,14 +634,26 @@ function Card({
 								: `Contains ${hidden} hidden characters, shown in frames. They can make a command look like another one.`}
 						</Warning>
 					)}
+					{untold > 0 && (
+						<Warning id={`${id}-untold`} slot="untold-changes" part="Not told">
+							{changes?.length === 1
+								? "The runtime did not say what changes in this file."
+								: untold === changes?.length
+									? "The runtime did not say what changes in these files."
+									: `The runtime did not say what changes in ${untold} of these ${changes?.length} files.`}
+						</Warning>
+					)}
 					{facts.length > 0 && (
-						<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[56px_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
-							{facts.map(({ name, value, full }) => (
+						<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[fit-content(96px)_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
+							{facts.map(({ name, lead, value, full, mono, printed }) => (
 								<Fact
 									key={name}
 									name={name}
+									lead={lead}
 									value={value}
 									full={full}
+									mono={mono}
+									printed={printed}
 									// Never on what stands above it; without a reason under it, not on an answer either.
 									side={reason ? "bottom" : "left"}
 								/>
@@ -613,7 +682,7 @@ function Card({
 				data-slot="request-answers"
 				data-goes-on={goesOn || undefined}
 				// A line that says that what stands above it goes on underneath.
-				className="shrink-0 px-4 pt-3.5 pb-3 data-goes-on:shadow-[0_-1px_0_var(--line)] low:pt-2 low:pb-2 forced-colors:data-goes-on:border-t in-data-tiny:py-1.5"
+				className="@container/answers shrink-0 px-4 pt-3.5 pb-3 data-goes-on:shadow-[0_-1px_0_var(--line)] low:pt-2 low:pb-2 forced-colors:data-goes-on:border-t in-data-tiny:py-1.5"
 			>
 				{earlier && !denying && (
 					<p className="mb-2 text-sm font-medium">
@@ -681,18 +750,26 @@ function Card({
 							)
 								toStart();
 						}}
-						// More room between allowing and denying than between two that allow.
-						className="grid grid-cols-2 gap-x-2 gap-y-3.5 low:gap-y-2.5 in-data-tiny:gap-y-2"
+						// More room between allowing and denying than between two that allow; and all of one height, so that none is more than another.
+						className="grid auto-rows-fr grid-cols-2 gap-x-2 gap-y-3.5 low:gap-y-2.5 in-data-tiny:auto-rows-auto in-data-tiny:gap-y-2"
 					>
+						{onWrite && (
+							// No answer by itself, and no press on it can be a mistake: it waits for nothing.
+							<button type="button" onClick={onWrite} className={button}>
+								Write an answer
+							</button>
+						)}
 						{ANSWERS.map(({ answer: what, label }) => {
-							if (without[what])
+							const no = without[what];
+							if (no === null) return null;
+							if (no)
 								return (
 									<p
 										key={what}
 										id={`${id}-no-${what}`}
 										className="flex items-center px-1 text-xs text-quiet"
 									>
-										{without[what]}
+										{no}
 									</p>
 								);
 							return (
@@ -710,7 +787,16 @@ function Card({
 									onBlur={() => goes("focus", null)}
 									{...press}
 								>
-									{what === "session" ? (sessionLabel ?? label) : label}
+									{labels[what] ?? label}
+									{holds[what] && (
+										<span
+											aria-hidden
+											data-slot="answer-holds"
+											className="text-xs/4 font-normal text-quiet low:hidden low:@min-[40rem]/answers:inline"
+										>
+											{holds[what]}
+										</span>
+									)}
 								</button>
 							);
 						})}
@@ -735,41 +821,6 @@ function Card({
 				</p>
 			</div>
 		</section>
-	);
-}
-
-/** The key that leads here, while focus is elsewhere. It has only what the heading leaves of its line, and goes when that is too little. */
-function KeyToHere() {
-	const key = useRef<HTMLElement>(null);
-	useLayoutEffect(() => {
-		const el = key.current;
-		const row = el?.parentElement;
-		if (!el || !row) return;
-		const look = () => {
-			const lines = row.querySelector("[data-title]")?.getClientRects() ?? [];
-			el.toggleAttribute(
-				"data-crowded",
-				lines.length !== 1 ||
-					// In a panel of 400 px "Ctrl+Shift+R" has room too with letters at their exact widths. A system that rounds each letter to
-					// whole pixels, as Linux can, needs about 10 px more.
-					lines[0].right + 6 > el.getBoundingClientRect().left,
-			);
-		};
-		look();
-		const observer = new ResizeObserver(look);
-		observer.observe(row);
-		return () => observer.disconnect();
-	});
-	return (
-		<Kbd
-			ref={key}
-			aria-hidden
-			data-slot="request-key"
-			// It takes no room of its own: the heading never moves for it.
-			className="absolute right-0 bottom-0 h-[19px] data-crowded:invisible group-focus-within/card:invisible"
-		>
-			{formatShortcut(REQUEST_KEY)}
-		</Kbd>
 	);
 }
 
@@ -887,7 +938,9 @@ function InTwoRows({ forms }: { forms: readonly string[] }) {
 		};
 		look();
 		const observer = new ResizeObserver(look);
-		observer.observe(all);
+		// Each form too: with the letters of another font, once that has come, it can have a row more in the same width.
+		for (const one of [all, ...all.querySelectorAll("[data-form]")])
+			observer.observe(one);
 		return () => observer.disconnect();
 	}, [forms]);
 	return (
@@ -926,7 +979,7 @@ function refusedWords(refused: Refused, name: string) {
 		return refused.why === "early"
 			? "Too early: nothing was answered. Press again."
 			: "This is another request. Press again to answer it.";
-	const { lines, left, covered } = refused;
+	const { lines, left, covered, again } = refused;
 	if (left === lines && !covered)
 		return `Not allowed yet: there is no room to show the ${name.toLowerCase()} here. Make the window larger.`;
 	const what = `Not allowed yet: ${lines} more ${lines === 1 ? "line" : "lines"} of the ${name.toLowerCase()}.`;
@@ -934,7 +987,10 @@ function refusedWords(refused: Refused, name: string) {
 	if (left === 0)
 		return `${what} ${lines === 1 ? "It is" : "They are"} shown now.`;
 	const now = lines - left;
-	return `${what} The next ${now === 1 ? "one is" : `${now} are`} shown now.`;
+	const next = `The next ${now === 1 ? "one is" : `${now} are`} shown now`;
+	return again
+		? `${what} ${next}. Press again to allow it with ${left} unseen.`
+		: `${what} ${next}.`;
 }
 
 /** Studio's own words, right under what they are about. */
@@ -975,19 +1031,29 @@ function Warning({
 
 function Fact({
 	name,
+	lead,
 	value,
 	full,
+	mono,
+	printed,
 	side,
 }: {
 	name: string;
+	lead?: string;
 	value: string;
 	full?: string;
+	mono?: boolean;
+	printed?: boolean;
 	side: "bottom" | "left";
 }) {
 	return (
 		<>
-			<dt className="text-quiet">{name}</dt>
-			<dd data-part={name} className="min-w-0 break-words">
+			<dt className="min-w-14 text-quiet">{name}</dt>
+			<dd
+				data-part={name}
+				className={cn("min-w-0 break-words", mono && CODE_FACT)}
+			>
+				<Lead>{lead}</Lead>
 				{full ? (
 					<Tooltip
 						content={
@@ -1007,40 +1073,137 @@ function Fact({
 						</span>
 					</Tooltip>
 				) : (
-					<AgentText>{value}</AgentText>
+					<AgentText prose={printed}>{value}</AgentText>
 				)}
 			</dd>
 		</>
 	);
 }
 
-/** A change to a file: its path, and then line by line what goes and what comes. The sign says it, never the tone alone. */
-export function Difference({
-	path,
-	difference,
-}: {
-	path: string;
-	difference: string;
-}) {
-	return (
-		<>
-			<span className="block font-medium">
-				<AgentText>{path}</AgentText>
-			</span>
-			{difference.split("\n").map((line, at) => (
-				<span
-					// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a difference never change
-					key={at}
-					data-sign={/^[+-]/.exec(line)?.[0]}
-					style={hang(line.replace(/^[+-]/, " "))}
-					className={cn(HANGS, "min-h-[1lh] data-[sign=-]:text-quiet")}
-				>
-					<AgentText>{line}</AgentText>
-				</span>
-			))}
-		</>
+/** The words of a fact that come first. */
+export const Lead = ({ children }: { children?: string }) =>
+	children && <strong className="font-semibold">{children} </strong>;
+
+/** A command among the facts, in rows of their height. */
+export const CODE_FACT = "whitespace-pre-wrap font-mono text-xs/5";
+
+/** What is asked for, as code or as words to be read. */
+export function Subject({
+	prose,
+	headed,
+	children,
+}: Pick<RequestCardProps, "prose" | "headed"> & { children: string }) {
+	return prose ? (
+		// In rows of the same height as code: the lines of the block are counted.
+		<span className="block font-sans text-sm/[18px]">
+			<AgentText prose>{children}</AgentText>
+		</span>
+	) : (
+		<AgentCommand headed={headed}>{children}</AgentCommand>
 	);
 }
+
+/**
+ * The lines of a file or of a difference. Where each of them ends as Windows has it, that is how lines end there, and nothing to see at
+ * every one of them. Where only some do, it can be the change.
+ */
+export function linesIn(text: string, whole?: unknown) {
+	const ends = text.endsWith("\n");
+	const lines = (ends ? text.slice(0, -1) : text).split("\n");
+	/** What git says between the lines has no part in it. */
+	const windows = (ends ? lines : lines.slice(0, -1))
+		.filter((line) => whole || !/^(?:@@|\\)/.test(line))
+		.every((line) => line.endsWith("\r"));
+	return lines.map((line, at) =>
+		windows && (ends || at < lines.length - 1) ? line.replace(/\r$/, "") : line,
+	);
+}
+
+/** The width of the block, past its own padding: the ground of a line goes from edge to edge. */
+const FULL_WIDTH = "-mx-3 pr-3 pl-[calc(var(--in)+12px)]";
+
+/**
+ * Changes to files: the path of each with how many lines come and go, and then those line by line. What comes and what goes has a
+ * ground of its own, and the sign before it says the same: the ground is never all there is.
+ */
+export function Differences({ changes }: { changes: readonly FileChange[] }) {
+	return changes.map(({ path, did, whole, difference }, nth) => {
+		const all = difference === undefined ? [] : linesIn(difference, whole);
+		/** Each with its sign: the file's own words are never read as one, nor as Studio's line on where they stand. */
+		const lines = whole
+			? difference === ""
+				? []
+				: all.map((line) => {
+						const sign = whole === "added" ? "+" : "-";
+						return { sign, text: `${sign}${line}` };
+					})
+			: all.map((line) => ({
+					sign: /^(?:[+-]|@@)/.exec(line)?.[0],
+					text: whereOf(line),
+				}));
+		const count = (of: string) =>
+			lines.filter(({ sign }) => sign === of).length;
+		const [comes, goes] = [count("+"), count("-")];
+		const kind =
+			did && whole && difference === "" ? `${did}, nothing in it` : did;
+		return (
+			<Fragment
+				// biome-ignore lint/suspicious/noArrayIndexKey: what a request would change never changes
+				key={nth}
+			>
+				{/* A whole line, for the lines of the block are counted. */}
+				{changes[nth - 1]?.difference !== undefined && (
+					<span className="block h-[1lh]" />
+				)}
+				<span className="block font-medium">
+					<span className="me-1.5">
+						<AgentText>{path}</AgentText>
+					</span>
+					{(kind || comes + goes > 0) && (
+						<>
+							{" "}
+							{/* It comes under the path whole, and with no sign of its own left at the end of that. */}
+							<span className="inline-block font-normal font-sans text-quiet text-xs">
+								{[kind, comes + goes > 0 && inLines(comes, goes)]
+									.filter(Boolean)
+									.join(" · ")}
+							</span>
+						</>
+					)}
+				</span>
+				{lines.map(({ sign, text }, at) => (
+					<span
+						// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a difference never change
+						key={at}
+						data-sign={sign}
+						style={hang(text.replace(/^[+-]/, " "))}
+						className={cn(
+							HANGS,
+							FULL_WIDTH,
+							"min-h-[1lh] data-[sign=@@]:text-quiet data-[sign=+]:bg-added data-[sign=-]:bg-removed",
+						)}
+					>
+						<AgentText>{text}</AgentText>
+					</span>
+				))}
+			</Fragment>
+		);
+	});
+}
+
+/** "2 lines added, 1 removed": in words, for "+2 −1" is known to those who read differences every day. */
+const inLines = (comes: number, goes: number) => {
+	const lines = (n: number) => `${n} ${n === 1 ? "line" : "lines"}`;
+	return comes > 0
+		? `${lines(comes)} added${goes > 0 ? `, ${goes} removed` : ""}`
+		: `${lines(goes)} removed`;
+};
+/** "@@ -118,7 +120,9 @@ def fold" says where the lines under it stand: "Line 120 · def fold". */
+const whereOf = (line: string) =>
+	line.replace(
+		/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$/,
+		(_, at: string, near: string) => `Line ${at}${near && ` · ${near}`}`,
+	);
 
 /** Why the person denies it: one line, and up to three as they write. Enter denies, Shift+Enter breaks the line. */
 function Why({
