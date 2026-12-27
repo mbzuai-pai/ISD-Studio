@@ -24,6 +24,14 @@ const modifierKeys = new Set(["Shift", "Control", "Alt", "Meta"]);
 export const isModifierAlone = (event: { key: string }) =>
 	modifierKeys.has(event.key);
 
+/** Marking all and copying it go nowhere: the hand is still on the pointer, and no ring comes for that. */
+const isCopying = (event: KeyboardEvent) =>
+	(event.metaKey || event.ctrlKey) &&
+	// With Shift it is another key's work: the agent panel's.
+	!event.shiftKey &&
+	!event.altKey &&
+	/^[ac]$/i.test(event.key);
+
 /** On the root element while the last act was a press with a pointer. `focus.css` draws no ring then. */
 const POINTER = "data-pointer";
 
@@ -38,7 +46,7 @@ function onKey(event: KeyboardEvent) {
 	last = navigationKeys.has(event.key)
 		? performance.now()
 		: Number.NEGATIVE_INFINITY;
-	if (!byPointer()) return;
+	if (!byPointer() || isCopying(event)) return;
 	document.documentElement.removeAttribute(POINTER);
 	// What the pointer gave focus to: the browser would go on showing no ring there.
 	const active = document.activeElement;

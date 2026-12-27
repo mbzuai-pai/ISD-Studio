@@ -245,7 +245,7 @@ function turnOf(
 	for (const item of inOrder(turn.items, during))
 		switch (item.kind) {
 			case "message":
-				if (item.text.trim()) add(...proseOf(item));
+				if (item.text.trim()) add(...proseOf(item, turn));
 				break;
 			case "sent":
 				add({
@@ -359,7 +359,10 @@ function inOrder(items: readonly Item[], apart: readonly Item[]) {
 }
 
 /** The agent's words, and what is known to be missing from them. */
-function proseOf({ id, text, end, missing }: ItemOf<"message">): Part[] {
+function proseOf(
+	{ id, text, end, missing }: ItemOf<"message">,
+	turn: FollowedTurn,
+): Part[] {
 	const says = (what: string, text: string): Part => ({
 		id: `${what}-${id}`,
 		kind: "note",
@@ -367,7 +370,7 @@ function proseOf({ id, text, end, missing }: ItemOf<"message">): Part[] {
 	});
 	return [
 		...(missing ? [says("begins", `${NO_BEGINNING("this message")}.`)] : []),
-		{ id, kind: "prose", text },
+		{ id, kind: "prose", text, live: !end && !turn.end },
 		...(end?.left_out
 			? [says("left-out", `${leftOut(end.left_out, "this message")}.`)]
 			: []),
