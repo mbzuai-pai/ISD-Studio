@@ -34,3 +34,7 @@ class ApprovalRefusedError(AdapterError):
     def __init__(self, message: str, record: "RequestRecord | None" = None) -> None:
         super().__init__(message)
         self.record = record
+
+
+class MessageNotHeldError(AdapterError):
+    """A held message that is to be withdrawn is not held: nothing was changed."""

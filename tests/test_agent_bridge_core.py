@@ -35,7 +35,6 @@ from isd_agent_bridge.fake import (
     StartCommand,
     Think,
     UseTool,
-    default_capabilities,
 )
 from isd_agent_bridge.payloads import DELTA_KINDS, check_event
 from isd_workspace_protocol import Actor, ResourceRef
@@ -662,10 +661,14 @@ async def test_one_id_is_opened_once(
 async def test_a_message_that_the_runtime_refuses_is_not_recorded_as_sent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    capabilities = default_capabilities().model_copy(update={"mid_turn_input": "none"})
-    core, fake, info, stream = await opened(tmp_path, capabilities=capabilities)
+    core, fake, info, stream = await opened(tmp_path)
     fake.script(Hang())
     await core.send(info.session_id, message("go"))
+
+    async def refuses(session_id: str, turn: PreparedTurn) -> str:
+        raise AdapterError("not now")
+
+    monkeypatch.setattr(fake, "send", refuses)
     with pytest.raises(AdapterError):
         await core.send(info.session_id, message("more", "m2"))
     await settle()
@@ -798,6 +801,7 @@ def test_what_did_not_complete_is_recorded_before_the_turn_ends(
         last = Hang() if how == "stopped" else Fail("it broke")
         fake.script(*UNFINISHED, last)
         turn_id = await core.send(info.session_id, message("go"))
+        assert turn_id is not None
         a_command(core, fake, info, turn_id, "a line\n", "another\n")
         await stream.until("tool.updated", 2)
         if how == "stopped":
@@ -843,6 +847,7 @@ async def test_a_command_that_goes_on_is_recorded_again_at_the_close_if_it_said_
     core, fake, info, stream = await opened(tmp_path)
     fake.script(Hang())
     turn_id = await core.send(info.session_id, message("go"))
+    assert turn_id is not None
     await stream.until("turn.started")
     item_id = a_command(core, fake, info, turn_id, "start\n")
     await core.interrupt(info.session_id)
@@ -904,6 +909,7 @@ async def test_a_call_that_said_nothing_is_recorded_once(
     core, fake, info, stream = await opened(tmp_path)
     fake.script(UseTool("wait", finish=False), Hang())
     turn_id = await core.send(info.session_id, message("go"))
+    assert turn_id is not None
     await stream.until("tool.started")
     a_command(core, fake, info, turn_id)
     await core.interrupt(info.session_id)
@@ -965,6 +971,7 @@ async def test_what_was_typed_into_a_command_is_not_its_output(
     core, fake, info, stream = await opened(tmp_path)
     fake.script(Hang())
     turn_id = await core.send(info.session_id, message("go"))
+    assert turn_id is not None
     await stream.until("turn.started")
     a_command(core, fake, info, turn_id, ">>> ", typed="secret plan\n")
     await core.interrupt(info.session_id)
