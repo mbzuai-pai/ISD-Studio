@@ -201,7 +201,7 @@ test("a request has what its card needs, looked up where the runtime left it out
 		command: "notes.md",
 		about: {
 			kind: "files",
-			changes: [{ kind: "add", difference: "+# Notes\n" }],
+			changes: [{ kind: "add", difference: "# Notes\n" }],
 		},
 	});
 	const [host] = waitingOf(asking("network-request"), PLACE);
@@ -707,7 +707,13 @@ test("nothing that a request says is lost on the way to its card", () => {
 		of("file-change", {
 			grant_root: "/data",
 			changes: [
-				{ path: "a", kind: "add", diff: "# A\n- one\n" },
+				{ path: "a", kind: "add", diff: "+# A\n+- one\n+\n++ two\n" },
+				{ path: "d", kind: "delete", diff: "-# A\n-+ one" },
+				// Without the bridge's marks, these are the file's own.
+				{ path: "e", kind: "add", diff: "+ one\ntwo\n" },
+				{ path: "f", kind: "add", diff: "" },
+				{ path: "g", kind: "add", diff: "+ one\ntwo" },
+				{ path: "h", kind: "update", diff: "+ one\n+ two\n" },
 				{ path: null, kind: "delete" },
 				{ path: "", kind: "delete" },
 				{
@@ -722,7 +728,12 @@ test("nothing that a request says is lost on the way to its card", () => {
 		kind: "files",
 		folder: "/data",
 		changes: [
-			{ path: "a", kind: "add", difference: "# A\n- one\n" },
+			{ path: "a", kind: "add", difference: "# A\n- one\n\n+ two\n" },
+			{ path: "d", kind: "delete", difference: "# A\n+ one" },
+			{ path: "e", kind: "add", difference: "+ one\ntwo\n" },
+			{ path: "f", kind: "add", difference: "" },
+			{ path: "g", kind: "add", difference: "+ one\ntwo" },
+			{ path: "h", kind: "update", difference: "+ one\n+ two\n" },
 			{ kind: "delete" },
 			{ kind: "delete" },
 			{ path: "b", kind: "update", to: "c", difference: "@@ -1 +1 @@\n-x\n+y" },
