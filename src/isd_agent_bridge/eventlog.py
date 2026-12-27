@@ -31,7 +31,9 @@ more when its session closes (ADR 0016).
 
 What this cannot tell: a change that only takes off the end of the write that was under
 way when a service stopped (it is put back, as a crash's would be); a change made and
-undone between two looks; and anything done by who can write the data folder. A change
+undone between two looks; and anything done by who can write the data folder. A power
+cut that leaves the file in another shape, zeros before bytes that did reach the disk
+for one, reads as altered. A change
 that puts identity, size and times back is found at the close or the next open and not
 before. A program can do that on Windows, where the change time, which it cannot set
 elsewhere, is not what ``stat`` gives (that is when the file was made) and NTFS lets it
@@ -506,7 +508,8 @@ class FileLog:
         except BaseException:
             if kept is not None:  # so that the next open says what is missing
                 with contextlib.suppress(Exception):
-                    _replace(self._kept, _written(kept._replace(stopped=True)))
+                    latest = _load(self._kept) or kept  # it may have gone on since
+                    _replace(self._kept, _written(latest._replace(stopped=True)))
             raise
 
     def _take_up(self, kept: "_Kept | None") -> list[str]:
@@ -527,9 +530,18 @@ class FileLog:
             elif not _is_own(content, kept):
                 found.append("log-altered")
             elif rest := _unfinished(content[kept.length :], kept.pending):
-                content += rest  # the write that was under way
-                self._events = _events(content)
+                # the write that was under way, finished as every write is: what is
+                # there is kept first, zeros and all, so that a stop before its record
+                # is no alteration either
+                there = kept._replace(
+                    length=len(content),
+                    digest=hashlib.sha256(content).hexdigest(),
+                    pending=rest,
+                )
+                _replace(self._kept, _written(there))
                 stamp = self._file.append(rest)
+                content += rest
+                self._events = _events(content)
             if found:
                 self._mark()
             elif marked:
