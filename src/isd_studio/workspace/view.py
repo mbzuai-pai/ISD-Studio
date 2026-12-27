@@ -47,7 +47,7 @@ from isd_workspace_protocol.commands import Result
 from isd_workspace_protocol.refs import ParsedRef, ResourceRef, parse_ref
 from isd_workspace_protocol.state import Actor, Signal
 
-__all__ = ["HIGHLIGHT_CAP", "TAB_CAP", "VIEWERS", "view_operations"]
+__all__ = ["HIGHLIGHT_CAP", "TAB_CAP", "VIEWERS", "end_follow", "view_operations"]
 
 HIGHLIGHT_CAP: Final = 100
 """How many references one highlight takes."""
@@ -244,10 +244,7 @@ def view_operations(
         if targets:
             raise Refused("invalid", say("no_target"))
         if "session" in args.model_fields_set:
-            another = args.session != change.get("follow_agent")
-            if another and change.get("follow_tab") is not None:
-                change.put("follow_tab", None)  # they were looking at it
-            change.put("follow_agent", args.session)
+            _switch_follow(change, args.session)
         if args.paused is not None:
             change.put("follow_paused", args.paused)
         focus = change.get("focus")
@@ -278,6 +275,20 @@ def view_operations(
             **pointing_operations(),
         }
     )
+
+
+def end_follow(project: Project, session: str) -> None:
+    """Switch Follow off where it is on ``session``, which has ended. Nothing runs when a
+    session ends, so whoever serves these operations calls this."""
+    with project.store.change_state() as change:
+        if change.get("follow_agent") == session:
+            _switch_follow(change, None)
+
+
+def _switch_follow(change: StateChange, session: str | None) -> None:
+    if session != change.get("follow_agent") and change.get("follow_tab") is not None:
+        change.put("follow_tab", None)  # they were looking at it
+    change.put("follow_agent", session)
 
 
 def _persons_open(

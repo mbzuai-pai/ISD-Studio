@@ -17,7 +17,7 @@ changes.
 ``GET /workspace/projects/{project}/state`` answers with the state.
 
 Each gives a client the state as it may see it (``workspace/visibility.py``). The released
-app includes none of the three yet.
+app includes the three only in a preview (``project_routes.py``).
 """
 
 import asyncio

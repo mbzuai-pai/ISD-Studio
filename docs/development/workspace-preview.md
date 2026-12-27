@@ -28,14 +28,24 @@ Version 1.0's routes, and with them the SDK, the CLI, the MCP server and the job
 - Each write is a revision of its project, by whoever the request's secret names (`person` for the desktop's, `local` for the service secret), or by `studio` for what a job writes.
 - Numbers are each project's own: the first dataset of a new project is 1. [The recorded answers](../../tests/fixtures/v1/answers-preview.json) list every value that differs from version 1.0's on the reference examples.
 - The routes can answer 409 where a folder refuses what version 1.0's database could not (another service owns the project, its folder is gone or cannot be written, a service of version 1.0 runs), and 503 with `Retry-After` where another process is still copying the project after a minute.
-- At a stop, jobs are cancelled and waited for during two seconds, then every project is closed, which leaves one store file in each. A job that has not ended by then is recorded as interrupted, and the log names its number.
+- At a stop, the streams end first. Jobs are cancelled and waited for during two seconds, then every project is closed, which leaves one store file in each. A job that has not ended by then is recorded as interrupted, and the log names its number.
 
 The service's record in `run/` has no storage generation, so a service of version 1.0, or another preview, on the same data folder refuses the copying of a project. The record has `run`, a random value of this run, by which its own migration passes over its own record and no other.
 
+## The routes of 2.0
+
+While it runs, a preview also serves a project's routes of 2.0 (ADR 0003 and [ADR 0006](../adr/0006-credentials-permissions-and-session-tokens.md)), under `/workspace/projects/{project}`, where `{project}` is the number or the UUID:
+
+- **Reads:** `state`, `resolve`, `resource`, `resources`, `changes` and its stream `events`. A read copies nothing, so a project of version 1.0 has none of these until a route of version 1.0 or a command has used it.
+- **Commands:** `commands`, with the operations that set the view and with labels, and the person's `decision` on a command that waits. A command waits only where somebody can answer: from an external session, and from anybody to a service without the desktop's window, what would be asked is refused with 403. One whose permission cannot be checked just now gets 503 and is to be sent again.
+- **Session tokens:** an external session, made with the permission routes, has its token file in the data folder's `run/sessions/` while this service holds its project; the file says closed after a stop. A token opens the routes above of its own project, and `GET /session`.
+
+When a session ends, Follow of it goes off and what it asked can no longer be approved: at once where the end came through this service, within two seconds otherwise (its limits of time, or another service on the same data folder).
+
 ## Known limits
 
-- **A projects folder on a drive that stops answering stops every project.** The projects of a service are behind one lock, which is held while a folder is looked at. Listing still answers; reading and writing any project waits.
-- The project routes of 2.0 (changes, state, events, commands, permissions) are not mounted yet, so no window can follow a preview.
+- **A projects folder on a drive that stops answering stops every project.** The projects of a service are behind one lock, which is held while a folder is looked at. Listing still answers; reading and writing any project waits. Ending or changing a session is in force at once, but its request answers, and the streams look again, only when the folder does.
+- There are no agent routes: no session runs inside Studio, and only external sessions have tokens. The desktop's window does not use the routes of 2.0 yet.
 - A request that has to copy a project of version 1.0 waits for the copy, which for a large one can outlast a client's 30 seconds.
 - A service that does not own a project refuses a write to it. A job that such a service takes runs and then fails to record its result.
 - A job's probes, reports and outputs stay in the data folder.

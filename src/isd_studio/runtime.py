@@ -8,7 +8,12 @@ import subprocess
 import sys
 import threading
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager, suppress
+from contextlib import (
+    AbstractContextManager,
+    asynccontextmanager,
+    nullcontext,
+    suppress,
+)
 from typing import Any, NoReturn
 
 import uvicorn
@@ -29,6 +34,7 @@ from isd_studio import (
     jobs_api,
     permissions_api,
     preview,
+    project_routes,
     safeguards,
     service_secret,
     workspace,
@@ -66,17 +72,22 @@ JOB_CHECKS = dict(job_inputs.CHECKS)
 async def lifespan(service: FastAPI) -> AsyncIterator[None]:
     workspace.start()
     service.state.preview = False
+    routes: AbstractContextManager[None] = nullcontext()
     if preview.wanted():  # first: what it refuses, nothing has written to
         port = getattr(service.state, "port", None)
-        workspace.use_projects(preview.open_projects(port))
+        projects = preview.open_projects(port)
+        workspace.use_projects(projects)
         service.state.preview = True
+        address = "http://127.0.0.1" if port is None else f"http://127.0.0.1:{port}"
+        routes = project_routes.mounted(service, projects, address)
     jobs = Jobs(data_directory() / "jobs.sqlite3", JOB_HANDLERS, JOB_CHECKS)
     service.state.jobs = jobs
     sessions: caller.Sessions | None = service.state.sessions
     if sessions is not None:
         sessions.tokens.sweep()  # the files of launches that have ended
     try:
-        yield
+        with routes:  # a preview's project routes, which see to their own tokens
+            yield
     finally:
         if service.state.preview:
             preview.stop(jobs)
@@ -220,6 +231,7 @@ app.state.changes = ChangeFeed()  # server() makes one for each run
 app.state.sessions = None
 # Set with the sessions, whose snapshot comes from it
 app.state.permissions = None
+app.state.sessions_changed = None  # with them: what a session's end calls for
 app.state.preview = False  # whether this run previews the workspace: the lifespan says
 app.include_router(credentials_api.router)
 app.include_router(permissions_api.router)

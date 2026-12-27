@@ -168,6 +168,10 @@ class TokenService:
         with self._folder() as folder:
             folder.remove(_external(session_id))
 
+    def serves(self, session_id: str) -> bool:
+        """Whether this run has a token of the session that it has not ended."""
+        return bool(self._of(session=session_id))
+
     def check(self, token: str) -> Holder | None:
         """Who sends ``token``, or None where it is not a live token of this service."""
         held = self._matching(token)
