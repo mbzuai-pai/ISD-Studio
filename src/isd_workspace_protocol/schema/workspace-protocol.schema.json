@@ -1537,7 +1537,10 @@
                 "shown",
                 "asked",
                 "highlighted",
-                "set"
+                "set",
+                "selected",
+                "marked",
+                "frozen"
               ],
               "type": "string"
             },

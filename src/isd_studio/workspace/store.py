@@ -413,11 +413,35 @@ changed the label, and ``label`` is null once it was removed, so that the remova
 moves the resource's version on. Who set a label is who made that revision: ``made``'s
 ``label`` is the resource's name, which is another thing."""
 
+_SCHEMA_5 = """
+CREATE TABLE marks (
+    id TEXT PRIMARY KEY,
+    resource TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    mark TEXT NOT NULL,
+    dismissed INTEGER NOT NULL DEFAULT 0,
+    replaced INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+CREATE INDEX marks_of_a_resource ON marks (resource);
+CREATE TABLE selections (
+    id TEXT PRIMARY KEY,
+    selection TEXT NOT NULL,
+    time TEXT NOT NULL
+) WITHOUT ROWID;
+"""
+"""Schema 5: every mark, and every selection that was frozen (ADR 0003, section 5). Those
+that stand are also in the state, under ``marks``.
+
+``mark`` is the ``Mark`` as JSON, ``resource`` its source without the pin and the part,
+and ``sender`` whose it is. A mark that was ``dismissed`` or ``replaced`` has left the
+state and still resolves. ``selection`` is a ``WorkspaceSelection`` as JSON."""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, _SCHEMA_1, 1),
     Migration(2, _SCHEMA_2, 1),
     Migration(3, _SCHEMA_3, 3),
     Migration(4, _SCHEMA_4, 3),
+    Migration(5, _SCHEMA_5, 3),
 )
 """The schema, step by step. Append; never edit a step that has been released."""
 
@@ -1233,13 +1257,38 @@ class Transaction:
         self._command = (command_id, digest, status, result)
 
 
+def _insert_command(
+    db: sqlite3.Connection,
+    command_id: str,
+    digest: str,
+    status: str,
+    result: dict[str, Any],
+) -> None:
+    """Store a result that made no revision."""
+    known = db.execute(
+        "SELECT digest, status FROM commands WHERE id = ?", (command_id,)
+    ).fetchone()
+    if known is not None:
+        raise CommandExists(command_id, known[1], known[0] == digest)
+    db.execute(
+        "INSERT INTO commands(id, digest, status, rev, result, time) "
+        "VALUES (?, ?, ?, NULL, ?, ?)",
+        (command_id, digest, status, _json(result), timestamp()),
+    )
+
+
 class StateChange:
     """A change of the workspace state, by key (:meth:`ProjectStore.change_state`)."""
 
     def __init__(self, db: sqlite3.Connection) -> None:
         self._db = db
         self.changed = False
-        """Whether any row changed; the counter ``state_rev`` rises only then."""
+        """Whether any row of the state changed; ``state_rev`` rises only then."""
+
+    @property
+    def db(self) -> sqlite3.Connection:
+        """The connection, inside the write. For the tables that go with the state."""
+        return self._db
 
     def count(self) -> None:
         """Have ``state_rev`` rise though no row changes, where the counter is not to tell
@@ -1250,6 +1299,13 @@ class StateChange:
         return [
             row[0] for row in self._db.execute("SELECT key FROM state ORDER BY key")
         ]
+
+    def keep_command(
+        self, command_id: str, digest: str, status: str, result: dict[str, Any]
+    ) -> None:
+        """Store the result of a command that sets the view and is kept, with what it
+        did, in this one write. A known ID raises :class:`CommandExists`."""
+        _insert_command(self._db, command_id, digest, status, result)
 
     def get(self, key: str) -> Any:
         """The parsed value of one key, or None."""
@@ -2106,16 +2162,7 @@ class ProjectStore:
         """Store a result that made no revision: a rejection, or a command awaiting
         approval. A known ID raises :class:`CommandExists`."""
         with self._writing() as db:
-            known = db.execute(
-                "SELECT digest, status FROM commands WHERE id = ?", (command_id,)
-            ).fetchone()
-            if known is not None:
-                raise CommandExists(command_id, known[1], known[0] == digest)
-            db.execute(
-                "INSERT INTO commands(id, digest, status, rev, result, time) "
-                "VALUES (?, ?, ?, NULL, ?, ?)",
-                (command_id, digest, status, _json(result), timestamp()),
-            )
+            _insert_command(db, command_id, digest, status, result)
 
     def set_lineage(self, lineage: str) -> None:
         """Start a new lineage: the folder was copied, or ``.isd/`` restored."""

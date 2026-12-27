@@ -48,6 +48,8 @@ FIELDS = {
     "files": ".mcp.json",
     "count": 12,
     "cap": 8,
+    "items": 1000,
+    "ranges": 5000,
 }
 
 

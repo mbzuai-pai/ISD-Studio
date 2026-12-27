@@ -408,7 +408,7 @@ export type Result = {
 	 * any other command, and for the `workspace.focus` of a session that may not see the
 	 * person's view, which is not told whether it was shown (ADR 0012, point 5).
 	 */
-	effect?: "opened" | "closed" | "shown" | "asked" | "highlighted" | "set" | (string & Record<never, never>) | null;
+	effect?: "opened" | "closed" | "shown" | "asked" | "highlighted" | "set" | "selected" | "marked" | "frozen" | (string & Record<never, never>) | null;
 };
 
 /**

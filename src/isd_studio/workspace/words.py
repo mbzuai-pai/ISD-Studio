@@ -472,6 +472,22 @@ SENTENCES: Final[dict[str, str]] = {
     "viewer_unknown": "Studio has no viewer of that name. Nothing was changed.",
     "no_target": "This takes no reference. Nothing was changed.",
     "targets_between": "This takes from 1 to {cap} references. Nothing was changed.",
+    "selection_empty": "A selection names items or a shape. Nothing was changed.",
+    "selection_too_large": (
+        "A selection holds at most {items} items and {ranges} ranges. "
+        "Nothing was changed."
+    ),
+    "summary_unfit": (
+        "A summary is one line of at most {cap} characters that can all be seen. "
+        "Nothing was changed."
+    ),
+    "mark_lists_items": "A mark lists its items, without a shape. Nothing was changed.",
+    "marks_full": (
+        "Your marks already hold {count} items, and the limit is {cap}; mark fewer. "
+        "Nothing was changed."
+    ),
+    "not_a_mark": "Only a mark can be dismissed. Nothing was changed.",
+    "mark_not_there": "There is no such mark. Nothing was changed.",
     "tab_not_open": "No tab of that is open. Nothing was changed.",
     "tab_not_yours": "You have no tab of that to close. Nothing was changed.",
     "tabs_not_looked_at": "{count} tabs you opened have not been looked at; close one "

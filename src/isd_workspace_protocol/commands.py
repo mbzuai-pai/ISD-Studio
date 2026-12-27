@@ -46,7 +46,17 @@ ErrorCode = Literal[
 ResultStatus = Literal["applied", "rejected", "pending_approval"]
 """The statuses of protocol 1. A reader accepts any string (see ``Result``)."""
 
-ResultEffect = Literal["opened", "closed", "shown", "asked", "highlighted", "set"]
+ResultEffect = Literal[
+    "opened",
+    "closed",
+    "shown",
+    "asked",
+    "highlighted",
+    "set",
+    "selected",
+    "marked",
+    "frozen",
+]
 """What a command that only sets the view can have done. A reader accepts any string (see
 ``Result``)."""
 

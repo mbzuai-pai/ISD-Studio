@@ -1,0 +1,425 @@
+"""The person's selection, marks, dismissing them and frozen selections (ADR 0003,
+section 5; ADR 0012, points 6 and 7)."""
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_workspace_commands import count, no_hazard
+from test_workspace_gate import Settings
+from test_workspace_view_tabs import (
+    LOCAL,
+    ONE,
+    PERSON,
+    TWO,
+    Lab,
+    done,
+    refused,
+)
+
+from isd_studio.workspace.commands import Commands, Reply
+from isd_studio.workspace.gate import policy_gate
+from isd_studio.workspace.ids import new_ulid
+from isd_studio.workspace.pointing import ITEMS_CAP, RANGES_CAP, SUMMARY_CAP
+from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.view import view_operations
+from isd_studio.workspace.visibility import visible, workspace_state
+from isd_workspace_protocol.commands import Command, Target
+from isd_workspace_protocol.state import Actor, WorkspaceState
+
+
+@pytest.fixture
+def projects(tmp_path: Path) -> Iterator[Projects]:
+    service = Projects(tmp_path / "data", port=4100, detector=no_hazard)
+    yield service
+    service.close()
+
+
+@pytest.fixture
+def lab(projects: Projects) -> Lab:
+    return Lab(projects)
+
+
+def point(lab: Lab, actor: Actor, op: str, source: str = "d", **args: Any) -> Reply:
+    """``workspace.<op>`` on the source, with ``items`` given by record name."""
+    if "items" in args:
+        args["items"] = [{"uri": lab.uri(name)} for name in args["items"]]
+    return lab.send(actor, f"workspace.{op}", lab.uri(source), args=args)
+
+
+def select(lab: Lab, actor: Actor, *names: str, **more: Any) -> Reply:
+    more.setdefault("summary", "some records")
+    return point(lab, actor, "select", items=list(names), **more)
+
+
+def dismiss(lab: Lab, actor: Actor, mark: str, **args: Any) -> Reply:
+    return lab.send(actor, "workspace.dismiss", mark, args=args)
+
+
+def made(reply: Reply) -> str:
+    done(reply)
+    (ref,) = reply.result.refs
+    return ref.uri
+
+
+def state(lab: Lab) -> WorkspaceState:
+    now = lab.project.store.snapshot()
+    return workspace_state(now.lineage, now.rev, now.state_rev, now.state)
+
+
+def names(uris: list[Any]) -> list[str]:
+    return [ref.uri.split("/record/")[1] for ref in uris]
+
+
+def marked(lab: Lab) -> list[tuple[str, list[str]]]:
+    """The standing marks: whose, and the records."""
+    return [
+        (mark.actor.session or mark.actor.kind, names(mark.items))
+        for mark in state(lab).marks
+    ]
+
+
+def rows(lab: Lab, sql: str) -> list[tuple[Any, ...]]:
+    with lab.project.store.read() as db:
+        return [tuple(row) for row in db.execute(sql)]
+
+
+def kept(lab: Lab) -> int:
+    return int(rows(lab, "SELECT COUNT(*) FROM commands")[0][0])
+
+
+# The person's selection -------------------------------------------------------------
+
+
+def test_the_persons_select_is_their_selection_and_no_row_keeps_it(lab: Lab) -> None:
+    before, counter, commands = count(lab.project), lab.counter, kept(lab)
+    reply = select(lab, PERSON, "r1", "r2/region/1-3", summary="2 records")
+    assert made(reply) == f"isd://{lab.project.uuid}/selection/current"
+    assert reply.result.effect == "selected"
+    selection = state(lab).selection
+    assert selection is not None and selection.id == "current"
+    assert selection.source.uri.startswith(lab.uri("d") + "?v=sha256:")
+    assert names(selection.items) == ["r1", "r2/region/1-3"]
+    assert (selection.shape, selection.summary) == (None, "2 records")
+    assert (lab.counter, kept(lab), count(lab.project)) == (
+        counter + 1,
+        commands,
+        before,
+    )
+    done(select(lab, PERSON, "r1", "r2/region/1-3", summary="2 records"))
+    assert lab.counter == counter + 1  # nothing changed
+
+
+@pytest.mark.parametrize("args", [{}, {"items": []}, {"items": [], "summary": "x"}])
+def test_selecting_nothing_clears_the_selection(lab: Lab, args: dict[str, Any]) -> None:
+    done(select(lab, PERSON, "r1"))
+    reply = point(lab, PERSON, "select", **args)
+    assert (done(reply), reply.result.refs) == ("selected", [])
+    assert state(lab).selection is None
+
+
+def test_a_selection_may_be_a_shape(lab: Lab) -> None:
+    shape = {"type": "range", "axes": ["row"], "coords": [[1, 40_000], [50_000, 7]]}
+    done(point(lab, PERSON, "select", shape=shape, summary="rows 1 to 40,000"))
+    selection = state(lab).selection
+    assert selection is not None and selection.items == []
+    assert selection.shape is not None
+    assert selection.shape.model_dump(mode="json") == shape
+
+
+def test_what_a_selection_takes_at_most(lab: Lab) -> None:
+    ranges = {"type": "range", "axes": ["row"], "coords": [[1, 2]] * RANGES_CAP}
+    done(
+        point(
+            lab,
+            PERSON,
+            "select",
+            items=["r1"] * ITEMS_CAP,
+            shape=ranges,
+            summary="s" * SUMMARY_CAP,
+        )
+    )
+    for reply in (
+        select(lab, PERSON, *["r1"] * (ITEMS_CAP + 1)),
+        point(
+            lab,
+            PERSON,
+            "select",
+            shape={**ranges, "coords": [[1, 2]] * (RANGES_CAP + 1)},
+            summary="too many",
+        ),
+    ):
+        code, message = refused(reply)
+        assert code == "invalid"
+        assert str(ITEMS_CAP) in message and str(RANGES_CAP) in message
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        "",
+        "s" * (SUMMARY_CAP + 1),
+        "two\nlines",
+        " led",
+        "trailed ",
+        "zero\u200bwidth",
+        "right\u202eto left",
+        "a\x00b",
+        "lone \ud800",
+    ],
+)
+def test_a_summary_is_one_line_that_can_be_seen(lab: Lab, summary: str) -> None:
+    for actor in (PERSON, ONE):
+        code, _ = refused(select(lab, actor, "r1", summary=summary))
+        assert code == "invalid", actor
+    assert (state(lab).selection, state(lab).marks) == (None, [])
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        {"type": "circle", "axes": ["row"], "coords": [1]},
+        {"type": "range", "axes": [], "coords": [1]},
+        {"type": "range", "axes": ["row"] * 5, "coords": [1]},
+        {"type": "range", "axes": ["row"], "coords": []},
+        {"type": "range", "axes": ["row"], "coords": [[]]},
+        {"type": "range", "axes": ["row"], "coords": [[1, 2, 3, 4, 5]]},
+        {"type": "range", "axes": ["row"], "coords": [True]},
+        {"type": "range", "axes": ["row"], "coords": ["1"]},
+        {"type": "range", "axes": ["row"], "coords": [2**53 + 1]},
+        {"type": "range", "axes": ["row"], "coords": [float("nan")]},
+        {"type": "range", "axes": ["row"], "coords": [[0, float("inf")]]},
+        {"type": "range", "axes": ["row"], "coords": [[1, 2]], "more": 1},
+    ],
+)
+def test_what_is_no_shape(lab: Lab, shape: dict[str, Any]) -> None:
+    reply = point(lab, PERSON, "select", shape=shape, summary="s")
+    assert refused(reply)[0] == "invalid"
+    assert state(lab).selection is None
+
+
+def test_what_a_selection_names_is_looked_for(lab: Lab) -> None:
+    counter = lab.counter
+    other = f"isd://{'0' * 8}-0000-4000-8000-{'0' * 12}/dataset/1/record/r1"
+    for reply, code in [
+        (select(lab, PERSON, "r1", "r99"), "not_found"),
+        (select(lab, PERSON, "r99/region/1-3"), "not_found"),
+        (select(lab, PERSON, "r1", source="r99"), "not_found"),
+        (
+            lab.send(
+                PERSON,
+                "workspace.select",
+                lab.uri("d"),
+                args={"items": [{"uri": other}], "summary": "s"},
+            ),
+            "not_found",
+        ),
+        (lab.send(PERSON, "workspace.select", args={}), "invalid"),
+        (
+            lab.send(PERSON, "workspace.select", lab.uri("d"), lab.uri("r1")),
+            "invalid",
+        ),
+    ]:
+        assert refused(reply)[0] == code
+    assert (lab.counter, state(lab).selection) == (counter, None)
+    done(select(lab, PERSON, "r1/region/900-999"))  # parts are not looked into
+
+
+# Marks ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("actor", [ONE, LOCAL])
+def test_a_select_by_anyone_else_is_a_mark(lab: Lab, actor: Actor) -> None:
+    done(select(lab, PERSON, "r5"))
+    selection, counter, commands = state(lab).selection, lab.counter, kept(lab)
+    reply = select(lab, actor, "r1", "r2", summary="outliers")
+    uri = made(reply)
+    assert reply.result.effect == "marked"
+    (mark,) = state(lab).marks
+    assert uri == f"isd://{lab.project.uuid}/mark/{mark.id}"
+    assert mark.source.uri.startswith(lab.uri("d") + "?v=sha256:")
+    assert (names(mark.items), mark.summary, mark.actor) == (
+        ["r1", "r2"],
+        "outliers",
+        actor,
+    )
+    assert state(lab).selection == selection  # the person's stands
+    assert (lab.counter, kept(lab)) == (counter + 1, commands + 1)
+    for sees in (True, False):  # marks are not the view
+        assert visible(state(lab), TWO, sees).marks == [mark]
+
+
+def test_a_mark_is_kept_like_any_command(lab: Lab) -> None:
+    sent = Command(
+        protocol=1,
+        id=new_ulid(),
+        op="workspace.select",
+        targets=[Target(uri=lab.uri("d"))],
+        args={"items": [{"uri": lab.uri("r1")}], "summary": "one"},
+    )
+    first = lab.commands.execute(lab.project, sent, ONE, can_wait=False)
+    done(first)
+    # another run of the service: nothing is in memory
+    operations = view_operations(lab.sighted.__contains__, lab.ended.__contains__)
+    lab.commands = Commands(policy_gate(Settings(lab.project.uuid)), {}, operations)
+    again = lab.commands.execute(lab.project, sent, ONE, can_wait=False)
+    assert again.result == first.result.model_copy(update={"replayed": True})
+    assert len(state(lab).marks) == 1
+    assert lab.commands.status(lab.project, sent.id, TWO) is None
+
+
+def test_a_refused_mark_is_kept_too(lab: Lab) -> None:
+    before = kept(lab)
+    reply = select(lab, ONE)
+    assert refused(reply)[0] == "invalid"
+    assert kept(lab) == before + 1
+    status = lab.commands.status(lab.project, reply.result.command, ONE)
+    assert status is not None and status.result.status == "rejected"
+
+
+def test_a_mark_lists_items_and_has_no_shape(lab: Lab) -> None:
+    shape = {"type": "range", "axes": ["row"], "coords": [[1, 2]]}
+    for reply in (
+        point(lab, ONE, "select", summary="s"),
+        point(lab, ONE, "select", shape=shape, summary="s"),
+        point(lab, ONE, "select", items=["r1"], shape=shape, summary="s"),
+    ):
+        assert refused(reply)[0] == "invalid"
+    assert state(lab).marks == []
+
+
+def test_one_mark_stands_for_a_resource_and_sender(lab: Lab) -> None:
+    first = made(select(lab, ONE, "r1"))
+    done(select(lab, TWO, "r2"))
+    done(select(lab, LOCAL, "r3"))
+    done(point(lab, ONE, "select", "r4", items=["r4"], summary="on a record"))
+    assert [whose for whose, _ in marked(lab)] == ["s1", "s2", "local", "s1"]
+    second = made(select(lab, ONE, "r5"))  # on the dataset again
+    assert marked(lab) == [
+        ("s2", ["r2"]),
+        ("local", ["r3"]),
+        ("s1", ["r4"]),
+        ("s1", ["r5"]),
+    ]
+    done(point(lab, ONE, "select", "r4/region/1-2", items=["r6"], summary="a part"))
+    assert marked(lab)[-2:] == [("s1", ["r5"]), ("s1", ["r6"])]
+    replaced = rows(lab, "SELECT id FROM marks WHERE replaced = 1 ORDER BY id")
+    assert (first.rsplit("/", 1)[1],) in replaced
+    assert (second.rsplit("/", 1)[1],) not in replaced
+    assert len(replaced) == 2
+
+
+def test_the_standing_marks_of_one_sender_are_bounded(lab: Lab) -> None:
+    done(select(lab, ONE, *["r1"] * (ITEMS_CAP - 1)))
+    done(point(lab, ONE, "select", "r2", items=["r2"], summary="the last"))
+    code, message = refused(
+        point(lab, ONE, "select", "r3", items=["r3"], summary="one more")
+    )
+    assert code == "conflict" and str(ITEMS_CAP) in message
+    done(select(lab, TWO, "r3"))  # another's own limit
+    # what a new mark replaces is free again
+    done(select(lab, ONE, *["r1"] * (ITEMS_CAP - 1)))
+    done(select(lab, ONE, "r1"))
+    done(point(lab, ONE, "select", "r3", items=["r3"], summary="fits now"))
+
+
+# Dismissing -------------------------------------------------------------------------
+
+
+def test_the_person_hides_a_mark_and_shows_it_again(lab: Lab) -> None:
+    mark = made(select(lab, ONE, "r1"))
+    done(select(lab, TWO, "r2"))
+    commands, counter = kept(lab), lab.counter
+    reply = dismiss(lab, PERSON, mark)
+    assert (done(reply), reply.result.refs[0].uri) == ("set", mark)
+    assert marked(lab) == [("s2", ["r2"])]
+    assert (kept(lab), lab.counter) == (commands, counter + 1)
+    done(dismiss(lab, PERSON, mark))
+    assert lab.counter == counter + 1  # nothing changed
+    done(dismiss(lab, PERSON, mark, dismissed=False))
+    assert marked(lab) == [("s2", ["r2"]), ("s1", ["r1"])]
+
+
+def test_a_mark_shown_again_takes_the_place_of_what_came_after(lab: Lab) -> None:
+    first = made(select(lab, ONE, "r1"))
+    done(dismiss(lab, PERSON, first))
+    second = made(select(lab, ONE, "r2"))
+    done(dismiss(lab, PERSON, first, dismissed=False))
+    assert marked(lab) == [("s1", ["r1"])]
+    ids = {uri.rsplit("/", 1)[1]: name for name, uri in [("a", first), ("b", second)]}
+    flags = rows(lab, "SELECT id, dismissed, replaced FROM marks")
+    assert {ids[mark]: (gone, over) for mark, gone, over in flags} == {
+        "a": (0, 0),
+        "b": (0, 1),
+    }
+
+
+def test_a_dismissed_mark_frees_its_items(lab: Lab) -> None:
+    mark = made(select(lab, ONE, *["r1"] * ITEMS_CAP))
+    on_record = {"items": ["r2"], "summary": "s"}
+    assert refused(point(lab, ONE, "select", "r2", **dict(on_record)))[0] == "conflict"
+    done(dismiss(lab, PERSON, mark))
+    done(point(lab, ONE, "select", "r2", **dict(on_record)))
+
+
+def test_what_can_not_be_dismissed(lab: Lab) -> None:
+    done(select(lab, ONE, "r1"))
+    nothing = f"isd://{lab.project.uuid}/mark/{new_ulid()}"
+    for reply, code in [
+        (dismiss(lab, PERSON, nothing), "not_found"),
+        (dismiss(lab, PERSON, lab.uri("r1")), "invalid"),
+        (dismiss(lab, PERSON, nothing, dismissed="no"), "invalid"),
+        (lab.send(PERSON, "workspace.dismiss"), "invalid"),
+    ]:
+        assert refused(reply)[0] == code
+
+
+# Freezing ---------------------------------------------------------------------------
+
+
+def test_freeze_keeps_what_the_person_selected(lab: Lab) -> None:
+    done(select(lab, PERSON, "r1"))
+    before, counter, commands = state(lab), lab.counter, kept(lab)
+    reply = point(lab, PERSON, "freeze", items=["r2", "r3"], summary="two")
+    uri = made(reply)
+    assert reply.result.effect == "frozen"
+    ((name, text),) = rows(lab, "SELECT id, selection FROM selections")
+    assert uri == f"isd://{lab.project.uuid}/selection/{name}"
+    selection = json.loads(text)
+    assert selection["id"] == name and selection["summary"] == "two"
+    assert selection["source"]["uri"].startswith(lab.uri("d") + "?v=sha256:")
+    assert [item["uri"] for item in selection["items"]] == [
+        lab.uri("r2"),
+        lab.uri("r3"),
+    ]
+    assert (state(lab), lab.counter, kept(lab)) == (before, counter, commands + 1)
+
+
+def test_what_freeze_does_not_take(lab: Lab) -> None:
+    for reply in (
+        point(lab, PERSON, "freeze", summary="s"),
+        point(lab, PERSON, "freeze", items=["r1"]),
+    ):
+        assert refused(reply)[0] == "invalid"
+    assert rows(lab, "SELECT * FROM selections") == []
+
+
+def test_dismiss_and_freeze_are_the_persons(lab: Lab) -> None:
+    """ADR 0006, section 4: no preset holds a view operation back, and these two are the
+    person's alone."""
+    settings = Settings(lab.project.uuid, preset="full")
+    operations = view_operations(lab.sighted.__contains__, lab.ended.__contains__)
+    lab.commands = Commands(policy_gate(settings), {}, operations)
+    mark = made(select(lab, ONE, "r1"))
+    for actor in (ONE, LOCAL):
+        assert refused(dismiss(lab, actor, mark))[0] == "denied"
+        reply = point(lab, actor, "freeze", items=["r1"], summary="s")
+        assert refused(reply)[0] == "denied"
+    assert rows(lab, "SELECT * FROM selections") == []
+    settings.preset = "read-only"
+    for actor in (PERSON, LOCAL, ONE):
+        done(select(lab, actor, "r2"))
+    done(dismiss(lab, PERSON, mark, dismissed=False))
+    done(point(lab, PERSON, "freeze", items=["r1"], summary="s"))
