@@ -337,13 +337,17 @@ function Lines({ id, lines }: { id: string; lines?: readonly ComposerLine[] }) {
 	);
 }
 
-/** What gives way beside the limits' name: the word after their number, the row's chevrons, and then the model's name. */
+/**
+ * What gives way beside the limits' name: the word after their number, the model's chevron, their own, and then the model's name. The
+ * chevron says that there is a menu, and that of the limits is the one to be found.
+ */
 const NARROWER = [
-	{ short: false, tight: false, alone: false },
-	{ short: true, tight: false, alone: false },
-	{ short: true, tight: true, alone: false },
-	{ short: true, tight: false, alone: true },
-	{ short: true, tight: true, alone: true },
+	{ short: false, tight: "", alone: false },
+	{ short: true, tight: "", alone: false },
+	{ short: true, tight: "model", alone: false },
+	{ short: true, tight: "both", alone: false },
+	{ short: true, tight: "", alone: true },
+	{ short: true, tight: "both", alone: true },
 ] as const;
 
 /**
@@ -360,7 +364,8 @@ function useFitting(control: RefObject<HTMLElement | null>) {
 		if (!el || !row) return;
 		const forms = [...el.querySelectorAll<HTMLElement>("[data-form]")];
 		for (const way of NARROWER) {
-			row.toggleAttribute("data-tight", way.tight);
+			if (way.tight) row.dataset.tight = way.tight;
+			else delete row.dataset.tight;
 			row.toggleAttribute("data-alone", way.alone);
 			const shown = forms[way.short ? forms.length - 1 : 0];
 			for (const form of forms)
@@ -375,7 +380,13 @@ function useFitting(control: RefObject<HTMLElement | null>) {
 		if (!row) return;
 		const observer = new ResizeObserver(() => fit.current());
 		observer.observe(row);
-		return () => observer.disconnect();
+		// Stop comes and goes, and the row stays as wide as it is.
+		const parts = new MutationObserver(() => fit.current());
+		parts.observe(row, { childList: true });
+		return () => {
+			observer.disconnect();
+			parts.disconnect();
+		};
 	}, [control]);
 	return alone;
 }
@@ -473,20 +484,30 @@ export function Composer({
 		event.preventDefault();
 		setPermissionsOpen(true);
 	};
+	const choices = preset.entries.filter(({ type }) => type === "radio");
+	const facts = preset.entries.filter(({ type }) => type !== "radio");
 	const limits: MenuEntry[] = [
 		{ type: "heading", id: "h-limits", label: "Limits of this session" },
-		...preset.entries,
+		// The way to the list stands under the choice and over what only tells: in a low window the menu ends before that does.
+		...choices,
 		...(preset.permissions
-			? [
+			? ([
+					{ type: "separator", id: "s-permissions" },
 					{
 						id: "permissions",
 						label: "Permissions of this session…",
+						name: ["Permissions of this session…", beyond?.words]
+							.filter(Boolean)
+							.join(", "),
+						mark: beyond?.words,
 						onSelect: () => {
 							goingOn.current = true;
 						},
 					},
-				]
+					{ type: "separator", id: "s-told" },
+				] satisfies MenuEntry[])
 			: []),
+		...facts,
 	];
 	const models: MenuEntry[] = [
 		{ type: "heading", id: "h-runtime", label: model.runtime },
@@ -651,7 +672,7 @@ export function Composer({
 							)}
 							<ChevronDown
 								aria-hidden
-								className="size-3 shrink-0 low:hidden in-data-tight:hidden"
+								className="size-3 shrink-0 low:hidden in-data-[tight=both]:hidden"
 							/>
 						</button>
 					</Tooltip>

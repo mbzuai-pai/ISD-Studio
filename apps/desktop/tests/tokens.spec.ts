@@ -67,6 +67,8 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--warning": "#e8c547",
 		"--danger": "#f07a4f",
 		"--danger-wash": "#392926",
+		"--added": "#28412f",
+		"--removed": "#4c302a",
 		"--agent": "#9aa9ff",
 		"--agent-wash": "#23253a",
 		"--paper": "#ffffff",
@@ -122,6 +124,8 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--warning": "#855600",
 		"--danger": "#b0360f",
 		"--danger-wash": "#f7ebe7",
+		"--added": "#d7eddd",
+		"--removed": "#f6ded6",
 		"--agent": "#3d4bb8",
 		"--agent-wash": "#eef0fc",
 		"--paper": "#ffffff",
@@ -369,6 +373,12 @@ for (const theme of themes) {
 				"danger, icon and word",
 			);
 			add("--agent", [...grounds, ...washes, ...cards], 4.5, "agent tone");
+			add(
+				"--chalk",
+				["--added", "--removed"],
+				7,
+				"a line of code that comes or goes",
+			);
 			add(
 				"--on-action",
 				["--action", "--action-hover", "--action-press"],
@@ -748,6 +758,8 @@ test("each Tailwind colour points at the token it is named for", () => {
 		"warning",
 		"danger",
 		"danger-wash",
+		"added",
+		"removed",
 		...[1, 2, 3, 4, 5, 6].map((n) => `chart-${n}`),
 		...[0, 1, 2, 3, 4, 5, 6].map((n) => `heat-${n}`),
 		...[1, 2, 3, 4].flatMap((n) => [`div-neg-${n}`, `div-pos-${n}`]),

@@ -5,12 +5,10 @@ import type {
 	ActivityRowProps,
 	ComposerLine,
 	LimitsId,
-	limitsInForce,
 	MessageEdit,
 	Offered,
 	RefChipProps,
 	RequestAnswer,
-	RequestCardProps,
 } from "@/design-system/components";
 import type { Part as KnownPart } from "../returnedWords";
 import type { About } from "./about";
@@ -24,29 +22,30 @@ export type Words = {
 };
 /** What a request is about: a command that the runtime asks for, or a change that Studio asks about before its own tool makes it. */
 export type Ask = {
-	/** What it is, where it is no command. */
-	kind?: Exclude<About["kind"], "command">;
-	/** What stands in its field: the command, the paths, the tool. */
+	/** What it is named by in one line: the command, the paths, the tool. */
 	command: string;
+	/** Left out for a command that is to start in the project's folder. */
+	about?: About;
+	/** The runtime's own line for it, where its kind has no words of Studio's. */
+	says?: string;
 	reason: string;
-	change?: true;
-	/** The command that it is about runs, or has run: it asks for something more. */
-	runs?: "already";
-	/** A folder that is not the project's. */
-	where?: string;
 	/** How many of the `<secret>`s in the command the agent wrote itself, where the bridge knows it (`agent_signs`). */
 	own?: number;
 };
 export type Request = Ask & {
 	id: string;
-	/** The limits that the session had when it was asked: the card and its record name them. */
-	under: LimitsId;
+	/** The limits that the session had when it was asked: the card and its record name them. Left out where nobody told them. */
+	under?: LimitsId;
 	after?: "next" | "again";
 	/** What happened to an answer that was given before: the person's own denial, or an approval that could not answer. */
 	earlier?: string;
+	/** The answers that it takes. Left out, it takes them all. */
+	answers?: readonly RequestAnswer[];
 };
 export type Row = ActivityRowProps & {
 	id: string;
+	/** What the live line says before its text while it runs, where it is no command: "Changing", "Using" (`LiveLine`). */
+	doing?: string;
 	/** Nobody was asked, because that preset allowed it. */
 	preset?: string;
 	/** It is a command, and the session's limits held it or did not. */
@@ -78,10 +77,7 @@ export type Part =
 			kind: "record";
 			said: string;
 			saidAfter?: string;
-			of: Pick<
-				Request,
-				"kind" | "command" | "change" | "runs" | "under" | "own" | "where"
-			> & {
+			of: Pick<Request, "command" | "about" | "says" | "under" | "own"> & {
 				reason?: string;
 			};
 			became: "allowed" | "unknown" | "denied" | "cancelled" | "revoked";
@@ -112,7 +108,10 @@ export type Part =
 export type Approval = {
 	id: string;
 	command: string;
-	under: LimitsId;
+	/** As its request had them: they say what it covers. */
+	about?: About;
+	own?: number;
+	under?: LimitsId;
 	when: string;
 	since?: LimitsId;
 };
@@ -134,8 +133,8 @@ export type Turn = {
 	/** What it does now, while it runs; and the command, if it is one that runs. */
 	action?: string;
 	now?: Row;
-	/** The limits that it has. */
-	limits: LimitsId;
+	/** The limits that it has. Left out where nobody told them. */
+	limits?: LimitsId;
 	/** When the state began, for a turn that the person started; one that was there from the start has a clock that stands. */
 	since?: number;
 	clock?: string;
@@ -151,12 +150,12 @@ export type Turn = {
 	/** In seconds, once it has ended and where they are known: how long it worked, and how long it waited for the person. */
 	worked?: number;
 	waited?: number;
+	/** The addresses that it reached with an approval for the session: no record tells of these. */
+	reached?: readonly string[];
 	/** What the person did after it had ended. */
 	after?: Part[];
 };
 
-/** What a request is about, as its card and its record have it. */
-export type Asked = Pick<Request, "command" | "change" | "where" | "under">;
 /** The limits and the model of a turn. */
 export type Choice = { limits: LimitsId; model: string };
 
@@ -173,11 +172,8 @@ export interface AgentSession {
 		where: string;
 		models: readonly string[];
 	};
-	/** The first line of a request's card, and the facts under its command. */
-	describe: (asked: Asked) => {
-		title: string;
-		facts: RequestCardProps["facts"];
-	};
+	/** The project's folder. */
+	folder: string;
 
 	turns: readonly Turn[];
 	last: Turn | undefined;
@@ -206,8 +202,6 @@ export interface AgentSession {
 	limits: LimitsId;
 	noLimits: boolean;
 	model: string;
-	/** What these limits and the approvals say together, wherever it is told. */
-	inForce: ReturnType<typeof limitsInForce>;
 	/** What is chosen for the next turn, where that is something else. */
 	chosen: Partial<Choice>;
 	/** The name of the limits that are chosen for the next turn, where they are tighter and end what is allowed until then. */
@@ -234,6 +228,8 @@ export interface AgentSession {
 	sent: number;
 	/** The turns go to their end. */
 	toTheEnd: () => void;
+	/** Says it to whoever listens and does not look. */
+	say: (text: string) => void;
 	/** Nothing was said yet. */
 	first: boolean;
 
@@ -249,6 +245,8 @@ export interface AgentSession {
 	added: boolean;
 	peekOf: (chip: Chip) => RefChipProps["peek"];
 
+	/** The answer to a question, while the turn that asked ends: it goes out by itself. */
+	onItsWay: Words | null;
 	/** The message that waits for the turn to end. */
 	held: Words | null;
 	editHeld: () => void;

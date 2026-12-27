@@ -13,10 +13,12 @@ import {
 	actOf,
 	callsOf,
 	changesOf,
+	nameOfChange,
 	reasonOf,
 	signsAt,
 	subjectOf,
 } from "./about";
+import { shortIn } from "./card";
 import {
 	type Followed,
 	type FollowedRequest,
@@ -30,6 +32,7 @@ import {
 	ALSO_REVOKED,
 	ANSWERED,
 	ASKED_AT_ONCE,
+	answeredAs,
 	BLOCKED,
 	BREAKS_OFF,
 	BY_APPROVAL,
@@ -50,7 +53,6 @@ import {
 	REVOKED_BEFORE,
 	RUNTIME_STOPPED,
 	SERVICE_STOPPED,
-	TO_QUESTION,
 	UNASKED,
 	UNRECORDED,
 	WITHDRAWN,
@@ -68,8 +70,6 @@ export type Place = {
 
 /** A request that waits, with all that its card needs. */
 export type Waiting = Request & {
-	/** The runtime's own line for it. */
-	title: string;
 	about: About;
 	/** The answers that it takes, and no others. */
 	answers: readonly RequestAnswer[];
@@ -130,8 +130,6 @@ export function waitingOf(session: Followed, place: Place): Waiting[] {
 				...recordOf(one, session, place),
 				id: one.asked.approval_id,
 				reason: reasonOf(one.asked) ?? "",
-				title: one.asked.title,
-				about: aboutOf(one, turn),
 				answers: one.asked.options.flatMap(({ id }) => ANSWERS[id] ?? []),
 				...(last?.over?.source === "person" &&
 					last.asked.turn_id === one.asked.turn_id && {
@@ -169,23 +167,47 @@ const denialOf = ({ answered, over }: FollowedRequest) =>
 		? `You denied this at ${clock(answered.at)}${answered.message ? `: ${answered.message}` : ""}`
 		: undefined;
 
+/**
+ * How many of the signs of a hidden part in what its card shows the agent wrote itself. It is not known of what was looked up
+ * elsewhere, as the difference of a change is.
+ */
+function signsOf({ asked: { kind, detail } }: FollowedRequest) {
+	const signs = detail.agent_signs;
+	if (!signs) return undefined;
+	const within = (...path: string[]) =>
+		signs
+			.filter(({ at }) => path.every((key, i) => at[i] === key))
+			.reduce((n, { count }) => n + count, 0);
+	switch (kind) {
+		case "command":
+			return detail.command == null ? undefined : within("command");
+		case "permissions":
+			return within("permissions");
+		case "tool":
+			// What it gets stands in its call then, and nobody counted there.
+			return detail.arguments == null
+				? undefined
+				: within("tool") + within("server") + within("arguments");
+		case "mcp-elicitation":
+			return (detail.meta as { tool_params?: unknown } | null | undefined)
+				?.tool_params == null
+				? undefined
+				: within("tool") + within("server") + within("meta", "tool_params");
+		default:
+			return undefined;
+	}
+}
+
 /** What the record of a request says that it was about. */
 function recordOf(one: FollowedRequest, session: Followed, place: Place) {
 	const { asked } = one;
 	const turn = turnFor(one, session);
 	const about = aboutOf(one, turn);
-	const folder = about.kind === "command" ? about.folder : undefined;
 	return {
-		...(about.kind !== "command" && { kind: about.kind }),
+		about,
+		says: asked.title,
 		command: subjectOf(about, asked.title, short(place)),
-		...(isOwn(one) && { change: true as const }),
-		...(about.kind === "command" &&
-			about.how !== "start" && { runs: "already" as const }),
-		...(folder && folder !== place.folder && { where: folder }),
-		own:
-			asked.kind === "command" && asked.detail.command != null
-				? signsAt(asked.detail.agent_signs, "command")
-				: undefined,
+		own: signsOf(one),
 		reason: reasonOf(asked),
 		// One that belongs to no turn has the limits that the session has.
 		under: limitsIn(turn, session),
@@ -263,6 +285,16 @@ function turnOf(
 	if (rows.length > 0) parts.push(groupOf(rows));
 
 	const { worked, waited } = timesOf(turn, requests);
+	const reached = requests.flatMap((one) => {
+		const about = aboutOf(one, turn);
+		return one.answered?.source === "session-approval" &&
+			one.over &&
+			arrived(one.over) &&
+			about.kind === "command" &&
+			about.how === "connection"
+			? [about.host ?? about.command ?? one.asked.title]
+			: [];
+	});
 	const began = Math.max(
 		...(waits.length > 0
 			? [Math.min(...waits.map(({ at }) => Date.parse(at)))]
@@ -300,6 +332,7 @@ function turnOf(
 			worked,
 			waited,
 		}),
+		...(reached.length > 0 && { reached }),
 		...(after.length > 0 && { after: once(after) }),
 	};
 }
@@ -376,13 +409,12 @@ function becauseOf(turn: FollowedTurn, { requests, returned }: Followed) {
 	}
 }
 
-/** The limits that a turn has, or the session where it is about no turn. Where they are not known it is not said that there are any. */
+/** The limits that a turn has, or the session where it is about no turn. Nothing where they are not known: that is not "No limits". */
 const limitsIn = (
 	turn: FollowedTurn | undefined,
 	{ applied }: Followed,
-): LimitsId =>
-	LIMITS.find(({ id }) => id === (turn?.runs.preset ?? applied.preset))?.id ??
-	"full";
+): LimitsId | undefined =>
+	LIMITS.find(({ id }) => id === (turn?.runs.preset ?? applied.preset))?.id;
 
 /** The record of an answer, or of the end of a request without one. None while it waits, or where an approval for the session answered. */
 function answerOf(
@@ -420,10 +452,7 @@ function answerOf(
 				answered.source === "session-approval"
 					? BY_APPROVAL
 					: answer
-						? (
-								(of.kind === "question" && TO_QUESTION[answer]) ||
-									ANSWERED[answer]
-							)
+						? answeredAs(answer, of.about.kind)
 						: `You answered “${optionOf(one)}”`
 			} · ${clock(answered.at)}`,
 			of,
@@ -433,7 +462,7 @@ function answerOf(
 				lost && !denied
 					? maybeGiven(
 							over.reason === "service-restarted" ? "service" : "unknown",
-							of,
+							of.about,
 						)
 					: undefined,
 			note: revoked
@@ -597,7 +626,7 @@ function rowOf(
 		by,
 	}: {
 		turn: FollowedTurn;
-		limits: LimitsId;
+		limits: LimitsId | undefined;
 		place: Place;
 		requests: readonly FollowedRequest[];
 		/** The request that let it happen (`giverOf`). */
@@ -634,7 +663,8 @@ function rowOf(
 		...(!by &&
 			!unclear &&
 			state !== "denied" &&
-			!wider && { preset: limitsOf(limits).label }),
+			!wider &&
+			limits && { preset: limitsOf(limits).label }),
 	};
 	const began = (answer ? answer.at : by?.over?.at) ?? item.at;
 	const notes = (...some: (string | false | undefined)[]) =>
@@ -687,6 +717,7 @@ function rowOf(
 			const files = state === "done" ? didOf(changes, place) : [];
 			return {
 				...row,
+				doing: "Changing",
 				text: filesOf(changes, place),
 				mono: true,
 				files: files.length > 0 ? files : undefined,
@@ -704,8 +735,9 @@ function rowOf(
 			const query = item.start?.query;
 			return {
 				...row,
+				doing: query ? "Searching for" : "Using",
 				text: query
-					? `Searched for “${query}”`
+					? `${state === "running" ? "" : "Searched for "}“${query}”`
 					: told?.server
 						? `${told.server}: ${told.tool}`
 						: (told?.tool ?? "A tool"),
@@ -764,7 +796,7 @@ function stateIn(
 
 const didOf = (changes: readonly FileChange[], place: Place) =>
 	changesOf(changes).map(({ path, kind, to }) => ({
-		path: short(place)(to ?? path),
+		path: nameOfChange({ path: to ?? path }, short(place)),
 		did: to
 			? ("Moved" as const)
 			: kind === "add"
@@ -774,12 +806,12 @@ const didOf = (changes: readonly FileChange[], place: Place) =>
 					: ("Changed" as const),
 	}));
 
+/** Of a change whose files nobody named. */
+const FILES = "Files";
 const filesOf = (changes: readonly FileChange[], place: Place) =>
 	changesOf(changes)
-		.map(({ path, to }) =>
-			to ? `${short(place)(path)} → ${short(place)(to)}` : short(place)(path),
-		)
-		.join("\n") || "Files";
+		.map((one) => nameOfChange(one, short(place)))
+		.join("\n") || FILES;
 
 /** What a tool gave back, as text: a text by itself, the texts of an MCP result, or else all of it. */
 function textOf(value: unknown): string {
@@ -800,52 +832,68 @@ function textOf(value: unknown): string {
 }
 
 /** "Ran 2 commands; changed 1 file", and "Stopped 1 command after 12 s" where that is all there is. What went wrong is counted beside it. */
+export function labelOf(rows: readonly Row[]) {
+	const several = (n: number, one: string) =>
+		`${n} ${one}${n === 1 ? "" : "s"}`;
+	const commands = rows.filter(({ ran }) => ran !== undefined);
+	const others = rows.filter(({ ran }) => ran === undefined);
+	const files = others.filter(({ mono }) => mono);
+	const tools = others.filter(({ mono }) => !mono);
+	const count = (
+		of: readonly Row[],
+		n: (rows: readonly Row[]) => string,
+		says: readonly [string, readonly Row["state"][], string?][],
+	) => {
+		const some = says.flatMap(([what, states, more = ""]) => {
+			const those = of.filter(({ state }) => states.includes(state));
+			return those.length > 0 ? [`${what} ${n(those)}${more}`] : [];
+		});
+		// What was only asked for is told where nothing else was done of its kind.
+		const denied = of.filter(({ state }) => state === "denied");
+		return some.length > 0 || denied.length === 0
+			? some
+			: [`asked for ${n(denied)}`];
+	};
+	const label = [
+		...count(commands, (these) => several(these.length, "command"), [
+			["running", ["running"]],
+			["stopped", ["stopped"]],
+			["left", ["left"], " running"],
+			["lost track of", ["lost"]],
+			["ran", ["done", "failed"]],
+		]),
+		// One change can be to many files, and two to the same one.
+		...count(
+			files,
+			(these) => {
+				const names = new Set(these.flatMap(({ text }) => text.split("\n")));
+				return names.has(FILES) ? "files" : several(names.size, "file");
+			},
+			[
+				["changing", ["running"]],
+				["stopped changing", ["stopped"]],
+				["may have changed", ["lost"]],
+				["changed", ["done"]],
+				["tried to change", ["failed"]],
+			],
+		),
+		...count(tools, (these) => several(these.length, "tool"), [
+			["using", ["running"]],
+			["stopped", ["stopped"]],
+			["lost track of", ["lost"]],
+			["used", ["done", "failed"]],
+		]),
+	].join("; ");
+	return `${label.charAt(0).toUpperCase()}${label.slice(1)}`;
+}
+
 function groupOf(rows: Row[]): Part {
-	const kinds = [
-		{
-			of: (row: Row) => row.ran !== undefined,
-			one: "command",
-			did: "ran",
-			does: "running",
-		},
-		{
-			of: (row: Row) => row.ran === undefined && !!row.mono,
-			one: "file change",
-			did: "made",
-			does: "making",
-		},
-		{
-			of: (row: Row) => row.ran === undefined && !row.mono,
-			one: "tool",
-			did: "used",
-			does: "using",
-		},
-	];
-	const all = kinds.flatMap(({ of, one, did, does }) => {
-		const count = (state: Row["state"], what: string, more = "") => {
-			const n = rows.filter(
-				(row) =>
-					of(row) &&
-					(row.state === state || (state === "done" && row.state === "failed")),
-			).length;
-			return n > 0 ? [`${what} ${n} ${one}${n === 1 ? "" : "s"}${more}`] : [];
-		};
-		const some = [
-			...count("running", does),
-			...count("stopped", "stopped"),
-			...count("left", "left", " running"),
-			...count("lost", "lost track of"),
-			...count("done", did),
-		];
-		return some.length > 0 ? some : count("denied", "asked for");
-	});
-	const label = all.join("; ");
 	const time = rows.length === 1 ? rows[0].time : undefined;
 	const after = rows[0].state === "stopped" && time;
 	return {
 		id: `group-${rows[0].id}`,
 		kind: "group",
-		label: `${label.charAt(0).toUpperCase()}${label.slice(1)}${after ? ` after ${time}` : ""}`,
+		label: `${labelOf(rows)}${after ? ` after ${time}` : ""}`,
 		time: after ? undefined : time,
 		rows,
 	};
@@ -872,9 +920,14 @@ function noteOf(
 	}
 	if (item.kind !== "notice") return [];
 	const { code, message, session_approval_id, approval_id } = item.data;
+	const limits = limitsIn(turn, session);
 	switch (code) {
 		case "approval-suspended":
-			return note(approvalsEnded(limitsOf(limitsIn(turn, session)).label).line);
+			return note(
+				approvalsEnded(
+					limits ? limitsOf(limits).label : "limits that Studio does not know",
+				).line,
+			);
 		case "approval-revoked": {
 			// One that a refusal ended is told at that answer.
 			if (approval_id) return [];
@@ -889,13 +942,13 @@ function noteOf(
 						{
 							id: item.id,
 							kind: "record",
-							said: "You took back your approval of",
+							said: "You revoked your approval of",
 							saidAfter: `· ${clock(item.at)}`,
 							of: recordOf(from, session, place),
 							became: "revoked",
 						},
 					]
-				: note(`You took back an approval for the session · ${clock(item.at)}`);
+				: note(`You revoked an approval for the session · ${clock(item.at)}`);
 		}
 		// It is for the settings.
 		case "runtime-config":
@@ -948,9 +1001,4 @@ export const clock = (at: string) =>
 	});
 
 /** A path from the project's folder on, where it lies in it. */
-const short =
-	({ folder }: Place) =>
-	(path: string) =>
-		path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`)
-			? path.slice(folder.length + 1)
-			: path;
+const short = ({ folder }: Place) => shortIn(folder);

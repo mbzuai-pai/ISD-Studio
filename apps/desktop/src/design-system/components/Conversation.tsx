@@ -593,8 +593,9 @@ export function Conversation({
 				</div>
 				{away && (
 					// In a panel that scrolls as one it stays at the foot of what is in view.
+					// It stands at the right end: at the left of the last line is what the agent does now.
 					<div className="pointer-events-none sticky bottom-0 z-1 h-0">
-						<div className="absolute inset-x-0 bottom-2 flex justify-center">
+						<div className="absolute inset-x-0 bottom-2 flex justify-end px-[max(16px,calc((100%-720px)/2))]">
 							<button
 								ref={latestButton}
 								type="button"

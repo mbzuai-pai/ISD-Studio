@@ -16,9 +16,9 @@ import { Switch } from "./Switch";
 
 export type SessionApproval = {
 	id: string;
-	/** The exact command, as the card had it. */
+	/** The exact command, as the card had it; or the files, the address, the tool. */
 	command: string;
-	/** What it covers, in the card's words, with the folder: "Exactly this command, started in the project folder, …". */
+	/** What it covers, in the card's words: "Exactly this command, started in the project folder, …", "This tool, with any input, …". */
 	covers: string;
 	/** When it was given: "14:02". */
 	when: string;
@@ -33,6 +33,10 @@ export type SessionApproval = {
 export type PermissionListProps = {
 	/** The limits the session has now: their label, the strings that say all of it, and the label of those that are chosen for the next turn. */
 	limits: { label: string; says: readonly string[]; next?: string };
+	/** What the person has allowed for every command until the turn that runs is over, a line for each: "Use the network". */
+	untilTurnEnds?: readonly string[];
+	/** What the agent may do until the session closes, by an answer to something else: no button takes that back. */
+	untilClosed?: readonly string[];
 	approved: readonly SessionApproval[];
 	/** What the agent can reach in the workspace: the view's switch and Studio's tools. */
 	workspace: readonly {
@@ -50,6 +54,8 @@ const head = "text-sm font-medium";
 /** The list itself, under a heading that takes focus. */
 export function PermissionList({
 	limits,
+	untilTurnEnds = [],
+	untilClosed = [],
 	approved,
 	workspace,
 	headingId,
@@ -74,7 +80,7 @@ export function PermissionList({
 				Permissions of this session
 			</h2>
 			<div className="mt-2.5">
-				<h3 className={head}>Without asking: {limits.label}</h3>
+				<h3 className={head}>Limits: {limits.label}</h3>
 				{limits.says.map((text) => (
 					<p key={text} className="mt-1 text-quiet">
 						{text}
@@ -87,12 +93,39 @@ export function PermissionList({
 					</p>
 				)}
 			</div>
+			{untilTurnEnds.length > 0 && (
+				<div className={part} data-slot="until-turn-ends">
+					<h3 className={head}>Until this turn ends</h3>
+					<div className="mt-1.5">
+						<CommandAgain name="Permissions" lines={6}>
+							<AgentCommand>{untilTurnEnds.join("\n")}</AgentCommand>
+						</CommandAgain>
+					</div>
+					<p className="mt-1 text-quiet">
+						Every command can do this without asking. To end it now, stop the
+						turn.
+					</p>
+				</div>
+			)}
 			<div className={part}>
 				<h3 className={head}>Exceptions of this session</h3>
+				{untilClosed.length > 0 && (
+					<div data-slot="until-closed" className="mt-1.5 mb-3">
+						<CommandAgain name="Permissions" lines={6}>
+							<AgentCommand>{untilClosed.join("\n")}</AgentCommand>
+						</CommandAgain>
+						<p className="mt-1 text-quiet">
+							You allowed this with a change to a file. It cannot be taken back
+							alone: it ends when the session closes.
+						</p>
+					</div>
+				)}
 				{approved.length === 0 ? (
-					<p className="mt-1 text-quiet">
-						Nothing. What you allow for this session is listed here.
-					</p>
+					untilClosed.length === 0 && (
+						<p className="mt-1 text-quiet">
+							Nothing. What you allow for this session is listed here.
+						</p>
+					)
 				) : (
 					<ul ref={list} className="mt-1.5 grid gap-3">
 						{approved.map((one, at) => (
@@ -155,7 +188,7 @@ export function PermissionList({
 			</div>
 			<p className={cn(part, "text-quiet")}>
 				An allowed command can do more than it says. Read it before you allow
-				it.
+				it. Revoking does not undo what was done.
 			</p>
 		</section>
 	);

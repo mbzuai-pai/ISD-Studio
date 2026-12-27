@@ -161,6 +161,8 @@
 	--color-warning: var(--warning);
 	--color-danger: var(--danger);
 	--color-danger-wash: var(--danger-wash);
+	--color-added: var(--added);
+	--color-removed: var(--removed);
 }
 
 @layer base {

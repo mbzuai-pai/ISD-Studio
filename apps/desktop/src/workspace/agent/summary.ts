@@ -1,19 +1,36 @@
 import { type TurnRecord, turnLines } from "@/design-system/components";
-import type { Part, Row, Turn } from "./session";
+import {
+	type Asker,
+	foldersOpened,
+	grantedIn,
+	reachedIn,
+	typedTimes,
+	unknownTimes,
+} from "./card";
+import type { Request, Row, Turn } from "./session";
 
 /** More files than this are counted and not named: Review has them all. */
 const NAMED = 5;
 
-const whatOf = ({ kind, change, runs }: Of) =>
-	change || kind === "files"
-		? "change"
-		: kind || runs === "already"
-			? "request"
-			: "command";
-type Of = Extract<Part, { kind: "record" }>["of"];
+const whatOf = ({ about }: Pick<Request, "about">) => {
+	switch (about?.kind) {
+		case undefined:
+			return "command";
+		case "command":
+			// Any other is about one that runs, or has run: it asks for something more.
+			return about.how === "start" ? "command" : "request";
+		case "files":
+		case "workspace":
+			return "change";
+		case "question":
+			return "question";
+		default:
+			return "request";
+	}
+};
 
 /** The turn's own record, whatever ended it: what the summary says is counted from the rows and records that stand above it. */
-export function summaryOf(turn: Turn, to: string) {
+export function summaryOf(turn: Turn, to: string, by: Pick<Asker, "folder">) {
 	const rows = turn.parts.flatMap((part) =>
 		part.kind === "group" ? part.rows : [],
 	);
@@ -63,6 +80,20 @@ export function summaryOf(turn: Turn, to: string) {
 			...files.slice(0, NAMED).map(([name, did]) => ({ name, did })),
 		],
 		more: Math.max(0, files.length - NAMED),
+		granted: grantedIn(turn, by).map((one) =>
+			one.replace(/^[A-Z]/, (first) => first.toLowerCase()),
+		),
+		opened: foldersOpened([turn], by),
+		reached: reachedIn(turn),
+		typed: typedTimes(turn),
+		unknown: unknownTimes(turn),
+		tools: [
+			...new Set(
+				rows.flatMap(({ doing, mayWrite, state, text }) =>
+					doing === "Using" && mayWrite && state !== "running" ? [text] : [],
+				),
+			),
+		],
 		mayWrite: rows.some(({ mayWrite }) => mayWrite),
 		reportedOnly: turn.reportedOnly,
 		// The view comes last: it has no name of its own.

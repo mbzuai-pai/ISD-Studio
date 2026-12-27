@@ -1,0 +1,929 @@
+// The words of a request on its card, by what is asked (docs/design/workspace-interaction.md, section 4), and the same on its record.
+// Each kind says what allowing it does. What Studio does not know of a request it says, or it leaves the line out.
+import {
+	type Exceptions,
+	firstLine,
+	inOneParagraph,
+	type LimitsId,
+	type RequestAnswer,
+	type RequestCardProps,
+	signsOfRequest,
+} from "@/design-system/components";
+import { type About, asName, type Changed, nameOfChange } from "./about";
+import { linesOf, textOf } from "./plain";
+import type { Approval, Request, Turn } from "./session";
+import {
+	FOR_THIS_CHANGE,
+	forThisSession,
+	limitsOf,
+	NOT_WITH_A_KEY,
+	ONCE_WITHOUT_LIMITS,
+	ONLY_ONCE,
+} from "./words";
+
+/** What a card and a record say of a request, beside who asks and when. */
+type Words = Pick<
+	RequestCardProps,
+	| "title"
+	| "subject"
+	| "subjectName"
+	| "headed"
+	| "changes"
+	| "facts"
+	| "agentSigns"
+	| "prose"
+	| "labels"
+	| "does"
+	| "holds"
+	| "without"
+> & {
+	/** All that is asked for in one line, for its record, where the first line of it would leave something out. */
+	inLine?: string;
+	/** Under the answers at rest, where the session is no answer. */
+	rest?: RequestCardProps["scope"];
+	/**
+	 * What an approval for the session covers, and whether that is each time without limits. `where` is said where the card does not
+	 * stand beside it.
+	 */
+	covers?: Parameters<typeof forThisSession>[0] & {
+		where?: string;
+		/** "What it asks for", which the card has in a line of its own. */
+		asks?: string;
+	};
+};
+export type Asked = Pick<
+	Request,
+	"command" | "about" | "own" | "under" | "says" | "answers"
+>;
+export type Asker = {
+	/** "Agent 1", and what runs it: "Codex". */
+	name: string;
+	runtime: { name: string };
+	/** The project's folder. */
+	folder: string;
+};
+
+/** What is asked for where nothing more is said of it: that a command may start in the project's folder. */
+export const aboutIn = ({ about, command }: Pick<Asked, "about" | "command">) =>
+	about ?? ({ kind: "command", how: "start", command } satisfies About);
+
+/** Left out where nobody told the window which limits there are: then they have no name here, and are not said to be none. */
+type Under = LimitsId | undefined;
+const quoted = (under: LimitsId) => `“${limitsOf(under).label}”`;
+const limitsNow = (under: Under) =>
+	`this session's limits${under ? ` (${quoted(under)})` : ""}`;
+const count = (n: number, one: string, more: string) =>
+	n === 1 ? one : `${n} ${more}`;
+/** What a runtime asks though there are no limits that would make it ask. */
+const ASKS_ANYWAY = {
+	name: "Limits",
+	value: "none, under “No limits”. The runtime asks all the same.",
+};
+const WHICH_COMMAND =
+	"a command that is running now. Studio was not told which.";
+/** In the place of what is asked for, where nobody said it. It is no code, and the runtime's title is not passed off as any. */
+const notTold = (what: string) => ({
+	subject: `The runtime did not say ${what}.`,
+	prose: true,
+});
+
+export function wordsOf(request: Asked, by: Asker): Words {
+	const about = aboutIn(request);
+	const asks = `${by.name} (${by.runtime.name}) asks`;
+	const { command, own, under } = request;
+	const signs = { subject: own };
+	const short = shortIn(by.folder);
+	switch (about.kind) {
+		case "command":
+			return commandWords(about, request, by, asks);
+		case "files":
+			return filesOf(about, under, by, asks, own);
+		case "permissions": {
+			const all = widestFirst(permissionsIn(about.asked, short, about.folder));
+			const writes = all.some((one) => one.startsWith(WRITE));
+			return {
+				title: `${asks} for wider limits`,
+				subject: all.join("\n") || request.says,
+				inLine: all.length > 1 ? all.join(" · ") : undefined,
+				subjectName: "Permissions",
+				agentSigns: signs,
+				facts: [
+					{
+						name: "Needs",
+						lead: "all of this, for every command until this turn ends.",
+						value: writes
+							? "Writing includes changing and deleting what is there."
+							: "",
+					},
+				],
+				labels: { once: "Allow for this turn" },
+				does: {
+					once: "Every command can do all of this without asking, until this turn ends.",
+				},
+				holds: { once: "every command" },
+				without: {
+					session: "Only for this turn: it cannot be allowed for longer",
+				},
+				rest: [
+					"You cannot allow a part of it alone. Deny it and say what you would allow: the agent can then ask for that.",
+				],
+			};
+		}
+		case "tool": {
+			const input = linesOf(about.input);
+			const told = about.input !== undefined && about.input !== null;
+			return {
+				title: `${asks} to use a tool`,
+				subject: [inOneParagraph(command), input].filter(Boolean).join("\n"),
+				subjectName: "Tool",
+				headed: true,
+				agentSigns: signs,
+				facts: [
+					...(about.tool
+						? []
+						: [
+								{
+									name: "Which",
+									lead: "not known.",
+									value: about.says
+										? `The question was: ${about.says}`
+										: "The runtime did not say which tool.",
+								},
+							]),
+					...(told
+						? []
+						: [
+								{
+									name: "Input",
+									lead: "not known.",
+									value: "The runtime did not say what this tool gets.",
+								},
+							]),
+					{
+						name: "Limits",
+						value: `${under === "full" ? "none, under “No limits”" : "they hold commands, not tools"}. Studio cannot tell in advance what this tool does.`,
+					},
+				],
+				does: {
+					once: `Uses this tool once${input ? ", with this input" : told ? ", with no input" : ""}.`,
+				},
+				holds: {
+					once: input
+						? "with this input"
+						: told
+							? "with no input"
+							: "input not known",
+					session: "with any input",
+				},
+				covers: { what: "this tool, with any input" },
+			};
+		}
+		case "question":
+			return {
+				title: `${asks} a question`,
+				subject: about.asks.join("\n\n") || request.says,
+				subjectName: "Question",
+				prose: true,
+				facts: [
+					{
+						name: "To answer",
+						value:
+							"write in the message box. Sending it ends this turn, and the agent goes on with your answer.",
+					},
+					...(about.secret
+						? [
+								{
+									name: "Secret",
+									value:
+										"it asks for something that nobody else should know. What you write in the message box stays in this session's record.",
+								},
+							]
+						: []),
+				],
+				// A yes answers nothing, and the runtime would take it for an answer.
+				without: { once: null, session: null, deny: null },
+				...(request.answers?.includes("deny")
+					? undefined
+					: {
+							labels: { stop: "Stop the turn" },
+							does: {
+								stop: "Stops the agent without an answer. You can still write one afterwards.",
+							},
+						}),
+				rest: [
+					"What the agent did so far stays, also when your answer ends the turn.",
+				],
+			};
+		case "workspace":
+			return {
+				title: `Studio asks before ${by.name} ${about.before ?? "changes something of yours"}`,
+				subject: command,
+				subjectName: "Change",
+				agentSigns: signs,
+				facts: [
+					...about.facts.map((one) => ({
+						mono: one.value.includes("\n"),
+						...one,
+					})),
+					...(about.before
+						? []
+						: [
+								{
+									name: "Rule",
+									value:
+										"Studio's own tools ask before they replace or remove your work, under any limits.",
+								},
+							]),
+				],
+				without: {
+					session: about.before
+						? "Replacing a version can only be allowed once"
+						: "This can only be allowed once",
+				},
+				rest: FOR_THIS_CHANGE,
+			};
+		default:
+			return {
+				title: `${asks} for something that Studio does not know`,
+				subject: [request.says ?? command, textOf(told(about.says))]
+					.filter(Boolean)
+					.join("\n"),
+				subjectName: "Request",
+				headed: true,
+				facts: [UNKNOWN],
+				labels: { once: "Allow" },
+				does: { once: "Allows it. Studio cannot say what that does." },
+				holds: { once: "effect not known" },
+				rest: [
+					"If you deny it, the agent goes on without it. You can say why, or what to do instead.",
+				],
+			};
+	}
+}
+const UNKNOWN = {
+	name: "Effect",
+	lead: "not known.",
+	value: "Studio cannot say what allowing this does.",
+};
+
+function commandWords(
+	about: Extract<About, { kind: "command" }>,
+	request: Asked,
+	by: Asker,
+	asks: string,
+): Words {
+	const { command, own, under } = request;
+	const signs = { subject: own };
+	const short = shortIn(by.folder);
+	const { how, within, host, said, environment, protocol } = about;
+	/** One that nobody named is not shown as if its title were the command. */
+	const known = !request.about || about.command !== undefined;
+	const it = known
+		? { subject: command, agentSigns: signs }
+		: notTold(how === "sub-command" ? "which part" : "which command");
+	/** What it asks for beside that it may run: nothing of it may be allowed unseen. */
+	const wants = widestFirst(permissionsIn(about.wants, short, about.folder))
+		.map((one) => one.replace(/^[A-Z]/, (first) => first.toLowerCase()))
+		.join("; ");
+	const besides = [
+		...(wants ? [{ name: "Also", value: `asks for this: ${wants}.` }] : []),
+		// It is what a connection is for, and what the limits kept a command from that asks again.
+		...(host && how !== "connection" && (how !== "rerun" || under === "full")
+			? [{ name: "Reaches", value: host }]
+			: []),
+		...(protocol ? [{ name: "Over", value: protocol }] : []),
+	];
+	const unknown = known ? [] : [UNKNOWN];
+	const folder = about.folder ?? (request.about ? undefined : by.folder);
+	const inside =
+		folder === undefined || short(folder) === folder
+			? folder
+			: short(folder)
+				? `${short(folder)}, in the project folder`
+				: "the project folder";
+	const runsIn = [
+		...(folder === undefined || inside === undefined
+			? []
+			: [
+					{
+						name: "Runs in",
+						value: inside,
+						full: inside === folder ? undefined : folder,
+					},
+				]),
+		...(environment ? [{ name: "Runs on", value: environment }] : []),
+	];
+	const placed = [
+		inside && `started in ${inside}`,
+		environment && `on ${environment}`,
+	]
+		.filter(Boolean)
+		.join(" ");
+	const withWants = wants && " with what it asks for";
+	const free = (what: string) => ({
+		what: `exactly this ${what}${withWants}`,
+		asks: wants,
+		where: placed || undefined,
+		free: true,
+	});
+	/** The one thing to know of it comes first, and stands out. */
+	const beyond = (what: string, kept = "") =>
+		under === "full"
+			? ASKS_ANYWAY
+			: {
+					name: "Needs",
+					lead: `no limits for this ${what}.`,
+					value: `It can then change any file and use the network.${kept}`,
+				};
+	/** On the answers themselves: "without limits". */
+	const holds = (what: string) => ({
+		once: under === "full" ? undefined : "without limits",
+		session:
+			under === "full" ? `exactly this ${what}` : "each time without limits",
+	});
+	switch (how) {
+		case "start":
+			return {
+				title: `${asks} to run a command`,
+				...it,
+				facts: [beyond("one command"), ...unknown, ...besides, ...runsIn],
+				does: under === "full" ? undefined : { once: ONCE_WITHOUT_LIMITS },
+				holds: holds("command"),
+				covers: free("command"),
+				rest: NOT_WITH_A_KEY,
+			};
+		case "rerun":
+			return {
+				title: `${asks} to run a command again`,
+				...it,
+				facts: [
+					beyond(
+						"one command",
+						host
+							? ` This session's limits kept it from ${host}.`
+							: " This session's limits stopped it the first time.",
+					),
+					...unknown,
+					...besides,
+					...runsIn,
+				],
+				does: {
+					once: "Runs this once more, without limits: it can change any file and use the network.",
+				},
+				holds: holds("command"),
+				covers: free("command"),
+				rest: NOT_WITH_A_KEY,
+			};
+		case "sub-command":
+			return {
+				title: `${asks} to run a part of a command`,
+				...it,
+				inLine: within && `${it.subject} · part of ${within}`,
+				facts: [
+					...(within ? [{ name: "Part of", value: within, mono: true }] : []),
+					beyond("part"),
+					...unknown,
+					...besides,
+					...runsIn,
+				],
+				does: {
+					once: ONCE_WITHOUT_LIMITS,
+					deny: "This part does not run. The command goes on without it, or fails.",
+				},
+				holds: holds("part"),
+				covers: free("part"),
+				rest: NOT_WITH_A_KEY,
+			};
+		case "input": {
+			const typed = known ? typedIn(command) : undefined;
+			const keys = !known
+				? notTold("what it would type")
+				: typed
+					? asKeys(typed)
+					: { subject: command };
+			return {
+				title: `${asks} to type into a running command`,
+				...keys,
+				inLine: within && `${keys.subject} · into ${within}`,
+				subjectName: "Input",
+				agentSigns: signs,
+				facts: [
+					...(typed?.text ? [{ name: "Then", value: endsOf(typed) }] : []),
+					within
+						? { name: "Into", value: within, mono: true }
+						: { name: "Into", value: WHICH_COMMAND },
+					...(said
+						? [
+								{
+									name: "It printed",
+									value: said,
+									mono: true,
+									printed: true,
+								},
+							]
+						: []),
+					// Why anyone is asked at all: Codex does not ask about input to a command that the limits hold.
+					{
+						name: "Access",
+						lead:
+							under === "full"
+								? "no limits, under “No limits”."
+								: "beyond this session's limits.",
+						value:
+							"The command that gets this may change any file and use the network.",
+					},
+					...besides,
+					...runsIn,
+				],
+				does: {
+					once: "Types this, once. What happens next depends on that command.",
+				},
+				without: { session: "Typing can only be allowed once" },
+				rest: [
+					"What happens next depends on the command that gets it. To type something else, deny this and say what.",
+				],
+			};
+		}
+		case "connection":
+			return {
+				title: `${asks} to reach an address`,
+				...(host ? { subject: host } : notTold("which address")),
+				subjectName: "Address",
+				facts: [
+					...(host ? [] : [UNKNOWN]),
+					...besides,
+					about.command
+						? { name: "For", value: about.command, mono: true }
+						: { name: "For", value: WHICH_COMMAND },
+					{
+						name: "Blocked by",
+						value:
+							under === "full"
+								? "perhaps your own Codex settings: under “No limits” Studio keeps no command off the network."
+								: `${limitsNow(under)}, which keep commands off the network.`,
+					},
+					...runsIn,
+				],
+				does: {
+					once: "Allows this connection only. The next one to this address asks again.",
+				},
+				holds: {
+					once: "this connection",
+					session: about.command ? "from this command" : "from any command",
+				},
+				covers: {
+					what: `this address, from ${about.command ? "exactly this" : "any"} command${withWants}`,
+					asks: wants,
+					// In the list the address stands alone.
+					where:
+						[
+							about.command && `“${firstLine(about.command)}”`,
+							placed,
+							protocol && `over ${protocol}`,
+						]
+							.filter(Boolean)
+							.join(", ") || undefined,
+				},
+			};
+		default:
+			return {
+				title: `${asks} about a command`,
+				...it,
+				facts: [UNKNOWN, ...besides, ...runsIn],
+				does: { once: "Allows it once. Studio cannot say what that does." },
+			};
+	}
+}
+
+type Typed = {
+	/** What stands before the last presses of Return; nothing where these are all. */
+	text: string;
+	returns: number;
+};
+/**
+ * What the keys are that a runtime wants to type, from its own line for it: "write_stdin --session-id 1 'y⏎'". Nothing where that line
+ * reads otherwise: then it is shown as it is.
+ */
+export function typedIn(command: string): Typed | undefined {
+	const [, word] =
+		/^write_stdin(?: --session-id \S+)? ([\s\S]+)$/.exec(command) ?? [];
+	if (word === undefined) return;
+	// One word as a shell has it, in single quotes or in none. A quote in it breaks it in pieces, `'"'"'`, that are put together again.
+	const parts = /^'[\s\S]*'$/.test(word)
+		? word.slice(1, -1).split(`'"'"'`)
+		: /^[\w@%+=:,./-]+$/.test(word)
+			? [word]
+			: undefined;
+	if (!parts || parts.some((one) => one.includes("'"))) return;
+	// A terminal takes each of the two signs that end a line for a press of Return.
+	const keys = parts.join("'").replace(/\r/g, "\n");
+	if (keys === "") return;
+	const text = keys.replace(/\n+$/, "");
+	return { text, returns: keys.length - text.length };
+}
+const presses = (n: number) =>
+	n === 1 ? "" : n === 2 ? " twice" : ` ${n} times`;
+const endsOf = ({ returns }: Typed) =>
+	returns === 0 ? "does not press Return" : `presses Return${presses(returns)}`;
+/** The keys as words where they are Return alone: "Return" in the face of code would be the word. */
+const asKeys = ({ text, returns }: Typed) =>
+	text === ""
+		? {
+				subject: `Presses Return${presses(returns)}, and types nothing.`,
+				prose: true,
+			}
+		: // Spaces alone would be nothing to see.
+			{ subject: text.trim() === "" ? JSON.stringify(text) : text };
+
+/** What a session's approval lets happen, as its list says it. */
+export function approvedAs(
+	one: Pick<Approval, "command" | "about" | "under" | "own"> & {
+		ended?: boolean;
+		mark?: string;
+	},
+	by: Asker,
+) {
+	const { subject, covers } = wordsOf(one, by);
+	const { what = "this", asks, where, free } = covers ?? {};
+	const all = [
+		asks ? `${what} (${asks})` : what,
+		where,
+		!one.ended && free && UNLIMITED_EACH_TIME,
+	]
+		.filter(Boolean)
+		.join(", ");
+	return {
+		// Of a tool its name alone: the input was that of one use, and the approval holds with any.
+		command:
+			one.about?.kind === "tool" ? one.command : (subject ?? one.command),
+		covers: one.ended
+			? `It covered ${all}.`
+			: // One that the next turn ends says so itself.
+				`${all.replace(/^./, (first) => first.toUpperCase())}${one.mark ? "" : ", until you close the session or quit Studio"}.`,
+	};
+}
+const UNLIMITED_EACH_TIME = "each time without this session's limits";
+
+/** The requests that the person allowed in a turn, of one kind. */
+const allowedIn = <Kind extends About["kind"]>(turn: Turn, kind: Kind) =>
+	turn.parts.flatMap((part) => {
+		if (part.kind !== "record" || part.became !== "allowed") return [];
+		const about = aboutIn(part.of);
+		return about.kind === kind
+			? [{ ...part.of, about: about as Extract<About, { kind: Kind }> }]
+			: [];
+	});
+
+/** The widest first: a list that is cut must not hide it. What the window does not know can be anything. */
+const widthOf = (one: string) =>
+	isOfNetwork(one)
+		? 0
+		: one.startsWith(WRITE)
+			? 2
+			: one.startsWith(READ)
+				? 3
+				: 1;
+const widestFirst = (all: readonly string[]) =>
+	[...all].sort((a, b) => widthOf(a) - widthOf(b) || a.length - b.length);
+/** What the person let every command of a turn do beyond the session's limits: "Use the network", "Write in /data/shared". */
+export const grantedIn = (turn: Turn, by: Pick<Asker, "folder">) =>
+	widestFirst([
+		...new Set(
+			allowedIn(turn, "permissions").flatMap(({ about, says, command }) => {
+				const all = permissionsIn(
+					about.asked,
+					shortIn(by.folder),
+					about.folder,
+				);
+				return all.length > 0 ? all : [says ?? command];
+			}),
+		),
+	]);
+
+/** The folders that a change was allowed to open for writing from then on. */
+export const foldersOpened = (
+	turns: readonly Turn[],
+	by: Pick<Asker, "folder">,
+) => [
+	...new Set(
+		turns.flatMap((turn) =>
+			allowedIn(turn, "files").flatMap(({ about }) =>
+				about.folder ? [placeOf(about.folder, shortIn(by.folder))] : [],
+			),
+		),
+	),
+];
+/** The same as Permissions lists it. */
+export const openedIn = (turns: readonly Turn[], by: Pick<Asker, "folder">) =>
+	foldersOpened(turns, by).map((folder) => `${WRITE}${folder}`);
+
+/** The addresses that the person let it reach, now or with an approval for the session. */
+export const reachedIn = (turn: Turn) => [
+	...new Set([
+		...allowedIn(turn, "command").flatMap(({ about }) =>
+			about.how === "connection"
+				? [about.host ?? "an address that was not named"]
+				: [],
+		),
+		...(turn.reached ?? []),
+	]),
+];
+
+/** How often they let it type into a command: what came of that, nothing tells. */
+export const typedTimes = (turn: Turn) =>
+	allowedIn(turn, "command").filter(({ about }) => about.how === "input")
+		.length;
+/** How often they allowed what Studio does not know. */
+export const unknownTimes = (turn: Turn) => allowedIn(turn, "other").length;
+
+/** What is allowed beyond the limits now, by what it is: only commands and addresses open the network, and not each approval is one. */
+export function exceptionsOf(
+	approvals: readonly Pick<Approval, "command" | "about">[],
+	granted: readonly string[],
+	opened: readonly string[] = [],
+): Exceptions {
+	const kinds = approvals.map((one) => {
+		const about = aboutIn(one);
+		return about.kind !== "command"
+			? "others"
+			: about.how === "connection"
+				? "addresses"
+				: "commands";
+	});
+	const of = (kind: (typeof kinds)[number]) =>
+		kinds.filter((one) => one === kind).length;
+	return {
+		commands: of("commands"),
+		addresses: of("addresses"),
+		others: of("others"),
+		folders: opened.length,
+		turn:
+			granted.length > 0 ? { network: granted.some(isOfNetwork) } : undefined,
+	};
+}
+
+/** The whole of a request's card but what is done with its answer. */
+export function cardOf(
+	request: Asked & Partial<Pick<Request, "reason">>,
+	by: Asker & {
+		/** The limits that are chosen for the next turn, where they end what is allowed until then. */
+		tighter: string;
+	},
+) {
+	const { rest, covers, inLine, without = {}, ...words } = wordsOf(request, by);
+	const signs = signsOfRequest(words);
+	const { kind } = aboutIn(request);
+	const takes =
+		request.answers ?? (["once", "session", "deny", "stop"] as const);
+	/** Beside what the runtime takes: a yes that answers nothing is no answer, and no approval is kept of what has a sign in it. */
+	const offered = (answer: RequestAnswer) =>
+		takes.includes(answer) &&
+		!(answer === "once" && without.once !== undefined) &&
+		!(answer === "session" && (!covers || signs.any));
+	const no = {
+		once: "Cannot be allowed here",
+		session: signs.any
+			? ONLY_ONCE[signs.by ?? "unknown"]
+			: "This can only be allowed once",
+		deny: "Cannot be denied alone",
+		stop: "Use Stop to end the turn",
+		...without,
+	};
+	return {
+		...words,
+		facts: [
+			...words.facts,
+			// It matters to whoever decides that nobody said what it is for.
+			...(request.reason === "" &&
+			["command", "files", "permissions", "tool"].includes(kind)
+				? [{ name: "Reason", value: "The agent gave none." }]
+				: []),
+		],
+		without: Object.fromEntries(
+			(Object.keys(no) as RequestAnswer[])
+				.filter((answer) => !offered(answer))
+				.map((answer) => [answer, no[answer]]),
+		),
+		scope:
+			covers && offered("session") ? forThisSession(covers, by.tighter) : rest,
+	} satisfies Partial<RequestCardProps>;
+}
+
+/** "to change 3 files", and what it does to them where it does the same to all. */
+function doTo(changes: readonly Changed[]) {
+	const kinds = new Set(changes.map(({ kind, to }) => (to ? "move" : kind)));
+	const [kind] = kinds;
+	const what = count(changes.length, "a file", "files");
+	const all = kinds.size === 1;
+	if (changes.length === 0) return "change files";
+	return `${
+		all && kind === "add"
+			? "make"
+			: all && kind === "delete"
+				? "delete"
+				: all && kind === "move"
+					? "move"
+					: "change"
+	} ${what}`;
+}
+
+function filesOf(
+	{ changes, folder }: Extract<About, { kind: "files" }>,
+	under: Under,
+	{ folder: project }: Asker,
+	asks: string,
+	own?: number,
+): Words {
+	const short = shortIn(project);
+	const outside = changes.filter(({ path, to }) =>
+		[path, to].some((one) => one !== undefined && short(one) === one),
+	).length;
+	const n = changes.length;
+	const all = outside > 0 && outside === n;
+	const removes = changes.some(({ kind }) => kind === "delete");
+	const wide = folder && placeOf(folder, short);
+	const these = n === 1 ? "this change" : "these changes";
+	return {
+		title: `${asks} to ${doTo(changes)}${all ? " outside the project folder" : ""}`,
+		...(n > 0
+			? {
+					changes: changes.map((one) => ({
+						path: nameOfChange(one, short),
+						...didTo(one),
+						difference: one.difference,
+					})),
+				}
+			: {
+					subject: "The runtime did not say which files.",
+					subjectName: "Change",
+				}),
+		agentSigns: { changes: own },
+		facts: [
+			...(outside > 0 && !all
+				? [
+						{
+							name: "Where",
+							value: `${outside} of these ${n} files ${outside === 1 ? "is" : "are"} outside the project folder.`,
+						},
+					]
+				: []),
+			under === "full"
+				? ASKS_ANYWAY
+				: {
+						name: "Limits",
+						value:
+							under === undefined
+								? "Studio was not told which ones this session has."
+								: under === "project"
+									? `${quoted(under)} lets the agent change files in the project folder only.`
+									: `${quoted(under)} changes no file without your answer.`,
+					},
+			...(wide
+				? [
+						{
+							name: "Also",
+							value: `asks to write anywhere in ${wide} from then on, without asking. That includes changing and deleting what is there.`,
+						},
+					]
+				: []),
+		],
+		does: {
+			once: wide
+				? // The folder has its line above: a long one would push the end of this out of its two rows.
+					`Makes ${these}. The agent may then write anywhere in that folder without asking.`
+				: `Makes ${n === 1 ? "this change" : `these ${n || ""} changes`.replace("  ", " ")} and no other.`,
+		},
+		holds: {
+			once: wide
+				? "and any in that folder"
+				: n === 0
+					? undefined
+					: n === 1
+						? "this change"
+						: `these ${n} changes`,
+			session: "any later change",
+		},
+		without: {
+			session: wide
+				? "There is no other way to allow this"
+				: removes
+					? "Deleting can only be allowed once"
+					: "This can only be allowed once",
+		},
+		// Nobody can tell what "for this session" would hold beside a folder that is open from then on.
+		covers: wide
+			? undefined
+			: {
+					what: `any later change to ${count(n, "this file", "files").replace(/^\d/, "these $&")}`,
+				},
+		rest: wide
+			? [
+					`“Allow once”: ${these}, and from then on any in that folder, without asking.`,
+				]
+			: FOR_THIS_CHANGE,
+	};
+}
+/** What it does to a file that is no change of what stands in it, and whose lines all come or all go. */
+function didTo({ kind, to }: Changed) {
+	switch (kind) {
+		case "add":
+			return { did: "new file", whole: "added" } as const;
+		case "delete":
+			return { did: "deleted", whole: "removed" } as const;
+		case "update":
+		case undefined:
+			return { did: to ? "moved" : undefined };
+		default:
+			return { did: `“${kind}”, which Studio does not know` };
+	}
+}
+
+const USE_THE_NETWORK = "Use the network";
+
+/** What Codex can ask for, in words, and anything else as it stands: nothing that is asked for is left out. */
+const WRITE = "Write anywhere in ";
+const READ = "Read ";
+/** Also one that is asked for in a form that the window does not know. */
+const isOfNetwork = (one: string) =>
+	one === USE_THE_NETWORK || /^network\b/.test(one);
+/** A folder or a file in words. A name that could pass for words of Studio's, or for two names, stands in quotes. */
+const placeOf = (path: string, short: (path: string) => string) => {
+	if (path === "") return "a folder that was not named";
+	const name = short(path);
+	const own = /[,;] | in /.test(name) ? JSON.stringify(name) : asName(name);
+	// One in the project's folder says that: "out" by itself reads as a word.
+	return name === ""
+		? "the project folder"
+		: name === path
+			? own
+			: `${own}, in the project folder`;
+};
+function permissionsIn(
+	asked: unknown,
+	short: (path: string) => string,
+	/** Where a path begins that does not say so. */
+	folder?: string,
+	at: readonly string[] = [],
+): string[] {
+	const here = at.join(".");
+	const place = (path: string) => placeOf(from(path, folder), short);
+	if (asked === null || asked === undefined) return [];
+	if (here === "network.enabled" && typeof asked === "boolean")
+		return asked ? [USE_THE_NETWORK] : [];
+	if (Array.isArray(asked))
+		return asked.flatMap((one) => {
+			const { path, access } =
+				here === "fileSystem.write" || here === "fileSystem.read"
+					? { path: one, access: at[1] }
+					: here === "fileSystem.entries"
+						? entryIn(one)
+						: {};
+			return typeof path === "string" && access === "write"
+				? `${WRITE}${place(path)}`
+				: typeof path === "string" && access === "read"
+					? `${READ}${place(path)}`
+					: `${here}: ${textOf(one)}`;
+		});
+	if (typeof asked === "object")
+		return Object.entries(asked).flatMap(([name, value]) =>
+			permissionsIn(value, short, folder, [...at, name]),
+		);
+	return [`${here}: ${asked}`];
+}
+/** The other form that Codex has for a folder. One that says anything more stands as it is. */
+function entryIn(one: unknown): { path?: unknown; access?: unknown } {
+	const { path: at, access, ...more } = { ...(one as Record<string, unknown>) };
+	const { type, path, ...rest } = { ...(at as Record<string, unknown>) };
+	return type === "path" && Object.keys({ ...more, ...rest }).length === 0
+		? { path, access }
+		: {};
+}
+/** A path that begins in a folder, from the start of the disk on. */
+const from = (path: string, folder?: string) => {
+	if (folder === undefined || /^(?:[\\/~]|[a-z]:[\\/])/i.test(path))
+		return path;
+	const rest = path.replace(/^\.(?:[\\/]|$)/, "");
+	// The whole disk is a folder too, and ends as it begins.
+	return rest === ""
+		? folder
+		: `${folder}${/[\\/]$/.test(folder) ? "" : "/"}${rest}`;
+};
+
+/** From the project's folder on, where it is in there: nothing for the folder itself. One with a step back in it stays as it is. */
+export const shortIn = (folder: string) => (path: string) => {
+	if (path === folder) return "";
+	const inside =
+		path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`);
+	return inside && !/(^|[\\/])\.\.([\\/]|$)/.test(path)
+		? path.slice(folder.length + 1)
+		: path;
+};
+
+/** What a request says beside its title: nothing of what it leaves open, nor of Studio's own count. */
+function told(says: unknown) {
+	if (typeof says !== "object" || says === null) return says;
+	const all = Object.entries(says).filter(
+		([name, value]) => name !== "agent_signs" && value !== null,
+	);
+	return all.length > 0 ? Object.fromEntries(all) : undefined;
+}
