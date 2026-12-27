@@ -1542,6 +1542,9 @@ class Projects:
             # the registry heard: no client here saw any of its revisions.
             if not store.owner:
                 return entry
+            # A copy that stopped before project.json got its UUID, and is this project now.
+            with _writing_in(entry.folder):
+                store.readdress(entry.uuid)
             events.append("followed")
             return self.registry.set_lineage(entry.project_id, lineage, rev)
         if lineage != entry.lineage or rev < entry.last_rev:
