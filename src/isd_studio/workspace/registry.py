@@ -37,12 +37,13 @@ The data directory is an argument. Nothing here asks ``paths.data_directory()``.
 import os
 import sqlite3
 import unicodedata
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from isd_studio.workspace.database_files import one_at_a_time
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.store import STORE_FILE
 from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
@@ -312,9 +313,12 @@ class Registry:
     @contextmanager
     def _open_database(self, *, write: bool) -> Iterator[sqlite3.Connection]:
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        with closing(
-            sqlite3.connect(self.path, timeout=_BUSY_SECONDS, isolation_level=None)
-        ) as db:
+        with (
+            one_at_a_time(self.path, _BUSY_SECONDS),
+            closing(
+                sqlite3.connect(self.path, timeout=_BUSY_SECONDS, isolation_level=None)
+            ) as db,
+        ):
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
             db.executescript(V1_SCHEMA)
@@ -579,8 +583,9 @@ class Registry:
             raise ValueError("A project name is required")
         name = name.strip()
         folder = folder.resolve()
+        is_it = self._listed_at(folder)
         with self._connect(write=True) as db:
-            self._require_free(db, folder, None)
+            self._require_free(db, folder, None, is_it)
             project_id = self._high_water(db) + 1
             db.execute(
                 "INSERT INTO projects(id, name) VALUES (?, ?)", (project_id, name)
@@ -599,6 +604,7 @@ class Registry:
     ) -> Entry:
         """Register a v1 project, under the integer v1 gave it, once it has a folder."""
         folder = folder.resolve()
+        is_it = self._listed_at(folder)
         with self._connect(write=True) as db:
             if (
                 db.execute(
@@ -607,7 +613,7 @@ class Registry:
                 is None
             ):
                 raise UnknownProject(project_id)
-            self._require_free(db, folder, project_id)
+            self._require_free(db, folder, project_id, is_it)
             self._insert(db, project_id, uuid, folder, lineage, last_rev)
             entry = self._written(db, project_id)
         return entry
@@ -632,8 +638,23 @@ class Registry:
                 f"Project {project_id} or UUID {uuid} is already registered"
             ) from exc
 
+    def _listed_at(self, folder: Path) -> Callable[[Path], bool]:
+        """What :meth:`_require_free` compares the listed paths with: the folders are
+        looked at before the write transaction, which would otherwise hold every read of
+        the registry for as long as one of them does not answer."""
+        found = {
+            str(entry.folder)
+            for entry in self.entries()
+            if same_folder(entry.folder, folder)
+        }
+        return lambda listed: listed == folder or str(listed) in found
+
     def _require_free(
-        self, db: sqlite3.Connection, folder: Path, project_id: int | None
+        self,
+        db: sqlite3.Connection,
+        folder: Path,
+        project_id: int | None,
+        is_it: Callable[[Path], bool],
     ) -> None:
         """Refuse a folder that another registered project already has."""
         rows = db.execute(
@@ -642,9 +663,7 @@ class Registry:
             "WHERE r.state = 'registered'"
         ).fetchall()
         for row in rows:
-            if row["project_id"] != project_id and same_folder(
-                Path(row["folder"]), folder
-            ):
+            if row["project_id"] != project_id and is_it(Path(row["folder"])):
                 raise FolderTaken(folder, row["name"], row["project_id"])
 
     def _written(self, db: sqlite3.Connection, project_id: int) -> Entry:
@@ -661,8 +680,9 @@ class Registry:
     def relocate(self, project_id: int, folder: Path) -> Entry:
         """Point a registered project at the folder it was moved to; register it again."""
         folder = folder.resolve()
+        is_it = self._listed_at(folder)
         with self._connect(write=True) as db:
-            self._require_free(db, folder, project_id)
+            self._require_free(db, folder, project_id, is_it)
             self._update(
                 db, project_id, "folder = ?, state = 'registered'", (str(folder),)
             )
