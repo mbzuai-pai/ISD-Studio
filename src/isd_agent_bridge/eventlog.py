@@ -308,6 +308,7 @@ class FileLog:
         self._open_line = False  # it does not end with a newline
         self._stopped = False
         self.altered = False
+        self.unchecked = False  # there was nothing to check what it held against
         self.recording = True
 
     @classmethod
@@ -548,6 +549,7 @@ class FileLog:
         self._events = _events(content or b"")
         if kept is None:
             if content:
+                self.unchecked = True
                 found.append("log-unchecked")
         else:
             self.altered = marked = kept.altered

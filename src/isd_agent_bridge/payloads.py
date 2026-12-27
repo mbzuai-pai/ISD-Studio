@@ -105,27 +105,49 @@ class InputSentData(BridgeModel):
     how: Literal["new-turn", "steer", "queue"]
     text: str
     attachments: list[Attachment] = Field(default_factory=list)
+    # the IDs of the messages that were added to it while it was held, in order
+    added: list[str] = Field(default_factory=list)
+    # of each of its IDs, a hash of what the client sent under it: by it a repeat of a
+    # message is told from another message under the same ID
+    digests: dict[str, str] = Field(default_factory=dict)
 
 
 class InputHeldData(BridgeModel):
+    """A message that waits for a turn to end, whole: what was added to it is in its
+    text and attachments, and it keeps the first message's ID."""
+
     message_id: str
     text: str
     attachments: list[Attachment] = Field(default_factory=list)
+    added: list[str] = Field(default_factory=list)  # their IDs, in order
+    digests: dict[str, str] = Field(default_factory=dict)
 
 
 class InputWithdrawnData(BridgeModel):
-    """A held message that was not sent: it goes back to the composer (ADR 0007)."""
+    """A message that is not known to be sent: it goes back to the composer. A held one
+    (ADR 0007), or one sent straight away whose arrival is not known (ADR 0018)."""
 
     message_id: str
     reason: Literal[
         "person",
         "turn-interrupted",
         "turn-failed",
+        "send-failed",  # its turn completed, and giving it to the runtime failed
         "session-closed",
         "service-restarted",
     ]
     text: str
     attachments: list[Attachment] = Field(default_factory=list)
+    added: list[str] = Field(default_factory=list)
+    digests: dict[str, str] = Field(default_factory=dict)
+    # it is not known whether the runtime got the message, so the panel says that it may
+    # have. With send-failed, or with service-restarted where the turn that the message
+    # waited for had completed. Nothing sends it again by itself
+    may_have_arrived: bool = False
+    # where the words are read from a record that Studio cannot answer for: something
+    # else changed it, or there is nothing to check it against. The panel shows them in
+    # the record; only an unchecked one may the person put back
+    record: Literal["altered", "unchecked"] | None = None
 
 
 # ---- what the agent writes, runs and changes ----------------------------------------

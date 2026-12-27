@@ -35,7 +35,6 @@ from isd_agent_bridge.fake import (
     StartCommand,
     Think,
     UseTool,
-    default_capabilities,
 )
 from isd_agent_bridge.payloads import DELTA_KINDS, check_event
 from isd_workspace_protocol import Actor, ResourceRef
@@ -306,7 +305,15 @@ async def test_a_message_is_recorded_as_sent_and_says_how_it_went(
     second = await core.send(info.session_id, message("also this", "m2"))
     assert first == second
     await stream.until("input.sent", 2)
-    assert [(e.turn_id, e.data) for e in of(stream.seen, "input.sent")] == [
+    sent = [
+        (e.turn_id, {k: v for k, v in e.data.items() if k != "digests"})
+        for e in of(stream.seen, "input.sent")
+    ]
+    assert [list(e.data["digests"]) for e in of(stream.seen, "input.sent")] == [
+        ["m1"],
+        ["m2"],
+    ]
+    assert sent == [
         (
             first,
             {"message_id": "m1", "how": "new-turn", "text": "go", "attachments": []},
@@ -662,10 +669,14 @@ async def test_one_id_is_opened_once(
 async def test_a_message_that_the_runtime_refuses_is_not_recorded_as_sent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    capabilities = default_capabilities().model_copy(update={"mid_turn_input": "none"})
-    core, fake, info, stream = await opened(tmp_path, capabilities=capabilities)
+    core, fake, info, stream = await opened(tmp_path)
     fake.script(Hang())
     await core.send(info.session_id, message("go"))
+
+    async def refuses(session_id: str, turn: PreparedTurn) -> str:
+        raise AdapterError("not now")
+
+    monkeypatch.setattr(fake, "send", refuses)
     with pytest.raises(AdapterError):
         await core.send(info.session_id, message("more", "m2"))
     await settle()
@@ -798,6 +809,7 @@ def test_what_did_not_complete_is_recorded_before_the_turn_ends(
         last = Hang() if how == "stopped" else Fail("it broke")
         fake.script(*UNFINISHED, last)
         turn_id = await core.send(info.session_id, message("go"))
+        assert turn_id is not None
         a_command(core, fake, info, turn_id, "a line\n", "another\n")
         await stream.until("tool.updated", 2)
         if how == "stopped":
@@ -843,6 +855,7 @@ async def test_a_command_that_goes_on_is_recorded_again_at_the_close_if_it_said_
     core, fake, info, stream = await opened(tmp_path)
     fake.script(Hang())
     turn_id = await core.send(info.session_id, message("go"))
+    assert turn_id is not None
     await stream.until("turn.started")
     item_id = a_command(core, fake, info, turn_id, "start\n")
     await core.interrupt(info.session_id)
@@ -904,6 +917,7 @@ async def test_a_call_that_said_nothing_is_recorded_once(
     core, fake, info, stream = await opened(tmp_path)
     fake.script(UseTool("wait", finish=False), Hang())
     turn_id = await core.send(info.session_id, message("go"))
+    assert turn_id is not None
     await stream.until("tool.started")
     a_command(core, fake, info, turn_id)
     await core.interrupt(info.session_id)
@@ -965,6 +979,7 @@ async def test_what_was_typed_into_a_command_is_not_its_output(
     core, fake, info, stream = await opened(tmp_path)
     fake.script(Hang())
     turn_id = await core.send(info.session_id, message("go"))
+    assert turn_id is not None
     await stream.until("turn.started")
     a_command(core, fake, info, turn_id, ">>> ", typed="secret plan\n")
     await core.interrupt(info.session_id)
@@ -1353,6 +1368,61 @@ async def test_a_stream_that_ends_by_itself_is_a_failed_session(
 
 
 # -- over the Codex adapter
+
+
+@scenario
+async def test_a_message_held_over_codex_is_sent_after_the_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeCodex(tmp_path)
+    core = Core({"codex": fake.adapter})
+    info = await core.start("codex", spec(tmp_path), secrets())
+    try:
+        stream = Listening(core.events(info.session_id))
+        fake.play({"ask": "command"}, {"say": "done"})
+        fake.play({"say": "and again"})
+        await core.send(info.session_id, message("go"))
+        request = (await stream.until("approval.requested")).data
+        later = message("then this", "m2")
+        assert await core.send(info.session_id, later, after_turn=True) is None
+        reply = ApprovalReply(approval_id=request["approval_id"], option="allow-once")
+        await core.reply(info.session_id, reply, actor=PERSON)
+        await stream.until("turn.ended", 2)
+        sent = [
+            (e.data["message_id"], e.data["how"]) for e in of(stream.seen, "input.sent")
+        ]
+        assert sent == [("m1", "new-turn"), ("m2", "new-turn")]
+        assert not of(stream.seen, "input.withdrawn")
+        await core.close(info.session_id)
+    finally:
+        cleanup(fake)
+
+
+@scenario
+async def test_a_stop_over_codex_gives_the_held_message_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeCodex(tmp_path)
+    core = Core({"codex": fake.adapter})
+    info = await core.start("codex", spec(tmp_path), secrets())
+    try:
+        stream = Listening(core.events(info.session_id))
+        fake.play({"ask": "command"}, {"say": "done"})
+        await core.send(info.session_id, message("go"))
+        asked = (await stream.until("approval.requested")).data["approval_id"]
+        later = message("then this", "m2")
+        assert await core.send(info.session_id, later, after_turn=True) is None
+        await core.interrupt(info.session_id)
+        back = await stream.until("input.withdrawn")
+        assert back.data["reason"] == "turn-interrupted"
+        await stream.until("turn.ended")
+        await settle()
+        assert len(of(stream.seen, "input.sent")) == 1
+        assert core.request(info.session_id, asked).state == "ended"
+        assert core.requests(info.session_id) == []
+        await core.close(info.session_id)
+    finally:
+        cleanup(fake)
 
 
 @scenario

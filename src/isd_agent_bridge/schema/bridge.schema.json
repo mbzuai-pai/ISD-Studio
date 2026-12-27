@@ -1283,7 +1283,14 @@
     },
     "InputHeldData": {
       "additionalProperties": false,
+      "description": "A message that waits for a turn to end, whole: what was added to it is in its\ntext and attachments, and it keeps the first message's ID.",
       "properties": {
+        "added": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "attachments": {
           "items": {
             "discriminator": {
@@ -1303,6 +1310,12 @@
             ]
           },
           "type": "array"
+        },
+        "digests": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "message_id": {
           "type": "string"
@@ -1322,6 +1335,12 @@
       "additionalProperties": false,
       "description": "The person's message, as the runtime got it.",
       "properties": {
+        "added": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "attachments": {
           "items": {
             "discriminator": {
@@ -1341,6 +1360,12 @@
             ]
           },
           "type": "array"
+        },
+        "digests": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         },
         "how": {
           "enum": [
@@ -1367,8 +1392,14 @@
     },
     "InputWithdrawnData": {
       "additionalProperties": false,
-      "description": "A held message that was not sent: it goes back to the composer (ADR 0007).",
+      "description": "A message that is not known to be sent: it goes back to the composer. A held one\n(ADR 0007), or one sent straight away whose arrival is not known (ADR 0018).",
       "properties": {
+        "added": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "attachments": {
           "items": {
             "discriminator": {
@@ -1389,6 +1420,16 @@
           },
           "type": "array"
         },
+        "digests": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "may_have_arrived": {
+          "default": false,
+          "type": "boolean"
+        },
         "message_id": {
           "type": "string"
         },
@@ -1397,10 +1438,26 @@
             "person",
             "turn-interrupted",
             "turn-failed",
+            "send-failed",
             "session-closed",
             "service-restarted"
           ],
           "type": "string"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "enum": [
+                "altered",
+                "unchecked"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "text": {
           "type": "string"
