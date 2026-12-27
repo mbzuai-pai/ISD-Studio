@@ -2,9 +2,9 @@
 
 The desktop asks for the end by closing the service's input, anyone else by a signal.
 The server then stops and the running work with it. From that moment the process has
-LIMIT seconds, whatever hangs, and a second signal ends it at once. Before the process
-is ended in either of these two ways, the programs that its jobs and predictions are
-running are killed.
+LIMIT seconds, whatever hangs, and then about LAST_LINE to say why it ends. A second
+signal ends it at once. Before the process is ended in either of these two ways, the
+programs that its jobs and predictions are running are killed.
 """
 
 import os
@@ -23,9 +23,14 @@ import uvicorn
 # The desktop shell kills its service 10 seconds after closing its input, and a service
 # killed that way leaves the programs it started running: it ends itself before that.
 LIMIT = 8.0
+# How long the end then waits for its last line to be written. On a busy machine the
+# thread that writes it can be late, and a pipe that nobody reads never takes it.
+LAST_LINE = 1.0
 # A launcher can pass on a Ctrl+C that the terminal also sent here, as the one-file
 # program of the package does: signals this close together are one.
 TOGETHER = 0.3
+# When this process will be ended (``time.monotonic``), once its end has been asked for.
+_ends_at: float | None = None
 # The signals that uvicorn would otherwise take for itself while it serves.
 SIGNALS: tuple[int, ...] = (signal.SIGINT, signal.SIGTERM)
 if sys.platform == "win32":
@@ -60,6 +65,9 @@ class Ending:
 
     def _watch(self) -> None:
         self._asked.get()
+        if self._owns_process:
+            global _ends_at
+            _ends_at = time.monotonic() + LIMIT
         # On a thread of its own, so that a hang there does not hold up the limit.
         threading.Thread(target=self._stop, daemon=True).start()
         time.sleep(LIMIT)
@@ -109,13 +117,19 @@ class Ending:
                 _raise_again(self._signal, previous[self._signal])
 
 
+def ends_at() -> float | None:
+    """When the process will be ended whatever it is doing (``time.monotonic``), or None
+    where nothing has asked for its end."""
+    return _ends_at
+
+
 def _say(line: bytes) -> None:
-    """One line to stderr that the end does not wait for. Not through print or logging,
-    whose lock what hangs may hold, and on a thread of its own, since a pipe that nobody
-    reads blocks whoever writes to it."""
+    """One line to stderr, which the end waits for no longer than LAST_LINE. Not through
+    print or logging, whose lock what hangs may hold, and on a thread of its own, since a
+    pipe that nobody reads blocks whoever writes to it."""
     writer = threading.Thread(target=os.write, args=(2, line), daemon=True)
     writer.start()
-    writer.join(0.1)
+    writer.join(LAST_LINE)
 
 
 def _raise_again(number: int, previous: Any) -> None:

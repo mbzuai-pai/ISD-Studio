@@ -21,12 +21,12 @@ import {
 } from "@/design-system/components";
 import { ConfirmDialog } from "@/design-system/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
+import { AgentPanel } from "../agent/AgentPanel";
 import { CanvasTitleRow, useShell, ViewerBody } from "../context";
 import { InspectorToggle } from "../InspectorToggle";
 import { type SidebarItem, SidebarList } from "../SidebarList";
 import type { View, ViewRegion, ViewRegistry } from "../views";
 import {
-	AgentPanelStandIn,
 	type AgentStandInSession,
 	type AgentState,
 	leadsOut,
@@ -368,7 +368,7 @@ function AgentStandIn() {
 			data-short={shown.agent.short || undefined}
 			className="h-full"
 		>
-			<AgentPanelStandIn session={session} />
+			<AgentPanel session={session} />
 		</div>
 	);
 }

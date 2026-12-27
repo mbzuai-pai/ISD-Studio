@@ -392,6 +392,30 @@ def test_a_clean_up_that_hangs_does_not_keep_the_service_up(
     assert "did not stop in time" in running.log.read_text()
 
 
+def test_a_slow_machine_does_not_lose_what_is_said_at_the_limit(
+    tmp_path: Path, launch_secret: str
+) -> None:
+    """The thread that writes it can be late."""
+    code = (
+        stand_ins(tmp_path)
+        + hang(tmp_path, "runtime.riboloop.stop_predictions")
+        + """
+import os
+write = os.write
+def late(number, data):
+    if number == 2:
+        time.sleep(0.5)
+    return write(number, data)
+os.write = late
+service_end.LIMIT = 2.0
+"""
+    )
+    with desktop(tmp_path, launch_secret, code) as running:
+        running.end("window")
+        assert running.status(within=30) == 1, running.log.read_text()
+    assert "did not stop in time" in running.log.read_text()
+
+
 def test_the_limit_holds_for_the_command_line_service_too(tmp_path: Path) -> None:
     code = (
         stand_ins(tmp_path)
