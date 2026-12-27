@@ -1,6 +1,6 @@
 # ADR 0018: A message's ID is taken once, and what comes back says what is known of it
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-27
 - **Issue:** #100
 - **Supersedes:** four texts of two accepted records. Everything not quoted stands.
