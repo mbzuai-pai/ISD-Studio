@@ -438,12 +438,38 @@ that stand are also in the state, under ``marks``.
 ``sender`` whose it is. ``number`` is the order they were made in. A mark that was ``dismissed`` or ``replaced`` has left the
 state and still resolves. ``selection`` is a ``WorkspaceSelection`` as JSON."""
 
+_SCHEMA_6 = """
+CREATE TABLE agent_sessions (
+    session_id TEXT PRIMARY KEY,
+    native_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    runtime_version TEXT,
+    title TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    state TEXT NOT NULL,
+    model TEXT,
+    policy TEXT NOT NULL,
+    mcp_servers TEXT NOT NULL DEFAULT '[]',
+    use_runtime_config INTEGER NOT NULL DEFAULT 1,
+    grants TEXT NOT NULL DEFAULT '[]',
+    session_approvals TEXT NOT NULL DEFAULT '[]'
+) WITHOUT ROWID;
+"""
+"""Schema 6: the list of the project's agent sessions (ADR 0002, section 11).
+
+It is for showing them. ``policy``, ``grants`` and ``session_approvals`` say what was
+applied and are never read as permission (ADR 0006, ADR 0014): an agent can write the
+project folder. It holds no secret."""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, _SCHEMA_1, 1),
     Migration(2, _SCHEMA_2, 1),
     Migration(3, _SCHEMA_3, 3),
     Migration(4, _SCHEMA_4, 3),
     Migration(5, _SCHEMA_5, 3),
+    Migration(6, _SCHEMA_6, 3),
 )
 """The schema, step by step. Append; never edit a step that has been released."""
 
@@ -2007,6 +2033,14 @@ class ProjectStore:
             if self._reason is not None:
                 raise self._refused(self._reason)
             yield
+
+    @contextmanager
+    def writing_sessions(self) -> Iterator[sqlite3.Connection]:
+        """One write transaction for the agent session index, ``agent_sessions`` (ADR
+        0002, section 11). A session is no resource of the workspace, so it appends no
+        revision. Raises :class:`StoreReadOnly`."""
+        with self._writing() as db:
+            yield db
 
     @contextmanager
     def _writing(self) -> Iterator[sqlite3.Connection]:

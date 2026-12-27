@@ -1656,12 +1656,17 @@ def test_ten_thousand_small_commits_keep_the_log_short_and_read_the_file_once_a_
     store._db.execute("PRAGMA synchronous = OFF")  # the count is tested, not the sync
     checkpoints = count_checkpoints(store)
     wal = folder / ".isd" / "studio.sqlite3-wal"
+    opened = (
+        wal.stat().st_size
+    )  # what the schema's steps left in it, counted from there
     longest = 0
     for number in range(10_000):
         put_a_value(store, number)
         longest = max(longest, wal.stat().st_size)
     frame = 4096 + 24
-    assert longest <= 32 + (50 + 20) * frame  # the threshold and one commit's frames
+    assert (
+        longest <= opened + (50 + 20) * frame
+    )  # the threshold and one commit's frames
     assert len(checkpoints) > 100
     assert len(hashes) == 1 + len(checkpoints)  # at open, and one for each checkpoint
     assert store.check() is None

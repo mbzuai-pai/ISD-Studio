@@ -73,6 +73,9 @@ DURABLE: Final[frozenset[EventKind]] = frozenset({"approval.resolved", "turn.end
 
 _KINDS: Final = frozenset(get_args(EventKind))
 _SCHEMA: Final = 1
+RESERVED: Final = 100_000
+"""How far ahead of the numbers given the data folder notes them (ADR 0007, point 1:
+a number is never given twice, and most deltas are in no log)."""
 _NAME: Final = re.compile(r"[0-9A-Za-z-]+")
 _SAID: Final = {
     "log-altered": "The record of this session in the project was changed by something "
@@ -253,6 +256,7 @@ class _Kept(NamedTuple):
     pending: bytes  # what the write under way adds after ``length``
     altered: bool
     stopped: bool  # a write failed, so the log misses what came after
+    reserved: int = 0  # no number above this has been given
 
 
 class FileLog:
@@ -271,6 +275,9 @@ class FileLog:
         self._waiting: list[asyncio.Future[None]] = []
         self._writer: asyncio.Task[None] | None = None
         self._check_due = False
+        self._reserved = 0  # noted in the data folder: numbers up to it may be given
+        self._wanted = 0  # and up to this it is to be noted next
+        self._given = 0  # the highest number that an earlier service may have given
         self._report: Callable[[str, str], None] | None = None
         self._untold: list[tuple[str, str]] = []
         self._told: set[str] = set()
@@ -299,8 +306,16 @@ class FileLog:
     # ---- what the core asks -----------------------------------------------------
 
     @property
-    def last_seq(self) -> int:
-        return self._events[-1].seq if self._events else 0
+    def given(self) -> int:
+        """The highest number that may have been given, by the log and by what the data
+        folder notes."""
+        return max(self._events[-1].seq if self._events else 0, self._given)
+
+    def numbered(self, seq: int) -> None:
+        """``seq`` was given to an event, a delta included."""
+        if seq + RESERVED // 2 > self._wanted:
+            self._wanted = seq + RESERVED
+            self._start_writer()
 
     def append(self, event: BridgeEvent) -> Awaitable[None] | None:
         """Keep ``event``. Where it has to be on the disk before anyone hears of it, what
@@ -331,6 +346,9 @@ class FileLog:
         untold, self._untold = self._untold, []
         for code, message in untold:
             report(code, message)
+
+    def clean(self, text: str) -> str:
+        return self._scrub.text(text)
 
     def hide(self, values: Sequence[str]) -> None:
         self._scrub.hide(values)
@@ -366,11 +384,22 @@ class FileLog:
         self._tell("log-stopped", why=getattr(error, "strerror", None) or str(error))
 
     async def _write_out(self) -> None:
-        while self._queued or self._waiting or self._check_due:
+        while (
+            self._queued
+            or self._waiting
+            or self._check_due
+            or self._wanted > self._reserved
+        ):
             batch, self._queued = self._queued, []
             waiting, self._waiting = self._waiting, []
             check, self._check_due = self._check_due, False
             found: list[str] = []
+            if self._wanted > self._reserved:  # whether or not the log can be written
+                try:
+                    await asyncio.to_thread(self._reserve, self._wanted)
+                except Exception as error:  # noqa: BLE001 - as in ``open``
+                    self._reserved = self._wanted  # not tried at every event
+                    _log.warning("event numbers not noted: %s", type(error).__name__)
             try:
                 if batch and self.recording:
                     found = await asyncio.to_thread(self._write, batch)
@@ -423,6 +452,14 @@ class FileLog:
             raise
         return found
 
+    def _reserve(self, upto: int) -> None:
+        # only the number: after an open that failed, what stands of the file is all
+        # that is known of it
+        kept = _load(self._kept)
+        if kept is not None:
+            _replace(self._kept, _written(kept._replace(reserved=upto)))
+        self._reserved = upto
+
     def _verify(self) -> list[str]:
         found: list[str] = []
         self._look_again(self._file.stamp(), found)  # reads and hashes all of it
@@ -462,6 +499,8 @@ class FileLog:
 
     def _look_at_open(self) -> list[str]:
         kept = _load(self._kept)
+        if kept is not None:
+            self._given = kept.reserved  # whatever fails from here
         try:
             return self._take_up(kept)
         except BaseException:
@@ -499,6 +538,8 @@ class FileLog:
                 found.append("log-gap")
         self._take_as_left(content or b"")
         self._stamp = stamp
+        # noted before a number is given, and well above it
+        self._reserved = self._wanted = self.given + RESERVED
         self._keep()
         return found
 
@@ -509,6 +550,7 @@ class FileLog:
             pending,
             self.altered,
             self._stopped,
+            self._reserved,
         )
         _replace(self._kept, _written(kept), flush_drive=flush_drive)
 
@@ -531,6 +573,7 @@ def _load(path: Path) -> _Kept | None:
             base64.b64decode(record["pending"], validate=True),
             bool(record["altered"]),
             bool(record["stopped"]),
+            int(record.get("reserved", 0)),
         )
     except (OSError, ValueError, KeyError, TypeError):
         return None

@@ -38,6 +38,7 @@ from isd_agent_bridge.codex.scrub import Scrubber, account_identifiers
 from isd_agent_bridge.codex.unused import UnusedThreads
 from isd_agent_bridge.errors import (
     AdapterError,
+    ConversationGoneError,
     UnknownApprovalError,
 )
 from isd_agent_bridge.host import BridgeHost
@@ -525,7 +526,11 @@ class CodexSession:
             await self._keep_mark(mode, again, ephemeral=bool(thread.get("ephemeral")))
         except (RpcError, RpcClosed, TimeoutError) as error:
             await self._abandon(link)
-            raise AdapterError(self.scrub.text(_reason(error, mode))) from error
+            gone = (
+                mode == "resume" and isinstance(error, RpcError) and _no_record(error)
+            )
+            failed = ConversationGoneError if gone else AdapterError
+            raise failed(self.scrub.text(_reason(error, mode))) from error
         except BaseException:
             await self._abandon(link)
             raise

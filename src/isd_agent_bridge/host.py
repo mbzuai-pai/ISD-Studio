@@ -131,15 +131,17 @@ class RunRecords(Protocol):
     """ADR 0002, section 1: "run records and access to `studio.sqlite3`".
 
     Every agent session is a run of kind ``session`` (section 11). ``start`` makes the
-    run and returns its ID, which ``SessionInfo.run_id`` carries; ``finish`` closes it.
-    ``events`` is the run's event log.
+    run and returns its ID, which ``SessionInfo.run_id`` carries; ``finish`` says that
+    the session has closed and ``reopen`` that it is open again. ``events`` is the run's
+    event log.
     ``database`` opens the project's ``.isd/studio.sqlite3``, which holds the session
     index, the table ``agent_sessions``: a connection set up as the service's own, and
     the bridge reads and writes only ``agent_sessions``.
     """
 
     async def start(self, project: ResourceRef, session_id: str) -> str: ...
-    async def finish(self, run_id: str) -> None: ...
+    async def finish(self, project: ResourceRef, run_id: str) -> None: ...
+    async def reopen(self, project: ResourceRef, run_id: str) -> None: ...
     def events(self, project: ResourceRef, run_id: str) -> RunLog: ...
     def database(
         self, project: ResourceRef
