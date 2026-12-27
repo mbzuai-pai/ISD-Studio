@@ -112,11 +112,31 @@ class ReplyRequest(BridgeModel):
         return ApprovalReply(approval_id=approval_id, **dict(self))
 
 
+class RunSettings(BridgeModel):
+    """The limits and the model of a session's turns. None: not known, which for the
+    model and the effort is also where nobody chose one and no turn has named it."""
+
+    preset: Literal["read-only", "ask", "project", "full"] | None = None
+    network: Literal["off", "allowlist", "on"] | None = None
+    model: str | None = None
+    reasoning_effort: str | None = None
+
+
+class SessionSettings(BridgeModel):
+    """What a session runs with. A change applies from the next turn (ADR 0002,
+    section 9), so there may be two."""
+
+    now: RunSettings  # of a session that has ended: what it ran with last
+    next: RunSettings | None = None  # only what the next turn changes
+
+
 class SessionView(BridgeModel):
-    """A session and what its runtime can do, which the composer asks before typing."""
+    """A session, what its runtime can do, which the composer asks before typing, and
+    what it runs with."""
 
     info: SessionInfo
     capabilities: Capabilities
+    settings: SessionSettings
 
 
 class _Choice(BridgeModel):

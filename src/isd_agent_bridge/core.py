@@ -47,6 +47,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol
 
+from pydantic import ValidationError
+
 from isd_agent_bridge.approvals import (
     ALLOW_SESSION,
     Approvals,
@@ -96,6 +98,7 @@ from isd_agent_bridge.interface import (
 )
 from isd_agent_bridge.payloads import DELTA_KINDS, EndReason, RequestRecord
 from isd_agent_bridge.redact import Redactor, written_signs
+from isd_agent_bridge.wire import RunSettings, SessionSettings
 from isd_workspace_protocol import Actor, ResourceRef
 
 _log = logging.getLogger(__name__)
@@ -444,6 +447,7 @@ class _Session:
         self.stopped: set[str] = set()  # the turns the person pressed Stop on
         self.presses: set[object] = set()  # one token for each Stop of the person
         self.change: tuple[Json, set[str]] | None = None  # and the turns it misses
+        self.runs: Json = {}  # what its turns run with, of RunSettings' fields
         self.sending = asyncio.Lock()
         self.closing = False
         self.closed = False  # the adapter has closed it
@@ -823,6 +827,25 @@ class _Session:
         self.listed = self.listed.model_copy(update={"session_approvals": given})
         self.note()
 
+    def settings(self) -> SessionSettings:
+        """What the session runs with and what its next turn changes, with no secret
+        and no path: a model's name is a client's word or the runtime's."""
+
+        def shown(values: Json) -> RunSettings:
+            return RunSettings.model_validate(
+                {
+                    name: self.log.clean(self.redact.text(value))
+                    if name in ("model", "reasoning_effort")
+                    else value
+                    for name, value in values.items()
+                }
+            )
+
+        ended = self.closing or self.info.state in OVER  # there is no next turn
+        change = {} if ended or self.change is None else self.change[0]
+        then = {k: v for k, v in change.items() if self.runs.get(k) != v}
+        return SessionSettings(now=shown(self.runs), next=shown(then) if then else None)
+
     # ---- its line in the list ---------------------------------------------------
 
     def _note_if(self, event: BridgeEvent) -> None:
@@ -965,7 +988,10 @@ class _Session:
                     ("session.configured", {"status": "applied", **self.change[0]})
                 )
                 after += self._under(self.change[0].get("preset"))
+                self.runs.update(self.change[0])
                 self.change = None
+            # the adapter's own word for this turn
+            self.runs.update(_settings_of(data))
         elif kind == "turn.ended" and event.turn_id:
             self.turns.discard(event.turn_id)
             self.ended.add(event.turn_id)
@@ -1277,6 +1303,18 @@ def _cleaned(log: EventLog, policy: ExecutionPolicy) -> Json:
     data = policy.model_dump(mode="json")
     data["extra_writable"] = [log.clean(path) for path in data["extra_writable"]]
     return data
+
+
+def _settings_of(said: Mapping[str, Any]) -> Json:
+    """What ``said`` says of a session's settings. A value that is none of Studio's is
+    left out: the project's list, which is one source, is in the project."""
+    kept: Json = {}
+    for name in RunSettings.model_fields:
+        if (value := said.get(name)) is not None:
+            with contextlib.suppress(ValidationError):
+                RunSettings.model_validate({name: value})
+                kept[name] = value
+    return kept
 
 
 def _as_applied(s: _Session, spec: SessionSpec, version: str | None) -> ListedSession:
@@ -1606,6 +1644,12 @@ class Core:
             s.closing = s.closed = s.over = True
             s.listing, s.workspace = self._listing, self._workspace
             _follow_requests(s, before)
+            # held here before, it says itself; else the list does, which has no effort
+            s.runs = (
+                dict(before.runs)
+                if before
+                else _settings_of({**row.policy, "model": row.model})
+            )
             log.watch(partial(_tell_of_the_record, s))
             if row.state != state:  # a service that stopped left it so
                 s.listed, s.holding = row, False
@@ -1698,6 +1742,10 @@ class Core:
     async def capabilities(self, session_id: str) -> Capabilities:
         """What the session's runtime can do."""
         return await self._session(session_id).adapter.capabilities()
+
+    def settings(self, session_id: str) -> SessionSettings:
+        """What the session runs with, now and from its next turn."""
+        return self._session(session_id).settings()
 
     def last_seq(self, session_id: str) -> int:
         """The highest number that a listener of the session can have been given."""
@@ -2270,6 +2318,14 @@ class Core:
         s.workspace = self._workspace
         s.freed = partial(self._freed, s)
         s.preset = spec.policy.preset
+        s.runs = _settings_of(
+            {
+                "preset": spec.policy.preset,
+                "network": spec.policy.network,
+                "model": spec.model,
+                "reasoning_effort": spec.reasoning_effort,
+            }
+        )
         s.cover = partial(self._cover, s)
         _follow_requests(s, before)
         # subscribed before the loop runs again: an adapter's stream is live

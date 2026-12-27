@@ -166,6 +166,7 @@ def agent_router(agents: Agents, projects: Projects) -> APIRouter:
         return SessionView(
             info=agents.core.info(session_id),
             capabilities=await agents.core.capabilities(session_id),
+            settings=agents.core.settings(session_id),
         )
 
     @router.get("/sessions/{session_id}/events", response_class=StreamingResponse)

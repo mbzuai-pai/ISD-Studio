@@ -5,6 +5,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,7 @@ from isd_agent_bridge.fake import (
     Think,
     UseTool,
 )
+from isd_agent_bridge.index import ListedSession
 from isd_agent_bridge.payloads import DELTA_KINDS, check_event
 from isd_workspace_protocol import Actor, ResourceRef
 
@@ -768,6 +770,127 @@ async def test_a_change_after_a_send_waits_for_the_turn_after_the_one_sent(
     applied = await stream.until("session.configured", 2)
     assert (applied.turn_id, applied.data["status"]) == (second, "applied")
     assert first != second
+
+
+# -- what a session runs with, now and from its next turn
+
+
+def settings_of(core: Core, session_id: str) -> tuple[Any, Any]:
+    held = core.settings(session_id)
+    return (
+        held.now.model_dump(exclude_none=True),
+        None if held.next is None else held.next.model_dump(exclude_none=True),
+    )
+
+
+STARTED = {"preset": "ask", "network": "off"}  # what ``spec`` asks for
+
+
+@scenario
+async def test_a_change_between_turns_is_the_next_turns_until_that_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, _, info, stream = await opened(tmp_path)
+    assert settings_of(core, info.session_id) == (STARTED, None)
+    await core.configure(
+        info.session_id,
+        model="fake-large",
+        policy=ExecutionPolicy(preset="read-only", network="off"),
+    )
+    # only what changes: the network stays as it is
+    then = {"preset": "read-only", "model": "fake-large"}
+    assert settings_of(core, info.session_id) == (STARTED, then)
+    await core.send(info.session_id, message("go"))
+    await stream.until("turn.ended")
+    now = {"preset": "read-only", "network": "off", "model": "fake-large"}
+    assert settings_of(core, info.session_id) == (now, None)
+    # what is chosen back before a turn starts is no change
+    await core.configure(info.session_id, model="fake-small")
+    await core.configure(info.session_id, model="fake-large")
+    assert settings_of(core, info.session_id) == (now, None)
+    # and a session that has ended has no next turn
+    await core.configure(info.session_id, model="fake-small")
+    await core.close(info.session_id)
+    assert settings_of(core, info.session_id) == (now, None)
+
+
+@scenario
+async def test_a_change_during_a_turn_is_not_what_that_turn_runs_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, fake, info, stream = await opened(tmp_path)
+    fake.script(Say("working"), Hang())
+    await core.send(info.session_id, message("go"))
+    await stream.until("message.completed")
+    token = secrets().session_token.get_secret_value()
+    # a client's word, with no secret in what is shown of it
+    await core.configure(info.session_id, reasoning_effort=f"high {token}")
+    now, then = settings_of(core, info.session_id)
+    assert now == STARTED
+    assert then["reasoning_effort"].startswith("high ")
+    assert token not in then["reasoning_effort"]
+    await core.interrupt(info.session_id)
+    await stream.until("turn.ended")
+    assert settings_of(core, info.session_id) == (now, then)  # no turn started yet
+    await core.close(info.session_id)
+
+
+def a_row(**given: Any) -> ListedSession:
+    at = datetime(2026, 1, 1, tzinfo=UTC)
+    made: dict[str, Any] = {"session_id": "session-1", "native_id": "native-1"}
+    made |= {"run_id": "run-1", "provider": "fake", "state": "closed", "policy": {}}
+    return ListedSession(created_at=at, updated_at=at, **{**made, **given})
+
+
+@scenario
+async def test_what_a_turn_runs_with_is_the_change_and_then_the_adapters_word(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # an adapter that says nothing of the turn, and one that names another model
+    for said in ({}, {"model": "fake-large-1"}):
+        core, fake, info, stream = await opened(tmp_path)
+
+        def emit(
+            s: Any, kind: Any, real: Any = fake._emit, said: Any = said, **given: Any
+        ) -> None:
+            if kind == "turn.started":
+                given["data"] = said
+            real(s, kind, **given)
+
+        monkeypatch.setattr(fake, "_emit", emit)
+        await core.configure(info.session_id, model="fake-large")
+        await core.send(info.session_id, message("go"))
+        await stream.until("turn.ended")
+        ran = {**STARTED, "model": said.get("model", "fake-large")}
+        assert settings_of(core, info.session_id) == (ran, None)
+        await core.close(info.session_id)
+
+
+@scenario
+async def test_a_session_that_was_open_here_still_says_what_it_ran_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core = Core({"fake": FakeAdapter()})
+    asked = spec(tmp_path).model_copy(update={"reasoning_effort": "high"})
+    info = await core.start("fake", asked, secrets(), run_id="run-1")
+    await core.close(info.session_id)
+    # the list has no effort, and says less than the core knows
+    row = a_row(session_id=info.session_id, native_id=info.native_id)
+    await core.open_record(row, spec(tmp_path), gone=False)
+    ran = {**STARTED, "reasoning_effort": "high"}
+    assert settings_of(core, info.session_id) == (ran, None)
+
+
+@scenario
+async def test_a_value_in_the_list_that_is_none_of_studios_is_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core = Core({"fake": FakeAdapter()})
+    policy = {"preset": "everything", "network": "on"}
+    row = a_row(model="fake-large", policy=policy)
+    await core.open_record(row, spec(tmp_path), gone=False)
+    ran = {"network": "on", "model": "fake-large"}
+    assert settings_of(core, "session-1") == (ran, None)
 
 
 # -- an item that never completed (ADR 0007, point 2)

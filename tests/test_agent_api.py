@@ -269,6 +269,9 @@ def test_a_session_says_what_its_runtime_can_do(lab: Lab) -> None:
         assert status == 200
         assert (said["info"]["session_id"], said["info"]["provider"]) == (w.id, "fake")
         assert said["capabilities"]["mid_turn_input"] == "steer"
+        unknown = {"model": None, "reasoning_effort": None}
+        now = {"preset": "ask", "network": "off", **unknown}
+        assert said["settings"] == {"now": now, "next": None}
         assert refused(w.ask("GET", "/agent/sessions/nothing")) == (
             404,
             "unknown_session",

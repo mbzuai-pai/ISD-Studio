@@ -511,6 +511,31 @@ async def test_after_a_restart_the_listed_session_is_opened_and_resumed(
 
 
 @scenario
+async def test_after_a_restart_a_session_shows_what_its_list_says_it_ran_with(
+    tmp_path: Path,
+) -> None:
+    lab = Lab(tmp_path)
+    before = Service(lab)
+    info = await before.start(preset="ask", model="fake-large", reasoning_effort="high")
+    # chosen, and no turn has started with it when the service stops
+    await before.configure(info.session_id, preset="read-only")
+    await before.launcher.shutdown()
+
+    def shown() -> tuple[Any, Any]:
+        held = after.launcher.core.settings(info.session_id)
+        return held.now.model_dump(exclude_none=True), held.next
+
+    after = Service(lab, before.runtime)
+    await after.launcher.open(lab.ref, info.session_id)
+    ran = {"preset": "ask", "network": "off", "model": "fake-large"}
+    assert shown() == (ran, None)  # the list holds no effort
+    await after.resume(info.session_id)
+    # what the person chose holds from here; no model is chosen, and none is known
+    assert shown() == ({"preset": "read-only", "network": "off"}, None)
+    await after.launcher.shutdown()
+
+
+@scenario
 async def test_a_conversation_with_no_record_is_a_new_session(tmp_path: Path) -> None:
     service = Service(Lab(tmp_path))
     info = await service.start(preset="ask")
