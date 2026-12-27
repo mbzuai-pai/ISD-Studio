@@ -792,17 +792,42 @@ test.describe("the button of the limits", () => {
 		]);
 	});
 
-	test("the button of the limits keeps the sign of its menu at the width the panel opens with, and the model gets its own back when Stop has gone", async ({
+	test("the button of the limits keeps the sign of its menu where the model's gives way, and that one is back when Stop has gone", async ({
 		page,
 	}) => {
 		const signs = (name: string | RegExp) =>
 			button(page, name).locator("svg.lucide-chevron-down");
-		await openShell(page, { ...WIDE, requests: "address" });
+		await page.clock.install();
+		// Wide enough for both signs in every system's letters: at the width that the panel opens with, 3 px decide.
+		await openShell(page, {
+			...WIDE,
+			requests: "address",
+			stored: { [layoutKey("alpha")]: { version: 1, agentWidth: 460 } },
+		});
 		await answer(page, "Allow for this session");
 		await expect(button(page, "Stop")).toBeVisible();
+		// The turn goes no further, however long the rest takes.
+		await hold(page);
+		await expect(signs(/^Model:/)).toBeVisible();
 		await expect(signs(/^Limits:/)).toBeVisible();
-		await expect(signs(/^Model:/)).toBeHidden();
-		await expect(button(page, "Stop")).toHaveCount(0, { timeout: 10_000 });
+		// Room is taken away, a little at a time, until there is too little for both signs.
+		await expect(async () => {
+			await signs(/^Model:/).evaluate((sign) => {
+				if (sign.getClientRects().length === 0) return;
+				const model = sign.closest("button") as HTMLElement;
+				const row = model.parentElement as HTMLElement;
+				const named = row.querySelector("[data-slot=preset]") as HTMLElement;
+				const room =
+					model.getBoundingClientRect().left -
+					named.getBoundingClientRect().right;
+				row.style.maxWidth = `${row.offsetWidth - Math.max(4, room)}px`;
+			});
+			await expect(signs(/^Model:/)).toBeHidden({ timeout: 100 });
+		}).toPass({ intervals: [20] });
+		await expect(button(page, "Stop")).toBeVisible();
+		await expect(signs(/^Limits:/)).toBeVisible();
+		await page.clock.runFor(10_000);
+		await expect(button(page, "Stop")).toHaveCount(0);
 		await expect(signs(/^Limits:/)).toBeVisible();
 		await expect(signs(/^Model:/)).toBeVisible();
 	});
