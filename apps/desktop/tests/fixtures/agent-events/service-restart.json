@@ -1,0 +1,295 @@
+{
+  "about": "The service restarts in the middle of a turn with a request open: the events before it, and then those after the last of them from the restarted service.",
+  "events": [
+    {
+      "seq": 1,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:00.123456Z",
+      "kind": "provider",
+      "data": {
+        "method": "remoteControl/status/changed"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 2,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:01.123456Z",
+      "kind": "provider",
+      "data": {
+        "method": "thread/started"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 3,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:02.123456Z",
+      "kind": "notice",
+      "data": {
+        "code": "runtime-config",
+        "message": "This session runs the user's Codex configuration: their rules, hooks, plugins and MCP servers apply, and approvals they decide never reach Studio.",
+        "studio_config_only": null,
+        "layers": [
+          {
+            "name": {
+              "type": "user",
+              "file": "<home>/.codex/config.toml"
+            },
+            "disabled": null
+          }
+        ],
+        "mcp_servers": [],
+        "mcp_loaded": [
+          {
+            "name": "isd",
+            "status": "connected"
+          }
+        ],
+        "withheld": [],
+        "model": "fake-small"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 4,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:03.123456Z",
+      "kind": "input.sent",
+      "data": {
+        "message_id": "message-1",
+        "text": "Make one.txt.",
+        "attachments": [],
+        "digests": {
+          "message-1": "62140144b97940edd68aa65b67d9582aea081c486c0df309d8b25503d45c8811"
+        },
+        "how": "new-turn"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 5,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:04.123456Z",
+      "kind": "turn.started",
+      "data": {
+        "model": null,
+        "reasoning_effort": null,
+        "preset": "ask",
+        "network": "off"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 6,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:05.123456Z",
+      "kind": "session.state",
+      "data": {
+        "state": "running"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 7,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:06.123456Z",
+      "kind": "command.started",
+      "data": {
+        "command": "touch one.txt",
+        "cwd": "/project",
+        "codex_process_id": null,
+        "source": "agent",
+        "actions": [
+          {
+            "type": "unknown",
+            "command": "touch one.txt"
+          }
+        ]
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 8,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:07.123456Z",
+      "kind": "approval.requested",
+      "data": {
+        "approval_id": "approval-1",
+        "session_id": "session-1",
+        "turn_id": "turn-1",
+        "item_id": "item-1",
+        "kind": "command",
+        "title": "Run: touch one.txt",
+        "detail": {
+          "about": "start",
+          "command": "touch one.txt",
+          "cwd": "/project",
+          "reason": "May I create one.txt outside the sandbox?",
+          "actions": [
+            {
+              "type": "unknown",
+              "command": "touch one.txt"
+            }
+          ],
+          "network": null,
+          "agent_signs": []
+        },
+        "options": [
+          {
+            "id": "allow-once",
+            "label": "Allow once"
+          },
+          {
+            "id": "allow-session",
+            "label": "Allow for this session"
+          },
+          {
+            "id": "deny",
+            "label": "Deny"
+          },
+          {
+            "id": "deny-and-stop",
+            "label": "Deny and stop the turn"
+          }
+        ],
+        "raw": {},
+        "session_scope": {
+          "kind": "command",
+          "items": [
+            {
+              "about": "start",
+              "command": "touch one.txt",
+              "cwd": "/project"
+            }
+          ]
+        }
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 9,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:08.123456Z",
+      "kind": "session.state",
+      "data": {
+        "state": "awaiting-approval"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 100001,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": "item-1",
+      "at": "2026-01-01T00:00:09.123456Z",
+      "kind": "approval.resolved",
+      "data": {
+        "approval_id": "approval-1",
+        "source": "void",
+        "reason": "service-restarted"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 100002,
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "item_id": null,
+      "at": "2026-01-01T00:00:10.123456Z",
+      "kind": "turn.ended",
+      "data": {
+        "status": "interrupted"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 100003,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:11.123456Z",
+      "kind": "provider",
+      "data": {
+        "method": "remoteControl/status/changed"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 100004,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:12.123456Z",
+      "kind": "provider",
+      "data": {
+        "method": "thread/started"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 100005,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:13.123456Z",
+      "kind": "notice",
+      "data": {
+        "code": "runtime-config",
+        "message": "This session runs the user's Codex configuration: their rules, hooks, plugins and MCP servers apply, and approvals they decide never reach Studio.",
+        "studio_config_only": null,
+        "layers": [
+          {
+            "name": {
+              "type": "user",
+              "file": "<home>/.codex/config.toml"
+            },
+            "disabled": null
+          }
+        ],
+        "mcp_servers": [],
+        "mcp_loaded": [
+          {
+            "name": "isd",
+            "status": "connected"
+          }
+        ],
+        "withheld": [],
+        "model": "fake-small"
+      },
+      "provider": "codex",
+      "raw": []
+    }
+  ]
+}
