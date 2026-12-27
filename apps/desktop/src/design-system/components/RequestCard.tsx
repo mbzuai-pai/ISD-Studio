@@ -175,6 +175,8 @@ export type RequestCardProps = {
 	onWrite?: () => void;
 	/** `why` is the reason for a denial, if the person gave one. */
 	onAnswer: (answer: RequestAnswer, why?: string) => void;
+	/** An answer was given, and what it was given to has not said yet that it has it. */
+	going?: boolean;
 	/**
 	 * The reason as it is written. Only a denial takes it along. Whoever stops the turn has most likely written what they want to say
 	 * next, and a turn can also end by itself meanwhile: the host keeps it, so that it is never lost.
@@ -271,6 +273,7 @@ function Card({
 	without = {},
 	onWrite,
 	onAnswer,
+	going = false,
 	onReason,
 	reasonGoes,
 	way,
@@ -301,6 +304,11 @@ function Card({
 	}>({ pointer: null, focus: null });
 	/** An answer was given: until the host takes the card away there is nothing to say of another press. */
 	const given = useRef(false);
+	const slow = useSlow(going);
+	useEffect(() => {
+		// It did not arrive: the next press is an answer again, or is told why it is none.
+		if (!going) given.current = false;
+	}, [going]);
 	const field = useRef<HTMLTextAreaElement>(null);
 	const denyButton = useRef<HTMLButtonElement>(null);
 	const ways = {
@@ -409,7 +417,7 @@ function Card({
 		"bg-transparent shadow-[inset_0_0_0_1px_var(--outline)] hover:bg-fill",
 		"aria-disabled:bg-transparent aria-disabled:shadow-[inset_0_0_0_1px_var(--line-2)]",
 	);
-	const waits = !live || undefined;
+	const waits = !live || slow || undefined;
 	/** A press on an answer leaves focus where it is, and with it the form of the composer that the answers stand on. */
 	const press = {
 		"aria-disabled": waits,
@@ -439,7 +447,9 @@ function Card({
 		: on
 			? doing(on)
 			: scope;
-	const refusal = refused && refusedWords(refused, subjectName);
+	const refusal = slow
+		? "Your answer is on its way."
+		: refused && refusedWords(refused, subjectName);
 	const asked =
 		subject ??
 		changes
@@ -817,11 +827,23 @@ function Card({
 					{refusal ?? (words && <InTwoRows forms={words} />)}
 				</p>
 				<p role="status" className="sr-only">
-					{refusal && <span key={refused?.n}>{refusal}</span>}
+					{refusal && <span key={slow ? "slow" : refused?.n}>{refusal}</span>}
 				</p>
 			</div>
 		</section>
 	);
+}
+
+/** So long an answer may take before there is anything to say of it, in ms. */
+const SLOW = 400;
+function useSlow(going: boolean) {
+	const [slow, setSlow] = useState(false);
+	useEffect(() => {
+		if (!going) return setSlow(false);
+		const timer = window.setTimeout(() => setSlow(true), SLOW);
+		return () => window.clearTimeout(timer);
+	}, [going]);
+	return slow;
 }
 
 /** Runs when a part is drawn again that was not: the panel has come back. */

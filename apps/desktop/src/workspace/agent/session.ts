@@ -191,6 +191,8 @@ export interface AgentSession {
 	/** Which of them is shown. */
 	at: number;
 	setAt: (at: number) => void;
+	/** The ID of the request whose answer is on its way. */
+	answering?: string;
 	answer: (request: Request, what: RequestAnswer, why?: string) => void;
 	/** The reason that is being written for this request. */
 	writeReason: (request: Request, why: string) => void;
@@ -202,6 +204,8 @@ export interface AgentSession {
 	/** What the running turn has, or the next one while none runs. */
 	limits: LimitsId;
 	noLimits: boolean;
+	/** Those that it cannot be given, each with the reason. */
+	cannot: Partial<Record<LimitsId, string>>;
 	model: string;
 	/** What is chosen for the next turn, where that is something else. */
 	chosen: Partial<Choice>;
@@ -234,6 +238,8 @@ export interface AgentSession {
 	/** Nothing was said yet. */
 	first: boolean;
 
+	/** Nothing can go with a message, no view and no selection either: the panel offers none and speaks of none. Left out, it can. */
+	attaches?: false;
 	/** Whether the agent may see the person's view, and the names of the tabs in it. */
 	view: boolean;
 	setView: (on: boolean) => void;
@@ -257,8 +263,8 @@ export interface AgentSession {
 	readBack: FromRecord | null;
 	putReadBack: () => void;
 
-	/** What leads out of the panel. */
-	opens: {
+	/** What leads out of the panel. What is left out is not offered. */
+	opens: Partial<{
 		artifact: (name: string) => void;
 		review: () => void;
 		undo: () => void;
@@ -267,5 +273,7 @@ export interface AgentSession {
 		projectFiles: () => void;
 		computerFiles: () => void;
 		viewOnce: () => void;
-	};
+		/** A first message, for this project's data. */
+		example: string;
+	}>;
 }

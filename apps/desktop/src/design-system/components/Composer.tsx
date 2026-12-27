@@ -514,9 +514,13 @@ export function Composer({
 		...model.entries,
 	];
 	const all: MenuEntry[] = [
-		{ type: "heading", id: "h-attach", label: "Attach" },
-		...attach,
-		{ type: "separator", id: "s-model" },
+		...(attach.length > 0
+			? ([
+					{ type: "heading", id: "h-attach", label: "Attach" },
+					...attach,
+					{ type: "separator", id: "s-model" },
+				] satisfies MenuEntry[])
+			: []),
 		...models,
 		{ type: "separator", id: "s-limits" },
 		...limits,
@@ -606,27 +610,29 @@ export function Composer({
 						className="hidden h-1 basis-full low:@max-[560px]/composer:block"
 					/>
 				)}
-				<DropdownMenu
-					entries={holdsAll ? all : attach}
-					label={holdsAll ? ALL : "Attach"}
-					side="top"
-					onCloseAutoFocus={onCloseAutoFocus}
-				>
-					<Tooltip content={holdsAll ? ALL : "Attach"} side="top">
-						<button
-							ref={plus}
-							type="button"
-							data-slot="attach"
-							aria-label={holdsAll ? ALL : "Attach"}
-							className={cn(
-								round,
-								"text-quiet hover:bg-fill hover:text-chalk aria-expanded:bg-fill",
-							)}
-						>
-							<Plus aria-hidden className="size-4" />
-						</button>
-					</Tooltip>
-				</DropdownMenu>
+				{(holdsAll || attach.length > 0) && (
+					<DropdownMenu
+						entries={holdsAll ? all : attach}
+						label={holdsAll ? ALL : "Attach"}
+						side="top"
+						onCloseAutoFocus={onCloseAutoFocus}
+					>
+						<Tooltip content={holdsAll ? ALL : "Attach"} side="top">
+							<button
+								ref={plus}
+								type="button"
+								data-slot="attach"
+								aria-label={holdsAll ? ALL : "Attach"}
+								className={cn(
+									round,
+									"text-quiet hover:bg-fill hover:text-chalk aria-expanded:bg-fill",
+								)}
+							>
+								<Plus aria-hidden className="size-4" />
+							</button>
+						</Tooltip>
+					</DropdownMenu>
+				)}
 				<DropdownMenu
 					entries={limits}
 					label="Limits of this session"

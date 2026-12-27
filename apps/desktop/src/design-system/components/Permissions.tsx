@@ -174,18 +174,20 @@ export function PermissionList({
 					</ul>
 				)}
 			</div>
-			<div className={part}>
-				<h3 className={head}>Workspace access</h3>
-				{workspace.map(({ id: key, label, note, on, onChange }) => (
-					<div key={key} className="mt-1.5 flex items-start gap-2.5">
-						<Switch label={label} on={on} onChange={onChange} />
-						<div className="min-w-0 flex-1">
-							<p aria-hidden>{label}</p>
-							<p className="mt-0.5 text-quiet">{note}</p>
+			{workspace.length > 0 && (
+				<div className={part}>
+					<h3 className={head}>Workspace access</h3>
+					{workspace.map(({ id: key, label, note, on, onChange }) => (
+						<div key={key} className="mt-1.5 flex items-start gap-2.5">
+							<Switch label={label} on={on} onChange={onChange} />
+							<div className="min-w-0 flex-1">
+								<p aria-hidden>{label}</p>
+								<p className="mt-0.5 text-quiet">{note}</p>
+							</div>
 						</div>
-					</div>
-				))}
-			</div>
+					))}
+				</div>
+			)}
 			<p className={cn(part, "text-quiet")}>
 				An allowed command can do more than it says. Read it before you allow
 				it. Revoking does not undo what was done.

@@ -1,0 +1,223 @@
+// A session of the service's as the window follows it (`src/workspace/agent/live.ts`), against a service that is pretended
+// (`src/workspace/dev/serviceStandIn.ts`): what is drawn is what the service told, and a window that is not told says so.
+import { expect, test } from "@playwright/test";
+import { LiveSession } from "../src/workspace/agent/live";
+import { cannotHave } from "../src/workspace/agent/telling";
+import { SESSION, ServiceStandIn } from "../src/workspace/dev/serviceStandIn";
+
+const send = (service: ServiceStandIn, text: string, id = text) =>
+	service.routes.sendMessage(SESSION, { message_id: id, text });
+const reply = (service: ServiceStandIn, id: string, option: string) =>
+	service.routes.replyToRequest(SESSION, id, { option });
+
+function opened(service = new ServiceStandIn()) {
+	const live = new LiveSession(service.routes, SESSION);
+	live.open();
+	const said = () =>
+		live
+			.get()
+			.session.turns.flatMap(({ items }) => items)
+			.flatMap((item) => (item.kind === "message" ? [item.text] : []));
+	return { service, live, said };
+}
+const until = (what: () => unknown, is: unknown) =>
+	expect.poll(what, { intervals: [10], timeout: 3000 }).toEqual(is);
+
+test("what was before the window opened is told first, and is no news", async () => {
+	const service = new ServiceStandIn();
+	await send(service, "Hello");
+	const { live, said } = opened(service);
+	expect(live.get().link).toBe("opening");
+	await until(() => live.get().link, "following");
+	expect(said()).toEqual(["You wrote: Hello"]);
+	// What the runtime can do comes from the service too.
+	expect(live.get().view?.capabilities.mid_turn_input).toBe("queue");
+});
+
+test("a session that has just begun is followed, though nothing of it is told", async () => {
+	const service = new ServiceStandIn();
+	service.events.length = 0;
+	const { live } = opened(service);
+	await until(() => live.get().link, "following");
+	expect(live.get().session.turns).toEqual([]);
+});
+
+test("what comes close together is drawn at once", async () => {
+	const { service, live, said } = opened();
+	await until(() => live.get().link, "following");
+	let drawn = 0;
+	live.subscribe(() => drawn++);
+	const before = service.events.length;
+	await send(service, "One two three four five six seven eight nine ten");
+	await until(said, [
+		"You wrote: One two three four five six seven eight nine ten",
+	]);
+	expect(service.events.length - before).toBeGreaterThan(15);
+	expect(drawn).toBeLessThanOrEqual(2);
+});
+
+test("whoever stops listening hears nothing more", async () => {
+	const { service, live } = opened();
+	await until(() => live.get().link, "following");
+	let heard = 0;
+	live.subscribe(() => heard++)();
+	await send(service, "Hello");
+	await until(() => live.get().session.turns.length, 1);
+	expect(heard).toBe(0);
+});
+
+test.describe("approvals", () => {
+	const ids = (live: LiveSession) =>
+		live.get().approvals.map((one) => one.session_approval_id);
+
+	test("are listed again when one is given, and kept when one ends", async () => {
+		const { service, live } = opened();
+		await send(service, "Run touch one.txt");
+		await reply(service, "approval-1", "allow-session");
+		await until(() => [...live.get().listed], ["session-approval-1"]);
+		await service.routes.revokeApproval(SESSION, "session-approval-1");
+		await live.list();
+		expect([...live.get().listed]).toEqual([]);
+		// The record of the turn still names it.
+		expect(ids(live)).toEqual(["session-approval-1"]);
+	});
+
+	test("that change while they are listed are listed once more", async () => {
+		const { service, live } = opened();
+		await until(() => live.get().link, "following");
+		service.delay = 60;
+		const first = live.list();
+		void live.list();
+		void live.list();
+		const before = service.asked.filter(
+			({ route }) => route === "sessionApprovals",
+		).length;
+		await first;
+		const after = service.asked.filter(
+			({ route }) => route === "sessionApprovals",
+		).length;
+		expect(after - before).toBe(1);
+	});
+
+	test("that could not be listed are listed with the next answer", async () => {
+		const { service, live } = opened();
+		await until(() => live.get().link, "following");
+		await send(service, "Run touch one.txt");
+		service.breaks("sessionApprovals");
+		await reply(service, "approval-1", "allow-session");
+		await until(() => live.get().session.turns[0]?.end?.status, "completed");
+		expect([...live.get().listed]).toEqual([]);
+		await send(service, "Run touch two.txt");
+		await reply(service, "approval-2", "allow-once");
+		await until(() => [...live.get().listed], ["session-approval-1"]);
+	});
+});
+
+test.describe("a stream that ends", () => {
+	test("because the shell gave up says so, and goes on where it was", async () => {
+		const { service, live, said } = opened();
+		await send(service, "First");
+		await until(() => live.get().link, "following");
+		service.disconnect();
+		await until(() => live.get().link, "lost");
+		expect(live.get().failure?.detail).toBe("The service cannot be reached.");
+		await send(service, "Second");
+		expect(said()).toEqual(["You wrote: First"]);
+		live.open();
+		await until(said, ["You wrote: First", "You wrote: Second"]);
+		await until(() => live.get().link, "following");
+		expect(live.get().failure).toBeUndefined();
+		// It asked only for what it had not heard.
+		const [, again] = service.asked.filter(
+			({ route }) => route === "followSession",
+		);
+		expect(again.with[1]).toBeGreaterThan(0);
+	});
+
+	test("again and again is followed each time", async () => {
+		const { service, live, said } = opened();
+		for (const text of ["One", "Two", "Three"]) {
+			await until(() => live.get().link, "following");
+			// It ends while something is on its way to the screen.
+			await send(service, text);
+			live.close();
+			live.open();
+		}
+		await until(said, ["You wrote: One", "You wrote: Two", "You wrote: Three"]);
+	});
+
+	test("before it began says why", async () => {
+		const service = new ServiceStandIn();
+		service.breaks("followSession");
+		const { live } = opened(service);
+		await until(() => live.get().link, "lost");
+		live.open();
+		await until(() => live.get().link, "following");
+	});
+
+	test("with the session is no loss", async () => {
+		const { service, live } = opened();
+		await send(service, "Run touch one.txt");
+		await reply(service, "approval-1", "allow-session");
+		await until(() => live.get().listed.size, 1);
+		service.end();
+		await until(() => live.get().link, "over");
+		expect(live.get().session.state).toBe("closed");
+		await until(() => live.get().listed.size, 0);
+	});
+
+	test("as the service has less of it than the window begins again", async () => {
+		const { service, live, said } = opened();
+		await send(service, "Gone");
+		await until(said, ["You wrote: Gone"]);
+		service.forget();
+		await until(() => live.get().session.turns, []);
+		await send(service, "New");
+		await until(said, ["You wrote: New"]);
+	});
+});
+
+test("what is chosen between two turns is known before the service tells of it", async () => {
+	const { service, live } = opened();
+	await until(() => live.get().link, "following");
+	const told = service.events.length;
+	await live.choose({ preset: "read-only", model: undefined });
+	expect(service.events.length).toBe(told);
+	expect(live.get().session.chosen).toEqual({ preset: "read-only" });
+	await send(service, "Hello");
+	await until(() => live.get().session.applied.preset, "read-only");
+	expect(live.get().session.chosen).toEqual({});
+	// While one runs the service tells it, and one that it does not take changes nothing.
+	await send(service, "Work");
+	await live.choose({ preset: "ask" });
+	await until(() => live.get().session.chosen, { preset: "ask" });
+	service.breaks("configureSession");
+	await expect(live.choose({ preset: "project" })).rejects.toBeTruthy();
+	expect(live.get().session.chosen).toEqual({ preset: "ask" });
+});
+
+test("the limits that a session cannot be given say why", () => {
+	const can = { project_preset: true, full_preset: true };
+	const has = (what: object, allowed: boolean) =>
+		JSON.parse(
+			JSON.stringify(cannotHave({ ...can, ...what }, "Codex", allowed)),
+		);
+	expect(has({}, true)).toEqual({});
+	expect(has({}, false)).toEqual({ full: "This project does not allow it" });
+	expect(has({ full_preset: false }, true)).toEqual({
+		full: "Not yet tested with Codex",
+	});
+	expect(has({ project_preset: false }, true)).toEqual({
+		project: "Not yet tested on this system",
+	});
+	expect(cannotHave(undefined, "Codex", true).full).toBeTruthy();
+});
+
+test("a window that is closed takes nothing more in", async () => {
+	const { service, live, said } = opened();
+	await until(() => live.get().link, "following");
+	live.close();
+	await send(service, "Hello");
+	await new Promise((go) => setTimeout(go, 120));
+	expect(said()).toEqual([]);
+});

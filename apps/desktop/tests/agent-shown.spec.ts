@@ -9,6 +9,7 @@ import { type Followed, follow, NOTHING } from "../src/workspace/agent/follow";
 import type { Part, Turn } from "../src/workspace/agent/session";
 import { took, turnsOf, waitingOf } from "../src/workspace/agent/shown";
 import { summaryOf } from "../src/workspace/agent/summary";
+import { becauseOf } from "../src/workspace/agent/words";
 
 const PLACE = { folder: "/project", approvals: [] as SessionApproval[] };
 const all = (events: readonly BridgeEvent[]) => events.reduce(follow, NOTHING);
@@ -1131,6 +1132,18 @@ test("the runtime's words are its own, and Studio's are Studio's", () => {
 		ends("interrupted", { stopped_by: "person", forced_shutdown: true }),
 	);
 	expect(shut.forced).toBe(true);
+	expect(becauseOf(shut)).toMatch(/^The agent did not stop by itself/);
+	// One that failed and had to be shut down as well: why it failed comes first.
+	expect(
+		becauseOf(
+			shown(
+				...begin,
+				ends("failed", { error: "Overloaded", forced_shutdown: true }),
+			),
+		),
+	).toMatch(
+		/^Overloaded\. The agent did not stop by itself, so Studio shut it down\./,
+	);
 });
 
 test("a session that breaks off leaves no turn running", () => {

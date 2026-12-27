@@ -27,7 +27,7 @@ import {
 	type ItemOf,
 	stateOf,
 } from "./follow";
-import type { Part, Request, Row, Turn } from "./session";
+import type { Approval, Part, Request, Row, Turn } from "./session";
 import {
 	ALSO_REVOKED,
 	ANSWERED,
@@ -147,6 +147,29 @@ export function waitingOf(session: Followed, place: Place): Waiting[] {
 		];
 	});
 }
+
+/** The approvals for the session that the service lists now, each as its request had it. One that tighter limits ended stays among them. */
+export const approvedIn = (
+	session: Followed,
+	place: Place,
+	listed: ReadonlySet<string>,
+): Approval[] =>
+	place.approvals.flatMap((one) => {
+		if (!listed.has(one.session_approval_id)) return [];
+		const from = session.requests.find(
+			({ asked }) => asked.approval_id === one.from_approval,
+		);
+		return [
+			{
+				id: one.session_approval_id,
+				when: clock(one.given_at),
+				since: LIMITS.find(({ id }) => id === one.suspended_by)?.id,
+				...(from
+					? recordOf(from, session, place)
+					: { command: "What this session's record no longer tells" }),
+			},
+		];
+	});
 
 /** All that is asked, to tell whether it is the same: two that read the same in one line can ask for different things. */
 function wholeOf(one: FollowedRequest, session: Followed) {
@@ -460,7 +483,8 @@ function answerOf(
 			} · ${clock(answered.at)}`,
 			of,
 			became: denied ? "denied" : lost ? "unknown" : "allowed",
-			why: answered.message ?? undefined,
+			// A turn that it stops cannot take the reason along.
+			[answer === "stop" ? "whyNotSent" : "why"]: answered.message ?? undefined,
 			doubt:
 				lost && !denied
 					? maybeGiven(
