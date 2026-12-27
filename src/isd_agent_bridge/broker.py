@@ -54,6 +54,7 @@ class Pending:
     real: dict[str, str] = field(default_factory=dict)  # where its paths lead
     handed: bool = False  # the runtime, or the workspace service, has been given it
     crossed: bool = False  # a Stop or a close is under way, which voids it
+    untold: bool = False  # an answer failed under a Stop, and nobody was told yet
     reason: EndReason | None = None  # set once it has ended
     option: str | None = None
     ended_at: datetime | None = None

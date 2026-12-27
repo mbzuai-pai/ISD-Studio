@@ -250,6 +250,9 @@ _NOT_GIVEN: Final = (
     "An approval for this session could not answer this request, so it waits for "
     "your answer."
 )
+_NOT_DELIVERED: Final = (
+    "Your answer did not reach the agent. Please answer this request again."
+)
 _UNRECORDED = (
     "Your answer went to the agent before Studio could write it into the record of "
     "this session."
@@ -573,6 +576,18 @@ class _Session:
         """Leave ``values`` out of whatever is told from here on."""
         self.secrets.extend(values)
         self.redact.add(*values)
+
+    def not_given(self, pending: Pending, message: str) -> None:
+        """Say that an answer did not reach whoever asked, and the request waits."""
+        self.publish(
+            "notice",
+            {
+                "code": "approval-not-given",
+                "approval_id": pending.request.approval_id,
+                "message": message,
+            },
+            turn_id=pending.request.turn_id,
+        )
 
     def void(self, pending: Pending, reason: EndReason) -> None:
         """End a request that nobody can answer any more, and tell the workspace
@@ -1127,6 +1142,12 @@ class _Session:
                 for pending in self.requests.open():
                     self.void(pending, "session-closed")
                 self.approvals.clear()
+                # A turn whose end the adapter has not told: nothing will tell it now
+                for turn_id in sorted(self.turns):
+                    data: Json = {"status": "interrupted"}
+                    if turn_id in self.stopped:
+                        data["stopped_by"] = "person"
+                    self.publish("turn.ended", data, turn_id=turn_id)
             await self.log.check()  # what it finds it tells, which is an event too
             await self.settle()
             self.over = True
@@ -1438,6 +1459,11 @@ def _stopped_by_person(s: _Session, but: str | None = None) -> Iterator[None]:
         s.stopped -= marked
         for pending in crossed:
             pending.crossed = False
+        for pending in s.requests.open():  # one waits after all, whose answer failed
+            ends = s.closing or s.stopping(pending.request.turn_id)
+            if pending.untold and not ends:
+                pending.untold = False
+                s.not_given(pending, _NOT_DELIVERED)
         raise
 
 
@@ -1457,13 +1483,16 @@ class Core:
         identify_timeout: float = IDENTIFY_TIMEOUT,
         listing: Listing | None = None,
         workspace: WorkspaceApprovals | None = None,
+        check: Callable[[UserTurn], None] | None = None,
     ) -> None:
         """``own_secrets`` are the service's own: no session's events hold them.
 
         ``pin`` pins a reference that a message carries (``BridgeHost.references``),
         ``logs(session_id, run_id, spec)`` opens a session's log, ``listing`` is the
         projects' lists of their sessions, and ``workspace`` the service's handling of
-        a ``workspace`` request (``BridgeHost.workspace_approvals``)."""
+        a ``workspace`` request (``BridgeHost.workspace_approvals``). ``check`` raises
+        what a person reads for a message that cannot be sent: asked before the message
+        is taken, so that none is held that could not go out."""
         self._listing = listing
         self._workspace = workspace
         self._own_secrets = tuple(own_secrets)
@@ -1471,6 +1500,7 @@ class Core:
         self._adapters = dict(adapters)
         self._render = render
         self._pin = pin
+        self._check = check
         self._logs = logs
         self._clock = clock or (lambda: datetime.now(UTC))
         self._cap = item_cap
@@ -1738,6 +1768,8 @@ class Core:
                 if (turn_id := s.gone[one]) is None:
                     raise DeliveryUnknownError(_UNSURE)
                 return turn_id
+            if self._check is not None:
+                self._check(turn)
             s.said[one] = digest
             turn = await self._pinned(turn)
             takes = (await s.adapter.capabilities()).mid_turn_input
@@ -1915,8 +1947,17 @@ class Core:
                 except BaseException:
                     s.presses.discard(press)  # its own only
                     raise
-        except BaseException:
+        except BaseException as error:
             pending.answer, pending.handed = None, False  # it waits again
+            # Whoever answered gets the error; everyone else has only heard of the
+            # answer. A request that ended, or that a close or a Stop ends, says so
+            # itself, and of a cancelled call it is not known whether the answer arrived
+            failed = isinstance(error, Exception)
+            if failed and pending.reason is None and not s.closing:
+                if s.stopping(pending.request.turn_id):
+                    pending.untold = True  # the Stop ends it, or fails and this is told
+                else:
+                    s.not_given(pending, _NOT_DELIVERED)
             raise
         return pending.record()
 
@@ -1991,15 +2032,7 @@ class Core:
                 pending.answer, pending.handed = None, False
                 pending.source, pending.covered_by = "person", None
                 if not (pending.crossed or s.closing):  # and told so
-                    s.publish(
-                        "notice",
-                        {
-                            "code": "approval-not-given",
-                            "approval_id": pending.request.approval_id,
-                            "message": _NOT_GIVEN,
-                        },
-                        turn_id=pending.request.turn_id,
-                    )
+                    s.not_given(pending, _NOT_GIVEN)
             if not isinstance(error, ApprovalRefusedError):
                 _log.warning(
                     "a covered request was not answered: %s", type(error).__name__
