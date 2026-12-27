@@ -336,6 +336,7 @@ def test_the_standing_marks_of_one_sender_are_bounded(lab: Lab) -> None:
         point(lab, ONE, "select", "r3", items=["r3"], summary="one more")
     )
     assert code == "conflict" and str(ITEMS_CAP) in message
+    assert "Replace" in message and "hide" in message  # what makes room
     done(select(lab, TWO, "r3"))  # another's own limit
     # what a new mark replaces is free again
     done(select(lab, ONE, *["r1"] * (ITEMS_CAP - 1)))
