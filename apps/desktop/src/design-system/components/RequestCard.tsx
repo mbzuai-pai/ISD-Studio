@@ -16,6 +16,7 @@ import {
 	ArrowDown,
 	ChevronLeft,
 	ChevronRight,
+	Info,
 	TriangleAlert,
 } from "lucide-react";
 import {
@@ -42,7 +43,9 @@ import {
 	hang,
 	hiddenIn,
 	inOneParagraph,
-	mayHideAPart,
+	signsOfRequest,
+	signsSay,
+	WhoseSigns,
 } from "./AgentText";
 import {
 	comesAfterAnAnswer,
@@ -113,7 +116,18 @@ export type RequestCardProps = {
 	/** A change to a file, in place of a command: its path, and the difference with a sign before each line that goes or comes. */
 	change?: { path: string; difference: string };
 	/** "Needs", then "Runs in": what the runtime reported, and nothing that Studio guessed. `full` is the whole of a short form. */
-	facts: readonly { name: string; value: string; full?: string }[];
+	facts: readonly {
+		name: string;
+		value: string;
+		full?: string;
+		/** As below, for `full`, or else for `value`. */
+		agentSigns?: number | null;
+	}[];
+	/**
+	 * How many of the `<secret>`s in each text the agent wrote itself, as the bridge counted them before it hid anything
+	 * (`agent_signs`): 0 where it wrote none, and left out where that is not known. The card compares them with what it shows.
+	 */
+	agentSigns?: { subject?: number | null; change?: number | null };
 	/** The agent's reason, in its own words, where the runtime gives one. */
 	reason?: string;
 	/** What the person said to the same command before: "You denied this at 22:58: no network today". */
@@ -157,6 +171,8 @@ export function RequestCard(props: RequestCardProps) {
 		change?.path,
 		change?.difference,
 		facts.map(({ value, full }) => [value, full]),
+		// What it says of hidden parts is a part of what is decided on.
+		signsOfRequest(props).by,
 	]);
 	/** The request that stood here last. */
 	const before = useRef<{ id: string; asked: string } | null>(null);
@@ -215,6 +231,7 @@ function Card({
 	subjectName = subject === undefined ? "Change" : "Command",
 	change,
 	facts,
+	agentSigns,
 	reason,
 	earlier,
 	onceDoes,
@@ -384,9 +401,28 @@ function Card({
 	const asked =
 		subject ?? (change ? `${change.path}\n${change.difference}` : "");
 	const hidden = hiddenIn(asked);
-	const mayHide = mayHideAPart(
-		[asked, ...facts.map(({ value, full }) => full ?? value)].join("\n"),
-	);
+	const signs = signsOfRequest({
+		subject,
+		subjectName,
+		change,
+		facts,
+		agentSigns,
+	});
+
+	/**
+	 * What is heard with an answer. Whoever goes from the heading to the answers by Tab passes by all that is only text: what
+	 * allows the request says first what they may not see of it, and Allow once also why it is the only one.
+	 */
+	const describedBy = (what: RequestAnswer) =>
+		[
+			...(what === "once" || what === "session"
+				? [signs.any && `${id}-parts`, hidden > 0 && `${id}-characters`]
+				: []),
+			does(what) && `${id}-${what}`,
+			what === "once" && without.session && `${id}-no-session`,
+		]
+			.filter(Boolean)
+			.join(" ") || undefined;
 
 	const further = below && (
 		<button
@@ -501,52 +537,61 @@ function Card({
 						<KeyToHere />
 					</div>
 				</div>
-				{subject !== undefined && (
-					<CommandText
-						name={subjectName}
-						ref={command}
-						beside={inRow && further}
-					>
-						<AgentCommand>{subject}</AgentCommand>
-					</CommandText>
-				)}
-				{change && (
-					<CommandText
-						name={subjectName}
-						ref={command}
-						beside={inRow && further}
-					>
-						<Difference {...change} />
-					</CommandText>
-				)}
-				{mayHide && (
-					<Warning slot="hidden-parts" part="Hidden parts">
-						{
-							"Where it says <secret>, Studio may be hiding a key or password that the agent has. You may not see all of what you allow."
-						}
-					</Warning>
-				)}
-				{hidden > 0 && (
-					<Warning slot="hidden-characters" part="Hidden characters">
-						{hidden === 1
-							? "Contains 1 hidden character, shown in a frame. It can make a command look like another one."
-							: `Contains ${hidden} hidden characters, shown in frames. They can make a command look like another one.`}
-					</Warning>
-				)}
-				{facts.length > 0 && (
-					<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[56px_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
-						{facts.map(({ name, value, full }) => (
-							<Fact
-								key={name}
-								name={name}
-								value={value}
-								full={full}
-								// Never on what stands above it; without a reason under it, not on an answer either.
-								side={reason ? "bottom" : "left"}
-							/>
-						))}
-					</dl>
-				)}
+				<WhoseSigns value={signs.by}>
+					{subject !== undefined && (
+						<CommandText
+							name={subjectName}
+							ref={command}
+							beside={inRow && further}
+						>
+							<AgentCommand>{subject}</AgentCommand>
+						</CommandText>
+					)}
+					{change && (
+						<CommandText
+							name={subjectName}
+							ref={command}
+							beside={inRow && further}
+						>
+							<Difference {...change} />
+						</CommandText>
+					)}
+					{signs.any && (
+						<Warning
+							id={`${id}-parts`}
+							slot="hidden-parts"
+							part={signs.by === "agent" ? "About <secret>" : "Hidden parts"}
+							harmless={signs.by === "agent"}
+						>
+							{signsSay(signs)}
+						</Warning>
+					)}
+					{hidden > 0 && (
+						<Warning
+							id={`${id}-characters`}
+							slot="hidden-characters"
+							part="Hidden characters"
+						>
+							{hidden === 1
+								? "Contains 1 hidden character, shown in a frame. It can make a command look like another one."
+								: `Contains ${hidden} hidden characters, shown in frames. They can make a command look like another one.`}
+						</Warning>
+					)}
+					{facts.length > 0 && (
+						<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[56px_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
+							{facts.map(({ name, value, full }) => (
+								<Fact
+									key={name}
+									name={name}
+									value={value}
+									full={full}
+									// Never on what stands above it; without a reason under it, not on an answer either.
+									side={reason ? "bottom" : "left"}
+								/>
+							))}
+						</dl>
+					)}
+				</WhoseSigns>
 				{reason && (
 					<ReasonText open={reasonOpen} onOpenChange={setReasonOpen}>
 						<AgentText prose>{inOneParagraph(reason)}</AgentText>
@@ -644,6 +689,7 @@ function Card({
 								return (
 									<p
 										key={what}
+										id={`${id}-no-${what}`}
 										className="flex items-center px-1 text-xs text-quiet"
 									>
 										{without[what]}
@@ -655,7 +701,7 @@ function Card({
 									ref={what === "deny" ? denyButton : undefined}
 									type="button"
 									data-answer={what}
-									aria-describedby={does(what) ? `${id}-${what}` : undefined}
+									aria-describedby={describedBy(what)}
 									onClick={pressed(() => answer(what))}
 									// Not "enter": React does not tell that of an answer that comes under a pointer that rests.
 									onPointerOver={() => goes("pointer", what)}
@@ -893,23 +939,34 @@ function refusedWords(refused: Refused, name: string) {
 
 /** Studio's own words, right under what they are about. */
 function Warning({
+	id,
 	slot,
 	part,
+	harmless = false,
 	children,
 }: {
+	/** What allows it is described by it. */
+	id: string;
 	slot: string;
 	part: string;
+	/** It says that there is nothing to look out for. */
+	harmless?: boolean;
 	children: string;
 }) {
+	const Sign = harmless ? Info : TriangleAlert;
 	return (
 		<p
+			id={id}
 			data-slot={slot}
 			data-part={part}
 			className="mx-4 mt-2 flex shrink-0 gap-1.5 text-sm"
 		>
-			<TriangleAlert
+			<Sign
 				aria-hidden
-				className="mt-0.5 size-4 shrink-0 text-warning forced-colors:text-[color:CanvasText]"
+				className={cn(
+					"mt-0.5 size-4 shrink-0 forced-colors:text-[color:CanvasText]",
+					harmless ? "text-quiet" : "text-warning",
+				)}
 			/>
 			{children}
 		</p>

@@ -27,7 +27,7 @@ def test_the_committed_file_is_what_the_schema_generates(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """``python packaging/generate_agent_bridge_types.py --check``. That the schema is
-    what the models give is ``test_agent_bridge_models.py``'s to say."""
+    what the models give is ``test_agent_bridge_schema.py``'s to say."""
     assert generator().main(["--check"]) == 0, capsys.readouterr().err
 
 
