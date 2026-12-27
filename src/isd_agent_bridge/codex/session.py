@@ -1670,6 +1670,7 @@ class CodexSession:
             link.below_asked = float("-inf")
             if not link.ended:
                 link.planned = False  # this stop did not end it: a later end is news
+                link.forced = False  # and not Studio's doing
             raise
         finally:
             if link.ended:  # a stop that failed says of no command that it ended

@@ -599,3 +599,37 @@ async def test_a_steer_nobody_answers_closes_the_process_and_the_next_message_st
     finally:
         await adapter.close(info.session_id)
         cleanup(fake)
+
+
+@scenario
+async def test_a_stop_that_failed_does_not_say_of_a_later_end_that_it_was_forced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, adapter, info, stream = await opened(
+        tmp_path, environment={"FAKE_CODEX_NEVER": "turn/steer"}
+    )
+    try:
+        fake.play({"command": True, "seconds": 4})
+        await adapter.send(info.session_id, turn("first", "m1"))
+        await stream.kind("command.started")
+        link = adapter._sessions[info.session_id]._link
+        assert link is not None and link.server is not None
+
+        async def fails(*args: Any, **kwargs: Any) -> Any:
+            raise OSError("cannot stop it")
+
+        monkeypatch.setattr(link.server.process, "stop", fails)
+        answer_within(adapter, info.session_id, 0.5)
+        with pytest.raises(AdapterError, match="did not answer"):
+            await adapter.send(info.session_id, turn("second", "m2"))
+        # the process lives on, and Codex ends the turn itself
+        ended = await stream.kind("turn.ended")
+        assert ended.raw[0].get("method") == "turn/completed"
+        assert ended.data["forced_shutdown"] is False
+        monkeypatch.undo()
+        fake.next_turn_says("next")
+        await adapter.send(info.session_id, turn("third", "m3"))
+        assert (await stream.whole_turn())[-1].data["forced_shutdown"] is False
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
