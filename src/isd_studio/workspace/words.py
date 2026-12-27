@@ -456,6 +456,9 @@ SENTENCES: Final[dict[str, str]] = {
     "label_removal": "Remove the label '{was}' from {thing}.",
     "project_unknown": "Studio has no such project in its list. Nothing was changed.",
     "command_unknown": "This project has no command with that ID.",
+    "project_not_copied": "'{name}' is a project of version 1.0 that Studio has not copied "
+    "into a folder yet. It is copied when version 1.0's pages or a command first use it, and "
+    "cannot be read here until then. Nothing was changed.",
     "reference_unreadable": "Studio cannot read that as a reference, which starts with isd: "
     "and is spelled like a web address, or as a mention, which starts with @. Nothing was "
     "changed.",

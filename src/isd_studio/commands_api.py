@@ -7,6 +7,7 @@ the app's own. Who sends a command is read from the credential by F02's dependen
 
 import logging
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -131,12 +132,24 @@ def find_project(
             number = entry.project_id
         return open_(number)
     except UnknownProject as exc:
-        raise Refused("not_found", str(exc)) from exc
+        raise Refused("not_found", _unknown(projects, name, exc)) from exc
     except ProjectError as exc:
         code = "not_found" if exc.code == "project_missing" else "unavailable"
         raise Refused(code, str(exc)) from exc
     except (MigrationError, RegistryBusy, RegistryError) as exc:
         raise Refused("unavailable", str(exc)) from exc
+
+
+def _unknown(projects: Projects, name: str, unknown: UnknownProject) -> str:
+    """What to say of an integer that no project folder has. A project of version 1.0 that
+    nothing has used yet is in the list and has no folder, which a read does not make."""
+    number = project_number(name)
+    with suppress(RegistryBusy, RegistryError):
+        if number is not None and projects.registry.entry(number) is None:
+            held = projects.registry.v1_project(number)
+            if held is not None:
+                return say("project_not_copied", name=held)
+    return str(unknown)
 
 
 def _answer(reply: Reply) -> JSONResponse:

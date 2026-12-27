@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from legacy_data import CSV
+from legacy_data import CSV, build_v1
 from test_service_secret import bearer, sidecar
 from test_service_secret import call as send
 from test_workspace_preview import own_folders, previews, projects_folder  # noqa: F401
@@ -181,6 +181,26 @@ def test_without_the_variable_there_are_no_project_routes(
         status, said = studio.ask(DESKTOP, "GET", "/session")
         assert status == 404, said
     assert not [t for t in threading.enumerate() if t.name == "isd-projects"]
+
+
+def test_a_project_of_version_1_that_nothing_has_used_is_said_to_be_that(
+    request: pytest.FixtureRequest, private_data_directory: Path, tmp_path: Path
+) -> None:
+    """It is in the list and has no folder yet: nothing about removing and adding again."""
+    number = build_v1(private_data_directory, tmp_path / "outside").ids["alpha"]
+    request.getfixturevalue("desktop")
+    with window() as studio:
+        state = f"/workspace/projects/{number}/state"
+        status, said = studio.ask(DESKTOP, "GET", state)
+        assert (status, said["detail"]) == (
+            404,
+            say("project_not_copied", name="Alpha"),
+        )
+        _, said = studio.ask(DESKTOP, "GET", "/workspace/projects/999/state")
+        assert said["detail"] != say("project_not_copied", name="Alpha")
+        assert "999" in said["detail"]
+        studio.person("GET", f"/workspace/projects/{number}")  # which copies it
+        assert studio.ask(DESKTOP, "GET", state)[0] == 200
 
 
 # The real service --------------------------------------------------------------------

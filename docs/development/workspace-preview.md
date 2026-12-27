@@ -44,7 +44,7 @@ When a session ends, Follow of it goes off and what it asked can no longer be ap
 
 ## Known limits
 
-- **A projects folder on a drive that stops answering stops every project.** The projects of a service are behind one lock, which is held while a folder is looked at. Listing still answers; reading and writing any project waits.
+- **A projects folder on a drive that stops answering stops every project.** The projects of a service are behind one lock, which is held while a folder is looked at. Listing still answers; reading and writing any project waits. Ending or changing a session is in force at once, but its request answers, and the streams look again, only when the folder does.
 - There are no agent routes: no session runs inside Studio, and only external sessions have tokens. The desktop's window does not use the routes of 2.0 yet.
 - A request that has to copy a project of version 1.0 waits for the copy, which for a large one can outlast a client's 30 seconds.
 - A service that does not own a project refuses a write to it. A job that such a service takes runs and then fails to record its result.
