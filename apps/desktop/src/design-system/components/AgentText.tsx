@@ -8,7 +8,15 @@
 // frame: whoever decides on the command has to see that there may be more to it than they can read. An agent can write the sign
 // itself, and to a shell it means something ("<secret>" reads a file and writes one). So it is shown as it is written, and whose
 // it is is said only where the bridge knows it (`agent_signs`).
-import { type CSSProperties, createContext, Fragment, useContext } from "react";
+import {
+	type CSSProperties,
+	createContext,
+	Fragment,
+	useContext,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -97,13 +105,13 @@ export function signsBy(
 type Allowed = {
 	subject?: string;
 	subjectName?: string;
-	change?: { path: string; difference: string };
+	changes?: readonly { path: string; difference?: string }[];
 	facts: readonly {
 		value: string;
 		full?: string;
 		agentSigns?: number | null;
 	}[];
-	agentSigns?: { subject?: number | null; change?: number | null };
+	agentSigns?: { subject?: number | null; changes?: number | null };
 };
 
 /**
@@ -114,14 +122,16 @@ type Allowed = {
 export function signsOfRequest({
 	subject = "",
 	subjectName = "Command",
-	change,
+	changes = [],
 	facts,
 	agentSigns = {},
 }: Allowed) {
 	const rest = [
 		{
-			shown: change ? `${change.path}\n${change.difference}` : "",
-			own: agentSigns.change,
+			shown: changes
+				.map(({ path, difference = "" }) => `${path}\n${difference}`)
+				.join("\n"),
+			own: agentSigns.changes,
 		},
 		// An empty `full` is none: the card shows `value` then.
 		...facts.map(({ value, full, agentSigns: own }) => ({
@@ -188,11 +198,22 @@ export const hang = (line: string) => {
 export const HANGS = "block pl-(--in) -indent-(--in)";
 
 /** A command, line by line. The rest of a line that breaks stands further in: it cannot pass for the next one. */
-export function AgentCommand({ children }: { children: string }) {
+export function AgentCommand({
+	headed = false,
+	children,
+}: {
+	/** Its first line names what the others belong to. */
+	headed?: boolean;
+	children: string;
+}) {
 	const all = children.replace(/\r\n/g, "\n").split("\n");
 	return all.map((line, at) => (
-		// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a command never change
-		<span key={at} className={HANGS} style={hang(line)}>
+		<span
+			// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a command never change
+			key={at}
+			className={cn(HANGS, headed && at === 0 && "font-medium")}
+			style={hang(line)}
+		>
 			{/* The end of a line stays in the text: without it a line with nothing on it would have no height. */}
 			<AgentText>{at < all.length - 1 ? `${line}\n` : line}</AgentText>
 		</span>
@@ -203,13 +224,40 @@ export function AgentCommand({ children }: { children: string }) {
 const FRAME =
 	"mx-px rounded-xs px-0.5 font-mono text-[0.9em] leading-none shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:border";
 
+/**
+ * Words that more are written to while they are read. React would set the whole text again with each of them, and whatever a person
+ * has marked in it would be marked no more: here only what is new is put in.
+ */
+function Growing({ children }: { children: string }) {
+	const at = useRef<HTMLSpanElement>(null);
+	const [first] = useState(children);
+	useLayoutEffect(() => {
+		const el = at.current;
+		if (!el) return;
+		const text = el.firstChild as Text | null;
+		if (!text) {
+			el.textContent = children;
+			return;
+		}
+		const was = text.data;
+		if (was === children) return;
+		let same = 0;
+		while (same < was.length && was[same] === children[same]) same++;
+		text.replaceData(same, was.length - same, children.slice(same));
+	}, [children]);
+	return <span ref={at}>{first}</span>;
+}
+
 /** The text with a mark for every character that is not seen, or that passes for a space, and round the sign of a hidden part. */
 export function AgentText({
 	prose = false,
+	grows = false,
 	children,
 }: {
 	/** Sentences, or what a command printed: nothing in it is run, and every space is one. */
 	prose?: boolean;
+	/** It is shown while it is written. */
+	grows?: boolean;
 	children: string;
 }) {
 	const by = useContext(WhoseSigns);
@@ -227,6 +275,8 @@ export function AgentText({
 				>
 					{nameOf(text)}
 				</span>
+			) : grows ? (
+				<Growing key={at}>{text}</Growing>
 			) : (
 				<Fragment key={at}>{text}</Fragment>
 			),

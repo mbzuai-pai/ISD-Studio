@@ -437,9 +437,43 @@ export type PlanUpdatedData = {
 	text?: string | null;
 };
 
+/** :class:`~isd_agent_bridge.interface.AuthStatus` without the runtime's answer. */
+export type ProviderAuth = {
+	error: string | null;
+	how_to_sign_in: string | null;
+	method: string | null;
+	plan: string | null;
+	sign_in_pending: string | null;
+	state: "signed-in" | "signed-out" | "unknown";
+	subscription: boolean | null;
+};
+
 export type ProviderData = {
 	item_type?: string | null;
 	method?: string | null;
+};
+
+/** A model that a session can be started with. */
+export type ProviderModel = {
+	default: boolean;
+	id: string;
+	label: string;
+	reasoning_efforts: string[];
+};
+
+/**
+ * What one runtime offers before there is a session of it. A part that cannot be had
+ * is None, and `problems` says why, under the part's name.
+ */
+export type ProviderOffer = {
+	auth: ProviderAuth | null;
+	capabilities: Capabilities | null;
+	models: ProviderModel[] | null;
+	problems: { [key: string]: string };
+	provider: string;
+	status: RuntimeStatus | null;
+	/** The version of the runtime to install: the newest that Studio was tested with. None where Studio holds it to no range. */
+	tested_version: string | null;
 };
 
 export type RateLimit = {
@@ -492,6 +526,17 @@ export type RequestRecord = {
 
 export type ResumeSession = {
 	request_id: string;
+};
+
+/**
+ * The limits and the model of a session's turns. None: not known, which for the
+ * model and the effort is also where nobody chose one and no turn has named it.
+ */
+export type RunSettings = {
+	model?: string | null;
+	network?: "off" | "allowlist" | "on" | null;
+	preset?: "read-only" | "ask" | "project" | "full" | null;
+	reasoning_effort?: string | null;
 };
 
 export type RuntimeStatus = {
@@ -559,6 +604,15 @@ export type SessionScope = {
 	};
 }[keyof SessionScopeItems];
 
+/**
+ * What a session runs with. A change applies from the next turn (ADR 0002,
+ * section 9), so there may be two.
+ */
+export type SessionSettings = {
+	next?: RunSettings | null;
+	now: RunSettings;
+};
+
 export type SessionSpec = {
 	instructions?: string | null;
 	mcp_servers: McpServer[];
@@ -575,10 +629,16 @@ export type SessionStateData = {
 	state: "starting" | "idle" | "running" | "awaiting-approval" | "closed" | "failed";
 };
 
-/** A session and what its runtime can do, which the composer asks before typing. */
+/**
+ * A session, what its runtime can do, which the composer asks before typing, and
+ * what it runs with.
+ */
 export type SessionView = {
 	capabilities: Capabilities;
 	info: SessionInfo;
+	/** Where the past ends: the number of the last event that a stream of the session had to give when this view was made, 0 where it had none. A stream from the start, opened after this answer, has told the past once it has given this number or a higher one, or has ended. The pieces of an item that has ended are not told again; its end is. An event that had its number and still waited for the disk counts as news: for a moment this number may be low, and it is never high. */
+	last_seq: number;
+	settings: SessionSettings;
 };
 
 export type StartSession = {

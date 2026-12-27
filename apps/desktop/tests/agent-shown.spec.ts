@@ -1,0 +1,1998 @@
+// What the panel draws of a session that is known from its events alone (`src/workspace/agent/shown.ts`), first of what the service
+// really sent (`packaging/record_agent_events.py`), and then of what no recording has.
+import { readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { BridgeEvent, SessionApproval } from "../src/agent-bridge/types";
+import { cardOf } from "../src/workspace/agent/card";
+import { type Followed, follow, NOTHING } from "../src/workspace/agent/follow";
+import type { Part, Turn } from "../src/workspace/agent/session";
+import { took, turnsOf, waitingOf } from "../src/workspace/agent/shown";
+import { summaryOf } from "../src/workspace/agent/summary";
+
+const PLACE = { folder: "/project", approvals: [] as SessionApproval[] };
+const all = (events: readonly BridgeEvent[]) => events.reduce(follow, NOTHING);
+const recorded = (name: string): BridgeEvent[] =>
+	JSON.parse(
+		readFileSync(
+			new URL(`./fixtures/agent-events/${name}.json`, import.meta.url),
+			"utf-8",
+		),
+	).events;
+
+/** A turn as a person reads it. The time of day is that of the machine, and left out. */
+const read = (turn: Turn) => [
+	...turn.parts.map(line),
+	`${turn.ended ? noClock(turn.ended) : turn.state}${turn.because ? `: ${turn.because}` : ""}`,
+];
+const noClock = (said: string) => said.replace(/ · \d\d:\d\d$/, "");
+const line = (part: Part): string => {
+	switch (part.kind) {
+		case "prose":
+		case "note":
+			return `${part.text}`;
+		case "sent":
+			return `You: ${part.words.text}`;
+		case "group":
+			return [
+				[part.label, part.time].filter(Boolean).join(" · "),
+				...part.rows.map(({ text, state, preset, how, note }) =>
+					[text, state, preset ? `not asked (${preset})` : how, note]
+						.filter(Boolean)
+						.join(", "),
+				),
+			].join(" > ");
+		case "record":
+			return [
+				`${noClock(part.said)}: ${part.of.command}`,
+				part.why && `“${part.why}”`,
+				part.doubt,
+				part.note,
+			]
+				.filter(Boolean)
+				.join(" | ");
+		default:
+			return part.kind;
+	}
+};
+const summary = (turn: Turn) =>
+	summaryOf(turn, "OpenAI", PLACE).map(({ text }) =>
+		renderToStaticMarkup(text)
+			.replace(/<[^>]*>/g, "")
+			.replaceAll("&#x27;", "'"),
+	);
+const turns = (events: readonly BridgeEvent[], place = PLACE) =>
+	turnsOf(all(events), place);
+
+const FREE =
+	"1 command ran without this session's limits. Studio cannot tell what it read, wrote or reached.";
+
+test("a turn with words and a command", () => {
+	const [turn, ...more] = turns(recorded("text-and-command"));
+	expect(more).toEqual([]);
+	expect(turn.words.text).toBe("What is in the project?");
+	expect(read(turn)).toEqual([
+		"I will look at the files.",
+		"Ran 1 command · 0 s > ls, done, not asked (Ask first)",
+		"There are two files.",
+		"Done",
+	]);
+	// Its commands cannot change a file under these limits.
+	expect(summary(turn)).toEqual([
+		"This turn changed nothing",
+		"Ran 1 command",
+		"Worked 21 s",
+	]);
+});
+
+test("a command that was allowed stands under the answer that let it run", () => {
+	const [once] = turns(recorded("request-allowed-once"));
+	expect(read(once)).toEqual([
+		"You allowed this once: touch one.txt",
+		"Ran 1 command · 4 s > touch one.txt, done, You allowed this once, Ran without this session's limits",
+		"Done.",
+		"Done",
+	]);
+	expect(summary(once)).toEqual([
+		"No change to a file was reported",
+		"Ran 1 command",
+		FREE,
+		"14 s: worked 12 s, waited for you 2 s",
+	]);
+	const [first, again] = turns(recorded("request-allowed-for-session"));
+	expect(read(first)[0]).toBe(
+		"You allowed this for the session: touch one.txt",
+	);
+	// The approval answers the same command: nobody was asked, and the row says why it ran.
+	expect(read(again)).toEqual([
+		"Ran 1 command · 4 s > touch one.txt, done, Allowed by your session approval, Ran without this session's limits",
+		"Done again.",
+		"Done",
+	]);
+	expect(summary(again).at(-1)).toBe("Worked 15 s");
+});
+
+test("what was denied never counts as run", () => {
+	const [denied] = turns(recorded("request-denied"));
+	expect(read(denied)).toEqual([
+		"You denied this: touch one.txt | “Do not add files.”",
+		"I did not make the file.",
+		"Done",
+	]);
+	expect(summary(denied).slice(0, 2)).toEqual([
+		"This turn changed nothing",
+		"1 command denied",
+	]);
+	const [stopped] = turns(recorded("request-denied-and-stopped"));
+	expect(read(stopped)).toEqual([
+		"You denied this and stopped the turn: touch one.txt",
+		"Stopped by you",
+	]);
+});
+
+test("a turn says how it ended and why, where that is known", () => {
+	const ends = (name: string) => read(turns(recorded(name))[0]);
+	expect(ends("turn-stopped")).toEqual([
+		"Stopped 1 command after 1 s > sleep, stopped, not asked (Ask first)",
+		"Stopped by you",
+	]);
+	expect(ends("turn-failed")).toEqual([
+		"Let me try.",
+		"Failed: The model is overloaded.",
+	]);
+	expect(ends("service-restart")).toEqual([
+		"Cancelled: Studio's service stopped: touch one.txt",
+		"Interrupted: Studio's service stopped",
+	]);
+});
+
+test("files, tools, permissions and questions are not called commands", () => {
+	const [files] = turns(recorded("file-change"));
+	expect(read(files)).toEqual([
+		"You allowed this once: notes.md",
+		"Changed 1 file > notes.md, done, You allowed this once",
+		"Written.",
+		"Done",
+	]);
+	expect(summary(files)[0]).toBe("Created notes.md");
+	const [tool] = turns(recorded("mcp-tool-approval"));
+	expect(read(tool).slice(0, 2)).toEqual([
+		"You allowed this once: isd: workspace_command",
+		"Used 1 tool · 4 s > isd: workspace_command, done, You allowed this once",
+	]);
+	// What a tool does to files, only the tool knows.
+	expect(summary(tool)[0]).toBe("No change to a file was reported");
+	const [question] = turns(recorded("question"));
+	// With what there was to choose from.
+	expect(read(question)[0]).toBe(
+		"You answered this: Which colour should the plot use?\n• Blue: As in the last figure\n• Grey: For print",
+	);
+	const [permissions] = turns(recorded("permissions"));
+	expect(read(permissions)[0]).toBe(
+		"You allowed this for the turn: Grant extra permissions",
+	);
+	expect(summary(permissions)).toHaveLength(3);
+	// What a grant let happen nobody has seen: the summary says that there was one.
+	expect(summary(permissions)[1]).toBe(
+		"You let every command use the network and write anywhere in out, in the project folder. Studio cannot tell what they read, wrote or reached.",
+	);
+});
+
+/** The session up to its first request. */
+const asking = (name: string): Followed => {
+	const events = recorded(name);
+	const at = events.findIndex(({ kind }) => kind === "approval.requested");
+	return all(events.slice(0, at + 1));
+};
+
+test("a request has what its card needs, looked up where the runtime left it out", () => {
+	const [command] = waitingOf(asking("request-denied"), PLACE);
+	expect(command).toMatchObject({
+		command: "touch one.txt",
+		reason: "May I create one.txt outside the sandbox?",
+		own: 0,
+		under: "ask",
+		answers: ["once", "session", "deny", "stop"],
+		about: { kind: "command", how: "start", folder: "/project" },
+	});
+	// The difference is at the change itself, and the command at the one that ran.
+	const [files] = waitingOf(asking("file-change"), PLACE);
+	expect(files).toMatchObject({
+		command: "notes.md",
+		about: {
+			kind: "files",
+			changes: [{ kind: "add", difference: "# Notes\n" }],
+		},
+	});
+	const [host] = waitingOf(asking("network-request"), PLACE);
+	expect(host).toMatchObject({
+		command: "sleep",
+		about: { how: "rerun", host: "example.invalid" },
+	});
+	const [tool] = waitingOf(asking("mcp-tool-approval"), PLACE);
+	expect(tool).toMatchObject({
+		about: {
+			kind: "tool",
+			server: "isd",
+			input: { command: "models.predict" },
+		},
+	});
+	// A question takes no yes: it has only the answers that it has.
+	const [question] = waitingOf(asking("question"), PLACE);
+	expect(question).toMatchObject({
+		about: { kind: "question" },
+		answers: ["once", "stop"],
+	});
+	const session = asking("request-denied");
+	const [turn] = turnsOf(session, PLACE);
+	expect([turn.state, turn.parts, turn.now]).toEqual([
+		"waiting",
+		[],
+		undefined,
+	]);
+	expect(turn.since).toBe(Date.parse(session.requests[0].at));
+});
+
+type Told = [
+	kind: string,
+	data: object,
+	item?: string | null,
+	turn?: string | null,
+];
+const events = (...told: Told[]) =>
+	told.map(
+		([kind, data, item = null, turn = "t1"], i) =>
+			({
+				seq: i + 1,
+				session_id: "s",
+				turn_id: turn,
+				item_id: item,
+				at: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+				kind,
+				data,
+				provider: "codex",
+				raw: [],
+			}) as BridgeEvent,
+	);
+const begin: Told[] = [
+	["input.sent", { message_id: "m1", how: "new-turn", text: "Go" }],
+	["turn.started", { preset: "project" }],
+];
+const runs = (id: string, command: string): Told => [
+	"command.started",
+	{ command, cwd: "/project" },
+	id,
+];
+const ran = (id: string, more: object = {}): Told => [
+	"command.ended",
+	{ status: "completed", exit_code: 0, ...more },
+	id,
+];
+const asks = (id: string, item: string, detail: object = {}): Told => [
+	"approval.requested",
+	{
+		approval_id: id,
+		session_id: "s",
+		turn_id: "t1",
+		item_id: item,
+		kind: "command",
+		title: "Run a command",
+		detail: { about: "start", command: "pip install", ...detail },
+		options: [
+			{ id: "allow-once", label: "Allow once" },
+			{ id: "deny", label: "Deny" },
+		],
+		raw: {},
+	},
+	item,
+];
+const answers = (id: string, option: string, more: object = {}): Told => [
+	"approval.answered",
+	{ approval_id: id, option, source: "person", ...more },
+];
+const over = (id: string, reason: string, source = "person"): Told => [
+	"approval.resolved",
+	{ approval_id: id, source, reason },
+];
+
+test("what the agent does between two pieces of its words is one group", () => {
+	const [turn] = turns(
+		events(
+			...begin,
+			runs("c1", "ls"),
+			ran("c1"),
+			runs("c2", "python a.py"),
+			ran("c2", { exit_code: 1 }),
+			["tool.started", { tool: "web_search", query: "UMAP" }, "u1"],
+			["tool.ended", { tool: "web_search" }, "u1"],
+			["message.completed", { text: "So." }, "a1"],
+			runs("c3", "sleep 9"),
+		),
+	);
+	expect(read(turn)).toEqual([
+		"Ran 2 commands; used 1 tool > ls, done, not asked (Work in this project) > python a.py, failed, not asked (Work in this project), Exit code 1 > Searched for “UMAP”, done, not asked (Work in this project)",
+		"So.",
+		"running",
+	]);
+	// What runs is in the live line, and in a group once it is over.
+	expect([turn.action, turn.now?.state]).toEqual(["sleep 9", "running"]);
+});
+
+test("a command that outlives its turn is left running, and not stopped", () => {
+	const told = [
+		...begin,
+		runs("c1", "serve"),
+		["turn.ended", { status: "completed" }],
+	] as Told[];
+	const [turn] = turns(events(...told));
+	expect(read(turn)).toEqual([
+		"Left 1 command running > serve, left, not asked (Work in this project)",
+		"Done",
+	]);
+	// It may have changed files, and these limits let it.
+	expect(summary(turn).slice(0, 2)).toEqual([
+		"No change to a file was reported",
+		"1 command left running",
+	]);
+	// Its end comes later, and to its own turn.
+	const [ended] = turns(events(...told, ran("c1")));
+	expect(read(ended)[0]).toBe(
+		"Ran 1 command · 2 s > serve, done, not asked (Work in this project)",
+	);
+	// Stop ends its commands: of one that nobody told, that is all that is known.
+	const [stopped] = turns(
+		events(
+			...begin,
+			runs("c1", "serve"),
+			["tool.started", { tool: "fetch" }, "u1"],
+			["tool.ended", { tool: "fetch", partial: true, output: "a" }, "u1"],
+			["turn.ended", { status: "interrupted", stopped_by: "person" }],
+		),
+	);
+	expect(read(stopped)).toEqual([
+		"Lost track of 1 command; lost track of 1 tool > serve, lost, not asked (Work in this project), It may still be running > fetch, lost, not asked (Work in this project)",
+		"Stopped by you",
+	]);
+});
+
+test("how an action ended is said as it was", () => {
+	const row = (status: string, more: object = {}, preset = "project") =>
+		turns(
+			events(
+				["turn.started", { preset }],
+				runs("c1", "make"),
+				ran("c1", { status, exit_code: null, ...more }),
+				["turn.ended", { status: "completed" }],
+			),
+		)[0];
+	expect(read(row("failed"))[0]).toBe(
+		"Ran 1 command · 1 s > make, failed, not asked (Work in this project)",
+	);
+	expect(read(row("stopped"))[0]).toBe(
+		"Stopped 1 command after 1 s > make, stopped, not asked (Work in this project)",
+	);
+	// Nobody was asked and it did not run: it is not among those that ran.
+	const refused = row("declined", {}, "ask");
+	expect(read(refused)[0]).toBe(
+		"Asked for 1 command > make, denied, Refused without asking you",
+	);
+	expect(summary(refused).slice(0, 2)).toEqual([
+		"This turn changed nothing",
+		"1 command denied",
+	]);
+	// A part of its output is not there.
+	expect(
+		read(row("completed", { output: "a", left_out: 12_345 }))[0],
+	).toContain("12,345 characters of its output are left out");
+	// Under these limits nothing it does is held.
+	expect(summary(row("completed", {}, "full"))[2]).toBe(
+		"1 command ran without limits. Studio cannot tell what it read, wrote or reached.",
+	);
+});
+
+test("an answer that may not have arrived is no more than that", () => {
+	const told = [
+		...begin,
+		runs("c1", "pip install"),
+		asks("p1", "c1"),
+		answers("p1", "allow-once"),
+		over("p1", "service-restarted"),
+		["turn.ended", { status: "interrupted" }] as Told,
+	];
+	const [turn] = turns(events(...told));
+	expect(read(turn)).toEqual([
+		"You allowed this once: pip install | It is not known whether the agent got this answer: Studio's service stopped. The command may have run: ask the agent to check.",
+		"Interrupted: Studio's service stopped",
+	]);
+	expect(summary(turn)[1]).toBe("1 command may have run");
+});
+
+test("a request that is asked again, or comes after another, says so on its card", () => {
+	const again = all(
+		events(
+			...begin,
+			asks("p1", "c1"),
+			answers("p1", "deny", { message: "No network today" }),
+			over("p1", "answered"),
+			asks("p2", "c2"),
+			asks("p3", "c3", { command: "ls" }),
+		),
+	);
+	const [same, other] = waitingOf(again, PLACE);
+	expect(same).toMatchObject({
+		after: "again",
+		earlier: expect.stringMatching(
+			/^You denied this at \d\d:\d\d: No network today$/,
+		),
+	});
+	expect(other.earlier).toBeUndefined();
+	// Nobody can answer what a turn asked that is over, though its end is told before that of the request.
+	const late = follow(again, {
+		...events(["turn.ended", { status: "completed" }])[0],
+		seq: 99,
+	});
+	expect(waitingOf(late, PLACE)).toEqual([]);
+});
+
+const ends = (status = "completed", more: object = {}): Told => [
+	"turn.ended",
+	{ status, ...more },
+];
+const stopped = ends("interrupted", { stopped_by: "person" });
+const once = (id: string) => [answers(id, "allow-once"), over(id, "answered")];
+const denied = (id: string) => [answers(id, "deny"), over(id, "answered")];
+const shown = (...told: Told[]) => turns(events(...told))[0];
+const UNDER = "not asked (Work in this project)";
+const FREELY = "Ran without this session's limits";
+const BLOCKED = "This session's limits stopped it";
+
+test("a command that ran, and may not run again without limits, has run", () => {
+	const again = { about: "rerun", command: null };
+	const [turn] = turns(
+		events(...begin, runs("c1", "curl x"), asks("p1", "c1", again)),
+	);
+	expect([turn.state, turn.parts]).toEqual(["waiting", []]);
+	const cancelled = shown(
+		...begin,
+		runs("c1", "curl x"),
+		asks("p1", "c1", again),
+		over("p1", "stopped", "void"),
+		ran("c1", { status: "stopped", exit_code: null }),
+		stopped,
+	);
+	expect(read(cancelled)).toEqual([
+		`Stopped 1 command after 3 s > curl x, stopped, ${UNDER}`,
+		"Cancelled: you stopped the turn: curl x",
+		"Stopped by you",
+	]);
+	expect(summary(cancelled).slice(0, 2)).toEqual([
+		"No change to a file was reported",
+		"1 command stopped; 1 request cancelled",
+	]);
+	const no = shown(
+		...begin,
+		runs("c1", "curl x"),
+		asks("p1", "c1", again),
+		...denied("p1"),
+		ran("c1", { status: "declined", exit_code: null }),
+		ends(),
+	);
+	expect(read(no)).toEqual([
+		`Ran 1 command · 4 s > curl x, failed, ${UNDER}, This session's limits stopped it`,
+		"You denied this: curl x",
+		"Done",
+	]);
+	const yes = shown(
+		...begin,
+		runs("c1", "curl x"),
+		asks("p1", "c1", again),
+		...once("p1"),
+		ran("c1"),
+		ends(),
+	);
+	expect(read(yes)).toEqual([
+		"You allowed this once: curl x",
+		`Ran 1 command · 2 s > curl x, done, You allowed this once, ${FREELY}`,
+		"Done",
+	]);
+});
+
+test("what is asked while a command runs says nothing of how it came to run", () => {
+	const typed = { about: "input", command: 'write_stdin {"chars":"y"}' };
+	const type = 'write_stdin {"chars":"y"}';
+	// It outlives the turn, and what was to be typed into it was denied.
+	const no = shown(
+		...begin,
+		runs("c1", "serve"),
+		asks("p1", "c1", typed),
+		...denied("p1"),
+		ends(),
+	);
+	expect(read(no)).toEqual([
+		`Left 1 command running > serve, left, ${UNDER}`,
+		`You denied this: ${type}`,
+		"Done",
+	]);
+	expect(summary(no)[1]).toBe("1 command left running; 1 request denied");
+	const yes = shown(
+		...begin,
+		runs("c1", "serve"),
+		asks("p1", "c1", typed),
+		...once("p1"),
+		ran("c1"),
+		ends(),
+	);
+	expect(read(yes)).toEqual([
+		`Ran 1 command · 4 s > serve, done, ${UNDER}`,
+		`You allowed this once: ${type}`,
+		"Done",
+	]);
+	// The person's yes to the command stands, whatever they said to what came after it.
+	const both = shown(
+		...begin,
+		runs("c1", "pip install"),
+		asks("p1", "c1"),
+		...once("p1"),
+		asks("p2", "c1", typed),
+		...denied("p2"),
+		ran("c1"),
+		ends(),
+	);
+	expect(read(both)).toEqual([
+		"You allowed this once: pip install",
+		`Ran 1 command · 5 s > pip install, done, You allowed this once, ${FREELY}`,
+		`You denied this: ${type}`,
+		"Done",
+	]);
+	expect(summary(both)[2]).toBe(FREE);
+	// A part of it that may run without limits is said to be a part.
+	const part = shown(
+		...begin,
+		runs("c1", "make"),
+		asks("p1", "c1", { about: "sub-command", command: "curl x" }),
+		...once("p1"),
+		ran("c1"),
+		ends(),
+	);
+	expect(read(part)[0]).toContain(
+		`make, done, ${UNDER}, A part of it ran without this session's limits`,
+	);
+	expect(summary(part)[2]).toBe(FREE);
+});
+
+test("a command that did not wait for its answer is shown", () => {
+	const turn = shown(
+		...begin,
+		runs("c1", "pip install"),
+		asks("p1", "c1"),
+		over("p1", "withdrawn", "runtime"),
+		ran("c1"),
+		ends(),
+	);
+	expect(read(turn)).toEqual([
+		"Withdrawn: the agent no longer needs an answer: pip install",
+		"Ran 1 command · 1 s > pip install, done, Ran without your answer, Which limits it had is not known",
+		"Done",
+	]);
+	expect(summary(turn)[2]).toBe(FREE);
+	// One that never ran is not.
+	const never = shown(
+		...begin,
+		runs("c1", "pip install"),
+		asks("p1", "c1"),
+		over("p1", "turn-ended", "runtime"),
+		ran("c1", { status: "declined", exit_code: null }),
+		ends("failed", { error: "Overloaded" }),
+	);
+	expect(read(never)).toEqual([
+		"Closed: the turn ended before you answered: pip install",
+		"Failed: Overloaded",
+	]);
+});
+
+test("an answer that never left Studio lets the request wait again, and lets nothing run", () => {
+	// In this order the service tells it: the approval answers, and it does not get there.
+	const told = [
+		...begin,
+		runs("c1", "pip install"),
+		asks("p1", "c1"),
+		answers("p1", "allow-once", {
+			source: "session-approval",
+			session_approval_id: "k1",
+		}),
+		["notice", { code: "approval-not-given", approval_id: "p1" }],
+	] as Told[];
+	const session = all(events(...told));
+	expect(waitingOf(session, PLACE)).toEqual([
+		expect.objectContaining({
+			id: "p1",
+			earlier: expect.stringContaining("that answer did not reach the agent"),
+		}),
+	]);
+	expect(turnsOf(session, PLACE)[0].state).toBe("waiting");
+	const [turn] = turns(events(...told, over("p1", "stopped", "void"), stopped));
+	expect(read(turn)).toEqual([
+		"Cancelled: you stopped the turn: pip install",
+		"Stopped by you",
+	]);
+	// A Stop that came before the answer was handed over.
+	const quick = shown(
+		...begin,
+		asks("p1", "c1"),
+		answers("p1", "allow-once"),
+		over("p1", "stopped", "void"),
+		stopped,
+	);
+	expect(read(quick)[0]).toBe("Cancelled: you stopped the turn: pip install");
+	expect(summary(quick)[1]).toBe("1 command cancelled");
+	// The person's own answer is asked for again.
+	const [own] = waitingOf(
+		all(
+			events(...begin, asks("p1", "c1"), answers("p1", "allow-once"), [
+				"notice",
+				{ code: "approval-not-given", approval_id: "p1" },
+			]),
+		),
+		PLACE,
+	);
+	expect(own.earlier).toBe(
+		"Your answer did not reach the agent. Please answer again.",
+	);
+});
+
+test("an answer that the record does not have says so", () => {
+	const turn = shown(
+		...begin,
+		asks("p1", "c1"),
+		["notice", { code: "approval-unrecorded", approval_id: "p1" }, null, null],
+		...once("p1"),
+	);
+	expect(read(turn)[0]).toBe(
+		"You allowed this once: pip install | The agent got this answer before Studio could write it into this session's record.",
+	);
+});
+
+/** A request that is about no command. */
+const wants = (
+	id: string,
+	kind: string,
+	detail: object,
+	item: string | null = null,
+	turn: string | null = "t1",
+): Told => {
+	const [name, data] = asks(id, "");
+	return [
+		name,
+		{ ...data, kind, title: kind, detail, item_id: item, turn_id: turn },
+		item,
+		turn,
+	];
+};
+
+test("nothing that a request says is lost on the way to its card", () => {
+	const about = (...told: Told[]) =>
+		waitingOf(all(events(...begin, ...told)), PLACE)[0];
+	const of = (kind: string, detail: object, item: string | null = null) =>
+		about(wants("p", kind, detail, item));
+	expect(
+		of("command", {
+			about: "start",
+			command: "make",
+			cwd: "/project",
+			environment: "remote-gpu-7",
+			permissions: { network: { enabled: true } },
+			network: { host: "rfam.org", protocol: "socks5" },
+		}).about,
+	).toMatchObject({
+		command: "make",
+		folder: "/project",
+		environment: "remote-gpu-7",
+		wants: { network: { enabled: true } },
+		host: "rfam.org",
+		protocol: "socks5",
+	});
+	// What is typed goes with the command that gets it, and with what that printed last.
+	expect(
+		about(
+			runs("c", "conda install x"),
+			["command.output", { text: "Total: 28 MB\n\nProceed ([y]/n)? " }, "c"],
+			wants("p", "command", { about: "input", command: "write_stdin y" }, "c"),
+		).about,
+	).toMatchObject({
+		how: "input",
+		within: "conda install x",
+		said: "Total: 28 MB\nProceed ([y]/n)? ",
+	});
+	expect(
+		of("file-change", {
+			grant_root: "/data",
+			changes: [
+				{ path: "a", kind: "add", diff: "+# A\n+- one\n+\n++ two\n" },
+				{ path: "d", kind: "delete", diff: "-# A\n-+ one" },
+				// Without the bridge's marks, these are the file's own.
+				{ path: "e", kind: "add", diff: "+ one\ntwo\n" },
+				{ path: "f", kind: "add", diff: "" },
+				{ path: null, kind: "delete" },
+				{ path: "", kind: "delete" },
+				{
+					path: "b",
+					kind: "update",
+					move_to: "c",
+					diff: "@@ -1 +1 @@\n-x\n+y\n\nMoved to: c",
+				},
+			],
+		}).about,
+	).toEqual({
+		kind: "files",
+		folder: "/data",
+		changes: [
+			{ path: "a", kind: "add", difference: "# A\n- one\n\n+ two\n" },
+			{ path: "d", kind: "delete", difference: "# A\n+ one" },
+			{ path: "e", kind: "add", difference: "+ one\ntwo\n" },
+			{ path: "f", kind: "add", difference: "" },
+			{ kind: "delete" },
+			{ kind: "delete" },
+			{ path: "b", kind: "update", to: "c", difference: "@@ -1 +1 @@\n-x\n+y" },
+		],
+	});
+	// A tool that the service could not name is still one: a yes answers it, and what it gets is shown.
+	const unnamed = of("mcp-elicitation", {
+		server: "ena",
+		message: "Allow ena to run a tool?",
+		meta: { codex_approval_kind: "mcp_tool_call", tool_params: { id: "X1" } },
+	});
+	expect(unnamed.about).toEqual({
+		kind: "tool",
+		server: "ena",
+		input: { id: "X1" },
+		says: "Allow ena to run a tool?",
+	});
+	expect(unnamed.command).toBe("ena: a tool that was not named");
+	// A form and an address, with what they ask for.
+	expect(
+		of("mcp-elicitation", {
+			server: "ena",
+			message: "Who asks?",
+			url: "https://example.org/sign",
+			requested_schema: {
+				properties: {
+					mail: { title: "E-mail", description: "for the receipt" },
+					kind: { enum: ["person", "group"] },
+					rest: {
+						oneOf: [
+							{ const: "keep", title: "Keep all" },
+							{ const: "drop", title: "Delete all" },
+							{ const: "ask" },
+						],
+					},
+					where: { type: "array", items: { enum: ["here", "there"] } },
+					who: { items: { anyOf: [{ const: 1, title: "A" }] } },
+				},
+			},
+		}).about,
+	).toEqual({
+		kind: "question",
+		asks: [
+			"Who asks?",
+			"https://example.org/sign",
+			"It asks for:\n• E-mail: for the receipt\n• kind: one of person, group\n• rest: one of Keep all, Delete all, ask\n• where: any of here, there\n• who: any of A",
+		],
+	});
+	expect(
+		of("user-input", {
+			questions: [
+				{
+					question: "Which?",
+					options: [{ label: "Blue\n• Red" }, "Grey", { x: 1 }],
+					multiSelect: true,
+				},
+				{ header: "Key", isSecret: true },
+				{ ask: "in another form" },
+				"as a text",
+			],
+		}).about,
+	).toEqual({
+		kind: "question",
+		secret: true,
+		asks: [
+			// No choice can pass for two.
+			'Which?\n• Blue • Red\n• Grey\n• { "x": 1 }\nMore than one can be chosen.',
+			"Key",
+			"ask: in another form",
+			"as a text",
+		],
+	});
+	expect(
+		of("workspace", { command: { name: "delete" }, targets: ["Figure-2"] })
+			.about,
+	).toEqual({
+		kind: "workspace",
+		facts: [
+			{ name: "Command", value: "name: delete" },
+			{ name: "Changes", value: "- Figure-2" },
+		],
+	});
+	// Where the service counted them and found none in what is asked, the agent wrote none; where it did not count, nobody knows.
+	const run = { about: "start", command: "make" };
+	expect(of("command", { ...run, agent_signs: [] }).own).toBe(0);
+	expect(of("command", run).own).toBeUndefined();
+	// The signs of a hidden part are counted wherever the card shows them.
+	const signs = (at: string[]) => [{ at, count: 2 }];
+	expect(
+		of("permissions", {
+			permissions: {},
+			agent_signs: signs(["permissions", "fileSystem"]),
+		}).own,
+	).toBe(2);
+	expect(
+		of("tool", {
+			tool: "t",
+			arguments: { id: 1 },
+			agent_signs: signs(["arguments", "id"]),
+		}).own,
+	).toBe(2);
+	// What it gets was looked up in its call then, where nobody counted for the request.
+	expect(of("tool", { tool: "t", agent_signs: [] }).own).toBeUndefined();
+	expect(
+		of("mcp-elicitation", { tool: "t", meta: {}, agent_signs: [] }).own,
+	).toBeUndefined();
+	expect(
+		of("mcp-elicitation", {
+			tool: "t",
+			meta: { tool_params: { id: 1 } },
+			agent_signs: signs(["meta", "tool_params", "id"]),
+		}).own,
+	).toBe(2);
+});
+
+test("what the person let it type, and what nobody knows, is counted in the turn", () => {
+	const yes = (id: string, kind: string, detail: object): Told[] => [
+		wants(id, kind, detail),
+		answers(id, "allow-once"),
+		over(id, "answered"),
+	];
+	const turn = shown(
+		...begin,
+		...yes("p", "command", { about: "input", command: "write_stdin y" }),
+		...yes("q", "spell", { word: "a" }),
+		ends(),
+	);
+	const lines = summary(turn);
+	expect(lines).toContain(
+		"You let it type into a running command. Studio cannot tell what that did.",
+	);
+	expect(lines).toContain(
+		"You allowed 1 request that Studio does not know. It cannot tell what that did.",
+	);
+});
+
+test("an address that an approval for the session let it reach is told in the turn that reached it", () => {
+	const turn = shown(
+		...begin,
+		wants("p", "command", {
+			about: "connection",
+			network: { host: "rfam.org" },
+		}),
+		answers("p", "allow-session", {
+			source: "session-approval",
+			session_approval_id: "s1",
+		}),
+		over("p", "covered", "session-approval"),
+		ends(),
+	);
+	expect(turn.reached).toEqual(["rfam.org"]);
+	expect(summary(turn).slice(0, 2)).toEqual([
+		"No change to a file was reported",
+		"You let it reach rfam.org. Studio cannot tell what was sent there.",
+	]);
+});
+
+test("two requests are the same only where all of what they ask is", () => {
+	const again = (kind: string, first: object, second: object) => {
+		const [one] = waitingOf(
+			all(
+				events(
+					...begin,
+					wants("p1", kind, first),
+					...denied("p1"),
+					wants("p2", kind, second),
+				),
+			),
+			PLACE,
+		);
+		return [one.after, one.earlier !== undefined];
+	};
+	const write = { permissions: { fileSystem: { write: ["/a"] } } };
+	const net = { permissions: { network: { enabled: true } } };
+	expect(again("permissions", write, net)).toEqual(["next", false]);
+	expect(again("permissions", net, net)).toEqual(["again", true]);
+	const tool = (input: object) => ({ tool: "run", arguments: input });
+	expect(again("tool", tool({ n: 1 }), tool({ n: 2 }))).toEqual([
+		"next",
+		false,
+	]);
+	expect(again("tool", tool({ n: 1 }), tool({ n: 1 }))).toEqual([
+		"again",
+		true,
+	]);
+	// The same command with more access, or in another place, is another request.
+	const make = { about: "start", command: "make" };
+	for (const more of [
+		{ permissions: { network: { enabled: true } } },
+		{ environment: "remote-gpu-7" },
+		{ network: { host: "rfam.org" } },
+	]) {
+		expect(again("command", make, { ...make, ...more })).toEqual([
+			"next",
+			false,
+		]);
+		expect(
+			again("command", { ...make, ...more }, { ...make, ...more }),
+		).toEqual(["again", true]);
+	}
+	// One of a kind that the window does not know goes by all that it says.
+	expect(again("spell", { word: "a" }, { word: "b" })).toEqual(["next", false]);
+	expect(again("spell", { word: "a" }, { word: "a" })).toEqual(["again", true]);
+	const ask = (question: string) => ({ questions: [{ question }] });
+	expect(again("user-input", ask("Blue?"), ask("Grey?"))).toEqual([
+		"next",
+		false,
+	]);
+});
+
+test("Studio's own request holds nobody up, and stays when its turn is over", () => {
+	const told = [
+		...begin,
+		runs("c1", "ls"),
+		wants("p1", "workspace", {}),
+		ran("c1"),
+	] as Told[];
+	expect(shown(...told).state).toBe("running");
+	const session = all(events(...told, ends()));
+	expect(waitingOf(session, PLACE)).toEqual([
+		expect.objectContaining({
+			id: "p1",
+			about: { kind: "workspace", facts: [] },
+		}),
+	]);
+	// The agent did not wait for it, so nobody is told that it did.
+	expect(summary(turnsOf(session, PLACE)[0]).at(-1)).toBe("Worked 5 s");
+	const [turn] = turns(
+		events(...told, ends(), answers("p1", "deny"), over("p1", "answered")),
+	);
+	expect(read(turn)[1]).toBe("You denied this: workspace");
+	expect(summary(turn)[1]).toBe("Ran 1 command; 1 change denied");
+});
+
+test("a request of no turn has the session's limits, and its answer a record", () => {
+	const told = [
+		["session.configured", { status: "applied", preset: "ask" }, null, null],
+		...begin,
+		wants("p1", "mcp-elicitation", { server: "isd" }, null, null),
+	] as Told[];
+	const session = all(events(...told));
+	expect(waitingOf(session, PLACE)[0].under).toBe("ask");
+	const [turn] = turns(
+		events(...told, answers("p1", "deny"), over("p1", "answered")),
+	);
+	expect(read(turn)).toEqual(["You skipped this: mcp-elicitation", "running"]);
+	const [late] = turns(
+		events(...told.slice(0, 3), ends(), ...told.slice(3), ...denied("p1")),
+	);
+	expect(late.after).toEqual([
+		expect.objectContaining({ kind: "record", became: "denied" }),
+	]);
+});
+
+test("a question that was not answered says what the person did", () => {
+	const turn = shown(
+		...begin,
+		wants("p1", "user-input", { questions: [] }),
+		answers("p1", "deny-and-stop"),
+		over("p1", "answered"),
+		stopped,
+	);
+	expect(read(turn)[0]).toBe("You ended the turn at this question: user-input");
+});
+
+test("a message that went into the turn while it ran stands where it came", () => {
+	const turn = shown(
+		...begin,
+		["message.completed", { text: "One." }, "a1"],
+		["input.sent", { message_id: "m2", how: "steer", text: "And Stem 4?" }],
+		["message.completed", { text: "Two." }, "a2"],
+	);
+	expect(turn.words.text).toBe("Go");
+	expect(read(turn).slice(0, 3)).toEqual(["One.", "You: And Stem 4?", "Two."]);
+	// The message that begins it is the first, also where it is told after the turn's start.
+	const late = shown(begin[1], begin[0]);
+	expect([late.words.text, late.parts]).toEqual(["Go", []]);
+});
+
+test("a turn that may have changed something never says that it did not", () => {
+	const change = (
+		status: string,
+		changes = [{ path: "/project/a", kind: "add" }],
+	) =>
+		summary(
+			shown(
+				["turn.started", { preset: "ask" }],
+				["file.changed", { status, changes }, "f1"],
+				ends(),
+			),
+		)[0];
+	expect(change("completed")).toBe("Created a");
+	expect(change("completed", [])).toBe("No change to a file was reported");
+	expect(change("failed")).toBe("No change to a file was reported");
+	expect(change("in-progress")).toBe("No change to a file was reported");
+	expect(change("declined")).toBe("This turn changed nothing");
+	// These limits let no command write, but the person widened them for this turn.
+	const wider = shown(
+		["turn.started", { preset: "ask" }],
+		runs("c0", "ls"),
+		ran("c0"),
+		wants("p1", "permissions", {
+			permissions: { fileSystem: { write: ["/project/out"] } },
+		}),
+		...once("p1"),
+		runs("c1", "touch out/a"),
+		ran("c1"),
+		ends(),
+	);
+	expect(read(wider)).toEqual([
+		"Ran 1 command · 1 s > ls, done, not asked (Ask first)",
+		"You allowed this for the turn: permissions",
+		"Ran 1 command · 1 s > touch out/a, done, Not asked: within the wider limits that you allowed for this turn",
+		"Done",
+	]);
+	expect(summary(wider)[0]).toBe("No change to a file was reported");
+	// A search does nothing to a file.
+	const search = shown(
+		["turn.started", { preset: "ask" }],
+		["tool.started", { tool: "web_search", query: "UMAP" }, "u1"],
+		["tool.ended", { tool: "web_search" }, "u1"],
+		ends(),
+	);
+	expect(summary(search)[0]).toBe("This turn changed nothing");
+	// While it is on its way the live line says what it does, and that it runs only of a command.
+	const now = (data: object, kind = "tool") => {
+		const [{ now }] = turns(
+			events(
+				["turn.started", { preset: "ask" }],
+				[`${kind}.started`, data, "u1"],
+			),
+		);
+		return `${now?.doing ?? "Running:"} ${now?.text}`;
+	};
+	expect(now({ tool: "web_search", query: "UMAP" })).toBe(
+		"Searching for “UMAP”",
+	);
+	expect(now({ tool: "get", server: "ena" })).toBe("Using ena: get");
+	expect(now({ command: "ls" }, "command")).toBe("Running: ls");
+});
+
+test("words that are not whole say so", () => {
+	const turn = shown(
+		...begin,
+		[
+			"message.completed",
+			{ text: "The start", partial: true, left_out: 5 },
+			"a1",
+		],
+		ends("interrupted"),
+	);
+	expect(read(turn)).toEqual([
+		"The start",
+		"5 characters of this message are left out.",
+		"This message broke off here.",
+		"Interrupted",
+	]);
+	const running = shown(
+		...begin,
+		["message.delta", { text: "end" }, "a1"],
+		["notice", { code: "events-left-out" }, "a1"],
+	);
+	expect(read(running).slice(0, 2)).toEqual([
+		"The beginning of this message is not here.",
+		"end",
+	]);
+});
+
+test("the runtime's words are its own, and Studio's are Studio's", () => {
+	const turn = shown(
+		...begin,
+		["error", { message: "stream error, retrying" }],
+		[
+			"error",
+			{
+				code: "bad-json",
+				message: "Codex sent output that could not be read (bad-json)",
+			},
+		],
+		[
+			"notice",
+			{ code: "commands-left", message: "One command is still running." },
+		],
+		ends("failed", { error: "Overloaded" }),
+		["error", { message: "Overloaded" }],
+	);
+	expect(read(turn)).toEqual([
+		"The runtime says: stream error, retrying",
+		"Codex sent output that could not be read (bad-json)",
+		"One command is still running.",
+		"Failed: Overloaded",
+	]);
+	// The runtime ended while nothing ran.
+	const idle = shown(...begin, ends(), [
+		"error",
+		{ code: "process-ended", message: "The Codex process ended" },
+		null,
+		null,
+	]);
+	expect(idle.after?.map(line)).toEqual([
+		"The runtime stopped. Your next message starts it again.",
+	]);
+	// One that Studio had to shut down.
+	const shut = shown(
+		...begin,
+		ends("interrupted", { stopped_by: "person", forced_shutdown: true }),
+	);
+	expect(shut.forced).toBe(true);
+});
+
+test("a session that breaks off leaves no turn running", () => {
+	const told = [
+		...begin,
+		runs("c1", "make"),
+		[
+			"error",
+			{
+				code: "adapter-stream-ended",
+				message: "The runtime's adapter stopped reporting.",
+			},
+			null,
+			null,
+		],
+		["session.state", { state: "failed" }, null, null],
+	] as Told[];
+	expect(read(shown(...told))).toEqual([
+		`Lost track of 1 command > make, lost, ${UNDER}, It may still be running`,
+		"The runtime's adapter stopped reporting.",
+		"Interrupted",
+	]);
+	expect(summary(shown(...told)).slice(0, 2)).toEqual([
+		"No change to a file was reported",
+		"1 command whose end is not known",
+	]);
+	// The turn of a session that goes on again runs, and the one that broke off does not run again.
+	const [first, next] = turns(
+		events(
+			...told,
+			["session.state", { state: "running" }, null, null],
+			["turn.started", { preset: "ask" }, null, "t2"],
+		),
+	);
+	expect([first.state, first.now, next.state]).toEqual([
+		"interrupted",
+		undefined,
+		"running",
+	]);
+});
+
+test("a command that was left running is lost when the runtime ends", () => {
+	const died = [
+		[
+			"error",
+			{ code: "process-ended", message: "The Codex process ended" },
+			null,
+			null,
+		],
+		["session.state", { state: "failed" }, null, null],
+	] as Told[];
+	const told = [...begin, runs("c1", "serve")];
+	expect(read(shown(...told, ends()))[0]).toBe(
+		`Left 1 command running > serve, left, ${UNDER}`,
+	);
+	for (const end of [ends(), ends("failed", { error: "It ended" })])
+		expect(read(shown(...told, end, ...died))[0]).toBe(
+			`Lost track of 1 command > serve, lost, ${UNDER}, It may still be running`,
+		);
+	// What the service wrote down of it when it stopped itself is no end either.
+	expect(
+		read(
+			shown(
+				...told,
+				ends(),
+				ran("c1", { status: null, exit_code: null, partial: true }),
+			),
+		)[0],
+	).toContain("Lost track of 1 command");
+});
+
+test("a command that Codex stopped asking about runs from then on, whatever comes of it", () => {
+	const told = [...begin, runs("c1", "sleep 9"), asks("p1", "c1")];
+	const withdrawn = over("p1", "withdrawn", "runtime");
+	const without = "Ran without your answer, Which limits it had is not known";
+	const now = shown(...told, withdrawn);
+	expect(now.now).toMatchObject({ text: "sleep 9", state: "running" });
+	const row = (...more: Told[]) => read(shown(...told, withdrawn, ...more))[1];
+	// It says nothing, and Stop ends it.
+	const quiet = { status: "stopped", exit_code: null, ended_by: "studio" };
+	expect(row(ran("c1", quiet), stopped)).toBe(
+		`Stopped 1 command after 1 s > sleep 9, stopped, ${without}`,
+	);
+	expect(row(ends())).toBe(
+		`Left 1 command running > sleep 9, left, ${without}`,
+	);
+	expect(row(ran("c1", { status: "failed", exit_code: null }), ends())).toBe(
+		`Ran 1 command · 1 s > sleep 9, failed, ${without}`,
+	);
+	const all4 = shown(...told, withdrawn, ran("c1", quiet), stopped);
+	expect(summary(all4).slice(0, 3)).toEqual([
+		"No change to a file was reported",
+		"1 command stopped",
+		FREE,
+	]);
+	// The service says "declined" of what never ran.
+	const never = ran("c1", { status: "declined", exit_code: null });
+	expect(read(shown(...told, withdrawn, never, ends()))).toEqual([
+		"Withdrawn: the agent no longer needs an answer: pip install",
+		"Done",
+	]);
+	// So does one that had run and asked to run again.
+	const again = shown(
+		...begin,
+		runs("c1", "curl x"),
+		asks("p1", "c1", { about: "rerun", command: null }),
+		withdrawn,
+		ran("c1", { status: "failed", exit_code: 7 }),
+		ends(),
+	);
+	expect(read(again)[1]).toBe(
+		"Ran 1 command · 1 s > curl x, failed, Ran without your answer, Exit code 7 · Which limits it had is not known",
+	);
+	// An answer that came too late did not let it run.
+	const late = shown(
+		...told,
+		answers("p1", "allow-once"),
+		over("p1", "withdrawn"),
+		ran("c1"),
+		ends(),
+	);
+	expect(read(late)).toEqual([
+		"You allowed this once: pip install | It is not known whether the agent got this answer. The command may have run: ask the agent to check.",
+		`Ran 1 command · 1 s > sleep 9, done, ${without}`,
+		"Done",
+	]);
+});
+
+test("a command that ran, and was then refused a second run, is never said not to have run", () => {
+	const declined = ran("c1", { status: "declined", exit_code: null });
+	const again = asks("p2", "c1", { about: "rerun", command: null });
+	const start = [
+		...begin,
+		runs("c1", "curl x"),
+		asks("p1", "c1", { command: "curl x" }),
+	];
+	const allowed = shown(
+		...start,
+		...once("p1"),
+		again,
+		...denied("p2"),
+		declined,
+		ends(),
+	);
+	expect(read(allowed)).toEqual([
+		"You allowed this once: curl x",
+		`Ran 1 command · 5 s > curl x, failed, You allowed this once, ${FREELY}`,
+		"You denied this: curl x",
+		"Done",
+	]);
+	expect(summary(allowed).slice(0, 2)).toEqual([
+		"No change to a file was reported",
+		"Ran 1 command, which failed; 1 request denied",
+	]);
+	// The same where the runtime took its first question back.
+	const withdrawn = shown(
+		...start,
+		over("p1", "withdrawn"),
+		again,
+		...denied("p2"),
+		declined,
+		ends(),
+	);
+	expect(read(withdrawn)[1]).toBe(
+		"Ran 1 command · 4 s > curl x, failed, Ran without your answer, Which limits it had is not known",
+	);
+	// It is counted by its row, and not by its question too.
+	expect(summary(withdrawn)[1]).toBe(
+		"Ran 1 command, which failed; 1 request denied",
+	);
+	// What was taken back is the second question: the first run is all there was, and the limits held that one.
+	const second = shown(
+		...begin,
+		runs("c1", "curl x"),
+		again,
+		over("p2", "withdrawn"),
+		declined,
+		ends(),
+	);
+	expect(read(second)[0]).toBe(
+		`Ran 1 command · 3 s > curl x, failed, ${UNDER}, This session's limits stopped it`,
+	);
+});
+
+test("nothing is said to run while its answer is on its way", () => {
+	const start = [...begin, runs("c1", "pip install"), asks("p1", "c1")];
+	const sending = shown(...start, answers("p1", "allow-once"));
+	expect([sending.state, sending.now, sending.action]).toEqual([
+		"running",
+		undefined,
+		undefined,
+	]);
+	expect(read(sending)).toEqual([
+		"You allowed this once: pip install",
+		"running",
+	]);
+	expect(shown(...start, ...once("p1")).now?.text).toBe("pip install");
+	// What it does shows that it has it, whatever else is told late.
+	const output: Told = ["command.output", { text: "Collecting" }, "c1"];
+	expect(shown(...start, answers("p1", "allow-once"), output).now?.text).toBe(
+		"pip install",
+	);
+	// One that had run, and waits to run again, does not run either, and what it printed was before.
+	const again = [
+		...begin,
+		runs("c1", "curl x"),
+		output,
+		asks("p1", "c1", { about: "rerun", command: null }),
+		answers("p1", "allow-once"),
+	] as Told[];
+	expect(read(shown(...again))).toEqual([
+		"You allowed this once: curl x",
+		"running",
+	]);
+	expect(shown(...again).now).toBeUndefined();
+	const refused = ran("c1", { status: "declined", exit_code: null });
+	expect(read(shown(...again, refused))[0]).toContain("curl x, failed");
+	// Nor does it after a no, before its end is told; and without one nobody left it running.
+	const no = [...again.slice(0, -1), ...denied("p1")];
+	expect(shown(...no).now).toBeUndefined();
+	expect(read(shown(...no))).toEqual(["You denied this: curl x", "running"]);
+	expect(read(shown(...no, ends()))[0]).toContain("curl x, lost");
+});
+
+test("an answer that may not have arrived is not said to have let anything run, but by what came of it", () => {
+	const lost = (option: string, end: Told, detail: object = {}) =>
+		read(
+			shown(
+				...begin,
+				runs("c1", "pip install"),
+				asks("p1", "c1", detail),
+				answers("p1", option),
+				over("p1", "service-restarted", "service"),
+				end,
+				ends("interrupted"),
+			),
+		);
+	const DOUBT =
+		"You allowed this once: pip install | It is not known whether the agent got this answer: Studio's service stopped. The command may have run: ask the agent to check.";
+	const none = { status: "stopped", exit_code: null };
+	expect(lost("allow-once", ran("c1", none))[0]).toBe(DOUBT);
+	expect(lost("allow-once", ran("c1", none))).toHaveLength(2);
+	expect(lost("allow-once", ran("c1"))[1]).toBe(
+		`Ran 1 command · 2 s > pip install, done, You allowed this once, ${FREELY}`,
+	);
+	expect(
+		lost("allow-once", ran("c1", { status: "failed", exit_code: null }))[1],
+	).toContain("pip install, failed, You allowed this once");
+	expect(
+		lost("allow-once", ran("c1", { ...none, output: "Collecting" }))[1],
+	).toContain("pip install, stopped, You allowed this once");
+	// Of a no there is no doubt: whether it arrived or not, nothing ran.
+	expect(lost("deny", ran("c1", none))[0]).toBe("You denied this: pip install");
+	// One that asked to run again, and failed, may have failed before it asked.
+	const again = { about: "rerun", command: null };
+	const failed = ran("c1", { status: "failed", exit_code: 7 });
+	expect(lost("allow-once", failed, again)[0]).toContain(BLOCKED);
+	expect(lost("allow-once", failed, again)[1]).toContain("It is not known");
+	expect(lost("allow-once", ran("c1"), again)[1]).toContain(
+		"done, You allowed this once",
+	);
+	// The answer of an approval leaves a record where nobody knows whether it arrived.
+	const covered = shown(
+		...begin,
+		runs("c1", "pip install"),
+		asks("p1", "c1"),
+		answers("p1", "allow-once", { source: "session-approval" }),
+		over("p1", "service-restarted", "service"),
+		ends("interrupted"),
+	);
+	expect(read(covered)[0]).toContain(
+		"Allowed by your session approval: pip install | It is not known",
+	);
+});
+
+test("a command that was refused a second run, and is told as completed, ran once and within the limits", () => {
+	const turn = shown(
+		...begin,
+		runs("c1", "curl x"),
+		asks("p1", "c1", { about: "rerun", command: null }),
+		...denied("p1"),
+		ran("c1", { exit_code: 6 }),
+		ends(),
+	);
+	expect(read(turn)).toEqual([
+		`Ran 1 command · 4 s > curl x, failed, ${UNDER}, Exit code 6 · ${BLOCKED}`,
+		"You denied this: curl x",
+		"Done",
+	]);
+});
+
+test("a file change or a tool that did not wait for its answer is shown, and one that did not come to be is not", () => {
+	const files = (status: string): Told => [
+		"file.changed",
+		{ status, changes: [{ path: "/project/a", kind: "add" }] },
+		"f1",
+	];
+	const change = (...more: Told[]) =>
+		read(
+			shown(
+				...begin,
+				files("in-progress"),
+				wants("p1", "file-change", {}, "f1"),
+				over("p1", "withdrawn", "runtime"),
+				...more,
+				ends(),
+			),
+		);
+	expect(change(files("completed"))[1]).toBe(
+		"Changed 1 file > a, done, Ran without your answer",
+	);
+	expect(change(files("declined"))).toHaveLength(2);
+	// Of a command its end says that it ran.
+	const command = shown(
+		...begin,
+		runs("c1", "ls"),
+		asks("p1", "c1"),
+		over("p1", "turn-ended", "runtime"),
+		ran("c1", { status: "failed", exit_code: 2 }),
+		ends("failed"),
+	);
+	expect(read(command)[1]).toContain("ls, failed, Ran without your answer");
+	expect(change(files("failed"))).toHaveLength(2);
+	const tool = (more: object) =>
+		read(
+			shown(
+				...begin,
+				["tool.started", { tool: "run", server: "isd" }, "u1"],
+				wants("p1", "tool", { tool: "run", server: "isd" }, "u1"),
+				over("p1", "withdrawn", "runtime"),
+				["tool.ended", { tool: "run", server: "isd", ...more }, "u1"],
+				ends(),
+			),
+		);
+	expect(tool({ status: "completed" })[1]).toBe(
+		"Used 1 tool · 1 s > isd: run, done, Ran without your answer",
+	);
+	expect(tool({ status: "completed", success: false })).toHaveLength(2);
+	expect(tool({ status: "completed", error: "No" })).toHaveLength(2);
+});
+
+test("a question about one of several calls says nothing of which", () => {
+	const call = (id: string, tool = "run"): Told => [
+		"tool.started",
+		{ tool, server: "isd" },
+		id,
+	];
+	const done = (id: string, tool = "run"): Told => [
+		"tool.ended",
+		{ tool, server: "isd", status: "completed" },
+		id,
+	];
+	const turn = shown(
+		...begin,
+		call("u1"),
+		call("u2"),
+		call("u3", "list"),
+		wants("p1", "mcp-elicitation", { tool: "run", server: "isd" }),
+		...denied("p1"),
+		done("u1"),
+		done("u2"),
+		done("u3", "list"),
+		ends(),
+	);
+	const ONE =
+		"Several calls ran at once, and the runtime did not say which one you were asked about";
+	expect(read(turn)).toEqual([
+		`Used 3 tools > isd: run, done, ${ONE} > isd: run, done, ${ONE} > isd: list, done, ${UNDER}`,
+		"You denied this: isd: run",
+		"Done",
+	]);
+});
+
+test("a question about a call is about the one that was under way", () => {
+	const call = (id: string): Told => [
+		"tool.started",
+		{ tool: "run", server: "isd" },
+		id,
+	];
+	const done = (id: string): Told => [
+		"tool.ended",
+		{ tool: "run", server: "isd", status: "completed" },
+		id,
+	];
+	const ask = (item: string | null) =>
+		wants("p1", "mcp-elicitation", { tool: "run", server: "isd" }, item);
+	const one = shown(
+		...begin,
+		call("u1"),
+		done("u1"),
+		call("u2"),
+		ask(null),
+		...once("p1"),
+		call("u3"),
+		done("u2"),
+		done("u3"),
+	);
+	const RUN = "isd: run, done";
+	expect(read(one).slice(0, 3)).toEqual([
+		`Used 1 tool · 1 s > ${RUN}, ${UNDER}`,
+		"You allowed this once: isd: run",
+		`Used 2 tools > ${RUN}, You allowed this once > ${RUN}, ${UNDER}`,
+	]);
+	// One that names its call leaves no question.
+	const named = shown(
+		...begin,
+		call("u1"),
+		call("u2"),
+		ask("u2"),
+		...once("p1"),
+		done("u1"),
+		done("u2"),
+	);
+	expect(read(named).slice(0, 3)).toEqual([
+		`Used 1 tool · 5 s > ${RUN}, ${UNDER}`,
+		"You allowed this once: isd: run",
+		`Used 1 tool · 3 s > ${RUN}, You allowed this once`,
+	]);
+});
+
+test("a tool that failed is said to have, whichever way it says it", () => {
+	const tool = (more: object) =>
+		shown(
+			...begin,
+			["tool.started", { tool: "run" }, "u1"],
+			["tool.ended", { tool: "run", status: "completed", ...more }, "u1"],
+			ends(),
+		).parts[0];
+	const state = (more: object) => tool(more).kind === "group" && tool(more);
+	expect(state({})).toMatchObject({ rows: [{ state: "done" }] });
+	expect(state({ success: false })).toMatchObject({
+		rows: [{ state: "failed" }],
+	});
+	expect(state({ error: { message: "No access" } })).toMatchObject({
+		rows: [{ state: "failed", note: "No access" }],
+	});
+});
+
+test("a no widens no limits, and lets no part of a command run without them", () => {
+	const permissions = wants("p1", "permissions", {
+		permissions: { network: { enabled: true } },
+	});
+	const turn = shown(
+		...begin,
+		permissions,
+		...denied("p1"),
+		runs("c1", "curl x"),
+		ran("c1"),
+		ends(),
+	);
+	expect(read(turn)[1]).toBe(`Ran 1 command · 1 s > curl x, done, ${UNDER}`);
+	// Nor does a yes that never left Studio, or a yes to something else.
+	const other = shown(
+		...begin,
+		permissions,
+		answers("p1", "allow-once"),
+		over("p1", "stopped", "void"),
+		runs("c1", "pip install"),
+		asks("p2", "c1"),
+		...once("p2"),
+		ran("c1"),
+		runs("c2", "make"),
+		asks("p3", "c2", { about: "sub-command", command: "curl x" }),
+		...once("p3"),
+		ran("c2"),
+		runs("c3", "ls"),
+		ran("c3"),
+		ends(),
+	);
+	expect(read(other).at(-2)).toContain(`ls, done, ${UNDER}`);
+	expect(read(other).at(-2)).not.toContain(`ls, done, ${UNDER},`);
+	const part = shown(
+		...begin,
+		runs("c1", "make"),
+		asks("p1", "c1", { about: "sub-command", command: "curl x" }),
+		...denied("p1"),
+		ran("c1"),
+		ends(),
+	);
+	expect(read(part)[0]).toBe(`Ran 1 command · 4 s > make, done, ${UNDER}`);
+	expect(summary(part)).toHaveLength(3);
+});
+
+test("a denial that ended an approval says so, also where it did not arrive itself", () => {
+	const turn = shown(
+		...begin,
+		runs("c1", "pip install"),
+		asks("p1", "c1"),
+		answers("p1", "deny"),
+		[
+			"notice",
+			{
+				code: "approval-revoked",
+				session_approval_id: "k1",
+				approval_id: "p1",
+			},
+		],
+		["notice", { code: "approval-not-given", approval_id: "p1" }],
+		over("p1", "stopped", "void"),
+		stopped,
+	);
+	expect(read(turn)[0]).toBe(
+		"Cancelled: you stopped the turn: pip install | Your denial did not reach the agent before that, but it revoked your approval for the session.",
+	);
+});
+
+test("the summary counts what was denied by what it was, and says of what may have run that nothing held it", () => {
+	const turn = shown(
+		...begin,
+		wants("p1", "file-change", { changes: [{ path: "/project/a" }] }, "f1"),
+		...denied("p1"),
+		wants("p2", "tool", { tool: "run" }, "u1"),
+		...denied("p2"),
+		asks("p3", "c1"),
+		answers("p3", "allow-once"),
+		over("p3", "service-restarted", "service"),
+		ends("interrupted"),
+	);
+	expect(summary(turn).slice(0, 3)).toEqual([
+		"No change to a file was reported",
+		"1 command may have run; 1 change denied; 1 request denied",
+		"What may have run had none of this session's limits. Studio cannot tell what it did.",
+	]);
+});
+
+test("a question is left out of the count only where its command has a row and no answer is lost by it", () => {
+	const again = asks("p2", "c1", { about: "rerun", command: null });
+	const counted = (...told: Told[]) =>
+		summary(shown(...begin, runs("c1", "curl x"), ...told, ends())).find(
+			(one) => /command|request/.test(one) && !one.startsWith("What"),
+		);
+	// A denial counts, though the command went on: also one of which nobody knows whether it arrived.
+	expect(counted(asks("p1", "c1"), ...denied("p1"), ran("c1"))).toBe(
+		"Ran 1 command; 1 denied",
+	);
+	expect(
+		counted(
+			asks("p1", "c1"),
+			answers("p1", "deny"),
+			over("p1", "withdrawn"),
+			ran("c1"),
+		),
+	).toBe("Ran 1 command; 1 denied");
+	// A yes of which that is not known is told by what came of it.
+	expect(
+		counted(
+			asks("p1", "c1"),
+			answers("p1", "allow-once"),
+			over("p1", "withdrawn"),
+			ran("c1"),
+		),
+	).toBe("Ran 1 command");
+	// One that was allowed to run again goes on after its turn as any other does.
+	expect(counted(again, ...once("p2"))).toBe("1 command left running");
+});
+
+test("a yes after a denial that did not arrive says what that denial ended", () => {
+	const turn = shown(
+		...begin,
+		runs("c1", "pip install"),
+		asks("p1", "c1"),
+		answers("p1", "deny"),
+		[
+			"notice",
+			{
+				code: "approval-revoked",
+				session_approval_id: "k1",
+				approval_id: "p1",
+			},
+		],
+		["notice", { code: "approval-not-given", approval_id: "p1" }],
+		...once("p1"),
+		ran("c1"),
+		ends(),
+	);
+	expect(read(turn)[0]).toBe(
+		"You allowed this once: pip install | Your denial before this did not reach the agent, but it revoked your approval for the session.",
+	);
+});
+
+test("two requests that waited at once waited once", () => {
+	const turn = shown(
+		...begin,
+		asks("p1", "c1"),
+		asks("p2", "c2"),
+		...denied("p1"),
+		...denied("p2"),
+		ends(),
+	);
+	// From the first request to the last answer: seconds 2 to 6 of 8.
+	expect(summary(turn).at(-1)).toBe("8 s: worked 4 s, waited for you 4 s");
+});
+
+test("approvals that end together are told once, with what the session has now", () => {
+	const gone = (id: string): Told => [
+		"notice",
+		{ code: "approval-suspended", session_approval_id: id },
+	];
+	const turn = shown(
+		["turn.started", { preset: "ask" }],
+		gone("k1"),
+		gone("k2"),
+	);
+	expect(turn.parts.map(({ kind }) => kind)).toEqual(["note"]);
+	expect(line(turn.parts[0])).toContain("Ask first");
+});
+
+test("an approval that ended is told where that was, and by what", () => {
+	const place = {
+		...PLACE,
+		approvals: [
+			{
+				session_approval_id: "k1",
+				from_approval: "p1",
+				given_at: "",
+				kind: "command",
+				rule: {},
+			} as SessionApproval,
+		],
+	};
+	const [turn] = turns(
+		events(
+			...begin,
+			asks("p1", "c1"),
+			answers("p1", "allow-session"),
+			over("p1", "answered"),
+			["turn.ended", { status: "completed" }],
+			[
+				"notice",
+				{ code: "approval-revoked", session_approval_id: "k1" },
+				null,
+				null,
+			],
+		),
+		place,
+	);
+	expect(turn.parts[0]).toMatchObject({ kind: "record", approval: "k1" });
+	expect(turn.after).toEqual([
+		expect.objectContaining({
+			said: "You revoked your approval of",
+			became: "revoked",
+			of: expect.objectContaining({ command: "pip install" }),
+		}),
+	]);
+	const [refused] = turns(
+		events(
+			...begin,
+			asks("p2", "c1"),
+			answers("p2", "deny"),
+			[
+				"notice",
+				{
+					code: "approval-revoked",
+					session_approval_id: "k1",
+					approval_id: "p2",
+				},
+			],
+			over("p2", "answered"),
+		),
+		place,
+	);
+	expect(read(refused)[0]).toBe(
+		"You denied this: pip install | This also revoked your approval for the session.",
+	);
+});
+
+test("what a card and a record say of the place, the limits and the clock", () => {
+	const told = [
+		["turn.started", { preset: "project" }],
+		asks("p1", "c1", {
+			cwd: "/elsewhere",
+			command: "echo <secret>",
+			agent_signs: [{ at: ["command"], count: 1 }],
+		}),
+		asks("p2", "c2"),
+	] as Told[];
+	const session = all(events(...told));
+	const [one, two] = waitingOf(session, PLACE);
+	expect(one).toMatchObject({ own: 1, about: { folder: "/elsewhere" } });
+	expect(two.own).toBeUndefined();
+	// The first one that waits is the one that the person has kept waiting.
+	expect(turnsOf(session, PLACE)[0].since).toBe(
+		Date.parse(session.requests[0].at),
+	);
+	const [ran1] = turns(
+		events(...told, ...once("p1"), runs("c1", "echo <secret>"), ran("c1")),
+	);
+	const group = ran1.parts.find(({ kind }) => kind === "group");
+	expect(group).toMatchObject({ rows: [{ agentSigns: 1 }] });
+});
+
+test("a command may have changed a file wherever something let it", () => {
+	const changed = (preset: string, ...more: Told[]) =>
+		summary(
+			shown(
+				["turn.started", { preset }],
+				runs("c1", "make"),
+				...more,
+				ran("c1"),
+				ends(),
+			),
+		)[0];
+	expect(changed("ask")).toBe("This turn changed nothing");
+	expect(changed("project")).toBe("No change to a file was reported");
+	expect(
+		changed(
+			"ask",
+			asks("p1", "c1", { about: "sub-command", command: "curl x" }),
+			...once("p1"),
+		),
+	).toBe("No change to a file was reported");
+});
+
+test("a command that had run, and whose question went away, may have run again", () => {
+	const turn = shown(
+		...begin,
+		runs("c1", "curl x"),
+		asks("p1", "c1", { about: "rerun", command: null }),
+		over("p1", "withdrawn", "runtime"),
+		ran("c1"),
+		ends(),
+	);
+	expect(read(turn)[1]).toBe(
+		"Ran 1 command · 1 s > curl x, done, Ran without your answer, Which limits it had is not known",
+	);
+});
+
+test("an approval that covered a request leaves no record of its own", () => {
+	const turn = shown(
+		...begin,
+		runs("c1", "pip install"),
+		asks("p1", "c1"),
+		answers("p1", "allow-once", { source: "session-approval" }),
+		over("p1", "covered", "session-approval"),
+		ran("c1"),
+	);
+	expect(read(turn)[0]).toBe(
+		`Ran 1 command · 2 s > pip install, done, Allowed by your session approval, ${FREELY}`,
+	);
+});
+
+test("a denial that did not get there is no denial before the next request", () => {
+	const [next] = waitingOf(
+		all(
+			events(
+				...begin,
+				asks("p1", "c1"),
+				answers("p1", "deny"),
+				over("p1", "withdrawn"),
+				asks("p2", "c2"),
+			),
+		),
+		PLACE,
+	);
+	expect(next.earlier).toBeUndefined();
+});
+
+test("the end of a turn says what broke off, where anything shows it", () => {
+	// A message waited for it when the service stopped.
+	const waited = shown(...begin, ends("interrupted"), [
+		"input.withdrawn",
+		{ message_id: "m2", reason: "service-restarted", text: "Next" },
+	]);
+	expect(read(waited)).toEqual(["Interrupted: Studio's service stopped"]);
+	// A command goes on after a turn that the provider broke off.
+	const failed = shown(
+		...begin,
+		runs("c1", "serve"),
+		ends("failed", { error: "Overloaded" }),
+	);
+	expect(read(failed)[0]).toContain("serve, left");
+	// The runtime ended under it: that is said once.
+	const at = events(...begin, ends("failed", { error: "It ended" }));
+	const died = follow(all(at), {
+		...events(["error", { code: "process-ended" }, null, null])[0],
+		seq: 9,
+		at: at[2].at.replace(".000", ".004"),
+	});
+	expect(turnsOf(died, PLACE)[0].after).toBeUndefined();
+});
+
+test("a turn has not waited longer than it went on", () => {
+	const turn = shown(
+		...begin,
+		asks("p1", "c1"),
+		runs("c2", "ls"),
+		asks("p2", "c3"),
+		...denied("p2"),
+		ends("interrupted"),
+		over("p1", "turn-ended", "runtime"),
+	);
+	expect(summary(turn).at(-1)).toBe("7 s: worked 2 s, waited for you 5 s");
+});
+
+test("many files are counted, and one that was changed twice is told once", () => {
+	const files = (id: string, ...changes: object[]): Told => [
+		"file.changed",
+		{ status: "completed", changes },
+		id,
+	];
+	const add = (path: string) => ({ path: `/project/${path}`, kind: "add" });
+	const [turn] = turns(
+		events(
+			...begin,
+			files("f1", add("a.py"), add("b.py")),
+			files("f2", { path: "/project/a.py", kind: "update" }),
+			files("f3", { path: "/project/old.py", kind: "delete" }),
+			files("f4", ...["c", "d", "e", "f"].map(add)),
+			["turn.ended", { status: "completed" }],
+		),
+	);
+	expect(summary(turn).slice(0, 6)).toEqual([
+		"Created a.py",
+		"Created b.py",
+		"Deleted old.py",
+		"Created c",
+		"Created d",
+		"and 2 more files",
+	]);
+});
+
+test("limits that this window does not know are not said to be limits", () => {
+	const [turn] = turns(events(["turn.started", { preset: "gentle" }]));
+	// Nor to be none.
+	expect(turn.limits).toBeUndefined();
+	const [asked] = waitingOf(
+		all(
+			events(
+				["turn.started", { preset: "gentle" }],
+				runs("a", "make"),
+				asks("q", "a"),
+			),
+		),
+		PLACE,
+	);
+	const { facts } = cardOf(asked, {
+		name: "Agent 1",
+		runtime: { name: "Codex" },
+		folder: "/project",
+		tighter: "",
+	});
+	expect(facts[0]).toMatchObject({
+		name: "Needs",
+		lead: "no limits for this one command.",
+	});
+});
+
+test("a time is said as a person would", () => {
+	expect([40, 600, 3000, 12_400, 59_700, 64_000, 120_000].map(took)).toEqual([
+		"0 s",
+		"0.6 s",
+		"3 s",
+		"12 s",
+		"1 min",
+		"1 min 4 s",
+		"2 min",
+	]);
+});

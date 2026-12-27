@@ -3,9 +3,10 @@
 // Query: `project` (the project key; default alpha), `hosted` (the regions that have a view, comma separated, from sidebar,
 // inspector, dock and agent; default all), `canvas=start` (a canvas with no viewer, as Start has), `buttons=none` (a window whose
 // title bar the system draws above the page, as on Windows and Linux), `agent` (needs-you, working, finished, failed, stopped or
-// idle: what the agent is doing; default needs-you), `requests` (2: two wait at once; long: a long one; hiding: one that hides what it does; key, own-sign and maybe-key: one with the sign of a hidden part, by Studio, by the agent, or not known by whom), `stop=slow` (the agent does not react to Stop),
+// idle: what the agent is doing; default needs-you), `requests` (2: two wait at once; then-question: a question behind a command; long: a long one; hiding: one that hides what it does; key, own-sign and maybe-key: one with the sign of a hidden part, by Studio, by the agent, or not known by whom; files, folder, rerun, part, input, address, permissions, tool, question and other: the kinds that are no command to start), `stop=slow` (the agent does not react to Stop),
 // `sessions=1` (the project has started one session; two when left out), `jobs` (how many run; default 2), `limits=none` (a session uses No limits), `notice=service` (the service has stopped),
 // `became` (what became of an answer or of a message, `BECAME` in agentStandIn: not-given and unrecorded with a session that waits, what may have been sent with agent=finished, the others with agent=failed),
+// `says=report` (it says at the end what it found, with headings, a list, a table and code; with agent=working it is writing that; `links`, two of which name another place than they lead to, or `steps`),
 // `theme=light|dark`. The project's menu changes the
 // same things while the page runs. `window.shellDev` lets a test register and take away the views of a region.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -23,6 +24,7 @@ import {
 	BECAME,
 	type Became,
 	leadsOut,
+	type Says,
 	type AgentStandInSession as Session,
 	useAgentStandIn,
 } from "./agentStandIn";
@@ -63,11 +65,30 @@ const OPTIONS: Record<string, readonly string[] | null> = {
 	canvas: ["start"],
 	buttons: ["none"],
 	agent: ["needs-you", "working", "finished", "failed", "stopped", "idle"],
-	requests: ["1", "2", "long", "hiding", "key", "own-sign", "maybe-key"],
+	requests: [
+		"1",
+		"2",
+		"long",
+		"hiding",
+		"key",
+		"own-sign",
+		"maybe-key",
+		"files",
+		"folder",
+		"rerun",
+		"part",
+		"input",
+		"address",
+		"permissions",
+		"tool",
+		"question",
+		"other",
+	],
 	sessions: ["1", "2"],
 	limits: ["none"],
 	stop: ["slow"],
 	became: BECAME,
+	says: ["report", "links", "steps"],
 	notice: ["service"],
 	theme: ["light", "dark"],
 };
@@ -164,6 +185,7 @@ export function ShellPage() {
 		asks,
 		slowStop: query.get("stop") === "slow",
 		became: (query.get("became") as Became | null) ?? undefined,
+		says: (query.get("says") as Says | null) ?? undefined,
 		started,
 		tabs: names,
 		say,

@@ -480,6 +480,7 @@ def test_every_route_of_a_project_is_listed_for_tokens_in_one_place() -> None:
 # ``caller.TOKEN_ROUTES``: whoever adds it has to say which.
 CLOSED = frozenset(
     {
+        ("GET", "/agent/providers"),
         ("GET", "/agent/projects/{project}/sessions"),
         ("POST", "/agent/projects/{project}/sessions"),
         ("POST", "/agent/projects/{project}/sessions/{session_id}/resume"),

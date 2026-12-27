@@ -42,7 +42,7 @@
 	--ramp-4: #ca4a5d;
 	--ramp-5: #ad3448;
 	--ramp-6: #8c2b3b;
-	--accent: #d8606c; /* the ramp's middle: data, the ISD mark and text selection; the same in both themes */
+	--accent: #d8606c; /* the ramp's middle: data and the ISD mark; the same in both themes */
 
 	/* Type, shape, space, motion and focus (section 5.4, section 8): the values are the document's, the names marked
 	   "named here" are not. Inter with the system monospace. A name is medium; the word after a name, and running text,
@@ -169,6 +169,8 @@
 	--warning: #e8c547; /* v1's #e2ad5a stood 12 ΔE from --danger, and a reader took the two for one colour */
 	--danger: #f07a4f;
 	--danger-wash: #392926; /* the opaque ground of a danger badge: the words are 5.0:1 on it, wherever it stands */
+	--added: #28412f; /* the ground of a line that comes, and of one that goes: --chalk stands on both */
+	--removed: #4c302a;
 
 	/* The agent tone: what an agent did or is doing. Always with the Sparkles glyph or the word "Agent". */
 	--agent: #9aa9ff;
@@ -231,6 +233,8 @@
 	--warning: #855600;
 	--danger: #b0360f;
 	--danger-wash: #f7ebe7;
+	--added: #d7eddd;
+	--removed: #f6ded6;
 
 	--agent: #3d4bb8;
 	--agent-wash: #eef0fc;

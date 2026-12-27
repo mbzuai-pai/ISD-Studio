@@ -18,6 +18,8 @@ import {
 	signsBy,
 	WhoseSigns,
 } from "./AgentText";
+import { CopyButton, type CopyButtonProps } from "./CopyButton";
+import { Markdown } from "./Markdown";
 import { DropdownMenu, type MenuEntry } from "./Menu";
 
 const smallButton = growingButton({ size: "sm" });
@@ -223,18 +225,17 @@ export function AgentTurn({ name, turn, named, children }: AgentTurnProps) {
 	);
 }
 
-/** What the agent says. */
-export function Prose({ children }: { children: ReactNode }) {
+/** What the agent says, in its own Markdown (`prose.css`). `live`: it is still saying it. */
+export function Prose({
+	live,
+	children,
+}: {
+	live?: boolean;
+	children: string;
+}) {
 	return (
-		<div
-			data-slot="prose"
-			className={cn(
-				"break-words text-base/[1.62] [&_p]:my-2",
-				"[&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5",
-				"[&_code]:rounded-xs [&_code]:bg-fill [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em]",
-			)}
-		>
-			{children}
+		<div data-slot="prose">
+			<Markdown live={live}>{children}</Markdown>
 		</div>
 	);
 }
@@ -246,6 +247,10 @@ export type ActivityState =
 	| "done"
 	| "failed"
 	| "stopped"
+	/** It went on when the turn had ended, and nothing is known of it since. */
+	| "left"
+	/** Nothing told its end, and nothing will. */
+	| "lost"
 	| "denied"
 	| "cancelled";
 
@@ -255,6 +260,8 @@ const activityWord: Record<ActivityState, string> = {
 	done: "done",
 	failed: "failed",
 	stopped: "stopped",
+	left: "left running",
+	lost: "end not known",
 	denied: "denied",
 	cancelled: "cancelled",
 };
@@ -440,6 +447,8 @@ export type LiveLineProps = {
 	state: "running" | "waiting" | "stopping";
 	/** What it does now: "pip install umap-learn==0.5.7". Of a longer command the line has the first line. */
 	action?: string;
+	/** What it does with that, where it is no command: "Changing" a file, "Using" a tool. */
+	doing?: string;
 	/** As for a row (`ActivityRow`). */
 	agentSigns?: number | null;
 	/** The last line of its output. */
@@ -458,6 +467,7 @@ export type LiveLineProps = {
 export function LiveLine({
 	state,
 	action,
+	doing = "Running:",
 	agentSigns,
 	output,
 	time,
@@ -468,7 +478,7 @@ export function LiveLine({
 	const words = {
 		running: action ? (
 			<>
-				Running:{" "}
+				{doing}{" "}
 				<WhoseSigns value={signsBy([{ shown: action, own: agentSigns }])}>
 					<AgentLine>{action}</AgentLine>
 				</WhoseSigns>
@@ -476,8 +486,8 @@ export function LiveLine({
 		) : (
 			"Running"
 		),
-		// The time within the sentence: after it, it could be what is left.
-		waiting: `Waiting ${time ? `${time} ` : ""}for your decision`,
+		// The time by itself could be what is left.
+		waiting: `Waiting for your decision${time ? `, ${time} so far` : ""}`,
 		stopping: time ? `Stopping… ${time}` : "Stopping…",
 	}[state];
 	const slow = state === "stopping" && time ? note : undefined;
@@ -604,6 +614,8 @@ export type TurnSummaryProps = {
 	onUndo?: () => void;
 	onRedo?: () => void;
 	menu?: MenuEntry[];
+	/** What the agent said in it, to take along. */
+	answer?: Omit<CopyButtonProps, "label">;
 	/** The newest turn's: where focus goes when the turn ends. */
 	last?: boolean;
 };
@@ -618,6 +630,7 @@ export function TurnSummary({
 	onUndo,
 	onRedo,
 	menu,
+	answer,
 	last = false,
 }: TurnSummaryProps) {
 	return (
@@ -669,6 +682,7 @@ export function TurnSummary({
 						Redo
 					</button>
 				)}
+				{answer && <CopyButton label="Copy the answer" {...answer} />}
 				{menu && (
 					<DropdownMenu entries={menu} label="Turn">
 						<Tooltip content="Turn menu">

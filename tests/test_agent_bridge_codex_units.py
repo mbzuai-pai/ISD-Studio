@@ -37,6 +37,8 @@ def program(path: Path) -> Path:
 def test_the_tested_range_is_the_one_release_line_a02_and_a04_ran() -> None:
     assert TESTED_FROM == (0, 160, 1) and TESTED_BEFORE == (0, 161, 0)
     assert TESTED_RANGE == ">=0.160.1,<0.161.0"
+    # the version that a person is told to install is one that is in it
+    assert discovery.is_supported(discovery.parse_version(discovery.TESTED_VERSION))
     for text, supported in [
         ("codex-cli 0.160.1", True),
         ("codex-cli 0.160.9", True),

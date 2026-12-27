@@ -2523,6 +2523,91 @@
       "title": "PlanUpdatedData",
       "type": "object"
     },
+    "ProviderAuth": {
+      "additionalProperties": false,
+      "description": ":class:`~isd_agent_bridge.interface.AuthStatus` without the runtime's answer.",
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "how_to_sign_in": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sign_in_pending": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "signed-in",
+            "signed-out",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "subscription": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "method",
+        "subscription",
+        "plan",
+        "sign_in_pending",
+        "error",
+        "how_to_sign_in"
+      ],
+      "title": "ProviderAuth",
+      "type": "object"
+    },
     "ProviderData": {
       "additionalProperties": false,
       "properties": {
@@ -2550,6 +2635,115 @@
         }
       },
       "title": "ProviderData",
+      "type": "object"
+    },
+    "ProviderModel": {
+      "additionalProperties": false,
+      "description": "A model that a session can be started with.",
+      "properties": {
+        "default": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "reasoning_efforts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "default",
+        "reasoning_efforts"
+      ],
+      "title": "ProviderModel",
+      "type": "object"
+    },
+    "ProviderOffer": {
+      "additionalProperties": false,
+      "description": "What one runtime offers before there is a session of it. A part that cannot be had\nis None, and ``problems`` says why, under the part's name.",
+      "properties": {
+        "auth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderAuth"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "capabilities": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Capabilities"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "models": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ProviderModel"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problems": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RuntimeStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tested_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The version of the runtime to install: the newest that Studio was tested with. None where Studio holds it to no range."
+        }
+      },
+      "required": [
+        "provider",
+        "status",
+        "auth",
+        "capabilities",
+        "models",
+        "problems",
+        "tested_version"
+      ],
+      "title": "ProviderOffer",
       "type": "object"
     },
     "RateLimit": {
@@ -2930,6 +3124,69 @@
       "title": "ResumeSession",
       "type": "object"
     },
+    "RunSettings": {
+      "additionalProperties": false,
+      "description": "The limits and the model of a session's turns. None: not known, which for the\nmodel and the effort is also where nobody chose one and no turn has named it.",
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "network": {
+          "anyOf": [
+            {
+              "enum": [
+                "off",
+                "allowlist",
+                "on"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "enum": [
+                "read-only",
+                "ask",
+                "project",
+                "full"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "RunSettings",
+      "type": "object"
+    },
     "RuntimeStatus": {
       "additionalProperties": false,
       "properties": {
@@ -3214,6 +3471,31 @@
       "title": "SessionScope",
       "type": "object"
     },
+    "SessionSettings": {
+      "additionalProperties": false,
+      "description": "What a session runs with. A change applies from the next turn (ADR 0002,\nsection 9), so there may be two.",
+      "properties": {
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "now": {
+          "$ref": "#/$defs/RunSettings"
+        }
+      },
+      "required": [
+        "now"
+      ],
+      "title": "SessionSettings",
+      "type": "object"
+    },
     "SessionSpec": {
       "additionalProperties": false,
       "properties": {
@@ -3308,18 +3590,28 @@
     },
     "SessionView": {
       "additionalProperties": false,
-      "description": "A session and what its runtime can do, which the composer asks before typing.",
+      "description": "A session, what its runtime can do, which the composer asks before typing, and\nwhat it runs with.",
       "properties": {
         "capabilities": {
           "$ref": "#/$defs/Capabilities"
         },
         "info": {
           "$ref": "#/$defs/SessionInfo"
+        },
+        "last_seq": {
+          "description": "Where the past ends: the number of the last event that a stream of the session had to give when this view was made, 0 where it had none. A stream from the start, opened after this answer, has told the past once it has given this number or a higher one, or has ended. The pieces of an item that has ended are not told again; its end is. An event that had its number and still waited for the disk counts as news: for a moment this number may be low, and it is never high.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "settings": {
+          "$ref": "#/$defs/SessionSettings"
         }
       },
       "required": [
         "info",
-        "capabilities"
+        "capabilities",
+        "settings",
+        "last_seq"
       ],
       "title": "SessionView",
       "type": "object"

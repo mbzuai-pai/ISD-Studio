@@ -360,7 +360,7 @@ test("an answer that a request does not take is not offered: a line says why in 
 		.filter({ hasText: "asks to install a package" });
 	await expect(
 		card.getByRole("group", { name: "Answers" }).getByRole("button"),
-	).toHaveText(["Allow once", "Deny…", "Deny and stop"]);
+	).toHaveText(["Allow oncewithout limits", "Deny…", "Deny and stop"]);
 	await expect(card).toContainText(
 		"Codex does not let this command be allowed for longer.",
 	);
@@ -581,11 +581,11 @@ test.describe("names and sizes", () => {
 			await expect(
 				panel(page, name)
 					.locator("[data-slot=answer-record]")
-					.filter({ hasText: "This also took back" })
+					.filter({ hasText: "This also revoked" })
 					.locator("[data-slot=answer-note]"),
 			).toHaveText([
 				"It is not known whether the agent got this answer: Studio's service stopped.",
-				"This also took back your approval for the session.",
+				"This also revoked your approval for the session.",
 			]);
 		});
 
@@ -595,8 +595,9 @@ test.describe("names and sizes", () => {
 			await openGallery(page);
 			const small = await panel(page, name).evaluate((root) => {
 				const out: string[] = [];
+				// A link in a sentence is as high as its line (WCAG 2.5.8 leaves those out).
 				for (const el of root.querySelectorAll(
-					'button, [role="tab"], [role="option"]',
+					'button:not([data-slot="prose-link"]), [role="tab"], [role="option"]',
 				)) {
 					const box = el.getBoundingClientRect();
 					if (box.width === 0 || box.height === 0) continue;

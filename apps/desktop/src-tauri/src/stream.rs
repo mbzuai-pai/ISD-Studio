@@ -3,6 +3,7 @@
 //! sends each event on to the window as a Tauri event. A connection that is lost is made
 //! again, from the last event that arrived.
 
+use crate::agent::{failure, segment};
 use crate::prediction::{refused, stream_request};
 use reqwest::{RequestBuilder, StatusCode};
 use serde_json::{json, Value};
@@ -25,15 +26,38 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 #[derive(Default)]
 pub struct Streams(Mutex<HashMap<u64, JoinHandle<()>>>);
 
-/// The streams the window may ask for by name: the route of each, and the name of the
-/// Tauri event under which its events reach the window.
-fn route(name: &str, project_id: Option<u64>) -> Result<(String, &'static str), String> {
+/// What the shell knows of a stream that it opens.
+#[derive(Debug)]
+struct Route {
+    path: String,
+    /// The name of the Tauri event under which its events reach the window.
+    channel: &'static str,
+    /// The events after which nothing more comes.
+    over: &'static [&'static str],
+    /// Whether an answer that is no success can pass, so that the request is made again.
+    passes: fn(StatusCode) -> bool,
+}
+
+/// The streams the window may ask for by name.
+fn route(name: &str, project_id: Option<u64>, session_id: Option<&str>) -> Result<Route, String> {
     let project = || project_id.ok_or_else(|| "Choose a project".to_string());
     match name {
-        "events" => Ok((
-            format!("/workspace/projects/{}/events", project()?),
-            "workspace-event",
-        )),
+        "events" => Ok(Route {
+            path: format!("/workspace/projects/{}/events", project()?),
+            channel: "workspace-event",
+            over: &["reset"],
+            // what the service will not give, it says by a client error
+            passes: |status| !status.is_client_error(),
+        }),
+        "agent" => Ok(Route {
+            path: format!(
+                "/agent/sessions/{}/events",
+                segment(session_id, "a session")?
+            ),
+            channel: "agent-event",
+            over: &["reset", "end"],
+            passes: |status| status == StatusCode::SERVICE_UNAVAILABLE,
+        }),
         _ => Err("Unsupported desktop operation".into()),
     }
 }
@@ -125,13 +149,15 @@ impl Parser {
 }
 
 /// Reads a stream until it is over, and connects again whenever the connection is lost. It
-/// is over once the service says `reset`, which the window answers with a new stream, and
-/// once the service refuses the request, which is what is returned.
+/// is over after an event that ends it, such as `reset`, which the window answers with a new
+/// stream, and once the request is refused for good: what the window is told of that
+/// (`failure`) is returned.
 async fn relay(
+    to: &Route,
     connect: impl Fn() -> Result<RequestBuilder, String>,
     refused: impl Fn(StatusCode) -> Option<String>,
     send: impl Fn(Event),
-) -> Option<String> {
+) -> Option<Value> {
     let mut last: Option<String> = None;
     let mut pause = FIRST_PAUSE;
     loop {
@@ -143,25 +169,20 @@ async fn relay(
             if let Ok(mut reply) = request.send().await {
                 let status = reply.status();
                 if let Some(message) = refused(status) {
-                    return Some(message);
-                }
-                if status.is_client_error() {
-                    let body: Value = reply.json().await.unwrap_or(Value::Null);
-                    let detail = body["detail"].as_str().map(str::to_owned);
-                    return Some(
-                        detail.unwrap_or_else(|| format!("Local runtime returned {status}")),
-                    );
+                    return Some(failure(Some(status), &json!({ "detail": message })));
                 }
                 if status.is_success() {
                     let mut parser = Parser::default();
                     while let Ok(Some(piece)) = reply.chunk().await {
                         let events = match parser.push(&piece) {
                             Ok(events) => events,
-                            Err(message) => return Some(message),
+                            Err(message) => {
+                                return Some(failure(None, &json!({ "detail": message })))
+                            }
                         };
                         for event in events {
                             pause = FIRST_PAUSE;
-                            let over = event.name == "reset";
+                            let over = to.over.contains(&event.name.as_str());
                             send(event);
                             if over {
                                 return None;
@@ -171,6 +192,9 @@ async fn relay(
                             last.clone_from(&parser.last);
                         }
                     }
+                } else if !(to.passes)(status) {
+                    let body: Value = reply.json().await.unwrap_or(Value::Null);
+                    return Some(failure(Some(status), &body));
                 }
             }
         }
@@ -190,9 +214,10 @@ pub async fn stream_open(
     stream: u64,
     name: String,
     project_id: Option<u64>,
+    session_id: Option<String>,
     query: Option<Value>,
 ) -> Result<(), String> {
-    let (route, channel) = route(&name, project_id)?;
+    let to = route(&name, project_id, session_id.as_deref())?;
     check(query.as_ref())?;
     let mut open = streams.0.lock().map_err(|_| "Stream lock unavailable")?;
     open.retain(|_, task| !task.inner().is_finished()); // a stream that is over
@@ -201,7 +226,7 @@ pub async fn stream_open(
     }
     let task = tauri::async_runtime::spawn(async move {
         let connect = || {
-            let request = stream_request(&app, &route)?;
+            let request = stream_request(&app, &to.path)?;
             Ok(match &query {
                 Some(query) => request.query(query),
                 None => request,
@@ -209,14 +234,14 @@ pub async fn stream_open(
         };
         let tell = |event: &str, id: Option<String>, data: Value| {
             let payload = json!({"stream": stream, "event": event, "id": id, "data": data});
-            let _ = app.emit(channel, payload);
+            let _ = app.emit(to.channel, payload);
         };
         let send = |event: Event| {
             let data = serde_json::from_str(&event.data).unwrap_or(Value::String(event.data));
             tell(&event.name, event.id, data);
         };
-        if let Some(detail) = relay(connect, |status| refused(&app, status), send).await {
-            tell("closed", None, json!({ "detail": detail }));
+        if let Some(why) = relay(&to, connect, |status| refused(&app, status), send).await {
+            tell("closed", None, why);
         }
     });
     if let Some(before) = open.insert(stream, task) {
@@ -234,12 +259,57 @@ pub fn stream_close(streams: State<'_, Streams>, stream: u64) {
     }
 }
 
+/// A stand-in for the service, for the shell's tests.
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::{BufRead, BufReader, Write};
+pub(super) mod stand_in {
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
+
+    /// Answers one connection with each of `replies` in turn and keeps what was asked: the
+    /// request's line, its headers in lower case, and its body.
+    pub fn service(replies: Vec<&'static str>) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            for reply in replies {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(socket.try_clone().unwrap());
+                let (mut request, mut length) = (String::new(), 0);
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                    if request.is_empty() {
+                        request.push_str(&line);
+                        continue;
+                    }
+                    let line = line.to_ascii_lowercase();
+                    if let Some(value) = line.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    request.push_str(&line);
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                request.push_str(&String::from_utf8(body).unwrap());
+                seen.lock().unwrap().push(request);
+                socket.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        (url, asked)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stand_in::service;
+    use super::*;
+    use std::sync::Mutex;
 
     fn event(name: &str, data: &str, id: Option<&str>) -> Event {
         Event {
@@ -251,12 +321,16 @@ mod tests {
 
     #[test]
     fn only_named_streams_are_relayed() {
-        let (route_, channel) = route("events", Some(3)).unwrap();
-        assert_eq!(route_, "/workspace/projects/3/events");
-        assert_eq!(channel, "workspace-event");
-        assert!(route("events", None).is_err());
-        assert!(route("changes", Some(3)).is_err());
-        assert!(route("/jobs", Some(3)).is_err());
+        let events = route("events", Some(3), None).unwrap();
+        assert_eq!(events.path, "/workspace/projects/3/events");
+        assert_eq!(events.channel, "workspace-event");
+        let agent = route("agent", None, Some("thread 1")).unwrap();
+        assert_eq!(agent.path, "/agent/sessions/thread%201/events");
+        assert_eq!(agent.channel, "agent-event");
+        assert!(route("events", None, None).is_err());
+        assert!(route("agent", Some(3), None).is_err());
+        assert!(route("changes", Some(3), None).is_err());
+        assert!(route("/jobs", Some(3), None).is_err());
     }
 
     #[test]
@@ -300,77 +374,89 @@ mod tests {
         assert!(parser.push(&line).is_err());
     }
 
-    /// Answers one connection with each of `replies` in turn and keeps what was asked.
-    fn service(replies: Vec<&'static str>) -> (String, Arc<Mutex<Vec<String>>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/events", listener.local_addr().unwrap());
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let seen = asked.clone();
-        std::thread::spawn(move || {
-            for reply in replies {
-                let (mut socket, _) = listener.accept().unwrap();
-                let mut reader = BufReader::new(socket.try_clone().unwrap());
-                let mut request = String::new();
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    if line == "\r\n" || line.is_empty() {
-                        break;
-                    }
-                    request.push_str(&line.to_ascii_lowercase());
-                }
-                seen.lock().unwrap().push(request);
-                socket.write_all(reply.as_bytes()).unwrap();
-            }
-        });
-        (url, asked)
-    }
-
-    fn follow(url: &str) -> (Vec<Event>, Option<String>) {
+    fn follow(name: &str, url: &str) -> (Vec<Event>, Option<Value>) {
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let to = route(name, Some(1), Some("s1")).unwrap();
+        let url = format!("{url}/events");
         let sent = Mutex::new(Vec::new());
         let why = tauri::async_runtime::block_on(relay(
-            || Ok(client.get(url)),
+            &to,
+            || Ok(client.get(&url)),
             |status| (status == StatusCode::UNAUTHORIZED).then(|| "refused".into()),
             |event| sent.lock().unwrap().push(event),
         ));
         (sent.into_inner().unwrap(), why)
     }
 
+    const LOST_AFTER_4: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n\
+        id: 4\nevent: agent\ndata: {}\n\nid: 5\ndata: half";
+    const NOT_NOW: &str =
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    const FAILED: &str = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\
+        Connection: close\r\n\r\n";
+    const RESET: &str = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nevent: reset\ndata: {}\n\n";
+
     #[test]
     fn a_lost_connection_is_made_again_from_the_last_event() {
-        let (url, asked) = service(vec![
-            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nid: 4\nevent: revision\ndata: {}\n\n\
-             id: 5\ndata: half",
-            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nevent: reset\ndata: {}\n\n",
-        ]);
-        let (sent, why) = follow(&url);
+        for name in ["events", "agent"] {
+            let (url, asked) = service(vec![LOST_AFTER_4, NOT_NOW, RESET]);
+            let (sent, why) = follow(name, &url);
+            assert_eq!(why, None);
+            assert_eq!(
+                sent,
+                [event("agent", "{}", Some("4")), event("reset", "{}", None)]
+            );
+            let asked = asked.lock().unwrap();
+            assert_eq!(asked.len(), 3);
+            assert!(!asked[0].contains("last-event-id"));
+            assert!(asked[1].contains("last-event-id: 4\r\n"));
+            assert!(asked[2].contains("last-event-id: 4\r\n"));
+        }
+    }
+
+    #[test]
+    fn nothing_is_asked_after_an_agents_stream_has_ended() {
+        let ended = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nid: 3\nevent: agent\ndata: {}\n\n\
+                     event: end\ndata: {\"state\":\"closed\"}\n\n";
+        let (url, asked) = service(vec![ended, RESET]);
+        let (sent, why) = follow("agent", &url);
         assert_eq!(why, None);
         assert_eq!(
             sent,
             [
-                event("revision", "{}", Some("4")),
-                event("reset", "{}", None)
+                event("agent", "{}", Some("3")),
+                event("end", "{\"state\":\"closed\"}", Some("3"))
             ]
         );
-        let asked = asked.lock().unwrap();
-        assert_eq!(asked.len(), 3);
-        assert!(!asked[0].contains("last-event-id"));
-        assert!(asked[1].contains("last-event-id: 4\r\n"));
-        assert!(asked[2].contains("last-event-id: 4\r\n"));
+        assert_eq!(asked.lock().unwrap().len(), 1);
     }
 
     #[test]
-    fn a_refused_stream_is_given_up() {
-        let (url, _) = service(vec![
-            "HTTP/1.1 404 Not Found\r\nContent-Length: 17\r\nConnection: close\r\n\r\n\
-             {\"detail\":\"gone\"}",
-        ]);
-        assert_eq!(follow(&url), (Vec::new(), Some("gone".into())));
+    fn only_what_can_pass_is_tried_again_for_an_agents_stream() {
+        let (url, asked) = service(vec![FAILED, RESET]);
+        let (sent, why) = follow("agent", &url);
+        assert_eq!(sent, []);
+        assert_eq!(why.unwrap()["status"], 500);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        // A project's stream goes on trying, as it did.
+        let (url, asked) = service(vec![FAILED, RESET]);
+        assert_eq!(follow("events", &url).1, None);
+        assert_eq!(asked.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_refused_stream_is_given_up_and_says_why() {
+        let unknown = "HTTP/1.1 404 Not Found\r\nContent-Length: 42\r\nConnection: close\r\n\r\n\
+                       {\"detail\":\"gone\",\"code\":\"unknown_session\"}";
+        let (url, asked) = service(vec![unknown, RESET]);
+        let why =
+            json!({"status": 404, "code": "unknown_session", "detail": "gone", "record": null});
+        assert_eq!(follow("agent", &url), (Vec::new(), Some(why)));
+        assert_eq!(asked.lock().unwrap().len(), 1);
         let (url, _) = service(vec![
             "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         ]);
-        assert_eq!(follow(&url), (Vec::new(), Some("refused".into())));
+        let why = json!({"status": 401, "code": null, "detail": "refused", "record": null});
+        assert_eq!(follow("events", &url), (Vec::new(), Some(why)));
     }
 }
