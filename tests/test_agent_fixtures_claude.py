@@ -1909,7 +1909,13 @@ def test_every_start_of_claude_gets_the_guarded_environment(
     probe.ensure_signed_out(harness, "a test")
 
     async def one_client() -> None:
+        before = len(world.starts())
         client = await harness_module.start_client(harness, harness.spec())
+        # The stand-in writes its row when it runs, which a loaded machine can put past
+        # the grace of the stop below: one that is ended before that leaves no row.
+        async with asyncio.timeout(60):
+            while len(world.starts()) == before:
+                await asyncio.sleep(0.01)
         await client.close_stdin()
         await client.stop(2)
 

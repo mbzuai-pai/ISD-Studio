@@ -56,6 +56,8 @@ def decide(call: Call, snapshot: Snapshot) -> Decision:
         return Ask(call.operation, targets, why)
     # R6, and what an agent never does
     session = snapshot.sessions.get(call.actor.session or "")
+    if session is None and call.project in snapshot.unreadable:
+        return Deny("settings_unreadable")  # said as it is: nothing has ended
     if session is None or session.closed:
         return Deny("session_closed")
     if operation.not_for_agents or call.operation.startswith("projects."):

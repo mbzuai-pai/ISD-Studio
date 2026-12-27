@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 from agent_bridge_codex_support import (
     FakeCodex,
+    answer_within,
     cleanup,
     every_preset,
     opened,
@@ -136,11 +137,10 @@ async def test_a_first_turn_that_timed_out_is_asked_again_on_a_thread_that_works
     # Codex did not answer turn/start, so the process was closed; it may or may not have
     # written the thread's record, so the thread is resumed first, and replaced if it has none
     fake, adapter, info, stream = await opened(
-        tmp_path,
-        environment={"FAKE_CODEX_NEVER_ONCE": "turn/start"},
-        request_timeout=0.5,
+        tmp_path, environment={"FAKE_CODEX_NEVER_ONCE": "turn/start"}
     )
     try:
+        answer_within(adapter, info.session_id, 0.5)
         with pytest.raises(AdapterError, match="did not answer"):
             await adapter.send(info.session_id, turn("lost"))
         await say(adapter, stream, info, fake, "again")
@@ -600,10 +600,9 @@ async def test_a_first_turn_that_was_not_answered_leaves_no_mark(
     tmp_path: Path, switch: str, message: str
 ) -> None:
     # a turn may have begun, so the thread is no longer known to have had none
-    fake, adapter, info, _ = await opened(
-        tmp_path, environment={switch: "turn/start"}, request_timeout=0.5
-    )
+    fake, adapter, info, _ = await opened(tmp_path, environment={switch: "turn/start"})
     try:
+        answer_within(adapter, info.session_id, 0.5)
         with pytest.raises(AdapterError, match=message):
             await adapter.send(info.session_id, turn("lost"))
         assert marks(fake) == []

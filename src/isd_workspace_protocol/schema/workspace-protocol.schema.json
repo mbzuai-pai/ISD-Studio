@@ -828,6 +828,224 @@
       "title": "Label",
       "type": "object"
     },
+    "ListedArtifact": {
+      "properties": {
+        "kind": {
+          "const": "artifact",
+          "type": "string"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "state": {
+          "enum": [
+            "current",
+            "stale",
+            "gone",
+            "missing",
+            "unresolved"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "artifact_kind": {
+          "type": "string"
+        },
+        "experiment": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "storage": {
+          "enum": [
+            "project",
+            "external"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "ref",
+        "state",
+        "name",
+        "artifact_kind",
+        "experiment",
+        "storage"
+      ],
+      "title": "ListedArtifact",
+      "type": "object"
+    },
+    "ListedDataset": {
+      "properties": {
+        "kind": {
+          "const": "dataset",
+          "type": "string"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "name": {
+          "type": "string"
+        },
+        "record_count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "ref",
+        "name",
+        "record_count"
+      ],
+      "title": "ListedDataset",
+      "type": "object"
+    },
+    "ListedExperiment": {
+      "properties": {
+        "kind": {
+          "const": "experiment",
+          "type": "string"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "name": {
+          "type": "string"
+        },
+        "dataset": {
+          "$ref": "#/$defs/ResourceRef"
+        }
+      },
+      "required": [
+        "kind",
+        "ref",
+        "name",
+        "dataset"
+      ],
+      "title": "ListedExperiment",
+      "type": "object"
+    },
+    "ListedRecord": {
+      "description": "A record without its sequence, which ``resource`` gives.",
+      "properties": {
+        "kind": {
+          "const": "record",
+          "type": "string"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef"
+        },
+        "position": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "length": {
+          "description": "Of its sequence.",
+          "type": "integer"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "split": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "ref",
+        "position",
+        "id",
+        "length",
+        "target",
+        "group",
+        "split"
+      ],
+      "title": "ListedRecord",
+      "type": "object"
+    },
+    "Listing": {
+      "description": "``GET /workspace/projects/{project}/resources``: one page of a list.",
+      "properties": {
+        "lineage": {
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "total": {
+          "description": "How many the whole list holds, on this and other pages.",
+          "type": "integer"
+        },
+        "items": {
+          "description": "Records in the order of their dataset, others in the order they were made.",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ListedDataset"
+              },
+              {
+                "$ref": "#/$defs/ListedRecord"
+              },
+              {
+                "$ref": "#/$defs/ListedExperiment"
+              },
+              {
+                "$ref": "#/$defs/ListedArtifact"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Send it as ``after`` for the next page; null on the last."
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "total",
+        "items",
+        "next"
+      ],
+      "title": "Listing",
+      "type": "object"
+    },
     "Mark": {
       "description": "A selection by an actor other than the person, kept on the resource it marks.",
       "properties": {
