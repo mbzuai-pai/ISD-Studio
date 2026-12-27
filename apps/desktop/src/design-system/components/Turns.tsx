@@ -107,8 +107,8 @@ export type MessageFromRecordProps = {
 	onPutBack?: () => void;
 	/** They went back to the message box, and the person sent them from there. */
 	sentSince?: boolean;
-	/** The words, as the record has them. */
-	children: ReactNode;
+	/** The words, as the record has them. Whoever changed it may have written them: what cannot be seen in them is marked. */
+	words: string;
 };
 
 /**
@@ -120,9 +120,10 @@ export function MessageFromRecord({
 	record,
 	onPutBack,
 	sentSince = false,
-	children,
+	words,
 }: MessageFromRecordProps) {
 	const id = useId();
+	const putBack = record === "unchecked" ? onPutBack : undefined;
 	return (
 		<article
 			aria-labelledby={id}
@@ -135,27 +136,27 @@ export function MessageFromRecord({
 					: "This message was not sent"}
 			</h3>
 			<p>
-				{mayHaveArrived && "Studio's service stopped while this was sent. "}
 				{sentSince
 					? "You have sent these words since."
 					: [
-							mayHaveArrived && "Studio does not send it again by itself.",
+							mayHaveArrived &&
+								"Studio does not know whether this was sent, and does not send it again by itself.",
 							record === "altered"
 								? "Something other than Studio changed the file that this session is kept in. What you see here may not be what happened, and these may not be your words. To send them, write them again yourself."
 								: "Studio cannot tell whether these are exactly the words you wrote.",
 							// Only where they can be sent from here.
-							onPutBack && "Read them before you send them.",
+							putBack && "Read them before you send them.",
 						]
 							.filter(Boolean)
 							.join(" ")}
 			</p>
-			<div className="whitespace-pre-wrap break-words rounded-lg border border-outline border-dashed px-3 py-2 text-base/[1.6] [&_[data-slot=ref-chip]]:mx-px">
-				{children}
+			<div className="whitespace-pre-wrap break-words rounded-lg border border-outline border-dashed px-3 py-2 text-base/[1.6]">
+				<AgentText prose>{words}</AgentText>
 			</div>
-			{record === "unchecked" && onPutBack && (
+			{putBack && (
 				<button
 					type="button"
-					onClick={onPutBack}
+					onClick={putBack}
 					className={cn(smallButton, "justify-self-start")}
 				>
 					Put in the message box

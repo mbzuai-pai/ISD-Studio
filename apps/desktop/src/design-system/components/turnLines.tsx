@@ -6,7 +6,7 @@ export type TurnRecord = {
 	/** Each command that the agent ran or asked to run, and each change that it asked Studio to make and did not get. */
 	acts: readonly {
 		what: "command" | "change";
-		/** "unknown": the person allowed it, and nobody knows whether the agent got the answer. */
+		/** "unknown": the person allowed it, and nobody knows whether the agent got the answer, or whether Studio made the change. */
 		became: "done" | "failed" | "stopped" | "unknown" | "denied" | "cancelled";
 		/** The session's limits did not hold it, whichever answer let it run. */
 		unlimited?: boolean;
@@ -50,11 +50,14 @@ export function turnLines({
 			unlimited &&
 			(became === "done" || became === "failed" || became === "stopped"),
 	).length;
-	const maybe = count("command", "unknown");
+	const open = acts.filter(({ became }) => became === "unknown");
+	const maybeFree = open.some(
+		({ what, unlimited }) => what === "command" && unlimited,
+	);
 	const without = `without ${noLimits ? "limits" : "this session's limits"}`;
 	const words = {
 		stopped: "stopped",
-		unknown: "may have run",
+		unknown: { command: "may have run", change: "may have been made" },
 		denied: "denied",
 		cancelled: "cancelled",
 	};
@@ -65,9 +68,12 @@ export function turnLines({
 			(became) =>
 				(["command", "change"] as const).map((what) => {
 					const n = count(what, became);
+					// Commands go on from those that ran: "1 more may have run".
+					const more = what === "command" && ran > 0;
+					const said = words[became];
 					return (
 						n > 0 &&
-						`${what === "command" && ran > 0 ? n : several(n, what)}${(became === "stopped" || became === "unknown") && ran > 0 ? " more" : ""} ${words[became]}`
+						`${more ? n : several(n, what)}${more && (became === "stopped" || became === "unknown") ? " more" : ""} ${typeof said === "string" ? said : said[what]}`
 					);
 				}),
 		),
@@ -89,7 +95,7 @@ export function turnLines({
 					{
 						id: "none",
 						text:
-							free + maybe > 0
+							free + open.length > 0
 								? "No change seen in the project folder"
 								: "This turn changed nothing",
 					},
@@ -103,7 +109,7 @@ export function turnLines({
 					},
 				]
 			: []),
-		...(maybe > 0
+		...(maybeFree
 			? [
 					{
 						id: "maybe",

@@ -1,7 +1,9 @@
 // What the agent panel says of what an agent did, and how it says it, at /?shell (docs/design/workspace-interaction.md, sections
 // 3, 4 and 6; docs/design/design-system.md, section 8): the words for the limits, the record of a turn, and the look of its parts.
+
 import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { turnLines } from "../src/design-system/components/turnLines";
 import {
 	DEV,
 	drawn,
@@ -833,4 +835,46 @@ test.describe("the look", () => {
 		);
 		await settle(page);
 	});
+});
+
+test("the summary says no more than is known of an answer that may not have arrived", () => {
+	const of = (acts: Parameters<typeof turnLines>[0]["acts"]) => {
+		const lines = turnLines({
+			acts,
+			changed: [],
+			read: [],
+			to: "OpenAI",
+			worked: 24,
+			waited: 0,
+		});
+		return {
+			changed: lines.find(({ id }) => id === "none")?.text,
+			ran: lines.find(({ id }) => id === "ran")?.text,
+			limits: lines.some(({ id }) => id === "maybe"),
+		};
+	};
+	const seen = "No change seen in the project folder";
+	expect(of([{ what: "change", became: "unknown" }])).toEqual({
+		changed: seen,
+		ran: "1 change may have been made",
+		limits: false,
+	});
+	expect(
+		of([
+			{ what: "command", became: "done" },
+			{ what: "change", became: "unknown" },
+		]).ran,
+	).toBe("Ran 1 command; 1 change may have been made");
+	// Within the limits it had them, whether it ran or not.
+	expect(of([{ what: "command", became: "unknown" }])).toEqual({
+		changed: seen,
+		ran: "1 command may have run",
+		limits: false,
+	});
+	expect(
+		of([{ what: "command", became: "unknown", unlimited: true }]).limits,
+	).toBe(true);
+	expect(of([{ what: "command", became: "denied" }]).changed).toBe(
+		"This turn changed nothing",
+	);
 });

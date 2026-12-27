@@ -512,16 +512,16 @@ function Turns() {
 			</Row>
 			<Row label="Messages whose words Studio reads from a record that it cannot answer for">
 				<AtPanelWidth>
-					<MessageFromRecord record="altered">
-						Colour the map by the closing pair.
-					</MessageFromRecord>
+					<MessageFromRecord
+						record="altered"
+						words={"Colour the map by the \u202eclosing pair\u202c."}
+					/>
 					<MessageFromRecord
 						record="unchecked"
 						mayHaveArrived
 						onPutBack={nothing}
-					>
-						Then do the same for the loops.
-					</MessageFromRecord>
+						words="Then do the same for the loops."
+					/>
 				</AtPanelWidth>
 			</Row>
 			<Row label="A turn that ended">

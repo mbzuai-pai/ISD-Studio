@@ -71,7 +71,7 @@ export function AnswerRecord({
 	const opener = useRef<HTMLButtonElement>(null);
 	const came = useRef(0);
 	const noteId = useId();
-	const more = doubt ?? note;
+	const more = doubt || note;
 	const what = subject ?? change?.path ?? "";
 	const name = subjectName ?? (subject === undefined ? "Change" : "Command");
 	return (
@@ -128,13 +128,14 @@ export function AnswerRecord({
 					)}
 				</CollapsibleTrigger>
 				{more && (
-					<p
-						id={noteId}
-						data-slot="answer-note"
-						className={cn("mt-0.5 mb-1 px-2", doubt && "text-chalk")}
-					>
-						{more}
-					</p>
+					<div id={noteId} className="mt-0.5 mb-1 px-2">
+						{doubt && (
+							<p data-slot="answer-note" className="text-chalk">
+								{doubt}
+							</p>
+						)}
+						{note && <p data-slot="answer-note">{note}</p>}
+					</div>
 				)}
 				<CollapsibleContent>
 					<div className="mt-0.5 mb-2 ml-2.5 grid gap-1.5 border-line-2 border-l pl-3.5">
