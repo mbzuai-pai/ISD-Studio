@@ -60,6 +60,7 @@ the runtime itself after that long, with ``serverRequest/resolved`` and no answe
 command then runs for ``then_run`` seconds.
 
 The steps of a turn: ``notify`` (a notification of the given method and params), ``say``,
+``env`` (says the values of the named variables of the process, one a line),
 ``ask`` (a kind of approval request, then the turn goes on or ends as the answer says),
 ``abandon_request`` (a command's approval request, and the turn
 ends with it unanswered and no ``serverRequest/resolved``), ``stray_response`` (an answer to
@@ -550,6 +551,10 @@ class Server:
             await asyncio.sleep(float(step["pause"]))
         elif "say" in step:
             await self.say(turn_id, str(step["say"]))
+        elif "env" in step:
+            # what an agent says that prints its environment
+            lines = [f"{n}={os.environ.get(n, '<unset>')}" for n in step["env"]]
+            await self.say(turn_id, "\n".join(lines))
         elif "ask" in step:
             return await self.ask(turn_id, str(step["ask"]), step)
         elif "command" in step:
