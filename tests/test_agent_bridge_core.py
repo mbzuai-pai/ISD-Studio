@@ -835,6 +835,33 @@ async def test_a_change_during_a_turn_is_not_what_that_turn_runs_with(
     await core.close(info.session_id)
 
 
+@scenario
+async def test_a_turn_that_missed_a_change_runs_without_it_when_it_says_so_late(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its turn.started comes after the change, as Codex's may after turn/start."""
+    core, fake, info, stream = await opened(tmp_path)
+    gate = asyncio.Event()
+    play = fake._play_turn
+
+    async def late(*args: Any) -> None:
+        await gate.wait()
+        await play(*args)
+
+    monkeypatch.setattr(fake, "_play_turn", late)
+    fake.script(Say("working"), Hang())
+    await core.send(info.session_id, message("go"))
+    policy = ExecutionPolicy(preset="read-only", network="off")
+    await core.configure(info.session_id, model="fake-large", policy=policy)
+    gate.set()
+    await stream.until("message.completed")
+    then = {"preset": "read-only", "model": "fake-large"}
+    assert settings_of(core, info.session_id) == (STARTED, then)
+    await core.interrupt(info.session_id)
+    await stream.until("turn.ended")
+    await core.close(info.session_id)
+
+
 def a_row(**given: Any) -> ListedSession:
     at = datetime(2026, 1, 1, tzinfo=UTC)
     made: dict[str, Any] = {"session_id": "session-1", "native_id": "native-1"}

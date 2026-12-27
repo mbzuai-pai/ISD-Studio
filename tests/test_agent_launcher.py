@@ -536,6 +536,24 @@ async def test_after_a_restart_a_session_shows_what_its_list_says_it_ran_with(
 
 
 @scenario
+async def test_after_a_restart_no_folder_of_the_person_is_shown(tmp_path: Path) -> None:
+    lab = Lab(tmp_path)
+    before = Service(lab)
+    info = await before.start(model="fake-large")
+    await before.launcher.shutdown()
+    # the list is in the project, and says what it says
+    index = SessionIndex(lab.records)
+    (row,) = await index.sessions(lab.ref)
+    named = f"{lab.home}/models/x {lab.folder}/y"
+    await index.put(lab.ref, row.model_copy(update={"model": named}))
+    after = Service(lab, before.runtime)
+    await after.launcher.open(lab.ref, info.session_id)
+    shown = after.launcher.core.settings(info.session_id).now.model
+    assert shown == "~/models/x <project>/y"
+    await after.launcher.shutdown()
+
+
+@scenario
 async def test_a_conversation_with_no_record_is_a_new_session(tmp_path: Path) -> None:
     service = Service(Lab(tmp_path))
     info = await service.start(preset="ask")
