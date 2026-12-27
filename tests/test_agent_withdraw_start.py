@@ -15,6 +15,7 @@ from test_workspace_runs import no_hazard  # noqa: F401 - the lab's hazards
 from isd_agent_bridge import (
     AdapterError,
     DeliveryUnknownError,
+    SessionClosedError,
     SessionInfo,
     UnknownSessionError,
 )
@@ -117,6 +118,66 @@ async def test_a_start_cancelled_while_its_line_is_written_leaves_no_line(
         await starting
     assert taken.session_id is not None
     await taken_away(service, taken.session_id)
+    await service.launcher.shutdown()
+
+
+async def starting_and_listed(
+    service: Service,
+) -> "tuple[asyncio.Task[SessionInfo], asyncio.Event, str]":
+    """A start whose session is held and takes messages, while its line is written."""
+    listing = service.core._listing
+    assert listing is not None
+    put, gate, asked = listing.put, asyncio.Event(), asyncio.Event()
+
+    async def slowly(
+        project: ResourceRef, row: Any, opening: str | None = None
+    ) -> None:
+        if not asked.is_set():
+            asked.set()
+            await gate.wait()
+        await put(project, row, opening)
+
+    listing.put = slowly  # type: ignore[method-assign]
+    starting = asyncio.ensure_future(service.start())
+    await asked.wait()
+    (session_id,) = service.core._sessions
+    return starting, gate, session_id
+
+
+@scenario
+async def test_a_start_under_way_that_something_was_said_in_goes_on(
+    tmp_path: Path,
+) -> None:
+    service = Service(Lab(tmp_path))
+    starting, gate, session_id = await starting_and_listed(service)
+    await service.core.send(session_id, message("Already here", "m1"))
+
+    taken = await withdraw(service)
+    assert taken == Withdrawn(session_id=session_id, kept=True)
+    assert not starting.done()
+    gate.set()
+    assert (await starting).session_id == session_id  # who asked has the answer
+    assert await listed(service) == [session_id]
+    assert session_id in service.records()
+    await say(service, session_id, "And it is open", "m2")
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_nothing_is_said_in_a_start_that_is_being_cancelled(
+    tmp_path: Path,
+) -> None:
+    service = Service(Lab(tmp_path))
+    starting, gate, session_id = await starting_and_listed(service)
+    taking = asyncio.ensure_future(withdraw(service))
+    await settled(lambda: service.core._sessions[session_id].closing)
+    with pytest.raises(SessionClosedError):
+        await service.core.send(session_id, message("Too late", "m1"))
+    gate.set()
+    assert (await taking).kept is False
+    with pytest.raises(AdapterError, match="withdrawn"):
+        await starting
+    await taken_away(service, session_id)
     await service.launcher.shutdown()
 
 

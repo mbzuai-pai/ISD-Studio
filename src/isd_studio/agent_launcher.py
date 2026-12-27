@@ -338,6 +338,14 @@ class AgentLauncher:
             )
         # before the start is cancelled, which forgets it
         session_id = self._started.get(request_id)
+        under_way = held is not None and not held[1].done()
+        # it may be listed already and have been sent a message: then it goes on
+        if (
+            under_way
+            and session_id is not None
+            and not await self._core.seal_unsaid(session_id)
+        ):
+            return Withdrawn(session_id=session_id, kept=True)
         self._withdrawn[request_id] = None
         for old in list(self._withdrawn)[: max(0, len(self._withdrawn) - REMEMBERED)]:
             del self._withdrawn[old]

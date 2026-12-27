@@ -1789,17 +1789,26 @@ class Core:
 
     # ---- a session nothing was said in ------------------------------------------
 
-    async def close_unsaid(self, session_id: str) -> bool:
-        """Close a session in which nothing was ever said, to take it away. False where
-        something was, or is on its way, and then nothing is changed."""
+    async def seal_unsaid(self, session_id: str) -> bool:
+        """Let no message into a session in which nothing was ever said, as it is to be
+        taken away. False where something was, or is on its way, and then nothing is
+        changed."""
         s = self._sessions.get(session_id)
         if s is None:
             return True  # nothing is held of it
         async with s.sending:  # a message on its way is waited for: it is being said
             if await self._spoken(s):
                 return False
-            s.closing = True  # no message gets in from here on
-        await self.close(session_id)
+            s.closing = True
+        return True
+
+    async def close_unsaid(self, session_id: str) -> bool:
+        """Close a session in which nothing was ever said, to take it away. False where
+        something was, and then nothing is changed."""
+        if not await self.seal_unsaid(session_id):
+            return False
+        if session_id in self._sessions:
+            await self.close(session_id)
         return True
 
     async def forget(self, session_id: str) -> bool:
