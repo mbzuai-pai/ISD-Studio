@@ -52,22 +52,32 @@ const isAct = (item: Item): item is Act =>
  * the call of that tool that was under way, if there was one and no other.
  */
 export function actOf(
-	{ asked, at }: FollowedRequest,
+	request: FollowedRequest,
 	turn: FollowedTurn | undefined,
 ): Act | undefined {
+	const { asked } = request;
 	const acts = turn?.items.filter(isAct) ?? [];
 	if (asked.item_id !== null)
 		return acts.find(({ id }) => id === asked.item_id);
-	const { tool, server } = asked.detail as McpElicitationDetail;
-	const calls = acts.filter(
-		(act) =>
-			act.kind === "tool" &&
-			act.start?.tool === tool &&
-			act.start?.server === server &&
-			act.at <= at &&
-			(!act.end || act.end.at >= at),
-	);
+	const calls = callsOf(request, turn);
 	return calls.length === 1 ? calls[0] : undefined;
+}
+/** The calls that a question of an MCP server can be about: all of the tool that it names that were under way. */
+export function callsOf(
+	{ asked, at }: FollowedRequest,
+	turn: FollowedTurn | undefined,
+): readonly Act[] {
+	const { tool, server } = asked.detail as McpElicitationDetail;
+	return asked.kind !== "mcp-elicitation" || asked.item_id !== null
+		? []
+		: (turn?.items.filter(isAct) ?? []).filter(
+				(act) =>
+					act.kind === "tool" &&
+					act.start?.tool === tool &&
+					act.start?.server === server &&
+					act.at <= at &&
+					(!act.end || act.end.at >= at),
+			);
 }
 
 export function aboutOf(

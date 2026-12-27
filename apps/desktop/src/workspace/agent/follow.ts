@@ -57,6 +57,8 @@ export type Item =
 				output: string;
 				/** What was typed into it. */
 				typed: string;
+				/** The session broke off or was closed under it: nothing will tell its end. */
+				lost?: true;
 				end?: At<CommandEndedData>;
 			})
 	| (Thing<"tool"> & {
@@ -109,11 +111,11 @@ export type Followed = {
 	/** The number of the last event that counted: the stream goes on after it. */
 	seq: number;
 	state?: SessionStateData["state"];
-	/** When the session broke off or was closed, while it stays so: a turn that has no end by then gets none. */
-	overAt?: string;
 	turns: readonly FollowedTurn[];
 	/** What belongs to no turn. */
 	apart: readonly Item[];
+	/** The items whose first pieces were gone when this window was opened: that is told before anything else of them. */
+	cut: readonly string[];
 	requests: readonly FollowedRequest[];
 	/** Messages that wait for a turn to end. */
 	held: readonly At<InputHeldData>[];
@@ -134,6 +136,7 @@ export const NOTHING: Followed = {
 	seq: 0,
 	turns: [],
 	apart: [],
+	cut: [],
 	requests: [],
 	held: [],
 	returned: [],
@@ -160,14 +163,15 @@ function step(now: Followed, event: BridgeEvent): Followed {
 	const id = event.item_id ?? `event-${event.seq}`;
 	const here = (change: (items: readonly Item[]) => readonly Item[]) =>
 		withItems(now, event, change);
+	const cut = now.cut.includes(id) && { missing: true as const };
 	switch (event.kind) {
 		case "session.state":
 			return {
 				...now,
 				state: event.data.state,
-				overAt: ["failed", "closed"].includes(event.data.state)
-					? (now.overAt ?? at)
-					: undefined,
+				turns: ["failed", "closed"].includes(event.data.state)
+					? now.turns.map((turn) => broken(turn, at))
+					: now.turns,
 			};
 		case "session.configured":
 			return configured(now, event.data);
@@ -228,7 +232,7 @@ function step(now: Followed, event: BridgeEvent): Followed {
 					was?.end
 						? was
 						: {
-								...(was ?? { kind: "message", id, at }),
+								...(was ?? { kind: "message", id, at, ...cut }),
 								text: (was?.text ?? "") + event.data.text,
 							},
 				),
@@ -256,6 +260,7 @@ function step(now: Followed, event: BridgeEvent): Followed {
 								at,
 								summary: [],
 								content: [],
+								...cut,
 								...was,
 								[which]: longer(was?.[which] ?? [], index ?? 0, text),
 							},
@@ -291,6 +296,7 @@ function step(now: Followed, event: BridgeEvent): Followed {
 						at,
 						output: "",
 						typed: "",
+						...cut,
 					};
 					if (one.end) return one;
 					return terminal
@@ -321,14 +327,17 @@ function step(now: Followed, event: BridgeEvent): Followed {
 			);
 		case "tool.updated":
 			return here((items) =>
-				withItem(items, "tool", id, (was) =>
-					was?.end
-						? was
-						: {
-								...(was ?? { kind: "tool", id, at }),
-								says: event.data.text ?? was?.says,
-							},
-				),
+				// The runtime tells the progress of a file change by this too: that is no tool of its own.
+				items.some((item) => item.id === id && item.kind !== "tool")
+					? items
+					: withItem(items, "tool", id, (was) =>
+							was?.end
+								? was
+								: {
+										...(was ?? { kind: "tool", id, at }),
+										says: event.data.text ?? was?.says,
+									},
+						),
 			);
 		case "tool.ended":
 			return here((items) =>
@@ -409,7 +418,7 @@ function noticed(now: Followed, event: BridgeEvent, data: NoticeData) {
 			// Of one thing that has not ended: its first pieces are gone. Without one, it is about the record.
 			return item_id === null
 				? stands(now)
-				: withItems(now, event, (items) =>
+				: withItems({ ...now, cut: [...now.cut, item_id] }, event, (items) =>
 						items.map((item) =>
 							item.id === item_id &&
 							(item.kind === "message" ||
@@ -463,6 +472,17 @@ function noticed(now: Followed, event: BridgeEvent, data: NoticeData) {
 			return stands(now);
 	}
 }
+
+/** A turn when the session broke off or was closed: one that has no end by then gets none, and nothing tells the end of its commands. */
+const broken = (turn: FollowedTurn, at: string): FollowedTurn => ({
+	...turn,
+	end: turn.end ?? { status: "interrupted", at },
+	items: turn.items.map((item) =>
+		item.kind === "command" && !item.end
+			? { ...item, lost: true as const }
+			: item,
+	),
+});
 
 function configured(now: Followed, { status, ...data }: SessionConfiguredData) {
 	const what = told(data);

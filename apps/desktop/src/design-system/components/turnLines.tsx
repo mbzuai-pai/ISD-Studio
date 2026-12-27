@@ -13,6 +13,8 @@ export type TurnRecord = {
 			| "stopped"
 			/** It went on when the turn had ended. */
 			| "left"
+			/** Nothing told its end. */
+			| "lost"
 			| "unknown"
 			| "denied"
 			| "cancelled";
@@ -73,7 +75,7 @@ export function turnLines({
 		({ what, became, unlimited }) =>
 			what === "command" &&
 			unlimited &&
-			["done", "failed", "stopped", "left"].includes(became),
+			["done", "failed", "stopped", "left", "lost"].includes(became),
 	).length;
 	const open = acts.filter(({ became }) => became === "unknown");
 	const maybe = open.filter(({ what }) => what === "command");
@@ -82,6 +84,7 @@ export function turnLines({
 	const words = {
 		stopped: "stopped",
 		left: "left running",
+		lost: "whose end is not known",
 		unknown: {
 			command: "may have run",
 			change: "may have been made",
@@ -93,18 +96,19 @@ export function turnLines({
 	const counts = [
 		ran > 0 &&
 			`Ran ${several(ran, "command")}${failed > 0 ? `, ${failed} failed` : ""}`,
-		...(["stopped", "left", "unknown", "denied", "cancelled"] as const).flatMap(
-			(became) =>
-				(["command", "change", "request"] as const).map((what) => {
-					const n = count(what, became);
-					// Commands go on from those that ran: "1 more may have run".
-					const more = what === "command" && ran > 0;
-					const said = words[became];
-					return (
-						n > 0 &&
-						`${more ? n : several(n, what)}${more && became !== "denied" && became !== "cancelled" ? " more" : ""} ${typeof said === "string" ? said : said[what]}`
-					);
-				}),
+		...(
+			["stopped", "left", "lost", "unknown", "denied", "cancelled"] as const
+		).flatMap((became) =>
+			(["command", "change", "request"] as const).map((what) => {
+				const n = count(what, became);
+				// Commands go on from those that ran: "1 more may have run".
+				const more = what === "command" && ran > 0;
+				const said = words[became];
+				return (
+					n > 0 &&
+					`${more ? n : several(n, what)}${more && became !== "denied" && became !== "cancelled" ? " more" : ""} ${typeof said === "string" ? said : said[what]}`
+				);
+			}),
 		),
 	].filter(Boolean);
 	return [
@@ -140,7 +144,8 @@ export function turnLines({
 							free +
 								open.length +
 								count("command", "stopped") +
-								count("command", "left") >
+								count("command", "left") +
+								count("command", "lost") >
 								0
 								? reportedOnly
 									? "No change to a file was reported"
