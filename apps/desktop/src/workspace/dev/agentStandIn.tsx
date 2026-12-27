@@ -481,7 +481,7 @@ const interrupted = (became: Became, limits: LimitsId): Turn => {
 					? {
 							said: `You allowed this once · ${NOW}`,
 							became: "unknown",
-							doubt: maybeGiven("service"),
+							doubt: maybeGiven("service", of),
 						}
 					: {
 							said: `${CUT_OFF} · ${NOW}`,

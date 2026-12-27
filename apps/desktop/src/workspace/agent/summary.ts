@@ -1,11 +1,16 @@
 import { type TurnRecord, turnLines } from "@/design-system/components";
-import type { Request, Row, Turn } from "./session";
+import type { Part, Row, Turn } from "./session";
 
 /** More files than this are counted and not named: Review has them all. */
 const NAMED = 5;
 
-const whatOf = ({ kind, change }: Pick<Request, "kind" | "change">) =>
-	change || kind === "files" ? "change" : kind ? "request" : "command";
+const whatOf = ({ kind, change, runs }: Of) =>
+	change || kind === "files"
+		? "change"
+		: kind || runs === "already"
+			? "request"
+			: "command";
+type Of = Extract<Part, { kind: "record" }>["of"];
 
 /** The turn's own record, whatever ended it: what the summary says is counted from the rows and records that stand above it. */
 export function summaryOf(turn: Turn, to: string) {
@@ -14,7 +19,7 @@ export function summaryOf(turn: Turn, to: string) {
 	);
 	const acts: TurnRecord["acts"][number][] = [
 		...rows.flatMap(({ ran, state }) =>
-			ran && (state === "done" || state === "failed" || state === "stopped")
+			ran && state !== "running" && state !== "waiting" && state !== "cancelled"
 				? [
 						{
 							what: "command",

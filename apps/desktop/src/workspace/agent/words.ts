@@ -157,10 +157,10 @@ export const ALSO_REVOKED =
 /** Of an answer that may not have arrived: what cut it off, where that is known, and what may have come of it. */
 export const maybeGiven = (
 	why: "service" | "unknown",
-	kind?: Request["kind"],
+	{ kind, runs }: Pick<Request, "kind" | "runs">,
 ) =>
 	`It is not known whether the agent got this answer${why === "service" ? `: ${SERVICE_STOPPED}` : ""}. ${
-		kind === undefined
+		kind === undefined && !runs
 			? "The command may have run"
 			: kind === "files"
 				? "The change may have been made"
@@ -172,4 +172,24 @@ export const maybeGiven = (
 export const TO_QUESTION: Partial<Record<RequestAnswer, string>> = {
 	once: "You answered this",
 	deny: "You skipped this",
+	stop: "You stopped the turn instead of answering",
 };
+/** An answer of the person's that did not get there. */
+export const NOT_ARRIVED =
+	"Your answer did not reach the agent. Please answer again.";
+/** What a row says of its limits, where the session's own did not hold all of it, or held it off. */
+export const PART_WITHOUT = "A part of it ran without this session's limits";
+export const WITHIN_WIDER =
+	"Not asked: within the wider limits that you allowed for this turn";
+export const BLOCKED = "This session's limits stopped it";
+export const REFUSED = "Refused without asking you";
+/** The runtime went on without the answer that it had asked for. */
+export const UNASKED = "Ran without your answer";
+export const LIMITS_UNKNOWN = "Which limits it had is not known";
+export const END_UNKNOWN = "How it ended is not known";
+/** Of what is not here whole. */
+export const NO_BEGINNING = (what: string) =>
+	`The beginning of ${what} is not here`;
+export const BREAKS_OFF = "This message broke off here.";
+export const leftOut = (n: number, of: string) =>
+	`${n.toLocaleString("en")} characters of ${of} are left out`;

@@ -21,24 +21,36 @@ import {
 	type FollowedRequest,
 	type FollowedTurn,
 	type Item,
+	type ItemOf,
 	stateOf,
 } from "./follow";
 import type { Part, Request, Row, Turn } from "./session";
 import {
 	ALSO_REVOKED,
 	ANSWERED,
+	BLOCKED,
+	BREAKS_OFF,
 	BY_APPROVAL,
 	CUT_OFF,
+	END_UNKNOWN,
 	ENDED,
 	LIMITS,
+	LIMITS_UNKNOWN,
+	leftOut,
 	limitsOf,
 	maybeGiven,
+	NO_BEGINNING,
+	NOT_ARRIVED,
 	NOT_GIVEN,
+	PART_WITHOUT,
+	REFUSED,
 	RUNTIME_STOPPED,
 	SERVICE_STOPPED,
 	TO_QUESTION,
+	UNASKED,
 	UNRECORDED,
 	WITHDRAWN,
+	WITHIN_WIDER,
 	WITHOUT_LIMITS,
 } from "./words";
 
@@ -74,129 +86,175 @@ export function turnsOf(session: Followed, place: Place): Turn[] {
 		),
 	);
 	return session.turns.map((turn, i) => {
-		const until = session.turns[i + 1]?.at;
+		const next = session.turns[i + 1]?.at;
 		const apart = session.apart.filter(
-			({ at }) => at >= turn.at && (!until || at < until),
+			({ at }) => at >= turn.at && (!next || at < next),
 		);
-		return turnOf(turn, i + 1, session.requests, apart, refused, place);
+		return turnOf(over(turn, session), i + 1, apart, {
+			session,
+			refused,
+			place,
+		});
 	});
 }
+type Whole = {
+	session: Followed;
+	/** The requests whose refusal ended an approval too. */
+	refused: ReadonlySet<string>;
+	place: Place;
+};
+
+/** The turn with an end, where the session broke off under it and nothing will ever tell one. */
+const over = (turn: FollowedTurn, { overAt }: Followed): FollowedTurn =>
+	turn.end || !overAt || overAt < turn.at
+		? turn
+		: { ...turn, end: { status: "interrupted", at: overAt } };
+
+const turnFor = ({ asked }: FollowedRequest, session: Followed) =>
+	session.turns.find(({ id }) => id === asked.turn_id);
+/** Studio's own question, which holds nobody up: the agent works on, and it stays when the turn is over. */
+const isOwn = ({ asked }: FollowedRequest) => asked.kind === "workspace";
 
 export function waitingOf(session: Followed, place: Place): Waiting[] {
 	return session.requests.flatMap((one, i): Waiting[] => {
 		if (stateOf(one) !== "waiting") return [];
-		const turn = session.turns.find(({ id }) => id === one.asked.turn_id);
+		const turn = turnFor(one, session);
 		// The end of a turn can be told before the end of what it asked: nobody can answer that any more.
-		if (turn?.end) return [];
-		const about = aboutOf(one, turn);
+		if (turn?.end && !isOwn(one)) return [];
 		const before = session.requests.slice(0, i);
-		const said = (other: FollowedRequest) =>
-			subjectOf(aboutOf(other, turn), other.asked.title, short(place));
-		const subject = said(one);
+		const what = wholeOf(one, session);
 		const denied = before
-			.filter((other) => said(other) === subject && other.over)
+			.filter((other) => other.over && wholeOf(other, session) === what)
 			.at(-1);
 		const last = before.at(-1);
 		return [
 			{
-				...recordOf(one, turn, place),
+				...recordOf(one, session, place),
 				id: one.asked.approval_id,
 				reason: reasonOf(one.asked) ?? "",
 				title: one.asked.title,
-				about,
+				about: aboutOf(one, turn),
 				answers: one.asked.options.flatMap(({ id }) => ANSWERS[id] ?? []),
 				...(last?.over?.source === "person" &&
 					last.asked.turn_id === one.asked.turn_id && {
 						after:
-							said(last) === subject ? ("again" as const) : ("next" as const),
+							wholeOf(last, session) === what
+								? ("again" as const)
+								: ("next" as const),
 					}),
 				earlier: one.notices.some(({ code }) => code === "approval-not-given")
-					? NOT_GIVEN
+					? one.notGiven === "person"
+						? NOT_ARRIVED
+						: NOT_GIVEN
 					: denied && denialOf(denied),
 			},
 		];
 	});
 }
 
+/** All that is asked, to tell whether it is the same: two that read the same in one line can ask for different things. */
+function wholeOf(one: FollowedRequest, session: Followed) {
+	const { kind, title, detail } = one.asked;
+	const about = aboutOf(one, turnFor(one, session));
+	return JSON.stringify([
+		kind,
+		title,
+		about,
+		about.kind === "question" || about.kind === "other" ? detail : null,
+	]);
+}
+
 const denialOf = ({ answered, over }: FollowedRequest) =>
-	answered && over && ["deny", "stop"].includes(ANSWERS[answered.option])
+	answered &&
+	over?.reason === "answered" &&
+	["deny", "stop"].includes(ANSWERS[answered.option])
 		? `You denied this at ${clock(answered.at)}${answered.message ? `: ${answered.message}` : ""}`
 		: undefined;
 
 /** What the record of a request says that it was about. */
-function recordOf(
-	one: FollowedRequest,
-	turn: FollowedTurn | undefined,
-	place: Place,
-) {
+function recordOf(one: FollowedRequest, session: Followed, place: Place) {
 	const { asked } = one;
+	const turn = turnFor(one, session);
 	const about = aboutOf(one, turn);
 	const folder = about.kind === "command" ? about.folder : undefined;
 	return {
 		...(about.kind !== "command" && { kind: about.kind }),
 		command: subjectOf(about, asked.title, short(place)),
-		...(asked.kind === "workspace" && { change: true as const }),
+		...(isOwn(one) && { change: true as const }),
+		...(about.kind === "command" &&
+			about.how !== "start" && { runs: "already" as const }),
 		...(folder && folder !== place.folder && { where: folder }),
 		own:
 			asked.kind === "command" && asked.detail.command != null
 				? signsAt(asked.detail.agent_signs, "command")
 				: undefined,
 		reason: reasonOf(asked),
-		under: limitsIn(turn),
+		// One that belongs to no turn has the limits that the session has.
+		under: limitsIn(turn, session),
 	};
 }
 
 function turnOf(
 	turn: FollowedTurn,
 	n: number,
-	all: readonly FollowedRequest[],
 	apart: readonly Item[],
-	refused: ReadonlySet<string>,
-	place: Place,
+	whole: Whole,
 ): Turn {
+	const { session, place } = whole;
 	const { end } = turn;
-	const requests = all.filter(({ asked }) => asked.turn_id === turn.id);
-	const waits = requests.filter((one) => stateOf(one) === "waiting");
+	const requests = session.requests.filter(
+		({ asked }) => asked.turn_id === turn.id,
+	);
+	const waits = requests.filter(
+		(one) => stateOf(one) === "waiting" && !isOwn(one),
+	);
 	const how = howEnded(turn);
 	const during = apart.filter(({ at }) => !end || at < end.at);
 	const parts: Part[] = [];
 	let rows: Row[] = [];
 	const add = (...more: Part[]) => {
+		if (more.length === 0) return;
 		if (rows.length > 0) parts.push(groupOf(rows));
 		rows = [];
 		parts.push(...more);
 	};
-	const askedOf = (act: Act) =>
-		requests.filter((one) => actOf(one, turn) === act);
+	const limits = limitsIn(turn, session);
+	const row = (act: Act, by?: FollowedRequest) =>
+		rowOf(act, { turn, limits, place, requests, by });
 
 	for (const item of inOrder(turn.items, during))
 		switch (item.kind) {
 			case "message":
-				if (item.text.trim())
-					add({ id: item.id, kind: "prose", text: item.text });
+				if (item.text.trim()) add(...proseOf(item));
+				break;
+			case "sent":
+				add({
+					id: item.id,
+					kind: "sent",
+					words: { text: item.data.text, chips: [] },
+					at: clock(item.at),
+				});
 				break;
 			case "command":
 			case "tool":
 			case "files":
-				// What was asked about stands where the answer to it does.
-				if (askedOf(item).length === 0) rows.push(rowOf(item, turn, place));
+				if (standsAlone(item, requests, turn)) rows.push(row(item));
 				break;
 			case "request": {
-				const one = requests.find(({ asked }) => asked.approval_id === item.id);
-				if (!one || stateOf(one) === "waiting") break;
-				const record = answerOf(one, turn, refused, place);
-				if (record) add(record);
-				const of = actOf(one, turn);
-				if (of && askedOf(of).at(-1) === one && went(of, one))
-					rows.push(rowOf(of, turn, place, one));
+				const one = session.requests.find(
+					({ asked }) => asked.approval_id === item.id,
+				);
+				if (!one) break;
+				add(...answerOf(one, item, whole));
+				const act = actOf(one, turn);
+				if (act && giverOf(act, requests, turn) === one)
+					rows.push(row(act, one));
 				break;
 			}
 			case "notice":
-			case "error": {
-				const said = noteOf(item, turn, session(all, place));
-				if (said) add(said);
+			case "error":
+				add(...noteOf(item, turn, whole));
 				break;
-			}
 		}
 	// What runs now is in the live line, and in a group once it is over.
 	const now =
@@ -204,7 +262,7 @@ function turnOf(
 			? rows.filter(({ state }) => state === "running").at(-1)
 			: undefined;
 	rows = rows.filter((row) => row !== now);
-	add();
+	if (rows.length > 0) parts.push(groupOf(rows));
 
 	const { worked, waited } = timesOf(turn, requests);
 	const began = Math.max(
@@ -219,34 +277,45 @@ function turnOf(
 	);
 	const after = apart
 		.filter((item) => !during.includes(item))
-		.flatMap((item) => noteOf(item, turn, session(all, place)) ?? []);
+		.flatMap((item) => {
+			if (item.kind !== "request") return noteOf(item, turn, whole);
+			const one = session.requests.find(
+				({ asked }) => asked.approval_id === item.id,
+			);
+			return one ? answerOf(one, item, whole) : [];
+		});
 	return {
 		n,
 		at: clock(turn.at),
 		words: { text: turn.sent?.text ?? "", chips: [] },
-		parts,
+		parts: once(parts),
 		state: how ?? (waits.length > 0 ? "waiting" : "running"),
 		action: now?.text,
 		now,
-		limits: limitsIn(turn),
+		limits,
 		since: end ? undefined : began,
 		...(end && {
 			ended: `${how && how !== "done" ? ENDED[how].turn : "Done"} · ${clock(end.at)}`,
-			because: becauseOf(turn, requests),
+			because: becauseOf(turn, session),
 			forced: end.forced_shutdown || undefined,
 			reportedOnly: true,
 			worked,
 			waited,
 		}),
-		...(after.length > 0 && { after }),
+		...(after.length > 0 && { after: once(after) }),
 	};
 }
 
-/** What the notes need of the whole session. */
-const session = (requests: readonly FollowedRequest[], place: Place) => ({
-	requests,
-	place,
-});
+/** Without a line that says what the line before it says: three approvals that ended at once are one thing to know. */
+const once = (parts: readonly Part[]) =>
+	parts.filter((part, i) => {
+		const last = parts[i - 1];
+		return !(
+			part.kind === "note" &&
+			last?.kind === "note" &&
+			last.text === part.text
+		);
+	});
 
 /** With what belongs to no turn where it was told. */
 function inOrder(items: readonly Item[], apart: readonly Item[]) {
@@ -256,6 +325,23 @@ function inOrder(items: readonly Item[], apart: readonly Item[]) {
 		all.splice(at < 0 ? all.length : at, 0, one);
 	}
 	return all;
+}
+
+/** The agent's words, and what is known to be missing from them. */
+function proseOf({ id, text, end, missing }: ItemOf<"message">): Part[] {
+	const says = (what: string, text: string): Part => ({
+		id: `${what}-${id}`,
+		kind: "note",
+		text,
+	});
+	return [
+		...(missing ? [says("begins", `${NO_BEGINNING("this message")}.`)] : []),
+		{ id, kind: "prose", text },
+		...(end?.left_out
+			? [says("left-out", `${leftOut(end.left_out, "this message")}.`)]
+			: []),
+		...(end?.partial ? [says("breaks-off", BREAKS_OFF)] : []),
+	];
 }
 
 function howEnded({ end }: FollowedTurn) {
@@ -272,85 +358,97 @@ function howEnded({ end }: FollowedTurn) {
 	}
 }
 
-function becauseOf(turn: FollowedTurn, requests: readonly FollowedRequest[]) {
+function becauseOf(turn: FollowedTurn, { requests, returned }: Followed) {
 	switch (howEnded(turn)) {
 		case "failed":
 			return turn.end?.error ?? undefined;
 		case "interrupted":
 			// Said only where something shows it: the end itself does not tell what broke off.
-			if (requests.some(({ over }) => over?.reason === "service-restarted"))
-				return SERVICE_STOPPED;
-			return turn.items.some(
-				(item) =>
-					item.kind === "notice" &&
-					["process-ended", "adapter-stream-ended"].includes(item.data.code),
-			)
-				? RUNTIME_STOPPED
+			return requests.some(
+				({ asked, over }) =>
+					asked.turn_id === turn.id && over?.reason === "service-restarted",
+			) ||
+				returned.some(
+					(one) => one.turn === turn.id && one.reason === "service-restarted",
+				)
+				? SERVICE_STOPPED
 				: (turn.end?.error ?? undefined);
 		default:
 			return undefined;
 	}
 }
 
-/** The limits that a turn has. Where they are not known it is not said that there are any. */
-const limitsIn = (turn: FollowedTurn | undefined): LimitsId =>
-	LIMITS.find(({ id }) => id === turn?.runs.preset)?.id ?? "full";
+/** The limits that a turn has, or the session where it is about no turn. Where they are not known it is not said that there are any. */
+const limitsIn = (
+	turn: FollowedTurn | undefined,
+	{ applied }: Followed,
+): LimitsId =>
+	LIMITS.find(({ id }) => id === (turn?.runs.preset ?? applied.preset))?.id ??
+	"full";
 
-/** The record of an answer, or of the end of a request without one. None where an approval for the session answered it. */
+/** The record of an answer, or of the end of a request without one. None while it waits, or where an approval for the session answered. */
 function answerOf(
 	one: FollowedRequest,
-	turn: FollowedTurn,
-	refused: ReadonlySet<string>,
-	place: Place,
-): Part | undefined {
+	item: Item,
+	{ session, refused, place }: Whole,
+): Part[] {
 	const { asked, answered, over, notices } = one;
-	const answer = answered && ANSWERS[answered.option];
-	const lost = over && answered && over.reason !== "answered";
-	if (answered?.source === "session-approval" && !lost) return undefined;
-	const denied = answer === "deny" || answer === "stop";
+	if (stateOf(one) === "waiting") return [];
 	const id = `record-${asked.approval_id}`;
-	const of = recordOf(one, turn, place);
-	if (!answered)
-		return {
+	const of = recordOf(one, session, place);
+	// An answer that never left Studio let nothing run, whatever it was.
+	if (!answered || over?.source === "void")
+		return [
+			{
+				id,
+				kind: "record",
+				said: `${closedAs(one)} · ${clock(over?.at ?? item.at)}`,
+				of,
+				became: "cancelled",
+			},
+		];
+	const answer = ANSWERS[answered.option];
+	const lost = over !== undefined && !arrived(over);
+	if (answered.source === "session-approval" && !lost) return [];
+	const denied = answer === "deny" || answer === "stop";
+	return [
+		{
 			id,
 			kind: "record",
-			said: `${closedAs(one)} · ${clock(over?.at ?? turn.at)}`,
+			said: `${
+				answered.source === "session-approval"
+					? BY_APPROVAL
+					: answer
+						? (
+								(of.kind === "question" && TO_QUESTION[answer]) ||
+									ANSWERED[answer]
+							)
+						: `You answered “${optionOf(one)}”`
+			} · ${clock(answered.at)}`,
 			of,
-			became: "cancelled",
-		};
-	return {
-		id,
-		kind: "record",
-		said: `${
-			answered.source === "session-approval"
-				? BY_APPROVAL
-				: answer
-					? (
-							(of.kind === "question" && TO_QUESTION[answer]) ||
-								ANSWERED[answer]
+			became: denied ? "denied" : lost ? "unknown" : "allowed",
+			why: answered.message ?? undefined,
+			doubt:
+				lost && !denied
+					? maybeGiven(
+							over.reason === "service-restarted" ? "service" : "unknown",
+							of,
 						)
-					: `You answered “${optionOf(one)}”`
-		} · ${clock(answered.at)}`,
-		of,
-		became: denied ? "denied" : lost ? "unknown" : "allowed",
-		why: answered.message ?? undefined,
-		doubt:
-			lost && !denied
-				? maybeGiven(
-						over.reason === "service-restarted" ? "service" : "unknown",
-						of.kind,
-					)
-				: undefined,
-		note: refused.has(asked.approval_id)
-			? ALSO_REVOKED
-			: notices.some(({ code }) => code === "approval-unrecorded")
-				? UNRECORDED
-				: undefined,
-		approval: place.approvals.find(
-			({ from_approval }) => from_approval === asked.approval_id,
-		)?.session_approval_id,
-	};
+					: undefined,
+			note: refused.has(asked.approval_id)
+				? ALSO_REVOKED
+				: notices.some(({ code }) => code === "approval-unrecorded")
+					? UNRECORDED
+					: undefined,
+			approval: place.approvals.find(
+				({ from_approval }) => from_approval === asked.approval_id,
+			)?.session_approval_id,
+		},
+	];
 }
+/** Whoever asked has the answer. */
+const arrived = ({ reason }: NonNullable<FollowedRequest["over"]>) =>
+	reason === "answered" || reason === "covered";
 
 const optionOf = ({ asked, answered }: FollowedRequest) =>
 	asked.options.find(({ id }) => id === answered?.option)?.label ??
@@ -373,78 +471,201 @@ function closedAs({ over }: FollowedRequest) {
 	}
 }
 
-/** Whether something came of what was asked: its row stands under the answer then. */
-function went(of: Act, { answered, over }: FollowedRequest) {
-	if (answered && ["once", "session"].includes(ANSWERS[answered.option]))
-		return !over || over.reason === "answered" || ended(of);
-	return ended(of) && !["declined", "stopped"].includes(statusOf(of) ?? "");
+/** The requests that could let this happen at all. What is typed into a command that runs, or what it starts, is asked for beside it. */
+const startersOf = (
+	act: Act,
+	requests: readonly FollowedRequest[],
+	turn: FollowedTurn,
+) =>
+	requests.filter((one) => {
+		if (actOf(one, turn) !== act) return false;
+		const about = aboutOf(one, turn);
+		return act.kind === "command"
+			? about.kind === "command" &&
+					(about.how === "start" || about.how === "rerun")
+			: about.kind === act.kind;
+	});
+
+/** The request that let it happen, or that it did not wait for: its row stands under that one's answer. */
+const giverOf = (
+	act: Act,
+	requests: readonly FollowedRequest[],
+	turn: FollowedTurn,
+) =>
+	startersOf(act, requests, turn)
+		.filter((one) => {
+			if (stateOf(one) === "waiting") return false;
+			const { over } = one;
+			if (allows(one))
+				return (
+					!over ||
+					arrived(over) ||
+					(ended(act) && !["declined", "stopped"].includes(statusOf(act) ?? ""))
+				);
+			// A yes that nobody gave, or a no: the runtime went on all the same.
+			return isRerun(one, turn)
+				? over?.reason === "withdrawn" && statusOf(act) === "completed"
+				: over !== undefined && wentAnyway(act);
+		})
+		.at(-1);
+
+/** The answer is a yes that left Studio. */
+const allows = ({ answered, over }: FollowedRequest) =>
+	answered !== undefined &&
+	over?.source !== "void" &&
+	["once", "session"].includes(ANSWERS[answered.option]);
+/** It ran within the limits, which stopped it, and asked to run again. */
+const isRerun = (one: FollowedRequest, turn: FollowedTurn) => {
+	const about = aboutOf(one, turn);
+	return about.kind === "command" && about.how === "rerun";
+};
+const wentAnyway = (act: Act) =>
+	act.kind === "command"
+		? act.output !== "" ||
+			act.end?.exit_code != null ||
+			statusOf(act) === "completed"
+		: ended(act) &&
+			statusOf(act) !== "failed" &&
+			statusOf(act) !== "declined" &&
+			!(act.kind === "tool" && toolFailed(act));
+
+/** Whether its row stands where it began: nobody was asked, or it had run before it asked for more. */
+function standsAlone(
+	act: Act,
+	requests: readonly FollowedRequest[],
+	turn: FollowedTurn,
+) {
+	const starters = startersOf(act, requests, turn);
+	return (
+		starters.length === 0 ||
+		(giverOf(act, requests, turn) === undefined &&
+			starters.every((one) => isRerun(one, turn) && stateOf(one) !== "waiting"))
+	);
 }
+
 const statusOf = (of: Act) =>
 	of.kind === "files" ? of.data.status : of.end?.status;
 const ended = (of: Act) =>
 	of.kind === "files"
 		? of.data.status != null && of.data.status !== "in-progress"
-		: of.end !== undefined;
+		: // What the core wrote down of one that did not end is no end.
+			of.end !== undefined && !of.end.partial;
+const toolFailed = ({ end }: ItemOf<"tool">) =>
+	end?.success === false || end?.error != null;
+
+/** The person allowed the turn more than the session's limits before this began. Such a grant ends with its turn. */
+const widened = (act: Act, requests: readonly FollowedRequest[]) =>
+	requests.some(
+		(one) =>
+			one.asked.kind === "permissions" &&
+			allows(one) &&
+			one.answered !== undefined &&
+			one.answered.at <= act.at,
+	);
 
 function rowOf(
 	item: Act,
-	turn: FollowedTurn,
-	place: Place,
-	asked?: FollowedRequest,
+	{
+		turn,
+		limits,
+		place,
+		requests,
+		by,
+	}: {
+		turn: FollowedTurn;
+		limits: LimitsId;
+		place: Place;
+		requests: readonly FollowedRequest[];
+		/** The request that let it happen (`giverOf`). */
+		by?: FollowedRequest;
+	},
 ): Row {
-	const answer = asked?.answered && ANSWERS[asked.answered.option];
-	const allowed = answer === "once" || answer === "session";
-	const how = !allowed
-		? undefined
-		: asked?.answered?.source === "session-approval"
-			? BY_APPROVAL
-			: ANSWERED[answer];
-	const limits = limitsIn(turn);
-	const state = stateIn(item, turn);
-	const open = !ended(item) && turn.end !== undefined;
-	const began = asked?.answered?.at ?? item.at;
+	const answer = by && allows(by) && by.answered;
+	const wider = widened(item, requests);
+	const reruns = startersOf(item, requests, turn).length > 0 && !by;
+	const state = stateIn(item, turn, reruns);
 	const row = {
 		id: item.id,
 		state,
-		how,
-		...(!asked && { preset: limitsOf(limits).label }),
+		how: answer
+			? answer.source === "session-approval"
+				? BY_APPROVAL
+				: ANSWERED[ANSWERS[answer.option]]
+			: by
+				? UNASKED
+				: state === "denied"
+					? REFUSED
+					: wider
+						? WITHIN_WIDER
+						: undefined,
+		...(!by &&
+			state !== "denied" &&
+			!wider && { preset: limitsOf(limits).label }),
 	};
+	const began = by?.answered?.at ?? item.at;
+	const open = !ended(item) && turn.end !== undefined && state !== "left";
+	const notes = (...some: (string | false | undefined)[]) =>
+		[...some, open && END_UNKNOWN].filter(Boolean).join(" · ") || undefined;
 	switch (item.kind) {
 		case "command": {
 			const { end } = item;
-			const without = allowed || limits === "full";
+			// Of one that did not wait for the answer nobody knows what held it.
+			const without = by !== undefined || limits === "full";
+			const partly =
+				!without &&
+				requests.some((one) => {
+					const about = aboutOf(one, turn);
+					return (
+						about.kind === "command" &&
+						about.how === "sub-command" &&
+						actOf(one, turn) === item &&
+						allows(one)
+					);
+				});
 			return {
 				...row,
 				text: item.start?.command ?? "A command",
-				agentSigns: asked && signsAt(asked.asked.detail.agent_signs, "command"),
+				agentSigns: by && signsAt(by.asked.detail.agent_signs, "command"),
 				mono: item.start?.command != null,
-				time: end && took(end.duration_ms ?? between(began, end.at)),
-				note:
-					[
-						end?.exit_code && `Exit code ${end.exit_code}`,
-						open && "How it ended is not known",
-						allowed && WITHOUT_LIMITS,
-					]
-						.filter(Boolean)
-						.join(" · ") || undefined,
-				ran: without ? "without" : "within",
-				mayWrite: without || limits === "project",
+				time:
+					end && ended(item) && state !== "denied"
+						? took(end.duration_ms ?? between(began, end.at))
+						: undefined,
+				note: notes(
+					!!end?.exit_code && `Exit code ${end.exit_code}`,
+					reruns && state === "failed" && BLOCKED,
+					answer && WITHOUT_LIMITS,
+					by && !answer && LIMITS_UNKNOWN,
+					partly && PART_WITHOUT,
+					end?.left_out
+						? leftOut(end.left_out, "its output")
+						: item.missing && NO_BEGINNING("its output"),
+				),
+				ran: without || partly ? "without" : "within",
+				mayWrite:
+					state !== "denied" &&
+					(without || partly || wider || limits === "project"),
 				output: item.output || undefined,
 			};
 		}
-		case "files":
+		case "files": {
+			const changes = item.data.changes ?? [];
+			const files = state === "done" ? didOf(changes, place) : [];
 			return {
 				...row,
-				text: filesOf(item.data.changes ?? [], place),
+				text: filesOf(changes, place),
 				mono: true,
-				files:
-					state === "done" ? didOf(item.data.changes ?? [], place) : undefined,
+				note: notes(),
+				files: files.length > 0 ? files : undefined,
+				// One that failed or broke off may have changed a part, and one without names has changed something.
+				mayWrite: state !== "denied" && files.length === 0,
 				output:
-					item.data.changes
-						?.flatMap(({ diff }) => diff ?? [])
+					changes
+						.flatMap(({ diff }) => diff ?? [])
 						.join("\n")
 						.trimEnd() || undefined,
 			};
+		}
 		case "tool": {
 			const told = item.start ?? item.end;
 			const query = item.start?.query;
@@ -456,13 +677,15 @@ function rowOf(
 						? `${told.server}: ${told.tool}`
 						: (told?.tool ?? "A tool"),
 				// What a tool does to files, only the tool knows. A search does nothing to them.
-				mayWrite: !query,
+				mayWrite: !query && state !== "denied",
 				time:
-					item.end && took(item.end.duration_ms ?? between(began, item.end.at)),
-				note:
-					textOf(item.end?.error) ||
-					(open && "How it ended is not known") ||
-					undefined,
+					item.end && ended(item)
+						? took(item.end.duration_ms ?? between(began, item.end.at))
+						: undefined,
+				note: notes(
+					textOf(item.end?.error),
+					!!item.end?.left_out && leftOut(item.end.left_out, "its result"),
+				),
 				output:
 					textOf(item.end?.result) ||
 					item.end?.output ||
@@ -473,19 +696,30 @@ function rowOf(
 	}
 }
 
-function stateIn(item: Act, turn: FollowedTurn): Row["state"] {
-	if (!ended(item)) return turn.end ? "stopped" : "running";
+/** What became of it. `ranBefore`: it ran, was stopped by the limits, and did not get to run again. */
+function stateIn(
+	item: Act,
+	turn: FollowedTurn,
+	ranBefore: boolean,
+): Row["state"] {
+	if (!ended(item)) {
+		if (!turn.end) return "running";
+		// A command goes on after its turn, unless something ended the turn that ends its commands too.
+		return item.kind === "command" &&
+			["done", "failed"].includes(howEnded(turn) ?? "")
+			? "left"
+			: "stopped";
+	}
 	switch (statusOf(item)) {
 		case "failed":
 			return "failed";
 		case "declined":
-			return "denied";
+			return ranBefore ? "failed" : "denied";
 		case "stopped":
 			return "stopped";
 		default:
 			return (item.kind === "command" && item.end?.exit_code) ||
-				(item.kind === "tool" &&
-					(item.end?.success === false || item.end?.error != null))
+				(item.kind === "tool" && toolFailed(item))
 				? "failed"
 				: "done";
 	}
@@ -528,7 +762,7 @@ function textOf(value: unknown): string {
 	return JSON.stringify(value, null, 2);
 }
 
-/** "Ran 2 commands; changed 1 file", and "Stopped 1 command after 12 s" where that is all there is. */
+/** "Ran 2 commands; changed 1 file", and "Stopped 1 command after 12 s" where that is all there is. What went wrong is counted beside it. */
 function groupOf(rows: Row[]): Part {
 	const kinds = [
 		{
@@ -551,25 +785,21 @@ function groupOf(rows: Row[]): Part {
 		},
 	];
 	const all = kinds.flatMap(({ of, one, did, does }) => {
-		const mine = rows.filter(of);
-		const count = (some: Row[], what: string) =>
-			some.length === 0
-				? []
-				: [`${what} ${some.length} ${one}${some.length === 1 ? "" : "s"}`];
-		return [
-			...count(
-				mine.filter(({ state }) => state === "running"),
-				does,
-			),
-			...count(
-				mine.filter(({ state }) => state === "stopped"),
-				"stopped",
-			),
-			...count(
-				mine.filter(({ state }) => state !== "running" && state !== "stopped"),
-				did,
-			),
+		const count = (state: Row["state"], what: string, more = "") => {
+			const n = rows.filter(
+				(row) =>
+					of(row) &&
+					(row.state === state || (state === "done" && row.state === "failed")),
+			).length;
+			return n > 0 ? [`${what} ${n} ${one}${n === 1 ? "" : "s"}${more}`] : [];
+		};
+		const some = [
+			...count("running", does),
+			...count("stopped", "stopped"),
+			...count("left", "left", " running"),
+			...count("done", did),
 		];
+		return some.length > 0 ? some : count("denied", "asked for");
 	});
 	const label = all.join("; ");
 	const time = rows.length === 1 ? rows[0].time : undefined;
@@ -587,56 +817,53 @@ function groupOf(rows: Row[]): Part {
 function noteOf(
 	item: Item,
 	turn: FollowedTurn,
-	{ requests, place }: ReturnType<typeof session>,
-): Part | undefined {
-	if (item.kind === "error")
-		return item.data.message && item.data.message !== turn.end?.error
-			? {
-					id: item.id,
-					kind: "note",
-					text: `The runtime says: ${item.data.message}`,
-				}
-			: undefined;
-	if (item.kind !== "notice") return undefined;
+	{ session, place }: Whole,
+): Part[] {
+	const note = (text: string): Part[] => [{ id: item.id, kind: "note", text }];
+	if (item.kind === "error") {
+		const { code, message } = item.data;
+		if (code === "process-ended")
+			// The turn that it ended says so itself.
+			return turn.end?.status === "failed" &&
+				between(turn.end.at, item.at) < 1000
+				? []
+				: note(`${RUNTIME_STOPPED}. Your next message starts it again.`);
+		if (!message || message === turn.end?.error) return [];
+		// An error with a code is Studio's own, and any other the runtime's.
+		return note(code ? message : `The runtime says: ${message}`);
+	}
+	if (item.kind !== "notice") return [];
 	const { code, message, session_approval_id, approval_id } = item.data;
 	switch (code) {
 		case "approval-suspended":
-			return {
-				id: item.id,
-				kind: "note",
-				text: approvalsEnded(limitsOf(limitsIn(turn)).label).line,
-			};
+			return note(approvalsEnded(limitsOf(limitsIn(turn, session)).label).line);
 		case "approval-revoked": {
 			// One that a refusal ended is told at that answer.
-			if (approval_id) return undefined;
+			if (approval_id) return [];
 			const given = place.approvals.find(
 				(one) => one.session_approval_id === session_approval_id,
 			);
-			const from = requests.find(
+			const from = session.requests.find(
 				({ asked }) => asked.approval_id === given?.from_approval,
 			);
 			return from
-				? {
-						id: item.id,
-						kind: "record",
-						said: "You took back your approval of",
-						saidAfter: `· ${clock(item.at)}`,
-						of: recordOf(from, turn, place),
-						became: "revoked",
-					}
-				: {
-						id: item.id,
-						kind: "note",
-						text: `You took back an approval for the session · ${clock(item.at)}`,
-					};
+				? [
+						{
+							id: item.id,
+							kind: "record",
+							said: "You took back your approval of",
+							saidAfter: `· ${clock(item.at)}`,
+							of: recordOf(from, session, place),
+							became: "revoked",
+						},
+					]
+				: note(`You took back an approval for the session · ${clock(item.at)}`);
 		}
-		// These say why something else is as it is, which says it itself, or are for the settings.
+		// It is for the settings.
 		case "runtime-config":
-		case "process-ended":
-		case "adapter-stream-ended":
-			return undefined;
+			return [];
 		default:
-			return message ? { id: item.id, kind: "note", text: message } : undefined;
+			return message ? note(message) : [];
 	}
 }
 
@@ -649,9 +876,12 @@ function timesOf(
 	let waited = 0;
 	let until = 0;
 	for (const one of requests) {
-		if (one.answered?.source === "session-approval") continue;
+		if (one.answered?.source === "session-approval" || isOwn(one)) continue;
 		const from = Math.max(Date.parse(one.at), until);
-		const to = Date.parse((one.answered ?? one.over ?? end).at);
+		const to = Math.min(
+			Date.parse((one.answered ?? one.over ?? end).at),
+			Date.parse(end.at),
+		);
 		if (to > from) waited += to - from;
 		until = Math.max(until, to);
 	}

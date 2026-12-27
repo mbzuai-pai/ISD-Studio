@@ -64,10 +64,13 @@ import {
 function Live({
 	turn,
 	shutsDownAfter,
+	requestWaiting,
 	inTurn,
 }: {
 	turn: Turn;
 	shutsDownAfter: number;
+	/** A request of the session's waits, whatever the turn does. */
+	requestWaiting?: boolean;
 	inTurn?: boolean;
 }) {
 	const since = turn.stopping ?? turn.since;
@@ -101,6 +104,7 @@ function Live({
 			state={turn.state === "waiting" ? "waiting" : "running"}
 			action={turn.action}
 			agentSigns={turn.now?.agentSigns}
+			requestWaiting={requestWaiting}
 			inTurn={inTurn}
 			time={
 				turn.since === undefined
@@ -381,6 +385,12 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 		switch (part.kind) {
 			case "prose":
 				return <Prose key={part.id}>{part.text}</Prose>;
+			case "sent":
+				return (
+					<PersonMessage key={part.id} time={part.at}>
+						<Sent words={part.words} peekOf={session.peekOf} />
+					</PersonMessage>
+				);
 			case "group":
 				return (
 					<ActivityGroup
@@ -607,7 +617,11 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 							<AgentTurn name={session.name} turn={turn.n}>
 								{turn.parts.map((part) => draw(part, turn))}
 								{(turn.state === "running" || turn.state === "waiting") && (
-									<Live turn={turn} shutsDownAfter={session.shutsDownAfter} />
+									<Live
+										turn={turn}
+										shutsDownAfter={session.shutsDownAfter}
+										requestWaiting={requests.length > 0}
+									/>
 								)}
 								{turn.ended && (
 									<TurnSummary

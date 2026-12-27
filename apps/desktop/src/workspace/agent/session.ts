@@ -30,6 +30,8 @@ export type Ask = {
 	command: string;
 	reason: string;
 	change?: true;
+	/** The command that it is about runs, or has run: it asks for something more. */
+	runs?: "already";
 	/** A folder that is not the project's. */
 	where?: string;
 	/** How many of the `<secret>`s in the command the agent wrote itself, where the bridge knows it (`agent_signs`). */
@@ -61,6 +63,8 @@ export type Row = ActivityRowProps & {
 };
 export type Part =
 	| { id: string; kind: "prose"; text: ReactNode }
+	/** What the person wrote while it ran, and it took. */
+	| { id: string; kind: "sent"; words: Words; at: string }
 	| {
 			id: string;
 			kind: "group";
@@ -76,7 +80,7 @@ export type Part =
 			saidAfter?: string;
 			of: Pick<
 				Request,
-				"kind" | "command" | "change" | "under" | "own" | "where"
+				"kind" | "command" | "change" | "runs" | "under" | "own" | "where"
 			> & {
 				reason?: string;
 			};
