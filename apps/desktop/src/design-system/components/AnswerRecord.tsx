@@ -16,7 +16,7 @@ import {
 	AgentText,
 	firstLine,
 	inOneParagraph,
-	mayHideAPart,
+	signsOfRequest,
 	signsSay,
 	WhoseSigns,
 } from "./AgentText";
@@ -35,7 +35,7 @@ export type AnswerRecordProps = {
 	/** What had been asked for, as the card had it. */
 	asked: Pick<
 		RequestCardProps,
-		"subject" | "subjectName" | "change" | "facts" | "signsBy" | "reason"
+		"subject" | "subjectName" | "change" | "facts" | "agentSigns" | "reason"
 	>;
 	/** What the person gave as the reason for a denial. Its first line is in sight, for it tells two denials of one command apart. */
 	why?: string;
@@ -62,7 +62,7 @@ export type AnswerRecordProps = {
 export function AnswerRecord({
 	said,
 	saidAfter,
-	asked: { subject, subjectName, change, facts, signsBy, reason },
+	asked: { subject, subjectName, change, facts, agentSigns, reason },
 	why,
 	doubt,
 	note,
@@ -76,15 +76,16 @@ export function AnswerRecord({
 	const noteId = useId();
 	const more = doubt || note;
 	const what = subject ?? change?.path ?? "";
-	/** The sign of a hidden part is in it: what the card said of that stays on record. */
-	const signs = mayHideAPart(
-		[
-			subject ?? "",
-			change ? JSON.stringify(change) : "",
-			...facts.map(({ value, full }) => `${value}\n${full ?? ""}`),
-		].join("\n"),
-	);
 	const name = subjectName ?? (subject === undefined ? "Change" : "Command");
+	/** What the card said of hidden parts stays on record, by the texts as they stand here. */
+	const signs = signsOfRequest({
+		subject,
+		subjectName: name,
+		change,
+		facts,
+		reason,
+		agentSigns,
+	});
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
 		<div
@@ -112,7 +113,7 @@ export function AnswerRecord({
 			}}
 			className="my-1 -ml-2 rounded-md text-sm text-quiet"
 		>
-			<WhoseSigns value={signsBy}>
+			<WhoseSigns value={signs.by}>
 				<Collapsible onOpenChange={(open) => open && showWhole(root.current)}>
 					<CollapsibleTrigger
 						ref={opener}
@@ -158,10 +159,8 @@ export function AnswerRecord({
 									<AgentCommand>{what}</AgentCommand>
 								)}
 							</CommandAgain>
-							{signs && (
-								<p data-slot="hidden-parts">
-									{signsSay(signsBy, { past: true })}
-								</p>
+							{signs.any && (
+								<p data-slot="hidden-parts">{signsSay(signs, true)}</p>
 							)}
 							<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5">
 								{facts.map(({ name, value, full }) => (

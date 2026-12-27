@@ -1630,8 +1630,14 @@ test.describe("a Stop that takes long", () => {
 		await expect(heard).not.toContainText("Still stopping");
 		await page.clock.runFor(700);
 		await expect(heard).toContainText(
-			"Still stopping. After 10 seconds Studio shuts the agent down. You need not do anything.",
+			"Still stopping. If it goes on, Studio shuts the agent down. You need not do anything.",
 		);
+		for (let second = 0; second < 5; second++) {
+			await page.clock.runFor(1000);
+			expect(
+				await heard.locator("p", { hasText: "Still stopping" }).count(),
+			).toBeLessThan(2);
+		}
 	});
 
 	test("of an agent that stops by itself nothing is said of force", async ({
@@ -1672,7 +1678,7 @@ test.describe("a Stop that takes long", () => {
 		await page.clock.runFor(4500);
 		const line = strip.locator("[data-slot=live-line]");
 		await expect(line).toHaveText(
-			/^Stopping… 0:04 At 0:10 Studio shuts the agent down\.$/,
+			/^Stopping… 0:04 Studio shuts it down at 0:10 if it goes on\.$/,
 		);
 		expect((await line.boundingBox())?.height).toBeLessThan(24);
 		/** Nothing of it is cut. */
@@ -1687,7 +1693,7 @@ test.describe("a Stop that takes long", () => {
 		await page.clock.runFor(6500);
 		const ended = page.locator("[data-slot=ended]:visible");
 		await expect(ended).toHaveText(
-			/^Stopped by you · \d+:\d+ · Studio shut the agent down$/,
+			/^Stopped by you · \d+:\d+ · your next message restarts the agent$/,
 		);
 		expect(await whole(ended)).toBe(true);
 	});

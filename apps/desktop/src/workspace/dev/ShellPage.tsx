@@ -45,7 +45,7 @@ declare global {
 			/** Another request comes while one waits. */
 			ask: () => void;
 			/** The request that waits asks for another command under the same id, or for the same one in another folder. */
-			askInstead: (where?: string) => void;
+			askInstead: (as?: string | { own: number }) => void;
 			/** The turn that runs ends, and not as Done. */
 			end: (how: "failed" | "interrupted") => void;
 			/** The runtime takes back the request that is shown, and another one waits. */
@@ -145,7 +145,7 @@ export function ShellPage() {
 			hide,
 			show,
 			ask: () => dev.current?.askMore(),
-			askInstead: (where) => dev.current?.askInstead(where),
+			askInstead: (as) => dev.current?.askInstead(as),
 			end: (how) => dev.current?.end(how),
 			withdraw: () => dev.current?.withdrawFirst(),
 		};

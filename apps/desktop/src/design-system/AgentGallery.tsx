@@ -405,7 +405,7 @@ function Strips() {
 							<LiveLine
 								state="stopping"
 								time="0:04"
-								note="At 0:10 Studio shuts the agent down."
+								note="Studio shuts it down at 0:10 if it goes on."
 								inTurn={false}
 							/>
 						}
@@ -735,7 +735,7 @@ function Requests() {
 							'curl -H "Authorization: Bearer <secret>" https://data.example.org/families.csv \\\n  -o data/families.csv'
 						}
 						facts={[{ name: "Needs", value: WITHOUT_LIMITS }]}
-						signsBy="studio"
+						agentSigns={{ subject: 0 }}
 						reason="The families are in a table that needs your key."
 						scope={["“Allow once” applies to this command only."]}
 						without={{
@@ -750,7 +750,8 @@ function Requests() {
 						title="Agent 1 (Codex) asks to run a command"
 						subject="sort <secret> families.txt"
 						facts={[{ name: "Needs", value: WITHOUT_LIMITS }]}
-						signsBy="agent"
+						agentSigns={{ subject: 1 }}
+						without={{ session: "Only once, as it says <secret>" }}
 						reason="I sort the names that I wrote to the file “secret”."
 						onAnswer={(answer) => setSaid(answer)}
 					/>

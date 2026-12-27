@@ -39,7 +39,6 @@ import {
 	type MessageEdit,
 	MessageField,
 	MessageFromRecord,
-	mayHideAPart,
 	type Offer,
 	type Offered,
 	PersonMessage,
@@ -48,8 +47,7 @@ import {
 	type RefChipProps,
 	type RequestAnswer,
 	RequestCard,
-	type SignsBy,
-	signsBy,
+	signsOfRequest,
 	TurnNote,
 	type TurnRecord,
 	TurnSummary,
@@ -232,7 +230,6 @@ type Part =
 type Approval = {
 	id: string;
 	command: string;
-	signsBy?: SignsBy;
 	under: LimitsId;
 	when: string;
 	since?: LimitsId;
@@ -414,16 +411,24 @@ const factsOf = ({
 						},
 			];
 
-/** Whose the signs of a hidden part are in what the card shows of a request. Of a folder the stand-in does not know it. */
-const signsOf = (request: Pick<Request, "command" | "own" | "where">) =>
-	signsBy([
-		{ shown: request.command, own: request.own },
-		{ shown: request.where ?? "" },
-	]);
-/** Nothing can be allowed for the session that nobody can read: two commands that differ only there would look the same. */
-const hides = (request: Pick<Request, "command" | "own" | "where">) =>
-	mayHideAPart(`${request.command}\n${request.where ?? ""}`) &&
-	signsOf(request) !== "agent";
+/** The signs of a hidden part in a request as its card shows it. Of a folder the stand-in does not know whose they are. */
+const signsIn = (
+	request: Pick<Request, "command" | "change" | "own" | "where" | "under"> & {
+		reason?: string;
+	},
+) =>
+	signsOfRequest({
+		subject: request.command,
+		facts: factsOf(request),
+		reason: request.reason,
+		agentSigns: { subject: request.own },
+	});
+/** Why such a request can be allowed only once: the bridge keeps no approval of a text that has the sign in it. */
+const ONLY_ONCE = {
+	studio: "Only once, as a part is hidden",
+	agent: "Only once, as it says <secret>",
+	unknown: "Only once, as a part may be hidden",
+} as const;
 
 /** The first thing that a turn does, under the limits that it has. */
 const readRows = (limits: LimitsId): Row[] => [
@@ -537,7 +542,7 @@ function rowOf(id: string, asked: Ask, limits: LimitsId, how?: string): Row {
 	return {
 		id,
 		text: asked.command,
-		signsBy: signsOf(asked),
+		agentSigns: asked.own,
 		mono: true,
 		state: "done",
 		time: "3 s",
@@ -1142,9 +1147,11 @@ export function useAgentStandIn({
 	/** Who asks for what, with the first line of the command; and the way there, unless the person is there already. */
 	const asked = (what: Ask, isThere = false) => {
 		const { command, change } = what;
-		const part = hides(what)
-			? ` A part of it ${signsOf(what) === "studio" ? "is" : "may be"} hidden.`
-			: "";
+		const { any, by } = signsIn({ ...what, under: now.current.runs.limits });
+		const part =
+			any && by !== "agent"
+				? ` A part of it ${by === "studio" ? "is" : "may be"} hidden.`
+				: "";
 		const open = document
 			.querySelector('[data-region="agent"]')
 			?.checkVisibility();
@@ -1387,7 +1394,7 @@ export function useAgentStandIn({
 		// Seen in the live line from then on, and heard once.
 		later(3000, () =>
 			say(
-				"Still stopping. After 10 seconds Studio shuts the agent down. You need not do anything.",
+				"Still stopping. If it goes on, Studio shuts the agent down. You need not do anything.",
 			),
 		);
 		later(10_000, () => forced.current());
@@ -1409,7 +1416,6 @@ export function useAgentStandIn({
 				? {
 						id: id(),
 						command: request.command,
-						signsBy: signsOf(request),
 						under: request.under,
 						when: time(),
 					}
@@ -1525,9 +1531,9 @@ export function useAgentStandIn({
 
 	/**
 	 * The runtime asks for something else under the id of the request that waits: for another command, or for the same one in another
-	 * folder. Nothing the person did.
+	 * folder, or for the same with another count of the signs that the agent wrote. Nothing the person did.
 	 */
-	const askInstead = (where?: string) =>
+	const askInstead = (as?: string | { own: number }) =>
 		setSession((before) => ({
 			...before,
 			requests: before.requests.map((request, i) =>
@@ -1535,7 +1541,9 @@ export function useAgentStandIn({
 					? request
 					: {
 							...request,
-							...(where ? { where } : { own: undefined, ...embed }),
+							...(typeof as === "string"
+								? { where: as }
+								: (as ?? { own: undefined, ...embed })),
 						},
 			),
 		}));
@@ -1917,7 +1925,7 @@ function Live({ turn, inTurn }: { turn: Turn; inTurn?: boolean }) {
 				note={
 					inTurn === false
 						? // One line, and no more room than that.
-							"At 0:10 Studio shuts the agent down."
+							"Studio shuts it down at 0:10 if it goes on."
 						: "If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything."
 				}
 				inTurn={inTurn}
@@ -1928,7 +1936,7 @@ function Live({ turn, inTurn }: { turn: Turn; inTurn?: boolean }) {
 		<LiveLine
 			state={turn.state === "waiting" ? "waiting" : "running"}
 			action={turn.action}
-			signsBy={turn.now?.signsBy}
+			agentSigns={turn.now?.agentSigns}
 			inTurn={inTurn}
 			time={
 				turn.since === undefined
@@ -2243,7 +2251,7 @@ export function AgentPanelStandIn({
 							subject: part.of.command,
 							subjectName: part.of.change && "Change",
 							facts: factsOf(part.of),
-							signsBy: signsOf(part.of),
+							agentSigns: { subject: part.of.own },
 							reason: part.of.reason,
 						}}
 						why={part.why}
@@ -2298,7 +2306,7 @@ export function AgentPanelStandIn({
 							subject={request.command}
 							subjectName={request.change && "Change"}
 							facts={factsOf(request)}
-							signsBy={signsOf(request)}
+							agentSigns={{ subject: request.own }}
 							reason={request.reason}
 							earlier={request.earlier}
 							{...(request.change
@@ -2306,13 +2314,10 @@ export function AgentPanelStandIn({
 										without: { session: "Not offered for replacing a version" },
 										scope: FOR_THIS_CHANGE,
 									}
-								: hides(request)
+								: signsIn(request).any
 									? {
 											without: {
-												session:
-													signsOf(request) === "studio"
-														? "Only once, as a part is hidden"
-														: "Only once, as a part may be hidden",
+												session: ONLY_ONCE[signsIn(request).by ?? "unknown"],
 											},
 											scope: NOT_WITH_A_KEY,
 										}
@@ -2556,7 +2561,7 @@ export function StripStandIn({ session }: { session: AgentStandInSession }) {
 	}, [here, busy, last?.n]);
 	const ended =
 		last && !busy && last.n === ran && last.ended
-			? `${last.ended}${last.because === SHUT_DOWN ? " · Studio shut the agent down" : ""}`
+			? `${last.ended}${last.because === SHUT_DOWN ? " · your next message restarts the agent" : ""}`
 			: undefined;
 	useStopKey(session);
 	return (

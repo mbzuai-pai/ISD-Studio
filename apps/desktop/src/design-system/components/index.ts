@@ -7,9 +7,7 @@ export {
 	agentWords,
 	firstLine,
 	hiddenIn,
-	mayHideAPart,
-	type SignsBy,
-	signsBy,
+	signsOfRequest,
 } from "./AgentText";
 export { useAnnouncer } from "./Announcer";
 export { AnswerRecord, type AnswerRecordProps } from "./AnswerRecord";

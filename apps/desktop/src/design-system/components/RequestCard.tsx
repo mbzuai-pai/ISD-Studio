@@ -43,8 +43,7 @@ import {
 	hang,
 	hiddenIn,
 	inOneParagraph,
-	mayHideAPart,
-	type SignsBy,
+	signsOfRequest,
 	signsSay,
 	WhoseSigns,
 } from "./AgentText";
@@ -117,9 +116,22 @@ export type RequestCardProps = {
 	/** A change to a file, in place of a command: its path, and the difference with a sign before each line that goes or comes. */
 	change?: { path: string; difference: string };
 	/** "Needs", then "Runs in": what the runtime reported, and nothing that Studio guessed. `full` is the whole of a short form. */
-	facts: readonly { name: string; value: string; full?: string }[];
-	/** Who wrote each `<secret>` in the subject, the change and the facts, where that is known of all of them (`signsBy`). */
-	signsBy?: SignsBy;
+	facts: readonly {
+		name: string;
+		value: string;
+		full?: string;
+		/** As below, for `full`, or else for `value`. */
+		agentSigns?: number | null;
+	}[];
+	/**
+	 * How many of the `<secret>`s in each text the agent wrote itself, as the bridge counted them before it hid anything
+	 * (`agent_signs`): 0 where it wrote none, and left out where that is not known. The card compares them with what it shows.
+	 */
+	agentSigns?: {
+		subject?: number | null;
+		change?: number | null;
+		reason?: number | null;
+	};
 	/** The agent's reason, in its own words, where the runtime gives one. */
 	reason?: string;
 	/** What the person said to the same command before: "You denied this at 22:58: no network today". */
@@ -163,6 +175,8 @@ export function RequestCard(props: RequestCardProps) {
 		change?.path,
 		change?.difference,
 		facts.map(({ value, full }) => [value, full]),
+		// What it says of hidden parts is a part of what is decided on.
+		signsOfRequest(props).by,
 	]);
 	/** The request that stood here last. */
 	const before = useRef<{ id: string; asked: string } | null>(null);
@@ -221,7 +235,7 @@ function Card({
 	subjectName = subject === undefined ? "Change" : "Command",
 	change,
 	facts,
-	signsBy,
+	agentSigns,
 	reason,
 	earlier,
 	onceDoes,
@@ -391,9 +405,15 @@ function Card({
 	const asked =
 		subject ?? (change ? `${change.path}\n${change.difference}` : "");
 	const hidden = hiddenIn(asked);
-	const hasSigns = mayHideAPart(
-		[asked, ...facts.map(({ value, full }) => full ?? value)].join("\n"),
-	);
+	const signs = signsOfRequest({
+		title,
+		subject,
+		subjectName,
+		change,
+		facts,
+		reason,
+		agentSigns,
+	});
 
 	/**
 	 * What is heard with an answer. Whoever goes from the heading to the answers by Tab passes by all that is only text: what
@@ -402,7 +422,7 @@ function Card({
 	const describedBy = (what: RequestAnswer) =>
 		[
 			...(what === "once" || what === "session"
-				? [hasSigns && `${id}-parts`, hidden > 0 && `${id}-characters`]
+				? [signs.any && `${id}-parts`, hidden > 0 && `${id}-characters`]
 				: []),
 			does(what) && `${id}-${what}`,
 			what === "once" && without.session && `${id}-no-session`,
@@ -523,7 +543,7 @@ function Card({
 						<KeyToHere />
 					</div>
 				</div>
-				<WhoseSigns value={signsBy}>
+				<WhoseSigns value={signs.by}>
 					{subject !== undefined && (
 						<CommandText
 							name={subjectName}
@@ -542,14 +562,14 @@ function Card({
 							<Difference {...change} />
 						</CommandText>
 					)}
-					{hasSigns && (
+					{signs.any && (
 						<Warning
 							id={`${id}-parts`}
 							slot="hidden-parts"
-							part={signsBy === "agent" ? "About <secret>" : "Hidden parts"}
-							harmless={signsBy === "agent"}
+							part={signs.by === "agent" ? "About <secret>" : "Hidden parts"}
+							harmless={signs.by === "agent"}
 						>
-							{signsSay(signsBy, { command: subjectName === "Command" })}
+							{signsSay(signs)}
 						</Warning>
 					)}
 					{hidden > 0 && (

@@ -2,12 +2,17 @@
 // and never without what it is about having been in view. The timings are those with which a reader got an answer that nobody
 // meant to give; the presses are real ones, down and up on their own.
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
 	agentWords,
 	firstLine,
 	mayHideAPart,
 	signsBy,
+	signsOfRequest,
 } from "../src/design-system/components/AgentText";
+import { AnswerRecord } from "../src/design-system/components/AnswerRecord";
+import { ActivityRow, LiveLine } from "../src/design-system/components/Turns";
 import { hold } from "./clock";
 import {
 	actAs,
@@ -261,6 +266,16 @@ test.describe("after an answer the pointer still rests where it pressed, and the
 			await page.mouse.up();
 			await isAnother(page, 0);
 		}
+	});
+
+	test("a request of which the card says something else about hidden parts is another one", async ({
+		page,
+	}) => {
+		await openShell(page, { ...wide, requests: "own-sign" });
+		await live(page);
+		await page.evaluate(() => window.shellDev?.askInstead({ own: 0 }));
+		await expect(slot(page, "hidden-parts")).toContainText("Studio hides what");
+		await waits(page);
 	});
 
 	test("whoever is in the card when something else is asked there is at its heading then, and what they wrote is kept", async ({
@@ -1564,7 +1579,11 @@ test.describe("what the card shows stands whole", () => {
 				/^Where it says <secret>, Studio may be/,
 				"as a part may be hidden",
 			],
-			["own-sign", /^<secret> is the agent's own text/, once],
+			[
+				"own-sign",
+				/^The agent wrote the word <secret> itself/,
+				"as it says <secret>",
+			],
 			["hiding", /^Contains 4 hidden characters/, once],
 		] as const) {
 			await openShell(page, { ...WIDE, requests });
@@ -1583,25 +1602,31 @@ test.describe("what the card shows stands whole", () => {
 		}
 	});
 
-	test("a request that comes is announced with whether a part of it is hidden", async ({
-		page,
-	}) => {
-		await openShell(page, { ...WIDE, requests: "key" });
-		await live(page);
-		await answer(page, "Deny…").click();
-		await card(page).getByRole("button", { name: "Deny", exact: true }).click();
-		await expect(page.locator("[data-slot=announcer]")).toContainText(
-			/asks to run curl .* A part of it is hidden\./,
-			{ timeout: 10_000 },
-		);
-	});
+	for (const [requests, said] of [
+		["key", /asks to run curl .* A part of it is hidden\.$/],
+		["maybe-key", /asks to run curl .* A part of it may be hidden\.$/],
+		["own-sign", /asks to run sort <secret> families\.txt\.$/],
+	] as const)
+		test(`a request that comes is announced with whether a part of it is hidden: ${requests}`, async ({
+			page,
+		}) => {
+			await openShell(page, { ...WIDE, requests });
+			await live(page);
+			await answer(page, "Deny…").click();
+			await card(page)
+				.getByRole("button", { name: "Deny", exact: true })
+				.click();
+			await expect(
+				page.locator("[data-slot=announcer] p", { hasText: "asks to run" }),
+			).toHaveText(said, { timeout: 10_000 });
+		});
 
 	test("where it is not known whose the sign is, Studio says that it may hide a part", async ({
 		page,
 	}) => {
 		await openShell(page, { ...WIDE, requests: "maybe-key" });
 		await expect(slot(page, "hidden-parts")).toHaveText(
-			"Where it says <secret>, Studio may be hiding what looks like a key or password, or the agent wrote it so. You may not see all of what you allow.",
+			"Where it says <secret>, Studio may be hiding what looks like a key or password, or the agent wrote that word itself. You may not see all of what you allow.",
 		);
 		const part = card(page).locator("[data-slot=hidden-part]");
 		await expect(part).toHaveAttribute("title", /The agent can write it too/);
@@ -1611,12 +1636,12 @@ test.describe("what the card shows stands whole", () => {
 		);
 	});
 
-	test("a sign that the agent wrote itself is a part of the command: no frame, and it can be allowed for the session", async ({
+	test("a sign that the agent wrote itself is a part of the command: no frame, wherever the command stands", async ({
 		page,
 	}) => {
 		await openShell(page, { ...WIDE, requests: "own-sign" });
 		await expect(slot(page, "hidden-parts")).toHaveText(
-			"<secret> is the agent's own text. Studio hides nothing. It runs as it stands: outside quotes, < reads a file and > overwrites one.",
+			"The agent wrote the word <secret> itself: Studio hides nothing. Outside quotes, it reads the file “secret” and can overwrite the file whose name follows.",
 		);
 		// It warns of nothing.
 		await expect(slot(page, "hidden-parts").locator("svg")).toHaveClass(
@@ -1624,11 +1649,12 @@ test.describe("what the card shows stands whole", () => {
 		);
 		await expect(command(page)).toContainText("sort <secret> families.txt");
 		await expect(card(page).locator("[data-slot=hidden-part]")).toHaveCount(0);
-		await expect(answer(page, "Allow for this session")).toBeVisible();
+		// The bridge keeps no approval of a text that has the sign in it, whoever wrote it.
+		await expect(answer(page, "Allow for this session")).toHaveCount(0);
+		await expect(card(page)).toContainText("Only once, as it says <secret>");
 		await live(page);
-		await answer(page, "Allow for this session").click();
-		// So it is wherever the command stands from then on: in the line of what runs, on record, in the list of what is allowed,
-		// and in the list of what ran.
+		await answer(page, "Allow once").click();
+		// So it is wherever the command stands from then on: in the line of what runs, on record, and in the list of what ran.
 		const framed = page.locator("[data-slot=hidden-part]");
 		await expect(slot(page, "live-line")).toContainText("sort <secret>");
 		// At once: when the command is done there is none in any case.
@@ -1636,18 +1662,9 @@ test.describe("what the card shows stands whole", () => {
 		const record = records(page).last();
 		await record.getByRole("button").first().click();
 		await expect(record.locator("[data-slot=hidden-parts]")).toHaveText(
-			"<secret> is the agent's own text. Studio hid nothing.",
+			"The agent wrote the word <secret> itself: Studio hid nothing. Outside quotes, it reads the file “secret” and can overwrite the file whose name follows.",
 		);
 		await expect(framed).toHaveCount(0);
-		await page.getByRole("button", { name: /^Limits: / }).click();
-		await page
-			.getByRole("menuitem", { name: "Permissions of this session…" })
-			.click();
-		await expect(page.locator("[data-slot=permission-list]")).toContainText(
-			"sort <secret>",
-		);
-		await expect(framed).toHaveCount(0);
-		await page.keyboard.press("Escape");
 		const ran = slot(page, "activity-group").last();
 		await expect(ran).toContainText("Ran 1 command", { timeout: 10_000 });
 		await ran.getByRole("button").first().click();
@@ -1667,7 +1684,7 @@ test.describe("what the card shows stands whole", () => {
 		],
 		[
 			"maybe-key",
-			"Where it says <secret>, Studio may have hidden what looks like a key or password.",
+			"Where it says <secret>, Studio may have hidden what looks like a key or password, or the agent wrote that word itself.",
 		],
 	] as const)
 		test(`what the card said of the sign stays on record: ${requests}`, async ({
@@ -1707,6 +1724,77 @@ test.describe("what the card shows stands whole", () => {
 			]),
 		).toBeUndefined();
 		expect(signsBy([{ shown: one, own: 1 }, { shown: one }])).toBeUndefined();
+	});
+
+	test("that Studio hides nothing is never said where a sign on the card may be Studio's", () => {
+		const own = {
+			title: "Agent asks to run a command",
+			subject: "sort <secret> families.txt",
+			facts: [{ name: "Runs in", value: "the project folder" }],
+			reason: "I sort the names.",
+			agentSigns: { subject: 1 },
+		};
+		const by = (more: object) => signsOfRequest({ ...own, ...more }).by;
+		expect(by({})).toBe("agent");
+		// In what the agent says, in the title, in the folder, in the whole of a short form, and in a change to a file.
+		expect(by({ reason: "I use the token <secret>." })).toBeUndefined();
+		expect(by({ title: "Agent asks to use <secret>" })).toBeUndefined();
+		for (const fact of [
+			{ value: "/tmp/<secret>" },
+			{ value: "the project folder", full: "/tmp/<secret>" },
+			{ value: "/tmp/<secret>", agentSigns: 0 },
+		])
+			expect(by({ facts: [fact] })).toBeUndefined();
+		const change = { path: "a.txt", difference: "+ <secret>" };
+		expect(by({ change })).toBeUndefined();
+		// Each of them the agent's own, where that is known.
+		expect(
+			by({
+				reason: "I read <secret>.",
+				facts: [{ value: "/tmp/<secret>", agentSigns: 1 }],
+				change,
+				agentSigns: { subject: 1, reason: 1, change: 1 },
+			}),
+		).toBe("agent");
+		// What Studio did hide in the command stays certain, whatever the reason has.
+		expect(
+			by({ agentSigns: { subject: 0 }, reason: "I use the token <secret>." }),
+		).toBe("studio");
+		// A reason is not what is allowed: with a sign only there the card has nothing to say of the command.
+		expect(
+			signsOfRequest({ ...own, subject: "ls", reason: "It is <secret>." }).any,
+		).toBe(false);
+		// What a shell does with it is said of a command that has it, and of nothing else.
+		expect(signsOfRequest(own).inCommand).toBe(true);
+		for (const more of [
+			{ subject: "ls", facts: [{ value: "/tmp/<secret>" }] },
+			{ subjectName: "Tool" },
+		])
+			expect(signsOfRequest({ ...own, ...more }).inCommand).toBe(false);
+	});
+
+	test("the record and the row go by the text that they show, not by what the card said", () => {
+		// The log can hide more than the card did: there is one sign more than the agent wrote.
+		const logged = "cat <secret> <secret>";
+		const record = (subject: string) =>
+			renderToStaticMarkup(
+				createElement(AnswerRecord, {
+					said: "You allowed this once · 07:11",
+					asked: { subject, facts: [], agentSigns: { subject: 1 } },
+				}),
+			);
+		const row = (text: string) =>
+			renderToStaticMarkup(
+				createElement(ActivityRow, { text, agentSigns: 1, state: "done" }),
+			);
+		const line = (action: string) =>
+			renderToStaticMarkup(
+				createElement(LiveLine, { action, agentSigns: 1, state: "running" }),
+			);
+		for (const drawn of [record, row, line]) {
+			expect(drawn("cat <secret> keys")).not.toContain("hidden-part");
+			expect(drawn(logged)).toContain('data-slot="hidden-part"');
+		}
 	});
 
 	test("the sign is shown as it is written wherever only text can stand: an agent can write it too, and a shell acts on it", () => {

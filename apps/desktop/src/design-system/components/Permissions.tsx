@@ -9,7 +9,7 @@ import { type ReactNode, type RefObject, useId, useRef } from "react";
 import { growingButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval } from "../focus";
-import { AgentCommand, firstLine, type SignsBy, WhoseSigns } from "./AgentText";
+import { AgentCommand, firstLine } from "./AgentText";
 import { CommandAgain } from "./LongText";
 import { standsAt, usePortalContainer } from "./portal";
 import { Switch } from "./Switch";
@@ -18,8 +18,6 @@ export type SessionApproval = {
 	id: string;
 	/** The exact command, as the card had it. */
 	command: string;
-	/** Who wrote each `<secret>` in it, as the card had it. */
-	signsBy?: SignsBy;
 	/** What it covers, in the card's words, with the folder: "Exactly this command, started in the project folder, …". */
 	covers: string;
 	/** When it was given: "14:02". */
@@ -100,9 +98,7 @@ export function PermissionList({
 						{approved.map((one, at) => (
 							<li key={one.id}>
 								<CommandAgain lines={6}>
-									<WhoseSigns value={one.signsBy}>
-										<AgentCommand>{one.command}</AgentCommand>
-									</WhoseSigns>
+									<AgentCommand>{one.command}</AgentCommand>
 								</CommandAgain>
 								<div className="mt-1 flex items-start gap-2">
 									<div className="min-w-0 flex-1">

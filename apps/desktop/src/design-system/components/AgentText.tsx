@@ -93,24 +93,83 @@ export function signsBy(
 	return by.every((one) => one === by[0]) ? by[0] : undefined;
 }
 
-/** What the sign in a request means for whoever decides on it, and `past` for whoever reads what they decided. */
+/** What a request shows, and how many of the `<secret>`s in each text the agent wrote itself (`RequestCard`). */
+type Asked = {
+	title?: string;
+	subject?: string;
+	subjectName?: string;
+	change?: { path: string; difference: string };
+	facts: readonly {
+		value: string;
+		full?: string;
+		agentSigns?: number | null;
+	}[];
+	reason?: string;
+	agentSigns?: {
+		subject?: number | null;
+		change?: number | null;
+		reason?: number | null;
+	};
+};
+
+/**
+ * The signs in a request as it is shown: whether there is one in what would be allowed, whose they are, and whether one stands in a
+ * command, where a shell acts on it. That nothing is hidden is said only where that holds of the title and the reason too: whoever
+ * reads it takes it for the whole card.
+ */
+export function signsOfRequest({
+	title = "",
+	subject = "",
+	subjectName = "Command",
+	change,
+	facts,
+	reason = "",
+	agentSigns = {},
+}: Asked) {
+	const allowed = [
+		{ shown: subject, own: agentSigns.subject },
+		{
+			shown: change ? `${change.path}\n${change.difference}` : "",
+			own: agentSigns.change,
+		},
+		...facts.map(({ value, full, agentSigns: own }) => ({
+			shown: full ?? value,
+			own,
+		})),
+	];
+	const by = signsBy(allowed);
+	const all = signsBy([
+		...allowed,
+		{ shown: title },
+		{ shown: reason, own: agentSigns.reason },
+	]);
+	return {
+		any: allowed.some(({ shown }) => mayHideAPart(shown)),
+		by: by === "agent" ? all : by,
+		inCommand: subjectName === "Command" && mayHideAPart(subject),
+	};
+}
+
+/** What the signs in a request mean for whoever decides on it, and `past` for whoever reads what they decided. */
 export const signsSay = (
-	by: SignsBy | undefined,
-	{ command, past }: { command?: boolean; past?: boolean } = {},
+	{
+		by,
+		inCommand,
+	}: Pick<ReturnType<typeof signsOfRequest>, "by" | "inCommand">,
+	past = false,
 ) => {
 	const like = "what looks like a key or password";
 	if (by === "agent")
+		return `The agent wrote the word <secret> itself: Studio ${past ? "hid" : "hides"} nothing.${inCommand ? " Outside quotes, it reads the file “secret” and can overwrite the file whose name follows." : ""}`;
+	const where = "Where it says <secret>, Studio";
+	if (by === "studio")
 		return past
-			? "<secret> is the agent's own text. Studio hid nothing."
-			: `<secret> is the agent's own text. Studio hides nothing.${command ? " It runs as it stands: outside quotes, < reads a file and > overwrites one." : ""}`;
-	if (past)
-		return `Where it says <secret>, Studio ${by ? "hid" : "may have hidden"} ${like}.`;
-	return by
-		? `Where it says <secret>, Studio hides ${like}. You do not see all of what you allow.`
-		: `Where it says <secret>, Studio may be hiding ${like}, or the agent wrote it so. You may not see all of what you allow.`;
+			? `${where} hid ${like}.`
+			: `${where} hides ${like}. You do not see all of what you allow.`;
+	return `${where} may ${past ? "have hidden" : "be hiding"} ${like}, or the agent wrote that word itself.${past ? "" : " You may not see all of what you allow."}`;
 };
 
-/** For the texts below it. */
+/** For the texts below it: worked out from the very texts that are shown (`signsBy`), and never handed on from another place. */
 export const WhoseSigns = createContext<SignsBy | undefined>(undefined);
 
 /** In one paragraph: whoever writes the text does not decide where a line of the card begins. */
