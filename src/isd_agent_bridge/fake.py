@@ -216,6 +216,7 @@ class FakeAdapter:
         self._signed_in = True
         self._login: str | None = None
         self._sign_in_error: str | None = None
+        self.account: list[str] = []  # the e-mail and IDs of who is signed in
         # what tests look at
         self.sent: list[PreparedTurn] = []
         self.replies: list[ApprovalReply] = []
@@ -322,6 +323,10 @@ class FakeAdapter:
         forked = f"native-{next(self._ids)}"
         self._native[forked] = spec.working_directory
         return self._open(forked, spec)
+
+    async def account_identifiers(self, session_id: str) -> list[str]:
+        self._session(session_id)
+        return list(self.account)
 
     async def native_sessions(self, working_directory: Path) -> list[Json]:
         return [

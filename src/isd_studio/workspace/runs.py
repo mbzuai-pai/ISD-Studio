@@ -28,6 +28,7 @@ from typing import Any, BinaryIO, Final, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict
 
+from isd_agent_bridge.host import LogStamp
 from isd_studio.workspace.durable import sync_file, sync_folder
 from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.projectfile import is_link_or_junction, isd_folder, read_info
@@ -45,11 +46,14 @@ __all__ = [
     "RunError",
     "RunOver",
     "Runs",
+    "SessionLog",
     "UnknownRun",
     "write_past_run",
 ]
 
 LOG_NAMES: Final = ("stdout.txt", "stderr.txt")
+EVENTS: Final = "events.jsonl"
+"""The event log of a run of kind ``session`` (ADR 0002, section 11)."""
 
 Ending = Literal["succeeded", "failed", "cancelled"]
 
@@ -142,6 +146,10 @@ class Runs:
             code=_pinned(code),
             config=config or {},
         )
+        self._create(record)
+        return record
+
+    def _create(self, record: Run) -> None:
         text = _text(record.model_dump())  # refuses a value before any write
         with self._writing() as root:
             runs = root / "runs"
@@ -153,7 +161,43 @@ class Runs:
             _write(folder / "run.json", text)
             sync_folder(runs)
             sync_folder(runs.parent)
+
+    def create_session(self, *, actor: Actor) -> Run:
+        """Record an agent session: a run of kind ``session``, which is not replayable
+        and whose events are in ``events.jsonl``. It is ``running`` while Studio holds
+        the session open."""
+        record = Run(
+            id=new_ulid(),
+            kind="session",
+            replayable=False,
+            actor=actor.model_dump(exclude_none=True),
+            operation="agent.session",
+            status="running",
+            started=_now(),
+            events=EVENTS,
+        )
+        self._create(record)
         return record
+
+    def open_session(self, run_id: str, held: bool) -> Run:
+        """Say whether Studio holds the session of a run open (``running``) or has
+        closed it (``ended``)."""
+        with self._writing() as root:
+            folder = self._folder(root, run_id)
+            record = self._load(folder)
+            if record.kind != "session":
+                raise RunOver(f"A run of kind {record.kind} is no session")
+            record = record.model_copy(
+                update={
+                    "status": "running" if held else "ended",
+                    "finished": None if held else _now(),
+                }
+            )
+            _write(folder / "run.json", _text(record.model_dump()))
+        return record
+
+    def session_log(self, run_id: str) -> "SessionLog":
+        return SessionLog(self, run_id)
 
     def start(self, run_id: str) -> Run:
         """Say that the job of a queued run has begun."""
@@ -343,6 +387,64 @@ class Runs:
         return RunError("run_damaged", name=self.project.entry.name, run_id=run_id)
 
 
+class SessionLog:
+    """``events.jsonl`` of a session's run, as the bridge reads and writes it
+    (``isd_agent_bridge.RunLog``), under the checks of this module."""
+
+    def __init__(self, runs: Runs, run_id: str) -> None:
+        self.runs = runs
+        self.run_id = run_id
+
+    def read(self) -> bytes | None:
+        path = self._find(self.runs._here())
+        if path is None:
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(path, flags), "rb") as file:
+            return file.read()
+
+    def stamp(self) -> LogStamp | None:
+        path = self._find(self.runs._here())
+        return None if path is None else _stamp(path.lstat())
+
+    def append(self, data: bytes) -> LogStamp:
+        with self.runs._writing() as root:
+            path = self._find(root)
+            new = path is None
+            path = path or self.runs._folder(root, self.run_id) / EVENTS
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+            flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+            descriptor = os.open(path, flags, 0o666)
+            try:
+                if os.fstat(descriptor).st_nlink > 1:  # another name for some file
+                    raise self.runs._damaged(self.run_id)
+                rest = memoryview(data)
+                while rest:
+                    rest = rest[os.write(descriptor, rest) :]
+                sync_file(descriptor)
+                stamp = _stamp(os.fstat(descriptor))
+            finally:
+                os.close(descriptor)
+            if new:
+                sync_folder(path.parent)
+        return stamp
+
+    def mark_altered(self) -> None:
+        with self.runs._writing() as root:
+            folder = self.runs._folder(root, self.run_id)
+            record = self.runs._load(folder).model_copy(update={"altered": True})
+            _write(folder / "run.json", _text(record.model_dump()))
+
+    def _find(self, root: Path) -> Path | None:
+        """The log where it is a file of its own, None where there is none."""
+        path = self.runs._folder(root, self.run_id) / EVENTS
+        if not os.path.lexists(path):
+            return None
+        if not _is_file(path) or path.lstat().st_nlink > 1:
+            raise self.runs._damaged(self.run_id)
+        return path
+
+
 def write_past_run(isd: Path, record: Run, result: str | None) -> None:
     """Write a run that is over into ``isd``, the ``.isd/`` of a project being built.
 
@@ -360,6 +462,16 @@ def write_past_run(isd: Path, record: Run, result: str | None) -> None:
         (folder / "result.json").write_text(result, encoding="utf-8", newline="\n")
     text = _text(record.model_dump(), past=True)
     (folder / "run.json").write_text(text, encoding="utf-8", newline="\n")
+
+
+def _stamp(status: os.stat_result) -> LogStamp:
+    return LogStamp(
+        status.st_dev,
+        status.st_ino,
+        status.st_size,
+        status.st_mtime_ns,
+        status.st_ctime_ns,
+    )
 
 
 def _is_folder(path: Path) -> bool:
