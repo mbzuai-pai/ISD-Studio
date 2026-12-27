@@ -216,13 +216,24 @@ def test_a_turn_that_the_runtime_has_ended_is_not_joined(tmp_path: Path) -> None
 
 @pytest.mark.parametrize("seen", ["ask", "project"])
 def test_a_message_to_a_stopped_turn_must_fit_the_next_turn_too(
-    tmp_path: Path, seen: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seen: str
 ) -> None:
     """A turn that the person stopped may be over before the message reaches the
     runtime, which then begins the next turn with it: until the stopped turn has
     ended, a message fits only where both turns have what its sender saw."""
+    # Codex ends the turn as soon as it has the cancel: its end is kept back until the
+    # message has been decided on, so that the message meets the stopped turn
+    dispatch = AppServer._dispatch
+    kept_back: list[tuple[AppServer, bytes]] | None = []
+
+    def later(server: AppServer, line: bytes) -> None:
+        if kept_back is not None and b'"turn/completed"' in line:
+            kept_back.append((server, line))
+        else:
+            dispatch(server, line)
 
     async def body() -> None:
+        nonlocal kept_back
         fake = FakeCodex(tmp_path)
         core = Core({"codex": fake.adapter})
         info = await core.start("codex", spec(tmp_path), secrets())
@@ -232,11 +243,19 @@ def test_a_message_to_a_stopped_turn_must_fit_the_next_turn_too(
             fake.play({"ask": "command"}, {"say": "x"})
             await core.send(sid, message("go"))
             asked = (await stream.until("approval.requested")).data["approval_id"]
+            monkeypatch.setattr(AppServer, "_dispatch", later)
             stop = ApprovalReply(approval_id=asked, option="deny-and-stop")
             await core.reply(sid, stop, actor=PERSON)
             await core.configure(sid, policy=PROJECT)  # from the next turn
+            sent = asyncio.create_task(
+                core.send(sid, message("more", "m2"), runs_with=saw(seen))
+            )
+            await asyncio.sleep(0.05)  # it is refused, or with the runtime
+            held, kept_back = kept_back or [], None
+            for server, line in held:
+                dispatch(server, line)
             with pytest.raises(SettingsChangedError):
-                await core.send(sid, message("more", "m2"), runs_with=saw(seen))
+                await sent
             await stream.until("turn.ended")
             fake.play({"say": "done"})
             assert await core.send(sid, message("more", "m2"), runs_with=saw("project"))
