@@ -1603,13 +1603,31 @@ test.describe("a Stop that takes long", () => {
 			"Stopping. Your reason comes back to the message box.",
 		);
 		await page.clock.runFor(10_500);
+		// How it ended, for whoever looked away: it took force, and nothing is lost by it.
+		const shutDown =
+			"The agent did not stop by itself, so Studio shut it down. Your next message starts it again.";
 		await expect(slot(page, "turn-summary").last()).toContainText(
 			"Stopped by you",
+		);
+		await expect(slot(page, "turn-summary").last()).toContainText(shutDown);
+		await expect(page.locator("[data-slot=announcer]")).toContainText(
+			`Stopped by you. ${shutDown}`,
 		);
 		await expect(messageField(page)).toHaveValue(REASON);
 		await expect(slot(page, "composer")).toContainText(
 			"Not sent: the turn was stopped",
 		);
+	});
+
+	test("of an agent that stops by itself nothing is said of force", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "working" });
+		await button(page, "Stop").click();
+		await expect(slot(page, "turn-summary").last()).toContainText(
+			"Stopped by you",
+		);
+		await expect(region(page, "agent")).not.toContainText("shut it down");
 	});
 
 	test("where something is written there already, the record keeps the reason", async ({

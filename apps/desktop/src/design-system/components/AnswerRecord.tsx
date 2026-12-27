@@ -16,6 +16,7 @@ import {
 	AgentText,
 	firstLine,
 	inOneParagraph,
+	WhoseSigns,
 } from "./AgentText";
 import { AGENT_SAYS, CommandAgain } from "./LongText";
 import { Difference, type RequestCardProps } from "./RequestCard";
@@ -32,7 +33,7 @@ export type AnswerRecordProps = {
 	/** What had been asked for, as the card had it. */
 	asked: Pick<
 		RequestCardProps,
-		"subject" | "subjectName" | "change" | "facts" | "reason"
+		"subject" | "subjectName" | "change" | "facts" | "signsBy" | "reason"
 	>;
 	/** What the person gave as the reason for a denial. Its first line is in sight, for it tells two denials of one command apart. */
 	why?: string;
@@ -59,7 +60,7 @@ export type AnswerRecordProps = {
 export function AnswerRecord({
 	said,
 	saidAfter,
-	asked: { subject, subjectName, change, facts, reason },
+	asked: { subject, subjectName, change, facts, signsBy, reason },
 	why,
 	doubt,
 	note,
@@ -101,95 +102,97 @@ export function AnswerRecord({
 			}}
 			className="my-1 -ml-2 rounded-md text-sm text-quiet"
 		>
-			<Collapsible onOpenChange={(open) => open && showWhole(root.current)}>
-				<CollapsibleTrigger
-					ref={opener}
-					aria-describedby={more && noteId}
-					className="group flex min-h-(--target-min) w-full flex-wrap items-baseline gap-x-2 rounded-md px-2 py-0.5 text-left hover:bg-fill hover:text-chalk"
-				>
-					<span>{said}</span>
-					<span className="flex min-w-[min(100%,144px)] flex-1 items-center gap-1.5">
-						<span className="min-w-0 truncate font-mono text-xs">
-							<AgentLine>{what}</AgentLine>
+			<WhoseSigns value={signsBy}>
+				<Collapsible onOpenChange={(open) => open && showWhole(root.current)}>
+					<CollapsibleTrigger
+						ref={opener}
+						aria-describedby={more && noteId}
+						className="group flex min-h-(--target-min) w-full flex-wrap items-baseline gap-x-2 rounded-md px-2 py-0.5 text-left hover:bg-fill hover:text-chalk"
+					>
+						<span>{said}</span>
+						<span className="flex min-w-[min(100%,144px)] flex-1 items-center gap-1.5">
+							<span className="min-w-0 truncate font-mono text-xs">
+								<AgentLine>{what}</AgentLine>
+							</span>
+							{saidAfter && <span className="shrink-0">{saidAfter}</span>}
+							<ChevronRight
+								aria-hidden
+								className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90"
+							/>
 						</span>
-						{saidAfter && <span className="shrink-0">{saidAfter}</span>}
-						<ChevronRight
-							aria-hidden
-							className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90"
-						/>
-					</span>
-					{why && (
-						<span
-							data-slot="answer-why"
-							className="w-full truncate group-data-[state=open]:hidden"
-						>
-							Your reason: {firstLine(why)}
-						</span>
-					)}
-				</CollapsibleTrigger>
-				{more && (
-					<div id={noteId} className="mt-0.5 mb-1 px-2">
-						{doubt && (
-							<p data-slot="answer-note" className="text-chalk">
-								{doubt}
-							</p>
-						)}
-						{note && <p data-slot="answer-note">{note}</p>}
-					</div>
-				)}
-				<CollapsibleContent>
-					<div className="mt-0.5 mb-2 ml-2.5 grid gap-1.5 border-line-2 border-l pl-3.5">
-						<CommandAgain name={name} lines={12}>
-							{change ? (
-								<Difference {...change} />
-							) : (
-								<AgentCommand>{what}</AgentCommand>
-							)}
-						</CommandAgain>
-						<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5">
-							{facts.map(({ name, value, full }) => (
-								<About key={name} name={name}>
-									<AgentText>{value}</AgentText>
-									{full && (
-										<span className="block break-all font-mono text-xs/[18px]">
-											<AgentText>{full}</AgentText>
-										</span>
-									)}
-								</About>
-							))}
-							{why && <About name="Your reason">{why}</About>}
-							{whyNotSent && (
-								<About name="Your reason, not sent">{whyNotSent}</About>
-							)}
-						</dl>
-						{reason && (
-							<div>
-								<p className="text-chalk">{AGENT_SAYS}</p>
-								<p className="mt-0.5 break-words border-line-2 border-l-2 pl-2.5">
-									<AgentText prose>{inOneParagraph(reason)}</AgentText>
-								</p>
-							</div>
-						)}
-						{onRevoke && (
-							<button
-								type="button"
-								aria-label={`Revoke: ${firstLine(what)}`}
-								onClick={() => {
-									// The button goes with the approval: focus stays with the record.
-									opener.current?.focus({ preventScroll: true });
-									onRevoke();
-								}}
-								className={cn(
-									growingButton({ size: "sm" }),
-									"mt-0.5 justify-self-start",
-								)}
+						{why && (
+							<span
+								data-slot="answer-why"
+								className="w-full truncate group-data-[state=open]:hidden"
 							>
-								Revoke
-							</button>
+								Your reason: {firstLine(why)}
+							</span>
 						)}
-					</div>
-				</CollapsibleContent>
-			</Collapsible>
+					</CollapsibleTrigger>
+					{more && (
+						<div id={noteId} className="mt-0.5 mb-1 px-2">
+							{doubt && (
+								<p data-slot="answer-note" className="text-chalk">
+									{doubt}
+								</p>
+							)}
+							{note && <p data-slot="answer-note">{note}</p>}
+						</div>
+					)}
+					<CollapsibleContent>
+						<div className="mt-0.5 mb-2 ml-2.5 grid gap-1.5 border-line-2 border-l pl-3.5">
+							<CommandAgain name={name} lines={12}>
+								{change ? (
+									<Difference {...change} />
+								) : (
+									<AgentCommand>{what}</AgentCommand>
+								)}
+							</CommandAgain>
+							<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5">
+								{facts.map(({ name, value, full }) => (
+									<About key={name} name={name}>
+										<AgentText>{value}</AgentText>
+										{full && (
+											<span className="block break-all font-mono text-xs/[18px]">
+												<AgentText>{full}</AgentText>
+											</span>
+										)}
+									</About>
+								))}
+								{why && <About name="Your reason">{why}</About>}
+								{whyNotSent && (
+									<About name="Your reason, not sent">{whyNotSent}</About>
+								)}
+							</dl>
+							{reason && (
+								<div>
+									<p className="text-chalk">{AGENT_SAYS}</p>
+									<p className="mt-0.5 break-words border-line-2 border-l-2 pl-2.5">
+										<AgentText prose>{inOneParagraph(reason)}</AgentText>
+									</p>
+								</div>
+							)}
+							{onRevoke && (
+								<button
+									type="button"
+									aria-label={`Revoke: ${firstLine(what)}`}
+									onClick={() => {
+										// The button goes with the approval: focus stays with the record.
+										opener.current?.focus({ preventScroll: true });
+										onRevoke();
+									}}
+									className={cn(
+										growingButton({ size: "sm" }),
+										"mt-0.5 justify-self-start",
+									)}
+								>
+									Revoke
+								</button>
+							)}
+						</div>
+					</CollapsibleContent>
+				</Collapsible>
+			</WhoseSigns>
 		</div>
 	);
 }

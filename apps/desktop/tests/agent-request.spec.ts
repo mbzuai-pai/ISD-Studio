@@ -6,6 +6,7 @@ import {
 	agentWords,
 	firstLine,
 	mayHideAPart,
+	signsBy,
 } from "../src/design-system/components/AgentText";
 import { hold } from "./clock";
 import {
@@ -1517,13 +1518,13 @@ test.describe("what the card shows stands whole", () => {
 		expect(firstLine("ls \\\n -l")).toBe("ls …");
 	});
 
-	test("the sign of a part that Studio hid stands in a frame, and Studio says what it may mean", async ({
+	test("the sign of a part that Studio hid stands in a frame, and Studio says so", async ({
 		page,
 	}) => {
 		await openShell(page, { ...WIDE, requests: "key" });
 		const line = slot(page, "hidden-parts");
 		await expect(line).toHaveText(
-			"Where it says <secret>, Studio may be hiding a key or password that the agent has. You may not see all of what you allow.",
+			"Where it says <secret>, Studio hides what looks like a key or password. You do not see all of what you allow.",
 		);
 		await expect(line.locator("svg")).toHaveCount(1);
 		const part = card(page).locator("[data-slot=hidden-part]");
@@ -1545,12 +1546,78 @@ test.describe("what the card shows stands whole", () => {
 		// It can be allowed once, and not for longer: two commands that differ only there would look the same.
 		await expect(answer(page, "Allow once")).toBeVisible();
 		await expect(answer(page, "Allow for this session")).toHaveCount(0);
-		await expect(card(page)).toContainText(
-			"Only once, as a part may be hidden",
-		);
+		await expect(card(page)).toContainText("Only once, as a part is hidden");
+		await expect(part).toHaveAttribute("title", /^Studio wrote this/);
 		await expect(slot(page, "hidden-characters")).toHaveCount(0);
 		await openShell(page, { ...WIDE, requests: "hiding" });
 		await expect(line).toHaveCount(0);
+	});
+
+	test("where it is not known whose the sign is, Studio says that it may hide a part", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "maybe-key" });
+		await expect(slot(page, "hidden-parts")).toHaveText(
+			"Where it says <secret>, Studio may be hiding a key or password that the agent has. You may not see all of what you allow.",
+		);
+		const part = card(page).locator("[data-slot=hidden-part]");
+		await expect(part).toHaveAttribute("title", /The agent can write it too/);
+		await expect(answer(page, "Allow for this session")).toHaveCount(0);
+		await expect(card(page)).toContainText(
+			"Only once, as a part may be hidden",
+		);
+	});
+
+	test("a sign that the agent wrote itself is a part of the command: no frame, and it can be allowed for the session", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "own-sign" });
+		await expect(slot(page, "hidden-parts")).toHaveText(
+			"The agent wrote <secret> itself: Studio hides nothing here.",
+		);
+		// It warns of nothing.
+		await expect(slot(page, "hidden-parts").locator("svg")).toHaveClass(
+			/lucide-info/,
+		);
+		await expect(command(page)).toContainText("sort <secret> families.txt");
+		await expect(card(page).locator("[data-slot=hidden-part]")).toHaveCount(0);
+		await expect(answer(page, "Allow for this session")).toBeVisible();
+		await live(page);
+		await answer(page, "Allow once").click();
+		await expect(records(page).last()).toContainText("sort <secret>");
+		await expect(
+			records(page).last().locator("[data-slot=hidden-part]"),
+		).toHaveCount(0);
+		// In another folder, of which nobody knows whose the sign in it is, that is no longer said.
+		await openShell(page, { ...WIDE, requests: "own-sign" });
+		await page.evaluate(() => window.shellDev?.askInstead("/tmp/<secret>"));
+		await expect(slot(page, "hidden-parts")).toContainText("may be hiding");
+		await expect(answer(page, "Allow for this session")).toHaveCount(0);
+	});
+
+	test("whose the signs are is said only where it is known of every one of them", () => {
+		const one = "cat <secret> keys";
+		const two = "cat <secret> <secret>";
+		// Counted before anything was hidden: none is the agent's, or all are.
+		expect(signsBy([{ shown: one, own: 0 }])).toBe("studio");
+		expect(signsBy([{ shown: one, own: 1 }])).toBe("agent");
+		expect(signsBy([{ shown: two, own: 2 }])).toBe("agent");
+		// One of two, more than there are, and no count.
+		for (const own of [1, 3, null, undefined])
+			expect(signsBy([{ shown: two, own }])).toBeUndefined();
+		// Text without a sign says nothing of the others.
+		const none = { shown: "the project folder" };
+		expect(signsBy([{ shown: one, own: 0 }, none])).toBe("studio");
+		expect(signsBy([none, { shown: one, own: 1 }])).toBe("agent");
+		expect(signsBy([none])).toBeUndefined();
+		// Not all by the same, or one that is not known.
+		expect(
+			signsBy([
+				{ shown: one, own: 0 },
+				{ shown: one, own: 1 },
+			]),
+		).toBeUndefined();
+		expect(signsBy([{ shown: one, own: 1 }, { shown: one }])).toBeUndefined();
 	});
 
 	test("the sign is shown as it is written wherever only text can stand: an agent can write it too, and a shell acts on it", () => {
@@ -1593,7 +1660,7 @@ test.describe("what the card shows stands whole", () => {
 		await page.evaluate(() => window.shellDev?.askInstead());
 		await expect(slot(page, "hidden-parts")).toHaveCount(0);
 		await expect(answer(page, "Allow for this session")).toBeVisible();
-		await expect(card(page)).not.toContainText("a part may be hidden");
+		await expect(card(page)).not.toContainText("Only once");
 	});
 
 	test("Studio says under a command how many of its characters are hidden, and of no other command anything", async ({

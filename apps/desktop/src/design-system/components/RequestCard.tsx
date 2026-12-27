@@ -16,6 +16,7 @@ import {
 	ArrowDown,
 	ChevronLeft,
 	ChevronRight,
+	Info,
 	TriangleAlert,
 } from "lucide-react";
 import {
@@ -43,6 +44,8 @@ import {
 	hiddenIn,
 	inOneParagraph,
 	mayHideAPart,
+	type SignsBy,
+	WhoseSigns,
 } from "./AgentText";
 import {
 	comesAfterAnAnswer,
@@ -92,6 +95,15 @@ const REASON_GOES = {
 	record: "Your reason stays on the record.",
 } as const;
 
+/** What the sign `<secret>` in a request means for whoever decides on it. */
+const SIGNS_SAY: Record<SignsBy | "unknown", string> = {
+	studio:
+		"Where it says <secret>, Studio hides what looks like a key or password. You do not see all of what you allow.",
+	agent: "The agent wrote <secret> itself: Studio hides nothing here.",
+	unknown:
+		"Where it says <secret>, Studio may be hiding a key or password that the agent has. You may not see all of what you allow.",
+};
+
 export type RequestCardProps = {
 	/** The request's own id. With a new one the card starts anew, and with the same one too where something else is asked. */
 	id: string;
@@ -114,6 +126,8 @@ export type RequestCardProps = {
 	change?: { path: string; difference: string };
 	/** "Needs", then "Runs in": what the runtime reported, and nothing that Studio guessed. `full` is the whole of a short form. */
 	facts: readonly { name: string; value: string; full?: string }[];
+	/** Who wrote each `<secret>` in the subject, the change and the facts, where that is known of all of them (`signsBy`). */
+	signsBy?: SignsBy;
 	/** The agent's reason, in its own words, where the runtime gives one. */
 	reason?: string;
 	/** What the person said to the same command before: "You denied this at 22:58: no network today". */
@@ -215,6 +229,7 @@ function Card({
 	subjectName = subject === undefined ? "Change" : "Command",
 	change,
 	facts,
+	signsBy,
 	reason,
 	earlier,
 	onceDoes,
@@ -384,7 +399,7 @@ function Card({
 	const asked =
 		subject ?? (change ? `${change.path}\n${change.difference}` : "");
 	const hidden = hiddenIn(asked);
-	const mayHide = mayHideAPart(
+	const hasSigns = mayHideAPart(
 		[asked, ...facts.map(({ value, full }) => full ?? value)].join("\n"),
 	);
 
@@ -501,52 +516,56 @@ function Card({
 						<KeyToHere />
 					</div>
 				</div>
-				{subject !== undefined && (
-					<CommandText
-						name={subjectName}
-						ref={command}
-						beside={inRow && further}
-					>
-						<AgentCommand>{subject}</AgentCommand>
-					</CommandText>
-				)}
-				{change && (
-					<CommandText
-						name={subjectName}
-						ref={command}
-						beside={inRow && further}
-					>
-						<Difference {...change} />
-					</CommandText>
-				)}
-				{mayHide && (
-					<Warning slot="hidden-parts" part="Hidden parts">
-						{
-							"Where it says <secret>, Studio may be hiding a key or password that the agent has. You may not see all of what you allow."
-						}
-					</Warning>
-				)}
-				{hidden > 0 && (
-					<Warning slot="hidden-characters" part="Hidden characters">
-						{hidden === 1
-							? "Contains 1 hidden character, shown in a frame. It can make a command look like another one."
-							: `Contains ${hidden} hidden characters, shown in frames. They can make a command look like another one.`}
-					</Warning>
-				)}
-				{facts.length > 0 && (
-					<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[56px_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
-						{facts.map(({ name, value, full }) => (
-							<Fact
-								key={name}
-								name={name}
-								value={value}
-								full={full}
-								// Never on what stands above it; without a reason under it, not on an answer either.
-								side={reason ? "bottom" : "left"}
-							/>
-						))}
-					</dl>
-				)}
+				<WhoseSigns value={signsBy}>
+					{subject !== undefined && (
+						<CommandText
+							name={subjectName}
+							ref={command}
+							beside={inRow && further}
+						>
+							<AgentCommand>{subject}</AgentCommand>
+						</CommandText>
+					)}
+					{change && (
+						<CommandText
+							name={subjectName}
+							ref={command}
+							beside={inRow && further}
+						>
+							<Difference {...change} />
+						</CommandText>
+					)}
+					{hasSigns && (
+						<Warning
+							slot="hidden-parts"
+							part={signsBy === "agent" ? "About <secret>" : "Hidden parts"}
+							harmless={signsBy === "agent"}
+						>
+							{SIGNS_SAY[signsBy ?? "unknown"]}
+						</Warning>
+					)}
+					{hidden > 0 && (
+						<Warning slot="hidden-characters" part="Hidden characters">
+							{hidden === 1
+								? "Contains 1 hidden character, shown in a frame. It can make a command look like another one."
+								: `Contains ${hidden} hidden characters, shown in frames. They can make a command look like another one.`}
+						</Warning>
+					)}
+					{facts.length > 0 && (
+						<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[56px_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
+							{facts.map(({ name, value, full }) => (
+								<Fact
+									key={name}
+									name={name}
+									value={value}
+									full={full}
+									// Never on what stands above it; without a reason under it, not on an answer either.
+									side={reason ? "bottom" : "left"}
+								/>
+							))}
+						</dl>
+					)}
+				</WhoseSigns>
 				{reason && (
 					<ReasonText open={reasonOpen} onOpenChange={setReasonOpen}>
 						<AgentText prose>{inOneParagraph(reason)}</AgentText>
@@ -895,21 +914,28 @@ function refusedWords(refused: Refused, name: string) {
 function Warning({
 	slot,
 	part,
+	harmless = false,
 	children,
 }: {
 	slot: string;
 	part: string;
+	/** It says that there is nothing to look out for. */
+	harmless?: boolean;
 	children: string;
 }) {
+	const Sign = harmless ? Info : TriangleAlert;
 	return (
 		<p
 			data-slot={slot}
 			data-part={part}
 			className="mx-4 mt-2 flex shrink-0 gap-1.5 text-sm"
 		>
-			<TriangleAlert
+			<Sign
 				aria-hidden
-				className="mt-0.5 size-4 shrink-0 text-warning forced-colors:text-[color:CanvasText]"
+				className={cn(
+					"mt-0.5 size-4 shrink-0 forced-colors:text-[color:CanvasText]",
+					harmless ? "text-quiet" : "text-warning",
+				)}
 			/>
 			{children}
 		</p>
