@@ -136,6 +136,11 @@ class WorkspaceState(ProtocolModel):
     """The person's switch: null, or one session ID."""
     follow_paused: bool
     """Set by the desktop while keyboard focus is in the canvas."""
+    follow_tab: ResourceRef | None = None
+    """Follow's tab: one of the person's, named as that tab's ``ref`` is, which a followed
+    request gave them and which they have done nothing with. The next followed request that
+    needs a tab takes its place. Sent to the person and ``local`` only: a session that may
+    see the person's view sees it as their tab."""
     selection: WorkspaceSelection | None
     """The person's; the only current selection."""
     marks: list[Mark]
