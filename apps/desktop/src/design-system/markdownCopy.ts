@@ -30,48 +30,76 @@ export const wordsOf = (all: readonly Inline[]): string =>
 		.join("");
 
 /**
- * An address in the words of a link. A name with a dot alone is one where it can hardly be anything else: "umap.py" and "README.md"
- * are files, though there are places with these names.
+ * An address in the words of a link: with "https://" or another scheme, with "www.", or a name with an ending that hardly anything
+ * else has. "umap.py" and "README.md" are files, though there are places with these names.
  */
 const NAMES_A_PLACE =
-	/(?:\bhttps?:\/\/(?:[^\s/?#@]*@)?|\bwww\.)([\p{L}\p{N}.-]*[\p{L}\p{N}])|(?<![\p{L}\p{N}./_-])((?:[\p{L}\p{N}-]+\.)+(?:com|org|net|edu|gov|int|info|eu|uk|de|fr|ch|cn|jp|co|us|ca|au|nl|kr|io|ai|app|dev))(?![\p{L}\p{N}_]|\.[\p{L}\p{N}])/iu;
+	/(?:\b[a-z][a-z\d+.-]{0,15}:\/\/(?:[^\s/?#@]*@)?|\bwww\.)([\p{L}\p{N}.-]*[\p{L}\p{N}])|(?<![\p{L}\p{N}./_-])((?:[\p{L}\p{N}-]+\.)+(?:com|org|net|edu|gov|int|info|biz|eu|uk|de|fr|ch|cn|jp|co|us|ca|au|nl|kr|io|ai|app|dev|at|be|br|cz|dk|es|fi|gr|hk|ie|il|ly|no|nz|pt|ru|se|sg|tv|tw|ua|za|xyz|bio|science|cloud|site|online|(?:ac|co|com|edu|gob|go|gov|gv|ne|net|or|org)\.[a-z]{2}))(?![\p{L}\p{N}_]|\.[\p{L}\p{N}])/giu;
 /** As an address has it: "münchen.de" is written "xn--mnchen-3ya.de" there. */
 const plainHost = (host: string) => {
 	const url = `http://${host.replace(/^.*@/, "")}`;
 	const { hostname } = URL.canParse(url) ? new URL(url) : { hostname: host };
 	return hostname.toLowerCase().replace(/^www\./, "");
 };
-/** "scipy.io" is a module and "figure1.ai" a drawing, unless nothing in the address has that name. */
-const isName = (says: string, to: string) =>
-	/\.(?:io|ai|app|dev)$/i.test(says) &&
-	new RegExp(`(?<![a-z\\d-])${says.split(".").at(-2)}(?![a-z\\d-])`, "i").test(
-		to,
-	);
 /** One is the other, or a part of it: "rcsb.org" for a link that leads to files.rcsb.org is no other place. */
 const isPartOf = (one: string, other: string) =>
 	`.${one}`.endsWith(`.${other}`) || `.${other}`.endsWith(`.${one}`);
+/** Everyone who would get such a mail: also those after a comma, and those who get a copy. */
+const whoGets = (mail: string) => {
+	const [to, more = ""] = mail.slice("mailto:".length).split("?");
+	const copies = [...new URLSearchParams(more)].flatMap(([name, value]) =>
+		/^(?:to|cc|bcc)$/i.test(name) ? [value] : [],
+	);
+	return [to, ...copies]
+		.join(",")
+		.replace(/%2c/gi, ",")
+		.replace(/%40/g, "@")
+		.split(/[,;]/)
+		.filter((one) => one.trim());
+};
 
 /** Where an address leads, and the place that its words name instead, if they do. */
 export function leadsTo(to: string, words: string) {
 	const url =
 		/^(?:https?|ftp):\/\//i.test(to) && URL.canParse(to) ? new URL(to) : null;
-	/** Of a page, or of who gets a mail; and of an address without its "https://", which reads as a file. */
-	const place =
-		url?.host ||
-		/^mailto:[^@?]*@([^?]+)/i.exec(to)?.[1] ||
-		/^[^\s/:]+\.[^\s/:]+(?=\/|$)/.exec(to)?.[0];
-	const [, first, second] = NAMES_A_PLACE.exec(words) ?? [];
-	const says = first ?? second;
+	/** Pages, or who gets a mail; or an address without its "https://", which reads as a file. */
+	const places = url
+		? [url.host]
+		: /^mailto:/i.test(to)
+			? whoGets(to)
+			: (/^[^\s/:]+\.[^\s/:]+(?=\/|$)/.exec(to) ?? []);
+	const named = [...seen(words).matchAll(NAMES_A_PLACE)].map(
+		([, first, second]) => first ?? second,
+	);
+	/** "notes.org" and "run.de" can be files, and are where the path ends in them. */
+	const file =
+		url || /^[a-z][a-z\d+.-]*:/i.test(to) || namesAPlace(places[0])
+			? undefined
+			: to.replace(/[?#].*$/, "").replace(/^.*\//, "");
 	return {
 		host: url?.host || undefined,
-		says:
-			says &&
-			!(place && isPartOf(plainHost(place), plainHost(says))) &&
-			!isName(says, to)
-				? says
-				: undefined,
+		says: named.find(
+			(name) =>
+				name !== file &&
+				!(
+					places.length > 0 &&
+					places.every((place) => isPartOf(plainHost(place), plainHost(name)))
+				),
+		),
 	};
 }
+const namesAPlace = (name = "") => name.search(NAMES_A_PLACE) === 0;
+
+/**
+ * Without the characters that nobody sees, some of which turn the letters after them round. The window marks each of them
+ * (`AgentText`); a letter would not, and "rcsb.org" with one in it is no name of a place to a program.
+ */
+const seen = (text: string) =>
+	text.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, (sign) =>
+		JOINS.test(sign) ? sign : "",
+	);
+/** The ends of lines and tabs are seen. The others make one picture of two, or one letter of a Persian or an Indian word. */
+const JOINS = /\n|\t|\u200c|\u200d|\ufe0f/;
 
 const SIGNS: Record<string, string> = {
 	"&": "&amp;",
@@ -79,7 +107,8 @@ const SIGNS: Record<string, string> = {
 	">": "&gt;",
 	'"': "&quot;",
 };
-const plain = (text: string) => text.replace(/[&<>"]/g, (sign) => SIGNS[sign]);
+const plain = (text: string) =>
+	seen(text).replace(/[&<>"]/g, (sign) => SIGNS[sign]);
 
 const inline = (all: readonly Inline[]): string => all.map(part).join("");
 function part(one: Inline): string {
@@ -107,11 +136,33 @@ function part(one: Inline): string {
 	}
 }
 
+/** Each line of a cell can be a cell of its own where it is pasted: none of them is to be worked out there. */
 const safe = (words: readonly Inline[]): readonly Inline[] => {
-	const said = wordsOf(words).trim();
-	return noFormula(said) === said
-		? words
-		: [{ kind: "text", text: "'" }, ...words];
+	const lines = (all: readonly Inline[]): string =>
+		all
+			.map((one) =>
+				"text" in one
+					? one.text.replace(/\n/g, " ")
+					: one.kind === "break"
+						? "\n"
+						: lines(one.of),
+			)
+			.join("");
+	const guards = lines(words)
+		.split("\n")
+		.map((line): Inline[] =>
+			isFormula(line) ? [{ kind: "text", text: "'" }] : [],
+		);
+	let at = 0;
+	const guarded = (all: readonly Inline[]): Inline[] =>
+		all.flatMap((one): Inline[] =>
+			one.kind === "break"
+				? [one, ...guards[++at]]
+				: "of" in one
+					? [{ ...one, of: guarded(one.of) }]
+					: [one],
+		);
+	return [...guards[0], ...guarded(words)];
 };
 const cell = (tag: "th" | "td", align: Align, words: readonly Inline[]) =>
 	`<${tag} style="padding:4px 12px 4px 0;text-align:${align ?? "left"};vertical-align:top">${inline(safe(words))}</${tag}>`;
@@ -119,13 +170,38 @@ const cell = (tag: "th" | "td", align: Align, words: readonly Inline[]) =>
 export type TableBlock = Extract<Block, { kind: "table" }>;
 type Cells = Pick<TableBlock, "align" | "head" | "rows">;
 export const tableAsHtml = ({ align, head, rows }: Cells) => {
-	const row = (tag: "th" | "td", all: readonly Inline[][]) =>
-		`<tr>${all.map((words, at) => cell(tag, align[at], words)).join("")}</tr>`;
+	const row = (tag: "th" | "td", all: readonly Inline[][]) => {
+		const missing = head.length - all.length;
+		const rest = missing > 0 ? `<td colspan="${missing}"></td>` : "";
+		return `<tr>${all.map((words, at) => cell(tag, align[at], words)).join("")}${rest}</tr>`;
+	};
 	return `<table style="border-collapse:collapse"><thead>${row("th", head)}</thead><tbody>${rows.map((one) => row("td", one)).join("")}</tbody></table>`;
 };
-/** "=WEBSERVICE(…)" would be worked out where it is pasted, and the agent may have it from anywhere. "-1.5" and "@smith" are none. */
-const noFormula = (words: string) =>
-	/^(?:=\s*\S|[@+-]+\s*[\p{L}_][^\s(]*\()/u.test(words) ? `'${words}` : words;
+/**
+ * "=WEBSERVICE(…)" would be worked out where it is pasted, and the agent may have it from anywhere. So can be what begins with "+",
+ * "-" or "@", unless it is one of the things that a table of results has there and that no spreadsheet can work out: a number, with
+ * its unit, its error or its interval; words; or signs alone, as of a strand or a genotype.
+ */
+const isFormula = (words: string) => {
+	const said = seen(words).trim();
+	return (
+		/^[=＝]\s*\S/.test(said) ||
+		(/^[-+@－＋＠]/.test(said) && !NO_FORMULA.some((one) => one.test(said)))
+	);
+};
+const NO_FORMULA = [
+	// "-", "+/-", "-/- (n = 3)"
+	/^[-+/ ]+$/,
+	/^[-+]\/[-+]\s*[^\s"!|(]?[^"!|(]*$/,
+	/^[-+]\/[-+]\s+\([^"!|()]*\)$/,
+	// "-1.5", "-1,200 %", "-1.5 (0.2)", "+2.1 [1.8, 2.4]**"
+	/^[-+] ?\d[\d.,]*(?:e[-+]?\d+)?\s*%?(?:\s*[([][^()[\]"!|&]*[)\]])?\*{0,4}$/i,
+	// "-1.5 ± 0.2", "+3 nt", "-7.2 kcal/mol (37 °C)"
+	/^[-+] ?\d[\d.,]*%?\s*[^\s\d.,%;:'"!|&()[\]{}<>=^*/\\+#$@-](?!.*(?:["!|]|[\p{L}\p{N}_.]\())/u,
+	// "- strand", "-ve", "@smith", "+Mg2+"; and not "-A1", which is a cell
+	/^[-+@]+\s*(?!\$?[a-z]{1,3}\$?\d+$)[\p{L}_][\p{L}\p{N}_.]*[-+]?(?:,?\s+[\p{L}\p{N}][^"!|&(=:]*)?$/iu,
+];
+const noFormula = (words: string) => (isFormula(words) ? `'${words}` : words);
 /** With a tab between two cells, as a spreadsheet takes it. */
 export const tableAsCells = ({
 	head,
@@ -162,8 +238,15 @@ function whole(block: Block, tight: boolean): string {
 		case "list": {
 			const items = block.items
 				.map(({ done, of }) => {
-					const box = done === undefined ? "" : done ? "☑ " : "☐ ";
-					return `<li>${box}${asHtml(of, !block.loose)}</li>`;
+					if (done === undefined) return `<li>${asHtml(of, !block.loose)}</li>`;
+					const box: Inline = { kind: "text", text: done ? "☑ " : "☐ " };
+					const [first, ...rest] = of;
+					// In the line of its words, also where these are a paragraph.
+					const all: Block[] =
+						first?.kind === "paragraph"
+							? [{ kind: "paragraph", of: [box, ...first.of] }, ...rest]
+							: [{ kind: "paragraph", of: [box] }, ...of];
+					return `<li>${asHtml(all, !block.loose)}</li>`;
 				})
 				.join("");
 			return block.start === undefined

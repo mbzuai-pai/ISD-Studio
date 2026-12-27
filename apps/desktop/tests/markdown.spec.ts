@@ -11,6 +11,7 @@ import {
 	asHtml,
 	leadsTo,
 	tableAsCells,
+	tableAsHtml,
 } from "../src/design-system/markdownCopy";
 import { REPORT } from "../src/workspace/dev/report";
 
@@ -147,7 +148,7 @@ test("tables, with a sign that says where the numbers stand", () => {
 			"| Family | Records |\n|:---|---:|\n| `RF00167` | **48** |\n| a \\| b |\n\nEnd",
 		),
 	).toBe(
-		"<table left,right>Family|Records/<code>RF00167</code>|<strong>48</strong>/a | b|</table><p>End</p>",
+		"<table left,right>Family|Records/<code>RF00167</code>|<strong>48</strong>/a | b</table><p>End</p>",
 	);
 	expect(read("a | b\n--|:-:\n1 | 2 | 3")).toBe(
 		"<table -,center>a|b/1|2</table>",
@@ -266,6 +267,19 @@ test("while it is being written, what stands open at its end is drawn as closed"
 	const whole = "The **first** has `a_b` and [x](https://a.org).";
 	for (let n = 1; n <= whole.length; n++)
 		expect(read(whole.slice(0, n), true)).not.toMatch(/\*\*|`|\]\(/);
+	// Also where one "`" stands in the code of another, and where no space tells that a word is over.
+	for (const whole of [
+		"Use ``a`b`` as its name, ``c ` d``, `e` and ``f``.",
+		"他说**重点**，还有*这个*和~~那个~~。",
+	])
+		for (let n = 1; n <= whole.length; n++)
+			expect(read(whole.slice(0, n), true), whole.slice(0, n)).not.toMatch(
+				/\*|~|(?<!a|<code>c )`/,
+			);
+	expect(read("Use ``a`b`", true)).toBe("<p>Use <code>a`b</code></p>");
+	expect(read("Use `a``", true)).toBe("<p>Use <code>a</code></p>");
+	expect(read("Use it``", true)).toBe("<p>Use it</p>");
+	expect(read("Four ```` are no", true)).toBe("<p>Four ```` are no</p>");
 	// Nor does a table begin as a line of its signs, in the item of a list neither.
 	const table =
 		"| Family | `a\\|b` |\n| :--- | ---: |\n| SAM | **128** |\n| `TPP` | [87](x.csv) |";
@@ -324,6 +338,7 @@ test("while it is being written, nothing that stood in sight is taken back", () 
 		"1. *One* thing\n2. Two\n\n   ```sh\n   make all\n   ```\n3. Three",
 		"~~~\n- a\n1\n``\n~~~\n2026 was long.\n-5 is less.",
 		"# Title ##\nText with <br>a break &amp; more &lt;x&gt; &#39;y&#39;",
+		"Use ``a`b`` as its name, or ``c`` and `d`. 他说**重点**，还有*这个*。",
 		"See https://rfam.org/family/RF00167. And <https://a.org>, [1] and [2, 3].",
 		"Line one  \nline two\\\nline three\n\n---\n\n- [x] done\n- [ ] open\n\n> quoted\n> more",
 		'**Bold with `code` in it** and [a **link**](https://a.org/x_(y)) or [b](c "d e") end',
@@ -382,6 +397,33 @@ test("a link says when its words name another place than it leads to", () => {
 		"huggingface.co",
 	);
 	expect(says("github.io", "https://evil.example/x")).toBe("github.io");
+	// Whatever else is in the address, and however the words write it.
+	for (const words of ["https://claude.ai/login", "www.claude.ai", "claude.ai"])
+		expect(says(words, "https://claude.evil.example/claude.ai")).toBe(
+			"claude.ai",
+		);
+	expect(says("ftp://ftp.ncbi.nlm.nih.gov/x", "https://evil.example")).toBe(
+		"ftp.ncbi.nlm.nih.gov",
+	);
+	expect(says("mbzuai.ac.ae", "https://evil.example")).toBe("mbzuai.ac.ae");
+	expect(says("rcsb.org or rfam.org", "https://rcsb.org")).toBe("rfam.org");
+	expect(says("rcsb.org", "evil.com/rcsb.org")).toBe("rcsb.org");
+	// With a character in it that nobody sees.
+	for (const hidden of ["\u200b", "\u202e", "\u00ad", "\u2060"])
+		expect(says(`rcsb${hidden}.org`, "https://evil.example")).toBe("rcsb.org");
+	// A mail that someone else gets too.
+	for (const to of [
+		"help@evil.example,help@rfam.org",
+		"help@evil.example%2Chelp@rfam.org",
+		"help@rfam.org?bcc=x@evil.example",
+		"help@rfam.org?subject=a&CC=x%40evil.example",
+		"?to=x@evil.example",
+	])
+		expect(says("help@rfam.org", `mailto:${to}`), to).toBe("rfam.org");
+	// "scipy.io" is a module here, and a place elsewhere. Said once too often is better than not at all.
+	expect(says("scipy.io", "https://docs.scipy.org/reference/io.html")).toBe(
+		"scipy.io",
+	);
 	expect(says("m\u00fcnchen.de", "https://munchen.de")).toBe("m\u00fcnchen.de");
 	for (const [words, to] of [
 		["rcsb.org", "https://www.rcsb.org/structure/1abc"],
@@ -393,8 +435,13 @@ test("a link says when its words name another place than it leads to", () => {
 		["the paper", "https://doi.org/10.1000/1"],
 		["10.1038/nature02798", "https://doi.org/10.1038/nature02798"],
 		["Fig. 2.a", "https://a.org"],
-		["scipy.io", "https://docs.scipy.org/doc/scipy/reference/io.html"],
 		["figure1.ai", "figures/figure1.ai"],
+		["notes.org", "docs/notes.org"],
+		["notes.org", "notes.org#L3"],
+		["run.de", "results.v2/run.de"],
+		["help@rfam.org", "mailto:help@rfam.org,pdb@rfam.org"],
+		["help@rfam.org", "mailto:help%40rfam.org"],
+		["mbzuai.ac.ae", "https://www.mbzuai.ac.ae/x"],
 		["ftp.ncbi.nlm.nih.gov", "ftp://ftp.ncbi.nlm.nih.gov/genomes/"],
 		["RCSB (www.rcsb.org)", "https://www.rcsb.org"],
 		["https://m\u00fcnchen.de/x", "https://m\u00fcnchen.de/x"],
@@ -421,6 +468,9 @@ test("what is copied for a letter has the form of what is read, and nothing of t
 	expect(html("3. a\n   - [x] b\n   - [ ] c\n4. d")).toBe(
 		'<ol start="3"><li>a<ul><li>☑ b</li><li>☐ c</li></ul></li><li>d</li></ol>',
 	);
+	expect(html("- [x] a\n\n- [ ] b\n\n- [ ] # c")).toBe(
+		"<ul><li><p>☑ a</p></li><li><p>☐ b</p></li><li><p>☐ </p><h2>c</h2></li></ul>",
+	);
 	expect(html("- a\n\n- b")).toBe(
 		"<ul><li><p>a</p></li><li><p>b</p></li></ul>",
 	);
@@ -434,6 +484,11 @@ test("what is copied for a letter has the form of what is read, and nothing of t
 	expect(html("[rcsb.org](https://evil.example)")).toBe(
 		"<p>rcsb.org (https://evil.example)</p>",
 	);
+	// What the window marks as hidden is not there: it would turn round the letters after it, or part a name.
+	expect(html("[rcsb\u200b.org](https://evil.example) a\u202eb")).toBe(
+		"<p>rcsb.org (https://evil.example) ab</p>",
+	);
+	expect(html("👩\u200d🔬 می\u200cشود")).toBe("<p>👩\u200d🔬 می\u200cشود</p>");
 	expect(html("[the set](data/a.csv), [a.csv](a.csv), [x](javascript:a)")).toBe(
 		"<p>the set (data/a.csv), a.csv, x (javascript:a)</p>",
 	);
@@ -448,20 +503,75 @@ test("what is copied for a letter has the form of what is read, and nothing of t
 });
 
 test("a cell that a spreadsheet would work out stays the words that it is", () => {
-	const cells = (cell: string) => {
+	const table = (cell: string) => {
 		const [block] = markdown(`| a |\n|---|\n| ${cell} |`);
 		if (block.kind !== "table") throw new Error("no table");
-		return tableAsCells(block).split("\n")[1];
+		return block;
 	};
+	const cells = (cell: string) => tableAsCells(table(cell)).split("\n")[1];
+	const html = (cell: string) =>
+		/<tbody><tr><td[^>]*>(.*)<\/td>/.exec(tableAsHtml(table(cell)))?.[1];
 	for (const cell of [
 		'=WEBSERVICE("https://a.org")',
 		"=1+1",
+		"＝1+1",
+		"\u200b=1+1",
 		"@SUM(1)",
 		"-sum(A1)",
-	])
-		expect(cells(cell)).toBe(`'${cell}`);
-	for (const cell of ["-1.5", "+", "@smith", "+3 nt", "–2", "a = b", "="])
-		expect(cells(cell)).toBe(cell);
+		'-1+WEBSERVICE("https://a.org/x")',
+		'-1 +WEBSERVICE("https://a.org/x")',
+		"-1.5 (WEBSERVICE(B1))",
+		'-(WEBSERVICE("x"))',
+		'+"a"&WEBSERVICE("x")',
+		"+cmd\\|'/C calc'!A0",
+		"+a WEBSERVICE(B1)",
+		"+SUM (B1)",
+		"+A1",
+		"-$B$12",
+		"-10-20",
+		"+1/-1",
+		"+/-1+SUM(B1)",
+	]) {
+		const said = cell.replace("\\|", "|");
+		expect(cells(cell)).toBe(`'${said}`);
+		expect(html(cell), cell).toMatch(/^'/);
+	}
+	for (const cell of [
+		"-1.5",
+		"- 1.5",
+		"-1,200 %",
+		"-1.5e-3",
+		"-1.5 (0.2)",
+		"-1.5 (n = 3)",
+		"+2.1 [-1.8, 2.4]",
+		"-1.5 ± 0.2",
+		"-1.5±0.2",
+		"-7.2 kcal/mol (37 °C)",
+		"-10 to -5",
+		"-10°C",
+		"+",
+		"-",
+		"--",
+		"+/-",
+		"-/- (n = 3)",
+		"+/- 0.5",
+		"@smith",
+		"- strand",
+		"-ve",
+		"-RNA, 100 nM",
+		"+Mg2+",
+		"+3 nt",
+		"–2",
+		"a = b",
+		"=",
+	]) {
+		expect(cells(cell), cell).toBe(cell);
+		expect(html(cell), cell).not.toMatch(/^'/);
+	}
+	// Each line of a cell, also in what stands bold.
+	expect(html("=1<br>2<br>**=3<br>4<br>@A(1)**")).toBe(
+		"'=1<br>2<br>'<strong>=3<br>4<br>'@A(1)</strong>",
+	);
 });
 
 test("each block has the lines that it was read from, and says the same when it is read from them alone", () => {
@@ -565,4 +675,30 @@ test("nothing that was written is lost, whatever it is, and it takes no longer t
 		markdown(`# a${text}b`);
 		expect(performance.now() - began, JSON.stringify(one)).toBeLessThan(1500);
 	}
+	// So it is with the names of places that are looked for in the words of a link, and with a cell's formula.
+	for (const one of [
+		"a.",
+		"a-",
+		"a@",
+		"https://",
+		"www.",
+		"a.co.",
+		"-1 (",
+		"+a ",
+	]) {
+		const text = one.repeat(LONG / one.length);
+		const began = performance.now();
+		leadsTo("https://a.org", text);
+		leadsTo(`mailto:${text}`, "a.org");
+		leadsTo(text, "a.org");
+		asHtml(markdown(`| a |\n|---|\n| ${text} |`));
+		expect(performance.now() - began, JSON.stringify(one)).toBeLessThan(500);
+	}
+	// Nor is there more to draw than was written: a wide table can have short rows.
+	const wide = `${"|a".repeat(5_000)}|\n${"|-".repeat(5_000)}|\n${"|a\n".repeat(10_000)}`;
+	const [block] = markdown(wide);
+	if (block.kind !== "table") throw new Error("no table");
+	expect(block.rows).toHaveLength(10_000);
+	expect(block.rows.flat()).toHaveLength(10_000);
+	expect(tableAsHtml(block)).toContain('<td colspan="4999"></td>');
 });
