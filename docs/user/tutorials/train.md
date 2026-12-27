@@ -118,7 +118,7 @@ A run matches when:
 - the selected epoch and the warnings are the same, and every test prediction, metric and the calibration slope are within 0.001 of the reference;
 - the reused probe reproduces this run's own test predictions to within 0.00001.
 
-The reference was produced on an Apple Silicon Mac. Training repeats many small calculations, so a different processor could change the last digits. Please report differences during the [beta](../beta.md).
+The reference was produced on an Apple Silicon Mac. Training repeats many small calculations, so a different processor could change the last digits. Please report differences in a [test report](../beta.md#how-to-report).
 
 ## Compare two probes
 
