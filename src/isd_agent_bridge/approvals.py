@@ -217,6 +217,11 @@ class Approvals:
         given = self._given.get(given_id)
         return given is not None and given.approval.suspended_by is None
 
+    def covers(self, given_id: str, scope: SessionScope, real: dict[str, str]) -> bool:
+        """Whether the approval ``given_id``, in force, covers all of ``scope``."""
+        given = self._given.get(given_id)
+        return given is not None and given.covers(scope, real)
+
     def drop(self, given_id: str) -> None:
         self._given.pop(given_id, None)
 
