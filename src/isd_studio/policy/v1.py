@@ -81,7 +81,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/workspace/projects/{project_id}/experiments"): "experiments.create",
 }
 
-# The routes of version 2's projects, which the released application does not include yet
+# The routes of version 2's projects, which the released application includes only in a preview
 PROJECT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/session"): "workspace.get",
     ("GET", "/workspace/projects/{project}/commands/{command_id}"): "workspace.get",
@@ -95,6 +95,28 @@ PROJECT_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/workspace/projects/{project}/resolve"): "workspace.resolve",
     ("GET", "/workspace/projects/{project}/resource"): "workspace.get",
     ("GET", "/workspace/projects/{project}/resources"): "workspace.list",
+    # the agent sessions, which no application includes yet (``agent_api``)
+    ("GET", "/agent/projects/{project}/sessions"): "agent.read",
+    ("POST", "/agent/projects/{project}/sessions"): "agent.control",
+    (
+        "POST",
+        "/agent/projects/{project}/sessions/{session_id}/resume",
+    ): "agent.control",
+    ("POST", "/agent/projects/{project}/sessions/{session_id}/open"): "agent.control",
+    ("GET", "/agent/sessions/{session_id}"): "agent.read",
+    ("GET", "/agent/sessions/{session_id}/events"): "agent.read",
+    ("GET", "/agent/sessions/{session_id}/session-approvals"): "agent.read",
+    ("POST", "/agent/sessions/{session_id}/messages"): "agent.control",
+    ("DELETE", "/agent/sessions/{session_id}/held/{message_id}"): "agent.control",
+    ("POST", "/agent/sessions/{session_id}/interrupt"): "agent.control",
+    ("POST", "/agent/sessions/{session_id}/approvals/{approval_id}"): "agent.control",
+    (
+        "DELETE",
+        "/agent/sessions/{session_id}/session-approvals/{session_approval_id}",
+    ): "agent.control",
+    ("POST", "/agent/sessions/{session_id}/configure"): "agent.control",
+    ("POST", "/agent/sessions/{session_id}/fork"): "agent.control",
+    ("POST", "/agent/sessions/{session_id}/close"): "agent.control",
 }
 BY_THE_COMMAND = {("POST", "/workspace/projects/{project}/commands")}
 """A command names its operation in its body, so the command core asks the policy about

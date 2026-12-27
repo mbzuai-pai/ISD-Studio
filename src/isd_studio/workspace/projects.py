@@ -796,6 +796,12 @@ class Projects:
         with self._lock:
             return self._live.get(project_id)
 
+    def held(self) -> list[Project]:
+        """The projects that this service owns and holds open at this moment. Nothing is
+        checked or opened."""
+        with self._lock:
+            return list(self._live.values())
+
     def use(self, project_id: int) -> Project:
         """Open a project by the integer v1 clients use, migrating it first if it is one
         of version 1.0's that has not been migrated yet.

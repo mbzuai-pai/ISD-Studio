@@ -28,6 +28,7 @@ from typing import Any
 from pydantic import BaseModel
 from pydantic.json_schema import models_json_schema
 
+from isd_agent_bridge.index import ListedSession
 from isd_agent_bridge.interface import (
     ApprovalReply,
     ApprovalRequest,
@@ -49,6 +50,19 @@ from isd_agent_bridge.payloads import (
     SCOPE_ITEMS,
     RequestRecord,
 )
+from isd_agent_bridge.wire import (
+    AgentError,
+    ConfigureSession,
+    ForkSession,
+    MessageRequest,
+    ReplyRequest,
+    ResumeSession,
+    Sent,
+    SessionView,
+    StartSession,
+    StreamEnd,
+    StreamReset,
+)
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema" / "bridge.schema.json"
 
@@ -68,6 +82,19 @@ PUBLIC_MODELS: tuple[type[BaseModel], ...] = (
     SessionInfo,
     UserTurn,
     RequestRecord,
+    # what the /agent/* routes take and answer
+    ListedSession,
+    SessionView,
+    MessageRequest,
+    Sent,
+    ReplyRequest,
+    ConfigureSession,
+    StartSession,
+    ResumeSession,
+    ForkSession,
+    AgentError,
+    StreamReset,
+    StreamEnd,
     *dict.fromkeys(
         (*EVENT_DATA.values(), *REQUEST_DETAIL.values(), *SCOPE_ITEMS.values())
     ),

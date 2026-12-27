@@ -17,7 +17,7 @@ changes.
 ``GET /workspace/projects/{project}/state`` answers with the state.
 
 Each gives a client the state as it may see it (``workspace/visibility.py``). The released
-app includes none of the three yet.
+app includes the three only in a preview (``project_routes.py``).
 """
 
 import asyncio
@@ -53,6 +53,7 @@ __all__ = [
     "changes_router",
     "open_to_read",
     "readable",
+    "server_sent",
 ]
 
 PAGE = 500
@@ -222,21 +223,21 @@ async def _events(
                 )
                 if page.reset:  # no ``id``: the client's place is not in this log
                     retry = f"retry: {round(RECONNECT * 1000)}\n"
-                    yield retry + _event("reset", page.model_dump_json())
+                    yield retry + server_sent("reset", page.model_dump_json())
                     return
                 for revision in page.revisions:
                     after = revision.rev
-                    yield f"id: {after}\n" + _event(
+                    yield f"id: {after}\n" + server_sent(
                         "revision", revision.model_dump_json()
                     )
                 # Once every revision it is of has been sent. It has no ``id``: a client
                 # that connects again is sent the state as it is then.
                 if after >= page.rev:
                     if page.state is not None:
-                        yield _event("state", page.state.model_dump_json())
+                        yield server_sent("state", page.state.model_dump_json())
                     follows = then
                 for signal in waiter.take():
-                    yield _event("signal", signal.model_dump_json())
+                    yield server_sent("signal", signal.model_dump_json())
                 if feed.closed:
                     return
                 if loop.time() >= due:
@@ -252,8 +253,8 @@ async def _events(
             return  # forgotten, closed or unreadable
 
 
-def _event(name: str, data: str) -> str:
-    """One event: ``data`` is JSON, which is one line."""
+def server_sent(name: str, data: str) -> str:
+    """One event of a stream: ``data`` is JSON, which is one line."""
     return f"event: {name}\ndata: {data}\n\n"
 
 
