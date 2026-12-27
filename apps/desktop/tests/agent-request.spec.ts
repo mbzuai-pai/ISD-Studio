@@ -555,15 +555,22 @@ test.describe("an answer counts from a second after the answers came into view, 
 		page,
 	}) => {
 		test.setTimeout(60_000);
+		await page.clock.install();
 		await openShell(page, { ...WIDE, requests: 2 });
 		await live(page);
+		// The page's second goes by only when it is told to: a slow machine would be over it before anyone has looked.
+		await hold(page);
+		const second = async () => {
+			await page.clock.runFor(1200);
+			await live(page);
+		};
 		const at = await middle(answer(page, "Allow once"));
 		await card(page).getByRole("button", { name: "Next request" }).click();
 		await waits(page);
 		await page.mouse.click(...at);
 		await expect(records(page)).toHaveCount(0);
 
-		await live(page);
+		await second();
 		await page.keyboard.press(`${MOD}+Shift+A`);
 		await expect(card(page)).toBeHidden();
 		await page.keyboard.press(`${MOD}+Shift+A`);
@@ -571,13 +578,13 @@ test.describe("an answer counts from a second after the answers came into view, 
 		await expect(records(page)).toHaveCount(0);
 		await waits(page);
 
-		await live(page);
+		await second();
 		await page.evaluate(() => {
 			Object.assign(document, { hasFocus: () => false });
 			window.dispatchEvent(new Event("blur"));
 		});
 		// Behind other windows it looks as before. The press that brings it to the front comes with its focus.
-		await page.waitForTimeout(300);
+		await page.clock.runFor(300);
 		await live(page);
 		await page.evaluate(() => {
 			Object.assign(document, { hasFocus: () => true });
@@ -586,7 +593,7 @@ test.describe("an answer counts from a second after the answers came into view, 
 		await page.mouse.click(...at);
 		await expect(records(page)).toHaveCount(0);
 		await waits(page);
-		await live(page);
+		await second();
 		await page.mouse.click(...at);
 		await expect(records(page)).toHaveCount(1);
 	});
@@ -1642,7 +1649,7 @@ test.describe("what the card shows stands whole", () => {
 	}) => {
 		await openShell(page, { ...WIDE, requests: "own-sign" });
 		await expect(slot(page, "hidden-parts")).toHaveText(
-			"The agent wrote the word <secret> in this command itself: no part of the command is hidden. A shell can read the file “secret” here and overwrite the file whose name follows.",
+			"The agent wrote the word <secret> in this command itself: Studio hid no part of the command. A shell can read the file “secret” here and overwrite the file whose name follows.",
 		);
 		// It warns of nothing.
 		await expect(slot(page, "hidden-parts").locator("svg")).toHaveClass(
@@ -1663,7 +1670,7 @@ test.describe("what the card shows stands whole", () => {
 		const record = records(page).last();
 		await record.getByRole("button").first().click();
 		await expect(record.locator("[data-slot=hidden-parts]")).toHaveText(
-			"The agent wrote the word <secret> in this command itself: no part of the command was hidden. A shell can read the file “secret” here and overwrite the file whose name follows.",
+			"The agent wrote the word <secret> in this command itself: Studio hid no part of the command. A shell can read the file “secret” here and overwrite the file whose name follows.",
 		);
 		await expect(framed).toHaveCount(0);
 		const ran = slot(page, "activity-group").last();
@@ -1738,7 +1745,7 @@ test.describe("what the card shows stands whole", () => {
 			"A shell can read the file “secret” here and overwrite the file whose name follows.";
 		// The title, the reason and what the person said before can have signs of their own: this is said of the command alone.
 		expect(signsSay(signs())).toBe(
-			`The agent wrote the word <secret> in this command itself: no part of the command is hidden. ${does}`,
+			`The agent wrote the word <secret> in this command itself: Studio hid no part of the command. ${does}`,
 		);
 		// In the folder, in the whole of a short form, where that is empty, and in a change to a file.
 		const change = { path: "a.txt", difference: "+ <secret>" };
@@ -1759,10 +1766,10 @@ test.describe("what the card shows stands whole", () => {
 			agentSigns: { subject: 1, change: 1 },
 		});
 		expect(signsSay(all)).toBe(
-			`The agent wrote the word <secret> itself in what you would allow: no part of that is hidden. ${does}`,
+			`The agent wrote the word <secret> itself in what you would allow: Studio hid no part of that. ${does}`,
 		);
 		expect(signsSay(all, true)).toContain(
-			"in what was asked for: no part of that was hidden.",
+			"in what was asked for: Studio hid no part of that.",
 		);
 		// What a shell does with it is said of a command that has it, and of nothing else.
 		for (const more of [

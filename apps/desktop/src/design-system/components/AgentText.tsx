@@ -146,12 +146,11 @@ export const signsSay = (
 	past = false,
 ) => {
 	const like = "what looks like a key or password";
-	const is = past ? "was" : "is";
 	if (by === "agent")
 		return `${
 			only
-				? `The agent wrote the word <secret> in this command itself: no part of the command ${is} hidden.`
-				: `The agent wrote the word <secret> itself in what ${past ? "was asked for" : "you would allow"}: no part of that ${is} hidden.`
+				? `The agent wrote the word <secret> in this command itself: Studio hid no part of the command.`
+				: `The agent wrote the word <secret> itself in what ${past ? "was asked for" : "you would allow"}: Studio hid no part of that.`
 		}${inCommand ? " A shell can read the file “secret” here and overwrite the file whose name follows." : ""}`;
 	const where = "Where it says <secret>, Studio";
 	if (by === "studio")
