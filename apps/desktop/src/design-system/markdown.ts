@@ -4,11 +4,14 @@
 // - There is no HTML. A tag is text like any other, but for `<br>`, which is how a line is broken in a table.
 // - A picture is a link to it: nothing is fetched because an agent wrote an address.
 // - A list inside a list may be indented by two spaces, whatever the marker above it: agents write "1. " with "  - " under it.
-// - A line of dashes under a paragraph is a rule, and never makes a heading of what stands above it.
+// - A line of dashes under a paragraph is a rule, and a line of "=" is text: neither makes a heading of what stands above it.
 // - "*.csv" and "data/*" are patterns of files, and begin and end no emphasis.
+// - In Chinese, Japanese and Korean a word follows another, or a particle its word, without a space: "**重点：**内容" is emphasis.
+// - A picture that is a link itself, as a badge is, leads where the link does.
 // - There are no reference definitions ("[1]: https://…"): they stay in sight.
 //
-// Nothing that was written is ever lost: what is no Markdown stays text. Its time grows with the length of the text and with
+// Nothing else that was written is lost: what is no Markdown stays text. Only a row with more cells than its table has columns loses
+// them, as it does on GitHub: "|" ends a cell in code too, unless it is written "\|". Its time grows with the length of the text and with
 // nothing else, whatever is written (`tests/markdown.spec.ts`).
 
 export type Inline =
@@ -251,6 +254,7 @@ function blocksOf(
 					.map((one) => one.slice(4))
 					.join("\n")
 					.trimEnd(),
+				...(live && end >= lines.length && { open: true as const }),
 			});
 			at = end;
 			continue;
@@ -496,6 +500,8 @@ type Run = {
 	was: number;
 	opens: boolean;
 	closes: boolean;
+	/** It stands beside a letter of `UNSPACED`, where "opens" and "closes" say little. */
+	unspaced: boolean;
 };
 type Open = { at: number; picture: boolean; live: boolean };
 
@@ -511,13 +517,20 @@ const ENTITIES: Record<string, string> = {
 const PLAIN = /[^\\`<!&[\]*_~\nh]+/y;
 const TICKS = /`+/g;
 const PUNCTUATION = /[\p{P}\p{S}]/u;
-const ADDRESS = /https?:\/\/[^\s<>[\]`]+/y;
+/** The signs of Chinese and Japanese that end a sentence or a part of it stand right after an address. */
+const ADDRESS = /https?:\/\/[^\s<>[\]`、。〈-】〔-〛，！（），：；？｡､]+/y;
 const IN_ANGLES = /<((?:https?:\/\/|mailto:)[^\s<>]+)>/y;
 const BREAK = /<br\s*\/?>/iy;
 const ENTITY = /&(amp|lt|gt|quot|apos|#39|nbsp);/y;
-/** "(address "title")" after a "]": an address in angles can have spaces, and any other has its brackets in pairs. */
+/** No space tells where a word ends in these. */
+const UNSPACED =
+	/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+/**
+ * "(address "title")" after a "]": an address in angles can have spaces, and any other has its brackets in pairs. Nobody writes
+ * more than a few spaces there, and room for any number of them in three places would be tried in every way.
+ */
 const TARGET =
-	/\([ \t\n]*(?:<([^<>\n]*)>|((?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*))(?:[ \t\n]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'))?[ \t\n]*\)/y;
+	/\([ \t\n]{0,8}(?:<([^<>\n]*)>|((?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*))(?:[ \t\n]{1,8}(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'))?[ \t\n]{0,8}\)/y;
 
 export function inlineOf(source: string, live = false): Inline[] {
 	const text = live ? endedNow(source) : source;
@@ -525,8 +538,12 @@ export function inlineOf(source: string, live = false): Inline[] {
 	const open: Open[] = [];
 	/** Where a run of so many "`" stands, from the last to the first: each is looked at once. */
 	const ticks = new Map<number, number[]>();
-	for (const { 0: run, index } of text.matchAll(TICKS))
-		ticks.set(run.length, [index, ...(ticks.get(run.length) ?? [])]);
+	for (const { 0: run, index } of text.matchAll(TICKS)) {
+		const same = ticks.get(run.length);
+		if (same) same.push(index);
+		else ticks.set(run.length, [index]);
+	}
+	for (const same of ticks.values()) same.reverse();
 	let runs = 0;
 	const say = (words: string) => {
 		const last = out[out.length - 1];
@@ -538,11 +555,16 @@ export function inlineOf(source: string, live = false): Inline[] {
 		return pattern.exec(text);
 	};
 	let at = 0;
+	/** The line has ended with two spaces, which break it; without them it goes on. */
+	let broken = false;
 	while (at < text.length) {
-		const plain = match(PLAIN, at);
+		const plain = match(PLAIN, at)?.[0];
 		if (plain) {
-			say(plain[0]);
-			at += plain[0].length;
+			at += plain.length;
+			// What stands before it is not looked at again: a long text has many lines.
+			const words = text[at] === "\n" ? plain.trimEnd() : plain;
+			broken = plain.length - words.length > 1;
+			say(words);
 			continue;
 		}
 		const sign = text[at];
@@ -560,12 +582,9 @@ export function inlineOf(source: string, live = false): Inline[] {
 				continue;
 			}
 			case "\n": {
-				// Two spaces at the end of a line break it; without them it goes on.
-				const last = out[out.length - 1];
-				const wide = last?.kind === "text" && / {2,}$/.test(last.text);
-				if (last?.kind === "text") last.text = last.text.trimEnd();
-				if (wide) out.push({ kind: "break" });
+				if (broken) out.push({ kind: "break" });
 				else say(" ");
+				broken = false;
 				at++;
 				continue;
 			}
@@ -593,9 +612,9 @@ export function inlineOf(source: string, live = false): Inline[] {
 				continue;
 			}
 			case "<": {
-				const broken = match(BREAK, at);
-				const link = !broken && match(IN_ANGLES, at);
-				if (broken) out.push({ kind: "break" });
+				const tag = match(BREAK, at);
+				const link = !tag && match(IN_ANGLES, at);
+				if (tag) out.push({ kind: "break" });
 				else if (link)
 					out.push({
 						kind: "link",
@@ -603,7 +622,7 @@ export function inlineOf(source: string, live = false): Inline[] {
 						of: [{ kind: "text", text: link[1].replace(/^mailto:/, "") }],
 					});
 				else say(sign);
-				at += (broken || link || sign)[0].length;
+				at += (tag || link || sign)[0].length;
 				continue;
 			}
 			case "&": {
@@ -650,10 +669,9 @@ export function inlineOf(source: string, live = false): Inline[] {
 					continue;
 				}
 				const of = withoutLinks(emphasised(out.splice(from.at).slice(1)));
-				const to = (target[1] ?? target[2] ?? "").replace(
-					/\\([!-/:-@[-`{-~])/g,
-					"$1",
-				);
+				const to = (target[1] ?? target[2] ?? "")
+					.trim()
+					.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 				out.push({
 					kind: "link",
 					to,
@@ -672,14 +690,19 @@ export function inlineOf(source: string, live = false): Inline[] {
 				const before = charBefore(text, at);
 				const after = text[at + n] ?? " ";
 				const [space, mark] = [/\s/, PUNCTUATION];
-				const left =
-					!space.test(after) &&
-					(!mark.test(after) || space.test(before) || mark.test(before));
+				/** A word can end or begin there. */
+				const apart = (at: string) =>
+					space.test(at) || mark.test(at) || UNSPACED.test(at);
+				const left = !space.test(after) && (!mark.test(after) || apart(before));
 				const right =
-					!space.test(before) &&
-					(!mark.test(before) || space.test(after) || mark.test(after));
+					!space.test(before) && (!mark.test(before) || apart(after));
+				/** "*.csv" and "data/*", and not the end of "*so*." */
+				const word = (at = " ") => /[\p{L}\p{N}]/u.test(at);
 				const files =
-					sign === "*" && n === 1 && (after === "." || before === "/");
+					sign === "*" &&
+					n === 1 &&
+					((after === "." && word(text[at + 2] ?? "x") && !word(before)) ||
+						(before === "/" && !word(after)));
 				if ((sign === "~" && n !== 2) || files || ++runs > MANY)
 					say(sign.repeat(n));
 				else
@@ -691,6 +714,7 @@ export function inlineOf(source: string, live = false): Inline[] {
 						// "snake_case_name" has no emphasis in it.
 						opens: left && (sign !== "_" || !right || mark.test(before)),
 						closes: right && (sign !== "_" || !left || mark.test(after)),
+						unspaced: UNSPACED.test(before) || UNSPACED.test(after),
 					});
 				at += n;
 			}
@@ -699,10 +723,10 @@ export function inlineOf(source: string, live = false): Inline[] {
 	return emphasised(out, live);
 }
 
-/** An address in the words of a link is a part of these words: the link leads where it says that it does. */
+/** An address or a picture in the words of a link is a part of these words: the link leads where it says that it does. */
 const withoutLinks = (all: readonly Inline[]): Inline[] =>
 	all.flatMap((one) =>
-		one.kind === "link" && !one.picture
+		one.kind === "link"
 			? withoutLinks(one.of)
 			: "of" in one
 				? [{ ...one, of: withoutLinks(one.of) }]
@@ -779,7 +803,9 @@ function emphasised(all: readonly (Inline | Run)[], live = false): Inline[] {
 		out.push(run);
 	}
 	// "2*x" can open one and can close one: nobody knows yet, and it is a sign until then.
-	const open = live ? openers.filter(({ run }) => !run.closes) : [];
+	const open = live
+		? openers.filter(({ run }) => !run.closes || run.unspaced)
+		: [];
 	if (open.length <= OPEN)
 		for (const { at, run } of open.reverse()) {
 			let of = asText(out.splice(at + 1));

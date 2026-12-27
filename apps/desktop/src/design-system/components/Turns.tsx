@@ -18,6 +18,7 @@ import {
 	signsBy,
 	WhoseSigns,
 } from "./AgentText";
+import { CopyButton, type CopyButtonProps } from "./CopyButton";
 import { Markdown } from "./Markdown";
 import { DropdownMenu, type MenuEntry } from "./Menu";
 
@@ -613,6 +614,8 @@ export type TurnSummaryProps = {
 	onUndo?: () => void;
 	onRedo?: () => void;
 	menu?: MenuEntry[];
+	/** What the agent said in it, to take along. */
+	answer?: Omit<CopyButtonProps, "label">;
 	/** The newest turn's: where focus goes when the turn ends. */
 	last?: boolean;
 };
@@ -627,6 +630,7 @@ export function TurnSummary({
 	onUndo,
 	onRedo,
 	menu,
+	answer,
 	last = false,
 }: TurnSummaryProps) {
 	return (
@@ -678,6 +682,7 @@ export function TurnSummary({
 						Redo
 					</button>
 				)}
+				{answer && <CopyButton label="Copy the answer" {...answer} />}
 				{menu && (
 					<DropdownMenu entries={menu} label="Turn">
 						<Tooltip content="Turn menu">

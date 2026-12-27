@@ -6,7 +6,7 @@
 // idle: what the agent is doing; default needs-you), `requests` (2: two wait at once; then-question: a question behind a command; long: a long one; hiding: one that hides what it does; key, own-sign and maybe-key: one with the sign of a hidden part, by Studio, by the agent, or not known by whom; files, folder, rerun, part, input, address, permissions, tool, question and other: the kinds that are no command to start), `stop=slow` (the agent does not react to Stop),
 // `sessions=1` (the project has started one session; two when left out), `jobs` (how many run; default 2), `limits=none` (a session uses No limits), `notice=service` (the service has stopped),
 // `became` (what became of an answer or of a message, `BECAME` in agentStandIn: not-given and unrecorded with a session that waits, what may have been sent with agent=finished, the others with agent=failed),
-// `says=report` (it says at the end what it found, with headings, a list, a table and code; with agent=working it is writing that; or `links`, two of which name another place than they lead to),
+// `says=report` (it says at the end what it found, with headings, a list, a table and code; with agent=working it is writing that; `links`, two of which name another place than they lead to, or `steps`),
 // `service=steer|queue|none` (the agent panel is fed by a pretended service, as the window will be by the real one: its runtime
 // takes a message while a turn runs, queues it, or does not take it; `serviceStandIn.ts` says what the messages do, and
 // `window.shellDev.service` is that service; `agent` and what goes with it have no effect then),
@@ -95,7 +95,7 @@ const OPTIONS: Record<string, readonly string[] | null> = {
 	limits: ["none"],
 	stop: ["slow"],
 	became: BECAME,
-	says: ["report", "links"],
+	says: ["report", "links", "steps"],
 	notice: ["service"],
 	service: ["steer", "queue", "none"],
 	theme: ["light", "dark"],

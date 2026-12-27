@@ -38,6 +38,8 @@ import {
 	WithdrawnMessage,
 	withinLimits,
 } from "@/design-system/components";
+import { markdown } from "@/design-system/markdown";
+import { asHtml, copyWords } from "@/design-system/markdownCopy";
 import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
 import { useShell } from "../context";
 import { boundByEditor, focusKindOf, reachesStudio } from "../keys";
@@ -395,21 +397,12 @@ const attachedTo = (session: AgentSession) => [
 	...session.chips.map(nameOf),
 ];
 
-/** The one thing of a turn's menu that needs nothing outside this piece. */
-const copyWords = async (text: string, what: string) => {
-	try {
-		await navigator.clipboard.writeText(text);
-		toast(`${what} copied`);
-	} catch {
-		toast(`The ${what.toLowerCase()} could not be copied`);
-	}
-};
 /** All that the agent said in a turn, as it wrote it. */
 const answerOf = (turn: Turn) =>
 	turn.parts
 		.flatMap((part) => (part.kind === "prose" ? [part.text.trim()] : []))
 		.join("\n\n");
-function copySummary(turn: Turn) {
+async function copySummary(turn: Turn) {
 	const text = document.querySelector<HTMLElement>(
 		`[data-turn="${turn.n}"] [data-slot=turn-summary]`,
 	);
@@ -419,7 +412,12 @@ function copySummary(turn: Turn) {
 		...(because ? [because] : []),
 		...[...(text?.querySelectorAll("li") ?? [])].map((li) => li.textContent),
 	];
-	return copyWords(lines.join("\n"), "Summary");
+	try {
+		await copyWords(lines.join("\n"));
+		toast("Summary copied");
+	} catch {
+		toast("The summary could not be copied");
+	}
 }
 
 function Notice({ session }: { session: AgentSession }) {
@@ -794,18 +792,16 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 												? opens.undo
 												: undefined
 										}
+										answer={
+											answerOf(turn)
+												? {
+														text: () => answerOf(turn),
+														html: () => asHtml(markdown(answerOf(turn))),
+													}
+												: undefined
+										}
 										menu={[
 											...leadsTo("history", "Show in History", opens.history),
-											...(answerOf(turn)
-												? [
-														{
-															id: "copy-answer",
-															label: "Copy the answer",
-															onSelect: () =>
-																copyWords(answerOf(turn), "Answer"),
-														},
-													]
-												: []),
 											{
 												id: "copy",
 												label: "Copy the summary",

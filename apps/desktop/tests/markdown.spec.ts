@@ -1,6 +1,5 @@
 // How an agent's Markdown is read (`src/design-system/markdown.ts`): what it writes in fact, and what it could write to a person's harm.
 import { expect, test } from "@playwright/test";
-import { leadsTo } from "../src/design-system/components/Markdown";
 import {
 	type Block,
 	type Inline,
@@ -8,6 +7,11 @@ import {
 	markdown,
 	pieces,
 } from "../src/design-system/markdown";
+import {
+	asHtml,
+	leadsTo,
+	tableAsCells,
+} from "../src/design-system/markdownCopy";
 import { REPORT } from "../src/workspace/dev/report";
 
 /** The tree in one line, with the names of its parts: "<b>bold</b>". */
@@ -184,6 +188,18 @@ test("emphasis, and the signs that are none", () => {
 	expect(line("**`a`**")).toBe("<strong><code>a</code></strong>");
 	expect(line("&lt;b&gt; &amp;amp; &copy;")).toBe("<b> &amp; &copy;");
 	expect(line("**Größe:** 5")).toBe("<strong>Größe:</strong> 5");
+	expect(line('It is *so*. And (*.csv, "*.tsv").')).toBe(
+		'It is <em>so</em>. And (*.csv, "*.tsv").',
+	);
+	expect(line("*BRCA1*/*BRCA2* and src/*/test, data/*")).toBe(
+		"<em>BRCA1</em>/<em>BRCA2</em> and src/*/test, data/*",
+	);
+	// No space ends a word there.
+	expect(line("**重点：**内容，*「甲」*と")).toBe(
+		"<strong>重点：</strong>内容，<em>「甲」</em>と",
+	);
+	expect(line("**서울(한국)**은")).toBe("<strong>서울(한국)</strong>은");
+	expect(read("他说**重", true)).toBe("<p>他说<strong>重</strong></p>");
 });
 
 test("a link has the address that was written, and a page has nothing of the agent's in it", () => {
@@ -210,12 +226,18 @@ test("a link has the address that was written, and a page has nothing of the age
 	expect(line("![a map](https://a.org/m.png)")).toBe(
 		"<picture https://a.org/m.png>a map</a>",
 	);
-	expect(line("[![m](p.png)](x)")).toBe("<a x><picture p.png>m</a></a>");
+	expect(line("[![m](p.png)](x)")).toBe("<a x>m</a>");
 	expect(read('<img src=x onerror="a()"><script>b</script>')).toBe(
 		'<p><img src=x onerror="a()"><script>b</script></p>',
 	);
 	expect(line("[a](javascript:b)")).toBe("<a javascript:b>a</a>");
 	expect(line("xhttps://a.org https://")).toBe("xhttps://a.org https://");
+	expect(line("见 https://rfam.org/x。（https://a.org/b）")).toBe(
+		"见 <a https://rfam.org/x>https://rfam.org/x</a>。（<a https://a.org/b>https://a.org/b</a>）",
+	);
+	expect(line("[Rfam](< https://a.org/x >)")).toBe(
+		"<a https://a.org/x>Rfam</a>",
+	);
 });
 
 test("quotes, and lists in them", () => {
@@ -327,6 +349,8 @@ test("code and a table say whether their end has come", () => {
 	expect(open("```\nmake")).toBe(true);
 	expect(open("```\nmake\n```\nSo")).toBeUndefined();
 	expect(open("```\nmake", false)).toBeUndefined();
+	expect(open("So:\n\n    make")).toBe(true);
+	expect(open("So:\n\n    make\n\nThen")).toBeUndefined();
 	const table = "| a | b |\n| - | - |\n| 1 | 2 |";
 	expect(open(table)).toBe(true);
 	expect(open(table, false)).toBeUndefined();
@@ -354,6 +378,11 @@ test("a link says when its words name another place than it leads to", () => {
 	);
 	expect(says("see rcsb.org", "notes.md")).toBe("rcsb.org");
 	expect(says("a@b.org", "mailto:a@c.org")).toBe("b.org");
+	expect(says("huggingface.co/meta", "https://evil.example")).toBe(
+		"huggingface.co",
+	);
+	expect(says("github.io", "https://evil.example/x")).toBe("github.io");
+	expect(says("m\u00fcnchen.de", "https://munchen.de")).toBe("m\u00fcnchen.de");
 	for (const [words, to] of [
 		["rcsb.org", "https://www.rcsb.org/structure/1abc"],
 		["rcsb.org", "https://files.rcsb.org/x"],
@@ -364,6 +393,13 @@ test("a link says when its words name another place than it leads to", () => {
 		["the paper", "https://doi.org/10.1000/1"],
 		["10.1038/nature02798", "https://doi.org/10.1038/nature02798"],
 		["Fig. 2.a", "https://a.org"],
+		["scipy.io", "https://docs.scipy.org/doc/scipy/reference/io.html"],
+		["figure1.ai", "figures/figure1.ai"],
+		["ftp.ncbi.nlm.nih.gov", "ftp://ftp.ncbi.nlm.nih.gov/genomes/"],
+		["RCSB (www.rcsb.org)", "https://www.rcsb.org"],
+		["https://m\u00fcnchen.de/x", "https://m\u00fcnchen.de/x"],
+		["github.com/a/b", "github.com/a/b"],
+		["files.rcsb.org", "https://rcsb.org"],
 	])
 		expect(says(words, to), `${words} -> ${to}`).toBeUndefined();
 	// As a browser reads it: another alphabet cannot pass for this one, and who one signs in as is no place.
@@ -371,6 +407,61 @@ test("a link says when its words name another place than it leads to", () => {
 		"evil.example",
 	);
 	expect(leadsTo("https://\u0440csb.org", "x").host).toMatch(/^xn--/);
+});
+
+test("what is copied for a letter has the form of what is read, and nothing of the agent's as HTML", () => {
+	const html = (text: string) => asHtml(markdown(text));
+	expect(
+		html(
+			"# A & B\n\nIt is **so** `x<y>`, ~~not~~ *slanted*.\n\n---\n\n> q\n\n```py\na < b\n```",
+		),
+	).toBe(
+		"<h2>A &amp; B</h2><p>It is <strong>so</strong> <code>x&lt;y&gt;</code>, <del>not</del> <em>slanted</em>.</p><hr><blockquote><p>q</p></blockquote><pre><code>a &lt; b</code></pre>",
+	);
+	expect(html("3. a\n   - [x] b\n   - [ ] c\n4. d")).toBe(
+		'<ol start="3"><li>a<ul><li>☑ b</li><li>☐ c</li></ul></li><li>d</li></ol>',
+	);
+	expect(html("- a\n\n- b")).toBe(
+		"<ul><li><p>a</p></li><li><p>b</p></li></ul>",
+	);
+	expect(html("<img src=x onerror=a()>")).toBe(
+		"<p>&lt;img src=x onerror=a()&gt;</p>",
+	);
+	// Only to a place, and only where the words do not name another one: nothing warns of that in a letter.
+	expect(html('[Rfam](https://rfam.org/?a=1&b="2")')).toBe(
+		'<p><a href="https://rfam.org/?a=1&amp;b=&quot;2&quot;">Rfam</a></p>',
+	);
+	expect(html("[rcsb.org](https://evil.example)")).toBe(
+		"<p>rcsb.org (https://evil.example)</p>",
+	);
+	expect(html("[the set](data/a.csv), [a.csv](a.csv), [x](javascript:a)")).toBe(
+		"<p>the set (data/a.csv), a.csv, x (javascript:a)</p>",
+	);
+	expect(html("![m](https://a.org/m.png)")).toBe(
+		'<p><a href="https://a.org/m.png">Picture: m</a></p>',
+	);
+	const table = html("| a | b |\n|---|--:|\n| **1** | -2.5 |");
+	expect(table.replace(/ style="[^"]*"/g, "")).toBe(
+		"<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td><strong>1</strong></td><td>-2.5</td></tr></tbody></table>",
+	);
+	expect(table.match(/text-align:right/g)).toHaveLength(2);
+});
+
+test("a cell that a spreadsheet would work out stays the words that it is", () => {
+	const cells = (cell: string) => {
+		const [block] = markdown(`| a |\n|---|\n| ${cell} |`);
+		if (block.kind !== "table") throw new Error("no table");
+		return tableAsCells(block).split("\n")[1];
+	};
+	for (const cell of [
+		'=WEBSERVICE("https://a.org")',
+		"=1+1",
+		"@SUM(1)",
+		"-sum(A1)",
+	])
+		expect(cells(cell)).toBe(`'${cell}`);
+	for (const cell of ["-1.5", "+", "@smith", "+3 nt", "–2", "a = b", "="])
+		expect(cells(cell)).toBe(cell);
 });
 
 test("each block has the lines that it was read from, and says the same when it is read from them alone", () => {
@@ -463,8 +554,12 @@ test("nothing that was written is lost, whatever it is, and it takes no longer t
 		"~~a",
 		"\n",
 		"    \n",
+		"`a ``` b`` ",
+		"2026-12-27 a line of a log \n",
+		`[a](${" ".repeat(LONG)}b`,
+		`[a](b${" ".repeat(LONG)}"`,
 	]) {
-		const text = one.repeat(LONG / one.length);
+		const text = one.repeat(Math.max(1, LONG / one.length));
 		const began = performance.now();
 		markdown(text, true);
 		markdown(`# a${text}b`);

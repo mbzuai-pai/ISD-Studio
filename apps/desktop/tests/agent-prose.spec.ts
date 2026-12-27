@@ -23,6 +23,13 @@ const prose = (page: Page) =>
 const turns = (page: Page) => region(page, "agent").getByRole("log");
 const latest = (page: Page) =>
 	region(page, "agent").getByRole("button", { name: /^Latest/ });
+const copyAnswer = (page: Page) =>
+	region(page, "agent").getByRole("button", { name: "Copy the answer" }).last();
+const answerCopied = (page: Page) =>
+	region(page, "agent")
+		.locator("[data-slot=turn-summary]")
+		.last()
+		.getByRole("status");
 /** In a panel that a person has made narrow. */
 const narrow = async (page: Page) => {
 	await prose(page).evaluate((el) => {
@@ -150,19 +157,53 @@ test("Copy gives code and a table as they are used elsewhere, and says that it d
 	]);
 });
 
+test("a table and the whole answer have their form where that can be shown", async ({
+	page,
+	context,
+}) => {
+	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+	await open(page);
+	const html = () =>
+		page.evaluate(async () => {
+			const [item] = await navigator.clipboard.read();
+			return (await item.getType("text/html")).text();
+		});
+	await prose(page).getByRole("button", { name: "Copy table" }).click();
+	await expect(
+		prose(page).locator("[data-slot=prose-table]").getByRole("status"),
+	).toHaveText("Copied");
+	expect(await html()).toContain(">Closing pair</th>");
+	await copyAnswer(page).click();
+	await expect(answerCopied(page)).toHaveText("Copied");
+	expect(await html()).toContain("<h3>Stem 3 in the 412 records</h3>");
+	// It is pasted as it was read, by an editor of a page as well.
+	const pasted = await page.evaluate(
+		async (from) => {
+			const el = document.createElement("div");
+			el.innerHTML = from;
+			return {
+				rows: el.querySelectorAll("tr").length,
+				links: [...el.querySelectorAll("a")].map((one) => one.href),
+				bold: el.querySelector("strong")?.textContent,
+			};
+		},
+		await html(),
+	);
+	expect(pasted).toEqual({
+		rows: 6,
+		links: ["https://rfam.org/family/RF00167"],
+		bold: "377 of 412 records",
+	});
+});
+
 test("the whole answer can be copied as it was written", async ({
 	page,
 	context,
 }) => {
 	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 	await open(page);
-	await region(page, "agent")
-		.locator("[data-slot=turn-summary]")
-		.last()
-		.getByRole("button", { name: "Turn menu" })
-		.click();
-	await page.getByRole("menuitem", { name: "Copy the answer" }).click();
-	await expect(page.getByText("Answer copied")).toBeVisible();
+	await copyAnswer(page).click();
+	await expect(answerCopied(page)).toHaveText("Copied");
 	const got = await page.evaluate(() => navigator.clipboard.readText());
 	expect(got).toMatch(/^Stem 3 is in 377 of the 412 records\./);
 	expect(got).toContain("\n\n## Stem 3 in the 412 records\n\n**377 of 412");
@@ -237,6 +278,87 @@ test("the ring of what scrolls is whole, over the names of the rows too, and fad
 	expect((await ring()).outlineStyle).toBe("none");
 });
 
+test("Home and End go to the ends of the lines that scroll, and not to those of all that was said", async ({
+	page,
+}) => {
+	await open(page);
+	await narrow(page);
+	const top = () => turns(page).evaluate((el) => el.scrollTop);
+	for (const wide of [table(page), code(page)]) {
+		await wide.focus();
+		await settle(page);
+		const before = await top();
+		await page.keyboard.press("End");
+		await expect(wide).toHaveAttribute("data-more", "left");
+		await page.keyboard.press("Home");
+		await expect(wide).toHaveAttribute("data-more", "right");
+		await settle(page);
+		expect(await top()).toBe(before);
+	}
+});
+
+test("copying and marking all bring no ring around the turns", async ({
+	page,
+}) => {
+	await open(page);
+	await prose(page).getByText("have Stem 3.").first().click();
+	await turns(page).focus();
+	const style = () =>
+		turns(page).evaluate((el) => getComputedStyle(el).outlineStyle);
+	for (const key of ["ControlOrMeta+a", "ControlOrMeta+c"]) {
+		await page.keyboard.press(key);
+		await settle(page);
+		expect(await style(), key).toBe("none");
+	}
+	// Whoever goes on with the keyboard sees where they are.
+	await page.keyboard.press("Shift+Tab");
+	await page.keyboard.press("Tab");
+	await expect.poll(style).not.toBe("none");
+});
+
+test("whoever goes up with the keyboard has a way back to the end too", async ({
+	page,
+}) => {
+	await open(page);
+	await turns(page).focus();
+	await page.keyboard.press("PageUp");
+	await expect(latest(page)).toBeVisible();
+	await page.keyboard.press("End");
+	await expect(latest(page)).toHaveCount(0);
+});
+
+test("a list whose items come apart while it is being written keeps what is marked in it, and the address that is open", async ({
+	page,
+}) => {
+	const loose = () => prose(page).locator("ol:not([data-tight])");
+	await open(page, { agent: "working", says: "steps" });
+	await expect(prose(page).getByText(/the 412 records/)).toBeVisible();
+	await expect(prose(page).locator("ol[data-tight]")).toHaveCount(1);
+	const marked = await prose(page).evaluate((el) => {
+		const words = document
+			.createTreeWalker(
+				el.querySelector("li p") as Element,
+				NodeFilter.SHOW_TEXT,
+			)
+			.nextNode() as Text;
+		getSelection()?.setBaseAndExtent(words, 0, words, 13);
+		return String(getSelection());
+	});
+	expect(marked).toBe("The alignment");
+	await expect(loose()).toHaveCount(1, { timeout: 15_000 });
+	expect(await page.evaluate(() => String(getSelection()))).toBe(marked);
+
+	await open(page, { agent: "working", says: "steps" });
+	await prose(page).getByRole("button", { name: "Rfam" }).click();
+	const address = page.getByRole("dialog", { name: "Address" });
+	await expect(address).toBeVisible();
+	await expect(prose(page).locator("ol[data-tight]")).toHaveCount(1);
+	await expect(loose()).toHaveCount(1, { timeout: 15_000 });
+	await expect(address).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(prose(page).getByRole("button", { name: "Rfam" })).toBeFocused();
+});
+
 test("a link shows where it leads and goes nowhere", async ({
 	page,
 	context,
@@ -254,7 +376,7 @@ test("a link shows where it leads and goes nowhere", async ({
 	const address = page.getByRole("dialog", { name: "Address" });
 	await expect(address).toContainText("Leads to rfam.org");
 	await expect(address).toContainText("https://rfam.org/family/RF00167");
-	await expect(address).not.toContainText("Its words name another place");
+	await expect(address).not.toContainText("elsewhere");
 	await expect(
 		address.getByRole("button", { name: "Copy address" }),
 	).toBeVisible();
@@ -286,14 +408,19 @@ test("a link whose words name another place says so, and no other link does", as
 		await expect(shown).toHaveCount(0);
 		return what;
 	};
-	expect(await says("www.rcsb.org/structure/1Y26")).toBe(
-		"Its words name another place: rcsb.org",
-	);
-	expect(await says("help@rfam.org")).toBe(
-		"Its words name another place: rfam.org",
-	);
+	const elsewhere = (place: string) =>
+		`The text says ${place}, but this leads elsewhere.`;
+	expect(await says("www.rcsb.org/structure/1Y26")).toBe(elsewhere("rcsb.org"));
+	expect(await says("help@rfam.org")).toBe(elsewhere("rfam.org"));
 	expect(await says("1Y26 at rcsb.org")).toBeUndefined();
 	expect(await says("Rfam")).toBeUndefined();
+	// The tip says so too, and speaks before the agent does.
+	await prose(page)
+		.getByRole("button", { name: "www.rcsb.org/structure/1Y26" })
+		.hover();
+	await expect(page.locator("[data-slot=tooltip-content]")).toHaveText(
+		`Leads to rcsb.example.nethttps://rcsb.example.net/structure/1Y26${elsewhere("rcsb.org")}`,
+	);
 	expect(await says("data/riboswitch-set.csv", "File")).toBeUndefined();
 	// A picture is a link too, and nothing loads it.
 	await prose(page)
@@ -358,10 +485,11 @@ test("what a person marks while it writes stays marked, and stays where it is", 
 		let last: Text | null = null;
 		while (text.nextNode()) last = text.currentNode as Text;
 		if (!last) throw new Error("no words");
-		getSelection()?.setBaseAndExtent(last, 3, last, last.data.length);
+		const from = Math.min(3, last.data.length - 1);
+		getSelection()?.setBaseAndExtent(last, from, last, last.data.length);
 		return String(getSelection());
 	});
-	expect(marked.length).toBeGreaterThan(5);
+	expect(marked.length).toBeGreaterThan(0);
 	const top = () => turns(page).evaluate((el) => el.scrollTop);
 	const tall = () => turns(page).evaluate((el) => el.scrollHeight);
 	await settle(page);

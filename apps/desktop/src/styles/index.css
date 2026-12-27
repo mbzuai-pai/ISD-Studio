@@ -194,7 +194,7 @@
 		border-color: var(--border);
 	}
 	::selection {
-		background: color-mix(in oklab, var(--accent) 38%, transparent);
+		background: color-mix(in oklab, var(--chalk) 24%, transparent);
 		color: var(--chalk);
 	}
 	code,

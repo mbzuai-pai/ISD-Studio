@@ -2,7 +2,7 @@
 // that are wider than the panel.
 export const REPORT = `## Stem 3 in the 412 records
 
-**377 of 412 records** have Stem 3. The 35 that do not lie together at the left of the map, and all but four of them are *preQ1* riboswitches, which end before it.
+**377 of 412 records** have Stem 3. The other 35 lie together at the left of the map, and all but four of them are *preQ1* riboswitches, which end before it.
 
 ### By family
 
@@ -46,3 +46,10 @@ export const LINKS = `The family is in [Rfam](https://rfam.org/family/RF00167), 
 - [data/riboswitch-set.csv](data/riboswitch-set.csv)
 
 ![The map of all records](https://example.net/map.png)`;
+
+/** A list whose items stand apart, as nobody knows of it before the second one begins. */
+export const STEPS = `1. The alignment of the family is in [Rfam](https://rfam.org/family/RF00167), and the 412 records are compared with that and with nothing else.
+
+2. The pairs of Stem 3 are read from its consensus, and a record has the stem where two of three pairs can form.
+
+3. The map is drawn again with the 35 others marked. Nothing else of it changes, and the report says which they are.`;

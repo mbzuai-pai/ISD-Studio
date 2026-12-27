@@ -73,7 +73,7 @@ export type OpenOptions = {
 		| "unchecked"
 		| "unchecked-maybe-sent";
 	/** At the end it says what it found at length, with every kind of Markdown. While it works it is writing that. */
-	says?: "report" | "links";
+	says?: "report" | "links" | "steps";
 	/** The service has stopped: the line under the title row says so. */
 	notice?: "service";
 	/** A pretended service feeds the agent panel, and its runtime does this with a message while a turn runs. */
