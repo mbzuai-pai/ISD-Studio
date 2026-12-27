@@ -3,6 +3,7 @@ adapter with the service's own settings, tokens and run records."""
 
 import asyncio
 import json
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ from isd_agent_bridge.wire import (
     ResumeSession,
     StartSession,
 )
+from isd_studio import agent_launcher
 from isd_studio.agent_api import agent_router
 from isd_studio.agent_launcher import AgentLauncher
 from isd_studio.policy.state import VIEW, SettingsStore
@@ -251,6 +253,9 @@ async def test_a_runtime_that_ends_by_itself_is_over_like_a_closed_one(
     assert service.holds() is None
     assert service.ended == [(service.lab.project.uuid, info.session_id)]
     await settled(lambda: service.runs() == ["ended"])
+    # the person's Close of it, whose runtime knows it no more, is no error
+    await service.launcher.close(info.session_id)
+    assert len(service.ended) == 1
     await service.launcher.shutdown()
 
 
@@ -355,6 +360,27 @@ async def test_a_start_that_fails_leaves_nothing(tmp_path: Path, what: str) -> N
     else:
         service.nothing_is_left()
     assert service.launcher._live == {}
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_only_so_many_answered_requests_are_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_launcher, "REMEMBERED", 2)
+    service = Service(Lab(tmp_path))
+    service.runtime.gate = asyncio.Event()
+    waiting = asyncio.ensure_future(service.start("under-way"))
+    await settled(lambda: bool(service.runtime.opens))
+    gate, service.runtime.gate = service.runtime.gate, None
+    one, two, three = [await service.start(name) for name in ("one", "two", "three")]
+    assert await service.start("three") == three
+    assert await service.start("two") == two
+    assert await service.start("one") != one  # the oldest: a new session
+    again = asyncio.ensure_future(service.start("under-way"))
+    gate.set()
+    assert await again == await waiting
+    assert service.runtime.opens.count("start") == 5
     await service.launcher.shutdown()
 
 
@@ -668,9 +694,11 @@ async def test_where_the_runtime_refuses_a_preset_the_tighter_one_stays_recorded
     service = Service(Lab(tmp_path))
     info = await service.start(preset=first)
     service.runtime.refuses_configure = AdapterError("not now")
-    with pytest.raises(AdapterError, match="not now"):
+    with pytest.raises(AdapterError, match="not now") as refused:
         await service.configure(info.session_id, preset=then)
     assert service.preset(info.session_id) == kept
+    # where the tighter one is recorded and the runtime may run the looser one
+    assert ("limits it had" in str(refused.value)) == (then == "read-only")
     await service.launcher.shutdown()
 
 
@@ -767,3 +795,148 @@ async def test_shutdown_closes_what_is_open_and_gives_up_what_is_starting(
         await service.launcher.open(service.lab.ref, opened.session_id)
     assert service.launcher._renewing is not None
     assert service.launcher._renewing.done()
+
+
+@scenario
+async def test_a_start_given_up_while_its_line_is_written_leaves_no_runtime(
+    tmp_path: Path,
+) -> None:
+    service = Service(Lab(tmp_path))
+    listing = service.core._listing
+    assert listing is not None
+    put, gate, asked = listing.put, asyncio.Event(), asyncio.Event()
+
+    async def slowly(project: ResourceRef, row: Any) -> None:
+        if not asked.is_set():
+            asked.set()
+            await gate.wait()
+        await put(project, row)
+
+    listing.put = slowly  # type: ignore[method-assign]
+    starting = asyncio.ensure_future(service.start("a"))
+    await asked.wait()  # the runtime runs, and the session is being listed
+    asyncio.get_running_loop().call_later(0.3, gate.set)  # the write takes a while
+    await service.launcher.shutdown()
+    with pytest.raises(asyncio.CancelledError):
+        await starting
+    service.nothing_is_left()
+    assert all(service.core.ended(i) for i in service.core._sessions)
+
+
+@scenario
+async def test_two_rows_that_name_each_other_s_conversations_do_not_wait_forever(
+    tmp_path: Path,
+) -> None:
+    service = Service(Lab(tmp_path))
+    a, b = await service.start("a"), await service.start("b")
+    await service.launcher.close(a.session_id)
+    await service.launcher.close(b.session_id)
+    listed = service.launcher._index.sessions
+    swap = {a.native_id: b.native_id, b.native_id: a.native_id}
+
+    async def written(project: ResourceRef) -> Any:  # as an agent can write .isd/
+        return [
+            row.model_copy(update={"native_id": swap[row.native_id]})
+            for row in await listed(project)
+        ]
+
+    service.launcher._index.sessions = written  # type: ignore[method-assign]
+    both = [
+        asyncio.ensure_future(service.resume(a.session_id, "ra")),
+        asyncio.ensure_future(service.resume(b.session_id, "rb")),
+    ]
+    done, waiting = await asyncio.wait(both, timeout=5)
+    assert not waiting
+    assert any(isinstance(task.exception(), AdapterError) for task in done)
+    assert not service.launcher._busy
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_a_conversation_that_another_project_holds_is_forked(
+    tmp_path: Path,
+) -> None:
+    """A copied project lists the original's sessions: a resume there forks the
+    conversation, and nothing is written into the original's (ADR 0014)."""
+    service = Service(Lab(tmp_path))
+    info = await service.start()
+    await service.launcher.close(info.session_id)
+    copy = service.lab.projects.create("Copied Lab", service.lab.folder.parent)
+    there = ResourceRef(uri=f"isd://{copy.uuid}/")
+    listed = service.launcher._index.sessions
+
+    async def copied(project: ResourceRef) -> Any:  # the copy's .isd/ is the original's
+        return await listed(service.lab.ref)
+
+    service.launcher._index.sessions = copied  # type: ignore[method-assign]
+    again = await service.launcher.resume(
+        there, info.session_id, ResumeSession(request_id="rc")
+    )
+    assert again.session_id != info.session_id
+    assert service.runtime.opens == ["start", "fork"]
+    await service.launcher.shutdown()
+
+
+def held_in_its_thread(
+    service: Service, step: str
+) -> tuple[threading.Event, threading.Event, list[Any]]:
+    """Hold ``step`` while it makes something. What makes it goes on however the start
+    that waits for it is given up, as a thread does. The list gets the tokens made."""
+    entered, release = threading.Event(), threading.Event()
+    tokens: list[Any] = []
+    if step in ("record", "conversation"):
+        name = "start_session" if step == "record" else "resume_session"
+        real = getattr(service.settings, name)
+
+        def in_the_thread(*args: Any) -> Any:
+            entered.set()
+            release.wait(5)
+            return real(*args)
+
+        setattr(service.settings, name, in_the_thread)
+        return entered, release, tokens
+    owner: Any = service.lab.records if step == "run" else service.tokens
+    name = "start" if step == "run" else "mint"
+    made = getattr(owner, name)
+
+    async def later(*args: Any) -> Any:
+        entered.set()
+        await asyncio.to_thread(release.wait, 5)
+        result = await made(*args)
+        if step == "token":
+            tokens.append(result)
+        return result
+
+    async def goes_on(*args: Any) -> Any:
+        return await asyncio.shield(asyncio.ensure_future(later(*args)))
+
+    setattr(owner, name, goes_on)
+    return entered, release, tokens
+
+
+@pytest.mark.parametrize("step", ["record", "run", "token", "conversation"])
+@scenario
+async def test_a_start_given_up_while_a_step_makes_something_takes_it_back(
+    tmp_path: Path, step: str
+) -> None:
+    service = Service(Lab(tmp_path))
+    if step == "conversation":  # a resume that records a session for it
+        info = await service.start()
+        await service.launcher.close(info.session_id)
+        service.change(lambda draft: draft.remove_session(info.session_id))
+    entered, release, tokens = held_in_its_thread(service, step)
+    call = service.resume(info.session_id) if step == "conversation" else None
+    under_way = asyncio.ensure_future(call or service.start())
+    assert await asyncio.to_thread(entered.wait, 5)
+    asyncio.get_running_loop().call_later(0.3, release.set)
+    await service.launcher.shutdown()
+    with pytest.raises(asyncio.CancelledError):
+        await under_way
+    await asyncio.to_thread(release.wait, 5)
+    await asyncio.sleep(0.2)  # what went on by itself has ended
+    service.nothing_is_left()
+    assert [service.tokens.check(made.token.get_secret_value()) for made in tokens] == [
+        None
+    ] * len(tokens)
+    assert not any(made.file.exists() for made in tokens)
+    assert len(tokens) == (step == "token")

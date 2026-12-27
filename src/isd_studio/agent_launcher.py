@@ -57,16 +57,24 @@ from isd_studio.workspace.words import Said
 from isd_workspace_protocol import ResourceRef
 from isd_workspace_protocol.refs import read_ref
 
-__all__ = ["RENEW_EVERY", "AgentLauncher"]
+__all__ = ["REMEMBERED", "RENEW_EVERY", "AgentLauncher"]
 
 RENEW_EVERY: Final = 5 * 60.0
 """Seconds between renewals of an open session's token (ADR 0006, section 7)."""
+REMEMBERED: Final = 1000
+"""How many answered ``request_id``s are kept: far more than a client is still asking
+again for."""
 
 _log = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 
 _Begin = Callable[[SessionSpec, SessionSecrets], Awaitable[SessionInfo]]
+
+_STILL_LOOSER: Final = (
+    "The session may go on under the limits it had until it is closed; "
+    "the tighter ones hold when it is opened again."
+)
 
 
 def _no_servers(project: str, session_id: str, token_file: Path) -> list[McpServer]:
@@ -175,10 +183,10 @@ class AgentLauncher:
             before = policy = None
             if ask.preset is not None:
                 before = await self._preset(uuid, session_id)
+                policy = _policy(ask.preset, network)
                 await self._choose(uuid, session_id, ask.preset)
-            if ask.preset is not None or ask.network is not None:
-                preset = await self._preset(uuid, session_id)
-                policy = _policy(preset, network)
+            elif ask.network is not None:
+                policy = _policy(await self._preset(uuid, session_id), network)
             try:
                 await self._core.configure(
                     session_id,
@@ -186,10 +194,14 @@ class AgentLauncher:
                     reasoning_effort=ask.reasoning_effort,
                     policy=policy,
                 )
-            except BaseException:
-                # the record stays where it is tighter than what the runtime has
+            except BaseException as error:
                 if before is not None and not tighter(cast(str, ask.preset), before):
                     await _tried(partial(self._choose, uuid, session_id, before))
+                elif before not in (None, ask.preset) and isinstance(
+                    error, AdapterError
+                ):
+                    # the tighter one stays recorded, and the person is told what runs
+                    error.args = (f"{error} {_STILL_LOOSER}",)
                 raise
             live.network = network
 
@@ -242,6 +254,9 @@ class AgentLauncher:
         self._refuse_if_stopping()
         task = asyncio.ensure_future(make())
         self._asked[request_id] = asked, task
+        for old in list(self._asked)[: max(0, len(self._asked) - REMEMBERED)]:
+            if self._asked[old][1].done():
+                del self._asked[old]
 
         def settled(done: asyncio.Task[SessionInfo]) -> None:
             if done.cancelled() or done.exception() is not None:
@@ -323,14 +338,22 @@ class AgentLauncher:
         rows = await self.listed(project)
         row = _row(rows, session_id)
         # which session the conversation is, the data folder says (ADR 0014)
+        uuid = _uuid(project)
         with _worded():
-            resumed = await asyncio.to_thread(
-                self._settings.resume_session, _uuid(project), row.native_id
+            resumed = await _seen_through(
+                asyncio.to_thread(self._settings.resume_session, uuid, row.native_id),
+                partial(self._unresumed, uuid),
             )
         resume = partial(self._resume_as, project, rows, row, resumed)
         if resumed.session_id == session_id:
             return await resume()
-        return await self._one(_uuid(project), resumed.session_id, "resume", resume)
+        busy = self._busy.get((uuid, resumed.session_id))
+        if busy is not None and busy[0] != "close":
+            # its own row may name this one's conversation: each would wait for the other
+            raise AdapterError(
+                "This session is being opened just now. Ask again in a moment."
+            )
+        return await self._one(uuid, resumed.session_id, "resume", resume)
 
     async def _resume_as(
         self,
@@ -414,7 +437,12 @@ class AgentLauncher:
             )
 
     async def _close(self, session_id: str) -> None:
-        await self._core.close(session_id)
+        try:
+            await self._core.close(session_id)
+        except UnknownSessionError:
+            if not self._core.ended(session_id):
+                raise
+            # its runtime ended by itself and knows it no more: it is as good as closed
         live = self._live.get(session_id)
         if live is not None:
             await self._over(session_id, live)
@@ -422,9 +450,13 @@ class AgentLauncher:
     # ---- the steps of a start ---------------------------------------------------
 
     async def _record(self, project: str, session_id: str, undo: "_Undo") -> None:
+        forget = partial(self._forget, project, session_id)
         with _worded():
-            await asyncio.to_thread(self._settings.start_session, project, session_id)
-        undo.add(partial(self._forget, project, session_id))
+            await _seen_through(
+                asyncio.to_thread(self._settings.start_session, project, session_id),
+                lambda _: forget(),
+            )
+        undo.add(forget)
 
     async def _forget(self, project: str, session_id: str) -> None:
         """The record of a session that never ran."""
@@ -433,6 +465,11 @@ class AgentLauncher:
             draft.remove_session(session_id)
 
         await asyncio.to_thread(self._settings.change, project, forget)
+
+    async def _unresumed(self, project: str, resumed: Resumed) -> None:
+        """A resume that is given up leaves no record that it made."""
+        if resumed.new:
+            await self._forget(project, resumed.session_id)
 
     async def _choose(self, project: str, session_id: str, preset: str) -> None:
         """A session's preset, by the rules of the permissions' own route."""
@@ -457,9 +494,12 @@ class AgentLauncher:
             return read.held.preset_of(session_id)
 
     async def _run(self, project: ResourceRef, session_id: str, undo: "_Undo") -> str:
+        finish = partial(self._records.finish, project)
         with _worded():
-            run_id = await self._records.start(project, session_id)
-        undo.add(partial(self._records.finish, project, run_id))
+            run_id = await _seen_through(
+                self._records.start(project, session_id), finish
+            )
+        undo.add(partial(finish, run_id))
         return run_id
 
     async def _begin(
@@ -475,9 +515,12 @@ class AgentLauncher:
     ) -> SessionInfo:
         """The token, the runtime and the conversation's name."""
         uuid = _uuid(project)
+        revoke = partial(self._tokens.revoke, session_id)
         with _worded("Studio could not make this session's token"):
-            minted = await self._tokens.mint(session_id, project)
-        undo.add(partial(self._tokens.revoke, session_id))
+            minted = await _seen_through(
+                self._tokens.mint(session_id, project), lambda _: revoke()
+            )
+        undo.add(revoke)
         spec = SessionSpec(
             project=project,
             working_directory=self._folder(uuid),
@@ -588,6 +631,23 @@ class _Undo:
         if kind is not None:
             for step in reversed(self._steps):
                 await _tried(step)
+
+
+async def _seen_through(
+    step: Awaitable[_T], given_up: Callable[[_T], Awaitable[object]]
+) -> _T:
+    """A step that makes something, in a thread, which goes on however the start that
+    waits for it is given up: what it made would be noted nowhere. So it is waited for,
+    and where the start is given up meanwhile ``given_up`` takes it back."""
+    task = asyncio.ensure_future(step)
+    try:
+        await asyncio.wait({task})  # which does not cancel it
+    except asyncio.CancelledError:
+        await asyncio.wait({task})
+        if not task.cancelled() and task.exception() is None:
+            await _tried(partial(given_up, task.result()))
+        raise
+    return task.result()
 
 
 async def _tried(step: Callable[[], Awaitable[object]]) -> None:

@@ -93,7 +93,8 @@ class Agents(Protocol):
     start. While the service runs, they answer a ``request_id`` that came before with
     the same body as they answered it then, also while that is still under way, and
     refuse it with another body (``RequestIdReusedError``). A start that failed is
-    forgotten, as is every one after a restart: nothing of it is running.
+    forgotten, as is every one after a restart: nothing of it is running. So is the
+    oldest once very many have been answered.
 
     ``resume`` and ``open`` of a session that is held open answer that one, and refuse
     a session of another project (``UnknownSessionError``). A second one of either
