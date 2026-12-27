@@ -165,6 +165,7 @@ The operations that only set the view answer with an `effect`, and none of them 
 - A copy of a project folder keeps the tabs, the selection and the marks, under its own UUID. It has none of the original's sessions, so those have ended there: Follow is off in it, and a command that waited for the person is rejected as `expired`.
 - A region, a row or another part of a resource has no tab of its own: `open` and `focus` open the resource's tab at that part, and `close` closes the tab.
 - A `focus` that is shown opens the person's tab and sets `focus`; `focus_by` is the session that it was shown for, and null where the person set it. The person's `close` of that tab clears both.
+- Follow keeps one tab of its own, `follow_tab`, named as that tab's `ref`. Where a `focus` shown for a session gives the person a new tab, it takes the place of the last one Follow gave, which goes; a resource that the person has a tab for uses that tab. Follow's tab becomes the person's when they bring it to the front, open it or change its viewer or version, select in it, or hide or show again a mark in it, and when they turn Follow off or to another session. A pause and a select of nothing change none of this. `follow_tab` is sent to the person and `local` only.
 
 ## Resolving, getting and listing (section 1)
 

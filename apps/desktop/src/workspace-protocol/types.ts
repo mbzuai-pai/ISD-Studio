@@ -611,6 +611,13 @@ export type WorkspaceState = {
 	follow_agent: string | null;
 	/** Set by the desktop while keyboard focus is in the canvas. */
 	follow_paused: boolean;
+	/**
+	 * Follow's tab: one of the person's, named as that tab's `ref` is, which a followed
+	 * request gave them and which they have done nothing with. The next followed request that
+	 * needs a tab takes its place. Sent to the person and `local` only: a session that may
+	 * see the person's view sees it as their tab.
+	 */
+	follow_tab?: ResourceRef | null;
 	/** The person's; the only current selection. */
 	selection: WorkspaceSelection | null;
 	/**
