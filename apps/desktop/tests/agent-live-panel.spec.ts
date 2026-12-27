@@ -3,7 +3,10 @@
 // that follows it, is what the window has.
 import { expect, type Page, test } from "@playwright/test";
 import type { ServiceStandIn } from "../src/workspace/dev/serviceStandIn";
+import { DEV } from "./components-page";
 import { openShell } from "./shell-page";
+
+test.use({ baseURL: DEV });
 
 const panel = (page: Page) => page.locator('[data-region="agent"]');
 const field = (page: Page) =>
