@@ -1064,3 +1064,30 @@ async def test_a_shutdown_while_a_gone_conversation_is_taken_back_opens_nothing(
     with pytest.raises(asyncio.CancelledError):
         await under_way
     assert read == []
+
+
+@scenario
+async def test_a_resume_given_up_just_after_it_went_on_keeps_its_record(
+    tmp_path: Path,
+) -> None:
+    """The shutdown comes while the resume's own task makes its last step, so that it
+    has opened the session before the resume has its answer: the record is that
+    session's now, and only its close follows."""
+    service = Service(Lab(tmp_path))
+    info = await service.start()
+    await service.launcher.close(info.session_id)
+    service.change(lambda draft: draft.remove_session(info.session_id))
+    keep = service.launcher._keep
+    down: list[asyncio.Future[None]] = []
+
+    def kept(project: str, session_id: str, network: str) -> None:
+        keep(project, session_id, network)
+        down.append(asyncio.ensure_future(service.launcher.shutdown()))
+
+    service.launcher._keep = kept  # type: ignore[method-assign]
+    with pytest.raises(asyncio.CancelledError):
+        await service.resume(info.session_id)
+    await down[0]
+    (session_id,) = service.records()  # the one it went on under, closed
+    assert session_id != info.session_id
+    assert service.runtime.running() == 0
