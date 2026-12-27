@@ -38,6 +38,7 @@ import { cn } from "@/lib/utils";
 import { formatShortcut, REQUEST_KEY } from "../shortcuts";
 import type { BeyondLimits } from "./limitsInForce";
 import { DropdownMenu, type MenuEntry, platformKeys } from "./Menu";
+import { kindOfEdit, type MessageEdit } from "./messageEdit";
 import { type PermissionListProps, PermissionPopover } from "./Permissions";
 
 /** A press on Send or Stop leaves the caret in the field: the person goes on writing. */
@@ -210,13 +211,6 @@ function StopButton({
 	);
 }
 
-/** What the person did to the text, for whoever has to know which part of it is still what it was. */
-export type MessageEdit = {
-	by: "typing" | "undo" | "paste";
-	/** Where what was selected before it began, and where the caret is after it. */
-	from: number;
-	to: number;
-};
 export type MessageFieldProps = {
 	value: string;
 	/** Without an edit it is not to be told from the browser: a word that its spelling check put right. */
@@ -243,12 +237,12 @@ export function MessageField({
 	ref,
 }: MessageFieldProps) {
 	const frame = useRef<HTMLDivElement>(null);
-	const from = useRef<number | null>(null);
+	const start = useRef<number | null>(null);
 	useEffect(() => {
 		// React's own event of this name does not come for what is deleted.
 		const before = ({ target }: Event) => {
 			if (target instanceof HTMLTextAreaElement)
-				from.current = target.selectionStart;
+				start.current = target.selectionStart;
 		};
 		const el = frame.current;
 		el?.addEventListener("beforeinput", before);
@@ -257,20 +251,12 @@ export function MessageField({
 	const editOf = (event: ChangeEvent<HTMLTextAreaElement>) => {
 		const { inputType } = event.nativeEvent as InputEvent;
 		const to = event.target.selectionEnd;
-		const began = from.current;
-		from.current = null;
-		if (!inputType || inputType === "insertReplacementText") return undefined;
-		const by = /^history/.test(inputType)
-			? "undo"
-			: /^insertFrom/.test(inputType)
-				? "paste"
-				: "typing";
+		const began = start.current;
+		start.current = null;
+		const by = kindOfEdit(inputType);
 		// What is dropped comes where the pointer is, and not at the selection.
-		return {
-			by,
-			from: inputType === "insertFromDrop" ? to : (began ?? to),
-			to,
-		} as const;
+		const from = inputType === "insertFromDrop" ? to : (began ?? to);
+		return by && { by, from, to };
 	};
 	const text =
 		"col-start-1 row-start-1 min-w-0 whitespace-pre-wrap break-words px-4 pt-3 pb-1 text-base/[21px] low:px-2.5 low:py-1.5";

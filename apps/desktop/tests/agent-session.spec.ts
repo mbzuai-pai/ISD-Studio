@@ -2206,6 +2206,12 @@ test.describe("what Studio does not know, it says", () => {
 		await messageField(page).press("Enter");
 		await expect(slot(page, "person-message").last()).toContainText("Held");
 		await expect(back(page)).not.toContainText("since");
+		// While they wait to be sent there is nothing to put anywhere; taken back, there is.
+		await expect(putBack(page)).toHaveCount(0);
+		await button(page, "Withdraw").click();
+		await expect(putBack(page)).toHaveCount(1);
+		await putBack(page).click();
+		await messageField(page).press("Enter");
 		await answer(page, "Allow once");
 		await expect(slot(page, "request-card")).toContainText("embed");
 		await answer(page, "Allow once");
@@ -2303,32 +2309,70 @@ test.describe("what Studio does not know, it says", () => {
 });
 
 test.describe("the record of an answer", () => {
-	for (const size of [WIDE, { width: 900, height: 480 }])
+	/** The turns at their beginning, as after a turn of the wheel. */
+	const up = async (page: Page) => {
+		const log = region(page, "agent").getByRole("log");
+		if (!(await log.isVisible())) return;
+		await log.hover();
+		await page.mouse.wheel(0, -900);
+		await expect.poll(() => log.evaluate((el) => el.scrollTop)).toBe(0);
+	};
+	for (const [size, by] of [
+		[WIDE, "the keyboard"],
+		// The request takes all the room of the turns here.
+		[{ width: 900, height: 480 }, "the keyboard"],
+		[WIDE, "the pointer"],
+	] as const)
 		for (const how of ["Allow once", "Deny and stop"])
-			test(`whoever read further up when they chose ${how} goes to what became of it, ${size.height} px high`, async ({
+			test(`whoever read further up and chose ${how} with ${by} ${by === "the pointer" ? "keeps their place" : "sees where the focus is"}, ${size.height} px high`, async ({
 				page,
 			}) => {
-				await openShell(page, size);
-				const log = region(page, "agent").getByRole("log");
-				const up = async () => {
-					if (!(await log.isVisible())) return;
-					await log.hover();
-					await page.mouse.wheel(0, -900);
-					await expect.poll(() => log.evaluate((el) => el.scrollTop)).toBe(0);
+				const choose = async () => {
+					if (by === "the pointer") return answer(page, how);
+					await expect(button(page, how)).not.toHaveAttribute("aria-disabled");
+					await page.keyboard.press("Tab");
+					await button(page, how).focus();
+					await page.keyboard.press("Enter");
 				};
-				await up();
-				await answer(page, how);
+				await openShell(page, size);
+				await up(page);
+				await choose();
 				if (how === "Allow once") {
 					await expect(slot(page, "request-card")).toContainText("embed");
-					await up();
-					await answer(page, how);
+					await up(page);
+					await choose();
 				}
 				await expect(slot(page, "request-card")).toHaveCount(0);
 				await settle(page);
-				await expect(
-					region(page, "agent").getByRole("log").locator(":focus"),
-				).toBeInViewport({ ratio: 1 });
+				const log = region(page, "agent").getByRole("log");
+				if (by === "the pointer")
+					expect(await log.evaluate((el) => el.scrollTop)).toBe(0);
+				else await expect(log.locator(":focus")).toBeInViewport({ ratio: 1 });
 			});
+
+	test("whoever scrolls up while the last command runs is not taken to the end when the turn ends", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await answer(page, "Allow once");
+		await expect(slot(page, "request-card")).toContainText("embed");
+		await button(page, "Allow once").focus();
+		await expect(button(page, "Allow once")).not.toHaveAttribute(
+			"aria-disabled",
+		);
+		await page.keyboard.press("Enter");
+		await expect(slot(page, "answer-record").last()).toBeFocused();
+		await up(page);
+		await expect(slot(page, "turn-summary")).toHaveCount(2, {
+			timeout: 15_000,
+		});
+		await settle(page);
+		expect(
+			await region(page, "agent")
+				.getByRole("log")
+				.evaluate((el) => el.scrollTop),
+		).toBe(0);
+	});
 
 	test("two denials of the same command are told apart without opening them", async ({
 		page,

@@ -2,6 +2,8 @@
 // "A message that comes back"). What is said of them holds for them, not for the box: it goes when they are gone or were sent, and
 // it is there again when an undo or a paste brings them back. Words that the person writes, by any means, are their own.
 
+import type { MessageEdit } from "../design-system/components/messageEdit";
+
 /** What is said at the message box of words that came back to it. */
 export type SaidOfWords = {
 	line: string;
@@ -30,15 +32,10 @@ export type Draft = {
 	seen: ReadonlyMap<string, readonly Part[]>;
 };
 
-/** One change of the text, as the field tells of it: where the selection began before it, and where the caret is after it. */
-export type Edit = {
-	by: "typing" | "undo" | "paste";
-	from: number;
-	to: number;
-};
-
 /** With fewer characters left than this, and less than half, they are not those words any more: "Then" begins many messages. */
 const FEW = 8;
+/** As many characters in a row are not in another text by chance. */
+const MANY = 16;
 /** How many texts are remembered: many more than anyone takes back step by step. */
 const MOST = 300;
 
@@ -123,7 +120,7 @@ export const saying = (draft: Draft, said: SaidOfWords) =>
 	);
 
 /** Where the two texts part, from their beginnings and from the end of the old one. */
-function changed(was: string, text: string, edit?: Edit) {
+function changed(was: string, text: string, edit?: MessageEdit) {
 	const least = Math.min(was.length, text.length);
 	let from = 0;
 	let end = 0;
@@ -151,7 +148,7 @@ function changed(was: string, text: string, edit?: Edit) {
 }
 
 /** The draft after the person changed it. */
-export function edited(draft: Draft, text: string, edit?: Edit): Draft {
+export function edited(draft: Draft, text: string, edit?: MessageEdit): Draft {
 	if (edit?.by === "undo") {
 		const then = draft.seen.get(text);
 		if (then) return holding(draft, text, then);
@@ -177,21 +174,24 @@ export function edited(draft: Draft, text: string, edit?: Edit): Draft {
 	return holding(draft, text, [...left, ...back]);
 }
 
-/** What had come back in a text that is pasted: all of it, or most of it. */
+/** Whether what stands there is a word of its own, and no part of one. */
+const isApart = (text: string, from: number, to: number) =>
+	!/[\p{L}\p{N}]$/u.test(text.slice(0, from)) &&
+	!/^[\p{L}\p{N}]/u.test(text.slice(to));
+
+/** What had come back in a text that is pasted: all of it, or most of it. A few words, as "Go on", can stand in any text. */
 const found = ({ returned }: Draft, came: string, at: number) =>
 	returned.flatMap(({ said, words }): Part[] => {
-		const whole = came.indexOf(words);
-		if (whole >= 0)
-			return [
-				{
-					said,
-					from: at + whole,
-					to: at + whole + words.length,
-					of: words.length,
-				},
-			];
-		const some = came.trim();
-		if (some.length * 2 < words.length || !words.includes(some)) return [];
+		const all = came.trim();
+		const here = came.indexOf(words);
+		const isIt =
+			here >= 0 &&
+			(words.length >= MANY ||
+				(words.length * 2 >= all.length &&
+					isApart(came, here, here + words.length)));
+		const some = isIt ? words : all;
+		if (!isIt && (some.length * 2 < words.length || !words.includes(some)))
+			return [];
 		const from = at + came.indexOf(some);
 		return [{ said, from, to: from + some.length, of: words.length }];
 	});

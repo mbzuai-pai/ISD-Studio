@@ -1,9 +1,12 @@
 // What is said of words that came back to the message box, through every way of changing them (`src/workspace/returnedWords.ts`).
 import { expect, test } from "@playwright/test";
 import {
+	kindOfEdit,
+	type MessageEdit,
+} from "../src/design-system/components/messageEdit";
+import {
 	type Draft,
 	draftOf,
-	type Edit,
 	edited,
 	gone,
 	joined,
@@ -30,7 +33,7 @@ const over = (
 	from: number,
 	to: number,
 	came: string,
-	by: Edit["by"] = "typing",
+	by: MessageEdit["by"] = "typing",
 ) =>
 	edited(draft, draft.text.slice(0, from) + came + draft.text.slice(to), {
 		by,
@@ -166,9 +169,34 @@ test("cut out and pasted back, wherever and with whatever is round them", () => 
 	// Most of them are still them, and a word of them is not.
 	expect(about(pasted(alone, PART))).toBe(PART);
 	expect(line(pasted(alone, "the loops"))).toBeUndefined();
+	// A short text that holds all of a short message is not that message.
+	const short = emptied(draftOf("Go on", MAYBE));
+	expect(line(pasted(short, "Go on"))).toBe(MAYBE.line);
+	expect(line(pasted(short, "\nGo on."))).toBe(MAYBE.line);
+	for (const other of ["Go on with record 7", "CarGo ontology", "CarGo on"])
+		expect(line(pasted(short, other))).toBeUndefined();
 	// Changed in the box and then moved.
 	const longer = typed(draftOf(words, MAYBE), ", all of them");
 	expect(about(pasted(emptied(longer), longer.text))).toBe(words);
+});
+
+test("what an input method writes is writing, in the words of either engine", () => {
+	for (const type of [
+		"insertText",
+		"insertCompositionText",
+		// WebKit's own.
+		"insertFromComposition",
+		"deleteCompositionText",
+		"deleteByCut",
+		"insertLineBreak",
+	])
+		expect(kindOfEdit(type), type).toBe("typing");
+	for (const type of ["insertFromPaste", "insertFromDrop", "insertFromYank"])
+		expect(kindOfEdit(type), type).toBe("paste");
+	for (const type of ["historyUndo", "historyRedo"])
+		expect(kindOfEdit(type), type).toBe("undo");
+	for (const type of ["insertReplacementText", "", undefined])
+		expect(kindOfEdit(type), type).toBeUndefined();
 });
 
 test("once they are sent there is nothing more to say of them", () => {

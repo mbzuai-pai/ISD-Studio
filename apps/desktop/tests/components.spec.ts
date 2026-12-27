@@ -574,6 +574,21 @@ test.describe("names and sizes", () => {
 			expect(repeated).toEqual([]);
 		});
 
+		test(`an answer says both what is not known of it and what else it did (${name})`, async ({
+			page,
+		}) => {
+			await openGallery(page);
+			await expect(
+				panel(page, name)
+					.locator("[data-slot=answer-record]")
+					.filter({ hasText: "This also took back" })
+					.locator("[data-slot=answer-note]"),
+			).toHaveText([
+				"It is not known whether the agent got this answer: Studio's service stopped.",
+				"This also took back your approval for the session.",
+			]);
+		});
+
 		test(`targets are at least 24 px, and the minimum sizes are minimums (${name})`, async ({
 			page,
 		}) => {

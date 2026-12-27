@@ -36,6 +36,7 @@ import {
 	lastWrong,
 	limitsInForce,
 	type MenuEntry,
+	type MessageEdit,
 	MessageField,
 	MessageFromRecord,
 	type Offer,
@@ -67,7 +68,6 @@ import {
 } from "../keys";
 import {
 	draftOf,
-	type Edit,
 	edited,
 	gone,
 	joined,
@@ -1516,7 +1516,7 @@ export function useAgentStandIn({
 	};
 
 	/** The chips stop following once the person writes. */
-	const setDraft = (text: string, edit?: Edit) => {
+	const setDraft = (text: string, edit?: MessageEdit) => {
 		setWriting((before) => edited(before, text, edit));
 		if (text !== "")
 			setChips((before) => before.map(({ following: _, ...chip }) => chip));
@@ -1983,13 +1983,23 @@ function useGoOn(
 	const { goTo, requests, last, toTheEnd } = session;
 	/** The record that Studio gave focus to. Whoever presses something on it is reading it, and it is theirs. */
 	const gave = useRef<Element | null>(null);
+	/** Whether the last thing the person did here was with a key. `:focus-visible` does not tell: what was pressed has gone. */
+	const byKey = useRef(false);
 	useEffect(() => {
 		const on = panel.current;
 		const press = () => {
 			gave.current = null;
+			byKey.current = false;
+		};
+		const key = () => {
+			byKey.current = true;
 		};
 		on?.addEventListener("pointerdown", press, true);
-		return () => on?.removeEventListener("pointerdown", press, true);
+		on?.addEventListener("keydown", key, true);
+		return () => {
+			on?.removeEventListener("pointerdown", press, true);
+			on?.removeEventListener("keydown", key, true);
+		};
 	}, [panel]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new request and an end of a turn are what it waits for
 	useLayoutEffect(() => {
@@ -2000,14 +2010,15 @@ function useGoOn(
 			const to = all?.[all.length - 1];
 			to?.focus({ preventScroll: true });
 			gave.current = to ?? null;
-			// Whoever read further up when they answered goes to what became of it, as after a message that they send.
-			if (spot === "answer" && to && !inSight(to)) toTheEnd();
+			return to;
 		};
 		const at = document.activeElement;
 		const log = panel.current?.querySelector("[role=log]");
 		if (goTo.current) {
 			goTo.current = false;
-			go(requests.length > 0 ? "request" : "answer");
+			const to = go(requests.length > 0 ? "request" : "answer");
+			// Whoever goes by the keyboard has to see where they are. With the pointer, what they read further up keeps its place.
+			if (to && byKey.current && !inSight(to)) toTheEnd();
 		} else if (
 			// The person has stayed on the record: they go on with what comes.
 			(at === gave.current && at?.matches("[data-slot=answer-record]")) ||
@@ -2425,10 +2436,15 @@ export function AgentPanelStandIn({
 									mayHaveArrived={session.readBack.mayHaveArrived}
 									record={session.readBack.record}
 									sentSince={session.readBack.sentSince}
-									onPutBack={() => {
-										session.putReadBack();
-										field.current?.focus();
-									}}
+									onPutBack={
+										// They wait to be sent already.
+										held?.text.includes(session.readBack.words.text)
+											? undefined
+											: () => {
+													session.putReadBack();
+													field.current?.focus();
+												}
+									}
 									words={session.readBack.words.text}
 									attached={session.readBack.words.chips.map(nameOf)}
 								/>

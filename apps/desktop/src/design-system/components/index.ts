@@ -88,6 +88,7 @@ export {
 	unseenName,
 	unseenWord,
 } from "./marks";
+export type { MessageEdit } from "./messageEdit";
 export {
 	PeekCard,
 	PeekCardBody,
