@@ -154,7 +154,9 @@ async def test_a_stop_ends_the_turn_when_the_output_is_held_open(
         assert link is not None and link.server is not None
 
         await adapter.interrupt(info.session_id)
-        assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
+        ended = await stream.kind("turn.ended")
+        assert ended.data["status"] == "interrupted"
+        assert ended.data["forced_shutdown"] is False  # the ordinary way
         # the end came while the output was still held, not at the end of it
         assert not process_is_alive(server_pids(fake)[0])
         assert process_is_alive(holder)
@@ -163,6 +165,52 @@ async def test_a_stop_ends_the_turn_when_the_output_is_held_open(
         await adapter.close(info.session_id)
         assert not process_is_alive(holder)
     finally:
+        cleanup(fake)
+
+
+@pytest.mark.parametrize(
+    ("environment", "forced"),
+    [({}, False), (IGNORES, True)],
+    ids=["it leaves", "it has to be killed"],
+)
+@scenario
+async def test_a_stop_of_a_running_command_says_whether_the_kill_was_needed(
+    tmp_path: Path, environment: dict[str, str], forced: bool
+) -> None:
+    fake, adapter, info, stream = await opened(
+        tmp_path, environment=environment, exit_grace=1.0
+    )
+    try:
+        fake.play({"command": True, "seconds": 600})
+        await adapter.send(info.session_id, turn("run it"))
+        await stream.kind("command.started")
+        await wait_until(lambda: bool(fake.events("command")), what="the command")
+        await adapter.interrupt(info.session_id)
+        ended = await stream.kind("turn.ended")
+        assert ended.data["status"] == "interrupted"
+        assert ended.data["forced_shutdown"] is forced
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_turn_that_began_and_was_never_answered_for_is_ended_by_force(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(
+        tmp_path, environment={"FAKE_CODEX_NO_REPLY": "turn/start"}
+    )
+    try:
+        fake.next_turn_does_not_end()
+        answer_within(adapter, info.session_id, 1.0)
+        with pytest.raises(AdapterError, match="did not answer"):
+            await adapter.send(info.session_id, turn("think"))
+        ended = await stream.kind("turn.ended")
+        assert ended.data["status"] == "interrupted"
+        assert ended.data["forced_shutdown"] is True
+    finally:
+        await adapter.close(info.session_id)
         cleanup(fake)
 
 
@@ -191,6 +239,7 @@ async def test_a_stop_does_not_wait_for_the_reply_to_turn_interrupt(
         assert (
             ended.raw[0].get("method") == "turn/completed"
         )  # Codex ended it, unannounced
+        assert ended.data["forced_shutdown"] is False
         assert process_is_alive(server_pids(fake)[0])  # the app-server stays
     finally:
         await adapter.close(info.session_id)
@@ -215,6 +264,7 @@ async def test_a_turn_interrupt_that_nothing_answers_closes_the_app_server_after
         ended = await stream.kind("turn.ended")
         assert ended.data["status"] == "interrupted"
         assert ended.raw[0]["adapter"] == "codex"  # the adapter's own report
+        assert ended.data["forced_shutdown"] is True  # it did not react in time
         await wait_until(
             lambda: not process_is_alive(server_pids(fake)[0]), what="the exit"
         )
@@ -536,12 +586,50 @@ async def test_a_steer_nobody_answers_closes_the_process_and_the_next_message_st
         await wait_until(lambda: not process_is_alive(first), what="the process's end")
         # the turn it was steering is interrupted, and the next message does not try to
         # steer for another timeout: it starts a turn in a new process
-        assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
+        ended = await stream.kind("turn.ended")
+        assert ended.data["status"] == "interrupted"
+        assert ended.data["forced_shutdown"] is True
         fake.next_turn_says("fresh")
         await adapter.send(info.session_id, turn("third", "m3"))
-        await stream.whole_turn()
+        fresh = await stream.whole_turn()
+        # said of the process that was ended, not of the one that followed
+        assert fresh[-1].data["forced_shutdown"] is False
         assert len(fake.received("turn/steer")) == 1  # so no second wait for one
         assert len(server_pids(fake)) == 2
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_stop_that_failed_does_not_say_of_a_later_end_that_it_was_forced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, adapter, info, stream = await opened(
+        tmp_path, environment={"FAKE_CODEX_NEVER": "turn/steer"}
+    )
+    try:
+        fake.play({"command": True, "seconds": 4})
+        await adapter.send(info.session_id, turn("first", "m1"))
+        await stream.kind("command.started")
+        link = adapter._sessions[info.session_id]._link
+        assert link is not None and link.server is not None
+
+        async def fails(*args: Any, **kwargs: Any) -> Any:
+            raise OSError("cannot stop it")
+
+        monkeypatch.setattr(link.server.process, "stop", fails)
+        answer_within(adapter, info.session_id, 0.5)
+        with pytest.raises(AdapterError, match="did not answer"):
+            await adapter.send(info.session_id, turn("second", "m2"))
+        # the process lives on, and Codex ends the turn itself
+        ended = await stream.kind("turn.ended")
+        assert ended.raw[0].get("method") == "turn/completed"
+        assert ended.data["forced_shutdown"] is False
+        monkeypatch.undo()
+        fake.next_turn_says("next")
+        await adapter.send(info.session_id, turn("third", "m3"))
+        assert (await stream.whole_turn())[-1].data["forced_shutdown"] is False
     finally:
         await adapter.close(info.session_id)
         cleanup(fake)

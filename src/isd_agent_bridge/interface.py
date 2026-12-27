@@ -346,7 +346,7 @@ class ApprovalRequest(BridgeModel):
     turn_id: str | None
     item_id: str | None
     kind: ApprovalKind  # "workspace": from ADR 0003's authorize, answered by the workspace service
-    title: str
+    title: str  # whose the signs of a hidden part in it are is not known
     # command and cwd, paths and diff, tool and input, host, permissions asked
     detail: Json
     # only what this runtime accepts for this request, and "allow-session", which the
