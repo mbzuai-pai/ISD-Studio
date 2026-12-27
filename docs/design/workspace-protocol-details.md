@@ -160,8 +160,8 @@ The operations that only set the view answer with an `effect`, and none of them 
 | `workspace.dismiss` | one, a mark | `dismissed`, false to show the mark again | `set` |
 | `workspace.freeze` | one, the source | as `select` | `frozen` |
 
-- A selection holds at most 1,000 `items`, and its `shape` at most 5,000 entries of `coords` on at most 4 axes; `summary` is one line of at most 120 characters that can all be seen. The source and the resources of the items are looked for, what is inside them is not.
-- A mark lists items and has no shape. It is on the resource of its source: each session, and `local`, has at most one there. A mark that was replaced or dismissed still resolves.
+- A selection holds at most 1,000 `items`, and its `shape` at most 5,000 entries of `coords` on at most 4 axes; `summary` is one line of at most 120 characters that can all be seen. The source and the resources of the items are looked for, what is inside them is not, so a chain's name there has at most 64 characters.
+- A mark lists items and has no shape. It is on the resource of its source: each session, and `local`, has at most one there. The standing marks of one of them hold at most 1,000 `items` in all. A mark that was replaced or dismissed still resolves.
 - A copy of a project folder keeps the tabs, the selection and the marks, under its own UUID. It has none of the original's sessions, so those have ended there: Follow is off in it, and a command that waited for the person is rejected as `expired`.
 - A region, a row or another part of a resource has no tab of its own: `open` and `focus` open the resource's tab at that part, and `close` closes the tab.
 - A `focus` that is shown opens the person's tab and sets `focus`; `focus_by` is the session that it was shown for, and null where the person set it. The person's `close` of that tab clears both.

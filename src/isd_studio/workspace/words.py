@@ -479,6 +479,9 @@ SENTENCES: Final[dict[str, str]] = {
         "A selection holds at most {items} items and {ranges} ranges. "
         "Nothing was changed."
     ),
+    "chain_too_long": (
+        "A chain's name has at most {cap} characters. Nothing was changed."
+    ),
     "summary_unfit": (
         "A summary is one line of at most {cap} characters that can all be seen. "
         "Nothing was changed."

@@ -30,13 +30,22 @@ from isd_workspace_protocol.commands import Target
 from isd_workspace_protocol.refs import ParsedRef, ResourceRef, parse_ref
 from isd_workspace_protocol.state import Actor, ShapeType
 
-__all__ = ["ITEMS_CAP", "RANGES_CAP", "SUMMARY_CAP", "pointing_operations"]
+__all__ = [
+    "CHAIN_CAP",
+    "ITEMS_CAP",
+    "RANGES_CAP",
+    "SUMMARY_CAP",
+    "pointing_operations",
+]
 
 ITEMS_CAP: Final = 1000
 """How many items one selection or mark holds, and all the standing marks of one sender."""
 RANGES_CAP: Final = 5000
 """How many entries the ``coords`` of one shape have: about what 1,000 items cost to send."""
 SUMMARY_CAP: Final = 120
+CHAIN_CAP: Final = 64
+"""How long a chain's name in an item is. What is inside a resource is not looked up, and a
+chain's name is the one thing there that a reference's form does not bound."""
 
 # The largest number that the window counts exactly.
 _MOST: Final = 2**53
@@ -235,8 +244,15 @@ def _checked(
         and summary.isprintable()  # one line, and nothing that hides or reorders it
     ):
         raise Refused("invalid", say("summary_unfit", cap=SUMMARY_CAP))
+    parsed = [parse_ref(item.uri) for item in args.items]
+    if any(
+        part.kind == "residue" and len(part.id.rpartition(":")[0]) > CHAIN_CAP
+        for ref in parsed
+        for part in ref.path
+    ):
+        raise Refused("invalid", say("chain_too_long", cap=CHAIN_CAP))
     # One of another project is refused with what is not there.
-    named = [resource_of(parse_ref(item.uri)) for item in args.items]
+    named = [resource_of(ref) for ref in parsed]
     resources = {str(resource): resource for resource in named}
     source, *_ = found(project, (target, *resources.values()), actor)
     return source, [{"uri": item.uri} for item in args.items]

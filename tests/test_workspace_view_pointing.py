@@ -27,7 +27,12 @@ from isd_studio.reads_api import reads_router
 from isd_studio.workspace.commands import Commands, Reply
 from isd_studio.workspace.gate import policy_gate
 from isd_studio.workspace.ids import new_ulid
-from isd_studio.workspace.pointing import ITEMS_CAP, RANGES_CAP, SUMMARY_CAP
+from isd_studio.workspace.pointing import (
+    CHAIN_CAP,
+    ITEMS_CAP,
+    RANGES_CAP,
+    SUMMARY_CAP,
+)
 from isd_studio.workspace.projects import Projects
 from isd_studio.workspace.view import view_operations
 from isd_studio.workspace.visibility import visible, workspace_state
@@ -614,3 +619,17 @@ def test_no_view_operation_takes_a_mark_or_a_selection(lab: Lab) -> None:
             lab.send(PERSON, "workspace.select", lab.uri("d"), args=items),
         ):
             assert refused(reply)[0] == "not_found"
+
+
+@pytest.mark.parametrize("actor", [PERSON, ONE])
+def test_the_name_of_a_chain_in_an_item_is_short(lab: Lab, actor: Actor) -> None:
+    """Every reader is sent the items, and nothing looks a chain up."""
+
+    def of_chain(length: int) -> str:
+        uri = f"isd://{lab.project.uuid}/artifact/1/residue/{'A' * length}:1-2"
+        args = {"items": [{"uri": uri}], "summary": "s"}
+        return refused(lab.send(actor, "workspace.select", lab.uri("d"), args=args))[0]
+
+    assert of_chain(CHAIN_CAP + 1) == "invalid"
+    assert of_chain(CHAIN_CAP) == "not_found"  # there is no such artifact here
+    assert state(lab).marks == [] and state(lab).selection is None
