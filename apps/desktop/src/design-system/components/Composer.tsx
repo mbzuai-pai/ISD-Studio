@@ -12,11 +12,14 @@ import {
 	TriangleAlert,
 } from "lucide-react";
 import {
+	type ChangeEvent,
+	createContext,
 	type KeyboardEvent,
 	type MouseEvent,
 	type ReactNode,
 	type Ref,
 	type RefObject,
+	useContext,
 	useEffect,
 	useId,
 	useLayoutEffect,
@@ -35,6 +38,7 @@ import { cn } from "@/lib/utils";
 import { formatShortcut, REQUEST_KEY } from "../shortcuts";
 import type { BeyondLimits } from "./limitsInForce";
 import { DropdownMenu, type MenuEntry, platformKeys } from "./Menu";
+import { kindOfEdit, type MessageEdit } from "./messageEdit";
 import { type PermissionListProps, PermissionPopover } from "./Permissions";
 
 /** A press on Send or Stop leaves the caret in the field: the person goes on writing. */
@@ -209,13 +213,17 @@ function StopButton({
 
 export type MessageFieldProps = {
 	value: string;
-	onChange: (value: string) => void;
+	/** Without an edit it is not to be told from the browser: a word that its spelling check put right. */
+	onChange: (value: string, edit?: MessageEdit) => void;
 	/** The field's name for assistive technology: "Message to Agent 1". */
 	label: string;
 	/** What the field says while it is empty: "Ask about your data… (@ to refer)", "Sent when the agent is done". */
 	placeholder: string;
 	ref?: Ref<HTMLTextAreaElement>;
 };
+
+/** Where the lines of the composer stand that are about the message: whoever comes to the field hears them there. */
+const SaidOfIt = createContext<string | undefined>(undefined);
 
 /**
  * The plain message field: two lines, and more as the person writes, up to eight or to what the panel has room for
@@ -228,12 +236,37 @@ export function MessageField({
 	placeholder,
 	ref,
 }: MessageFieldProps) {
+	const frame = useRef<HTMLDivElement>(null);
+	const start = useRef<number | null>(null);
+	useEffect(() => {
+		// React's own event of this name does not come for what is deleted.
+		const before = ({ target }: Event) => {
+			if (target instanceof HTMLTextAreaElement)
+				start.current = target.selectionStart;
+		};
+		const el = frame.current;
+		el?.addEventListener("beforeinput", before);
+		return () => el?.removeEventListener("beforeinput", before);
+	}, []);
+	const editOf = (event: ChangeEvent<HTMLTextAreaElement>) => {
+		const { inputType } = event.nativeEvent as InputEvent;
+		const to = event.target.selectionEnd;
+		const began = start.current;
+		start.current = null;
+		const by = kindOfEdit(inputType);
+		// What is dropped comes where the pointer is, and not at the selection.
+		const from = inputType === "insertFromDrop" ? to : (began ?? to);
+		return by && { by, from, to };
+	};
 	const text =
 		"col-start-1 row-start-1 min-w-0 whitespace-pre-wrap break-words px-4 pt-3 pb-1 text-base/[21px] low:px-2.5 low:py-1.5";
 	const lines =
 		"max-h-[calc(var(--field-lines,8)*21px+16px)] low:max-h-[calc(min(3,var(--field-lines,3))*21px+12px)]";
 	return (
-		<div className={cn("grid min-h-[58px] overflow-hidden low:min-h-8", lines)}>
+		<div
+			ref={frame}
+			className={cn("grid min-h-[58px] overflow-hidden low:min-h-8", lines)}
+		>
 			<div aria-hidden className={cn(text, lines, "invisible overflow-hidden")}>
 				{/* The last line has its height before anything is written on it. */}
 				{`${value}​`}
@@ -244,8 +277,9 @@ export function MessageField({
 				data-slot="message-field"
 				rows={1}
 				value={value}
-				onChange={(event) => onChange(event.target.value)}
+				onChange={(event) => onChange(event.target.value, editOf(event))}
 				aria-label={label}
+				aria-describedby={useContext(SaidOfIt)}
 				placeholder={placeholder}
 				className={cn(
 					text,
@@ -277,10 +311,11 @@ export type ComposerLine = {
 	action?: { label: string; onSelect: () => void };
 };
 
-function Lines({ lines }: { lines?: readonly ComposerLine[] }) {
+function Lines({ id, lines }: { id: string; lines?: readonly ComposerLine[] }) {
 	if (!lines?.length) return null;
 	return (
 		<ul
+			id={id}
 			data-slot="composer-lines"
 			className="grid gap-1 px-4 pt-1 text-sm text-quiet low:order-last low:basis-full low:px-2.5"
 		>
@@ -416,6 +451,7 @@ export function Composer({
 	...sending
 }: ComposerProps) {
 	const reasonId = useId();
+	const linesId = useId();
 	const card = useRef<HTMLDivElement>(null);
 	const { send, told, onKeyDown } = useSending(sending);
 	const { beyond } = preset;
@@ -511,9 +547,11 @@ export function Composer({
 				onKeyDown={onKeyDown}
 				className="min-w-0 low:mt-1.5 low:ml-1.5 low:flex-1"
 			>
-				{children}
+				<SaidOfIt value={lines?.length ? linesId : undefined}>
+					{children}
+				</SaidOfIt>
 			</div>
-			<Lines lines={lines} />
+			<Lines id={linesId} lines={lines} />
 			<p
 				role="status"
 				className={cn(
@@ -752,6 +790,7 @@ export function ComposerStrip({
 	...sending
 }: ComposerStripProps) {
 	const reasonId = useId();
+	const linesId = useId();
 	const { send, told, onKeyDown } = useSending(sending);
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
@@ -805,7 +844,9 @@ export function ComposerStrip({
 				)}
 				{/* biome-ignore lint/a11y/noStaticElementInteractions: the keys are the field's, which is inside */}
 				<div onKeyDown={onKeyDown} className="min-w-0 flex-1">
-					{children}
+					<SaidOfIt value={lines?.length ? linesId : undefined}>
+						{children}
+					</SaidOfIt>
 				</div>
 				<StopButton onStop={onStop} stopping={stopping} className="ml-0.5" />
 				<SendButton
@@ -816,7 +857,7 @@ export function ComposerStrip({
 					className="ml-0.5"
 				/>
 			</div>
-			<Lines lines={lines} />
+			<Lines id={linesId} lines={lines} />
 			<p role="status" className="px-4 text-sm text-quiet empty:sr-only">
 				{told}
 			</p>
