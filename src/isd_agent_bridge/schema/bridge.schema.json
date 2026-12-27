@@ -1392,7 +1392,7 @@
     },
     "InputWithdrawnData": {
       "additionalProperties": false,
-      "description": "A message that is not known to be sent: it goes back to the composer. A held one\n(ADR 0007), or one sent straight away whose arrival is not known.",
+      "description": "A message that is not known to be sent: it goes back to the composer. A held one\n(ADR 0007), or one sent straight away whose arrival is not known (ADR 0018).",
       "properties": {
         "added": {
           "items": {

@@ -1297,7 +1297,7 @@ def _close_left_open(s: _Session) -> None:
         for name in ("added", "digests"):
             if name in waiting.data:
                 data[name] = waiting.data[name]
-        if message_id in freed:  # it may have been on its way to the runtime
+        if message_id in freed:  # it may have been on its way (ADR 0018)
             data["may_have_arrived"] = True
         if s.log.altered:  # the words may not be the person's
             data["record"] = "altered"
@@ -1308,7 +1308,7 @@ def _close_left_open(s: _Session) -> None:
 
 def _recall_messages(s: _Session) -> None:
     """What the session's log says went out, or may have: none of those IDs is sent
-    again. The log is a file, so what it holds is taken as it is found."""
+    again (ADR 0018). The log is a file, so what it holds is taken as it is found."""
     for event in s.log.after(0):
         data = event.data
         if event.kind == "input.sent":
@@ -1627,8 +1627,8 @@ class Core:
 
         A Stop that is pressed while the message is on its way stops its turn too.
 
-        An ID is not taken twice. Asked again, a message that went out answers its
-        turn, a held one answers None, and one that may have arrived raises
+        An ID is not taken twice (ADR 0018). Asked again, a message that went out
+        answers its turn, a held one answers None, and one that may have arrived raises
         ``DeliveryUnknownError`` again; nothing is sent. Another message under such an
         ID raises ``MessageIdReusedError``.
         """

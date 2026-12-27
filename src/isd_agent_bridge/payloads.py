@@ -125,7 +125,7 @@ class InputHeldData(BridgeModel):
 
 class InputWithdrawnData(BridgeModel):
     """A message that is not known to be sent: it goes back to the composer. A held one
-    (ADR 0007), or one sent straight away whose arrival is not known."""
+    (ADR 0007), or one sent straight away whose arrival is not known (ADR 0018)."""
 
     message_id: str
     reason: Literal[
