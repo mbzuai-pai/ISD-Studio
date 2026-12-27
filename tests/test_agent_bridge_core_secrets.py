@@ -300,4 +300,5 @@ def test_a_secret_of_several_lines_is_found_among_the_lines_of_a_difference(
     marked = "".join(mark + line for line in key.splitlines(keepends=True))
     redact = Redactor([key])
     assert redact(marked) == mark + REMOVED + "\n"
+    assert redact(json.dumps(marked)) == json.dumps(mark + REMOVED + "\n")
     assert redact(key) == REMOVED
