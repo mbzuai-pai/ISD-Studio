@@ -91,7 +91,7 @@ def pointing_operations() -> Mapping[str, ViewOperation]:
         source, items = _checked(project, target, args, actor)
         standing = change.get("marks") or []
         sender = _sender(actor.model_dump(exclude_none=True))
-        resource = str(resource_of(target))
+        resource = _within(target)
         theirs = [m for m in standing if _sender(m["actor"]) == sender]
         old = [m for m in theirs if _marked(m) == resource]
         held = sum(len(m["items"]) for m in theirs if m not in old)
@@ -236,6 +236,13 @@ def _sender(actor: Mapping[str, Any]) -> str:
     return f"{actor.get('kind')}:{actor.get('session') or ''}"
 
 
+def _within(ref: ParsedRef) -> str:
+    """The resource of ``ref`` as its path in the project, which a copy of the folder
+    keeps."""
+    resource = resource_of(ref)
+    return str(resource).removeprefix(f"isd://{resource.project}").removeprefix("/")
+
+
 def _marked(mark: Mapping[str, Any]) -> str:
     """The resource that a mark is on."""
-    return str(resource_of(parse_ref(mark["source"]["uri"])))
+    return _within(parse_ref(mark["source"]["uri"]))

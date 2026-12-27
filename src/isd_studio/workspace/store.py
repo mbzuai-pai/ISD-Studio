@@ -415,25 +415,27 @@ moves the resource's version on. Who set a label is who made that revision: ``ma
 
 _SCHEMA_5 = """
 CREATE TABLE marks (
-    id TEXT PRIMARY KEY,
+    number INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
     resource TEXT NOT NULL,
     sender TEXT NOT NULL,
     mark TEXT NOT NULL,
     dismissed INTEGER NOT NULL DEFAULT 0,
     replaced INTEGER NOT NULL DEFAULT 0
-) WITHOUT ROWID;
+);
 CREATE INDEX marks_of_a_resource ON marks (resource);
 CREATE TABLE selections (
-    id TEXT PRIMARY KEY,
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
     selection TEXT NOT NULL,
     time TEXT NOT NULL
-) WITHOUT ROWID;
+);
 """
 """Schema 5: every mark, and every selection that was frozen (ADR 0003, section 5). Those
 that stand are also in the state, under ``marks``.
 
-``mark`` is the ``Mark`` as JSON, ``resource`` its source without the pin and the part,
-and ``sender`` whose it is. A mark that was ``dismissed`` or ``replaced`` has left the
+``mark`` is the ``Mark`` as JSON, ``resource`` its source's resource as in ``made``, and
+``sender`` whose it is. ``number`` is the order they were made in. A mark that was ``dismissed`` or ``replaced`` has left the
 state and still resolves. ``selection`` is a ``WorkspaceSelection`` as JSON."""
 
 MIGRATIONS: tuple[Migration, ...] = (
@@ -2173,14 +2175,17 @@ class ProjectStore:
         self._tell_listeners()
 
     def readdress(self, project: str) -> None:
-        """Give the references in the state the UUID that a copy of the folder is getting:
-        what they name came with the folder, so the tabs of a copy are the copy's."""
+        """Give the references in the state, the marks and the frozen selections the UUID
+        that a copy of the folder is getting: what they name came with the folder, so the
+        tabs of a copy are the copy's."""
         with self._writing() as db:
-            for row in db.execute("SELECT key, value FROM state").fetchall():
-                db.execute(
-                    "UPDATE state SET value = ? WHERE key = ?",
-                    (_in_project(row["value"], project), row["key"]),
-                )
+            for table, key, column in _WITH_REFERENCES:
+                rows = db.execute(f"SELECT {key}, {column} FROM {table}").fetchall()
+                for row in rows:
+                    db.execute(
+                        f"UPDATE {table} SET {column} = ? WHERE {key} = ?",
+                        (_in_project(row[column], project), row[key]),
+                    )
         self._tell_listeners()
 
     # Closing -------------------------------------------------------------------------
@@ -2454,6 +2459,12 @@ def _is_waiting(db: sqlite3.Connection, command_id: str, digest: str) -> bool:
     return True
 
 
+# Where JSON that holds references is kept: the table, its key and the column.
+_WITH_REFERENCES: Final = (
+    ("state", "key", "value"),
+    ("marks", "id", "mark"),
+    ("selections", "id", "selection"),
+)
 # The UUID of the project that a reference is in.
 _PROJECT_OF: Final = re.compile(r"(?<=^isd://)[0-9a-f-]{36}(?=$|[/?])")
 

@@ -2,6 +2,7 @@
 section 5; ADR 0012, points 6 and 7)."""
 
 import json
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -323,6 +324,30 @@ def test_the_standing_marks_of_one_sender_are_bounded(lab: Lab) -> None:
     done(select(lab, ONE, *["r1"] * (ITEMS_CAP - 1)))
     done(select(lab, ONE, "r1"))
     done(point(lab, ONE, "select", "r3", items=["r3"], summary="fits now"))
+
+
+def test_a_copy_of_the_folder_takes_its_marks_and_selections_along(
+    projects: Projects, lab: Lab, tmp_path: Path
+) -> None:
+    done(select(lab, PERSON, "r1"))
+    mark = made(select(lab, ONE, "r2"))
+    done(point(lab, PERSON, "freeze", items=["r3"], summary="kept"))
+    original = lab.project
+    projects.close()
+    shutil.copytree(original.folder, tmp_path / "a copy")
+    lab.project = projects.open(tmp_path / "a copy")
+    ((frozen,),) = rows(lab, "SELECT selection FROM selections")
+    ((stored,),) = rows(lab, "SELECT mark FROM marks")
+    for text in (frozen, stored, json.dumps(lab.project.store.snapshot().state)):
+        assert lab.project.uuid in text and original.uuid not in text
+    done(select(lab, ONE, "r4"))  # on the same resource, so in place of the mark
+    assert marked(lab) == [("s1", ["r4"])]
+    done(
+        dismiss(
+            lab, PERSON, mark.replace(original.uuid, lab.project.uuid), dismissed=False
+        )
+    )
+    assert marked(lab) == [("s1", ["r2"])]
 
 
 # Dismissing -------------------------------------------------------------------------
