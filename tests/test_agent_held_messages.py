@@ -669,8 +669,11 @@ def test_one_that_may_have_arrived_is_not_sent_a_second_time(
 
         monkeypatch.setattr(fake, "send", fails)
         unsure = str(error) != "refused"
-        with pytest.raises(type(error)):
+        # what the adapter does not say is said for it, so that whoever asked need not
+        # guess whether the message went out
+        with pytest.raises(DeliveryUnknownError if unsure else AdapterError) as raised:
             await core.send(info.session_id, message("go"))
+        assert raised.value is error or raised.value.__cause__ is error
         with pytest.raises(DeliveryUnknownError if unsure else AdapterError):
             await core.send(info.session_id, message("go"))
         await settle()

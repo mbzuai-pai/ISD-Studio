@@ -39,6 +39,46 @@
       "title": "Actor",
       "type": "object"
     },
+    "AgentError": {
+      "additionalProperties": false,
+      "description": "Why an ``/agent/*`` route did not do what it was asked.",
+      "properties": {
+        "code": {
+          "enum": [
+            "denied",
+            "unknown_session",
+            "unknown_approval",
+            "session_closed",
+            "message_id_reused",
+            "delivery_unknown",
+            "approval_refused",
+            "not_held",
+            "refused"
+          ],
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestRecord"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "detail",
+        "code"
+      ],
+      "title": "AgentError",
+      "type": "object"
+    },
     "ApprovalAnsweredData": {
       "additionalProperties": false,
       "description": "An answer as it was given, written before whoever asked gets it: the record of\nwhat was allowed. It does not say that they have it; ``approval.resolved`` does.",
@@ -924,6 +964,70 @@
       "title": "CommandStartedData",
       "type": "object"
     },
+    "ConfigureSession": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "network": {
+          "anyOf": [
+            {
+              "enum": [
+                "off",
+                "allowlist",
+                "on"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "enum": [
+                "read-only",
+                "ask",
+                "project",
+                "full"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ConfigureSession",
+      "type": "object"
+    },
     "CoveredCommand": {
       "additionalProperties": false,
       "description": "This command line, in this folder, asked about in this way, and no other.",
@@ -1281,6 +1385,21 @@
       "title": "FileChangedData",
       "type": "object"
     },
+    "ForkSession": {
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "title": "ForkSession",
+      "type": "object"
+    },
     "InputHeldData": {
       "additionalProperties": false,
       "description": "A message that waits for a turn to end, whole: what was added to it is in its\ntext and attachments, and it keeps the first message's ID.",
@@ -1469,6 +1588,108 @@
         "text"
       ],
       "title": "InputWithdrawnData",
+      "type": "object"
+    },
+    "ListedSession": {
+      "additionalProperties": false,
+      "description": "One session as the list shows it: what it was, as it was last applied.",
+      "properties": {
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "grants": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mcp_servers": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "native_id": {
+          "type": "string"
+        },
+        "policy": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "runtime_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session_approvals": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "use_runtime_config": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session_id",
+        "native_id",
+        "run_id",
+        "provider",
+        "created_at",
+        "updated_at",
+        "state",
+        "policy"
+      ],
+      "title": "ListedSession",
       "type": "object"
     },
     "McpElicitationDetail": {
@@ -1676,6 +1897,52 @@
         "text"
       ],
       "title": "MessageDeltaData",
+      "type": "object"
+    },
+    "MessageRequest": {
+      "additionalProperties": false,
+      "description": "A message to send. ``message_id`` is taken once (ADR 0018): a request that got no\nanswer is safely made again as it was.",
+      "properties": {
+        "after_turn": {
+          "default": false,
+          "type": "boolean"
+        },
+        "attachments": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "reference": "#/$defs/ReferenceAttachment",
+                "workspace-view": "#/$defs/WorkspaceViewAttachment"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ReferenceAttachment"
+              },
+              {
+                "$ref": "#/$defs/WorkspaceViewAttachment"
+              }
+            ]
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "message_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 200000,
+          "type": "string"
+        }
+      },
+      "required": [
+        "message_id",
+        "text"
+      ],
+      "title": "MessageRequest",
       "type": "object"
     },
     "ModelOption": {
@@ -2367,6 +2634,85 @@
       "title": "ReferenceAttachment",
       "type": "object"
     },
+    "ReplyRequest": {
+      "additionalProperties": false,
+      "description": "``ApprovalReply`` without the request's ID, which the path names.",
+      "properties": {
+        "answers": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "granted": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "message": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "option": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "enum": [
+                "turn",
+                "session"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "updated_input": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "option"
+      ],
+      "title": "ReplyRequest",
+      "type": "object"
+    },
     "RequestRecord": {
       "additionalProperties": false,
       "description": "A request and where it stands: what an answer to it gets back.",
@@ -2459,6 +2805,21 @@
       "title": "ResourceRef",
       "type": "object"
     },
+    "ResumeSession": {
+      "additionalProperties": false,
+      "properties": {
+        "request_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "title": "ResumeSession",
+      "type": "object"
+    },
     "RuntimeStatus": {
       "additionalProperties": false,
       "properties": {
@@ -2508,6 +2869,26 @@
         "problems"
       ],
       "title": "RuntimeStatus",
+      "type": "object"
+    },
+    "Sent": {
+      "additionalProperties": false,
+      "properties": {
+        "turn_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "turn_id"
+      ],
+      "title": "Sent",
       "type": "object"
     },
     "SessionApproval": {
@@ -2813,6 +3194,134 @@
         "state"
       ],
       "title": "SessionStateData",
+      "type": "object"
+    },
+    "SessionView": {
+      "additionalProperties": false,
+      "description": "A session and what its runtime can do, which the composer asks before typing.",
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/Capabilities"
+        },
+        "info": {
+          "$ref": "#/$defs/SessionInfo"
+        }
+      },
+      "required": [
+        "info",
+        "capabilities"
+      ],
+      "title": "SessionView",
+      "type": "object"
+    },
+    "StartSession": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "network": {
+          "anyOf": [
+            {
+              "enum": [
+                "off",
+                "allowlist",
+                "on"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "preset": {
+          "anyOf": [
+            {
+              "enum": [
+                "read-only",
+                "ask",
+                "project",
+                "full"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "provider": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "request_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "provider"
+      ],
+      "title": "StartSession",
+      "type": "object"
+    },
+    "StreamEnd": {
+      "additionalProperties": false,
+      "description": "The data of the stream's ``end``: nothing more comes of this session, so the\nclient does not connect again.",
+      "properties": {
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "title": "StreamEnd",
+      "type": "object"
+    },
+    "StreamReset": {
+      "additionalProperties": false,
+      "description": "The data of the stream's ``reset``: the client has a number that the session\nnever gave. It drops what it has and reads from 0.",
+      "properties": {
+        "after": {
+          "type": "integer"
+        },
+        "last": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "after",
+        "last"
+      ],
+      "title": "StreamReset",
       "type": "object"
     },
     "TokenCounts": {

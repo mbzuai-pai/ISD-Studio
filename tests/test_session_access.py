@@ -41,7 +41,7 @@ from test_workspace_changes_api import (
 )
 from test_workspace_commands_api import body, make, no_hazard
 
-from isd_studio import caller, runtime, service_secret, workspace
+from isd_studio import agent_api, caller, runtime, service_secret, workspace
 from isd_studio.changes_api import changes_router
 from isd_studio.commands_api import Caller, command_router
 from isd_studio.policy import v1
@@ -455,6 +455,7 @@ def version_2_routers() -> list[APIRouter]:
         changes_router(nothing, lambda: nothing),
         reads_router(nothing, lambda: nothing),
         caller.session_router(),
+        agent_api.agent_router(nothing, nothing),
     ]
 
 
@@ -474,6 +475,24 @@ def test_every_route_of_a_project_is_listed_for_tokens_in_one_place() -> None:
 # ``caller.TOKEN_ROUTES``: whoever adds it has to say which.
 CLOSED = frozenset(
     {
+        ("GET", "/agent/projects/{project}/sessions"),
+        ("POST", "/agent/projects/{project}/sessions"),
+        ("POST", "/agent/projects/{project}/sessions/{session_id}/resume"),
+        ("POST", "/agent/projects/{project}/sessions/{session_id}/open"),
+        ("GET", "/agent/sessions/{session_id}"),
+        ("GET", "/agent/sessions/{session_id}/events"),
+        ("GET", "/agent/sessions/{session_id}/session-approvals"),
+        ("POST", "/agent/sessions/{session_id}/messages"),
+        ("DELETE", "/agent/sessions/{session_id}/held/{message_id}"),
+        ("POST", "/agent/sessions/{session_id}/interrupt"),
+        ("POST", "/agent/sessions/{session_id}/approvals/{approval_id}"),
+        (
+            "DELETE",
+            "/agent/sessions/{session_id}/session-approvals/{session_approval_id}",
+        ),
+        ("POST", "/agent/sessions/{session_id}/configure"),
+        ("POST", "/agent/sessions/{session_id}/fork"),
+        ("POST", "/agent/sessions/{session_id}/close"),
         ("GET", "/atlas"),
         ("GET", "/atlas/features"),
         ("POST", "/bench/metrics"),

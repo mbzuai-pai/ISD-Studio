@@ -19,6 +19,7 @@ from isd_agent_bridge import (
     BridgeEvent,
     ConversationGoneError,
     McpServer,
+    SessionClosedError,
     SessionInfo,
     SessionSecrets,
     SessionSpec,
@@ -644,3 +645,33 @@ async def test_a_list_that_cannot_be_written_is_told_once_and_the_session_goes_o
     codes = [e.data["code"] for e in of(events, "notice")]
     assert codes.count("index-failed") == 1
     lab.projects.close()
+
+
+@scenario
+async def test_a_stored_session_is_read_without_saying_that_it_is_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = Lab(tmp_path)
+    first = Service(lab, FakeAdapter())
+    await first.start()
+    await first.core.close("agent-1")
+    row = (await first.row()).model_copy(update={"state": "failed"})
+
+    again = Service(lab, FakeAdapter())  # as after a restart
+    info = await again.core.open_record(row, given_to(lab), gone=False)
+    assert (info.state, info.resumable) == ("failed", True)
+    assert not [e for e in again.core._sessions["agent-1"].log.after(0) if _lost(e)]
+    assert again.fake.started == []  # no runtime
+    with pytest.raises(SessionClosedError):
+        await again.core.send("agent-1", message("go"))
+
+    # where the conversation is gone, that is said, and stays said when it is read
+    info = await again.core.open_record(row, given_to(lab))
+    assert (info.state, info.resumable) == ("closed", False)
+    assert [e for e in again.core._sessions["agent-1"].log.after(0) if _lost(e)]
+    info = await again.core.open_record(row, given_to(lab), gone=False)
+    assert info.resumable is False
+
+
+def _lost(event: BridgeEvent) -> bool:
+    return event.kind == "notice" and event.data.get("code") == "conversation-gone"
