@@ -346,6 +346,8 @@ SENTENCES: Final[dict[str, str]] = {
     "denied_settings_unreadable": "Studio cannot read this project's permission settings, "
     "so no agent session may do anything in it. Nothing was changed. Ask the person to "
     "look at the project's permission settings in Studio.",
+    "policy_unavailable": "Studio cannot check just now whether this is allowed, so nothing "
+    "was changed. Try again in a moment.",
     # A project's permission settings, which are kept in Studio's data folder
     "settings_damaged": "Studio cannot read the permission settings of '{name}', because "
     "the file {path} is damaged. No agent session can do anything in this project until "
@@ -454,6 +456,9 @@ SENTENCES: Final[dict[str, str]] = {
     "label_removal": "Remove the label '{was}' from {thing}.",
     "project_unknown": "Studio has no such project in its list. Nothing was changed.",
     "command_unknown": "This project has no command with that ID.",
+    "project_not_copied": "'{name}' is a project of version 1.0 that Studio has not copied "
+    "into a folder yet. It is copied when version 1.0's pages or a command first use it, and "
+    "cannot be read here until then. Nothing was changed.",
     "reference_unreadable": "Studio cannot read that as a reference, which starts with isd: "
     "and is spelled like a web address, or as a mention, which starts with @. Nothing was "
     "changed.",
