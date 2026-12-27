@@ -33,6 +33,9 @@ export const maybeSent = (why: "service" | "runtime" | "unknown") =>
 /** Of such a message, once it is known that it has gone. The words in the box may be others by then. */
 export const ALREADY_SENT =
 	"The agent has this message already, as you sent it. If you send it again, the agent may do the work twice.";
+/** Of such a message, where Studio has it and waits with it. */
+export const HELD_ALREADY =
+	"Studio holds this message already, as you sent it. If you send it again, the agent gets it twice.";
 /** Of words from a record that Studio could not compare with anything. */
 export const UNCHECKED =
 	"Studio cannot tell whether these are exactly the words you wrote. Read them before you send them.";
@@ -88,9 +91,16 @@ export function endedAs(turn: Turn) {
 		return undefined;
 	const { turn: how } = ENDED[turn.state];
 	const because = becauseOf(turn);
-	return because
-		? `${how}${turn.state === "stopped" ? ". " : ": "}${because}`
-		: how;
+	const lost = turn.parts
+		.flatMap((part) => (part.kind === "group" ? part.rows : []))
+		.filter(({ ran, state }) => ran && state === "lost").length;
+	return [
+		because ? `${how}${turn.state === "stopped" ? ". " : ": "}${because}` : how,
+		lost > 0 &&
+			`${lost === 1 ? "1 command" : `${lost} commands`} may still be running`,
+	]
+		.filter(Boolean)
+		.join(". ");
 }
 
 /** What is chosen for the turn after this one, in the composer and to assistive technology. Nothing where nothing is. */

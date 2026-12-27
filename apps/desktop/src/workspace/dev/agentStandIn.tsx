@@ -864,7 +864,6 @@ export function useAgentStandIn({
 	const seq = useRef(0);
 	const timers = useRef<number[]>([]);
 	/** Where focus goes after what the person just did is drawn: the next request, or the line that records the answer. */
-	const goTo = useRef(false);
 	/** What the person said no to last: an agent that asks for it again, in this turn or in a later one, asks with that in sight. */
 	const refused = useRef(new Map<string, string>());
 
@@ -1196,9 +1195,6 @@ export function useAgentStandIn({
 		reasonComesBack ? undefined : reasonFor(request);
 	/** The records of the requests that the end of the turn refuses, and what was written for them, in the message field. */
 	const refuse = (said: string, answered?: Request) => {
-		// The card goes, and whoever was in it goes on with what became of it.
-		if (document.activeElement?.closest("[data-slot=request-card]"))
-			goTo.current = true;
 		const records = requests
 			.filter((request) => request !== answered)
 			.map(
@@ -1379,7 +1375,6 @@ export function useAgentStandIn({
 			approval: what === "session" ? (approval ?? there)?.id : undefined,
 		};
 		if (!denied) unrecorded.current = false;
-		goTo.current = true;
 		if (approval) {
 			now.current.approvals = [...now.current.approvals, approval];
 			setApprovals(now.current.approvals);
@@ -1488,8 +1483,6 @@ export function useAgentStandIn({
 	const withdrawFirst = () => {
 		const [gone, ...left] = requests;
 		if (left.length === 0) return;
-		goTo.current =
-			document.activeElement?.closest("[data-slot=request-card]") != null;
 		change(
 			(t) => ({
 				...t,
@@ -1815,7 +1808,6 @@ export function useAgentStandIn({
 		select,
 		added: added > 0,
 		first: turns.length === 0,
-		goTo,
 		// What is held goes only after a turn that completes, and this one will not.
 		unavailable:
 			draft.trim() === ""

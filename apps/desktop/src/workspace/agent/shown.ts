@@ -155,7 +155,14 @@ export const approvedIn = (
 	listed: ReadonlySet<string>,
 ): Approval[] =>
 	place.approvals.flatMap((one) => {
-		if (!listed.has(one.session_approval_id)) return [];
+		// What ended it is told, and the list may not have been read again since.
+		const ended = session.ended[one.session_approval_id];
+		if (
+			!listed.has(one.session_approval_id) ||
+			ended?.code === "approval-revoked"
+		)
+			return [];
+		const by = one.suspended_by ?? (ended && session.applied.preset);
 		const from = session.requests.find(
 			({ asked }) => asked.approval_id === one.from_approval,
 		);
@@ -163,7 +170,7 @@ export const approvedIn = (
 			{
 				id: one.session_approval_id,
 				when: clock(one.given_at),
-				since: LIMITS.find(({ id }) => id === one.suspended_by)?.id,
+				since: LIMITS.find(({ id }) => id === by)?.id,
 				...(from
 					? recordOf(from, session, place)
 					: { command: "What this session's record no longer tells" }),

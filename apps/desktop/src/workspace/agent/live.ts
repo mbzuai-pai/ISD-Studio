@@ -45,9 +45,24 @@ export type Live = {
 const TOGETHER = 40;
 /** So long after the last event of the past, all of it has been told, in ms: nothing in the stream says so. */
 const QUIET = 250;
+/** So long until the service is asked again whether it is there, in ms: soon where one answer was lost, and then now and again. */
+const ASK_SOON = 700;
+const ASK_AGAIN = 5000;
+/** So long an event may take that belongs to an answer which is here, in ms. */
+export const TOLD_WITHIN = 1500;
 /** The service has started again since, and has the session only in its list. */
 export const isUnknown = (failure: AgentFailure | undefined) =>
 	failure?.code === "unknown_session";
+
+/** Whether the next turn gets this, as far as the session has told it. */
+export const getsNext = (
+	{ chosen, applied }: Followed,
+	what: ConfigureSession,
+) =>
+	(Object.keys(what) as (keyof ConfigureSession)[]).every(
+		(name) =>
+			what[name] == null || (chosen[name] ?? applied[name]) === what[name],
+	);
 
 const isRunning = ({ turns }: Followed) => {
 	const last = turns.at(-1);
@@ -74,6 +89,9 @@ export class LiveSession {
 	#stream = 0;
 	#stop?: () => Promise<void>;
 	#openedAt = 0;
+	/** The service has answered or told something since this stream was opened: only then does silence mean that nothing happens. */
+	#reached = false;
+	#askAgain?: ReturnType<typeof setTimeout>;
 	/** The approvals are being asked for; `again` where they can have changed meanwhile. */
 	#asking?: { again: boolean };
 
@@ -104,6 +122,7 @@ export class LiveSession {
 		// The next stream sets its own, which it does only where none is set.
 		this.#timer = undefined;
 		clearTimeout(this.#quiet);
+		clearTimeout(this.#askAgain);
 		this.#waiting = [];
 		void this.#stop?.().catch(() => {});
 		this.#stop = undefined;
@@ -112,11 +131,14 @@ export class LiveSession {
 	/** Chosen for the next turn. While none runs the service tells of it only when that has begun, and it is known here before. */
 	choose = async (what: ConfigureSession) => {
 		await this.#routes.configureSession(this.id, what);
-		const { session } = this.#now;
-		if (isRunning(session)) return;
 		const chosen = Object.fromEntries(
 			Object.entries(what).filter(([, value]) => value != null),
 		);
+		// A turn that runs here can have ended there, and then nothing tells of it either.
+		const isTold = (now: Followed) => getsNext(now, chosen);
+		if (isRunning(this.#now.session) && (await this.until(isTold, TOLD_WITHIN)))
+			return;
+		const { session } = this.#now;
 		this.#set({
 			session: { ...session, chosen: { ...session.chosen, ...chosen } },
 		});
@@ -138,12 +160,36 @@ export class LiveSession {
 			look();
 		});
 
-	async #read() {
+	/**
+	 * Asks whether the service is there. The stream says what is wrong with the session, and not that nobody answers: the shell tries
+	 * on without a word. So whoever got no answer to something has this asked.
+	 */
+	check = () => {
+		if (this.#now.link === "over" || this.#now.link === "lost") return;
+		this.#reached = false;
+		clearTimeout(this.#askAgain);
+		void this.#read();
+	};
+	async #read(again = ASK_SOON) {
+		const stream = this.#stream;
+		let view: SessionView | undefined;
 		try {
-			this.#set({ view: await this.#routes.readSession(this.id) });
-		} catch {
-			// The stream says what is wrong with the session, if anything is. If nothing is, it is asked for again.
+			view = await this.#routes.readSession(this.id);
+		} catch (error) {
+			const failure = error as AgentFailure;
+			if (stream !== this.#stream) return;
+			if (failure.status === null) {
+				if (this.#reached) return;
+				if (again !== ASK_SOON) this.#set({ link: "lost", failure });
+				this.#askAgain = setTimeout(() => void this.#read(ASK_AGAIN), again);
+				return;
+			}
 		}
+		if (stream !== this.#stream) return;
+		this.#reached = true;
+		const link = this.#now.link === "lost" ? "opening" : this.#now.link;
+		this.#set(view ? { view, link } : { link });
+		this.#awaitQuiet();
 	}
 	#set(change: Partial<Live>) {
 		const follows =
@@ -155,6 +201,7 @@ export class LiveSession {
 
 	#follow() {
 		this.close();
+		this.#reached = false;
 		const stream = this.#stream;
 		const lost = (failure: AgentFailure) => {
 			if (stream === this.#stream) this.#gone(failure);
@@ -176,18 +223,27 @@ export class LiveSession {
 
 	/** Nothing more comes of this stream. */
 	#gone(failure: AgentFailure) {
+		this.close();
+		const stream = this.#stream;
 		const lost = (failure: AgentFailure) => {
+			if (stream !== this.#stream) return;
 			this.#loaded = false;
 			this.#set({ link: "lost", failure });
+			// Where nobody answered, somebody may a moment later. What was refused is refused again.
+			if (failure.status === null)
+				this.#askAgain = setTimeout(this.open, ASK_AGAIN);
 		};
 		if (!isUnknown(failure) || !this.#load || this.#loaded)
 			return lost(failure);
 		// What it did until then is in its record, and so is how that ended.
 		this.#loaded = true;
 		this.#set({ link: "opening" });
-		this.#load().then(this.open, lost);
+		this.#load().then(() => {
+			// Nobody may want it any more by now.
+			if (stream === this.#stream) this.open();
+		}, lost);
 	}
-	/** It was read from its record, and nothing has been heard of it since: once is enough. */
+	/** It was read from its record, and is not followed again yet: once is enough. */
 	#loaded = false;
 
 	/**
@@ -196,27 +252,35 @@ export class LiveSession {
 	 */
 	#awaitQuiet() {
 		clearTimeout(this.#quiet);
-		if (this.#now.link !== "opening" || this.#now.session.seq === 0) return;
+		if (
+			this.#now.link !== "opening" ||
+			this.#now.session.seq === 0 ||
+			!this.#reached
+		)
+			return;
 		this.#quiet = setTimeout(() => {
-			if (this.#now.link === "opening")
-				this.#set({ link: "following", failure: undefined });
+			if (this.#now.link !== "opening") return;
+			this.#loaded = false;
+			this.#set({ link: "following", failure: undefined });
 		}, QUIET);
 	}
 
 	#take = () => {
 		this.#timer = undefined;
-		this.#loaded = false;
 		const events = this.#waiting;
 		this.#waiting = [];
 		const was = this.#now;
 		let { session, link } = was;
 		for (const { event, data } of events) {
 			if (event === "agent") {
+				this.#reached = true;
+				if (link === "lost") link = "opening";
 				session = follow(session, data);
 				if (link === "opening" && Date.parse(data.at) >= this.#openedAt)
 					link = "following";
 			} else if (event === "end") {
 				link = "over";
+				this.#loaded = false;
 				// They end with it.
 				this.#set({ listed: new Set() });
 			} else if (event === "closed") {

@@ -1,6 +1,6 @@
 // What the agent panel draws, and what a session has to offer it. The stand-in at /?shell is one such session; the service's
 // events are to make the other.
-import type { ReactNode, RefObject } from "react";
+import type { ReactNode } from "react";
 import type {
 	ActivityRowProps,
 	ComposerLine,
@@ -182,6 +182,8 @@ export interface AgentSession {
 	busy: boolean;
 	/** Stop was pressed, and the turn has not ended yet: there is nothing more to press. */
 	stopping: boolean;
+	/** Nothing is told of the session at the moment: what runs and waits here is as it was last known. */
+	untold?: boolean;
 	/** How many seconds after Stop Studio shuts the runtime down, where it goes on. */
 	shutsDownAfter: number;
 	stop: () => void;
@@ -200,8 +202,6 @@ export interface AgentSession {
 	writeReason: (request: Request, why: string) => void;
 	/** Where such a reason goes if the turn cannot take it: to the message field, or else to the record of the request. */
 	reasonComesBack: boolean;
-	/** Where focus goes after what the person just did is drawn: the next request, or the line that records the answer. */
-	goTo: RefObject<boolean>;
 
 	/** What the running turn has, or the next one while none runs. */
 	limits: LimitsId;

@@ -1,53 +1,24 @@
 // The agent panel as a service feeds it (`src/workspace/agent/useLiveSession.ts`): a person writes, answers and stops, and what
 // they see is what the service told. The service is pretended (`src/workspace/dev/serviceStandIn.ts`); all that is drawn, and all
 // that follows it, is what the window has.
-import { expect, type Page, test } from "@playwright/test";
-import type { ServiceStandIn } from "../src/workspace/dev/serviceStandIn";
+import { expect, test } from "@playwright/test";
 import { DEV } from "./components-page";
-import { openShell } from "./shell-page";
+import {
+	answer,
+	asked,
+	card,
+	composer,
+	does,
+	field,
+	held,
+	limits,
+	open,
+	panel,
+	say,
+	turns,
+} from "./live-panel";
 
 test.use({ baseURL: DEV });
-
-const panel = (page: Page) => page.locator('[data-region="agent"]');
-const field = (page: Page) =>
-	panel(page).getByRole("textbox", { name: /^Message/ });
-const composer = (page: Page) => page.locator("[data-slot=composer]");
-const turns = (page: Page) => page.locator("[data-slot=agent-turn]");
-const held = (page: Page) =>
-	page.locator("[data-slot=person-message][data-state=held]");
-const card = (page: Page) => page.locator("[data-slot=request-card]");
-
-async function open(page: Page, service: "steer" | "queue" | "none" = "steer") {
-	await openShell(page, { width: 1280, height: 800, service });
-	await expect(field(page)).toBeVisible();
-}
-async function say(page: Page, text: string) {
-	await field(page).fill(text);
-	await field(page).press("Enter");
-}
-const limits = (page: Page) =>
-	panel(page).getByRole("button", { name: /^Limits: / });
-/** The answers of a request count from a second after they came into view, and so does a message to a question. */
-async function answer(page: Page, name: string | RegExp) {
-	const button = card(page).getByRole("button", { name });
-	await expect(button).not.toHaveAttribute("aria-disabled");
-	await button.click();
-}
-/** Does this to the service of the page. */
-const does = (page: Page, what: (service: ServiceStandIn) => void) =>
-	page.evaluate(
-		`(${what.toString()})(window.shellDev.service)`,
-	) as Promise<void>;
-/** What the window asked the service for, in order, without what it asks by itself. */
-const asked = (page: Page) =>
-	page.evaluate(() =>
-		(window.shellDev?.service.asked ?? [])
-			.filter(
-				({ route }) =>
-					!["followSession", "readSession", "sessionApprovals"].includes(route),
-			)
-			.map(({ route, with: [, ...rest] }) => ({ route, rest })),
-	);
 
 test("a message is answered, and nothing is offered that the session cannot do", async ({
 	page,
@@ -767,6 +738,8 @@ test("a window that is told nothing any more says so, and goes on", async ({
 	await page.keyboard.press("Enter");
 	await expect(turns(page)).toHaveCount(2);
 	await expect(composer(page)).not.toContainText("out of date");
+	// The button has gone, and whoever pressed it writes next.
+	await expect(field(page)).toBeFocused();
 });
 
 test("a service that has started again leaves nothing waiting, and the next message goes on", async ({

@@ -307,6 +307,8 @@ function Card({
 	}>({ pointer: null, focus: null });
 	/** An answer was given: until the host takes the card away there is nothing to say of another press. */
 	const given = useRef(false);
+	/** What was said of an answer that did not arrive, once the person has gone to an answer again. */
+	const [read, setRead] = useState<string>();
 	const slow = useSlow(going);
 	useEffect(() => {
 		// It did not arrive: the next press is an answer again, or is told why it is none.
@@ -324,7 +326,7 @@ function Card({
 	const { goesOn, below, inRow, toBelow } = useBelow(body);
 	const command = useRef<CommandHandle>(null);
 	/** The hand can still be on the request before: as it was when this one came. */
-	const [another] = useState(() => replaces || comesAfterAnAnswer());
+	const [another] = useState(() => replaces || comesAfterAnAnswer(request));
 	const { live, ready, refuses, again, gave, held } = useAnswerGuard(group, {
 		another,
 		onView: () => {
@@ -365,8 +367,8 @@ function Card({
 	const give = (what: RequestAnswer, reason?: string) => {
 		given.current = true;
 		setRefused(null);
-		gave();
-		written.current.delete(request);
+		setRead(undefined);
+		gave(request);
 		onAnswer(what, reason);
 	};
 	const answer = (what: RequestAnswer) => {
@@ -430,7 +432,9 @@ function Card({
 	const goes = (which: "pointer" | "focus", to: RequestAnswer | null) => {
 		by.current[which] = to;
 		setOn(to ?? by.current.pointer ?? by.current.focus);
-		if (to) setRefused(null);
+		if (!to) return;
+		setRefused(null);
+		setRead(failed);
 	};
 	/** What an answer does, and shorter forms of it. */
 	const doing = (what: RequestAnswer): readonly string[] => {
@@ -454,7 +458,10 @@ function Card({
 		? "Your answer is on its way."
 		: refused
 			? refusedWords(refused, subjectName)
-			: failed;
+			: // What an answer does is said again to whoever points at one.
+				on && read === failed
+				? undefined
+				: failed;
 	const asked =
 		subject ??
 		changes

@@ -312,11 +312,34 @@ export type ComposerLine = {
 };
 
 function Lines({ id, lines }: { id: string; lines?: readonly ComposerLine[] }) {
+	/** The button that the person is on, and the composer it is in. */
+	const on = useRef<{ button: Element; within: Element | null }>(null);
+	const goes = ({ target }: { target: EventTarget }) => {
+		const button = (target as Element).closest("button");
+		on.current = button && {
+			button,
+			within: button.closest("[data-slot^=composer]:not([data-slot$=lines])"),
+		};
+	};
+	useLayoutEffect(() => {
+		if (!on.current || on.current.button.isConnected) return;
+		const { within } = on.current;
+		on.current = null;
+		// It went with what it was about. Whoever pressed it writes next, or reads on from there.
+		if (document.activeElement === document.body)
+			within?.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
+	});
 	if (!lines?.length) return null;
 	return (
 		<ul
 			id={id}
 			data-slot="composer-lines"
+			onFocus={goes}
+			onPointerDown={goes}
+			onBlur={() => {
+				// Another window in front changes nothing here.
+				if (document.hasFocus()) on.current = null;
+			}}
 			className="grid gap-1 px-4 pt-1 text-sm text-quiet low:order-last low:basis-full low:px-2.5"
 		>
 			{lines.map(({ id, text, action }) => (

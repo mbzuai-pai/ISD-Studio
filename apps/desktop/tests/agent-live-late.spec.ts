@@ -1,0 +1,544 @@
+// What goes wrong between the window and the service (`src/workspace/agent/useLiveSession.ts`): answers that are lost, events that
+// come long after them, and a service that has gone. Whoever sits there loses no word, sends nothing twice, and reads what is so.
+import { expect, type Page, test } from "@playwright/test";
+import { DEV } from "./components-page";
+import {
+	answer,
+	asked,
+	card,
+	composer,
+	does,
+	field,
+	hears,
+	held,
+	limits,
+	open,
+	panel,
+	say,
+	turns,
+} from "./live-panel";
+
+test.use({ baseURL: DEV });
+
+const REFUSED =
+	"Your answer did not reach the agent: The runtime did not take it.";
+const got = (page: Page) =>
+	page.evaluate(() => window.shellDev?.service.got ?? []);
+/** Where focus is: the part of the panel, and never the panel as a whole. */
+const focusIn = (page: Page) =>
+	page.evaluate(() => {
+		const at = document.activeElement;
+		return (
+			at?.closest(
+				"[data-slot=request-card], [data-slot=agent-turn], [data-slot=composer]",
+			) ?? at
+		)?.getAttribute("data-slot");
+	});
+
+test.describe("an answer that the runtime does not take, where that is told late,", () => {
+	const late = async (page: Page, act: () => Promise<void>) => {
+		await does(page, (service) => {
+			service.tells(false);
+			service.takesNoAnswer();
+		});
+		await act();
+		// The service has refused it by now, and the window has not been told what came of it.
+		await page.waitForTimeout(600);
+		await does(page, (service) => service.tells(true));
+	};
+
+	test("leaves the request there, to be answered again", async ({ page }) => {
+		await open(page);
+		await say(page, "Run touch one.txt");
+		await expect(card(page)).toBeVisible();
+		const heard = await hears(page);
+		await late(page, () => answer(page, "Allow once"));
+		await expect(card(page)).toContainText(REFUSED);
+		expect((await heard()).join()).not.toContain("asks to run");
+		await answer(page, "Allow once");
+		await expect(turns(page)).toContainText("Done.");
+	});
+
+	test("keeps the reason for a denial", async ({ page }) => {
+		await open(page);
+		await say(page, "Run touch one.txt");
+		await answer(page, "Deny…");
+		const why = page.getByRole("textbox", { name: /reason|why/i });
+		await why.fill("Keep it");
+		await late(page, () => answer(page, /^Deny$/));
+		await expect(card(page)).toContainText(REFUSED);
+		if ((await why.count()) === 0) await answer(page, "Deny…");
+		await expect(why).toHaveValue("Keep it");
+		await answer(page, /^Deny$/);
+		await expect(turns(page)).toContainText("Your reason: Keep it");
+		await expect(field(page)).toHaveText("");
+	});
+
+	test("stops nothing", async ({ page }) => {
+		await open(page);
+		await say(page, "Run touch one.txt");
+		await late(page, () => answer(page, "Deny and stop"));
+		await expect(card(page)).toContainText(REFUSED);
+		await expect(panel(page)).not.toContainText("Stopping");
+		await panel(page)
+			.getByRole("button", { name: "Stop", exact: true })
+			.click();
+		await expect(turns(page)).toContainText("Stopped by you");
+	});
+
+	test("gives a message back that was the answer to a question", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Ask which colour");
+		await expect(card(page)).toContainText("Which colour?");
+		await page.waitForTimeout(1100);
+		const heard = await hears(page);
+		await late(page, () => say(page, "Blue"));
+		await expect(card(page)).toContainText("Which colour?");
+		await expect(field(page)).toHaveText("Blue");
+		const line = "Not sent: your answer did not end the turn";
+		await expect(composer(page)).toContainText(line);
+		expect((await heard()).filter((words) => words === line)).toHaveLength(1);
+		expect(await got(page)).toEqual(["Ask which colour"]);
+	});
+});
+
+test("an answer that fails while the person looks at another request leads back to its own", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Both touch a and touch b");
+	await expect(card(page)).toContainText("touch a");
+	await does(page, (service) => {
+		service.delay = 600;
+		service.breaks("replyToRequest", {
+			status: 409,
+			code: "refused",
+			detail: "The runtime is busy.",
+			record: null,
+		});
+	});
+	const heard = await hears(page);
+	await answer(page, "Allow once");
+	await card(page).getByRole("button", { name: "Next request" }).click();
+	await expect(card(page)).toContainText("touch b");
+	const line = composer(page).getByText(
+		"An answer that you gave before counts for nothing yet.",
+	);
+	await expect(line).toBeVisible();
+	expect((await heard()).join()).toContain("The runtime is busy.");
+	await expect(card(page)).toContainText("touch b");
+	await composer(page).getByRole("button", { name: "Show" }).click();
+	await expect(card(page)).toContainText("touch a");
+	await expect(card(page)).toContainText("The runtime is busy.");
+	await expect(line).toHaveCount(0);
+});
+
+test("a failed answer makes room for what an answer does, once the person goes to one", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Run touch one.txt");
+	await expect(card(page)).toBeVisible();
+	await does(page, (service) =>
+		service.breaks("replyToRequest", {
+			status: 409,
+			code: "refused",
+			detail: "The runtime is busy.",
+			record: null,
+		}),
+	);
+	await answer(page, "Allow once");
+	const words = card(page).locator("[data-slot=under-the-answers]");
+	await expect(words).toContainText("The runtime is busy.");
+	await card(page)
+		.getByRole("button", { name: /session/ })
+		.hover();
+	await expect(words).not.toContainText("busy");
+	await expect(words).toContainText("exactly this command");
+	await page.mouse.move(0, 0);
+	await expect(words).toContainText("The runtime is busy.");
+});
+
+test.describe("focus after an answer", () => {
+	test("goes on at once to what came of it, and stays with whoever writes when the turn ends", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Run touch one.txt");
+		await does(page, (service) => {
+			service.runsFor = 1200;
+		});
+		const once = card(page).getByRole("button", { name: "Allow once" });
+		await expect(once).not.toHaveAttribute("aria-disabled");
+		await once.focus();
+		await page.waitForTimeout(1100);
+		await page.keyboard.press("Enter");
+		await expect(card(page)).toHaveCount(0);
+		expect(await focusIn(page)).toBe("agent-turn");
+		await field(page).click();
+		await field(page).pressSequentially("Then plot it by group", { delay: 90 });
+		await expect(turns(page)).toContainText("Done.");
+		await expect(field(page)).toBeFocused();
+		await expect(field(page)).toHaveText("Then plot it by group");
+	});
+
+	test("is left where the person has gone while it was on its way", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Run touch one.txt");
+		await expect(card(page)).toBeVisible();
+		await does(page, (service) => {
+			service.delay = 700;
+		});
+		await answer(page, "Allow once");
+		await field(page).click();
+		await field(page).pressSequentially("Then plot it", { delay: 90 });
+		await expect(card(page)).toHaveCount(0);
+		await expect(turns(page)).toContainText("Done.");
+		await expect(field(page)).toBeFocused();
+		await expect(field(page)).toHaveText("Then plot it");
+	});
+
+	test("goes to the next request, and to the message box after a stop", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Both touch a and touch b");
+		await expect(card(page)).toContainText("touch a");
+		const press = async (name: string) => {
+			const button = card(page).getByRole("button", { name });
+			await expect(button).not.toHaveAttribute("aria-disabled");
+			await button.focus();
+			await page.keyboard.press("Enter");
+		};
+		await press("Allow once");
+		await expect(card(page)).toContainText("touch b");
+		expect(await focusIn(page)).toBe("request-card");
+		await press("Deny and stop");
+		await expect(field(page)).toBeFocused();
+	});
+
+	test("stays in the message box with whoever answers with the pointer while they write", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Both touch a and touch b");
+		await expect(card(page)).toContainText("touch a");
+		await field(page).pressSequentially("Then ");
+		await answer(page, "Allow once");
+		await expect(card(page)).toContainText("touch b");
+		await page.keyboard.type("plot ");
+		// Where the pointer has not moved, the press could be the second one of the last.
+		await page.mouse.move(0, 0);
+		await answer(page, "Allow once");
+		await expect(turns(page)).toContainText("Done.");
+		await page.keyboard.type("it");
+		await expect(field(page)).toHaveText("Then plot it");
+	});
+
+	test("is not taken by a request that somebody else answers", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Run touch one.txt");
+		await expect(card(page)).toBeVisible();
+		await field(page).click();
+		await does(page, (service) => {
+			void service.routes.replyToRequest("session-1", "approval-1", {
+				option: "allow-once",
+			});
+		});
+		await expect(turns(page)).toContainText("Done.");
+		await expect(field(page)).toBeFocused();
+	});
+});
+
+test("a message goes once where the service stops while it sends it", async ({
+	page,
+}) => {
+	await open(page);
+	await does(page, (service) => service.diesSending());
+	await say(page, "Start the long job");
+	await expect(field(page)).toHaveText("Start the long job");
+	await expect(composer(page)).toContainText(
+		"The agent may have this message already",
+	);
+	// All tries have gone by then, and the service is there again.
+	await page.waitForTimeout(1500);
+	expect(await got(page)).toEqual(["Start the long job"]);
+	// The person decides, and then it goes.
+	await field(page).press("Enter");
+	await expect(turns(page)).toContainText("You wrote: Start the long job");
+	expect(await got(page)).toHaveLength(2);
+});
+
+test.describe("a held message", () => {
+	const hold = async (page: Page) => {
+		await open(page, "none");
+		await say(page, "Work");
+		await expect(turns(page)).toHaveCount(1);
+		await say(page, "First after");
+		await expect(held(page)).toContainText("First after");
+	};
+	for (const how of ["Edit", "Withdraw"])
+		test(`is not lost where ${how} is told of long after its answer was lost`, async ({
+			page,
+		}) => {
+			await hold(page);
+			await does(page, (service) => {
+				service.tells(false);
+				service.breaks("withdrawMessage", undefined, true);
+			});
+			await held(page).getByRole("button", { name: how }).click();
+			await expect(composer(page)).toContainText("still held", {
+				timeout: 4000,
+			});
+			await does(page, (service) => service.tells(true));
+			await expect(held(page)).toHaveCount(0);
+			await expect(composer(page)).not.toContainText("still held");
+			// The turn still runs: what is put back is held again.
+			if (how === "Withdraw") {
+				await panel(page).getByRole("button", { name: "Put back" }).click();
+				await expect(held(page)).toHaveText(/First after/);
+				return expect(field(page)).toHaveText("");
+			}
+			await expect(field(page)).toHaveText("First after");
+			await page.waitForTimeout(200);
+			await expect(field(page)).toHaveText("First after");
+		});
+
+	test("of a session that has been closed is back in the box, and not said to be held", async ({
+		page,
+	}) => {
+		await hold(page);
+		await does(page, (service) => {
+			service.tells(false);
+			service.end();
+		});
+		await held(page).getByRole("button", { name: "Edit" }).click();
+		await page.waitForTimeout(300);
+		await does(page, (service) => service.tells(true));
+		await expect(field(page)).toHaveText("First after");
+		await expect(held(page)).toHaveCount(0);
+		await page.waitForTimeout(1600);
+		await expect(composer(page)).not.toContainText("still held");
+		await expect(field(page)).toHaveText("First after");
+	});
+
+	test("is not said to be with the agent, and its words stand in one place", async ({
+		page,
+	}) => {
+		await open(page, "none");
+		await say(page, "Work");
+		await expect(turns(page)).toHaveCount(1);
+		const lose = () =>
+			does(page, (service) => {
+				service.tells(false);
+				for (let i = 0; i < 3; i++)
+					service.breaks("sendMessage", undefined, true);
+			});
+		await lose();
+		await say(page, "First after");
+		await expect(composer(page)).toContainText("may have this message", {
+			timeout: 6000,
+		});
+		await does(page, (service) => service.tells(true));
+		await expect(held(page)).toContainText("First after");
+		await expect(field(page)).toHaveText("");
+		// It is the person's again, and what they have written to it since stays theirs.
+		await held(page).getByRole("button", { name: "Edit" }).click();
+		await expect(field(page)).toHaveText("First after");
+		await lose();
+		await field(page).press("Enter");
+		await expect(composer(page)).toContainText("may have this message", {
+			timeout: 6000,
+		});
+		await field(page).press("End");
+		await field(page).pressSequentially(", and more");
+		await does(page, (service) => service.tells(true));
+		await expect(composer(page)).toContainText(
+			"Studio holds this message already, as you sent it.",
+		);
+		await does(page, (service) => service.finish());
+		await expect(composer(page)).toContainText(
+			"The agent has this message already, as you sent it.",
+		);
+		await expect(field(page)).toHaveText("First after, and more");
+	});
+});
+
+test("a turn is not tried again while another message is on its way, and that is said", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Fail");
+	const again = turns(page).getByRole("button", { name: /^(Try again|Retry)/ });
+	await expect(again).toBeVisible();
+	await does(page, (service) => {
+		service.delay = 900;
+	});
+	await say(page, "Hello");
+	await again.click();
+	const line = "Not sent again: your last message is still on its way.";
+	await expect(composer(page)).toContainText(line);
+	await expect(turns(page)).toContainText(["Fail", "You wrote: Hello"]);
+	await expect(composer(page)).not.toContainText(line);
+	expect(await got(page)).toEqual(["Fail", "Hello"]);
+});
+
+test("a service that has gone is noticed with the first thing asked of it, and trying again says no more than is known", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "First");
+	await expect(turns(page)).toHaveCount(1);
+	await does(page, (service) => service.isThere(false));
+	await say(page, "Second");
+	await expect(field(page)).toHaveText("Second", { timeout: 6000 });
+	const lost = composer(page).getByText("What you see may be out of date");
+	await expect(lost).toBeVisible();
+	await composer(page).getByRole("button", { name: "Try again" }).click();
+	// The shell says that the stream is open, and nobody is there.
+	await page.waitForTimeout(600);
+	await expect(lost).toBeVisible();
+	await does(page, (service) => service.isThere(true));
+	await composer(page).getByRole("button", { name: "Try again" }).click();
+	await expect(lost).toHaveCount(0);
+	await field(page).press("Enter");
+	await expect(turns(page)).toHaveCount(2);
+});
+
+test("a connection that was lost comes back by itself, and until then nothing goes on for show", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Work");
+	const live = turns(page).locator("[data-slot=live-line]");
+	await expect(live).toContainText(/^Running: sleep 60· \d:\d\d$/);
+	const heard = await hears(page);
+	await does(page, (service) => service.disconnect());
+	await expect(live).toHaveText("Last known: Running: sleep 60");
+	await panel(page).getByRole("button", { name: "Stop" }).click();
+	await expect(live).toHaveText(
+		"Stop asked for. Studio is not told whether it has stopped.",
+	);
+	await expect(turns(page)).toContainText("Stopped by you", { timeout: 9000 });
+	await expect(turns(page)).toContainText("1 command may still be running");
+	await expect(composer(page)).not.toContainText("out of date");
+	const all = await heard();
+	expect(all.filter((words) => words.includes("out of date"))).toHaveLength(1);
+	expect(all).toContain("Stopped by you. 1 command may still be running");
+});
+
+test.describe("a stop", () => {
+	test("whose answer was lost is not in doubt any more once it is told", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Work");
+		await expect(turns(page)).toHaveCount(1);
+		await does(page, (service) => {
+			service.tells(false);
+			service.breaks("interruptSession", undefined, true);
+		});
+		await panel(page).getByRole("button", { name: "Stop" }).click();
+		const doubt = composer(page).getByText(
+			"Studio does not know whether the turn is stopped",
+		);
+		await expect(doubt).toBeVisible();
+		await does(page, (service) => service.tells(true));
+		await expect(turns(page)).toContainText("Stopped by you");
+		await expect(doubt).toHaveCount(0);
+		// It is never asked for a second time: it would end the turn that has begun since.
+		expect(
+			(await asked(page)).filter(({ route }) => route === "interruptSession"),
+		).toHaveLength(1);
+	});
+
+	test("that the end of the turn was quicker than says nothing of what is being written", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Work");
+		await expect(turns(page)).toHaveCount(1);
+		await field(page).fill("And then");
+		await does(page, (service) => {
+			service.tells(false);
+			service.finish();
+		});
+		await panel(page).getByRole("button", { name: "Stop" }).click();
+		await page.waitForTimeout(100);
+		await does(page, (service) => service.tells(true));
+		await expect(turns(page)).toContainText("Done.");
+		await expect(field(page)).toHaveText("And then");
+		await expect(composer(page)).not.toContainText("Not sent");
+	});
+});
+
+test("limits that are chosen as a turn has just ended are the next one's, and the window shows them", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Work");
+	await expect(turns(page)).toHaveCount(1);
+	await does(page, (service) => {
+		service.tells(false);
+		service.finish();
+	});
+	await limits(page).click();
+	await page.getByRole("menuitemradio", { name: /^Read only/ }).click();
+	await page.waitForTimeout(1700);
+	await does(page, (service) => service.tells(true));
+	await expect(turns(page)).toContainText("Done.");
+	await expect(limits(page)).toHaveAccessibleName(/^Limits: Read only/);
+});
+
+test("an approval that was revoked is gone, whatever else is lost", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Run touch one.txt");
+	await answer(page, /session/);
+	await expect(turns(page)).toContainText("Done.");
+	await limits(page).click();
+	await page.getByRole("menuitem", { name: /Permissions/ }).click();
+	await does(page, (service) => {
+		for (let i = 0; i < 9; i++) service.breaks("sessionApprovals");
+		service.breaks("revokeApproval", undefined, true);
+	});
+	await page.getByRole("button", { name: /^Revoke/ }).click();
+	await expect(page.getByRole("button", { name: /^Revoke/ })).toHaveCount(0);
+	await page.waitForTimeout(1000);
+	await expect(composer(page)).not.toContainText("revoked");
+});
+
+test("whoever does not look hears what happens, once", async ({ page }) => {
+	await open(page, "none");
+	const heard = await hears(page);
+	await say(page, "Run touch one.txt");
+	await expect(card(page)).toBeVisible();
+	await say(page, "And then");
+	await expect(held(page)).toHaveCount(1);
+	await answer(page, "Allow once");
+	await expect(turns(page)).toHaveCount(2);
+	await expect(turns(page).nth(1)).toContainText("You wrote: And then");
+	await does(page, (service) =>
+		service.breaks("sendMessage", {
+			status: 409,
+			code: "refused",
+			detail: "Codex is not signed in.",
+			record: null,
+		}),
+	);
+	await say(page, "More");
+	await expect(field(page)).toHaveText("More");
+	const all = await heard();
+	const times = (words: RegExp) => all.filter((one) => words.test(one)).length;
+	expect(times(/asks to run touch one\.txt/)).toBe(1);
+	expect(times(/^Message held$/)).toBe(1);
+	expect(times(/^Not sent: Codex is not signed in\.$/)).toBe(1);
+	expect(times(/done|finished|completed/i)).toBeGreaterThan(0);
+});

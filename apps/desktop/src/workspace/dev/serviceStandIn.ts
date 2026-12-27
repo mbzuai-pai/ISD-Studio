@@ -53,6 +53,10 @@ export class ServiceStandIn {
 	delay = 0;
 	/** Milliseconds before the first event of a stream, whose opening is answered before: the shell has not reached the service yet. */
 	late = 0;
+	/** How long an allowed command runs, in ms. */
+	runsFor = 0;
+	/** What has reached the runtime, in order. A service that starts again does not know of all of it. */
+	readonly got: string[] = [];
 	readonly #capabilities: Pick<
 		Capabilities,
 		"mid_turn_input" | "project_preset" | "full_preset"
@@ -73,6 +77,10 @@ export class ServiceStandIn {
 	#over = false;
 	#takesNoAnswer = false;
 	#losesMessage = false;
+	#diesSending = false;
+	/** Nobody is there. The shell says so of what is asked, and tries on with the streams, without a word. */
+	#away = false;
+	#connects = new Set<() => void>();
 	/** It has started again, and has the session only in its list. */
 	#unknown = false;
 	/** What the shell has heard and does not pass on yet. */
@@ -97,9 +105,21 @@ export class ServiceStandIn {
 	breaks(route: keyof AgentRoutes, as = NO_ANSWER, done = false) {
 		this.#faults.push({ route, as, done });
 	}
-	/** The runtime does not take the next answer: all have heard of it by then, and hear that it did not arrive. */
+	/** The runtime does not take the next answer: all have heard of it by then, and hear a moment later that it did not arrive. */
 	takesNoAnswer() {
 		this.#takesNoAnswer = true;
+	}
+	/** The runtime has the next message, and the service stops before it has recorded that. */
+	diesSending() {
+		this.#diesSending = true;
+	}
+	/** Whether anybody is there. */
+	isThere(is: boolean) {
+		this.#away = !is;
+		if (!is) return this.#hearing.clear();
+		const connects = [...this.#connects];
+		this.#connects.clear();
+		for (const connect of connects) connect();
 	}
 	/** The command that "Work" runs ends, and with it the turn. */
 	finish() {
@@ -195,15 +215,19 @@ export class ServiceStandIn {
 					hear({ event: "reset", id: null, data: { after, last: this.#seq } });
 					return async () => {};
 				}
-				setTimeout(() => {
+				const connect = () => {
 					if (!has.on) return;
+					if (this.#away) return void this.#connects.add(connect);
+					if (this.#unknown)
+						return told({ event: "closed", id: null, data: UNKNOWN });
 					for (const event of this.events)
 						if (event.seq > after)
 							told({ event: "agent", id: String(event.seq), data: event });
 					if (this.#over)
 						told({ event: "end", id: null, data: { state: "closed" } });
 					else this.#hearing.add(told);
-				}, this.late);
+				};
+				setTimeout(connect, this.late);
 				return async () => {
 					has.on = false;
 					this.#hearing.delete(told);
@@ -233,6 +257,8 @@ export class ServiceStandIn {
 			this.#answers("sendMessage", asked, () => this.#send(asked[1])),
 		withdrawMessage: (...asked) =>
 			this.#answers("withdrawMessage", asked, () => {
+				if (this.#over)
+					throw refused(409, "session_closed", "The session is closed.");
 				const held = this.#held;
 				if (held?.message_id !== asked[1])
 					throw refused(409, "not_held", "The message is not held any more.");
@@ -271,15 +297,17 @@ export class ServiceStandIn {
 	async #answers<Answer>(
 		route: keyof AgentRoutes,
 		asked: unknown[],
-		does: () => Answer,
+		does: () => Answer | Promise<Answer>,
 	): Promise<Answer> {
 		this.asked.push({ route, with: asked });
 		const at = this.#faults.findIndex((fault) => fault.route === route);
 		const [fault] = at < 0 ? [] : this.#faults.splice(at, 1);
 		await new Promise((go) => setTimeout(go, this.delay));
 		if (fault && !fault.done) throw fault.as;
-		if (this.#unknown) throw UNKNOWN;
-		const answer = does();
+		if (this.#away && route !== "followSession") throw NO_ANSWER;
+		// The shell opens a stream before it asks, and tells on it what the service says.
+		if (this.#unknown && route !== "followSession") throw UNKNOWN;
+		const answer = await does();
 		if (fault) throw fault.as;
 		return answer;
 	}
@@ -310,6 +338,12 @@ export class ServiceStandIn {
 		if (before !== undefined) return { turn_id: before };
 		if (this.#over)
 			throw refused(409, "session_closed", "The session is closed.");
+		if (this.#diesSending) {
+			this.#diesSending = false;
+			this.got.push(text);
+			this.restart();
+			throw NO_ANSWER;
+		}
 		if (this.#losesMessage) {
 			this.#losesMessage = false;
 			this.#said.set(message_id, null);
@@ -339,6 +373,7 @@ export class ServiceStandIn {
 			this.#tell("input.held", this.#held);
 			return { turn_id: null };
 		}
+		this.got.push(text);
 		if (this.#turn) {
 			this.#said.set(message_id, this.#turn);
 			this.#tell(
@@ -489,7 +524,7 @@ export class ServiceStandIn {
 		);
 	}
 
-	#reply(id: string, { option, message }: ReplyRequest) {
+	async #reply(id: string, { option, message }: ReplyRequest) {
 		const request = this.#waits.find(({ approval_id }) => approval_id === id);
 		if (!request)
 			throw refused(
@@ -501,6 +536,7 @@ export class ServiceStandIn {
 		this.#answered(request, message ? { ...how, message } : how);
 		if (this.#takesNoAnswer) {
 			this.#takesNoAnswer = false;
+			await new Promise((go) => setTimeout(go, 200));
 			this.#tell(
 				"notice",
 				{
@@ -535,8 +571,20 @@ export class ServiceStandIn {
 		};
 	}
 	#allowed(request: ApprovalRequest, how: object) {
-		this.#isOver(request, how, "completed");
-		this.#goesOn("Done.");
+		if (!this.runsFor) {
+			this.#isOver(request, how, "completed");
+			return this.#goesOn("Done.");
+		}
+		this.#waits = this.#waits.filter((one) => one !== request);
+		this.#resolved(request, { ...how, reason: "answered" });
+		const turn = this.#turn;
+		if (this.#waits.length === 0)
+			this.#tell("session.state", { state: "running" }, { turn });
+		setTimeout(() => {
+			if (this.#turn !== turn) return;
+			this.#ended("completed", request.item_id ?? undefined);
+			this.#goesOn("Done.");
+		}, this.runsFor);
 	}
 	#isOver(request: ApprovalRequest, how: object, status: string) {
 		this.#waits = this.#waits.filter((one) => one !== request);
@@ -579,7 +627,9 @@ export class ServiceStandIn {
 		this.#tell("session.state", { state: "idle" });
 		const held = this.#held;
 		this.#held = undefined;
-		if (held) this.#begin(held);
+		if (!held) return;
+		this.got.push(held.text);
+		this.#begin(held);
 	}
 	/** The held message goes back to the person. */
 	#back(reason: BridgeEventData["input.withdrawn"]["reason"]) {

@@ -192,6 +192,32 @@ test.describe("a stream that ends", () => {
 		expect(again.with[1]).toBeGreaterThan(0);
 	});
 
+	test("because nobody answered is opened again by itself, and one that was refused is not", async () => {
+		test.setTimeout(30_000);
+		const { service, live, said } = opened();
+		await until(() => live.get().link, "following");
+		service.disconnect();
+		await until(() => live.get().link, "lost");
+		await send(service, "Meanwhile");
+		await expect
+			.poll(said, { timeout: 8000 })
+			.toEqual(["You wrote: Meanwhile"]);
+		await until(() => live.get().link, "following");
+		service.breaks("followSession", {
+			status: 401,
+			code: null,
+			detail: "Not allowed.",
+			record: null,
+		});
+		live.open();
+		await until(() => live.get().link, "lost");
+		const follows = () =>
+			service.asked.filter(({ route }) => route === "followSession").length;
+		const before = follows();
+		await new Promise((go) => setTimeout(go, 5600));
+		expect(follows()).toBe(before);
+	});
+
 	test("again and again is followed each time", async () => {
 		const { service, live, said } = opened();
 		for (const text of ["One", "Two", "Three"]) {
@@ -251,6 +277,81 @@ test("what is chosen between two turns is known before the service tells of it",
 	await until(() => live.get().session.chosen, { preset: "ask" });
 	service.breaks("configureSession");
 	await expect(live.choose({ preset: "project" })).rejects.toBeTruthy();
+	expect(live.get().session.chosen).toEqual({ preset: "ask" });
+});
+
+test.describe("a service that is not there", () => {
+	test("is asked for until it is, and that is said once it has been away for a moment", async () => {
+		const service = new ServiceStandIn();
+		await send(service, "Hello");
+		service.isThere(false);
+		const { live, said } = opened(service);
+		// One answer that is lost is no news.
+		await new Promise((go) => setTimeout(go, 300));
+		expect(live.get().link).toBe("opening");
+		await until(() => live.get().link, "lost");
+		expect(live.get().failure?.detail).toBe("The service did not answer.");
+		// The shell opens the stream all the same: that is no sign of anybody.
+		live.open();
+		await new Promise((go) => setTimeout(go, 400));
+		expect(live.get().link).toBe("opening");
+		expect(live.get().failure).toBeTruthy();
+		service.isThere(true);
+		await until(said, ["You wrote: Hello"]);
+		await until(() => live.get().link, "following");
+		expect(live.get().failure).toBeUndefined();
+	});
+
+	test("and that goes while it is followed is noticed when it is asked something", async () => {
+		const { service, live, said } = opened();
+		await send(service, "First");
+		await until(() => live.get().link, "following");
+		await until(said, ["You wrote: First"]);
+		// It is there: nothing changes.
+		live.check();
+		await new Promise((go) => setTimeout(go, 50));
+		expect(live.get().link).toBe("following");
+		service.isThere(false);
+		live.check();
+		await until(() => live.get().link, "lost");
+		live.open();
+		await new Promise((go) => setTimeout(go, 400));
+		// It has heard all there was before, and still nobody has said that nothing more has happened.
+		expect(live.get().link).toBe("opening");
+		service.isThere(true);
+		live.open();
+		await until(() => live.get().link, "following");
+		expect(said()).toEqual(["You wrote: First"]);
+	});
+});
+
+test("a session that nobody wants any more is not followed once its record is read", async () => {
+	const { service, live } = opened();
+	await until(() => live.get().link, "following");
+	service.delay = 80;
+	service.restart();
+	await until(() => live.get().link, "opening");
+	const follows = () =>
+		service.asked.filter(({ route }) => route === "followSession").length;
+	const before = follows();
+	live.close();
+	await new Promise((go) => setTimeout(go, 250));
+	expect(follows()).toBe(before);
+});
+
+test("limits that are chosen back count, also where the turn has ended before anybody here knew", async () => {
+	const { service, live } = opened();
+	await until(() => live.get().link, "following");
+	await send(service, "Work");
+	await until(() => live.get().session.turns.length, 1);
+	await live.choose({ preset: "read-only" });
+	await until(() => live.get().session.chosen, { preset: "read-only" });
+	service.tells(false);
+	service.finish();
+	await live.choose({ preset: "ask" });
+	expect(live.get().session.chosen).toEqual({ preset: "ask" });
+	service.tells(true);
+	await until(() => live.get().session.turns[0]?.end?.status, "completed");
 	expect(live.get().session.chosen).toEqual({ preset: "ask" });
 });
 

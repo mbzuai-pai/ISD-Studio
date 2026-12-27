@@ -70,23 +70,27 @@ function Live({
 	turn,
 	shutsDownAfter,
 	requestWaiting,
+	untold,
 	inTurn,
 }: {
 	turn: Turn;
 	shutsDownAfter: number;
 	/** A request of the session's waits, whatever the turn does. */
 	requestWaiting?: boolean;
+	/** Nothing is told of it at the moment: no clock goes on for what may be over. */
+	untold?: boolean;
 	inTurn?: boolean;
 }) {
 	const since = turn.stopping ?? turn.since;
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
-		if (since === undefined) return;
+		if (since === undefined || untold) return;
 		setNow(Date.now());
 		const timer = window.setInterval(() => setNow(Date.now()), 1000);
 		return () => window.clearInterval(timer);
-	}, [since]);
+	}, [since, untold]);
 	if (turn.stopping !== undefined) {
+		if (untold) return <LiveLine state="stopping" untold inTurn={inTurn} />;
 		const passed = Math.max(0, now - turn.stopping);
 		const by = clockOf(shutsDownAfter * 1000);
 		return (
@@ -111,11 +115,14 @@ function Live({
 			doing={turn.now?.doing}
 			agentSigns={turn.now?.agentSigns}
 			requestWaiting={requestWaiting}
+			untold={untold}
 			inTurn={inTurn}
 			time={
-				turn.since === undefined
-					? turn.clock
-					: clockOf(Math.max(0, now - turn.since))
+				untold
+					? undefined
+					: turn.since === undefined
+						? turn.clock
+						: clockOf(Math.max(0, now - turn.since))
 			}
 		/>
 	);
@@ -229,15 +236,20 @@ function useGoOn(
 	panel: React.RefObject<HTMLElement | null>,
 	field: React.RefObject<HTMLElement | null>,
 ) {
-	const { goTo, requests, last, toTheEnd } = session;
+	const { requests, at: shown, last, toTheEnd } = session;
+	/** The person was in the card of a request last, with a key or the pointer: it can have gone by the time that this is asked. */
+	const inCard = useRef(false);
+	const request = requests[shown]?.id;
+	const had = useRef(request);
 	/** The record that Studio gave focus to. Whoever presses something on it is reading it, and it is theirs. */
 	const gave = useRef<Element | null>(null);
 	/** Whether the last thing the person did here was with a key. `:focus-visible` does not tell: what was pressed has gone. */
 	const byKey = useRef(false);
 	/** When a key on something else put focus in the message box, until the person does something there. */
 	const gaveField = useRef<number>(undefined);
-	/** Whether the last turn was stopped when the requests were drawn last. */
+	/** Whether the last turn is stopped, or being stopped; and whether it was when the person did something here last. */
 	const stopped = useRef(false);
+	const before = useRef(false);
 	/** To the message box, from a button that leads there. */
 	const write = useCallback(() => {
 		field.current?.focus();
@@ -247,10 +259,19 @@ function useGoOn(
 	useEffect(() => {
 		const on = panel.current;
 		const press = () => {
+			before.current = stopped.current;
 			gave.current = null;
 			byKey.current = false;
 		};
+		// Not every engine gives focus to a button that is pressed with the pointer.
+		const went = ({ target }: Event) => {
+			inCard.current =
+				(target as Element | null)?.closest("[data-slot=request-card]") != null;
+		};
+		document.addEventListener("focusin", went, true);
+		document.addEventListener("pointerdown", went, true);
 		const key = (event: KeyboardEvent) => {
+			before.current = stopped.current;
 			byKey.current = true;
 			const since = event.timeStamp - (gaveField.current ?? -LATE);
 			// An Enter for what stood there before, pressed twice or held: it does not send what waits to be written on.
@@ -271,6 +292,8 @@ function useGoOn(
 		};
 		on?.addEventListener("input", written, true);
 		return () => {
+			document.removeEventListener("focusin", went, true);
+			document.removeEventListener("pointerdown", went, true);
 			on?.removeEventListener("input", written, true);
 			on?.removeEventListener("pointerdown", press, true);
 			on?.removeEventListener("keydown", key, true);
@@ -289,13 +312,23 @@ function useGoOn(
 		};
 		const at = document.activeElement;
 		const log = panel.current?.querySelector("[role=log]");
-		const was = stopped.current;
 		stopped.current = last !== undefined && isStoppedBy(last);
-		if (goTo.current) {
-			goTo.current = false;
+		const isOver =
+			had.current !== undefined &&
+			!requests.some(({ id }) => id === had.current);
+		had.current = request;
+		// Whoever was in the card goes on with what became of it. Its end can be told long after the press: somebody who has gone to
+		// write or to look at something meanwhile is left there.
+		const isFree =
+			!at ||
+			at.contains(panel.current) ||
+			at.closest("[data-slot=request-card]") !== null;
+		const goesOn = isOver && inCard.current && isFree;
+		if (isOver) inCard.current = false;
+		if (goesOn) {
 			// Whoever stops a turn has something to say next, and a reason that they wrote stands there already. One that had been
 			// stopped before was not stopped by this answer.
-			if (stopped.current && !was) {
+			if (stopped.current && !before.current) {
 				write();
 				// What became of the turn stands at its end.
 				if (byKey.current) toTheEnd();
@@ -312,6 +345,10 @@ function useGoOn(
 		)
 			go(requests.length > 0 ? "request" : "answer");
 	}, [requests, last?.state]);
+	// The card of another request is no end of the one before it.
+	useLayoutEffect(() => {
+		had.current = request;
+	}, [request]);
 	return write;
 }
 
@@ -785,6 +822,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 										turn={turn}
 										shutsDownAfter={session.shutsDownAfter}
 										requestWaiting={requests.length > 0}
+										untold={session.untold}
 									/>
 								)}
 								{turn.ended && (
@@ -911,6 +949,7 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 						<Live
 							turn={last}
 							shutsDownAfter={session.shutsDownAfter}
+							untold={session.untold}
 							inTurn={false}
 						/>
 					)

@@ -1168,7 +1168,7 @@ test("a session that breaks off leaves no turn running", () => {
 	]);
 	expect(summary(shown(...told)).slice(0, 2)).toEqual([
 		"No change to a file was reported",
-		"1 command whose end is not known",
+		"1 command may still be running",
 	]);
 	// The turn of a session that goes on again runs, and the one that broke off does not run again.
 	const [first, next] = turns(
