@@ -45,6 +45,7 @@ from isd_agent_bridge.wire import (
     ResumeSession,
     StartSession,
 )
+from isd_studio.policy.model import PRESETS
 from isd_studio.policy.state import (
     Draft,
     Resumed,
@@ -544,10 +545,14 @@ class AgentLauncher:
             await self._choose(project, session_id, "ask")
 
     async def _preset(self, project: str, session_id: str) -> str:
-        """The preset in force, as the data folder has it (ADR 0002, section 7)."""
+        """The preset in force, as the data folder has it (ADR 0002, section 7), for the
+        runtime. One that is none of Studio's, of a newer Studio or written by hand, is
+        read as the tightest, as such a default is. The policy gate reads the stored one
+        and refuses the session every tool of Studio's (ADR 0006, R12)."""
         with _worded("Studio could not read this session's settings"):
             read = await asyncio.to_thread(self._settings.read, project)
-            return read.held.preset_of(session_id)
+            preset = read.held.preset_of(session_id)
+        return preset if preset in PRESETS else "read-only"
 
     async def _run(self, project: ResourceRef, session_id: str, undo: "_Undo") -> str:
         finish = partial(self._records.finish, project)
