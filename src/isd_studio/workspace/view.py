@@ -1,4 +1,5 @@
-"""The operations that open and close tabs (ADR 0003, section 5; ADR 0012).
+"""The operations that only set the view: tabs, the person's focus, Follow and highlights
+(ADR 0003, section 5; ADR 0012).
 
 ``open`` in the stored state has one entry for each resource and opener: the person, each
 agent session, ``local``. A region of a record, a row of a table or another part of a
@@ -12,11 +13,16 @@ close takes away the caller's own entry and no other, and an ``open`` or ``close
 not refused raises ``state_rev`` once, whatever it changed. The person's close takes a tab
 out of their window: it removes their entry, and ``local``'s and those of ended sessions,
 and marks those of live sessions ``hidden``, which are then sent to their opener alone.
+
+``focus`` by anyone else moves the person's view only where the person follows that session
+and following is not paused; otherwise it is a signal, which the window may offer.
 """
 
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from typing import Any, Final
+from typing import Annotated, Any, Final
+
+from pydantic import Field, StrictBool, model_validator
 
 from isd_studio.workspace.commands import Applied, Refused, ViewOperation
 from isd_studio.workspace.projects import Project
@@ -24,10 +30,14 @@ from isd_studio.workspace.reads import View, resolve
 from isd_studio.workspace.store import StateChange, head
 from isd_studio.workspace.words import say
 from isd_workspace_protocol.base import RequestModel
+from isd_workspace_protocol.commands import Result
 from isd_workspace_protocol.refs import ParsedRef, ResourceRef, parse_ref
-from isd_workspace_protocol.state import Actor
+from isd_workspace_protocol.state import Actor, Signal
 
-__all__ = ["TAB_CAP", "VIEWERS", "view_operations"]
+__all__ = ["HIGHLIGHT_CAP", "TAB_CAP", "VIEWERS", "view_operations"]
+
+HIGHLIGHT_CAP: Final = 100
+"""How many references one highlight takes."""
 
 TAB_CAP: Final = 8
 """How many tabs a session, or ``local``, may have opened that the person has not looked at
@@ -64,8 +74,20 @@ class _OpenArgs(RequestModel):
     viewer: str | None = None
 
 
-class _CloseArgs(RequestModel):
+class _NoArgs(RequestModel):
     pass
+
+
+class _FollowArgs(RequestModel):
+    session: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    """The session to follow; null to follow none. Left out, the switch stays."""
+    paused: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def _says_something(self) -> "_FollowArgs":
+        if "session" not in self.model_fields_set and self.paused is None:
+            raise ValueError("Say which session to follow, or whether to pause")
+        return self
 
 
 def view_operations(
@@ -84,7 +106,7 @@ def view_operations(
         target = _one(targets)
         if args.viewer is not None and args.viewer not in VIEWERS:
             raise Refused("invalid", say("viewer_unknown"))
-        found = _found(project, target, actor)
+        (found,) = _found(project, (target,), actor)
         entries = _entries(change, ended)
         who = _opener_of(actor)
         same = [e for e in entries if _resource(e) == _tab_of(target)]
@@ -115,7 +137,7 @@ def view_operations(
     def close(
         change: StateChange,
         project: Project,
-        args: _CloseArgs,
+        args: _NoArgs,
         targets: tuple[ParsedRef, ...],
         actor: Actor,
     ) -> Applied:
@@ -132,6 +154,12 @@ def view_operations(
                     entries.remove(entry)
                 else:
                     entry["hidden"] = True  # in place: its opener is sent it as before
+            focus = change.get("focus")
+            if focus is not None and _tab_of(parse_ref(focus["uri"])) == _tab_of(
+                target
+            ):
+                change.put("focus", None)
+                change.put("focus_by", None)
         else:
             mine = next((e for e in same if _opener(e) == who), None)
             if mine is None:
@@ -140,10 +168,81 @@ def view_operations(
         change.put("open", entries)
         return Applied([ResourceRef(uri=str(target))], "closed")
 
+    def focus(
+        change: StateChange,
+        project: Project,
+        args: _NoArgs,
+        targets: tuple[ParsedRef, ...],
+        actor: Actor,
+    ) -> Applied:
+        target = _one(targets)
+        refs = [ResourceRef(uri=uri) for uri in _found(project, (target,), actor)]
+        who = _opener_of(actor)
+        shown = who is None or _followed(change, actor)
+        signal = None
+        if shown:
+            entries = _entries(change, ended)
+            same = [e for e in entries if _resource(e) == _tab_of(target)]
+            mine = next((e for e in same if _opener(e) is None), None)
+            # A session that is followed asks for a version, the latest where it names
+            # none; the person who brings a tab to the front keeps the one it showed.
+            _persons_open(entries, same, mine, target, None, keep_version=who is None)
+            change.put("open", entries)
+            change.put("focus", {"uri": str(target)})
+            by = None if who is None else actor.model_dump(exclude_none=True)
+            change.put("focus_by", by)
+        else:
+            signal = Signal(kind="focus_request", actor=actor, refs=refs)
+        if who is None:
+            return Applied(refs, "shown")
+        change.count()  # a request that only asks counts too
+        effect: str | None = "shown" if shown else "asked"
+        if not _sees(actor, sees_view):
+            effect = None
+        return Applied(refs, effect, signal=signal, recall=as_seen)
+
+    def as_seen(actor: Actor, result: Result) -> Result:
+        """Whether a focus was shown is said again only to a caller that may see the
+        person's view now."""
+        if result.effect is None or _sees(actor, sees_view):
+            return result
+        return result.model_copy(update={"effect": None})
+
+    def follow(
+        change: StateChange,
+        project: Project,
+        args: _FollowArgs,
+        targets: tuple[ParsedRef, ...],
+        actor: Actor,
+    ) -> Applied:
+        if targets:
+            raise Refused("invalid", say("no_target"))
+        if "session" in args.model_fields_set:
+            change.put("follow_agent", args.session)
+        if args.paused is not None:
+            change.put("follow_paused", args.paused)
+        return Applied([], "set")
+
+    def highlight(
+        change: StateChange,
+        project: Project,
+        args: _NoArgs,
+        targets: tuple[ParsedRef, ...],
+        actor: Actor,
+    ) -> Applied:
+        if not 1 <= len(targets) <= HIGHLIGHT_CAP:
+            raise Refused("invalid", say("targets_between", cap=HIGHLIGHT_CAP))
+        refs = [ResourceRef(uri=uri) for uri in _found(project, targets, actor)]
+        signal = Signal(kind="highlight", actor=actor, refs=refs)
+        return Applied(refs, "highlighted", signal=signal)  # nothing is changed
+
     return MappingProxyType(
         {
             "workspace.open": ViewOperation(_OpenArgs, open_),
-            "workspace.close": ViewOperation(_CloseArgs, close),
+            "workspace.close": ViewOperation(_NoArgs, close),
+            "workspace.focus": ViewOperation(_NoArgs, focus),
+            "workspace.follow": ViewOperation(_FollowArgs, follow),
+            "workspace.highlight": ViewOperation(_NoArgs, highlight),
         }
     )
 
@@ -154,13 +253,15 @@ def _persons_open(
     mine: _Entry | None,
     target: ParsedRef,
     viewer: str | None,
+    *,
+    keep_version: bool = True,
 ) -> None:
     """The person opens a resource, or brings another's tab to the front."""
     if mine is None:
         shown = [e for e in same if not e.get("hidden")]
         if viewer is None:  # what the tab showed
             viewer = shown[-1]["viewer"] if shown else "default"
-        if target.version is None and shown:  # the version that the tab showed
+        if keep_version and target.version is None and shown:  # what the tab showed
             was = parse_ref(shown[-1]["ref"]["uri"]).version
             target = target if was is None else target.pinned(was)
         entries.append({"ref": {"uri": str(target)}, "viewer": viewer})
@@ -188,15 +289,15 @@ def _one(targets: tuple[ParsedRef, ...]) -> ParsedRef:
     return targets[0]
 
 
-def _found(project: Project, target: ParsedRef, actor: Actor) -> str:
-    """The reference as the project reads it now, pinned where the target is current."""
+def _found(project: Project, targets: tuple[ParsedRef, ...], actor: Actor) -> list[str]:
+    """Each reference as the project reads it now, pinned where the target is current."""
     with project.store.read() as db:
         lineage, rev = head(db)
         view = View(db, lineage, rev, project.uuid, project.folder, actor)
-        resolved = resolve(view, ResourceRef(uri=str(target)))
-    if resolved.state == "unresolved":
+        resolved = [resolve(view, ResourceRef(uri=str(t))) for t in targets]
+    if any(each.state == "unresolved" for each in resolved):
         raise Refused("not_found", say("target_not_there"))
-    return resolved.ref.uri
+    return [each.ref.uri for each in resolved]
 
 
 def _resource(entry: _Entry) -> str:
@@ -223,9 +324,16 @@ def _opener_of(actor: Actor) -> _Opener:
     return None if actor.kind == "person" else (actor.kind, actor.session)
 
 
+def _followed(change: StateChange, actor: Actor) -> bool:
+    """Whether the person follows the actor now."""
+    if actor.kind != "agent" or change.get("follow_paused"):
+        return False
+    return bool(actor.session == change.get("follow_agent"))
+
+
 def _sees(actor: Actor, sees_view: Callable[[str], bool]) -> bool:
     """Whether the actor may see the person's view. A kind that is not known may not."""
-    if actor.kind in ("local", "studio"):
+    if actor.kind in ("person", "local", "studio"):
         return True
     return actor.kind == "agent" and sees_view(actor.session or "")
 

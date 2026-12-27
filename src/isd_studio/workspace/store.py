@@ -132,7 +132,7 @@ from isd_studio.workspace.durable import sync_file, sync_folder
 from isd_studio.workspace.lock import OwnerLock
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.words import Said
-from isd_workspace_protocol import Actor, ActorKind, format_revision
+from isd_workspace_protocol import Actor, ActorKind, Signal, format_revision
 from isd_workspace_protocol.refs import LINEAGE_PATTERN
 
 if TYPE_CHECKING:
@@ -1325,6 +1325,7 @@ class ProjectStore:
         self._closed = False  # no read starts once it is (:meth:`_reading`)
         self._reads_lock = threading.Lock()
         self._listeners: list[Callable[[], None]] = []
+        self._hearers: list[Callable[[Signal], None]] = []
         self._listeners_lock = threading.Lock()
         if db is not None:
             try:
@@ -1644,6 +1645,30 @@ class ProjectStore:
                     self._listeners.remove(listener)
 
         return stop
+
+    def hear(self, hearer: Callable[[Signal], None]) -> Callable[[], None]:
+        """Call ``hearer`` with each signal of this project from now on: what is shown at
+        once and not kept (ADR 0003, section 4). It is called in the thread that signals
+        and must not block. Returns what stops the calls."""
+        with self._listeners_lock:
+            self._hearers.append(hearer)
+
+        def stop() -> None:
+            with self._listeners_lock:
+                if hearer in self._hearers:
+                    self._hearers.remove(hearer)
+
+        return stop
+
+    def signal(self, signal: Signal) -> None:
+        """Tell those who hear this store, which may be nobody."""
+        with self._listeners_lock:
+            hearers = tuple(self._hearers)
+        for hearer in hearers:
+            try:
+                hearer(signal)
+            except Exception:
+                log.exception("A signal of %s was not passed on", self.folder)
 
     def _tell_listeners(self) -> None:
         with self._listeners_lock:

@@ -57,7 +57,7 @@ from isd_workspace_protocol.commands import (
     Target,
 )
 from isd_workspace_protocol.refs import ParsedRef, ResourceRef, parse_ref
-from isd_workspace_protocol.state import Actor
+from isd_workspace_protocol.state import Actor, Signal
 
 __all__ = [
     "Affected",
@@ -205,6 +205,11 @@ class Applied:
     refs: list[ResourceRef]
     effect: str | None = None
     """As :attr:`~isd_workspace_protocol.commands.Result.effect`."""
+    signal: Signal | None = None
+    """What to show the person at once, said after the change is made. A retry does not
+    say it again."""
+    recall: Callable[[Actor, Result], Result] | None = None
+    """The remembered result as a later asker is told it, where that can differ."""
 
 
 @dataclass(frozen=True)
@@ -217,6 +222,10 @@ class ViewOperation:
     then nothing of it is kept."""
 
 
+_Kept = tuple[StoredCommand, Callable[[Actor, Result], Result] | None]
+"""A remembered command, and how its result is told again where that can differ."""
+
+
 class _Remembered:
     """The results that no row keeps, by project and command ID."""
 
@@ -224,20 +233,20 @@ class _Remembered:
         self._clock = clock
         self._lock = threading.Lock()
         # oldest first, in all and of each sender, since a command ID is put only once
-        self._held: dict[tuple[str, str], tuple[float, str, StoredCommand]] = {}
+        self._held: dict[tuple[str, str], tuple[float, str, _Kept]] = {}
         self._of: dict[str, dict[tuple[str, str], None]] = {}
 
-    def put(self, project: str, sender: str, stored: StoredCommand) -> None:
-        key = (project, stored.id)
+    def put(self, project: str, sender: str, kept: "_Kept") -> None:
+        key = (project, kept[0].id)
         with self._lock:
             self._forget_the_old()
-            self._held[key] = (self._clock(), sender, stored)
+            self._held[key] = (self._clock(), sender, kept)
             theirs = self._of.setdefault(sender, {})
             theirs[key] = None
             if len(theirs) > _REMEMBERED_OF_ONE:
                 self._forget(next(iter(theirs)))
 
-    def get(self, project: str, command_id: str) -> StoredCommand | None:
+    def get(self, project: str, command_id: str) -> "_Kept | None":
         with self._lock:
             self._forget_the_old()
             held = self._held.get((project, command_id))
@@ -342,6 +351,7 @@ class Commands:
             replay = self._replay(project, command.id, digest, actor)
             if replay is not None:
                 return replay
+            recall = None
             try:
                 try:
                     args = operation.args.model_validate(command.args)
@@ -356,6 +366,9 @@ class Commands:
                     if not isinstance(decision, Allowed):  # nothing here waits
                         raise Refused("denied", _denial(decision.reason))
                     done = operation.apply(change, project, args, targets, actor)
+                if done.signal is not None:
+                    project.store.signal(done.signal)
+                recall = done.recall
                 result = Result(
                     command=command.id,
                     status="applied",
@@ -372,7 +385,7 @@ class Commands:
                 command.id, digest, reply.result.status, None, record, timestamp()
             )
             sender = json.dumps(_who(actor), sort_keys=True)
-            self._remembered.put(project.uuid, sender, kept)
+            self._remembered.put(project.uuid, sender, (kept, recall))
             return reply
 
     def status(self, project: Project, command_id: str, actor: Actor) -> Reply | None:
@@ -555,8 +568,12 @@ class Commands:
     def _replay(
         self, project: Project, command_id: str, digest: str | None, actor: Actor
     ) -> Reply | None:
-        stored = self._remembered.get(project.uuid, command_id)
-        if stored is None:
+        recall = None
+        held = self._remembered.get(project.uuid, command_id)
+        stored: StoredCommand | None
+        if held is not None:
+            stored, recall = held
+        else:
             stored = project.store.command(command_id)
         if stored is None:
             return None
@@ -574,6 +591,8 @@ class Commands:
         result = Result.model_validate(
             {**stored.result["result"], "rev": stored.rev, "replayed": True}
         )
+        if recall is not None:
+            result = recall(actor, result)
         return Reply(result, stored.result["http"], stored.result.get("request"))
 
     def _expire(

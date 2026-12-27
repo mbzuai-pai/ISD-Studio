@@ -15,6 +15,8 @@ __all__ = [
     "OpenTab",
     "SelectionShape",
     "ShapeType",
+    "Signal",
+    "SignalKind",
     "WorkspaceSelection",
     "WorkspaceState",
     "WorkspaceView",
@@ -22,6 +24,9 @@ __all__ = [
 
 ActorKind = Literal["person", "local", "agent", "studio"]
 """The actor kinds of protocol 1. A reader accepts any string (see ``Actor``)."""
+
+SignalKind = Literal["highlight", "focus_request"]
+"""The kinds of signal of protocol 1. A reader accepts any string (see ``Signal``)."""
 
 ShapeType = Literal["range", "rect", "lasso"]
 """The selection shapes of protocol 1. A reader accepts any string (see ``SelectionShape``)."""
@@ -123,6 +128,9 @@ class WorkspaceState(ProtocolModel):
     """The project revision this state is consistent with."""
     focus: ResourceRef | None
     """The person's focus."""
+    focus_by: Actor | None = None
+    """Whose request the person's focus follows: the session that they follow and that
+    moved it, and null where the person set it (ADR 0012, point 5)."""
     open: list[OpenTab]
     follow_agent: str | None
     """The person's switch: null, or one session ID."""
@@ -134,6 +142,16 @@ class WorkspaceState(ProtocolModel):
     """The marks that have not been dismissed. A dismissed mark leaves the state but
     still resolves, and `workspace.get` lists it with its resource, so the person can
     show it again."""
+
+
+class Signal(ProtocolModel):
+    """Something to show the person at once: a highlight, or a request to look at what a
+    session or ``local`` did not get to show (ADR 0003, sections 4 and 5). It is sent to
+    the person and ``local`` on the stream, is not kept, and may be dropped."""
+
+    kind: SignalKind | str
+    actor: Actor
+    refs: list[ResourceRef]
 
 
 class WorkspaceView(ProtocolModel):

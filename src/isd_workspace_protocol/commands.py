@@ -46,7 +46,7 @@ ErrorCode = Literal[
 ResultStatus = Literal["applied", "rejected", "pending_approval"]
 """The statuses of protocol 1. A reader accepts any string (see ``Result``)."""
 
-ResultEffect = Literal["opened", "closed"]
+ResultEffect = Literal["opened", "closed", "shown", "asked", "highlighted", "set"]
 """What a command that only sets the view can have done. A reader accepts any string (see
 ``Result``)."""
 
@@ -140,8 +140,9 @@ class Result(ProtocolModel):
     replayed: bool = False
     """True when this is the stored result of a command ID the service already knew."""
     effect: ResultEffect | str | None = None
-    """For a command that only sets the view, what it did (ADR 0003, section 5); null for
-    any other command."""
+    """For a command that only sets the view, what it did (ADR 0003, section 5). Null for
+    any other command, and for the ``workspace.focus`` of a session that may not see the
+    person's view, which is not told whether it was shown (ADR 0012, point 5)."""
 
     @model_validator(mode="after")
     def _a_rejection_has_an_error(self) -> "Result":

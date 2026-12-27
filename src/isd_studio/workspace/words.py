@@ -470,6 +470,8 @@ SENTENCES: Final[dict[str, str]] = {
     "changed.",
     "one_target": "This takes one reference. Nothing was changed.",
     "viewer_unknown": "Studio has no viewer of that name. Nothing was changed.",
+    "no_target": "This takes no reference. Nothing was changed.",
+    "targets_between": "This takes from 1 to {cap} references. Nothing was changed.",
     "tab_not_open": "No tab of that is open. Nothing was changed.",
     "tab_not_yours": "You have no tab of that to close. Nothing was changed.",
     "tabs_not_looked_at": "{count} tabs you opened have not been looked at; close one "

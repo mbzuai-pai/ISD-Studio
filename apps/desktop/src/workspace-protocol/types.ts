@@ -404,10 +404,11 @@ export type Result = {
 	/** True when this is the stored result of a command ID the service already knew. */
 	replayed?: boolean;
 	/**
-	 * For a command that only sets the view, what it did (ADR 0003, section 5); null for
-	 * any other command.
+	 * For a command that only sets the view, what it did (ADR 0003, section 5). Null for
+	 * any other command, and for the `workspace.focus` of a session that may not see the
+	 * person's view, which is not told whether it was shown (ADR 0012, point 5).
 	 */
-	effect?: "opened" | "closed" | (string & Record<never, never>) | null;
+	effect?: "opened" | "closed" | "shown" | "asked" | "highlighted" | "set" | (string & Record<never, never>) | null;
 };
 
 /**
@@ -463,6 +464,17 @@ export type SequenceInput = {
 export type SequenceRecord = {
 	id: string;
 	sequence: string;
+};
+
+/**
+ * Something to show the person at once: a highlight, or a request to look at what a
+ * session or `local` did not get to show (ADR 0003, sections 4 and 5). It is sent to
+ * the person and `local` on the stream, is not kept, and may be dropped.
+ */
+export type Signal = {
+	kind: "highlight" | "focus_request" | (string & Record<never, never>);
+	actor: Actor;
+	refs: ResourceRef[];
 };
 
 export type SplitOptions = {
@@ -543,6 +555,11 @@ export type WorkspaceState = {
 	rev: number;
 	/** The person's focus. */
 	focus: ResourceRef | null;
+	/**
+	 * Whose request the person's focus follows: the session that they follow and that
+	 * moved it, and null where the person set it (ADR 0012, point 5).
+	 */
+	focus_by?: Actor | null;
 	open: OpenTab[];
 	/** The person's switch: null, or one session ID. */
 	follow_agent: string | null;

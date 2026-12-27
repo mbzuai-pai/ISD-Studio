@@ -524,17 +524,44 @@ _NAMES = ["d", *(f"r{n}" for n in range(1, 12)), "r1/region/1-3", "r99"]
 _Act = tuple[str, str, str | None]  # an operation, a resource and a viewer
 
 
+_SWITCHES: list[dict[str, Any]] = [
+    {"session": "s1"},
+    {"session": "s2"},
+    {"session": None},
+    {"paused": True},
+    {"paused": False},
+]
+
+
 def _any_act(rng: random.Random) -> _Act:
-    if rng.random() < 0.6:
-        return "open", rng.choice(_NAMES), rng.choice([None, None, "table", "figure"])
-    return "close", rng.choice(_NAMES), None
+    op = rng.choice(["open"] * 5 + ["close"] * 3 + ["focus"] * 3 + ["highlight"])
+    viewer = rng.choice([None, None, "table", "figure"]) if op == "open" else None
+    return op, rng.choice(_NAMES), viewer
 
 
 def _play(lab: Lab, actor: Actor, act: _Act) -> Reply:
     op, name, viewer = act
-    if op == "close":
-        return lab.close(actor, name)
-    return lab.open(actor, name, viewer)
+    if op == "open":
+        return lab.open(actor, name, viewer)
+    return lab.send(actor, f"workspace.{op}", lab.uri(name))
+
+
+def _switch(lab: Lab, rng: random.Random) -> None:
+    """The person turns Follow, sometimes."""
+    if rng.random() < 0.1:
+        done(lab.send(PERSON, "workspace.follow", args=rng.choice(_SWITCHES)))
+
+
+def _check_focus(lab: Lab) -> None:
+    """What is focused stays one of the person's tabs."""
+    now = lab.project.store.snapshot()
+    state = workspace_state(now.lineage, now.rev, now.state_rev, now.state)
+    if state.focus is None:
+        assert state.focus_by is None
+        return
+    tabs = [t.ref.uri.split("?")[0] for t in state.open if t.opened_by is None]
+    focus = state.focus.uri.split("?")[0]
+    assert focus.split("/region/")[0] in [uri.split("/region/")[0] for uri in tabs]
 
 
 def _without_project(lab: Lab, text: str) -> str:
@@ -586,9 +613,11 @@ def test_random_acts_of_others_tell_a_session_without_view_nothing(
     for step in range(60):
         for _ in range(rng.randrange(4)):
             before = _state_of_one(busy)
+            _switch(busy, rng)
             _play(busy, rng.choice(others), _any_act(rng))
             assert _state_of_one(busy) == before, (seed, step)
             assert stream() is None, (seed, step)
+            _check_focus(busy)
         if step == 30:  # the other session ends
             busy.ended.add("s2")
             others = [PERSON, PERSON, PERSON, LOCAL]
@@ -622,7 +651,7 @@ def _holding(folder: Path) -> list[str]:
 
 
 @pytest.mark.parametrize("seed", range(4))
-def test_nothing_keeps_an_open_or_a_close(
+def test_nothing_keeps_a_view_operation(
     projects: Projects, caplog: pytest.LogCaptureFixture, seed: int
 ) -> None:
     """ADR 0012, point 7: no row, revision or log of the service holds one. After every
@@ -633,6 +662,7 @@ def test_nothing_keeps_an_open_or_a_close(
     lab.sighted.add("s1")
     rows = _tables(lab.project)
     for _ in range(150):
+        _switch(lab, rng)
         _play(lab, rng.choice([PERSON, ONE, TWO, LOCAL]), _any_act(rng))
     assert _tables(lab.project) == rows  # no command, revision or anything else
     done(lab.open(PERSON, "r1"))
