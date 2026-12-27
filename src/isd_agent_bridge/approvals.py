@@ -13,7 +13,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Final, cast
+from typing import Any, Final, cast
 
 from isd_agent_bridge.errors import UnknownApprovalError
 from isd_agent_bridge.interface import (
@@ -23,6 +23,7 @@ from isd_agent_bridge.interface import (
     SessionApproval,
     SessionScope,
 )
+from isd_agent_bridge.redact import REMOVED
 
 ALLOW_SESSION: Final = ApprovalOption(
     id="allow-session", label="Allow for this session"
@@ -69,6 +70,9 @@ def _command(detail: Json, item_command: str | None) -> SessionScope | None:
     network = detail.get("network")
     network = network if isinstance(network, dict) else {}
     about = detail.get("about") or "start"
+    if about == "input":
+        # the line says what is typed, and not into what it goes
+        return None
     line = detail.get("command")
     if line is None and about == "rerun":
         line = item_command
@@ -111,6 +115,18 @@ def _tool(detail: Json) -> SessionScope | None:
     if not (isinstance(server, str) and server and isinstance(tool, str) and tool):
         return None
     return SessionScope(kind="tool", items=[{"server": server, "tool": tool}])
+
+
+def hidden(value: Any) -> bool:
+    """Whether a part of ``value`` was hidden, at any depth. Two requests that differ
+    only there read the same, and the person cannot see which one they allow."""
+    if isinstance(value, str):
+        return REMOVED in value
+    if isinstance(value, dict):
+        return any(hidden(key) or hidden(item) for key, item in value.items())
+    if isinstance(value, list):
+        return any(hidden(item) for item in value)
+    return False
 
 
 def leads_to(folder: Path, scope: SessionScope) -> dict[str, str] | None:
