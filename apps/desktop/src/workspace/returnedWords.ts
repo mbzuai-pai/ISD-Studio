@@ -119,6 +119,21 @@ export const saying = (draft: Draft, said: SaidOfWords) =>
 		},
 	);
 
+/** More is known now of words that came back: what was said of them is this from here on, wherever they are or come back to. */
+export function learned(draft: Draft, was: SaidOfWords, said: SaidOfWords) {
+	const now = <Of extends { said: SaidOfWords }>(all: readonly Of[]) =>
+		all.map((one) => (one.said === was ? { ...one, said } : one));
+	const seen = new Map(
+		[...draft.seen].map(([text, parts]) => [text, now(parts)]),
+	);
+	return {
+		...draft,
+		parts: now(draft.parts),
+		returned: now(draft.returned),
+		seen,
+	};
+}
+
 /** Where the two texts part, from their beginnings and from the end of the old one. */
 function changed(was: string, text: string, edit?: MessageEdit) {
 	const least = Math.min(was.length, text.length);

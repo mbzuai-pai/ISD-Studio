@@ -11,7 +11,7 @@ const reply = (service: ServiceStandIn, id: string, option: string) =>
 	service.routes.replyToRequest(SESSION, id, { option });
 
 function opened(service = new ServiceStandIn()) {
-	const live = new LiveSession(service.routes, SESSION);
+	const live = new LiveSession(service.routes, SESSION, service.load);
 	live.open();
 	const said = () =>
 		live
@@ -34,12 +34,70 @@ test("what was before the window opened is told first, and is no news", async ()
 	expect(live.get().view?.capabilities.mid_turn_input).toBe("queue");
 });
 
-test("a session that has just begun is followed, though nothing of it is told", async () => {
+test("a past that is late to come is the past all the same", async () => {
 	const service = new ServiceStandIn();
-	service.events.length = 0;
+	service.late = 400;
+	await send(service, "Hello");
+	// By its time it is told from what happens after the window has opened.
+	await new Promise((go) => setTimeout(go, 5));
+	const { live, said } = opened(service);
+	// The stream is open before the shell has reached the service: nobody may take the silence for the end of the past.
+	await new Promise((go) => setTimeout(go, 350));
+	expect(live.get().link).toBe("opening");
+	expect(said()).toEqual([]);
+	await until(said, ["You wrote: Hello"]);
+	expect(live.get().link).toBe("opening");
+	await until(() => live.get().link, "following");
+});
+
+test("what the runtime can do is asked for again where it was not told", async () => {
+	const service = new ServiceStandIn();
+	service.breaks("readSession");
 	const { live } = opened(service);
 	await until(() => live.get().link, "following");
-	expect(live.get().session.turns).toEqual([]);
+	await until(() => live.get().view?.capabilities.mid_turn_input, "queue");
+});
+
+test.describe("a service that has started again", () => {
+	test("reads the session from its record, which says how it ended", async () => {
+		const { service, live } = opened();
+		await send(service, "Run touch one.txt");
+		await until(() => live.get().session.requests.length, 1);
+		service.restart();
+		await until(() => live.get().link, "over");
+		const { session, failure } = live.get();
+		expect(failure).toBeUndefined();
+		expect(session.turns[0].end?.status).toBe("interrupted");
+		expect(session.requests[0].over?.reason).toBe("service-restarted");
+	});
+
+	test("and cannot read it is asked once, and that is said", async () => {
+		const service = new ServiceStandIn();
+		let loads = 0;
+		const live = new LiveSession(service.routes, SESSION, async () => {
+			loads++;
+		});
+		live.open();
+		await until(() => live.get().link, "following");
+		service.restart();
+		await until(() => live.get().link, "lost");
+		expect(live.get().failure?.code).toBe("unknown_session");
+		await new Promise((go) => setTimeout(go, 200));
+		expect(loads).toBe(1);
+		// Whoever tries again has it read again.
+		live.open();
+		await until(() => loads, 2);
+		await until(() => live.get().link, "lost");
+	});
+});
+
+test("who waits for something to be told hears when it is, or that it was not", async () => {
+	const { service, live } = opened();
+	const one = live.until(({ turns }) => turns.length === 1, 1000);
+	await send(service, "Hello");
+	expect(await one).toBe(true);
+	expect(await live.until(({ turns }) => turns.length === 1, 0)).toBe(true);
+	expect(await live.until(({ turns }) => turns.length === 2, 30)).toBe(false);
 });
 
 test("what comes close together is drawn at once", async () => {

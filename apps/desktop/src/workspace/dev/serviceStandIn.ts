@@ -1,7 +1,8 @@
 // A service with one session and a pretended runtime, for the panel's tests and the development page. It answers as the real one
 // does, and tells the same events in the same order: `tests/fixtures/agent-events` has them as the real one recorded them.
 //
-// What the runtime does is in the message. "Run touch one.txt" asks for that command. "Ask which colour" asks the person.
+// What the runtime does is in the message. "Run touch one.txt" asks for that command, and "Both a and b" for
+// two at once. "Ask which colour" asks the person.
 // "Work" runs until `finish()` or a stop. "Fail" fails. Anything else is answered with a few words.
 import type { AgentFailure, AgentStreamEvent } from "@/agent-bridge/client";
 import type {
@@ -27,6 +28,9 @@ const OPTIONS = [
 	{ id: "deny", label: "Deny" },
 	{ id: "deny-and-stop", label: "Deny and stop the turn" },
 ];
+const TO_A_QUESTION = OPTIONS.filter(({ id }) =>
+	["allow-once", "deny-and-stop"].includes(id),
+);
 const refused = (
 	status: number | null,
 	code: AgentFailure["code"],
@@ -34,6 +38,9 @@ const refused = (
 ): AgentFailure => ({ status, code, detail, record: null });
 /** No answer came: the service may have done it. */
 export const NO_ANSWER = refused(null, null, "The service did not answer.");
+
+/** What the service says of a session that it does not have at hand: it has started again since. */
+const UNKNOWN = refused(404, "unknown_session", "There is no such session.");
 
 type Said = Pick<UserTurn, "message_id" | "text"> & { added?: string[] };
 type Fault = { route: keyof AgentRoutes; as: AgentFailure; done: boolean };
@@ -44,6 +51,8 @@ export class ServiceStandIn {
 	readonly asked: { route: keyof AgentRoutes; with: unknown[] }[] = [];
 	/** Milliseconds before an answer. The events come when they happen. */
 	delay = 0;
+	/** Milliseconds before the first event of a stream, whose opening is answered before: the shell has not reached the service yet. */
+	late = 0;
 	readonly #capabilities: Pick<
 		Capabilities,
 		"mid_turn_input" | "project_preset" | "full_preset"
@@ -54,7 +63,7 @@ export class ServiceStandIn {
 	#count = { turn: 0, item: 0, approval: 0, given: 0 };
 	#turn?: string;
 	#item?: string;
-	#waits?: ApprovalRequest;
+	#waits: ApprovalRequest[] = [];
 	#held?: Said;
 	#said = new Map<string, string | null>();
 	#approvals: (SessionApproval & { command: string })[] = [];
@@ -63,6 +72,11 @@ export class ServiceStandIn {
 	#next: ConfigureSession = {};
 	#over = false;
 	#takesNoAnswer = false;
+	#losesMessage = false;
+	/** It has started again, and has the session only in its list. */
+	#unknown = false;
+	/** What the shell has heard and does not pass on yet. */
+	#kept?: (() => void)[];
 
 	constructor({ takes = "queue" as Capabilities["mid_turn_input"] } = {}) {
 		this.#capabilities = {
@@ -104,21 +118,41 @@ export class ServiceStandIn {
 				data: refused(null, null, "The service cannot be reached."),
 			});
 	}
-	/** It stops in the middle of what it does, and starts again. */
+	/** It stops in the middle of what it does, and starts again: the session is in its list, and not at hand. */
 	restart() {
-		if (this.#waits) {
-			this.#resolved(this.#waits, {
-				source: "void",
-				reason: "service-restarted",
-			});
-			this.#waits = undefined;
-		}
+		this.#unknown = true;
+		this.#approvals = [];
+		const hearing = this.#hearing;
+		this.#hearing = new Set();
+		for (const hear of hearing)
+			hear({ event: "closed", id: null, data: UNKNOWN });
+	}
+	/** It has the session from its record, and says there how what ran has ended. */
+	#reads() {
+		if (!this.#unknown) return;
+		this.#unknown = false;
+		this.#void("service-restarted");
 		if (this.#turn)
 			this.#tell("turn.ended", { status: "interrupted" }, { turn: this.#turn });
 		this.#turn = undefined;
 		this.#back("service-restarted");
-		this.#approvals = [];
-		this.#tell("session.state", { state: "idle" });
+	}
+	/** A stored session is opened to be read. */
+	readonly load = async () => {
+		await new Promise((go) => setTimeout(go, this.delay));
+		this.#reads();
+		this.#over = true;
+		this.#tell("session.state", { state: "closed" });
+	};
+	/** It cannot give the next message to the runtime, and does not know how far it got. */
+	losesMessage() {
+		this.#losesMessage = true;
+	}
+	/** The shell holds back what the service tells, and passes it on later: the answers are here before the events. */
+	tells(on: boolean) {
+		const kept = this.#kept ?? [];
+		this.#kept = on ? undefined : kept;
+		if (on) for (const pass of kept) pass();
 	}
 	/** The session is closed, by whom ever. */
 	end() {
@@ -131,6 +165,7 @@ export class ServiceStandIn {
 		this.#hearing.clear();
 	}
 	resume() {
+		this.#reads();
 		this.#over = false;
 		this.#tell("session.state", { state: "idle" });
 	}
@@ -150,18 +185,28 @@ export class ServiceStandIn {
 		followSession: (...asked) =>
 			this.#answers("followSession", asked, () => {
 				const [, after, hear] = asked;
+				const has = { on: true };
+				const told = (event: AgentStreamEvent) => {
+					const pass = () => has.on && hear(event);
+					if (this.#kept) this.#kept.push(pass);
+					else pass();
+				};
 				if (after > this.#seq) {
 					hear({ event: "reset", id: null, data: { after, last: this.#seq } });
 					return async () => {};
 				}
-				for (const event of this.events)
-					if (event.seq > after)
-						hear({ event: "agent", id: String(event.seq), data: event });
-				if (this.#over)
-					hear({ event: "end", id: null, data: { state: "closed" } });
-				else this.#hearing.add(hear);
+				setTimeout(() => {
+					if (!has.on) return;
+					for (const event of this.events)
+						if (event.seq > after)
+							told({ event: "agent", id: String(event.seq), data: event });
+					if (this.#over)
+						told({ event: "end", id: null, data: { state: "closed" } });
+					else this.#hearing.add(told);
+				}, this.late);
 				return async () => {
-					this.#hearing.delete(hear);
+					has.on = false;
+					this.#hearing.delete(told);
 				};
 			}),
 		readSession: (...asked) =>
@@ -208,6 +253,7 @@ export class ServiceStandIn {
 				if (!one)
 					throw refused(404, "unknown_approval", "There is no such approval.");
 				this.#approvals = this.#approvals.filter((other) => other !== one);
+				this.#endedApproval("approval-revoked", one);
 				return one;
 			}),
 		configureSession: (...asked) =>
@@ -232,6 +278,7 @@ export class ServiceStandIn {
 		const [fault] = at < 0 ? [] : this.#faults.splice(at, 1);
 		await new Promise((go) => setTimeout(go, this.delay));
 		if (fault && !fault.done) throw fault.as;
+		if (this.#unknown) throw UNKNOWN;
 		const answer = does();
 		if (fault) throw fault.as;
 		return answer;
@@ -263,6 +310,21 @@ export class ServiceStandIn {
 		if (before !== undefined) return { turn_id: before };
 		if (this.#over)
 			throw refused(409, "session_closed", "The session is closed.");
+		if (this.#losesMessage) {
+			this.#losesMessage = false;
+			this.#said.set(message_id, null);
+			this.#tell("input.withdrawn", {
+				message_id,
+				text,
+				reason: "send-failed",
+				may_have_arrived: true,
+			});
+			throw refused(
+				504,
+				"delivery_unknown",
+				"The runtime did not say that it has the message.",
+			);
+		}
 		const takes = this.#capabilities.mid_turn_input;
 		if (this.#held || (this.#turn && (after_turn || takes === "none"))) {
 			this.#said.set(message_id, null);
@@ -294,16 +356,19 @@ export class ServiceStandIn {
 		this.#turn = turn;
 		this.#said.set(message.message_id, turn);
 		this.#tell("input.sent", { ...message, how: "new-turn" }, { turn });
-		this.#apply();
+		const { preset, model } = this.#next;
 		this.#tell(
 			"turn.started",
-			{ model: this.#model, preset: this.#preset },
+			{ model: model ?? this.#model, preset: preset ?? this.#preset },
 			{ turn },
 		);
+		this.#apply();
 		this.#tell("session.state", { state: "running" }, { turn });
 		const [first = "", rest = ""] =
 			/^(\w+)\s*(.*)$/s.exec(message.text)?.slice(1) ?? [];
 		if (first === "Run") this.#runs(rest);
+		else if (first === "Both")
+			for (const one of rest.split(" and ")) this.#runs(one);
 		else if (first === "Ask") this.#asks(rest);
 		else if (first === "Work") this.#starts("sleep 60");
 		else if (first === "Fail")
@@ -323,12 +388,19 @@ export class ServiceStandIn {
 			{ turn: this.#turn, item: this.#item },
 		);
 	}
-	#ended(status: string) {
+	#ended(status: string, item = this.#item) {
 		this.#tell(
 			"command.ended",
 			{ status, exit_code: status === "completed" ? 0 : null } as never,
-			{ turn: this.#turn, item: this.#item },
+			{ turn: this.#turn, item: item ?? undefined },
 		);
+	}
+	#endedApproval(
+		code: "approval-revoked" | "approval-suspended",
+		{ session_approval_id }: SessionApproval,
+	) {
+		const message = "It is not in force any more.";
+		this.#tell("notice", { code, session_approval_id, message });
 	}
 	#runs(command: string) {
 		this.#starts(command);
@@ -342,14 +414,15 @@ export class ServiceStandIn {
 		const given = this.#approvals.find(
 			(one) => one.command === command && !one.suspended_by,
 		);
-		if (given && this.#waits) {
+		const asks = this.#waits.at(-1);
+		if (given && asks) {
 			const with_ = {
 				option: "allow-session",
 				source: "session-approval",
 				session_approval_id: given.session_approval_id,
 			} as const;
-			this.#answered(this.#waits, with_);
-			this.#allowed(with_);
+			this.#answered(asks, with_);
+			this.#allowed(asks, with_);
 		}
 	}
 	#asks(question: string) {
@@ -372,10 +445,11 @@ export class ServiceStandIn {
 				blocking: true,
 				agent_signs: [],
 			},
+			options: TO_A_QUESTION,
 		});
 	}
 	#requests(what: object) {
-		this.#waits = {
+		const request = {
 			approval_id: `approval-${++this.#count.approval}`,
 			session_id: SESSION,
 			turn_id: this.#turn,
@@ -384,7 +458,8 @@ export class ServiceStandIn {
 			raw: {},
 			...what,
 		} as unknown as ApprovalRequest;
-		this.#tell("approval.requested", this.#waits, {
+		this.#waits.push(request);
+		this.#tell("approval.requested", request, {
 			turn: this.#turn,
 			item: this.#item,
 		});
@@ -394,24 +469,29 @@ export class ServiceStandIn {
 			{ turn: this.#turn },
 		);
 	}
-	#answered({ approval_id }: ApprovalRequest, how: object) {
+	#answered({ approval_id, item_id }: ApprovalRequest, how: object) {
 		this.#tell(
 			"approval.answered",
 			{ approval_id, ...how } as BridgeEventData["approval.answered"],
-			{ turn: this.#turn, item: this.#item },
+			{ turn: this.#turn, item: item_id ?? undefined },
 		);
 	}
-	#resolved({ approval_id }: ApprovalRequest, how: object) {
+	/** None of them waits any more, and nobody has answered. */
+	#void(reason: "stopped" | "service-restarted") {
+		for (const request of this.#waits.splice(0))
+			this.#resolved(request, { source: "void", reason });
+	}
+	#resolved({ approval_id, item_id }: ApprovalRequest, how: object) {
 		this.#tell(
 			"approval.resolved",
 			{ approval_id, ...how } as BridgeEventData["approval.resolved"],
-			{ turn: this.#turn, item: this.#item },
+			{ turn: this.#turn, item: item_id ?? undefined },
 		);
 	}
 
 	#reply(id: string, { option, message }: ReplyRequest) {
-		const request = this.#waits;
-		if (request?.approval_id !== id)
+		const request = this.#waits.find(({ approval_id }) => approval_id === id);
+		if (!request)
 			throw refused(
 				409,
 				"approval_refused",
@@ -441,17 +521,11 @@ export class ServiceStandIn {
 				rule: { ...request.session_scope },
 				command: request.detail.command ?? "",
 			});
-		if (option.startsWith("allow")) this.#allowed(how);
+		if (option.startsWith("allow")) this.#allowed(request, how);
 		else {
-			this.#waits = undefined;
-			this.#resolved(request, { ...how, reason: "answered" });
-			if (request.kind === "command") this.#ended("declined");
+			this.#isOver(request, how, "declined");
 			if (option === "deny-and-stop") this.#stop();
-			else {
-				this.#tell("session.state", { state: "running" }, { turn: this.#turn });
-				this.#says("Then I leave it.");
-				this.#endTurn("completed");
-			}
+			else this.#goesOn("Then I leave it.");
 		}
 		return {
 			request,
@@ -460,14 +534,21 @@ export class ServiceStandIn {
 			reason: "answered" as const,
 		};
 	}
-	#allowed(how: object) {
-		const request = this.#waits;
-		if (!request) return;
-		this.#waits = undefined;
+	#allowed(request: ApprovalRequest, how: object) {
+		this.#isOver(request, how, "completed");
+		this.#goesOn("Done.");
+	}
+	#isOver(request: ApprovalRequest, how: object, status: string) {
+		this.#waits = this.#waits.filter((one) => one !== request);
 		this.#resolved(request, { ...how, reason: "answered" });
+		if (request.kind === "command")
+			this.#ended(status, request.item_id ?? undefined);
+	}
+	/** With nothing left to wait for, it says so and is done. */
+	#goesOn(says: string) {
+		if (this.#waits.length > 0) return;
 		this.#tell("session.state", { state: "running" }, { turn: this.#turn });
-		if (request.kind === "command") this.#ended("completed");
-		this.#says("Done.");
+		this.#says(says);
 		this.#endTurn("completed");
 	}
 
@@ -480,10 +561,7 @@ export class ServiceStandIn {
 
 	#stop() {
 		if (!this.#turn) return;
-		if (this.#waits) {
-			this.#resolved(this.#waits, { source: "void", reason: "stopped" });
-			this.#waits = undefined;
-		}
+		this.#void("stopped");
 		this.#endTurn("interrupted", { stopped_by: "person" });
 	}
 	#endTurn(
@@ -512,11 +590,17 @@ export class ServiceStandIn {
 	#apply() {
 		const { preset, model } = this.#next;
 		if (!preset && !model) return;
-		if (preset && STRICTEST.indexOf(preset) < STRICTEST.indexOf(this.#preset))
-			for (const one of this.#approvals) one.suspended_by ??= preset;
+		const isTighter =
+			preset && STRICTEST.indexOf(preset) < STRICTEST.indexOf(this.#preset);
 		this.#preset = preset ?? this.#preset;
 		this.#model = model ?? this.#model;
 		this.#tell("session.configured", { status: "applied", ...this.#next });
+		if (isTighter)
+			for (const one of this.#approvals) {
+				if (one.suspended_by) continue;
+				one.suspended_by = preset;
+				this.#endedApproval("approval-suspended", one);
+			}
 		this.#next = {};
 	}
 }

@@ -332,12 +332,13 @@ function useSend(session: AgentSession) {
 		/** The message was begun before the question came. */
 		begun: boolean;
 		told?: number;
-		/** The question led them to the message box: they know what they write. */
-		led?: boolean;
+		/** The question that led them to the message box, or that they have answered there: they know what they write. */
+		knows?: string;
 	}>({ question, begun: writes });
-	if (it.question !== question) setIt({ question, begun: writes });
+	if (it.question !== question)
+		setIt({ question, begun: writes, knows: it.knows });
 	else if (!writes && (it.begun || it.told !== undefined))
-		setIt({ question, begun: false, led: it.led });
+		setIt({ question, begun: false, knows: it.knows });
 	const came = useRef(0);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: it is the coming of a question that counts
 	useEffect(() => {
@@ -347,15 +348,18 @@ function useSend(session: AgentSession) {
 		it.told === undefined ? [] : [{ id: "question", text: ASKED_MEANWHILE }];
 	return {
 		lines: [...lines, ...session.lines],
-		answers: () => setIt({ question, begun: false, led: true }),
+		answers: () => setIt({ question, begun: false, knows: question }),
 		send: () => {
 			const now = performance.now();
 			const early = now - Math.max(came.current, it.told ?? 0) < SETTLES;
 			const unasked = early || (it.begun && it.told === undefined);
-			if (question && !it.led && unasked) {
+			if (question && it.knows !== question && unasked) {
 				setIt({ ...it, told: now });
 				say(ASKED_MEANWHILE);
-			} else send();
+			} else {
+				if (question) setIt({ ...it, knows: question });
+				send();
+			}
 		},
 	};
 }
@@ -639,18 +643,14 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 							reason={request.reason}
 							// One and the same answer: what it says of it stands where the hand is.
 							earlier={
-								session.notArrived?.id === request.id &&
+								session.notArrived?.[request.id] &&
 								request.earlier === NOT_ARRIVED
 									? undefined
 									: request.earlier
 							}
 							onAnswer={(what, why) => session.answer(request, what, why)}
-							going={session.answering === request.id}
-							failed={
-								session.notArrived?.id === request.id
-									? session.notArrived.words
-									: undefined
-							}
+							going={session.answering?.has(request.id)}
+							failed={session.notArrived?.[request.id]}
 							onReason={(why) => session.writeReason(request, why)}
 							onWrite={
 								request.about?.kind === "question"

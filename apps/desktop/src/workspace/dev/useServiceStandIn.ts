@@ -15,7 +15,10 @@ export function useServiceStandIn(
 ): { service: ServiceStandIn; session: AgentSession } {
 	const { service, live } = useMemo(() => {
 		const service = new ServiceStandIn({ takes: takes ?? "steer" });
-		return { service, live: new LiveSession(service.routes, SESSION) };
+		return {
+			service,
+			live: new LiveSession(service.routes, SESSION, service.load),
+		};
 	}, [takes]);
 	useEffect(() => {
 		if (!takes) return;

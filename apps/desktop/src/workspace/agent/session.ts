@@ -191,10 +191,10 @@ export interface AgentSession {
 	/** Which of them is shown. */
 	at: number;
 	setAt: (at: number) => void;
-	/** The ID of the request whose answer is on its way. */
-	answering?: string;
-	/** The request whose answer did not arrive, or may not have, and what is known of it. It can be answered again. */
-	notArrived?: { id: string; words: string };
+	/** The requests whose answers are on their way, by ID. */
+	answering?: ReadonlySet<string>;
+	/** Those whose answers did not arrive, or may not have, by ID, and what is known of it. They can be answered again. */
+	notArrived?: Readonly<Record<string, string>>;
 	answer: (request: Request, what: RequestAnswer, why?: string) => void;
 	/** The reason that is being written for this request. */
 	writeReason: (request: Request, why: string) => void;

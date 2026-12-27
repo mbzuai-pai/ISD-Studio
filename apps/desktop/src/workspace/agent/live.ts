@@ -37,7 +37,7 @@ export type Live = {
 	 * closed, and nothing more comes of it. `lost`: something may be happening that this window is not told.
 	 */
 	link: "opening" | "following" | "over" | "lost";
-	/** Why it is lost. */
+	/** Why it is lost, or was until it is being tried again. */
 	failure?: AgentFailure;
 };
 
@@ -45,6 +45,9 @@ export type Live = {
 const TOGETHER = 40;
 /** So long after the last event of the past, all of it has been told, in ms: nothing in the stream says so. */
 const QUIET = 250;
+/** The service has started again since, and has the session only in its list. */
+export const isUnknown = (failure: AgentFailure | undefined) =>
+	failure?.code === "unknown_session";
 
 const isRunning = ({ turns }: Followed) => {
 	const last = turns.at(-1);
@@ -54,6 +57,8 @@ const isRunning = ({ turns }: Followed) => {
 export class LiveSession {
 	readonly id: string;
 	readonly #routes: AgentRoutes;
+	/** Has the service read the session from its record, for one that it does not have at hand. */
+	readonly #load?: () => Promise<unknown>;
 	readonly #heard = new Set<() => void>();
 	#now: Live = {
 		session: NOTHING,
@@ -72,9 +77,10 @@ export class LiveSession {
 	/** The approvals are being asked for; `again` where they can have changed meanwhile. */
 	#asking?: { again: boolean };
 
-	constructor(routes: AgentRoutes, id: string) {
+	constructor(routes: AgentRoutes, id: string, load?: () => Promise<unknown>) {
 		this.#routes = routes;
 		this.id = id;
+		this.#load = load;
 	}
 
 	get = () => this.#now;
@@ -89,11 +95,7 @@ export class LiveSession {
 	open = () => {
 		this.#openedAt = Date.now();
 		this.#follow();
-		this.#routes.readSession(this.id).then(
-			(view) => this.#set({ view }),
-			// The stream says what is wrong with the session, if anything is.
-			() => {},
-		);
+		void this.#read();
 		void this.list();
 	};
 	close = () => {
@@ -120,8 +122,34 @@ export class LiveSession {
 		});
 	};
 
+	/** Whether this is so, or becomes so in this time, in ms: an answer can be here before the event that belongs to it. */
+	until = (is: (session: Followed) => boolean, within: number) =>
+		new Promise<boolean>((resolve) => {
+			const done = (so: boolean) => {
+				clearTimeout(timer);
+				stop();
+				resolve(so);
+			};
+			const timer = setTimeout(() => done(false), within);
+			const look = () => {
+				if (is(this.#now.session)) done(true);
+			};
+			const stop = this.subscribe(look);
+			look();
+		});
+
+	async #read() {
+		try {
+			this.#set({ view: await this.#routes.readSession(this.id) });
+		} catch {
+			// The stream says what is wrong with the session, if anything is. If nothing is, it is asked for again.
+		}
+	}
 	#set(change: Partial<Live>) {
+		const follows =
+			change.link === "following" && this.#now.link !== "following";
 		this.#now = { ...this.#now, ...change };
+		if (follows && !this.#now.view) void this.#read();
 		for (const hear of this.#heard) hear();
 	}
 
@@ -129,10 +157,9 @@ export class LiveSession {
 		this.close();
 		const stream = this.#stream;
 		const lost = (failure: AgentFailure) => {
-			if (stream === this.#stream) this.#set({ link: "lost", failure });
+			if (stream === this.#stream) this.#gone(failure);
 		};
-		if (this.#now.link !== "opening")
-			this.#set({ link: "opening", failure: undefined });
+		if (this.#now.link !== "opening") this.#set({ link: "opening" });
 		this.#routes
 			.followSession(this.id, this.#now.session.seq, (event) => {
 				if (stream !== this.#stream) return;
@@ -147,34 +174,58 @@ export class LiveSession {
 			.catch(lost);
 	}
 
-	/** The past is told when nothing more of it has come for a while. */
+	/** Nothing more comes of this stream. */
+	#gone(failure: AgentFailure) {
+		const lost = (failure: AgentFailure) => {
+			this.#loaded = false;
+			this.#set({ link: "lost", failure });
+		};
+		if (!isUnknown(failure) || !this.#load || this.#loaded)
+			return lost(failure);
+		// What it did until then is in its record, and so is how that ended.
+		this.#loaded = true;
+		this.#set({ link: "opening" });
+		this.#load().then(this.open, lost);
+	}
+	/** It was read from its record, and nothing has been heard of it since: once is enough. */
+	#loaded = false;
+
+	/**
+	 * The past is told when nothing more of it has come for a while. Every session has some: until its first event is here, the shell
+	 * may not have reached the service yet.
+	 */
 	#awaitQuiet() {
 		clearTimeout(this.#quiet);
-		if (this.#now.link !== "opening") return;
+		if (this.#now.link !== "opening" || this.#now.session.seq === 0) return;
 		this.#quiet = setTimeout(() => {
-			if (this.#now.link === "opening") this.#set({ link: "following" });
+			if (this.#now.link === "opening")
+				this.#set({ link: "following", failure: undefined });
 		}, QUIET);
 	}
 
 	#take = () => {
 		this.#timer = undefined;
+		this.#loaded = false;
 		const events = this.#waiting;
 		this.#waiting = [];
 		const was = this.#now;
 		let { session, link } = was;
-		let failure: AgentFailure | undefined;
+		let failure = link === "opening" ? was.failure : undefined;
 		for (const { event, data } of events) {
 			if (event === "agent") {
 				session = follow(session, data);
-				if (link === "opening" && Date.parse(data.at) >= this.#openedAt)
+				if (link === "opening" && Date.parse(data.at) >= this.#openedAt) {
 					link = "following";
+					failure = undefined;
+				}
 			} else if (event === "end") {
 				link = "over";
+				failure = undefined;
 				// They end with it.
 				this.#set({ listed: new Set() });
 			} else if (event === "closed") {
-				link = "lost";
-				failure = data;
+				this.#set({ session });
+				return this.#gone(data);
 			} else {
 				// The service has less of it than this window: what it says counts, from the beginning.
 				this.#set({ session: NOTHING, approvals: [], listed: new Set() });

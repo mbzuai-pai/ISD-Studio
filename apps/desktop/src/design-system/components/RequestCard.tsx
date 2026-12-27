@@ -825,13 +825,19 @@ function Card({
 				<p
 					data-slot="under-the-answers"
 					className={cn(
-						"mt-1.5 text-xs/4 in-data-tiny:mt-1",
-						// Nothing moves for what is said here, but an error is said whole.
-						failed ? "min-h-8" : "h-8 overflow-hidden",
+						// Nothing moves for what is said here: another answer would come under the pointer.
+						"mt-1.5 h-8 overflow-hidden text-xs/4 in-data-tiny:mt-1",
 						refusal ? "font-medium" : "text-quiet",
 					)}
 				>
-					{refusal ?? (words && <InTwoRows forms={words} />)}
+					{refusal ? (
+						// What is so comes first. The rest of a long reason is in its tip, and is read out whole.
+						<span title={refusal} className="line-clamp-2">
+							{refusal}
+						</span>
+					) : (
+						words && <InTwoRows forms={words} />
+					)}
 				</p>
 				<p role="status" className="sr-only">
 					{refusal && <span key={slow ? "slow" : refused?.n}>{refusal}</span>}

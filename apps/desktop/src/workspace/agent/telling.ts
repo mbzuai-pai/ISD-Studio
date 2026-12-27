@@ -30,6 +30,9 @@ export const maybeSent = (why: "service" | "runtime" | "unknown") =>
 			unknown: "Studio got no answer when it was sent",
 		}[why]
 	}. If you send it again, the agent may do the work twice.`;
+/** Of such a message, once it is known that it has gone. The words in the box may be others by then. */
+export const ALREADY_SENT =
+	"The agent has this message already, as you sent it. If you send it again, the agent may do the work twice.";
 /** Of words from a record that Studio could not compare with anything. */
 export const UNCHECKED =
 	"Studio cannot tell whether these are exactly the words you wrote. Read them before you send them.";
