@@ -7,7 +7,7 @@ import errno
 import json
 import os
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -29,12 +29,13 @@ from isd_agent_bridge import (
     SessionSpec,
     UserTurn,
 )
-from isd_agent_bridge.core import Core
+from isd_agent_bridge.core import Core, MemoryLog
 from isd_agent_bridge.eventlog import FileLog, LogScrubber, file_logs, read_event
 from isd_agent_bridge.fake import FakeAdapter, Say, UseTool
 from isd_agent_bridge.payloads import DELTA_KINDS
 from isd_studio.agent_records import AgentRunRecords
 from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.runs import RunError, SessionLog
 from isd_workspace_protocol import ResourceRef
 
 NO_SPACE = OSError(errno.ENOSPC, "No space left on device")
@@ -642,6 +643,48 @@ async def test_an_account_of_before_is_still_left_out_after_another_signed_in(
     lab.projects.close()
 
 
+class Noting(MemoryLog):
+    def __init__(self) -> None:
+        super().__init__()
+        self.hidden: list[str] = []
+
+    def hide(self, values: Sequence[str]) -> None:
+        self.hidden = list(values)
+
+
+@scenario
+async def test_a_new_log_of_a_session_is_told_the_accounts_of_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made: list[Noting] = []
+
+    async def logs(session_id: str, run_id: str, given: SessionSpec) -> Noting:
+        made.append(Noting())
+        return made[-1]
+
+    fake = FakeAdapter()
+    core = Core({"fake": fake}, logs=logs)
+    first, moved = tmp_path / "first", tmp_path / "moved"
+    fake.account = [EMAIL]
+    await core.start("fake", spec(first), secrets(), session_id="agent-1")
+    native = core.info("agent-1").native_id
+    await core.close("agent-1")
+    fake.account = [OTHER]
+    await core.resume(  # the project's folder is another one now
+        "fake", native, spec(moved), secrets(), session_id="agent-1", after_seq=0
+    )
+    fake.account = [ACCOUNT]
+    await core.fork("agent-1", spec(moved), secrets())
+    assert [log.hidden for log in made] == [
+        [EMAIL],
+        [EMAIL, OTHER],
+        [EMAIL, OTHER, ACCOUNT],
+    ]
+    for info in core.sessions():
+        if info.state != "closed":
+            await core.close(info.session_id)
+
+
 # ---- what cannot be written ---------------------------------------------------------
 
 
@@ -726,6 +769,24 @@ def test_nothing_is_written_through_a_link(lab: Lab, tmp_path: Path, kind: str) 
         assert not log.recording and lab.told == ["log-stopped"]
 
     asyncio.run(act())
+    assert outside.read_bytes() == b"theirs\n"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs symbolic links")
+@pytest.mark.parametrize("kind", ["symbolic", "hard"])
+def test_a_link_put_there_after_the_look_is_not_written_through_either(
+    lab: Lab, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    run_id = lab.run()
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"theirs\n")
+    if kind == "symbolic":
+        lab.path(run_id).symlink_to(outside)
+    else:
+        os.link(outside, lab.path(run_id))
+    monkeypatch.setattr(SessionLog, "_find", lambda self, root: None)
+    with pytest.raises((OSError, RunError)):
+        lab.records.events(lab.ref, run_id).append(b"mine\n")
     assert outside.read_bytes() == b"theirs\n"
 
 
