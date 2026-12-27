@@ -495,6 +495,8 @@ def test_the_routes_say_503_and_when_to_ask_again(
     with window() as studio:
         number, uuid = studio.project("alpha")
         other, _ = studio.project("beta")
+        externals = f"/permissions/projects/{number}/external-sessions"
+        outside = studio.person("POST", externals, {})["made"]
         folder = runtime.app.state.sessions.registry.entry(number).folder
         drive.hang(folder)
         stuck = begin(
@@ -524,6 +526,10 @@ def test_the_routes_say_503_and_when_to_ask_again(
             assert int(reply.headers["Retry-After"]) > 0, path
             assert "does not answer" in reply.text, path
         assert not stuck.done()
+        # ending a session is a way out: it opens no project and is answered
+        revoke = f"/permissions/projects/{number}/sessions/{outside}"
+        ended = timed(partial(studio.ask, DESKTOP, "DELETE", revoke))
+        assert ended[0] == 200, ended
 
         drive.answer()
         assert stuck.result(SOON)[0] == 200
