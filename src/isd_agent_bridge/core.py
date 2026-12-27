@@ -577,6 +577,18 @@ class _Session:
         self.secrets.extend(values)
         self.redact.add(*values)
 
+    def not_given(self, pending: Pending, message: str) -> None:
+        """Say that an answer did not reach whoever asked, and the request waits."""
+        self.publish(
+            "notice",
+            {
+                "code": "approval-not-given",
+                "approval_id": pending.request.approval_id,
+                "message": message,
+            },
+            turn_id=pending.request.turn_id,
+        )
+
     def void(self, pending: Pending, reason: EndReason) -> None:
         """End a request that nobody can answer any more, and tell the workspace
         service of one that is its own (ADR 0002, section 8)."""
@@ -1447,6 +1459,10 @@ def _stopped_by_person(s: _Session, but: str | None = None) -> Iterator[None]:
         s.stopped -= marked
         for pending in crossed:
             pending.crossed = False
+        for pending in s.requests.open():  # one waits after all, whose answer failed
+            if pending.untold and not s.stopping(pending.request.turn_id):
+                pending.untold = False
+                s.not_given(pending, _NOT_DELIVERED)
         raise
 
 
@@ -1927,19 +1943,14 @@ class Core:
         except BaseException as error:
             pending.answer, pending.handed = None, False  # it waits again
             # Whoever answered gets the error; everyone else has only heard of the
-            # answer. A request that ended, or that a close ends, says so itself, and
-            # of a cancelled call it is not known whether the answer arrived
+            # answer. A request that ended, or that a close or a Stop ends, says so
+            # itself, and of a cancelled call it is not known whether the answer arrived
             failed = isinstance(error, Exception)
             if failed and pending.reason is None and not s.closing:
-                s.publish(
-                    "notice",
-                    {
-                        "code": "approval-not-given",
-                        "approval_id": pending.request.approval_id,
-                        "message": _NOT_DELIVERED,
-                    },
-                    turn_id=pending.request.turn_id,
-                )
+                if s.stopping(pending.request.turn_id):
+                    pending.untold = True  # the Stop ends it, or fails and this is told
+                else:
+                    s.not_given(pending, _NOT_DELIVERED)
             raise
         return pending.record()
 
@@ -2014,15 +2025,7 @@ class Core:
                 pending.answer, pending.handed = None, False
                 pending.source, pending.covered_by = "person", None
                 if not (pending.crossed or s.closing):  # and told so
-                    s.publish(
-                        "notice",
-                        {
-                            "code": "approval-not-given",
-                            "approval_id": pending.request.approval_id,
-                            "message": _NOT_GIVEN,
-                        },
-                        turn_id=pending.request.turn_id,
-                    )
+                    s.not_given(pending, _NOT_GIVEN)
             if not isinstance(error, ApprovalRefusedError):
                 _log.warning(
                     "a covered request was not answered: %s", type(error).__name__

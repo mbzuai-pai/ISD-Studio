@@ -220,20 +220,21 @@ async def test_an_answer_that_could_not_be_given_leaves_the_request_waiting(
     await core.close(session)
 
 
-def a_reply_that_fails(
-    monkeypatch: pytest.MonkeyPatch, fake: FakeAdapter
+def a_call_that_fails(
+    monkeypatch: pytest.MonkeyPatch, fake: FakeAdapter, name: str = "reply"
 ) -> tuple[asyncio.Event, asyncio.Event]:
-    """``fake`` does not take the next answer, and says so only once it is let go."""
-    real = fake.reply
+    """``fake``'s method ``name`` fails the next time, and says so only once it is let
+    go."""
+    real = getattr(fake, name)
     reached, release = asyncio.Event(), asyncio.Event()
 
-    async def fails(reply: ApprovalReply) -> None:
-        monkeypatch.setattr(fake, "reply", real)
+    async def fails(*args: Any) -> None:
+        monkeypatch.setattr(fake, name, real)
         reached.set()
         await release.wait()
         raise AdapterError("the pipe is closed")
 
-    monkeypatch.setattr(fake, "reply", fails)
+    monkeypatch.setattr(fake, name, fails)
     return reached, release
 
 
@@ -244,7 +245,7 @@ async def test_an_answer_that_did_not_arrive_is_told_to_everyone(
     """Only whoever answered gets the error: every other window has heard of the
     answer and nothing after it."""
     core, fake, session, stream, runtime, _workspace = await waiting(tmp_path)
-    _reached, release = a_reply_that_fails(monkeypatch, fake)
+    _reached, release = a_call_that_fails(monkeypatch, fake)
     release.set()
     with pytest.raises(AdapterError, match="pipe"):
         await core.reply(session, answer(runtime), actor=PERSON)
@@ -269,7 +270,7 @@ async def test_an_answer_that_fails_for_a_request_that_is_over_says_no_more(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, meanwhile: str
 ) -> None:
     core, fake, session, stream, runtime, _workspace = await waiting(tmp_path)
-    reached, release = a_reply_that_fails(monkeypatch, fake)
+    reached, release = a_call_that_fails(monkeypatch, fake)
     answering = asyncio.ensure_future(
         core.reply(session, answer(runtime), actor=PERSON)
     )
@@ -301,13 +302,84 @@ async def test_an_answer_that_fails_for_a_request_that_is_over_says_no_more(
         await closing
 
 
+@pytest.mark.parametrize("meanwhile", ["it-is-written", "it-is-handed"])
+@parametrized
+async def test_an_answer_that_a_stop_overtakes_is_not_asked_for_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, meanwhile: str
+) -> None:
+    """The Stop ends the request, which says so itself: answered again, it is
+    refused."""
+    writes = on_disk(monkeypatch) if meanwhile == "it-is-written" else []
+    core, fake, session, stream, runtime, _workspace = await waiting(tmp_path)
+    reached, release = a_call_that_fails(monkeypatch, fake)
+    answering = asyncio.ensure_future(
+        core.reply(session, answer(runtime), actor=PERSON)
+    )
+    if writes:
+        await settle()
+    else:
+        await reached.wait()
+    there, stop = held(monkeypatch, fake, "interrupt")
+    stopping = asyncio.ensure_future(core.interrupt(session))
+    await there.wait()  # under way, and nothing has ended yet
+    if writes:
+        writes[0].set_result(None)
+    release.set()
+    with pytest.raises(AdapterError):
+        await answering
+    await settle()
+    assert noticed(stream.seen, "approval-not-given") == []
+    stop.set()
+    await stopping
+    await stream.until("turn.ended")
+    (resolved,) = of(stream.seen, "approval.resolved")
+    assert resolved.data["reason"] == "stopped"
+    await core.close(session)
+
+
+@pytest.mark.parametrize("meanwhile", ["it-is-written", "it-is-handed"])
+@parametrized
+async def test_a_stop_that_fails_leaves_the_lost_answer_to_be_told(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, meanwhile: str
+) -> None:
+    """The request waits after all, and the other windows have only the answer."""
+    writes = on_disk(monkeypatch) if meanwhile == "it-is-written" else []
+    core, fake, session, stream, runtime, _workspace = await waiting(tmp_path)
+    reached, release = a_call_that_fails(monkeypatch, fake)
+    answering = asyncio.ensure_future(
+        core.reply(session, answer(runtime), actor=PERSON)
+    )
+    if writes:
+        await settle()
+    else:
+        await reached.wait()
+    there, stop = a_call_that_fails(monkeypatch, fake, "interrupt")
+    stopping = asyncio.ensure_future(core.interrupt(session))
+    await there.wait()
+    if writes:
+        writes[0].set_result(None)
+    release.set()
+    with pytest.raises(AdapterError):
+        await answering
+    await settle()
+    assert noticed(stream.seen, "approval-not-given") == []
+    stop.set()
+    with pytest.raises(AdapterError):
+        await stopping
+    await settle()
+    (told,) = noticed(stream.seen, "approval-not-given")
+    assert told.data["approval_id"] == runtime
+    assert core.request(session, runtime).state == "waiting"
+    await core.close(session)
+
+
 @scenario
 async def test_an_answer_whose_call_is_cancelled_is_not_said_to_be_lost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Whether it arrived is not known, and what cancels is a service that stops."""
     core, fake, session, stream, runtime, _workspace = await waiting(tmp_path)
-    reached, _release = a_reply_that_fails(monkeypatch, fake)
+    reached, _release = a_call_that_fails(monkeypatch, fake)
     answering = asyncio.ensure_future(
         core.reply(session, answer(runtime), actor=PERSON)
     )
