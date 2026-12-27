@@ -83,7 +83,7 @@ async def test_a_change_to_a_file_says_it_of_the_difference_and_of_the_name(
         {
             "path": "notes-<secret>.txt",
             "kind": {"type": "add"},
-            "diff": f"+cat <secret> keys\n+{KEY}\n",
+            "diff": f"cat <secret> keys\n{KEY}\n",  # as Codex gives an added file
         }
     ]
     fake = FakeCodex(tmp_path)

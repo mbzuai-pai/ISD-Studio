@@ -238,9 +238,9 @@
       "turn_id": null,
       "item_id": null,
       "at": "2026-01-01T00:00:11.123456Z",
-      "kind": "provider",
+      "kind": "session.state",
       "data": {
-        "method": "remoteControl/status/changed"
+        "state": "idle"
       },
       "provider": "codex",
       "raw": []
@@ -253,7 +253,7 @@
       "at": "2026-01-01T00:00:12.123456Z",
       "kind": "provider",
       "data": {
-        "method": "thread/started"
+        "method": "remoteControl/status/changed"
       },
       "provider": "codex",
       "raw": []
@@ -264,6 +264,19 @@
       "turn_id": null,
       "item_id": null,
       "at": "2026-01-01T00:00:13.123456Z",
+      "kind": "provider",
+      "data": {
+        "method": "thread/started"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 100006,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:14.123456Z",
       "kind": "notice",
       "data": {
         "code": "runtime-config",
