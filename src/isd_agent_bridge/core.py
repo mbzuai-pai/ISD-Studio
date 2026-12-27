@@ -854,6 +854,8 @@ class Core:
         session_id: str | None = None,
         run_id: str = "",
     ) -> SessionInfo:
+        """Start a session. Whoever made the run ``run_id`` for it ends that run where
+        this raises: a session that never opened is in no list, so nothing else does."""
         adapter = self._adapter(provider)
         session_id = session_id or _new_id()
         with self._taken(session_id):

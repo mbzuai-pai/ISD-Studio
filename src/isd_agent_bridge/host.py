@@ -132,8 +132,8 @@ class RunRecords(Protocol):
 
     Every agent session is a run of kind ``session`` (section 11). ``start`` makes the
     run and returns its ID, which ``SessionInfo.run_id`` carries; ``finish`` says that
-    the session has closed and ``reopen`` that it is open again. ``events`` is the run's
-    event log.
+    the session has closed and ``reopen`` that it is open again. Who started a run also
+    finishes it where the session then fails to open. ``events`` is the run's event log.
     ``database`` opens the project's ``.isd/studio.sqlite3``, which holds the session
     index, the table ``agent_sessions``: a connection set up as the service's own, and
     the bridge reads and writes only ``agent_sessions``.
