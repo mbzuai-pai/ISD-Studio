@@ -8,9 +8,10 @@ counting the lock as held, and another process can then take it: measured, a sec
 got the write lock inside the first one's write transaction.
 
 So a connection to a database with a rollback journal is made under the file's turn
-(:func:`one_at_a_time`), which it holds from before it connects until it has closed. A
-connection that stays open, as the writer of a project in a network folder does, takes the
-turn each time it uses the database and holds no lock between.
+(:func:`one_at_a_time`), which it holds from before it connects until it has closed. The
+writer of a project in a network folder keeps its connection open: it takes the turn to make
+it and to close it, and in between for each transaction and each statement outside one
+(``ProjectStore.check`` reads ``data_version`` on it), and holds no lock between.
 
 In WAL mode an open connection holds a shared lock on the file for as long as it lives, and
 while any connection holds a lock SQLite puts off the close of every descriptor. So beside a
@@ -20,7 +21,10 @@ while a reader has not yet taken its lock: the close waits for the readers that 
 
 A thread that has a turn may take it again and make a second connection, as a command does
 that reads inside its own write. That is safe: one thread takes its locks one after another,
-and while the first connection holds one, SQLite puts off the close of the second.
+and while the first connection holds one, SQLite puts off the close of the second. With a
+rollback journal such a read comes before anything large is written, or it uses the writer's
+connection: once the writer's changes outgrow its page cache (about 2 MB), it has the file to
+itself, and another connection is told "database is locked".
 
 A thread that has the turn of a project's store may take that of a file in the data folder
 (a write reads the registry for its settings), never the other way round.
