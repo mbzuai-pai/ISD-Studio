@@ -1,0 +1,110 @@
+// What the agent panel says of limits, approvals and ends, in one place: the panel and whatever keeps a session both say it.
+import {
+	type LimitsId,
+	type RequestCardProps,
+	signsOfRequest,
+} from "@/design-system/components";
+import type { Chip, Request } from "./session";
+
+export const FOR_THIS_SESSION = [
+	"“For this session”: exactly this command, each time without limits, until you close the session, quit Studio or revoke it.",
+	"“For this session”: exactly this command, without limits, until you close it, quit Studio or revoke it.",
+	"“For this session”: exactly this command, without limits, until it closes or you revoke it.",
+] as const;
+/** Where tighter limits are chosen for the next turn, an approval given now ends with this one (ADR 0017). */
+export const FOR_THIS_TURN = (chosen: string): [string, ...string[]] => [
+	`“For this session”: exactly this command, each time without limits, until the next turn, as you chose ${chosen} for it.`,
+	`“For this session”: exactly this command, without limits, until the next turn has ${chosen}.`,
+];
+export const FOR_THIS_CHANGE = [
+	"“Allow once” applies to this change only.",
+] as const;
+export const NOT_WITH_A_KEY = [
+	"“Allow once”: this command, this one time, without limits.",
+] as const;
+/** What lifting the limits for one command means, where what it needs may have scrolled out of sight. */
+export const ONCE_WITHOUT_LIMITS =
+	"Runs this once without limits: it can change any file and use the network.";
+
+/**
+ * What a session may do without asking, from the strictest to none: the label, the short line of the menu, and the string that says
+ * all of it for Codex, word for word (workspace interaction, section 4).
+ */
+export const LIMITS: readonly {
+	id: LimitsId;
+	label: string;
+	line: string;
+	says: string;
+}[] = [
+	{
+		id: "read-only",
+		label: "Read only",
+		line: "Changes nothing and asks nothing: what it may not do is refused.",
+		says: "The agent reads files and runs commands, which cannot change files but can read files outside the project folder. It asks nothing: what it may not do is refused.",
+	},
+	{
+		id: "ask",
+		label: "Ask first",
+		line: "Runs commands that cannot change files. Asks before it changes one.",
+		says: "The agent reads files and runs commands without asking; its commands cannot change files, but can read files outside the project folder. It asks before changing a file, and before running a command without this session's limits.",
+	},
+	{
+		id: "project",
+		label: "Work in this project",
+		line: "Changes files and runs commands in the project folder without asking. Asks before it writes elsewhere.",
+		says: "The agent reads, writes and runs commands inside the project folder without asking; its commands can also read files outside it and write to this session's temporary folder. It asks before writing anywhere else, and before running a command without this session's limits.",
+	},
+	{
+		id: "full",
+		label: "No limits",
+		line: "Nothing is confined, and no command asks. Only Studio's own tools ask before they replace or remove your work.",
+		says: "Nothing is confined: the agent's commands can do whatever your account can, and none of them asks. Studio's own tools still ask before they replace or remove something of yours, and before they write outside the project folder. A command can do all of that without asking.",
+	},
+];
+export const limitsOf = (id: LimitsId) =>
+	LIMITS.find((one) => one.id === id) as (typeof LIMITS)[number];
+export const strictness = (id: LimitsId) =>
+	LIMITS.findIndex((one) => one.id === id);
+/** What holds for all of them with Codex, under the list: two facts, and each has its own line. */
+export const FOR_ALL = [
+	"Commands can read files outside the project.",
+	"Your own Codex settings can let the agent do more without asking.",
+];
+/** What new sessions of this project start with. */
+export const START: LimitsId = "project";
+/** What an approval for the session covers, where the card is not there to say the folder. */
+export const COVERS =
+	"Exactly this command, started in the project folder, each time without this session's limits";
+export const COVERED =
+	"It covered exactly this command, started in the project folder.";
+
+export const nameOf = (chip: Chip) =>
+	chip.range ? `${chip.label}:${chip.range}` : chip.label;
+/** The same thing at the same version. */
+export const same = (a: Chip, b: Chip) =>
+	nameOf(a) === nameOf(b) && a.version === b.version;
+
+/** The signs of a hidden part in a request, as its card shows it with these facts. */
+export const signsIn = (
+	request: Pick<Request, "command" | "own">,
+	facts: RequestCardProps["facts"],
+) =>
+	signsOfRequest({
+		subject: request.command,
+		facts,
+		agentSigns: { subject: request.own },
+	});
+/** Why such a command can be allowed only once: the bridge keeps no approval of one that has the sign in it. */
+export const ONLY_ONCE = {
+	studio: "Only once, as a part is hidden",
+	agent: "Only once, as it says <secret>",
+	unknown: "Only once, as a part may be hidden",
+} as const;
+
+/** "0:02": how long something has gone on. */
+export const clockOf = (ms: number) =>
+	`${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+
+/** Under "Stopped by you", where the bridge says that it took force (`turn.ended.forced_shutdown`). */
+export const SHUT_DOWN =
+	"The agent did not stop by itself, so Studio shut it down. Your next message starts it again, with this conversation.";

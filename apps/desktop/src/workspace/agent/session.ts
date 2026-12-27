@@ -1,0 +1,247 @@
+// What the agent panel draws, and what a session has to offer it. The stand-in at /?shell is one such session; the service's
+// events make the other.
+import type { ReactNode, RefObject } from "react";
+import type {
+	ActivityRowProps,
+	ComposerLine,
+	LimitsId,
+	limitsInForce,
+	MessageEdit,
+	Offered,
+	RefChipProps,
+	RequestAnswer,
+	RequestCardProps,
+} from "@/design-system/components";
+import type { Part as KnownPart } from "../returnedWords";
+
+export type Chip = RefChipProps & { id: string };
+export type Words = {
+	text: string;
+	chips: Chip[];
+	/** What is known of them where they came back once already: it goes with them. */
+	parts?: readonly KnownPart[];
+};
+/** What a request is about: a command that the runtime asks for, or a change that Studio asks about before its own tool makes it. */
+export type Ask = {
+	command: string;
+	reason: string;
+	change?: true;
+	/** A folder that is not the project's. */
+	where?: string;
+	/** How many of the `<secret>`s in the command the agent wrote itself, where the bridge knows it (`agent_signs`). */
+	own?: number;
+};
+export type Request = Ask & {
+	id: string;
+	/** The limits that the session had when it was asked: the card and its record name them. */
+	under: LimitsId;
+	after?: "next" | "again";
+	/** What happened to an answer that was given before: the person's own denial, or an approval that could not answer. */
+	earlier?: string;
+};
+export type Row = ActivityRowProps & {
+	id: string;
+	/** Nobody was asked, because that preset allowed it. */
+	preset?: string;
+	/** It is a command, and the session's limits held it or did not. */
+	ran?: "within" | "without";
+	/** What was read, for the summary. */
+	read?: string;
+};
+export type Part =
+	| { id: string; kind: "prose"; text: ReactNode }
+	| {
+			id: string;
+			kind: "group";
+			label: string;
+			time?: string;
+			rows: Row[];
+	  }
+	/** What became of a request, and which it was. */
+	| {
+			id: string;
+			kind: "record";
+			said: string;
+			saidAfter?: string;
+			of: Pick<Request, "command" | "change" | "under" | "own" | "where"> & {
+				reason?: string;
+			};
+			became: "allowed" | "unknown" | "denied" | "cancelled" | "revoked";
+			why?: string;
+			/** What Studio cannot vouch for: whether the agent got the answer. */
+			doubt?: string;
+			/** What else came of the answer. */
+			note?: string;
+			/** A reason that was written and went to nobody. */
+			whyNotSent?: string;
+			/** The approval for the session that it gave. */
+			approval?: string;
+	  }
+	/** What changed for the session and nobody answered: approvals that ended with tighter limits. */
+	| { id: string; kind: "note"; text: string }
+	/** A version that the turn made. */
+	| {
+			id: string;
+			kind: "artifact";
+			name: string;
+			from: string;
+			version: string;
+			thumbnail?: ReactNode;
+	  };
+/** An approval for the session. `since` is the limits whose first turn ended its force, for good. */
+export type Approval = {
+	id: string;
+	command: string;
+	under: LimitsId;
+	when: string;
+	since?: LimitsId;
+};
+/** Words of a message that Studio read from a record it cannot answer for. */
+export type FromRecord = {
+	words: Words;
+	/** The turn that it waited for: it stands under that one, and not under what comes later. */
+	after: number;
+	sentSince?: boolean;
+	mayHaveArrived: boolean;
+	record: "altered" | "unchecked";
+};
+export type Turn = {
+	n: number;
+	at: string;
+	words: Words;
+	parts: Part[];
+	state: "running" | "waiting" | "done" | "stopped" | "failed" | "interrupted";
+	/** What it does now, while it runs; and the command, if it is one that runs. */
+	action?: string;
+	now?: Row;
+	/** The limits that it has. */
+	limits: LimitsId;
+	/** When the state began, for a turn that the person started; one that was there from the start has a clock that stands. */
+	since?: number;
+	clock?: string;
+	/** When Stop was pressed, where the runtime takes long to end. */
+	stopping?: number;
+	ended?: string;
+	/** The runtime's error, in its own words. */
+	because?: string;
+	/** How long it worked, in seconds. */
+	worked?: number;
+	/** What the person did after it had ended. */
+	after?: Part[];
+};
+
+/** What a request is about, as its card and its record have it. */
+export type Asked = Pick<Request, "command" | "change" | "where" | "under">;
+/** The limits and the model of a turn. */
+export type Choice = { limits: LimitsId; model: string };
+
+/** What the panel needs of a session. It keeps nothing of it itself. */
+export interface AgentSession {
+	/** What it is called, here and wherever it is named. */
+	name: string;
+	/** What runs it, and who gets what is sent and read. */
+	runtime: {
+		name: string;
+		/** Whose servers answer: "OpenAI". */
+		to: string;
+		/** Where the words go and by whose sign-in, before the first message. */
+		where: string;
+		models: readonly string[];
+	};
+	/** The first line of a request's card, and the facts under its command. */
+	describe: (asked: Asked) => {
+		title: string;
+		facts: RequestCardProps["facts"];
+	};
+
+	turns: readonly Turn[];
+	last: Turn | undefined;
+	/** It runs or waits. */
+	busy: boolean;
+	/** Stop was pressed, and the turn has not ended yet: there is nothing more to press. */
+	stopping: boolean;
+	/** How many seconds after Stop Studio shuts the runtime down, where it goes on. */
+	shutsDownAfter: number;
+	stop: () => void;
+	retry: (words: Words) => void;
+
+	requests: readonly Request[];
+	/** Which of them is shown. */
+	at: number;
+	setAt: (at: number) => void;
+	answer: (request: Request, what: RequestAnswer, why?: string) => void;
+	/** The reason that is being written for this request. */
+	writeReason: (request: Request, why: string) => void;
+	/** Where such a reason goes if the turn cannot take it: to the message field, or else to the record of the request. */
+	reasonComesBack: boolean;
+	/** Where focus goes after what the person just did is drawn: the next request, or the line that records the answer. */
+	goTo: RefObject<boolean>;
+
+	/** What the running turn has, or the next one while none runs. */
+	limits: LimitsId;
+	noLimits: boolean;
+	model: string;
+	/** What these limits and the approvals say together, wherever it is told. */
+	inForce: ReturnType<typeof limitsInForce>;
+	/** What is chosen for the next turn, where that is something else. */
+	chosen: Partial<Choice>;
+	/** The name of the limits that are chosen for the next turn, where they are tighter and end what is allowed until then. */
+	tighter: string;
+	choose: (what: Partial<Choice>) => void;
+	approvals: readonly (Omit<Approval, "since"> & {
+		/** Why it does not count, or will not. */
+		mark?: string;
+		ended: boolean;
+	})[];
+	revoke: (approval: string) => void;
+
+	draft: string;
+	setDraft: (text: string, edit?: MessageEdit) => void;
+	/** What stands under the message field. */
+	lines: readonly ComposerLine[];
+	placeholder: string;
+	/** What Send does now, where it is not to send at once. */
+	meaning?: string;
+	/** Why Send does nothing now. */
+	unavailable?: string;
+	send: () => void;
+	/** How many messages went out that a turn answers at once. */
+	sent: number;
+	/** The turns go to their end. */
+	toTheEnd: () => void;
+	/** Nothing was said yet. */
+	first: boolean;
+
+	/** Whether the agent may see the person's view, and the names of the tabs in it. */
+	view: boolean;
+	setView: (on: boolean) => void;
+	tabs: readonly string[];
+	chips: readonly Chip[];
+	pin: (chip: string, pinned: boolean) => void;
+	remove: (chip: string) => void;
+	offered: Offered[];
+	/** A selection went into the message by itself, a moment ago. */
+	added: boolean;
+	peekOf: (chip: Chip) => RefChipProps["peek"];
+
+	/** The message that waits for the turn to end. */
+	held: Words | null;
+	editHeld: () => void;
+	withdraw: () => void;
+	withdrawn: Words | null;
+	putBack: () => void;
+	readBack: FromRecord | null;
+	putReadBack: () => void;
+
+	/** What leads out of the panel. */
+	opens: {
+		artifact: (name: string) => void;
+		review: () => void;
+		undo: () => void;
+		history: () => void;
+		/** What can be attached from elsewhere. */
+		projectFiles: () => void;
+		computerFiles: () => void;
+		viewOnce: () => void;
+	};
+}

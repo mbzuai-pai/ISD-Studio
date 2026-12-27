@@ -2,156 +2,63 @@
 // and enough of a session to use them by hand. It starts in one of five states and stands still there. After that it does what
 // the person does: a message starts a turn, the turn asks, an answer lets it go on, Stop stops it. Nothing here runs anything,
 // and none of it is in the production build; B04 puts a runtime in its place.
-import {
-	type ReactNode,
-	useCallback,
-	useEffect,
-	useEffectEvent,
-	useLayoutEffect,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "@/components/ui/sonner";
 import {
-	ActivityGroup,
-	type ActivityRowProps,
-	AgentTurn,
-	AnswerRecord,
-	ArtifactCard,
 	agentName,
 	approvalsEnd,
 	approvalsEnded,
-	Composer,
 	type ComposerLine,
-	ComposerStrip,
-	ContextTray,
-	Conversation,
-	EmptyConversation,
-	FirstMessageNotice,
 	firstLine,
 	hiddenIn,
 	type LimitsId,
-	LiveLine,
-	lastWrong,
 	limitsInForce,
-	type MenuEntry,
 	type MessageEdit,
-	MessageField,
-	MessageFromRecord,
 	type Offer,
 	type Offered,
-	PersonMessage,
-	Prose,
-	RefChip,
 	type RefChipProps,
 	type RequestAnswer,
-	RequestCard,
-	signsOfRequest,
-	TurnNote,
-	type TurnRecord,
-	TurnSummary,
-	turnLines,
-	WithdrawnMessage,
-	withinLimits,
 } from "@/design-system/components";
+import { spokenShortcut } from "@/design-system/shortcuts";
+import type {
+	AgentSession,
+	Approval,
+	Ask,
+	Asked,
+	Chip,
+	Choice,
+	FromRecord,
+	Part,
+	Request,
+	Row,
+	Turn,
+	Words,
+} from "../agent/session";
 import {
-	detectPlatform,
-	matchesShortcut,
-	spokenShortcut,
-} from "@/design-system/shortcuts";
-import { useShell } from "../context";
-import {
-	boundByEditor,
-	focusKindOf,
-	REQUEST_KEY,
-	reachesStudio,
-} from "../keys";
+	limitsOf,
+	nameOf,
+	SHUT_DOWN,
+	START,
+	same,
+	signsIn,
+	strictness,
+} from "../agent/words";
+import { REQUEST_KEY } from "../keys";
 import {
 	draftOf,
 	edited,
 	gone,
 	joined,
-	type Part as KnownPart,
 	putBefore,
 	said,
 	saying,
 	taken,
 	wholly,
 } from "../returnedWords";
-import { MODAL } from "../Shell";
 import type { AgentStatus } from "../TitleRow";
 
 export type AgentState = AgentStatus | "idle";
 
-const FOR_THIS_SESSION = [
-	"“For this session”: exactly this command, each time without limits, until you close the session, quit Studio or revoke it.",
-	"“For this session”: exactly this command, without limits, until you close it, quit Studio or revoke it.",
-	"“For this session”: exactly this command, without limits, until it closes or you revoke it.",
-] as const;
-/** Where tighter limits are chosen for the next turn, an approval given now ends with this one (ADR 0017). */
-const FOR_THIS_TURN = (chosen: string): [string, ...string[]] => [
-	`“For this session”: exactly this command, each time without limits, until the next turn, as you chose ${chosen} for it.`,
-	`“For this session”: exactly this command, without limits, until the next turn has ${chosen}.`,
-];
-const FOR_THIS_CHANGE = ["“Allow once” applies to this change only."] as const;
-const NOT_WITH_A_KEY = [
-	"“Allow once”: this command, this one time, without limits.",
-] as const;
-/** What lifting the limits for one command means, where what it needs may have scrolled out of sight. */
-const ONCE_WITHOUT_LIMITS =
-	"Runs this once without limits: it can change any file and use the network.";
-
-/**
- * What a session may do without asking, from the strictest to none: the label, the short line of the menu, and the string that says
- * all of it for Codex, word for word (workspace interaction, section 4).
- */
-export const LIMITS: readonly {
-	id: LimitsId;
-	label: string;
-	line: string;
-	says: string;
-}[] = [
-	{
-		id: "read-only",
-		label: "Read only",
-		line: "Changes nothing and asks nothing: what it may not do is refused.",
-		says: "The agent reads files and runs commands, which cannot change files but can read files outside the project folder. It asks nothing: what it may not do is refused.",
-	},
-	{
-		id: "ask",
-		label: "Ask first",
-		line: "Runs commands that cannot change files. Asks before it changes one.",
-		says: "The agent reads files and runs commands without asking; its commands cannot change files, but can read files outside the project folder. It asks before changing a file, and before running a command without this session's limits.",
-	},
-	{
-		id: "project",
-		label: "Work in this project",
-		line: "Changes files and runs commands in the project folder without asking. Asks before it writes elsewhere.",
-		says: "The agent reads, writes and runs commands inside the project folder without asking; its commands can also read files outside it and write to this session's temporary folder. It asks before writing anywhere else, and before running a command without this session's limits.",
-	},
-	{
-		id: "full",
-		label: "No limits",
-		line: "Nothing is confined, and no command asks. Only Studio's own tools ask before they replace or remove your work.",
-		says: "Nothing is confined: the agent's commands can do whatever your account can, and none of them asks. Studio's own tools still ask before they replace or remove something of yours, and before they write outside the project folder. A command can do all of that without asking.",
-	},
-];
-const limitsOf = (id: LimitsId) =>
-	LIMITS.find((one) => one.id === id) as (typeof LIMITS)[number];
-const strictness = (id: LimitsId) => LIMITS.findIndex((one) => one.id === id);
-/** What holds for all of them with Codex, under the list: two facts, and each has its own line. */
-const FOR_ALL = [
-	"Commands can read files outside the project.",
-	"Your own Codex settings can let the agent do more without asking.",
-];
-/** What new sessions of this project start with. */
-const START: LimitsId = "project";
-/** What an approval for the session covers, where the card is not there to say the folder. */
-const COVERS =
-	"Exactly this command, started in the project folder, each time without this session's limits";
-const COVERED =
-	"It covered exactly this command, started in the project folder.";
 /** What leads out of this piece says so, and leaves a trace for the tests. */
 export const leadsOut =
 	(what: string, words = `${what} opens here`) =>
@@ -159,114 +66,6 @@ export const leadsOut =
 		document.body.dataset.standInAction = what.toLowerCase();
 		toast(`Stand-in: ${words}`);
 	};
-
-type Chip = RefChipProps & { id: string };
-type Words = {
-	text: string;
-	chips: Chip[];
-	/** What is known of them where they came back once already: it goes with them. */
-	parts?: readonly KnownPart[];
-};
-/** What a request is about: a command that the runtime asks for, or a change that Studio asks about before its own tool makes it. */
-type Ask = {
-	command: string;
-	reason: string;
-	change?: true;
-	/** A folder that is not the project's. */
-	where?: string;
-	/** How many of the `<secret>`s in the command the agent wrote itself, where the bridge knows it (`agent_signs`). */
-	own?: number;
-};
-type Request = Ask & {
-	id: string;
-	/** The limits that the session had when it was asked: the card and its record name them. */
-	under: LimitsId;
-	after?: "next" | "again";
-	/** What happened to an answer that was given before: the person's own denial, or an approval that could not answer. */
-	earlier?: string;
-};
-type Row = ActivityRowProps & {
-	id: string;
-	/** Nobody was asked, because that preset allowed it. */
-	preset?: string;
-	/** It is a command, and the session's limits held it or did not. */
-	ran?: "within" | "without";
-	/** What was read, for the summary. */
-	read?: string;
-};
-type Part =
-	| { id: string; kind: "prose"; text: ReactNode }
-	| {
-			id: string;
-			kind: "group";
-			label: string;
-			time?: string;
-			rows: Row[];
-	  }
-	/** What became of a request, and which it was. */
-	| {
-			id: string;
-			kind: "record";
-			said: string;
-			saidAfter?: string;
-			of: Pick<Request, "command" | "change" | "under" | "own" | "where"> & {
-				reason?: string;
-			};
-			became: "allowed" | "unknown" | "denied" | "cancelled" | "revoked";
-			why?: string;
-			/** What Studio cannot vouch for: whether the agent got the answer. */
-			doubt?: string;
-			/** What else came of the answer. */
-			note?: string;
-			/** A reason that was written and went to nobody. */
-			whyNotSent?: string;
-			/** The approval for the session that it gave. */
-			approval?: string;
-	  }
-	/** What changed for the session and nobody answered: approvals that ended with tighter limits. */
-	| { id: string; kind: "note"; text: string }
-	| { id: string; kind: "artifact"; from: string; version: string };
-/** An approval for the session. `since` is the limits whose first turn ended its force, for good. */
-type Approval = {
-	id: string;
-	command: string;
-	under: LimitsId;
-	when: string;
-	since?: LimitsId;
-};
-/** Words of a message that Studio read from a record it cannot answer for. */
-type FromRecord = {
-	words: Words;
-	/** The turn that it waited for: it stands under that one, and not under what comes later. */
-	after: number;
-	sentSince?: boolean;
-	mayHaveArrived: boolean;
-	record: "altered" | "unchecked";
-};
-type Turn = {
-	n: number;
-	at: string;
-	words: Words;
-	parts: Part[];
-	state: "running" | "waiting" | "done" | "stopped" | "failed" | "interrupted";
-	/** What it does now, while it runs; and the command, if it is one that runs. */
-	action?: string;
-	now?: Row;
-	/** The limits that it has. */
-	limits: LimitsId;
-	/** When the state began, for a turn that the person started; one that was there from the start has a clock that stands. */
-	since?: number;
-	clock?: string;
-	/** When Stop was pressed, where the runtime takes long to end. */
-	stopping?: number;
-	ended?: string;
-	/** The runtime's error, in its own words. */
-	because?: string;
-	/** How long it worked, in seconds. */
-	worked?: number;
-	/** What the person did after it had ended. */
-	after?: Part[];
-};
 
 /** Things a person can select in the stand-in viewer, one after the other. */
 const SELECTIONS: Chip[] = [
@@ -314,12 +113,6 @@ const peekOf = (chip: Chip): RefChipProps["peek"] => {
 		note: "Sent as a reference. The agent reads it through Studio, and each read is shown.",
 	};
 };
-const nameOf = (chip: Chip) =>
-	chip.range ? `${chip.label}:${chip.range}` : chip.label;
-/** The same thing at the same version. */
-const same = (a: Chip, b: Chip) =>
-	nameOf(a) === nameOf(b) && a.version === b.version;
-
 const pip: Ask = {
 	command: "pip install umap-learn==0.5.7",
 	reason: "UMAP is not installed.",
@@ -383,11 +176,7 @@ const replace: Ask = {
 };
 
 /** What the card says of a request, and what its record keeps. */
-const factsOf = ({
-	change,
-	under,
-	where,
-}: Pick<Request, "change" | "under" | "where">) =>
+const factsOf = ({ change, under, where }: Asked) =>
 	change
 		? [
 				{ name: "Target", value: "Figure-2, now v1, made by you" },
@@ -410,22 +199,6 @@ const factsOf = ({
 							full: "/data/riboswitch-study",
 						},
 			];
-
-/** The signs of a hidden part in a request as its card shows it. Of a folder the stand-in does not know whose they are. */
-const signsIn = (
-	request: Pick<Request, "command" | "change" | "own" | "where" | "under">,
-) =>
-	signsOfRequest({
-		subject: request.command,
-		facts: factsOf(request),
-		agentSigns: { subject: request.own },
-	});
-/** Why such a command can be allowed only once: the bridge keeps no approval of one that has the sign in it. */
-const ONLY_ONCE = {
-	studio: "Only once, as a part is hidden",
-	agent: "Only once, as it says <secret>",
-	unknown: "Only once, as a part may be hidden",
-} as const;
 
 /** The first thing that a turn does, under the limits that it has. */
 const readRows = (limits: LimitsId): Row[] => [
@@ -574,6 +347,26 @@ const triedAgain = (limits: LimitsId) =>
 		},
 	]);
 
+/** Points that lie as a UMAP would: a figure to look at, and no data. */
+const thumbnail = (
+	<svg aria-hidden viewBox="0 0 72 50" className="size-full">
+		{Array.from({ length: 90 }, (_, i) => {
+			const left = i % 11 === 0;
+			const angle = i * 2.4;
+			const far = Math.sqrt((i % 30) / 30) * (left ? 6 : 15);
+			return (
+				<circle
+					// biome-ignore lint/suspicious/noArrayIndexKey: the points never change
+					key={i}
+					cx={(left ? 13 : 43) + far * Math.cos(angle)}
+					cy={25 + far * Math.sin(angle)}
+					r={1.3}
+					fill={left ? "var(--chart-1)" : "var(--ramp-4)"}
+				/>
+			);
+		})}
+	</svg>
+);
 const answered: Part[] = [
 	{
 		id: "p-end",
@@ -585,62 +378,15 @@ const answered: Part[] = [
 			</p>
 		),
 	},
-	{ id: "a-end", kind: "artifact", from: "v1", version: "v2" },
+	{
+		id: "a-end",
+		kind: "artifact",
+		name: "Figure-2",
+		from: "v1",
+		version: "v2",
+		thumbnail,
+	},
 ];
-/** The turn's own record, whatever ended it: what the summary says is counted from the rows and records that stand above it. */
-function summaryOf(turn: Turn) {
-	const rows = turn.parts.flatMap((part) =>
-		part.kind === "group" ? part.rows : [],
-	);
-	const acts: TurnRecord["acts"][number][] = [
-		...rows.flatMap(({ ran, state }) =>
-			ran && (state === "done" || state === "failed" || state === "stopped")
-				? [
-						{
-							what: "command",
-							became: state,
-							unlimited: ran === "without",
-						} as const,
-					]
-				: [],
-		),
-		...turn.parts.flatMap((part) =>
-			part.kind === "record" &&
-			(part.became === "denied" ||
-				part.became === "cancelled" ||
-				part.became === "unknown")
-				? [
-						{
-							what: part.of.change ? "change" : "command",
-							became: part.became,
-							unlimited: part.became === "unknown",
-						} as const,
-					]
-				: [],
-		),
-	];
-	const read = rows.flatMap((row) => row.read ?? []);
-	const asked = turn.parts.some(
-		(part) => part.kind === "record" && part.became !== "revoked",
-	);
-	return turnLines({
-		acts,
-		noLimits: turn.limits === "full",
-		changed: turn.parts.flatMap((part) =>
-			part.kind === "artifact"
-				? [{ name: "Figure-2", from: part.from, to: part.version }]
-				: [],
-		),
-		// The view comes last: it has no name of its own.
-		read: read.sort(
-			(a, b) => Number(a === "your view") - Number(b === "your view"),
-		),
-		to: "OpenAI",
-		worked: turn.worked ?? 72,
-		waited: asked ? 40 : 0,
-	});
-}
-
 /** What waits: one request, two at once, one that is long, one that hides what it does, and three with the sign of a hidden part: Studio's,
  * the agent's own, and one of which that is not known. */
 export type Asks =
@@ -833,10 +579,6 @@ const secondsOf = ({ since, clock = "0:00" }: Turn) => {
 	const [min, s] = clock.split(":").map(Number);
 	return min * 60 + s;
 };
-/** "0:02": how long something has gone on. */
-const clockOf = (ms: number) =>
-	`${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
-
 /** Who asks for what. Before a change that one of its own tools would make it is Studio that asks. */
 const titleOf = ({ change }: Pick<Ask, "change">, name: string) =>
 	change
@@ -847,9 +589,6 @@ const sentence = (words: string) => (/[.…]$/.test(words) ? words : `${words}.`
 
 /** The error in the runtime's own words, as Studio passes it on. */
 const RUNTIME_ERROR = "stream disconnected before completion";
-/** Under "Stopped by you", where the bridge says that it took force (`turn.ended.forced_shutdown`). */
-const SHUT_DOWN =
-	"The agent did not stop by itself, so Studio shut it down. Your next message starts it again, with this conversation.";
 /** What is said of a turn that does not end as Done, in the turn, in the record of a request that waited, and at the draft. */
 const ENDS = {
 	stopped: {
@@ -885,6 +624,32 @@ const fromNextTurn = ({
 }) => {
 	const all = [limits && limitsOf(limits).label, model].filter(Boolean);
 	return all.length > 0 ? `From the next turn: ${all.join(", ")}` : "";
+};
+
+const MODELS = ["gpt-5.5", "gpt-5.5-mini"];
+const RUNTIME: AgentSession["runtime"] = {
+	name: "Codex",
+	to: "OpenAI",
+	where:
+		"What you send, and what the agent reads, goes to OpenAI through your ChatGPT sign-in.",
+	models: MODELS,
+};
+/** Seconds after Stop, where the runtime does not react. */
+const SHUTS_DOWN_AFTER = 10;
+const OPENS: AgentSession["opens"] = {
+	artifact: (name) => leadsOut(name)(),
+	review: leadsOut("Review"),
+	undo: leadsOut("Undo", "the list of Undo opens here"),
+	history: leadsOut("History"),
+	projectFiles: leadsOut(
+		"The project's files",
+		"the project's files open here to attach one",
+	),
+	computerFiles: leadsOut(
+		"This computer's files",
+		"this computer's files open here to attach one",
+	),
+	viewOnce: leadsOut("Your view", "your view goes with this message only"),
 };
 
 /** The session, which the panel, the strip at the canvas's foot and the page's menu share. */
@@ -932,9 +697,9 @@ export function useAgentStandIn({
 	const [offer, setOffer] = useState<{ why: string; chip: Chip } | null>(null);
 	const [view, setView] = useState(true);
 	/** The limits and the model of the turn that runs, or of the next one while none does; and what is chosen for the one after. */
-	const [runs, setRuns] = useState<{ limits: LimitsId; model: string }>({
+	const [runs, setRuns] = useState<Choice>({
 		limits: atFirst,
-		model: "gpt-5.5",
+		model: MODELS[0],
 	});
 	const [chosen, setChosen] = useState<Partial<typeof runs>>({});
 	const [approvals, setApprovals] = useState<Approval[]>(
@@ -1144,7 +909,10 @@ export function useAgentStandIn({
 	/** Who asks for what, with the first line of the command; and the way there, unless the person is there already. */
 	const asked = (what: Ask, isThere = false) => {
 		const { command, change } = what;
-		const { any, by } = signsIn({ ...what, under: now.current.runs.limits });
+		const { any, by } = signsIn(
+			what,
+			factsOf({ ...what, under: now.current.runs.limits }),
+		);
 		const part =
 			any && by !== "agent"
 				? ` A part of it ${by === "studio" ? "is" : "may be"} hidden.`
@@ -1394,7 +1162,7 @@ export function useAgentStandIn({
 				"Still stopping. If it goes on, Studio shuts the agent down. You need not do anything.",
 			),
 		);
-		later(10_000, () => forced.current());
+		later(SHUTS_DOWN_AFTER * 1000, () => forced.current());
 	};
 	const answer = (request: Request, what: RequestAnswer, why?: string) => {
 		const words = {
@@ -1785,8 +1553,15 @@ export function useAgentStandIn({
 	];
 
 	return {
-		/** What it is called, here and wherever it is named. */
 		name,
+		runtime: RUNTIME,
+		describe: (asked: Asked) => ({
+			title: titleOf(asked, name),
+			facts: factsOf(asked),
+		}),
+		peekOf,
+		opens: OPENS,
+		shutsDownAfter: SHUTS_DOWN_AFTER,
 		started,
 		turns,
 		requests,
@@ -1812,7 +1587,10 @@ export function useAgentStandIn({
 		draft,
 		setDraft,
 		chips,
-		setChips,
+		pin: (gone: string, pinned: boolean) =>
+			setChips((before) =>
+				before.map((c) => (c.id === gone ? { ...c, pinned } : c)),
+			),
 		remove,
 		offered,
 		view,
@@ -1900,698 +1678,5 @@ export function useAgentStandIn({
 	};
 }
 
+/** The page and its stand-in viewer use more of it than the panel does. */
 export type AgentStandInSession = ReturnType<typeof useAgentStandIn>;
-
-/** A clock that goes on while a turn that the person started runs or waits. */
-function Live({ turn, inTurn }: { turn: Turn; inTurn?: boolean }) {
-	const since = turn.stopping ?? turn.since;
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		if (since === undefined) return;
-		setNow(Date.now());
-		const timer = window.setInterval(() => setNow(Date.now()), 1000);
-		return () => window.clearInterval(timer);
-	}, [since]);
-	if (turn.stopping !== undefined) {
-		const passed = Math.max(0, now - turn.stopping);
-		return (
-			<LiveLine
-				state="stopping"
-				// Most stops are over before anyone could read a time.
-				time={passed < 3000 ? undefined : clockOf(passed)}
-				note={
-					inTurn === false
-						? // One line, and no more room than that.
-							"Studio shuts it down at 0:10 if it goes on."
-						: "If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything."
-				}
-				inTurn={inTurn}
-			/>
-		);
-	}
-	return (
-		<LiveLine
-			state={turn.state === "waiting" ? "waiting" : "running"}
-			action={turn.action}
-			agentSigns={turn.now?.agentSigns}
-			inTurn={inTurn}
-			time={
-				turn.since === undefined
-					? turn.clock
-					: clockOf(Math.max(0, now - turn.since))
-			}
-		/>
-	);
-}
-
-/** Words as they were sent: the chips stand where the person put them, here in front. */
-function Sent({ words }: { words: Words }) {
-	return (
-		<>
-			{words.chips.map((chip) => (
-				<span key={chip.id}>
-					<RefChip {...chip} inline peek={peekOf(chip)} />{" "}
-				</span>
-			))}
-			{words.text}
-		</>
-	);
-}
-
-/** Points that lie as a UMAP would: a figure to look at, and no data. */
-const thumbnail = (
-	<svg aria-hidden viewBox="0 0 72 50" className="size-full">
-		{Array.from({ length: 90 }, (_, i) => {
-			const left = i % 11 === 0;
-			const angle = i * 2.4;
-			const far = Math.sqrt((i % 30) / 30) * (left ? 6 : 15);
-			return (
-				<circle
-					// biome-ignore lint/suspicious/noArrayIndexKey: the points never change
-					key={i}
-					cx={(left ? 13 : 43) + far * Math.cos(angle)}
-					cy={25 + far * Math.sin(angle)}
-					r={1.3}
-					fill={left ? "var(--chart-1)" : "var(--ramp-4)"}
-				/>
-			);
-		})}
-	</svg>
-);
-
-const FROM_NEXT = "From the next turn";
-/** The limits of the session, and what stands with them. The tick stands at what is in force now. */
-const limitsMenu = (session: AgentStandInSession): MenuEntry[] => [
-	...LIMITS.map(({ id, label, line }): MenuEntry => {
-		const none = id === "full" && !session.noLimits;
-		return {
-			type: "radio",
-			id,
-			label,
-			description: line,
-			mark:
-				session.chosen.limits === id
-					? FROM_NEXT
-					: id === START
-						? "New sessions start here"
-						: undefined,
-			checked: session.limits === id,
-			unavailable: none ? "Not yet tested with Codex" : undefined,
-			onSelect: () => session.choose({ limits: id }),
-		};
-	}),
-	...FOR_ALL.map(
-		(label, i): MenuEntry => ({ type: "note", id: `limits-all-${i}`, label }),
-	),
-	...(session.busy
-		? ([
-				{
-					type: "note",
-					id: "limits-next",
-					label: "A change applies from the next turn.",
-				},
-			] as const)
-		: []),
-	...(session.requests.length > 0
-		? ([
-				{
-					type: "note",
-					id: "limits-waits",
-					label: `The ${session.requests.some(({ change }) => change) ? "request" : "command"} that waits is yours to decide either way.`,
-				},
-			] as const)
-		: []),
-	{ type: "separator", id: "s1" },
-	// The project's network setting comes with F03: until then this only tells.
-	{
-		type: "note",
-		id: "network",
-		label: session.inForce.network,
-	},
-];
-
-/** Whether some of it is to be seen where the turns stand. */
-function inSight(row: HTMLElement) {
-	const turns = row.closest("[role=log]")?.getBoundingClientRect();
-	const { top, bottom } = row.getBoundingClientRect();
-	return !turns || (bottom > turns.top + 1 && top < turns.bottom - 1);
-}
-
-/** Focus on what the last act led to, once it is drawn: the next request's heading, or the line that records the answer. */
-function useGoOn(
-	session: AgentStandInSession,
-	panel: React.RefObject<HTMLElement | null>,
-) {
-	const { goTo, requests, last, toTheEnd } = session;
-	/** The record that Studio gave focus to. Whoever presses something on it is reading it, and it is theirs. */
-	const gave = useRef<Element | null>(null);
-	/** Whether the last thing the person did here was with a key. `:focus-visible` does not tell: what was pressed has gone. */
-	const byKey = useRef(false);
-	useEffect(() => {
-		const on = panel.current;
-		const press = () => {
-			gave.current = null;
-			byKey.current = false;
-		};
-		const key = () => {
-			byKey.current = true;
-		};
-		on?.addEventListener("pointerdown", press, true);
-		on?.addEventListener("keydown", key, true);
-		return () => {
-			on?.removeEventListener("pointerdown", press, true);
-			on?.removeEventListener("keydown", key, true);
-		};
-	}, [panel]);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new request and an end of a turn are what it waits for
-	useLayoutEffect(() => {
-		const go = (spot: string) => {
-			const all = panel.current?.querySelectorAll<HTMLElement>(
-				`[data-agent-spot~="${spot}"]`,
-			);
-			const to = all?.[all.length - 1];
-			to?.focus({ preventScroll: true });
-			gave.current = to ?? null;
-			return to;
-		};
-		const at = document.activeElement;
-		const log = panel.current?.querySelector("[role=log]");
-		if (goTo.current) {
-			goTo.current = false;
-			const to = go(requests.length > 0 ? "request" : "answer");
-			// Whoever goes by the keyboard has to see where they are. With the pointer, what they read further up keeps its place.
-			if (to && byKey.current && !inSight(to)) toTheEnd();
-		} else if (
-			// The person has stayed on the record: they go on with what comes.
-			(at === gave.current && at?.matches("[data-slot=answer-record]")) ||
-			// Or the request leaves the turns no room, and what they were at is not to be seen.
-			(requests.length > 0 && log?.contains(at) && !log.checkVisibility())
-		)
-			go(requests.length > 0 ? "request" : "answer");
-	}, [requests, last?.state]);
-}
-
-/** The short line of the menu, where nothing before it says who: "It changes nothing and asks nothing: …". */
-const asSentences = (line: string) =>
-	line.replace(
-		/(^|\. )([A-Z])/g,
-		(_, before: string, letter: string) =>
-			`${before}It ${letter.toLowerCase()}`,
-	);
-
-/** All that goes with the message, by name. */
-const attachedTo = (session: AgentStandInSession) => [
-	...(session.view ? ["Your view"] : []),
-	...session.chips.map(nameOf),
-];
-
-/** The one thing of a turn's menu that needs nothing outside this piece. */
-async function copySummary(turn: Turn) {
-	const text = document.querySelector<HTMLElement>(
-		`[data-turn="${turn.n}"] [data-slot=turn-summary]`,
-	);
-	const lines = [
-		turn.ended,
-		...(turn.because ? [turn.because] : []),
-		...[...(text?.querySelectorAll("li") ?? [])].map((li) => li.textContent),
-	];
-	try {
-		await navigator.clipboard.writeText(lines.join("\n"));
-		toast("Summary copied");
-	} catch {
-		toast("The summary could not be copied");
-	}
-}
-
-function Notice({ limits }: { limits: LimitsId }) {
-	const { line, says } = limitsOf(limits);
-	const { says: network } = limitsInForce(limits, 0);
-	const noLimits = limits === "full";
-	return (
-		<FirstMessageNotice
-			where="What you send, and what the agent reads, goes to OpenAI through your ChatGPT sign-in."
-			may={noLimits ? line : asSentences(line)}
-			all={[[says, network].filter(Boolean).join(" ")]}
-			startsOpen={noLimits}
-		/>
-	);
-}
-
-/**
- * `Mod+.` is Stop's key, from wherever focus is, while a Stop is in sight: its tooltip names the key and no place. In the lower panel
- * and in a terminal it is theirs, and a dialog holds the window out of reach.
- */
-function useStopKey({ busy, stopping, stop }: AgentStandInSession) {
-	const onKey = useEffectEvent((event: KeyboardEvent) => {
-		const platform = detectPlatform();
-		if (event.defaultPrevented || !matchesShortcut(event, "Mod+.", platform))
-			return;
-		const at = event.target;
-		const kind = focusKindOf(at);
-		const bound = boundByEditor(event, platform);
-		// Also on macOS, where a terminal lets the other Command keys through: whoever presses it there means what runs there.
-		if (kind === "terminal") return;
-		if (!reachesStudio("studio", kind, platform, bound)) return;
-		if (at instanceof Element && at.closest('[data-region="dock"]')) return;
-		if (document.querySelector(MODAL)) return;
-		const inSight = [...document.querySelectorAll("[data-slot=stop]")].some(
-			(button) => button.getClientRects().length > 0,
-		);
-		if (!inSight) return;
-		event.preventDefault();
-		if (busy && !stopping) stop();
-	});
-	useEffect(() => {
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, []);
-}
-
-/** The agent panel under its header. */
-export function AgentPanelStandIn({
-	session,
-}: {
-	session: AgentStandInSession;
-}) {
-	const { shown } = useShell();
-	const panel = useRef<HTMLDivElement>(null);
-	const field = useRef<HTMLTextAreaElement>(null);
-	useGoOn(session, panel);
-	const { turns, requests, at, last, held } = session;
-	const request = requests[at];
-	const count =
-		turns.reduce(
-			(n, turn) => n + 1 + turn.parts.length + (turn.ended ? 1 : 0),
-			0,
-		) + (held ? 1 : 0);
-	const records = last?.parts.filter((part) => part.kind === "record") ?? [];
-	const lastRecord =
-		last?.state === "running" || last?.state === "waiting"
-			? records.at(-1)?.id
-			: undefined;
-	/** The limits that the session has now. */
-	const now = limitsOf(session.limits);
-	const viewNote = session.view
-		? `The names of the ${session.tabs.length} tabs you have open, and which one is in front. While the switch is on, the agent can also read what is open in these tabs and what you have selected. Its answer lists what it read.`
-		: "The agent cannot see your tabs or what you have selected. What is attached to this message stays in it.";
-	const modelMenu = useMemo(
-		(): MenuEntry[] => [
-			...["gpt-5.5", "gpt-5.5-mini"].map(
-				(name): MenuEntry => ({
-					type: "radio",
-					id: name,
-					label: name,
-					mark: session.chosen.model === name ? FROM_NEXT : undefined,
-					checked: session.model === name,
-					onSelect: () => session.choose({ model: name }),
-				}),
-			),
-			...(session.busy
-				? ([
-						{
-							type: "note",
-							id: "model-next",
-							label: "A change applies from the next turn.",
-						},
-					] as const)
-				: []),
-		],
-		[session.model, session.chosen.model, session.choose, session.busy],
-	);
-	const draw = (part: Part, turn: Turn) => {
-		switch (part.kind) {
-			case "prose":
-				return <Prose key={part.id}>{part.text}</Prose>;
-			case "group":
-				return (
-					<ActivityGroup
-						key={part.id}
-						label={part.label}
-						time={part.time}
-						rows={part.rows.map(({ preset, ran: _, read: __, ...row }) => ({
-							...row,
-							how: preset ? withinLimits(preset, now.label) : row.how,
-						}))}
-						endedTheTurn={
-							turn.state === "failed" &&
-							part === lastWrong(turn.parts.filter((p) => p.kind === "group"))
-						}
-					/>
-				);
-			case "record":
-				return (
-					<AnswerRecord
-						key={part.id}
-						said={part.said}
-						saidAfter={part.saidAfter}
-						asked={{
-							subject: part.of.command,
-							subjectName: part.of.change && "Change",
-							facts: factsOf(part.of),
-							agentSigns: { subject: part.of.own },
-							reason: part.of.reason,
-						}}
-						why={part.why}
-						doubt={part.doubt}
-						note={part.note}
-						whyNotSent={part.whyNotSent}
-						onRevoke={
-							session.approvals.some(
-								({ id, ended }) => id === part.approval && !ended,
-							)
-								? () => session.revoke(part.approval as string)
-								: undefined
-						}
-						last={turn === last && part.id === lastRecord}
-					/>
-				);
-			case "note":
-				return <TurnNote key={part.id}>{part.text}</TurnNote>;
-			case "artifact":
-				return (
-					<ArtifactCard
-						key={part.id}
-						name="Figure-2"
-						version={part.version}
-						made={`Changed by ${session.name}`}
-						thumbnail={thumbnail}
-						onOpen={leadsOut("Figure-2")}
-					/>
-				);
-		}
-	};
-	useStopKey(session);
-	return (
-		<div ref={panel} data-stand-in="Agent panel" className="h-full">
-			<Conversation
-				count={count}
-				sent={session.sent}
-				short={shown.agent.short}
-				request={
-					request && (
-						<RequestCard
-							id={request.id}
-							title={titleOf(request, session.name)}
-							after={request.after}
-							place={{
-								at: at + 1,
-								of: requests.length,
-								onPrevious: () =>
-									session.setAt((at + requests.length - 1) % requests.length),
-								onNext: () => session.setAt((at + 1) % requests.length),
-							}}
-							subject={request.command}
-							subjectName={request.change && "Change"}
-							facts={factsOf(request)}
-							agentSigns={{ subject: request.own }}
-							reason={request.reason}
-							earlier={request.earlier}
-							{...(request.change
-								? {
-										without: { session: "Not offered for replacing a version" },
-										scope: FOR_THIS_CHANGE,
-									}
-								: signsIn(request).any
-									? {
-											without: {
-												session: ONLY_ONCE[signsIn(request).by ?? "unknown"],
-											},
-											scope: NOT_WITH_A_KEY,
-										}
-									: {
-											scope: session.tighter
-												? FOR_THIS_TURN(session.tighter)
-												: FOR_THIS_SESSION,
-										})}
-							onceDoes={request.change ? undefined : ONCE_WITHOUT_LIMITS}
-							onAnswer={(what, why) => session.answer(request, what, why)}
-							onReason={(why) => session.writeReason(request, why)}
-							reasonGoes={session.reasonComesBack ? "box" : "record"}
-						/>
-					)
-				}
-				notice={session.first && <Notice limits={session.limits} />}
-				composer={
-					<Composer
-						label={`Write to ${session.name}`}
-						tray={
-							<ContextTray
-								view={{
-									on: session.view,
-									onChange: session.setView,
-									tabs: session.tabs,
-									note: viewNote,
-								}}
-								chips={session.chips.map((chip) => ({
-									...chip,
-									peek: peekOf(chip),
-									onPinnedChange: chip.following
-										? (pinned: boolean) =>
-												session.setChips((before) =>
-													before.map((c) =>
-														c.id === chip.id ? { ...c, pinned } : c,
-													),
-												)
-										: undefined,
-								}))}
-								onRemove={session.remove}
-								offered={session.offered}
-								rows={requests.length > 0 ? 1 : 2}
-							/>
-						}
-						attach={[
-							{
-								id: "project",
-								label: "From the project…",
-								onSelect: leadsOut(
-									"The project's files",
-									"the project's files open here to attach one",
-								),
-							},
-							{
-								id: "computer",
-								label: "From this computer…",
-								onSelect: leadsOut(
-									"This computer's files",
-									"this computer's files open here to attach one",
-								),
-							},
-							...(session.view
-								? []
-								: [
-										{
-											id: "view",
-											label: "Your view, with this message only",
-											onSelect: leadsOut(
-												"Your view",
-												"your view goes with this message only",
-											),
-										},
-									]),
-						]}
-						attached={attachedTo(session)}
-						lines={session.lines}
-						preset={{
-							label: now.label,
-							beyond: session.inForce.beyond,
-							noLimits: session.noLimits,
-							entries: limitsMenu(session),
-							permissions: {
-								limits: {
-									label: now.label,
-									says: [now.says, session.inForce.says ?? []].flat(),
-									next:
-										session.chosen.limits &&
-										limitsOf(session.chosen.limits).label,
-								},
-								approved: session.approvals.map((one) => ({
-									...one,
-									covers: one.ended
-										? COVERED
-										: // One that the next turn ends says so itself.
-											`${COVERS}${one.mark ? "" : ", until you close the session or quit Studio"}.`,
-									onRevoke: () => session.revoke(one.id),
-								})),
-								workspace: [
-									{
-										id: "view",
-										label: "Agent sees your view",
-										note: viewNote,
-										on: session.view,
-										onChange: session.setView,
-									},
-								],
-							},
-						}}
-						model={{
-							label: session.model,
-							runtime: "Codex",
-							entries: modelMenu,
-						}}
-						onStop={session.busy ? session.stop : undefined}
-						stopping={session.stopping}
-						onSend={session.send}
-						unavailable={session.unavailable}
-						meaning={session.meaning}
-					>
-						<MessageField
-							ref={field}
-							value={session.draft}
-							onChange={session.setDraft}
-							label={`Message to ${session.name}`}
-							placeholder={session.placeholder}
-						/>
-					</Composer>
-				}
-			>
-				{turns.length === 0 ? (
-					<EmptyConversation
-						onExample={() => {
-							session.setDraft("Which records have no Stem 3?");
-							field.current?.focus();
-						}}
-					/>
-				) : (
-					turns.map((turn) => (
-						<div key={turn.n} data-turn={turn.n}>
-							<PersonMessage time={turn.at}>
-								<Sent words={turn.words} />
-							</PersonMessage>
-							<AgentTurn name={session.name} turn={turn.n}>
-								{turn.parts.map((part) => draw(part, turn))}
-								{(turn.state === "running" || turn.state === "waiting") && (
-									<Live turn={turn} />
-								)}
-								{turn.ended && (
-									<TurnSummary
-										ended={turn.ended}
-										because={turn.because}
-										lines={summaryOf(turn)}
-										last={turn === last}
-										onReview={leadsOut("Review")}
-										onRetry={
-											turn.state === "failed" && turn === last
-												? () => session.retry(turn.words)
-												: undefined
-										}
-										onUndo={
-											turn.parts.some(({ kind }) => kind === "artifact")
-												? leadsOut("Undo", "the list of Undo opens here")
-												: undefined
-										}
-										menu={[
-											{
-												id: "history",
-												label: "Show in History",
-												onSelect: leadsOut("History"),
-											},
-											{
-												id: "copy",
-												label: "Copy the summary",
-												onSelect: () => copySummary(turn),
-											},
-										]}
-									/>
-								)}
-								{turn.after?.map((part) => draw(part, turn))}
-							</AgentTurn>
-							{session.readBack?.after === turn.n && (
-								<MessageFromRecord
-									mayHaveArrived={session.readBack.mayHaveArrived}
-									record={session.readBack.record}
-									sentSince={session.readBack.sentSince}
-									onPutBack={
-										// They wait to be sent already.
-										held?.text.includes(session.readBack.words.text)
-											? undefined
-											: () => {
-													session.putReadBack();
-													field.current?.focus();
-												}
-									}
-									words={session.readBack.words.text}
-									attached={session.readBack.words.chips.map(nameOf)}
-								/>
-							)}
-						</div>
-					))
-				)}
-				{held && (
-					<PersonMessage
-						time=""
-						state="held"
-						onEdit={() => {
-							session.editHeld();
-							field.current?.focus();
-						}}
-						onWithdraw={() => {
-							session.withdraw();
-							field.current?.focus();
-						}}
-					>
-						<Sent words={held} />
-					</PersonMessage>
-				)}
-				{session.withdrawn && (
-					<WithdrawnMessage
-						onPutBack={() => {
-							session.putBack();
-							field.current?.focus();
-						}}
-					/>
-				)}
-			</Conversation>
-		</div>
-	);
-}
-
-/** The same message at the canvas's foot, where one main region shows at a time. */
-export function StripStandIn({ session }: { session: AgentStandInSession }) {
-	const { shown, setMain, openAgentAt } = useShell();
-	const { last, requests, busy } = session;
-	/** The turn that ran here: how it ended is said here too, until the next one or until the person is in the agent's half. */
-	const [ran, setRan] = useState<number>();
-	const here = shown.main === "canvas";
-	useEffect(() => {
-		if (!here) setRan(undefined);
-		else if (busy) setRan(last?.n);
-	}, [here, busy, last?.n]);
-	const ended =
-		last && !busy && last.n === ran && last.ended
-			? `${last.ended}${last.because === SHUT_DOWN ? " · your next message restarts the agent" : ""}`
-			: undefined;
-	useStopKey(session);
-	return (
-		<div>
-			<ComposerStrip
-				label={`Write to ${session.name}`}
-				attached={attachedTo(session)}
-				lines={session.lines}
-				added={session.added}
-				onAttached={() => setMain("agent")}
-				notice={session.first && <Notice limits={session.limits} />}
-				live={last && session.busy && <Live turn={last} inTurn={false} />}
-				onStop={session.busy ? session.stop : undefined}
-				stopping={session.stopping}
-				ended={ended}
-				waiting={
-					requests.length > 0
-						? `${requests.length} ${requests.length === 1 ? "request" : "requests"} waiting`
-						: undefined
-				}
-				// The request is what "Show" is about: its heading has focus, and not the message.
-				onShow={() => openAgentAt("request")}
-				onSend={session.send}
-				unavailable={session.unavailable}
-				meaning={session.meaning}
-			>
-				<MessageField
-					value={session.draft}
-					onChange={session.setDraft}
-					label={`Message to ${session.name}`}
-					placeholder={session.placeholder}
-				/>
-			</ComposerStrip>
-		</div>
-	);
-}
