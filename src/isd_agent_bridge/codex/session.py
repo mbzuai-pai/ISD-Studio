@@ -78,6 +78,7 @@ from isd_agent_bridge.process import (
     own_group,
 )
 from isd_agent_bridge.process.commands import may_run
+from isd_agent_bridge.redact import written_signs
 
 log = logging.getLogger(__name__)
 
@@ -208,6 +209,7 @@ class _Link:
         self.generation = generation
         self.server: AppServer | None = None
         self.planned = False
+        self.forced = False  # Studio had to end it (``TurnEndedData.forced_shutdown``)
         self.ended = False
         self.settled = False  # what the end of the output means has been told
         # the groups that looks have found below it, each with when one first did
@@ -345,6 +347,10 @@ class CodexSession:
         item_id: str | None = None,
         data: Json | None = None,
     ) -> BridgeEvent:
+        if kind == "file.changed" and data and data.get("changes"):
+            # looked for before the scrubber puts the same sign in
+            own = written_signs({"changes": data["changes"]})
+            data = {**data, "agent_signs": own}
         self._seq += 1
         event = BridgeEvent(
             seq=self._seq,
@@ -814,6 +820,7 @@ class CodexSession:
                 except TimeoutError as error:
                     # a runtime that does not answer is not steered again for another
                     # minute by the next message: the process is closed, as for turn/start
+                    link.forced = True
                     with contextlib.suppress(Exception):
                         await self._stop_process(link)
                     raise self._not_sent(error, "steer") from error
@@ -854,6 +861,7 @@ class CodexSession:
             except TimeoutError as error:
                 # Codex may or may not have started the turn: the process is closed, and
                 # the next message resumes the thread in a new one
+                link.forced = True
                 with contextlib.suppress(Exception):
                     await self._stop_process(link)
                 raise self._not_sent(error, "turn") from error
@@ -1046,7 +1054,11 @@ class CodexSession:
             "turn.ended",
             raw=raw,
             turn_id=turn_id,
-            data={"status": status, **mapping.turn_error(error)},
+            data={
+                "status": status,
+                **mapping.turn_error(error),
+                "forced_shutdown": self._link is not None and self._link.forced,
+            },
         )
         # A command that is still running stays tracked: Codex 0.160.1 ends the turn of a
         # command that yielded with the command alive, and reports ``item/completed`` when
@@ -1347,7 +1359,9 @@ class CodexSession:
             kind=kind,
             # cleaned before it is shortened: no search finds a part of a value
             title=_title(kind, self.scrub(params), item),
-            detail=self.scrub(detail),
+            # the agent's own signs are looked for first: what the scrubber puts in
+            # is not the agent's
+            detail=self.scrub({**detail, "agent_signs": written_signs(detail)}),
             options=_options(kind, params),
             raw=self.scrub({"method": method, "params": params}),
         )
@@ -1521,6 +1535,7 @@ class CodexSession:
         except TimeoutError:
             # the turn did not end after turn/interrupt: close the app-server as in step 2
             closed_the_process = True
+            link.forced = True
             await self._stop_process(link)
         finally:
             if not asked.done():
@@ -1655,6 +1670,7 @@ class CodexSession:
             link.below_asked = float("-inf")
             if not link.ended:
                 link.planned = False  # this stop did not end it: a later end is news
+                link.forced = False  # and not Studio's doing
             raise
         finally:
             if link.ended:  # a stop that failed says of no command that it ended
@@ -1947,6 +1963,8 @@ class CodexSession:
             self._tell_commands_ended(
                 [i for i in mine if self._vouched(i)], by_studio=True
             )
+            if report is not None and report.outcome == "killed":
+                link.forced = True
             if self.turn_id is not None:
                 self._end_turn(self.turn_id, "interrupted", None, marker)
             self._turn_over.set()

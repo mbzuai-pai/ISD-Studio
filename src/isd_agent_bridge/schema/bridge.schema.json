@@ -79,6 +79,34 @@
       "title": "AgentError",
       "type": "object"
     },
+    "AgentSigns": {
+      "additionalProperties": false,
+      "description": "The sign of a hidden part (``redact.REMOVED``) as an agent wrote it itself, in one\ntext of what a person decides on. Studio does not change it: a command runs with it.",
+      "properties": {
+        "at": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "count"
+      ],
+      "title": "AgentSigns",
+      "type": "object"
+    },
     "ApprovalAnsweredData": {
       "additionalProperties": false,
       "description": "An answer as it was given, written before whoever asked gets it: the record of\nwhat was allowed. It does not say that they have it; ``approval.resolved`` does.",
@@ -727,6 +755,20 @@
           ],
           "default": null
         },
+        "agent_signs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AgentSigns"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "command": {
           "anyOf": [
             {
@@ -1302,6 +1344,20 @@
     "FileChangeDetail": {
       "additionalProperties": false,
       "properties": {
+        "agent_signs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AgentSigns"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "changes": {
           "anyOf": [
             {
@@ -1345,6 +1401,20 @@
     "FileChangedData": {
       "additionalProperties": false,
       "properties": {
+        "agent_signs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AgentSigns"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "changes": {
           "anyOf": [
             {
@@ -1695,6 +1765,20 @@
     "McpElicitationDetail": {
       "additionalProperties": false,
       "properties": {
+        "agent_signs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AgentSigns"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "message": {
           "anyOf": [
             {
@@ -2319,6 +2403,20 @@
     "PermissionsDetail": {
       "additionalProperties": false,
       "properties": {
+        "agent_signs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AgentSigns"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "cwd": {
           "anyOf": [
             {
@@ -3440,6 +3538,20 @@
     "ToolDetail": {
       "additionalProperties": false,
       "properties": {
+        "agent_signs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AgentSigns"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "arguments": {
           "default": null
         },
@@ -3670,6 +3782,17 @@
         "error_info": {
           "default": null
         },
+        "forced_shutdown": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "status": {
           "enum": [
             "completed",
@@ -3806,6 +3929,20 @@
     "UserInputDetail": {
       "additionalProperties": false,
       "properties": {
+        "agent_signs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AgentSigns"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "blocking": {
           "default": true,
           "type": "boolean"
@@ -3868,6 +4005,20 @@
       "additionalProperties": false,
       "description": "What the workspace service asks about (ADR 0003's ``authorize``).",
       "properties": {
+        "agent_signs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AgentSigns"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "command": {
           "default": null
         },
