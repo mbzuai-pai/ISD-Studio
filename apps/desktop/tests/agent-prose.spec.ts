@@ -1,6 +1,7 @@
 // What the agent says at length, as a person sees and uses it, at /?shell (docs/design/workspace-interaction.md, section 3,
 // "Prose"). How its Markdown is read is held by markdown.spec.ts.
 import { expect, type Page, test } from "@playwright/test";
+import { hold } from "./clock";
 import { failures, probe } from "./components-page";
 import {
 	DEV,
@@ -347,37 +348,50 @@ test("whoever goes up with the keyboard has a way back to the end too", async ({
 	await expect(latest(page)).toHaveCount(0);
 });
 
-test("a list whose items come apart while it is being written keeps what is marked in it, and the address that is open", async ({
-	page,
-}) => {
-	const loose = () => prose(page).locator("ol:not([data-tight])");
-	const tight = () => prose(page).locator("ol[data-tight]");
-	await open(page, { agent: "working", says: "steps" });
-	await expect(prose(page).getByText(/the 412 records/)).toBeVisible();
-	await expect(tight()).toHaveCount(1);
-	const marked = await prose(page).evaluate((el) => {
-		const words = document
-			.createTreeWalker(
-				el.querySelector("li p") as Element,
-				NodeFilter.SHOW_TEXT,
-			)
-			.nextNode() as Text;
-		getSelection()?.setBaseAndExtent(words, 0, words, 13);
-		return String(getSelection());
+test.describe("a list whose items come apart while it is being written", () => {
+	const loose = (page: Page) => prose(page).locator("ol:not([data-tight])");
+	const tight = (page: Page) => prose(page).locator("ol[data-tight]");
+	// It is written by a clock that stands: on a slow machine it has come apart before the page can be looked at.
+	test.beforeEach(async ({ page }) => {
+		await page.clock.install();
+		await hold(page);
+		await page.setViewportSize(WIDE);
+		await page.goto("/?shell&theme=dark&agent=working&says=steps");
+		await expect(turns(page)).toBeVisible({ timeout: 30_000 });
+		await page.clock.runFor(1200);
+		await expect(prose(page).getByText(/the 412 records/)).toBeVisible();
+		await expect(tight(page)).toHaveCount(1);
 	});
-	expect(marked).toBe("The alignment");
-	await expect(loose()).toHaveCount(1, { timeout: 15_000 });
-	expect(await page.evaluate(() => String(getSelection()))).toBe(marked);
 
-	await open(page, { agent: "working", says: "steps" });
-	await prose(page).getByRole("button", { name: "Rfam" }).click();
-	const address = page.getByRole("dialog", { name: "Address" });
-	await expect(address).toBeVisible();
-	await expect(tight()).toHaveCount(1);
-	await expect(loose()).toHaveCount(1, { timeout: 15_000 });
-	await expect(address).toBeVisible();
-	await page.keyboard.press("Escape");
-	await expect(prose(page).getByRole("button", { name: "Rfam" })).toBeFocused();
+	test("keeps what is marked in it", async ({ page }) => {
+		const marked = await prose(page).evaluate((el) => {
+			const words = document
+				.createTreeWalker(
+					el.querySelector("li p") as Element,
+					NodeFilter.SHOW_TEXT,
+				)
+				.nextNode() as Text;
+			getSelection()?.setBaseAndExtent(words, 0, words, 13);
+			return String(getSelection());
+		});
+		expect(marked).toBe("The alignment");
+		await page.clock.resume();
+		await expect(loose(page)).toHaveCount(1, { timeout: 15_000 });
+		expect(await page.evaluate(() => String(getSelection()))).toBe(marked);
+	});
+
+	test("keeps the address that is open", async ({ page }) => {
+		const link = prose(page).getByRole("button", { name: "Rfam" });
+		await link.click();
+		const address = page.getByRole("dialog", { name: "Address" });
+		await expect(address).toBeVisible();
+		await expect(tight(page)).toHaveCount(1);
+		await page.clock.resume();
+		await expect(loose(page)).toHaveCount(1, { timeout: 15_000 });
+		await expect(address).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(link).toBeFocused();
+	});
 });
 
 test("a link shows where it leads and goes nowhere", async ({
