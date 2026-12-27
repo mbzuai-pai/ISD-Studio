@@ -559,6 +559,7 @@ def test_a_number_that_the_session_never_gave_is_answered_with_a_reset(
     lab: Lab, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with streaming(lab, monkeypatch) as (at, w):
+        w.until("notice")  # what a start publishes, which may come after its answer
         last = lab.service.core.last_seq(w.id)
         stream = Stream(at, f"{w.at}/events?after={last + 1}")
         reset = stream.next()
