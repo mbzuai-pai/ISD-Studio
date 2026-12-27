@@ -28,7 +28,7 @@ Version 1.0's routes, and with them the SDK, the CLI, the MCP server and the job
 - Each write is a revision of its project, by whoever the request's secret names (`person` for the desktop's, `local` for the service secret), or by `studio` for what a job writes.
 - Numbers are each project's own: the first dataset of a new project is 1. [The recorded answers](../../tests/fixtures/v1/answers-preview.json) list every value that differs from version 1.0's on the reference examples.
 - The routes can answer 409 where a folder refuses what version 1.0's database could not (another service owns the project, its folder is gone or cannot be written, a service of version 1.0 runs), and 503 with `Retry-After` where another process is still copying the project after a minute.
-- At a stop, the streams end first. Jobs are cancelled and waited for during two seconds, then every project is closed, which leaves one store file in each. A job that has not ended by then is recorded as interrupted, and the log names its number.
+- At a stop, the streams end first. Jobs are cancelled and waited for during two seconds, then every project is closed, which leaves one store file in each. A job that has not ended by then is recorded as interrupted, and the log names its number. A project whose folder does not answer is not closed, and the log names its folder.
 
 The service's record in `run/` has no storage generation, so a service of version 1.0, or another preview, on the same data folder refuses the copying of a project. The record has `run`, a random value of this run, by which its own migration passes over its own record and no other.
 
@@ -42,9 +42,28 @@ While it runs, a preview also serves a project's routes of 2.0 (ADR 0003 and [AD
 
 When a session ends, Follow of it goes off and what it asked can no longer be approved: at once where the end came through this service, within two seconds otherwise (its limits of time, or another service on the same data folder).
 
+## A project folder that stops answering
+
+A folder on a drive that has stopped answering (a network share, a drive that was pulled) holds up its own project. Other projects are read and written as before, sessions are ended and changed, and a stop closes them.
+
+A request of the project gets 503 with `Retry-After`, "The folder of this project does not answer", once a call in that folder has taken 15 seconds, or four have taken 2 seconds. Before that, once one has taken 2 seconds, at most four more wait for it, and the next is told that the project is busy. The same words are said of a healthy project where one operation takes that long, such as the import of a very large file. Nothing is closed or released for a folder that does not answer: the service goes on when it answers again.
+
+**A write that is still going after 8 seconds**, when a stop ends the process:
+
+- Its caller gets no answer and cannot tell what came of it. The write is there whole or not at all.
+- The project is not closed. Its next owner recovers it, from the log (`-wal`) on a local disk or the rollback journal on a network one; until an owner has, a reader of a network project is told that it was interrupted.
+- A command that makes a revision is kept with its result in the project, in the same transaction: sending the same ID again gives the stored result, or applies it once. A write of version 1.0's routes has no ID, so look before you repeat it. A command that sets the view is in memory only.
+- A job whose result was in that write reads as interrupted at the next start.
+- A call that the system cannot interrupt (a hard NFS mount) can keep the process alive past its end. It then still holds that project's lock, and a new service only reads that project.
+
+A drive that hangs has not been tried: the tests make the calls into a folder wait.
+
 ## Known limits
 
-- **A projects folder on a drive that stops answering stops every project.** The projects of a service are behind one lock, which is held while a folder is looked at. Listing still answers; reading and writing any project waits. Ending or changing a session is in force at once, but its request answers, and the streams look again, only when the folder does.
+- **Jobs have one worker for every project.** A job that is stuck in a folder that does not answer stops every project's jobs, and cancel cannot reach it.
+- Each request that is already inside a folder when it stops answering keeps one of the service's 40 threads until the folder answers. About eight such folders can take them all.
+- Studio's data folder is taken to answer: the list of projects, the settings, the tokens and the jobs are there. So is the projects folder by the first use of a project of version 1.0, which copies into it.
+- A file that is read or written outside a project's database (a dataset's, an artifact's) is refused once the folder is known not to answer; one that is under way keeps its thread.
 - There are no agent routes: no session runs inside Studio, and only external sessions have tokens. The desktop's window does not use the routes of 2.0 yet.
 - A request that has to copy a project of version 1.0 waits for the copy, which for a large one can outlast a client's 30 seconds.
 - A service that does not own a project refuses a write to it. A job that such a service takes runs and then fails to record its result.

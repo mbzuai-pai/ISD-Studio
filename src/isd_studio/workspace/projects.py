@@ -873,7 +873,8 @@ class Projects:
         in_place = looks(
             list(held),
             lambda folder: self._locks_in_place(held[folder]),
-            kind="in place",
+            # one that is still out answers for the projects it was asked of, and no others
+            kind=("in place", *map(id, held.values())),
         )
         return [
             project
@@ -1146,22 +1147,35 @@ class Projects:
 
     def _close_all(self, until: float | None) -> None:
         """:meth:`close`, waiting until ``until`` (``time.monotonic``) at the latest, or
-        for as long as it takes. Nothing is left in the table then: what was being opened
-        or closed when this began is waited for too."""
+        for as long as it takes. Nothing is left in the table then: what is being opened
+        or closed when this begins is waited for too, and closed."""
         failures: list[Exception] = []
+        closers: list[threading.Thread] = []
+        told: dict[int, Project] = {}  # what a closer was started for
+        while True:
+            with self._table:
+                new = {
+                    project_id: project
+                    for project_id, project in self._live.items()
+                    if told.get(project_id) is not project
+                }
+                if not new:
+                    if not self._live and not self._opening:
+                        break
+                    left = None if until is None else until - time.monotonic()
+                    if left is not None and left <= 0:
+                        break
+                    self._table.wait(left)
+                    continue
+            told.update(new)
+            closers += [self._closer(project_id, failures) for project_id in new]
+        _join(closers, until)  # each has said what failed once it has ended
         with self._table:
-            held = list(self._live)
-        _join([self._closer(project_id, failures) for project_id in held], until)
-        with self._table:
-            self._table.wait_for(
-                lambda: not self._live and not self._opening,
-                timeout=None if until is None else max(0.0, until - time.monotonic()),
-            )
-            left = [project.folder for project in self._live.values()]
-        if left:
+            left_open = [project.folder for project in self._live.values()]
+        if left_open:
             log.warning(
                 "Not closed, because their folders do not answer: %s",
-                ", ".join(map(str, left)),
+                ", ".join(map(str, left_open)),
             )
         if failures:
             raise failures[0]
@@ -1333,6 +1347,7 @@ class Projects:
             forgotten = self._forgotten.get(project.project_id, 0) > noted
             if not stopped and not forgotten:
                 self._live[project.project_id] = project
+                self._table.notify_all()  # a close that is under way closes it too
             now = self.port
         if stopped or forgotten:
             project.close()
