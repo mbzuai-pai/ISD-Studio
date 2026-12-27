@@ -712,6 +712,8 @@ test("nothing that a request says is lost on the way to its card", () => {
 				// Without the bridge's marks, these are the file's own.
 				{ path: "e", kind: "add", diff: "+ one\ntwo\n" },
 				{ path: "f", kind: "add", diff: "" },
+				{ path: "g", kind: "add", diff: "+ one\ntwo" },
+				{ path: "h", kind: "update", diff: "+ one\n+ two\n" },
 				{ path: null, kind: "delete" },
 				{ path: "", kind: "delete" },
 				{
@@ -730,6 +732,8 @@ test("nothing that a request says is lost on the way to its card", () => {
 			{ path: "d", kind: "delete", difference: "# A\n+ one" },
 			{ path: "e", kind: "add", difference: "+ one\ntwo\n" },
 			{ path: "f", kind: "add", difference: "" },
+			{ path: "g", kind: "add", difference: "+ one\ntwo" },
+			{ path: "h", kind: "update", difference: "+ one\n+ two\n" },
 			{ kind: "delete" },
 			{ kind: "delete" },
 			{ path: "b", kind: "update", to: "c", difference: "@@ -1 +1 @@\n-x\n+y" },
