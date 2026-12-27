@@ -217,6 +217,7 @@ class FileChange(BridgeModel):
     path: str | None = None
     kind: str | None = None  # add, delete or update
     diff: str | None = None
+    move_to: str | None = None  # where an update moves the file
 
 
 class FileChangedData(BridgeModel):

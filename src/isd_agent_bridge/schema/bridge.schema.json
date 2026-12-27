@@ -922,6 +922,17 @@
           ],
           "default": null
         },
+        "move_to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "path": {
           "anyOf": [
             {
