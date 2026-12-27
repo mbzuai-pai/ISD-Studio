@@ -452,6 +452,7 @@ def test_a_copy_has_no_question_waiting_and_follows_nobody(
         "follow_agent": "s1",
         "follow_paused": True,
         "focus_by": {"kind": "agent", "session": "s1"},
+        "follow_tab": {"uri": f"isd://{project.uuid}/dataset/1"},
     }
     with project.store.change_state() as change:
         for key, value in follow.items():
