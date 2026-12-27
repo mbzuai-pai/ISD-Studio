@@ -56,7 +56,7 @@ import uuid as uuidlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from isd_studio import paths
 from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
@@ -109,7 +109,7 @@ from isd_studio.workspace.store import (
     new_lineage,
     peek,
 )
-from isd_studio.workspace.words import WHY_NOT_ADDED, Notice, Said, who
+from isd_studio.workspace.words import WHY_NOT_ADDED, Notice, Said, say, who
 
 __all__ = [
     "Event",
@@ -404,6 +404,12 @@ def _shares_its_files(folder: Path, names: list[str]) -> ProjectError:
     return ProjectError(
         "shared_files", folder=folder, detail=f"{listed}: other names on this disk"
     )
+
+
+def _left_behind() -> dict[str, Any]:
+    """The error of a command whose question was asked in the original of a copied
+    folder, as a result keeps it."""
+    return {"code": "expired", "message": say("question_copied"), "current": None}
 
 
 class _Follower:
@@ -1477,6 +1483,7 @@ class Projects:
                 raise ProjectError("newer_no_identity", folder=folder)
             store.set_lineage(new_lineage())
             store.readdress(uuid)
+            store.leave_behind(_left_behind())
         finally:
             store.close()
 
@@ -1579,6 +1586,7 @@ class Projects:
         with _writing_in(folder):
             store.set_lineage(fresh)  # 1. the log: no revision names two states
             store.readdress(uuid)  # and what the state refers to
+            store.leave_behind(_left_behind())
             info = update_info(  # 2. the folder
                 folder,
                 uuid=uuid,

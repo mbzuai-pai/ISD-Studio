@@ -275,7 +275,7 @@ def test_a_mark_is_kept_like_any_command(lab: Lab) -> None:
     first = lab.commands.execute(lab.project, sent, ONE, can_wait=False)
     done(first)
     # another run of the service: nothing is in memory
-    operations = view_operations(lab.sighted.__contains__, lab.ended.__contains__)
+    operations = view_operations(lab.sighted.__contains__, lab.has_ended)
     lab.commands = Commands(policy_gate(Settings(lab.project.uuid)), {}, operations)
     again = lab.commands.execute(lab.project, sent, ONE, can_wait=False)
     assert again.result == first.result.model_copy(update={"replayed": True})
@@ -443,7 +443,7 @@ def test_dismiss_and_freeze_are_the_persons(lab: Lab) -> None:
     """ADR 0006, section 4: no preset holds a view operation back, and these two are the
     person's alone."""
     settings = Settings(lab.project.uuid, preset="full")
-    operations = view_operations(lab.sighted.__contains__, lab.ended.__contains__)
+    operations = view_operations(lab.sighted.__contains__, lab.has_ended)
     lab.commands = Commands(policy_gate(settings), {}, operations)
     mark = made(select(lab, ONE, "r1"))
     for actor in (ONE, LOCAL):

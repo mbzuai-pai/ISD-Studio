@@ -19,6 +19,7 @@ and following is not paused; otherwise it is a signal, which the window may offe
 """
 
 from collections.abc import Callable, Mapping
+from functools import partial
 from types import MappingProxyType
 from typing import Annotated, Any, Final
 
@@ -89,10 +90,12 @@ class _FollowArgs(RequestModel):
 
 
 def view_operations(
-    sees_view: Callable[[str], bool], ended: Callable[[str], bool]
+    sees_view: Callable[[str], bool], ended: Callable[[str, str], bool]
 ) -> Mapping[str, ViewOperation]:
-    """``sees_view``: whether an agent session holds ``workspace.view`` now; ``ended``:
-    whether it has ended. Both are asked of the session's ID, inside the write."""
+    """``sees_view``: whether the session that sends holds ``workspace.view`` now, asked
+    by its ID. ``ended``: whether a session has ended, asked by the project's UUID and the
+    session's ID: one with no record in a project has ended there, as all of the original's
+    have in a copy. Both are asked inside the write."""
 
     def open_(
         change: StateChange,
@@ -105,7 +108,7 @@ def view_operations(
         if args.viewer is not None and args.viewer not in VIEWERS:
             raise Refused("invalid", say("viewer_unknown"))
         (pinned,) = found(project, (target,), actor)
-        entries = _entries(change, ended)
+        entries = _entries(change, partial(ended, project.uuid))
         who = _opener_of(actor)
         same = [e for e in entries if _resource(e) == _tab_of(target)]
         mine = next((e for e in same if _opener(e) == who), None)
@@ -140,7 +143,7 @@ def view_operations(
         actor: Actor,
     ) -> Applied:
         target = one(targets)
-        entries = _entries(change, ended)
+        entries = _entries(change, partial(ended, project.uuid))
         who = _opener_of(actor)
         same = [e for e in entries if _resource(e) == _tab_of(target)]
         if who is None:
@@ -148,7 +151,8 @@ def view_operations(
                 raise Refused("not_found", say("tab_not_open"))
             for entry in same:
                 opener = _opener(entry)
-                if opener is None or opener[0] != "agent" or ended(opener[1] or ""):
+                gone = partial(ended, project.uuid)
+                if opener is None or opener[0] != "agent" or gone(opener[1] or ""):
                     entries.remove(entry)
                 else:
                     entry["hidden"] = True  # in place: its opener is sent it as before
@@ -179,7 +183,7 @@ def view_operations(
         shown = who is None or _followed(change, actor)
         signal = None
         if shown:
-            entries = _entries(change, ended)
+            entries = _entries(change, partial(ended, project.uuid))
             same = [e for e in entries if _resource(e) == _tab_of(target)]
             mine = next((e for e in same if _opener(e) is None), None)
             # A session that is followed asks for a version, the latest where it names

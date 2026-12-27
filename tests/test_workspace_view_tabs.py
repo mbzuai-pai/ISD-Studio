@@ -44,8 +44,12 @@ class Lab:
         self.projects = projects
         self.sighted: set[str] = set()
         self.ended: set[str] = set()
-        operations = view_operations(self.sighted.__contains__, self.ended.__contains__)
+        operations = view_operations(self.sighted.__contains__, self.has_ended)
         self.commands = Commands(Gate(), {}, operations)
+
+    def has_ended(self, project: str, session: str) -> bool:
+        """A session has ended in the project it is asked about, not in every one."""
+        return project == self.project.uuid and session in self.ended
 
     def uri(self, name: str) -> str:
         """``d`` is the dataset, ``r7`` its seventh record."""
@@ -509,7 +513,7 @@ def test_the_permission_policy_lets_every_opener_in(lab: Lab) -> None:
     """ADR 0006, section 4: a view operation is for every open session of the project,
     and no preset holds it back."""
     settings = Settings(lab.project.uuid, preset="read-only")
-    operations = view_operations(lab.sighted.__contains__, lab.ended.__contains__)
+    operations = view_operations(lab.sighted.__contains__, lab.has_ended)
     lab.commands = Commands(policy_gate(settings), {}, operations)
     for actor in (PERSON, LOCAL, ONE):
         assert done(lab.open(actor, "r1")) == "opened"

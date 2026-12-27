@@ -289,7 +289,7 @@ def test_follow_is_the_persons_and_highlight_is_anyones(lab: Lab) -> None:
     """ADR 0006, section 4: no preset holds a view operation back, and ``follow`` is the
     person's alone."""
     settings = Settings(lab.project.uuid, preset="full")
-    operations = view_operations(lab.sighted.__contains__, lab.ended.__contains__)
+    operations = view_operations(lab.sighted.__contains__, lab.has_ended)
     lab.commands = Commands(policy_gate(settings), {}, operations)
     for actor in (ONE, LOCAL):
         assert refused(follow(lab, actor, session="s1"))[0] == "denied"

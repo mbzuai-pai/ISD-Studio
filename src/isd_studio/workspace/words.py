@@ -461,6 +461,8 @@ SENTENCES: Final[dict[str, str]] = {
     "Nothing was changed.",
     "question_expired": "Studio was restarted before this was approved, so it was not done. "
     "Nothing was changed. Ask again if you still want it.",
+    "question_copied": "This was asked in the project that this folder is a copy of, so "
+    "it was not done here. Nothing was changed. Ask again if you still want it.",
     "question_void": "The session that asked has ended, or its turn was stopped, before "
     "this was approved, so it was not done. Nothing was changed. Ask again if you still "
     "want it.",

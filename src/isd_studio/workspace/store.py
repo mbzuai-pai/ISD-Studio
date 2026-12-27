@@ -120,7 +120,7 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -2186,6 +2186,35 @@ class ProjectStore:
                         f"UPDATE {table} SET {column} = ? WHERE {key} = ?",
                         (_in_project(row[column], project), row[key]),
                     )
+        self._tell_listeners()
+
+    def leave_behind(self, error: Mapping[str, Any]) -> None:
+        """What a copy of the folder does not take over, since it has none of the
+        original's sessions: the commands that still wait for the person are rejected with
+        ``error``, and Follow is off."""
+        with self._writing() as db:
+            rows = db.execute(
+                "SELECT id, result FROM commands WHERE status = 'pending_approval'"
+            ).fetchall()
+            for row in rows:
+                try:
+                    record = json.loads(row["result"])
+                    record["result"] = {
+                        **record["result"],
+                        "status": "rejected",
+                        "error": dict(error),
+                        "approval_id": None,
+                    }
+                except (ValueError, KeyError, TypeError, RecursionError):
+                    continue  # it says itself that it cannot be read, when it is asked
+                db.execute(
+                    "UPDATE commands SET status = 'rejected', result = ? WHERE id = ?",
+                    (_json(record), row["id"]),
+                )
+            db.execute(
+                "DELETE FROM state "
+                "WHERE key IN ('follow_agent', 'follow_paused', 'focus_by')"
+            )
         self._tell_listeners()
 
     # Closing -------------------------------------------------------------------------
