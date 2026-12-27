@@ -163,9 +163,12 @@ def agent_router(agents: Agents, projects: Projects) -> APIRouter:
 
     @router.get("/sessions/{session_id}")
     async def session(session_id: str) -> SessionView:
-        return SessionView(
+        capabilities = await agents.core.capabilities(session_id)
+        return SessionView(  # the rest is of one moment: no wait in between
             info=agents.core.info(session_id),
-            capabilities=await agents.core.capabilities(session_id),
+            capabilities=capabilities,
+            settings=agents.core.settings(session_id),
+            last_seq=agents.core.told_seq(session_id),
         )
 
     @router.get("/sessions/{session_id}/events", response_class=StreamingResponse)
