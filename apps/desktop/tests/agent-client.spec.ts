@@ -38,6 +38,8 @@ test("each function asks the shell for its own operation, by name and IDs", asyn
 		const agent = (await import(
 			/* @vite-ignore */ path
 		)) as typeof import("../src/agent-bridge/client");
+		await agent.listProviders();
+		await agent.listProviders(true);
 		await agent.listSessions(3);
 		await agent.startSession(3, { request_id: "r1", provider: "codex" });
 		await agent.resumeSession(3, "s1", { request_id: "r2" });
@@ -57,6 +59,8 @@ test("each function asks the shell for its own operation, by name and IDs", asyn
 	const project = { projectId: 3 };
 	const session = { sessionId: "s1" };
 	expect(asked).toEqual([
+		{ action: "providers" },
+		{ action: "providers", fresh: true },
 		{ action: "list", ...project },
 		{
 			action: "start",
