@@ -8,6 +8,7 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -29,6 +30,7 @@ from isd_agent_bridge import (
     UserTurn,
 )
 from isd_agent_bridge.codex import CodexAdapter
+from isd_agent_bridge.codex import adapter as codex_adapter
 from isd_agent_bridge.codex.rpc import ANSWER_LIMIT, AppServer
 from isd_agent_bridge.process.runtime import EXIT_GRACE, RuntimeProcess
 from isd_agent_bridge.redact import REMOVED
@@ -91,8 +93,13 @@ class Service:
         self.launcher = parts.launcher
         self.core = parts.launcher.core
 
-    async def start(self, request_id: str = "r1") -> tuple[SessionInfo, Stream]:
-        ask = StartSession(request_id=request_id, provider="codex")
+    async def start(
+        self, request_id: str = "r1", preset: str | None = "ask"
+    ) -> tuple[SessionInfo, Stream]:
+        # ``ask``, which every system has; the default, ``project``, only macOS does
+        ask = StartSession.model_validate(
+            {"request_id": request_id, "provider": "codex", "preset": preset}
+        )
         info = await self.launcher.start(self.lab.ref, ask)
         return info, Stream(self.core, info.session_id)  # type: ignore[arg-type]
 
@@ -129,6 +136,28 @@ def services() -> Iterator[list[Service]]:
 
 def said(events: list[BridgeEvent]) -> str:
     return "".join(str(e.data["text"]) for e in events if e.kind == "message.completed")
+
+
+@pytest.fixture
+def as_on_linux(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The adapter reports of the system what it reports of Linux."""
+    monkeypatch.setattr(codex_adapter, "sys", SimpleNamespace(platform="linux"))
+
+
+@scenario
+async def test_where_the_project_preset_is_not_reported_the_default_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    services: list[Service],
+    as_on_linux: None,
+) -> None:
+    service = Service(tmp_path, monkeypatch)
+    services.append(service)
+    with pytest.raises(AdapterError, match="project preset is not available"):
+        await service.start(preset=None)
+    assert service.runs() == ["ended"] and not server_pids(service.fake)
+    info, _ = await service.start("r2")
+    await service.launcher.close(info.session_id)
 
 
 @scenario
