@@ -1497,3 +1497,70 @@ async def test_a_no_that_is_not_the_last_word_on_the_command_leaves_the_yes(
     (approval,) = s.core.session_approvals(s.id)
     assert approval.from_approval == "w1"
     await s.core.close(s.id)
+
+
+# An answer whose giver goes away --------------------------------------------------
+
+
+def slow_runtime(s: Seen, lost: bool = False) -> tuple[asyncio.Event, asyncio.Event]:
+    """The runtime takes an answer only when the second is set, or then loses it."""
+    set_out, take = asyncio.Event(), asyncio.Event()
+    reply = s.fake.reply
+
+    async def slowly(answer: ApprovalReply) -> None:
+        set_out.set()
+        await take.wait()
+        if lost:
+            raise AdapterError("gone")
+        await reply(answer)
+
+    s.monkeypatch.setattr(s.fake, "reply", slowly)
+    return set_out, take
+
+
+async def given_up_on(s: Seen, lost: bool) -> tuple[dict[str, Any], asyncio.Event]:
+    """An answer for the session, given up on while the runtime takes it."""
+    set_out, take = slow_runtime(s, lost)
+    await s.turn(run())
+    request = await s.asked()
+    answering = asyncio.ensure_future(s.answer(request, "allow-session"))
+    await set_out.wait()
+    answering.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await answering
+    return request, take
+
+
+@scenario
+async def test_an_answer_that_has_set_out_goes_on_where_its_giver_goes_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    request, take = await given_up_on(s, lost=False)
+    assert s.state(request) == "sending"  # not to be answered a second time
+    with pytest.raises(ApprovalRefusedError):
+        await s.answer(request, "deny")
+    take.set()
+    ended = await s.resolved()
+    assert (ended["source"], ended["reason"], ended["option"]) == (
+        "person",
+        "answered",
+        "allow-session",
+    )
+    assert len(s.core.session_approvals(s.id)) == 1
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_one_that_is_then_lost_waits_again_and_the_person_is_told(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    request, take = await given_up_on(s, lost=True)
+    take.set()
+    async with asyncio.timeout(5):
+        while not noticed(s.stream.seen, "approval-not-given"):
+            await asyncio.sleep(0.001)
+    assert s.state(request) == "waiting"
+    assert s.core.session_approvals(s.id) == []
+    await s.core.close(s.id)

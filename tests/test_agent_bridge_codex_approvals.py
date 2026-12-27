@@ -7,10 +7,15 @@ from typing import Any
 
 import pytest
 from agent_bridge_codex_support import ask, cleanup, only, opened, server_pids
-from agent_bridge_contract import turn
+from agent_bridge_contract import resolutions, turn
 from agent_bridge_process_support import process_is_alive, scenario, wait_until
 
-from isd_agent_bridge import AdapterError, ApprovalReply, UnknownApprovalError
+from isd_agent_bridge import (
+    AdapterError,
+    ApprovalReply,
+    ApprovalRequest,
+    UnknownApprovalError,
+)
 from isd_agent_bridge.codex.rpc import AppServer
 from isd_agent_bridge.process import RuntimeProcess
 
@@ -457,6 +462,111 @@ def test_a_refused_request_is_told_before_the_turn_that_its_refusal_ends(
             kinds = ("approval.resolved", "turn.ended")
             assert told(stream, *kinds) == list(kinds)
         finally:
+            await adapter.close(info.session_id)
+            cleanup(fake)
+
+    body()
+
+
+# An answer that is not written, or whose giver goes away --------------------------
+
+HALF = "cut \ud83d"  # half an emoji, as a window that cuts text can send it
+
+
+def answered(request: ApprovalRequest, text: str) -> ApprovalReply:
+    return ApprovalReply(
+        approval_id=request.approval_id, option="allow-once", answers={"q1": [text]}
+    )
+
+
+@scenario
+async def test_an_answer_that_cannot_be_written_leaves_the_request_to_be_answered(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "user-input"})
+        with pytest.raises(AdapterError, match="cannot be sent"):
+            await adapter.reply(answered(request, HALF))
+        assert resolutions(stream) == []
+        await adapter.reply(answered(request, "blue"))
+        await stream.kind("turn.ended")
+        assert resolutions(stream) == [(request.approval_id, "person", "answered")]
+        assert fake.events("answered")[0]["answer"] == {
+            "answers": {"q1": {"answers": ["blue"]}}
+        }
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_stop_refuses_a_request_whose_answer_could_not_be_written(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "user-input"})
+        with pytest.raises(AdapterError):
+            await adapter.reply(answered(request, HALF))
+        await adapter.interrupt(info.session_id)
+        await stream.kind("turn.ended")
+        assert resolutions(stream) == [(request.approval_id, "void", "stopped")]
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+def not_yet_written(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[asyncio.Event, asyncio.Event]:
+    """The next answer sets out, and reaches the runtime only when the second is set."""
+    set_out, take = asyncio.Event(), asyncio.Event()
+    send = RuntimeProcess.send
+
+    async def held(process: RuntimeProcess, line: bytes) -> None:
+        if b'"result"' in line:
+            set_out.set()
+            await take.wait()
+        await send(process, line)
+
+    monkeypatch.setattr(RuntimeProcess, "send", held)
+    return set_out, take
+
+
+@pytest.mark.parametrize("given_up", ["answer", "stop"])
+def test_what_was_written_is_told_where_who_asked_goes_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given_up: str
+) -> None:
+    @scenario
+    async def body() -> None:
+        set_out, take = not_yet_written(monkeypatch)
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            request = await ask(fake, adapter, info, stream, {"ask": "command"})
+            allow = ApprovalReply(approval_id=request.approval_id, option="allow-once")
+            asking = asyncio.ensure_future(
+                adapter.reply(allow)
+                if given_up == "answer"
+                else adapter.interrupt(info.session_id)
+            )
+            await set_out.wait()
+            asking.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asking
+            await stream.kind("approval.resolved")
+            state = (await stream.kind("session.state")).data["state"]
+            assert state == "running"  # nothing waits for the person any more
+            take.set()  # the write was not given up with who asked for it
+            await stream.kind("turn.ended")
+            assert len(fake.events("answered")) == 1
+            assert resolutions(stream) == [
+                (request.approval_id, "person", "answered")
+                if given_up == "answer"
+                else (request.approval_id, "void", "stopped")
+            ]
+        finally:
+            take.set()
             await adapter.close(info.session_id)
             cleanup(fake)
 

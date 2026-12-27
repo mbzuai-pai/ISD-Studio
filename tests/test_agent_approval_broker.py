@@ -415,9 +415,10 @@ async def test_a_stop_that_fails_under_a_close_leaves_nothing_to_tell(
 async def test_an_answer_whose_call_is_cancelled_is_not_said_to_be_lost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Whether it arrived is not known, and what cancels is a service that stops."""
+    """The answer has set out, so it is not given up with who asked for it: whether it
+    arrives is not known until the call ends, and then it is told."""
     core, fake, session, stream, runtime, _workspace = await waiting(tmp_path)
-    reached, _release = a_call_that_fails(monkeypatch, fake)
+    reached, release = a_call_that_fails(monkeypatch, fake)
     answering = asyncio.ensure_future(
         core.reply(session, answer(runtime), actor=PERSON)
     )
@@ -427,6 +428,11 @@ async def test_an_answer_whose_call_is_cancelled_is_not_said_to_be_lost(
         await answering
     await settle()
     assert noticed(stream.seen, "approval-not-given") == []
+    assert core.request(session, runtime).state == "sending"
+    release.set()  # and here the call fails
+    await settle()
+    (lost,) = noticed(stream.seen, "approval-not-given")
+    assert lost.data["approval_id"] == runtime
     assert core.request(session, runtime).state == "waiting"
     await core.close(session)
 

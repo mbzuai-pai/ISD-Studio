@@ -65,6 +65,13 @@ Request = Callable[[Json], None]
 Problem = Callable[[str, str], None]
 
 
+def line_of(message: Json) -> bytes:
+    """``message`` as the line that is written. Raises where it cannot be one: text with
+    half a character in it, for one."""
+    text = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+    return text.encode("utf-8") + b"\n"
+
+
 class AppServer:
     """One ``codex app-server`` process and its JSON-RPC connection."""
 
@@ -136,9 +143,9 @@ class AppServer:
     # ---- sending ----------------------------------------------------------------
 
     async def _send(self, message: Json) -> None:
-        line = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+        line = line_of(message)
         try:
-            await self.process.send(line.encode("utf-8") + b"\n")
+            await self.process.send(line)
         except InputClosed as error:
             raise RpcClosed("the app-server's input is closed") from error
         self._unread = False
