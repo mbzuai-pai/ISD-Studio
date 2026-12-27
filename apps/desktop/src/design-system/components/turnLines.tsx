@@ -17,9 +17,10 @@ export type TurnRecord = {
 	/** What it read, and where that went: "riboswitch-set.csv (412 records)", "OpenAI". */
 	read: readonly string[];
 	to: string;
-	/** In seconds. */
-	worked: number;
-	waited: number;
+	/** In seconds. Left out where it is not known: then nothing is said of it. */
+	worked?: number;
+	/** Of these, how long it waited for the person, beside what it worked. */
+	waited?: number;
 };
 
 export type TurnLine = { id: string; text: ReactNode };
@@ -38,7 +39,7 @@ export function turnLines({
 	read,
 	to,
 	worked,
-	waited,
+	waited = 0,
 }: TurnRecord): TurnLine[] {
 	const count = (what: string, became: string) =>
 		acts.filter((act) => act.what === what && act.became === became).length;
@@ -135,7 +136,9 @@ export function turnLines({
 					},
 				]
 			: []),
-		{ id: "time", text: turnTime(worked, waited) },
+		...(worked === undefined
+			? []
+			: [{ id: "time", text: turnTime(worked, waited) }]),
 	];
 }
 
