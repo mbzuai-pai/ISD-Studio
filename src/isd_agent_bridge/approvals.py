@@ -127,7 +127,9 @@ def leads_to(folder: Path, scope: SessionScope) -> dict[str, str] | None:
                 if path is None:
                     continue
                 named = os.path.normpath(os.path.join(folder, path))
-                real = os.path.realpath(named)
+                # where it leads as the system opens it: a link before a ".." is
+                # followed first, which a name made shorter by hand would hide
+                real = os.path.realpath(os.path.join(folder, path))
                 expected = named
                 for base in (str(folder), root):
                     if named.startswith(os.path.join(base, "")):

@@ -430,6 +430,9 @@ def test_a_path_that_goes_through_a_link_is_offered_nothing(tmp_path: Path) -> N
         assert leads(folder, "notes.txt") is None
         assert leads(folder, str(folder / "notes.txt")) is None
         assert leads(folder, "away/a.txt") is None
+        assert leads(folder, "away/../a.txt") is None  # out through the link, then up
+        assert leads(folder, str(folder / "away" / ".." / "a.txt")) is None
+        assert leads(folder, "sub/../a.txt") is not None  # no link on the way
         assert leads(folder, "a.txt", move_to="notes.txt") is None
     assert leads(alias, str(real / "a.txt")) is not None  # by the folder's own name
     assert leads(real, str(tmp_path / "outside.txt")) is not None  # named as it is
