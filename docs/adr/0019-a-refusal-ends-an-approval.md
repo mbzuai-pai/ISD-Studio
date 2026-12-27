@@ -1,0 +1,30 @@
+# ADR 0019: A person's no ends the approval that covers the request
+
+- **Status:** Proposed
+- **Date:** 2026-12-27
+- **Issue:** #100
+- **Supersedes:** one sentence of one accepted record. Everything not quoted stands.
+  - [ADR 0017](0017-answers-and-approvals-for-a-session.md), Decision, point 4: "It also ends by the person's Revoke, at once, and, from the next turn, by a preset tighter than the one in force, for good: it stays listed with `suspended_by` until revoked." The decision below restates it and adds the refusal.
+
+## Context
+
+A request that an approval of the session covers can still be put to the person: the approval's answer could not be given to the runtime, or the request was asked before the approval was. Where the person then refuses it, the approval stayed in force, and the next request of the same command ran without a question, although the person's last word on exactly that command was no.
+
+## Decision
+
+An approval for the session also ends by the person's Revoke, at once, and, from the next turn, by a preset tighter than the one in force, for good: it stays listed with `suspended_by` until revoked.
+
+**It ends as well when the person refuses a request that it covers**, with Deny or with Deny and stop. Every approval in force that covers the request ends, with that press, before the refusal is given to whoever asked, and whether or not they get it. It is told as a Revoke is: a `notice` `approval-revoked` for each, with the approval's ID in `session_approval_id`, before the request's `approval.resolved`. The approval is no longer listed.
+
+"Allow once" leaves it as it is. A request that ends with no answer of the person's, because its turn ended or its session closed, ends none. A refusal that does not count, as one of a request that is answered already, ends none.
+
+## Consequences
+
+- To allow the command again for the session, the person says so again, on the next request of it.
+- A panel shows the approval gone from the same event as after a Revoke. The notice's words say that it was the refusal.
+- A refusal that arrives while an approval is answering the request does not count and ends nothing: the request then says that the approval answered it, and Revoke takes the approval back.
+
+## Alternatives
+
+- **Keep the approval, and ask whether to revoke it.** A second question for one press, and until it is answered the command runs unasked.
+- **Suspend it, so that it stays listed.** It never comes back into force, so the list would only hold what grants nothing.
