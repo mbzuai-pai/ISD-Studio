@@ -1,6 +1,7 @@
 // What the agent panel says of limits, approvals and ends, in one place: the panel and whatever keeps a session both say it.
 import {
 	type LimitsId,
+	type RequestAnswer,
 	type RequestCardProps,
 	signsOfRequest,
 } from "@/design-system/components";
@@ -111,3 +112,64 @@ export const SHUT_DOWN =
 /** Why a turn ended as it did: Studio's words where it took force, and else the runtime's own. */
 export const becauseOf = ({ forced, because }: Turn) =>
 	forced ? SHUT_DOWN : because;
+
+/** What is said of a turn that does not end as done: in the turn, in the record of a request that waited, and at the draft. */
+export const ENDED = {
+	stopped: {
+		turn: "Stopped by you",
+		request: "Cancelled: you stopped the turn",
+		message: "Not sent: the turn was stopped",
+	},
+	failed: {
+		turn: "Failed",
+		request: "Closed: the turn ended before you answered",
+		message: "Not sent: the turn failed",
+	},
+	interrupted: {
+		turn: "Interrupted",
+		request: "Closed: the turn ended before you answered",
+		message: "Not sent: the turn was interrupted",
+	},
+} as const;
+export const RUNTIME_STOPPED = "The runtime stopped";
+export const SERVICE_STOPPED = "Studio's service stopped";
+
+/** An answer, in its record and in the row of what it let run. */
+export const ANSWERED: Record<RequestAnswer, string> = {
+	once: "You allowed this once",
+	session: "You allowed this for the session",
+	deny: "You denied this",
+	stop: "You denied this and stopped the turn",
+};
+export const BY_APPROVAL = "Allowed by your session approval";
+export const WITHOUT_LIMITS = "Ran without this session's limits";
+/** The end of a request that nobody answered, where its turn's end does not say it. */
+export const WITHDRAWN = "Withdrawn: the agent no longer needs an answer";
+export const CUT_OFF = `Cancelled: ${SERVICE_STOPPED}`;
+
+/** An approval for the session was there, and the request still waits for the person. */
+export const NOT_GIVEN =
+	"You allowed this for the session, but that answer did not reach the agent. Please answer here. If you deny it, what you allowed for the session ends too.";
+export const UNRECORDED =
+	"The agent got this answer before Studio could write it into this session's record.";
+export const ALSO_REVOKED =
+	"This also took back your approval for the session.";
+/** Of an answer that may not have arrived: what cut it off, where that is known, and what may have come of it. */
+export const maybeGiven = (
+	why: "service" | "unknown",
+	kind?: Request["kind"],
+) =>
+	`It is not known whether the agent got this answer${why === "service" ? `: ${SERVICE_STOPPED}` : ""}. ${
+		kind === undefined
+			? "The command may have run"
+			: kind === "files"
+				? "The change may have been made"
+				: kind === "tool"
+					? "The tool may have been used"
+					: "It may have gone on with it"
+	}: ask the agent to check.`;
+/** To a question the answers are other ones. */
+export const TO_QUESTION: Partial<Record<RequestAnswer, string>> = {
+	once: "You answered this",
+	deny: "You skipped this",
+};

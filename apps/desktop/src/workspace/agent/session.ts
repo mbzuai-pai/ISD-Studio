@@ -13,6 +13,7 @@ import type {
 	RequestCardProps,
 } from "@/design-system/components";
 import type { Part as KnownPart } from "../returnedWords";
+import type { About } from "./about";
 
 export type Chip = RefChipProps & { id: string };
 export type Words = {
@@ -23,6 +24,9 @@ export type Words = {
 };
 /** What a request is about: a command that the runtime asks for, or a change that Studio asks about before its own tool makes it. */
 export type Ask = {
+	/** What it is, where it is no command. */
+	kind?: Exclude<About["kind"], "command">;
+	/** What stands in its field: the command, the paths, the tool. */
 	command: string;
 	reason: string;
 	change?: true;
@@ -47,6 +51,13 @@ export type Row = ActivityRowProps & {
 	ran?: "within" | "without";
 	/** What was read, for the summary. */
 	read?: string;
+	/** The files that it changed, as the runtime reported them. */
+	files?: readonly {
+		path: string;
+		did: "Created" | "Changed" | "Deleted" | "Moved";
+	}[];
+	/** It can change a file and need not tell. */
+	mayWrite?: boolean;
 };
 export type Part =
 	| { id: string; kind: "prose"; text: ReactNode }
@@ -63,7 +74,10 @@ export type Part =
 			kind: "record";
 			said: string;
 			saidAfter?: string;
-			of: Pick<Request, "command" | "change" | "under" | "own" | "where"> & {
+			of: Pick<
+				Request,
+				"kind" | "command" | "change" | "under" | "own" | "where"
+			> & {
 				reason?: string;
 			};
 			became: "allowed" | "unknown" | "denied" | "cancelled" | "revoked";
@@ -124,6 +138,8 @@ export type Turn = {
 	ended?: string;
 	/** The runtime's error, in its own words. */
 	because?: string;
+	/** What is known of its changes is what the runtime reported: Studio did not look at the folder. */
+	reportedOnly?: boolean;
 	/** Studio had to shut the runtime down to end it. */
 	forced?: boolean;
 	/** In seconds, once it has ended and where they are known: how long it worked, and how long it waited for the person. */
