@@ -12,7 +12,7 @@ with one page of the datasets, experiments or artifacts, or, with ``dataset=<id>
 records of a dataset. ``experiment=<id>`` lists the artifacts of one experiment.
 
 All three only read: nothing migrates and nothing is written. The released app includes
-none of them yet.
+them only in a preview (``project_routes.py``).
 """
 
 import contextlib

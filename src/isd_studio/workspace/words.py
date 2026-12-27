@@ -346,6 +346,8 @@ SENTENCES: Final[dict[str, str]] = {
     "denied_settings_unreadable": "Studio cannot read this project's permission settings, "
     "so no agent session may do anything in it. Nothing was changed. Ask the person to "
     "look at the project's permission settings in Studio.",
+    "policy_unavailable": "Studio cannot check just now whether this is allowed, so nothing "
+    "was changed. Try again in a moment.",
     # A project's permission settings, which are kept in Studio's data folder
     "settings_damaged": "Studio cannot read the permission settings of '{name}', because "
     "the file {path} is damaged. No agent session can do anything in this project until "

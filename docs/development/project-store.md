@@ -23,7 +23,7 @@
 | `migrate.py` | `Migrator`: one project of version 1.0, copied into a folder. |
 | `datafiles.py` | A dataset's CSV under `data/`, its version and file hashes, as migration and import both write them. |
 | `content.py` | `Content`: the eight functions version 1's routes call, over the store. Only a preview of the workspace service calls it yet. |
-| `commands.py` | `Commands`, the one way a command is applied: retries, the stale check, the permission gate and a question to the person. Its two routes are in `isd_studio/commands_api.py`, which the released app does not include yet. |
+| `commands.py` | `Commands`, the one way a command is applied: retries, the stale check, the permission gate and a question to the person. Its two routes are in `isd_studio/commands_api.py`, which the released app includes only in a [preview](workspace-preview.md). |
 | `operations.py` | The operations a command can name. `workspace.label` is the only one so far. |
 | `gate.py` | The command core's permission gate, answered by the policy (`isd_studio/policy/`). |
 | `versions.py` | What a pin of a dataset, an experiment or an artifact names now. |
