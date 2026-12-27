@@ -56,6 +56,7 @@ from isd_agent_bridge.wire import (
     ForkSession,
     MessageRequest,
     NameSession,
+    ProviderOffer,
     ReplyRequest,
     ResumeSession,
     Sent,
@@ -85,6 +86,7 @@ PUBLIC_MODELS: tuple[type[BaseModel], ...] = (
     RequestRecord,
     # what the /agent/* routes take and answer
     ListedSession,
+    ProviderOffer,
     SessionView,
     MessageRequest,
     Sent,

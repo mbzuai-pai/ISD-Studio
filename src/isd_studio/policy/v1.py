@@ -118,6 +118,7 @@ PROJECT_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/agent/sessions/{session_id}/configure"): "agent.control",
     ("POST", "/agent/sessions/{session_id}/fork"): "agent.control",
     ("POST", "/agent/sessions/{session_id}/close"): "agent.control",
+    ("GET", "/agent/providers"): "agent.read",
 }
 BY_THE_COMMAND = {("POST", "/workspace/projects/{project}/commands")}
 """A command names its operation in its body, so the command core asks the policy about
