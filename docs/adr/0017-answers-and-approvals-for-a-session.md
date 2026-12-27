@@ -1,6 +1,6 @@
 # ADR 0017: How an answer is recorded, and what "for this session" covers
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by 0019 (2026-12-27)
 - **Date:** 2026-12-27
 - **Issue:** #100
 - **Supersedes:** three texts of one accepted record. Everything not quoted stands.

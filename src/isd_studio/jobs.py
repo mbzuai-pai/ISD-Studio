@@ -16,6 +16,7 @@ from typing import get_args
 from isd_studio.core.provider import JsonValue
 from isd_studio.external import external_dll_search, external_env
 from isd_studio.messages import bounded
+from isd_studio.workspace.database_files import one_at_a_time
 from isd_workspace_protocol import Actor, ActorKind
 
 
@@ -167,7 +168,11 @@ class Jobs:
 
     @contextmanager
     def _db(self) -> Iterator[sqlite3.Connection]:
-        with closing(sqlite3.connect(self.path, timeout=15)) as db, db:
+        with (
+            one_at_a_time(self.path, 15),
+            closing(sqlite3.connect(self.path, timeout=15)) as db,
+            db,
+        ):
             db.row_factory = sqlite3.Row
             yield db
 
@@ -184,9 +189,11 @@ class Jobs:
     @classmethod
     def read(cls, path: Path, job_id: int) -> dict[str, JsonValue]:
         """Read a durable job without creating another queue or recovering live jobs."""
-        with closing(
-            sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)
-        ) as db:
+        uri = path.resolve().as_uri() + "?mode=ro"
+        with (
+            one_at_a_time(path, 15),
+            closing(sqlite3.connect(uri, uri=True, timeout=15)) as db,
+        ):
             db.row_factory = sqlite3.Row
             row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         if row is None:

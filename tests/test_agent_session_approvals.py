@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -10,11 +11,13 @@ from typing import Any
 import pytest
 from agent_bridge_codex_support import FakeCodex, cleanup
 from agent_bridge_contract import secrets, spec
+from agent_bridge_process_support import scenario as parametrized
 from test_agent_bridge_core import (
     PERSON,
     Listening,
     emit,
     message,
+    noticed,
     of,
     opened,
     scenario,
@@ -28,6 +31,7 @@ from isd_agent_bridge import (
     ApprovalOption,
     ApprovalReply,
     ApprovalRequest,
+    BridgeEvent,
     ExecutionPolicy,
     SessionInfo,
     UnknownApprovalError,
@@ -60,6 +64,7 @@ class Seen:
         self.core, self.fake, self.info, self.stream = core, fake, info, stream
         self.id = info.session_id
         self.given: list[str] = []
+        self.monkeypatch = monkeypatch
         real = fake.reply
 
         async def reply(answer: ApprovalReply) -> None:
@@ -1102,3 +1107,393 @@ async def test_over_codex_a_request_that_names_no_call_offers_no_approval(
         await core.close(info.session_id)
     finally:
         cleanup(fake)
+
+
+# ---- a refusal ends it (ADR 0019) ----------------------------------------------------
+
+
+async def revoked(s: Seen) -> list[BridgeEvent]:
+    await settle()
+    return noticed(s.stream.seen, "approval-revoked")
+
+
+def not_given_once(s: Seen, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runtime does not take the next answer, and takes those after it."""
+    real = s.fake.reply
+
+    async def fails(answer: ApprovalReply) -> None:
+        monkeypatch.setattr(s.fake, "reply", real)
+        raise AdapterError("not now")
+
+    monkeypatch.setattr(s.fake, "reply", fails)
+
+
+async def put_to_the_person(
+    s: Seen, step: Ask, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Any]:
+    """A request that an approval covers, whose answer was not given."""
+    not_given_once(s, monkeypatch)
+    await s.turn(step, message_id="m2")
+    request = await s.asked(2)
+    await settle()
+    assert noticed(s.stream.seen, "approval-not-given")
+    assert s.state(request) == "waiting"
+    return request
+
+
+async def asked_again(s: Seen, step: Ask) -> dict[str, Any]:
+    """A new turn asks the same; the request that then waits for the person."""
+    before = len(of(s.stream.seen, "approval.requested"))
+    await s.turn(step, message_id="again")
+    request = await s.asked(before + 1)
+    await settle()
+    assert s.state(request) == "waiting"
+    return request
+
+
+@pytest.mark.parametrize("option", ["deny", "deny-and-stop"])
+@parametrized
+async def test_a_refusal_ends_the_approval_that_covers_the_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: str
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    await approved(s, run())
+    (approval,) = s.core.session_approvals(s.id)
+    request = await put_to_the_person(s, run(), monkeypatch)
+    had: list[int] = []  # what was in force when the runtime got the answer
+    real = s.fake.reply
+
+    async def reply(answer: ApprovalReply) -> None:
+        had.append(len(s.core.session_approvals(s.id)))
+        await real(answer)
+
+    monkeypatch.setattr(s.fake, "reply", reply)
+    await s.answer(request, option)
+
+    assert had == [0] and s.core.session_approvals(s.id) == []
+    (told,) = await revoked(s)
+    assert told.data["session_approval_id"] == approval.session_approval_id
+    assert told.data["approval_id"] == request["approval_id"]
+    assert told.data["message"].startswith("You refused")
+    resolved = await s.stream.until("approval.resolved", 2)
+    (answer,) = [
+        e
+        for e in of(s.stream.seen, "approval.answered")
+        if e.data["approval_id"] == request["approval_id"]
+        and e.data["option"] == option
+    ]
+    assert told.seq < answer.seq < resolved.seq
+    await s.stream.until("turn.ended", 2)
+    await asked_again(s, run())
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_a_refusal_that_is_not_given_ends_it_all_the_same(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    await approved(s, run())
+    request = await put_to_the_person(s, run(), monkeypatch)
+    not_given_once(s, monkeypatch)
+    with pytest.raises(AdapterError):
+        await s.answer(request, "deny")
+    assert s.core.session_approvals(s.id) == []
+    assert s.state(request) == "waiting"
+    assert len(await revoked(s)) == 1
+    await s.answer(request, "deny")  # and again, which ends nothing more
+    assert len(await revoked(s)) == 1
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_allow_once_and_a_refusal_of_what_it_does_not_cover_leave_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    await approved(s, run())
+    (approval,) = s.core.session_approvals(s.id)
+    request = await put_to_the_person(s, run(), monkeypatch)
+    await s.answer(request, "allow-once")
+    await s.stream.until("turn.ended", 2)
+
+    await s.turn(run({"command": "pip install y", "cwd": "/w"}), message_id="m3")
+    other = await s.asked(3)
+    await s.answer(other, "deny")
+    await s.stream.until("turn.ended", 3)
+
+    assert s.core.session_approvals(s.id) == [approval]
+    assert await revoked(s) == []
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_a_no_to_one_that_was_asked_before_the_yes_ends_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    turn_id = await s.turn(Hang())
+    await s.stream.until("turn.started")
+    for n in (1, 2):
+        request = ApprovalRequest(
+            approval_id=f"w{n}",
+            session_id=s.id,
+            turn_id=turn_id,
+            item_id=None,
+            kind="command",
+            title="Run it?",
+            detail=dict(PIP),
+            options=[
+                ApprovalOption(id="allow-once", label="Allow once"),
+                ApprovalOption(id="deny", label="Deny"),
+            ],
+            raw={},
+        )
+        data = request.model_dump(mode="json")
+        emit(s.core, s.fake, s.info, "approval.requested", turn_id=turn_id, data=data)
+    first, second = await s.asked(1), await s.asked(2)
+
+    async def reply(answer: ApprovalReply) -> None:
+        s.given.append(answer.option)
+
+    monkeypatch.setattr(s.fake, "reply", reply)
+    await s.answer(first, "allow-session")
+    assert len(s.core.session_approvals(s.id)) == 1
+    await s.answer(second, "deny")
+    assert s.core.session_approvals(s.id) == []
+    assert len(await revoked(s)) == 1
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_every_approval_that_covers_what_is_refused_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+
+    def change(*paths: str) -> Ask:
+        each = [{"path": path, "kind": "update", "diff": "+x"} for path in paths]
+        return Ask("file-change", "Apply?", {"changes": each})
+
+    await approved(s, change("a.txt"))
+    await s.turn(change("a.txt", "b.txt"), message_id="m1b")  # not all covered
+    wider = await s.asked(2)
+    await s.answer(wider, "allow-session")
+    await s.stream.until("turn.ended", 2)
+    assert len(s.core.session_approvals(s.id)) == 2
+
+    not_given_once(s, monkeypatch)
+    await s.turn(change("a.txt"), message_id="m2")
+    request = await s.asked(3)
+    await settle()
+    await s.answer(request, "deny")
+    assert s.core.session_approvals(s.id) == []
+    assert len(await revoked(s)) == 2
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_a_request_that_ends_unanswered_ends_no_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    await approved(s, run())
+    (approval,) = s.core.session_approvals(s.id)
+    request = await put_to_the_person(s, run(), monkeypatch)
+    await s.core.interrupt(s.id)
+    await s.stream.until("turn.ended", 2)
+    assert s.state(request) != "waiting"
+    assert s.core.session_approvals(s.id) == [approval]
+    assert await revoked(s) == []
+    await s.core.close(s.id)
+
+
+def held_writes(monkeypatch: pytest.MonkeyPatch) -> dict[str, asyncio.Event]:
+    """Each answer's write into the record is done only once its event is set."""
+    gates: defaultdict[str, asyncio.Event] = defaultdict(asyncio.Event)
+    answering = _Session.answering
+
+    def held(self: _Session, pending: Any, answer: ApprovalReply) -> Any:
+        done = answering(self, pending, answer)
+
+        async def written() -> None:
+            if done is not None:
+                await done
+            await gates[answer.approval_id].wait()
+
+        return asyncio.ensure_future(written())
+
+    monkeypatch.setattr(_Session, "answering", held)
+    return gates
+
+
+async def two_waiting(
+    s: Seen, second: dict[str, Any] = PIP
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """Two requests of a command that wait at once, "w1" and "w2", and their turn."""
+    turn_id = await s.turn(Hang())
+    await s.stream.until("turn.started")
+    for name, detail in (("w1", PIP), ("w2", second)):
+        request = ApprovalRequest(
+            approval_id=name,
+            session_id=s.id,
+            turn_id=turn_id,
+            item_id=None,
+            kind="command",
+            title="Run it?",
+            detail=dict(detail),
+            options=[
+                ApprovalOption(id="allow-once", label="Allow once"),
+                ApprovalOption(id="deny", label="Deny"),
+            ],
+            raw={},
+        )
+        data = request.model_dump(mode="json")
+        emit(s.core, s.fake, s.info, "approval.requested", turn_id=turn_id, data=data)
+
+    async def reply(answer: ApprovalReply) -> None:  # and says that it has it
+        s.given.append(answer.option)
+        data = {
+            "approval_id": answer.approval_id,
+            "source": "person",
+            "reason": "answered",
+            "option": answer.option,
+        }
+        emit(s.core, s.fake, s.info, "approval.resolved", turn_id=turn_id, data=data)
+
+    s.monkeypatch.setattr(s.fake, "reply", reply)
+    return turn_id, await s.asked(1), await s.asked(2)
+
+
+@pytest.mark.parametrize(
+    "written", [("w1", "w2"), ("w2", "w1")], ids=["the-yes-first", "the-no-first"]
+)
+@parametrized
+async def test_a_no_that_comes_while_a_yes_for_the_session_is_written_ends_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: tuple[str, str]
+) -> None:
+    """The yes was pressed first, the no while the yes was on its way to the disk: the
+    no is the person's last word, in whichever order the two are written."""
+    s = await session(tmp_path, monkeypatch)
+    _, first, second = await two_waiting(s)
+    gates = held_writes(monkeypatch)
+    noted: list[int] = []  # how many the list's line was last given
+    note = _Session.note_approvals
+
+    def noting(self: _Session) -> None:
+        noted.append(len(self.approvals.listed()))
+        note(self)
+
+    monkeypatch.setattr(_Session, "note_approvals", noting)
+    allowing = asyncio.ensure_future(s.answer(first, "allow-session"))
+    await settle()
+    assert not allowing.done() and s.given == []  # held at its write
+    await s.answer(second, "deny")  # which waits for no write
+    assert s.given == ["deny"] and s.core.session_approvals(s.id) == []
+    for name in written:
+        gates[name].set()
+        await settle()
+    await allowing
+
+    assert s.given == ["deny", "allow-once"]
+    assert s.core.session_approvals(s.id) == [] and noted[-1] == 0
+    await s.stream.until("approval.resolved", 2)
+    (told,) = await revoked(s)
+    assert told.data["approval_id"] == "w2"
+    assert told.data["message"].startswith("You refused")
+    # the notice comes when the approval is made, which is after the no was delivered
+    refused = of(s.stream.seen, "approval.resolved")[0]
+    assert refused.data["approval_id"] == "w2" and refused.seq < told.seq
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_the_list_s_line_no_longer_shows_an_approval_that_a_refusal_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = Service(Lab(tmp_path), FakeAdapter())
+    await service.start()
+    core, fake = service.core, service.fake
+    s = Seen(
+        core, fake, core.info("agent-1"), Listening(core.events("agent-1")), monkeypatch
+    )
+
+    async def listed(number: int) -> None:
+        for _ in range(100):
+            if len((await service.row()).session_approvals) == number:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"the line does not show {number} approvals")
+
+    await approved(s, run())
+    await listed(1)
+    not_given_once(s, monkeypatch)
+    await s.turn(run(), message_id="m2")
+    request = await s.asked(2)
+    for _ in range(100):  # the answer waits for the disk before it is given, and fails
+        if noticed(s.stream.seen, "approval-not-given"):
+            break
+        await asyncio.sleep(0.01)
+    await s.answer(request, "deny")
+    await listed(0)
+    await core.close("agent-1")
+
+
+@scenario
+async def test_a_covered_answer_is_not_given_where_the_approval_has_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also where nothing is recorded, so that nothing waits for the disk: the approval
+    can end between the request and the answer to it."""
+    held = asyncio.Event()
+    cover = Core._cover
+
+    async def later(self: Core, session: _Session, pending: Any) -> None:
+        await held.wait()
+        await cover(self, session, pending)
+
+    monkeypatch.setattr(Core, "_cover", later)
+    s = await session(tmp_path, monkeypatch)
+    await approved(s, run())
+    (approval,) = s.core.session_approvals(s.id)
+    answering = _Session.answering
+
+    def unrecorded(self: _Session, pending: Any, answer: ApprovalReply) -> None:
+        answering(self, pending, answer)  # as where the record has stopped
+
+    monkeypatch.setattr(_Session, "answering", unrecorded)
+    await s.turn(run(), message_id="m2")
+    request = await s.asked(2)
+    await s.core.revoke(s.id, approval.session_approval_id, actor=PERSON)
+    held.set()
+    await settle()
+    assert s.given == ["allow-once"]  # the person's own, to the first request
+    assert s.state(request) == "waiting"
+    await s.core.close(s.id)
+
+
+@pytest.mark.parametrize("case", ["before-the-yes", "of-another-command"])
+@parametrized
+async def test_a_no_that_is_not_the_last_word_on_the_command_leaves_the_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    other = {"command": "pip install y", "cwd": "/w"}
+    _, first, second = await two_waiting(
+        s, other if case == "of-another-command" else PIP
+    )
+    gates = held_writes(monkeypatch)
+    if case == "before-the-yes":
+        await s.answer(second, "deny")
+        gates["w1"].set()
+        await s.answer(first, "allow-session")
+    else:
+        allowing = asyncio.ensure_future(s.answer(first, "allow-session"))
+        await settle()
+        await s.answer(second, "deny")  # while the yes is held at its write
+        gates["w1"].set()
+        await allowing
+    gates["w2"].set()
+    (approval,) = s.core.session_approvals(s.id)
+    assert approval.from_approval == "w1"
+    await s.core.close(s.id)

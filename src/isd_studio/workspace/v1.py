@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TextIO, TypedDict
 
 from isd_studio.paths import data_directory
+from isd_studio.workspace.database_files import one_at_a_time
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -57,7 +58,8 @@ class NotFound(LookupError):
 def _database() -> Iterator[sqlite3.Connection]:
     directory = data_directory()
     directory.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(directory / "workspace.sqlite3", timeout=10)) as db:
+    path = directory / "workspace.sqlite3"
+    with one_at_a_time(path, 10), closing(sqlite3.connect(path, timeout=10)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         db.executescript(SCHEMA)
