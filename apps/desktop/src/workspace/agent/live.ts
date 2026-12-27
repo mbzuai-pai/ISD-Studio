@@ -210,17 +210,13 @@ export class LiveSession {
 		this.#waiting = [];
 		const was = this.#now;
 		let { session, link } = was;
-		let failure = link === "opening" ? was.failure : undefined;
 		for (const { event, data } of events) {
 			if (event === "agent") {
 				session = follow(session, data);
-				if (link === "opening" && Date.parse(data.at) >= this.#openedAt) {
+				if (link === "opening" && Date.parse(data.at) >= this.#openedAt)
 					link = "following";
-					failure = undefined;
-				}
 			} else if (event === "end") {
 				link = "over";
-				failure = undefined;
 				// They end with it.
 				this.#set({ listed: new Set() });
 			} else if (event === "closed") {
@@ -234,7 +230,8 @@ export class LiveSession {
 				return;
 			}
 		}
-		this.#set({ session, link, failure });
+		// Whatever was wrong, it is told again.
+		this.#set({ session, link, failure: undefined });
 		if (session.approvalsAt !== was.session.approvalsAt) void this.list();
 		this.#awaitQuiet();
 	};

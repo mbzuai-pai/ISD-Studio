@@ -462,7 +462,6 @@ export function useLiveSession({
 		why?: string,
 	): Promise<boolean> => {
 		// The first answer counts, and it is on its way.
-		if (answering.current.has(request.id)) return false;
 		isOnItsWay(request.id, true);
 		setNotArrived(({ [request.id]: _, ...others }) => others);
 		setTrouble(undefined);

@@ -155,7 +155,12 @@ test.describe("a request", () => {
 		expect(await once.boundingBox()).toEqual(place);
 		await page.mouse.move(0, 0);
 		await expect(words).toContainText("The runtime is busy.");
+		// What was wrong with the last answer is gone with the next one, and not when that has been told.
+		await does(page, (service) => {
+			service.delay = 1000;
+		});
 		await answer(page, "Allow once");
+		expect(await words.textContent()).not.toContain("busy");
 		await expect(turns(page)).toContainText("Done.");
 		await expect(card(page)).toHaveCount(0);
 	});
@@ -183,6 +188,8 @@ test.describe("a request", () => {
 		const why = card(page).getByRole("group", {
 			name: "Why your answer did not count",
 		});
+		// Not every browser stops at what scrolls by itself.
+		await expect(why).toHaveAttribute("tabindex", "0");
 		await why.focus();
 		await page.keyboard.press("End");
 		await expect
@@ -216,6 +223,49 @@ test.describe("a request", () => {
 		await does(page, (service) => service.tells(true));
 		await expect(card(page)).toHaveCount(0);
 		await expect(turns(page)).toContainText("You allowed this once");
+	});
+
+	test("whose answer is told of a moment after a lost reply is not in doubt meanwhile", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Run touch one.txt");
+		await expect(card(page)).toBeVisible();
+		await does(page, (service) => {
+			service.tells(false);
+			service.breaks("replyToRequest", undefined, true);
+		});
+		await answer(page, "Allow once");
+		// It is asked again, and refused: there is nothing to answer any more.
+		const replies = async () =>
+			(await asked(page)).filter(({ route }) => route === "replyToRequest");
+		await expect
+			.poll(async () => (await replies()).length, { intervals: [20] })
+			.toBe(2);
+		await page.waitForTimeout(400);
+		await expect(
+			card(page).locator("[data-slot=under-the-answers]"),
+		).toHaveText("Your answer is on its way.");
+		await does(page, (service) => service.tells(true));
+		await expect(card(page)).toHaveCount(0);
+		await expect(turns(page)).toContainText("You allowed this once");
+	});
+
+	test("that somebody else answers gives the reason back that was being written", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Run touch one.txt");
+		await expect(card(page)).toBeVisible();
+		await answer(page, "Deny…");
+		await page.getByRole("textbox", { name: /why/i }).fill("Keep the old one");
+		await does(page, (service) => {
+			void service.routes.replyToRequest("session-1", "approval-1", {
+				option: "allow-once",
+			});
+		});
+		await expect(card(page)).toHaveCount(0);
+		await expect(field(page)).toHaveText("Keep the old one");
 	});
 
 	test("answered while another answer is on its way takes nothing from that one", async ({
@@ -591,6 +641,27 @@ test.describe("a message that does not arrive", () => {
 				"The agent may have this message already",
 			);
 		});
+
+	test("and is told of a moment later is waited for, and does not come back", async ({
+		page,
+	}) => {
+		await open(page);
+		await does(page, (service) => {
+			service.tells(false);
+			for (let i = 0; i < 3; i++)
+				service.breaks("sendMessage", undefined, true);
+		});
+		await say(page, "Hello");
+		// All three tries have gone by then.
+		await expect
+			.poll(async () => (await asked(page)).length, { intervals: [20] })
+			.toBe(3);
+		await page.waitForTimeout(400);
+		await expect(field(page)).toHaveText("");
+		await does(page, (service) => service.tells(true));
+		await expect(turns(page)).toContainText("You wrote: Hello");
+		await expect(field(page)).toHaveText("");
+	});
 
 	test("may have gone where a try without an answer was followed by a refusal", async ({
 		page,
