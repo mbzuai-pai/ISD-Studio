@@ -593,7 +593,7 @@ def test_a_resume_in_a_copy_has_an_id_of_its_own_the_defaults_and_a_fork(
     conversation(store)
     before = session(store)
     resumed = store.resume_session(ANOTHER, "n1")
-    assert resumed.fork and resumed.session_id != "s1"
+    assert resumed.fork and resumed.new and resumed.session_id != "s1"
     copy = session(store, resumed.session_id)
     assert copy is not None
     assert (copy.project, copy.preset, copy.grants) == (
@@ -656,13 +656,14 @@ def test_a_conversation_from_elsewhere_that_nothing_holds_is_not_forked(
     store: SettingsStore,
 ) -> None:
     resumed = store.resume_session(PROJECT, "from-a-terminal")
-    assert not resumed.fork
+    assert resumed.new and not resumed.fork
     held = session(store, resumed.session_id)
     assert held is not None and (held.preset, held.grants) == (
         "project",
         frozenset({VIEW}),
     )
-    assert store.resume_session(PROJECT, "from-a-terminal") == resumed
+    again = store.resume_session(PROJECT, "from-a-terminal")
+    assert again == Resumed(resumed.session_id, fork=False, new=False)
 
 
 def test_a_conversation_is_forked_where_another_project_cannot_be_read(
@@ -672,6 +673,16 @@ def test_a_conversation_is_forked_where_another_project_cannot_be_read(
     store.start_session(PROJECT, "s1")
     file.with_name(f"{ANOTHER}.json").write_bytes(b"{")
     assert store.resume_session(PROJECT, "from-a-terminal").fork
+
+
+def test_a_conversation_is_forked_where_another_project_s_records_were_set_aside(
+    store: SettingsStore, file: Path
+) -> None:
+    store.start_session(ANOTHER, "s1")
+    store.note_native(ANOTHER, "s1", "n1")
+    file.with_name(f"{ANOTHER}.json").write_bytes(b"{")
+    store.start_again(ANOTHER)
+    assert store.resume_session(PROJECT, "n1").fork
 
 
 @pytest.mark.parametrize("project", [PROJECT, ANOTHER])

@@ -164,6 +164,9 @@ class Resumed:
     fork: bool
     """The conversation is another project's: the runtime forks it and does not go on in
     it."""
+    new: bool = False
+    """This call made the session's record, with the defaults, which the panel says. Only
+    such a record may be taken away again where the resume fails."""
 
 
 def _conversation(native: str) -> str:
@@ -481,7 +484,8 @@ class SettingsStore:
         A conversation that this project has a record of goes on under that record's ID,
         with what it holds. Any other is from elsewhere: it gets a new ID with the
         defaults, and is forked where another project holds it, or where that cannot be
-        told, so that nothing done here is written into that one's conversation. The
+        told (:meth:`_elsewhere`), so that nothing done here is written into that one's
+        conversation. The
         caller then says what the fork is called (:meth:`note_native`). Once the settings
         have been started again, a conversation with no record is refused."""
         native = _conversation(native)
@@ -503,7 +507,7 @@ class SettingsStore:
             self._add_internal(draft, session_id)
             if not fork:
                 draft.add_native(session_id, native)
-            resumed.append(Resumed(session_id, fork))
+            resumed.append(Resumed(session_id, fork, new=True))
 
         with self._across(project):
             self.change(project, apply)
@@ -692,7 +696,7 @@ class SettingsStore:
 
     def _elsewhere(self, project: str) -> tuple[list[tuple[str, Any]], bool]:
         """The sessions' records of every project but ``project``, forgotten ones too,
-        and whether a file could not be read, so that not all are known."""
+        and whether not all are known: a file cannot be read, or one was started again."""
         with self._lock:
             self._look()
             others: list[tuple[str, Any]] = []
@@ -703,6 +707,8 @@ class SettingsStore:
                 if seen.document is None:
                     unread = True
                 else:
+                    # a start-again set aside the records, and what they had with them
+                    unread = unread or "begun_again" in seen.document
                     others.extend(seen.document["sessions"].items())
             return others, unread
 
