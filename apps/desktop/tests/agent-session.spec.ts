@@ -801,7 +801,18 @@ test.describe("the button of the limits", () => {
 		await answer(page, "Allow for this session");
 		await expect(button(page, "Stop")).toBeVisible();
 		await expect(signs(/^Limits:/)).toBeVisible();
-		await expect(signs(/^Model:/)).toBeHidden();
+		// How much room is left depends on the font: the row is made narrower, until there is too little for both.
+		await signs(/^Model:/).evaluate(async (sign) => {
+			const row = sign.closest("button")?.parentElement as HTMLElement;
+			const drawn = () => new Promise((then) => requestAnimationFrame(then));
+			for (let wide = row.offsetWidth; sign.getClientRects().length > 0; ) {
+				wide -= 4;
+				row.style.maxWidth = `${wide}px`;
+				await drawn();
+				await drawn();
+			}
+		});
+		await expect(signs(/^Limits:/)).toBeVisible();
 		await expect(button(page, "Stop")).toHaveCount(0, { timeout: 10_000 });
 		await expect(signs(/^Limits:/)).toBeVisible();
 		await expect(signs(/^Model:/)).toBeVisible();
