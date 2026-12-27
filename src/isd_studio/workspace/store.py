@@ -2213,7 +2213,8 @@ class ProjectStore:
                 )
             db.execute(
                 "DELETE FROM state "
-                "WHERE key IN ('follow_agent', 'follow_paused', 'focus_by')"
+                "WHERE key IN ('follow_agent', 'follow_paused', 'follow_tab', "
+                "'focus_by')"
             )
         self._tell_listeners()
 
