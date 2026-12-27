@@ -1,6 +1,6 @@
 # ADR 0015: Follow keeps one tab
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-27
 - **Issue:** C02 (#117), C05 (#120)
 - **Supersedes:** one text of one accepted record. Everything not quoted stands.
