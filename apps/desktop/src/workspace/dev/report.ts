@@ -47,8 +47,8 @@ export const LINKS = `The family is in [Rfam](https://rfam.org/family/RF00167), 
 
 ![The map of all records](https://example.net/map.png)`;
 
-/** A list whose items stand apart, as nobody knows of it before the second one begins. */
-export const STEPS = `1. The alignment of the family is in [Rfam](https://rfam.org/family/RF00167), and the 412 records are compared with that and with nothing else.
+/** A list whose items stand apart, as nobody knows of it before the second one begins. The first is long: that takes seconds. */
+export const STEPS = `1. The alignment of the family is in [Rfam](https://rfam.org/family/RF00167), and the 412 records are compared with that and with nothing else. Where a record has bases that the consensus does not have, they are left out of the comparison and counted, and where it lacks some that the consensus has, they stand as gaps. A record that begins later or ends earlier than the family is compared over the part that it has, and the table says how much of the family that is. Records that are the same base for base are compared once and counted as often as they are there. The two that hold letters other than A, C, G and U are compared with those letters taken for gaps, and both are named in the report. Nothing in the file itself is changed by any of this: the aligned records are written beside it, in the order in which they stand there, so that each can be found again by its name and by its place.
 
 2. The pairs of Stem 3 are read from its consensus, and a record has the stem where two of three pairs can form.
 
