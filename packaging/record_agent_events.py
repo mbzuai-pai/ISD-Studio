@@ -195,6 +195,8 @@ class Window:
         if event.kind == "input.sent":
             name = f"{name}-{event.turn_id}"
         elif event.kind == "approval.resolved":
+            if event.data.get("reason") == "service-restarted":
+                return  # nobody answered it: the process that asked has gone
             self.resolved += 1
             name = f"{name}-{self.resolved}"
         (self.signs / name).touch()
