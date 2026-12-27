@@ -2347,7 +2347,9 @@ class Core:
             if policy is not None:
                 s.applying["policy"] = _cleaned(s.log, policy)
             s.change = change, set(s.turns)
-            if s.turns:
+            # Also between a turn and the message that waited for it: that message goes
+            # with the change, so whoever holds it is told before it does
+            if s.turns or s.held is not None:
                 s.publish("session.configured", {"status": "pending", **change})
 
     # ---- the stream -------------------------------------------------------------

@@ -165,6 +165,23 @@ async def test_a_turn_that_has_a_change_is_compared_with_it_before_it_says_so(
     await core.close(sid)
 
 
+@scenario
+async def test_with_a_turn_from_each_side_of_a_change_the_later_one_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """For a moment two turns read as running: a stopped one and the one that the
+    runtime began for the next message. What was chosen between them is joined."""
+    core, _, info, _ = await opened(tmp_path)
+    s = core._sessions[info.session_id]
+    s.turns = {"before", "after"}
+    s.change = {"preset": "project", "network": "off"}, {"before"}
+    with pytest.raises(SettingsChangedError):
+        s.as_seen(saw("ask"), held=False)
+    s.as_seen(saw("project"), held=False)
+    s.turns, s.change = set(), None
+    await core.close(info.session_id)
+
+
 def test_a_turn_that_the_runtime_has_ended_is_not_joined(tmp_path: Path) -> None:
     """The adapter knows that the turn is over before the core has taken it in, and a
     message then begins the next turn, with what was chosen for it."""
@@ -329,6 +346,43 @@ async def test_a_held_message_is_compared_with_what_the_next_turn_gets(
     reply = ApprovalReply(approval_id=asked, option="allow-once")
     await core.reply(sid, reply, actor=PERSON)
     await stream.until("turn.started", 2)
+    await core.close(sid)
+
+
+@scenario
+async def test_a_choice_made_before_a_held_message_goes_is_told(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A held message goes with what is chosen by then. A choice that is taken between
+    the turn's end and its going, when no turn runs, is told all the same."""
+    core, fake, info, stream = await opened(tmp_path)
+    sid = info.session_id
+    fake.script(Ask("command", "Run it?", {"command": "ls", "cwd": "/w"}))
+    fake.script(Say("then"))
+    await core.send(sid, message("go"))
+    asked = (await stream.until("approval.requested")).data["approval_id"]
+    await core.send(sid, message("then this", "m2"), after_turn=True)
+    async with core._sessions[sid].sending:  # as while another message is on its way
+        chosen = asyncio.create_task(core.configure(sid, policy=PROJECT))
+        await settle()  # it is in line before the held message is
+        reply = ApprovalReply(approval_id=asked, option="allow-once")
+        await core.reply(sid, reply, actor=PERSON)
+        await stream.until("turn.ended")
+        await settle()
+    await chosen
+    assert (await stream.until("turn.started", 2)).data["preset"] == "project"
+    await stream.until("session.configured", 2)
+    told = [
+        (e.kind, e.data.get("status") or e.data.get("message_id"))
+        for e in stream.seen
+        if e.kind in ("session.configured", "input.sent")
+    ]
+    assert told == [
+        ("input.sent", "m1"),
+        ("session.configured", "pending"),
+        ("input.sent", "m2"),
+        ("session.configured", "applied"),
+    ]
     await core.close(sid)
 
 

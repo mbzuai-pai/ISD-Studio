@@ -2037,7 +2037,7 @@
             }
           ],
           "default": null,
-          "description": "What the person saw that this message is worked on with. Of a message that begins a turn or is held, that is what the next turn gets; of one that joins the running turn, what that turn runs with, and where the person has stopped that turn, also what the next turn gets. A field that is null is not compared, nor is one that the service does not know, such as a model that nobody named. Where one differs, the message is refused with ``settings_changed``: nothing is sent, held or recorded, and the same ``message_id`` may be sent again. A message asked again under an ID that has gone out or is held is not compared."
+          "description": "What the person saw that this message is worked on with. Of a message that begins a turn or is held, that is what the next turn gets; of one that joins the running turn, what that turn runs with, and where the person has stopped that turn, also what the next turn gets. A held message goes with what is chosen for the next turn by the time it goes. A field that is null is not compared, nor is one that the service does not know, such as a model that nobody named. Where one differs, the message is refused with ``settings_changed``: nothing is sent, held or recorded, and the same ``message_id`` may be sent again. A message asked again under an ID that has gone out or is held is not compared."
         },
         "text": {
           "maxLength": 200000,
