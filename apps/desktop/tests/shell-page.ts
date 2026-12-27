@@ -28,8 +28,8 @@ export type OpenOptions = {
 	hosted?: Hosted[];
 	/** What the agent is doing; it waits for the person when left out. */
 	agent?: "needs-you" | "working" | "finished" | "failed" | "stopped" | "idle";
-	/** What waits while the agent waits for the person: two requests at once, a long one, one that hides what it does, or one of which Studio hid a part. */
-	requests?: 2 | "long" | "hiding" | "key";
+	/** What waits while the agent waits for the person: two requests at once, a long one, one that hides what it does, or one with the sign of a hidden part: Studio's, the agent's own, or not known whose. */
+	requests?: 2 | "long" | "hiding" | "key" | "own-sign" | "maybe-key";
 	/** How many sessions the project has started; two when left out. */
 	sessions?: 1;
 	/** How many jobs run; two when left out. */
@@ -165,6 +165,8 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 					long: "python - <<",
 					hiding: "convert.py",
 					key: "curl -H",
+					"own-sign": "sort <secret>",
+					"maybe-key": "curl -H",
 				}[requests],
 			),
 			"the requests option",

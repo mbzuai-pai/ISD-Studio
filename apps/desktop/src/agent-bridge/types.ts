@@ -7,7 +7,7 @@ import type { ResourceRef, WorkspaceView } from "../workspace-protocol/types";
 
 /** Why an `/agent/*` route did not do what it was asked. */
 export type AgentError = {
-	code: "denied" | "unknown_session" | "unknown_approval" | "session_closed" | "message_id_reused" | "delivery_unknown" | "approval_refused" | "not_held" | "refused";
+	code: "denied" | "unknown_session" | "unknown_approval" | "session_closed" | "message_id_reused" | "request_id_reused" | "delivery_unknown" | "approval_refused" | "not_held" | "refused";
 	detail: string;
 	record?: RequestRecord | null;
 };

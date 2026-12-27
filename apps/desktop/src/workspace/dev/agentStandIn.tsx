@@ -47,6 +47,7 @@ import {
 	type RefChipProps,
 	type RequestAnswer,
 	RequestCard,
+	signsOfRequest,
 	TurnNote,
 	type TurnRecord,
 	TurnSummary,
@@ -173,8 +174,8 @@ type Ask = {
 	change?: true;
 	/** A folder that is not the project's. */
 	where?: string;
-	/** Studio hid a part of the command: nothing can be allowed for the session that nobody can read. */
-	hides?: true;
+	/** How many of the `<secret>`s in the command the agent wrote itself, where the bridge knows it (`agent_signs`). */
+	own?: number;
 };
 type Request = Ask & {
 	id: string;
@@ -208,7 +209,9 @@ type Part =
 			kind: "record";
 			said: string;
 			saidAfter?: string;
-			of: Pick<Request, "command" | "change" | "under"> & { reason?: string };
+			of: Pick<Request, "command" | "change" | "under" | "own" | "where"> & {
+				reason?: string;
+			};
 			became: "allowed" | "unknown" | "denied" | "cancelled" | "revoked";
 			why?: string;
 			/** What Studio cannot vouch for: whether the agent got the answer. */
@@ -361,7 +364,15 @@ const key: Ask = {
 	command:
 		'curl -H "Authorization: Bearer <secret>" https://data.example.org/families.csv \\\n  -o data/families.csv',
 	reason: "The families are in a table that needs your key.",
-	hides: true,
+	own: 0,
+};
+/** The same, of which it is not known whose the sign is. */
+const maybeKey: Ask = { ...key, own: undefined };
+/** The sign, written by the agent: to a shell it reads one file and writes another. */
+const ownSign: Ask = {
+	command: "sort <secret> families.txt",
+	reason: "I sort the names that I wrote to the file “secret”.",
+	own: 1,
 };
 
 /** No command asks under No limits. Studio does, before one of its own tools replaces what the person made. */
@@ -399,6 +410,22 @@ const factsOf = ({
 							full: "/data/riboswitch-study",
 						},
 			];
+
+/** The signs of a hidden part in a request as its card shows it. Of a folder the stand-in does not know whose they are. */
+const signsIn = (
+	request: Pick<Request, "command" | "change" | "own" | "where" | "under">,
+) =>
+	signsOfRequest({
+		subject: request.command,
+		facts: factsOf(request),
+		agentSigns: { subject: request.own },
+	});
+/** Why such a command can be allowed only once: the bridge keeps no approval of one that has the sign in it. */
+const ONLY_ONCE = {
+	studio: "Only once, as a part is hidden",
+	agent: "Only once, as it says <secret>",
+	unknown: "Only once, as a part may be hidden",
+} as const;
 
 /** The first thing that a turn does, under the limits that it has. */
 const readRows = (limits: LimitsId): Row[] => [
@@ -508,15 +535,11 @@ const question = (limits: LimitsId): Turn => ({
 });
 
 /** A command that has run, or that runs: whose answer let it, and that nothing limited it. */
-function rowOf(
-	id: string,
-	{ command }: Ask,
-	limits: LimitsId,
-	how?: string,
-): Row {
+function rowOf(id: string, asked: Ask, limits: LimitsId, how?: string): Row {
 	return {
 		id,
-		text: command,
+		text: asked.command,
+		agentSigns: asked.own,
 		mono: true,
 		state: "done",
 		time: "3 s",
@@ -618,14 +641,24 @@ function summaryOf(turn: Turn) {
 	});
 }
 
-/** What waits: one request, two at once, one that is long, one that hides what it does, or one of which Studio hid a part. */
-export type Asks = "1" | "2" | "long" | "hiding" | "key";
+/** What waits: one request, two at once, one that is long, one that hides what it does, and three with the sign of a hidden part: Studio's,
+ * the agent's own, and one of which that is not known. */
+export type Asks =
+	| "1"
+	| "2"
+	| "long"
+	| "hiding"
+	| "key"
+	| "own-sign"
+	| "maybe-key";
 const ASKS: Record<Asks, Ask[]> = {
 	"1": [pip],
 	"2": [pip, embed],
 	long: [script],
 	hiding: [hiding],
 	key: [key],
+	"own-sign": [ownSign],
+	"maybe-key": [maybeKey],
 };
 const NOW = "07:12";
 
@@ -814,6 +847,9 @@ const sentence = (words: string) => (/[.…]$/.test(words) ? words : `${words}.`
 
 /** The error in the runtime's own words, as Studio passes it on. */
 const RUNTIME_ERROR = "stream disconnected before completion";
+/** Under "Stopped by you", where the bridge says that it took force (`turn.ended.forced_shutdown`). */
+const SHUT_DOWN =
+	"The agent did not stop by itself, so Studio shut it down. Your next message starts it again, with this conversation.";
 /** What is said of a turn that does not end as Done, in the turn, in the record of a request that waited, and at the draft. */
 const ENDS = {
 	stopped: {
@@ -1106,12 +1142,18 @@ export function useAgentStandIn({
 		});
 	};
 	/** Who asks for what, with the first line of the command; and the way there, unless the person is there already. */
-	const asked = ({ command, change }: Ask, isThere = false) => {
+	const asked = (what: Ask, isThere = false) => {
+		const { command, change } = what;
+		const { any, by } = signsIn({ ...what, under: now.current.runs.limits });
+		const part =
+			any && by !== "agent"
+				? ` A part of it ${by === "studio" ? "is" : "may be"} hidden.`
+				: "";
 		const open = document
 			.querySelector('[data-region="agent"]')
 			?.checkVisibility();
 		say(
-			`${change ? `${titleOf({ change }, name)}.` : `${name} asks to run ${sentence(firstLine(command))}`}${isThere ? "" : open ? ` Press ${spokenShortcut(REQUEST_KEY)} to go to it.` : " It waits in the agent panel."}`,
+			`${change ? `${titleOf({ change }, name)}.` : `${name} asks to run ${sentence(firstLine(command))}`}${part}${isThere ? "" : open ? ` Press ${spokenShortcut(REQUEST_KEY)} to go to it.` : " It waits in the agent panel."}`,
 		);
 	};
 	/** The request comes up, unless the person is at one already. */
@@ -1260,9 +1302,13 @@ export function useAgentStandIn({
 		how: "stopped" | "failed" | "interrupted",
 		/** The request whose answer ended it: that answer is its record. */
 		answered?: Request,
+		/** It did not react, and Studio ended it by force. */
+		shutDown = false,
 	) => {
 		quiet();
-		const { words, because, record, told, notSent } = ENDS[how];
+		const { words, record, notSent } = ENDS[how];
+		const because = shutDown ? SHUT_DOWN : ENDS[how].because;
+		const told = shutDown ? `${ENDS[how].told}. ${SHUT_DOWN}` : ENDS[how].told;
 		const { records, comesBack } = refuse(record, answered);
 		change(
 			(t) => ({
@@ -1320,7 +1366,7 @@ export function useAgentStandIn({
 		);
 	};
 	const forced = useRef(() => {});
-	forced.current = () => end("stopped");
+	forced.current = () => end("stopped", undefined, true);
 	const stop = (answered?: Request) => {
 		if (!slowStop) return end("stopped", answered);
 		if (last?.stopping) return;
@@ -1341,6 +1387,12 @@ export function useAgentStandIn({
 			comesBack
 				? "Stopping. Your reason comes back to the message box."
 				: "Stopping",
+		);
+		// Seen in the live line from then on, and heard once.
+		later(3000, () =>
+			say(
+				"Still stopping. If it goes on, Studio shuts the agent down. You need not do anything.",
+			),
 		);
 		later(10_000, () => forced.current());
 	};
@@ -1424,14 +1476,16 @@ export function useAgentStandIn({
 							...request,
 							id: id(),
 							after: "again",
-							reason: request.hides
-								? "Without the table I cannot compare the families."
-								: "Without UMAP I can only draw the first two principal components.",
+							reason:
+								request.command === key.command
+									? "Without the table I cannot compare the families."
+									: "Without UMAP I can only draw the first two principal components.",
 							earlier: refused.current.get(request.command),
 						}
 					: what !== "deny" &&
 							request.command !== embed.command &&
 							request.command !== hiding.command &&
+							request.command !== ownSign.command &&
 							!now.current.approvals.some(
 								(a) => a.command === embed.command && !a.since,
 							)
@@ -1474,9 +1528,9 @@ export function useAgentStandIn({
 
 	/**
 	 * The runtime asks for something else under the id of the request that waits: for another command, or for the same one in another
-	 * folder. Nothing the person did.
+	 * folder, or for the same with another count of the signs that the agent wrote. Nothing the person did.
 	 */
-	const askInstead = (where?: string) =>
+	const askInstead = (as?: string | { own: number }) =>
 		setSession((before) => ({
 			...before,
 			requests: before.requests.map((request, i) =>
@@ -1484,7 +1538,9 @@ export function useAgentStandIn({
 					? request
 					: {
 							...request,
-							...(where ? { where } : { hides: undefined, ...embed }),
+							...(typeof as === "string"
+								? { where: as }
+								: (as ?? { own: undefined, ...embed })),
 						},
 			),
 		}));
@@ -1863,7 +1919,12 @@ function Live({ turn, inTurn }: { turn: Turn; inTurn?: boolean }) {
 				state="stopping"
 				// Most stops are over before anyone could read a time.
 				time={passed < 3000 ? undefined : clockOf(passed)}
-				note="If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything."
+				note={
+					inTurn === false
+						? // One line, and no more room than that.
+							"Studio shuts it down at 0:10 if it goes on."
+						: "If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything."
+				}
 				inTurn={inTurn}
 			/>
 		);
@@ -1872,6 +1933,7 @@ function Live({ turn, inTurn }: { turn: Turn; inTurn?: boolean }) {
 		<LiveLine
 			state={turn.state === "waiting" ? "waiting" : "running"}
 			action={turn.action}
+			agentSigns={turn.now?.agentSigns}
 			inTurn={inTurn}
 			time={
 				turn.since === undefined
@@ -2186,6 +2248,7 @@ export function AgentPanelStandIn({
 							subject: part.of.command,
 							subjectName: part.of.change && "Change",
 							facts: factsOf(part.of),
+							agentSigns: { subject: part.of.own },
 							reason: part.of.reason,
 						}}
 						why={part.why}
@@ -2240,6 +2303,7 @@ export function AgentPanelStandIn({
 							subject={request.command}
 							subjectName={request.change && "Change"}
 							facts={factsOf(request)}
+							agentSigns={{ subject: request.own }}
 							reason={request.reason}
 							earlier={request.earlier}
 							{...(request.change
@@ -2247,10 +2311,10 @@ export function AgentPanelStandIn({
 										without: { session: "Not offered for replacing a version" },
 										scope: FOR_THIS_CHANGE,
 									}
-								: request.hides
+								: signsIn(request).any
 									? {
 											without: {
-												session: "Only once, as a part may be hidden",
+												session: ONLY_ONCE[signsIn(request).by ?? "unknown"],
 											},
 											scope: NOT_WITH_A_KEY,
 										}
@@ -2492,7 +2556,10 @@ export function StripStandIn({ session }: { session: AgentStandInSession }) {
 		if (!here) setRan(undefined);
 		else if (busy) setRan(last?.n);
 	}, [here, busy, last?.n]);
-	const ended = last && !busy && last.n === ran ? last.ended : undefined;
+	const ended =
+		last && !busy && last.n === ran && last.ended
+			? `${last.ended}${last.because === SHUT_DOWN ? " · your next message restarts the agent" : ""}`
+			: undefined;
 	useStopKey(session);
 	return (
 		<div>

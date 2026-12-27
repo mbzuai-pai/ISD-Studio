@@ -28,7 +28,7 @@ const several = (n: number, what: string) =>
 	`${n} ${what}${n === 1 ? "" : "s"}`;
 
 /**
- * "This turn changed nothing" is said only where no command ran without limits, or may have. What such a command wrote, and where, nobody has
+ * "This turn changed nothing" is said only where no command was stopped halfway, and none ran without limits, or may have. What such a command wrote, and where, nobody has
  * seen but in the project folder, and that is all that is said of it.
  */
 export function turnLines({
@@ -94,7 +94,7 @@ export function turnLines({
 					{
 						id: "none",
 						text:
-							free + open.length > 0
+							free + open.length + count("command", "stopped") > 0
 								? "No change seen in the project folder"
 								: "This turn changed nothing",
 					},
