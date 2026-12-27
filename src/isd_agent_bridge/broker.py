@@ -73,6 +73,10 @@ class Pending:
             ended_at=self.ended_at,
         )
 
+    def stopping(self) -> ApprovalRefusedError:
+        """An answer to a request of a turn that a Stop is ending."""
+        return ApprovalRefusedError(_STOPPING, self.record())
+
     def refusal(self) -> ApprovalRefusedError:
         """Why an answer does not count now."""
         if self.reason is not None:

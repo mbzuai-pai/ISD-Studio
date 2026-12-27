@@ -802,7 +802,7 @@ class Server:
                 if beside := step.get("beside"):
                     # another call of the server's, with the same arguments, under way
                     other = {**call, "id": f"{item_id}-beside", "tool": beside}
-                    self.item(turn_id, other, True)
+                    self.item(step.get("beside_turn", turn_id), other, True)
                 self.item(turn_id, call, True)
                 meta = {"tool_params": call["arguments"]}
             answer = await self.request(
