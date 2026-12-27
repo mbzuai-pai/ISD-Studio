@@ -33,12 +33,19 @@ from typing import Any, Literal
 
 from isd_agent_bridge.codex import events as mapping
 from isd_agent_bridge.codex import settings
-from isd_agent_bridge.codex.rpc import REQUEST_TIMEOUT, AppServer, RpcClosed, RpcError
+from isd_agent_bridge.codex.rpc import (
+    REQUEST_TIMEOUT,
+    AppServer,
+    RpcClosed,
+    RpcError,
+    RpcNotSent,
+)
 from isd_agent_bridge.codex.scrub import Scrubber, account_identifiers
 from isd_agent_bridge.codex.unused import UnusedThreads
 from isd_agent_bridge.errors import (
     AdapterError,
     ConversationGoneError,
+    DeliveryUnknownError,
     UnknownApprovalError,
 )
 from isd_agent_bridge.host import BridgeHost
@@ -803,17 +810,13 @@ class CodexSession:
                         },
                     )
                 except (RpcError, RpcClosed) as error:
-                    raise AdapterError(
-                        self.scrub.text(_reason(error, "steer"))
-                    ) from error
+                    raise self._not_sent(error, "steer") from error
                 except TimeoutError as error:
                     # a runtime that does not answer is not steered again for another
                     # minute by the next message: the process is closed, as for turn/start
                     with contextlib.suppress(Exception):
                         await self._stop_process(link)
-                    raise AdapterError(
-                        self.scrub.text(_reason(error, "steer"))
-                    ) from error
+                    raise self._not_sent(error, "steer") from error
                 return str(done.get("turnId") or self.turn_id)
             await self._ensure_process()
             self._not_closing()  # a close that came during the restart ends it here
@@ -845,21 +848,29 @@ class CodexSession:
                     self._turn_asked = asked
                     if unmarked:
                         await self._write_mark()
-                raise AdapterError(self.scrub.text(_reason(error, "turn"))) from error
+                raise self._not_sent(error, "turn") from error
             except RpcClosed as error:
-                raise AdapterError(self.scrub.text(_reason(error, "turn"))) from error
+                raise self._not_sent(error, "turn") from error
             except TimeoutError as error:
                 # Codex may or may not have started the turn: the process is closed, and
                 # the next message resumes the thread in a new one
                 with contextlib.suppress(Exception):
                     await self._stop_process(link)
-                raise AdapterError(self.scrub.text(_reason(error, "turn"))) from error
+                raise self._not_sent(error, "turn") from error
             turn_id = str((started.get("turn") or {}).get("id") or "")
             if not turn_id:
-                raise AdapterError("Codex started a turn without an ID")
+                raise DeliveryUnknownError("Codex started a turn without an ID")
             self._turn_confirmed = True
             self._note_turn(turn_id)
             return turn_id
+
+    def _not_sent(self, error: Exception, doing: str) -> AdapterError:
+        """What ``send`` raises for ``error``. A refusal, and a process that had ended
+        before the message was written, say that Codex does not have it; after no
+        answer in time, or an end in between, that is not known."""
+        known = isinstance(error, (RpcError, RpcNotSent))
+        kind = AdapterError if known else DeliveryUnknownError
+        return kind(self.scrub.text(_reason(error, doing)))
 
     async def _ensure_process(self) -> None:
         if not self._restart_needed():

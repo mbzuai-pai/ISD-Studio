@@ -549,7 +549,7 @@ async def test_a_covered_answer_that_is_not_given_is_put_to_the_person(
         await real(answer)
 
     monkeypatch.setattr(s.fake, "reply", once)
-    await s.turn(run())
+    await s.turn(run(), message_id="m2")
     request = await s.asked(2)
     notice = await s.stream.until("notice", 2)
     assert notice.data["code"] == "approval-not-given"
