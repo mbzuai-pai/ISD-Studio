@@ -940,3 +940,127 @@ async def test_a_start_given_up_while_a_step_makes_something_takes_it_back(
     ] * len(tokens)
     assert not any(made.file.exists() for made in tokens)
     assert len(tokens) == (step == "token")
+
+
+def _its_thread(name: str) -> "asyncio.Task[Any]":
+    """The task of ``asyncio.to_thread`` that runs ``name``."""
+    [task] = [
+        task
+        for task in asyncio.all_tasks()
+        if task.get_coro().__name__ == "to_thread"  # type: ignore[union-attr]
+        and getattr(
+            task.get_coro().cr_frame.f_locals.get("func"),  # type: ignore[union-attr]
+            "__name__",
+            None,
+        )
+        == name
+    ]
+    return task
+
+
+@scenario
+async def test_a_resume_given_up_just_after_its_record_is_made_takes_it_back(
+    tmp_path: Path,
+) -> None:
+    """The shutdown comes in the very turn of the loop in which the resume has its
+    record and hands the rest to a task of its own: that task never runs."""
+    service = Service(Lab(tmp_path))
+    info = await service.start()
+    await service.launcher.close(info.session_id)
+    service.change(lambda draft: draft.remove_session(info.session_id))
+    entered, release, _ = held_in_its_thread(service, "conversation")
+    under_way = asyncio.ensure_future(service.resume(info.session_id))
+    assert await asyncio.to_thread(entered.wait, 5)
+    down: list[asyncio.Future[None]] = []
+
+    def then(_: object) -> None:  # after the resume's own wait, so the resume goes on
+        down.append(asyncio.ensure_future(service.launcher.shutdown()))
+
+    _its_thread("in_the_thread").add_done_callback(then)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await under_way
+    await down[0]
+    service.nothing_is_left()
+
+
+@scenario
+async def test_a_second_cancel_does_not_stop_what_is_taken_back(tmp_path: Path) -> None:
+    service = Service(Lab(tmp_path))
+    entered, release, _ = held_in_its_thread(service, "record")
+    under_way = asyncio.ensure_future(service.start())
+    assert await asyncio.to_thread(entered.wait, 5)
+    first = asyncio.ensure_future(service.launcher.shutdown())
+    await asyncio.sleep(0.05)
+    second = asyncio.ensure_future(service.launcher.shutdown())  # cancels it again
+    asyncio.get_running_loop().call_later(0.3, release.set)
+    await asyncio.gather(first, second)
+    with pytest.raises(asyncio.CancelledError):
+        await under_way
+    await asyncio.to_thread(release.wait, 5)
+    await asyncio.sleep(0.2)  # what went on by itself has ended
+    service.nothing_is_left()
+
+
+def held_revoke(service: Service) -> tuple[asyncio.Event, asyncio.Event]:
+    """Hold the taking back of a session's token until it is let go."""
+    entered, release = asyncio.Event(), asyncio.Event()
+    revoke = service.tokens.revoke
+
+    async def slowly(session_id: str) -> None:
+        entered.set()
+        await release.wait()
+        await revoke(session_id)
+
+    service.tokens.revoke = slowly  # type: ignore[method-assign]
+    return entered, release
+
+
+@scenario
+async def test_a_second_cancel_does_not_stop_what_a_failed_start_takes_back(
+    tmp_path: Path,
+) -> None:
+    service = Service(Lab(tmp_path))
+    entered, release = held_revoke(service)  # the first step of what is taken back
+    service.runtime.gate = asyncio.Event()
+    under_way = asyncio.ensure_future(service.start())
+    await settled(lambda: bool(service.runtime.opens))
+    first = asyncio.ensure_future(service.launcher.shutdown())
+    await entered.wait()
+    second = asyncio.ensure_future(service.launcher.shutdown())  # cancels it again
+    await asyncio.sleep(0.05)
+    release.set()
+    await asyncio.gather(first, second)
+    with pytest.raises(asyncio.CancelledError):
+        await under_way
+    service.nothing_is_left()
+
+
+@scenario
+async def test_a_shutdown_while_a_gone_conversation_is_taken_back_opens_nothing(
+    tmp_path: Path,
+) -> None:
+    """A resume whose conversation is gone goes on to open the record; not one that
+    the service has given up meanwhile."""
+    service = Service(Lab(tmp_path))
+    info = await service.start()
+    await service.launcher.close(info.session_id)
+    service.runtime.forgets_everything()
+    read: list[str] = []
+    open_record = service.core.open_record
+
+    async def noted(row: Any, spec: Any, **given: Any) -> Any:
+        read.append(row.session_id)
+        return await open_record(row, spec, **given)
+
+    service.core.open_record = noted  # type: ignore[method-assign]
+    entered, release = held_revoke(service)
+    under_way = asyncio.ensure_future(service.resume(info.session_id))
+    await entered.wait()
+    down = asyncio.ensure_future(service.launcher.shutdown())
+    await asyncio.sleep(0.05)
+    release.set()
+    await down
+    with pytest.raises(asyncio.CancelledError):
+        await under_way
+    assert read == []

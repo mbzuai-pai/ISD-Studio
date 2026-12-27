@@ -344,7 +344,13 @@ class AgentLauncher:
                 asyncio.to_thread(self._settings.resume_session, uuid, row.native_id),
                 partial(self._unresumed, uuid),
             )
-        resume = partial(self._resume_as, project, rows, row, resumed)
+        began = False
+
+        async def resume() -> SessionInfo:
+            nonlocal began
+            began = True  # and its own undo takes back the record it was given
+            return await self._resume_as(project, rows, row, resumed)
+
         if resumed.session_id == session_id:
             return await resume()
         busy = self._busy.get((uuid, resumed.session_id))
@@ -353,7 +359,13 @@ class AgentLauncher:
             raise AdapterError(
                 "This session is being opened just now. Ask again in a moment."
             )
-        return await self._one(uuid, resumed.session_id, "resume", resume)
+        try:
+            return await self._one(uuid, resumed.session_id, "resume", resume)
+        except BaseException:
+            if not began:  # given up before it went on, as by a shutdown just now
+                back = partial(self._unresumed, uuid, resumed)
+                await _waited(asyncio.ensure_future(_tried(back)))
+            raise
 
     async def _resume_as(
         self,
@@ -628,9 +640,13 @@ class _Undo:
         error: BaseException | None,
         trace: TracebackType | None,
     ) -> None:
-        if kind is not None:
-            for step in reversed(self._steps):
-                await _tried(step)
+        # a cancel stops none of it; one that came meanwhile is passed on after
+        if kind is not None and await _waited(asyncio.ensure_future(self._undo())):
+            raise asyncio.CancelledError
+
+    async def _undo(self) -> None:
+        for step in reversed(self._steps):
+            await _tried(step)
 
 
 async def _seen_through(
@@ -643,11 +659,25 @@ async def _seen_through(
     try:
         await asyncio.wait({task})  # which does not cancel it
     except asyncio.CancelledError:
-        await asyncio.wait({task})
+        await _waited(task)
         if not task.cancelled() and task.exception() is None:
-            await _tried(partial(given_up, task.result()))
+            back = partial(given_up, task.result())
+            await _waited(asyncio.ensure_future(_tried(back)))
         raise
     return task.result()
+
+
+async def _waited(task: "asyncio.Future[Any]") -> bool:
+    """Until ``task`` is done, however often what waits for it is cancelled meanwhile:
+    what it takes back must not be left half done. True where a cancel came, which is
+    for the caller to pass on."""
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})  # which does not cancel it
+        except asyncio.CancelledError:
+            cancelled = True
+    return cancelled
 
 
 async def _tried(step: Callable[[], Awaitable[object]]) -> None:
