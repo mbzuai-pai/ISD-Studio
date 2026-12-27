@@ -29,6 +29,8 @@ from isd_agent_bridge.process import (
 log = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT = 60.0
+ANSWER_LIMIT = 1.0
+"""How long an answer to the server is waited for to be written (``respond``)."""
 # The client's own name and title in ``initialize`` (the name A02 used); the version is the
 # package's. The name is a label for Codex's logs, not an import: it is made from the title
 # because the isolation test reads any string that is a module path of the service as an
@@ -86,6 +88,7 @@ class AppServer:
         self._pending: dict[int, tuple[str, asyncio.Future[Json]]] = {}
         self._reader: asyncio.Task[None] | None = None
         self.output_ended = asyncio.Event()
+        self._unread = False  # an answer was not written in time
 
     @classmethod
     async def launch(
@@ -135,6 +138,20 @@ class AppServer:
             await self.process.send(line.encode("utf-8") + b"\n")
         except InputClosed as error:
             raise RpcClosed("the app-server's input is closed") from error
+        self._unread = False
+
+    async def _answer(self, message: Json) -> None:
+        """Write an answer to one of the server's requests, without waiting long for a
+        runtime that reads nothing: a write to a full pipe waits until it is read or the
+        process ends, and a close answers what is pending before it ends the process.
+        What is not written in time stays in line and is written if the runtime reads
+        again. After one that was not, the next are not waited for, so that several
+        requests cost the wait once."""
+        try:
+            async with asyncio.timeout(0 if self._unread else ANSWER_LIMIT):
+                await self._send(message)
+        except TimeoutError:
+            self._unread = True
 
     async def notify(self, method: str, params: Json | None = None) -> None:
         message: Json = {"method": method}
@@ -175,10 +192,10 @@ class AppServer:
 
     async def respond(self, request_id: Any, result: Json) -> None:
         """Answer a server request."""
-        await self._send({"id": request_id, "result": result})
+        await self._answer({"id": request_id, "result": result})
 
     async def respond_error(self, request_id: Any, code: int, message: str) -> None:
-        await self._send(
+        await self._answer(
             {"id": request_id, "error": {"code": code, "message": message}}
         )
 

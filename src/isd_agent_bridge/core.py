@@ -1457,13 +1457,16 @@ class Core:
         identify_timeout: float = IDENTIFY_TIMEOUT,
         listing: Listing | None = None,
         workspace: WorkspaceApprovals | None = None,
+        check: Callable[[UserTurn], None] | None = None,
     ) -> None:
         """``own_secrets`` are the service's own: no session's events hold them.
 
         ``pin`` pins a reference that a message carries (``BridgeHost.references``),
         ``logs(session_id, run_id, spec)`` opens a session's log, ``listing`` is the
         projects' lists of their sessions, and ``workspace`` the service's handling of
-        a ``workspace`` request (``BridgeHost.workspace_approvals``)."""
+        a ``workspace`` request (``BridgeHost.workspace_approvals``). ``check`` raises
+        what a person reads for a message that cannot be sent: asked before the message
+        is taken, so that none is held that could not go out."""
         self._listing = listing
         self._workspace = workspace
         self._own_secrets = tuple(own_secrets)
@@ -1471,6 +1474,7 @@ class Core:
         self._adapters = dict(adapters)
         self._render = render
         self._pin = pin
+        self._check = check
         self._logs = logs
         self._clock = clock or (lambda: datetime.now(UTC))
         self._cap = item_cap
@@ -1738,6 +1742,8 @@ class Core:
                 if (turn_id := s.gone[one]) is None:
                     raise DeliveryUnknownError(_UNSURE)
                 return turn_id
+            if self._check is not None:
+                self._check(turn)
             s.said[one] = digest
             turn = await self._pinned(turn)
             takes = (await s.adapter.capabilities()).mid_turn_input

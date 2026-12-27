@@ -211,7 +211,9 @@ class AgentLauncher:
 
     async def shutdown(self) -> None:
         """The service stops: what is being opened is given up, and every session
-        that is open is closed, its token with it. A close under way is let finish."""
+        that is open is closed, its token with it. A close under way is let finish.
+        All of them at once: the service's end has a limit, and runtimes that hang
+        are each waited for."""
         self._stopping = True
         under_way: set[asyncio.Task[Any]] = {
             task for _, task in self._asked.values() if not task.done()
@@ -220,11 +222,16 @@ class AgentLauncher:
         under_way |= {task for _, task in self._busy.values()} - closing
         for task in under_way:
             task.cancel()
-        if under_way | closing:
-            await asyncio.wait(under_way | closing)
-        watchers = [live.watcher for live in self._live.values() if live.watcher]
-        for session_id in list(self._live):
-            await _tried(partial(self._close, session_id))
+        live = dict(self._live)
+        await asyncio.gather(
+            *(asyncio.wait({task}) for task in under_way | closing),
+            *(_tried(partial(self._shut, s, one)) for s, one in live.items()),
+        )
+        later = {s: one for s, one in self._live.items() if s not in live}
+        await asyncio.gather(
+            *(_tried(partial(self._shut, s, one)) for s, one in later.items())
+        )
+        watchers = [one.watcher for one in (live | later).values() if one.watcher]
         if self._renewing is not None:
             self._renewing.cancel()
             watchers.append(self._renewing)
@@ -260,7 +267,7 @@ class AgentLauncher:
 
         def settled(done: asyncio.Task[SessionInfo]) -> None:
             if done.cancelled() or done.exception() is not None:
-                del self._asked[request_id]
+                self._asked.pop(request_id, None)  # the trimming may have had it
 
         task.add_done_callback(settled)
         # the start goes on where the client that asked for it goes away
@@ -447,6 +454,11 @@ class AgentLauncher:
                     source, spec, secrets, new_id=session_id, run_id=run_id
                 ),
             )
+
+    async def _shut(self, session_id: str, live: _Live) -> None:
+        """Close a session for ``shutdown``, after what is being done with it."""
+        close = partial(self._close, session_id)
+        await self._one(live.project, session_id, "close", close)
 
     async def _close(self, session_id: str) -> None:
         try:
