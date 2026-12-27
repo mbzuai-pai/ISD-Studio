@@ -13,7 +13,9 @@ export function CollapsibleContent({
 		<CollapsiblePrimitive.Content
 			data-slot="collapsible-content"
 			className={cn(
-				"overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down",
+				// Not hidden, which scrolls: focus going to a row while it opens would slide the rows, and then they slide back.
+				// What is hidden also keeps the margins of its rows within; what is clipped does so only as a flow root.
+				"flow-root overflow-clip data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down",
 				className,
 			)}
 			{...props}

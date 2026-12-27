@@ -65,7 +65,7 @@ async def test_a_command_that_outlives_its_turn_stays_recorded_until_it_is_gone(
 ) -> None:
     fake, adapter, info, stream = await opened(tmp_path)
     try:
-        fake.play({"command": True, "seconds": 4, "outlives_turn": True})
+        fake.play({"command": True, "seconds": 60, "outlives_turn": True})
         turn_id = await adapter.send(info.session_id, turn("run it"))
         assert (await stream.kind("turn.ended")).data["status"] == "completed"
         await wait_until(lambda: bool(fake.events("command")), what="the command")
@@ -78,6 +78,7 @@ async def test_a_command_that_outlives_its_turn_stays_recorded_until_it_is_gone(
         assert process_is_alive(child)
         assert child in recorded_groups(adapter, info.session_id)
 
+        os.killpg(child, signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
         # Codex reports the command's end when it exits, filed under the turn it began in
         late = await stream.kind("command.ended")
         assert late.turn_id == turn_id

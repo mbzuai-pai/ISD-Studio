@@ -204,6 +204,40 @@ test("Compare opens from its hash, the sidebar, ⌘7, the command palette and Tr
 	await expect(title).toBeVisible();
 });
 
+test("the command palette stays when it is opened before the browser has told of the page's new hash", async ({
+	page,
+}) => {
+	await open(page, 1);
+	const told = page.evaluate(
+		() =>
+			new Promise((resolve) =>
+				window.addEventListener("hashchange", () => setTimeout(resolve, 0), {
+					once: true,
+				}),
+			),
+	);
+	// In one step, so that the browser has no time to tell of the first before the second.
+	await page
+		.getByRole("button", { name: "Projects", exact: true })
+		.evaluate((to) => {
+			(to as HTMLElement).click();
+			window.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "k", ctrlKey: true }),
+			);
+		});
+	await told;
+	await expect(page).toHaveURL(/#projects$/);
+	await expect(
+		page.getByRole("dialog", { name: "Search workspace" }),
+	).toBeVisible();
+	// Back is another page than the one shown, and there it goes.
+	await page.goBack();
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await expect(
+		page.getByRole("heading", { name: "Compare", exact: true }),
+	).toBeVisible();
+});
+
 test("a project without two finished heads has nothing to compare", async ({
 	page,
 }) => {

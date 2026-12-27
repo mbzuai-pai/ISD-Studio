@@ -376,23 +376,28 @@ test.describe("an answer counts from a second after the answers came into view, 
 			page,
 		}) => {
 			test.setTimeout(60_000);
+			await page.clock.install();
 			for (const apart of [90, 250, 410]) {
 				const show = await openLow(page, { width, height, requests: "long" });
 				const [x, y] = await middle(show);
+				// By the page's own clock: half a second after a press that came too early the next one counts, and on a slow
+				// machine the presses would come that far apart.
+				await hold(page);
 				await page.mouse.click(x, y);
-				await page.waitForTimeout(apart);
+				await page.clock.runFor(apart);
 				await page.mouse.click(x, y);
 				await expect(card(page)).toBeVisible();
 				// And wherever else on the answers the second one falls.
 				for (const name of ANSWERS) {
 					await page.mouse.click(...(await middle(answer(page, name))));
-					await page.waitForTimeout(apart);
+					await page.clock.runFor(apart);
 				}
 				await expect(records(page), `${apart} ms apart`).toHaveCount(0);
 				await expect(under(page)).toHaveText(TOO_EARLY);
 				await expect(
 					card(page).getByRole("group", { name: "Deny" }),
 				).toHaveCount(0);
+				await page.clock.resume();
 			}
 		});
 
