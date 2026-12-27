@@ -4,7 +4,11 @@ import {
 	isKnownRequest,
 	isKnownScope,
 } from "../src/agent-bridge/events";
-import type { BridgeEvent, MessageRequest } from "../src/agent-bridge/types";
+import type {
+	BridgeEvent,
+	MessageRequest,
+	RequestRecord,
+} from "../src/agent-bridge/types";
 
 // Events as the bridge made them when its Codex adapter replayed two of the recordings in
 // tests/fixtures/agent/codex (approval-file and events-command), without their raw provider
@@ -171,6 +175,36 @@ test("a kind this window does not know is told apart", () => {
 	expect(isKnownRequest({ kind: "payment" })).toBe(false);
 	expect(isKnownScope({ kind: "tool" })).toBe(true);
 	expect(isKnownScope({ kind: "host" })).toBe(false);
+});
+
+// Values that types.ts already types as the closed unions, as a parsed line or a record is:
+// what is not known there is still readable, not `never`.
+function seqOf(event: BridgeEvent): number {
+	if (isKnownEvent(event)) return event.seq;
+	return event.seq;
+}
+
+function inRecord(record: RequestRecord): string {
+	const request = record.request;
+	if (isKnownRequest(request)) return request.kind;
+	const scope = request.session_scope;
+	const covers = !scope || isKnownScope(scope) ? "" : scope.kind;
+	return `${request.title}, ${request.options.length}, ${covers}`;
+}
+
+test("an unknown kind stays readable on a value that is already typed", () => {
+	const event = JSON.parse('{"seq": 7, "kind": "session.renamed"}');
+	expect(seqOf(event as BridgeEvent)).toBe(7);
+	const record = {
+		request: {
+			kind: "payment",
+			title: "Pay",
+			options: [{ id: "deny", label: "Deny" }],
+			session_scope: { kind: "host", items: [] },
+		},
+		state: "waiting",
+	};
+	expect(inRecord(record as unknown as RequestRecord)).toBe("Pay, 1, host");
 });
 
 test("the types hold a sender to what the service takes", () => {

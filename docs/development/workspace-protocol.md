@@ -53,7 +53,7 @@ uv run --no-sync python -m isd_agent_bridge.schema_export --write
 uv run --no-sync python packaging/generate_agent_bridge_types.py
 ```
 
-The script has `--check` too, which a Python test runs; no step of CI names it. In the types, an event, a request and a session scope are unions by `kind`, and `ResourceRef` and `WorkspaceView` are the protocol's own. A newer service may send a kind the window does not have, so a reader asks `events.ts`, written by hand beside them, before it reads by kind.
+The script has `--check` too, which a Python test runs; no step of CI names it. In the types, an event, a request and a session scope are unions by `kind`, and `ResourceRef` and `WorkspaceView` are the protocol's own. A newer service may send a kind the window does not have, so a reader asks `events.ts`, written by hand beside them, before it reads by kind. Only kinds are guarded: a `reason`, `state`, `status` or error `code` that a newer service adds is typed as impossible, so a reader of one keeps a `default`.
 
 Changes within protocol version 1 only add: a new field is optional or has a default, and a reader ignores fields it does not know (`ProtocolModel`). A message that the service validates before it acts, such as `Command` and its `Target`, refuses unknown fields. The rule above covers values.
 
