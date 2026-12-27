@@ -23,6 +23,10 @@ class UnknownSessionError(AdapterError):
     """The session ID is not one this adapter holds open."""
 
 
+class SessionClosedError(UnknownSessionError):
+    """The session is here to read, and takes nothing any more."""
+
+
 class DeliveryUnknownError(AdapterError):
     """Sending a message failed, and it is not known whether the runtime got it: no
     answer in time, or its process ended in between. Any other ``AdapterError`` that

@@ -1,0 +1,160 @@
+"""What the ``/agent/*`` routes take and answer (ADR 0002, section 1).
+
+The routes are the service's (``isd_studio.agent_api``). Their shapes are here, so that
+the panel's TypeScript types are generated with the bridge's others.
+"""
+
+from typing import Final, Literal
+
+from pydantic import Field
+
+from isd_agent_bridge.interface import (
+    ApprovalReply,
+    Attachment,
+    BridgeModel,
+    Capabilities,
+    Json,
+    SessionInfo,
+    UserTurn,
+)
+from isd_agent_bridge.payloads import RequestRecord
+
+__all__ = [
+    "MAX_ATTACHMENTS",
+    "MAX_BODY",
+    "MAX_ID",
+    "MAX_REASON",
+    "MAX_TEXT",
+    "AgentError",
+    "AgentErrorCode",
+    "ConfigureSession",
+    "ForkSession",
+    "MessageRequest",
+    "ReplyRequest",
+    "ResumeSession",
+    "Sent",
+    "SessionView",
+    "StartSession",
+    "StreamEnd",
+    "StreamReset",
+]
+
+MAX_ID: Final = 200
+"""Characters of an ID that the panel makes, and of an option's name."""
+MAX_TEXT: Final = 200_000
+"""Characters of one message."""
+MAX_ATTACHMENTS: Final = 32
+MAX_REASON: Final = 4_000
+"""Characters of what a denial says to the agent."""
+MAX_BODY: Final = 2 * 1024 * 1024
+"""Bytes of one request. A longer one gets 413; a field over its limit gets 422."""
+
+_ID = Field(min_length=1, max_length=MAX_ID)
+
+# Every code, and no other. A refusal that any route of the service can give (a project
+# that is not there, a request that is wrong, a failure) has none.
+AgentErrorCode = Literal[
+    "denied",
+    "unknown_session",
+    "unknown_approval",
+    "session_closed",
+    "message_id_reused",
+    "delivery_unknown",
+    "approval_refused",
+    "not_held",
+    "refused",
+]
+
+
+class AgentError(BridgeModel):
+    """Why an ``/agent/*`` route did not do what it was asked."""
+
+    detail: str  # words for the person
+    code: AgentErrorCode
+    record: RequestRecord | None = (
+        None  # where the request stands, for a refused answer
+    )
+
+
+class MessageRequest(UserTurn):
+    """A message to send. ``message_id`` is taken once (ADR 0018): a request that got no
+    answer is safely made again as it was."""
+
+    message_id: str = _ID
+    text: str = Field(max_length=MAX_TEXT)
+    attachments: list[Attachment] = Field(
+        default_factory=list, max_length=MAX_ATTACHMENTS
+    )
+    after_turn: bool = False  # hold it until the turn that runs completes
+
+    def turn(self) -> UserTurn:
+        return UserTurn(
+            message_id=self.message_id, text=self.text, attachments=self.attachments
+        )
+
+
+class Sent(BridgeModel):
+    turn_id: str | None  # None: the message is held
+
+
+class ReplyRequest(BridgeModel):
+    """``ApprovalReply`` without the request's ID, which the path names."""
+
+    option: str = _ID
+    message: str | None = Field(default=None, max_length=MAX_REASON)
+    updated_input: Json | None = None
+    answers: Json | None = None
+    granted: Json | None = None
+    scope: Literal["turn", "session"] | None = None
+
+    def reply(self, approval_id: str) -> ApprovalReply:
+        return ApprovalReply(approval_id=approval_id, **dict(self))
+
+
+class SessionView(BridgeModel):
+    """A session and what its runtime can do, which the composer asks before typing."""
+
+    info: SessionInfo
+    capabilities: Capabilities
+
+
+class _Choice(BridgeModel):
+    """What the person chooses for a session. None leaves it as it is."""
+
+    model: str | None = Field(default=None, max_length=MAX_ID)
+    reasoning_effort: str | None = Field(default=None, max_length=MAX_ID)
+    preset: Literal["read-only", "ask", "project", "full"] | None = None
+    network: Literal["off", "allowlist", "on"] | None = None
+
+
+class ConfigureSession(_Choice):
+    pass
+
+
+class StartSession(_Choice):
+    # one start for one ID: a client that lost the answer asks again with it
+    request_id: str = _ID
+    provider: str = _ID
+
+
+class ResumeSession(BridgeModel):
+    request_id: str = _ID
+
+
+class ForkSession(BridgeModel):
+    request_id: str = _ID
+
+
+class StreamReset(BridgeModel):
+    """The data of the stream's ``reset``: the client has a number that the session
+    never gave. It drops what it has and reads from 0."""
+
+    after: int
+    last: int
+
+
+class StreamEnd(BridgeModel):
+    """The data of the stream's ``end``: nothing more comes of this session, so the
+    client does not connect again."""
+
+    state: str

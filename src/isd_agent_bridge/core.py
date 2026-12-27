@@ -32,6 +32,7 @@ import logging
 import uuid
 from collections import deque
 from collections.abc import (
+    AsyncGenerator,
     AsyncIterator,
     Awaitable,
     Callable,
@@ -68,6 +69,7 @@ from isd_agent_bridge.errors import (
     DeliveryUnknownError,
     MessageIdReusedError,
     MessageNotHeldError,
+    SessionClosedError,
     UnknownSessionError,
 )
 from isd_agent_bridge.host import WorkspaceApprovals
@@ -78,6 +80,7 @@ from isd_agent_bridge.interface import (
     ApprovalRequest,
     Attachment,
     BridgeEvent,
+    Capabilities,
     EventKind,
     ExecutionPolicy,
     Json,
@@ -1129,6 +1132,10 @@ def _may_have_arrived(error: BaseException) -> bool:
     return not known or isinstance(error, DeliveryUnknownError)
 
 
+def _says_gone(event: BridgeEvent) -> bool:
+    return event.kind == "notice" and event.data.get("code") == "conversation-gone"
+
+
 def _words(turn: UserTurn) -> Json:
     """A message as an event holds it."""
     return {
@@ -1487,17 +1494,25 @@ class Core:
             await self._sessions[session_id].noted()
             return opened
 
-    async def open_record(self, row: ListedSession, spec: SessionSpec) -> SessionInfo:
-        """A stored session whose conversation the runtime no longer has, to read
-        (section 11): no runtime is started and nothing can be sent. ``row`` is what the
-        project's list says of it, which is only shown. It is what a resume that raises
-        ``ConversationGoneError`` is followed by."""
+    async def open_record(
+        self, row: ListedSession, spec: SessionSpec, *, gone: bool = True
+    ) -> SessionInfo:
+        """A stored session, to read (section 11): no runtime is started and nothing can
+        be sent. ``row`` is what the project's list says of it, which is only shown.
+
+        With ``gone`` the runtime no longer has its conversation, which is said in the
+        record: it is what a resume that raises ``ConversationGoneError`` is followed by.
+        Without, the session is only read, and may be resumed afterwards."""
         adapter = self._adapter(row.provider)
         session_id = row.session_id
         with self._taken(session_id):
             log = await self._log(session_id, row.run_id, spec)
             before = self._sessions.get(session_id)
             redact = Redactor(before.secrets if before else self._own_secrets)
+            lost = gone or any(map(_says_gone, log.after(0)))
+            state: Literal["closed", "failed"] = "closed"
+            if not gone and row.state == "failed":
+                state = "failed"
             info = SessionInfo(
                 session_id=session_id,
                 run_id=row.run_id,
@@ -1507,8 +1522,8 @@ class Core:
                 title=None if row.title is None else redact.text(row.title),
                 created_at=row.created_at,
                 updated_at=row.updated_at,
-                state="closed",
-                resumable=False,
+                state=state,
+                resumable=not lost,
             )
             s = self._sessions[session_id] = _Session(
                 adapter,
@@ -1526,15 +1541,12 @@ class Core:
             s.listing, s.workspace = self._listing, self._workspace
             _follow_requests(s, before)
             log.watch(partial(_tell_of_the_record, s))
-            if row.state != "closed":  # a service that stopped left it so
+            if row.state != state:  # a service that stopped left it so
                 s.listed, s.holding = row, False
                 s.note()
             if before is None:
                 _close_left_open(s)
-            if not any(
-                e.kind == "notice" and e.data.get("code") == "conversation-gone"
-                for e in log.after(0)
-            ):
+            if gone and not any(map(_says_gone, log.after(0))):
                 s.publish("notice", {"code": "conversation-gone", "message": _GONE})
             await s.settle()
             return s.info
@@ -1611,6 +1623,18 @@ class Core:
 
     def info(self, session_id: str) -> SessionInfo:
         return self._session(session_id).info
+
+    async def capabilities(self, session_id: str) -> Capabilities:
+        """What the session's runtime can do."""
+        return await self._session(session_id).adapter.capabilities()
+
+    def last_seq(self, session_id: str) -> int:
+        """The highest number that a listener of the session can have been given."""
+        return self._session(session_id).released
+
+    def ended(self, session_id: str) -> bool:
+        """Whether no more events of the session will come."""
+        return self._session(session_id).over
 
     def sessions(self) -> list[SessionInfo]:
         return [s.info for s in self._sessions.values()]
@@ -1724,6 +1748,9 @@ class Core:
         except BaseException as error:  # a cancelled send too
             if _may_have_arrived(error):
                 s.back(turn, (), "send-failed", may_have_arrived=True)
+                if isinstance(error, Exception) and not isinstance(error, AdapterError):
+                    # whoever asked is told which failure it is, not left to guess
+                    raise DeliveryUnknownError(_UNSURE) from error
             raise
         await self._sent(s, turn, turn_id, running, before)
         return turn_id
@@ -2001,7 +2028,9 @@ class Core:
 
     # ---- the stream -------------------------------------------------------------
 
-    def events(self, session_id: str, after: int = 0) -> AsyncIterator[BridgeEvent]:
+    def events(
+        self, session_id: str, after: int = 0
+    ) -> AsyncGenerator[BridgeEvent, None]:
         """A session's events from the one after ``after``, then each as it comes.
 
         The events that are stored, with the pieces of the items still open, and then
@@ -2018,7 +2047,7 @@ class Core:
 
     async def _stream(
         self, s: _Session, listener: _Listener
-    ) -> AsyncIterator[BridgeEvent]:
+    ) -> AsyncGenerator[BridgeEvent, None]:
         try:
             while (event := await listener.queue.get()) is not None:
                 yield event
@@ -2092,7 +2121,7 @@ class Core:
     def _live(self, session_id: str) -> _Session:
         s = self._session(session_id)
         if s.over or s.closing:
-            raise UnknownSessionError(f"the session {session_id!r} is closed")
+            raise SessionClosedError(f"the session {session_id!r} is closed")
         return s
 
     @contextlib.contextmanager
