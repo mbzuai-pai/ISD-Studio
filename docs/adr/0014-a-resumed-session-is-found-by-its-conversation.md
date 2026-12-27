@@ -1,6 +1,6 @@
 # ADR 0014: A resumed session is found by its conversation, in the data folder
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-27
 - **Issue:** #140 (F02)
 - **Supersedes:** two texts of one accepted record. Everything not quoted stands.
