@@ -139,6 +139,7 @@ class AgentLauncher:
         self._asked: dict[str, tuple[object, asyncio.Task[SessionInfo]]] = {}
         self._started: dict[str, str] = {}  # by request_id: the session a start makes
         self._withdrawn: dict[str, None] = {}  # request_ids that ask for nothing more
+        self._taking: set[asyncio.Task[Withdrawn]] = set()  # starts being taken back
         # by project and session ID: what is being done with it just now
         self._busy: dict[tuple[str, str], tuple[str, asyncio.Task[object]]] = {}
         self._stopping = False
@@ -181,7 +182,15 @@ class AgentLauncher:
         out of the list, unless something was said in it; and one that has not arrived
         yet is refused when it does."""
         taking = asyncio.ensure_future(self._take_back(_uuid(project), request_id))
-        return await asyncio.shield(taking)  # also where who asked goes away
+        self._taking.add(taking)
+
+        def done(one: "asyncio.Task[Withdrawn]") -> None:
+            self._taking.discard(one)
+            if not one.cancelled():
+                one.exception()  # seen, also where nobody waits for it any more
+
+        taking.add_done_callback(done)
+        return await asyncio.shield(taking)  # it goes on where who asked goes away
 
     async def resume(
         self, project: ResourceRef, session_id: str, ask: ResumeSession
@@ -254,7 +263,7 @@ class AgentLauncher:
             task.cancel()
         live = dict(self._live)
         await asyncio.gather(
-            *(asyncio.wait({task}) for task in under_way | closing),
+            *(asyncio.wait({task}) for task in under_way | closing | self._taking),
             *(_tried(partial(self._shut, s, one)) for s, one in live.items()),
         )
         later = {s: one for s, one in self._live.items() if s not in live}

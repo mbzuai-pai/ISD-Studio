@@ -121,6 +121,25 @@ async def test_a_start_cancelled_while_its_line_is_written_leaves_no_line(
 
 
 @scenario
+async def test_a_withdrawal_goes_on_when_who_asked_for_it_goes_away(
+    tmp_path: Path,
+) -> None:
+    service = Service(Lab(tmp_path))
+    service.runtime.gate = asyncio.Event()
+    starting = asyncio.ensure_future(service.start())
+    await settled(lambda: service.runtime.opens == ["start"])
+    taking = asyncio.ensure_future(withdraw(service))
+    await settled(lambda: bool(service.launcher._taking))
+    taking.cancel()  # the window that asked is gone
+    with pytest.raises(AdapterError, match="withdrawn"):
+        await starting
+    await settled(lambda: not service.launcher._taking)
+    assert await listed(service) == []
+    service.nothing_is_left()
+    await service.launcher.shutdown()
+
+
+@scenario
 async def test_a_request_that_has_not_arrived_is_refused_when_it_does(
     tmp_path: Path,
 ) -> None:
