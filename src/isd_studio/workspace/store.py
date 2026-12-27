@@ -2366,8 +2366,9 @@ class ProjectStore:
         It does not wait for the readers of a WAL database: one that holds an older snapshot
         keeps the WAL from being truncated, which is logged, and the next owner's close
         tries again. In a network folder, where the database has a rollback journal, it does
-        wait for a read that is under way, which has the file's turn. It does wait for a write that is under way, reads made inside its block included. Once
-        it has the write lock the store starts no read; one that is under way finishes.
+        wait for a read that is under way, which has the file's turn. It does wait for a
+        write that is under way, reads made inside its block included. Once it has the write
+        lock the store starts no read; one that is under way finishes.
 
         A file that was replaced, or overwritten in place, is not the one this WAL belongs
         to, and the WAL must not be written into it, which SQLite does when the last
