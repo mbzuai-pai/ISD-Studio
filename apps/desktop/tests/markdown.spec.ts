@@ -5,6 +5,7 @@ import {
 	type Inline,
 	inlineOf,
 	markdown,
+	pieces,
 } from "../src/design-system/markdown";
 
 /** The tree in one line, with the names of its parts: "<b>bold</b>". */
@@ -115,7 +116,13 @@ test("lists as agents write them", () => {
 test("code stands as it was written", () => {
 	expect(
 		read("```python title=a\ndf = a * b * c  # **no**\n\n\tx\n```\nend"),
-	).toBe("<pre python>df = a * b * c  # **no**\n\n    x</pre><p>end</p>");
+	).toBe("<pre python>df = a * b * c  # **no**\n\n\tx</pre><p>end</p>");
+	// What is copied of it runs: make asks for its tab, also in the item of a list.
+	expect(
+		read("1. Do\n\n   ```make\n   all:\n   \tcc a.c\n   ```\n\n\tend"),
+	).toBe(
+		"<ol 1 loose><li><p>Do</p><pre make>all:\n\tcc a.c</pre><p>end</p></li></ol>",
+	);
 	expect(read("~~~\n```\n~~~")).toBe("<pre >```</pre>");
 	expect(read("````md\n```\na\n```\n````")).toBe("<pre md>```\na\n```</pre>");
 	expect(read("Text\n\n    indented\n\n    twice\n\nText")).toBe(
@@ -235,6 +242,39 @@ test("while it is being written, what stands open at its end is drawn as closed"
 	const whole = "The **first** has `a_b` and [x](https://a.org).";
 	for (let n = 1; n <= whole.length; n++)
 		expect(read(whole.slice(0, n), true)).not.toMatch(/\*\*|`|\]\(/);
+	// Nor does a table begin as a line of its signs, in the item of a list neither.
+	const table =
+		"| Family | `a\\|b` |\n| :--- | ---: |\n| SAM | **128** |\n| `TPP` | [87](x.csv) |";
+	for (const all of [
+		table,
+		`Text\n${table}`,
+		`- a\n\n  ${table.replaceAll("\n", "\n  ")}`,
+	])
+		for (let n = all.indexOf("|") + 1; n <= all.length; n++) {
+			const drawn = read(all.slice(0, n), true);
+			expect(drawn).toContain("<table");
+			expect(drawn).not.toMatch(/\*\*|\]\(|<p>[^<]*\||---|`/);
+		}
+	expect(read("|r| > 0.8 in all", true)).toBe("<p>|r| > 0.8 in all</p>");
+	expect(read("| a | b |\nno table", true)).toBe("<p>| a | b | no table</p>");
+	expect(read("| a | b |")).toBe("<p>| a | b |</p>");
+});
+
+test("each block has the lines that it was read from, and says the same when it is read from them alone", () => {
+	const text =
+		"# A\n\nOne\ntwo\n- a\n\n  - b\n\n```\n\nx\n```\n| a |\n| - |\n| b |\n\n> q\n---\nEnd\n\n";
+	const all = pieces(text);
+	expect(all.map(({ block }) => block.kind).join()).toBe(
+		"heading,paragraph,list,code,table,quote,rule,paragraph",
+	);
+	expect(
+		all
+			.map((one) => one.text)
+			.join("\n")
+			.trimEnd(),
+	).toBe(text.trimEnd());
+	for (const { block, text } of all)
+		expect(blocks(markdown(text))).toBe(blocks([block]));
 });
 
 test("nothing that was written is lost, whatever it is, and it takes no longer than the text is long", () => {

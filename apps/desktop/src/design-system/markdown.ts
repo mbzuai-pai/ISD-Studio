@@ -48,21 +48,52 @@ const MANY = 2000;
  * sight until their other half has come.
  */
 export function markdown(text: string, live = false): Block[] {
-	const lines = text
-		.replace(/\r\n?/g, "\n")
-		.split("\n")
-		.map((line) =>
-			line.replace(/^[ \t]+/, (room) =>
-				// To the next stop of four, as a tab goes.
-				[...room].reduce(
-					(all, one) =>
-						all + (one === "\t" ? " ".repeat(4 - (all.length % 4)) : one),
-					"",
-				),
-			),
-		);
-	return blocksOf(lines, live, 0).blocks;
+	return pieces(text, live).map(({ block }) => block);
 }
+
+/**
+ * The same, each block with the text that it was read from. A block goes by that text alone, and the last one by `live` too: of a
+ * long text that grows, only what has another text is to be drawn again.
+ */
+export function pieces(text: string, live = false) {
+	const lines = withoutTabs(text.replace(/\r\n?/g, "\n").split("\n"));
+	// An empty line at the end closes nothing yet.
+	while (live && lines.length > 1 && isEmpty(lines[lines.length - 1]))
+		lines.pop();
+	const { blocks, ends } = blocksOf(lines, live, 0);
+	return blocks.map((block, i) => ({
+		block,
+		text: lines.slice(ends[i - 1] ?? 0, ends[i]).join("\n"),
+	}));
+}
+
+/** Room at the start of each line in spaces, to the next stop of four as a tab goes. In code a tab stays one: `make` asks for it. */
+function withoutTabs(lines: readonly string[]) {
+	let code: { sign: string; indent: number } | undefined;
+	return lines.map((line) => {
+		const { length } = /^[ \t]*/.exec(line)?.[0] ?? "";
+		let room = "";
+		let at = 0;
+		for (; at < length && (!code || room.length < code.indent); at++)
+			room += line[at] === "\t" ? " ".repeat(4 - (room.length % 4)) : " ";
+		const spaced = room + line.slice(at);
+		if (code) {
+			const end = line.trim();
+			if (
+				end.length >= code.sign.length &&
+				end === code.sign[0].repeat(end.length)
+			)
+				code = undefined;
+			return spaced;
+		}
+		const [, before, sign, rest] = OPENS.exec(spaced) ?? [];
+		if (sign && !(sign[0] === "`" && rest.includes("`")))
+			code = { sign, indent: before.length };
+		return spaced;
+	});
+}
+/** A fence, also as the first thing in the item of a list. */
+const OPENS = /^( *(?:(?:[-*+]|\d{1,9}[.)]) +)*)(`{3,}|~{3,})([^\n]*)$/;
 
 const FENCE = /^( {0,3})(`{3,}|~{3,})([^\n]*)$/;
 const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
@@ -123,13 +154,17 @@ function blocksOf(
 	depth: number,
 ): {
 	blocks: Block[];
+	/** The line after each of them. */
+	ends: number[];
 	/** There is an empty line between two of them. */
 	apart: boolean;
 } {
+	const ends: number[] = [];
 	const blocks: Block[] = [];
 	let apart = false;
 	let at = 0;
 	while (at < lines.length) {
+		if (ends.length < blocks.length) ends.push(at);
 		const line = lines[at];
 		if (isEmpty(line)) {
 			at++;
@@ -203,7 +238,7 @@ function blocksOf(
 			at = end;
 			continue;
 		}
-		const columns = tableAt(lines, at);
+		const columns = tableAt(lines, at, live);
 		if (columns) {
 			let end = at + 2;
 			while (
@@ -212,15 +247,16 @@ function blocksOf(
 				!interrupts(lines[end])
 			)
 				end++;
-			const row = (one: string) => {
+			const row = (one: string, n: number) => {
 				const cells = cellsOf(one);
-				return columns.map((_, i) => inlineOf(cells[i] ?? "", false));
+				const last = live && n === lines.length - 1 ? cells.length - 1 : -1;
+				return columns.map((_, i) => inlineOf(cells[i] ?? "", i === last));
 			};
 			blocks.push({
 				kind: "table",
 				align: columns,
-				head: row(line),
-				rows: lines.slice(at + 2, end).map(row),
+				head: row(line, at),
+				rows: lines.slice(at + 2, end).map((one, n) => row(one, at + 2 + n)),
 			});
 			at = end;
 			continue;
@@ -230,7 +266,7 @@ function blocksOf(
 			at < lines.length &&
 			!isEmpty(lines[at]) &&
 			!interrupts(lines[at]) &&
-			!tableAt(lines, at)
+			!tableAt(lines, at, live)
 		)
 			at++;
 		blocks.push({
@@ -245,7 +281,8 @@ function blocksOf(
 			),
 		});
 	}
-	return { blocks, apart };
+	if (ends.length < blocks.length) ends.push(at);
+	return { blocks, ends, apart };
 }
 
 function listAt(
@@ -362,8 +399,16 @@ function listAt(
 }
 
 /** How the columns stand, where a table begins at this line: a row of names, and under it a row of dashes with as many cells. */
-function tableAt(lines: readonly string[], at: number): Align[] | undefined {
+function tableAt(
+	lines: readonly string[],
+	at: number,
+	live: boolean,
+): Align[] | undefined {
 	const under = lines[at + 1];
+	if (live && begunTable(lines, at)) {
+		const signs = under ? cellsOf(under) : [];
+		return cellsOf(lines[at]).map((_, i) => alignOf(signs[i] ?? ""));
+	}
 	if (
 		under === undefined ||
 		!lines[at].includes("|") ||
@@ -377,14 +422,27 @@ function tableAt(lines: readonly string[], at: number): Align[] | undefined {
 		cells.length !== cellsOf(lines[at]).length
 	)
 		return undefined;
-	return cells.map((cell) =>
-		cell.endsWith(":")
-			? cell.startsWith(":")
-				? "center"
-				: "right"
-			: cell.startsWith(":")
-				? "left"
-				: undefined,
+	return cells.map(alignOf);
+}
+const alignOf = (cell: string): Align =>
+	cell.endsWith(":") && cell !== ":"
+		? cell.startsWith(":")
+			? "center"
+			: "right"
+		: cell.startsWith(":")
+			? "left"
+			: undefined;
+/** The head of one that is being written, before the line under it is whole. "|r| > 0.8" begins a sentence, and none. */
+function begunTable(lines: readonly string[], at: number) {
+	const head = lines[at];
+	const under = lines[at + 1] ?? "";
+	return (
+		lines.length <= at + 2 &&
+		(/^ {0,3}\|(?: |$)/.test(head) ||
+			(head.includes("|") && /^ {0,3}[|:-]/.test(under))) &&
+		/^ {0,3}[|: \t-]*$/.test(under) &&
+		cellsOf(under).length <= cellsOf(head).length &&
+		cellsOf(under).every((cell) => /^:?-*:?$/.test(cell))
 	);
 }
 

@@ -68,6 +68,7 @@ import {
 	wholly,
 } from "../returnedWords";
 import type { AgentStatus } from "../TitleRow";
+import { REPORT } from "./report";
 
 export type AgentState = AgentStatus | "idle";
 
@@ -617,11 +618,21 @@ const fromRecord = (became?: Became): FromRecord | null => {
 		: null;
 };
 
+/** What it says at the end: a line, or a report with every kind of Markdown. */
+export type Says = "report";
+const answeredWith = (says?: Says) =>
+	says
+		? answered.map((part) =>
+				part.kind === "prose" ? { ...part, text: REPORT } : part,
+			)
+		: answered;
+
 function start(
 	state: AgentState,
 	asks: Asks,
 	limits: LimitsId,
 	became?: Became,
+	says?: Says,
 ) {
 	const turn = question(limits);
 	const requests = (limits === "full" ? [replace] : ASKS[asks]).map(
@@ -669,7 +680,7 @@ function start(
 				...(limits === "full"
 					? []
 					: [ranOf([rowOf("r-ran", pip, limits, "You allowed this once")])]),
-				...answered,
+				...answeredWith(says),
 			);
 		case "stopped":
 			return last(
@@ -764,6 +775,7 @@ export function useAgentStandIn({
 	limits: atFirst,
 	asks,
 	became,
+	says,
 	slowStop = false,
 	started,
 	tabs,
@@ -776,6 +788,8 @@ export function useAgentStandIn({
 	asks: Asks;
 	/** What became of an answer or of a message: the first one of the session, as the page opens. */
 	became?: Became;
+	/** What it says at the end, where that is more than a line. While it works it is writing it. */
+	says?: Says;
 	/** The runtime does not react to Stop, and Studio ends it by force ten seconds later. */
 	slowStop?: boolean;
 	/** How many sessions the project has started. This is the first. */
@@ -788,7 +802,7 @@ export function useAgentStandIn({
 	const [{ turns, requests }, setSession] = useState<{
 		turns: Turn[];
 		requests: Request[];
-	}>(() => start(state, asks, atFirst, became));
+	}>(() => start(state, asks, atFirst, became, says));
 	const [at, setAt] = useState(0);
 	const [writing, setWriting] = useState(() =>
 		became === "maybe-sent"
@@ -838,10 +852,41 @@ export function useAgentStandIn({
 		timers.current = [];
 	}, []);
 	useEffect(() => quiet, [quiet]);
+	const written = useRef(0);
+	/** It writes as a model does: a few letters at a time, a few times in a second. */
+	const writes = says === "report" && state === "working";
+	const writtenOut = useRef(() => {});
+	useEffect(() => {
+		if (!writes) return;
+		written.current = 0;
+		const timer = window.setInterval(() => {
+			written.current += 14;
+			const text = REPORT.slice(0, written.current);
+			const live = written.current < REPORT.length;
+			setSession(({ turns, requests }) => ({
+				turns: turns.map((turn, i) =>
+					i === turns.length - 1
+						? {
+								...turn,
+								parts: [
+									...turn.parts.filter(({ id }) => id !== "report"),
+									{ id: "report", kind: "prose", text, live },
+								],
+							}
+						: turn,
+				),
+				requests,
+			}));
+			if (live) return;
+			window.clearInterval(timer);
+			writtenOut.current();
+		}, 60);
+		return () => window.clearInterval(timer);
+	}, [writes]);
 
 	/** Its turns have the limits that were chosen by now: what tighter ones end has ended, and a new session has nothing approved. */
 	const startAgain = (state: AgentState, asks: Asks, limits: LimitsId) => {
-		setSession(start(state, asks, limits));
+		setSession(start(state, asks, limits, undefined, says));
 		const had = turns.at(-1)?.limits;
 		if (state === "idle") {
 			setApprovals([]);
@@ -1117,7 +1162,7 @@ export function useAgentStandIn({
 				...t,
 				state: "done",
 				now: undefined,
-				parts: made ? [...t.parts, ...answered] : t.parts,
+				parts: made ? [...t.parts, ...answeredWith(says)] : t.parts,
 				ended: `Done · ${time()}`,
 			}),
 		);
@@ -1129,6 +1174,7 @@ export function useAgentStandIn({
 			return null;
 		});
 	};
+	writtenOut.current = () => finish(false);
 	const reasonFor = ({ id }: Request) =>
 		reasons.current.get(id)?.trim() || undefined;
 	/**

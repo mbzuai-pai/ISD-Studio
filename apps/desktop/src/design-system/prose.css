@@ -3,12 +3,16 @@
    room, not by size. */
 @layer components {
 	[data-slot="prose"] {
+		margin-block: 10px;
 		font-size: var(--font-size-prose);
 		line-height: var(--leading-prose);
 		overflow-wrap: break-word;
 
 		:is(p, ul, ol, blockquote, .prose-code, .prose-table) {
 			margin-block: 8px;
+		}
+		:is(blockquote, .prose-code, .prose-table) {
+			margin-block: 12px;
 		}
 		> :first-child {
 			margin-top: 0;
@@ -32,6 +36,10 @@
 
 		strong {
 			font-weight: 600;
+		}
+		/* The letters are slanted from the upright ones, and lean over the space after them. */
+		em {
+			padding-right: 0.09em;
 		}
 		del {
 			color: var(--quiet);
@@ -100,6 +108,28 @@
 			-webkit-box-decoration-break: clone;
 		}
 
+		/* Where there is more at a side, what is in sight fades there. */
+		.prose-wide {
+			--to-left: 0px;
+			--to-right: 0px;
+			mask-image: linear-gradient(
+				to right,
+				transparent,
+				black var(--to-left),
+				black calc(100% - var(--to-right)),
+				transparent
+			);
+		}
+		.prose-wide:is([data-more="left"], [data-more="both"]) {
+			--to-left: 28px;
+		}
+		.prose-wide:is([data-more="right"], [data-more="both"]) {
+			--to-right: 28px;
+		}
+		.prose-wide:focus-visible {
+			mask-image: none;
+		}
+
 		.prose-code {
 			overflow: hidden;
 			border-radius: 10px;
@@ -114,6 +144,7 @@
 			font-size: 12px;
 			line-height: 18px;
 			white-space: pre;
+			tab-size: 4;
 		}
 
 		table {
@@ -158,6 +189,9 @@
 		}
 
 		@media (forced-colors: active) {
+			.prose-wide {
+				mask-image: none;
+			}
 			:is(.prose-code, .task-box) {
 				border: 1px solid;
 			}

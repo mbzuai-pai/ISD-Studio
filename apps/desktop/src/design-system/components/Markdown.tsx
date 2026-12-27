@@ -4,7 +4,9 @@ import { Check, Copy } from "lucide-react";
 import {
 	createElement,
 	Fragment,
+	memo,
 	type ReactNode,
+	useCallback,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -19,7 +21,7 @@ import {
 } from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { type Block, type Inline, markdown } from "../markdown";
+import { type Block, type Inline, pieces } from "../markdown";
 import { AgentText, agentWords } from "./AgentText";
 
 export type MarkdownProps = {
@@ -32,9 +34,37 @@ export type MarkdownProps = {
 };
 
 export function Markdown({ children, live = false, under = 3 }: MarkdownProps) {
-	const blocks = useMemo(() => markdown(children, live), [children, live]);
-	return <Blocks under={under}>{blocks}</Blocks>;
+	const all = useMemo(() => pieces(children, live), [children, live]);
+	return all.map(({ block, text }, at) => (
+		<Piece
+			// biome-ignore lint/suspicious/noArrayIndexKey: see `Blocks`
+			key={at}
+			text={text}
+			open={live && at === all.length - 1}
+			under={under}
+		>
+			{block}
+		</Piece>
+	));
 }
+
+/** A block goes by its text: one that stands as it stood is not drawn again while more is written below it. */
+const Piece = memo(
+	({
+		under,
+		children,
+	}: {
+		text: string;
+		/** More of it may come. */
+		open: boolean;
+		under: number;
+		children: Block;
+	}) => drawn(children, under, false),
+	(before, now) =>
+		before.text === now.text &&
+		before.open === now.open &&
+		before.under === now.under,
+);
 
 // A text that is read again and again as it grows has its parts in the same places: their numbers are their keys.
 function Blocks({
@@ -159,24 +189,22 @@ function Link({
 	children: readonly Inline[];
 }) {
 	const [copied, copy] = useCopy();
-	const web = /^(?:https?|mailto):/i.test(to);
+	// "C:\\data" is a path: no address has one letter before its colon.
+	const web = /^[a-z][a-z\d+.-]+:/i.test(to);
 	const what = web ? "Address" : "File";
 	return (
 		<Popover>
-			<PopoverTrigger asChild>
-				<button
-					type="button"
-					data-slot="prose-link"
-					// The place is heard with the words, and seen while the pointer rests on them.
-					title={agentWords(to)}
-					className="prose-link"
-				>
-					{picture && "Picture: "}
-					<Words>{children}</Words>
-				</button>
-			</PopoverTrigger>
+			<Tooltip content={<span className="break-all">{agentWords(to)}</span>}>
+				<PopoverTrigger asChild>
+					<button type="button" data-slot="prose-link" className="prose-link">
+						{picture && "Picture: "}
+						<Words>{children}</Words>
+					</button>
+				</PopoverTrigger>
+			</Tooltip>
 			<PopoverContent
 				aria-label={what}
+				collisionPadding={8}
 				className="w-max max-w-[min(360px,calc(100vw-24px))] px-3 py-2.5 text-sm"
 			>
 				<p className="text-xs text-quiet">
@@ -286,25 +314,33 @@ function Wide({
 	children: ReactNode;
 }) {
 	const box = useRef<HTMLDivElement>(null);
-	const [scrolls, setScrolls] = useState(false);
+	/** On which sides there is more. */
+	const [more, setMore] = useState<"" | "left" | "right" | "both">("");
+	const look = useCallback(() => {
+		const el = box.current;
+		if (!el) return;
+		const left = el.scrollLeft > 1;
+		const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 1;
+		setMore(left && right ? "both" : left ? "left" : right ? "right" : "");
+	}, []);
 	useLayoutEffect(() => {
 		const el = box.current;
 		if (!el) return;
-		const look = () => setScrolls(el.scrollWidth > el.clientWidth + 1);
 		look();
 		const observer = new ResizeObserver(look);
 		for (const one of [el, ...el.children]) observer.observe(one);
 		return () => observer.disconnect();
-	}, []);
+	}, [look]);
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: it is a few words that scroll, not a set of fields
 		<div
 			ref={box}
 			role="group"
 			aria-label={name}
-			tabIndex={scrolls ? 0 : undefined}
-			data-scrolls={scrolls || undefined}
-			className={cn("focus-inside overflow-x-auto", className)}
+			tabIndex={more ? 0 : undefined}
+			data-more={more || undefined}
+			onScroll={look}
+			className={cn("prose-wide focus-inside overflow-x-auto", className)}
 		>
 			{children}
 		</div>

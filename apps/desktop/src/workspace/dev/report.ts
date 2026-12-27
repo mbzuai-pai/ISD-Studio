@@ -1,0 +1,39 @@
+// What a stand-in agent says at length, in the Markdown that agents write: every kind of it once, and a line of code and a table
+// that are wider than the panel.
+export const REPORT = `## Stem 3 in the 412 records
+
+**377 of 412 records** have Stem 3. The 35 that do not lie together at the left of the map, and all but four of them are *preQ1* riboswitches, which end before it.
+
+### By family
+
+| Family | Records | With Stem 3 | Closing pair | Median length |
+| --- | ---: | ---: | :---: | ---: |
+| SAM | 128 | 128 | \`G–C\` | 104 nt |
+| Purine | 102 | 102 | \`G–C\` | 78 nt |
+| TPP | 87 | 85 | \`G–C\` | 97 nt |
+| preQ1 | 48 | 17 | \`A–U\` | 41 nt |
+| Others | 47 | 45 | varies | 88 nt |
+
+### What I did
+
+1. Read \`data/riboswitch-set.csv\`. I dropped no record.
+2. Aligned each family by itself, because one alignment of all of them puts gaps into the stem:
+   - columns with more than 50 % gaps count as unpaired;
+   - a \`G–U\` pair counts as a pair.
+3. Drew the map with [umap.py](umap.py), coloured by whether Stem 3 is there.
+
+\`\`\`python
+def has_stem(record, start=20, end=31, pairs=4):
+    """Stem 3 is there when four of its pairs can form."""
+    pairs_that_form = [pair for pair in record.pairs if start <= pair.left <= end and pair.kind in CANONICAL | WOBBLE]
+    return len(pairs_that_form) >= pairs
+\`\`\`
+
+> Two records say nothing about their family: \`RNA-214\` and \`RNA-391\`. I left them grey on the map.
+
+Still to do:
+
+- [x] The map, as Figure-2
+- [ ] The same count with the structures of [Rfam](https://rfam.org/family/RF00167), which draws the stem one pair shorter
+
+Shall I go on with the second one?`;
