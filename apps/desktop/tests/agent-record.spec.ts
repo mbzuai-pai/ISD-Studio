@@ -917,3 +917,16 @@ test("the summary says no more than is known of an answer that may not have arri
 		"This turn changed nothing",
 	);
 });
+
+test("the summary says how long a turn took only where that is known", () => {
+	const time = (known: { worked?: number; waited?: number }) =>
+		turnLines({ acts: [], changed: [], read: [], to: "OpenAI", ...known }).find(
+			({ id }) => id === "time",
+		)?.text;
+	expect(time({})).toBeUndefined();
+	expect(time({ waited: 40 })).toBeUndefined();
+	expect(time({ worked: 24 })).toBe("Worked 24 s");
+	expect(time({ worked: 24, waited: 40 })).toBe(
+		"1 min 4 s: worked 24 s, waited for you 40 s",
+	);
+});

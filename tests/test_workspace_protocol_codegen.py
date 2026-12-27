@@ -146,6 +146,23 @@ def test_the_schema_requires_what_the_adr_examples_always_send() -> None:
             },
             '("a" | (string & Record<never, never>))[]',
         ),
+        (
+            # Models that a property tells apart.
+            {
+                "oneOf": [{"$ref": "#/$defs/A"}, {"$ref": "#/$defs/B"}],
+                "discriminator": {"propertyName": "type"},
+            },
+            "A | B",
+        ),
+        (
+            {
+                "type": "array",
+                "prefixItems": [{"type": "integer"}, {"type": "string"}],
+                "minItems": 2,
+                "maxItems": 2,
+            },
+            "[number, string]",
+        ),
     ],
 )
 def test_the_typescript_of_one_schema(node: dict[str, Any], expected: str) -> None:
@@ -191,6 +208,20 @@ def test_an_object_lists_required_properties_first_and_marks_the_rest_optional()
         },
         {"$ref": "#/$defs/X", "properties": {"a": {"type": "string"}}},
         {"enum": ["a"], "type": "array", "items": {"type": "string"}},
+        {
+            "oneOf": [{"type": "string"}, {"$ref": "#/$defs/A"}],
+            "discriminator": {"propertyName": "type"},
+        },
+        {"oneOf": [{"$ref": "#/$defs/A"}, {"$ref": "#/$defs/B"}]},
+        {"discriminator": {"propertyName": "type"}, "type": "string"},
+        {"type": "array", "prefixItems": [{"type": "string"}], "minItems": 1},
+        {
+            "type": "array",
+            "prefixItems": [{"type": "string"}],
+            "items": {"type": "string"},
+            "minItems": 1,
+            "maxItems": 1,
+        },
     ],
 )
 def test_the_generator_stops_at_what_it_does_not_understand(
