@@ -363,9 +363,14 @@ SENTENCES: Final[dict[str, str]] = {
     "began_again": "The permission settings have started again with the defaults. The old "
     "file is kept as {path}. Agent sessions from before cannot use Studio any more, and "
     "nothing that they were allowed is allowed now: start new ones.",
-    "session_before_start_again": "This session is from before the project's permission "
-    "settings were started again, so it cannot use Studio. Nothing was changed. Start a "
-    "new session.",
+    "session_before_start_again": "Studio cannot continue this session: the project's "
+    "permission settings were once started again, and nothing says any more what this "
+    "one was allowed. Start a new session; the old conversation stays readable. Nothing "
+    "was changed.",
+    "session_id_taken": "Another project has a session with this ID, so Studio did not "
+    "take it over. Nothing was changed.",
+    "conversation_taken": "Another session has this conversation, so Studio did not give "
+    "it to this one. Nothing was changed.",
     "settings_not_private": "Studio cannot keep its permission settings private in "
     "{data_folder}, so it does not use them. Check that the folder is on a local disk and "
     "that only your account can change it. Nothing was changed.",
