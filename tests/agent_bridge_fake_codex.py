@@ -721,8 +721,15 @@ class Server:
                 return await self.run_child(
                     turn_id, item, float(step.get("then_run", 30))
                 )
+            # Codex's completion of a declined command may come a while after the answer
+            declines_after = float(step.get("declines_after", 0))
             return await self.after_decision(
-                turn_id, item, answer, "decision", float(step.get("then_run", 0))
+                turn_id,
+                item,
+                answer,
+                "decision",
+                float(step.get("then_run", 0)),
+                declines_after,
             )
         if kind == "file-change":
             item = {
@@ -819,7 +826,13 @@ class Server:
         raise RpcFailure(f"the fake has no request of kind {kind}")
 
     async def after_decision(
-        self, turn_id: str, item: Json, answer: Json, key: str, run_for: float = 0
+        self,
+        turn_id: str,
+        item: Json,
+        answer: Json,
+        key: str,
+        run_for: float = 0,
+        declines_after: float = 0,
     ) -> str | None:
         if answer.get("interrupted"):
             self.item(turn_id, {**item, "status": "declined"}, False)
@@ -835,6 +848,7 @@ class Server:
                 False,
             )
             return None
+        await asyncio.sleep(declines_after)
         self.item(turn_id, {**item, "status": "declined"}, False)
         if decision == "cancel":
             return "interrupted"  # a cancel ends the turn by itself (A02)
@@ -857,11 +871,13 @@ class Server:
         if later_group_after:
             state = os.environ["FAKE_CODEX_STATE"]
             code = (
-                "import json, subprocess, sys, time\n"
+                "import json, subprocess, sys, threading, time\n"
                 f"time.sleep({later_group_after})\n"
                 "kid = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3600)'],"
                 " start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,"
                 " stderr=subprocess.DEVNULL)\n"
+                # reap it when it ends: a group of nothing but a zombie still counts
+                "threading.Thread(target=kid.wait, daemon=True).start()\n"
                 f"with open({str(Path(state) / 'log.jsonl')!r}, 'a') as handle:\n"
                 "    handle.write(json.dumps({'event': 'later', 'pid': kid.pid,"
                 " 'time': time.time()}) + chr(10))\n"

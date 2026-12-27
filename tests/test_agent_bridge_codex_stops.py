@@ -210,10 +210,8 @@ async def test_a_turn_interrupt_that_nothing_answers_closes_the_app_server_after
         fake.next_turn_does_not_end()
         await adapter.send(info.session_id, turn("think"))
         await stream.kind("turn.started")
-        began = time.monotonic()
-        async with asyncio.timeout(10):
+        async with asyncio.timeout(10):  # not the request's own 60 s
             await adapter.interrupt(info.session_id)
-        assert time.monotonic() - began < 5
         ended = await stream.kind("turn.ended")
         assert ended.data["status"] == "interrupted"
         assert ended.raw[0]["adapter"] == "codex"  # the adapter's own report

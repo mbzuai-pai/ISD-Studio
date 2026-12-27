@@ -1,6 +1,6 @@
 # ADR 0005: Process groups of a Codex app-server, and two events that an adapter makes
 
-- **Status:** Accepted; partly superseded by 0007 (2026-12-25)
+- **Status:** Accepted; partly superseded by 0007 (2026-12-25) and 0013 (2026-12-27)
 - **Date:** 2026-12-25
 - **Issue:** #100 (A04)
 - **Supersedes:** seven texts of ADR 0002, in its sections 3 and 9, and nothing else of it:
