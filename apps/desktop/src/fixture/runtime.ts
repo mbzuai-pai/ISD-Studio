@@ -1984,7 +1984,10 @@ export function installFixture(options: FixtureOptions = {}) {
 
 	// Tauri events and the shell's stream relay (src/stream.ts). A stream sends nothing by
 	// itself: a spec sends its events through window.__isdStreams.
-	const channels: Record<string, string> = { events: "workspace-event" };
+	const channels: Record<string, string> = {
+		events: "workspace-event",
+		agent: "agent-event",
+	};
 	const callbacks = new Map<number, (event: unknown) => void>();
 	const listening = new Map<number, string>(); // callback number -> event
 	const streams = new Map<number, Row>(); // stream number -> what it was opened with
@@ -2022,7 +2025,10 @@ export function installFixture(options: FixtureOptions = {}) {
 		if (command === "stream_open") {
 			if (channels[String(args.name)] === undefined)
 				throw Error("Unsupported desktop operation");
-			if (args.projectId === undefined) throw Error("Choose a project");
+			if (args.name === "events" && args.projectId === undefined)
+				throw Error("Choose a project");
+			if (args.name === "agent" && args.sessionId === undefined)
+				throw Error("Choose a session");
 			streams.set(Number(args.stream), { ...args });
 			return;
 		}
