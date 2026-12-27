@@ -1,11 +1,14 @@
 """A message that waits for a turn's end (ADR 0007, points 4 and 5)."""
 
 import asyncio
+import contextlib
 import uuid
 from pathlib import Path
 from typing import Any
 
 import pytest
+from agent_bridge_codex_support import FakeCodex, answer_within, cleanup
+from agent_bridge_contract import secrets, spec
 from test_agent_bridge_core import (
     PERSON,
     Listening,
@@ -18,16 +21,21 @@ from test_agent_bridge_core import (
     scenario,
     settle,
 )
+from test_agent_event_log import Lab
+from test_agent_session_index import Service, recorded
 
 from isd_agent_bridge import (
     AdapterError,
     ApprovalReply,
+    DeliveryUnknownError,
     PreparedTurn,
     ReferenceAttachment,
     SessionInfo,
     UnknownSessionError,
     UserTurn,
+    WorkspaceViewAttachment,
 )
+from isd_agent_bridge.codex.rpc import RpcClosed, RpcNotSent
 from isd_agent_bridge.core import Core, plain_turn
 from isd_agent_bridge.errors import ApprovalRefusedError, MessageNotHeldError
 from isd_agent_bridge.fake import (
@@ -38,7 +46,7 @@ from isd_agent_bridge.fake import (
     Say,
     default_capabilities,
 )
-from isd_workspace_protocol import Actor, ResourceRef
+from isd_workspace_protocol import Actor, ResourceRef, WorkspaceView
 
 PROJECT = str(uuid.uuid4())
 
@@ -331,5 +339,304 @@ def test_what_comes_while_a_message_is_written_decides_it(
                 await sending
             assert not of(stream.seen, "input.held")
         assert texts(fake) == ["go"]
+
+    asyncio.run(run())
+
+
+# -- what is added to it
+
+
+def reference(path: str, start: int, end: int) -> ReferenceAttachment:
+    ref = ResourceRef(uri=f"isd://{PROJECT}/sequence/{path}")
+    return ReferenceAttachment(ref=ref, span=(start, end))
+
+
+def view(state_rev: int) -> WorkspaceViewAttachment:
+    seen = WorkspaceView(
+        revision=ResourceRef(uri=f"isd://{PROJECT}/?v=r1.k7m2q9xd"),
+        state_rev=state_rev,
+        focus=None,
+        open=[],
+    )
+    return WorkspaceViewAttachment(view=seen)
+
+
+def mentioned(turn: UserTurn) -> list[str]:
+    data = turn.text.encode()
+    return [
+        data[a.span[0] : a.span[1]].decode()
+        for a in turn.attachments
+        if isinstance(a, ReferenceAttachment) and a.span
+    ]
+
+
+@scenario
+async def test_what_is_sent_while_a_message_is_held_is_added_to_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def pin(ref: ResourceRef) -> ResourceRef:
+        return ref
+
+    core, _, info, stream, _ = await busy(tmp_path, pin=pin, render=bare)
+    first = UserTurn(
+        message_id="m2",
+        text="d\u00e9j\u00e0 @one",
+        attachments=[reference("one", 7, 11), view(1)],
+    )
+    second = UserTurn(
+        message_id="m3",
+        text="and @two",
+        attachments=[reference("two", 4, 8), view(2)],
+    )
+    third = UserTurn(message_id="m4", text="", attachments=[reference("three", 0, 0)])
+    for turn in (first, second, third):
+        assert await core.send(info.session_id, turn) is None
+    await settle()
+    held = of(stream.seen, "input.held")
+    assert [e.data["message_id"] for e in held] == ["m2", "m2", "m2"]
+    assert [e.data.get("added") for e in held] == [None, ["m3"], ["m3", "m4"]]
+    whole = UserTurn.model_validate(
+        {k: held[-1].data[k] for k in ("message_id", "text", "attachments")}
+    )
+    assert whole.text == "d\u00e9j\u00e0 @one\n\nand @two"
+    assert mentioned(whole)[:2] == ["@one", "@two"]
+    views = [a for a in whole.attachments if isinstance(a, WorkspaceViewAttachment)]
+    assert [v.view.state_rev for v in views] == [2]
+    assert [a.type for a in whole.attachments] == [
+        "reference",
+        "reference",
+        "workspace-view",
+        "reference",
+    ]
+
+    # asked again, nothing changes
+    for turn in (first, second, third):
+        assert await core.send(info.session_id, turn) is None
+    await settle()
+    assert len(of(stream.seen, "input.held")) == 3
+
+    await finish(core, info, stream)
+    sent = await stream.until("input.sent", 2)
+    assert (sent.data["message_id"], sent.data["added"]) == ("m2", ["m3", "m4"])
+    assert sent.data["text"] == whole.text
+    await stream.until("turn.ended", 2)
+    for turn in (first, second, third):  # and after it has gone
+        assert await core.send(info.session_id, turn) == sent.turn_id
+    assert len(of(stream.seen, "input.sent")) == 2
+    await core.close(info.session_id)
+
+
+@scenario
+async def test_an_addition_without_a_view_leaves_the_held_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, _fake, info, stream, _ = await busy(tmp_path, render=bare)
+    held = UserTurn(message_id="m2", text="look", attachments=[view(1)])
+    await core.send(info.session_id, held)
+    await core.send(info.session_id, message("again", "m3"))
+    await settle()
+    last = of(stream.seen, "input.held")[-1].data
+    assert [a["view"]["state_rev"] for a in last["attachments"]] == [1]
+    assert last["text"] == "look\n\nagain"
+    await core.close(info.session_id)
+    back = await stream.until("input.withdrawn")
+    assert (back.data["text"], back.data["reason"]) == (
+        "look\n\nagain",
+        "session-closed",
+    )
+
+
+@pytest.mark.parametrize("while_it", ["is rendered", "is written"])
+def test_what_comes_while_it_is_handed_over_is_a_message_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, while_it: str
+) -> None:
+    async def run() -> None:
+        render, reached, release = holding("m2")
+        if while_it == "is written":
+            render = None
+        core, fake, info, stream, _ = await busy(
+            tmp_path, **({"render": render} if render else {})
+        )
+        if while_it == "is written":
+            real = fake.send
+            reached, release = asyncio.Event(), asyncio.Event()
+
+            async def slow(session_id: str, turn: PreparedTurn) -> str:
+                if turn.message_id == "m2":
+                    reached.set()
+                    await release.wait()
+                return await real(session_id, turn)
+
+            monkeypatch.setattr(fake, "send", slow)
+        fake.script(Say("done"))
+        fake.script(Say("done"))
+        await core.send(info.session_id, message("then this", "m2"))
+        await finish(core, info, stream)
+        await reached.wait()
+        later = asyncio.create_task(core.send(info.session_id, message("more", "m3")))
+        again = asyncio.create_task(
+            core.send(info.session_id, message("then this", "m2"))
+        )
+        await settle()
+        release.set()
+        await later
+        await again
+        await stream.until("turn.ended", 3)
+        sent = [e.data["message_id"] for e in of(stream.seen, "input.sent")]
+        assert sent == ["m1", "m2", "m3"]
+        assert [e.data["text"] for e in of(stream.seen, "input.sent")][1] == "then this"
+        await core.close(info.session_id)
+
+    asyncio.run(run())
+
+
+# -- when it cannot be given
+
+
+@pytest.mark.parametrize(
+    ("error", "unknown"),
+    [
+        (AdapterError("refused"), False),
+        (DeliveryUnknownError("no answer in time"), True),
+        (RuntimeError("a fault of the adapter's"), True),
+        (None, False),  # it could not be rendered
+    ],
+)
+def test_what_is_known_of_a_message_that_was_not_given_is_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Any, unknown: bool
+) -> None:
+    async def run() -> None:
+        async def render(turn: UserTurn) -> PreparedTurn:
+            if error is None and turn.message_id == "m2":
+                raise ValueError("this cannot be rendered")
+            return await plain_turn(turn)
+
+        core, fake, info, stream, _ = await busy(tmp_path, render=render)
+        await core.send(info.session_id, message("then this", "m2"))
+        real = fake.send
+
+        async def fails(session_id: str, turn: PreparedTurn) -> str:
+            if error is not None:
+                raise error
+            return await real(session_id, turn)
+
+        monkeypatch.setattr(fake, "send", fails)
+        await finish(core, info, stream)
+        back = await stream.until("input.withdrawn")
+        assert back.data["reason"] == "send-failed"
+        assert back.data.get("may_have_arrived", False) is unknown
+        assert "from_altered_record" not in back.data
+        await settle()
+        assert len(of(stream.seen, "input.sent")) == 1  # nothing sends it again
+        await core.close(info.session_id)
+
+    asyncio.run(run())
+
+
+@scenario
+async def test_a_close_waits_to_record_what_became_of_a_message_on_its_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, fake, info, stream, _ = await busy(tmp_path)
+    await core.send(info.session_id, message("then this", "m2"))
+    reached, ended = asyncio.Event(), asyncio.Event()
+
+    async def cut_off(session_id: str, turn: PreparedTurn) -> str:
+        reached.set()
+        await ended.wait()
+        for _ in range(20):
+            await asyncio.sleep(0)
+        raise DeliveryUnknownError("its process ended")
+
+    real = fake.close
+
+    async def close(session_id: str) -> None:
+        ended.set()
+        await real(session_id)
+
+    monkeypatch.setattr(fake, "send", cut_off)
+    monkeypatch.setattr(fake, "close", close)
+    await finish(core, info, stream)
+    await reached.wait()
+    await core.close(info.session_id)
+    (back,) = [
+        e
+        for e in core._sessions[info.session_id].log.after(0)
+        if e.kind == "input.withdrawn"
+    ]
+    assert (back.data["reason"], back.data["may_have_arrived"]) == ("send-failed", True)
+
+
+@pytest.mark.parametrize(
+    ("environment", "unknown"),
+    [
+        ({"FAKE_CODEX_REFUSE_ONCE": "turn/start"}, False),
+        ({"FAKE_CODEX_DIE_ON": "turn/start"}, True),
+        ({"FAKE_CODEX_NEVER": "turn/start"}, True),
+    ],
+    ids=["refused", "ended", "not answered"],
+)
+def test_codex_says_whether_it_is_known_that_a_message_did_not_arrive(
+    tmp_path: Path, environment: dict[str, str], unknown: bool
+) -> None:
+    async def run() -> None:
+        fake = FakeCodex(tmp_path, environment=environment)
+        core = Core({"codex": fake.adapter})
+        info = await core.start("codex", spec(tmp_path), secrets())
+        try:
+            native_session = core._sessions[info.session_id].native_session
+            if "FAKE_CODEX_NEVER" in environment:
+                answer_within(fake.adapter, native_session, 0.5)
+            with pytest.raises(AdapterError) as failed:
+                await core.send(info.session_id, message("go"))
+            assert isinstance(failed.value, DeliveryUnknownError) is unknown
+            session = fake.adapter._sessions[native_session]
+            assert type(session._not_sent(RpcNotSent("x"), "turn")) is AdapterError
+            assert type(session._not_sent(RpcClosed("x"), "turn")) is (
+                DeliveryUnknownError
+            )
+            await core.close(info.session_id)
+        finally:
+            cleanup(fake)
+
+    asyncio.run(run())
+
+
+# -- after a restart
+
+
+@pytest.mark.parametrize("altered", [False, True])
+def test_words_from_a_record_that_was_changed_are_marked(
+    tmp_path: Path, altered: bool
+) -> None:
+    async def run() -> None:
+        lab = Lab(tmp_path)
+        fake = FakeAdapter(capabilities=queueless())
+        before = Service(lab, fake)
+        run_id = await before.start()
+        stream = Listening(before.core.events("agent-1"))
+        fake.script(Ask("command", "Run it?"))
+        await before.core.send("agent-1", message("go"))
+        await stream.until("approval.requested")
+        await before.core.send("agent-1", message("then this", "m2"))
+        native_id = (await before.row()).native_id
+        gone = before.core._sessions["agent-1"].reader
+        assert gone is not None
+        await before.stops_without_a_word()
+        with contextlib.suppress(asyncio.CancelledError):
+            await gone  # it writes nothing more
+        if altered:
+            path = lab.path(run_id)
+            content = path.read_bytes()
+            path.write_bytes(content.replace(b"then this", b"then that"))
+
+        after = Service(lab, fake)
+        await after.resume(native_id, run_id)
+        await after.core.close("agent-1")  # and all of it is on the disk
+        (back,) = [e for e in recorded(lab, run_id) if e["kind"] == "input.withdrawn"]
+        assert back["data"]["reason"] == "service-restarted"
+        assert back["data"].get("from_altered_record", False) is altered
+        assert back["data"]["text"] == ("then that" if altered else "then this")
+        lab.projects.close()
 
     asyncio.run(run())

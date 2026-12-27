@@ -1022,7 +1022,14 @@
     },
     "InputHeldData": {
       "additionalProperties": false,
+      "description": "A message that waits for a turn to end, whole: what was added to it is in its\ntext and attachments, and it keeps the first message's ID.",
       "properties": {
+        "added": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "attachments": {
           "items": {
             "discriminator": {
@@ -1061,6 +1068,12 @@
       "additionalProperties": false,
       "description": "The person's message, as the runtime got it.",
       "properties": {
+        "added": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "attachments": {
           "items": {
             "discriminator": {
@@ -1128,6 +1141,14 @@
           },
           "type": "array"
         },
+        "from_altered_record": {
+          "default": false,
+          "type": "boolean"
+        },
+        "may_have_arrived": {
+          "default": false,
+          "type": "boolean"
+        },
         "message_id": {
           "type": "string"
         },
@@ -1136,6 +1157,7 @@
             "person",
             "turn-interrupted",
             "turn-failed",
+            "send-failed",
             "session-closed",
             "service-restarted"
           ],

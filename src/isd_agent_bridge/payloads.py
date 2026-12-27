@@ -104,12 +104,18 @@ class InputSentData(BridgeModel):
     how: Literal["new-turn", "steer", "queue"]
     text: str
     attachments: list[Attachment] = Field(default_factory=list)
+    # the IDs of the messages that were added to it while it was held, in order
+    added: list[str] = Field(default_factory=list)
 
 
 class InputHeldData(BridgeModel):
+    """A message that waits for a turn to end, whole: what was added to it is in its
+    text and attachments, and it keeps the first message's ID."""
+
     message_id: str
     text: str
     attachments: list[Attachment] = Field(default_factory=list)
+    added: list[str] = Field(default_factory=list)  # their IDs, in order
 
 
 class InputWithdrawnData(BridgeModel):
@@ -120,11 +126,18 @@ class InputWithdrawnData(BridgeModel):
         "person",
         "turn-interrupted",
         "turn-failed",
+        "send-failed",  # its turn completed, and giving it to the runtime failed
         "session-closed",
         "service-restarted",
     ]
     text: str
     attachments: list[Attachment] = Field(default_factory=list)
+    # with send-failed: it is not known whether the runtime got the message, so the
+    # panel says that it may have. Nothing sends it again by itself
+    may_have_arrived: bool = False
+    # the words are read from a record that something other than Studio changed: the
+    # panel shows them there and does not offer them as the person's own to send again
+    from_altered_record: bool = False
 
 
 # ---- what the agent writes, runs and changes ----------------------------------------

@@ -52,6 +52,7 @@ from isd_agent_bridge.broker import (
 )
 from isd_agent_bridge.errors import (
     AdapterError,
+    DeliveryUnknownError,
     MessageNotHeldError,
     UnknownSessionError,
 )
@@ -61,6 +62,7 @@ from isd_agent_bridge.interface import (
     AgentAdapter,
     ApprovalReply,
     ApprovalRequest,
+    Attachment,
     BridgeEvent,
     EventKind,
     ExecutionPolicy,
@@ -71,6 +73,7 @@ from isd_agent_bridge.interface import (
     SessionSecrets,
     SessionSpec,
     UserTurn,
+    WorkspaceViewAttachment,
 )
 from isd_agent_bridge.payloads import DELTA_KINDS, EndReason, RequestRecord
 from isd_agent_bridge.redact import Redactor
@@ -126,6 +129,11 @@ class EventLog(Protocol):
         event is left out of it too."""
         ...
 
+    @property
+    def altered(self) -> bool:
+        """Something other than Studio has changed what was kept."""
+        ...
+
     def watch(self, report: Callable[[str, str], None]) -> None:
         """``report(code, message)`` tells the person what they have to know of the
         record."""
@@ -146,6 +154,8 @@ class EventLog(Protocol):
 
 
 class MemoryLog:
+    altered = False  # nobody else writes it
+
     def __init__(self) -> None:
         self._events: list[BridgeEvent] = []
 
@@ -407,9 +417,12 @@ class _Session:
         self.list_failed = False
         self.requests = Requests()
         self.held: UserTurn | None = None  # the message that waits for a turn's end
+        self.added: list[str] = []  # the IDs of the messages added to it
+        self.gone: dict[str, str] = {}  # of each ID that was held, the turn it went to
         self.free_at: set[object] = set()  # the Stops pressed when that turn ended
         self.freed: Callable[[], None] | None = None  # sends the held message
         self.delivering: asyncio.Task[None] | None = None
+        self.writing = False  # the held message is being given to the runtime
         self.workspace: WorkspaceApprovals | None = None
         self.expiring: set[asyncio.Task[None]] = set()
 
@@ -482,16 +495,16 @@ class _Session:
 
     # ---- its held message ---------------------------------------------------------
 
-    def hold(self, turn: UserTurn) -> None:
+    def hold(self, turn: UserTurn, added: Sequence[str] = ()) -> None:
         """Keep a message until the turn that runs has ended (ADR 0007, point 4)."""
-        self.held = turn
-        self.publish("input.held", _words(turn))
+        self.held, self.added = turn, list(added)
+        self.publish("input.held", {**_words(turn), **_added(self.added)})
 
-    def withdraw(self, reason: str) -> None:
+    def withdraw(self, reason: str, **more: bool) -> None:
         """The held message is not sent: it goes back, whole (ADR 0007, point 5)."""
-        turn, self.held = self.held, None
+        turn, self.held, self.added = self.held, None, []
         if turn is not None:
-            self.publish("input.withdrawn", {**_words(turn), "reason": reason})
+            self.publish("input.withdrawn", {**_words(turn), "reason": reason, **more})
 
     def turn_over(self, turn_id: str, status: object) -> None:
         """A turn has ended: what becomes of the held message."""
@@ -806,8 +819,33 @@ async def _expire(workspace: WorkspaceApprovals, approval_id: str) -> None:
 
 
 def _joined(held: UserTurn, more: UserTurn) -> UserTurn:
-    """The held message with another added to it (ADR 0007, point 4)."""
-    raise AdapterError("a message is held already")  # how, the lead decides
+    """The held message with another added to it, under the held one's ID (ADR 0007,
+    point 4): the texts with a blank line between them, the attachments one after the
+    other. A message carries one workspace view: the newer one, or the held one where
+    the newer message has none."""
+    between = "\n\n" if held.text and more.text else ""
+    shift = len((held.text + between).encode("utf-8", "surrogatepass"))
+    view = any(isinstance(a, WorkspaceViewAttachment) for a in more.attachments)
+    kept = [
+        a
+        for a in held.attachments
+        if not (view and isinstance(a, WorkspaceViewAttachment))
+    ]
+    moved: list[Attachment] = [
+        a.model_copy(update={"span": (a.span[0] + shift, a.span[1] + shift)})
+        if isinstance(a, ReferenceAttachment) and a.span is not None
+        else a
+        for a in more.attachments
+    ]
+    return UserTurn(
+        message_id=held.message_id,
+        text=held.text + between + more.text,
+        attachments=[*kept, *moved],
+    )
+
+
+def _added(ids: Sequence[str]) -> Json:
+    return {"added": list(ids)} if ids else {}
 
 
 def _words(turn: UserTurn) -> Json:
@@ -898,16 +936,15 @@ def _close_left_open(s: _Session) -> None:
             s.publish("turn.ended", {"status": "interrupted"}, turn_id=turn_id)
     s.ended.update(turns)
     for message_id, waiting in held.items():
-        s.publish(
-            "input.withdrawn",
-            {
-                "message_id": message_id,
-                "reason": "service-restarted",
-                "text": waiting.data.get("text", ""),
-                "attachments": waiting.data.get("attachments", []),
-            },
-            turn_id=waiting.turn_id,
-        )
+        data = {
+            "message_id": message_id,
+            "reason": "service-restarted",
+            "text": waiting.data.get("text", ""),
+            "attachments": waiting.data.get("attachments", []),
+        }
+        if s.log.altered:  # the words may not be the person's
+            data["from_altered_record"] = True
+        s.publish("input.withdrawn", data, turn_id=waiting.turn_id)
 
 
 def _follow_requests(s: _Session, before: _Session | None) -> None:
@@ -1168,6 +1205,8 @@ class Core:
         except BaseException:
             s.closing = False
             raise
+        if s.writing and s.delivering is not None:  # what became of it is recorded
+            await asyncio.wait([s.delivering], timeout=RECORD_LIMIT)
         assert s.reader is not None
         await s.reader
         await s.settle()
@@ -1208,11 +1247,19 @@ class Core:
         s = self._live(session_id)
         before = set(s.presses)
         async with s.sending:
+            # asked again: a message that is held, or was, is not taken twice
+            if s.held is not None and turn.message_id in (s.held.message_id, *s.added):
+                return None
+            if turn.message_id in s.gone:
+                return s.gone[turn.message_id]
             turn = await self._pinned(turn)
             takes = (await s.adapter.capabilities()).mid_turn_input
             if s.held is not None or (s.turns and (after_turn or takes == "none")):
                 self._live(session_id)  # nothing is held by a session that is closing
-                s.hold(turn if s.held is None else _joined(s.held, turn))
+                if s.held is None:
+                    s.hold(turn)
+                else:
+                    s.hold(_joined(s.held, turn), [*s.added, turn.message_id])
                 return None
             prepared = await self._render(turn)
             return await self._give(s, turn, prepared, before)
@@ -1241,18 +1288,35 @@ class Core:
                 return
             try:
                 prepared = await self._render(turn)
-                # withdrawn, closing or another turn, since that turn ended
-                if s.held is not turn or s.closing or s.turns:
-                    return
-                if s.presses - s.free_at:  # a Stop: it starts no work after one
-                    s.withdraw("turn-interrupted")
-                    return
-                s.held = None  # it is the runtime's from here: nobody takes it back
-                await self._give(s, turn, prepared, s.free_at)
-            except Exception as error:  # noqa: BLE001 - whatever renders or sends it
+            except Exception as error:  # noqa: BLE001 - whatever renders it
                 _log.warning("a held message was not sent: %s", type(error).__name__)
-                s.held = turn
-                s.withdraw("turn-failed")  # the lead decides the reason
+                if s.held is turn:
+                    s.withdraw("send-failed")
+                return
+            # withdrawn, closing or another turn, since that turn ended
+            if s.held is not turn or s.closing or s.turns:
+                return
+            if s.presses - s.free_at:  # a Stop: it starts no work after one
+                s.withdraw("turn-interrupted")
+                return
+            added = s.added
+            s.held, s.added = None, []  # the runtime's from here: nobody takes it back
+            s.writing = True
+            try:
+                turn_id = await s.adapter.send(s.native_session, prepared)
+            except Exception as error:  # noqa: BLE001 - whatever sends it
+                _log.warning("a held message was not sent: %s", type(error).__name__)
+                # an adapter says where it knows that the message did not arrive
+                unknown = isinstance(error, DeliveryUnknownError)
+                unknown = unknown or not isinstance(error, AdapterError)
+                s.held, s.added, s.writing = turn, added, False
+                s.withdraw(
+                    "send-failed", **({"may_have_arrived": True} if unknown else {})
+                )
+                return
+            s.writing = False
+            s.gone.update(dict.fromkeys((turn.message_id, *added), turn_id))
+            await self._sent(s, turn, turn_id, set(), s.free_at, added)
 
     async def _give(
         self, s: _Session, turn: UserTurn, prepared: PreparedTurn, before: set[object]
@@ -1261,6 +1325,19 @@ class Core:
         Stops that had been pressed when it set out."""
         running = set(s.turns)
         turn_id = await s.adapter.send(s.native_session, prepared)
+        await self._sent(s, turn, turn_id, running, before)
+        return turn_id
+
+    async def _sent(
+        self,
+        s: _Session,
+        turn: UserTurn,
+        turn_id: str,
+        running: set[str],
+        before: set[object],
+        added: Sequence[str] = (),
+    ) -> None:
+        """Record a message that the runtime has, in the turn that it went to."""
         if turn_id not in s.ended:
             s.turns.add(turn_id)
         # a Stop that came before this turn was known has not marked it
@@ -1268,7 +1345,8 @@ class Core:
         how = "new-turn"
         if turn_id in running:
             how = (await s.adapter.capabilities()).mid_turn_input
-        s.publish("input.sent", {**_words(turn), "how": how}, turn_id=turn_id)
+        data = {**_words(turn), **_added(added), "how": how}
+        s.publish("input.sent", data, turn_id=turn_id)
         if missed:
             try:
                 with _stopped_by_person(s):
@@ -1288,7 +1366,6 @@ class Core:
                     },
                     turn_id=turn_id,
                 )
-        return turn_id
 
     async def interrupt(self, session_id: str) -> None:
         """The person pressed Stop: the turns that run read as stopped by them."""
