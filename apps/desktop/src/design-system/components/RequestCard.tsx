@@ -7,7 +7,7 @@
 // heading takes focus and does nothing on Enter; an answer counts only from a second after the answers came into view, by when
 // its press began, and not where the press was for the request before (`answerGuard.ts`); nothing is allowed while a line of the command has never been shown (`LongText.tsx`);
 // a reason for a denial is asked for in the place of the answers; and characters that hide or turn round what is written are
-// drawn and not obeyed (`AgentText.tsx`), and a line of Studio's says so. What gives way in a low panel is decided by the panel
+// drawn and not obeyed (`AgentText.tsx`), and a line of Studio's says so, as it does where Studio hid a part. What gives way in a low panel is decided by the panel
 // (`Conversation.tsx`): the answers never do.
 //
 // Under the answers there is one place for words, two rows high in every window. What "for this session" covers, what the answer
@@ -42,6 +42,7 @@ import {
 	hang,
 	hiddenIn,
 	inOneParagraph,
+	mayHideAPart,
 } from "./AgentText";
 import {
 	comesAfterAnAnswer,
@@ -117,8 +118,18 @@ export type RequestCardProps = {
 	reason?: string;
 	/** What the person said to the same command before: "You denied this at 22:58: no network today". */
 	earlier?: string;
+	/**
+	 * What "Allow once" does where it lifts a limit: "Runs this once without limits: it can change any file and use the network." It
+	 * stands under the answers while that one has the pointer or focus, and what the request needs may have scrolled out of sight.
+	 */
+	onceDoes?: string;
 	/** What "Allow for this session" covers, and until when; and shorter forms of the same, for a panel in which it has over two rows. */
 	scope?: readonly [string, ...string[]];
+	/**
+	 * What "Allow for this session" is called where it covers more than what the card shows: "Allow this tool for the session",
+	 * whose every use has an input of its own.
+	 */
+	sessionLabel?: string;
 	/** An answer that this request does not take, with the line that stands in its place. */
 	without?: Partial<Record<RequestAnswer, string>>;
 	/** `why` is the reason for a denial, if the person gave one. */
@@ -206,7 +217,9 @@ function Card({
 	facts,
 	reason,
 	earlier,
+	onceDoes,
 	scope,
+	sessionLabel,
 	without = {},
 	onAnswer,
 	onReason,
@@ -350,7 +363,9 @@ function Card({
 	};
 	/** What an answer does, and shorter forms of it. */
 	const doing = (what: RequestAnswer): readonly string[] => {
-		const all = ANSWERS.find(({ answer }) => answer === what)?.does;
+		const all =
+			(what === "once" && onceDoes) ||
+			ANSWERS.find(({ answer }) => answer === what)?.does;
 		if (!all) return scope ?? [];
 		if (what !== "stop" || !reasonGoes || !why.trim()) return [all];
 		const goes = REASON_GOES[reasonGoes];
@@ -366,8 +381,11 @@ function Card({
 			? doing(on)
 			: scope;
 	const refusal = refused && refusedWords(refused, subjectName);
-	const hidden = hiddenIn(
-		subject ?? (change ? `${change.path}\n${change.difference}` : ""),
+	const asked =
+		subject ?? (change ? `${change.path}\n${change.difference}` : "");
+	const hidden = hiddenIn(asked);
+	const mayHide = mayHideAPart(
+		[asked, ...facts.map(({ value, full }) => full ?? value)].join("\n"),
 	);
 
 	const further = below && (
@@ -501,21 +519,19 @@ function Card({
 						<Difference {...change} />
 					</CommandText>
 				)}
+				{mayHide && (
+					<Warning slot="hidden-parts" part="Hidden parts">
+						{
+							"Where it says <secret>, Studio may be hiding a key or password that the agent has. You may not see all of what you allow."
+						}
+					</Warning>
+				)}
 				{hidden > 0 && (
-					// Studio's own words, right under what they are about.
-					<p
-						data-slot="hidden-characters"
-						data-part="Hidden characters"
-						className="mx-4 mt-2 flex shrink-0 gap-1.5 text-sm"
-					>
-						<TriangleAlert
-							aria-hidden
-							className="mt-0.5 size-4 shrink-0 text-warning forced-colors:text-[color:CanvasText]"
-						/>
+					<Warning slot="hidden-characters" part="Hidden characters">
 						{hidden === 1
 							? "Contains 1 hidden character, shown in a frame. It can make a command look like another one."
 							: `Contains ${hidden} hidden characters, shown in frames. They can make a command look like another one.`}
-					</p>
+					</Warning>
 				)}
 				{facts.length > 0 && (
 					<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[56px_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
@@ -610,6 +626,16 @@ function Card({
 						ref={group}
 						role="group"
 						aria-label="Answers"
+						onFocus={({ currentTarget, relatedTarget: from }) => {
+							// A key leads here from the end of a card that has scrolled: what is asked is in sight again for the answer.
+							if (
+								from &&
+								!byPointer() &&
+								!currentTarget.contains(from) &&
+								whole.current?.contains(from)
+							)
+								toStart();
+						}}
 						// More room between allowing and denying than between two that allow.
 						className="grid grid-cols-2 gap-x-2 gap-y-3.5 low:gap-y-2.5 in-data-tiny:gap-y-2"
 					>
@@ -638,7 +664,7 @@ function Card({
 									onBlur={() => goes("focus", null)}
 									{...press}
 								>
-									{label}
+									{what === "session" ? (sessionLabel ?? label) : label}
 								</button>
 							);
 						})}
@@ -865,7 +891,31 @@ function refusedWords(refused: Refused, name: string) {
 	return `${what} The next ${now === 1 ? "one is" : `${now} are`} shown now.`;
 }
 
-/** What is asked beyond the limits, and where. A short form has the whole of it in its tooltip. */
+/** Studio's own words, right under what they are about. */
+function Warning({
+	slot,
+	part,
+	children,
+}: {
+	slot: string;
+	part: string;
+	children: string;
+}) {
+	return (
+		<p
+			data-slot={slot}
+			data-part={part}
+			className="mx-4 mt-2 flex shrink-0 gap-1.5 text-sm"
+		>
+			<TriangleAlert
+				aria-hidden
+				className="mt-0.5 size-4 shrink-0 text-warning forced-colors:text-[color:CanvasText]"
+			/>
+			{children}
+		</p>
+	);
+}
+
 function Fact({
 	name,
 	value,

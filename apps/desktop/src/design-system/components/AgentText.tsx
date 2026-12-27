@@ -3,7 +3,13 @@
 // none ends, or are not there for the eye at all. In what a person decides on such a character is drawn as a mark with its number,
 // and the browser never gets to obey it. In a command that goes for a space too that is not the ordinary one: a shell does not part
 // words at it. In prose it is a space, and stays one.
+//
+// Studio hides what looks like a key or a password before it shows a command, and leaves a sign in its place, which has the same
+// frame: whoever decides on the command has to see that there may be more to it than they can read. An agent can write the sign
+// itself, and to a shell it means something ("<secret>" reads a file and writes one). So it is shown as it is written, and
+// nothing here says that Studio did put it there.
 import { type CSSProperties, Fragment } from "react";
+import { cn } from "@/lib/utils";
 
 /**
  * Control characters, and everything Unicode says has no look of its own: the marks that set the direction, spaces of no width,
@@ -17,6 +23,9 @@ const LIKE_A_SPACE = /(?! )\p{Zs}/u;
 const PICTURE = /\p{Extended_Pictographic}$/u;
 /** What a tab and the end of a line do is seen. */
 const SEEN = new Set(["\n", "\t"]);
+
+/** The sign that the bridge leaves in the place of a part that it hid (`REMOVED` in `isd_agent_bridge/redact.py`). */
+const SIGN = "<secret>";
 
 const nameOf = (character: string) =>
 	`U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
@@ -62,6 +71,9 @@ export function firstLine(command: string) {
 export const hiddenIn = (text: string) =>
 	pieces(text).filter((piece) => piece.hidden).length;
 
+/** Whether the sign of a hidden part is in it, which `AgentText` draws in a frame. */
+export const mayHideAPart = (text: string) => text.includes(SIGN);
+
 /** In one paragraph: whoever writes the text does not decide where a line of the card begins. */
 export const inOneParagraph = (text: string) =>
 	text.replace(/\s*[\r\n\v\f\u0085\u2028\u2029]\s*/g, " ").trim();
@@ -98,7 +110,11 @@ export function AgentCommand({ children }: { children: string }) {
 	));
 }
 
-/** The text with a mark for every character that is not seen, or that passes for a space. */
+/** What stands in the text and is no part of it. Its smaller letters do not make its line any higher: the lines of a command are counted. */
+const FRAME =
+	"mx-px rounded-xs px-0.5 font-mono text-[0.9em] leading-none shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:border";
+
+/** The text with a mark for every character that is not seen, or that passes for a space, and round the sign of a hidden part. */
 export function AgentText({
 	prose = false,
 	children,
@@ -107,23 +123,38 @@ export function AgentText({
 	prose?: boolean;
 	children: string;
 }) {
+	const [first, ...rest] = prose ? [children] : children.split(SIGN);
+	const marked = (words: string) =>
+		pieces(words, prose).map(({ at, text, hidden }) =>
+			hidden ? (
+				<span
+					key={at}
+					data-slot="hidden-character"
+					title={`A character that is not seen, ${nameOf(text)}`}
+					className={FRAME}
+				>
+					{nameOf(text)}
+				</span>
+			) : (
+				<Fragment key={at}>{text}</Fragment>
+			),
+		);
 	return (
 		<>
-			{pieces(children, prose).map(({ at, text, hidden }) =>
-				hidden ? (
+			{marked(first)}
+			{rest.map((words, at) => (
+				// biome-ignore lint/suspicious/noArrayIndexKey: the parts of a text never change
+				<Fragment key={at}>
 					<span
-						key={at}
-						data-slot="hidden-character"
-						title={`A character that is not seen, ${nameOf(text)}`}
-						// Its smaller letters do not make the line that it stands in any higher: the lines of a command are counted.
-						className="mx-px rounded-xs px-0.5 font-mono text-[0.9em] leading-none shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:border"
+						data-slot="hidden-part"
+						title="Studio writes this in place of what looks like a key or password. The agent can write it too."
+						className={cn(FRAME, "whitespace-nowrap")}
 					>
-						{nameOf(text)}
+						{SIGN}
 					</span>
-				) : (
-					<Fragment key={at}>{text}</Fragment>
-				),
-			)}
+					{marked(words)}
+				</Fragment>
+			))}
 		</>
 	);
 }

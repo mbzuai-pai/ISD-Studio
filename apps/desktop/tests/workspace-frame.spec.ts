@@ -408,6 +408,8 @@ test.describe("a region with no view", () => {
 			const key = { sidebar: "B", inspector: "I", dock: "J", agent: "Shift+A" }[
 				missing
 			];
+			// The answers of a request wait a second, and say so: that is over when the two readings are taken.
+			await expect(page.locator("[data-settling]")).toHaveCount(0);
 			const before = await page.evaluate(
 				() => document.querySelector("[data-shell]")?.outerHTML.length,
 			);

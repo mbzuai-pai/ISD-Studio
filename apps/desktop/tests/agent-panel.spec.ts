@@ -153,7 +153,7 @@ test.describe("the composer", () => {
 		await expect(slot(page, "person-message")).toHaveCount(before);
 	});
 
-	test("a press on Send or Stop leaves the caret in the message, and so does one on the card beside its controls", async ({
+	test("a press on Send or Stop leaves the caret in the message, and so does one on the card outside its controls", async ({
 		page,
 	}) => {
 		await openShell(page, { ...WIDE, agent: "finished" });
@@ -168,7 +168,8 @@ test.describe("the composer", () => {
 		await page.evaluate(() => (document.activeElement as HTMLElement).blur());
 		const card = await boxOf(slot(page, "composer"));
 		const model = await boxOf(slot(page, "model"));
-		await page.mouse.click(model.x - 6, card.y + card.height - 20);
+		// Under the row of controls: between two of them there may be a pixel or none, as wide as the letters are.
+		await page.mouse.click(model.x - 6, card.y + card.height - 4);
 		await expect(field).toBeFocused();
 	});
 
@@ -533,7 +534,7 @@ test.describe("a request", () => {
 		await expect(field).toHaveValue("and by family");
 		await expect(field).toHaveAttribute(
 			"placeholder",
-			"Will be held until this turn ends",
+			"Sent when the agent is done",
 		);
 		await page.keyboard.press("Enter");
 		const held = slot(page, "person-message").last();
