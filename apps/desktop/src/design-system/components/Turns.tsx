@@ -340,8 +340,10 @@ export type LiveLineProps = {
 	action?: string;
 	/** The last line of its output. */
 	output?: string;
-	/** The time in this state: "0:02". */
+	/** The time in this state: "0:02". A stop is given one only once it takes long (about three seconds). */
 	time?: string;
+	/** Of a stop that takes long: what happens if it goes on, "Studio ends it by force if it does not react". */
+	note?: string;
 	/** A request of this turn still waits while the agent works on. */
 	requestWaiting?: boolean;
 	/** Its place in a turn, where the title row's "Working" leads. In the composer's strip it is a plain line. */
@@ -354,6 +356,7 @@ export function LiveLine({
 	action,
 	output,
 	time,
+	note,
 	requestWaiting,
 	inTurn = true,
 }: LiveLineProps) {
@@ -367,8 +370,10 @@ export function LiveLine({
 		),
 		// The time within the sentence: after it, it could be what is left.
 		waiting: `Waiting ${time ? `${time} ` : ""}for your decision`,
-		stopping: "Stopping…",
+		stopping: time ? `Stopping… ${time}` : "Stopping…",
 	}[state];
+	// The strip has one line, and there the clock alone says that the stop is not stuck.
+	const slow = state === "stopping" && time && inTurn ? note : undefined;
 	return (
 		<p
 			data-slot="live-line"
@@ -378,6 +383,7 @@ export function LiveLine({
 			className={cn(
 				"flex min-w-0 items-center gap-2 text-sm text-agent",
 				inTurn && "-ml-2 rounded-sm px-2 py-px",
+				slow && "items-start",
 			)}
 		>
 			<span
@@ -385,13 +391,26 @@ export function LiveLine({
 				className={cn(
 					"size-2 shrink-0 rounded-full bg-current forced-colors:bg-[CanvasText]",
 					state === "running" && "motion-safe:animate-pulse",
+					slow && "mt-1.5",
 				)}
 			/>
-			<span className="min-w-0 truncate tabular-nums">{words}</span>
-			{output && state === "running" && (
-				<span className="min-w-0 flex-1 truncate font-mono text-xs text-quiet">
-					{firstLine(output)}
+			{output && state === "running" ? (
+				// One line high: output that has no room for a few words beside the action goes to the second, out of sight.
+				<span className="flex h-5 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden">
+					<span className="max-w-full truncate tabular-nums">{words}</span>
+					<span
+						data-live-output
+						className="h-5 min-w-[12ch] flex-1 truncate font-mono text-xs/5 text-quiet"
+					>
+						{firstLine(output)}
+					</span>
 				</span>
+			) : slow ? (
+				<span className="min-w-0 tabular-nums">
+					{words} <span className="ml-1 text-quiet">{slow}</span>
+				</span>
+			) : (
+				<span className="min-w-0 truncate tabular-nums">{words}</span>
 			)}
 			{time && state === "running" && (
 				<span className="shrink-0 tabular-nums">· {time}</span>

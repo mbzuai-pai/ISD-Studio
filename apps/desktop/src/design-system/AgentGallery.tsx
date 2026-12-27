@@ -390,6 +390,32 @@ function Strips() {
 					</ComposerStrip>
 				</div>
 			</Row>
+			<Row label="A stop that takes long">
+				<div className="w-full">
+					<ComposerStrip
+						label="Write to Session 7"
+						attached={["Your view"]}
+						onAttached={nothing}
+						onSend={nothing}
+						unavailable="Write a message first"
+						live={
+							<LiveLine
+								state="stopping"
+								time="0:04"
+								note="Studio ends it by force if it does not react"
+								inTurn={false}
+							/>
+						}
+					>
+						<MessageField
+							value=""
+							onChange={nothing}
+							label="Message to Session 7"
+							placeholder="Ask about your data…"
+						/>
+					</ComposerStrip>
+				</div>
+			</Row>
 		</Section>
 	);
 }
@@ -610,6 +636,11 @@ function Turns() {
 						time="0:40"
 					/>
 					<LiveLine state="stopping" />
+					<LiveLine
+						state="stopping"
+						time="0:04"
+						note="Studio ends it by force if it does not react"
+					/>
 				</AtPanelWidth>
 			</Row>
 		</Section>

@@ -484,6 +484,73 @@ test.describe("names and sizes", () => {
 			).toBeVisible();
 		});
 
+		test(`a stop that takes long says how long and what comes next, in full (${name})`, async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const stopping = (title: "Turns" | "Composer strip") =>
+				section(page, name, title).locator(
+					'[data-slot=live-line][data-state="stopping"]',
+				);
+			const [soon, long] = [0, 1].map((n) => stopping("Turns").nth(n));
+			await expect(soon).toHaveText("Stopping…");
+			await expect(long).toHaveText(
+				"Stopping… 0:04 Studio ends it by force if it does not react",
+			);
+			// The narrowest agent panel: the second sentence goes under the first, and neither is cut.
+			for (const width of [null, "272px"]) {
+				const cut = await long.evaluate((line, to) => {
+					if (to) line.style.width = to;
+					return [...line.querySelectorAll("span:not([aria-hidden])")]
+						.filter((part) => part.scrollWidth > part.clientWidth + 1)
+						.map((part) => part.textContent);
+				}, width);
+				expect(cut).toEqual([]);
+			}
+			// Its second line starts where the words of the first do, not under the dot.
+			const starts = await long.evaluate((line) => {
+				const words = document.createRange();
+				words.selectNodeContents(line.lastElementChild as Element);
+				const boxes = [...words.getClientRects()];
+				const top = Math.min(...boxes.map((box) => box.top));
+				const left = (of: DOMRect[]) =>
+					Math.round(Math.min(...of.map((box) => box.left)));
+				return [
+					left(boxes.filter((box) => box.top < top + 8)),
+					left(boxes.filter((box) => box.top >= top + 8)),
+				];
+			});
+			expect(starts[1]).toBe(starts[0]);
+			// The strip has one line above its field, so it has the time alone.
+			await expect(stopping("Composer strip")).toHaveText("Stopping… 0:04");
+		});
+
+		test(`the output beside a running command shows as words or not at all (${name})`, async ({
+			page,
+		}) => {
+			await openGallery(page);
+			const line = section(page, name, "Turns")
+				.locator('[data-slot=live-line][data-state="running"]')
+				.filter({ hasText: "200 of 412 records" })
+				.first();
+			const seen = (width: string) =>
+				line.evaluate((live, to) => {
+					live.style.width = to;
+					const output = live.querySelector("[data-live-output]") as Element;
+					const [own, row] = [
+						output.getBoundingClientRect(),
+						(output.parentElement as Element).getBoundingClientRect(),
+					];
+					const height =
+						Math.min(own.bottom, row.bottom) - Math.max(own.top, row.top);
+					return { width: height > 1 ? own.width : 0, high: live.clientHeight };
+				}, width);
+			const [wide, narrow] = [await seen("640px"), await seen("400px")];
+			expect(wide.width).toBeGreaterThan(100);
+			expect(narrow.width).toBe(0);
+			expect(narrow.high).toBe(wide.high);
+		});
+
 		test(`no name in the gallery has a space before a comma or says one fact twice (${name})`, async ({
 			page,
 		}) => {
