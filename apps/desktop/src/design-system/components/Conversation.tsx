@@ -128,7 +128,10 @@ export type ConversationProps = {
 	children: ReactNode;
 	/** How many things there are to read. What is added while the person reads further up is counted on "Latest". */
 	count: number;
-	/** How many messages the person has sent that a turn answers at once. With each the turns go to their end, where it stands. */
+	/**
+	 * How often the person did something that stands at the end of the turns: a message that a turn answers at once, or an answer that
+	 * they gave while they read further up. With each the turns go to their end.
+	 */
 	sent?: number;
 	/** The request that waits: a `RequestCard`. */
 	request?: ReactNode;

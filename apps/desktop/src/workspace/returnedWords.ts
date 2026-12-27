@@ -1,139 +1,235 @@
 // The draft in the message box, and what is known of words in it that came back (docs/design/workspace-interaction.md, section 2,
 // "A message that comes back"). What is said of them holds for them, not for the box: it goes when they are gone or were sent, and
-// it is there again when an emptied draft is undone or they are pasted back.
+// it is there again when an undo or a paste brings them back. Words that the person writes, by any means, are their own.
 
 /** What is said at the message box of words that came back to it. */
 export type SaidOfWords = {
 	line: string;
-	/** The agent may have them, or they may not be the person's: "Not sent" never takes the place of that. */
+	/** The agent may have them, or they may not be the person's: "Not sent" is never said in the place of that. */
 	caution?: boolean;
+	/** Studio cannot answer for them: what cannot be seen in them has to be said, for the box cannot mark it. */
+	unchecked?: boolean;
 };
-type About = { said: SaidOfWords; from: number; to: number };
+/** Where they stand in the text. Two of these can stand over the same words: held again, they were not sent, and may have been before. */
+export type Part = {
+	said: SaidOfWords;
+	from: number;
+	to: number;
+	/** How many characters came back: that tells whether what is left is still them. */
+	of: number;
+};
+/** Words with what is known of them, on their way: held, or taken back. */
+export type Told = { text: string; parts?: readonly Part[] };
 
 export type Draft = {
 	text: string;
-	/** Which part of it came back, and what is said of that. */
-	about: About | null;
-	/** What the box has held with something said of it, by the whole text. */
-	seen: ReadonlyMap<string, About>;
+	parts: readonly Part[];
+	/** What came back and has not been sent since: a paste can bring it again. */
+	returned: readonly { said: SaidOfWords; words: string }[];
+	/** What the box has held since anything came back, by the whole text: an undo goes to one of these. */
+	seen: ReadonlyMap<string, readonly Part[]>;
 };
 
-/** Fewer characters than this that are left of them are not their words any more. */
-const FEW = 4;
-/** Where one text took the place of another, so many in a row are no chance: two messages can both begin with "The". */
-const MANY = 8;
+/** One change of the text, as the field tells of it: where the selection began before it, and where the caret is after it. */
+export type Edit = {
+	by: "typing" | "undo" | "paste";
+	from: number;
+	to: number;
+};
+
+/** With fewer characters left than this, and less than half, they are not those words any more: "Then" begins many messages. */
+const FEW = 8;
 /** How many texts are remembered: many more than anyone takes back step by step. */
 const MOST = 300;
 
-const holding = (
-	text: string,
-	about: About | null,
-	seen: Draft["seen"],
-): Draft => {
-	if (!about) return { text, about, seen };
+const NOTHING: Draft = {
+	text: "",
+	parts: [],
+	returned: [],
+	seen: new Map(),
+};
+
+const remembering = ({ text, parts, seen }: Draft) => {
 	const next = new Map(seen);
 	next.delete(text);
-	next.set(text, about);
+	next.set(text, parts);
 	for (const [oldest] of next) {
 		if (next.size <= MOST) break;
 		next.delete(oldest);
 	}
-	return { text, about, seen: next };
+	return next;
+};
+/** The draft with this text. While nothing has come back there is nothing to remember. */
+const holding = (draft: Draft, text: string, parts: readonly Part[]): Draft => {
+	const next = { ...draft, text, parts };
+	return next.returned.length > 0 ? { ...next, seen: remembering(next) } : next;
 };
 
-export const draftOf = (text = "", said?: SaidOfWords): Draft =>
-	holding(text, said ? { said, from: 0, to: text.length } : null, new Map());
+const moved = (parts: readonly Part[] = [], by: number) =>
+	parts.map((part) => ({ ...part, from: part.from + by, to: part.to + by }));
 
-/** The draft after the person changed it, by any means: what of the old text is left is found from its two ends. */
-export function edited({ text: was, about, seen }: Draft, text: string): Draft {
-	const least = Math.min(was.length, text.length);
-	let start = 0;
-	while (start < least && was[start] === text[start]) start++;
-	let end = 0;
-	while (
-		end < least - start &&
-		was[was.length - 1 - end] === text[text.length - 1 - end]
-	)
-		end++;
-	/** From here the old text goes on, and what came in stands before it. */
-	const rest = was.length - end;
-	const by = text.length - was.length;
-	if (about) {
-		const before = Math.max(0, Math.min(about.to, start) - about.from);
-		const after = Math.max(0, about.to - Math.max(about.from, rest));
-		const all = about.to - about.from;
-		const isLeft =
-			rest > start && text.length - end > start
-				? Math.max(before, after) >= MANY || before + after >= all / 2
-				: before + after >= Math.min(FEW, all);
-		if (isLeft)
-			return holding(
-				text,
-				{
-					said: about.said,
-					from: before > 0 ? about.from : Math.max(about.from, rest) + by,
-					to: after > 0 ? about.to + by : Math.min(about.to, start),
-				},
-				seen,
-			);
-	}
-	// It comes back at once, by an undo or a paste. Who types the same words letter by letter writes words of their own.
-	const came = text.slice(start, text.length - end);
-	if (came.length > 1) {
-		const whole = seen.get(text);
-		if (whole) return holding(text, whole, seen);
-		const part = seen.get(came);
-		if (part)
-			return holding(
-				text,
-				{ said: part.said, from: start + part.from, to: start + part.to },
-				seen,
-			);
-	}
-	return { text, about: null, seen };
-}
-
-/** Both are said where both hold, and once where they are the same. */
-const both = (one: SaidOfWords, other: SaidOfWords): SaidOfWords => {
-	if (one.line === other.line) return one;
-	if (!one.caution !== !other.caution) return one.caution ? one : other;
-	return { line: `${one.line} ${other.line}`, caution: one.caution };
+/** One text after another, each on lines of its own, and each with what is known of it. */
+export const joined = (first: Told, then: Told) => {
+	const between = first.text && then.text ? "\n" : "";
+	return {
+		text: `${first.text}${between}${then.text}`,
+		parts: [
+			...(first.parts ?? []),
+			...moved(then.parts, first.text.length + between.length),
+		],
+	};
 };
 
 /** Words that come back stand before what is written, and nothing of either is lost. */
-export function putBefore(
-	{ text, about, seen }: Draft,
-	words: string,
-	said?: SaidOfWords,
-): Draft {
-	const all = [words, text].filter(Boolean).join("\n");
-	const by = all.length - text.length;
-	const moved = about && {
-		...about,
-		from: about.from + by,
-		to: about.to + by,
-	};
-	if (!said) return holding(all, moved, seen);
-	return holding(
-		all,
-		{
-			said: moved ? both(said, moved.said) : said,
-			from: 0,
-			to: moved ? moved.to : words.length,
-		},
-		seen,
-	);
+export function putBefore(draft: Draft, came: Told): Draft {
+	// As a text field has them: it ends a line in one way.
+	const text = came.text.replace(/\r\n?/g, "\n");
+	const parts = came.parts?.map((part) => ({
+		...part,
+		to: Math.min(part.to, text.length),
+	}));
+	const all = joined({ text, parts }, draft);
+	const returned = [...draft.returned];
+	for (const { said, from, to } of parts ?? []) {
+		const words = text.slice(from, to);
+		if (!returned.some((r) => r.words === words && r.said.line === said.line))
+			returned.push({ said, words });
+	}
+	// An undo can go to what was there before.
+	const seen = returned.length > 0 ? remembering(draft) : draft.seen;
+	return holding({ ...draft, returned, seen }, all.text, all.parts);
 }
 
-/** What is said of all that stands there. A caution that is there stays: it is still true. */
-export const saying = ({ text, about, seen }: Draft, said: SaidOfWords) =>
-	about?.said.caution
-		? { text, about, seen }
-		: holding(text, { said, from: 0, to: text.length }, seen);
+/** All of a text is what this is said of. */
+export const wholly = (text: string, said: SaidOfWords): Part[] =>
+	text ? [{ said, from: 0, to: text.length, of: text.length }] : [];
 
-/** The message has gone. What was said of words that are not in it is kept, for they may be pasted yet. */
-export const gone = ({ about, seen }: Draft): Draft => ({
-	text: "",
-	about: null,
-	seen: about ? new Map() : seen,
-});
+export const draftOf = (text = "", said?: SaidOfWords): Draft =>
+	text
+		? putBefore(NOTHING, { text, parts: said && wholly(text, said) })
+		: NOTHING;
+
+/** What is said of all that stands there. A caution that is there stays, and so does the part that it is about. */
+export const saying = (draft: Draft, said: SaidOfWords) =>
+	putBefore(
+		{ ...draft, text: "", parts: [] },
+		{
+			text: draft.text,
+			parts: [
+				...draft.parts.filter((part) => part.said.caution),
+				...wholly(draft.text, said),
+			],
+		},
+	);
+
+/** Where the two texts part, from their beginnings and from the end of the old one. */
+function changed(was: string, text: string, edit?: Edit) {
+	const least = Math.min(was.length, text.length);
+	let from = 0;
+	let end = 0;
+	// Where the caret is, what came in ends. From the texts alone it is not to be told which "Then " of two has gone.
+	const after = edit && edit.by !== "undo" ? text.slice(edit.to) : undefined;
+	const isTold =
+		after !== undefined && after.length <= least && was.endsWith(after);
+	if (isTold) end = after.length;
+	const most = Math.min(
+		least - end,
+		isTold && edit ? edit.from : Number.POSITIVE_INFINITY,
+	);
+	while (from < most && was[from] === text[from]) from++;
+	if (!isTold)
+		while (
+			end < least - from &&
+			was[was.length - 1 - end] === text[text.length - 1 - end]
+		)
+			end++;
+	return {
+		from,
+		to: was.length - end,
+		came: text.slice(from, text.length - end),
+	};
+}
+
+/** The draft after the person changed it. */
+export function edited(draft: Draft, text: string, edit?: Edit): Draft {
+	if (edit?.by === "undo") {
+		const then = draft.seen.get(text);
+		if (then) return holding(draft, text, then);
+	}
+	const { from, to, came } = changed(draft.text, text, edit);
+	const by = text.length - draft.text.length;
+	const left = draft.parts.flatMap((part) => {
+		const before = Math.max(0, Math.min(part.to, from) - part.from);
+		const after = Math.max(0, part.to - Math.max(part.from, to));
+		if (before + after < Math.min(FEW, part.of / 2)) return [];
+		return [
+			{
+				...part,
+				from: before > 0 ? part.from : Math.max(part.from, to) + by,
+				to: after > 0 ? part.to + by : Math.min(part.to, from),
+			},
+		];
+	});
+	if (edit?.by !== "paste") return holding(draft, text, left);
+	// The box may have held just this, changed since it came back.
+	const then = moved(draft.seen.get(came), from);
+	const back = then.length > 0 ? then : found(draft, came, from);
+	return holding(draft, text, [...left, ...back]);
+}
+
+/** What had come back in a text that is pasted: all of it, or most of it. */
+const found = ({ returned }: Draft, came: string, at: number) =>
+	returned.flatMap(({ said, words }): Part[] => {
+		const whole = came.indexOf(words);
+		if (whole >= 0)
+			return [
+				{
+					said,
+					from: at + whole,
+					to: at + whole + words.length,
+					of: words.length,
+				},
+			];
+		const some = came.trim();
+		if (some.length * 2 < words.length || !words.includes(some)) return [];
+		const from = at + came.indexOf(some);
+		return [{ said, from, to: from + some.length, of: words.length }];
+	});
+
+/** The message as it goes: without the room round it, and with the cautions that go along. */
+export function taken({ text, parts }: Draft): Required<Told> {
+	const words = text.trim();
+	const from = text.indexOf(words);
+	return {
+		text: words,
+		parts: parts
+			.filter(({ said }) => said.caution)
+			.map((part) => ({
+				...part,
+				from: Math.max(0, part.from - from),
+				to: Math.min(words.length, part.to - from),
+			}))
+			.filter((part) => part.from < part.to),
+	};
+}
+
+/** The message has gone. What came back and was not in it can still be pasted, with what is known of it. */
+export function gone({ text, returned, seen }: Draft): Draft {
+	const left = returned.filter(({ words }) => !text.includes(words));
+	return left.length > 0
+		? { text: "", parts: [], returned: left, seen }
+		: NOTHING;
+}
+
+/** What there is to say at the box, each once, with the words that it is about. "Not sent" is said where there is no caution. */
+export function said({ text, parts }: Draft) {
+	const cautions = parts.filter((part) => part.said.caution);
+	const all = cautions.length > 0 ? cautions : parts.slice(0, 1);
+	const lines = new Map<string, SaidOfWords & { words: string }>();
+	for (const { said, from, to } of all)
+		lines.set(said.line, {
+			...said,
+			words: (lines.get(said.line)?.words ?? "") + text.slice(from, to),
+		});
+	return [...lines.values()];
+}

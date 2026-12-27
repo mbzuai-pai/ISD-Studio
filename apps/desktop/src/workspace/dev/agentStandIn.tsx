@@ -67,11 +67,16 @@ import {
 } from "../keys";
 import {
 	draftOf,
+	type Edit,
 	edited,
 	gone,
+	joined,
+	type Part as KnownPart,
 	putBefore,
-	type SaidOfWords,
+	said,
 	saying,
+	taken,
+	wholly,
 } from "../returnedWords";
 import { MODAL } from "../Shell";
 import type { AgentStatus } from "../TitleRow";
@@ -159,7 +164,7 @@ type Words = {
 	text: string;
 	chips: Chip[];
 	/** What is known of them where they came back once already: it goes with them. */
-	said?: SaidOfWords;
+	parts?: readonly KnownPart[];
 };
 /** What a request is about: a command that the runtime asks for, or a change that Studio asks about before its own tool makes it. */
 type Ask = {
@@ -699,6 +704,7 @@ const fromRecord = (became?: Became): FromRecord | null => {
 		? {
 				words: {
 					...cameBack,
+					chips: [{ id: "stem-3", kind: "region", label: "RNA-001 Stem 3" }],
 					// One that nobody sees, where the words can go back to the box.
 					text:
 						became === "unchecked"
@@ -931,8 +937,10 @@ export function useAgentStandIn({
 	const startAgain = (state: AgentState, asks: Asks, limits: LimitsId) => {
 		setSession(start(state, asks, limits));
 		const had = turns.at(-1)?.limits;
-		if (state === "idle") setApprovals([]);
-		else if (had && strictness(limits) < strictness(had))
+		if (state === "idle") {
+			setApprovals([]);
+			refused.current.clear();
+		} else if (had && strictness(limits) < strictness(had))
 			setApprovals((before) =>
 				before.map((one) => ({ ...one, since: one.since ?? limits })),
 			);
@@ -1024,6 +1032,11 @@ export function useAgentStandIn({
 		return [{ id: id(), kind: "note", text: line }];
 	};
 	const begin = (words: Words) => {
+		setReadBack((before) =>
+			before && words.text.includes(before.words.text)
+				? { ...before, sentSince: true }
+				: before,
+		);
 		apply();
 		const { limits } = now.current.runs;
 		const ended = endApprovals(limits);
@@ -1284,19 +1297,23 @@ export function useAgentStandIn({
 			() => [],
 		);
 		// What was held was to be sent when the turn is done: it goes back to the message field, whole.
-		const said = heldMessage?.said ?? { line: notSent };
+		const known = { line: notSent };
+		const cautions = heldMessage?.parts ?? [];
 		if (heldMessage) {
-			writeOn({ ...heldMessage, said });
+			writeOn({
+				...heldMessage,
+				parts: [...cautions, ...wholly(heldMessage.text, known)],
+			});
 			setHeld(null);
 		}
 		// So does what came back or was written while the turn stopped: it stands there as a draft, and looks like any other.
 		else if (comesBack || (last?.stopping && draft.trim() !== ""))
-			setWriting((before) => saying(before, said));
+			setWriting((before) => saying(before, known));
 		apply();
 		tell(how === "stopped" ? "stopped" : "failed");
 		say(
 			heldMessage
-				? `${told}. ${said.line}`
+				? `${told}. ${cautions[0]?.said.line ?? notSent}`
 				: comesBack
 					? `${told}. Your reason comes back to the message box.`
 					: told,
@@ -1499,8 +1516,8 @@ export function useAgentStandIn({
 	};
 
 	/** The chips stop following once the person writes. */
-	const setDraft = (text: string) => {
-		setWriting((before) => edited(before, text));
+	const setDraft = (text: string, edit?: Edit) => {
+		setWriting((before) => edited(before, text, edit));
 		if (text !== "")
 			setChips((before) => before.map(({ following: _, ...chip }) => chip));
 	};
@@ -1597,23 +1614,20 @@ export function useAgentStandIn({
 		begin(words);
 	};
 	const send = () => {
-		const words = {
-			text: draft.trim(),
+		const words: Words = {
+			...taken(writing),
 			chips: chips.map((chip) => ({
 				...chip,
 				id: id(),
 				following: false,
 				pinned: false,
 			})),
-			said: writing.about?.said.caution ? writing.about.said : undefined,
 		};
 		setWriting(gone);
 		setChips([]);
 		setTakenOut(null);
 		setOffer({ why: "Still selected", chip: SELECTIONS[selected] });
 		if (busy) return hold(words);
-		if (readBack && words.text.includes(readBack.words.text))
-			setReadBack({ ...readBack, sentSince: true });
 		setSent((n) => n + 1);
 		begin(words);
 	};
@@ -1622,14 +1636,13 @@ export function useAgentStandIn({
 		setHeld((held) =>
 			held
 				? {
-						text: `${held.text}\n${words.text}`,
+						...joined(held, words),
 						chips: [
 							...held.chips,
 							...words.chips.filter(
 								(chip) => !held.chips.some((one) => same(one, chip)),
 							),
 						],
-						said: held.said ?? words.said,
 					}
 				: words,
 		);
@@ -1643,7 +1656,7 @@ export function useAgentStandIn({
 	const writeOn = (words: Words) => {
 		const following = chips.find((chip) => chip.following && !chip.pinned);
 		if (following) setOffer({ why: "Still selected", chip: following });
-		setWriting((before) => putBefore(before, words.text, words.said));
+		setWriting((before) => putBefore(before, words));
 		setChips((before) => [
 			...words.chips,
 			...before.filter(
@@ -1673,21 +1686,15 @@ export function useAgentStandIn({
 		// A second press, with the words there already, only leads there.
 		if (!readBack || draft.includes(readBack.words.text)) return;
 		const { words, mayHaveArrived } = readBack;
-		const hidden = hiddenIn(words.text);
 		writeOn({
 			...words,
-			said: {
-				line: [
-					mayHaveArrived && MAYBE_SENT,
-					UNCHECKED,
-					// The outline marks them, and a message box cannot.
-					hidden > 0 &&
-						`${hidden} ${hidden === 1 ? "character" : "characters"} in them cannot be seen here.`,
-				]
+			parts: wholly(words.text, {
+				line: [mayHaveArrived && MAYBE_SENT, UNCHECKED]
 					.filter(Boolean)
 					.join(" "),
 				caution: true,
-			},
+				unchecked: true,
+			}),
 		});
 	};
 	const ending = endingWith(chosen.limits ?? runs.limits);
@@ -1695,9 +1702,17 @@ export function useAgentStandIn({
 		chosen.limits !== undefined &&
 		strictness(chosen.limits) < strictness(runs.limits);
 	const lines: ComposerLine[] = [
-		...(writing.about
-			? [{ id: "came-back", text: writing.about.said.line }]
-			: []),
+		...said(writing).map(({ line, unchecked, words }) => {
+			// The outline marks them, and a message box cannot.
+			const hidden = unchecked ? hiddenIn(words, true) : 0;
+			return {
+				id: line,
+				text:
+					hidden > 0
+						? `${line} ${hidden} ${hidden === 1 ? "character" : "characters"} in them cannot be seen here.`
+						: line,
+			};
+		}),
 		...(chosen.limits || chosen.model
 			? [
 					{
@@ -1809,6 +1824,7 @@ export function useAgentStandIn({
 		putReadBack,
 		/** How many messages went out that a turn answers at once. */
 		sent,
+		toTheEnd: () => setSent((n) => n + 1),
 		select,
 		added: added > 0,
 		first: turns.length === 0,
@@ -1952,12 +1968,19 @@ const limitsMenu = (session: AgentStandInSession): MenuEntry[] => [
 	},
 ];
 
+/** Whether some of it is to be seen where the turns stand. */
+function inSight(row: HTMLElement) {
+	const turns = row.closest("[role=log]")?.getBoundingClientRect();
+	const { top, bottom } = row.getBoundingClientRect();
+	return !turns || (bottom > turns.top + 1 && top < turns.bottom - 1);
+}
+
 /** Focus on what the last act led to, once it is drawn: the next request's heading, or the line that records the answer. */
 function useGoOn(
 	session: AgentStandInSession,
 	panel: React.RefObject<HTMLElement | null>,
 ) {
-	const { goTo, requests, last } = session;
+	const { goTo, requests, last, toTheEnd } = session;
 	/** The record that Studio gave focus to. Whoever presses something on it is reading it, and it is theirs. */
 	const gave = useRef<Element | null>(null);
 	useEffect(() => {
@@ -1977,6 +2000,8 @@ function useGoOn(
 			const to = all?.[all.length - 1];
 			to?.focus({ preventScroll: true });
 			gave.current = to ?? null;
+			// Whoever read further up when they answered goes to what became of it, as after a message that they send.
+			if (spot === "answer" && to && !inSight(to)) toTheEnd();
 		};
 		const at = document.activeElement;
 		const log = panel.current?.querySelector("[role=log]");
@@ -2400,15 +2425,12 @@ export function AgentPanelStandIn({
 									mayHaveArrived={session.readBack.mayHaveArrived}
 									record={session.readBack.record}
 									sentSince={session.readBack.sentSince}
-									onPutBack={
-										turn === last
-											? () => {
-													session.putReadBack();
-													field.current?.focus();
-												}
-											: undefined
-									}
+									onPutBack={() => {
+										session.putReadBack();
+										field.current?.focus();
+									}}
 									words={session.readBack.words.text}
+									attached={session.readBack.words.chips.map(nameOf)}
 								/>
 							)}
 						</div>

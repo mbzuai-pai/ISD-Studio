@@ -213,6 +213,20 @@ test.describe("the limits and the model", () => {
 		);
 	});
 
+	test("No limits and back ends what was allowed for the session", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await answer(page, "Allow for this session");
+		await expect(slot(page, "request-card")).toContainText("embed");
+		await pageMenu(page, "menuitemcheckbox", "No limits");
+		await pageMenu(page, "menuitemcheckbox", "No limits");
+		await openPermissions(page);
+		await expect(
+			popover(page).getByRole("button", { name: /^Revoke/ }),
+		).toHaveCount(0);
+	});
+
 	test("No limits can be left, and the title row says so no more", async ({
 		page,
 	}) => {
@@ -2069,6 +2083,137 @@ test.describe("what Studio does not know, it says", () => {
 			await expect(lines(page)).toHaveCount(0);
 		});
 
+	/** What is selected in the message box, from the first of these words to the end of the last. */
+	const select = (page: Page, text: string) =>
+		messageField(page).evaluate((el, text) => {
+			const field = el as HTMLTextAreaElement;
+			const from = field.value.indexOf(text);
+			field.focus();
+			field.setSelectionRange(from, from + text.length);
+			return from;
+		}, text);
+
+	/** The caret behind all that is written: no key does that everywhere. */
+	const toTheirEnd = (page: Page) =>
+		messageField(page).evaluate((el) => {
+			const field = el as HTMLTextAreaElement;
+			field.focus();
+			field.setSelectionRange(field.value.length, field.value.length);
+		});
+
+	test("returned words that are moved to another place in the box still have what is known of them", async ({
+		page,
+	}) => {
+		await openShell(page, { ...FINISHED, became: "unchecked-maybe-sent" });
+		await messageField(page).fill("What I was writing");
+		await putBack(page).click();
+		expect(await select(page, `${words}\n`)).toBe(0);
+		await page.keyboard.press(`${MOD}+x`);
+		await expect(messageField(page)).toHaveValue("What I was writing");
+		await expect(lines(page)).toHaveCount(0);
+		await toTheirEnd(page);
+		await page.keyboard.press("Shift+Enter");
+		await page.keyboard.press(`${MOD}+v`);
+		await expect(messageField(page)).toHaveValue(
+			`What I was writing\n${words}\n`,
+		);
+		await expect(lines(page)).toHaveText(
+			/^The agent may have this message already.* Read them before you send them\.$/,
+		);
+	});
+
+	test("a line of the person's own that begins as the returned words do is not said to be known to the agent", async ({
+		page,
+	}) => {
+		await openShell(page, { ...FINISHED, became: "maybe-sent" });
+		await toTheirEnd(page);
+		await page.keyboard.press("Shift+Enter");
+		await page.keyboard.type("Then plot the stems");
+		await expect(lines(page)).toHaveCount(1);
+		expect(await select(page, `${words}\n`)).toBe(0);
+		await page.keyboard.press("Backspace");
+		await expect(messageField(page)).toHaveValue("Then plot the stems");
+		await expect(lines(page)).toHaveCount(0);
+	});
+
+	test("of two messages that come back together, each keeps what is known of it", async ({
+		page,
+	}) => {
+		const own = "Label the stems";
+		await openShell(page, { ...FAILED, became: "maybe-sent" });
+		await button(page, "Retry").click();
+		await messageField(page).press(`${MOD}+a`);
+		await page.keyboard.press(`${MOD}+x`);
+		await messageField(page).fill(own);
+		await messageField(page).press("Enter");
+		await messageField(page).press(`${MOD}+v`);
+		await button(page, "Stop").click();
+		await expect(messageField(page)).toHaveValue(`${own}\n${words}`);
+		await expect(lines(page)).toHaveText(
+			/^The agent may have this message already/,
+		);
+		await select(page, `\n${words}`);
+		await page.keyboard.press("Backspace");
+		await expect(messageField(page)).toHaveValue(own);
+		await expect(lines(page)).toHaveText("Not sent: the turn was stopped");
+	});
+
+	test("words that come in at once, as from dictation, are the person's own", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "working" });
+		await messageField(page).fill("Continue");
+		await messageField(page).press("Enter");
+		await button(page, "Stop").click();
+		await expect(messageField(page)).toHaveValue("Continue");
+		await expect(lines(page)).toHaveText("Not sent: the turn was stopped");
+		await messageField(page).press(`${MOD}+a`);
+		await page.keyboard.press("Backspace");
+		await page.keyboard.insertText("Continue");
+		await expect(messageField(page)).toHaveValue("Continue");
+		await expect(lines(page)).toHaveCount(0);
+		await page.keyboard.insertText(" with the loops");
+		await expect(lines(page)).toHaveCount(0);
+	});
+
+	test("the count of what cannot be seen goes with what cannot be seen", async ({
+		page,
+	}) => {
+		await openShell(page, { ...FAILED, became: "unchecked" });
+		await putBack(page).click();
+		await expect(lines(page)).toContainText("1 character in them cannot be");
+		await select(page, "\u200b");
+		await page.keyboard.press("Backspace");
+		await expect(messageField(page)).toHaveValue(words);
+		await expect(lines(page)).toHaveText(
+			"Studio cannot tell whether these are exactly the words you wrote. Read them before you send them.",
+		);
+		// What the person writes beside them is not counted, and a space that does not break is none that is hidden.
+		await toTheirEnd(page);
+		await page.keyboard.insertText("\u200b\u00a0");
+		await expect(lines(page)).not.toContainText("cannot be seen");
+	});
+
+	test("returned words that go out as a held message are sent, and the outline says so", async ({
+		page,
+	}) => {
+		await openShell(page, { ...FINISHED, became: "unchecked-maybe-sent" });
+		await messageField(page).fill("How many stems are there?");
+		await messageField(page).press("Enter");
+		// Another message is no reason to lose the way back to them.
+		await putBack(page).click();
+		await expect(lines(page)).toHaveCount(1);
+		await messageField(page).press("Enter");
+		await expect(slot(page, "person-message").last()).toContainText("Held");
+		await expect(back(page)).not.toContainText("since");
+		await answer(page, "Allow once");
+		await expect(slot(page, "request-card")).toContainText("embed");
+		await answer(page, "Allow once");
+		await expect(back(page)).toContainText("You have sent these words since.", {
+			timeout: 15_000,
+		});
+	});
+
 	for (const maybe of [false, true]) {
 		const heading = maybe
 			? "This message may have reached the agent"
@@ -2089,6 +2234,9 @@ test.describe("what Studio does not know, it says", () => {
 				`${sent}Something other than Studio changed the file that this session is kept in. What you see here may not be what happened, and these may not be your words. To send them, write them again yourself.`,
 			);
 			await expect(back(page)).toContainText(words);
+			await expect(slot(page, "record-attached")).toHaveText(
+				"With it: RNA-001 Stem 3",
+			);
 			await expect(back(page).getByRole("button")).toHaveCount(0);
 			await expect(back(page)).not.toContainText("Read them");
 			await expect(messageField(page)).toHaveValue("");
@@ -2155,6 +2303,33 @@ test.describe("what Studio does not know, it says", () => {
 });
 
 test.describe("the record of an answer", () => {
+	for (const size of [WIDE, { width: 900, height: 480 }])
+		for (const how of ["Allow once", "Deny and stop"])
+			test(`whoever read further up when they chose ${how} goes to what became of it, ${size.height} px high`, async ({
+				page,
+			}) => {
+				await openShell(page, size);
+				const log = region(page, "agent").getByRole("log");
+				const up = async () => {
+					if (!(await log.isVisible())) return;
+					await log.hover();
+					await page.mouse.wheel(0, -900);
+					await expect.poll(() => log.evaluate((el) => el.scrollTop)).toBe(0);
+				};
+				await up();
+				await answer(page, how);
+				if (how === "Allow once") {
+					await expect(slot(page, "request-card")).toContainText("embed");
+					await up();
+					await answer(page, how);
+				}
+				await expect(slot(page, "request-card")).toHaveCount(0);
+				await settle(page);
+				await expect(
+					region(page, "agent").getByRole("log").locator(":focus"),
+				).toBeInViewport({ ratio: 1 });
+			});
+
 	test("two denials of the same command are told apart without opening them", async ({
 		page,
 	}) => {

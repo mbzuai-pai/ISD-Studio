@@ -12,6 +12,7 @@ import {
 	TriangleAlert,
 } from "lucide-react";
 import {
+	type ChangeEvent,
 	createContext,
 	type KeyboardEvent,
 	type MouseEvent,
@@ -209,9 +210,17 @@ function StopButton({
 	);
 }
 
+/** What the person did to the text, for whoever has to know which part of it is still what it was. */
+export type MessageEdit = {
+	by: "typing" | "undo" | "paste";
+	/** Where what was selected before it began, and where the caret is after it. */
+	from: number;
+	to: number;
+};
 export type MessageFieldProps = {
 	value: string;
-	onChange: (value: string) => void;
+	/** Without an edit it is not to be told from the browser: a word that its spelling check put right. */
+	onChange: (value: string, edit?: MessageEdit) => void;
 	/** The field's name for assistive technology: "Message to Agent 1". */
 	label: string;
 	/** What the field says while it is empty: "Ask about your data… (@ to refer)", "Sent when the agent is done". */
@@ -233,12 +242,45 @@ export function MessageField({
 	placeholder,
 	ref,
 }: MessageFieldProps) {
+	const frame = useRef<HTMLDivElement>(null);
+	const from = useRef<number | null>(null);
+	useEffect(() => {
+		// React's own event of this name does not come for what is deleted.
+		const before = ({ target }: Event) => {
+			if (target instanceof HTMLTextAreaElement)
+				from.current = target.selectionStart;
+		};
+		const el = frame.current;
+		el?.addEventListener("beforeinput", before);
+		return () => el?.removeEventListener("beforeinput", before);
+	}, []);
+	const editOf = (event: ChangeEvent<HTMLTextAreaElement>) => {
+		const { inputType } = event.nativeEvent as InputEvent;
+		const to = event.target.selectionEnd;
+		const began = from.current;
+		from.current = null;
+		if (!inputType || inputType === "insertReplacementText") return undefined;
+		const by = /^history/.test(inputType)
+			? "undo"
+			: /^insertFrom/.test(inputType)
+				? "paste"
+				: "typing";
+		// What is dropped comes where the pointer is, and not at the selection.
+		return {
+			by,
+			from: inputType === "insertFromDrop" ? to : (began ?? to),
+			to,
+		} as const;
+	};
 	const text =
 		"col-start-1 row-start-1 min-w-0 whitespace-pre-wrap break-words px-4 pt-3 pb-1 text-base/[21px] low:px-2.5 low:py-1.5";
 	const lines =
 		"max-h-[calc(var(--field-lines,8)*21px+16px)] low:max-h-[calc(min(3,var(--field-lines,3))*21px+12px)]";
 	return (
-		<div className={cn("grid min-h-[58px] overflow-hidden low:min-h-8", lines)}>
+		<div
+			ref={frame}
+			className={cn("grid min-h-[58px] overflow-hidden low:min-h-8", lines)}
+		>
 			<div aria-hidden className={cn(text, lines, "invisible overflow-hidden")}>
 				{/* The last line has its height before anything is written on it. */}
 				{`${value}​`}
@@ -249,7 +291,7 @@ export function MessageField({
 				data-slot="message-field"
 				rows={1}
 				value={value}
-				onChange={(event) => onChange(event.target.value)}
+				onChange={(event) => onChange(event.target.value, editOf(event))}
 				aria-label={label}
 				aria-describedby={useContext(SaidOfIt)}
 				placeholder={placeholder}

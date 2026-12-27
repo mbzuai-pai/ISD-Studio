@@ -514,6 +514,7 @@ function Turns() {
 				<AtPanelWidth>
 					<MessageFromRecord
 						record="altered"
+						attached={["RNA-001 Stem 3"]}
 						words={"Colour the map by the \u202eclosing pair\u202c."}
 					/>
 					<MessageFromRecord
@@ -589,6 +590,7 @@ function Turns() {
 					<AnswerRecord
 						said="You denied this · 07:14"
 						asked={install}
+						doubt="It is not known whether the agent got this answer: Studio's service stopped."
 						note="This also took back your approval for the session."
 					/>
 					<AnswerRecord

@@ -51,9 +51,8 @@ export function turnLines({
 			(became === "done" || became === "failed" || became === "stopped"),
 	).length;
 	const open = acts.filter(({ became }) => became === "unknown");
-	const maybeFree = open.some(
-		({ what, unlimited }) => what === "command" && unlimited,
-	);
+	const maybe = open.filter(({ what }) => what === "command");
+	const maybeFree = maybe.filter(({ unlimited }) => unlimited).length;
 	const without = `without ${noLimits ? "limits" : "this session's limits"}`;
 	const words = {
 		stopped: "stopped",
@@ -109,16 +108,20 @@ export function turnLines({
 					},
 				]
 			: []),
-		...(maybeFree
+		...(maybeFree > 0
 			? [
 					{
 						id: "maybe",
 						text: (
 							// In the ink of what matters: nothing else of the turn is as open as this.
 							<span className="text-chalk">
-								What may have run had{" "}
+								{maybeFree < maybe.length
+									? `${maybeFree} of the ${maybe.length} commands that`
+									: "What"}{" "}
+								may have run had{" "}
 								{noLimits ? "no limits" : "none of this session's limits"}.
-								Studio cannot tell what it did.
+								Studio cannot tell what{" "}
+								{maybeFree > 1 && maybeFree < maybe.length ? "they" : "it"} did.
 							</span>
 						),
 					},

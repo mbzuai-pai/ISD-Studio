@@ -3,6 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { renderToStaticMarkup } from "react-dom/server";
 import { turnLines } from "../src/design-system/components/turnLines";
 import {
 	DEV,
@@ -874,6 +875,21 @@ test("the summary says no more than is known of an answer that may not have arri
 	expect(
 		of([{ what: "command", became: "unknown", unlimited: true }]).limits,
 	).toBe(true);
+	// Of two it says which of them it is about.
+	const two = turnLines({
+		acts: [
+			{ what: "command", became: "unknown", unlimited: true },
+			{ what: "command", became: "unknown" },
+		],
+		changed: [],
+		read: [],
+		to: "OpenAI",
+		worked: 24,
+		waited: 0,
+	}).find(({ id }) => id === "maybe");
+	expect(renderToStaticMarkup(two?.text)).toContain(
+		"1 of the 2 commands that may have run had none of this session",
+	);
 	expect(of([{ what: "command", became: "denied" }]).changed).toBe(
 		"This turn changed nothing",
 	);

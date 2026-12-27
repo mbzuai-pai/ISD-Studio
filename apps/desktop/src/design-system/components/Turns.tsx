@@ -109,6 +109,8 @@ export type MessageFromRecordProps = {
 	sentSince?: boolean;
 	/** The words, as the record has them. Whoever changed it may have written them: what cannot be seen in them is marked. */
 	words: string;
+	/** What went with it, by name, from the same record: "RNA-001 Stem 3". */
+	attached?: readonly string[];
 };
 
 /**
@@ -121,9 +123,10 @@ export function MessageFromRecord({
 	onPutBack,
 	sentSince = false,
 	words,
+	attached = [],
 }: MessageFromRecordProps) {
 	const id = useId();
-	const putBack = record === "unchecked" ? onPutBack : undefined;
+	const putBack = record === "unchecked" && !sentSince ? onPutBack : undefined;
 	return (
 		<article
 			aria-labelledby={id}
@@ -152,6 +155,11 @@ export function MessageFromRecord({
 			</p>
 			<div className="whitespace-pre-wrap break-words rounded-lg border border-outline border-dashed px-3 py-2 text-base/[1.6]">
 				<AgentText prose>{words}</AgentText>
+				{attached.length > 0 && (
+					<p data-slot="record-attached" className="mt-1 text-sm text-quiet">
+						With it: <AgentText prose>{attached.join(", ")}</AgentText>
+					</p>
+				)}
 			</div>
 			{putBack && (
 				<button
