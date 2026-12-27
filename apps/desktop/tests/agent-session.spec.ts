@@ -792,19 +792,25 @@ test.describe("the button of the limits", () => {
 		]);
 	});
 
-	test("the button of the limits keeps the sign of its menu at the width the panel opens with, and the model gets its own back when Stop has gone", async ({
+	test("the button of the limits keeps the sign of its menu where the model's gives way, and that one is back when Stop has gone", async ({
 		page,
 	}) => {
 		const signs = (name: string | RegExp) =>
 			button(page, name).locator("svg.lucide-chevron-down");
 		await page.clock.install();
-		await openShell(page, { ...WIDE, requests: "address" });
+		// Wide enough for both signs in every system's letters: at the width that the panel opens with, 3 px decide.
+		await openShell(page, {
+			...WIDE,
+			requests: "address",
+			stored: { [layoutKey("alpha")]: { version: 1, agentWidth: 460 } },
+		});
 		await answer(page, "Allow for this session");
 		await expect(button(page, "Stop")).toBeVisible();
 		// The turn goes no further, however long the rest takes.
 		await hold(page);
+		await expect(signs(/^Model:/)).toBeVisible();
 		await expect(signs(/^Limits:/)).toBeVisible();
-		// How much room is left depends on the font: it is taken away, until there is too little for both signs.
+		// Room is taken away, a little at a time, until there is too little for both signs.
 		await expect(async () => {
 			await signs(/^Model:/).evaluate((sign) => {
 				if (sign.getClientRects().length === 0) return;
@@ -817,7 +823,7 @@ test.describe("the button of the limits", () => {
 				row.style.maxWidth = `${row.offsetWidth - Math.max(4, room)}px`;
 			});
 			await expect(signs(/^Model:/)).toBeHidden({ timeout: 100 });
-		}).toPass();
+		}).toPass({ intervals: [20] });
 		await expect(button(page, "Stop")).toBeVisible();
 		await expect(signs(/^Limits:/)).toBeVisible();
 		await page.clock.runFor(10_000);
