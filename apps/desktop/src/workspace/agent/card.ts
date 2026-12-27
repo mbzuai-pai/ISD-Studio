@@ -28,19 +28,19 @@ type Words = Pick<
 	| "changes"
 	| "facts"
 	| "agentSigns"
-	| "onceLabel"
+	| "prose"
+	| "labels"
 	| "onceDoes"
-	| "sessionLabel"
 	| "without"
 > & {
 	/** Under the answers at rest, where the session is no answer. */
 	rest?: RequestCardProps["scope"];
 	/** What an approval for the session covers, and whether that is each time without limits. */
-	covers?: { what: string; free?: boolean };
+	covers?: Parameters<typeof forThisSession>[0];
 };
 export type Asked = Pick<
 	Request,
-	"command" | "about" | "own" | "under" | "says"
+	"command" | "about" | "own" | "under" | "says" | "answers"
 >;
 export type Asker = {
 	/** "Agent 1", and what runs it: "Codex". */
@@ -84,7 +84,7 @@ export function wordsOf(request: Asked, by: Asker): Words {
 						value: "all of this, for every command until this turn ends.",
 					},
 				],
-				onceLabel: "Allow for this turn",
+				labels: { once: "Allow for this turn" },
 				onceDoes:
 					"Every command can do all of this without asking, until this turn ends.",
 				without: { session: "For longer, change the session's limits" },
@@ -105,8 +105,8 @@ export function wordsOf(request: Asked, by: Asker): Words {
 					},
 				],
 				onceDoes: `Uses this tool once${input ? ", with this input" : ""}.`,
-				sessionLabel: "Allow this tool for the session",
-				covers: { what: "this tool, with any input" },
+				labels: { session: "Allow this tool for the session" },
+				covers: { of: "the", what: "this tool, with any input" },
 			};
 		}
 		case "question":
@@ -114,23 +114,37 @@ export function wordsOf(request: Asked, by: Asker): Words {
 				title: `${asks} a question`,
 				subject: about.asks.join("\n\n") || request.says,
 				subjectName: "Question",
-				facts: [],
-				without: {
-					once: "Studio cannot answer it here yet",
-					session: "",
-					deny: "It cannot be skipped",
-				},
-				rest: [
-					"To answer it, stop the turn and write your answer in a message.",
+				prose: true,
+				facts: [
+					{
+						name: "Needs",
+						value:
+							"an answer in words, and Studio cannot give one from here yet.",
+					},
 				],
+				// A yes answers nothing, and the runtime would take it for an answer.
+				without: { once: null, session: null, deny: null },
+				labels: request.answers?.includes("deny")
+					? undefined
+					: { stop: "Stop the turn" },
+				rest: ["Stop the turn, then write your answer in a message."],
 			};
 		case "workspace":
 			return {
-				title: `Studio asks before ${by.name} ${about.before}`,
+				title: `Studio asks before ${by.name} ${about.before ?? "changes something of yours"}`,
 				subject: command,
 				subjectName: "Change",
 				agentSigns: signs,
-				facts: about.facts,
+				facts:
+					about.facts.length > 0
+						? about.facts
+						: [
+								{
+									name: "Needs",
+									value:
+										"your answer: Studio's own tools ask before they replace or remove your work, under any limits.",
+								},
+							],
 				without: { session: "Not offered for replacing a version" },
 				rest: FOR_THIS_CHANGE,
 			};
@@ -170,7 +184,9 @@ function commandWords(
 			: [
 					{
 						name: "Runs in",
-						value: short(about.folder) || "the project folder",
+						value: short(about.folder)
+							? `${short(about.folder)}, in the project folder`
+							: "the project folder",
 						full: about.folder,
 					},
 				]
@@ -259,7 +275,7 @@ function commandWords(
 				facts: [
 					{
 						name: "Needs",
-						value: `the network, for this address. ${limitsOf(under).label} keeps it off.`,
+						value: `the network, for this address. ${under === "full" ? "Your own Codex settings may keep it off" : `The limits of ${quoted(under)} keep it off`}.`,
 					},
 					{
 						name: "For",
@@ -269,8 +285,9 @@ function commandWords(
 					},
 				],
 				onceDoes: "Lets it reach this address, this one time.",
-				sessionLabel: "Allow this address for the session",
+				labels: { session: "Allow this address for the session" },
 				covers: {
+					of: "the",
 					what: about.command
 						? "this address, from exactly this command"
 						: "this address, from any command",
@@ -295,7 +312,7 @@ function commandWords(
 
 /** The whole of a request's card but what is done with its answer. */
 export function cardOf(
-	{ answers, ...request }: Asked & Pick<Request, "answers">,
+	request: Asked,
 	by: Asker & {
 		/** The limits that are chosen for the next turn, where they end what is allowed until then. */
 		tighter: string;
@@ -303,9 +320,13 @@ export function cardOf(
 ) {
 	const { rest, covers, without = {}, ...words } = wordsOf(request, by);
 	const signs = signsOfRequest(words);
-	const takes = answers ?? (["once", "session", "deny", "stop"] as const);
+	const takes =
+		request.answers ?? (["once", "session", "deny", "stop"] as const);
+	/** Beside what the runtime takes: a yes that answers nothing is no answer, and no approval is kept of what has a sign in it. */
 	const offered = (answer: RequestAnswer) =>
-		takes.includes(answer) && !(answer === "session" && !covers);
+		takes.includes(answer) &&
+		!(answer === "once" && without.once !== undefined) &&
+		!(answer === "session" && (!covers || signs.any));
 	const no = {
 		once: "Not offered for this request",
 		session: signs.any
@@ -393,7 +414,9 @@ function filesOf(
 		onceDoes: wide
 			? `Makes ${changes.length === 1 ? "this change" : "these changes"}. The agent may then write in ${wide} without asking.`
 			: `Makes ${changes.length === 1 ? "this change" : `these ${changes.length} changes`} and no other.`,
-		sessionLabel: `Allow ${changes.length === 1 ? "this file" : "these files"} for the session`,
+		labels: {
+			session: `Allow ${changes.length === 1 ? "this file" : "these files"} for the session`,
+		},
 		without: {
 			session: removes
 				? "Not offered for deleting a file"
@@ -402,6 +425,7 @@ function filesOf(
 					: "Not offered for this change",
 		},
 		covers: {
+			of: "the",
 			what: `any later change to ${changes.length === 1 ? these : `these ${these}`}`,
 		},
 		rest: FOR_THIS_CHANGE,

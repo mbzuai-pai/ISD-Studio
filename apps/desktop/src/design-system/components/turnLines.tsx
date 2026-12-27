@@ -7,7 +7,15 @@ export type TurnRecord = {
 	acts: readonly {
 		what: "command" | "change" | "request";
 		/** "unknown": the person allowed it, and nobody knows whether the agent got the answer, or whether Studio made the change. */
-		became: "done" | "failed" | "stopped" | "unknown" | "denied" | "cancelled";
+		became:
+			| "done"
+			| "failed"
+			| "stopped"
+			/** It went on when the turn had ended. */
+			| "left"
+			| "unknown"
+			| "denied"
+			| "cancelled";
 		/** The session's limits did not hold it, whichever answer let it run. */
 		unlimited?: boolean;
 	}[];
@@ -65,7 +73,7 @@ export function turnLines({
 		({ what, became, unlimited }) =>
 			what === "command" &&
 			unlimited &&
-			(became === "done" || became === "failed" || became === "stopped"),
+			["done", "failed", "stopped", "left"].includes(became),
 	).length;
 	const open = acts.filter(({ became }) => became === "unknown");
 	const maybe = open.filter(({ what }) => what === "command");
@@ -73,6 +81,7 @@ export function turnLines({
 	const without = `without ${noLimits ? "limits" : "this session's limits"}`;
 	const words = {
 		stopped: "stopped",
+		left: "left running",
 		unknown: {
 			command: "may have run",
 			change: "may have been made",
@@ -84,7 +93,7 @@ export function turnLines({
 	const counts = [
 		ran > 0 &&
 			`Ran ${several(ran, "command")}${failed > 0 ? `, ${failed} failed` : ""}`,
-		...(["stopped", "unknown", "denied", "cancelled"] as const).flatMap(
+		...(["stopped", "left", "unknown", "denied", "cancelled"] as const).flatMap(
 			(became) =>
 				(["command", "change", "request"] as const).map((what) => {
 					const n = count(what, became);
@@ -93,7 +102,7 @@ export function turnLines({
 					const said = words[became];
 					return (
 						n > 0 &&
-						`${more ? n : several(n, what)}${more && (became === "stopped" || became === "unknown") ? " more" : ""} ${typeof said === "string" ? said : said[what]}`
+						`${more ? n : several(n, what)}${more && became !== "denied" && became !== "cancelled" ? " more" : ""} ${typeof said === "string" ? said : said[what]}`
 					);
 				}),
 		),
@@ -127,7 +136,12 @@ export function turnLines({
 					{
 						id: "none",
 						text:
-							mayWrite || free + open.length + count("command", "stopped") > 0
+							mayWrite ||
+							free +
+								open.length +
+								count("command", "stopped") +
+								count("command", "left") >
+								0
 								? reportedOnly
 									? "No change to a file was reported"
 									: "No change seen in the project folder"

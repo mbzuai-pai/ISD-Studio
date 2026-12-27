@@ -261,6 +261,7 @@ The ISD token names stay as they are; they come from the shared ISD design token
 | Agent tone (new) | `--agent` | `#9aa9ff` | `#3d4bb8` |
 | Agent wash (new) | `--agent-wash` | `#23253a` | `#eef0fc` |
 | Danger wash (new) | `--danger-wash` | `#392926` | `#f7ebe7` |
+| Added line, removed line (new) | `--added`, `--removed` | `#28412f`, `#4c302a` | `#d7eddd`, `#f6ded6` |
 | Popover shadow (new) | `--shadow-pop` | `0 0 0 1px var(--edge), 0 12px 32px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3)` | `0 0 0 1px rgb(15 20 30 / 0.08), 0 12px 32px rgb(15 20 30 / 0.14), 0 2px 6px rgb(15 20 30 / 0.06)` |
 | Card shadow (new) | `--shadow-card` | `0 0 0 1px rgb(255 255 255 / 0.09), 0 6px 20px rgb(0 0 0 / 0.25)` | `0 0 0 1px rgb(15 20 30 / 0.09), 0 6px 20px rgb(15 20 30 / 0.06)` |
 | Scrim (new) | `--scrim` | `rgb(0 0 0 / 0.55)` | `rgb(15 20 30 / 0.32)` |

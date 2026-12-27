@@ -9,10 +9,8 @@ const whatOf = ({ about }: Pick<Request, "about">) => {
 		case undefined:
 			return "command";
 		case "command":
-			// What is typed into a command, or whether it may reach an address, is not whether one runs.
-			return about.how === "input" || about.how === "connection"
-				? "request"
-				: "command";
+			// Any other is about one that runs, or has run: it asks for something more.
+			return about.how === "start" ? "command" : "request";
 		case "files":
 		case "workspace":
 			return "change";
@@ -28,7 +26,7 @@ export function summaryOf(turn: Turn, to: string) {
 	);
 	const acts: TurnRecord["acts"][number][] = [
 		...rows.flatMap(({ ran, state }) =>
-			ran && (state === "done" || state === "failed" || state === "stopped")
+			ran && state !== "running" && state !== "waiting" && state !== "cancelled"
 				? [
 						{
 							what: "command",

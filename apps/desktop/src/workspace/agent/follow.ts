@@ -1,8 +1,9 @@
 // A session as its events tell it: one state, and one step for each event. Nothing here says how it looks.
 //
-// The service gives an event a number and sends every one after the number it is asked for. So the state after an event is the same
+// The service gives an event a number and sends every one after the number it is asked for. So the state after an event says the same
 // however the stream was cut: a number that was seen already changes nothing, and what arrives in pieces is replaced by the whole
-// when it ends. On `reset` the window starts again from `NOTHING`.
+// when it ends. Only the order of two things that came in pieces at once can be another one (`withItem`). On `reset` the window
+// starts again from `NOTHING`.
 import { isKnownEvent } from "@/agent-bridge/events";
 import type {
 	ApprovalAnsweredData,
@@ -93,9 +94,11 @@ export type FollowedRequest = {
 	at: string;
 	/** What the person or an earlier answer said to it: whoever asked may not have it yet. */
 	answered?: At<ApprovalAnsweredData>;
+	/** An answer that did not reach whoever asked, so that it waits again: whose that was. */
+	notGiven?: ApprovalAnsweredData["source"];
 	/** It is over. */
 	over?: At<ApprovalResolvedData>;
-	/** What was told of it beside: an approval that could not answer it, an answer that could not be recorded. */
+	/** What was told of it beside: an answer that could not be given, or not be recorded. */
 	notices: readonly NoticeData[];
 };
 
@@ -106,13 +109,15 @@ export type Followed = {
 	/** The number of the last event that counted: the stream goes on after it. */
 	seq: number;
 	state?: SessionStateData["state"];
+	/** When the session broke off or was closed, while it stays so: a turn that has no end by then gets none. */
+	overAt?: string;
 	turns: readonly FollowedTurn[];
 	/** What belongs to no turn. */
 	apart: readonly Item[];
 	requests: readonly FollowedRequest[];
 	/** Messages that wait for a turn to end. */
 	held: readonly At<InputHeldData>[];
-	/** Messages that came back, or may have. `turn` is the one that they waited for. */
+	/** Messages that came back, or may have. `turn` is the last one that there was then. */
 	returned: readonly (At<InputWithdrawnData> & { turn: string | null })[];
 	/** What was chosen and is in force. */
 	applied: Chosen;
@@ -157,7 +162,13 @@ function step(now: Followed, event: BridgeEvent): Followed {
 		withItems(now, event, change);
 	switch (event.kind) {
 		case "session.state":
-			return { ...now, state: event.data.state };
+			return {
+				...now,
+				state: event.data.state,
+				overAt: ["failed", "closed"].includes(event.data.state)
+					? (now.overAt ?? at)
+					: undefined,
+			};
 		case "session.configured":
 			return configured(now, event.data);
 		case "usage":
@@ -183,7 +194,14 @@ function step(now: Followed, event: BridgeEvent): Followed {
 			return {
 				...now,
 				held: now.held.filter((one) => !sameMessage(event.data)(one)),
-				returned: [...now.returned, { ...event.data, at, turn: event.turn_id }],
+				returned: [
+					...now.returned,
+					{
+						...event.data,
+						at,
+						turn: event.turn_id ?? now.turns.at(-1)?.id ?? null,
+					},
+				],
 			};
 		case "input.sent": {
 			const { data } = event;
@@ -353,6 +371,7 @@ function step(now: Followed, event: BridgeEvent): Followed {
 				...withRequest(now, event.data.approval_id, (request) => ({
 					...request,
 					answered: { ...event.data, at },
+					notGiven: undefined,
 				})),
 				approvalsAt: event.seq,
 			};
@@ -418,6 +437,13 @@ function noticed(now: Followed, event: BridgeEvent, data: NoticeData) {
 						}),
 					);
 		case "approval-not-given":
+			// The answer is taken back: it never left Studio, and the request waits as before.
+			return withRequest(now, data.approval_id ?? "", (request) => ({
+				...request,
+				answered: undefined,
+				notGiven: request.answered?.source,
+				notices: [...request.notices, data],
+			}));
 		case "approval-unrecorded":
 			return withRequest(now, data.approval_id ?? "", (request) => ({
 				...request,

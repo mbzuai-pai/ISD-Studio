@@ -200,8 +200,8 @@ export function AgentCommand({
 }) {
 	const all = children.replace(/\r\n/g, "\n").split("\n");
 	return all.map((line, at) => (
-		// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a command never change
 		<span
+			// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a command never change
 			key={at}
 			className={cn(HANGS, headed && at === 0 && "font-medium")}
 			style={hang(line)}

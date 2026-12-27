@@ -61,6 +61,8 @@ export type Row = ActivityRowProps & {
 };
 export type Part =
 	| { id: string; kind: "prose"; text: ReactNode }
+	/** What the person wrote while it ran, and it took. */
+	| { id: string; kind: "sent"; words: Words; at: string }
 	| {
 			id: string;
 			kind: "group";

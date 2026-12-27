@@ -258,9 +258,55 @@ test("a held message grows, goes, or comes back with why and what it waited for"
 	).toEqual(["message", "sent"]);
 });
 
+test("a message that comes back names the last turn, where nobody says which it waited for", () => {
+	const back = (turn: string | null) =>
+		all(
+			numbered(
+				["turn.started", { preset: "ask" }],
+				[
+					"input.withdrawn",
+					{ message_id: "m2", reason: "session-closed", text: "Next" },
+					{ turn },
+				],
+			),
+		).returned[0].turn;
+	expect([back(null), back("t0")]).toEqual(["t1", "t0"]);
+});
+
+test("nothing that comes late is added to a command that has ended", () => {
+	const [command] = items(
+		numbered(
+			["command.started", { command: "ls" }, { item: "c1" }],
+			["command.ended", { status: "completed", output: "a" }, { item: "c1" }],
+			["command.output", { text: "a" }, { item: "c1" }],
+			["notice", { code: "command-output", output: "x" }, { item: "c1" }],
+		),
+	);
+	expect(command).toMatchObject({ output: "a", typed: "" });
+});
+
+test("the session is over from when it broke off until it goes on", () => {
+	const events = numbered(
+		["session.state", { state: "running" }, { turn: null }],
+		["session.state", { state: "failed" }, { turn: null }],
+		["session.state", { state: "closed" }, { turn: null }],
+		["session.state", { state: "idle" }, { turn: null }],
+	);
+	expect(events.map((_, i) => all(events.slice(0, i + 1)).overAt)).toEqual([
+		undefined,
+		events[1].at,
+		events[1].at,
+		undefined,
+	]);
+});
+
 test("a request is waiting, then on its way, then over; and an approval for the session ends by its name", () => {
 	const events = numbered(
 		["approval.requested", asks("p1"), { item: "c1" }],
+		[
+			"approval.answered",
+			{ approval_id: "p1", option: "allow-once", source: "session-approval" },
+		],
 		["notice", { code: "approval-not-given", approval_id: "p1" }],
 		[
 			"approval.answered",
@@ -275,13 +321,24 @@ test("a request is waiting, then on its way, then over; and an approval for the 
 	const states = events.map(
 		(_, i) => all(events.slice(0, i + 1)).requests.map(stateOf)[0],
 	);
-	expect(states).toEqual(["waiting", "waiting", "sending", "ended", "ended"]);
+	expect(states).toEqual([
+		"waiting",
+		"sending",
+		"waiting",
+		"sending",
+		"ended",
+		"ended",
+	]);
+	// Whose answer it was that did not get there, until there is another.
+	expect(
+		[3, 4].map((n) => all(events.slice(0, n)).requests[0].notGiven),
+	).toEqual(["session-approval", undefined]);
 	const { requests, ended, approvalsAt } = all(events);
 	expect(requests[0].notices).toEqual([
 		expect.objectContaining({ code: "approval-not-given" }),
 	]);
 	expect(Object.keys(ended)).toEqual(["k1"]);
-	expect(approvalsAt).toBe(5);
+	expect(approvalsAt).toBe(6);
 });
 
 test("a choice holds from the next turn on, and then it is in force", () => {

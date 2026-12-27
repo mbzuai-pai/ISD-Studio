@@ -771,10 +771,10 @@ function Requests() {
 							},
 						]}
 						reason="I will compare the family with this record."
-						sessionLabel="Allow this tool for the session"
+						labels={{ session: "Allow this tool for the session" }}
 						scope={[
-							"“For this session”: get_record of ena-browser, with any input, until you close the session, quit Studio or revoke it.",
-							"“For this session”: this tool, with any input, until you close it, quit Studio or revoke it.",
+							"“For the session”: get_record of ena-browser, with any input, until you close the session, quit Studio or revoke it.",
+							"“For the session”: this tool, with any input, until you close it, quit Studio or revoke it.",
 						]}
 						onAnswer={(answer) => setSaid(answer)}
 					/>

@@ -123,6 +123,8 @@ export type RequestCardProps = {
 	subject?: string;
 	/** What the subject is, for assistive technology and in "Not allowed yet": "Command". */
 	subjectName?: string;
+	/** The subject is words to be read, as a question is, and no code. */
+	prose?: boolean;
 	/** The first line of the subject is the name of what the lines under it are for, as a tool's is over its input. */
 	headed?: boolean;
 	/** What it would change in files, in place of a command. */
@@ -144,8 +146,11 @@ export type RequestCardProps = {
 	reason?: string;
 	/** What the person said to the same command before: "You denied this at 22:58: no network today". */
 	earlier?: string;
-	/** What "Allow once" is called where it covers more than one time: "Allow for this turn". */
-	onceLabel?: string;
+	/**
+	 * What an answer is called where its usual name would say too little: "Allow for this turn" for what holds longer than once, and
+	 * "Allow this tool for the session" for what covers more than the card shows, as each use of a tool has an input of its own.
+	 */
+	labels?: Partial<Record<RequestAnswer, string>>;
 	/**
 	 * What "Allow once" does where it lifts a limit: "Runs this once without limits: it can change any file and use the network." It
 	 * stands under the answers while that one has the pointer or focus, and what the request needs may have scrolled out of sight.
@@ -153,13 +158,8 @@ export type RequestCardProps = {
 	onceDoes?: string;
 	/** What "Allow for this session" covers, and until when; and shorter forms of the same, for a panel in which it has over two rows. */
 	scope?: readonly [string, ...string[]];
-	/**
-	 * What "Allow for this session" is called where it covers more than what the card shows: "Allow this tool for the session",
-	 * whose every use has an input of its own.
-	 */
-	sessionLabel?: string;
-	/** An answer that this request does not take, with the line that stands in its place. */
-	without?: Partial<Record<RequestAnswer, string>>;
+	/** An answer that this request does not take, with the line that stands in its place, or with nothing there. */
+	without?: Partial<Record<RequestAnswer, string | null>>;
 	/** `why` is the reason for a denial, if the person gave one. */
 	onAnswer: (answer: RequestAnswer, why?: string) => void;
 	/**
@@ -243,6 +243,7 @@ function Card({
 	after,
 	place,
 	subject,
+	prose,
 	headed,
 	subjectName = subject === undefined ? "Change" : "Command",
 	changes,
@@ -250,10 +251,9 @@ function Card({
 	agentSigns,
 	reason,
 	earlier,
-	onceLabel,
+	labels = {},
 	onceDoes,
 	scope,
-	sessionLabel,
 	without = {},
 	onAnswer,
 	onReason,
@@ -580,7 +580,14 @@ function Card({
 							ref={command}
 							beside={inRow && further}
 						>
-							<AgentCommand headed={headed}>{subject}</AgentCommand>
+							{prose ? (
+								// In rows of the same height: the lines of the block are counted.
+								<span className="block font-sans text-sm/[18px]">
+									<AgentText prose>{subject}</AgentText>
+								</span>
+							) : (
+								<AgentCommand headed={headed}>{subject}</AgentCommand>
+							)}
 						</CommandText>
 					)}
 					{changes && (
@@ -730,14 +737,16 @@ function Card({
 						className="grid grid-cols-2 gap-x-2 gap-y-3.5 low:gap-y-2.5 in-data-tiny:gap-y-2"
 					>
 						{ANSWERS.map(({ answer: what, label }) => {
-							if (without[what])
+							const no = without[what];
+							if (no === null) return null;
+							if (no)
 								return (
 									<p
 										key={what}
 										id={`${id}-no-${what}`}
 										className="flex items-center px-1 text-xs text-quiet"
 									>
-										{without[what]}
+										{no}
 									</p>
 								);
 							return (
@@ -755,9 +764,7 @@ function Card({
 									onBlur={() => goes("focus", null)}
 									{...press}
 								>
-									{(what === "once" && onceLabel) ||
-										(what === "session" && sessionLabel) ||
-										label}
+									{labels[what] ?? label}
 								</button>
 							);
 						})}
@@ -1064,37 +1071,67 @@ function Fact({
 	);
 }
 
-/** Changes to files: the path of each, and then line by line what goes and what comes. The sign says it, never the tone alone. */
+/** The width of the block, past its own padding: the ground of a line goes from edge to edge. */
+const FULL_WIDTH = "-mx-3 pr-3 pl-[calc(var(--in)+12px)]";
+
+/**
+ * Changes to files: the path of each with how many lines come and go, and then those line by line. What comes and what goes has a
+ * ground of its own, and the sign before it says the same: the ground is never all there is.
+ */
 export function Differences({ changes }: { changes: readonly FileChange[] }) {
-	return changes.map(({ path, did, difference }, nth) => (
-		<Fragment
-			// biome-ignore lint/suspicious/noArrayIndexKey: what a request would change never changes
-			key={nth}
-		>
-			{/* A whole line, for the lines of the block are counted. */}
-			{changes[nth - 1]?.difference !== undefined && (
-				<span className="block h-[1lh]" />
-			)}
-			<span className="block font-medium">
-				<AgentText>{path}</AgentText>
-				{did && <span className="font-normal text-quiet"> · {did}</span>}
-			</span>
-			{difference
-				?.replace(/\n$/, "")
-				.split("\n")
-				.map((line, at) => (
+	return changes.map(({ path, did, difference }, nth) => {
+		const lines = difference?.replace(/\n$/, "").split("\n") ?? [];
+		const count = (sign: string) =>
+			lines.filter((line) => line.startsWith(sign)).length;
+		const [comes, goes] = [count("+"), count("-")];
+		return (
+			<Fragment
+				// biome-ignore lint/suspicious/noArrayIndexKey: what a request would change never changes
+				key={nth}
+			>
+				{/* A whole line, for the lines of the block are counted. */}
+				{changes[nth - 1]?.difference !== undefined && (
+					<span className="block h-[1lh]" />
+				)}
+				<span className="block font-medium">
+					<AgentText>{path}</AgentText>
+					{(did || comes + goes > 0) && (
+						<span className="font-normal text-quiet">
+							{did && ` · ${did}`}
+							{comes + goes > 0 && (
+								<>
+									{" · "}
+									<span aria-hidden>
+										{[comes > 0 && `+${comes}`, goes > 0 && `−${goes}`]
+											.filter(Boolean)
+											.join(" ")}
+									</span>
+									<span className="sr-only">
+										{`${comes} added, ${goes} removed`}
+									</span>
+								</>
+							)}
+						</span>
+					)}
+				</span>
+				{lines.map((line, at) => (
 					<span
 						// biome-ignore lint/suspicious/noArrayIndexKey: the lines of a difference never change
 						key={at}
-						data-sign={/^[+-]/.exec(line)?.[0]}
+						data-sign={/^(?:[+-]|@@)/.exec(line)?.[0]}
 						style={hang(line.replace(/^[+-]/, " "))}
-						className={cn(HANGS, "min-h-[1lh] data-[sign=-]:text-quiet")}
+						className={cn(
+							HANGS,
+							FULL_WIDTH,
+							"min-h-[1lh] data-[sign=@@]:text-quiet data-[sign=+]:bg-added data-[sign=-]:bg-removed",
+						)}
 					>
 						<AgentText>{line}</AgentText>
 					</span>
 				))}
-		</Fragment>
-	));
+			</Fragment>
+		);
+	});
 }
 
 /** Why the person denies it: one line, and up to three as they write. Enter denies, Shift+Enter breaks the line. */

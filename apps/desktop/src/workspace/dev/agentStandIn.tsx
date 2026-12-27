@@ -413,6 +413,33 @@ const question = (limits: LimitsId): Turn => ({
 	clock: "0:40",
 });
 
+/** What comes of a request that was allowed, where that is something the agent does by itself. */
+function comesOf(id: string, request: Request, how: string): Row | undefined {
+	const { about, command, under } = request;
+	const row = { id, text: command, state: "done", how } as const;
+	switch (about?.kind) {
+		case undefined:
+			return rowOf(id, request, under, how);
+		case "command":
+			return about.how === "input" || about.how === "connection"
+				? undefined
+				: rowOf(id, request, under, how);
+		case "files":
+			return {
+				...row,
+				mono: true,
+				files: about.changes.map(({ path, kind }) => ({
+					path,
+					did: kind === "add" ? "Created" : "Changed",
+				})),
+			};
+		case "tool":
+			return { ...row, time: "2 s", mayWrite: true };
+		default:
+			return undefined;
+	}
+}
+
 /** A command that has run, or that runs: whose answer let it, and that nothing limited it. */
 function rowOf(id: string, asked: Ask, limits: LimitsId, how?: string): Row {
 	return {
@@ -430,11 +457,18 @@ function rowOf(id: string, asked: Ask, limits: LimitsId, how?: string): Row {
 }
 function ranOf(rows: Row[], id = `ran-${rows[0].id}`): Part {
 	const stopped = rows.every((row) => row.state === "stopped");
-	const what = `${rows.length} ${rows.length === 1 ? "command" : "commands"}`;
+	const one = rows[0].files
+		? { did: "Made", what: "file change" }
+		: rows[0].ran === undefined
+			? { did: "Used", what: "tool" }
+			: { did: "Ran", what: "command" };
+	const what = `${rows.length} ${one.what}${rows.length === 1 ? "" : "s"}`;
 	return {
 		id,
 		kind: "group",
-		label: stopped ? `Stopped ${what} after ${rows[0].time}` : `Ran ${what}`,
+		label: stopped
+			? `Stopped ${what} after ${rows[0].time}`
+			: `${one.did} ${what}`,
 		time: stopped
 			? undefined
 			: `${rows.reduce((sum, row) => sum + Number.parseFloat(row.time ?? "0"), 0)} s`,
@@ -1329,8 +1363,8 @@ export function useAgentStandIn({
 			stop(request);
 			return;
 		}
-		/** What was allowed: its row says whose answer let it, and that nothing limited it. */
-		const row = rowOf(id(), request, request.under, words);
+		/** What was allowed: its row says whose answer let it, and of a command that nothing limited it. */
+		const row = denied ? undefined : comesOf(id(), request, words);
 		const left = requests.filter((r) => r !== request);
 		// The same command once more after a first refusal; another one after the first that was allowed; and then none.
 		const next: Request | null =
@@ -1364,7 +1398,7 @@ export function useAgentStandIn({
 				since: Date.now(),
 				action: denied ? "drawing two components" : "drawing the map",
 				parts:
-					!denied && waits
+					row && waits
 						? [...t.parts, record, ranOf([row], id())]
 						: [...t.parts, record],
 			}),
@@ -1373,7 +1407,7 @@ export function useAgentStandIn({
 		setAt(0);
 		const comes = next ?? left[0];
 		if (comes) return asked(comes, true);
-		if (denied || request.about?.kind === "workspace") {
+		if (!row) {
 			tell("working");
 			later(4000, () => finish(!denied));
 		} else run(row, () => goOnAfter(request));

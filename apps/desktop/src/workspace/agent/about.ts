@@ -46,8 +46,8 @@ export type About =
 	/** Studio's own question, before one of its tools changes something of the person's. */
 	| {
 			kind: "workspace";
-			/** "replaces your v1 of Figure-2" */
-			before: string;
+			/** "replaces your v1 of Figure-2", where the service says it. */
+			before?: string;
 			facts: readonly { name: string; value: string }[];
 	  }
 	/** Any that this window does not know: it has its title, and what else it says as it says it. */
@@ -141,6 +141,8 @@ export function aboutOf(
 						asks: [message, url].flatMap((one) => one ?? []),
 					};
 		}
+		case "workspace":
+			return { kind: "workspace", facts: [] };
 		case "user-input":
 			return {
 				kind: "question",
@@ -149,7 +151,8 @@ export function aboutOf(
 				),
 			};
 		default:
-			return { kind: "other", says: asked.detail };
+			// One of a later bridge: its kind is none of these.
+			return { kind: "other", says: request.asked.detail };
 	}
 }
 
@@ -211,6 +214,8 @@ export function subjectOf(
 				: title;
 		case "tool":
 			return about.server ? `${about.server}: ${about.tool}` : about.tool;
+		case "question":
+			return about.asks.join("\n") || title;
 		default:
 			return title;
 	}
