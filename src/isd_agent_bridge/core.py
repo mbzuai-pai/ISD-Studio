@@ -13,9 +13,10 @@ records them.
     stream = core.events(info.session_id)           # or after=n, to come back
     await core.send(info.session_id, UserTurn(message_id="m1", text="..."))
 
-What it keeps of a session is in ``EventLog``: here in memory; the file of ADR 0002,
-section 11, is the next piece, and so is the broker of approvals and held messages.
-Everything runs on one event loop.
+What it keeps of a session is in ``EventLog``: in memory, or in the run's file
+(``eventlog``, ADR 0002, section 11). Where the log asks for it, an event is given to
+listeners only once it is on the disk, and every later one after it. The broker of
+approvals and held messages is the next piece. Everything runs on one event loop.
 """
 
 import asyncio
@@ -28,14 +29,18 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Collection,
     Iterator,
     Mapping,
     Sequence,
 )
 from datetime import UTC, datetime
-from typing import Any, Literal, Protocol
+from functools import partial
+from pathlib import Path
+from typing import Any, Final, Literal, Protocol
 
 from isd_agent_bridge.errors import UnknownSessionError
+from isd_agent_bridge.index import OVER, ListedSession
 from isd_agent_bridge.interface import (
     AgentAdapter,
     ApprovalReply,
@@ -44,6 +49,7 @@ from isd_agent_bridge.interface import (
     ExecutionPolicy,
     Json,
     PreparedTurn,
+    ReferenceAttachment,
     SessionInfo,
     SessionSecrets,
     SessionSpec,
@@ -51,6 +57,7 @@ from isd_agent_bridge.interface import (
 )
 from isd_agent_bridge.payloads import DELTA_KINDS
 from isd_agent_bridge.redact import Redactor
+from isd_workspace_protocol import ResourceRef
 
 _log = logging.getLogger(__name__)
 
@@ -81,14 +88,56 @@ async def plain_turn(turn: UserTurn) -> PreparedTurn:
 class EventLog(Protocol):
     """A session's events, without the deltas, in the order of their numbers."""
 
-    def append(self, event: BridgeEvent) -> None: ...
+    @property
+    def given(self) -> int:
+        """The highest number that may have been given to an event, or 0."""
+        ...
+
+    def numbered(self, seq: int) -> None:
+        """``seq`` was given to an event, which may be one that is not kept."""
+        ...
+
+    def append(self, event: BridgeEvent) -> Awaitable[None] | None:
+        """Keep ``event``. What is returned, if anything, is done once listeners may be
+        given the event; it does not fail."""
+        ...
 
     def after(self, seq: int) -> Sequence[BridgeEvent]: ...
+
+    def clean(self, text: str) -> str:
+        """``text`` as the project folder may hold it: what the log leaves out of an
+        event is left out of it too."""
+        ...
+
+    def watch(self, report: Callable[[str, str], None]) -> None:
+        """``report(code, message)`` tells the person what they have to know of the
+        record."""
+        ...
+
+    def hide(self, values: Sequence[str]) -> None:
+        """Leave ``values`` out of what is written from here on: an account's e-mail and
+        IDs."""
+        ...
+
+    async def flush(self) -> None:
+        """Until everything that was appended is kept."""
+        ...
+
+    async def check(self) -> None:
+        """Once a session is closed: look over all that is kept, and report."""
+        ...
 
 
 class MemoryLog:
     def __init__(self) -> None:
         self._events: list[BridgeEvent] = []
+
+    @property
+    def given(self) -> int:
+        return self._events[-1].seq if self._events else 0
+
+    def numbered(self, seq: int) -> None:
+        pass  # it lives as long as the service
 
     def append(self, event: BridgeEvent) -> None:
         self._events.append(event)
@@ -96,6 +145,49 @@ class MemoryLog:
     def after(self, seq: int) -> Sequence[BridgeEvent]:
         start = bisect.bisect_right(self._events, seq, key=lambda event: event.seq)
         return self._events[start:]
+
+    def watch(self, report: Callable[[str, str], None]) -> None:
+        pass  # memory keeps what it is given
+
+    def hide(self, values: Sequence[str]) -> None:
+        pass  # nothing is written
+
+    def clean(self, text: str) -> str:
+        return text
+
+    async def flush(self) -> None:
+        pass
+
+    async def check(self) -> None:
+        pass
+
+
+class Listing(Protocol):
+    """The lists of the projects' sessions (``index.SessionIndex``)."""
+
+    async def put(self, project: ResourceRef, row: ListedSession) -> None: ...
+    async def hold(self, project: ResourceRef, run_id: str, held: bool) -> None: ...
+    async def settle(
+        self, project: ResourceRef, held: Collection[str]
+    ) -> Sequence[ListedSession]: ...
+
+
+_UNLISTED = (
+    "Studio could not write this session into the project's list of sessions, so it "
+    "may be missing or out of date there."
+)
+
+
+IDENTIFY_TIMEOUT = 5.0
+"""Seconds a session's opening waits to hear who is signed in (ADR 0016)."""
+_UNIDENTIFIED = (
+    "Studio could not ask who is signed in, so an account's e-mail or ID may stand in "
+    "the record of this session."
+)
+
+
+async def memory_log(session_id: str, run_id: str, spec: SessionSpec) -> EventLog:
+    return MemoryLog()
 
 
 class _Text:
@@ -245,18 +337,26 @@ class _Session:
         info: SessionInfo,
         *,
         log: EventLog,
+        folder: Path,
         after_seq: int,
         cap: int,
         clock: Callable[[], datetime],
         secrets: Sequence[str],
+        identifiers: Sequence[str],
     ) -> None:
         self.adapter = adapter
         self.native_session = native_session  # the adapter's ID of the live session
         self.info = info
         self.secrets = list(dict.fromkeys(secrets))  # every value it was ever given
         self.redact = Redactor(self.secrets)
+        # every account it was signed in to, which its log leaves out
+        self.identifiers = list(dict.fromkeys(identifiers))
         self.log = log
+        self.folder = folder  # the project's, which the log leaves out
         self.seq = after_seq
+        self.released = after_seq  # the latest number that listeners may have
+        self.outbox: deque[tuple[BridgeEvent, Awaitable[None] | None]] = deque()
+        self.sender: asyncio.Task[None] | None = None
         self.cap = cap
         self.clock = clock
         self.items: dict[str, _Item] = {}
@@ -271,6 +371,14 @@ class _Session:
         self.closed = False  # the adapter has closed it
         self.over = False  # no more events will come
         self.reader: asyncio.Task[None] | None = None
+        # its line in the project's list, where there is a list
+        self.listing: Listing | None = None
+        self.listed: ListedSession | None = None
+        self.holding: bool | None = None  # what its run is yet to be told
+        self.applying: Json = {}  # of the list's line, once a change is applied
+        self.lister: asyncio.Task[None] | None = None
+        self.unlisted = False  # the line in the list is not the latest
+        self.list_failed = False
 
     # ---- what goes out ----------------------------------------------------------
 
@@ -297,20 +405,112 @@ class _Session:
             provider=self.adapter.provider,
             raw=self.redact(raw or []),
         )
-        if kind not in DELTA_KINDS:
-            self.log.append(event)
+        self.log.numbered(event.seq)
+        self._note_if(event)
+        wait = None if kind in DELTA_KINDS else self.log.append(event)
+        if wait is None and not self.outbox:
+            self._give(event)
+        else:  # behind one that is not on the disk yet: the order is that of the numbers
+            self.outbox.append((event, wait))
+            if self.sender is None or self.sender.done():
+                self.sender = asyncio.get_running_loop().create_task(self._send())
+        return event
+
+    # ---- its line in the list ---------------------------------------------------
+
+    def _note_if(self, event: BridgeEvent) -> None:
+        """Write the list's line again where ``event`` changes what it says."""
+        kind, data = event.kind, event.data
+        if self.listed is None:
+            return
+        if kind == "session.state":
+            if self.info.state in OVER:
+                self.holding = False
+        elif kind == "turn.started":
+            if isinstance(model := data.get("model"), str):
+                self.listed = self.listed.model_copy(update={"model": model})
+        elif kind == "session.configured":
+            if data.get("status") != "applied":
+                return
+            self.listed = self.listed.model_copy(update=self.applying)
+            self.applying = {}
+        elif kind != "turn.ended" and not (
+            kind == "notice" and data.get("code") == "thread-started-again"
+        ):
+            return
+        self.note()
+
+    def note(self) -> None:
+        """The session's line in the list is not what it is: write it."""
+        if self.listing is None or self.listed is None:
+            return
+        title = self.info.title
+        self.listed = self.listed.model_copy(
+            update={
+                "native_id": self.info.native_id,
+                "state": self.info.state,
+                "title": None if title is None else self.log.clean(title),
+                "updated_at": self.clock(),
+            }
+        )
+        self.unlisted = True
+        if self.lister is None or self.lister.done():
+            self.lister = asyncio.get_running_loop().create_task(self._list())
+
+    async def _list(self) -> None:
+        while self.unlisted:
+            self.unlisted = False
+            assert self.listing is not None and self.listed is not None
+            try:
+                if (held := self.holding) is not None:
+                    self.holding = None
+                    await self.listing.hold(self.info.project, self.listed.run_id, held)
+                await self.listing.put(self.info.project, self.listed)
+            except Exception as error:  # noqa: BLE001 - the list is for showing only
+                _log.warning("a session could not be listed: %s", type(error).__name__)
+                if not self.list_failed:
+                    self.list_failed = True
+                    self.publish(
+                        "notice", {"code": "index-failed", "message": _UNLISTED}
+                    )
+
+    async def noted(self) -> None:
+        """Until the list's line has been written."""
+        if self.lister is not None:
+            await asyncio.shield(self.lister)
+
+    def _give(self, event: BridgeEvent) -> None:
+        self.released = event.seq
         for listener in list(self.listeners):
             listener.queue.put_nowait(event)
             if listener.queue.qsize() > listener.limit:
                 self.listeners.remove(listener)
                 listener.queue.put_nowait(None)
-        return event
+
+    async def _send(self) -> None:
+        while self.outbox:
+            event, wait = self.outbox[0]
+            if wait is not None:
+                await wait
+            self.outbox.popleft()
+            self._give(event)
+
+    async def settle(self) -> None:
+        """Until listeners have been given every event there is, and the log holds it,
+        and the list's line is written."""
+        while True:
+            await self.noted()
+            await self.log.flush()  # what it finds it may tell, which is an event too
+            if self.sender is None or self.sender.done():
+                return
+            await asyncio.shield(self.sender)
 
     def replay(self, after: int) -> list[BridgeEvent]:
-        """What a listener that has seen ``after`` needs before the live stream."""
-        events = list(self.log.after(after))
+        """What a listener that has seen ``after`` needs before the live stream. What
+        is not given yet it gets there."""
+        events = [e for e in self.log.after(after) if e.seq <= self.released]
         for item in self.items.values():
-            if item.dropped_seq > after:
+            if after < item.dropped_seq <= self.released:
                 # the number of a piece that is gone, so no other event has it
                 events.append(
                     BridgeEvent(
@@ -329,7 +529,9 @@ class _Session:
                         raw=[],
                     )
                 )
-            events.extend(piece for piece in item.pieces if piece.seq > after)
+            events.extend(
+                piece for piece in item.pieces if after < piece.seq <= self.released
+            )
         return sorted(events, key=lambda event: event.seq)
 
     # ---- what comes in ----------------------------------------------------------
@@ -490,13 +692,110 @@ class _Session:
                         "message": "The runtime's adapter stopped reporting.",
                     },
                 )
-                self.publish("session.state", {"state": "failed"})
                 self.info = self.info.model_copy(update={"state": "failed"})
+                self.publish("session.state", {"state": "failed"})
             self.record_open()
+            await self.log.check()  # what it finds it tells, which is an event too
+            await self.settle()
             self.over = True
             for listener in self.listeners:
                 listener.queue.put_nowait(None)
             self.listeners.clear()
+
+
+def _new_id() -> str:
+    return f"agent-{uuid.uuid4().hex}"
+
+
+def _cleaned(log: EventLog, policy: ExecutionPolicy) -> Json:
+    """``policy`` for the list, which is in the project: its folders without the home
+    folder's and the project's paths."""
+    data = policy.model_dump(mode="json")
+    data["extra_writable"] = [log.clean(path) for path in data["extra_writable"]]
+    return data
+
+
+def _as_applied(s: _Session, spec: SessionSpec, version: str | None) -> ListedSession:
+    """The list's line of a session that is opened, with no secret: of an MCP server
+    its name and kind only."""
+    return ListedSession(
+        session_id=s.info.session_id,
+        native_id=s.info.native_id,
+        run_id=s.info.run_id,
+        provider=s.info.provider,
+        runtime_version=version,
+        created_at=s.info.created_at,
+        updated_at=s.info.updated_at,
+        state=s.info.state,
+        model=spec.model,
+        policy=_cleaned(s.log, spec.policy),
+        mcp_servers=[
+            server.model_dump(include={"name", "origin", "transport", "required"})
+            for server in spec.mcp_servers
+        ],
+        use_runtime_config=spec.use_runtime_config,
+    )
+
+
+_GONE: Final = (
+    "The runtime no longer has this conversation, so this session can be read and not "
+    "continued. Start a new session to go on."
+)
+
+
+def _close_left_open(s: _Session) -> None:
+    """Record the end of what a service that stopped left open in the session's log:
+    requests are void, turns end as interrupted, and a held message comes back as
+    withdrawn, with its words and attachments (ADR 0002, section 11; ADR 0007, point
+    5)."""
+    turns: dict[str, None] = {}
+    ended: set[str] = set()
+    requests: dict[str, BridgeEvent] = {}
+    held: dict[str, BridgeEvent] = {}
+    for event in s.log.after(0):
+        kind, data = event.kind, event.data
+        if kind in ("turn.started", "input.sent") and event.turn_id:
+            turns[event.turn_id] = None
+        elif kind == "turn.ended" and event.turn_id:
+            ended.add(event.turn_id)
+        if kind == "approval.requested":
+            requests[str(data.get("approval_id"))] = event
+        elif kind == "approval.resolved":
+            requests.pop(str(data.get("approval_id")), None)
+        elif kind == "input.held":
+            held[str(data.get("message_id"))] = event
+        elif kind in ("input.sent", "input.withdrawn"):
+            held.pop(str(data.get("message_id")), None)
+    for approval_id, asked in requests.items():
+        s.publish(
+            "approval.resolved",
+            {
+                "approval_id": approval_id,
+                "source": "void",
+                "reason": "service-restarted",
+            },
+            turn_id=asked.turn_id,
+            item_id=asked.item_id,
+        )
+    for turn_id in turns:
+        if turn_id not in ended:
+            s.publish("turn.ended", {"status": "interrupted"}, turn_id=turn_id)
+    s.ended.update(turns)
+    for message_id, waiting in held.items():
+        s.publish(
+            "input.withdrawn",
+            {
+                "message_id": message_id,
+                "reason": "service-restarted",
+                "text": waiting.data.get("text", ""),
+                "attachments": waiting.data.get("attachments", []),
+            },
+            turn_id=waiting.turn_id,
+        )
+
+
+def _tell_of_the_record(s: _Session, code: str, message: str) -> None:
+    s.publish("notice", {"code": code, "message": message})
 
 
 @contextlib.contextmanager
@@ -519,15 +818,25 @@ class Core:
         adapters: Mapping[str, AgentAdapter],
         *,
         render: Render = plain_turn,
-        logs: Callable[[SessionInfo], EventLog] = lambda info: MemoryLog(),
+        pin: Callable[[ResourceRef], Awaitable[ResourceRef]] | None = None,
+        logs: Callable[[str, str, SessionSpec], Awaitable[EventLog]] = memory_log,
         clock: Callable[[], datetime] | None = None,
         item_cap: int = ITEM_CAP,
         own_secrets: Sequence[str] = (),
+        identify_timeout: float = IDENTIFY_TIMEOUT,
+        listing: Listing | None = None,
     ) -> None:
-        """``own_secrets`` are the service's own: no session's events hold them."""
+        """``own_secrets`` are the service's own: no session's events hold them.
+
+        ``pin`` pins a reference that a message carries (``BridgeHost.references``),
+        ``logs(session_id, run_id, spec)`` opens a session's log, and ``listing`` is the
+        projects' lists of their sessions."""
+        self._listing = listing
         self._own_secrets = tuple(own_secrets)
+        self._identify_timeout = identify_timeout
         self._adapters = dict(adapters)
         self._render = render
+        self._pin = pin
         self._logs = logs
         self._clock = clock or (lambda: datetime.now(UTC))
         self._cap = item_cap
@@ -545,12 +854,29 @@ class Core:
         session_id: str | None = None,
         run_id: str = "",
     ) -> SessionInfo:
+        """Start a session. Whoever made the run ``run_id`` for it ends that run where
+        this raises: a session that never opened is in no list, so nothing else does."""
         adapter = self._adapter(provider)
+        session_id = session_id or _new_id()
         with self._taken(session_id):
+            log = await self._log(session_id, run_id, spec)
+            version = await self._version(adapter)
             info = await adapter.start(spec, secrets)
-            return self._open(
-                adapter, info, session_id, run_id, secrets.revealed(), after_seq=0
+            identifiers = await self._identify(adapter, info.session_id)
+            opened = self._open(
+                adapter,
+                info,
+                session_id,
+                run_id,
+                spec,
+                secrets.revealed(),
+                log,
+                identifiers,
+                after_seq=0,
+                version=version,
             )
+            await self._sessions[session_id].noted()
+            return opened
 
     async def resume(
         self,
@@ -576,16 +902,76 @@ class Core:
         """
         adapter = self._adapter(provider)
         with self._taken(session_id):
-            opened = adapter.fork if fork else adapter.resume
-            info = await opened(native_id, spec, secrets)
-            return self._open(
+            log = await self._log(session_id, run_id, spec)
+            version = await self._version(adapter)
+            resume = adapter.fork if fork else adapter.resume
+            info = await resume(native_id, spec, secrets)
+            identifiers = await self._identify(adapter, info.session_id)
+            opened = self._open(
                 adapter,
                 info,
                 session_id,
                 run_id,
+                spec,
                 secrets.revealed(),
+                log,
+                identifiers,
                 after_seq=after_seq,
+                version=version,
             )
+            await self._sessions[session_id].noted()
+            return opened
+
+    async def open_record(self, row: ListedSession, spec: SessionSpec) -> SessionInfo:
+        """A stored session whose conversation the runtime no longer has, to read
+        (section 11): no runtime is started and nothing can be sent. ``row`` is what the
+        project's list says of it, which is only shown. It is what a resume that raises
+        ``ConversationGoneError`` is followed by."""
+        adapter = self._adapter(row.provider)
+        session_id = row.session_id
+        with self._taken(session_id):
+            log = await self._log(session_id, row.run_id, spec)
+            before = self._sessions.get(session_id)
+            redact = Redactor(before.secrets if before else self._own_secrets)
+            info = SessionInfo(
+                session_id=session_id,
+                run_id=row.run_id,
+                provider=row.provider,
+                native_id=row.native_id,
+                project=spec.project,
+                title=None if row.title is None else redact.text(row.title),
+                created_at=row.created_at,
+                updated_at=row.updated_at,
+                state="closed",
+                resumable=False,
+            )
+            s = self._sessions[session_id] = _Session(
+                adapter,
+                row.native_id,
+                info,
+                log=log,
+                folder=spec.working_directory,
+                after_seq=max(before.seq if before else 0, log.given),
+                cap=self._cap,
+                clock=self._clock,
+                secrets=before.secrets if before else self._own_secrets,
+                identifiers=before.identifiers if before else (),
+            )
+            s.closing = s.closed = s.over = True
+            s.listing = self._listing
+            log.watch(partial(_tell_of_the_record, s))
+            if row.state != "closed":  # a service that stopped left it so
+                s.listed, s.holding = row, False
+                s.note()
+            if before is None:
+                _close_left_open(s)
+            if not any(
+                e.kind == "notice" and e.data.get("code") == "conversation-gone"
+                for e in log.after(0)
+            ):
+                s.publish("notice", {"code": "conversation-gone", "message": _GONE})
+            await s.settle()
+            return s.info
 
     async def fork(
         self,
@@ -596,10 +982,28 @@ class Core:
         run_id: str = "",
     ) -> SessionInfo:
         source = self._session(session_id)
+        new_id = _new_id()
+        log = await self._log(new_id, run_id, spec)
+        version = await self._version(source.adapter)
         info = await source.adapter.fork(source.info.native_id, spec, secrets)
         # the fork's history is the source's, which may quote what the source was given
         values = [*source.secrets, *secrets.revealed()]
-        return self._open(source.adapter, info, None, run_id, values, after_seq=0)
+        identifiers = await self._identify(source.adapter, info.session_id)
+        opened = self._open(
+            source.adapter,
+            info,
+            new_id,
+            run_id,
+            spec,
+            values,
+            log,
+            identifiers,
+            after_seq=0,
+            earlier=source.identifiers,
+            version=version,
+        )
+        await self._sessions[new_id].noted()
+        return opened
 
     async def close(self, session_id: str) -> None:
         s = self._session(session_id)
@@ -613,7 +1017,22 @@ class Core:
             raise
         assert s.reader is not None
         await s.reader
+        await s.settle()
         s.closed = True
+
+    async def settle_listing(self, project: ResourceRef) -> list[str]:
+        """Set right what a service that stopped left as running in a project's list
+        (ADR 0016, point 2), for the owner that opens it: the sessions that are not open
+        here are closed. Returns their IDs."""
+        if self._listing is None:
+            return []
+        mine = {name for name, s in self._sessions.items() if not s.over}
+        left = await self._listing.settle(project, mine | self._opening)
+        for s in self._sessions.values():
+            if not s.over and s.info.project == project:
+                s.holding = True  # opened while the list was looked over
+                s.note()
+        return [row.session_id for row in left]
 
     def info(self, session_id: str) -> SessionInfo:
         return self._session(session_id).info
@@ -631,6 +1050,7 @@ class Core:
         s = self._live(session_id)
         before = set(s.presses)
         async with s.sending:
+            turn = await self._pinned(turn)
             prepared = await self._render(turn)
             running = set(s.turns)
             turn_id = await s.adapter.send(s.native_session, prepared)
@@ -722,6 +1142,10 @@ class Core:
                 change["network"] = policy.network
             if not change:
                 return
+            if model is not None:
+                s.applying["model"] = model
+            if policy is not None:
+                s.applying["policy"] = _cleaned(s.log, policy)
             s.change = change, set(s.turns)
             if s.turns:
                 s.publish("session.configured", {"status": "pending", **change})
@@ -754,6 +1178,55 @@ class Core:
                 s.listeners.remove(listener)
 
     # ---- inside -----------------------------------------------------------------
+
+    async def _log(self, session_id: str, run_id: str, spec: SessionSpec) -> EventLog:
+        """The log of a session that is opened: the one it has where it was open here
+        before, which has what was appended since. A project folder that moved since has
+        its log opened again, to know the folder to leave out of it."""
+        before = self._sessions.get(session_id)
+        if before is None or before.folder != spec.working_directory:
+            return await self._logs(session_id, run_id, spec)
+        return before.log
+
+    async def _version(self, adapter: AgentAdapter) -> str | None:
+        """The runtime's version, for the list, where it says in time."""
+        if self._listing is None:
+            return None
+        try:
+            async with asyncio.timeout(self._identify_timeout):
+                return (await adapter.discover()).version
+        except Exception:  # noqa: BLE001 - it is shown, and nothing hangs on it
+            return None
+
+    async def _identify(
+        self, adapter: AgentAdapter, native_session: str
+    ) -> list[str] | None:
+        """Who is signed in to the runtime, or None where it does not say in time. The
+        answer goes to the session's log alone, and nothing of the session is written
+        before it: its events wait in the adapter until they are asked for."""
+        try:
+            async with asyncio.timeout(self._identify_timeout):
+                return list(await adapter.account_identifiers(native_session))
+        except Exception:  # noqa: BLE001 - whatever it raises, whose words are not logged
+            _log.warning("%s did not say who is signed in", adapter.provider)
+            return None
+        except BaseException:  # the opening was given up: no session is left behind
+            with contextlib.suppress(Exception):
+                await adapter.close(native_session)
+            raise
+
+    async def _pinned(self, turn: UserTurn) -> UserTurn:
+        """``turn`` with its references pinned, as they are sent and recorded (section
+        5)."""
+        if self._pin is None or not turn.attachments:
+            return turn
+        attachments = [
+            a.model_copy(update={"ref": await self._pin(a.ref)})
+            if isinstance(a, ReferenceAttachment)
+            else a
+            for a in turn.attachments
+        ]
+        return turn.model_copy(update={"attachments": attachments})
 
     def _adapter(self, provider: str) -> AgentAdapter:
         try:
@@ -792,14 +1265,18 @@ class Core:
         self,
         adapter: AgentAdapter,
         info: SessionInfo,
-        session_id: str | None,
+        session_id: str,
         run_id: str,
+        spec: SessionSpec,
         secrets: Sequence[str],
+        log: EventLog,
+        identifiers: list[str] | None,
         *,
         after_seq: int,
+        earlier: Sequence[str] = (),
+        version: str | None = None,
     ) -> SessionInfo:
         native_session = info.session_id
-        session_id = session_id or f"agent-{uuid.uuid4().hex}"
         info = info.model_copy(update={"session_id": session_id, "run_id": run_id})
         before = self._sessions.get(session_id)  # closed, and still held here
         # opened again, it has its history, and what that may quote
@@ -810,12 +1287,27 @@ class Core:
             adapter,
             native_session,
             info,
-            log=before.log if before else self._logs(info),
-            after_seq=max(after_seq, before.seq if before else 0),
+            log=log,
+            folder=spec.working_directory,
+            after_seq=max(after_seq, before.seq if before else 0, log.given),
             cap=self._cap,
             clock=self._clock,
             secrets=held,
+            identifiers=[
+                *(before.identifiers if before else earlier),
+                *(identifiers or ()),
+            ],
         )
+        log.hide(s.identifiers)
         # subscribed before the loop runs again: an adapter's stream is live
-        s.reader = asyncio.create_task(s.read(adapter.events(native_session)))
+        stream = adapter.events(native_session)
+        log.watch(partial(_tell_of_the_record, s))
+        if before is None:  # not held here: the service may have stopped in its midst
+            _close_left_open(s)
+        if identifiers is None:
+            _tell_of_the_record(s, "log-identifiers", _UNIDENTIFIED)
+        s.listing, s.holding = self._listing, True
+        s.listed = _as_applied(s, spec, version)
+        s.note()
+        s.reader = asyncio.create_task(s.read(stream))
         return s.info

@@ -17,8 +17,10 @@ from isd_agent_bridge import (
     Authorize,
     BridgeHost,
     Json,
+    LogStamp,
     MintedToken,
     References,
+    RunLog,
     RunRecords,
     SessionTokens,
     WorkspaceApprovals,
@@ -136,6 +138,26 @@ class Refs:
         return ResourceRef(uri=project.uri + "selection/01JXXXXXXXXXXXXXXXXXXXXXXX")
 
 
+class Log:
+    def __init__(self) -> None:
+        self.content: bytes | None = None
+
+    def read(self) -> bytes | None:
+        return self.content
+
+    def stamp(self) -> LogStamp | None:
+        if self.content is None:
+            return None
+        return LogStamp(0, 0, len(self.content), 0, 0)
+
+    def append(self, data: bytes) -> LogStamp:
+        self.content = (self.content or b"") + data
+        return LogStamp(0, 0, len(self.content), 0, 0)
+
+    def mark_altered(self) -> None:
+        pass
+
+
 class Runs:
     def __init__(self) -> None:
         self.open: dict[str, str] = {}
@@ -145,8 +167,14 @@ class Runs:
         self.open[run_id] = session_id
         return run_id
 
-    async def finish(self, run_id: str) -> None:
+    async def finish(self, project: ResourceRef, run_id: str) -> None:
         del self.open[run_id]
+
+    async def reopen(self, project: ResourceRef, run_id: str) -> None:
+        self.open[run_id] = run_id
+
+    def events(self, project: ResourceRef, run_id: str) -> RunLog:
+        return Log()
 
     @contextmanager
     def database(self, project: ResourceRef) -> Iterator[sqlite3.Connection]:
@@ -196,9 +224,11 @@ def test_a_host_built_from_doubles_is_used_through_its_protocols(
         )
 
         run_id = await host.runs.start(PROJECT, "s1")
+        events = host.runs.events(PROJECT, run_id)
+        assert events.read() is None and events.append(b"{}").size == 2
         with host.runs.database(PROJECT) as database:
             assert database.execute("select 1").fetchone() == (1,)
-        await host.runs.finish(run_id)
+        await host.runs.finish(PROJECT, run_id)
 
         await host.workspace_approvals.answer(
             ApprovalReply(approval_id="a", option="deny")

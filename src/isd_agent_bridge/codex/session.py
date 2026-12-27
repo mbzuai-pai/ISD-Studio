@@ -34,10 +34,11 @@ from typing import Any, Literal
 from isd_agent_bridge.codex import events as mapping
 from isd_agent_bridge.codex import settings
 from isd_agent_bridge.codex.rpc import REQUEST_TIMEOUT, AppServer, RpcClosed, RpcError
-from isd_agent_bridge.codex.scrub import Scrubber
+from isd_agent_bridge.codex.scrub import Scrubber, account_identifiers
 from isd_agent_bridge.codex.unused import UnusedThreads
 from isd_agent_bridge.errors import (
     AdapterError,
+    ConversationGoneError,
     UnknownApprovalError,
 )
 from isd_agent_bridge.host import BridgeHost
@@ -525,7 +526,11 @@ class CodexSession:
             await self._keep_mark(mode, again, ephemeral=bool(thread.get("ephemeral")))
         except (RpcError, RpcClosed, TimeoutError) as error:
             await self._abandon(link)
-            raise AdapterError(self.scrub.text(_reason(error, mode))) from error
+            gone = (
+                mode == "resume" and isinstance(error, RpcError) and _no_record(error)
+            )
+            failed = ConversationGoneError if gone else AdapterError
+            raise failed(self.scrub.text(_reason(error, mode))) from error
         except BaseException:
             await self._abandon(link)
             raise
@@ -861,6 +866,20 @@ class CodexSession:
         if link is not None:
             await self._end_process(link)  # a change of preset or network
         await self._launch("resume", self.native_id)
+
+    async def account_identifiers(self) -> list[str]:
+        """Who Codex says is signed in, for the session's log to leave out. The values
+        go nowhere else, and neither does what Codex says where it fails (ADR 0016)."""
+        link = self._link
+        if link is None:
+            raise AdapterError("the Codex process has ended")
+        try:
+            answer = await self._server(link).request(
+                "account/read", {"refreshToken": False}
+            )
+        except (RpcError, RpcClosed, TimeoutError):
+            raise AdapterError("Codex did not say who is signed in") from None
+        return account_identifiers(answer)
 
     def _server(self, link: _Link) -> AppServer:
         if link.server is None or link.ended:
