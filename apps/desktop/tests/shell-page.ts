@@ -73,7 +73,7 @@ export type OpenOptions = {
 		| "unchecked"
 		| "unchecked-maybe-sent";
 	/** At the end it says what it found at length, with every kind of Markdown. While it works it is writing that. */
-	says?: "report" | "links";
+	says?: "report" | "links" | "steps";
 	/** The service has stopped: the line under the title row says so. */
 	notice?: "service";
 	/** The window has no buttons over the title row, as on Windows and Linux. */
@@ -526,8 +526,16 @@ export async function gridOf(page: Page): Promise<RegionGrid[]> {
 					);
 					if (!words || el.closest("legend, .sr-only, [role=status]")) continue;
 				}
-				const r = el.getBoundingClientRect();
-				const style = getComputedStyle(el);
+				// Words that run on in a paragraph have no box but themselves, and end where the line breaks: the paragraph has one.
+				let holds: Element = el;
+				while (
+					!control &&
+					holds.parentElement &&
+					getComputedStyle(holds).display === "inline"
+				)
+					holds = holds.parentElement;
+				const r = holds.getBoundingClientRect();
+				const style = getComputedStyle(holds);
 				const middle = (r.top + r.bottom) / 2;
 				const words = inside(el);
 				// Words in no control may fill their box: its end is where they would end.

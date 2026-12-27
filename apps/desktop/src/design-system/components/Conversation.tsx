@@ -30,6 +30,7 @@ import {
 	useState,
 } from "react";
 import { growingButton } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { movedByKey } from "../navigation-key";
 import { AIR, FOOT_ROW, PanelFit, tellHeights } from "./panelFit";
@@ -486,6 +487,8 @@ export function Conversation({
 			setBehind({ since: latest.current });
 		}
 		if (!following.current) keep();
+		// Also where it was a key that took the person away: focus goes to a line, and the turns go with it.
+		offerLatest();
 	};
 	const press = () => {
 		pressed.current = true;
@@ -514,9 +517,13 @@ export function Conversation({
 		setAway(!atEnd() && !isLow());
 	};
 	const onMark = useEffectEvent(() => {
-		const { isCollapsed = true, anchorNode = null } =
-			document.getSelection() ?? {};
-		const now = !isCollapsed && (list.current?.contains(anchorNode) ?? false);
+		const marks = document.getSelection();
+		// Also where the marking began or ended outside the turns, and where all there is was marked.
+		const now =
+			marks !== null &&
+			!marks.isCollapsed &&
+			list.current !== null &&
+			marks.getRangeAt(0).intersectsNode(list.current);
 		if (now === marked.current) return;
 		marked.current = now;
 		if (now) {
@@ -547,6 +554,8 @@ export function Conversation({
 			preventScroll: true,
 		});
 		held.current = false;
+		// What is still marked is left behind with it. Marking more of it holds the turns again.
+		marked.current = false;
 		following.current = true;
 		end.current = null;
 		setBehind(null);
@@ -562,6 +571,7 @@ export function Conversation({
 		follow();
 	}, [sent, follow]);
 	const added = behind ? count - behind.since : 0;
+	const latestName = added > 0 ? `Latest, ${added} new` : "Latest";
 	/** The button is there while the end is out of sight. It is not taken from under the person: it goes when focus has left it. */
 	const offerLatest = () => {
 		if (latestButton.current?.matches(":focus")) return;
@@ -607,7 +617,7 @@ export function Conversation({
 							"scroll-pt-5 scroll-pb-7",
 							"[mask-image:linear-gradient(transparent,black_14px,black_calc(100%-22px),transparent)] forced-colors:[mask-image:none]",
 							// Its own ring stands inside its edge, where the text fades out.
-							"focus-visible:[mask-image:none]",
+							"focus-visible:[mask-image:none] data-focus-moved:focus:[mask-image:none]",
 							"group-data-away/panel:hidden",
 							"group-data-one/panel:overflow-visible group-data-one/panel:[mask-image:none]",
 						)}
@@ -622,20 +632,24 @@ export function Conversation({
 					// It stands at the right end: at the left of the last line is what the agent does now.
 					<div className="pointer-events-none sticky bottom-0 z-1 h-0">
 						<div className="absolute inset-x-0 bottom-2 flex justify-end px-[max(16px,calc((100%-720px)/2))]">
-							<button
-								ref={latestButton}
-								type="button"
-								data-slot="latest"
-								onClick={toLatest}
-								onBlur={onBlur}
-								className={cn(
-									growingButton({ size: "sm" }),
-									"pointer-events-auto floating rounded-full shadow-card",
-								)}
-							>
-								Latest{added > 0 && ` · ${added} new`}
-								<ArrowDown aria-hidden />
-							</button>
+							<Tooltip content={latestName}>
+								<button
+									ref={latestButton}
+									type="button"
+									data-slot="latest"
+									onClick={toLatest}
+									onBlur={onBlur}
+									// It lies on what is read: no larger than it must be.
+									aria-label={latestName}
+									className={cn(
+										growingButton({ size: added > 0 ? "sm" : "icon-sm" }),
+										"pointer-events-auto floating rounded-full shadow-card",
+									)}
+								>
+									{added > 0 && "New"}
+									<ArrowDown aria-hidden />
+								</button>
+							</Tooltip>
 						</div>
 					</div>
 				)}

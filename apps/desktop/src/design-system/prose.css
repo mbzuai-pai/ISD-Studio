@@ -61,6 +61,10 @@
 			margin-block: 3px;
 			padding-left: 2px;
 		}
+		/* Without empty lines between them the items stand close. */
+		[data-tight] > li > p {
+			margin-block: 0;
+		}
 		li::marker {
 			color: var(--quiet);
 			font-variant-numeric: tabular-nums;
@@ -77,8 +81,14 @@
 			place-items: center;
 			width: 14px;
 			height: 14px;
-			border-radius: 4px;
-			box-shadow: inset 0 0 0 1px var(--outline);
+			/* Round, as the steps of a plan are: a square would be a box to tick. */
+			border-radius: 50%;
+			box-shadow: inset 0 0 0 1px var(--line-2);
+			color: var(--quiet);
+		}
+		.task-box:has(svg) {
+			background: var(--fill);
+			box-shadow: none;
 		}
 		.task-box svg {
 			width: 10px;
@@ -162,15 +172,28 @@
 			color: var(--quiet);
 			font-size: 12px;
 			line-height: 16px;
+			/* It is Studio's, and no part of what is marked and copied. */
+			user-select: none;
 		}
 		.prose-code .prose-bar {
 			padding: 0 4px 0 12px;
 		}
+		.prose-table .prose-bar {
+			margin-bottom: -2px;
+			pointer-events: none;
+		}
+		.prose-table .prose-bar button {
+			pointer-events: auto;
+		}
+		/* Under a heading its button stands in the heading's line. */
+		:is(h1, h2, h3, h4, h5, h6):has(+ .prose-table) {
+			padding-right: 36px;
+		}
 		:is(h1, h2, h3, h4, h5, h6) + .prose-table {
 			margin-top: 0;
 		}
-		.prose-table .prose-bar {
-			margin-bottom: -2px;
+		:is(h1, h2, h3, h4, h5, h6) + .prose-table .prose-bar {
+			margin-top: -32px;
 		}
 
 		.prose-code {

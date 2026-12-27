@@ -75,7 +75,7 @@ import {
 	wholly,
 } from "../returnedWords";
 import type { AgentStatus } from "../TitleRow";
-import { LINKS, REPORT } from "./report";
+import { LINKS, REPORT, STEPS } from "./report";
 
 export type AgentState = AgentStatus | "idle";
 
@@ -517,7 +517,7 @@ const answered: Part[] = [
 	{
 		id: "p-end",
 		kind: "prose",
-		text: "Stem 3 is conserved: 377 of 412 records have it, and the 35 that do not lie together at the left of the map. Its closing pair varies most.",
+		text: "Stem 3 is conserved: 377 of 412 records have it, and the other 35 lie together at the left of the map. Its closing pair varies most.",
 	},
 	{
 		id: "a-end",
@@ -648,9 +648,13 @@ const fromRecord = (became?: Became): FromRecord | null => {
 		: null;
 };
 
-/** What it says at the end: a line, a report with every kind of Markdown, or what has links of every kind. */
-export type Says = "report" | "links";
-const SAID: Record<Says, string> = { report: REPORT, links: LINKS };
+/** What it says at the end: a line, a report with every kind of Markdown, links of every kind, or steps with empty lines between. */
+export type Says = "report" | "links" | "steps";
+const SAID: Record<Says, string> = {
+	report: REPORT,
+	links: LINKS,
+	steps: STEPS,
+};
 const answeredWith = (says?: Says) =>
 	says
 		? answered.map((part) =>
@@ -887,15 +891,15 @@ export function useAgentStandIn({
 	useEffect(() => quiet, [quiet]);
 	const written = useRef(0);
 	/** It writes as a model does: a few letters at a time, a few times in a second. */
-	const writes = says === "report" && state === "working";
+	const writes = state === "working" ? says : undefined;
 	const writtenOut = useRef(() => {});
 	useEffect(() => {
 		if (!writes) return;
 		written.current = 0;
 		const timer = window.setInterval(() => {
 			written.current += 14;
-			const text = REPORT.slice(0, written.current);
-			const live = written.current < REPORT.length;
+			const text = SAID[writes].slice(0, written.current);
+			const live = written.current < SAID[writes].length;
 			setSession(({ turns, requests }) => ({
 				turns: turns.map((turn, i) =>
 					i === turns.length - 1

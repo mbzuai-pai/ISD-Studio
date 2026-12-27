@@ -1,13 +1,12 @@
 // The agent's words, drawn (docs/design/workspace-interaction.md, section 3, "Prose"). What they say is read by `markdown.ts`; what
 // stands here is only elements of React with text in them, so nothing that an agent writes can become a part of the page.
-import { Check, Copy, TriangleAlert, WrapText } from "lucide-react";
+import { Check, TriangleAlert, WrapText } from "lucide-react";
 import {
 	createElement,
 	Fragment,
 	memo,
 	type ReactNode,
 	useCallback,
-	useEffect,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -22,7 +21,15 @@ import {
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { type Block, type Inline, pieces } from "../markdown";
+import {
+	leadsTo,
+	type TableBlock,
+	tableAsCells,
+	tableAsHtml,
+	wordsOf,
+} from "../markdownCopy";
 import { AgentCommand, AgentText, agentWords } from "./AgentText";
+import { CopyButton, useCopy } from "./CopyButton";
 
 export type MarkdownProps = {
 	/** As the agent wrote it. */
@@ -59,7 +66,7 @@ const Piece = memo(
 		open: boolean;
 		under: number;
 		children: Block;
-	}) => drawn(children, under, false),
+	}) => drawn(children, under),
 	(before, now) =>
 		before.text === now.text &&
 		before.open === now.open &&
@@ -69,26 +76,21 @@ const Piece = memo(
 // A text that is read again and again as it grows has its parts in the same places: their numbers are their keys.
 function Blocks({
 	under,
-	tight = false,
 	children,
 }: {
 	under: number;
-	/** The items of a list without empty lines: their words are no paragraphs of their own. */
-	tight?: boolean;
 	children: readonly Block[];
 }) {
 	return children.map((block, at) => (
 		// biome-ignore lint/suspicious/noArrayIndexKey: see above
-		<Fragment key={at}>{drawn(block, under, tight)}</Fragment>
+		<Fragment key={at}>{drawn(block, under)}</Fragment>
 	));
 }
 
-function drawn(block: Block, under: number, tight: boolean): ReactNode {
+function drawn(block: Block, under: number): ReactNode {
 	switch (block.kind) {
 		case "paragraph":
-			return tight ? (
-				<Words>{block.of}</Words>
-			) : (
+			return (
 				<p>
 					<Words>{block.of}</Words>
 				</p>
@@ -123,15 +125,17 @@ function drawn(block: Block, under: number, tight: boolean): ReactNode {
 					data-task={done === undefined ? undefined : ""}
 				>
 					{done !== undefined && <Box done={done} />}
-					<Blocks under={under} tight={!block.loose}>
-						{of}
-					</Blocks>
+					<Blocks under={under}>{of}</Blocks>
 				</li>
 			));
+			// An empty line that comes later makes room between the items, and must not make others of them: words in them can be marked.
+			const tight = block.loose ? undefined : "";
 			return block.start === undefined ? (
-				<ul>{items}</ul>
+				<ul data-tight={tight}>{items}</ul>
 			) : (
-				<ol start={block.start}>{items}</ol>
+				<ol data-tight={tight} start={block.start}>
+					{items}
+				</ol>
 			);
 		}
 	}
@@ -185,42 +189,7 @@ function word(one: Inline): ReactNode {
 	}
 }
 
-/** The words alone, as they are read. */
-const wordsOf = (all: readonly Inline[]): string =>
-	all
-		.map((one) =>
-			"text" in one ? one.text : one.kind === "break" ? " " : wordsOf(one.of),
-		)
-		.join("");
-
-/** An address in the words of a link. "umap.py" and "README.md" are files, though there are countries with these names. */
-const NAMES_A_PLACE =
-	/(?:https?:\/\/|\bwww\.)([^\s/?#]+)|\b((?:[a-z\d-]+\.)+(?:com|org|net|edu|gov|int|info|io|ai|eu|uk|ac|de|fr|ch|cn|jp))\b(?!\.[a-z\d])/i;
-const plainHost = (host: string) =>
-	host
-		.toLowerCase()
-		.replace(/^.*@/, "")
-		.replace(/^www\./, "")
-		.replace(/:\d*$/, "");
-
-/** Where an address leads, and the place that its words name instead, if they do. */
-export function leadsTo(to: string, words: string) {
-	const url = /^https?:/i.test(to) && URL.canParse(to) ? new URL(to) : null;
-	/** Of a page, or of who gets a mail. */
-	const place = url?.host ?? /^mailto:[^@?]*@([^?]+)/i.exec(to)?.[1];
-	const [, first, second] = NAMES_A_PLACE.exec(words) ?? [];
-	const says = first ?? second;
-	const named = says && plainHost(says);
-	return {
-		host: url?.host,
-		/** "rcsb.org" for a link that leads to a part of rcsb.org is no other place. */
-		says:
-			named && !(place && `.${plainHost(place)}`.endsWith(`.${named}`))
-				? says
-				: undefined,
-	};
-}
-
+const SHORT = 160;
 /**
  * Where a link leads is told before anyone goes there: the words of it are the agent's, and can name another place. A press shows
  * the address, whole, to be read and copied. Nothing opens by itself, and Studio does not open it (not built yet).
@@ -239,9 +208,47 @@ function Link({
 	const web = /^[a-z][a-z\d+.-]+:/i.test(to);
 	const { host, says } = leadsTo(to, wordsOf(children));
 	const what = web ? "Address" : "File";
+	/** In the tip too: whoever reads it there need not press to be warned. */
+	const warning = says && (
+		<span data-slot="prose-link-says" className="mt-1.5 flex gap-1.5">
+			<TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+			<span>
+				The text says <span className="break-all">{agentWords(says)}</span>, but
+				this leads elsewhere.
+			</span>
+		</span>
+	);
+	/** Studio's own words come first: what the agent wrote after them is an address or a name, whatever it says. */
+	const leads = host ? (
+		<>
+			Leads to <strong className="break-all text-chalk">{host}</strong>
+		</>
+	) : web ? (
+		"Address"
+	) : (
+		"File, as the agent names it"
+	);
+	/** As much of it as a tip has room for. All of it is there after a press. */
+	const short = to.length > SHORT ? `${to.slice(0, SHORT)}…` : to;
+	/** Of who gets a mail it is the address alone that is of use elsewhere. */
+	const taken = /^mailto:/i.test(to)
+		? to.replace(/^mailto:/i, "").replace(/\?.*$/, "")
+		: to;
 	return (
 		<Popover>
-			<Tooltip content={<span className="break-all">{agentWords(to)}</span>}>
+			<Tooltip
+				content={
+					<span>
+						{leads}
+						{!(host && short === `https://${host}`) && (
+							<span className="block break-all text-quiet">
+								{agentWords(short)}
+							</span>
+						)}
+						{warning}
+					</span>
+				}
+			>
 				<PopoverTrigger asChild>
 					<button type="button" data-slot="prose-link" className="prose-link">
 						{picture && "Picture: "}
@@ -255,15 +262,7 @@ function Link({
 				className="w-max max-w-[min(360px,calc(100vw-24px))] px-3 py-2.5 text-sm"
 			>
 				<p className="text-xs text-quiet">
-					{host ? (
-						<>
-							Leads to <strong className="text-chalk">{host}</strong>
-						</>
-					) : web ? (
-						"Address"
-					) : (
-						"File, as the agent names it"
-					)}
+					{leads}
 					{picture && ". A picture: Studio does not load it."}
 				</p>
 				<p
@@ -272,21 +271,10 @@ function Link({
 				>
 					<AgentText>{to}</AgentText>
 				</p>
-				{says && (
-					<p
-						data-slot="prose-link-says"
-						className="mt-1.5 flex gap-1.5 text-sm/[1.4] text-chalk"
-					>
-						<TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-						<span>
-							Its words name another place:{" "}
-							<span className="break-all">{agentWords(says)}</span>
-						</span>
-					</p>
-				)}
+				{warning && <p className="text-sm/[1.4] text-chalk">{warning}</p>}
 				<button
 					type="button"
-					onClick={() => copy(to)}
+					onClick={() => copy(taken)}
 					className={cn(growingButton({ size: "sm" }), "mt-2")}
 				>
 					{copied === "copied"
@@ -295,42 +283,21 @@ function Link({
 							? "Could not be copied"
 							: `Copy ${web ? "address" : "path"}`}
 				</button>
+				<span role="status" className="sr-only">
+					{copied && (copied === "failed" ? "Could not be copied" : "Copied")}
+				</span>
 			</PopoverContent>
 		</Popover>
 	);
 }
 
 /** What stands above code and a table: what it is, and what can be done with it. */
-function Bar({ name, children }: { name: ReactNode; children?: ReactNode }) {
+function Bar({ name, children }: { name?: ReactNode; children?: ReactNode }) {
 	return (
 		<div className="prose-bar">
-			<span className="min-w-0 truncate">{name}</span>
+			<span className="min-w-0 flex-1 truncate">{name}</span>
 			{children && <span className="flex shrink-0">{children}</span>}
 		</div>
-	);
-}
-
-/** Copy, which says what became of it. */
-function CopyButton({ label, text }: { label: string; text: () => string }) {
-	const [copied, copy] = useCopy();
-	const said =
-		copied && (copied === "failed" ? "Could not be copied" : "Copied");
-	return (
-		<>
-			<Tooltip content={said ?? label}>
-				<Button
-					variant="ghost"
-					size="icon-sm"
-					aria-label={label}
-					onClick={() => copy(text())}
-				>
-					{copied === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}
-				</Button>
-			</Tooltip>
-			<span role="status" className="sr-only">
-				{said}
-			</span>
-		</>
 	);
 }
 
@@ -359,7 +326,7 @@ function Code({
 									size="icon-sm"
 									aria-label="Wrap lines"
 									aria-pressed={wraps}
-									className="aria-pressed:bg-fill-hover aria-pressed:text-chalk"
+									className="aria-pressed:bg-fill-hover aria-pressed:text-chalk forced-colors:aria-pressed:border"
 									onClick={() => setWraps(!wraps)}
 								>
 									<WrapText aria-hidden />
@@ -388,22 +355,19 @@ function Code({
 	);
 }
 
-/** With a tab between two cells, as a spreadsheet takes it. */
-const asCells = ({ head, rows }: Pick<TableBlock, "head" | "rows">) =>
-	[head, ...rows]
-		.map((row) =>
-			row.map((cell) => wordsOf(cell).replace(/\s+/g, " ").trim()).join("\t"),
-		)
-		.join("\n");
-
-type TableBlock = Extract<Block, { kind: "table" }>;
 function Table({ table }: { table: TableBlock }) {
 	const { align, head, rows, open } = table;
 	const at = (i: number) => ({ textAlign: align[i] ?? "left" }) as const;
 	return (
 		<div data-slot="prose-table" className="prose-table">
-			<Bar name="Table">
-				{!open && <CopyButton label="Copy table" text={() => asCells(table)} />}
+			<Bar>
+				{!open && (
+					<CopyButton
+						label="Copy table"
+						text={() => tableAsCells(table)}
+						html={() => tableAsHtml(table)}
+					/>
+				)}
 			</Bar>
 			<Wide name="Table">
 				<table>
@@ -477,6 +441,16 @@ function Wide({
 				aria-label={name}
 				tabIndex={more ? 0 : undefined}
 				data-more={more || undefined}
+				// To the ends of its lines, and not to those of all that was said.
+				onKeyDown={(event) => {
+					const { key, currentTarget: el, target } = event;
+					if (target !== el || !more || (key !== "Home" && key !== "End"))
+						return;
+					if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+						return;
+					event.preventDefault();
+					el.scrollLeft = key === "Home" ? 0 : el.scrollWidth;
+				}}
 				onScroll={look}
 				className="prose-wide overflow-x-auto"
 			>
@@ -484,22 +458,4 @@ function Wide({
 			</div>
 		</div>
 	);
-}
-
-/** What became of the last press on Copy, for two seconds. */
-function useCopy() {
-	const [state, setState] = useState<"copied" | "failed">();
-	const timer = useRef<number>(undefined);
-	useEffect(() => () => window.clearTimeout(timer.current), []);
-	const copy = async (text: string) => {
-		try {
-			await navigator.clipboard.writeText(text);
-			setState("copied");
-		} catch {
-			setState("failed");
-		}
-		window.clearTimeout(timer.current);
-		timer.current = window.setTimeout(() => setState(undefined), 2000);
-	};
-	return [state, copy] as const;
 }
