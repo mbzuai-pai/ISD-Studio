@@ -1656,9 +1656,8 @@ def test_ten_thousand_small_commits_keep_the_log_short_and_read_the_file_once_a_
     store._db.execute("PRAGMA synchronous = OFF")  # the count is tested, not the sync
     checkpoints = count_checkpoints(store)
     wal = folder / ".isd" / "studio.sqlite3-wal"
-    opened = (
-        wal.stat().st_size
-    )  # what the schema's steps left in it, counted from there
+    # what the schema's steps left in the log: the growth is counted from there
+    opened = wal.stat().st_size
     longest = 0
     for number in range(10_000):
         put_a_value(store, number)

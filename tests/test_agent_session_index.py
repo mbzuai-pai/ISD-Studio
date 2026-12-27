@@ -19,6 +19,8 @@ from isd_agent_bridge import (
     BridgeEvent,
     ConversationGoneError,
     McpServer,
+    SessionInfo,
+    SessionSecrets,
     SessionSpec,
     UnknownSessionError,
     eventlog,
@@ -302,6 +304,41 @@ async def test_numbers_are_noted_as_a_session_goes_and_none_is_given_twice(
     ended = await again.until("turn.ended")
     assert ended.seq > highest
     await second.core.close("agent-1")
+    lab.projects.close()
+
+
+@scenario
+async def test_what_was_noted_is_kept_by_an_open_that_gives_no_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = Lab(tmp_path)
+    run_id = await lab.records.start(lab.ref, "agent-1")
+    first = await lab.log(run_id)
+    first.numbered(500_000)  # deltas, which no log holds
+    await first.flush()
+    await lab.log(run_id)  # a service that stops before it gives a number
+    assert (await lab.log(run_id)).given >= 500_000
+    lab.projects.close()
+
+
+@scenario
+async def test_the_name_in_the_list_holds_no_project_or_home_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = Lab(tmp_path)
+    fake = FakeAdapter()
+    real = fake.start
+
+    async def titled(spec: SessionSpec, secrets: SessionSecrets) -> SessionInfo:
+        info = await real(spec, secrets)
+        title = f"look at {lab.folder}/a.py and {lab.home}/b"
+        return info.model_copy(update={"title": title})
+
+    monkeypatch.setattr(fake, "start", titled)
+    service = Service(lab, fake)
+    await service.start()
+    assert (await service.row()).title == "look at <project>/a.py and ~/b"
+    await service.core.close("agent-1")
     lab.projects.close()
 
 
