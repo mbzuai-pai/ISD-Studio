@@ -15,8 +15,11 @@ records them.
 
 What it keeps of a session is in ``EventLog``: in memory, or in the run's file
 (``eventlog``, ADR 0002, section 11). Where the log asks for it, an event is given to
-listeners only once it is on the disk, and every later one after it. The broker of
-approvals and held messages is the next piece. Everything runs on one event loop.
+listeners only once it is on the disk, and every later one after it.
+
+Requests of both kinds are in the stream and are answered with ``reply`` (ADR 0002,
+section 8; ``broker``). Holding a message is the next piece. Everything runs on one
+event loop.
 """
 
 import asyncio
@@ -39,11 +42,20 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol
 
-from isd_agent_bridge.errors import UnknownSessionError
+from isd_agent_bridge.broker import (
+    RECORD_LIMIT,
+    REFUSING,
+    Pending,
+    Requests,
+    person_only,
+)
+from isd_agent_bridge.errors import AdapterError, UnknownSessionError
+from isd_agent_bridge.host import WorkspaceApprovals
 from isd_agent_bridge.index import OVER, ListedSession
 from isd_agent_bridge.interface import (
     AgentAdapter,
     ApprovalReply,
+    ApprovalRequest,
     BridgeEvent,
     EventKind,
     ExecutionPolicy,
@@ -55,9 +67,9 @@ from isd_agent_bridge.interface import (
     SessionSpec,
     UserTurn,
 )
-from isd_agent_bridge.payloads import DELTA_KINDS
+from isd_agent_bridge.payloads import DELTA_KINDS, EndReason, RequestRecord
 from isd_agent_bridge.redact import Redactor
-from isd_workspace_protocol import ResourceRef
+from isd_workspace_protocol import Actor, ResourceRef
 
 _log = logging.getLogger(__name__)
 
@@ -175,6 +187,12 @@ class Listing(Protocol):
 _UNLISTED = (
     "Studio could not write this session into the project's list of sessions, so it "
     "may be missing or out of date there."
+)
+
+
+_UNRECORDED = (
+    "Your answer went to the agent before Studio could write it into the record of "
+    "this session."
 )
 
 
@@ -379,6 +397,9 @@ class _Session:
         self.lister: asyncio.Task[None] | None = None
         self.unlisted = False  # the line in the list is not the latest
         self.list_failed = False
+        self.requests = Requests()
+        self.workspace: WorkspaceApprovals | None = None
+        self.expiring: set[asyncio.Task[None]] = set()
 
     # ---- what goes out ----------------------------------------------------------
 
@@ -406,6 +427,7 @@ class _Session:
             raw=self.redact(raw or []),
         )
         self.log.numbered(event.seq)
+        self.requests.seen(event)
         self._note_if(event)
         wait = None if kind in DELTA_KINDS else self.log.append(event)
         if wait is None and not self.outbox:
@@ -415,6 +437,36 @@ class _Session:
             if self.sender is None or self.sender.done():
                 self.sender = asyncio.get_running_loop().create_task(self._send())
         return event
+
+    # ---- its requests -------------------------------------------------------------
+
+    def answering(
+        self, pending: Pending, reply: ApprovalReply
+    ) -> Awaitable[None] | None:
+        """Put the person's answer into the record, before whoever asked gets it."""
+        return None  # how the record says it is for the lead to decide
+
+    def void(self, pending: Pending, reason: EndReason) -> None:
+        """End a request that nobody can answer any more, and tell the workspace
+        service of one that is its own (ADR 0002, section 8)."""
+        request = pending.request
+        self.publish(
+            "approval.resolved",
+            {
+                "approval_id": request.approval_id,
+                "source": "void",
+                "reason": reason,
+                "option": None,
+            },
+            turn_id=request.turn_id,
+            item_id=request.item_id,
+        )
+        if request.kind == "workspace" and self.workspace is not None:
+            task = asyncio.get_running_loop().create_task(
+                _expire(self.workspace, request.approval_id)
+            )
+            self.expiring.add(task)
+            task.add_done_callback(self.expiring.discard)
 
     # ---- its line in the list ---------------------------------------------------
 
@@ -695,12 +747,22 @@ class _Session:
                 self.info = self.info.model_copy(update={"state": "failed"})
                 self.publish("session.state", {"state": "failed"})
             self.record_open()
+            if not cancelled:
+                for pending in self.requests.open():
+                    self.void(pending, "session-closed")
             await self.log.check()  # what it finds it tells, which is an event too
             await self.settle()
             self.over = True
             for listener in self.listeners:
                 listener.queue.put_nowait(None)
             self.listeners.clear()
+
+
+async def _expire(workspace: WorkspaceApprovals, approval_id: str) -> None:
+    try:
+        await workspace.expire(approval_id)
+    except Exception as error:  # noqa: BLE001 - its own record ends it at a restart too
+        _log.warning("a request was not expired: %s", type(error).__name__)
 
 
 def _new_id() -> str:
@@ -794,19 +856,48 @@ def _close_left_open(s: _Session) -> None:
         )
 
 
+def _follow_requests(s: _Session, before: _Session | None) -> None:
+    """The requests a session that is opened again has had, to say of an answer to one
+    why it does not count."""
+    if before is not None:
+        s.requests = before.requests
+        return
+    for event in s.log.after(0):
+        s.requests.seen(event)
+
+
 def _tell_of_the_record(s: _Session, code: str, message: str) -> None:
     s.publish("notice", {"code": code, "message": message})
 
 
 @contextlib.contextmanager
-def _stopped_by_person(s: _Session) -> Iterator[None]:
-    """Mark the turns that run as stopped by the person, unless stopping them fails."""
+def _stopped_by_person(s: _Session, but: str | None = None) -> Iterator[None]:
+    """Mark the turns that run as stopped by the person, unless stopping them fails.
+
+    From here no answer counts for a request that waits, except ``but``, the one whose
+    answer is the Stop: the runtime's adapter refuses its own, and the workspace
+    requests of the stopped turns are void at once (ADR 0002, section 8).
+    """
     marked = s.turns - s.stopped
     s.stopped |= marked
+    crossed = [
+        p
+        for p in s.requests.open()
+        if not (p.handed or p.crossed) and p.request.approval_id != but
+    ]
+    for pending in crossed:
+        pending.crossed = True
+        if pending.request.kind == "workspace":
+            if pending.request.turn_id in s.stopped:
+                s.void(pending, "stopped")
+            else:  # an earlier turn's, which goes on waiting
+                pending.crossed = False
     try:
         yield
     except BaseException:
         s.stopped -= marked
+        for pending in crossed:
+            pending.crossed = False
         raise
 
 
@@ -825,13 +916,16 @@ class Core:
         own_secrets: Sequence[str] = (),
         identify_timeout: float = IDENTIFY_TIMEOUT,
         listing: Listing | None = None,
+        workspace: WorkspaceApprovals | None = None,
     ) -> None:
         """``own_secrets`` are the service's own: no session's events hold them.
 
         ``pin`` pins a reference that a message carries (``BridgeHost.references``),
-        ``logs(session_id, run_id, spec)`` opens a session's log, and ``listing`` is the
-        projects' lists of their sessions."""
+        ``logs(session_id, run_id, spec)`` opens a session's log, ``listing`` is the
+        projects' lists of their sessions, and ``workspace`` the service's handling of
+        a ``workspace`` request (``BridgeHost.workspace_approvals``)."""
         self._listing = listing
+        self._workspace = workspace
         self._own_secrets = tuple(own_secrets)
         self._identify_timeout = identify_timeout
         self._adapters = dict(adapters)
@@ -958,7 +1052,8 @@ class Core:
                 identifiers=before.identifiers if before else (),
             )
             s.closing = s.closed = s.over = True
-            s.listing = self._listing
+            s.listing, s.workspace = self._listing, self._workspace
+            _follow_requests(s, before)
             log.watch(partial(_tell_of_the_record, s))
             if row.state != "closed":  # a service that stopped left it so
                 s.listed, s.holding = row, False
@@ -1010,6 +1105,9 @@ class Core:
         if s.closed:
             return
         s.closing = True
+        for pending in s.requests.open():
+            if pending.request.kind == "workspace" and not pending.handed:
+                s.void(pending, "session-closed")
         try:
             await s.adapter.close(s.native_session)
         except BaseException:
@@ -1101,20 +1199,107 @@ class Core:
         with _stopped_by_person(s):
             await s.adapter.interrupt(s.native_session)
 
-    async def reply(self, session_id: str, reply: ApprovalReply) -> None:
+    async def reply(
+        self, session_id: str, reply: ApprovalReply, *, actor: Actor
+    ) -> RequestRecord:
+        """The person's answer to a request of either kind, and where it then stands.
+
+        It counts once, and only the person's own does. An answer that does not count
+        raises ``ApprovalRefusedError`` or ``UnknownApprovalError``, and changes
+        nothing. One that allows is in the session's record before the runtime gets it
+        (``broker.RECORD_LIMIT``).
+        """
+        if actor.kind != "person":
+            raise person_only()
         s = self._live(session_id)
-        if reply.option != "deny-and-stop":
+        pending = s.requests.waiting(reply.approval_id)
+        if reply.option not in {option.id for option in pending.request.options}:
+            raise AdapterError(f"the request does not offer {reply.option!r}")
+        pending.answer = reply.option
+        try:
+            if reply.option != "deny-and-stop":
+                await self._hand(s, pending, reply)
+            else:
+                # a Stop too (ADR 0002, section 8), also for a message on its way
+                press = object()
+                s.presses.add(press)
+                try:
+                    with _stopped_by_person(s, but=reply.approval_id):
+                        await self._hand(s, pending, reply)
+                except BaseException:
+                    s.presses.discard(press)  # its own only
+                    raise
+        except BaseException:
+            pending.answer, pending.handed = None, False  # it waits again
+            raise
+        return pending.record()
+
+    async def _hand(self, s: _Session, pending: Pending, reply: ApprovalReply) -> None:
+        """Give an answer to whoever asked: after it is in the record, if it allows."""
+        before = set(s.presses)
+        wait = s.answering(pending, reply)
+        if wait is not None and reply.option not in REFUSING:
+            try:
+                async with asyncio.timeout(RECORD_LIMIT):
+                    await asyncio.shield(wait)
+            except TimeoutError:
+                s.publish(
+                    "notice",
+                    {"code": "approval-unrecorded", "message": _UNRECORDED},
+                )
+            # a Stop, a close or the runtime may have been quicker than the disk
+            if pending.reason or pending.crossed or s.closing or s.presses - before:
+                raise pending.refusal()
+        pending.handed = True
+        if pending.request.kind != "workspace":
             await s.adapter.reply(reply)
             return
-        # a Stop too (ADR 0002, section 8), also for a message that is on its way
-        press = object()
-        s.presses.add(press)
-        try:
-            with _stopped_by_person(s):
-                await s.adapter.reply(reply)
-        except BaseException:
-            s.presses.discard(press)  # its own only: another Stop may have come since
-            raise
+        assert self._workspace is not None  # or there is no such request
+        await self._workspace.answer(reply)
+        s.publish(
+            "approval.resolved",
+            {
+                "approval_id": reply.approval_id,
+                "source": "person",
+                "reason": "answered",
+                "option": reply.option,
+            },
+            turn_id=pending.request.turn_id,
+            item_id=pending.request.item_id,
+        )
+
+    def ask_workspace(self, session_id: str, request: ApprovalRequest) -> None:
+        """A request of the workspace service's, of kind ``workspace``, for the session's
+        stream (ADR 0002, section 8). The service calls this; the answer reaches it as
+        ``BridgeHost.workspace_approvals.answer``, and a request that becomes void as
+        ``expire``. Raises where the session is closed or the ID is taken."""
+        s = self._live(session_id)
+        if self._workspace is None or request.kind != "workspace":
+            raise ValueError("only the workspace service's requests are asked this way")
+        if request.approval_id in s.requests:
+            raise ValueError(f"the request {request.approval_id!r} is asked already")
+        turn_id = request.turn_id
+        if turn_id is None and len(s.turns) == 1:
+            turn_id = next(iter(s.turns))
+        asked = request.model_copy(
+            update={"session_id": session_id, "turn_id": turn_id}
+        )
+        s.publish(
+            "approval.requested",
+            asked.model_dump(mode="json"),
+            turn_id=turn_id,
+            item_id=asked.item_id,
+        )
+        if turn_id in s.stopped and turn_id in s.turns:  # the Stop came first
+            s.void(s.requests.get(asked.approval_id), "stopped")
+
+    def request(self, session_id: str, approval_id: str) -> RequestRecord:
+        """A request and where it stands."""
+        return self._session(session_id).requests.get(approval_id).record()
+
+    def requests(self, session_id: str) -> list[RequestRecord]:
+        """The requests that have not ended, the oldest first."""
+        return [p.record() for p in self._session(session_id).requests.open()]
 
     async def configure(
         self,
@@ -1299,6 +1484,8 @@ class Core:
             ],
         )
         log.hide(s.identifiers)
+        s.workspace = self._workspace
+        _follow_requests(s, before)
         # subscribed before the loop runs again: an adapter's stream is live
         stream = adapter.events(native_session)
         log.watch(partial(_tell_of_the_record, s))

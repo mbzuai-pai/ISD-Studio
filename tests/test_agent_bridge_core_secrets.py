@@ -10,7 +10,7 @@ import pytest
 from agent_bridge_contract import SECRETS, secrets, spec
 from leaks import Canary, assert_absent
 from pydantic import SecretStr
-from test_agent_bridge_core import Listening, emit, message, of, scenario
+from test_agent_bridge_core import PERSON, Listening, emit, message, of, scenario
 
 from isd_agent_bridge import ApprovalReply, BridgeEvent, SessionInfo, SessionSecrets
 from isd_agent_bridge.core import Core
@@ -85,6 +85,7 @@ async def test_no_event_of_a_session_holds_its_secrets_or_the_services(
     await core.reply(
         info.session_id,
         ApprovalReply(approval_id=request["approval_id"], option="allow-once"),
+        actor=PERSON,
     )
     await stream.until("turn.ended")
     await core.close(info.session_id)
