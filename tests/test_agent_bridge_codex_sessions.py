@@ -497,6 +497,16 @@ async def test_the_sessions_temporary_folder_is_removed_when_it_closes(
 
 
 @scenario
+async def test_who_is_signed_in_is_asked_of_the_session_s_codex(
+    tmp_path: Path,
+) -> None:
+    _, adapter, info, _ = await opened(tmp_path)
+    identifiers = await adapter.account_identifiers(info.session_id)
+    assert identifiers == ["user@example.invalid", "acct-0000000000000"]
+    await adapter.close(info.session_id)
+
+
+@scenario
 async def test_a_status_read_is_not_ended_under_it_when_the_sign_in_completes(
     tmp_path: Path,
 ) -> None:

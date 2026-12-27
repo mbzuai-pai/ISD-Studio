@@ -244,6 +244,19 @@ class AdapterContract:
         assert info.created_at <= info.updated_at
 
     @contract
+    async def test_it_says_who_is_signed_in_for_a_log_to_leave_out(
+        self, tmp_path: Path
+    ) -> None:
+        # ADR 0016: the values, and in no event
+        _, adapter, info, stream = await self.open(tmp_path)
+        identifiers = await adapter.account_identifiers(info.session_id)
+        assert all(isinstance(value, str) and value for value in identifiers)
+        await adapter.close(info.session_id)
+        await stream.until(lambda event: event.data.get("state") == "closed")
+        said = [event.model_dump_json() for event in stream.seen]
+        assert not [v for v in identifiers for line in said if v in line]
+
+    @contract
     async def test_a_session_resumes_and_forks_what_the_runtime_holds(
         self, tmp_path: Path
     ) -> None:
