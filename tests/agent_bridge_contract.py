@@ -72,6 +72,13 @@ class Harness(Protocol):
     def next_turn_leaves_a_command_running(self) -> None:
         """The next turn starts such a command and ends with it still running."""
 
+    async def command_is_under_way(self, session_id: str) -> None:
+        """Wait, after ``command.started``, until a stop or a close can say it ended it.
+
+        An adapter says so only of a command it has found (ADR 0013), which may take it
+        a moment longer than the announcement.
+        """
+
 
 def contract(
     test: Callable[..., Coroutine[Any, Any, None]],
@@ -602,6 +609,7 @@ class AdapterContract:
         harness.next_turn_runs_a_command()
         turn_id = await adapter.send(info.session_id, turn("run it"))
         started = await stream.kind("command.started")
+        await harness.command_is_under_way(info.session_id)
         await adapter.interrupt(info.session_id)
         ended = await stream.kind("turn.ended")
         assert (ended.turn_id, ended.data["status"]) == (turn_id, "interrupted")
@@ -628,6 +636,7 @@ class AdapterContract:
         turn_id = await adapter.send(info.session_id, turn("run it"))
         started = await stream.kind("command.started")
         await stream.kind("turn.ended")
+        await harness.command_is_under_way(info.session_id)
         assert ends_of(stream, started) == []
         await adapter.close(info.session_id)
         async with asyncio.timeout(5):
@@ -670,6 +679,7 @@ class AdapterContract:
         await adapter.send(info.session_id, turn("run it", "m1"))
         started = await stream.kind("command.started")
         await stream.kind("turn.ended")
+        await harness.command_is_under_way(info.session_id)
         await adapter.configure(
             info.session_id, policy=ExecutionPolicy(preset="ask", network="on")
         )

@@ -378,6 +378,11 @@ class FakeCodex:
     def next_turn_leaves_a_command_running(self) -> None:
         self.play({"command": True, "seconds": 60, "outlives_turn": True})
 
+    async def command_is_under_way(self, session_id: str) -> None:
+        if not ON_WINDOWS:  # its group is found and on record as a command's
+            await wait_until(lambda: bool(self.events("command")), what="the command")
+            await command_recorded(self, self.adapter, session_id)
+
     # ---- what the fake did ---------------------------------------------------------
 
     def log(self) -> list[dict[str, Any]]:
@@ -484,8 +489,7 @@ async def end_app_server_with_its_command_recorded(
 ) -> int:
     """End the app-server as a crash does, once the command it last started is recorded,
     and return the command's process ID. Not on a clock (``die_after``): a command whose
-    group no look has seen when the app-server goes is not found (ADR 0005, "The window"),
-    and one recorded after the next app-server has started is taken for that one's."""
+    group no look has seen when the app-server goes is not found (ADR 0005, "The window")."""
     command = await command_recorded(fake, adapter, session_id)
     os.kill(server_pids(fake)[-1], signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
     return command

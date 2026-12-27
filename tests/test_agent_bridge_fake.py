@@ -60,6 +60,9 @@ class FakeHarness:
     def next_turn_leaves_a_command_running(self) -> None:
         self.adapter.script(StartCommand("sleep 60"), Say("it goes on"))
 
+    async def command_is_under_way(self, session_id: str) -> None:
+        pass  # it has no process to find
+
 
 class TestFakeAdapterThatSteers(AdapterContract):
     def make_harness(self, tmp_path: Path) -> Harness:
