@@ -10,9 +10,13 @@
 // - A picture that is a link itself, as a badge is, leads where the link does.
 // - There are no reference definitions ("[1]: https://…"): they stay in sight.
 //
-// Nothing else that was written is lost: what is no Markdown stays text. Only a row with more cells than its table has columns loses
-// them, as it does on GitHub: "|" ends a cell in code too, unless it is written "\|". Its time grows with the length of the text and with
-// nothing else, whatever is written (`tests/markdown.spec.ts`).
+// What is no Markdown stays text. Lost are only the title of a link (`[x](y "title")`), what stands after the language of a block of
+// code, and the cells that a row has more than its table has columns, as on GitHub: "|" ends a cell in code too, unless it is written
+// "\|". What it takes, and what there is to draw, grows with the length of the text and with nothing else, whatever is written
+// (`tests/markdown.spec.ts`).
+//
+// While a text is being written one thing cannot be known: whether "[optional]" is a link until the letter after it is there. Its
+// brackets wait for that.
 
 export type Inline =
 	| { kind: "text" | "code"; text: string }
@@ -43,6 +47,7 @@ export type Block =
 			kind: "table";
 			align: Align[];
 			head: Inline[][];
+			/** Each with the cells that were written: it may have fewer than there are columns. */
 			rows: Inline[][][];
 			open?: true;
 	  }
@@ -270,10 +275,10 @@ function blocksOf(
 				!interrupts(lines[end])
 			)
 				end++;
-			const row = (one: string) => {
-				const cells = cellsOf(one);
-				return columns.map((_, i) => inlineOf(cells[i] ?? ""));
-			};
+			const row = (one: string) =>
+				cellsOf(one)
+					.slice(0, columns.length)
+					.map((cell) => inlineOf(cell));
 			const open = live && end >= lines.length;
 			const rows = lines.slice(at + 2, end);
 			if (open && rows.length > 0 && !isRow(rows.at(-1) ?? "", columns.length))
@@ -865,6 +870,23 @@ function withoutLink(text: string) {
 	return (before.endsWith("!") ? before.slice(0, -1) : before) + words[0];
 }
 
+/** The first "`" that nothing closes yet, or its "``": what stands after it is code that is being written. */
+function openTicks(text: string) {
+	const runs = [...text.matchAll(TICKS)];
+	const last = new Map(runs.map(({ 0: run }, at) => [run.length, at]));
+	for (let at = 0; at < runs.length; at++) {
+		const { length } = runs[at][0];
+		if (last.get(length) === at) {
+			if (length < 3) return { at: runs[at].index, length };
+			continue;
+		}
+		// What is between the two is code, with whatever signs are in it.
+		do at++;
+		while (runs[at][0].length !== length);
+	}
+	return undefined;
+}
+
 /** The end of a text that is still being written: what stands open there is closed, and a sign with nothing after it waits. */
 function endedNow(text: string) {
 	let now = withoutLink(text)
@@ -872,9 +894,13 @@ function endedNow(text: string) {
 		.replace(/(?:<[^<>\s]*|&#?[a-z\d]{0,5}|\\)$/i, "")
 		.trimEnd()
 		.replace(/(?:^|(?<=[\s([]))[*_~`]+$/, "");
-	const ticks = now.match(TICKS) ?? [];
-	const odd = ticks.filter((run) => run.length === 1).length % 2 === 1;
-	if (odd) return `${now.replace(/`$/, "")}${now.endsWith("`") ? "" : "`"}`;
+	const open = openTicks(now);
+	if (open) {
+		const code = now.slice(open.at + open.length).replace(/`+$/, "");
+		// Nothing is in it yet: its sign waits as well.
+		if (code === "") return now.slice(0, open.at);
+		return now.slice(0, open.at + open.length) + code + "`".repeat(open.length);
+	}
 	// The first half of a "**" that closes one, or of a "~~".
 	const outside = now.replace(/`[^`\n]*`/g, "");
 	for (const [half, whole] of [
@@ -884,5 +910,9 @@ function endedNow(text: string) {
 	] as const)
 		if ((outside.match(whole) ?? []).length % 2 === 1)
 			now = now.replace(half, "");
+	// After a letter of Chinese or Japanese it may begin something, and no space tells: it waits too. What it closes is closed anyway.
+	const last = /(?:\*\*?|~~?)$/.exec(now);
+	if (last && UNSPACED.test(now[last.index - 1] ?? ""))
+		now = now.slice(0, last.index);
 	return now;
 }

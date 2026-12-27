@@ -391,6 +391,10 @@ function Table({ table }: { table: TableBlock }) {
 										<Words>{cell}</Words>
 									</td>
 								))}
+								{/* One for all that are not there: a wide table with short rows would have more of them than letters. */}
+								{row.length < head.length && (
+									<td colSpan={head.length - row.length} />
+								)}
 							</tr>
 						))}
 					</tbody>

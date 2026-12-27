@@ -314,6 +314,14 @@ test("copying and marking all bring no ring around the turns", async ({
 	await page.keyboard.press("Shift+Tab");
 	await page.keyboard.press("Tab");
 	await expect.poll(style).not.toBe("none");
+	// So does whoever presses any other key, with the same two letters in it or with none of them.
+	for (const key of ["ControlOrMeta+Shift+c", "ControlOrMeta+g"]) {
+		await prose(page).getByText("have Stem 3.").first().click();
+		await turns(page).focus();
+		await expect.poll(style, key).toBe("none");
+		await page.keyboard.press(key);
+		await expect.poll(style, key).not.toBe("none");
+	}
 });
 
 test("whoever goes up with the keyboard has a way back to the end too", async ({
@@ -324,6 +332,18 @@ test("whoever goes up with the keyboard has a way back to the end too", async ({
 	await page.keyboard.press("PageUp");
 	await expect(latest(page)).toBeVisible();
 	await page.keyboard.press("End");
+	await expect(latest(page)).toHaveCount(0);
+	// Also who has gone to something in the turns, and turns the wheel then.
+	await copyAnswer(page).focus();
+	await page.keyboard.press("Shift+Tab");
+	await page.keyboard.press("Tab");
+	await expect(copyAnswer(page)).toBeFocused();
+	await turns(page).hover();
+	await page.mouse.wheel(0, 2000);
+	await expect(latest(page)).toHaveCount(0);
+	await page.mouse.wheel(0, -600);
+	await expect(latest(page)).toBeVisible();
+	await page.mouse.wheel(0, 2000);
 	await expect(latest(page)).toHaveCount(0);
 });
 
@@ -504,6 +524,42 @@ test("what a person marks while it writes stays marked, and stays where it is", 
 	await expect(prose(page).getByText(SAID)).toBeInViewport({
 		timeout: 20_000,
 	});
+});
+
+test("marking that began outside the turns holds them too, and whoever goes to the end follows again with words still marked", async ({
+	page,
+}) => {
+	await open(page, { agent: "working" });
+	await expect(prose(page).getByText(/together at the/)).toBeVisible();
+	const top = () => turns(page).evaluate((el) => el.scrollTop);
+	const tall = () => turns(page).evaluate((el) => el.scrollHeight);
+	await prose(page).evaluate((el) => {
+		// From the head of the panel, which stands before them, into what is being said.
+		const head = el.closest("[data-region]")?.querySelector("h2, button");
+		const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+		const words = text.nextNode();
+		if (!head || !words) throw new Error("nothing to mark");
+		getSelection()?.setBaseAndExtent(head, 0, words, 2);
+	});
+	await settle(page);
+	const [at, before] = [await top(), await tall()];
+	await expect.poll(tall, { timeout: 15_000 }).toBeGreaterThan(before + 200);
+	expect(await top()).toBe(at);
+	// By a key, which takes nothing from what is marked.
+	await latest(page).focus();
+	await page.keyboard.press("Enter");
+	await expect(latest(page)).toHaveCount(0);
+	const marked = () => page.evaluate(() => String(getSelection()).length);
+	expect(await marked()).toBeGreaterThan(0);
+	await turns(page).hover();
+	await page.mouse.wheel(0, -300);
+	await expect(latest(page)).toBeVisible();
+	await page.mouse.wheel(0, 3000);
+	await expect(latest(page)).toHaveCount(0);
+	await expect(prose(page).getByText(SAID)).toBeInViewport({
+		timeout: 20_000,
+	});
+	expect(await marked()).toBeGreaterThan(0);
 });
 
 test("whoever reads further up while it writes stays there", async ({
