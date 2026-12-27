@@ -73,6 +73,8 @@ def _command(detail: Json, item_command: str | None) -> SessionScope | None:
     if about == "input":
         # the line says what is typed, and not into what it goes
         return None
+    if network and not network.get("host"):
+        return None  # access to a host that the request does not name
     line = detail.get("command")
     if line is None and about == "rerun":
         line = item_command
