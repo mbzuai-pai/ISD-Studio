@@ -170,7 +170,8 @@ function StopButton({
 		return () => window.clearTimeout(timer);
 	}, [there, over, focused]);
 	if (!there && !stays) return null;
-	const says = stopping ? "Stopping" : there ? "Stop" : "Stopped";
+	// It may have ended by itself, just before the press: nothing says that the press did it.
+	const says = stopping ? "Stopping" : there ? "Stop" : "The turn has ended";
 	return (
 		<Tooltip
 			content={stopping ? "Stopping…" : says}

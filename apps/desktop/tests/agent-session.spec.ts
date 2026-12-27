@@ -1640,7 +1640,7 @@ test.describe("Stop, wherever the person is", () => {
 			// However long the pointer stays there: whoever goes on pressing opens nothing.
 			await page.waitForTimeout(1300);
 			await page.mouse.click(...at);
-			await expect(stop).toHaveAccessibleName("Stopped");
+			await expect(stop).toHaveAccessibleName("The turn has ended");
 			await expect(page.getByRole("menu")).toHaveCount(0);
 			await page.mouse.move(box.x, box.y - 200);
 			// It goes a moment later.
