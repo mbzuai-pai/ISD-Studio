@@ -371,8 +371,10 @@ def revoke(
         sessions: Sessions | None = request.app.state.sessions
         if sessions is not None:  # here at once; elsewhere at its next request
             try:
-                # the token file of an outside program is its owner's to remove
-                if outside and sessions.owns(uuid):
+                # The token file of an outside program is its owner's to remove. A revoke
+                # opens no project: one that is this service's and is not open keeps
+                # the file, and the token in it is dead.
+                if outside and sessions.holds(uuid):
                     sessions.tokens.discard_external(session_id)
                 else:
                     sessions.tokens.end(session_id)

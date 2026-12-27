@@ -65,8 +65,9 @@ def start() -> None:
         _served, _over = None, False
 
 
-def shutdown() -> None:
-    """The service stops: close every project that was handed over, for good.
+def shutdown(until: float | None = None) -> None:
+    """The service stops: close every project that was handed over, for good, waiting for
+    them until ``until`` (``time.monotonic``) at the latest.
 
     From here on every function is refused (``studio_closing``). It is not answered from
     version 1.0's database instead: a job that is still on a thread would write there what
@@ -77,7 +78,7 @@ def shutdown() -> None:
         if served is not None:
             _over = True
     if served is not None:
-        served.shutdown()  # one that a thread holds already opens nothing either
+        served.shutdown(until)  # one that a thread holds already opens nothing either
 
 
 def _projects() -> "Content | None":
