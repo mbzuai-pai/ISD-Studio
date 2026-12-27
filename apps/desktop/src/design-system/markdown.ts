@@ -21,7 +21,8 @@ export type Align = "left" | "center" | "right" | undefined;
 export type Block =
 	| { kind: "paragraph"; of: Inline[] }
 	| { kind: "heading"; level: number; of: Inline[] }
-	| { kind: "code"; text: string; language?: string }
+	/** `open`: its end has not come yet. So it is with a table. */
+	| { kind: "code"; text: string; language?: string; open?: true }
 	| { kind: "quote"; of: Block[] }
 	| {
 			kind: "list";
@@ -35,7 +36,13 @@ export type Block =
 				of: Block[];
 			}[];
 	  }
-	| { kind: "table"; align: Align[]; head: Inline[][]; rows: Inline[][][] }
+	| {
+			kind: "table";
+			align: Align[];
+			head: Inline[][];
+			rows: Inline[][][];
+			open?: true;
+	  }
 	| { kind: "rule" };
 
 /** Lists and quotes in one another, no deeper than this: what is further in stays text. */
@@ -45,7 +52,7 @@ const MANY = 2000;
 
 /**
  * `live`: more of it is on its way. What is open at the end of it is taken as closed there, so that "**" and "`" do not stand in
- * sight until their other half has come.
+ * sight until their other half has come. A row of a table waits until all of it is there: its columns would change with each word.
  */
 export function markdown(text: string, live = false): Block[] {
 	return pieces(text, live).map(({ block }) => block);
@@ -57,6 +64,8 @@ export function markdown(text: string, live = false): Block[] {
  */
 export function pieces(text: string, live = false) {
 	const lines = withoutTabs(text.replace(/\r\n?/g, "\n").split("\n"));
+	const last = lines[lines.length - 1].trim();
+	if (live && last.length < 60 && BEGUN.test(last)) lines.pop();
 	// An empty line at the end closes nothing yet.
 	while (live && lines.length > 1 && isEmpty(lines[lines.length - 1]))
 		lines.pop();
@@ -66,6 +75,13 @@ export function pieces(text: string, live = false) {
 		text: lines.slice(ends[i - 1] ?? 0, ends[i]).join("\n"),
 	}));
 }
+
+/**
+ * The last line of a text that is being written, where all there is of it are signs that say what it will be: "-", "2.", "- [x]",
+ * "```python". Nobody has to see them: it waits for its first letter, also where it turns out to be a line of code.
+ */
+const BEGUN =
+	/^(?:> ?)*(?:(?:[-*+]|\d{1,9}[.)])\s+)*(?:[-*+]+|\d{1,9}[.)]?|>|#{1,6}|`{1,2}|`{3,}[^`]*|~{1,2}|~{3,}[^~]*|__?|\[[ xX]?\]?)?$/;
 
 /** Room at the start of each line in spaces, to the next stop of four as a tab goes. In code a tab stays one: `make` asks for it. */
 function withoutTabs(lines: readonly string[]) {
@@ -182,6 +198,7 @@ function blocksOf(
 					.slice(at + 1, end)
 					.map((one) => one.slice(Math.min(fence.indent, indentOf(one))))
 					.join("\n"),
+				...(live && end >= lines.length && { open: true }),
 			});
 			at = end + 1;
 			continue;
@@ -239,6 +256,8 @@ function blocksOf(
 			continue;
 		}
 		const columns = tableAt(lines, at, live);
+		// The names of its columns wait for the line under them.
+		if (columns && at === lines.length - 1) break;
 		if (columns) {
 			let end = at + 2;
 			while (
@@ -247,16 +266,20 @@ function blocksOf(
 				!interrupts(lines[end])
 			)
 				end++;
-			const row = (one: string, n: number) => {
+			const row = (one: string) => {
 				const cells = cellsOf(one);
-				const last = live && n === lines.length - 1 ? cells.length - 1 : -1;
-				return columns.map((_, i) => inlineOf(cells[i] ?? "", i === last));
+				return columns.map((_, i) => inlineOf(cells[i] ?? ""));
 			};
+			const open = live && end >= lines.length;
+			const rows = lines.slice(at + 2, end);
+			if (open && rows.length > 0 && !isRow(rows.at(-1) ?? "", columns.length))
+				rows.pop();
 			blocks.push({
 				kind: "table",
 				align: columns,
-				head: row(line, at),
-				rows: lines.slice(at + 2, end).map((one, n) => row(one, at + 2 + n)),
+				head: row(line),
+				rows: rows.map(row),
+				...(open && { open }),
 			});
 			at = end;
 			continue;
@@ -445,6 +468,10 @@ function begunTable(lines: readonly string[], at: number) {
 		cellsOf(under).every((cell) => /^:?-*:?$/.test(cell))
 	);
 }
+
+/** Whether so many cells of a row are there, the last with its end. */
+const isRow = (line: string, columns: number) =>
+	/(?:^|[^\\])\|\s*$/.test(line) && cellsOf(line).length >= columns;
 
 /** The cells of a row. A "|" in a cell is written "\|", also in code. */
 function cellsOf(line: string): string[] {
@@ -669,7 +696,7 @@ export function inlineOf(source: string, live = false): Inline[] {
 			}
 		}
 	}
-	return emphasised(out);
+	return emphasised(out, live);
 }
 
 /** An address in the words of a link is a part of these words: the link leads where it says that it does. */
@@ -703,8 +730,13 @@ function addressOf(found: string) {
 	return end > "https://".length ? found.slice(0, end) : "";
 }
 
-/** The runs of "*", "_" and "~" in pairs, by the rules of CommonMark, and what is left of them as text. */
-function emphasised(all: readonly (Inline | Run)[]): Inline[] {
+/** So many can stand open at the end of a text that is being written. More are signs, and wait for their other half. */
+const OPEN = 6;
+/**
+ * The runs of "*", "_" and "~" in pairs, by the rules of CommonMark, and what is left of them as text. `live`: what stands open at
+ * the end is closed there.
+ */
+function emphasised(all: readonly (Inline | Run)[], live = false): Inline[] {
 	const out: (Inline | Run)[] = [];
 	/** The runs in `out` that can still open one. */
 	const openers: { at: number; run: Run }[] = [];
@@ -746,6 +778,20 @@ function emphasised(all: readonly (Inline | Run)[]): Inline[] {
 		if (run.opens) openers.push({ at: out.length, run });
 		out.push(run);
 	}
+	// "2*x" can open one and can close one: nobody knows yet, and it is a sign until then.
+	const open = live ? openers.filter(({ run }) => !run.closes) : [];
+	if (open.length <= OPEN)
+		for (const { at, run } of open.reverse()) {
+			let of = asText(out.splice(at + 1));
+			if (of.length === 0) continue;
+			out.pop();
+			if (run.sign === "~") of = [{ kind: "del", of }];
+			else {
+				if (run.n % 2 === 1) of = [{ kind: "em", of }];
+				if (run.n > 1) of = [{ kind: "strong", of }];
+			}
+			out.push(...of);
+		}
 	return asText(out);
 }
 
@@ -776,20 +822,41 @@ function asText(all: readonly (Inline | Run)[]): Inline[] {
 	return out;
 }
 
+/** "[the paper](https://exam" and "[the pap": the words, until the rest of the link is there. "[12" is most likely none. */
+function withoutLink(text: string) {
+	const from = text.lastIndexOf("[");
+	const words = from < 0 ? undefined : /^[^\]\n]*/.exec(text.slice(from + 1));
+	if (!words || /^[\d\s,;–-]+$/.test(words[0])) return text;
+	const rest = text.slice(from + 1 + words[0].length);
+	// A "(" that is not closed, with an address in it that has no space, and perhaps the title after it.
+	const target = /^\](?:\((\S*)(?:[ \t]+(?:["'][^"'\n]*["']?)?)?)?$/.exec(rest);
+	if (rest !== "" && !target) return text;
+	let open = 1;
+	for (const sign of target?.[1] ?? "")
+		if (sign === "(") open++;
+		else if (sign === ")" && --open === 0) return text;
+	const before = text.slice(0, from);
+	return (before.endsWith("!") ? before.slice(0, -1) : before) + words[0];
+}
+
 /** The end of a text that is still being written: what stands open there is closed, and a sign with nothing after it waits. */
 function endedNow(text: string) {
-	// "[the paper](https://exam": the words, until the address is whole.
-	let now = text
-		.replace(/!?\[([^[\]\n]*)\]\([^()\s]*$/, "$1")
+	let now = withoutLink(text)
+		// "<br", "<https://exam" and "&am" wait for their end, and a "\" for what it is to stand before.
+		.replace(/(?:<[^<>\s]*|&#?[a-z\d]{0,5}|\\)$/i, "")
+		.trimEnd()
 		.replace(/(?:^|(?<=[\s([]))[*_~`]+$/, "");
 	const ticks = now.match(TICKS) ?? [];
 	const odd = ticks.filter((run) => run.length === 1).length % 2 === 1;
 	if (odd) return `${now.replace(/`$/, "")}${now.endsWith("`") ? "" : "`"}`;
+	// The first half of a "**" that closes one, or of a "~~".
 	const outside = now.replace(/`[^`\n]*`/g, "");
-	if ((outside.match(/\*\*/g) ?? []).length % 2 === 1) {
-		now = now.replace(/\*$/, "");
-		if ((now.replace(/`[^`\n]*`/g, "").match(/\*\*/g) ?? []).length % 2 === 1)
-			now = `${now.trimEnd()}**`;
-	}
+	for (const [half, whole] of [
+		[/(?<!\*)\*$/, /\*\*/g],
+		[/(?<!_)_$/, /__/g],
+		[/(?<!~)~$/, /~~/g],
+	] as const)
+		if ((outside.match(whole) ?? []).length % 2 === 1)
+			now = now.replace(half, "");
 	return now;
 }

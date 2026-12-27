@@ -72,7 +72,7 @@ export type OpenOptions = {
 		| "unchecked"
 		| "unchecked-maybe-sent";
 	/** At the end it says what it found at length, with every kind of Markdown. While it works it is writing that. */
-	says?: "report";
+	says?: "report" | "links";
 	/** The service has stopped: the line under the title row says so. */
 	notice?: "service";
 	/** The window has no buttons over the title row, as on Windows and Linux. */

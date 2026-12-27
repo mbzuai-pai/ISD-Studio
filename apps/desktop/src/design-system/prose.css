@@ -127,11 +127,53 @@
 			--to-right: 28px;
 		}
 		.prose-wide:focus-visible {
-			mask-image: none;
+			outline: none;
+		}
+		.prose-edge {
+			position: relative;
+			border-radius: 4px;
+		}
+		.prose-code .prose-edge {
+			border-radius: 4px 4px 10px 10px;
+		}
+		.prose-table .prose-edge::after {
+			/* Its words begin at its edge. */
+			margin: 0 -6px -2px;
+		}
+		:root:not([data-pointer])
+			&
+			.prose-edge:has(> .prose-wide:focus-visible)::after {
+			/* Over the names of the rows too, which lie on what goes by under them. */
+			position: absolute;
+			inset: 0;
+			content: "";
+			pointer-events: none;
+			border-radius: inherit;
+			outline: var(--focus-width) solid var(--ring);
+			outline-offset: calc(var(--focus-width) * -1);
+		}
+
+		/* What it is, and what can be done with it. */
+		.prose-bar {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			min-height: 32px;
+			color: var(--quiet);
+			font-size: 12px;
+			line-height: 16px;
+		}
+		.prose-code .prose-bar {
+			padding: 0 4px 0 12px;
+		}
+		:is(h1, h2, h3, h4, h5, h6) + .prose-table {
+			margin-top: 0;
+		}
+		.prose-table .prose-bar {
+			margin-bottom: -2px;
 		}
 
 		.prose-code {
-			overflow: hidden;
 			border-radius: 10px;
 			background: var(--fill);
 		}
@@ -146,6 +188,11 @@
 			white-space: pre;
 			tab-size: 4;
 		}
+		pre[data-wraps] {
+			width: auto;
+			white-space: pre-wrap;
+			overflow-wrap: anywhere;
+		}
 
 		table {
 			width: max-content;
@@ -157,14 +204,38 @@
 		}
 		:is(th, td) {
 			max-width: 280px;
-			padding: 5px 16px 5px 0;
+			padding: 5px 12px 5px 0;
 			border-bottom: 1px solid var(--line);
 			vertical-align: top;
 		}
 		:is(th, td):last-child {
 			padding-right: 2px;
 		}
+		/* The names of the rows stay in sight while the rest goes by. */
+		:is(th, td):first-child {
+			position: sticky;
+			left: 0;
+			max-width: 160px;
+		}
+		.prose-wide[data-more] :is(th, td):first-child {
+			background: var(--ink-2);
+		}
+		.prose-table .prose-wide {
+			--to-left: 0px;
+		}
+		.prose-wide:is([data-more="left"], [data-more="both"])
+			:is(th, td):first-child::after {
+			/* A number that lost its first digit under the name is seen to be cut: "28" of "128" is a number too. */
+			position: absolute;
+			inset-block: 0;
+			left: 100%;
+			width: 24px;
+			content: "";
+			pointer-events: none;
+			background: linear-gradient(to right, var(--ink-2), transparent);
+		}
 		th {
+			font-size: 12px;
 			font-weight: 500;
 			color: var(--quiet);
 			border-bottom-color: var(--line-2);
@@ -194,6 +265,12 @@
 			}
 			:is(.prose-code, .task-box) {
 				border: 1px solid;
+			}
+			.prose-wide:is([data-more="left"], [data-more="both"])
+				:is(th, td):first-child::after {
+				/* Nothing fades there: a line says where it is cut. */
+				width: 0;
+				border-left: 1px solid;
 			}
 		}
 	}

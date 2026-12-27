@@ -37,3 +37,12 @@ Still to do:
 - [ ] The same count with the structures of [Rfam](https://rfam.org/family/RF00167), which draws the stem one pair shorter
 
 Shall I go on with the second one?`;
+
+/** Links to pages, to a file, to a person and to a picture. The words of two of them name another place. */
+export const LINKS = `The family is in [Rfam](https://rfam.org/family/RF00167), and the structure is [1Y26 at rcsb.org](https://www.rcsb.org/structure/1Y26).
+
+- [www.rcsb.org/structure/1Y26](https://rcsb.example.net/structure/1Y26)
+- [help@rfam.org](mailto:someone@example.net)
+- [data/riboswitch-set.csv](data/riboswitch-set.csv)
+
+![The map of all records](https://example.net/map.png)`;

@@ -75,7 +75,7 @@ import {
 	wholly,
 } from "../returnedWords";
 import type { AgentStatus } from "../TitleRow";
-import { REPORT } from "./report";
+import { LINKS, REPORT } from "./report";
 
 export type AgentState = AgentStatus | "idle";
 
@@ -646,12 +646,13 @@ const fromRecord = (became?: Became): FromRecord | null => {
 		: null;
 };
 
-/** What it says at the end: a line, or a report with every kind of Markdown. */
-export type Says = "report";
+/** What it says at the end: a line, a report with every kind of Markdown, or what has links of every kind. */
+export type Says = "report" | "links";
+const SAID: Record<Says, string> = { report: REPORT, links: LINKS };
 const answeredWith = (says?: Says) =>
 	says
 		? answered.map((part) =>
-				part.kind === "prose" ? { ...part, text: REPORT } : part,
+				part.kind === "prose" ? { ...part, text: SAID[says] } : part,
 			)
 		: answered;
 

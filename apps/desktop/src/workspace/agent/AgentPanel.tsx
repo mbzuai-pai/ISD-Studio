@@ -332,7 +332,20 @@ const attachedTo = (session: AgentSession) => [
 ];
 
 /** The one thing of a turn's menu that needs nothing outside this piece. */
-async function copySummary(turn: Turn) {
+const copyWords = async (text: string, what: string) => {
+	try {
+		await navigator.clipboard.writeText(text);
+		toast(`${what} copied`);
+	} catch {
+		toast(`The ${what.toLowerCase()} could not be copied`);
+	}
+};
+/** All that the agent said in a turn, as it wrote it. */
+const answerOf = (turn: Turn) =>
+	turn.parts
+		.flatMap((part) => (part.kind === "prose" ? [part.text.trim()] : []))
+		.join("\n\n");
+function copySummary(turn: Turn) {
 	const text = document.querySelector<HTMLElement>(
 		`[data-turn="${turn.n}"] [data-slot=turn-summary]`,
 	);
@@ -342,12 +355,7 @@ async function copySummary(turn: Turn) {
 		...(because ? [because] : []),
 		...[...(text?.querySelectorAll("li") ?? [])].map((li) => li.textContent),
 	];
-	try {
-		await navigator.clipboard.writeText(lines.join("\n"));
-		toast("Summary copied");
-	} catch {
-		toast("The summary could not be copied");
-	}
+	return copyWords(lines.join("\n"), "Summary");
 }
 
 function Notice({ session }: { session: AgentSession }) {
@@ -715,6 +723,16 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 												label: "Show in History",
 												onSelect: session.opens.history,
 											},
+											...(answerOf(turn)
+												? [
+														{
+															id: "copy-answer",
+															label: "Copy the answer",
+															onSelect: () =>
+																copyWords(answerOf(turn), "Answer"),
+														},
+													]
+												: []),
 											{
 												id: "copy",
 												label: "Copy the summary",

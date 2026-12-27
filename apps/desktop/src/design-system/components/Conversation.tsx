@@ -13,7 +13,8 @@
 // be given, until the person changes the size of the panel or answers.
 //
 // What it follows. It shows the newest words while the person is at the end. Scrolling up stops that, and so does focus that the
-// person puts on a line; focus that Studio puts there does not. Then the button "Latest" says how much is new.
+// person puts on a line, and marking words in the turns; focus that Studio puts there does not. Then the button "Latest" says how
+// much is new.
 //
 // What stays where it is. While it does not follow, the first row in view keeps its place when something above it opens, folds
 // or grows.
@@ -23,6 +24,7 @@ import {
 	type ReactNode,
 	useCallback,
 	useEffect,
+	useEffectEvent,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -170,6 +172,8 @@ export function Conversation({
 	const following = useRef(true);
 	/** The person put focus on a line of the turns: it stays in view. */
 	const held = useRef(false);
+	/** Words in the turns are marked: what is marked is read or about to be copied, and stays where it is. */
+	const marked = useRef(false);
 	const pressed = useRef(false);
 	/** "Latest": while it has focus it stays, and nothing scrolls. */
 	const latestButton = useRef<HTMLButtonElement>(null);
@@ -474,7 +478,7 @@ export function Conversation({
 		own.current = null;
 		end.current = newest();
 		const isAtEnd = end.current - el.scrollTop <= AT_END;
-		if (isAtEnd && !held.current) {
+		if (isAtEnd && !held.current && !marked.current) {
 			following.current = true;
 			setBehind(null);
 		} else if (!isAtEnd && following.current) {
@@ -509,6 +513,28 @@ export function Conversation({
 		onScroll();
 		setAway(!atEnd() && !isLow());
 	};
+	const onMark = useEffectEvent(() => {
+		const { isCollapsed = true, anchorNode = null } =
+			document.getSelection() ?? {};
+		const now = !isCollapsed && (list.current?.contains(anchorNode) ?? false);
+		if (now === marked.current) return;
+		marked.current = now;
+		if (now) {
+			if (!following.current) return;
+			following.current = false;
+			setBehind({ since: latest.current });
+			keep();
+		} else if (!held.current) {
+			// Whoever has gone from words at the end goes on with what comes.
+			own.current = null;
+			onScroll();
+			offerLatest();
+		}
+	});
+	useEffect(() => {
+		document.addEventListener("selectionchange", onMark);
+		return () => document.removeEventListener("selectionchange", onMark);
+	}, []);
 	const toLatest = () => {
 		held.current = false;
 		following.current = true;

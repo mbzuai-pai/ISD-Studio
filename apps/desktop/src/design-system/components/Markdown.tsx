@@ -1,6 +1,6 @@
 // The agent's words, drawn (docs/design/workspace-interaction.md, section 3, "Prose"). What they say is read by `markdown.ts`; what
 // stands here is only elements of React with text in them, so nothing that an agent writes can become a part of the page.
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, TriangleAlert, WrapText } from "lucide-react";
 import {
 	createElement,
 	Fragment,
@@ -22,7 +22,7 @@ import {
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { type Block, type Inline, pieces } from "../markdown";
-import { AgentText, agentWords } from "./AgentText";
+import { AgentCommand, AgentText, agentWords } from "./AgentText";
 
 export type MarkdownProps = {
 	/** As the agent wrote it. */
@@ -108,7 +108,11 @@ function drawn(block: Block, under: number, tight: boolean): ReactNode {
 				</blockquote>
 			);
 		case "code":
-			return <Code language={block.language}>{block.text}</Code>;
+			return (
+				<Code language={block.language} open={block.open}>
+					{block.text}
+				</Code>
+			);
 		case "table":
 			return <Table table={block} />;
 		case "list": {
@@ -153,11 +157,17 @@ function Words({ children }: { children: readonly Inline[] }) {
 function word(one: Inline): ReactNode {
 	switch (one.kind) {
 		case "text":
-			return <AgentText prose>{one.text}</AgentText>;
+			return (
+				<AgentText prose grows>
+					{one.text}
+				</AgentText>
+			);
 		case "code":
 			return (
 				<code>
-					<AgentText prose>{one.text}</AgentText>
+					<AgentText prose grows>
+						{one.text}
+					</AgentText>
 				</code>
 			);
 		case "break":
@@ -173,6 +183,42 @@ function word(one: Inline): ReactNode {
 				</Link>
 			);
 	}
+}
+
+/** The words alone, as they are read. */
+const wordsOf = (all: readonly Inline[]): string =>
+	all
+		.map((one) =>
+			"text" in one ? one.text : one.kind === "break" ? " " : wordsOf(one.of),
+		)
+		.join("");
+
+/** An address in the words of a link. "umap.py" and "README.md" are files, though there are countries with these names. */
+const NAMES_A_PLACE =
+	/(?:https?:\/\/|\bwww\.)([^\s/?#]+)|\b((?:[a-z\d-]+\.)+(?:com|org|net|edu|gov|int|info|io|ai|eu|uk|ac|de|fr|ch|cn|jp))\b(?!\.[a-z\d])/i;
+const plainHost = (host: string) =>
+	host
+		.toLowerCase()
+		.replace(/^.*@/, "")
+		.replace(/^www\./, "")
+		.replace(/:\d*$/, "");
+
+/** Where an address leads, and the place that its words name instead, if they do. */
+export function leadsTo(to: string, words: string) {
+	const url = /^https?:/i.test(to) && URL.canParse(to) ? new URL(to) : null;
+	/** Of a page, or of who gets a mail. */
+	const place = url?.host ?? /^mailto:[^@?]*@([^?]+)/i.exec(to)?.[1];
+	const [, first, second] = NAMES_A_PLACE.exec(words) ?? [];
+	const says = first ?? second;
+	const named = says && plainHost(says);
+	return {
+		host: url?.host,
+		/** "rcsb.org" for a link that leads to a part of rcsb.org is no other place. */
+		says:
+			named && !(place && `.${plainHost(place)}`.endsWith(`.${named}`))
+				? says
+				: undefined,
+	};
 }
 
 /**
@@ -191,6 +237,7 @@ function Link({
 	const [copied, copy] = useCopy();
 	// "C:\\data" is a path: no address has one letter before its colon.
 	const web = /^[a-z][a-z\d+.-]+:/i.test(to);
+	const { host, says } = leadsTo(to, wordsOf(children));
 	const what = web ? "Address" : "File";
 	return (
 		<Popover>
@@ -208,7 +255,16 @@ function Link({
 				className="w-max max-w-[min(360px,calc(100vw-24px))] px-3 py-2.5 text-sm"
 			>
 				<p className="text-xs text-quiet">
-					{picture ? `${what} of a picture. Studio does not load it.` : what}
+					{host ? (
+						<>
+							Leads to <strong className="text-chalk">{host}</strong>
+						</>
+					) : web ? (
+						"Address"
+					) : (
+						"File, as the agent names it"
+					)}
+					{picture && ". A picture: Studio does not load it."}
 				</p>
 				<p
 					data-slot="prose-link-to"
@@ -216,6 +272,18 @@ function Link({
 				>
 					<AgentText>{to}</AgentText>
 				</p>
+				{says && (
+					<p
+						data-slot="prose-link-says"
+						className="mt-1.5 flex gap-1.5 text-sm/[1.4] text-chalk"
+					>
+						<TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+						<span>
+							Its words name another place:{" "}
+							<span className="break-all">{agentWords(says)}</span>
+						</span>
+					</p>
+				)}
 				<button
 					type="button"
 					onClick={() => copy(to)}
@@ -232,85 +300,151 @@ function Link({
 	);
 }
 
-function Code({ language, children }: { language?: string; children: string }) {
+/** What stands above code and a table: what it is, and what can be done with it. */
+function Bar({ name, children }: { name: ReactNode; children?: ReactNode }) {
+	return (
+		<div className="prose-bar">
+			<span className="min-w-0 truncate">{name}</span>
+			{children && <span className="flex shrink-0">{children}</span>}
+		</div>
+	);
+}
+
+/** Copy, which says what became of it. */
+function CopyButton({ label, text }: { label: string; text: () => string }) {
 	const [copied, copy] = useCopy();
 	const said =
-		copied === "failed"
-			? "Could not be copied"
-			: copied === "copied"
-				? "Copied"
-				: "Copy";
+		copied && (copied === "failed" ? "Could not be copied" : "Copied");
+	return (
+		<>
+			<Tooltip content={said ?? label}>
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					aria-label={label}
+					onClick={() => copy(text())}
+				>
+					{copied === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}
+				</Button>
+			</Tooltip>
+			<span role="status" className="sr-only">
+				{said}
+			</span>
+		</>
+	);
+}
+
+function Code({
+	language,
+	open,
+	children,
+}: {
+	language?: string;
+	/** It is being written: half of it is nothing to copy. */
+	open?: boolean;
+	children: string;
+}) {
+	const [wraps, setWraps] = useState(false);
+	/** A line of it is longer than the panel is wide. */
+	const [long, setLong] = useState(false);
 	return (
 		<div data-slot="prose-code" className="prose-code">
-			<div className="flex min-h-8 items-center justify-between pr-1 pl-3 text-xs text-quiet">
-				<span className="truncate">
-					{language ? <AgentText prose>{language}</AgentText> : "Code"}
-				</span>
-				<Tooltip content={said}>
-					<Button
-						variant="ghost"
-						size="icon-sm"
-						aria-label="Copy code"
-						onClick={() => copy(children)}
-					>
-						{copied === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}
-					</Button>
-				</Tooltip>
-				<span role="status" className="sr-only">
-					{copied && said}
-				</span>
-			</div>
-			<Wide name={language ? `Code: ${agentWords(language)}` : "Code"}>
-				<pre>
-					<AgentText>{children}</AgentText>
-				</pre>
+			<Bar name={language ? <AgentText prose>{language}</AgentText> : "Code"}>
+				{!open && (
+					<>
+						{(long || wraps) && (
+							<Tooltip content={wraps ? "Do not wrap lines" : "Wrap lines"}>
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									aria-label="Wrap lines"
+									aria-pressed={wraps}
+									className="aria-pressed:bg-fill-hover aria-pressed:text-chalk"
+									onClick={() => setWraps(!wraps)}
+								>
+									<WrapText aria-hidden />
+								</Button>
+							</Tooltip>
+						)}
+						<CopyButton label="Copy code" text={() => children} />
+					</>
+				)}
+			</Bar>
+			<Wide
+				name={language ? `Code: ${agentWords(language)}` : "Code"}
+				onWide={setLong}
+			>
+				{wraps ? (
+					<pre data-wraps="">
+						<AgentCommand>{children}</AgentCommand>
+					</pre>
+				) : (
+					<pre>
+						<AgentText grows>{children}</AgentText>
+					</pre>
+				)}
 			</Wide>
 		</div>
 	);
 }
 
-function Table({ table }: { table: Extract<Block, { kind: "table" }> }) {
-	const { align, head, rows } = table;
+/** With a tab between two cells, as a spreadsheet takes it. */
+const asCells = ({ head, rows }: Pick<TableBlock, "head" | "rows">) =>
+	[head, ...rows]
+		.map((row) =>
+			row.map((cell) => wordsOf(cell).replace(/\s+/g, " ").trim()).join("\t"),
+		)
+		.join("\n");
+
+type TableBlock = Extract<Block, { kind: "table" }>;
+function Table({ table }: { table: TableBlock }) {
+	const { align, head, rows, open } = table;
 	const at = (i: number) => ({ textAlign: align[i] ?? "left" }) as const;
 	return (
-		<Wide name="Table" className="prose-table">
-			<table>
-				<thead>
-					<tr>
-						{head.map((cell, i) => (
-							// biome-ignore lint/suspicious/noArrayIndexKey: see `Blocks`
-							<th key={i} scope="col" style={at(i)}>
-								<Words>{cell}</Words>
-							</th>
-						))}
-					</tr>
-				</thead>
-				<tbody>
-					{rows.map((row, n) => (
-						// biome-ignore lint/suspicious/noArrayIndexKey: see `Blocks`
-						<tr key={n}>
-							{row.map((cell, i) => (
+		<div data-slot="prose-table" className="prose-table">
+			<Bar name="Table">
+				{!open && <CopyButton label="Copy table" text={() => asCells(table)} />}
+			</Bar>
+			<Wide name="Table">
+				<table>
+					<thead>
+						<tr>
+							{head.map((cell, i) => (
 								// biome-ignore lint/suspicious/noArrayIndexKey: see `Blocks`
-								<td key={i} style={at(i)}>
+								<th key={i} scope="col" style={at(i)}>
 									<Words>{cell}</Words>
-								</td>
+								</th>
 							))}
 						</tr>
-					))}
-				</tbody>
-			</table>
-		</Wide>
+					</thead>
+					<tbody>
+						{rows.map((row, n) => (
+							// biome-ignore lint/suspicious/noArrayIndexKey: see `Blocks`
+							<tr key={n}>
+								{row.map((cell, i) => (
+									// biome-ignore lint/suspicious/noArrayIndexKey: see `Blocks`
+									<td key={i} style={at(i)}>
+										<Words>{cell}</Words>
+									</td>
+								))}
+							</tr>
+						))}
+					</tbody>
+				</table>
+			</Wide>
+		</div>
 	);
 }
 
 /** What can be wider than the panel: it scrolls by itself, and is a stop for the keyboard only while there is something to scroll. */
 function Wide({
 	name,
-	className,
+	onWide,
 	children,
 }: {
 	name: string;
-	className?: string;
+	/** Told whether there is something to scroll. */
+	onWide?: (wide: boolean) => void;
 	children: ReactNode;
 }) {
 	const box = useRef<HTMLDivElement>(null);
@@ -322,7 +456,8 @@ function Wide({
 		const left = el.scrollLeft > 1;
 		const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 1;
 		setMore(left && right ? "both" : left ? "left" : right ? "right" : "");
-	}, []);
+		onWide?.(left || right);
+	}, [onWide]);
 	useLayoutEffect(() => {
 		const el = box.current;
 		if (!el) return;
@@ -330,19 +465,23 @@ function Wide({
 		const observer = new ResizeObserver(look);
 		for (const one of [el, ...el.children]) observer.observe(one);
 		return () => observer.disconnect();
-	}, [look]);
+		// The code is another element when its lines wrap.
+	});
 	return (
-		// biome-ignore lint/a11y/useSemanticElements: it is a few words that scroll, not a set of fields
-		<div
-			ref={box}
-			role="group"
-			aria-label={name}
-			tabIndex={more ? 0 : undefined}
-			data-more={more || undefined}
-			onScroll={look}
-			className={cn("prose-wide focus-inside overflow-x-auto", className)}
-		>
-			{children}
+		// The ring stands round it: within it, it would fade where the text does.
+		<div className="prose-edge">
+			{/* biome-ignore lint/a11y/useSemanticElements: it is a few words that scroll, not a set of fields */}
+			<div
+				ref={box}
+				role="group"
+				aria-label={name}
+				tabIndex={more ? 0 : undefined}
+				data-more={more || undefined}
+				onScroll={look}
+				className="prose-wide overflow-x-auto"
+			>
+				{children}
+			</div>
 		</div>
 	);
 }

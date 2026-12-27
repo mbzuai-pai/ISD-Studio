@@ -21,6 +21,15 @@ const open = (page: Page, more: Partial<OpenOptions> = {}) =>
 const prose = (page: Page) =>
 	region(page, "agent").locator("[data-slot=prose]").last();
 const turns = (page: Page) => region(page, "agent").getByRole("log");
+const latest = (page: Page) =>
+	region(page, "agent").getByRole("button", { name: /^Latest/ });
+/** In a panel that a person has made narrow. */
+const narrow = async (page: Page) => {
+	await prose(page).evaluate((el) => {
+		el.style.width = "330px";
+	});
+	await expect(table(page)).toHaveAttribute("data-more", "right");
+};
 const code = (page: Page) =>
 	prose(page).getByRole("group", { name: "Code: python" });
 const table = (page: Page) => prose(page).getByRole("group", { name: "Table" });
@@ -50,6 +59,9 @@ test("what is wider than the panel scrolls by itself, by the keyboard too, and s
 	page,
 }) => {
 	await open(page);
+	// The table of a report has room in the panel as it is.
+	await expect(table(page)).not.toHaveAttribute("data-more");
+	await narrow(page);
 	for (const wide of [code(page), table(page)]) {
 		await wide.scrollIntoViewIfNeeded();
 		await expect(wide).toHaveAttribute("data-more", "right");
@@ -64,6 +76,30 @@ test("what is wider than the panel scrolls by itself, by the keyboard too, and s
 		});
 		await expect(wide).toHaveAttribute("data-more", "left");
 	}
+	// The names of the rows are still there, on a ground that hides what goes by under them.
+	const names = await table(page).evaluate((el) => {
+		const [name, next] = el.querySelectorAll("tbody tr:first-child td");
+		const at = name.getBoundingClientRect();
+		return {
+			stays: Math.abs(at.left - el.getBoundingClientRect().left) < 1,
+			under: next.getBoundingClientRect().left < at.right,
+			seen: document.elementFromPoint(at.right - 2, at.top + 8) === name,
+			ground: getComputedStyle(name).backgroundColor,
+		};
+	});
+	expect(names).toMatchObject({ stays: true, under: true, seen: true });
+	// What goes by under it fades: "28", all that is left of "128", is a number too.
+	expect(
+		await table(page).evaluate(
+			(el) =>
+				getComputedStyle(el.querySelector("tbody td") as Element, "::after")
+					.backgroundImage,
+		),
+	).toContain("linear-gradient");
+	expect(names.ground).toMatch(/^rgb\(/);
+	await prose(page).evaluate((el) => {
+		el.style.width = "";
+	});
 	// Where all of it is in view it is no stop for the keyboard, and nothing fades.
 	await page.setViewportSize({ width: 860, height: 860 });
 	await page.locator('button[aria-pressed][aria-label^="Agent"]').click();
@@ -84,22 +120,53 @@ for (const size of [WIDE, { width: 900, height: 620 }])
 		expect(over).toEqual([]);
 	});
 
-test("Copy gives the code as it was written, and says that it did", async ({
+test("Copy gives code and a table as they are used elsewhere, and says that it did", async ({
 	page,
 	context,
 }) => {
 	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 	await open(page);
-	const copy = prose(page).getByRole("button", { name: "Copy code" });
-	await copy.click();
-	await expect(prose(page).getByRole("status")).toHaveText("Copied");
-	const got = await page.evaluate(() => navigator.clipboard.readText());
-	expect(got).toMatch(/^def has_stem\(/);
-	expect(got).toMatch(/\n {4}return len\(pairs_that_form\) >= pairs$/);
+	const pasted = () => page.evaluate(() => navigator.clipboard.readText());
+	const block = prose(page).locator("[data-slot=prose-code]");
+	await block.getByRole("button", { name: "Copy code" }).click();
+	await expect(block.getByRole("status")).toHaveText("Copied");
+	expect(await pasted()).toMatch(/^def has_stem\(/);
+	expect(await pasted()).toMatch(
+		/\n {4}return len\(pairs_that_form\) >= pairs$/,
+	);
 	// It can be copied again, and says so again.
-	await expect(prose(page).getByRole("status")).toHaveText("", {
-		timeout: 4000,
-	});
+	await expect(block.getByRole("status")).toHaveText("", { timeout: 4000 });
+	// A spreadsheet has a cell for each, and none of the signs.
+	const rows = prose(page).locator("[data-slot=prose-table]");
+	await rows.getByRole("button", { name: "Copy table" }).click();
+	await expect(rows.getByRole("status")).toHaveText("Copied");
+	expect((await pasted()).split("\n").map((row) => row.split("\t"))).toEqual([
+		["Family", "Records", "With Stem 3", "Closing pair", "Median length"],
+		["SAM", "128", "128", "G–C", "104 nt"],
+		["Purine", "102", "102", "G–C", "78 nt"],
+		["TPP", "87", "85", "G–C", "97 nt"],
+		["preQ1", "48", "17", "A–U", "41 nt"],
+		["Others", "47", "45", "varies", "88 nt"],
+	]);
+});
+
+test("the whole answer can be copied as it was written", async ({
+	page,
+	context,
+}) => {
+	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+	await open(page);
+	await region(page, "agent")
+		.locator("[data-slot=turn-summary]")
+		.last()
+		.getByRole("button", { name: "Turn menu" })
+		.click();
+	await page.getByRole("menuitem", { name: "Copy the answer" }).click();
+	await expect(page.getByText("Answer copied")).toBeVisible();
+	const got = await page.evaluate(() => navigator.clipboard.readText());
+	expect(got).toMatch(/^Stem 3 is in 377 of the 412 records\./);
+	expect(got).toContain("\n\n## Stem 3 in the 412 records\n\n**377 of 412");
+	expect(got).toMatch(/Shall I go on with the second one\?$/);
 });
 
 test("Copy that does not work says that", async ({ page }) => {
@@ -109,10 +176,65 @@ test("Copy that does not work says that", async ({ page }) => {
 		});
 	});
 	await open(page);
-	await prose(page).getByRole("button", { name: "Copy code" }).click();
-	await expect(prose(page).getByRole("status")).toHaveText(
-		"Could not be copied",
-	);
+	const block = prose(page).locator("[data-slot=prose-code]");
+	await block.getByRole("button", { name: "Copy code" }).click();
+	await expect(block.getByRole("status")).toHaveText("Could not be copied");
+});
+
+test("the lines of code can be wrapped where they are longer than the panel is wide, and nowhere else", async ({
+	page,
+}) => {
+	await open(page);
+	const wrap = prose(page).getByRole("button", { name: "Wrap lines" });
+	await expect(wrap).toHaveAttribute("aria-pressed", "false");
+	const before = (await code(page).boundingBox())?.height ?? 0;
+	await wrap.click();
+	await expect(wrap).toHaveAttribute("aria-pressed", "true");
+	await expect(code(page)).not.toHaveAttribute("data-more");
+	expect((await code(page).boundingBox())?.height).toBeGreaterThan(before);
+	// Focus is still on it, and it takes that back.
+	await page.keyboard.press("Enter");
+	await expect(code(page)).toHaveAttribute("data-more", "right");
+	expect((await code(page).boundingBox())?.height).toBe(before);
+	await prose(page).evaluate((el) => {
+		el.style.width = "1000px";
+	});
+	await expect(code(page)).not.toHaveAttribute("data-more");
+	await expect(wrap).toHaveCount(0);
+});
+
+test("the ring of what scrolls is whole, over the names of the rows too, and fades with nothing", async ({
+	page,
+}) => {
+	await open(page);
+	await narrow(page);
+	await page.keyboard.press("Tab");
+	await table(page).focus();
+	const ring = () =>
+		table(page).evaluate((el) => {
+			const { outlineStyle, outlineWidth, zIndex, position } = getComputedStyle(
+				el.parentElement as Element,
+				"::after",
+			);
+			return {
+				outlineStyle,
+				outlineWidth,
+				over: position === "absolute" && zIndex !== "-1",
+				faded: getComputedStyle(el).maskImage !== "none",
+				own: getComputedStyle(el).outlineStyle,
+			};
+		});
+	expect(await ring()).toEqual({
+		outlineStyle: "solid",
+		outlineWidth: "2px",
+		over: true,
+		faded: true,
+		own: "none",
+	});
+	// With the pointer there is none.
+	await prose(page).getByText("have Stem 3.").first().click();
+	await table(page).click();
+	expect((await ring()).outlineStyle).toBe("none");
 });
 
 test("a link shows where it leads and goes nowhere", async ({
@@ -130,7 +252,9 @@ test("a link shows where it leads and goes nowhere", async ({
 	const link = prose(page).getByRole("button", { name: "Rfam" });
 	await link.click();
 	const address = page.getByRole("dialog", { name: "Address" });
+	await expect(address).toContainText("Leads to rfam.org");
 	await expect(address).toContainText("https://rfam.org/family/RF00167");
+	await expect(address).not.toContainText("Its words name another place");
 	await expect(
 		address.getByRole("button", { name: "Copy address" }),
 	).toBeVisible();
@@ -147,37 +271,111 @@ test("a link shows where it leads and goes nowhere", async ({
 	expect(asked).toEqual([]);
 });
 
-test("while it writes, no sign of its Markdown flickers, the end stays in view, and what the person marked stays marked", async ({
+test("a link whose words name another place says so, and no other link does", async ({
+	page,
+}) => {
+	await open(page, { says: "links" });
+	const says = async (name: string, dialog = "Address") => {
+		await prose(page).getByRole("button", { name, exact: true }).click();
+		const shown = page.getByRole("dialog", { name: dialog });
+		await expect(shown).toBeVisible();
+		const said = shown.locator("[data-slot=prose-link-says]");
+		const what =
+			(await said.count()) > 0 ? await said.textContent() : undefined;
+		await page.keyboard.press("Escape");
+		await expect(shown).toHaveCount(0);
+		return what;
+	};
+	expect(await says("www.rcsb.org/structure/1Y26")).toBe(
+		"Its words name another place: rcsb.org",
+	);
+	expect(await says("help@rfam.org")).toBe(
+		"Its words name another place: rfam.org",
+	);
+	expect(await says("1Y26 at rcsb.org")).toBeUndefined();
+	expect(await says("Rfam")).toBeUndefined();
+	expect(await says("data/riboswitch-set.csv", "File")).toBeUndefined();
+	// A picture is a link too, and nothing loads it.
+	await prose(page)
+		.getByRole("button", { name: /^Picture: / })
+		.click();
+	await expect(page.getByRole("dialog", { name: "Address" })).toContainText(
+		"A picture: Studio does not load it.",
+	);
+});
+
+const SAID = "Shall I go on with the second one?";
+
+test("while it writes, no sign of its Markdown flickers, the end stays in view, and half of something is not offered to be copied", async ({
 	page,
 }) => {
 	await open(page, { agent: "working" });
-	const first = prose(page).getByText("have Stem 3.").first();
-	await expect(first).toBeVisible();
-	/** Every sign that stood in sight at any time, looked for after each change. */
+	await expect(prose(page).getByText("have Stem 3.").first()).toBeVisible();
+	/** Every sign that stood in sight at any time, and whether Copy stood at what was still written. */
 	await prose(page).evaluate((el) => {
 		const seen: string[] = [];
 		Object.assign(window, { seen });
+		const note = (what: string) => {
+			if (!seen.includes(what)) seen.push(what);
+		};
 		new MutationObserver(() => {
-			const text = el.textContent;
 			for (const sign of ["**", "```", "](", "| -"])
-				if (text.includes(sign) && !seen.includes(sign)) seen.push(sign);
+				if (el.textContent.includes(sign)) note(sign);
+			const code = el.querySelector(".prose-code");
+			if (code?.querySelector("button") && !/>= pairs$/.test(code.textContent))
+				note("copy of half the code");
+			const table = el.querySelector(".prose-table");
+			if (
+				table?.querySelector("button") &&
+				!/Others.*nt$/.test(table.textContent)
+			)
+				note("copy of half the table");
 		}).observe(el, { childList: true, characterData: true, subtree: true });
 	});
-	await prose(page).evaluate((el) => {
-		const words = el.querySelector("p strong")?.firstChild;
-		if (!words) throw new Error("no words");
-		getSelection()?.selectAllChildren(words.parentElement as Element);
+	await expect(prose(page).getByText(SAID)).toBeInViewport({
+		timeout: 20_000,
 	});
-	await expect(
-		prose(page).getByText("Shall I go on with the second one?"),
-	).toBeInViewport({ timeout: 20_000 });
 	expect(
 		await page.evaluate(() => (window as unknown as { seen: string[] }).seen),
 	).toEqual([]);
-	expect(await page.evaluate(() => String(getSelection()))).toBe(
-		"377 of 412 records",
+	await expect(prose(page).getByRole("button", { name: /^Copy/ })).toHaveCount(
+		2,
 	);
 	await expect(turns(page)).toContainText("Done");
+});
+
+test("what a person marks while it writes stays marked, and stays where it is", async ({
+	page,
+}) => {
+	await open(page, { agent: "working" });
+	await expect(prose(page).getByText(/together at the/)).toBeVisible();
+	// In the paragraph that is still being written: some of its words, up to its end so far.
+	const marked = await prose(page).evaluate((el) => {
+		const text = document.createTreeWalker(
+			el.querySelector("p") as Element,
+			NodeFilter.SHOW_TEXT,
+		);
+		let last: Text | null = null;
+		while (text.nextNode()) last = text.currentNode as Text;
+		if (!last) throw new Error("no words");
+		getSelection()?.setBaseAndExtent(last, 3, last, last.data.length);
+		return String(getSelection());
+	});
+	expect(marked.length).toBeGreaterThan(5);
+	const top = () => turns(page).evaluate((el) => el.scrollTop);
+	const tall = () => turns(page).evaluate((el) => el.scrollHeight);
+	await settle(page);
+	const [at, before] = [await top(), await tall()];
+	await expect.poll(tall, { timeout: 15_000 }).toBeGreaterThan(before + 200);
+	expect(await top()).toBe(at);
+	expect(await page.evaluate(() => String(getSelection()))).toBe(marked);
+	await expect(latest(page)).toBeVisible();
+	// They let it go, and go on with what comes by a press.
+	await page.evaluate(() => getSelection()?.removeAllRanges());
+	await latest(page).click();
+	await expect(prose(page).getByText(SAID)).toBeInViewport({
+		timeout: 20_000,
+	});
 });
 
 test("whoever reads further up while it writes stays there", async ({
@@ -185,10 +383,12 @@ test("whoever reads further up while it writes stays there", async ({
 }) => {
 	await open(page, { agent: "working" });
 	await expect(prose(page).getByRole("table")).toBeVisible();
+	const top = () => turns(page).evaluate((el) => el.scrollTop);
 	await turns(page).hover();
 	await page.mouse.wheel(0, -200);
+	// The wheel is heard a moment after it was turned: with the button they no longer follow.
+	await expect(latest(page)).toBeVisible();
 	await settle(page);
-	const top = () => turns(page).evaluate((el) => el.scrollTop);
 	const at = await top();
 	const tall = () => turns(page).evaluate((el) => el.scrollHeight);
 	const before = await tall();

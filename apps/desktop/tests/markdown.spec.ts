@@ -1,5 +1,6 @@
 // How an agent's Markdown is read (`src/design-system/markdown.ts`): what it writes in fact, and what it could write to a person's harm.
 import { expect, test } from "@playwright/test";
+import { leadsTo } from "../src/design-system/components/Markdown";
 import {
 	type Block,
 	type Inline,
@@ -7,6 +8,7 @@ import {
 	markdown,
 	pieces,
 } from "../src/design-system/markdown";
+import { REPORT } from "../src/workspace/dev/report";
 
 /** The tree in one line, with the names of its parts: "<b>bold</b>". */
 const words = (all: readonly Inline[]): string =>
@@ -252,12 +254,123 @@ test("while it is being written, what stands open at its end is drawn as closed"
 	])
 		for (let n = all.indexOf("|") + 1; n <= all.length; n++) {
 			const drawn = read(all.slice(0, n), true);
-			expect(drawn).toContain("<table");
+			// It is there from its second line on: before that nobody knows its columns.
+			if (n > all.indexOf("|\n") + 1 + (all.startsWith("-") ? 4 : 1))
+				expect(drawn).toContain("<table");
 			expect(drawn).not.toMatch(/\*\*|\]\(|<p>[^<]*\||---|`/);
 		}
 	expect(read("|r| > 0.8 in all", true)).toBe("<p>|r| > 0.8 in all</p>");
 	expect(read("| a | b |\nno table", true)).toBe("<p>| a | b | no table</p>");
 	expect(read("| a | b |")).toBe("<p>| a | b |</p>");
+});
+
+/** All its words, as they stand in sight. */
+const wordsIn = (all: readonly Inline[]): string =>
+	all
+		.map((one) =>
+			"text" in one ? one.text : one.kind === "break" ? "\n" : wordsIn(one.of),
+		)
+		.join("");
+const inSight = (all: readonly Block[]): string =>
+	all
+		.map((one): string => {
+			switch (one.kind) {
+				case "paragraph":
+				case "heading":
+					return wordsIn(one.of);
+				case "code":
+					return one.text;
+				case "quote":
+					return inSight(one.of);
+				case "list":
+					return one.items.map(({ of }) => inSight(of)).join("\n");
+				case "table":
+					return [one.head, ...one.rows]
+						.map((row) => row.map(wordsIn).join("\t"))
+						.join("\n");
+				default:
+					return "";
+			}
+		})
+		.join("\n");
+
+test("while it is being written, nothing that stood in sight is taken back", () => {
+	for (const text of [
+		REPORT,
+		"An *early* draft of ***both*** and __this__ and _that_ and ~~gone~~ now.",
+		"Use *.csv files, or data/* and 2*x + 3 * 4. It is <b>bold</b>, a<b & c.",
+		"1. *One* thing\n2. Two\n\n   ```sh\n   make all\n   ```\n3. Three",
+		"~~~\n- a\n1\n``\n~~~\n2026 was long.\n-5 is less.",
+		"# Title ##\nText with <br>a break &amp; more &lt;x&gt; &#39;y&#39;",
+		"See https://rfam.org/family/RF00167. And <https://a.org>, [1] and [2, 3].",
+		"Line one  \nline two\\\nline three\n\n---\n\n- [x] done\n- [ ] open\n\n> quoted\n> more",
+		'**Bold with `code` in it** and [a **link**](https://a.org/x_(y)) or [b](c "d e") end',
+	]) {
+		let was = "";
+		for (let n = 1; n <= text.length; n++) {
+			const now = inSight(markdown(text.slice(0, n), true)).trimEnd();
+			expect(now.slice(0, was.length), JSON.stringify(text.slice(0, n))).toBe(
+				was,
+			);
+			was = now;
+		}
+		// And at its end all of it is there.
+		expect(inSight(markdown(text)).trimEnd()).toBe(was);
+	}
+});
+
+test("code and a table say whether their end has come", () => {
+	const open = (text: string, live = true) => {
+		const last = markdown(text, live).at(-1);
+		return last && "open" in last ? last.open : undefined;
+	};
+	expect(open("```\nmake")).toBe(true);
+	expect(open("```\nmake\n```\nSo")).toBeUndefined();
+	expect(open("```\nmake", false)).toBeUndefined();
+	const table = "| a | b |\n| - | - |\n| 1 | 2 |";
+	expect(open(table)).toBe(true);
+	expect(open(table, false)).toBeUndefined();
+	// A row waits until all of it is there.
+	const rows = (text: string) => {
+		const [one] = markdown(text, true);
+		return one?.kind === "table" ? one.rows.length : undefined;
+	};
+	expect(rows("| a | b |")).toBeUndefined();
+	expect(rows("| a | b |\n|")).toBe(0);
+	expect(rows(`${table}\n| 3 | 4`)).toBe(1);
+	expect(rows(`${table}\n| 3 \\|`)).toBe(1);
+	expect(rows(`${table}\n| 3 |`)).toBe(1);
+	expect(rows(`${table}\n| 3 | 4 |`)).toBe(2);
+});
+
+test("a link says when its words name another place than it leads to", () => {
+	const says = (words: string, to: string) => leadsTo(to, words).says;
+	expect(says("rcsb.org", "https://evil.example/rcsb.org")).toBe("rcsb.org");
+	expect(says("https://rcsb.org/1abc", "https://rcsb.org.evil.example")).toBe(
+		"rcsb.org",
+	);
+	expect(says("www.rcsb.org", "https://rcsb.org@evil.example/")).toBe(
+		"rcsb.org",
+	);
+	expect(says("see rcsb.org", "notes.md")).toBe("rcsb.org");
+	expect(says("a@b.org", "mailto:a@c.org")).toBe("b.org");
+	for (const [words, to] of [
+		["rcsb.org", "https://www.rcsb.org/structure/1abc"],
+		["rcsb.org", "https://files.rcsb.org/x"],
+		["https://RCSB.org:443/", "https://rcsb.org/"],
+		["a@b.org", "mailto:a@b.org?subject=x"],
+		["README.md", "https://github.com/a/b/README.md"],
+		["umap.py", "scripts/umap.py"],
+		["the paper", "https://doi.org/10.1000/1"],
+		["10.1038/nature02798", "https://doi.org/10.1038/nature02798"],
+		["Fig. 2.a", "https://a.org"],
+	])
+		expect(says(words, to), `${words} -> ${to}`).toBeUndefined();
+	// As a browser reads it: another alphabet cannot pass for this one, and who one signs in as is no place.
+	expect(leadsTo("https://rcsb.org@evil.example/", "x").host).toBe(
+		"evil.example",
+	);
+	expect(leadsTo("https://\u0440csb.org", "x").host).toMatch(/^xn--/);
 });
 
 test("each block has the lines that it was read from, and says the same when it is read from them alone", () => {
