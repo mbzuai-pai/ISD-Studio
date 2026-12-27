@@ -137,6 +137,18 @@ class SessionView(BridgeModel):
     info: SessionInfo
     capabilities: Capabilities
     settings: SessionSettings
+    last_seq: int = Field(
+        ge=0,
+        description=(
+            "Where the past ends: the number of the last event that a stream of the "
+            "session had to give when this view was made, 0 where it had none. A stream "
+            "from the start, opened after this answer, has told the past once it has "
+            "given this number or a higher one, or has ended. The pieces of an item "
+            "that has ended are not told again; its end is. An event that had its "
+            "number and still waited for the disk counts as news: for a moment this "
+            "number may be low, and it is never high."
+        ),
+    )
 
 
 class _Choice(BridgeModel):

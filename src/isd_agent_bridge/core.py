@@ -979,6 +979,13 @@ class _Session:
             )
         return sorted(events, key=lambda event: event.seq)
 
+    def told(self) -> int:
+        """The number of the last event that a stream from the start is given now.
+        ``released`` may be far above it: a log that is opened again goes on from a
+        number that no event has had."""
+        events = self.replay(0)
+        return events[-1].seq if events else 0
+
     # ---- what comes in ----------------------------------------------------------
 
     def take(self, event: BridgeEvent) -> None:
@@ -1776,6 +1783,10 @@ class Core:
     def last_seq(self, session_id: str) -> int:
         """The highest number that a listener of the session can have been given."""
         return self._session(session_id).released
+
+    def told_seq(self, session_id: str) -> int:
+        """The number of the last event that the session has to tell a new stream."""
+        return self._session(session_id).told()
 
     def ended(self, session_id: str) -> bool:
         """Whether no more events of the session will come."""

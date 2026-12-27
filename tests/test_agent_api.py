@@ -263,7 +263,9 @@ def test_what_starts_or_changes_a_runtime_is_the_service_s(lab: Lab) -> None:
         assert nowhere[0] == 404 and set(nowhere[1]) == {"detail"}
 
 
-def test_a_session_says_what_its_runtime_can_do(lab: Lab) -> None:
+def test_a_session_says_what_its_runtime_can_do(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
     with window(lab) as w:
         status, said = w.ask("GET", w.at, SERVICE)
         assert status == 200
@@ -272,6 +274,10 @@ def test_a_session_says_what_its_runtime_can_do(lab: Lab) -> None:
         unknown = {"model": None, "reasoning_effort": None}
         now = {"preset": "ask", "network": "off", **unknown}
         assert said["settings"] == {"now": now, "next": None}
+        core = w.lab.service.core
+        assert said["last_seq"] == core.told_seq(w.id) > 0
+        monkeypatch.setattr(core, "told_seq", lambda _: 7)  # and no other number
+        assert w.ask("GET", w.at, SERVICE)[1]["last_seq"] == 7
         assert refused(w.ask("GET", "/agent/sessions/nothing")) == (
             404,
             "unknown_session",

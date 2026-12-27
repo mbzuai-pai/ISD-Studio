@@ -22,6 +22,7 @@ from isd_agent_bridge import (
     SessionSecrets,
     SessionSpec,
     UnknownSessionError,
+    UserTurn,
 )
 from isd_agent_bridge.core import Core
 from isd_agent_bridge.eventlog import file_logs
@@ -532,6 +533,37 @@ async def test_after_a_restart_a_session_shows_what_its_list_says_it_ran_with(
     await after.resume(info.session_id)
     # what the person chose holds from here; no model is chosen, and none is known
     assert shown() == ({"preset": "read-only", "network": "off"}, None)
+    await after.launcher.shutdown()
+
+
+@scenario
+async def test_after_a_restart_the_view_says_where_the_past_ends(
+    tmp_path: Path,
+) -> None:
+    lab = Lab(tmp_path)
+    before = Service(lab)
+    info = await before.start()
+    await before.core.send(info.session_id, UserTurn(message_id="m1", text="go"))
+    await before.launcher.shutdown()
+    after = Service(lab, before.runtime)
+
+    async def past(upto: int) -> list[BridgeEvent]:
+        given = after.core.events(info.session_id)
+        events: list[BridgeEvent] = []
+        async with asyncio.timeout(5):
+            while not events or events[-1].seq < upto:
+                events.append(await anext(given))
+        await given.aclose()
+        return events
+
+    # read from its record: the numbers go on far above what the record holds
+    await after.launcher.open(lab.ref, info.session_id)
+    told = after.core.told_seq(info.session_id)
+    assert [e async for e in after.core.events(info.session_id)][-1].seq == told
+    assert after.core.last_seq(info.session_id) > told
+    await after.resume(info.session_id)
+    told = after.core.told_seq(info.session_id)
+    assert (await past(told))[-1].seq == told
     await after.launcher.shutdown()
 
 

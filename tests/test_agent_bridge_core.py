@@ -920,6 +920,74 @@ async def test_a_value_in_the_list_that_is_none_of_studios_is_left_out(
     assert settings_of(core, "session-1") == (ran, None)
 
 
+# -- where the past ends
+
+
+async def past(core: Core, info: SessionInfo, upto: int) -> list[BridgeEvent]:
+    """What a new stream gives until it has reached ``upto``."""
+    given = core.events(info.session_id)
+    events: list[BridgeEvent] = []
+    async with asyncio.timeout(5):
+        while not events or events[-1].seq < upto:
+            events.append(await anext(given))
+    await given.aclose()
+    return events
+
+
+@scenario
+async def test_the_past_of_a_turn_that_is_writing_ends_with_its_last_piece(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, fake, info, stream = await opened(tmp_path)
+    fake.script(Say("one two three", finish=False), Hang())
+    await core.send(info.session_id, message("go"))
+    piece = await stream.until("message.delta", 3)
+    told = core.told_seq(info.session_id)
+    assert told == piece.seq
+    assert (await past(core, info, told))[-1].seq == told
+    # the message ends, and its pieces are not told again: its end is, numbered higher
+    ended = {"turn_id": piece.turn_id, "item_id": piece.item_id}
+    emit(core, fake, info, "message.completed", data={"text": "all"}, **ended)
+    await stream.until("message.completed")
+    later = await past(core, info, told)
+    assert later[-1].seq > told and "message.delta" not in kinds(later)
+    await core.close(info.session_id)
+
+
+@scenario
+async def test_an_event_that_waits_for_the_disk_is_not_counted_as_past(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, _, info, stream = await opened(tmp_path)
+    log = core._sessions[info.session_id].log
+    written: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    keep = log.append
+
+    def append(event: BridgeEvent) -> Any:
+        keep(event)
+        return written if event.kind == "turn.ended" else None
+
+    monkeypatch.setattr(log, "append", append)
+    await core.send(info.session_id, message("go"))
+    await stream.until("message.completed")
+    await settle()
+    told = core.told_seq(info.session_id)
+    assert core._sessions[info.session_id].seq > told  # numbered, and not yet told
+    assert (await past(core, info, told))[-1].seq == told
+    written.set_result(None)
+    assert (await stream.until("turn.ended")).seq > told
+    await core.close(info.session_id)
+
+
+@scenario
+async def test_a_record_with_no_event_has_no_past(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core = Core({"fake": FakeAdapter()})
+    await core.open_record(a_row(), spec(tmp_path), gone=False)
+    assert core.told_seq("session-1") == 0
+
+
 # -- an item that never completed (ADR 0007, point 2)
 
 UNFINISHED = (
