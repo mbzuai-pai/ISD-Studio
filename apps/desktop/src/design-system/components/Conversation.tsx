@@ -95,7 +95,9 @@ function endOnALine(card: HTMLElement) {
 			Number.parseFloat(command.style.getPropertyValue(name)),
 		);
 		const room = body.clientHeight - below(command) + command.offsetHeight;
-		const after = body.querySelector("[data-slot=hidden-characters], dd");
+		const after = body.querySelector(
+			"[data-slot=hidden-parts], [data-slot=hidden-characters], dd",
+		);
 		if (whole > room - FOOT_ROW && (!after || below(after) > fold + 1)) {
 			const has = Math.min(room, whole - line);
 			give(has - least);
@@ -108,7 +110,7 @@ function endOnALine(card: HTMLElement) {
 		if (body.scrollHeight <= body.clientHeight + 1) return 0;
 		const ends = [
 			...body.querySelectorAll(
-				"[data-card-heading], [data-lines], [data-slot=hidden-characters], dd",
+				"[data-card-heading], [data-lines], [data-slot=hidden-parts], [data-slot=hidden-characters], dd",
 			),
 		]
 			.map(below)

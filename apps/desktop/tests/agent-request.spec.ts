@@ -5,6 +5,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	agentWords,
 	firstLine,
+	mayHideAPart,
 } from "../src/design-system/components/AgentText";
 import { hold } from "./clock";
 import {
@@ -694,18 +695,20 @@ test.describe("all four answers are in view, whole", () => {
 		[320, 256],
 	])
 		test(`at ${width} × ${height}, whatever waits`, async ({ page }) => {
-			for (const requests of [undefined, 2, "long", "hiding"] as const) {
+			for (const requests of [undefined, 2, "long", "hiding", "key"] as const) {
 				const show = await openLow(page, { width, height, requests });
 				if (width < 868) await show.click();
 				await expect(card(page)).toBeVisible();
-				expect(await inReach(page), String(requests)).toEqual([...ANSWERS]);
+				// A command of which a part is hidden cannot be allowed for longer.
+				const all = ANSWERS.filter(
+					(name) => requests !== "key" || name !== "Allow for this session",
+				);
+				expect(await inReach(page), String(requests)).toEqual(all);
 				await expect(slot(page, "composer")).toBeInViewport({ ratio: 1 });
 				// Written in, a low composer shows its chips.
 				await messageField(page).focus();
 				await drawn(page);
-				expect(await inReach(page), `${requests}, written in`).toEqual([
-					...ANSWERS,
-				]);
+				expect(await inReach(page), `${requests}, written in`).toEqual(all);
 			}
 		});
 
@@ -831,7 +834,7 @@ test.describe("the command is shown", () => {
 		// They have been shown now, and nothing more is said of them.
 		await answer(page, "Allow once").hover();
 		await expect(under(page)).toHaveText(
-			"The agent does this once and goes on.",
+			"Runs this once without limits: it can change any file and use the network.",
 		);
 		await page.waitForTimeout(300);
 		await live(page);
@@ -1514,6 +1517,85 @@ test.describe("what the card shows stands whole", () => {
 		expect(firstLine("ls \\\n -l")).toBe("ls …");
 	});
 
+	test("the sign of a part that Studio hid stands in a frame, and Studio says what it may mean", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "key" });
+		const line = slot(page, "hidden-parts");
+		await expect(line).toHaveText(
+			"Where it says <secret>, Studio may be hiding a key or password that the agent has. You may not see all of what you allow.",
+		);
+		await expect(line.locator("svg")).toHaveCount(1);
+		const part = card(page).locator("[data-slot=hidden-part]");
+		await expect(part).toHaveText("<secret>");
+		await expect(part).toHaveCSS("box-shadow", /0px 0px 0px 1px inset/);
+		await expect(command(page)).toContainText(
+			'curl -H "Authorization: Bearer <secret>" https://data.example.org/families.csv',
+		);
+		// What is drawn in its place makes no line of the command higher than the others.
+		const text = command(page).locator("[data-text]");
+		expect((await boxOf(text)).height % 18).toBe(0);
+		const [is, says, needs] = [
+			await boxOf(command(page)),
+			await boxOf(line),
+			await boxOf(card(page).locator("dt").first()),
+		];
+		expect(says.y).toBeGreaterThanOrEqual(is.y + is.height);
+		expect(needs.y).toBeGreaterThanOrEqual(says.y + says.height);
+		// It can be allowed once, and not for longer: two commands that differ only there would look the same.
+		await expect(answer(page, "Allow once")).toBeVisible();
+		await expect(answer(page, "Allow for this session")).toHaveCount(0);
+		await expect(card(page)).toContainText(
+			"Only once, as a part may be hidden",
+		);
+		await expect(slot(page, "hidden-characters")).toHaveCount(0);
+		await openShell(page, { ...WIDE, requests: "hiding" });
+		await expect(line).toHaveCount(0);
+	});
+
+	test("the sign is shown as it is written wherever only text can stand: an agent can write it too, and a shell acts on it", () => {
+		for (const command of ["cat <secret> keys", "curl -u <secret>"]) {
+			expect(agentWords(command)).toBe(command);
+			expect(firstLine(command)).toBe(command);
+			expect(mayHideAPart(command)).toBe(true);
+		}
+		expect(mayHideAPart("a secret > b")).toBe(false);
+	});
+
+	test("the sign has its frame in the record of the answer too, and the next request says nothing of a hidden part", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "key" });
+		await live(page);
+		await answer(page, "Allow once").click();
+		await expect(
+			records(page).last().locator("[data-slot=hidden-part]").first(),
+		).toHaveText("<secret>");
+		await expect(card(page)).toContainText("Next request");
+		await expect(slot(page, "hidden-parts")).toHaveCount(0);
+		await expect(answer(page, "Allow for this session")).toBeVisible();
+	});
+
+	test("the sign counts in what a request needs too, and not in the command alone", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await expect(slot(page, "hidden-parts")).toHaveCount(0);
+		await page.evaluate(() => window.shellDev?.askInstead("/tmp/<secret>"));
+		await expect(slot(page, "hidden-parts")).toBeVisible();
+	});
+
+	test("something else asked under the same id can be allowed for the session again", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "key" });
+		await expect(answer(page, "Allow for this session")).toHaveCount(0);
+		await page.evaluate(() => window.shellDev?.askInstead());
+		await expect(slot(page, "hidden-parts")).toHaveCount(0);
+		await expect(answer(page, "Allow for this session")).toBeVisible();
+		await expect(card(page)).not.toContainText("a part may be hidden");
+	});
+
 	test("Studio says under a command how many of its characters are hidden, and of no other command anything", async ({
 		page,
 	}) => {
@@ -1737,7 +1819,13 @@ test.describe("the four answers", () => {
 		test(`their edge has 3:1 on the card once they can be given, and all look alike before, ${theme}`, async ({
 			page,
 		}) => {
+			// The answers wait a second from the moment the card is there: on a slow machine that is over before the page has opened,
+			// so they are made to wait anew, by a clock that stands.
+			await page.clock.install();
 			await openShell(page, { ...WIDE, theme });
+			await live(page);
+			await hold(page);
+			await page.evaluate(() => window.shellDev?.askInstead());
 			const edge = () =>
 				card(page).evaluate((card) => {
 					const rgb = (c: string) => {
@@ -1769,8 +1857,10 @@ test.describe("the four answers", () => {
 					);
 				});
 			await waits(page);
-			await settle(page);
+			await page.clock.runFor(500);
+			await waits(page);
 			expect(new Set(await edge()).size).toBe(1);
+			await page.clock.runFor(1500);
 			await live(page);
 			await expect
 				.poll(async () => Math.min(...(await edge())))
@@ -1787,7 +1877,12 @@ test.describe("a card that scrolls names what lies below", () => {
 			const body = card.querySelector("[data-card-body]") as HTMLElement;
 			const parts: [string, Element[]][] = [
 				["Command", [card.querySelector("[role=group][aria-label=Command]")]],
-				["Hidden characters", [body.querySelector("p")]],
+				...[...body.querySelectorAll("p[data-part]")].map(
+					(line): [string, (Element | null)[]] => [
+						line.getAttribute("data-part") ?? "",
+						[line],
+					],
+				),
 				...[...body.querySelectorAll("dt")].map(
 					(dt): [string, (Element | null)[]] => [
 						dt.textContent ?? "",
@@ -1825,6 +1920,8 @@ test.describe("a card that scrolls names what lies below", () => {
 		[700, 520, "long"],
 		[640, 480, "hiding"],
 		[640, 440, "hiding"],
+		[640, 480, "key"],
+		[640, 440, "key"],
 	] as const)
 		test(`by the parts that are not whole in sight, and leads to them, at ${width} × ${height}, ${requests}`, async ({
 			page,
@@ -1879,6 +1976,29 @@ test.describe("a card that scrolls names what lies below", () => {
 			expect(await boxOf(answer(page, "Allow once"))).toEqual(answersAt);
 			await expect(records(page)).toHaveCount(0);
 		});
+
+	test("and whoever comes to the answers from its end by a key has the command in sight again", async ({
+		page,
+	}) => {
+		await (
+			await openLow(page, { width: 720, height: 450, requests: "key" })
+		).click();
+		await live(page);
+		await heading(page).focus();
+		for (let presses = 0; presses < 8; presses++) {
+			await page.keyboard.press("Tab");
+			await drawn(page);
+			if (
+				await page.evaluate(() =>
+					document.activeElement?.matches("[data-answer=once]"),
+				)
+			)
+				break;
+		}
+		await expect(answer(page, "Allow once")).toBeFocused();
+		await expect(command(page)).toBeInViewport({ ratio: 1 });
+		await expect(slot(page, "hidden-parts")).toBeInViewport({ ratio: 1 });
+	});
 
 	test("and one that stands whole says nothing of the kind", async ({
 		page,
@@ -2130,9 +2250,10 @@ test.describe("a reason that was written is never lost", () => {
 test.describe("under the answers there is one place for words, always there", () => {
 	const AT_REST = /^“For this session”: exactly this command, /;
 	const says = {
-		"Allow once": "The agent does this once and goes on.",
+		"Allow once":
+			"Runs this once without limits: it can change any file and use the network.",
 		"Allow for this session":
-			"“For this session”: exactly this command, each time without this session's limits, until the session ends or you revoke it.",
+			"“For this session”: exactly this command, each time without limits, until you close the session, quit Studio or revoke it.",
 		"Deny…": "The agent goes on without it. You can say why.",
 		"Deny and stop": "Stops the agent. What it did so far stays.",
 	};
@@ -2771,7 +2892,7 @@ test.describe("what is recorded is what was pressed", () => {
 			AGENT_SAYS,
 			"UMAP is not installed.",
 			// In the form that has room: with wider letters it is a shorter one, which says the same.
-			/exactly this command, (each time without this session's|without) limits, until .* you revoke it\.$/,
+			/exactly this command, (each time )?without limits, until .*revoke it\.$/,
 		]) {
 			const at = card(page)
 				.locator(":not([hidden])")

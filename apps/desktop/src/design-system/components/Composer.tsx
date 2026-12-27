@@ -68,7 +68,7 @@ type Sending = {
 	onSend: () => void;
 	/** Why nothing can be sent now: "Write a message first". Send stays where it is and can be reached; it says so when pressed. */
 	unavailable?: string;
-	/** What sending does now, where it is not the plain thing: "Will be held until this turn ends". */
+	/** What sending does now, where it is not the plain thing: "Sent when the agent is done". */
 	meaning?: string;
 	sendKey?: SendKey;
 };
@@ -139,29 +139,65 @@ function SendButton({
 	);
 }
 
+/**
+ * How long Stop keeps its place after the turn has ended, in ms, and longer while the pointer or focus is on it: a second press must
+ * land on nothing, neither on what would come under the pointer nor, by Enter, on a message that nobody meant to send.
+ */
+const STOP_STAYS = 1000;
+
+/**
+ * Stop, while there is something to stop. While the turn is stopping, and for a moment after it has ended, it stands where it stood
+ * and does nothing: whoever presses it twice would otherwise press the control beside it.
+ */
 function StopButton({
 	onStop,
+	stopping = false,
 	className,
 }: {
-	onStop: () => void;
+	onStop?: () => void;
+	stopping?: boolean;
 	className?: string;
 }) {
+	const button = useRef<HTMLButtonElement>(null);
+	const there = onStop !== undefined || stopping;
+	const [stays, setStays] = useState(there);
+	const [over, setOver] = useState(false);
+	const [focused, setFocused] = useState(false);
+	useEffect(() => {
+		if (there) return setStays(true);
+		if (over || focused) return;
+		const timer = window.setTimeout(() => setStays(false), STOP_STAYS);
+		return () => window.clearTimeout(timer);
+	}, [there, over, focused]);
+	if (!there && !stays) return null;
+	// It may have ended by itself, just before the press: nothing says that the press did it.
+	const says = stopping ? "Stopping" : there ? "Stop" : "The turn has ended";
 	return (
 		<Tooltip
-			content="Stop"
-			shortcut={<Kbd>{formatShortcut(STOP_KEY)}</Kbd>}
+			content={stopping ? "Stopping…" : says}
+			shortcut={onStop && !stopping && <Kbd>{formatShortcut(STOP_KEY)}</Kbd>}
 			side="top"
 		>
 			<button
+				ref={button}
 				type="button"
 				data-slot="stop"
-				aria-label="Stop"
+				aria-label={says}
+				aria-disabled={!onStop || stopping || undefined}
 				aria-keyshortcuts={platformKeys(STOP_KEY)}
 				onMouseDown={keepCaret}
-				onClick={onStop}
+				onPointerEnter={() => setOver(true)}
+				onPointerLeave={() => setOver(false)}
+				onFocus={() => setFocused(true)}
+				onBlur={() =>
+					// The window that goes to the back takes no focus from it.
+					setFocused(document.activeElement === button.current)
+				}
+				onClick={stopping ? undefined : onStop}
 				className={cn(
 					round,
 					"bg-fill text-chalk hover:bg-fill-hover",
+					"aria-disabled:cursor-default aria-disabled:bg-fill aria-disabled:text-quiet forced-colors:aria-disabled:border-[GrayText] forced-colors:aria-disabled:text-[GrayText]",
 					className,
 				)}
 			>
@@ -176,7 +212,7 @@ export type MessageFieldProps = {
 	onChange: (value: string) => void;
 	/** The field's name for assistive technology: "Message to Agent 1". */
 	label: string;
-	/** What the field says while it is empty: "Ask about your data… (@ to refer)", "Will be held until this turn ends". */
+	/** What the field says while it is empty: "Ask about your data… (@ to refer)", "Sent when the agent is done". */
 	placeholder: string;
 	ref?: Ref<HTMLTextAreaElement>;
 };
@@ -353,6 +389,8 @@ export type ComposerProps = Sending & {
 	model: { label: string; runtime: string; entries: MenuEntry[] };
 	/** A turn runs, and this stops it. */
 	onStop?: () => void;
+	/** Stop was pressed, and the turn has not ended yet. */
+	stopping?: boolean;
 	/**
 	 * One row, in a low panel: the field, how much goes with the message, "+", the limits, Stop and Send. The chips show while the
 	 * card has focus, and the menu of "+" has the model and the limits as well. Where the card is narrow the limits' name has no
@@ -372,6 +410,7 @@ export function Composer({
 	preset,
 	model,
 	onStop,
+	stopping,
 	low = false,
 	className,
 	...sending
@@ -613,7 +652,7 @@ export function Composer({
 						<ChevronDown aria-hidden className="size-3 in-data-tight:hidden" />
 					</button>
 				</DropdownMenu>
-				{onStop && <StopButton onStop={onStop} className="ml-0.5" />}
+				<StopButton onStop={onStop} stopping={stopping} className="ml-0.5" />
 				<SendButton
 					send={send}
 					unavailable={sending.unavailable}
@@ -680,6 +719,10 @@ export type ComposerStripProps = Sending & {
 	/** While a turn runs: its live line, and Stop. */
 	live?: ReactNode;
 	onStop?: () => void;
+	/** Stop was pressed, and the turn has not ended yet. */
+	stopping?: boolean;
+	/** How the turn ended that ran while the strip was in sight: "Stopped by you · 12:40". */
+	ended?: string;
 	/** "1 request waiting": Show opens the agent panel at it. */
 	waiting?: string;
 	onShow?: () => void;
@@ -698,7 +741,9 @@ export function ComposerStrip({
 	onAttached,
 	children,
 	live,
+	ended,
 	onStop,
+	stopping,
 	waiting,
 	onShow,
 	notice,
@@ -714,13 +759,21 @@ export function ComposerStrip({
 			role="group"
 			aria-label={label}
 			data-slot="composer-one-row"
-			className={cn("grid gap-1.5", className)}
+			className={cn("grid grid-cols-1 gap-1.5", className)}
 		>
 			{notice}
-			{(live || waiting) && (
+			{(live || waiting || ended) && (
 				<div className="flex min-h-7 items-center gap-2 pl-1 text-sm">
 					<div className="min-w-0 flex-1">
-						{waiting ? <span className="text-agent">{waiting}</span> : live}
+						{waiting ? (
+							<span className="text-agent">{waiting}</span>
+						) : (
+							live || (
+								<p data-slot="ended" className="truncate text-quiet">
+									{ended}
+								</p>
+							)
+						)}
 					</div>
 					{waiting && onShow && (
 						<Tooltip
@@ -754,7 +807,7 @@ export function ComposerStrip({
 				<div onKeyDown={onKeyDown} className="min-w-0 flex-1">
 					{children}
 				</div>
-				{onStop && <StopButton onStop={onStop} className="ml-0.5" />}
+				<StopButton onStop={onStop} stopping={stopping} className="ml-0.5" />
 				<SendButton
 					send={send}
 					unavailable={sending.unavailable}

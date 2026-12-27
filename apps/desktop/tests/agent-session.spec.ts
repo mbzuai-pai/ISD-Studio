@@ -2,6 +2,7 @@
 // and the model can be changed, Permissions opens, a message that was held comes back whole, nothing that can be pressed does
 // nothing, and what happens is told once to assistive technology. The session is a stand-in; there is no runtime.
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { hold } from "./clock";
 import {
 	DEV,
 	goAndPress,
@@ -325,7 +326,7 @@ test.describe("Permissions of this session", () => {
 		await expect(revoke).toHaveCount(2);
 		await expect(popover(page)).toContainText("pip install umap-learn==0.5.7");
 		await expect(popover(page)).toContainText(
-			"Exactly this command, started in the project folder, each time without this session's limits.",
+			"Exactly this command, started in the project folder, each time without this session's limits, until you close the session or quit Studio.",
 		);
 		await expect(popover(page)).toContainText(/\d\d:\d\d/);
 		await expect(popover(page)).toContainText(
@@ -746,7 +747,7 @@ test.describe("a message that was held", () => {
 		await openShell(page, WIDE);
 		await holdOne(page);
 		const held = slot(page, "person-message").last();
-		await expect(held).toContainText("Held · sent when this turn is done");
+		await expect(held).toContainText("Held · sent when the agent is done");
 		await button(page, "Withdraw").click();
 		await expect(messageField(page)).toBeFocused();
 		await expect(slot(page, "withdrawn-message")).toContainText(
@@ -1418,5 +1419,285 @@ test.describe("a window with one pane", () => {
 		await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
 		for (let i = 0; i < 3; i++) await page.keyboard.press("F6");
 		await expect(strip(page).getByLabel("Message to Agent 1")).toBeFocused();
+	});
+});
+
+test.describe("a Stop that takes long", () => {
+	const live = (page: Page) => slot(page, "live-line");
+	const REASON = "Use the first two principal components instead";
+	/** Deny… is pressed, a reason is written, and the four answers stand there again. */
+	const write = async (page: Page) => {
+		await openShell(page, { ...WIDE, stop: "slow" });
+		await answer(page, "Deny…");
+		await page.getByLabel("Why (optional)").fill(REASON);
+		await button(page, "Back").click();
+	};
+
+	test("a reason that was written is in the message box at once, and stays there when the turn has ended", async ({
+		page,
+	}) => {
+		await page.clock.install();
+		await write(page);
+		await answer(page, "Deny and stop");
+		await expect(live(page)).toContainText("Stopping…");
+		await expect(messageField(page)).toHaveValue(REASON);
+		await expect(page.locator("[data-slot=announcer]")).toContainText(
+			"Stopping. Your reason comes back to the message box.",
+		);
+		await page.clock.runFor(10_500);
+		await expect(slot(page, "turn-summary").last()).toContainText(
+			"Stopped by you",
+		);
+		await expect(messageField(page)).toHaveValue(REASON);
+		await expect(slot(page, "composer")).toContainText(
+			"Not sent: the turn was stopped",
+		);
+	});
+
+	test("where something is written there already, the record keeps the reason", async ({
+		page,
+	}) => {
+		await write(page);
+		await messageField(page).fill("Then label the families");
+		await page.keyboard.press(`${MOD}+.`);
+		await expect(live(page)).toContainText("Stopping…");
+		await expect(messageField(page)).toHaveValue("Then label the families");
+		const record = slot(page, "answer-record").filter({ hasText: "Cancelled" });
+		await record.getByRole("button").first().click();
+		await expect(record).toContainText("Your reason, not sent");
+		await expect(record).toContainText(REASON);
+	});
+
+	test("in a narrow strip it says so in one line", async ({ page }) => {
+		await page.clock.install();
+		await openShell(page, {
+			width: 480,
+			height: 800,
+			agent: "working",
+			stop: "slow",
+		});
+		const strip = page.locator('[data-slot="composer-one-row"]:visible');
+		await strip.locator("[data-slot=stop]").click();
+		await page.clock.runFor(4500);
+		const line = strip.locator("[data-slot=live-line]");
+		await expect(line).toContainText("Studio shuts the agent down");
+		expect((await line.boundingBox())?.height).toBeLessThan(24);
+	});
+
+	test("a message that is put back while the turn stops is a draft", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "working", stop: "slow" });
+		await messageField(page).fill("Then label the families");
+		await page.keyboard.press("Enter");
+		await button(page, "Withdraw").click();
+		await page.keyboard.press(`${MOD}+.`);
+		await expect(live(page)).toContainText("Stopping…");
+		await button(page, "Put back").click();
+		await expect(messageField(page)).toHaveValue("Then label the families");
+		await expect(slot(page, "composer")).not.toContainText("Held");
+	});
+
+	test("it offers no second way to stop the turn", async ({ page }) => {
+		await openShell(page, { ...WIDE, agent: "working", stop: "slow" });
+		await button(page, "Limits: Work in this project").click();
+		await page.getByRole("menuitemradio", { name: /^Ask first/ }).click();
+		const now = button(page, "Stop the turn and apply now");
+		await now.click();
+		await expect(live(page)).toContainText("Stopping…");
+		await expect(now).toHaveCount(0);
+		await expect(slot(page, "composer")).toContainText(
+			"From the next turn: Ask first",
+		);
+	});
+
+	for (const [asked, press] of [
+		["by its button", (page: Page) => goAndPress(button(page, /^Stop/))],
+		["by its key", (page: Page) => page.keyboard.press(`${MOD}+.`)],
+		[
+			"by the answer that stops",
+			(page: Page) => goAndPress(button(page, "Deny and stop")),
+		],
+	] as const)
+		test(`says so, then for how long and what comes next, and cannot be asked for twice: ${asked}`, async ({
+			page,
+		}) => {
+			await page.clock.install();
+			await openShell(page, { ...WIDE, requests: 2, stop: "slow" });
+			await expect(button(page, "Allow once")).not.toHaveAttribute(
+				"aria-disabled",
+			);
+			await hold(page);
+			await messageField(page).focus();
+			await press(page);
+			await expect(live(page)).toHaveText("Stopping…");
+			// What waited is refused at once: nothing can be allowed any more.
+			await expect(slot(page, "request-card")).toHaveCount(0);
+			// Stop stands where it stood, so that a second press lands on nothing else.
+			const stop = button(page, "Stopping");
+			await expect(stop).toHaveAttribute("aria-disabled", "true");
+			await stop.click({ force: true });
+			await expect(page.getByRole("menu")).toHaveCount(0);
+			await page.clock.runFor(2500);
+			await expect(live(page)).toHaveText("Stopping…");
+			await page.clock.runFor(700);
+			await expect(live(page)).toHaveText(
+				/^Stopping… 0:03 If it has not stopped by 0:10, Studio shuts the agent down\. You need not do anything\.$/,
+			);
+			// Whoever stopped it by the keyboard is still in the panel.
+			expect(
+				await region(page, "agent").evaluate((panel) =>
+					panel.contains(document.activeElement),
+				),
+			).toBe(true);
+			// The key does not begin it anew, and no message is taken that would only come back.
+			await messageField(page).fill("Then label the families");
+			await page.keyboard.press(`${MOD}+.`);
+			await page.keyboard.press("Enter");
+			await expect(slot(page, "composer")).toContainText(
+				"The agent is stopping. You can send this in a moment.",
+			);
+			await expect(messageField(page)).toHaveValue("Then label the families");
+			await page.clock.runFor(7000);
+			await expect(live(page)).toHaveCount(0);
+			await expect(slot(page, "turn-summary").last()).toContainText(
+				"Stopped by you",
+			);
+			await expect(messageField(page)).toHaveValue("Then label the families");
+			const cancelled = slot(page, "answer-record").filter({
+				hasText: "Cancelled: you stopped the turn",
+			});
+			await expect(cancelled).toHaveCount(
+				asked === "by the answer that stops" ? 1 : 2,
+			);
+		});
+});
+
+test.describe("Stop, wherever the person is", () => {
+	const ended = (page: Page) => slot(page, "turn-summary").last();
+	const live = (page: Page) => slot(page, "live-line");
+	const running = { ...WIDE, agent: "working" } as const;
+
+	for (const [where, go] of [
+		["before anything was pressed", async () => {}],
+		[
+			"in the canvas",
+			(page: Page) => region(page, "canvas").getByRole("tab").first().focus(),
+		],
+		[
+			"in the sidebar",
+			(page: Page) =>
+				region(page, "sidebar").getByRole("button").first().focus(),
+		],
+	] as const)
+		test(`its key stops the turn with focus ${where}`, async ({ page }) => {
+			await openShell(page, running);
+			await go(page);
+			await page.keyboard.press(`${MOD}+.`);
+			await expect(ended(page)).toContainText("Stopped by you");
+		});
+
+	test("its key is a job's in the lower panel, and nobody's behind a dialog or with no Stop in sight", async ({
+		page,
+	}) => {
+		await openShell(page, running);
+		await toggle(page, "dock").click();
+		await region(page, "dock").getByRole("button").first().focus();
+		await page.keyboard.press(`${MOD}+.`);
+		await page.evaluate(() => {
+			const dialog = document.createElement("div");
+			dialog.setAttribute("aria-modal", "true");
+			document.body.append(dialog);
+			(document.activeElement as HTMLElement).blur();
+		});
+		await page.keyboard.press(`${MOD}+.`);
+		await page.evaluate(() =>
+			document.querySelector("body > [aria-modal]")?.remove(),
+		);
+		await toggle(page, "agent").click();
+		await expect(slot(page, "stop")).toBeHidden();
+		await page.keyboard.press(`${MOD}+.`);
+		await toggle(page, "agent").click();
+		await expect(slot(page, "stop")).toBeVisible();
+		await expect(live(page)).toHaveAttribute("data-state", "running");
+	});
+
+	for (const [size, open] of [
+		["in a wide window", running],
+		["in a low one", { ...running, width: 900, height: 480 }],
+	] as const)
+		test(`a second press on it does nothing, ${size}`, async ({ page }) => {
+			await openShell(page, open);
+			const stop = slot(page, "stop");
+			const box = await stop.boundingBox();
+			if (!box) throw new Error("Stop is not drawn");
+			const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+			await page.mouse.click(...at);
+			await expect(live(page)).toHaveCount(0);
+			await page.mouse.click(...at);
+			await expect(page.getByRole("menu")).toHaveCount(0);
+			expect(await stop.boundingBox()).toEqual(box);
+			// However long the pointer stays there: whoever goes on pressing opens nothing.
+			await page.waitForTimeout(1300);
+			await page.mouse.click(...at);
+			await expect(stop).toHaveAccessibleName("The turn has ended");
+			await expect(page.getByRole("menu")).toHaveCount(0);
+			await page.mouse.move(box.x, box.y - 200);
+			// It goes a moment later.
+			await expect(stop).toHaveCount(0);
+			await expect(page.getByRole("menu")).toHaveCount(0);
+		});
+
+	test("while it has focus it stays, and Enter on it sends nothing", async ({
+		page,
+	}) => {
+		await openShell(page, running);
+		await messageField(page).fill("Not finished");
+		const messages = await slot(page, "person-message").count();
+		const stop = slot(page, "stop");
+		await stop.focus();
+		await page.keyboard.press("Enter");
+		await expect(ended(page)).toContainText("Stopped by you");
+		await page.waitForTimeout(1300);
+		await page.keyboard.press("Enter");
+		await expect(stop).toBeFocused();
+		await expect(messageField(page)).toHaveValue("Not finished");
+		await expect(slot(page, "person-message")).toHaveCount(messages);
+		// It goes a moment after focus has left it.
+		await page.keyboard.press("Shift+Tab");
+		await expect(stop).toHaveCount(0);
+	});
+
+	test("in a terminal its key is the terminal's", async ({ page }) => {
+		await openShell(page, running);
+		await page.evaluate(() => {
+			const terminal = document.createElement("div");
+			terminal.dataset.keyScope = "terminal";
+			terminal.innerHTML = "<button type=button>shell</button>";
+			document.querySelector('[data-region="canvas"]')?.append(terminal);
+			terminal.querySelector("button")?.focus();
+		});
+		await page.keyboard.press(`${MOD}+.`);
+		await page.waitForTimeout(200);
+		await expect(live(page)).toHaveAttribute("data-state", "running");
+	});
+
+	test("on the canvas alone the strip says how the turn ended, until the person has been to the agent", async ({
+		page,
+	}) => {
+		await openShell(page, { width: 720, height: 900, agent: "working" });
+		const strip = page.locator('[data-slot="composer-one-row"]:visible');
+		await expect(strip.locator("[data-slot=live-line]")).toBeVisible();
+		await strip.locator("[data-slot=stop]").click();
+		const line = strip.locator("[data-slot=ended]");
+		await expect(line).toHaveText(/^Stopped by you · \d\d:\d\d$/);
+		await page
+			.getByRole("button", { name: /^Agent/ })
+			.first()
+			.click();
+		await expect(ended(page)).toContainText("Stopped by you");
+		await page.getByRole("button", { name: "Canvas", exact: true }).click();
+		await expect(strip).toBeVisible();
+		await expect(line).toHaveCount(0);
 	});
 });
