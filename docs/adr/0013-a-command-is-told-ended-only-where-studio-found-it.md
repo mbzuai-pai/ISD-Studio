@@ -1,7 +1,7 @@
 # ADR 0013: A command is told ended only where Studio found it
 
-- **Status:** Proposed
-- **Date:** 2026-12-26
+- **Status:** Accepted
+- **Date:** 2026-12-27
 - **Issue:** #100 (A04)
 - **Supersedes:** three texts of one accepted record. Everything not quoted stands.
   - [ADR 0005](0005-codex-command-groups.md), Decision, point 2: "Neither is left unrecorded; only its name can be wrong." A wrong name is not only a name: below it decides what is said of the command.
