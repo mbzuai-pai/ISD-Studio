@@ -60,6 +60,8 @@ export {
 	type ListRowsProps,
 } from "./ListRow";
 export {
+	approvalsEnd,
+	approvalsEnded,
 	type LimitsId,
 	type LimitsInForce,
 	limitsInForce,
@@ -145,9 +147,12 @@ export {
 	LiveLine,
 	type LiveLineProps,
 	lastWrong,
+	MessageFromRecord,
+	type MessageFromRecordProps,
 	PersonMessage,
 	type PersonMessageProps,
 	Prose,
+	TurnNote,
 	TurnSummary,
 	type TurnSummaryProps,
 	WithdrawnMessage,

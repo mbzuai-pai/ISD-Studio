@@ -6,7 +6,8 @@ export type TurnRecord = {
 	/** Each command that the agent ran or asked to run, and each change that it asked Studio to make and did not get. */
 	acts: readonly {
 		what: "command" | "change";
-		became: "done" | "failed" | "stopped" | "denied" | "cancelled";
+		/** "unknown": the person allowed it, and nobody knows whether the agent got the answer. */
+		became: "done" | "failed" | "stopped" | "unknown" | "denied" | "cancelled";
 		/** The session's limits did not hold it, whichever answer let it run. */
 		unlimited?: boolean;
 	}[];
@@ -27,7 +28,7 @@ const several = (n: number, what: string) =>
 	`${n} ${what}${n === 1 ? "" : "s"}`;
 
 /**
- * "This turn changed nothing" is said only where no command ran without limits. What such a command wrote, and where, nobody has
+ * "This turn changed nothing" is said only where no command ran without limits, or may have. What such a command wrote, and where, nobody has
  * seen but in the project folder, and that is all that is said of it.
  */
 export function turnLines({
@@ -47,20 +48,28 @@ export function turnLines({
 		({ what, became, unlimited }) =>
 			what === "command" &&
 			unlimited &&
-			became !== "denied" &&
-			became !== "cancelled",
+			(became === "done" || became === "failed" || became === "stopped"),
 	).length;
+	const maybe = count("command", "unknown");
+	const without = `without ${noLimits ? "limits" : "this session's limits"}`;
+	const words = {
+		stopped: "stopped",
+		unknown: "may have run",
+		denied: "denied",
+		cancelled: "cancelled",
+	};
 	const counts = [
 		ran > 0 &&
 			`Ran ${several(ran, "command")}${failed > 0 ? `, ${failed} failed` : ""}`,
-		...(["stopped", "denied", "cancelled"] as const).flatMap((became) =>
-			(["command", "change"] as const).map((what) => {
-				const n = count(what, became);
-				return (
-					n > 0 &&
-					`${what === "command" && ran > 0 ? n : several(n, what)} ${became}`
-				);
-			}),
+		...(["stopped", "unknown", "denied", "cancelled"] as const).flatMap(
+			(became) =>
+				(["command", "change"] as const).map((what) => {
+					const n = count(what, became);
+					return (
+						n > 0 &&
+						`${what === "command" && ran > 0 ? n : several(n, what)}${(became === "stopped" || became === "unknown") && ran > 0 ? " more" : ""} ${words[became]}`
+					);
+				}),
 		),
 	].filter(Boolean);
 	return [
@@ -80,7 +89,7 @@ export function turnLines({
 					{
 						id: "none",
 						text:
-							free > 0
+							free + maybe > 0
 								? "No change seen in the project folder"
 								: "This turn changed nothing",
 					},
@@ -90,7 +99,15 @@ export function turnLines({
 			? [
 					{
 						id: "limits",
-						text: `${several(free, "command")} ran without ${noLimits ? "limits" : "this session's limits"}: what ${free === 1 ? "it" : "they"} read, wrote and reached is not limited and not listed`,
+						text: `${several(free, "command")} ran ${without}: what ${free === 1 ? "it" : "they"} read, wrote and reached is not limited and not listed`,
+					},
+				]
+			: []),
+		...(maybe > 0
+			? [
+					{
+						id: "maybe",
+						text: `${several(maybe, "command")} may have run ${without}: if so, what ${maybe === 1 ? "it" : "they"} read, wrote and reached is not limited and not listed`,
 					},
 				]
 			: []),

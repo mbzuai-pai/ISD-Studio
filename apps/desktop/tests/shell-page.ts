@@ -38,6 +38,19 @@ export type OpenOptions = {
 	limits?: "none";
 	/** The runtime does not react to Stop: the turn ends ten seconds after it. No option changes what is there before that. */
 	stop?: "slow";
+	/**
+	 * What became of an answer or of a message. The first two need a session that waits, the others one that failed. "unrecorded"
+	 * changes nothing that is there before the first answer.
+	 */
+	became?:
+		| "not-given"
+		| "unrecorded"
+		| "unknown"
+		| "maybe-sent"
+		| "altered"
+		| "altered-maybe-sent"
+		| "unchecked"
+		| "unchecked-maybe-sent";
 	/** The service has stopped: the line under the title row says so. */
 	notice?: "service";
 	/** The window has no buttons over the title row, as on Windows and Linux. */
@@ -65,6 +78,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 		jobs,
 		limits,
 		stop,
+		became,
 		notice,
 		buttons,
 		holds,
@@ -88,6 +102,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 	if (jobs !== undefined) query.set("jobs", String(jobs));
 	if (limits) query.set("limits", limits);
 	if (stop) query.set("stop", stop);
+	if (became) query.set("became", became);
 	if (notice) query.set("notice", notice);
 	if (buttons) query.set("buttons", buttons);
 	if (holds) query.set("canvas", holds);
@@ -159,6 +174,20 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 			page.locator("[data-shell]").getByText("Agent 1"),
 			"the sessions option",
 		).toHaveCount(0);
+	const { became } = options;
+	if (became && became !== "unrecorded")
+		await expect(
+			page.locator(
+				became === "not-given"
+					? '[data-slot="request-card"]:has-text("did not reach the agent")'
+					: became === "unknown"
+						? '[data-slot="answer-note"]'
+						: became === "maybe-sent"
+							? '[data-slot="composer-lines"]'
+							: '[data-slot="message-from-record"]',
+			),
+			"the became option",
+		).toHaveCount(1);
 	if (jobs !== undefined)
 		await expect(
 			page.locator('[data-slot="running-jobs"]'),

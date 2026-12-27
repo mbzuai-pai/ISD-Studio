@@ -462,7 +462,7 @@ test.describe("the summary says what the turn did, however it ended", () => {
 			/^Stopped by you · /,
 			[
 				"No change seen in the project folder",
-				"Ran 2 commands, 1 failed; 1 stopped",
+				"Ran 2 commands, 1 failed; 1 more stopped",
 				unlimited(2),
 			],
 		],

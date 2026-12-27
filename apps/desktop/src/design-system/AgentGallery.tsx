@@ -9,6 +9,7 @@ import {
 	AnswerRecord,
 	type AnswerRecordProps,
 	ArtifactCard,
+	approvalsEnded,
 	Composer,
 	type ComposerPreset,
 	ComposerStrip,
@@ -21,11 +22,13 @@ import {
 	limitsInForce,
 	type MenuEntry,
 	MessageField,
+	MessageFromRecord,
 	PermissionList,
 	PersonMessage,
 	Prose,
 	RefChip,
 	RequestCard,
+	TurnNote,
 	TurnSummary,
 	turnLines,
 	WithdrawnMessage,
@@ -507,6 +510,20 @@ function Turns() {
 					<WithdrawnMessage onPutBack={nothing} />
 				</AtPanelWidth>
 			</Row>
+			<Row label="Messages whose words Studio reads from a record that it cannot answer for">
+				<AtPanelWidth>
+					<MessageFromRecord record="altered">
+						Colour the map by the closing pair.
+					</MessageFromRecord>
+					<MessageFromRecord
+						record="unchecked"
+						mayHaveArrived
+						onPutBack={nothing}
+					>
+						Then do the same for the loops.
+					</MessageFromRecord>
+				</AtPanelWidth>
+			</Row>
 			<Row label="A turn that ended">
 				<AtPanelWidth>
 					<AgentTurn name="Agent 1" turn={1}>
@@ -562,6 +579,12 @@ function Turns() {
 					<AnswerRecord
 						said="You allowed this for the session · 07:13"
 						asked={install}
+					/>
+					<TurnNote>{approvalsEnded(1, "Read only").line}</TurnNote>
+					<AnswerRecord
+						said="You allowed this once · 07:13"
+						asked={install}
+						note="It is not known whether the agent got this answer: Studio's service stopped. The command may have run."
 					/>
 					<AnswerRecord
 						said="You allowed this once · 07:13"
@@ -841,7 +864,7 @@ function Permissions() {
 		},
 	]);
 	const [limits, setLimits] = useState<"project" | "read-only">("project");
-	const { says = "", approvalMark } = limitsInForce(limits, approved.length);
+	const { says = "" } = limitsInForce(limits, approved.length);
 	return (
 		<Section title="Permissions of a session">
 			<Row label="What it may do without asking, each approval with Revoke, and what the agent can reach">
@@ -858,7 +881,10 @@ function Permissions() {
 						}}
 						approved={approved.map((one) => ({
 							...one,
-							mark: approvalMark,
+							mark:
+								limits === "read-only"
+									? approvalsEnded(1, "Read only").mark
+									: undefined,
 							id: one.command,
 							covers:
 								"Exactly this command, started in the project folder, each time without this session's limits.",
