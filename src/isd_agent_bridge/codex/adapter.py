@@ -80,6 +80,7 @@ class CodexAdapter:
     """An ``AgentAdapter`` that drives the person's own ``codex``."""
 
     provider = PROVIDER
+    tested_version = discovery.TESTED_VERSION  # no part of the interface (ADR 0002)
 
     def __init__(
         self,

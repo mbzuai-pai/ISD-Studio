@@ -145,7 +145,7 @@ def as_on_linux(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @scenario
-async def test_where_the_project_preset_is_not_reported_the_default_is_refused(
+async def test_where_the_project_preset_is_not_reported_a_start_without_one_gets_ask(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     services: list[Service],
@@ -154,9 +154,11 @@ async def test_where_the_project_preset_is_not_reported_the_default_is_refused(
     service = Service(tmp_path, monkeypatch)
     services.append(service)
     with pytest.raises(AdapterError, match="project preset is not available"):
-        await service.start(preset=None)
+        await service.start(preset="project")  # asked for, it is still refused
     assert service.runs() == ["ended"] and not server_pids(service.fake)
-    info, _ = await service.start("r2")
+    info, _ = await service.start("r2", preset=None)
+    held = service.settings.read(service.lab.project.uuid).held
+    assert held.preset_of(info.session_id) == "ask"
     await service.launcher.close(info.session_id)
 
 

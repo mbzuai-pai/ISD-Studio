@@ -7,6 +7,7 @@ import type {
 	ForkSession,
 	ListedSession,
 	MessageRequest,
+	ProviderOffer,
 	ReplyRequest,
 	RequestRecord,
 	ResumeSession,
@@ -73,6 +74,8 @@ type Named = {
 	/** The message, the request for approval or the approval for the session. */
 	itemId?: string;
 	body?: object;
+	/** Ask past what the service keeps of the runtimes. */
+	fresh?: boolean;
 };
 
 async function ask<Answer>(action: string, named: Named): Promise<Answer> {
@@ -82,6 +85,14 @@ async function ask<Answer>(action: string, named: Named): Promise<Answer> {
 		throw refusal(error);
 	}
 }
+
+/**
+ * What can be started, one offer for each runtime. Asking starts no session, and may take
+ * as long as a runtime needs to say who is signed in; `fresh` asks again for what the
+ * service keeps for a minute.
+ */
+export const listProviders = (fresh?: boolean) =>
+	ask<ProviderOffer[]>("providers", { fresh });
 
 export const listSessions = (projectId: number) =>
 	ask<ListedSession[]>("list", { projectId });
