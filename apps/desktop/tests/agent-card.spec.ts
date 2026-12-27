@@ -215,10 +215,11 @@ test("wider limits are told one by one, and nothing that is asked for is left ou
 	});
 	expect(wider.subject?.split("\n")).toEqual([
 		"Use the network",
-		"Write anywhere in the project folder",
-		"Write anywhere in /x",
-		"fileSystem.globs: *.csv",
+		// What the window has no words for can be anything.
 		"macos.automation: all",
+		"fileSystem.globs: *.csv",
+		"Write anywhere in /x",
+		"Write anywhere in the project folder",
 	]);
 	expect(wider.labels).toEqual({ once: "Allow for this turn" });
 	expect(takes(wider)).toEqual(["once", "deny", "stop"]);
@@ -652,8 +653,17 @@ test("a name cannot pass for two, and what is printed or ends a line as Windows 
 	});
 	expect(linesIn("a\r\nb\r\n", "added")).toEqual(["a", "b"]);
 	expect(linesIn("a\r\nb\nc", "added")).toEqual(["a\r", "b", "c"]);
-	expect(linesIn("-a\r\n+a\r\n")).toEqual(["-a\r", "+a"]);
+	expect(linesIn("a\r\nb", "added")).toEqual(["a", "b"]);
+	expect(linesIn("a\r", "added")).toEqual(["a\r"]);
+	expect(linesIn("a\r\nb\r", "added")).toEqual(["a", "b\r"]);
 	expect(linesIn("a\nb\n", "removed")).toEqual(["a", "b"]);
+	// In a difference it can be all that changes.
+	expect(linesIn("-a\n+a\r\n")).toEqual(["-a", "+a\r"]);
+	expect(linesIn("@@ -1 +1 @@\n-a\r\n+b\r\n")).toEqual([
+		"@@ -1 +1 @@",
+		"-a",
+		"+b",
+	]);
 });
 
 test("nothing that a command is given beside is left out", () => {
@@ -665,7 +675,7 @@ test("nothing that a command is given beside is left out", () => {
 	});
 	expect(facts(given)).toEqual([
 		`Needs ${FREE}`,
-		"Also asks for this: read /etc; write anywhere in /data.",
+		"Also asks for this: write anywhere in /data; read /etc.",
 		"Reaches rfam.org",
 		"Runs in the project folder",
 		"Runs on remote-gpu-7",
@@ -697,7 +707,7 @@ test("nothing that a command is given beside is left out", () => {
 			const all = facts(about, { under });
 			expect(all, `${how}, ${under}`).toEqual(
 				expect.arrayContaining([
-					"Also asks for this: read /etc; write anywhere in /data.",
+					"Also asks for this: write anywhere in /data; read /etc.",
 					"Over socks5",
 					"Runs in the project folder",
 					"Runs on remote-gpu-7",
@@ -709,7 +719,7 @@ test("nothing that a command is given beside is left out", () => {
 			const { covers } = approvedAs({ command: "make", about, under }, BY);
 			if (how !== "input") {
 				expect(covers).toContain(
-					"with what it asks for (read /etc; write anywhere in /data)",
+					"with what it asks for (write anywhere in /data; read /etc)",
 				);
 				expect(covers).toContain(
 					"started in the project folder on remote-gpu-7",
@@ -816,9 +826,50 @@ test("what the person let every command of a turn do is known from what they ans
 		"Write anywhere in /data/a\nWrite anywhere in /data/b",
 	);
 	expect(asked({ read: ["../x", "~/y", "C:\\z"] }, "/project/a")).toBe(
-		"Read /project/a/../x\nRead ~/y\nRead C:\\z",
+		"Read ~/y\nRead C:\\z\nRead /project/a/../x",
 	);
 	expect(asked({ write: ["."] })).toBe("Write anywhere in .");
+	// The whole disk is never the project's folder, whichever way it is asked for.
+	expect(asked({ write: [".", "etc", "./x"] }, "/")).toBe(
+		"Write anywhere in /\nWrite anywhere in /x\nWrite anywhere in /etc",
+	);
+	expect(asked({ write: ["."] }, "/project/")).toBe(
+		"Write anywhere in the project folder",
+	);
+	expect(asked({ write: [""] })).toBe(
+		"Write anywhere in a folder that was not named",
+	);
+	const wide = command("start", {
+		folder: "/",
+		wants: { fileSystem: { read: ["/a"], write: ["."] } },
+	});
+	expect(facts(wide)[1]).toBe(
+		"Also asks for this: write anywhere in /; read /a.",
+	);
+	expect(
+		grantedIn(
+			turn(
+				record({
+					kind: "permissions",
+					asked: { fileSystem: { write: ["."] } },
+					folder: "/",
+				}),
+			),
+			BY,
+		),
+	).toEqual(["Write anywhere in /"]);
+	// The widest first, as in the turn's summary.
+	expect(
+		card({
+			kind: "permissions",
+			asked: {
+				fileSystem: { read: ["/a"], write: ["/data/shared", "/"] },
+				network: { enabled: true },
+			},
+		}).subject,
+	).toBe(
+		"Use the network\nWrite anywhere in /\nWrite anywhere in /data/shared\nRead /a",
+	);
 	// The other form of the same, and one that says more than these words would.
 	const entry = (access: string, more: object = {}) => ({
 		access,

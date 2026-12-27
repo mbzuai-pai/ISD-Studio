@@ -443,7 +443,9 @@ function Card({
 	const asked =
 		subject ??
 		changes
-			?.map(({ path, difference = "" }) => `${path}\n${difference}`)
+			?.map(({ path, difference = "", whole }) =>
+				[path, ...linesIn(difference, whole)].join("\n"),
+			)
 			.join("\n") ??
 		"";
 	const untold =
@@ -1102,13 +1104,20 @@ export function Subject({
 }
 
 /**
- * The lines of a file or of a difference. Where each line of a file ends as Windows has it, that is how lines end there, and nothing to
- * see at every one of them. In a difference, or where only some do, it can be the change.
+ * The lines of a file or of a difference. Where each of them ends as Windows has it, that is how lines end there, and nothing to see at
+ * every one of them. Where only some do, it can be the change.
  */
-export const linesIn = (text: string, whole?: unknown) =>
-	text
-		.replace(/\r?\n$/, "")
-		.split(whole && !/(?:^|[^\r])\n/.test(text) ? "\r\n" : "\n");
+export function linesIn(text: string, whole?: unknown) {
+	const ends = text.endsWith("\n");
+	const lines = (ends ? text.slice(0, -1) : text).split("\n");
+	/** What git says between the lines has no part in it. */
+	const windows = (ends ? lines : lines.slice(0, -1))
+		.filter((line) => whole || !/^(?:@@|\\)/.test(line))
+		.every((line) => line.endsWith("\r"));
+	return lines.map((line, at) =>
+		windows && (ends || at < lines.length - 1) ? line.replace(/\r$/, "") : line,
+	);
+}
 
 /** The width of the block, past its own padding: the ground of a line goes from edge to edge. */
 const FULL_WIDTH = "-mx-3 pr-3 pl-[calc(var(--in)+12px)]";

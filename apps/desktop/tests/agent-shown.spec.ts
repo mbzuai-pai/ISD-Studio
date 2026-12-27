@@ -818,11 +818,21 @@ test("nothing that a request says is lost on the way to its card", () => {
 		}).own,
 	).toBe(2);
 	expect(
-		of("tool", { tool: "t", agent_signs: signs(["arguments", "id"]) }).own,
+		of("tool", {
+			tool: "t",
+			arguments: { id: 1 },
+			agent_signs: signs(["arguments", "id"]),
+		}).own,
 	).toBe(2);
+	// What it gets was looked up in its call then, where nobody counted for the request.
+	expect(of("tool", { tool: "t", agent_signs: [] }).own).toBeUndefined();
+	expect(
+		of("mcp-elicitation", { tool: "t", meta: {}, agent_signs: [] }).own,
+	).toBeUndefined();
 	expect(
 		of("mcp-elicitation", {
 			tool: "t",
+			meta: { tool_params: { id: 1 } },
 			agent_signs: signs(["meta", "tool_params", "id"]),
 		}).own,
 	).toBe(2);

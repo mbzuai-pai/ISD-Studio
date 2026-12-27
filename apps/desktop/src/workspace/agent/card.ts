@@ -99,7 +99,7 @@ export function wordsOf(request: Asked, by: Asker): Words {
 		case "files":
 			return filesOf(about, under, by, asks, own);
 		case "permissions": {
-			const all = permissionsIn(about.asked, short, about.folder);
+			const all = widestFirst(permissionsIn(about.asked, short, about.folder));
 			const writes = all.some((one) => one.startsWith(WRITE));
 			return {
 				title: `${asks} for wider limits`,
@@ -282,7 +282,7 @@ function commandWords(
 		? { subject: command, agentSigns: signs }
 		: notTold(how === "sub-command" ? "which part" : "which command");
 	/** What it asks for beside that it may run: nothing of it may be allowed unseen. */
-	const wants = permissionsIn(about.wants, short, about.folder)
+	const wants = widestFirst(permissionsIn(about.wants, short, about.folder))
 		.map((one) => one.replace(/^[A-Z]/, (first) => first.toLowerCase()))
 		.join("; ");
 	const besides = [
@@ -583,9 +583,11 @@ const widthOf = (one: string) =>
 			: one.startsWith(READ)
 				? 3
 				: 1;
+const widestFirst = (all: readonly string[]) =>
+	[...all].sort((a, b) => widthOf(a) - widthOf(b) || a.length - b.length);
 /** What the person let every command of a turn do beyond the session's limits: "Use the network", "Write in /data/shared". */
 export const grantedIn = (turn: Turn, by: Pick<Asker, "folder">) =>
-	[
+	widestFirst([
 		...new Set(
 			allowedIn(turn, "permissions").flatMap(({ about, says, command }) => {
 				const all = permissionsIn(
@@ -596,7 +598,7 @@ export const grantedIn = (turn: Turn, by: Pick<Asker, "folder">) =>
 				return all.length > 0 ? all : [says ?? command];
 			}),
 		),
-	].sort((a, b) => widthOf(a) - widthOf(b) || a.length - b.length);
+	]);
 
 /** The folders that a change was allowed to open for writing from then on. */
 export const foldersOpened = (
@@ -846,6 +848,7 @@ const isOfNetwork = (one: string) =>
 	one === USE_THE_NETWORK || /^network\b/.test(one);
 /** A folder or a file in words. A name that could pass for words of Studio's, or for two names, stands in quotes. */
 const placeOf = (path: string, short: (path: string) => string) => {
+	if (path === "") return "a folder that was not named";
 	const name = short(path);
 	const own = /[,;] | in /.test(name) ? JSON.stringify(name) : asName(name);
 	// One in the project's folder says that: "out" by itself reads as a word.
@@ -896,12 +899,15 @@ function entryIn(one: unknown): { path?: unknown; access?: unknown } {
 		: {};
 }
 /** A path that begins in a folder, from the start of the disk on. */
-const from = (path: string, folder?: string) =>
-	folder === undefined || /^(?:[\\/~]|[a-z]:[\\/])/i.test(path)
-		? path
-		: [folder.replace(/[\\/]$/, ""), path.replace(/^\.(?:[\\/]|$)/, "")]
-				.filter(Boolean)
-				.join("/");
+const from = (path: string, folder?: string) => {
+	if (folder === undefined || /^(?:[\\/~]|[a-z]:[\\/])/i.test(path))
+		return path;
+	const rest = path.replace(/^\.(?:[\\/]|$)/, "");
+	// The whole disk is a folder too, and ends as it begins.
+	return rest === ""
+		? folder
+		: `${folder}${/[\\/]$/.test(folder) ? "" : "/"}${rest}`;
+};
 
 /** From the project's folder on, where it is in there: nothing for the folder itself. One with a step back in it stays as it is. */
 export const shortIn = (folder: string) => (path: string) => {
