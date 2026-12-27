@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import StrictBool
 
 from isd_studio import service_secret
+from isd_studio.workspace.answering import Unanswered
 from isd_studio.workspace.commands import Commands, Refused, Reply, rejection
 from isd_studio.workspace.migrate import MigrationError
 from isd_studio.workspace.projects import Project, ProjectError, Projects
@@ -59,12 +60,17 @@ def command_router(
         try:
             # A write: a project of version 1.0 is migrated by its first one.
             found = find_project(projects, project, projects.use)
-        except Refused as refused:
-            return _answer(rejection(command.id, refused))
-        try:
             reply = commands.execute(
                 found, command, sender.actor, can_wait=sender.can_wait
             )
+        except Refused as refused:
+            return _answer(rejection(command.id, refused))
+        except Unanswered as exc:
+            # The same ID sent again is answered with what came of it, or applied once.
+            unavailable = Refused("unavailable", str(exc))
+            answer = _answer(rejection(command.id, unavailable))
+            answer.headers["Retry-After"] = str(exc.retry_after)
+            return answer
         except _UNCHECKED:
             log.warning("A command's permission could not be checked", exc_info=True)
             unchecked = Refused("unavailable", say("policy_unavailable"))

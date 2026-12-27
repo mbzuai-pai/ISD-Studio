@@ -37,12 +37,13 @@ The data directory is an argument. Nothing here asks ``paths.data_directory()``.
 import os
 import sqlite3
 import unicodedata
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from isd_studio.workspace.answering import looks
 from isd_studio.workspace.database_files import one_at_a_time
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.store import STORE_FILE
@@ -242,11 +243,37 @@ class Entry:
 
 
 def same_folder(a: Path, b: Path) -> bool:
-    """Whether two paths name one existing folder, or else spell one path."""
-    try:
-        return a.samefile(b)
-    except OSError:
-        return a == b
+    """Whether two paths name one existing folder, or else spell one path. Each is looked
+    at on a thread of its own, for a moment (:func:`~isd_studio.workspace.answering.looks`):
+    one that does not answer is known by its path alone."""
+    if a == b:
+        return True
+    first, second = looks([a, b], os.stat)
+    if first is None or second is None:
+        return False
+    return os.path.samestat(first, second)
+
+
+def _those_that_are(folder: Path, listed: Sequence[Path]) -> Callable[[Path], bool]:
+    """Look at ``folder`` and at every ``listed`` one, all together and each on a thread of
+    its own, and give what says of a listed path whether it is that folder. A path that was
+    not looked at, or did not answer, is compared as it is spelled."""
+    target, *found = looks([folder, *listed], os.stat)
+    seen = {str(path): there for path, there in zip(listed, found, strict=True)}
+
+    def is_it(other: Path) -> bool:
+        if other == folder:
+            return True
+        there = seen.get(str(other))
+        return (
+            there is not None and target is not None and os.path.samestat(there, target)
+        )
+
+    return is_it
+
+
+def _realpath(path: Path) -> str:
+    return os.path.realpath(path)
 
 
 def _folded(text: str) -> str:
@@ -255,16 +282,18 @@ def _folded(text: str) -> str:
     return unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
 
 
-def _at_one_path(listed: Path, folder: Path) -> bool:
+def _at_one_path(listed: Path, real: str | None, folder: Path) -> bool:
     """Whether the list's folder ``listed``, there or not, is at the path ``folder``, links
-    followed. On a volume that tells ``A`` from ``a`` this says yes to more than is one
-    path, which costs a new folder a number after its name and nothing else."""
-    listed, folder = Path(os.path.realpath(listed)), Path(os.path.realpath(folder))
-    if _folded(listed.name) != _folded(folder.name):
+    followed: ``real`` is where it leads, or None where it did not answer. On a volume
+    that tells ``A`` from ``a`` this says yes to more than is one path, which costs a new
+    folder a number after its name and nothing else."""
+    there = listed if real is None else Path(real)
+    folder = Path(os.path.realpath(folder))
+    if _folded(there.name) != _folded(folder.name):
         return False
-    return same_folder(listed.parent, folder.parent) or _folded(
-        str(listed.parent)
-    ) == _folded(str(folder.parent))
+    if _folded(str(there.parent)) == _folded(str(folder.parent)):
+        return True
+    return real is not None and same_folder(there.parent, folder.parent)
 
 
 def inside_data_folder(folder: Path, data_dir: Path) -> bool:
@@ -470,10 +499,9 @@ class Registry:
     def by_folder(self, folder: Path) -> Entry | None:
         """The registered, not forgotten, project whose folder is ``folder``."""
         folder = folder.resolve()
-        for entry in self.entries():
-            if same_folder(entry.folder, folder):
-                return entry
-        return None
+        entries = self.entries()
+        is_it = _those_that_are(folder, [entry.folder for entry in entries])
+        return next((entry for entry in entries if is_it(entry.folder)), None)
 
     def free_folders(self, parent: Path, names: Iterable[str]) -> Iterator[Path]:
         """Of ``names`` in ``parent``, in their order, those that are free: nothing is on
@@ -483,10 +511,12 @@ class Registry:
         does not say: a project whose folder was moved or deleted is still on the list, and
         a new folder of its name would be taken for that project's."""
         listed = [entry.folder for entry in self.entries()]
+        real = looks(listed, _realpath)
         for name in names:
             folder = parent / name
             if not os.path.lexists(folder) and not any(
-                _at_one_path(other, folder) for other in listed
+                _at_one_path(other, there, folder)
+                for other, there in zip(listed, real, strict=True)
             ):
                 yield folder
 
@@ -583,8 +613,9 @@ class Registry:
             raise ValueError("A project name is required")
         name = name.strip()
         folder = folder.resolve()
+        is_it = self._listed_at(folder)
         with self._connect(write=True) as db:
-            self._require_free(db, folder, None)
+            self._require_free(db, folder, None, is_it)
             project_id = self._high_water(db) + 1
             db.execute(
                 "INSERT INTO projects(id, name) VALUES (?, ?)", (project_id, name)
@@ -603,6 +634,7 @@ class Registry:
     ) -> Entry:
         """Register a v1 project, under the integer v1 gave it, once it has a folder."""
         folder = folder.resolve()
+        is_it = self._listed_at(folder)
         with self._connect(write=True) as db:
             if (
                 db.execute(
@@ -611,7 +643,7 @@ class Registry:
                 is None
             ):
                 raise UnknownProject(project_id)
-            self._require_free(db, folder, project_id)
+            self._require_free(db, folder, project_id, is_it)
             self._insert(db, project_id, uuid, folder, lineage, last_rev)
             entry = self._written(db, project_id)
         return entry
@@ -636,8 +668,17 @@ class Registry:
                 f"Project {project_id} or UUID {uuid} is already registered"
             ) from exc
 
+    def _listed_at(self, folder: Path) -> Callable[[Path], bool]:
+        """What :meth:`_require_free` compares the listed paths with: looked at before the
+        write transaction, which no folder may hold up."""
+        return _those_that_are(folder, [entry.folder for entry in self.entries()])
+
     def _require_free(
-        self, db: sqlite3.Connection, folder: Path, project_id: int | None
+        self,
+        db: sqlite3.Connection,
+        folder: Path,
+        project_id: int | None,
+        is_it: Callable[[Path], bool],
     ) -> None:
         """Refuse a folder that another registered project already has."""
         rows = db.execute(
@@ -646,9 +687,7 @@ class Registry:
             "WHERE r.state = 'registered'"
         ).fetchall()
         for row in rows:
-            if row["project_id"] != project_id and same_folder(
-                Path(row["folder"]), folder
-            ):
+            if row["project_id"] != project_id and is_it(Path(row["folder"])):
                 raise FolderTaken(folder, row["name"], row["project_id"])
 
     def _written(self, db: sqlite3.Connection, project_id: int) -> Entry:
@@ -665,8 +704,9 @@ class Registry:
     def relocate(self, project_id: int, folder: Path) -> Entry:
         """Point a registered project at the folder it was moved to; register it again."""
         folder = folder.resolve()
+        is_it = self._listed_at(folder)
         with self._connect(write=True) as db:
-            self._require_free(db, folder, project_id)
+            self._require_free(db, folder, project_id, is_it)
             self._update(
                 db, project_id, "folder = ?, state = 'registered'", (str(folder),)
             )

@@ -6,11 +6,14 @@ sections 4, 7 and 8).
 all of it out again, so that a run without them has nothing of them. While it lasts, what no
 request does is done on a thread of its own, and after every change of the settings: once a
 session has ended, Follow of it goes off and what it asked can no longer be approved, and a
-project that this service owns has a token file for each external session that stands.
+project that this service owns has a token file for each external session that stands. What
+is done in a project is done on a thread per project, so that a folder that does not answer
+holds up its own.
 """
 
 import logging
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import partial
@@ -32,6 +35,8 @@ from isd_studio.workspace.view import end_follow, view_operations
 
 __all__ = ["LOOK_SECONDS", "mounted"]
 
+_WAIT: Final = 1.0  # what a look waits for the projects' threads, all together
+
 LOOK_SECONDS: Final = 2.0
 """How often ended sessions are looked for: one can end with nothing calling this service,
 by its limits of time or in another service."""
@@ -50,6 +55,7 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
         settings.snapshot,
         owns=partial(_owns, projects),
         used=settings.used,
+        holds=partial(_holds, projects),
     )
     # the gate, the view grant and the ended sessions are all read from ``settings``
     commands = Commands(
@@ -95,6 +101,16 @@ def _owns(projects: Projects, uuid: str) -> bool:
         return False
 
 
+def _holds(projects: Projects, uuid: str) -> bool:
+    """Whether this service owns the project of ``uuid`` and holds it open: nothing is
+    opened, and no project's folder is looked at."""
+    entry = projects.registry.by_uuid(uuid)
+    if entry is None or entry.forgotten:
+        return False
+    live = projects.live(entry.project_id)
+    return live is not None and live.owner
+
+
 def _sees_view(settings: SettingsStore, session_id: str) -> bool:
     """Whether the session holds ``workspace.view`` now."""
     session = settings.snapshot().sessions.get(session_id)
@@ -123,6 +139,9 @@ class _Upkeep:
         self._held: set[str] = set()  # the projects held at the last look
         self._failed: set[str] = set()  # those whose failure the log has
         self._failing = False  # and whether it has that of the look itself
+        self._out: dict[
+            str, threading.Thread
+        ] = {}  # by project: who is looking after it
 
     def __enter__(self) -> None:
         self._thread.start()
@@ -137,11 +156,15 @@ class _Upkeep:
             self.look()
 
     def look(self) -> None:
-        """Do what is due. It never raises: what fails is tried again at the next look."""
+        """Do what is due. It never raises: what fails is tried again at the next look. It
+        waits a moment for what it gave the projects' threads to do, and no longer."""
         try:
-            with self._lock:
+            with self._lock:  # nothing under it looks into a project's folder
                 self._end_sessions()
-                self._keep_projects()
+                out = self._keep_projects()
+            until = time.monotonic() + _WAIT
+            for keeping in out:
+                keeping.join(max(0.0, until - time.monotonic()))
         except Exception:
             if not self._failing:
                 log.warning("The sessions could not be looked at", exc_info=True)
@@ -154,24 +177,39 @@ class _Upkeep:
             if self._sessions.ended(project, session_id):
                 self._commands.void_waiting(session_id)
 
-    def _keep_projects(self) -> None:
+    def _keep_projects(self) -> list[threading.Thread]:
         held = {project.uuid: project for project in self._projects.held()}
         for uuid in self._held - held.keys():
             self._sessions.tokens.close_project(uuid)
         self._held = set(held)
+        out = []
         for uuid, project in held.items():
-            try:
-                self._keep(project)
-            except Exception:
-                if uuid not in self._failed:
-                    log.warning(
-                        "Project %s could not be looked after",
-                        project.project_id,
-                        exc_info=True,
-                    )
-                    self._failed.add(uuid)
-            else:
-                self._failed.discard(uuid)
+            keeping = self._out.get(uuid)
+            if keeping is None or not keeping.is_alive():
+                keeping = threading.Thread(
+                    target=self._look_after,
+                    args=(project,),
+                    name="isd-project",
+                    daemon=True,
+                )
+                self._out[uuid] = keeping
+                keeping.start()
+            out.append(keeping)
+        return out
+
+    def _look_after(self, project: Project) -> None:
+        try:
+            self._keep(project)
+        except Exception:
+            if project.uuid not in self._failed:
+                log.warning(
+                    "Project %s could not be looked after",
+                    project.project_id,
+                    exc_info=True,
+                )
+                self._failed.add(project.uuid)
+        else:
+            self._failed.discard(project.uuid)
 
     def _keep(self, project: Project) -> None:
         followed = project.store.snapshot().state.get("follow_agent")

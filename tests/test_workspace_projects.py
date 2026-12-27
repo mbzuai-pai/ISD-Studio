@@ -2886,7 +2886,9 @@ def test_a_project_that_could_not_be_made_leaves_no_folder(
 def test_taking_back_a_new_folder_removes_only_what_studio_wrote(
     projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch, when: str
 ) -> None:
-    def fail(self: Projects, folder: Path, name: str, hazards: list[Hazard]) -> None:
+    def fail(
+        self: Projects, folder: Path, name: str, hazards: list[Hazard], asked: object
+    ) -> None:
         create_layout(folder)
         (folder / "notes.md").write_text("mine")
         (folder / ".isd" / "mine.txt").write_text("mine")

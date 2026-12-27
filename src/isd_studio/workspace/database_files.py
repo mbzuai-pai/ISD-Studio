@@ -33,8 +33,16 @@ import os
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from pathlib import Path
+
+Through = Callable[
+    ["threading.Lock | threading.RLock", float | None, Callable[[], Exception]],
+    AbstractContextManager[None],
+]
+"""Holds a lock for a block, or refuses to wait for it: a project folder's
+:meth:`~isd_studio.workspace.answering.Folder.waited`. The last argument makes what is
+raised where the time is up."""
 
 
 class TurnBusy(sqlite3.OperationalError):
@@ -50,45 +58,67 @@ class DatabaseFile:
 
     def __init__(self) -> None:
         self._turn = threading.RLock()
+        self._descriptors = threading.Lock()
         self._state = threading.Condition()  # guards the two counts
         self._kept = 0  # writers that keep a connection open in WAL mode
         self._opening = 0  # readers beside them that have not yet taken their lock
 
     @contextmanager
-    def one(self, wait: float | None) -> Iterator[None]:
+    def one(
+        self, wait: float | None, *, through: Through | None = None
+    ) -> Iterator[None]:
         """The file's turn: no other thread makes, uses or closes a connection that needs
         it meanwhile. A thread that has it may take it again. Raises :class:`TurnBusy`
-        after ``wait`` seconds; None waits for as long as it takes."""
-        if not self._turn.acquire(timeout=-1 if wait is None else wait):
-            raise TurnBusy("database is locked")
-        try:
+        after ``wait`` seconds; None waits for as long as it takes. ``through`` is how a
+        project's file is waited for, which can refuse sooner and in its own words."""
+        held = (
+            _taken(self._turn, wait)
+            if through is None
+            else through(self._turn, wait, _busy)
+        )
+        with held:
             yield
-        finally:
-            self._turn.release()
+
+    @contextmanager
+    def descriptors(self, wait: float | None) -> Iterator[None]:
+        """Around the opening of a descriptor of the file, and around its closing, so that
+        none is closed after a later owner of the file has connected: closing any of them
+        drops the process's locks. A thread may take it while it has the turn, not the
+        other way round, and does not take it twice. Raises :class:`TurnBusy` after
+        ``wait`` seconds; None, which a close passes, waits for as long as it takes."""
+        with _taken(self._descriptors, wait):
+            yield
 
     @contextmanager
     def read(
-        self, connect: Callable[[], sqlite3.Connection], wait: float
+        self,
+        connect: Callable[[], sqlite3.Connection],
+        wait: float,
+        *,
+        through: Through | None = None,
+        counted: Callable[[], AbstractContextManager[None]] = nullcontext,
     ) -> Iterator[sqlite3.Connection]:
         """The connection that ``connect`` makes, closed at the end of the block.
         ``connect`` has read the file when it returns, so the connection holds what lock it
-        is going to hold."""
+        is going to hold. ``counted`` is entered once there is nothing left to wait for, and
+        lasts while the connection does; ``through`` is as in :meth:`one`."""
         with self._state:
             beside = self._kept > 0
             if beside:
                 self._opening += 1
         if not beside:
-            with self.one(wait), closing(connect()) as db:
+            with self.one(wait, through=through), counted(), closing(connect()) as db:
                 yield db
             return
-        try:
-            db = connect()
-        finally:
-            with self._state:
-                self._opening -= 1
-                self._state.notify_all()
-        with closing(db):
-            yield db
+        with counted():
+            try:
+                db = connect()
+            finally:
+                with self._state:
+                    self._opening -= 1
+                    self._state.notify_all()
+            with closing(db):
+                yield db
 
     def keep(self) -> None:
         """A writer keeps a connection open in WAL mode from now on. Called by the thread
@@ -104,6 +134,22 @@ class DatabaseFile:
         with self._state:
             self._kept -= 1
             self._state.wait_for(lambda: not self._opening, timeout=wait)
+
+
+def _busy() -> TurnBusy:
+    return TurnBusy("database is locked")
+
+
+@contextmanager
+def _taken(
+    lock: "threading.Lock | threading.RLock", wait: float | None
+) -> Iterator[None]:
+    if not lock.acquire(timeout=-1 if wait is None else wait):
+        raise _busy()
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 _FILES: dict[tuple[int, int, str] | str, DatabaseFile] = {}

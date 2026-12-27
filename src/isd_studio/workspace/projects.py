@@ -39,6 +39,17 @@ project is registered again under the integer v1 gave it, if that integer is fre
 
 Nothing in this module reads ``paths.data_directory()``: the data directory is an argument.
 
+**Folders that do not answer** hold up their own project and nothing else. No lock of
+``Projects`` is one for all projects while a folder is looked at. A thread takes, outer to
+inner: the lock of the *place* (one open of a folder at a time), the *gate* of the project
+(open, close and the look that a held one is still ours), then the store's own locks. The
+*table* of what is held is locked only to read and change it. Whoever waits for a place or
+a gate waits through the folder (:mod:`~isd_studio.workspace.answering`), which turns
+them away where it does not answer; a close waits for as long as it takes, and a project
+leaves the table only after its close has returned, so that no second store is made beside
+a stuck one. The way out of the list, :meth:`Projects.forget`, writes the list first and
+leaves the close to a thread.
+
 The module is ``projects``, not ``project``: v1's ``workspace.project`` is a function that
 the package exports, and importing a submodule named ``project`` would replace it.
 """
@@ -51,14 +62,17 @@ import sqlite3
 import stat
 import sys
 import threading
+import time
 import unicodedata
 import uuid as uuidlib
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 from isd_studio import paths
+from isd_studio.workspace.answering import LOOK, Folder, folder_of, looks
 from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
 from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.lock import (
@@ -518,6 +532,18 @@ class _Refusal:
         )
 
 
+@dataclass(frozen=True)
+class _Asked:
+    """What a call for an open says of it, beside the folder."""
+
+    explicit: bool = True
+    """Someone asked for this folder, which alone brings a forgotten project back."""
+    copy_of: str | None = None
+    """The project that the folder was seen to be a copy of, on the way in: that answer
+    stays. Asked again, after the original had been moved in between, it would make the
+    copy the owner without the lock of the project."""
+
+
 class Project:
     """An open project."""
 
@@ -638,6 +664,21 @@ class Project:
                 held.set_port(port)
 
 
+def _said_port(project: Project, port: int) -> None:
+    try:
+        with folder_of(project.folder).call():
+            project.set_port(port)
+    except Exception:
+        log.warning("%s: its lock was not told the port", project.folder, exc_info=True)
+
+
+def _join(threads: list[threading.Thread], until: float | None) -> None:
+    """Wait for the threads, all of them until ``until`` (``time.monotonic``) at the
+    latest."""
+    for thread in threads:
+        thread.join(None if until is None else max(0.0, until - time.monotonic()))
+
+
 class Projects:
     """The projects of one data directory, as one service holds them."""
 
@@ -648,17 +689,32 @@ class Projects:
         port: int | None = None,
         detector: Callable[[Path], list[Hazard]] = detect,
         own_run: str | None = None,
+        vet: Callable[[Path], None] | None = None,
     ) -> None:
+        """``vet`` is asked of every folder that is about to be opened or made a project
+        in, and raises to refuse it: what a preview keeps off the account's own."""
         self.data_dir = data_dir
         self.registry = Registry(data_dir)
         self.installation = installation_id(data_dir)
         self.port = port
         self._detect = detector
         self._own_run = own_run  # what this service's record says of this run, if any
-        self._live: dict[int, Project] = {}
-        self._lock = threading.RLock()
-        self._migrator: Migrator | None = None
+        self._vet = vet
+        # Over what follows it, down to ``_migrator``. Nothing is taken, looked at or
+        # waited for under it, but for what is put here.
+        self._table = threading.Condition()
+        self._live: dict[
+            int, Project
+        ] = {}  # those held: the open ones, and the closing
+        self._closing: set[int] = set()
+        self._opening = 0  # opens that are under way
+        self._gates: dict[str, threading.RLock] = {}  # by the project's UUID
+        self._places: dict[str, threading.RLock] = {}  # by folder
+        self._forgets = 0  # projects forgotten since this began
+        self._forgotten: dict[int, int] = {}  # and at which of those each last was
         self._shut_down = False
+        self._lock = threading.Lock()  # one migrator is made
+        self._migrator: Migrator | None = None
 
     # The projects.* operations ---------------------------------------------------------
 
@@ -685,14 +741,18 @@ class Projects:
         name = name.strip()
         if not name:
             raise ValueError("A project name is required")
-        with self._lock:
-            self._require_writable_registry()
+        self._require_writable_registry()
+        into = folder_of(parent)
+        into.refuse()
+        with into.call():
             parent = parent.resolve()
             if not parent.is_dir():
                 raise ProjectError(
                     "folder_is_a_file" if parent.exists() else "parent_missing",
                     folder=parent,
                 )
+            if self._vet is not None:
+                self._vet(parent)  # before anything is made in it
             hazards = self.hazards_of(parent)  # before anything is made
             try:
                 folder = unique_folder(parent, name, self.registry)
@@ -706,6 +766,7 @@ class Projects:
                 raise ProjectError(
                     code, name=name, folder=parent, detail=str(exc)
                 ) from exc
+        with self._doors(folder) as calls, calls.call():
             try:
                 return self._open(folder, name, hazards)
             except NotOwner:
@@ -755,30 +816,86 @@ class Projects:
 
     def open(self, folder: Path) -> Project:
         """Register an existing folder, with or without ``.isd/``, and open it."""
-        folder = Path(folder).resolve()
-        if not folder.is_dir():
-            raise ProjectError(
-                "folder_is_a_file" if folder.exists() else "folder_gone", folder=folder
+        asked = folder_of(Path(folder))
+        asked.refuse()
+        with asked.call():
+            folder = Path(folder).resolve()
+            if not folder.is_dir():
+                raise ProjectError(
+                    "folder_is_a_file" if folder.exists() else "folder_gone",
+                    folder=folder,
+                )
+        with self._doors(folder) as calls:
+            for live in self._moved():
+                # Renamed or replaced while it was open: it still holds the lock of the
+                # folder it was, which may be the one that is being opened. One that is
+                # busy is left as it is.
+                gate = self._gate(live.uuid)
+                if gate.acquire(blocking=False):
+                    try:
+                        self._close_live(live.project_id)
+                    finally:
+                        gate.release()
+            for live in self.held():
+                if same_folder(live.folder, folder):
+                    with calls.waited(self._gate(live.uuid)), calls.call():
+                        if self._still_ours(live):
+                            return live
+            with calls.call():
+                uuid, copy = self._seen_in(folder)
+            # A copy becomes a project of its own, and is not to wait for the original.
+            behind = (
+                nullcontext()
+                if uuid is None or copy
+                else calls.waited(self._gate(uuid))
             )
-        with self._lock:
-            for live in list(self._live.values()):
-                if not self._locks_in_place(live):
-                    # Renamed or replaced while it was open: it still holds the lock of the
-                    # folder it was, which may be the one that is being opened.
-                    self._close_live(live.project_id)
-                elif same_folder(live.folder, folder) and self._still_ours(live):
-                    return live
-            return self._open(folder, None)
+            with behind, calls.call():
+                return self._open(
+                    folder, None, asked=_Asked(copy_of=uuid if copy else None)
+                )
+
+    def _seen_in(self, folder: Path) -> tuple[str | None, bool]:
+        """The UUID of the project that ``folder`` says it is, or None, and whether the
+        folder is a copy of it: what says whose gate an open of the folder takes."""
+        try:
+            info = read_info(folder)
+        except (ProjectFileError, OSError):
+            return None, False  # the open says what is wrong
+        if info is None:
+            return None, False
+        entry = self.registry.by_uuid(info.uuid)
+        return info.uuid, self._is_elsewhere(entry, folder, info.uuid)
+
+    def _moved(self) -> list[Project]:
+        """The held projects whose lock files are no longer at their paths. A folder that
+        does not answer is not said to have moved."""
+        held = {project.folder: project for project in self.held()}
+        in_place = looks(
+            list(held),
+            lambda folder: self._locks_in_place(held[folder]),
+            kind="in place",
+        )
+        return [
+            project
+            for project, stays in zip(held.values(), in_place, strict=True)
+            if stays is False
+        ]
 
     def get(self, project_id: int) -> Project:
         """Open a registered project by its integer ID.
 
         Raises :class:`~isd_studio.workspace.registry.UnknownProject` for an integer that
-        is not registered or was forgotten, and :class:`ProjectMissing` when its folder is
-        gone.
+        is not registered or was forgotten, :class:`ProjectMissing` when its folder is
+        gone, and :class:`~isd_studio.workspace.answering.Unanswered` when its folder does
+        not answer.
         """
-        with self._lock:
-            live = self._live.get(project_id)
+        known: Project | Entry | None = self._at(project_id)
+        if known is None:
+            known = self.registry.entry(project_id)
+            if known is None or known.forgotten:
+                raise UnknownProject(project_id)
+        with self._doors(known.folder, known.uuid) as calls, calls.call():
+            live = self._at(project_id)
             if live is not None and self._still_ours(live):
                 return live
             entry = self.registry.entry(project_id)
@@ -786,21 +903,52 @@ class Projects:
                 raise UnknownProject(project_id)
             if not entry.folder.is_dir():
                 raise ProjectMissing(entry)
-            return self._open(entry.folder, None)
+            return self._open(entry.folder, None, asked=_Asked(explicit=False))
 
     def live(self, project_id: int) -> Project | None:
         """The project as this service holds it open at this moment, or None. Only a
         project it owns is held: one it only reads is opened anew by every :meth:`get`.
-        Nothing is checked or opened, so a caller whose store was closed under it can tell
-        whether the project was opened again since."""
-        with self._lock:
+        Nothing is checked, opened or waited for, so a caller whose store was closed under
+        it can tell whether the project was opened again since."""
+        with self._table:
+            if project_id in self._closing:
+                return None
             return self._live.get(project_id)
 
     def held(self) -> list[Project]:
         """The projects that this service owns and holds open at this moment. Nothing is
-        checked or opened."""
-        with self._lock:
-            return list(self._live.values())
+        checked, opened or waited for."""
+        with self._table:
+            return [
+                project
+                for project_id, project in self._live.items()
+                if project_id not in self._closing
+            ]
+
+    def _at(self, project_id: int) -> Project | None:
+        """What is held for ``project_id``, one that is closing too."""
+        with self._table:
+            return self._live.get(project_id)
+
+    def _gate(self, uuid: str) -> threading.RLock:
+        with self._table:
+            return self._gates.setdefault(uuid, threading.RLock())
+
+    @contextmanager
+    def _doors(self, folder: Path, uuid: str | None = None) -> Iterator[Folder]:
+        """The lock of the place ``folder`` and, with ``uuid``, the gate of that project,
+        for the block; refused where the folder does not answer. Gives the folder's calls,
+        which the block's own reading and writing is noted in."""
+        calls = folder_of(folder)
+        calls.refuse()
+        with self._table:
+            place = self._places.setdefault(str(folder).casefold(), threading.RLock())
+        with calls.waited(place):
+            if uuid is None:
+                yield calls
+                return
+            with calls.waited(self._gate(uuid)):
+                yield calls
 
     def use(self, project_id: int) -> Project:
         """Open a project by the integer v1 clients use, migrating it first if it is one
@@ -814,7 +962,7 @@ class Projects:
         migrated = None
         try:
             unregistered = (
-                project_id not in self._live and self.registry.entry(project_id) is None
+                self._at(project_id) is None and self.registry.entry(project_id) is None
             )
         except RegistryBusy as busy:  # nothing has been done yet, and that can be said
             raise RegistryBusy(
@@ -868,53 +1016,75 @@ class Projects:
 
         The folder must hold this project (its ``project.json`` has the project's UUID), and
         the folder that is registered must no longer: a project that is still where it was
-        has not moved. Nothing in either folder changes.
+        has not moved, and one whose folder does not answer is taken to be there still.
+        Nothing in either folder changes.
         """
-        folder = Path(folder).resolve()
-        with self._lock:
-            self._require_writable_registry()
-            entry = self.registry.entry(project_id)
-            if entry is None:
-                raise UnknownProject(project_id)
-            try:
-                info = _read_identity(folder)
-            except ProjectFileError as exc:
-                raise self._identity_error(folder, exc) from exc
-            if info is None or info.uuid != entry.uuid:
-                raise ProjectError("wrong_folder", name=entry.name, folder=folder)
-            if not same_folder(entry.folder, folder) and self._holds(
-                entry.folder, entry.uuid
-            ):
-                raise ProjectError(
-                    "still_at_its_folder",
-                    name=entry.name,
-                    folder=folder,
-                    old=entry.folder,
-                )
-            self._close_live(project_id)
-            try:
-                identity = self._claim(entry.uuid, folder)
-            except NotOwner as refused:
-                raise NotOwner(
-                    folder,
-                    refused.owner,
-                    name=entry.name,
-                    code="locate_open_elsewhere",
-                ) from refused
-            except OSError as exc:  # the open that follows says so, and only reads
-                log.warning("The lock of project %s cannot be had: %s", project_id, exc)
-                return self.registry.relocate(project_id, folder)
-            try:
-                return self.registry.relocate(project_id, folder)
-            finally:
-                identity.release()
+        asked = folder_of(Path(folder))
+        asked.refuse()
+        with asked.call():
+            folder = Path(folder).resolve()
+        self._require_writable_registry()
+        entry = self.registry.entry(project_id)
+        if entry is None:
+            raise UnknownProject(project_id)
+        with self._doors(folder) as calls:
+            with calls.call():
+                try:
+                    info = _read_identity(folder)
+                except ProjectFileError as exc:
+                    raise self._identity_error(folder, exc) from exc
+                if info is None or info.uuid != entry.uuid:
+                    raise ProjectError("wrong_folder", name=entry.name, folder=folder)
+                # Asked before the project's gate is taken: what is still where it was
+                # keeps its own.
+                if not same_folder(entry.folder, folder) and self._holds(
+                    entry.folder, entry.uuid
+                ):
+                    raise ProjectError(
+                        "still_at_its_folder",
+                        name=entry.name,
+                        folder=folder,
+                        old=entry.folder,
+                    )
+            with calls.waited(self._gate(entry.uuid)), calls.call():
+                self._close_live(project_id)
+                try:
+                    identity = self._claim(entry.uuid, folder)
+                except NotOwner as refused:
+                    raise NotOwner(
+                        folder,
+                        refused.owner,
+                        name=entry.name,
+                        code="locate_open_elsewhere",
+                    ) from refused
+                except OSError as exc:  # the open that follows says so, and only reads
+                    log.warning(
+                        "The lock of project %s cannot be had: %s", project_id, exc
+                    )
+                    return self.registry.relocate(project_id, folder)
+                try:
+                    return self.registry.relocate(project_id, folder)
+                finally:
+                    identity.release()
 
     def forget(self, project_id: int) -> Entry:
-        """Drop a project's registration; its folder is not touched."""
-        with self._lock:
-            self._require_writable_registry()
-            self._close_live(project_id)
-            return self.registry.forget(project_id)
+        """Drop a project's registration; its folder is not touched.
+
+        The list is written first and the project is closed on a thread of its own, which
+        is waited for :data:`~isd_studio.workspace.answering.LOOK` seconds: a folder that
+        does not answer keeps nobody from taking its project off the list.
+        """
+        self._require_writable_registry()
+        entry = self.registry.forget(project_id)
+        with self._table:
+            # An open that is under way publishes nothing for it now.
+            self._forgets += 1
+            self._forgotten[project_id] = self._forgets
+            held = project_id in self._live
+        if held:
+            closing = self._closer(project_id, [])
+            closing.join(LOOK)
+        return entry
 
     def rename(self, project_id: int, name: str) -> Project:
         """Rename a project: ``project.json`` first, then the registry's own name.
@@ -929,9 +1099,10 @@ class Projects:
         name = name.strip()
         if not name:
             raise ValueError("A project name is required")
-        with self._lock:
-            self._require_writable_registry()
-            project = self.get(project_id)
+        self._require_writable_registry()
+        project = self.get(project_id)
+        with self._doors(project.folder, project.uuid) as calls:
+            project = self.get(project_id)  # behind the doors, so that it stays
             if project.owner_info is not None:
                 raise NotOwner(
                     project.folder, project.owner_info, name=project.entry.name
@@ -945,41 +1116,79 @@ class Projects:
                     detail=refused.detail,
                     **refused.fields,
                 )
-            with _writing_in(project.folder):
+            with calls.call(), _writing_in(project.folder):
                 project.info = update_info(project.folder, name=name)
             project.entry = self.registry.rename(project_id, name)
             return project
 
     def set_port(self, port: int) -> None:
-        """Say which port this service listens on, to the projects it owns and later ones."""
-        with self._lock:
+        """Say which port this service listens on, to the projects it owns and later ones.
+        Each project is told on a thread of its own, and all are waited for together."""
+        with self._table:
             self.port = port
-            for project in self._live.values():
-                project.set_port(port)
+        told = []
+        for project in self.held():
+            telling = threading.Thread(
+                target=_said_port, args=(project, port), daemon=True
+            )
+            telling.start()
+            told.append(telling)
+        _join(told, time.monotonic() + LOOK)
 
     def close(self) -> None:
         """Close every open project: checkpoint each store and release each lock.
 
+        Each is closed on a thread of its own, so that none waits for another's folder.
         One project that fails to close does not keep the others open and locked: each is
         closed, each failure is logged, and the first one is raised after the last project.
         """
+        self._close_all(None)
+
+    def _close_all(self, until: float | None) -> None:
+        """:meth:`close`, waiting until ``until`` (``time.monotonic``) at the latest, or
+        for as long as it takes. Nothing is left in the table then: what was being opened
+        or closed when this began is waited for too."""
         failures: list[Exception] = []
-        with self._lock:
-            for project_id in list(self._live):
-                try:
-                    self._close_live(project_id)
-                except Exception as exc:
-                    log.exception("Project %s could not be closed cleanly", project_id)
-                    failures.append(exc)
+        with self._table:
+            held = list(self._live)
+        _join([self._closer(project_id, failures) for project_id in held], until)
+        with self._table:
+            self._table.wait_for(
+                lambda: not self._live and not self._opening,
+                timeout=None if until is None else max(0.0, until - time.monotonic()),
+            )
+            left = [project.folder for project in self._live.values()]
+        if left:
+            log.warning(
+                "Not closed, because their folders do not answer: %s",
+                ", ".join(map(str, left)),
+            )
         if failures:
             raise failures[0]
+
+    def _closer(self, project_id: int, failures: list[Exception]) -> threading.Thread:
+        """A thread that closes what is held for ``project_id``, started. What it raises
+        is logged and added to ``failures``."""
+
+        def close() -> None:
+            try:
+                self._close_live(project_id)
+            except Exception as exc:
+                log.exception("Project %s could not be closed cleanly", project_id)
+                failures.append(exc)
+
+        closing = threading.Thread(target=close, name="isd-close", daemon=True)
+        closing.start()
+        return closing
 
     def _still_ours(self, live: Project) -> bool:
         """Whether the open project may be handed out again. It is closed when the list no
         longer says that this folder is this project (another service forgot it or pointed it
         elsewhere), and when its store was replaced or overwritten behind its owner (a backup
         restored over it): that one writes nothing more, and the next open looks at the folder
-        again, finds the restore by its lineage and revision, and starts a new lineage."""
+        again, finds the restore by its lineage and revision, and starts a new lineage.
+
+        The caller holds the project's gate and notes this in its folder's calls."""
         entry = self.registry.entry(live.project_id)
         if (
             entry is not None
@@ -1048,22 +1257,42 @@ class Projects:
         identity.acquire(port=self.port)
         return identity
 
-    def shutdown(self) -> None:
+    def shutdown(self, until: float | None = None) -> None:
         """Close every open project for good, as a service that stops does: nothing is
         opened afterwards. :meth:`close` releases the projects and a later call opens them
-        again, which a request that is still on a thread would do behind the service."""
-        with self._lock:
+        again, which a request that is still on a thread would do behind the service.
+
+        ``until`` (``time.monotonic``) is when to stop waiting for them; what is not
+        closed by then is named in the log."""
+        with self._table:
             self._shut_down = True
-            self.close()
+        self._close_all(until)
 
     def _require_running(self) -> None:
         if self._shut_down:
             raise ProjectError("studio_closing")
 
     def _close_live(self, project_id: int) -> None:
-        project = self._live.pop(project_id, None)
-        if project is not None:
-            project.close()
+        """Close the held project, if there is one, under its gate, which is waited for
+        as long as it takes."""
+        project = self._at(project_id)
+        if project is None:
+            return
+        with self._gate(project.uuid):
+            with self._table:
+                if self._live.get(project_id) is not project:
+                    return  # another has closed it meanwhile
+                self._closing.add(project_id)
+            try:
+                with folder_of(project.folder).call():
+                    project.close()
+            finally:
+                # Only now: until the close has returned, no second store is made.
+                with self._table:
+                    self._closing.discard(project_id)
+                    if self._live.get(project_id) is project:
+                        del self._live[project_id]
+                    self._table.notify_all()
 
     # Opening -----------------------------------------------------------------------
 
@@ -1073,11 +1302,57 @@ class Projects:
             raise RegistryTooNew(str(refusal)) from refusal
 
     def _open(
-        self, folder: Path, name: str | None, hazards: list[Hazard] | None = None
+        self,
+        folder: Path,
+        name: str | None,
+        hazards: list[Hazard] | None = None,
+        *,
+        asked: _Asked = _Asked(),
     ) -> Project:
-        self._require_running()  # under the lock that ``shutdown`` takes
+        """Open the folder, and hold the project where this process owns it. The caller is
+        behind the folder's doors."""
+        with self._table:  # with what ``shutdown`` marks
+            self._require_running()
+            self._opening += 1
+            noted, port = self._forgets, self.port
         try:
-            return self._open_folder(folder, name, hazards)
+            project = self._open_and_say(folder, name, hazards, asked)
+            if project.lock is not None:  # only an owned project is kept open
+                self._publish(project, noted, port)
+            return project
+        finally:
+            with self._table:
+                self._opening -= 1
+                self._table.notify_all()
+
+    def _publish(self, project: Project, noted: int, port: int | None) -> None:
+        """Hold the project that was opened, unless the service has begun to stop or the
+        project was forgotten since the open began (``noted``): then it is closed."""
+        with self._table:
+            stopped = self._shut_down
+            forgotten = self._forgotten.get(project.project_id, 0) > noted
+            if not stopped and not forgotten:
+                self._live[project.project_id] = project
+            now = self.port
+        if stopped or forgotten:
+            project.close()
+            self._require_running()
+            raise UnknownProject(project.project_id)
+        if now is not None and now != port:  # said while the open was under way
+            project.set_port(now)
+
+    def _open_and_say(
+        self,
+        folder: Path,
+        name: str | None,
+        hazards: list[Hazard] | None,
+        asked: _Asked,
+    ) -> Project:
+        """:meth:`_open_folder`, with a sentence for whatever refuses."""
+        if self._vet is not None:
+            self._vet(folder)
+        try:
+            return self._open_folder(folder, name, hazards, asked)
         except ProjectFileError as exc:
             log.warning("%s: %s", folder, exc.detail or exc)
             raise self._identity_error(folder, exc) from exc
@@ -1108,7 +1383,11 @@ class Projects:
             ) from exc
 
     def _open_folder(
-        self, folder: Path, name: str | None, hazards: list[Hazard] | None
+        self,
+        folder: Path,
+        name: str | None,
+        hazards: list[Hazard] | None,
+        asked: _Asked,
     ) -> Project:
         info = _read_identity(folder)
         if info is not None and info.newer:
@@ -1172,7 +1451,7 @@ class Projects:
             log.warning("%s: %s", folder / ISD_FOLDER / LOCK_FILE, exc)
             raise ProjectError("lock_unusable", folder=folder, detail=str(exc)) from exc
         try:
-            project = self._open_owner(folder, lock, name, hazards)
+            project = self._open_owner(folder, lock, name, hazards, asked)
         except BaseException:
             lock.release()
             raise
@@ -1188,8 +1467,6 @@ class Projects:
                 log.warning("%s: %s (its store)", folder, notice)
                 project.warnings.append(notice)
                 project._why = notice  # one state, one sentence
-            return project
-        self._live[project.project_id] = project  # only an owned project is kept open
         return project
 
     def _open_newer(self, folder: Path, info: ProjectInfo) -> Project:
@@ -1262,7 +1539,12 @@ class Projects:
         )
 
     def _open_owner(
-        self, folder: Path, lock: OwnerLock, name: str | None, hazards: list[Hazard]
+        self,
+        folder: Path,
+        lock: OwnerLock,
+        name: str | None,
+        hazards: list[Hazard],
+        asked: _Asked,
     ) -> "Project | _Refusal":
         """Open the folder as its owner; the caller holds its lock.
 
@@ -1300,7 +1582,9 @@ class Projects:
             # and taking it would shut out a service that opens the original just then.
             # That answer stays: asked again, after the original had been moved in between,
             # it made the copy the owner without the lock of the project.
-            if entry is not None and self._is_elsewhere(entry, folder, known):
+            if entry is not None and (
+                known == asked.copy_of or self._is_elsewhere(entry, folder, known)
+            ):
                 original = (known, entry.name)
             else:
                 try:
@@ -1360,7 +1644,7 @@ class Projects:
                 return _Refusal.data_folder(lock_file, exc)
         try:
             return self._own(
-                folder, lock, name, hazards, info, here, identity, original
+                folder, lock, name, hazards, info, here, identity, original, asked
             )
         except BaseException:
             identity.release()
@@ -1402,6 +1686,7 @@ class Projects:
         here: Entry | None,
         identity: IdentityLock,
         original: tuple[str, str] | None,
+        asked: _Asked,
     ) -> Project:
         """Write what opening the folder has to write, with both locks held."""
         events: list[Event] = []
@@ -1437,7 +1722,9 @@ class Projects:
             )
         try:
             if original is None:
-                entry = self._settle(folder, info, store, events, made_store)
+                entry = self._settle(
+                    folder, info, store, events, made_store, asked.explicit
+                )
             else:
                 entry, info = self._copied(folder, original, identity.uuid, store)
                 events.append("copied")
@@ -1503,6 +1790,7 @@ class Projects:
         store: ProjectStore,
         events: list[Event],
         made_store: bool,
+        explicit: bool,
     ) -> Entry:
         """Make the registry say that this folder is the project its ``project.json`` says:
         a folder that is no copy."""
@@ -1511,6 +1799,8 @@ class Projects:
             return self._register(folder, info, store, events)
         if same_folder(entry.folder, folder):
             if entry.forgotten:
+                if not explicit:  # forgotten while it was being opened by its number
+                    raise UnknownProject(entry.project_id)
                 entry = self.registry.relocate(entry.project_id, folder)
                 events.append("reregistered")
             return self._reconcile(entry, store, events, made_store)
@@ -1611,14 +1901,20 @@ class Projects:
     @staticmethod
     def _holds(folder: Path, uuid: str) -> bool:
         """Whether ``folder`` still holds the project ``uuid``. An unreadable
-        ``project.json`` counts as holding it: a copy is the safer mistake."""
-        try:
-            if not folder.is_dir():
-                return False
-            found = read_info(folder)
-        except (ProjectFileError, OSError):
-            return True
-        return found is not None and found.uuid == uuid
+        ``project.json`` counts as holding it, and so does a folder that does not answer:
+        a copy is the safer mistake."""
+
+        def holds(folder: Path) -> bool:
+            try:
+                if not folder.is_dir():
+                    return False
+                found = read_info(folder)
+            except (ProjectFileError, OSError):
+                return True
+            return found is not None and found.uuid == uuid
+
+        [found] = looks([folder], holds, kind=("holds", uuid))
+        return True if found is None else found
 
     def _warn(self, entry: Entry, hazards: list[Hazard]) -> list[Notice]:
         """The hazard warnings that are new, logged and remembered: once per project."""

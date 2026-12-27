@@ -903,7 +903,7 @@ def test_a_writer_tells_what_it_wrote_without_looking_again(
     registry: Registry, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write: str
 ) -> None:
     """A second look can find the database in use, and the person would be told that what
-    was done was not."""
+    was done was not. A look before the write is free to be refused."""
     first = registry.new_project("Alpha", UUID_A, folder(tmp_path, "a"), "k7m2q9xd")
     workspace.create_project("Old", actor=LOCAL)
     with closing(sqlite3.connect(registry.path)) as db:
@@ -925,7 +925,7 @@ def test_a_writer_tells_what_it_wrote_without_looking_again(
     open_database = Registry._connect
 
     def once(self: Registry, *, write: bool) -> Any:
-        if looked:
+        if True in looked:  # nothing is looked at once the write has begun
             raise RegistryBusy("registry_busy", detail="database is locked")
         looked.append(write)
         return open_database(self, write=write)
@@ -933,4 +933,5 @@ def test_a_writer_tells_what_it_wrote_without_looking_again(
     monkeypatch.setattr(Registry, "_connect", once)
     entry = calls[write]()
     monkeypatch.undo()
-    assert entry == registry.entry(entry.project_id) and looked == [True]
+    assert entry == registry.entry(entry.project_id)
+    assert looked[-1] is True and looked.count(True) == 1

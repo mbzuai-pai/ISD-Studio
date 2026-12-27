@@ -32,6 +32,7 @@ from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from isd_studio.commands_api import find_project
+from isd_studio.workspace.answering import Unanswered
 from isd_studio.workspace.commands import Refused
 from isd_studio.workspace.feed import ChangeFeed, Waiter
 from isd_studio.workspace.projects import Project, Projects
@@ -300,11 +301,17 @@ def readable(found: Project) -> Iterator[None]:
     """Answer 503, with words, where the project cannot be read."""
     try:
         yield
+    except Unanswered as exc:
+        raise _later(exc) from exc
     except StoreReadOnly as exc:
         raise HTTPException(503, str(exc)) from exc
     except (StoreError, ValueError, RecursionError, sqlite3.Error, OSError) as exc:
         unreadable = say("unreadable_now", name=found.entry.name)
         raise HTTPException(503, unreadable) from exc
+
+
+def _later(exc: Unanswered) -> HTTPException:
+    return HTTPException(503, str(exc), headers={"Retry-After": str(exc.retry_after)})
 
 
 def _checked(projects: Projects, found: Project) -> Project:
@@ -327,6 +334,8 @@ async def _until_gone(request: Request) -> None:
 def open_to_read(projects: Projects, name: str) -> Project:
     try:
         return find_project(projects, name, projects.get)  # a read: nothing migrates
+    except Unanswered as exc:  # its folder; a stream ends on it, as on any refusal
+        raise _later(exc) from exc
     except Refused as refused:
         status = ERROR_HTTP_STATUS[refused.code]
         raise HTTPException(status or 503, refused.message) from refused
