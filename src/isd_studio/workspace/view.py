@@ -19,15 +19,17 @@ and following is not paused; otherwise it is a signal, which the window may offe
 """
 
 from collections.abc import Callable, Mapping
+from functools import partial
 from types import MappingProxyType
 from typing import Annotated, Any, Final
 
 from pydantic import Field, StrictBool, model_validator
 
 from isd_studio.workspace.commands import Applied, Refused, ViewOperation
+from isd_studio.workspace.pointing import pointing_operations
 from isd_studio.workspace.projects import Project
-from isd_studio.workspace.reads import View, resolve
-from isd_studio.workspace.store import StateChange, head
+from isd_studio.workspace.store import StateChange
+from isd_studio.workspace.viewrefs import found, one, resource_of
 from isd_studio.workspace.words import say
 from isd_workspace_protocol.base import RequestModel
 from isd_workspace_protocol.commands import Result
@@ -63,9 +65,6 @@ VIEWERS: Final = frozenset(
     }
 )
 
-# What a reference can name inside a resource.
-_PARTS: Final = frozenset({"region", "pair", "residue", "row", "point"})
-
 _Entry = dict[str, Any]
 _Opener = tuple[str, str | None] | None  # a kind and a session; None is the person
 
@@ -91,10 +90,12 @@ class _FollowArgs(RequestModel):
 
 
 def view_operations(
-    sees_view: Callable[[str], bool], ended: Callable[[str], bool]
+    sees_view: Callable[[str], bool], ended: Callable[[str, str], bool]
 ) -> Mapping[str, ViewOperation]:
-    """``sees_view``: whether an agent session holds ``workspace.view`` now; ``ended``:
-    whether it has ended. Both are asked of the session's ID, inside the write."""
+    """``sees_view``: whether the session that sends holds ``workspace.view`` now, asked
+    by its ID. ``ended``: whether a session has ended, asked by the project's UUID and the
+    session's ID: one with no record in a project has ended there, as all of the original's
+    have in a copy. Both are asked inside the write."""
 
     def open_(
         change: StateChange,
@@ -103,11 +104,11 @@ def view_operations(
         targets: tuple[ParsedRef, ...],
         actor: Actor,
     ) -> Applied:
-        target = _one(targets)
+        target = one(targets)
         if args.viewer is not None and args.viewer not in VIEWERS:
             raise Refused("invalid", say("viewer_unknown"))
-        (found,) = _found(project, (target,), actor)
-        entries = _entries(change, ended)
+        (pinned,) = found(project, (target,), actor)
+        entries = _entries(change, partial(ended, project.uuid))
         who = _opener_of(actor)
         same = [e for e in entries if _resource(e) == _tab_of(target)]
         mine = next((e for e in same if _opener(e) == who), None)
@@ -132,7 +133,7 @@ def view_operations(
                 raise Refused("conflict", say(code, count=before, cap=TAB_CAP))
             change.count()
         change.put("open", entries)
-        return Applied([ResourceRef(uri=found)], "opened")
+        return Applied([ResourceRef(uri=pinned)], "opened")
 
     def close(
         change: StateChange,
@@ -141,8 +142,8 @@ def view_operations(
         targets: tuple[ParsedRef, ...],
         actor: Actor,
     ) -> Applied:
-        target = _one(targets)
-        entries = _entries(change, ended)
+        target = one(targets)
+        entries = _entries(change, partial(ended, project.uuid))
         who = _opener_of(actor)
         same = [e for e in entries if _resource(e) == _tab_of(target)]
         if who is None:
@@ -150,7 +151,8 @@ def view_operations(
                 raise Refused("not_found", say("tab_not_open"))
             for entry in same:
                 opener = _opener(entry)
-                if opener is None or opener[0] != "agent" or ended(opener[1] or ""):
+                gone = partial(ended, project.uuid)
+                if opener is None or opener[0] != "agent" or gone(opener[1] or ""):
                     entries.remove(entry)
                 else:
                     entry["hidden"] = True  # in place: its opener is sent it as before
@@ -175,13 +177,13 @@ def view_operations(
         targets: tuple[ParsedRef, ...],
         actor: Actor,
     ) -> Applied:
-        target = _one(targets)
-        refs = [ResourceRef(uri=uri) for uri in _found(project, (target,), actor)]
+        target = one(targets)
+        refs = [ResourceRef(uri=uri) for uri in found(project, (target,), actor)]
         who = _opener_of(actor)
         shown = who is None or _followed(change, actor)
         signal = None
         if shown:
-            entries = _entries(change, ended)
+            entries = _entries(change, partial(ended, project.uuid))
             same = [e for e in entries if _resource(e) == _tab_of(target)]
             mine = next((e for e in same if _opener(e) is None), None)
             # A session that is followed asks for a version, the latest where it names
@@ -232,7 +234,7 @@ def view_operations(
     ) -> Applied:
         if not 1 <= len(targets) <= HIGHLIGHT_CAP:
             raise Refused("invalid", say("targets_between", cap=HIGHLIGHT_CAP))
-        refs = [ResourceRef(uri=uri) for uri in _found(project, targets, actor)]
+        refs = [ResourceRef(uri=uri) for uri in found(project, targets, actor)]
         signal = Signal(kind="highlight", actor=actor, refs=refs)
         return Applied(refs, "highlighted", signal=signal)  # nothing is changed
 
@@ -243,6 +245,7 @@ def view_operations(
             "workspace.focus": ViewOperation(_NoArgs, focus),
             "workspace.follow": ViewOperation(_FollowArgs, follow),
             "workspace.highlight": ViewOperation(_NoArgs, highlight),
+            **pointing_operations(),
         }
     )
 
@@ -283,34 +286,14 @@ def _entries(change: StateChange, ended: Callable[[str], bool]) -> list[_Entry]:
     ]
 
 
-def _one(targets: tuple[ParsedRef, ...]) -> ParsedRef:
-    if len(targets) != 1:
-        raise Refused("invalid", say("one_target"))
-    return targets[0]
-
-
-def _found(project: Project, targets: tuple[ParsedRef, ...], actor: Actor) -> list[str]:
-    """Each reference as the project reads it now, pinned where the target is current."""
-    with project.store.read() as db:
-        lineage, rev = head(db)
-        view = View(db, lineage, rev, project.uuid, project.folder, actor)
-        resolved = [resolve(view, ResourceRef(uri=str(t))) for t in targets]
-    if any(each.state == "unresolved" for each in resolved):
-        raise Refused("not_found", say("target_not_there"))
-    return [each.ref.uri for each in resolved]
-
-
 def _resource(entry: _Entry) -> str:
     """What an entry is a tab of."""
     return _tab_of(parse_ref(entry["ref"]["uri"]))
 
 
 def _tab_of(ref: ParsedRef) -> str:
-    """The resource that a tab of ``ref`` is of: ``ref`` without its pin and the part."""
-    path = ref.path
-    while path and path[-1].kind in _PARTS:
-        path = path[:-1]
-    return str(ParsedRef(ref.project, path, None, ref.unknown))
+    """The resource that a tab of ``ref`` is of."""
+    return str(resource_of(ref))
 
 
 def _opener(entry: _Entry) -> _Opener:

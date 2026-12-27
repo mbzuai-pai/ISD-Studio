@@ -15,7 +15,8 @@ from isd_workspace_protocol.state import Actor, OpenTab, WorkspaceState
 
 __all__ = ["visible", "workspace_state"]
 
-_SEE_ALL = frozenset({"person", "local", "studio"})
+SEE_ALL = frozenset({"person", "local", "studio"})
+"""Who sees the person's view without a grant."""
 
 
 def workspace_state(
@@ -39,7 +40,7 @@ def workspace_state(
 def visible(state: WorkspaceState, actor: Actor, sees_view: bool) -> WorkspaceState:
     """``state`` as ``actor`` may see it; ``sees_view``: whether an agent session holds
     ``workspace.view`` now. An actor of a kind that is not known sees what a session does."""
-    if actor.kind in _SEE_ALL:
+    if actor.kind in SEE_ALL:
         return state.model_copy(
             update={"open": [t for t in state.open if not t.hidden]}
         )

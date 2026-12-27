@@ -34,7 +34,6 @@ from isd_workspace_protocol.reads import (
     Resource,
 )
 from isd_workspace_protocol.refs import ResourceRef
-from isd_workspace_protocol.state import Actor
 
 __all__ = ["LONGEST_PAGE", "LONGEST_QUERY", "PAGE", "reads_router"]
 
@@ -60,7 +59,7 @@ def reads_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter
     def resolution(project: str, reading: Reading, q: _Query) -> Resolution:
         mention = q.startswith("@")
         asked = None if mention else _reference(q)
-        with _view(projects, project, reading.actor) as view:
+        with _view(projects, project, reading) as view:
             matches = (
                 mentioned(view, q[1:]) if asked is None else [resolve(view, asked)]
             )
@@ -69,7 +68,7 @@ def reads_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter
     @router.get("/resource")
     def resource(project: str, reading: Reading, ref: _Query) -> Resource:
         asked = _reference(ref)
-        with _view(projects, project, reading.actor) as view:
+        with _view(projects, project, reading) as view:
             found = get(view, asked.parsed())
         if found is None:
             raise HTTPException(404, say("target_not_there"))
@@ -89,7 +88,7 @@ def reads_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter
             raise HTTPException(422, "Send 'dataset' with kind=record, and only then.")
         if experiment is not None and kind != "artifact":
             raise HTTPException(422, "Send 'experiment' only with kind=artifact.")
-        with _view(projects, project, reading.actor) as view:
+        with _view(projects, project, reading) as view:
             page = listing(
                 view, kind, within=dataset or experiment, after=after, limit=limit
             )
@@ -108,9 +107,11 @@ def _reference(text: str) -> ResourceRef:
 
 
 @contextlib.contextmanager
-def _view(projects: Projects, name: str, actor: Actor) -> Iterator[View]:
-    """One snapshot of the project that the path names, as ``actor`` reads it."""
+def _view(projects: Projects, name: str, reader: Reader) -> Iterator[View]:
+    """One snapshot of the project that the path names, as ``reader`` reads it."""
     found = open_to_read(projects, name)  # a read: nothing migrates
     with readable(found), found.store.read() as db:
         lineage, rev = head(db)
-        yield View(db, lineage, rev, found.uuid, found.folder, actor)
+        yield View(
+            db, lineage, rev, found.uuid, found.folder, reader.actor, reader.sees_view
+        )

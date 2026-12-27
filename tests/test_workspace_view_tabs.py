@@ -41,10 +41,15 @@ class Lab:
         rows = "".join(f"r{n},ACGU\n" for n in range(1, 21))
         content.import_dataset(number, filename="a.csv", text="id,sequence\n" + rows)
         self.project: Project = projects.get(number)
+        self.projects = projects
         self.sighted: set[str] = set()
         self.ended: set[str] = set()
-        operations = view_operations(self.sighted.__contains__, self.ended.__contains__)
+        operations = view_operations(self.sighted.__contains__, self.has_ended)
         self.commands = Commands(Gate(), {}, operations)
+
+    def has_ended(self, project: str, session: str) -> bool:
+        """A session has ended in the project it is asked about, not in every one."""
+        return project == self.project.uuid and session in self.ended
 
     def uri(self, name: str) -> str:
         """``d`` is the dataset, ``r7`` its seventh record."""
@@ -508,7 +513,7 @@ def test_the_permission_policy_lets_every_opener_in(lab: Lab) -> None:
     """ADR 0006, section 4: a view operation is for every open session of the project,
     and no preset holds it back."""
     settings = Settings(lab.project.uuid, preset="read-only")
-    operations = view_operations(lab.sighted.__contains__, lab.ended.__contains__)
+    operations = view_operations(lab.sighted.__contains__, lab.has_ended)
     lab.commands = Commands(policy_gate(settings), {}, operations)
     for actor in (PERSON, LOCAL, ONE):
         assert done(lab.open(actor, "r1")) == "opened"
@@ -547,9 +552,13 @@ def _play(lab: Lab, actor: Actor, act: _Act) -> Reply:
 
 
 def _switch(lab: Lab, rng: random.Random) -> None:
-    """The person turns Follow, sometimes."""
+    """The person turns Follow, or selects something, sometimes."""
     if rng.random() < 0.1:
         done(lab.send(PERSON, "workspace.follow", args=rng.choice(_SWITCHES)))
+    if rng.random() < 0.2:
+        items = [{"uri": lab.uri(f"r{rng.randrange(1, 12)}")}]
+        args = rng.choice([{"items": items, "summary": "one record"}, {}])
+        done(lab.send(PERSON, "workspace.select", lab.uri("d"), args=args))
 
 
 def _check_focus(lab: Lab) -> None:
@@ -670,6 +679,7 @@ def test_nothing_keeps_a_view_operation(
     for actor in (ONE, TWO, LOCAL, PERSON):
         for name in _NAMES:
             lab.close(actor, name)
+    done(lab.send(PERSON, "workspace.select", lab.uri("d")))  # nothing selected
     assert lab.stored() == []
     assert not [
         record
