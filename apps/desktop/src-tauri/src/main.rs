@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent;
 mod prediction;
 mod science;
 mod stream;
@@ -261,6 +262,7 @@ fn main() {
             connect_runtime,
             report_package_check,
             open_notices,
+            agent::agent_request,
             prediction::riboloop_status,
             prediction::predict_sequence,
             prediction::export_prediction,
