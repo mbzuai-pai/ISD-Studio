@@ -245,6 +245,8 @@ def test_a_folder_spelled_alike_is_waited_for_before_the_write(
     monkeypatch.setattr(
         registry_module, "looks", lambda paths, look, **kinds: [None] * len(paths)
     )
+    registry_module._those_that_are(second.folder, [second.folder])
+    assert not inside  # a path spelled exactly alike is not waited for
     registry.relocate(second.project_id, folder(tmp_path, "c"))
     assert inside and not any(inside)
 

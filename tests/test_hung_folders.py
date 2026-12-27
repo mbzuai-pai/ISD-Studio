@@ -601,6 +601,79 @@ def test_the_wait_for_folders_spelled_a_case_apart_turns_others_away(
     assert waiting.result(SOON)
 
 
+@pytest.mark.usefixtures("quick")
+@pytest.mark.parametrize("only", [(), ("open",)], ids=["all calls", "only its reading"])
+def test_a_folder_whose_old_path_hangs_is_not_made_a_copy_of_itself(
+    projects: Projects, work: Path, drive: Drive, only: tuple[str, ...]
+) -> None:
+    """A network share that came back under another name, its old path stale. With only
+    the reading hung, the old path still answers a ``stat``, as from a cache."""
+    old, new = work / "share", work / "again"  # neither name inside the other
+    old.mkdir()
+    alpha = projects.create("alpha", old)
+    projects.close()
+    old.rename(new)
+    there = new / alpha.folder.name
+    if only:  # the path is there to look at, and what is in it cannot be read
+        (alpha.folder / ".isd").mkdir(parents=True)
+        shutil.copyfile(
+            there / ".isd" / "project.json", alpha.folder / ".isd" / "project.json"
+        )
+    drive.hang(old, *only)
+    with pytest.raises(Unanswered) as refused:
+        timed(lambda: projects.open(there))
+    assert refused.value.code == "folder_not_answering"
+    info = read_info(there)
+    assert info is not None and info.uuid == alpha.uuid
+    assert [(entry.uuid, entry.folder) for entry in projects.entries()] == [
+        (alpha.uuid, alpha.folder)
+    ]
+    if not only:  # the way out, while the old path goes on hanging
+        timed(lambda: projects.forget(alpha.project_id))
+        again = timed(lambda: projects.open(there))
+        assert (again.project_id, again.uuid) == (alpha.project_id, alpha.uuid)
+
+
+@pytest.mark.usefixtures("quick")
+def test_a_listed_folder_slow_to_compare_is_not_taken_for_another(
+    projects: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Slow, not dead: what is in it can be read a moment later."""
+    alpha = projects.create("alpha", work)
+    projects.close()
+    copy = work / "elsewhere"
+    shutil.copytree(alpha.folder, copy)
+    real, go = registry_module._status, threading.Event()
+
+    def slow(path: Path) -> Any:
+        if path == alpha.folder:
+            go.wait(60)
+        return real(path)
+
+    monkeypatch.setattr(registry_module, "_status", slow)
+    try:
+        with pytest.raises(Unanswered):
+            timed(lambda: projects.open(copy))
+        info = read_info(copy)
+        assert info is not None and info.uuid == alpha.uuid
+    finally:
+        go.set()
+
+
+@pytest.mark.usefixtures("quick")
+def test_locating_past_a_hung_old_path_says_the_project_is_still_there(
+    projects: Projects, work: Path, drive: Drive
+) -> None:
+    alpha = projects.create("alpha", work)
+    projects.close()
+    copy = work / "elsewhere"
+    shutil.copytree(alpha.folder, copy)
+    drive.hang(alpha.folder)
+    with pytest.raises(ProjectError) as refused:
+        timed(lambda: projects.locate(alpha.project_id, copy))
+    assert refused.value.code == "still_at_its_folder"
+
+
 # Between a close and the open that follows it -----------------------------------------
 
 

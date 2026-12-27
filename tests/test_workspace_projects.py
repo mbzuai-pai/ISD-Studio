@@ -2499,12 +2499,12 @@ def test_two_copies_opened_at_once_do_not_both_become_the_moved_project(
     relocate = Registry.relocate
 
     def relocate_while_another_opens(
-        self: Registry, number: int, where: Path
+        self: Registry, number: int, where: Path, *, forgets: int | None = None
     ) -> object:
         if not inside:
             monkeypatch.setattr(Registry, "relocate", relocate)
             inside.append(other.open(second_copy))
-        return relocate(self, number, where)
+        return relocate(self, number, where, forgets=forgets)
 
     monkeypatch.setattr(Registry, "relocate", relocate_while_another_opens)
     first = projects.open(copy)

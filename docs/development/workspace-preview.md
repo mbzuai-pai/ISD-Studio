@@ -48,6 +48,8 @@ A folder on a drive that has stopped answering (a network share, a drive that wa
 
 A request of the project gets 503 with `Retry-After`, "The folder of this project does not answer", once a call in that folder has taken 15 seconds. Before that it is told that the project is busy: at once where four calls in the folder have taken 2 seconds, and where one has, at most four more wait for it. The same words are said of a healthy project where one operation takes that long, such as the import of a very large file. Nothing is closed or released for a folder that does not answer: the service goes on when it answers again.
 
+Nor is a folder taken for a copy while the listed one does not answer, which may be the same folder under a path that has gone stale (a share that came back under another name). Opening it gets the same 503 until the listed folder answers, or the project is taken off the list.
+
 **A write that is still going after 8 seconds**, when a stop ends the process:
 
 - Its caller gets no answer and cannot tell what came of it. The write is there whole or not at all.

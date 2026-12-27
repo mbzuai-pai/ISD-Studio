@@ -298,7 +298,7 @@ def _those_that_are(folder: Path, listed: Sequence[Path]) -> Callable[[Path], bo
     for path, there in zip(listed, found, strict=True):
         if there is not None and target is not None:
             same[str(path)] = os.path.samestat(there, target)
-        elif _folded(str(path)) == _folded(str(folder)):
+        elif path != folder and _folded(str(path)) == _folded(str(folder)):
             same[str(path)] = _one_file(path, folder)
 
     def is_it(other: Path) -> bool:

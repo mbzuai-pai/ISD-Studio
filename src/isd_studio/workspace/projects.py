@@ -72,7 +72,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 from isd_studio import paths
-from isd_studio.workspace.answering import LOOK, Folder, folder_of, looks
+from isd_studio.workspace.answering import (
+    LOOK,
+    Folder,
+    Unanswered,
+    folder_of,
+    looks,
+)
 from isd_studio.workspace.hazard import Hazard, detect, uses_network_journal
 from isd_studio.workspace.installation import installation_id
 from isd_studio.workspace.lock import (
@@ -1079,8 +1085,8 @@ class Projects:
                     raise ProjectError("wrong_folder", name=entry.name, folder=folder)
                 # Asked before the project's gate is taken: what is still where it was
                 # keeps its own.
-                if not same_folder(entry.folder, folder) and self._holds(
-                    entry.folder, entry.uuid
+                if not same_folder(entry.folder, folder) and (
+                    self._holds(entry.folder, entry.uuid) is not False
                 ):
                     raise ProjectError(
                         "still_at_its_folder",
@@ -1275,14 +1281,19 @@ class Projects:
 
     def _is_elsewhere(self, entry: Entry | None, folder: Path, uuid: str) -> bool:
         """Whether the list has the project ``uuid`` at another folder that still holds it,
-        which makes ``folder`` a copy of it."""
-        return (
-            entry is not None
-            and not entry.forgotten
-            # no copy is made of a folder that does not answer
-            and not same_folder(entry.folder, folder, answer_from=(folder,))
-            and self._holds(entry.folder, uuid)
-        )
+        which makes ``folder`` a copy of it.
+
+        A copy is given a new identity, so this is not guessed: where either folder does
+        not answer, :class:`~isd_studio.workspace.answering.Unanswered` names it. The
+        listed one may be ``folder`` itself under a path that has gone stale."""
+        if entry is None or entry.forgotten:
+            return False
+        if same_folder(entry.folder, folder, answer_from=(entry.folder, folder)):
+            return False
+        held = self._holds(entry.folder, uuid)
+        if held is None:
+            raise Unanswered("folder_not_answering", entry.folder, 15)
+        return held
 
     def _identity_error(self, folder: Path, error: ProjectFileError) -> ProjectError:
         """What to say of a ``project.json`` that cannot be read. For a damaged one of a
@@ -1970,10 +1981,10 @@ class Projects:
         return entry, info
 
     @staticmethod
-    def _holds(folder: Path, uuid: str) -> bool:
-        """Whether ``folder`` still holds the project ``uuid``. An unreadable
-        ``project.json`` counts as holding it, and so does a folder that does not answer:
-        a copy is the safer mistake."""
+    def _holds(folder: Path, uuid: str) -> bool | None:
+        """Whether ``folder`` still holds the project ``uuid``; None where it does not
+        answer. An unreadable ``project.json`` counts as holding it: a copy is the safer
+        mistake."""
 
         def holds(folder: Path) -> bool:
             try:
@@ -1985,7 +1996,7 @@ class Projects:
             return found is not None and found.uuid == uuid
 
         [found] = looks([folder], holds, kind=("holds", uuid))
-        return True if found is None else found
+        return found
 
     def _warn(self, entry: Entry, hazards: list[Hazard]) -> list[Notice]:
         """The hazard warnings that are new, logged and remembered: once per project."""
