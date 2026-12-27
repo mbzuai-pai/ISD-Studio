@@ -307,6 +307,11 @@ test.describe("a request", () => {
 		await expect(card(page).locator("[data-card-body]")).not.toContainText(
 			"did not reach",
 		);
+		// The pointer rests where it pressed, on a card that was drawn anew under it: nobody has pointed at anything since.
+		await page.waitForTimeout(800);
+		await expect(card(page)).toContainText("did not reach the agent");
+		await card(page).getByRole("button", { name: "Deny…" }).hover();
+		await expect(card(page)).not.toContainText("did not reach the agent");
 		await answer(page, "Allow once");
 		await expect(turns(page)).toContainText("Done.");
 	});

@@ -434,7 +434,7 @@ function Card({
 		setOn(to ?? by.current.pointer ?? by.current.focus);
 		if (!to) return;
 		setRefused(null);
-		setRead(failed);
+		if (which === "focus") setRead(failed);
 	};
 	/** What an answer does, and shorter forms of it. */
 	const doing = (what: RequestAnswer): readonly string[] => {
@@ -805,6 +805,11 @@ function Card({
 									// Not "enter": React does not tell that of an answer that comes under a pointer that rests.
 									onPointerOver={() => goes("pointer", what)}
 									onPointerOut={() => goes("pointer", null)}
+									// The words of an answer that did not arrive give way to whoever points at another one, and not under a
+									// pointer that rests where it pressed: nobody has read them by then.
+									onPointerMove={({ movementX, movementY }) => {
+										if (movementX || movementY) setRead(failed);
+									}}
 									onFocus={() => goes("focus", what)}
 									onBlur={() => goes("focus", null)}
 									{...press}
