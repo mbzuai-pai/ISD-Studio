@@ -193,6 +193,8 @@ export interface AgentSession {
 	setAt: (at: number) => void;
 	/** The ID of the request whose answer is on its way. */
 	answering?: string;
+	/** The request whose answer did not arrive, and why. It can be answered again. */
+	notArrived?: { id: string; why: string };
 	answer: (request: Request, what: RequestAnswer, why?: string) => void;
 	/** The reason that is being written for this request. */
 	writeReason: (request: Request, why: string) => void;

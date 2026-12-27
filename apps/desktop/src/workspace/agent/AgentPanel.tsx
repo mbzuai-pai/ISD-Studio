@@ -639,6 +639,11 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 							earlier={request.earlier}
 							onAnswer={(what, why) => session.answer(request, what, why)}
 							going={session.answering === request.id}
+							failed={
+								session.notArrived?.id === request.id
+									? session.notArrived.why
+									: undefined
+							}
 							onReason={(why) => session.writeReason(request, why)}
 							onWrite={
 								request.about?.kind === "question"

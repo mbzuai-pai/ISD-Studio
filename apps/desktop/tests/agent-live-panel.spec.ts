@@ -142,14 +142,20 @@ test.describe("a request", () => {
 				record: null,
 			}),
 		);
+		const once = card(page).getByRole("button", { name: "Allow once" });
+		const place = await once.boundingBox();
 		await answer(page, "Allow once");
-		await expect(composer(page)).toContainText(
+		const words = card(page).locator("[data-slot=under-the-answers]");
+		await expect(words).toHaveText(
 			"Your answer did not reach the agent: The runtime is busy.",
 		);
-		await expect(card(page)).toBeVisible();
+		// It stays, and nothing else comes under the pointer.
+		expect(await once.boundingBox()).toEqual(place);
+		await page.mouse.move(0, 0);
+		await expect(words).toContainText("The runtime is busy.");
 		await answer(page, "Allow once");
 		await expect(turns(page)).toContainText("Done.");
-		await expect(composer(page)).not.toContainText("did not reach");
+		await expect(card(page)).toHaveCount(0);
 	});
 
 	test("that is denied takes the reason along", async ({ page }) => {

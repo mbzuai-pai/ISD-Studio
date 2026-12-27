@@ -324,6 +324,7 @@ export function useLiveSession({
 	/** The request that the person has answered, until the service has told it. */
 	const answering = useRef<string>(undefined);
 	const [onItsWay, setOnItsWay] = useState<string>();
+	const [notArrived, setNotArrived] = useState<{ id: string; why: string }>();
 	const reasonComesBack = draft.trim() === "" && !held;
 	/** A reason that nobody got: in the message box if nothing else is there, and else at the record of its request. */
 	const keep = (request: string, comesBack: boolean) => {
@@ -339,6 +340,7 @@ export function useLiveSession({
 		if (answering.current === request.id) return;
 		answering.current = request.id;
 		setOnItsWay(request.id);
+		setNotArrived(undefined);
 		setTrouble(undefined);
 		if (why) reasons.current.set(request.id, why);
 		const reason = what === "deny" ? why?.trim() || undefined : undefined;
@@ -362,7 +364,7 @@ export function useLiveSession({
 				answering.current = undefined;
 				setOnItsWay(undefined);
 				if (what === "stop") setStopAt(undefined);
-				failed("Your answer did not reach the agent")(error);
+				setNotArrived({ id: request.id, why: reasonOf(error) });
 			});
 	};
 	const stop = () => {
@@ -528,6 +530,7 @@ export function useLiveSession({
 		at: Math.min(at, Math.max(0, requests.length - 1)),
 		setAt,
 		answering: onItsWay,
+		notArrived,
 		answer,
 		writeReason: (request, why) => reasons.current.set(request.id, why),
 		reasonComesBack,

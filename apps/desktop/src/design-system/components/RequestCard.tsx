@@ -177,6 +177,8 @@ export type RequestCardProps = {
 	onAnswer: (answer: RequestAnswer, why?: string) => void;
 	/** An answer was given, and what it was given to has not said yet that it has it. */
 	going?: boolean;
+	/** The last answer did not arrive: why. It stands where the hand is, for the card would move if it stood below. */
+	failed?: string;
 	/**
 	 * The reason as it is written. Only a denial takes it along. Whoever stops the turn has most likely written what they want to say
 	 * next, and a turn can also end by itself meanwhile: the host keeps it, so that it is never lost.
@@ -274,6 +276,7 @@ function Card({
 	onWrite,
 	onAnswer,
 	going = false,
+	failed,
 	onReason,
 	reasonGoes,
 	way,
@@ -449,7 +452,9 @@ function Card({
 			: scope;
 	const refusal = slow
 		? "Your answer is on its way."
-		: refused && refusedWords(refused, subjectName);
+		: refused
+			? refusedWords(refused, subjectName)
+			: failed && `Your answer did not reach the agent: ${failed}`;
 	const asked =
 		subject ??
 		changes
@@ -820,7 +825,9 @@ function Card({
 				<p
 					data-slot="under-the-answers"
 					className={cn(
-						"mt-1.5 h-8 overflow-hidden text-xs/4 in-data-tiny:mt-1",
+						"mt-1.5 text-xs/4 in-data-tiny:mt-1",
+						// Nothing moves for what is said here, but an error is said whole.
+						failed ? "min-h-8" : "h-8 overflow-hidden",
 						refusal ? "font-medium" : "text-quiet",
 					)}
 				>
