@@ -121,13 +121,19 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final, Literal, get_args
 from urllib.parse import quote
 
+from isd_studio.workspace.database_files import (
+    TurnBusy,
+    database_file,
+    one_at_a_time,
+)
 from isd_studio.workspace.durable import sync_file, sync_folder
 from isd_studio.workspace.lock import OwnerLock
 from isd_studio.workspace.projectfile import ISD_FOLDER
@@ -178,6 +184,8 @@ FULL_FLUSH: bool = True
 """Whether, on macOS, SQLite asks the drive to flush its own cache at each sync (``PRAGMA
 fullfsync`` and ``checkpoint_fullfsync``); elsewhere it does nothing. It is a name of its
 own so that a test, or a machine whose drive makes it too slow, can turn it off."""
+_BUSY_SECONDS: Final = 10
+"""How long a connection waits for another's lock, and for the file's turn."""
 _MACOS: Final = sys.platform == "darwin"  # a name of its own, so a test can say it is
 
 STORE_FILE: Final = "studio.sqlite3"
@@ -680,7 +688,8 @@ def _read_through(
     whoever else lets go: closing it would drop the lock of this connection, and SQLite would
     go on counting it as held."""
     try:
-        with closing(_read_connection(path, **how)) as db:
+        connect = partial(_read_connection, path, **how)
+        with database_file(path).read(connect, _BUSY_SECONDS) as db:
             yield db
     finally:
         if held is not None:
@@ -873,7 +882,7 @@ def _read_connection(path: Path, *, needs_content: bool = False) -> sqlite3.Conn
 
 
 def _connect_read(uri: str) -> sqlite3.Connection:
-    db = sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None)
+    db = sqlite3.connect(uri, uri=True, timeout=_BUSY_SECONDS, isolation_level=None)
     db.row_factory = sqlite3.Row
     return db
 
@@ -1101,11 +1110,17 @@ def _roll_back(path: Path) -> None:
     that is full): the journal stays, and the next owner that can write will roll it back."""
     held = _hold_for_a_read(path)  # this connection locks the file too
     try:
-        with closing(
-            sqlite3.connect(
-                _uri(path, "rw"), uri=True, timeout=10, isolation_level=None
-            )
-        ) as db:
+        with (
+            one_at_a_time(path, _BUSY_SECONDS),
+            closing(
+                sqlite3.connect(
+                    _uri(path, "rw"),
+                    uri=True,
+                    timeout=_BUSY_SECONDS,
+                    isolation_level=None,
+                )
+            ) as db,
+        ):
             # The rollback writes the file back, and that must reach the disk.
             _full_flush(db)
             db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
@@ -1407,6 +1422,8 @@ class ProjectStore:
         if held is not None:
             self._file_key, self._file = held
         self._closed = False  # no read starts once it is (:meth:`_reading`)
+        # Kept, not looked up again: the folder may be renamed under an open store.
+        self._database_file = database_file(self.path)
         self._reads_lock = threading.Lock()
         self._listeners: list[Callable[[], None]] = []
         self._hearers: list[Callable[[Signal], None]] = []
@@ -1472,31 +1489,40 @@ class ProjectStore:
                 read_only=f"newer: schema {info.schema_version}",
                 on_commit=on_commit,
             )
-        # Held before the first connection: the last read of an earlier store of this file,
-        # ending now, would otherwise close the descriptor and drop this one's lock with it.
-        held = _hold_the_file(path) if path.is_file() else None
-        try:
-            db = sqlite3.connect(
-                _uri(path, "rwc"),
-                uri=True,
-                timeout=10,
-                isolation_level=None,
-                check_same_thread=False,
-            )
-            db.row_factory = sqlite3.Row
+        file = database_file(path)
+        with file.one(_BUSY_SECONDS):
+            # Held before the first connection: the last read of an earlier store of this
+            # file, ending now, would otherwise close the descriptor and drop this one's
+            # lock with it.
+            held = _hold_the_file(path) if path.is_file() else None
             try:
-                cls._configure(db, network=network)
-                cls._upgrade(db)
+                db = sqlite3.connect(
+                    _uri(path, "rwc"),
+                    uri=True,
+                    timeout=_BUSY_SECONDS,
+                    isolation_level=None,
+                    check_same_thread=False,
+                )
+                db.row_factory = sqlite3.Row
+                try:
+                    cls._configure(db, network=network)
+                    cls._upgrade(db)
+                except BaseException:
+                    db.close()
+                    raise
             except BaseException:
-                db.close()
+                if held is not None:
+                    _let_the_file_go(held[0])
                 raise
-        except BaseException:
-            if held is not None:
-                _let_the_file_go(held[0])
-            raise
-        return cls(
-            folder, db, read_only=None, on_commit=on_commit, lock=lock, held=held
-        )
+            store = cls(
+                folder,
+                db,
+                read_only=None,
+                on_commit=on_commit,
+                lock=lock,
+                held=held,
+            )
+            return store
 
     @classmethod
     def open_reader(cls, folder: Path) -> "ProjectStore":
@@ -1597,7 +1623,8 @@ class ProjectStore:
         with self._lock:
             if self._db is None:
                 return None
-            return int(self._db.execute("PRAGMA synchronous").fetchone()[0])
+            with self._for_the_writer():
+                return int(self._db.execute("PRAGMA synchronous").fetchone()[0])
 
     @contextmanager
     def _reading(self) -> Iterator[sqlite3.Connection]:
@@ -1951,10 +1978,13 @@ class ProjectStore:
         """
         with self._lock:
             if self._reason is None and self._db is not None:
-                self._reason = self._find_replacement()
+                try:
+                    self._reason = self._find_replacement(waiting=False)
+                except TurnBusy:
+                    pass  # another use of the file goes on; the next look is soon enough
             return self.read_only_reason
 
-    def _find_replacement(self) -> str | None:
+    def _find_replacement(self, *, waiting: bool = True) -> str | None:
         try:
             identity = self._stat_identity()
         except FileNotFoundError:
@@ -1980,13 +2010,16 @@ class ProjectStore:
                 return _UNREADABLE
             if log_identity != self._wal_identity:
                 return _LOG_REPLACED
-        try:
-            version = self._read_data_version()
-        except sqlite3.DatabaseError:
-            # A file cut to fewer pages than its header says, or written over with pages
-            # that are not this database's: SQLite's own "malformed" or "I/O error" would
-            # otherwise come out of ``check``, of every write and of ``close``.
-            return _UNREADABLE
+        # outside the try: a busy turn is no damage
+        with self._for_the_writer(waiting=waiting):
+            try:
+                version = self._read_data_version()
+            except sqlite3.DatabaseError:
+                # A file cut to fewer pages than its header says, or written over with
+                # pages that are not this database's: SQLite's own "malformed" or "I/O
+                # error" would otherwise come out of ``check``, of every write and of
+                # ``close``.
+                return _UNREADABLE
         if version != self._data_version:
             return "modified: another connection wrote to it"
         return None
@@ -2016,6 +2049,14 @@ class ProjectStore:
             self._reason = "not_owner: the lock of the project was released"
             raise self._refused(self._reason)
         return self._db
+
+    def _for_the_writer(self, *, waiting: bool = True) -> AbstractContextManager[None]:
+        """The writer's turn at its file, which it takes for each use when it has a
+        rollback journal (:mod:`~isd_studio.workspace.database_files`). In WAL mode its
+        connection holds a lock of its own and takes no turn."""
+        if self._wal_mode:
+            return nullcontext()
+        return self._database_file.one(_BUSY_SECONDS if waiting else 0)
 
     @contextmanager
     def writing_beside(self) -> Iterator[None]:
@@ -2052,22 +2093,24 @@ class ProjectStore:
         """
         with self._lock:
             db = self._the_writers_connection()
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                self._reason = self._find_replacement()
-                if self._reason is not None:
-                    raise self._refused(self._reason)
-                yield db
-                db.execute("COMMIT")
-            except BaseException:
-                # A COMMIT can fail and leave the transaction open: with a rollback journal
-                # it needs the file to itself, and a reader's lock makes it wait and give up
-                # ("database is locked"). The next write would then find the connection
-                # still inside a transaction. Nothing was made, so nothing is kept.
-                if db.in_transaction:
-                    db.execute("ROLLBACK")
-                raise
-            self._after_a_commit(db)
+            with self._for_the_writer():
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    self._reason = self._find_replacement()
+                    if self._reason is not None:
+                        raise self._refused(self._reason)
+                    yield db
+                    db.execute("COMMIT")
+                except BaseException:
+                    # A COMMIT can fail and leave the transaction open: with a rollback
+                    # journal it needs the file to itself, and a reader's lock makes it
+                    # wait and give up ("database is locked"). The next write would then
+                    # find the connection still inside a transaction. Nothing was made, so
+                    # nothing is kept.
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                    raise
+                self._after_a_commit(db)
 
     @contextmanager
     def transaction(
@@ -2264,9 +2307,10 @@ class ProjectStore:
         """Checkpoint the WAL with truncation, so that the project is ``studio.sqlite3``
         alone, and close.
 
-        It does not wait for readers: a reader that holds an older snapshot keeps the WAL
-        from being truncated, which is logged, and the next owner's close tries again. It
-        does wait for a write that is under way, reads made inside its block included. Once
+        It does not wait for the readers of a WAL database: one that holds an older snapshot
+        keeps the WAL from being truncated, which is logged, and the next owner's close
+        tries again. In a network folder, where the database has a rollback journal, it does
+        wait for a read that is under way, which has the file's turn. It does wait for a write that is under way, reads made inside its block included. Once
         it has the write lock the store starts no read; one that is under way finishes.
 
         A file that was replaced, or overwritten in place, is not the one this WAL belongs
@@ -2293,38 +2337,44 @@ class ProjectStore:
             db = self._db
             if db is None:
                 return
-            reason = self._the_file_at_close()
-            replaced = (
-                reason is not None
-                and reason.startswith("replaced")
-                and reason != _LOG_REPLACED
-            )
-            wal = self._the_owners_log() if replaced else None
-            empty = wal is not None and not _holds_something(wal)
-            kept = self._copy_the_log(wal) if wal is not None and not empty else None
-            holder = self._hold_a_snapshot() if replaced else None
-            emptied = wal is not None and holder is None and self._empty_the_wal(wal)
-            try:
-                if reason is None and self._truncate_wal(db):
-                    self._leave_wal_mode(db)
-            finally:
-                self._db = None
-                self._reason = self._reason or "closed"
-                try:
-                    db.close()
-                finally:
-                    try:
-                        if holder is not None:
-                            holder.close()
-                    finally:
-                        self._let_go_of_the_file()  # after the last connection
-            if replaced:
-                self._set_the_wal_aside(
-                    kept,
-                    lost=emptied and kept is None and not empty,
-                    empty=empty,
-                    reason=reason,
+            # No other connection is made to the file, or closed, while this one closes.
+            with self._database_file.one(None):
+                reason = self._the_file_at_close()
+                replaced = (
+                    reason is not None
+                    and reason.startswith("replaced")
+                    and reason != _LOG_REPLACED
                 )
+                wal = self._the_owners_log() if replaced else None
+                empty = wal is not None and not _holds_something(wal)
+                kept = (
+                    self._copy_the_log(wal) if wal is not None and not empty else None
+                )
+                holder = self._hold_a_snapshot() if replaced else None
+                emptied = (
+                    wal is not None and holder is None and self._empty_the_wal(wal)
+                )
+                try:
+                    if reason is None and self._truncate_wal(db):
+                        self._leave_wal_mode(db)
+                finally:
+                    self._db = None
+                    self._reason = self._reason or "closed"
+                    try:
+                        db.close()
+                    finally:
+                        try:
+                            if holder is not None:
+                                holder.close()
+                        finally:
+                            self._let_go_of_the_file()  # after the last connection
+                if replaced:
+                    self._set_the_wal_aside(
+                        kept,
+                        lost=emptied and kept is None and not empty,
+                        empty=empty,
+                        reason=reason,
+                    )
 
     def _the_file_at_close(self) -> str | None:
         """What is wrong with the file, as far as the close can tell, or None.

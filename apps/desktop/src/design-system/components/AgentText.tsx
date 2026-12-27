@@ -6,9 +6,9 @@
 //
 // Studio hides what looks like a key or a password before it shows a command, and leaves a sign in its place, which has the same
 // frame: whoever decides on the command has to see that there may be more to it than they can read. An agent can write the sign
-// itself, and to a shell it means something ("<secret>" reads a file and writes one). So it is shown as it is written, and
-// nothing here says that Studio did put it there.
-import { type CSSProperties, Fragment } from "react";
+// itself, and to a shell it means something ("<secret>" reads a file and writes one). So it is shown as it is written, and whose
+// it is is said only where the bridge knows it (`agent_signs`).
+import { type CSSProperties, createContext, Fragment, useContext } from "react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -74,6 +74,95 @@ export const hiddenIn = (text: string, prose = false) =>
 /** Whether the sign of a hidden part is in it, which `AgentText` draws in a frame. */
 export const mayHideAPart = (text: string) => text.includes(SIGN);
 
+/** Who wrote the signs in what is shown: Studio, in place of what it hid, or the agent itself. */
+export type SignsBy = "studio" | "agent";
+
+/**
+ * Whose the signs are in all of these texts together: `own` is how many the bridge counted in that text before it hid anything.
+ * Undefined where that is not known of one of them, or where they are not all by the same: then a part may be hidden. A count that
+ * is not the number of signs in sight is no proof of anything either.
+ */
+export function signsBy(
+	texts: readonly { shown: string; own?: number | null }[],
+): SignsBy | undefined {
+	const by = texts.flatMap(({ shown, own }): (SignsBy | undefined)[] => {
+		const signs = shown.split(SIGN).length - 1;
+		if (signs === 0) return [];
+		return [own === 0 ? "studio" : own === signs ? "agent" : undefined];
+	});
+	return by.every((one) => one === by[0]) ? by[0] : undefined;
+}
+
+/** What would be allowed, and how many of the `<secret>`s in each text the agent wrote itself (`RequestCard`). */
+type Allowed = {
+	subject?: string;
+	subjectName?: string;
+	change?: { path: string; difference: string };
+	facts: readonly {
+		value: string;
+		full?: string;
+		agentSigns?: number | null;
+	}[];
+	agentSigns?: { subject?: number | null; change?: number | null };
+};
+
+/**
+ * The signs in what a request would allow, as it is shown: whether there is one, whose they are, and what they stand in: a command,
+ * where a shell acts on them, or anything else. Of the other words on a card (its title, a reason, what the person said before) this
+ * knows nothing, and what is said of the signs (`signsSay`) names what it is about.
+ */
+export function signsOfRequest({
+	subject = "",
+	subjectName = "Command",
+	change,
+	facts,
+	agentSigns = {},
+}: Allowed) {
+	const rest = [
+		{
+			shown: change ? `${change.path}\n${change.difference}` : "",
+			own: agentSigns.change,
+		},
+		// An empty `full` is none: the card shows `value` then.
+		...facts.map(({ value, full, agentSigns: own }) => ({
+			shown: full || value,
+			own,
+		})),
+	];
+	const has = ({ shown }: { shown: string }) => mayHideAPart(shown);
+	const inCommand = subjectName === "Command" && mayHideAPart(subject);
+	return {
+		any: mayHideAPart(subject) || rest.some(has),
+		by: signsBy([{ shown: subject, own: agentSigns.subject }, ...rest]),
+		inCommand,
+		/** They stand in the command and nowhere else. */
+		only: inCommand && !rest.some(has),
+	};
+}
+
+/** What the signs in a request mean for whoever decides on it, and `past` for whoever reads what they decided. */
+export const signsSay = (
+	{ by, inCommand, only }: Omit<ReturnType<typeof signsOfRequest>, "any">,
+	past = false,
+) => {
+	const like = "what looks like a key or password";
+	if (by === "agent")
+		return `${
+			only
+				? `The agent wrote the word <secret> in this command itself: Studio hid no part of the command.`
+				: `The agent wrote the word <secret> itself in what ${past ? "was asked for" : "you would allow"}: Studio hid no part of that.`
+		}${inCommand ? " A shell can read the file “secret” here and overwrite the file whose name follows." : ""}`;
+	const where = "Where it says <secret>, Studio";
+	if (by === "studio")
+		return past
+			? `${where} hid ${like}.`
+			: `${where} hides ${like}. You do not see all of what you allow.`;
+	return `${where} may ${past ? "have hidden" : "be hiding"} ${like}, or the agent wrote that word itself.${past ? "" : " You may not see all of what you allow."}`;
+};
+
+/** For the texts below it: worked out from the very texts that are shown (`signsBy`), and never handed on from another place. */
+export const WhoseSigns = createContext<SignsBy | undefined>(undefined);
+
 /** In one paragraph: whoever writes the text does not decide where a line of the card begins. */
 export const inOneParagraph = (text: string) =>
 	text.replace(/\s*[\r\n\v\f\u0085\u2028\u2029]\s*/g, " ").trim();
@@ -123,7 +212,10 @@ export function AgentText({
 	prose?: boolean;
 	children: string;
 }) {
-	const [first, ...rest] = prose ? [children] : children.split(SIGN);
+	const by = useContext(WhoseSigns);
+	// What the agent wrote itself is a part of the text like any other.
+	const [first, ...rest] =
+		prose || by === "agent" ? [children] : children.split(SIGN);
 	const marked = (words: string) =>
 		pieces(words, prose).map(({ at, text, hidden }) =>
 			hidden ? (
@@ -147,7 +239,11 @@ export function AgentText({
 				<Fragment key={at}>
 					<span
 						data-slot="hidden-part"
-						title="Studio writes this in place of what looks like a key or password. The agent can write it too."
+						title={
+							by === "studio"
+								? "Studio wrote this in place of what looks like a key or password."
+								: "Studio writes this in place of what looks like a key or password. The agent can write it too."
+						}
 						className={cn(FRAME, "whitespace-nowrap")}
 					>
 						{SIGN}

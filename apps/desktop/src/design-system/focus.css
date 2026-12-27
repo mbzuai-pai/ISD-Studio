@@ -38,13 +38,19 @@
 		outline-offset: calc(var(--focus-width) * -1);
 	}
 	/* A heading that Studio gives focus to heads a card (a request, the summary of a turn), and the card shows it on its edge: a box
-	   round the words would look like a field or a button, and the heading is neither. The keys that hide the ring hide this. */
+	   round the words would look like a field or a button, and the heading is neither. Of a card within a card (the summary of a turn,
+	   in its turn) only the inner one shows it. The keys that hide the ring hide this. */
 	[data-card-heading]:is(:focus-visible, [data-focus-moved]:focus) {
 		outline: none;
 	}
 	:root:not([data-pointer])
 		[data-card]:has(
 			[data-card-heading]:is(:focus-visible, [data-focus-moved]:focus)
+		):not(
+			:has(
+				[data-card]
+					[data-card-heading]:is(:focus-visible, [data-focus-moved]:focus)
+			)
 		) {
 		outline: var(--focus-width) solid var(--ring);
 	}

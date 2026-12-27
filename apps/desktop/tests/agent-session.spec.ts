@@ -1603,13 +1603,52 @@ test.describe("a Stop that takes long", () => {
 			"Stopping. Your reason comes back to the message box.",
 		);
 		await page.clock.runFor(10_500);
+		// How it ended, for whoever looked away: it took force, and nothing is lost by it.
+		const shutDown =
+			"The agent did not stop by itself, so Studio shut it down. Your next message starts it again, with this conversation.";
 		await expect(slot(page, "turn-summary").last()).toContainText(
 			"Stopped by you",
+		);
+		await expect(slot(page, "turn-summary").last()).toContainText(shutDown);
+		await expect(page.locator("[data-slot=announcer]")).toContainText(
+			`Stopped by you. ${shutDown}`,
 		);
 		await expect(messageField(page)).toHaveValue(REASON);
 		await expect(slot(page, "composer")).toContainText(
 			"Not sent: the turn was stopped",
 		);
+	});
+
+	test("a stop that goes on is heard of once more, and not every second", async ({
+		page,
+	}) => {
+		await page.clock.install();
+		await openShell(page, { ...WIDE, agent: "working", stop: "slow" });
+		await button(page, "Stop").click();
+		const heard = page.locator("[data-slot=announcer]");
+		await page.clock.runFor(2500);
+		await expect(heard).not.toContainText("Still stopping");
+		await page.clock.runFor(700);
+		await expect(heard).toContainText(
+			"Still stopping. If it goes on, Studio shuts the agent down. You need not do anything.",
+		);
+		for (let second = 0; second < 5; second++) {
+			await page.clock.runFor(1000);
+			expect(
+				await heard.locator("p", { hasText: "Still stopping" }).count(),
+			).toBeLessThan(2);
+		}
+	});
+
+	test("of an agent that stops by itself nothing is said of force", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "working" });
+		await button(page, "Stop").click();
+		await expect(slot(page, "turn-summary").last()).toContainText(
+			"Stopped by you",
+		);
+		await expect(region(page, "agent")).not.toContainText("shut it down");
 	});
 
 	test("where something is written there already, the record keeps the reason", async ({
@@ -1638,8 +1677,25 @@ test.describe("a Stop that takes long", () => {
 		await strip.locator("[data-slot=stop]").click();
 		await page.clock.runFor(4500);
 		const line = strip.locator("[data-slot=live-line]");
-		await expect(line).toContainText("Studio shuts the agent down");
+		await expect(line).toHaveText(
+			/^Stopping… 0:04 Studio shuts it down at 0:10 if it goes on\.$/,
+		);
 		expect((await line.boundingBox())?.height).toBeLessThan(24);
+		/** Nothing of it is cut. */
+		const whole = (at: Locator) =>
+			at.evaluate((el) =>
+				[el, ...el.querySelectorAll("*")].every(
+					(one) => one.scrollWidth <= one.clientWidth + 1 || !one.clientWidth,
+				),
+			);
+		expect(await whole(line)).toBe(true);
+		// The panel with the summary is out of sight here: the strip says by itself that it took force.
+		await page.clock.runFor(6500);
+		const ended = page.locator("[data-slot=ended]:visible");
+		await expect(ended).toHaveText(
+			/^Stopped by you · \d+:\d+ · your next message restarts the agent$/,
+		);
+		expect(await whole(ended)).toBe(true);
 	});
 
 	test("a message that is put back while the turn stops is a draft", async ({

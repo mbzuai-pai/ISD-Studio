@@ -521,9 +521,9 @@ test.describe("names and sizes", () => {
 				];
 			});
 			expect(starts[1]).toBe(starts[0]);
-			// The strip has one line above its field: the same words, whose end may be cut.
+			// The strip has one line above its field, and fewer words for it.
 			await expect(stopping("Composer strip")).toHaveText(
-				"Stopping… 0:04 If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything.",
+				"Stopping… 0:04 Studio shuts it down at 0:10 if it goes on.",
 			);
 			expect(
 				(await stopping("Composer strip").boundingBox())?.height,

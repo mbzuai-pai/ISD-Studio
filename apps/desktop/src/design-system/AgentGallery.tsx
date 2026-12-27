@@ -405,7 +405,7 @@ function Strips() {
 							<LiveLine
 								state="stopping"
 								time="0:04"
-								note="If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything."
+								note="Studio shuts it down at 0:10 if it goes on."
 								inTurn={false}
 							/>
 						}
@@ -726,7 +726,7 @@ function Requests() {
 					/>
 				</AtPanelWidth>
 			</Row>
-			<Row label="A command of which Studio hid a part, and a tool">
+			<Row label="A command of which Studio hid a part, one with the same sign by the agent, and a tool">
 				<AtPanelWidth>
 					<RequestCard
 						id="hidden-part"
@@ -735,11 +735,24 @@ function Requests() {
 							'curl -H "Authorization: Bearer <secret>" https://data.example.org/families.csv \\\n  -o data/families.csv'
 						}
 						facts={[{ name: "Needs", value: WITHOUT_LIMITS }]}
+						agentSigns={{ subject: 0 }}
 						reason="The families are in a table that needs your key."
 						scope={["“Allow once” applies to this command only."]}
 						without={{
-							session: "Only once, as a part may be hidden",
+							session: "Only once, as a part is hidden",
 						}}
+						onAnswer={(answer) => setSaid(answer)}
+					/>
+				</AtPanelWidth>
+				<AtPanelWidth>
+					<RequestCard
+						id="own-sign"
+						title="Agent 1 (Codex) asks to run a command"
+						subject="sort <secret> families.txt"
+						facts={[{ name: "Needs", value: WITHOUT_LIMITS }]}
+						agentSigns={{ subject: 1 }}
+						without={{ session: "Only once, as it says <secret>" }}
+						reason="I sort the names that I wrote to the file “secret”."
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
