@@ -28,6 +28,7 @@ from isd_agent_bridge import (
     RunLog,
     SessionSpec,
     UserTurn,
+    eventlog,
 )
 from isd_agent_bridge.core import Core, MemoryLog
 from isd_agent_bridge.eventlog import FileLog, LogScrubber, file_logs, read_event
@@ -364,6 +365,74 @@ def test_a_write_that_a_stopped_service_left_is_finished_and_is_no_alteration(
     asyncio.run(next_service())
     lines = lab.path(run_id).read_bytes().splitlines()
     assert [e.seq for line in lines if (e := read_event(line)) is not None] == [1, 2]
+    assert not lab.record(run_id).get("altered")
+
+
+@pytest.mark.parametrize("how", ["dies", "cannot keep it"])
+@pytest.mark.parametrize("got", ["a start", "zeros"])
+def test_a_stop_while_a_stopped_write_is_finished_is_no_alteration_either(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, got: str, how: str
+) -> None:
+    run_id = lab.run()
+
+    async def stopped() -> bytes:
+        file = Wrapped(lab.records.events(lab.ref, run_id))
+        log = await lab.log(run_id, file)
+        await written(log, event(1))
+        left: dict[str, bytes] = {}
+
+        def before(data: bytes) -> None:
+            left["kept"] = lab.kept(run_id).read_bytes()
+            half = data[: len(data) // 2]
+            if got == "zeros":
+                half += bytes(len(data) - len(half))
+            file.inner.append(half)
+            raise Stopped
+
+        file.before = before
+        log.append(event(2))
+        log.append(event(3))
+        with pytest.raises(Stopped):
+            await log.flush()
+        return left["kept"]
+
+    lab.kept(run_id).write_bytes(asyncio.run(stopped()))
+
+    # the next service finishes that write, and stops before it has recorded so
+    left: dict[str, bytes] = {}
+
+    def no_room(path: Path, data: bytes, *, flush_drive: bool = True) -> None:
+        raise NO_SPACE
+
+    class Finishing(Wrapped):
+        def append(self, data: bytes) -> LogStamp:
+            stamp = self.inner.append(data)
+            left["kept"] = lab.kept(run_id).read_bytes()
+            if how == "dies":
+                raise Stopped
+            monkeypatch.setattr(eventlog, "_replace", no_room)
+            return stamp
+
+    async def finishing() -> None:
+        file = Finishing(lab.records.events(lab.ref, run_id))
+        if how == "dies":
+            with pytest.raises(Stopped):
+                await lab.log(run_id, file)
+        else:
+            assert not (await lab.log(run_id, file)).recording
+
+    asyncio.run(finishing())
+    monkeypatch.undo()
+    if how == "dies":
+        lab.kept(run_id).write_bytes(left["kept"])  # as the death leaves it
+
+    async def next_service() -> None:
+        lab.told.clear()
+        log = await lab.log(run_id)
+        assert not log.altered and "log-altered" not in lab.told
+        assert [e.seq for e in log.after(0)] == [1, 2, 3]
+
+    asyncio.run(next_service())
     assert not lab.record(run_id).get("altered")
 
 
