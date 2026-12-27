@@ -1705,6 +1705,17 @@
       "additionalProperties": false,
       "description": "``code`` says which notice, and which of the other fields it has.",
       "properties": {
+        "approval_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "code": {
           "type": "string"
         },

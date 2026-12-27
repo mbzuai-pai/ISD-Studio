@@ -114,17 +114,28 @@ def _tool(detail: Json) -> SessionScope | None:
 
 
 def leads_to(folder: Path, scope: SessionScope) -> dict[str, str] | None:
-    """Where each path of a file change leads now, or None where that cannot be said. An
-    approval holds for a path only while it leads where it led when it was given: a
-    link put in a file's place does not widen it."""
+    """Where each path of a file change leads now, or None where an approval cannot be
+    for it: a card shows the name, so a path that goes through a link would be wider
+    than what it says. An approval holds only while each path leads where it led."""
     if scope.kind != "file-change":
         return {}
     found: dict[str, str] = {}
     try:
+        root = os.path.realpath(folder)  # the folder itself may be reached by a link
         for item in scope.items:
             for path in (item["path"], item.get("move_to")):
-                if path is not None:
-                    found[path] = os.path.realpath(os.path.join(folder, path))
+                if path is None:
+                    continue
+                named = os.path.normpath(os.path.join(folder, path))
+                real = os.path.realpath(named)
+                expected = named
+                for base in (str(folder), root):
+                    if named.startswith(os.path.join(base, "")):
+                        expected = os.path.join(root, os.path.relpath(named, base))
+                        break
+                if os.path.normcase(real) != os.path.normcase(expected):
+                    return None
+                found[path] = real
     except (OSError, ValueError):
         return None
     return found

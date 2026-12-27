@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,8 +32,8 @@ from isd_agent_bridge import (
     SessionInfo,
     UnknownApprovalError,
 )
-from isd_agent_bridge.approvals import scope_of
-from isd_agent_bridge.core import Core, _Session
+from isd_agent_bridge.approvals import Approvals, leads_to, scope_of
+from isd_agent_bridge.core import Core, _Session, _typed
 from isd_agent_bridge.errors import ApprovalRefusedError
 from isd_agent_bridge.fake import Ask, FakeAdapter, Hang
 from isd_workspace_protocol import Actor
@@ -377,6 +378,75 @@ async def test_a_request_of_a_stopped_turn_is_not_answered_from_an_approval(
 
 
 @scenario
+async def test_a_request_that_comes_while_a_stop_is_under_way_takes_no_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    turn_id = await s.turn(Hang())
+    await s.stream.until("turn.started")
+    runtime = s.fake._sessions[s.core._sessions[s.id].native_session]
+    real, reached, release = s.fake.interrupt, asyncio.Event(), asyncio.Event()
+
+    async def slow(session_id: str) -> None:
+        reached.set()
+        await release.wait()
+        await real(session_id)
+
+    monkeypatch.setattr(s.fake, "interrupt", slow)
+    stop = asyncio.create_task(s.core.interrupt(s.id))
+    await reached.wait()  # the runtime has not stopped yet, and asks
+    ask = asyncio.create_task(
+        s.fake._ask(runtime, turn_id, "item-x", "command", "Run it?", PIP)
+    )
+    request = await s.asked()
+    for option in ("allow-once", "allow-session", "deny"):
+        with pytest.raises(ApprovalRefusedError, match="A Stop came first"):
+            await s.answer(request, option)
+    assert s.given == [] and s.core.session_approvals(s.id) == []
+    release.set()
+    await stop
+    ask.cancel()
+    await s.core.close(s.id)
+
+
+def test_a_path_that_goes_through_a_link_is_offered_nothing(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "outside.txt").write_text("o")
+    (real / "notes.txt").symlink_to(tmp_path / "outside.txt")
+    (real / "away").symlink_to(tmp_path, target_is_directory=True)
+    alias = tmp_path / "alias"  # the working folder, reached by a link
+    alias.symlink_to(real, target_is_directory=True)
+
+    def leads(folder: Path, path: str, **more: str) -> dict[str, str] | None:
+        detail = {"changes": [{"path": path, "kind": "update", **more}]}
+        scope = scope_of("file-change", detail, command=None)
+        assert scope is not None
+        return leads_to(folder, scope)
+
+    for folder in (real, alias):
+        assert leads(folder, "a.txt") is not None
+        assert leads(folder, str(folder / "sub" / "a.txt")) is not None
+        assert leads(folder, "notes.txt") is None
+        assert leads(folder, str(folder / "notes.txt")) is None
+        assert leads(folder, "away/a.txt") is None
+        assert leads(folder, "a.txt", move_to="notes.txt") is None
+    assert leads(alias, str(real / "a.txt")) is not None  # by the folder's own name
+    assert leads(real, str(tmp_path / "outside.txt")) is not None  # named as it is
+
+
+def test_an_approval_holds_for_the_file_it_was_given_for() -> None:
+    detail = {"changes": [{"path": "a", "kind": "add"}]}
+    scope = scope_of("file-change", detail, command=None)
+    assert scope is not None
+    approvals = Approvals()
+    given = approvals.give(scope, {"a": "/w/one/a"}, "r1", datetime.now(UTC))
+    assert approvals.covering(scope, {"a": "/w/one/a"}) == given
+    # the working folder is a link, and now leads to another place
+    assert approvals.covering(scope, {"a": "/w/two/a"}) is None
+
+
+@scenario
 async def test_a_tool_is_covered_whatever_its_arguments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -453,6 +523,35 @@ async def test_an_answer_that_could_not_be_given_leaves_no_approval(
         await s.answer(request, "allow-session")
     assert s.core.session_approvals(s.id) == []
     assert s.state(request) == "waiting"
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_a_covered_answer_that_is_not_given_is_put_to_the_person(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    await approved(s, run())
+    real = s.fake.reply
+    refused: list[str] = []
+
+    async def once(answer: ApprovalReply) -> None:
+        if not refused:
+            refused.append(answer.approval_id)
+            raise AdapterError("not now")
+        await real(answer)
+
+    monkeypatch.setattr(s.fake, "reply", once)
+    await s.turn(run())
+    request = await s.asked(2)
+    notice = await s.stream.until("notice", 2)
+    assert notice.data["code"] == "approval-not-given"
+    assert notice.data["approval_id"] == request["approval_id"] == refused[0]
+    assert s.state(request) == "waiting"
+    await s.answer(request, "allow-once")
+    resolved = await s.resolved(2)
+    assert (resolved["source"], resolved["option"]) == ("person", "allow-once")
+    await s.stream.until("turn.ended", 2)
     await s.core.close(s.id)
 
 
@@ -744,6 +843,29 @@ async def test_a_denial_s_reason_and_typed_words_are_kept_and_no_secret_one(
     await s.core.close(s.id)
 
 
+def test_a_form_s_secret_fields_are_only_named() -> None:
+    fields = {
+        "name": {"type": "string"},
+        "token": {"type": "string", "writeOnly": True},
+        "pass": {"type": "string", "format": "password"},
+    }
+    request = ApprovalRequest(
+        approval_id="f",
+        session_id="s",
+        turn_id=None,
+        item_id=None,
+        kind="mcp-elicitation",
+        title="Fill in",
+        detail={"server": "s", "requested_schema": {"properties": fields}},
+        options=[ApprovalOption(id="allow-once", label="Allow once")],
+        raw={},
+    )
+    given = {"name": "a", "token": "b", "pass": "c", "unasked": "d"}
+    typed, marked = _typed(request, given)
+    assert typed == {"name": "a"}
+    assert list(marked) == ["token", "pass", "unasked"]
+
+
 # ---- over the Codex adapter ---------------------------------------------------------
 
 
@@ -802,6 +924,25 @@ async def test_over_codex_a_call_that_is_done_does_not_name_a_later_one(
             )
             await core.reply(info.session_id, reply, actor=PERSON)
         await stream.until("turn.ended")
+        await core.close(info.session_id)
+    finally:
+        cleanup(fake)
+
+
+@scenario
+async def test_over_codex_a_call_of_another_turn_does_not_name_the_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeCodex(tmp_path)
+    core = Core({"codex": fake.adapter})
+    info = await core.start("codex", spec(tmp_path), secrets())
+    try:
+        stream = Listening(core.events(info.session_id))
+        step = {"beside": "list", "beside_turn": "a-turn-before"}
+        fake.play({"ask": "mcp-elicitation", "tool": "remove", **step})
+        await core.send(info.session_id, message("go"))
+        request = (await stream.until("approval.requested")).data
+        assert request["detail"]["tool"] == "remove"
         await core.close(info.session_id)
     finally:
         cleanup(fake)

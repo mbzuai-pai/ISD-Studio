@@ -225,6 +225,10 @@ _SUSPENDED: Final = (
     "An approval for this session is no longer in force, because the session's limits "
     "are tighter now. It does not come back: the agent asks again."
 )
+_NOT_GIVEN: Final = (
+    "An approval for this session could not answer this request, so it waits for "
+    "your answer."
+)
 _UNRECORDED = (
     "Your answer went to the agent before Studio could write it into the record of "
     "this session."
@@ -640,10 +644,7 @@ class _Session:
             return
         pending = self.requests.get(approval_id)
         pending.scope, pending.real = offered
-        turn_id = pending.request.turn_id
-        stopped = (
-            turn_id in self.stopped if turn_id else bool(self.turns & self.stopped)
-        )
+        stopped = self.stopping(pending.request.turn_id)
         if stopped or self.closing or pending.state != "waiting" or self.cover is None:
             return
         given = self.approvals.covering(*offered)
@@ -654,6 +655,11 @@ class _Session:
         task = asyncio.get_running_loop().create_task(self.cover(pending))
         self.covering.add(task)
         task.add_done_callback(self.covering.discard)
+
+    def stopping(self, turn_id: str | None) -> bool:
+        """Whether a Stop is ending the turn of a request: its own, or one that runs
+        where the request names none. Nothing that such a turn asks is answered."""
+        return turn_id in self.stopped if turn_id else bool(self.turns & self.stopped)
 
     def _as_answered(self, data: Json) -> None:
         """A runtime says that it has an answer: name the person's option, or the
@@ -1247,8 +1253,9 @@ def _stopped_by_person(s: _Session, but: str | None = None) -> Iterator[None]:
     """Mark the turns that run as stopped by the person, unless stopping them fails.
 
     From here no answer counts for a request that waits, except ``but``, the one whose
-    answer is the Stop: the runtime's adapter refuses its own, and the workspace
-    requests of the stopped turns are void at once (ADR 0002, section 8).
+    answer is the Stop, nor for one that a stopped turn asks after this
+    (``_Session.stopping``). The workspace requests of the stopped turns are void at
+    once (ADR 0002, section 8).
     """
     marked = s.turns - s.stopped
     s.stopped |= marked
@@ -1669,6 +1676,8 @@ class Core:
             raise person_only()
         s = self._live(session_id)
         pending = s.requests.waiting(reply.approval_id)
+        if s.stopping(pending.request.turn_id):  # it came after the Stop
+            raise pending.stopping()
         if reply.option not in {option.id for option in pending.request.options}:
             raise AdapterError(f"the request does not offer {reply.option!r}")
         if reply.option == ALLOW_SESSION.id and reply.updated_input is not None:
@@ -1704,7 +1713,11 @@ class Core:
             except TimeoutError:
                 s.publish(
                     "notice",
-                    {"code": "approval-unrecorded", "message": _UNRECORDED},
+                    {
+                        "code": "approval-unrecorded",
+                        "approval_id": pending.request.approval_id,
+                        "message": _UNRECORDED,
+                    },
                 )
             # a Stop, a close, a Revoke or the runtime may have been quicker than the
             # disk
@@ -1715,6 +1728,9 @@ class Core:
                 raise pending.refusal()
         pending.handed = True
         if pending.request.kind != "workspace":
+            # Made before the runtime has the answer, so that what it asks next is
+            # covered. A request that is covered while this is on its way keeps an
+            # approval that is dropped if giving fails: the person allowed it.
             made = None
             if pending.source == "person" and pending.answer == ALLOW_SESSION.id:
                 made = s.give(pending)
@@ -1754,6 +1770,16 @@ class Core:
             if pending.reason is None:  # the person is asked
                 pending.answer, pending.handed = None, False
                 pending.source, pending.covered_by = "person", None
+                if not (pending.crossed or s.closing):  # and told so
+                    s.publish(
+                        "notice",
+                        {
+                            "code": "approval-not-given",
+                            "approval_id": pending.request.approval_id,
+                            "message": _NOT_GIVEN,
+                        },
+                        turn_id=pending.request.turn_id,
+                    )
             if not isinstance(error, ApprovalRefusedError):
                 _log.warning(
                     "a covered request was not answered: %s", type(error).__name__

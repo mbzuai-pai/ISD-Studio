@@ -230,6 +230,9 @@ NOT_A_SECRET = {
     "isd_agent_bridge.host.BridgeHost.tokens": "the object that mints tokens",
     "isd_studio.caller.Sessions.tokens": "the object that mints tokens",
     "isd_agent_bridge.payloads.UsageData.tokens": "how many tokens a model used",
+    "isd_agent_bridge.payloads.ApprovalAnsweredData.secret_answers": (
+        "names of questions, no answers"
+    ),
 }
 
 
