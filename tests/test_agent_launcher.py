@@ -15,6 +15,7 @@ from test_agent_event_log import Lab, host_of
 from isd_agent_bridge import (
     AdapterError,
     BridgeEvent,
+    Capabilities,
     McpServer,
     RequestIdReusedError,
     SessionClosedError,
@@ -25,7 +26,7 @@ from isd_agent_bridge import (
 )
 from isd_agent_bridge.core import Core
 from isd_agent_bridge.eventlog import file_logs
-from isd_agent_bridge.fake import FakeAdapter
+from isd_agent_bridge.fake import FakeAdapter, default_capabilities
 from isd_agent_bridge.index import SessionIndex
 from isd_agent_bridge.wire import (
     ConfigureSession,
@@ -46,8 +47,8 @@ URL = "http://127.0.0.1:4100"
 class Runtime(FakeAdapter):
     """The fake, which keeps what it was given, and can be made to wait or to fail."""
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, capabilities: Capabilities | None = None) -> None:
+        super().__init__(capabilities=capabilities)
         self.secrets: list[SessionSecrets] = []
         self.opens: list[str] = []  # what each start, resume and fork was
         self.fail: Exception | None = None
@@ -632,15 +633,87 @@ async def test_a_fork_is_a_new_session_with_its_own_record_and_token(
     assert fork.session_id != source.session_id
     assert fork.native_id != source.native_id
     record = service.records()[fork.session_id]
-    assert record.preset == "project" and record.native == (fork.native_id,)
+    assert record.preset == "ask" and record.native == (fork.native_id,)
     spec = service.runtime.started[-1]
-    assert (spec.policy.preset, spec.policy.network) == ("project", "off")
+    # its source's preset; the network is chosen for each run
+    assert (spec.policy.preset, spec.policy.network) == ("ask", "off")
     assert service.holds() == fork.session_id
     assert service.holds(0) == source.session_id
     assert service.runs() == ["running", "running"]
     assert await service.fork(source.session_id) == fork
     with pytest.raises(UnknownSessionError):
         await service.fork("agent-none", "r4")
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_a_fork_does_not_take_full_from_its_source(tmp_path: Path) -> None:
+    service = Service(Lab(tmp_path))
+    service.change(lambda draft: draft.set_full_allowed(True))
+    source = await service.start(preset="full")
+    fork = await service.fork(source.session_id)
+    assert service.preset(source.session_id) == "full"
+    assert service.preset(fork.session_id) == "project"
+    await service.launcher.shutdown()
+
+
+def without_project(lab: Lab) -> Service:
+    """A service whose runtime reports what Codex does on Linux: no ``project``."""
+    reported = default_capabilities().model_copy(
+        update={"project_preset": False, "full_preset": False}
+    )
+    return Service(lab, Runtime(capabilities=reported))
+
+
+@pytest.mark.parametrize(
+    ("default", "gets"),
+    [(None, "ask"), ("project", "ask"), ("ask", "ask"), ("read-only", "read-only")],
+)
+@scenario
+async def test_where_project_is_not_reported_a_start_without_a_preset_gets_ask(
+    tmp_path: Path, default: str | None, gets: str
+) -> None:
+    service = without_project(Lab(tmp_path))
+    service.change(lambda draft: draft.set_default_preset(default))
+    info = await service.start()
+    assert service.preset(info.session_id) == gets
+    assert service.runtime.started[-1].policy.preset == gets
+    held = service.settings.read(service.lab.project.uuid).held
+    assert held.default_preset == default  # the project's own is not rewritten
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_where_project_is_not_reported_asking_for_it_is_still_refused(
+    tmp_path: Path,
+) -> None:
+    service = without_project(Lab(tmp_path))
+    with pytest.raises(AdapterError, match="project"):
+        await service.start(preset="project")
+    service.nothing_is_left()
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_where_project_is_not_reported_a_resume_and_a_fork_get_what_is(
+    tmp_path: Path,
+) -> None:
+    lab = Lab(tmp_path)
+    service = without_project(lab)
+    source = await service.start(preset="read-only")
+    assert service.preset((await service.fork(source.session_id)).session_id) == (
+        "read-only"
+    )
+    await service.launcher.close(source.session_id)
+    # a conversation with no record here, as after a copy from another computer
+    service.change(lambda draft: draft.remove_session(source.session_id))
+    again = await service.resume(source.session_id)
+    assert service.preset(again.session_id) == "ask"
+    assert service.runtime.started[-1].policy.preset == "ask"
+    # and a fork of a session that has no record
+    service.change(lambda draft: draft.remove_session(again.session_id))
+    fork = await service.fork(again.session_id, "r4")
+    assert service.preset(fork.session_id) == "ask"
     await service.launcher.shutdown()
 
 

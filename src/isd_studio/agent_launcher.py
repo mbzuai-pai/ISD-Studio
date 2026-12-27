@@ -320,6 +320,8 @@ class AgentLauncher:
             await self._record(uuid, session_id, undo)
             if ask.preset is not None:
                 await self._choose(uuid, session_id, ask.preset)
+            else:
+                await self._without_project(uuid, session_id, ask.provider)
             run_id = await self._run(project, session_id, undo)
             network = ask.network or "off"
             return await self._begin(
@@ -390,6 +392,7 @@ class AgentLauncher:
             async with _Undo() as undo:
                 if resumed.new:
                     undo.add(partial(self._forget, uuid, session_id))
+                    await self._without_project(uuid, session_id, row.provider)
                 own = next((r for r in rows if r.session_id == session_id), None)
                 run_id = (
                     own.run_id
@@ -439,11 +442,14 @@ class AgentLauncher:
             raise AdapterError(str(error)) from error
 
     async def _fork(self, source: str) -> SessionInfo:
-        project = self._core.info(source).project
+        held = self._core.info(source)
+        project = held.project
         uuid = _uuid(project)
         session_id = new_session_id()
         async with _Undo() as undo:
             await self._record(uuid, session_id, undo)
+            await self._as_its_source(uuid, session_id, source)
+            await self._without_project(uuid, session_id, held.provider)
             run_id = await self._run(project, session_id, undo)
             return await self._begin(
                 project,
@@ -510,6 +516,27 @@ class AgentLauncher:
 
         with _worded():
             await asyncio.to_thread(self._settings.change, project, choose)
+
+    async def _as_its_source(self, project: str, session_id: str, source: str) -> None:
+        """A fork has its source's preset. Not ``full``, which the person chooses for
+        each session (ADR 0002, section 7): the fork then has what new sessions have,
+        as has one whose source has no record."""
+        with _worded("Studio could not read this session's settings"):
+            read = await asyncio.to_thread(self._settings.read, project)
+        held = read.held
+        if source in held.sessions and (preset := held.preset_of(source)) != "full":
+            await self._choose(project, session_id, preset)
+
+    async def _without_project(
+        self, project: str, session_id: str, provider: str
+    ) -> None:
+        """For a new record whose preset nobody chose: where the runtime does not report
+        ``project`` on this system, it gets ``ask``. That is stricter, and the project's
+        stored default stays as it is."""
+        if await self._preset(project, session_id) != "project":
+            return
+        if not (await self._core.provider_capabilities(provider)).project_preset:
+            await self._choose(project, session_id, "ask")
 
     async def _preset(self, project: str, session_id: str) -> str:
         """The preset in force, as the data folder has it (ADR 0002, section 7)."""

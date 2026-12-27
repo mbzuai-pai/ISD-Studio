@@ -1692,6 +1692,10 @@ class Core:
                 s.note()
         return [row.session_id for row in left]
 
+    async def provider_capabilities(self, provider: str) -> Capabilities:
+        """What a runtime can do, before there is a session of it."""
+        return await self._adapter(provider).capabilities()
+
     def info(self, session_id: str) -> SessionInfo:
         return self._session(session_id).info
 
