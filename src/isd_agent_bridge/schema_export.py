@@ -43,7 +43,12 @@ from isd_agent_bridge.interface import (
     SessionSpec,
     UserTurn,
 )
-from isd_agent_bridge.payloads import EVENT_DATA, REQUEST_DETAIL, RequestRecord
+from isd_agent_bridge.payloads import (
+    EVENT_DATA,
+    REQUEST_DETAIL,
+    SCOPE_ITEMS,
+    RequestRecord,
+)
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema" / "bridge.schema.json"
 
@@ -63,7 +68,9 @@ PUBLIC_MODELS: tuple[type[BaseModel], ...] = (
     SessionInfo,
     UserTurn,
     RequestRecord,
-    *dict.fromkeys((*EVENT_DATA.values(), *REQUEST_DETAIL.values())),
+    *dict.fromkeys(
+        (*EVENT_DATA.values(), *REQUEST_DETAIL.values(), *SCOPE_ITEMS.values())
+    ),
 )
 
 
@@ -86,6 +93,7 @@ def build_schema() -> dict[str, Any]:
         "$defs": defs,
         "x-eventData": _named(EVENT_DATA),
         "x-requestDetail": _named(REQUEST_DETAIL),
+        "x-scopeItems": _named(SCOPE_ITEMS),
     }
 
 

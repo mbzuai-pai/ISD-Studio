@@ -23,6 +23,7 @@ from isd_agent_bridge.interface import (
     BridgeEvent,
     BridgeModel,
     EventKind,
+    Json,
 )
 
 # The events that are pieces of something: they go to the live stream only, and the
@@ -217,6 +218,7 @@ class FileChange(BridgeModel):
     path: str | None = None
     kind: str | None = None  # add, delete or update
     diff: str | None = None
+    move_to: str | None = None  # where an update moves the file
 
 
 class FileChangedData(BridgeModel):
@@ -228,7 +230,26 @@ class FileChangedData(BridgeModel):
 # ---- requests -----------------------------------------------------------------------
 
 
+class ApprovalAnsweredData(BridgeModel):
+    """An answer as it was given, written before whoever asked gets it: the record of
+    what was allowed. It does not say that they have it; ``approval.resolved`` does."""
+
+    approval_id: str
+    option: str
+    source: Literal["person", "session-approval"]  # who answered
+    session_approval_id: str | None = None  # the earlier answer that covered it
+    message: str | None = None  # the reason of a denial
+    answers: Json | None = None  # what was typed, without what is marked secret
+    secret_answers: list[str] | None = None  # the questions whose answer is left out
+    updated_input: Json | None = None  # allowed with another input than asked
+    granted: Json | None = None  # permissions: the part that was granted
+
+
 class ApprovalResolvedData(BridgeModel):
+    """A request is over. With ``source`` "person" or "session-approval" and ``reason``
+    "answered", whoever asked has the answer. With such a source and another ``reason``,
+    an answer was given and it is not known whether they got it."""
+
     approval_id: str
     source: ResolvedBy
     reason: EndReason
@@ -268,11 +289,14 @@ class CommandDetail(BridgeModel):
     reason: str | None = None  # the agent's
     actions: list[Any] | None = None
     network: NetworkHost | None = None  # the host it tries to reach
+    permissions: Any = None  # more than the session has, where the request names it
+    environment: str | None = None  # where it is to run, as the runtime names it
 
 
 class FileChangeDetail(BridgeModel):
     reason: str | None = None
     grant_root: str | None = None
+    changes: list[FileChange] | None = None  # the files, where the item named them
 
 
 class PermissionsDetail(BridgeModel):
@@ -294,6 +318,7 @@ class McpElicitationDetail(BridgeModel):
     requested_schema: Any = None
     url: str | None = None
     meta: Any = None
+    tool: str | None = None  # where it asks whether a tool may be called
 
 
 class UserInputDetail(BridgeModel):
@@ -359,6 +384,10 @@ class NoticeData(Held):
     # the start and the status of an MCP server
     server: str | None = None
     status: str | None = None
+    # approval-revoked, approval-suspended
+    session_approval_id: str | None = None
+    # approval-not-given, approval-unrecorded: the request it is about
+    approval_id: str | None = None
     # thread-started-again
     native_id: str | None = None
     previous_native_id: str | None = None
@@ -385,6 +414,34 @@ class ProviderData(BridgeModel):
     item_type: str | None = None
 
 
+# ---- what "allow for this session" covers ------------------------------------------
+
+
+class CoveredCommand(BridgeModel):
+    """This command line, in this folder, asked about in this way, and no other."""
+
+    about: str
+    command: str | None = None
+    cwd: str | None = None
+    host: str | None = None
+    protocol: str | None = None
+    permissions: Any = None
+    environment: str | None = None
+
+
+class CoveredFile(BridgeModel):
+    path: str
+    change: Literal["add", "update"]
+    move_to: str | None = None
+
+
+class CoveredTool(BridgeModel):
+    """This tool of this server, whatever its arguments."""
+
+    server: str
+    tool: str
+
+
 # ---- which goes with which ----------------------------------------------------------
 
 EVENT_DATA: dict[EventKind, type[BridgeModel]] = {
@@ -408,11 +465,18 @@ EVENT_DATA: dict[EventKind, type[BridgeModel]] = {
     "command.ended": CommandEndedData,
     "file.changed": FileChangedData,
     "approval.requested": ApprovalRequest,
+    "approval.answered": ApprovalAnsweredData,
     "approval.resolved": ApprovalResolvedData,
     "usage": UsageData,
     "notice": NoticeData,
     "error": ErrorData,
     "provider": ProviderData,
+}
+
+SCOPE_ITEMS: dict[str, type[BridgeModel]] = {
+    "command": CoveredCommand,
+    "file-change": CoveredFile,
+    "tool": CoveredTool,
 }
 
 REQUEST_DETAIL: dict[ApprovalKind, type[BridgeModel]] = {
@@ -438,3 +502,7 @@ def check_event(event: BridgeEvent) -> None:
         request = ApprovalRequest.model_validate(data)
         detail = json.dumps(request.detail)
         REQUEST_DETAIL[request.kind].model_validate_json(detail, strict=True)
+        if request.session_scope is not None:
+            model = SCOPE_ITEMS[request.session_scope.kind]
+            for item in request.session_scope.items:
+                model.model_validate_json(json.dumps(item), strict=True)
