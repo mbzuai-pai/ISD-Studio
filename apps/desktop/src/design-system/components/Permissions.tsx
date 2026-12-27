@@ -22,8 +22,10 @@ export type SessionApproval = {
 	covers: string;
 	/** When it was given: "14:02". */
 	when: string;
-	/** Why it does not count now: "Not in force under Read only". */
+	/** What tighter limits do to it: "Not in force since you chose Read only. …". */
 	mark?: string;
+	/** They have ended it: there is nothing to take back, and its button takes it off the list. */
+	ended?: boolean;
 	/** Takes effect at once. */
 	onRevoke: () => void;
 };
@@ -112,7 +114,7 @@ export function PermissionList({
 									<button
 										type="button"
 										data-revoke
-										aria-label={`Revoke: ${firstLine(one.command)}`}
+										aria-label={`${one.ended ? "Remove from the list" : "Revoke"}: ${firstLine(one.command)}`}
 										onClick={() => {
 											one.onRevoke();
 											// Its button goes with it: on to the next one, else the previous one, else the heading.
@@ -131,7 +133,7 @@ export function PermissionList({
 										}}
 										className={growingButton({ size: "sm" })}
 									>
-										Revoke
+										{one.ended ? "Remove" : "Revoke"}
 									</button>
 								</div>
 							</li>

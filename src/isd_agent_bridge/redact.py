@@ -78,17 +78,38 @@ class Redactor:
         return text[len(text) - _ahead_of_a_part(text[::-1], turned) :]
 
     def __call__(self, value: Any) -> Any:
-        if isinstance(value, dict):
-            return {
-                self.text(k) if isinstance(k, str) else k: self(v)
-                for k, v in value.items()
-                if k not in self._drop_keys
-            }
-        if isinstance(value, list | tuple):
-            return [self(v) for v in value]
+        return self._cleaned(value)[0]
+
+    def _cleaned(self, value: Any) -> tuple[Any, bool]:
+        """``value`` without what is hidden, and whether two names in it came to be
+        one by that."""
         if isinstance(value, str):
-            return self.text(value)
-        return value
+            return self.text(value), False
+        if isinstance(value, list | tuple):
+            items = [self._cleaned(item) for item in value]
+            return [item for item, _ in items], any(met for _, met in items)
+        if not isinstance(value, dict):
+            return value, False
+        cleaned: dict[Any, Any] = {}
+        met = False
+        for key, item in value.items():
+            if key in self._drop_keys:
+                continue
+            name = self.text(key) if isinstance(key, str) else key
+            if name in cleaned:
+                met, name = True, self._second(name, cleaned)
+            cleaned[name], below = self._cleaned(item)
+            met = met or below
+        if met and cleaned.get("agent_signs") is not None:
+            # it names its texts by the names from before this, so a count may now lead
+            # to another text than it was taken of: what is not known is not said
+            cleaned["agent_signs"] = None
+        return cleaned, met
+
+    def _second(self, name: Any, taken: dict[Any, Any]) -> Any:
+        """Where the second of two names that came to be one is kept. Here under the
+        same: the later value stands in the earlier one's place."""
+        return name
 
     def text(self, value: str) -> str:
         for secret in self._secrets:
@@ -97,6 +118,30 @@ class Redactor:
         for shape, replacement in self._shapes:
             value = shape.sub(replacement, value)
         return value
+
+
+def written_signs(value: Any) -> list[dict[str, Any]]:
+    """Where ``value`` holds ``REMOVED``, and how often: the keys and indexes that lead
+    there, and the number. The sign in a name counts for what stands under that name.
+
+    Taken of what an agent wrote **before** anything is removed from it, this tells the
+    signs that are the agent's own from those that Studio puts there, however much is
+    removed or renamed afterwards."""
+    found: list[dict[str, Any]] = []
+
+    def look(value: Any, at: list[str | int], in_name: int) -> None:
+        count = in_name + (value.count(REMOVED) if isinstance(value, str) else 0)
+        if count:
+            found.append({"at": at, "count": count})
+        if isinstance(value, dict):
+            for key, item in value.items():
+                look(item, [*at, key], str(key).count(REMOVED))
+        elif isinstance(value, list | tuple):
+            for index, item in enumerate(value):
+                look(item, [*at, index], 0)
+
+    look(value, [], 0)
+    return found
 
 
 def _ahead_of_a_part(text: str, secrets: tuple[str, ...]) -> int:

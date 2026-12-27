@@ -2,7 +2,7 @@
 // for. The card has gone by then, and what was denied, cancelled or withdrawn stands nowhere else: the line names it, and opens
 // to all that the card had said of it.
 import { ChevronRight } from "lucide-react";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useId, useRef } from "react";
 import { growingButton } from "@/components/ui/button";
 import {
 	Collapsible,
@@ -19,6 +19,10 @@ import {
 } from "./AgentText";
 import { AGENT_SAYS, CommandAgain } from "./LongText";
 import { Difference, type RequestCardProps } from "./RequestCard";
+import { showWhole } from "./showWhole";
+
+/** An Enter that was meant for the answer comes within this time of it, in ms. */
+const LATE = 1000;
 
 export type AnswerRecordProps = {
 	/** What became of it, and when: "You allowed this once · 07:11", "Cancelled: you stopped the turn · 07:12". */
@@ -30,8 +34,15 @@ export type AnswerRecordProps = {
 		RequestCardProps,
 		"subject" | "subjectName" | "change" | "facts" | "reason"
 	>;
-	/** What the person gave as the reason for a denial. */
+	/** What the person gave as the reason for a denial. Its first line is in sight, for it tells two denials of one command apart. */
 	why?: string;
+	/**
+	 * What Studio cannot vouch for: "It is not known whether the agent got this answer: …". It is in sight always, for whoever does
+	 * not open the record would take the answer as given.
+	 */
+	doubt?: string;
+	/** What else came of the answer, and asks for nothing: "This also took back your approval for the session." */
+	note?: string;
 	/** A reason that they had written and that went to nobody: the turn ended first, or they allowed it after all. */
 	whyNotSent?: string;
 	/** Takes back an approval for the session, for as long as it is one. */
@@ -42,24 +53,33 @@ export type AnswerRecordProps = {
 
 /**
  * The words and the first line of the command, cut to one line; where the words leave too little of it in sight the command has
- * the next line to itself. Focus goes to the record and not to what opens it: an Enter that comes late does nothing.
+ * the next line to itself. Focus goes to the record and not to what opens it: an Enter that comes late does nothing, and one that
+ * comes a second after that opens it.
  */
 export function AnswerRecord({
 	said,
 	saidAfter,
 	asked: { subject, subjectName, change, facts, reason },
 	why,
+	doubt,
+	note,
 	whyNotSent,
 	onRevoke,
 	last = false,
 }: AnswerRecordProps) {
+	const root = useRef<HTMLDivElement>(null);
 	const opener = useRef<HTMLButtonElement>(null);
+	const came = useRef(0);
+	const noteId = useId();
+	const more = doubt || note;
 	const what = subject ?? change?.path ?? "";
 	const name = subjectName ?? (subject === undefined ? "Change" : "Command");
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
 		<div
+			ref={root}
 			role="group"
+			aria-describedby={more && noteId}
 			aria-label={
 				saidAfter
 					? `${said} ${firstLine(what)} ${saidAfter}`
@@ -68,11 +88,23 @@ export function AnswerRecord({
 			data-slot="answer-record"
 			data-agent-spot={last ? "answer" : undefined}
 			tabIndex={-1}
+			onFocus={(event) => {
+				if (event.target === root.current) came.current = Date.now();
+			}}
+			onKeyDown={(event) => {
+				if (event.target !== root.current || event.repeat) return;
+				if (event.key !== "Enter" && event.key !== " ") return;
+				event.preventDefault();
+				if (Date.now() - came.current < LATE) return;
+				opener.current?.focus({ preventScroll: true });
+				opener.current?.click();
+			}}
 			className="my-1 -ml-2 rounded-md text-sm text-quiet"
 		>
-			<Collapsible>
+			<Collapsible onOpenChange={(open) => open && showWhole(root.current)}>
 				<CollapsibleTrigger
 					ref={opener}
+					aria-describedby={more && noteId}
 					className="group flex min-h-(--target-min) w-full flex-wrap items-baseline gap-x-2 rounded-md px-2 py-0.5 text-left hover:bg-fill hover:text-chalk"
 				>
 					<span>{said}</span>
@@ -86,7 +118,25 @@ export function AnswerRecord({
 							className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90"
 						/>
 					</span>
+					{why && (
+						<span
+							data-slot="answer-why"
+							className="w-full truncate group-data-[state=open]:hidden"
+						>
+							Your reason: {firstLine(why)}
+						</span>
+					)}
 				</CollapsibleTrigger>
+				{more && (
+					<div id={noteId} className="mt-0.5 mb-1 px-2">
+						{doubt && (
+							<p data-slot="answer-note" className="text-chalk">
+								{doubt}
+							</p>
+						)}
+						{note && <p data-slot="answer-note">{note}</p>}
+					</div>
+				)}
 				<CollapsibleContent>
 					<div className="mt-0.5 mb-2 ml-2.5 grid gap-1.5 border-line-2 border-l pl-3.5">
 						<CommandAgain name={name} lines={12}>
