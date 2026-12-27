@@ -1,6 +1,6 @@
 # ADR 0016: What a session's log leaves out, how its run stands, and when the log is checked
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-27
 - **Issue:** #100
 - **Supersedes:** two texts of one accepted record. Everything not quoted stands.
