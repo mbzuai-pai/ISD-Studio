@@ -103,8 +103,7 @@ export const ONLY_ONCE = {
 } as const;
 
 /** Of the reason for a denial, where the runtime takes it only as words of its own. The denial itself has arrived. */
-export const REASON_LOST =
-	"Your reason did not reach the agent: it has only your no.";
+export const REASON_LOST = "Your reason did not reach the agent.";
 export const REASON_UNSURE =
 	"Studio does not know whether your reason reached the agent.";
 

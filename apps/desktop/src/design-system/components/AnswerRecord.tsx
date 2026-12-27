@@ -210,7 +210,7 @@ export function AnswerRecord({
 									</About>
 								))}
 								{why && <About name="Your reason">{why}</About>}
-								{whyAs && <About name="Told in your name">{whyAs}</About>}
+								{whyAs && <About name="In your name">{whyAs}</About>}
 								{whyNotSent && (
 									<About name="Your reason, not sent">{whyNotSent}</About>
 								)}
