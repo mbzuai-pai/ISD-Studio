@@ -75,7 +75,7 @@ export class ServiceStandIn {
 	#model = "small";
 	#next: ConfigureSession = {};
 	#over = false;
-	#takesNoAnswer = false;
+	#takesNoAnswer?: number;
 	#losesMessage = false;
 	#diesSending = false;
 	/** Nobody is there. The shell says so of what is asked, and tries on with the streams, without a word. */
@@ -105,9 +105,9 @@ export class ServiceStandIn {
 	breaks(route: keyof AgentRoutes, as = NO_ANSWER, done = false) {
 		this.#faults.push({ route, as, done });
 	}
-	/** The runtime does not take the next answer: all have heard of it by then, and hear a moment later that it did not arrive. */
-	takesNoAnswer() {
-		this.#takesNoAnswer = true;
+	/** The runtime does not take the next answer: all have heard of it by then, and hear `after` ms that it did not arrive. */
+	takesNoAnswer(after = 200) {
+		this.#takesNoAnswer = after;
 	}
 	/** The runtime has the next message, and the service stops before it has recorded that. */
 	diesSending() {
@@ -534,9 +534,10 @@ export class ServiceStandIn {
 			);
 		const how = { option, source: "person" };
 		this.#answered(request, message ? { ...how, message } : how);
-		if (this.#takesNoAnswer) {
-			this.#takesNoAnswer = false;
-			await new Promise((go) => setTimeout(go, 200));
+		if (this.#takesNoAnswer !== undefined) {
+			const after = this.#takesNoAnswer;
+			this.#takesNoAnswer = undefined;
+			await new Promise((go) => setTimeout(go, after));
 			this.#tell(
 				"notice",
 				{

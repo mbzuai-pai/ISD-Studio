@@ -308,12 +308,19 @@ export function MessageField({
 export type ComposerLine = {
 	id: string;
 	text: string;
-	action?: { label: string; onSelect: () => void };
+	action?: {
+		label: string;
+		onSelect: () => void;
+		/** What has focus once the line has gone with this, by its `data-agent-spot`. Left out, it is the message box. */
+		leadsTo?: string;
+	};
 };
 
 function Lines({ id, lines }: { id: string; lines?: readonly ComposerLine[] }) {
 	/** The button that the person is on, and the composer it is in. */
 	const on = useRef<{ button: Element; within: Element | null }>(null);
+	/** Where the button that was pressed last leads to. */
+	const leads = useRef<string>(undefined);
 	const goes = ({ target }: { target: EventTarget }) => {
 		const button = (target as Element).closest("button");
 		on.current = button && {
@@ -325,9 +332,14 @@ function Lines({ id, lines }: { id: string; lines?: readonly ComposerLine[] }) {
 		if (!on.current || on.current.button.isConnected) return;
 		const { within } = on.current;
 		on.current = null;
-		// It went with what it was about. Whoever pressed it writes next, or reads on from there.
-		if (document.activeElement === document.body)
-			within?.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
+		// It went with what it was about. Whoever pressed it writes next, or goes on with what it leads to.
+		if (document.activeElement !== document.body) return;
+		const to =
+			leads.current &&
+			document.querySelector<HTMLElement>(
+				`[data-agent-spot~="${leads.current}"]`,
+			);
+		(to || within?.querySelector<HTMLElement>("[data-initial-focus]"))?.focus();
 	});
 	if (!lines?.length) return null;
 	return (
@@ -348,7 +360,10 @@ function Lines({ id, lines }: { id: string; lines?: readonly ComposerLine[] }) {
 					{action && (
 						<button
 							type="button"
-							onClick={action.onSelect}
+							onClick={() => {
+								leads.current = action.leadsTo;
+								action.onSelect();
+							}}
 							className={growingButton({ size: "sm" })}
 						>
 							{action.label}

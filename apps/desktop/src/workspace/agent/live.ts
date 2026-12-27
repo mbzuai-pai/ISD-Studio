@@ -92,6 +92,8 @@ export class LiveSession {
 	/** The service has answered or told something since this stream was opened: only then does silence mean that nothing happens. */
 	#reached = false;
 	#askAgain?: ReturnType<typeof setTimeout>;
+	/** The last choice of each: what is told late of an earlier one does not count. */
+	readonly #last: { [name in keyof ConfigureSession]?: object } = {};
 	/** The approvals are being asked for; `again` where they can have changed meanwhile. */
 	#asking?: { again: boolean };
 
@@ -130,17 +132,22 @@ export class LiveSession {
 
 	/** Chosen for the next turn. While none runs the service tells of it only when that has begun, and it is known here before. */
 	choose = async (what: ConfigureSession) => {
+		const all = Object.entries(what).filter(([, value]) => value != null);
+		const names = Object.keys(Object.fromEntries(all)) as (keyof typeof what)[];
+		const it = {};
+		for (const name of names) this.#last[name] = it;
+		const counting = () =>
+			Object.fromEntries(
+				all.filter(([name]) => this.#last[name as keyof typeof what] === it),
+			);
 		await this.#routes.configureSession(this.id, what);
-		const chosen = Object.fromEntries(
-			Object.entries(what).filter(([, value]) => value != null),
-		);
 		// A turn that runs here can have ended there, and then nothing tells of it either.
-		const isTold = (now: Followed) => getsNext(now, chosen);
+		const isTold = (now: Followed) => getsNext(now, counting());
 		if (isRunning(this.#now.session) && (await this.until(isTold, TOLD_WITHIN)))
 			return;
 		const { session } = this.#now;
 		this.#set({
-			session: { ...session, chosen: { ...session.chosen, ...chosen } },
+			session: { ...session, chosen: { ...session.chosen, ...counting() } },
 		});
 	};
 

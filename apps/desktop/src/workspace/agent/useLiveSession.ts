@@ -156,12 +156,17 @@ export function useLiveSession({
 	const requests = useSame(
 		useMemo(() => waitingOf(session, place), [session, place]),
 	);
-	/** The request that the person has turned to. One that is over leaves the place to the first. */
+	/**
+	 * The request that the person sees, or has turned to. One that is over leaves the place to the first, and one that comes takes it
+	 * from none: an answer that did not arrive brings back a request that was before this one.
+	 */
 	const [turnedTo, setTurnedTo] = useState<string>();
 	const at = Math.max(
 		0,
 		requests.findIndex(({ id }) => id === turnedTo),
 	);
+	const sees = requests[at]?.id;
+	if (sees !== turnedTo) setTurnedTo(sees);
 	const lookedAt = useRef<string>(undefined);
 	useEffect(() => {
 		lookedAt.current = requests[at]?.id;
@@ -378,15 +383,31 @@ export function useLiveSession({
 		goes({ ...message, answers: question.id });
 		void answer(question, "stop");
 	};
+	/** What was said of a message whose answer may have ended the turn: once it has, this is not so any more. */
+	const inDoubt = useRef<{ turn: string; said: SaidOfWords }>(undefined);
 	/** This answer was to stop the turn, and did not count: the request waits on, or something else came of it. */
-	const endsNothing = (request: string) => {
+	const endsNothing = (request: string, unsure = false) => {
 		setStopAt((was) => (was?.by === request ? undefined : was));
 		const message = out.current;
 		if (message?.answers !== request) return;
 		goes(null);
-		const line = "Not sent: your answer did not end the turn";
-		back(message.words, { line });
-		say(line);
+		const said = {
+			line: unsure
+				? "Not sent: Studio does not know whether your answer ended the turn"
+				: "Not sent: your answer did not end the turn",
+		};
+		if (unsure && message.after)
+			inDoubt.current = { turn: message.after, said };
+		back(message.words, said);
+		say(said.line);
+	};
+	const endsAfterAll = (now: Followed) => {
+		const { turn, said } = inDoubt.current ?? {};
+		if (!said || !now.turns.some(({ id, end }) => id === turn && end)) return;
+		inDoubt.current = undefined;
+		const line = "Not sent yet. The turn has ended: you can send it now";
+		if (writing.parts.some((part) => part.said === said)) say(line);
+		setWriting((before) => learned(before, said, { line }));
 	};
 	// A turn that the answer ended: now it can go.
 	const waitsFor = going?.after;
@@ -535,7 +556,8 @@ export function useLiveSession({
 			const { session: now } = live.get();
 			const isOver = !isWaiting(now) && (failure.unsure || !isSending(now));
 			const counted = isOver && answeredIn(now, request.id)?.option === option;
-			if (what === "stop" && !counted) endsNothing(request.id);
+			if (what === "stop" && !counted)
+				endsNothing(request.id, failure.unsure && !isOver);
 			if (isOver) settle(request.id, now);
 			else {
 				if (failure.unsure) live.check();
@@ -604,6 +626,7 @@ export function useLiveSession({
 
 	// ---- What happens, as it is told ----
 	const changes = useEffectEvent((was: Followed | undefined, now: Followed) => {
+		endsAfterAll(now);
 		// A message that has gone has its own place now.
 		if (going && !going.after && toldOf(now, going.id)) goes(null);
 		for (const one of now.returned.slice(was?.returned.length ?? 0))
@@ -679,8 +702,12 @@ export function useLiveSession({
 			(one.turn !== (now.turns.at(-1)?.id ?? null) || sentAfter(now, one))
 		)
 			return;
-		// Its words are there already: the answer to sending it was here before this event.
-		if (idsOf(one).every((id) => gaveBack.current.has(id))) return;
+		// Its words are there already: the answer to sending it was here before this event. The person can have taken them out since.
+		const isThere = (id: string) => {
+			const said = gaveBack.current.get(id)?.said;
+			return said && writing.parts.some((part) => part.said === said);
+		};
+		if (idsOf(one).every(isThere)) return;
 		const parts = partsOf(one, known.current);
 		if (out.current && idsOf(one).includes(out.current.id)) goes(null);
 		for (const id of idsOf(one)) known.current.delete(id);
@@ -781,6 +808,7 @@ export function useLiveSession({
 								? undefined
 								: {
 										label: "Show",
+										leadsTo: "request",
 										onSelect: () => {
 											setTurnedTo(trouble.at);
 											setTrouble(undefined);

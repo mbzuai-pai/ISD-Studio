@@ -104,6 +104,127 @@ test.describe("an answer that the runtime does not take, where that is told late
 	});
 });
 
+test("a message whose answer did end the turn says so, once that is known", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Ask which colour");
+	await expect(card(page)).toContainText("Which colour?");
+	await page.waitForTimeout(1100);
+	await does(page, (service) => {
+		service.tells(false);
+		for (let i = 0; i < 3; i++)
+			service.breaks("replyToRequest", undefined, true);
+	});
+	await say(page, "Blue");
+	await expect(composer(page)).toContainText(
+		"Not sent: Studio does not know whether your answer ended the turn",
+		{ timeout: 6000 },
+	);
+	const heard = await hears(page);
+	await does(page, (service) => service.tells(true));
+	const line = "Not sent yet. The turn has ended: you can send it now";
+	await expect(composer(page)).toContainText(line);
+	await expect(composer(page)).not.toContainText("does not know");
+	expect((await heard()).filter((words) => words === line)).toHaveLength(1);
+	await expect(field(page)).toHaveText("Blue");
+	await field(page).press("Enter");
+	await expect(turns(page).last()).toContainText("You wrote: Blue");
+});
+
+test.describe("an answer that fails", () => {
+	test("takes the card from nobody who works on the next request", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Both touch a and touch b");
+		await expect(card(page)).toContainText("touch a");
+		await does(page, (service) => service.takesNoAnswer(2500));
+		await answer(page, "Allow once");
+		await expect(card(page)).toContainText("touch b");
+		await answer(page, "Deny…");
+		const why = page.getByRole("textbox", { name: /reason|why/i });
+		await why.pressSequentially("Keep");
+		await expect(composer(page)).toContainText("The runtime did not take it.");
+		await page.keyboard.type(" it");
+		await expect(why).toHaveValue("Keep it");
+		await expect(card(page)).toContainText("touch b");
+		// By the keyboard Show leads to the card, and a second Enter presses nothing there.
+		await composer(page).getByRole("button", { name: "Show" }).focus();
+		await page.keyboard.press("Enter");
+		await expect(card(page)).toContainText("touch a");
+		expect(await focusIn(page)).toBe("request-card");
+	});
+
+	test("leads whoever goes by the keyboard back to its card", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Run touch one.txt");
+		const once = card(page).getByRole("button", { name: "Allow once" });
+		await expect(once).not.toHaveAttribute("aria-disabled");
+		await does(page, (service) => service.takesNoAnswer(600));
+		await once.focus();
+		await page.keyboard.press("Enter");
+		await expect(card(page)).toHaveCount(0);
+		await expect(card(page)).toContainText(REFUSED);
+		expect(await focusIn(page)).toBe("request-card");
+		await page.waitForTimeout(1500);
+		await expect(card(page)).toContainText(REFUSED);
+	});
+});
+
+test.describe("an Enter that is pressed twice, or held,", () => {
+	const twice = async (page: Page, pause: number) => {
+		await page.keyboard.press("Enter");
+		await page.waitForTimeout(pause);
+		await page.keyboard.press("Enter");
+		await page.waitForTimeout(200);
+	};
+	const DRAFT = "Half a thou";
+	const sent = async (page: Page) =>
+		(await asked(page)).filter(({ route }) => route === "sendMessage").length;
+
+	for (const pause of [120, 350, 500])
+		test(`${pause} ms after one on Try again sends no draft`, async ({
+			page,
+		}) => {
+			await open(page);
+			await say(page, "First");
+			await expect(turns(page)).toHaveCount(1);
+			await does(page, (service) => service.disconnect());
+			await field(page).fill(DRAFT);
+			const again = composer(page).getByRole("button", { name: "Try again" });
+			await again.focus();
+			await twice(page, pause);
+			await expect(again).toHaveCount(0);
+			await expect(field(page)).toBeFocused();
+			await expect(field(page)).toHaveText(DRAFT);
+			expect(await sent(page)).toBe(1);
+			// Later an Enter there is meant for the draft.
+			await page.waitForTimeout(700);
+			await page.keyboard.press("Enter");
+			await expect(field(page)).toHaveText("");
+		});
+
+	test("on what stops the turn for tighter limits sends no draft", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Work");
+		await field(page).fill(DRAFT);
+		await limits(page).click();
+		await page.getByRole("menuitemradio", { name: /^Read only/ }).click();
+		await composer(page)
+			.getByRole("button", { name: "Stop the turn and apply now" })
+			.focus();
+		await twice(page, 250);
+		await expect(turns(page)).toContainText("Stopped by you");
+		await expect(field(page)).toHaveText(DRAFT);
+		expect(await sent(page)).toBe(1);
+	});
+});
+
 test("an answer that fails while the person looks at another request leads back to its own", async ({
 	page,
 }) => {
@@ -328,6 +449,30 @@ test.describe("a held message", () => {
 		await expect(field(page)).toHaveText("First after");
 	});
 
+	test("whose words were back in the box and are gone from it comes back when the turn ends", async ({
+		page,
+	}) => {
+		await open(page, "none");
+		await say(page, "Work");
+		await expect(turns(page)).toHaveCount(1);
+		await does(page, (service) => {
+			service.tells(false);
+			for (let i = 0; i < 3; i++)
+				service.breaks("sendMessage", undefined, true);
+		});
+		await say(page, "First after");
+		await expect(field(page)).toHaveText("First after", { timeout: 6000 });
+		await field(page).fill("Something else");
+		const heard = await hears(page);
+		await does(page, (service) => service.tells(true));
+		await expect(held(page)).toContainText("First after");
+		await panel(page).getByRole("button", { name: "Stop" }).click();
+		await expect(held(page)).toHaveCount(0);
+		await expect(field(page)).toHaveText(/First after\s*Something else/);
+		await expect(composer(page)).toContainText("Not sent");
+		expect((await heard()).join()).toContain("Not sent");
+	});
+
 	test("is not said to be with the agent, and its words stand in one place", async ({
 		page,
 	}) => {
@@ -428,9 +573,12 @@ test("a connection that was lost comes back by itself, and until then nothing go
 	await expect(turns(page)).toContainText("Stopped by you", { timeout: 9000 });
 	await expect(turns(page)).toContainText("1 command may still be running");
 	await expect(composer(page)).not.toContainText("out of date");
-	const all = await heard();
-	expect(all.filter((words) => words.includes("out of date"))).toHaveLength(1);
-	expect(all).toContain("Stopped by you. 1 command may still be running");
+	await expect
+		.poll(heard)
+		.toContain("Stopped by you. 1 command may still be running");
+	expect(
+		(await heard()).filter((words) => words.includes("out of date")),
+	).toHaveLength(1);
 });
 
 test.describe("a stop", () => {

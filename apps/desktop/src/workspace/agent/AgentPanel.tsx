@@ -245,17 +245,15 @@ function useGoOn(
 	const gave = useRef<Element | null>(null);
 	/** Whether the last thing the person did here was with a key. `:focus-visible` does not tell: what was pressed has gone. */
 	const byKey = useRef(false);
-	/** When a key on something else put focus in the message box, until the person does something there. */
+	/** When an Enter on something else put focus in the message box, until the person does something there. */
 	const gaveField = useRef<number>(undefined);
+	/** The request whose card the person left by answering it: where the answer did not arrive, it is there again. */
+	const left = useRef<string>(undefined);
 	/** Whether the last turn is stopped, or being stopped; and whether it was when the person did something here last. */
 	const stopped = useRef(false);
 	const before = useRef(false);
 	/** To the message box, from a button that leads there. */
-	const write = useCallback(() => {
-		field.current?.focus();
-		// After a click there is no Enter that could be pressed twice.
-		if (byKey.current) gaveField.current = performance.now();
-	}, [field]);
+	const write = useCallback(() => field.current?.focus(), [field]);
 	useEffect(() => {
 		const on = panel.current;
 		const press = () => {
@@ -263,11 +261,20 @@ function useGoOn(
 			gave.current = null;
 			byKey.current = false;
 		};
+		/** The last thing that the person did anywhere was an Enter: whatever it was on can lead to the message box. */
+		let entered = false;
+		const presses = (event: Event) => {
+			entered = event instanceof KeyboardEvent && event.key === "Enter";
+		};
 		// Not every engine gives focus to a button that is pressed with the pointer.
-		const went = ({ target }: Event) => {
+		const went = ({ target, type }: Event) => {
 			inCard.current =
 				(target as Element | null)?.closest("[data-slot=request-card]") != null;
+			if (type === "focusin" && target === field.current && entered)
+				gaveField.current = performance.now();
 		};
+		document.addEventListener("keydown", presses, true);
+		document.addEventListener("pointerdown", presses, true);
 		document.addEventListener("focusin", went, true);
 		document.addEventListener("pointerdown", went, true);
 		const key = (event: KeyboardEvent) => {
@@ -292,6 +299,8 @@ function useGoOn(
 		};
 		on?.addEventListener("input", written, true);
 		return () => {
+			document.removeEventListener("keydown", presses, true);
+			document.removeEventListener("pointerdown", presses, true);
 			document.removeEventListener("focusin", went, true);
 			document.removeEventListener("pointerdown", went, true);
 			on?.removeEventListener("input", written, true);
@@ -313,9 +322,9 @@ function useGoOn(
 		const at = document.activeElement;
 		const log = panel.current?.querySelector("[role=log]");
 		stopped.current = last !== undefined && isStoppedBy(last);
-		const isOver =
-			had.current !== undefined &&
-			!requests.some(({ id }) => id === had.current);
+		const was = had.current;
+		const isOver = was !== undefined && !requests.some(({ id }) => id === was);
+		const isBack = request !== undefined && request === left.current;
 		had.current = request;
 		// Whoever was in the card goes on with what became of it. Its end can be told long after the press: somebody who has gone to
 		// write or to look at something meanwhile is left there.
@@ -325,6 +334,8 @@ function useGoOn(
 			at.closest("[data-slot=request-card]") !== null;
 		const goesOn = isOver && inCard.current && isFree;
 		if (isOver) inCard.current = false;
+		if (goesOn) left.current = was;
+		else if (isBack) left.current = undefined;
 		if (goesOn) {
 			// Whoever stops a turn has something to say next, and a reason that they wrote stands there already. One that had been
 			// stopped before was not stopped by this answer.
@@ -340,6 +351,8 @@ function useGoOn(
 		} else if (
 			// The person has stayed on the record: they go on with what comes.
 			(at === gave.current && at?.matches("[data-slot=answer-record]")) ||
+			// Their answer did not arrive, and its request is there again.
+			(isBack && isFree) ||
 			// Or the request leaves the turns no room, and what they were at is not to be seen.
 			(requests.length > 0 && log?.contains(at) && !log.checkVisibility())
 		)

@@ -280,6 +280,39 @@ test("what is chosen between two turns is known before the service tells of it",
 	expect(live.get().session.chosen).toEqual({ preset: "ask" });
 });
 
+test("the last choice counts, however late the word of an earlier one comes", async () => {
+	const { service, live } = opened();
+	await until(() => live.get().link, "following");
+	await send(service, "Work");
+	await until(() => live.get().session.turns.length, 1);
+	// The events of both come together, so that nothing ever says that the first one held.
+	service.tells(false);
+	const first = live.choose({ preset: "read-only", model: "large" });
+	const last = live.choose({ preset: "project" });
+	await new Promise((go) => setTimeout(go, 50));
+	service.tells(true);
+	await Promise.all([first, last]);
+	expect(live.get().session.chosen).toEqual({
+		preset: "project",
+		model: "large",
+	});
+	service.finish();
+	await until(() => live.get().session.turns[0].end !== undefined, true);
+	// While no turn runs there are no events, and an answer can come after a later one.
+	const { configureSession } = service.routes;
+	Object.assign(service.routes, {
+		configureSession: async (id: string, what: { preset?: "ask" }) => {
+			await configureSession(id, what);
+			if (what.preset === "ask") await new Promise((go) => setTimeout(go, 100));
+		},
+	});
+	await Promise.all([
+		live.choose({ preset: "ask" }),
+		live.choose({ preset: "read-only" }),
+	]);
+	expect(live.get().session.chosen.preset).toBe("read-only");
+});
+
 test.describe("a service that is not there", () => {
 	test("is asked for until it is, and that is said once it has been away for a moment", async () => {
 		const service = new ServiceStandIn();
