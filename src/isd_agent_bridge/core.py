@@ -1210,13 +1210,9 @@ class Core:
         async with s.sending:
             turn = await self._pinned(turn)
             takes = (await s.adapter.capabilities()).mid_turn_input
-            if s.held is not None:
-                s.hold(_joined(s.held, turn))
-                return None
-            if s.turns and (after_turn or takes == "none"):
-                s.hold(turn)
-                if s.presses - before:  # a Stop came: what waits for the turn goes back
-                    s.withdraw("turn-interrupted")
+            if s.held is not None or (s.turns and (after_turn or takes == "none")):
+                self._live(session_id)  # nothing is held by a session that is closing
+                s.hold(turn if s.held is None else _joined(s.held, turn))
                 return None
             prepared = await self._render(turn)
             return await self._give(s, turn, prepared, before)

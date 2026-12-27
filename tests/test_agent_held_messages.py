@@ -25,9 +25,10 @@ from isd_agent_bridge import (
     PreparedTurn,
     ReferenceAttachment,
     SessionInfo,
+    UnknownSessionError,
     UserTurn,
 )
-from isd_agent_bridge.core import Core
+from isd_agent_bridge.core import Core, plain_turn
 from isd_agent_bridge.errors import ApprovalRefusedError, MessageNotHeldError
 from isd_agent_bridge.fake import (
     Ask,
@@ -66,6 +67,11 @@ async def finish(core: Core, info: SessionInfo, stream: Listening) -> None:
     request = of(stream.seen, "approval.requested")[-1].data
     reply = ApprovalReply(approval_id=request["approval_id"], option="allow-once")
     await core.reply(info.session_id, reply, actor=PERSON)
+
+
+async def bare(turn: UserTurn) -> PreparedTurn:
+    """A rendering that takes attachments, and places none."""
+    return await plain_turn(turn.model_copy(update={"attachments": []}))
 
 
 def texts(fake: FakeAdapter) -> list[str]:
@@ -134,7 +140,9 @@ def test_after_any_other_ending_it_comes_back_whole(
 
         steps = {"failed": Fail("it broke"), "stop-that-completes": Say("done")}
         then = steps.get(ending, Hang())
-        core, fake, info, stream, turn_id = await busy(tmp_path, then, pin=pin)
+        core, fake, info, stream, turn_id = await busy(
+            tmp_path, then, pin=pin, render=bare
+        )
         ref = ReferenceAttachment(ref=ResourceRef(uri=f"isd://{PROJECT}/sequence/s1"))
         held = UserTurn(message_id="m2", text="then this", attachments=[ref])
         assert await core.send(info.session_id, held) is None
@@ -277,3 +285,51 @@ async def test_a_held_message_that_cannot_be_sent_comes_back(
     assert (back.data["message_id"], back.data["text"]) == ("m2", "then this")
     assert len(of(stream.seen, "input.sent")) == 1
     await core.close(info.session_id)
+
+
+@pytest.mark.parametrize("by", ["stop", "close"])
+def test_what_comes_while_a_message_is_written_decides_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by: str
+) -> None:
+    async def run() -> None:
+        reached, release = asyncio.Event(), asyncio.Event()
+
+        async def pin(ref: ResourceRef) -> ResourceRef:
+            reached.set()
+            await release.wait()
+            return ref
+
+        core, fake, info, stream, turn_id = await busy(tmp_path, pin=pin, render=bare)
+        ref = ReferenceAttachment(ref=ResourceRef(uri=f"isd://{PROJECT}/sequence/s1"))
+        held = UserTurn(message_id="m2", text="then this", attachments=[ref])
+        sending = asyncio.create_task(core.send(info.session_id, held))
+        await reached.wait()
+        if by == "stop":
+
+            async def not_yet(session_id: str) -> None:
+                pass
+
+            monkeypatch.setattr(fake, "interrupt", not_yet)
+            await core.interrupt(info.session_id)
+            release.set()
+            assert await sending is None
+            emit(
+                core,
+                fake,
+                info,
+                "turn.ended",
+                turn_id=turn_id,
+                data={"status": "completed", "error": None},
+            )
+            back = await stream.until("input.withdrawn")
+            assert back.data["reason"] == "turn-interrupted"
+            await core.close(info.session_id)
+        else:
+            await core.close(info.session_id)
+            release.set()
+            with pytest.raises(UnknownSessionError):
+                await sending
+            assert not of(stream.seen, "input.held")
+        assert texts(fake) == ["go"]
+
+    asyncio.run(run())
