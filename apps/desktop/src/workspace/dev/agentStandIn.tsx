@@ -421,7 +421,7 @@ const signsOf = (request: Pick<Request, "command" | "own" | "where">) =>
 		{ shown: request.where ?? "" },
 	]);
 /** Nothing can be allowed for the session that nobody can read: two commands that differ only there would look the same. */
-const hides = (request: Request) =>
+const hides = (request: Pick<Request, "command" | "own" | "where">) =>
 	mayHideAPart(`${request.command}\n${request.where ?? ""}`) &&
 	signsOf(request) !== "agent";
 
@@ -1140,12 +1140,16 @@ export function useAgentStandIn({
 		});
 	};
 	/** Who asks for what, with the first line of the command; and the way there, unless the person is there already. */
-	const asked = ({ command, change }: Ask, isThere = false) => {
+	const asked = (what: Ask, isThere = false) => {
+		const { command, change } = what;
+		const part = hides(what)
+			? ` A part of it ${signsOf(what) === "studio" ? "is" : "may be"} hidden.`
+			: "";
 		const open = document
 			.querySelector('[data-region="agent"]')
 			?.checkVisibility();
 		say(
-			`${change ? `${titleOf({ change }, name)}.` : `${name} asks to run ${sentence(firstLine(command))}`}${isThere ? "" : open ? ` Press ${spokenShortcut(REQUEST_KEY)} to go to it.` : " It waits in the agent panel."}`,
+			`${change ? `${titleOf({ change }, name)}.` : `${name} asks to run ${sentence(firstLine(command))}`}${part}${isThere ? "" : open ? ` Press ${spokenShortcut(REQUEST_KEY)} to go to it.` : " It waits in the agent panel."}`,
 		);
 	};
 	/** The request comes up, unless the person is at one already. */
@@ -1379,6 +1383,12 @@ export function useAgentStandIn({
 			comesBack
 				? "Stopping. Your reason comes back to the message box."
 				: "Stopping",
+		);
+		// Seen in the live line from then on, and heard once.
+		later(3000, () =>
+			say(
+				"Still stopping. After 10 seconds Studio shuts the agent down. You need not do anything.",
+			),
 		);
 		later(10_000, () => forced.current());
 	};
@@ -1904,7 +1914,12 @@ function Live({ turn, inTurn }: { turn: Turn; inTurn?: boolean }) {
 				state="stopping"
 				// Most stops are over before anyone could read a time.
 				time={passed < 3000 ? undefined : clockOf(passed)}
-				note="If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything."
+				note={
+					inTurn === false
+						? // One line, and no more room than that.
+							"At 0:10 Studio shuts the agent down."
+						: "If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything."
+				}
 				inTurn={inTurn}
 			/>
 		);
@@ -2539,7 +2554,10 @@ export function StripStandIn({ session }: { session: AgentStandInSession }) {
 		if (!here) setRan(undefined);
 		else if (busy) setRan(last?.n);
 	}, [here, busy, last?.n]);
-	const ended = last && !busy && last.n === ran ? last.ended : undefined;
+	const ended =
+		last && !busy && last.n === ran && last.ended
+			? `${last.ended}${last.because === SHUT_DOWN ? " · Studio shut the agent down" : ""}`
+			: undefined;
 	useStopKey(session);
 	return (
 		<div>

@@ -1553,6 +1553,49 @@ test.describe("what the card shows stands whole", () => {
 		await expect(line).toHaveCount(0);
 	});
 
+	test("whoever goes to the answers by Tab hears what they may not see before what the answer does", async ({
+		page,
+	}) => {
+		const once = "it can change any file and use the network.";
+		for (const [requests, first, last] of [
+			["key", /^Where it says <secret>, Studio hides/, "as a part is hidden"],
+			[
+				"maybe-key",
+				/^Where it says <secret>, Studio may be/,
+				"as a part may be hidden",
+			],
+			["own-sign", /^<secret> is the agent's own text/, once],
+			["hiding", /^Contains 4 hidden characters/, once],
+		] as const) {
+			await openShell(page, { ...WIDE, requests });
+			const allow = answer(page, "Allow once");
+			await expect(allow).toHaveAccessibleDescription(first);
+			await expect(allow).toHaveAccessibleDescription(new RegExp(once));
+			await expect(allow).toHaveAccessibleDescription(new RegExp(`${last}$`));
+			if (last === once)
+				await expect(
+					answer(page, "Allow for this session"),
+				).toHaveAccessibleDescription(first);
+			// A denial needs none of that.
+			await expect(
+				answer(page, "Deny and stop"),
+			).not.toHaveAccessibleDescription(first);
+		}
+	});
+
+	test("a request that comes is announced with whether a part of it is hidden", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "key" });
+		await live(page);
+		await answer(page, "Deny…").click();
+		await card(page).getByRole("button", { name: "Deny", exact: true }).click();
+		await expect(page.locator("[data-slot=announcer]")).toContainText(
+			/asks to run curl .* A part of it is hidden\./,
+			{ timeout: 10_000 },
+		);
+	});
+
 	test("where it is not known whose the sign is, Studio says that it may hide a part", async ({
 		page,
 	}) => {

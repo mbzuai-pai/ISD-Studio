@@ -405,7 +405,7 @@ function Strips() {
 							<LiveLine
 								state="stopping"
 								time="0:04"
-								note="If it has not stopped by 0:10, Studio shuts the agent down. You need not do anything."
+								note="At 0:10 Studio shuts the agent down."
 								inTurn={false}
 							/>
 						}

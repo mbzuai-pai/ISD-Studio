@@ -395,6 +395,21 @@ function Card({
 		[asked, ...facts.map(({ value, full }) => full ?? value)].join("\n"),
 	);
 
+	/**
+	 * What is heard with an answer. Whoever goes from the heading to the answers by Tab passes by all that is only text: what
+	 * allows the request says first what they may not see of it, and Allow once also why it is the only one.
+	 */
+	const describedBy = (what: RequestAnswer) =>
+		[
+			...(what === "once" || what === "session"
+				? [hasSigns && `${id}-parts`, hidden > 0 && `${id}-characters`]
+				: []),
+			does(what) && `${id}-${what}`,
+			what === "once" && without.session && `${id}-no-session`,
+		]
+			.filter(Boolean)
+			.join(" ") || undefined;
+
 	const further = below && (
 		<button
 			type="button"
@@ -529,6 +544,7 @@ function Card({
 					)}
 					{hasSigns && (
 						<Warning
+							id={`${id}-parts`}
 							slot="hidden-parts"
 							part={signsBy === "agent" ? "About <secret>" : "Hidden parts"}
 							harmless={signsBy === "agent"}
@@ -537,7 +553,11 @@ function Card({
 						</Warning>
 					)}
 					{hidden > 0 && (
-						<Warning slot="hidden-characters" part="Hidden characters">
+						<Warning
+							id={`${id}-characters`}
+							slot="hidden-characters"
+							part="Hidden characters"
+						>
 							{hidden === 1
 								? "Contains 1 hidden character, shown in a frame. It can make a command look like another one."
 								: `Contains ${hidden} hidden characters, shown in frames. They can make a command look like another one.`}
@@ -655,6 +675,7 @@ function Card({
 								return (
 									<p
 										key={what}
+										id={`${id}-no-${what}`}
 										className="flex items-center px-1 text-xs text-quiet"
 									>
 										{without[what]}
@@ -666,7 +687,7 @@ function Card({
 									ref={what === "deny" ? denyButton : undefined}
 									type="button"
 									data-answer={what}
-									aria-describedby={does(what) ? `${id}-${what}` : undefined}
+									aria-describedby={describedBy(what)}
 									onClick={pressed(() => answer(what))}
 									// Not "enter": React does not tell that of an answer that comes under a pointer that rests.
 									onPointerOver={() => goes("pointer", what)}
@@ -904,11 +925,14 @@ function refusedWords(refused: Refused, name: string) {
 
 /** Studio's own words, right under what they are about. */
 function Warning({
+	id,
 	slot,
 	part,
 	harmless = false,
 	children,
 }: {
+	/** What allows it is described by it. */
+	id: string;
 	slot: string;
 	part: string;
 	/** It says that there is nothing to look out for. */
@@ -918,6 +942,7 @@ function Warning({
 	const Sign = harmless ? Info : TriangleAlert;
 	return (
 		<p
+			id={id}
 			data-slot={slot}
 			data-part={part}
 			className="mx-4 mt-2 flex shrink-0 gap-1.5 text-sm"

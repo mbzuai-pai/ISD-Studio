@@ -1619,6 +1619,21 @@ test.describe("a Stop that takes long", () => {
 		);
 	});
 
+	test("a stop that goes on is heard of once more, and not every second", async ({
+		page,
+	}) => {
+		await page.clock.install();
+		await openShell(page, { ...WIDE, agent: "working", stop: "slow" });
+		await button(page, "Stop").click();
+		const heard = page.locator("[data-slot=announcer]");
+		await page.clock.runFor(2500);
+		await expect(heard).not.toContainText("Still stopping");
+		await page.clock.runFor(700);
+		await expect(heard).toContainText(
+			"Still stopping. After 10 seconds Studio shuts the agent down. You need not do anything.",
+		);
+	});
+
 	test("of an agent that stops by itself nothing is said of force", async ({
 		page,
 	}) => {
@@ -1656,8 +1671,25 @@ test.describe("a Stop that takes long", () => {
 		await strip.locator("[data-slot=stop]").click();
 		await page.clock.runFor(4500);
 		const line = strip.locator("[data-slot=live-line]");
-		await expect(line).toContainText("Studio shuts the agent down");
+		await expect(line).toHaveText(
+			/^Stopping… 0:04 At 0:10 Studio shuts the agent down\.$/,
+		);
 		expect((await line.boundingBox())?.height).toBeLessThan(24);
+		/** Nothing of it is cut. */
+		const whole = (at: Locator) =>
+			at.evaluate((el) =>
+				[el, ...el.querySelectorAll("*")].every(
+					(one) => one.scrollWidth <= one.clientWidth + 1 || !one.clientWidth,
+				),
+			);
+		expect(await whole(line)).toBe(true);
+		// The panel with the summary is out of sight here: the strip says by itself that it took force.
+		await page.clock.runFor(6500);
+		const ended = page.locator("[data-slot=ended]:visible");
+		await expect(ended).toHaveText(
+			/^Stopped by you · \d+:\d+ · Studio shut the agent down$/,
+		);
+		expect(await whole(ended)).toBe(true);
 	});
 
 	test("a message that is put back while the turn stops is a draft", async ({
