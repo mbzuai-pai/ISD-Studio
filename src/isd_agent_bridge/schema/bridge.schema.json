@@ -3782,6 +3782,17 @@
         "error_info": {
           "default": null
         },
+        "forced_shutdown": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "status": {
           "enum": [
             "completed",

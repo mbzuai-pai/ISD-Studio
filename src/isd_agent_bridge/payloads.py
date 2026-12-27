@@ -96,6 +96,10 @@ class TurnEndedData(BridgeModel):
     error_info: Any = None  # the runtime's own code for it, where it has one
     # the core's: the person pressed Stop on this turn, whatever the status says
     stopped_by: Literal["person"] | None = None
+    # Studio had to end the runtime to end the turn: it did not react in time, or did not
+    # exit when it was asked to and was killed. Closing it to end a running command is
+    # neither. None, or left out: not known.
+    forced_shutdown: bool | None = None
 
 
 class InputSentData(BridgeModel):
