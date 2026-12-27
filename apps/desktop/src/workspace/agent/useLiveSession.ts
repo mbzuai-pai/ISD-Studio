@@ -522,8 +522,6 @@ export function useLiveSession({
 		what: RequestAnswer,
 		why?: string,
 	) => {
-		// The first answer counts, and it is on its way.
-		if (answering.current.has(request.id)) return;
 		isOnItsWay(request.id, true);
 		underWay.current.add(request.id);
 		setNotArrived(({ [request.id]: _, ...others }) => others);
@@ -690,7 +688,6 @@ export function useLiveSession({
 			return idsOf(one)
 				.map((id) => wanted.current.get(id))
 				.find((then) => then)?.(one.text);
-		for (const id of idsOf(one)) wanted.current.delete(id);
 		if (one.record) return;
 		// Read again later, it is only of use while nothing has come after it.
 		if (

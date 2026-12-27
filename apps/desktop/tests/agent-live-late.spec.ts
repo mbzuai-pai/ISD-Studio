@@ -202,6 +202,8 @@ test.describe("an answer that fails", () => {
 		const all = (await heard()).join();
 		expect(all).toContain("did not reach the agent");
 		expect(all).not.toContain("asks to run");
+		// They are at its card, and need not be told which answer it was.
+		expect(all).not.toContain("gave before");
 	});
 });
 
@@ -294,6 +296,12 @@ test("an answer that fails while the person looks at another request leads back 
 	await expect(line).toBeVisible();
 	expect((await heard()).join()).toContain("The runtime is busy.");
 	await expect(card(page)).toContainText("touch b");
+	// Its own card says it, and is not spoken of there as another one.
+	await card(page).getByRole("button", { name: "Previous request" }).click();
+	await expect(card(page)).toContainText("The runtime is busy.");
+	await expect(line).toHaveCount(0);
+	await card(page).getByRole("button", { name: "Next request" }).click();
+	await expect(line).toBeVisible();
 	await composer(page).getByRole("button", { name: "Show" }).click();
 	await expect(card(page)).toContainText("touch a");
 	await expect(card(page)).toContainText("The runtime is busy.");
@@ -324,6 +332,33 @@ test("a failed answer makes room for what an answer does, once the person goes t
 	await expect(words).toContainText("exactly this command");
 	await page.mouse.move(0, 0);
 	await expect(words).toContainText("The runtime is busy.");
+});
+
+test.describe("the first answer counts", () => {
+	const slow = (page: Page) =>
+		does(page, (service) => {
+			service.delay = 2500;
+		});
+	const answers = async (page: Page) =>
+		(await asked(page)).filter(({ route }) => route === "replyToRequest");
+
+	test("and none is begun while it is on its way", async ({ page }) => {
+		await open(page);
+		await say(page, "Run touch one.txt");
+		await slow(page);
+		await answer(page, "Allow once");
+		// As long as the answers of any request wait for whoever sees it for the first time.
+		await page.waitForTimeout(1200);
+		await card(page)
+			.getByRole("button", { name: "Deny…" })
+			.click({ force: true });
+		await page.waitForTimeout(200);
+		// Now, and not only once the card has gone.
+		expect(await card(page).getByRole("textbox").count()).toBe(0);
+		await expect(card(page)).toContainText("Your answer is on its way.");
+		await expect(turns(page)).toContainText("Done.");
+		expect(await answers(page)).toHaveLength(1);
+	});
 });
 
 test.describe("focus after an answer", () => {
@@ -562,6 +597,32 @@ test.describe("a held message", () => {
 		await expect(field(page)).toHaveText(/First after\s*Something else/);
 		await expect(composer(page)).toContainText("Not sent");
 		expect((await heard()).join()).toContain("Not sent");
+	});
+
+	test("that has come back by the time that it is told of says why, and not that it may be there", async ({
+		page,
+	}) => {
+		await open(page, "none");
+		await say(page, "Work");
+		await expect(turns(page)).toHaveCount(1);
+		await does(page, (service) => {
+			service.tells(false);
+			for (let i = 0; i < 3; i++)
+				service.breaks("sendMessage", undefined, true);
+		});
+		await say(page, "First after");
+		await expect(composer(page)).toContainText("may have this message", {
+			timeout: 6000,
+		});
+		await does(page, (service) => {
+			service.end();
+			service.tells(true);
+		});
+		await expect(composer(page)).toContainText(
+			"Not sent: the session was closed",
+		);
+		await expect(composer(page)).not.toContainText("may have this message");
+		await expect(field(page)).toHaveText("First after");
 	});
 
 	test("is not said to be with the agent, and its words stand in one place", async ({
@@ -865,6 +926,10 @@ test("an approval that was revoked is gone, whatever else is lost", async ({
 	await expect(page.getByRole("button", { name: /^Revoke/ })).toHaveCount(0);
 	await page.waitForTimeout(1000);
 	await expect(composer(page)).not.toContainText("revoked");
+	// It does not stand there as one that ended by itself either.
+	await expect(page.locator("[data-slot=permission-list]")).not.toContainText(
+		"touch one.txt",
+	);
 });
 
 test("whoever does not look hears what happens, once", async ({ page }) => {

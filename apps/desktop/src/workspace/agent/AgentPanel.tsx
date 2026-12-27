@@ -249,15 +249,11 @@ function useGoOn(
 	const gaveField = useRef<number>(undefined);
 	/** The request whose card the person left by answering it: where the answer did not arrive, it is there again. */
 	const left = useRef<string>(undefined);
-	/** Whether the last turn is stopped, or being stopped; and whether it was when the person did something here last. */
-	const stopped = useRef(false);
-	const before = useRef(false);
 	/** To the message box, from a button that leads there. */
 	const write = useCallback(() => field.current?.focus(), [field]);
 	useEffect(() => {
 		const on = panel.current;
 		const press = () => {
-			before.current = stopped.current;
 			gave.current = null;
 			byKey.current = false;
 		};
@@ -278,7 +274,6 @@ function useGoOn(
 		document.addEventListener("focusin", went, true);
 		document.addEventListener("pointerdown", went, true);
 		const key = (event: KeyboardEvent) => {
-			before.current = stopped.current;
 			byKey.current = true;
 			const since = event.timeStamp - (gaveField.current ?? -LATE);
 			// An Enter for what stood there before, pressed twice or held: it does not send what waits to be written on.
@@ -321,7 +316,6 @@ function useGoOn(
 		};
 		const at = document.activeElement;
 		const log = panel.current?.querySelector("[role=log]");
-		stopped.current = last !== undefined && isStoppedBy(last);
 		const was = had.current;
 		const isOver = was !== undefined && !requests.some(({ id }) => id === was);
 		const isBack = request !== undefined && request === left.current;
@@ -333,12 +327,10 @@ function useGoOn(
 			at.contains(panel.current) ||
 			at.closest("[data-slot=request-card]") !== null;
 		const goesOn = isOver && inCard.current && isFree;
-		if (isOver) inCard.current = false;
 		if (goesOn) left.current = was;
 		if (goesOn) {
-			// Whoever stops a turn has something to say next, and a reason that they wrote stands there already. One that had been
-			// stopped before was not stopped by this answer.
-			if (stopped.current && !before.current) {
+			// Whoever stops a turn has something to say next, and a reason that they wrote stands there already.
+			if (last && isStoppedBy(last)) {
 				write();
 				// What became of the turn stands at its end.
 				if (byKey.current) toTheEnd();

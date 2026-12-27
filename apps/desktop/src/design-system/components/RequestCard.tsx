@@ -736,7 +736,7 @@ function Card({
 								}}
 								onEnter={() => {
 									// The key that opened the field, still down.
-									if (held() || going) return;
+									if (held()) return;
 									// A second press at once, with nothing written yet or with the denial on its way.
 									if ((given.current || !why.trim()) && !ready()) none("early");
 									else deny();
