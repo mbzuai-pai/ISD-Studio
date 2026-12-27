@@ -357,7 +357,7 @@ def _page(
     after: int | None,
     lineage: str | None,
     follows: _Follows | None,
-    reading: Reader | None,
+    reading: Reader | None = None,
 ) -> tuple[Changes, _Follows | None]:
     """``reading``: who reads where ``follows`` is None and so does not say."""
     reader = reading if follows is None else follows.reader
