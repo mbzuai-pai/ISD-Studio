@@ -334,10 +334,10 @@ test.describe("the record of a turn", () => {
 		// Focus stays with the record, the turn has a line, and it is told.
 		await expect(forSession.getByRole("button").first()).toBeFocused();
 		await expect(slot(page, "answer-record").last()).toHaveText(
-			/^You took back your approval of/,
+			/^You revoked your approval of/,
 		);
 		await expect(page.locator("[data-slot=announcer]")).toContainText(
-			"You took back your approval of pip install umap-learn==0.5.7.",
+			"You revoked your approval of pip install umap-learn==0.5.7.",
 		);
 	});
 
@@ -348,7 +348,7 @@ test.describe("the record of a turn", () => {
 		await settled(page);
 		const before = await groups(page).count();
 		await expect(slot(page, "live-line")).toHaveText(
-			"Waiting 0:40 for your decision",
+			"Waiting for your decision, 0:40 so far",
 		);
 		await allow(page);
 		await expect(groups(page)).toHaveCount(before + 1);
@@ -620,7 +620,7 @@ test.describe("the record of a request", () => {
 				...(how === "Deny…" ? ["Your reason"] : []),
 			]);
 			await expect(record(page).locator("dl")).toContainText(
-				"to run without the limits of “Work in this project”.",
+				"to run without this session's limits (“Work in this project”).",
 			);
 			await expect(record(page).locator("dl")).toContainText(
 				"/data/riboswitch-study",

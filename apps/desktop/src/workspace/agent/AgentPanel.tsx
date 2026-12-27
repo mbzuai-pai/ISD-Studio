@@ -39,13 +39,11 @@ import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
 import { useShell } from "../context";
 import { boundByEditor, focusKindOf, reachesStudio } from "../keys";
 import { MODAL } from "../Shell";
-import { cardOf, wordsOf } from "./card";
+import { approvedAs, cardOf, exceptionsOf, grantedIn, wordsOf } from "./card";
 import type { AgentSession, Part, Turn, Words } from "./session";
 import { summaryOf } from "./summary";
 import {
 	becauseOf,
-	COVERED,
-	COVERS,
 	clockOf,
 	FOR_ALL,
 	LIMITS,
@@ -179,9 +177,26 @@ const limitsMenu = (session: AgentSession): MenuEntry[] => [
 	{
 		type: "note",
 		id: "network",
-		label: session.inForce.network,
+		label: inForceIn(session).network,
 	},
 ];
+
+/** What every command of the turn that runs may do beyond the session's limits. */
+const grantedNow = (session: AgentSession) =>
+	session.busy && session.last ? grantedIn(session.last, session) : [];
+
+/** What the limits and all that is allowed beyond them say together, wherever it is told. */
+const inForceIn = (session: AgentSession) =>
+	limitsInForce(
+		session.limits,
+		exceptionsOf(
+			// Those with a mark end with the next turn. While none runs, that is the one that is spoken of.
+			session.approvals.filter(
+				({ ended, mark }) => !ended && (!mark || session.chosen.limits),
+			),
+			grantedNow(session),
+		),
+	);
 
 /** Whether some of it is to be seen where the turns stand. */
 function inSight(row: HTMLElement) {
@@ -194,6 +209,7 @@ function inSight(row: HTMLElement) {
 function useGoOn(
 	session: AgentSession,
 	panel: React.RefObject<HTMLElement | null>,
+	field: React.RefObject<HTMLElement | null>,
 ) {
 	const { goTo, requests, last, toTheEnd } = session;
 	/** The record that Studio gave focus to. Whoever presses something on it is reading it, and it is theirs. */
@@ -231,6 +247,8 @@ function useGoOn(
 		const log = panel.current?.querySelector("[role=log]");
 		if (goTo.current) {
 			goTo.current = false;
+			// What the person stopped the turn for is to write the answer.
+			if (toAnswer(last)) return field.current?.focus();
 			const to = go(requests.length > 0 ? "request" : "answer");
 			// Whoever goes by the keyboard has to see where they are. With the pointer, what they read further up keeps its place.
 			if (to && byKey.current && !inSight(to)) toTheEnd();
@@ -243,6 +261,19 @@ function useGoOn(
 			go(requests.length > 0 ? "request" : "answer");
 	}, [requests, last?.state]);
 }
+
+/** The person stopped this turn to write the answer to a question: no card can give one yet. */
+const toAnswer = (turn: Turn | undefined) => {
+	const last = turn?.parts.filter(({ kind }) => kind === "record").at(-1);
+	return (
+		last?.kind === "record" &&
+		last.became === "denied" &&
+		last.of.about?.kind === "question" &&
+		(turn?.state === "stopped" || turn?.stopping !== undefined)
+	);
+};
+const placeholderOf = ({ last, placeholder }: AgentSession) =>
+	toAnswer(last) ? "Write your answer to the question…" : placeholder;
 
 /** The short line of the menu, where nothing before it says who: "It changes nothing and asks nothing: …". */
 const asSentences = (line: string) =>
@@ -280,7 +311,7 @@ async function copySummary(turn: Turn) {
 function Notice({ session }: { session: AgentSession }) {
 	const { limits, noLimits, runtime } = session;
 	const { line, says } = limitsOf(limits);
-	const { says: network } = limitsInForce(limits, 0);
+	const { says: network } = limitsInForce(limits);
 	return (
 		<FirstMessageNotice
 			where={runtime.where}
@@ -326,7 +357,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 	const { shown } = useShell();
 	const panel = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
-	useGoOn(session, panel);
+	useGoOn(session, panel, field);
 	const { turns, requests, at, last, held } = session;
 	const request = requests[at];
 	const card = request && cardOf(request, session);
@@ -342,6 +373,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 			: undefined;
 	/** The limits that the session has now. */
 	const now = limitsOf(session.limits);
+	const inForce = inForceIn(session);
 	const viewNote = session.view
 		? `The names of the ${session.tabs.length} tabs you have open, and which one is in front. While the switch is on, the agent can also read what is open in these tabs and what you have selected. Its answer lists what it read.`
 		: "The agent cannot see your tabs or what you have selected. What is attached to this message stays in it.";
@@ -518,23 +550,21 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 						lines={session.lines}
 						preset={{
 							label: now.label,
-							beyond: session.inForce.beyond,
+							beyond: inForce.beyond,
 							noLimits: session.noLimits,
 							entries: limitsMenu(session),
 							permissions: {
 								limits: {
 									label: now.label,
-									says: [now.says, session.inForce.says ?? []].flat(),
+									says: [now.says, inForce.says ?? []].flat(),
 									next:
 										session.chosen.limits &&
 										limitsOf(session.chosen.limits).label,
 								},
+								untilTurnEnds: grantedNow(session),
 								approved: session.approvals.map((one) => ({
 									...one,
-									covers: one.ended
-										? COVERED
-										: // One that the next turn ends says so itself.
-											`${COVERS}${one.mark ? "" : ", until you close the session or quit Studio"}.`,
+									...approvedAs(one, session),
 									onRevoke: () => session.revoke(one.id),
 								})),
 								workspace: [
@@ -564,7 +594,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 							value={session.draft}
 							onChange={session.setDraft}
 							label={`Message to ${session.name}`}
-							placeholder={session.placeholder}
+							placeholder={placeholderOf(session)}
 						/>
 					</Composer>
 				}
@@ -595,7 +625,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 									<TurnSummary
 										ended={turn.ended}
 										because={becauseOf(turn)}
-										lines={summaryOf(turn, session.runtime.to)}
+										lines={summaryOf(turn, session.runtime.to, session)}
 										last={turn === last}
 										onReview={session.opens.review}
 										onRetry={
@@ -727,7 +757,7 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 					value={session.draft}
 					onChange={session.setDraft}
 					label={`Message to ${session.name}`}
-					placeholder={session.placeholder}
+					placeholder={placeholderOf(session)}
 				/>
 			</ComposerStrip>
 		</div>

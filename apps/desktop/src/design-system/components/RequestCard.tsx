@@ -621,7 +621,7 @@ function Card({
 						</Warning>
 					)}
 					{facts.length > 0 && (
-						<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[56px_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
+						<dl className="mx-4 mt-2.5 low:mt-2 grid shrink-0 grid-cols-[fit-content(96px)_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 text-sm">
 							{facts.map(({ name, value, full, mono }) => (
 								<Fact
 									key={name}
@@ -1002,7 +1002,7 @@ function Fact({
 }) {
 	return (
 		<>
-			<dt className="text-quiet">{name}</dt>
+			<dt className="min-w-14 text-quiet">{name}</dt>
 			<dd
 				data-part={name}
 				className={cn("min-w-0 break-words", mono && CODE_FACT)}
@@ -1079,9 +1079,7 @@ export function Differences({ changes }: { changes: readonly FileChange[] }) {
 					{(did || comes + goes > 0) && (
 						<span className="font-normal text-quiet">
 							{did && ` · ${did}`}
-							{comes + goes > 0 && (
-								<> · {inLines(comes, goes)}</>
-							)}
+							{comes + goes > 0 && <> · {inLines(comes, goes)}</>}
 						</span>
 					)}
 				</span>

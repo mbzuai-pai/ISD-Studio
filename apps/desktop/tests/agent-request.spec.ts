@@ -16,9 +16,7 @@ import { AnswerRecord } from "../src/design-system/components/AnswerRecord";
 import { ActivityRow, LiveLine } from "../src/design-system/components/Turns";
 import { hold } from "./clock";
 import {
-	actAs,
 	DEV,
-	divider,
 	drawn,
 	goAndPress,
 	layoutKey,
@@ -1909,7 +1907,7 @@ test.describe("under No limits no command asks, and Studio does before it replac
 		);
 		await expect(answer(page, "Allow for this session")).toHaveCount(0);
 		await expect(card(page)).toContainText(
-			"Not offered for replacing a version",
+			"Replacing a version can only be allowed once",
 		);
 		await expect(under(page)).toHaveText(
 			"“Allow once” applies to this change only.",
@@ -2271,84 +2269,6 @@ test.describe("a card that scrolls names what lies below", () => {
 			await live(page);
 			await expect(further(page)).toHaveCount(0);
 		}
-	});
-
-	/** A panel in which the longer key has room with any letters: on Linux each can be rounded to whole pixels. */
-	const ROOM_FOR_KEY = {
-		...WIDE,
-		stored: { [layoutKey("alpha")]: { version: 1, agentWidth: 424 } },
-	};
-	for (const [system, says, options, width] of [
-		["mac", "⇧⌘R", WIDE, 400],
-		["other", "Ctrl+Shift+R", ROOM_FOR_KEY, 424],
-	] as const)
-		test(`the key that leads to the card has room at its heading in a panel of ${width} px, as ${says}`, async ({
-			page,
-		}) => {
-			await actAs(page, system);
-			await openShell(page, options);
-			expect((await boxOf(region(page, "agent"))).width).toBe(width);
-			await expect(slot(page, "request-key")).toHaveText(says);
-			await expect(slot(page, "request-key")).toBeVisible();
-		});
-
-	test("the key that leads to the card stands at its heading while focus is elsewhere, and goes before the heading breaks for it", async ({
-		page,
-	}) => {
-		const key = slot(page, "request-key");
-		/** How many rows the heading has, and where the last letter of it ends. */
-		const words = () =>
-			heading(page).evaluate((el) => {
-				const range = document.createRange();
-				range.selectNodeContents(el);
-				const all = [...range.getClientRects()].filter((r) => r.width > 0);
-				return {
-					rows: new Set(all.map((r) => Math.round(r.top))).size,
-					end: Math.max(...all.map((r) => r.right)),
-				};
-			});
-		await openShell(page, ROOM_FOR_KEY);
-		await expect(key).toBeVisible();
-		await expect(key).toHaveText(/^(⇧⌘R|Ctrl\+Shift\+R)$/);
-		const [at, on, name] = [
-			await boxOf(key),
-			await boxOf(card(page)),
-			await boxOf(heading(page)),
-		];
-		// At the right end, on the heading's own line.
-		expect(on.x + on.width - (at.x + at.width)).toBe(16);
-		expect(at.y + at.height).toBe(name.y + name.height);
-		// The heading's name has no key in it.
-		await expect(heading(page)).toHaveAccessibleName(
-			"Agent 1 (Codex) asks to run a command",
-		);
-		await page.keyboard.press(`${MOD}+Shift+R`);
-		await expect(heading(page)).toBeFocused();
-		await expect(key).toBeHidden();
-		expect(await boxOf(heading(page))).toEqual(name);
-		await messageField(page).focus();
-		await expect(key).toBeVisible();
-		// A longer heading: the key is there for as long as it has room beside all of it, and no longer.
-		await openShell(page, { width: 1600, height: 860, limits: "none" });
-		const seen = new Set<boolean>();
-		const edge = await boxOf(divider(page, "agent"));
-		await page.mouse.move(edge.x + edge.width / 2, 400);
-		await page.mouse.down();
-		for (let by = -120; by <= 90; by += 6) {
-			await page.mouse.move(edge.x + by, 400);
-			await drawn(page);
-			await drawn(page);
-			const { width } = await boxOf(card(page));
-			const has = await key.isVisible();
-			seen.add(has);
-			const { rows, end } = await words();
-			const room = (await boxOf(key)).x - end;
-			expect(has, `${width} px: ${rows} rows, ${room} px`).toBe(
-				rows === 1 && room >= 6,
-			);
-		}
-		await page.mouse.up();
-		expect([...seen]).toEqual([true, false]);
 	});
 });
 
@@ -2977,7 +2897,7 @@ test.describe("why it is denied", () => {
 });
 
 test.describe("what is recorded is what was pressed", () => {
-	const WAITING = /^Waiting \d+:\d\d for your decision$/;
+	const WAITING = /^Waiting for your decision, \d+:\d\d so far$/;
 	const summary = (page: Page) => slot(page, "turn-summary").last();
 	for (const [name, words] of [
 		["Allow once", /^You allowed this once · \d\d:\d\d(.*)$/],

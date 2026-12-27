@@ -1,4 +1,5 @@
 import { type TurnRecord, turnLines } from "@/design-system/components";
+import { type Asker, grantedIn, reachedIn } from "./card";
 import type { Request, Row, Turn } from "./session";
 
 /** More files than this are counted and not named: Review has them all. */
@@ -22,7 +23,7 @@ const whatOf = ({ about }: Pick<Request, "about">) => {
 };
 
 /** The turn's own record, whatever ended it: what the summary says is counted from the rows and records that stand above it. */
-export function summaryOf(turn: Turn, to: string) {
+export function summaryOf(turn: Turn, to: string, by: Pick<Asker, "folder">) {
 	const rows = turn.parts.flatMap((part) =>
 		part.kind === "group" ? part.rows : [],
 	);
@@ -71,6 +72,17 @@ export function summaryOf(turn: Turn, to: string) {
 			...files.slice(0, NAMED).map(([name, did]) => ({ name, did })),
 		],
 		more: Math.max(0, files.length - NAMED),
+		granted: grantedIn(turn, by).map((one) =>
+			one.replace(/^[A-Z]/, (first) => first.toLowerCase()),
+		),
+		reached: reachedIn(turn),
+		tools: [
+			...new Set(
+				rows.flatMap(({ doing, mayWrite, state, text }) =>
+					doing === "Using" && mayWrite && state !== "running" ? [text] : [],
+				),
+			),
+		],
 		mayWrite: rows.some(({ mayWrite }) => mayWrite),
 		reportedOnly: turn.reportedOnly,
 		// The view comes last: it has no name of its own.

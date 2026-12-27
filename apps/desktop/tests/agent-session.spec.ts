@@ -543,7 +543,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 						await expect(card(page)).not.toContainText("use the network");
 					} else if (label !== "Read only")
 						await expect(card(page)).toContainText(
-							`to run without the limits of “${label}”. This one command can then change any file and use the network.`,
+							`to run without this session's limits (“${label}”). This one command can then change any file and use the network.`,
 						);
 				});
 
@@ -719,10 +719,10 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 			.getByRole("button", { name: /^Revoke/ })
 			.click();
 		await expect(slot(page, "answer-record").last()).toHaveText(
-			/^You took back your approval ofpip install umap-learn==0\.5\.7· \d\d:\d\d$/,
+			/^You revoked your approval ofpip install umap-learn==0\.5\.7· \d\d:\d\d$/,
 		);
 		await expect(slot(page, "answer-record").last()).toHaveAccessibleName(
-			/^You took back your approval of pip install umap-learn==0\.5\.7 · \d\d:\d\d$/,
+			/^You revoked your approval of pip install umap-learn==0\.5\.7 · \d\d:\d\d$/,
 		);
 		await expect(
 			popover(page).getByRole("heading", { level: 2 }),
@@ -2011,7 +2011,7 @@ test.describe("what Studio does not know, it says", () => {
 				await page.keyboard.press("Enter");
 			}
 			await expect(slot(page, "answer-note").first()).toHaveText(
-				"This also took back your approval for the session.",
+				"This also revoked your approval for the session.",
 			);
 			await expect(limits(page)).toHaveAccessibleName(
 				"Limits: Work in this project",

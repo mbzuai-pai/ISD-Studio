@@ -32,6 +32,8 @@ export type About =
 			host?: string;
 			/** The command that runs already, of which this is a part, or that gets this as its input. */
 			within?: string;
+			/** The last lines that it printed before it was to get this input. */
+			said?: string;
 	  }
 	| {
 			kind: "files";
@@ -62,23 +64,41 @@ const isAct = (item: Item): item is Act =>
  * the call of that tool that was under way, if there was one and no other.
  */
 export function actOf(
-	{ asked, at }: FollowedRequest,
+	request: FollowedRequest,
 	turn: FollowedTurn | undefined,
 ): Act | undefined {
+	const { asked } = request;
 	const acts = turn?.items.filter(isAct) ?? [];
 	if (asked.item_id !== null)
 		return acts.find(({ id }) => id === asked.item_id);
-	const { tool, server } = asked.detail as McpElicitationDetail;
-	const calls = acts.filter(
-		(act) =>
-			act.kind === "tool" &&
-			act.start?.tool === tool &&
-			act.start?.server === server &&
-			act.at <= at &&
-			(!act.end || act.end.at >= at),
-	);
+	const calls = callsOf(request, turn);
 	return calls.length === 1 ? calls[0] : undefined;
 }
+/** The calls that a question of an MCP server can be about: all of the tool that it names that were under way. */
+export function callsOf(
+	{ asked, at }: FollowedRequest,
+	turn: FollowedTurn | undefined,
+): readonly Act[] {
+	const { tool, server } = asked.detail as McpElicitationDetail;
+	return asked.kind !== "mcp-elicitation" || asked.item_id !== null
+		? []
+		: (turn?.items.filter(isAct) ?? []).filter(
+				(act) =>
+					act.kind === "tool" &&
+					act.start?.tool === tool &&
+					act.start?.server === server &&
+					act.at <= at &&
+					(!act.end || act.end.at >= at),
+			);
+}
+
+/** The last three lines that a command printed: most likely what it asks. */
+const lastOf = (output: string) =>
+	output
+		.split("\n")
+		.filter((line) => line.trim())
+		.slice(-3)
+		.join("\n");
 
 export function aboutOf(
 	request: FollowedRequest,
@@ -95,14 +115,15 @@ export function aboutOf(
 				(how === "start" || how === "rerun") && act?.kind === "command"
 					? act
 					: undefined;
+			const into = !ran && act?.kind === "command" ? act : undefined;
 			return {
 				kind: "command",
 				how,
 				command: detail.command ?? ran?.start?.command ?? undefined,
 				folder: detail.cwd ?? ran?.start?.cwd ?? undefined,
 				host: detail.network?.host,
-				within:
-					(!ran && act?.kind === "command" && act.start?.command) || undefined,
+				within: into?.start?.command || undefined,
+				said: (how === "input" && into && lastOf(into.output)) || undefined,
 			};
 		}
 		case "file-change": {

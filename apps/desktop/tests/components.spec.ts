@@ -585,7 +585,7 @@ test.describe("names and sizes", () => {
 					.locator("[data-slot=answer-note]"),
 			).toHaveText([
 				"It is not known whether the agent got this answer: Studio's service stopped.",
-				"This also took back your approval for the session.",
+				"This also revoked your approval for the session.",
 			]);
 		});
 

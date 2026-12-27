@@ -5,7 +5,6 @@ import type {
 	ActivityRowProps,
 	ComposerLine,
 	LimitsId,
-	limitsInForce,
 	MessageEdit,
 	Offered,
 	RefChipProps,
@@ -107,6 +106,9 @@ export type Part =
 export type Approval = {
 	id: string;
 	command: string;
+	/** As its request had them: they say what it covers. */
+	about?: About;
+	own?: number;
 	under: LimitsId;
 	when: string;
 	since?: LimitsId;
@@ -196,8 +198,6 @@ export interface AgentSession {
 	limits: LimitsId;
 	noLimits: boolean;
 	model: string;
-	/** What these limits and the approvals say together, wherever it is told. */
-	inForce: ReturnType<typeof limitsInForce>;
 	/** What is chosen for the next turn, where that is something else. */
 	chosen: Partial<Choice>;
 	/** The name of the limits that are chosen for the next turn, where they are tighter and end what is allowed until then. */

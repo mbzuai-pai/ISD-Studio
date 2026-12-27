@@ -69,6 +69,7 @@ export {
 export {
 	approvalsEnd,
 	approvalsEnded,
+	type Exceptions,
 	type LimitsId,
 	type LimitsInForce,
 	limitsInForce,
