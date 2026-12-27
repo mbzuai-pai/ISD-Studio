@@ -52,6 +52,10 @@ class RpcClosed(ConnectionError):
     """The app-server ended while a request was waiting, or before it was sent."""
 
 
+class RpcNotSent(RpcClosed):
+    """The app-server had ended before the request was written."""
+
+
 Notification = Callable[[Json], None]
 Request = Callable[[Json], None]
 # A code, and the output it is about, whole: whoever keeps it removes the secrets first and
@@ -154,7 +158,7 @@ class AppServer:
         """
         bound = self.request_timeout if timeout is None else timeout
         if self.output_ended.is_set():
-            raise RpcClosed(f"the app-server ended before {method}")
+            raise RpcNotSent(f"the app-server ended before {method}")
         request_id = self._next_id
         self._next_id += 1
         future: asyncio.Future[Json] = asyncio.get_running_loop().create_future()

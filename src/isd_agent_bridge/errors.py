@@ -23,6 +23,16 @@ class UnknownSessionError(AdapterError):
     """The session ID is not one this adapter holds open."""
 
 
+class DeliveryUnknownError(AdapterError):
+    """Sending a message failed, and it is not known whether the runtime got it: no
+    answer in time, or its process ended in between. Any other ``AdapterError`` that
+    ``send`` raises says that it did not."""
+
+
+class MessageIdReusedError(AdapterError):
+    """A message under an ID that another message has: nothing was sent."""
+
+
 class UnknownApprovalError(AdapterError):
     """No request with this ID is pending: it was answered, voided or never made."""
 
@@ -34,3 +44,7 @@ class ApprovalRefusedError(AdapterError):
     def __init__(self, message: str, record: "RequestRecord | None" = None) -> None:
         super().__init__(message)
         self.record = record
+
+
+class MessageNotHeldError(AdapterError):
+    """A held message that is to be withdrawn is not held: nothing was changed."""
