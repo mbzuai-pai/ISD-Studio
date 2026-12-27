@@ -63,9 +63,10 @@ TIMEOUT = 30.0
 LAST = 0.1
 """Seconds before a scenario's events are taken. No order depends on it: it lets an
 event show that a change of the bridge added after the last one that is waited for."""
-# so long that no turn and no exit is ever cut short by them on a slow machine, which
-# would change ``forced_shutdown``
-GRACES: dict[str, Any] = {"interrupt_grace": 3600.0, "exit_grace": 3600.0}
+# longer than any wait above, so that no turn and no exit is cut short by them on a slow
+# machine, which would change ``forced_shutdown``; and no longer, for a recording that
+# fails ends only after them
+GRACES: dict[str, Any] = {"interrupt_grace": 60.0, "exit_grace": 60.0}
 
 # The stand-in as it is, but it waits for a sign of the recorder's, a file in the
 # scenario's folder, before it goes on:
@@ -89,7 +90,8 @@ SIGNS = Path({signs!r})
 Server = fake.Server
 handle, play, step = Server.handle, Server.play, Server.step
 ask_network, wait_for = Server.ask_network, Server.wait_for
-answers = 0
+# those that a process before this one had: the recorder counts all of a scenario's
+answers = len(list(SIGNS.glob("approval.resolved-*")))
 connection = None  # set once a request for one has been answered
 
 
