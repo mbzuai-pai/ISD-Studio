@@ -581,7 +581,7 @@ test.describe("names and sizes", () => {
 			await expect(
 				panel(page, name)
 					.locator("[data-slot=answer-record]")
-					.filter({ hasText: "This also took back" })
+					.filter({ hasText: "This also revoked" })
 					.locator("[data-slot=answer-note]"),
 			).toHaveText([
 				"It is not known whether the agent got this answer: Studio's service stopped.",
