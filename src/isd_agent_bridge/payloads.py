@@ -133,8 +133,9 @@ class InputWithdrawnData(BridgeModel):
     ]
     text: str
     attachments: list[Attachment] = Field(default_factory=list)
-    # with send-failed: it is not known whether the runtime got the message, so the
-    # panel says that it may have. Nothing sends it again by itself
+    # it is not known whether the runtime got the message, so the panel says that it may
+    # have. With send-failed, or with service-restarted where the turn that the message
+    # waited for had completed. Nothing sends it again by itself
     may_have_arrived: bool = False
     # the words are read from a record that something other than Studio changed: the
     # panel shows them there and does not offer them as the person's own to send again

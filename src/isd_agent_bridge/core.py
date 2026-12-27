@@ -441,7 +441,8 @@ class _Session:
         self.added: list[str] = []  # the IDs of the messages added to it
         self.gone: dict[str, str] = {}  # of each ID that was held, the turn it went to
         self.free_at: set[object] = set()  # the Stops pressed when that turn ended
-        self.freed: Callable[[], None] | None = None  # sends the held message
+        # sends the held message, once what says that its turn completed is written
+        self.freed: Callable[[Awaitable[None] | None], None] | None = None
         self.delivering: asyncio.Task[None] | None = None
         self.writing = False  # the held message is being given to the runtime
         self.workspace: WorkspaceApprovals | None = None
@@ -587,7 +588,9 @@ class _Session:
         if turn is not None:
             self.publish("input.withdrawn", {**_words(turn), "reason": reason, **more})
 
-    def turn_over(self, turn_id: str, status: object) -> None:
+    def turn_over(
+        self, turn_id: str, status: object, written: Awaitable[None] | None
+    ) -> None:
         """A turn has ended: what becomes of the held message."""
         if self.held is None:
             return
@@ -597,7 +600,7 @@ class _Session:
             self.withdraw("turn-failed")
         elif not self.turns and self.freed is not None:
             self.free_at = set(self.presses)
-            self.freed()
+            self.freed(written)
 
     # ---- approvals for this session ----------------------------------------------
 
@@ -888,7 +891,7 @@ class _Session:
             self._as_answered(data)
         elif item_id is not None:
             self._follow(event, data)
-        published = self.publish(
+        published, written = self._publish(
             kind,
             data,
             turn_id=event.turn_id,
@@ -901,7 +904,7 @@ class _Session:
         for extra_kind, extra in after:
             self.publish(extra_kind, extra, turn_id=event.turn_id)
         if kind == "turn.ended" and event.turn_id:
-            self.turn_over(event.turn_id, data.get("status"))
+            self.turn_over(event.turn_id, data.get("status"), written)
         if kind == "approval.requested":
             self._asked(str(data.get("approval_id")), offered)
 
@@ -1188,12 +1191,15 @@ def _close_left_open(s: _Session) -> None:
     requests: dict[str, BridgeEvent] = {}
     answered: dict[str, Json] = {}
     held: dict[str, BridgeEvent] = {}
+    freed: set[str] = set()  # held, and a turn has completed since
     for event in s.log.after(0):
         kind, data = event.kind, event.data
         if kind in ("turn.started", "input.sent") and event.turn_id:
             turns[event.turn_id] = None
         elif kind == "turn.ended" and event.turn_id:
             ended.add(event.turn_id)
+            if data.get("status") == "completed":
+                freed.update(held)
         if kind == "approval.requested":
             requests[str(data.get("approval_id"))] = event
         elif kind == "approval.answered":
@@ -1229,6 +1235,8 @@ def _close_left_open(s: _Session) -> None:
             "text": waiting.data.get("text", ""),
             "attachments": waiting.data.get("attachments", []),
         }
+        if message_id in freed:  # it may have been on its way to the runtime
+            data["may_have_arrived"] = True
         if s.log.altered:  # the words may not be the person's
             data["from_altered_record"] = True
         s.publish("input.withdrawn", data, turn_id=waiting.turn_id)
@@ -1565,10 +1573,11 @@ class Core:
         s.withdraw("person")
         return turn
 
-    def _freed(self, s: _Session) -> None:
-        s.delivering = asyncio.get_running_loop().create_task(self._deliver(s))
+    def _freed(self, s: _Session, written: Awaitable[None] | None) -> None:
+        deliver = self._deliver(s, written)
+        s.delivering = asyncio.get_running_loop().create_task(deliver)
 
-    async def _deliver(self, s: _Session) -> None:
+    async def _deliver(self, s: _Session, ended: Awaitable[None] | None) -> None:
         """Send the held message, after the turn that it waited for has completed."""
         async with s.sending:
             turn = s.held
@@ -1581,6 +1590,12 @@ class Core:
                 if s.held is turn:
                     s.withdraw("send-failed")
                 return
+            # that the turn completed is on the disk before the runtime can have the
+            # message: after a restart it is what says that it may have got it
+            if ended is not None:
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(RECORD_LIMIT):
+                        await asyncio.shield(ended)
             # withdrawn, closing or another turn, since that turn ended
             if s.held is not turn or s.closing or s.turns:
                 return

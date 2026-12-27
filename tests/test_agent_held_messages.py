@@ -605,38 +605,148 @@ def test_codex_says_whether_it_is_known_that_a_message_did_not_arrive(
 # -- after a restart
 
 
+async def held_in_a_recorded_session(
+    lab: Lab, *then: Any
+) -> tuple[FakeAdapter, Service, str, Listening]:
+    """A service whose session holds "then this" while its turn waits for the person,
+    with the ID of its run."""
+    fake = FakeAdapter(capabilities=queueless())
+    service = Service(lab, fake)
+    run_id = await service.start()
+    stream = Listening(service.core.events("agent-1"))
+    fake.script(Ask("command", "Run it?"), *then)
+    await service.core.send("agent-1", message("go"))
+    await stream.until("approval.requested")
+    await service.core.send("agent-1", message("then this", "m2"))
+    return fake, service, run_id, stream
+
+
+async def crashed(service: Service) -> None:
+    """The service dies where it is: nothing more is read, sent or written."""
+    s = service.core._sessions["agent-1"]
+    await service.stops_without_a_word()
+    for task in (s.reader, s.delivering):
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
+async def given_back(
+    lab: Lab, fake: FakeAdapter, native_id: str, run_id: str
+) -> dict[str, Any]:
+    """What the next service says of the message that was held."""
+    after = Service(lab, fake)
+    await after.resume(native_id, run_id)
+    await after.core.close("agent-1")  # and all of it is on the disk
+    (back,) = [e for e in recorded(lab, run_id) if e["kind"] == "input.withdrawn"]
+    data: dict[str, Any] = back["data"]
+    assert data["reason"] == "service-restarted"
+    return data
+
+
 @pytest.mark.parametrize("altered", [False, True])
 def test_words_from_a_record_that_was_changed_are_marked(
     tmp_path: Path, altered: bool
 ) -> None:
     async def run() -> None:
         lab = Lab(tmp_path)
-        fake = FakeAdapter(capabilities=queueless())
-        before = Service(lab, fake)
-        run_id = await before.start()
-        stream = Listening(before.core.events("agent-1"))
-        fake.script(Ask("command", "Run it?"))
-        await before.core.send("agent-1", message("go"))
-        await stream.until("approval.requested")
-        await before.core.send("agent-1", message("then this", "m2"))
+        fake, before, run_id, _ = await held_in_a_recorded_session(lab)
         native_id = (await before.row()).native_id
-        gone = before.core._sessions["agent-1"].reader
-        assert gone is not None
-        await before.stops_without_a_word()
-        with contextlib.suppress(asyncio.CancelledError):
-            await gone  # it writes nothing more
+        await crashed(before)
         if altered:
             path = lab.path(run_id)
             content = path.read_bytes()
             path.write_bytes(content.replace(b"then this", b"then that"))
 
-        after = Service(lab, fake)
-        await after.resume(native_id, run_id)
-        await after.core.close("agent-1")  # and all of it is on the disk
-        (back,) = [e for e in recorded(lab, run_id) if e["kind"] == "input.withdrawn"]
-        assert back["data"]["reason"] == "service-restarted"
-        assert back["data"].get("from_altered_record", False) is altered
-        assert back["data"]["text"] == ("then that" if altered else "then this")
+        data = await given_back(lab, fake, native_id, run_id)
+        assert data.get("from_altered_record", False) is altered
+        assert data["text"] == ("then that" if altered else "then this")
+        # its turn never completed, so the runtime cannot have it
+        assert "may_have_arrived" not in data
         lab.projects.close()
 
     asyncio.run(run())
+
+
+def test_a_message_that_a_crash_cut_off_on_its_way_may_have_arrived(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def run() -> None:
+        lab = Lab(tmp_path)
+        fake, before, run_id, stream = await held_in_a_recorded_session(
+            lab, Say("done")
+        )
+        native_id = (await before.row()).native_id
+        reached = asyncio.Event()
+        completed: list[str] = []
+
+        async def stuck(session_id: str, turn: PreparedTurn) -> str:
+            # read before anything else can run: the turn's end is on the disk already
+            completed.extend(
+                e["data"]["status"]
+                for e in recorded(lab, run_id)
+                if e["kind"] == "turn.ended"
+            )
+            reached.set()
+            await asyncio.Event().wait()
+            raise AssertionError  # not reached
+
+        monkeypatch.setattr(fake, "send", stuck)
+        await finish(before.core, before.core.info("agent-1"), stream)
+        await reached.wait()
+        assert completed == ["completed"]
+        await crashed(before)
+
+        data = await given_back(lab, fake, native_id, run_id)
+        assert data["may_have_arrived"] is True
+        lab.projects.close()
+
+    asyncio.run(run())
+
+
+def test_a_message_left_by_a_turn_that_failed_has_not_arrived(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def run() -> None:
+        lab = Lab(tmp_path)
+        fake, before, run_id, stream = await held_in_a_recorded_session(
+            lab, Fail("it broke")
+        )
+        native_id = (await before.row()).native_id
+        # the service dies between the turn's end and what it records of the message
+        s = before.core._sessions["agent-1"]
+        monkeypatch.setattr(s, "withdraw", lambda *_, **__: None)
+        await finish(before.core, before.core.info("agent-1"), stream)
+        assert (await stream.until("turn.ended")).data["status"] == "failed"
+        await crashed(before)
+
+        data = await given_back(lab, fake, native_id, run_id)
+        assert "may_have_arrived" not in data
+        lab.projects.close()
+
+    asyncio.run(run())
+
+
+@scenario
+async def test_a_turn_that_the_runtime_began_meanwhile_is_waited_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    render, reached, release = holding("m2")
+    core, fake, info, stream, _ = await busy(tmp_path, render=render)
+    await core.send(info.session_id, message("then this", "m2"))
+    await finish(core, info, stream)
+    await reached.wait()  # being rendered
+    emit(core, fake, info, "turn.started", turn_id="turn-own")
+    await stream.until("turn.started", 2)
+    release.set()
+    await settle()
+    assert texts(fake) == ["go"]
+    assert of(stream.seen, "input.withdrawn") == []
+
+    emit(
+        core, fake, info, "turn.ended", turn_id="turn-own", data={"status": "completed"}
+    )
+    await stream.until("input.sent", 2)
+    assert texts(fake) == ["go", "then this"]
+    await core.close(info.session_id)
