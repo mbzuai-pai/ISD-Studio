@@ -584,7 +584,12 @@ function Turns() {
 					<AnswerRecord
 						said="You allowed this once · 07:13"
 						asked={install}
-						note="It is not known whether the agent got this answer: Studio's service stopped. The command may have run."
+						doubt="It is not known whether the agent got this answer: Studio's service stopped. The command may have run: ask the agent to check."
+					/>
+					<AnswerRecord
+						said="You denied this · 07:14"
+						asked={install}
+						note="This also took back your approval for the session."
 					/>
 					<AnswerRecord
 						said="You allowed this once · 07:13"

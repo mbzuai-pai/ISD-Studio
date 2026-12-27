@@ -126,6 +126,8 @@ export type ConversationProps = {
 	children: ReactNode;
 	/** How many things there are to read. What is added while the person reads further up is counted on "Latest". */
 	count: number;
+	/** How many messages the person has sent that a turn answers at once. With each the turns go to their end, where it stands. */
+	sent?: number;
 	/** The request that waits: a `RequestCard`. */
 	request?: ReactNode;
 	/** What has to be read before the first message: a `FirstMessageNotice`. */
@@ -140,6 +142,7 @@ export type ConversationProps = {
 export function Conversation({
 	children,
 	count,
+	sent = 0,
 	request,
 	notice,
 	composer,
@@ -448,6 +451,12 @@ export function Conversation({
 		}
 		if (!following.current) keep();
 	};
+	const press = () => {
+		pressed.current = true;
+		window.setTimeout(() => {
+			pressed.current = false;
+		});
+	};
 	const onFocus = (event: FocusEvent) => {
 		if (event.target === turns.current || !(movedByKey() || pressed.current))
 			return;
@@ -482,6 +491,16 @@ export function Conversation({
 		end.current = null;
 		setBehind(null);
 	};
+	const wentOut = useRef(sent);
+	useLayoutEffect(() => {
+		if (wentOut.current === sent) return;
+		wentOut.current = sent;
+		held.current = false;
+		following.current = true;
+		end.current = null;
+		setBehind(null);
+		follow();
+	}, [sent, follow]);
 	const added = behind ? count - behind.since : 0;
 	/** The button is there while the end is out of sight. It is not taken from under the person: it goes when focus has left it. */
 	const offerLatest = () => {
@@ -516,12 +535,11 @@ export function Conversation({
 						onScroll={onScroll}
 						onFocus={onFocus}
 						onBlur={onBlur}
-						onPointerDown={() => {
-							// The focus that a press gives comes with it; focus that comes later is Studio's.
-							pressed.current = true;
-							window.setTimeout(() => {
-								pressed.current = false;
-							});
+						// The focus that a press gives comes with it; focus that comes later is Studio's.
+						onPointerDown={press}
+						// A record that has focus from Studio goes on to what opens it by the person's own Enter.
+						onKeyDownCapture={(event) => {
+							if (event.key === "Enter" || event.key === " ") press();
 						}}
 						className={cn(
 							"focus-inside min-h-0 flex-1 overflow-y-auto overscroll-contain px-[max(16px,calc((100%-720px)/2))] pt-3 pb-4.5 [overflow-anchor:none]",

@@ -2,7 +2,7 @@
 // The person's message is a bubble at the right; what the agent says stands on the sheet without a box; what it does is a quiet
 // line that opens. These components draw what they are given: which turn there is and what is true of it now is the host's.
 import { ChevronRight, Ellipsis, TriangleAlert } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { growingButton } from "@/components/ui/button";
 import {
 	Collapsible,
@@ -13,7 +13,6 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { AgentLine, AgentText, firstLine } from "./AgentText";
 import { DropdownMenu, type MenuEntry } from "./Menu";
-import { showWhole } from "./showWhole";
 
 const smallButton = growingButton({ size: "sm" });
 
@@ -101,7 +100,10 @@ export type MessageFromRecordProps = {
 	 * nothing to compare it with (ADR 0018).
 	 */
 	record: "altered" | "unchecked";
-	/** Only the words of a record that could not be compared can go back to the message box, and only by the person's press. */
+	/**
+	 * Only the words of a record that could not be compared can go back to the message box, and only by the person's press. The
+	 * message stays where it is then, for what is in the box can be emptied; left out once another turn has come.
+	 */
 	onPutBack?: () => void;
 	/** The words, as the record has them. */
 	children: ReactNode;
@@ -132,8 +134,8 @@ export function MessageFromRecord({
 			<p>
 				{mayHaveArrived && "Studio does not send it again by itself. "}
 				{record === "altered"
-					? "Something other than Studio changed this session's record, so these may not be your words."
-					: "Studio cannot check that these are your words: it has nothing to compare this session's record with."}
+					? "Something other than Studio changed this session's record, so these may not be your words. To send them, write them again yourself."
+					: "Studio has nothing to check these words against. Read them before you send them."}
 			</p>
 			<div className="whitespace-pre-wrap break-words rounded-lg border border-outline border-dashed px-3 py-2 text-base/[1.6] [&_[data-slot=ref-chip]]:mx-px">
 				{children}
@@ -264,7 +266,6 @@ export function ActivityRow({
 	output,
 }: ActivityRowProps) {
 	const bad = wentWrong(state);
-	const outputRoot = useRef<HTMLDivElement>(null);
 	return (
 		<li
 			data-slot="activity-row"
@@ -296,11 +297,7 @@ export function ActivityRow({
 			{note && <span className="col-span-2 text-xs text-quiet">{note}</span>}
 			{how && <span className="col-span-2 text-xs text-quiet">{how}</span>}
 			{output !== undefined && (
-				<Collapsible
-					ref={outputRoot}
-					className="col-span-2"
-					onOpenChange={(open) => open && showWhole(outputRoot.current)}
-				>
+				<Collapsible className="col-span-2">
 					<CollapsibleTrigger className="group -ml-1 inline-flex min-h-(--target-min) items-center gap-1 rounded-sm px-1 text-xs text-quiet hover:text-chalk">
 						<ChevronRight
 							aria-hidden
@@ -369,16 +366,11 @@ export function ActivityGroup({
 	const wrong = whatWentWrong(rows);
 	/** What the person has made of it. */
 	const [open, setOpen] = useState<boolean | null>(null);
-	const root = useRef<HTMLDivElement>(null);
 	return (
 		<Collapsible
 			data-slot="activity-group"
-			ref={root}
 			open={open ?? endedTheTurn}
-			onOpenChange={(open) => {
-				setOpen(open);
-				if (open) showWhole(root.current);
-			}}
+			onOpenChange={setOpen}
 		>
 			<CollapsibleTrigger className="group -ml-2 inline-flex min-h-[30px] max-w-full items-center gap-1.5 rounded-md px-2 text-left text-base/5 text-quiet hover:bg-fill hover:text-chalk">
 				{wrong && (

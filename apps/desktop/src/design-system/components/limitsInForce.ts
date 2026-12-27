@@ -43,17 +43,17 @@ export function limitsInForce(
 	};
 }
 
-const approvalsOf = (n: number) =>
-	`${n} ${n === 1 ? "approval" : "approvals"} for this session`;
+const exceptions = (n: number) =>
+	`${n} ${n === 1 ? "exception" : "exceptions"} of this session`;
 
 /** What comes with tighter limits that are chosen and that no turn has had yet: at the message box, and at an approval of the list. */
 export const approvalsEnd = (n: number, chosen: string, now: string) => ({
-	line: `With the next turn, ${approvalsOf(n)} ${n === 1 ? "ends" : "end"} for good.`,
-	mark: `Ends for good with the next turn, as you chose ${chosen}. To keep it, choose ${now} again.`,
+	line: `With the next turn, ${exceptions(n)} ${n === 1 ? "ends and does" : "end and do"} not come back.`,
+	mark: `Ends with the next turn, as you chose ${chosen}, and does not come back. To keep it, choose ${now} again.`,
 });
 
 /** What came with them, from the turn on that had them first: in that turn, and at an approval of the list. */
 export const approvalsEnded = (n: number, chosen: string) => ({
-	line: `${approvalsOf(n)} ${n === 1 ? "is" : "are"} not in force since you chose ${chosen}. ${n === 1 ? "It does" : "They do"} not come back.`,
+	line: `${exceptions(n)} ended, as you chose ${chosen}. ${n === 1 ? "It does" : "They do"} not come back.`,
 	mark: `Not in force since you chose ${chosen}. It does not come back: the agent asks again.`,
 });

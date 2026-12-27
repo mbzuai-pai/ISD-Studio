@@ -452,7 +452,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 							new RegExp(`^From the next turn: ${next}`),
 							...(approved && (n || label === "No limits")
 								? [
-										"With the next turn, 1 approval for this session ends for good.",
+										"With the next turn, 1 exception of this session ends and does not come back.",
 									]
 								: []),
 						]);
@@ -492,18 +492,20 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 					await expect(says.off).toHaveCount(
 						n || label === "No limits" ? 0 : 1,
 					);
-					await expect(
-						list.getByRole("button", { name: /^Revoke/ }),
-					).toHaveCount(approved ? 1 : 0);
-					// Tighter limits ended it for good, or will with the next turn.
+					// Tighter limits ended it, or will with the next turn.
 					const ended = label === "Read only" || label === "Ask first";
+					await expect(
+						list.getByRole("button", {
+							name: `${ended ? "Remove from the list" : "Revoke"}: pip install umap-learn==0.5.7`,
+						}),
+					).toHaveCount(approved ? 1 : 0);
 					await expect(list.locator("[data-slot=approval-mark]")).toHaveText(
 						!approved || (!ended && !next)
 							? []
 							: [
 									ended
 										? `Not in force since you chose ${label}. It does not come back: the agent asks again.`
-										: `Ends for good with the next turn, as you chose ${next}. To keep it, choose ${label} again.`,
+										: `Ends with the next turn, as you chose ${next}, and does not come back. To keep it, choose ${label} again.`,
 								],
 					);
 					await page.keyboard.press("Escape");
@@ -529,8 +531,8 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 		await openShell(page, WIDE);
 		await answer(page, "Allow for this session");
 		await button(page, "Stop").click();
-		const ends = page.getByText(
-			"With the next turn, 1 approval for this session ends for good.",
+		const ends = lines(page).getByText(
+			"With the next turn, 1 exception of this session ends and does not come back.",
 		);
 		const kept = "Limits: Work in this project · 1 exception";
 		await expect(limits(page)).toHaveAccessibleName(kept);
@@ -550,7 +552,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 		await goOn();
 		await expect(ends).toHaveCount(0);
 		await expect(slot(page, "turn-note")).toHaveText(
-			"1 approval for this session is not in force since you chose Read only. It does not come back.",
+			"1 exception of this session ended, as you chose Read only. It does not come back.",
 		);
 		await expect(slot(page, "turn-summary").last()).toContainText("Done", {
 			timeout: 10_000,
@@ -578,6 +580,34 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 			[
 				"Not in force since you chose Read only. It does not come back: the agent asks again.",
 			],
+		);
+		await expect(popover(page)).toContainText(
+			"It covered exactly this command, started in the project folder.",
+		);
+		// There is nothing to take back: it goes off the list, and no line says that the person took anything back.
+		const records = await slot(page, "answer-record").count();
+		await popover(page)
+			.getByRole("button", { name: /^Remove from the list/ })
+			.click();
+		await expect(popover(page)).toContainText("Nothing. What you allow");
+		await expect(slot(page, "answer-record")).toHaveCount(records);
+	});
+
+	test("what tighter limits end is told to assistive technology with the choice, and at the message", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await answer(page, "Allow for this session");
+		await choose(page, "Ask first");
+		const ends =
+			"With the next turn, 1 exception of this session ends and does not come back.";
+		await expect(
+			page
+				.locator("[aria-live], [role=status]")
+				.filter({ hasText: `From the next turn: Ask first. ${ends}` }),
+		).not.toHaveCount(0);
+		await expect(messageField(page)).toHaveAccessibleDescription(
+			new RegExp(ends),
 		);
 	});
 
@@ -1754,6 +1784,8 @@ test.describe("Stop, wherever the person is", () => {
 
 test.describe("what Studio does not know, it says", () => {
 	const FAILED = { ...WIDE, agent: "failed" } as const;
+	/** A message is handed over only after a turn that completed. */
+	const FINISHED = { ...WIDE, agent: "finished" } as const;
 	const words =
 		"Then do the same for the loops, and write the counts to results/loops.csv";
 	const back = (page: Page) => slot(page, "message-from-record");
@@ -1765,10 +1797,13 @@ test.describe("what Studio does not know, it says", () => {
 		await openShell(page, { ...FAILED, became: "unknown" });
 		const record = slot(page, "answer-record");
 		const note =
-			"It is not known whether the agent got this answer: Studio's service stopped. The command may have run.";
+			"It is not known whether the agent got this answer: Studio's service stopped. The command may have run: ask the agent to check.";
 		await expect(record).toContainText("You allowed this once");
 		await expect(slot(page, "answer-note")).toHaveText(note);
 		await expect(record).toHaveAccessibleDescription(note);
+		await expect(
+			record.getByRole("button").first(),
+		).toHaveAccessibleDescription(note);
 		// "This turn changed nothing" would be a guess.
 		await expect(slot(page, "turn-summary").last()).toContainText(
 			"No change seen in the project folder",
@@ -1777,7 +1812,7 @@ test.describe("what Studio does not know, it says", () => {
 			"Ran 1 command, 1 failed; 1 more may have run",
 		);
 		await expect(slot(page, "turn-summary").last()).toContainText(
-			"1 command may have run without this session's limits: if so, what it read, wrote and reached is not limited and not listed",
+			"1 command may have run, without this session's limits. Studio cannot tell what it did.",
 		);
 	});
 
@@ -1788,7 +1823,7 @@ test.describe("what Studio does not know, it says", () => {
 		await answer(page, "Allow once");
 		const note = slot(page, "answer-note");
 		await expect(note).toHaveText(
-			"The agent has this answer. Studio could not write it into this session's record in time.",
+			"The agent got this answer before Studio could write it into this session's record.",
 		);
 		await expect(slot(page, "request-card")).toContainText("embed.py");
 		await answer(page, "Allow once");
@@ -1801,17 +1836,48 @@ test.describe("what Studio does not know, it says", () => {
 	}) => {
 		await openShell(page, { ...WIDE, became: "not-given" });
 		await expect(slot(page, "request-card")).toContainText(
-			"You allowed this for the session, but that answer did not reach the agent. Please answer here.",
+			"You allowed this for the session, but that answer did not reach the agent. Please answer here. If you deny it, what you allowed for the session ends too.",
 		);
-		await expect(limits(page)).toHaveAccessibleName(
-			"Limits: Work in this project · 1 exception",
-		);
+		const kept = "Limits: Work in this project · 1 exception";
+		await expect(limits(page)).toHaveAccessibleName(kept);
+		await answer(page, "Allow once");
+		await expect(slot(page, "answer-record")).toHaveCount(1);
+		await expect(limits(page)).toHaveAccessibleName(kept);
 	});
+
+	for (const no of ["Deny…", "Deny and stop"])
+		test(`${no} is the last word on a command: the approval that covers it ends with it, and the agent asks again`, async ({
+			page,
+		}) => {
+			test.setTimeout(60_000);
+			await openShell(page, { ...WIDE, became: "not-given" });
+			await answer(page, no);
+			if (no === "Deny…") {
+				await expect(
+					region(page, "agent").getByLabel("Why (optional)"),
+				).toBeFocused();
+				await page.keyboard.type("not any more");
+				await page.keyboard.press("Enter");
+			}
+			await expect(slot(page, "answer-note").first()).toHaveText(
+				"This also took back your approval for the session.",
+			);
+			await expect(limits(page)).toHaveAccessibleName(
+				"Limits: Work in this project",
+			);
+			if (no === "Deny…") await button(page, "Stop").click();
+			await messageField(page).fill("Go on without UMAP");
+			await messageField(page).press("Enter");
+			await expect(slot(page, "request-card")).toContainText(
+				"pip install umap-learn==0.5.7",
+				{ timeout: 12_000 },
+			);
+		});
 
 	test("a message that may have arrived is a draft, and the box says so until it is sent or emptied", async ({
 		page,
 	}) => {
-		await openShell(page, { ...FAILED, became: "maybe-sent" });
+		await openShell(page, { ...FINISHED, became: "maybe-sent" });
 		await expect(messageField(page)).toHaveValue(words);
 		await expect(back(page)).toHaveCount(0);
 		await expect(lines(page)).toHaveText(
@@ -1820,7 +1886,21 @@ test.describe("what Studio does not know, it says", () => {
 		await messageField(page).press("End");
 		await messageField(page).pressSequentially(" please");
 		await expect(lines(page)).toHaveCount(1);
-		await messageField(page).fill("");
+		await expect(messageField(page)).toHaveAccessibleDescription(
+			/^The agent may have this message already/,
+		);
+		await messageField(page).press(`${MOD}+a`);
+		await messageField(page).press("Backspace");
+		await expect(lines(page)).toHaveCount(0);
+		// What was emptied by mistake comes back with what is true of it.
+		await messageField(page).press(`${MOD}+z`);
+		await expect(messageField(page)).toHaveValue(/ please/);
+		await expect(lines(page)).toHaveCount(1);
+		// Once it is sent there is nothing more to say of it.
+		const all = await messageField(page).inputValue();
+		await messageField(page).press("Enter");
+		await expect(messageField(page)).toHaveValue("");
+		await messageField(page).fill(all);
 		await expect(lines(page)).toHaveCount(0);
 	});
 
@@ -1836,40 +1916,60 @@ test.describe("what Studio does not know, it says", () => {
 			page,
 		}) => {
 			await openShell(page, {
-				...FAILED,
+				...(maybe ? FINISHED : FAILED),
 				became: maybe ? "altered-maybe-sent" : "altered",
 			});
 			await expect(back(page).getByRole("heading")).toHaveText(heading);
 			await expect(back(page)).toContainText(
-				`${sent ?? ""}Something other than Studio changed this session's record, so these may not be your words.`,
+				`${sent ?? ""}Something other than Studio changed this session's record, so these may not be your words. To send them, write them again yourself.`,
 			);
 			await expect(back(page)).toContainText(words);
 			await expect(back(page).getByRole("button")).toHaveCount(0);
 			await expect(messageField(page)).toHaveValue("");
+			// Written again and sent, they stand under it: it says nothing of what was sent since.
+			await messageField(page).fill(words);
+			await messageField(page).press("Enter");
+			const now = slot(page, "person-message").last();
+			await expect(now).toContainText(words);
+			const [then, since] = [
+				await back(page).boundingBox(),
+				await now.boundingBox(),
+			];
+			expect(then && since && then.y + then.height <= since.y).toBe(true);
 		});
 
 		test(`words from a record that could not be compared go to the message box by a press, and the box goes on saying what they are; ${heading}`, async ({
 			page,
 		}) => {
 			await openShell(page, {
-				...FAILED,
+				...(maybe ? FINISHED : FAILED),
 				became: maybe ? "unchecked-maybe-sent" : "unchecked",
 			});
 			await expect(back(page).getByRole("heading")).toHaveText(heading);
 			await expect(back(page)).toContainText(
-				`${sent ?? ""}Studio cannot check that these are your words: it has nothing to compare this session's record with.`,
+				`${sent ?? ""}Studio has nothing to check these words against. Read them before you send them.`,
 			);
 			await expect(messageField(page)).toHaveValue("");
 			await messageField(page).fill("What I was writing");
 			await putBack(page).click();
-			await expect(back(page)).toHaveCount(0);
+			await expect(messageField(page)).toBeFocused();
+			// It stays, for the box can be emptied; and a second press adds nothing.
+			await putBack(page).click();
 			await expect(messageField(page)).toBeFocused();
 			await expect(messageField(page)).toHaveValue(
 				`${words}\nWhat I was writing`,
 			);
 			await expect(lines(page)).toHaveText(
-				`${maybe ? "The agent may have this message already: Studio's service stopped while it was sent. If you send it again, the agent may do the work twice. " : ""}Studio cannot check that these are your words. Read them before you send them.`,
+				`${maybe ? "The agent may have this message already: Studio's service stopped while it was sent. If you send it again, the agent may do the work twice. " : ""}Studio has nothing to check these words against. Read them before you send them.`,
 			);
+			// What is sent is in view, also for whoever has gone up in the turns.
+			await region(page, "agent").getByRole("log").hover();
+			await page.mouse.wheel(0, -600);
+			await expect(slot(page, "latest")).toBeVisible();
+			await messageField(page).press("Enter");
+			await expect(slot(page, "person-message").last()).toBeInViewport();
+			await expect(back(page)).toHaveCount(1);
+			await expect(putBack(page)).toHaveCount(0);
 		});
 	}
 });
@@ -1896,7 +1996,7 @@ test.describe("the record of an answer", () => {
 	test("Enter on it opens it, and not the Enter that comes late from the answer", async ({
 		page,
 	}) => {
-		await openShell(page, { ...WIDE, height: 700 });
+		await openShell(page, { width: 900, height: 620 });
 		await answer(page, "Allow once");
 		await answer(page, "Allow once");
 		const record = slot(page, "answer-record").last();
@@ -1908,6 +2008,25 @@ test.describe("the record of an answer", () => {
 		await page.keyboard.press("Enter");
 		await expect(opener).toHaveAttribute("aria-expanded", "true");
 		await expect(opener).toBeFocused();
+		// It is read now: the turns do not go on to their end over it.
+		await settle(page);
+		await expect(opener).toBeInViewport({ ratio: 1 });
+		await expect(slot(page, "turn-summary").last()).toContainText("Done", {
+			timeout: 12_000,
+		});
+		await expect(opener).toBeInViewport({ ratio: 1 });
+	});
+
+	test("Stop by its key from the card leads to what became of the turn", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await button(page, "Allow once").focus();
+		await page.keyboard.press(`${MOD}+.`);
+		await expect(slot(page, "request-card")).toHaveCount(0);
+		await expect(
+			region(page, "agent").locator('[data-agent-spot~="answer"]').last(),
+		).toBeFocused();
 	});
 
 	test("what opens near the foot of the turns is in view", async ({ page }) => {

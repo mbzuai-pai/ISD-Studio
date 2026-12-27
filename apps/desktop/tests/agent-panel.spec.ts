@@ -618,7 +618,7 @@ test.describe("a request", () => {
 		await page.keyboard.press("Enter");
 		const record = slot(page, "answer-record");
 		await expect(record).toHaveText(
-			/^You denied this · \d\d:\d\dpip install umap-learn==0\.5\.7$/,
+			/^You denied this · \d\d:\d\dpip install umap-learn==0\.5\.7Your reason: no network today$/,
 		);
 		// The same command once more: it says so, with what was said to it before.
 		await expect(heading(page)).toHaveText(

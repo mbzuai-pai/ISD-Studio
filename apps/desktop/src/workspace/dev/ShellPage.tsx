@@ -5,7 +5,7 @@
 // title bar the system draws above the page, as on Windows and Linux), `agent` (needs-you, working, finished, failed, stopped or
 // idle: what the agent is doing; default needs-you), `requests` (2: two wait at once; long: a long one; hiding: one that hides what it does),
 // `sessions=1` (the project has started one session; two when left out), `jobs` (how many run; default 2), `limits=none` (a session uses No limits), `notice=service` (the service has stopped),
-// `became` (what became of an answer or of a message, `BECAME` in agentStandIn: with agent=failed all but not-given and unrecorded),
+// `became` (what became of an answer or of a message, `BECAME` in agentStandIn: not-given and unrecorded with a session that waits, what may have been sent with agent=finished, the others with agent=failed),
 // `theme=light|dark`. The project's menu changes the
 // same things while the page runs. `window.shellDev` lets a test register and take away the views of a region.
 import { useEffect, useMemo, useRef, useState } from "react";

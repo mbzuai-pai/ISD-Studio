@@ -130,6 +130,8 @@ const START: LimitsId = "project";
 /** What an approval for the session covers, where the card is not there to say the folder. */
 const COVERS =
 	"Exactly this command, started in the project folder, each time without this session's limits, until you close the session or quit Studio.";
+const COVERED =
+	"It covered exactly this command, started in the project folder.";
 /** What leads out of this piece says so, and leaves a trace for the tests. */
 export const leadsOut =
 	(what: string, words = `${what} opens here`) =>
@@ -185,7 +187,9 @@ type Part =
 			of: Pick<Request, "command" | "change" | "under"> & { reason?: string };
 			became: "allowed" | "unknown" | "denied" | "cancelled" | "revoked";
 			why?: string;
-			/** What Studio cannot vouch for: whether the agent got the answer, or whether it is written down. */
+			/** What Studio cannot vouch for: whether the agent got the answer. */
+			doubt?: string;
+			/** What else came of the answer. */
 			note?: string;
 			/** A reason that was written and went to nobody. */
 			whyNotSent?: string;
@@ -206,6 +210,8 @@ type Approval = {
 /** Words of a message that Studio read from a record it cannot answer for. */
 type FromRecord = {
 	words: Words;
+	/** The turn that it waited for: it stands under that one, and not under what comes later. */
+	after: number;
 	mayHaveArrived: boolean;
 	record: "altered" | "unchecked";
 };
@@ -615,15 +621,16 @@ export const BECAME = [
 ] as const;
 export type Became = (typeof BECAME)[number];
 const NOT_GIVEN =
-	"You allowed this for the session, but that answer did not reach the agent. Please answer here.";
+	"You allowed this for the session, but that answer did not reach the agent. Please answer here. If you deny it, what you allowed for the session ends too.";
 const UNRECORDED =
-	"The agent has this answer. Studio could not write it into this session's record in time.";
+	"The agent got this answer before Studio could write it into this session's record.";
+const ALSO_REVOKED = "This also took back your approval for the session.";
 const MAYBE_GIVEN =
-	"It is not known whether the agent got this answer: Studio's service stopped. The command may have run.";
+	"It is not known whether the agent got this answer: Studio's service stopped. The command may have run: ask the agent to check.";
 const MAYBE_SENT =
 	"The agent may have this message already: Studio's service stopped while it was sent. If you send it again, the agent may do the work twice.";
 const UNCHECKED =
-	"Studio cannot check that these are your words. Read them before you send them.";
+	"Studio has nothing to check these words against. Read them before you send them.";
 const cameBack: Words = {
 	text: "Then do the same for the loops, and write the counts to results/loops.csv",
 	chips: [],
@@ -636,7 +643,7 @@ const givenBefore: Approval = {
 	when: "06:58",
 };
 
-/** The session after Studio's service stopped in the turn: what was asked had an answer, or a message waited for the turn to end. */
+/** The session after Studio's service stopped in the turn: what was asked had an answer, or a message waited with it. */
 const interrupted = (became: Became, limits: LimitsId): Turn => {
 	const turn = question(limits);
 	const of: Request = { ...pip, id: "asked-0", under: limits };
@@ -653,7 +660,7 @@ const interrupted = (became: Became, limits: LimitsId): Turn => {
 					? {
 							said: `You allowed this once · ${NOW}`,
 							became: "unknown",
-							note: MAYBE_GIVEN,
+							doubt: MAYBE_GIVEN,
 						}
 					: {
 							said: `Cancelled: Studio's service stopped · ${NOW}`,
@@ -670,6 +677,7 @@ const fromRecord = (became?: Became): FromRecord | null => {
 	return record === "altered" || record === "unchecked"
 		? {
 				words: cameBack,
+				after: 2,
 				record,
 				mayHaveArrived: became?.endsWith("maybe-sent") ?? false,
 			}
@@ -691,7 +699,8 @@ function start(
 			earlier: became === "not-given" && ask === pip ? NOT_GIVEN : undefined,
 		}),
 	);
-	if (state === "failed" && became)
+	// A message may have been handed over only after a turn that completed: those have the turn that did.
+	if (state === "failed" && became && !became.endsWith("maybe-sent"))
 		return { turns: [earlierTurn, interrupted(became, limits)], requests: [] };
 	const record = (said: string, became: "allowed" | "cancelled"): Part => ({
 		id: "answer",
@@ -865,7 +874,16 @@ export function useAgentStandIn({
 	const [notSent, setNotSent] = useState<string | null>(
 		became === "maybe-sent" ? MAYBE_SENT : null,
 	);
+	/** What was said of the draft, and the most that it has held: emptied and undone, that is there again, and what is true of it. */
+	const saidOf = useRef(
+		became === "maybe-sent" ? { line: MAYBE_SENT, words: cameBack.text } : null,
+	);
+	const sayOfDraft = (line: string, words: string) => {
+		saidOf.current = { line, words };
+		setNotSent(line);
+	};
 	const [readBack, setReadBack] = useState(() => fromRecord(became));
+	const [sent, setSent] = useState(0);
 	/** The next answer that allows something goes to the agent before it is on the disk. */
 	const unrecorded = useRef(became === "unrecorded");
 	/** A chip that the person took out of the message. */
@@ -938,8 +956,24 @@ export function useAgentStandIn({
 		setRuns(next);
 		setChosen({});
 	};
+	const inForce = approvals.filter(({ since }) => !since);
+	/** What the next turn ends if it has these limits: the approvals that count were given under those of the last one. */
+	const endingWith = (coming: LimitsId) => {
+		const had = last?.limits ?? coming;
+		return inForce.length > 0 && strictness(coming) < strictness(had)
+			? approvalsEnd(
+					inForce.length,
+					limitsOf(coming).label,
+					limitsOf(had).label,
+				)
+			: undefined;
+	};
 	const choose = (what: Partial<typeof runs>) => {
-		if (!busy) return setRuns((before) => ({ ...before, ...what }));
+		const ends = what.limits && endingWith(what.limits)?.line;
+		if (!busy) {
+			if (ends) say(ends);
+			return setRuns((before) => ({ ...before, ...what }));
+		}
 		const next = { ...chosen, ...what };
 		// What the running turn has already is no change.
 		if (next.limits === runs.limits) delete next.limits;
@@ -947,7 +981,7 @@ export function useAgentStandIn({
 		setChosen(next);
 		// The button that has focus again goes on saying what the running turn has.
 		const comes = fromNextTurn(next);
-		if (comes) say(comes);
+		if (comes) say([comes, ends].filter(Boolean).join(". "));
 	};
 
 	/**
@@ -1157,6 +1191,9 @@ export function useAgentStandIn({
 		reasonComesBack ? undefined : reasonFor(request);
 	/** The records of the requests that the end of the turn refuses, and what was written for them, in the message field. */
 	const refuse = (said: string, answered?: Request) => {
+		// The card goes, and whoever was in it goes on with what became of it.
+		if (document.activeElement?.closest("[data-slot=request-card]"))
+			goTo.current = true;
 		const records = requests
 			.filter((request) => request !== answered)
 			.map(
@@ -1173,7 +1210,7 @@ export function useAgentStandIn({
 		const comesBack = reasonComesBack && written.length > 0;
 		if (comesBack) setDraft(written.join("\n"));
 		reasons.current.clear();
-		return { records, comesBack };
+		return { records, comesBack, written: written.join("\n") };
 	};
 	/** The turn ends otherwise than as Done: by the person's Stop, as Failed, or because the runtime went. */
 	const end = (
@@ -1183,7 +1220,7 @@ export function useAgentStandIn({
 	) => {
 		quiet();
 		const { words, because, record, told, notSent } = ENDS[how];
-		const { records, comesBack } = refuse(record, answered);
+		const { records, comesBack, written } = refuse(record, answered);
 		change(
 			(t) => ({
 				...t,
@@ -1223,7 +1260,10 @@ export function useAgentStandIn({
 		}
 		// So does what came back or was written while the turn stopped: it stands there as a draft, and looks like any other.
 		if (heldMessage || comesBack || (last?.stopping && draft.trim() !== ""))
-			setNotSent(notSent);
+			sayOfDraft(
+				notSent,
+				heldMessage?.text ?? (comesBack ? written : draft.trim()),
+			);
 		apply();
 		tell(how === "stopped" ? "stopped" : "failed");
 		say(
@@ -1276,6 +1316,15 @@ export function useAgentStandIn({
 						when: time(),
 					}
 				: undefined;
+		// The last word on a command is the person's no: an approval that covers it does not outlive that.
+		const kept = now.current.approvals.filter(
+			({ command, since }) => since || command !== request.command,
+		);
+		const takenBack = denied && kept.length < now.current.approvals.length;
+		if (takenBack) {
+			now.current.approvals = kept;
+			setApprovals(kept);
+		}
 		const record: Part = {
 			id: id(),
 			kind: "record",
@@ -1283,7 +1332,11 @@ export function useAgentStandIn({
 			of: request,
 			became: denied ? "denied" : "allowed",
 			why,
-			note: !denied && unrecorded.current ? UNRECORDED : undefined,
+			note: takenBack
+				? ALSO_REVOKED
+				: !denied && unrecorded.current
+					? UNRECORDED
+					: undefined,
 			// Only a denial takes it along: it was written and left there.
 			whyNotSent:
 				what === "deny"
@@ -1410,7 +1463,11 @@ export function useAgentStandIn({
 	/** The chips stop following once the person writes. */
 	const setDraft = (text: string) => {
 		setDraftText(text);
+		const said = saidOf.current;
 		if (text === "") setNotSent(null);
+		else if (said && notSent && text.length > said.words.length)
+			said.words = text;
+		else if (said?.words && text.includes(said.words)) setNotSent(said.line);
 		if (text !== "")
 			setChips((before) => before.map(({ following: _, ...chip }) => chip));
 	};
@@ -1517,9 +1574,11 @@ export function useAgentStandIn({
 		setChips([]);
 		setTakenOut(null);
 		setNotSent(null);
+		saidOf.current = null;
 		setOffer({ why: "Still selected", chip: SELECTIONS[selected] });
-		if (busy) hold(words);
-		else begin(words);
+		if (busy) return hold(words);
+		setSent((n) => n + 1);
+		begin(words);
 	};
 	/** A second message joins the first, and what both refer to is there once. */
 	const hold = (words: Words) => {
@@ -1573,27 +1632,17 @@ export function useAgentStandIn({
 	};
 	/** Puts back a message that Studio could not compare with anything: the line at the message box goes on saying so. */
 	const putReadBack = () => {
-		if (!readBack) return;
+		// A second press, with the words there already, only leads there.
+		if (!readBack || draft.includes(readBack.words.text)) return;
 		writeOn(readBack.words);
-		setNotSent(
+		sayOfDraft(
 			[readBack.mayHaveArrived && MAYBE_SENT, UNCHECKED]
 				.filter(Boolean)
 				.join(" "),
+			readBack.words.text,
 		);
-		setReadBack(null);
 	};
-	const inForce = approvals.filter(({ since }) => !since);
-	/** The limits that the next turn has, and those of the last one, which the approvals that count were given under. */
-	const coming = chosen.limits ?? runs.limits;
-	const had = last?.limits ?? runs.limits;
-	const ending =
-		inForce.length > 0 && strictness(coming) < strictness(had)
-			? approvalsEnd(
-					inForce.length,
-					limitsOf(coming).label,
-					limitsOf(had).label,
-				)
-			: undefined;
+	const ending = endingWith(chosen.limits ?? runs.limits);
 	const tighter =
 		chosen.limits !== undefined &&
 		strictness(chosen.limits) < strictness(runs.limits);
@@ -1675,12 +1724,15 @@ export function useAgentStandIn({
 			mark: one.since
 				? approvalsEnded(1, limitsOf(one.since).label).mark
 				: ending?.mark,
+			ended: one.since !== undefined,
 		})),
 		/** It counts no more at once, and leaves a line in the turns, as every answer does. */
 		revoke: (gone: string) => {
 			const one = approvals.find(({ id }) => id === gone);
 			if (!one) return;
 			setApprovals((before) => before.filter(({ id }) => id !== gone));
+			// Tighter limits had ended it, which has its own line: now it is only off the list.
+			if (one.since) return say("Removed from the list");
 			const record: Part = {
 				id: id(),
 				kind: "record",
@@ -1703,6 +1755,8 @@ export function useAgentStandIn({
 		putBack,
 		readBack,
 		putReadBack,
+		/** How many messages went out that a turn answers at once. */
+		sent,
 		select,
 		added: added > 0,
 		first: turns.length === 0,
@@ -2030,6 +2084,7 @@ export function AgentPanelStandIn({
 							reason: part.of.reason,
 						}}
 						why={part.why}
+						doubt={part.doubt}
 						note={part.note}
 						whyNotSent={part.whyNotSent}
 						onRevoke={
@@ -2060,6 +2115,7 @@ export function AgentPanelStandIn({
 		<div ref={panel} data-stand-in="Agent panel" className="h-full">
 			<Conversation
 				count={count}
+				sent={session.sent}
 				short={shown.agent.short}
 				request={
 					request && (
@@ -2175,7 +2231,7 @@ export function AgentPanelStandIn({
 								},
 								approved: session.approvals.map((one) => ({
 									...one,
-									covers: COVERS,
+									covers: one.ended ? COVERED : COVERS,
 									onRevoke: () => session.revoke(one.id),
 								})),
 								workspace: [
@@ -2261,6 +2317,22 @@ export function AgentPanelStandIn({
 								)}
 								{turn.after?.map((part) => draw(part, turn))}
 							</AgentTurn>
+							{session.readBack?.after === turn.n && (
+								<MessageFromRecord
+									mayHaveArrived={session.readBack.mayHaveArrived}
+									record={session.readBack.record}
+									onPutBack={
+										turn === last
+											? () => {
+													session.putReadBack();
+													field.current?.focus();
+												}
+											: undefined
+									}
+								>
+									<Sent words={session.readBack.words} />
+								</MessageFromRecord>
+							)}
 						</div>
 					))
 				)}
@@ -2279,18 +2351,6 @@ export function AgentPanelStandIn({
 					>
 						<Sent words={held} />
 					</PersonMessage>
-				)}
-				{session.readBack && (
-					<MessageFromRecord
-						mayHaveArrived={session.readBack.mayHaveArrived}
-						record={session.readBack.record}
-						onPutBack={() => {
-							session.putReadBack();
-							field.current?.focus();
-						}}
-					>
-						<Sent words={session.readBack.words} />
-					</MessageFromRecord>
 				)}
 				{session.withdrawn && (
 					<WithdrawnMessage

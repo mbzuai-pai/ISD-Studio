@@ -40,6 +40,8 @@ export type AnswerRecordProps = {
 	 * What Studio cannot vouch for: "It is not known whether the agent got this answer: …". It is in sight always, for whoever does
 	 * not open the record would take the answer as given.
 	 */
+	doubt?: string;
+	/** What else came of the answer, and asks for nothing: "This also took back your approval for the session." */
 	note?: string;
 	/** A reason that they had written and that went to nobody: the turn ended first, or they allowed it after all. */
 	whyNotSent?: string;
@@ -59,6 +61,7 @@ export function AnswerRecord({
 	saidAfter,
 	asked: { subject, subjectName, change, facts, reason },
 	why,
+	doubt,
 	note,
 	whyNotSent,
 	onRevoke,
@@ -68,6 +71,7 @@ export function AnswerRecord({
 	const opener = useRef<HTMLButtonElement>(null);
 	const came = useRef(0);
 	const noteId = useId();
+	const more = doubt ?? note;
 	const what = subject ?? change?.path ?? "";
 	const name = subjectName ?? (subject === undefined ? "Change" : "Command");
 	return (
@@ -75,7 +79,7 @@ export function AnswerRecord({
 		<div
 			ref={root}
 			role="group"
-			aria-describedby={note && noteId}
+			aria-describedby={more && noteId}
 			aria-label={
 				saidAfter
 					? `${said} ${firstLine(what)} ${saidAfter}`
@@ -100,6 +104,7 @@ export function AnswerRecord({
 			<Collapsible onOpenChange={(open) => open && showWhole(root.current)}>
 				<CollapsibleTrigger
 					ref={opener}
+					aria-describedby={more && noteId}
 					className="group flex min-h-(--target-min) w-full flex-wrap items-baseline gap-x-2 rounded-md px-2 py-0.5 text-left hover:bg-fill hover:text-chalk"
 				>
 					<span>{said}</span>
@@ -122,13 +127,13 @@ export function AnswerRecord({
 						</span>
 					)}
 				</CollapsibleTrigger>
-				{note && (
+				{more && (
 					<p
 						id={noteId}
 						data-slot="answer-note"
-						className="mb-1 px-2 text-chalk"
+						className={cn("mt-0.5 mb-1 px-2", doubt && "text-chalk")}
 					>
-						{note}
+						{more}
 					</p>
 				)}
 				<CollapsibleContent>

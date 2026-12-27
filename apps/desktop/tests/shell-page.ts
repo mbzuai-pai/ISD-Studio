@@ -39,8 +39,8 @@ export type OpenOptions = {
 	/** The runtime does not react to Stop: the turn ends ten seconds after it. No option changes what is there before that. */
 	stop?: "slow";
 	/**
-	 * What became of an answer or of a message. The first two need a session that waits, the others one that failed. "unrecorded"
-	 * changes nothing that is there before the first answer.
+	 * What became of an answer or of a message. The first two need a session that waits, what may have been sent one that has
+	 * finished, and the others one that failed. "unrecorded" changes nothing that is there before the first answer.
 	 */
 	became?:
 		| "not-given"

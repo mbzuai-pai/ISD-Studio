@@ -407,7 +407,7 @@ test.describe("the record of a turn", () => {
 	}) => {
 		await openShell(page, { ...WIDE, agent: "finished" });
 		await expect(summary(page)).toContainText(
-			"without this session's limits: what it read, wrote and reached is not limited and not listed",
+			"without this session's limits. Studio cannot tell what it read, wrote or reached.",
 		);
 	});
 });
@@ -416,8 +416,8 @@ test.describe("the summary says what the turn did, however it ended", () => {
 	const items = (page: Page) => summary(page).locator("li");
 	const unlimited = (n: number) =>
 		n === 1
-			? "1 command ran without this session's limits: what it read, wrote and reached is not limited and not listed"
-			: `${n} commands ran without this session's limits: what they read, wrote and reached is not limited and not listed`;
+			? "1 command ran without this session's limits. Studio cannot tell what it read, wrote or reached."
+			: `${n} commands ran without this session's limits. Studio cannot tell what they read, wrote or reached.`;
 	const deny = async (page: Page) => {
 		await settled(page);
 		await goAndPress(button(page, "Deny…"));
@@ -541,7 +541,7 @@ test.describe("the summary says what the turn did, however it ended", () => {
 			"No change seen in the project folder",
 		);
 		await expect(summary(page)).toContainText(
-			"3 commands ran without limits: what they read, wrote and reached is not limited and not listed",
+			"3 commands ran without limits. Studio cannot tell what they read, wrote or reached.",
 		);
 		await expect(summary(page)).not.toContainText("this session's limits");
 	});

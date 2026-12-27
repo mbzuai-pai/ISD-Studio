@@ -12,11 +12,13 @@ import {
 	TriangleAlert,
 } from "lucide-react";
 import {
+	createContext,
 	type KeyboardEvent,
 	type MouseEvent,
 	type ReactNode,
 	type Ref,
 	type RefObject,
+	useContext,
 	useEffect,
 	useId,
 	useLayoutEffect,
@@ -217,6 +219,9 @@ export type MessageFieldProps = {
 	ref?: Ref<HTMLTextAreaElement>;
 };
 
+/** Where the lines of the composer stand that are about the message: whoever comes to the field hears them there. */
+const SaidOfIt = createContext<string | undefined>(undefined);
+
 /**
  * The plain message field: two lines, and more as the person writes, up to eight or to what the panel has room for
  * (`--field-lines`, which the panel sets), then it scrolls. A copy of the text gives the field its height, in every browser.
@@ -246,6 +251,7 @@ export function MessageField({
 				value={value}
 				onChange={(event) => onChange(event.target.value)}
 				aria-label={label}
+				aria-describedby={useContext(SaidOfIt)}
 				placeholder={placeholder}
 				className={cn(
 					text,
@@ -277,10 +283,11 @@ export type ComposerLine = {
 	action?: { label: string; onSelect: () => void };
 };
 
-function Lines({ lines }: { lines?: readonly ComposerLine[] }) {
+function Lines({ id, lines }: { id: string; lines?: readonly ComposerLine[] }) {
 	if (!lines?.length) return null;
 	return (
 		<ul
+			id={id}
 			data-slot="composer-lines"
 			className="grid gap-1 px-4 pt-1 text-sm text-quiet low:order-last low:basis-full low:px-2.5"
 		>
@@ -416,6 +423,7 @@ export function Composer({
 	...sending
 }: ComposerProps) {
 	const reasonId = useId();
+	const linesId = useId();
 	const card = useRef<HTMLDivElement>(null);
 	const { send, told, onKeyDown } = useSending(sending);
 	const { beyond } = preset;
@@ -511,9 +519,11 @@ export function Composer({
 				onKeyDown={onKeyDown}
 				className="min-w-0 low:mt-1.5 low:ml-1.5 low:flex-1"
 			>
-				{children}
+				<SaidOfIt value={lines?.length ? linesId : undefined}>
+					{children}
+				</SaidOfIt>
 			</div>
-			<Lines lines={lines} />
+			<Lines id={linesId} lines={lines} />
 			<p
 				role="status"
 				className={cn(
@@ -752,6 +762,7 @@ export function ComposerStrip({
 	...sending
 }: ComposerStripProps) {
 	const reasonId = useId();
+	const linesId = useId();
 	const { send, told, onKeyDown } = useSending(sending);
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
@@ -805,7 +816,9 @@ export function ComposerStrip({
 				)}
 				{/* biome-ignore lint/a11y/noStaticElementInteractions: the keys are the field's, which is inside */}
 				<div onKeyDown={onKeyDown} className="min-w-0 flex-1">
-					{children}
+					<SaidOfIt value={lines?.length ? linesId : undefined}>
+						{children}
+					</SaidOfIt>
 				</div>
 				<StopButton onStop={onStop} stopping={stopping} className="ml-0.5" />
 				<SendButton
@@ -816,7 +829,7 @@ export function ComposerStrip({
 					className="ml-0.5"
 				/>
 			</div>
-			<Lines lines={lines} />
+			<Lines id={linesId} lines={lines} />
 			<p role="status" className="px-4 text-sm text-quiet empty:sr-only">
 				{told}
 			</p>

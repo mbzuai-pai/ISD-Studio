@@ -99,7 +99,7 @@ export function turnLines({
 			? [
 					{
 						id: "limits",
-						text: `${several(free, "command")} ran ${without}: what ${free === 1 ? "it" : "they"} read, wrote and reached is not limited and not listed`,
+						text: `${several(free, "command")} ran ${without}. Studio cannot tell what ${free === 1 ? "it" : "they"} read, wrote or reached.`,
 					},
 				]
 			: []),
@@ -107,7 +107,13 @@ export function turnLines({
 			? [
 					{
 						id: "maybe",
-						text: `${several(maybe, "command")} may have run ${without}: if so, what ${maybe === 1 ? "it" : "they"} read, wrote and reached is not limited and not listed`,
+						text: (
+							// In the ink of what matters: nothing else of the turn is as open as this.
+							<span className="text-chalk">
+								{several(maybe, "command")} may have run, {without}. Studio
+								cannot tell what {maybe === 1 ? "it" : "they"} did.
+							</span>
+						),
 					},
 				]
 			: []),
