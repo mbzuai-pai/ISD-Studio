@@ -13,9 +13,9 @@ section 7). This script writes
 Both are committed. CI runs ``--check`` and fails when a model changed and the files
 were not regenerated, so the desktop's types cannot drift from the service's.
 
-The TypeScript generator handles the part of JSON Schema that Pydantic writes for these
-models and stops at any keyword it does not know, instead of guessing a type. It needs
-no npm package.
+The TypeScript generator handles the part of JSON Schema that Pydantic writes and stops
+at any keyword it does not know, instead of guessing a type. It needs no npm package.
+``generate_agent_bridge_types.py`` writes the agent bridge's types with it.
 """
 
 import argparse
@@ -114,6 +114,8 @@ def member(text: str) -> str:
 
 
 def type_of(node: dict[str, Any], where: str, indent: str = "") -> str:
+    if "x-tsType" in node:  # a generator says the type itself; no schema of ours has it
+        return str(node["x-tsType"])
     unknown = (
         set(node)
         - IGNORED
@@ -121,10 +123,13 @@ def type_of(node: dict[str, Any], where: str, indent: str = "") -> str:
             "$ref",
             "anyOf",
             "allOf",
+            "oneOf",
+            "discriminator",
             "const",
             "enum",
             "type",
             "items",
+            "prefixItems",
             "properties",
             "required",
             "additionalProperties",
@@ -136,12 +141,16 @@ def type_of(node: dict[str, Any], where: str, indent: str = "") -> str:
         raise ValueError(f"{where}: unsupported keyword {min(unknown)!r}")
     # A node that is a reference, a union or a constant, and also has the structure of an
     # object or an array, would lose one of the two without this check.
-    shapes = {"$ref", "allOf", "anyOf", "const", "enum"} & set(node)
-    structure = {"properties", "items", "additionalProperties"} & set(node)
+    combined = {"$ref", "allOf", "anyOf", "oneOf"}
+    shapes = (combined | {"const", "enum"}) & set(node)
+    structure = {"properties", "items", "prefixItems", "additionalProperties"} & set(
+        node
+    )
     if (
         len(shapes) > 1
         or (shapes and structure)
-        or (shapes & {"$ref", "allOf", "anyOf"} and "type" in node)
+        or (shapes & combined and "type" in node)
+        or ("discriminator" in node and "oneOf" not in node)
     ):
         raise ValueError(
             f"{where}: {sorted(shapes | structure)} together are unsupported"
@@ -166,6 +175,12 @@ def type_of(node: dict[str, Any], where: str, indent: str = "") -> str:
                 for n, t in zip(alternatives, texts, strict=True)
             ]
         return union(texts)
+    if "oneOf" in node:
+        # What Pydantic writes for models that one of their properties tells apart.
+        models = node["oneOf"]
+        if "discriminator" not in node or any(set(n) != {"$ref"} for n in models):
+            raise ValueError(f"{where}: oneOf is only a union of models with a tag")
+        return union([type_of(n, where, indent) for n in models])
     if "const" in node:
         return literal(node["const"])
     if "enum" in node:
@@ -173,6 +188,12 @@ def type_of(node: dict[str, Any], where: str, indent: str = "") -> str:
     kind = node.get("type")
     if kind in PRIMITIVES:
         return PRIMITIVES[kind]
+    if kind == "array" and "prefixItems" in node:
+        parts = node["prefixItems"]
+        fixed = node.get("minItems") == len(parts) == node.get("maxItems")
+        if "items" in node or not fixed:
+            raise ValueError(f"{where}: prefixItems is only an array of one length")
+        return "[" + ", ".join(type_of(n, where, indent) for n in parts) + "]"
     if kind == "array":
         return member(type_of(node["items"], where, indent)) + "[]"
     if kind == "object":
@@ -201,12 +222,13 @@ def object_type(node: dict[str, Any], where: str, indent: str = "") -> str:
     return "{\n" + "".join(lines) + indent + "}"
 
 
+def declaration(name: str, node: dict[str, Any]) -> str:
+    about = comment(node.get("description", ""), "")
+    return f"\n{about}export type {name} = {type_of(node, name)};\n"
+
+
 def types_text(schema: dict[str, Any]) -> str:
-    out = [HEADER]
-    for name, node in schema["$defs"].items():
-        out.append("\n" + comment(node.get("description", ""), ""))
-        out.append(f"export type {name} = {type_of(node, name)};\n")
-    return "".join(out)
+    return HEADER + "".join(declaration(n, node) for n, node in schema["$defs"].items())
 
 
 def outputs() -> dict[Path, str]:
@@ -214,20 +236,16 @@ def outputs() -> dict[Path, str]:
     return {SCHEMA_PATH: text, TYPES_PATH: types_text(json.loads(text))}
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument(
-        "--check", action="store_true", help="write nothing; exit 1 if a file differs"
-    )
-    args = parser.parse_args(argv)
+def write_or_check(files: dict[Path, str], check: bool, root: Path, script: str) -> int:
+    """Write each file that differs; with ``check``, write nothing and say which do."""
     stale = False
-    for path, text in outputs().items():
+    for path, text in files.items():
         current = path.read_text(encoding="utf-8") if path.exists() else ""
-        relative = path.relative_to(ROOT)
+        relative = path.relative_to(root)
         if current == text:
             continue
         stale = True
-        if not args.check:
+        if not check:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
             print(f"wrote {relative}")
@@ -242,13 +260,19 @@ def main(argv: list[str] | None = None) -> int:
         )
         for line in list(diff)[:40]:
             print(line, file=sys.stderr)
-    if stale and args.check:
-        print(
-            "Run: uv run --no-sync python packaging/generate_workspace_protocol.py",
-            file=sys.stderr,
-        )
+    if stale and check:
+        print(f"Run: uv run --no-sync python packaging/{script}", file=sys.stderr)
         return 1
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--check", action="store_true", help="write nothing; exit 1 if a file differs"
+    )
+    args = parser.parse_args(argv)
+    return write_or_check(outputs(), args.check, ROOT, Path(__file__).name)
 
 
 if __name__ == "__main__":

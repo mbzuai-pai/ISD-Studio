@@ -11,7 +11,10 @@
 			"formatter": { "enabled": false }
 		},
 		{
-			"includes": ["src/workspace-protocol/types.ts"],
+			"includes": [
+				"src/workspace-protocol/types.ts",
+				"src/agent-bridge/types.ts"
+			],
 			"formatter": { "enabled": false }
 		}
 	]
