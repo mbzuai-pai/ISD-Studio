@@ -2182,7 +2182,8 @@ def _network(params: Json) -> Json | None:
     context = params.get("networkApprovalContext")
     if not isinstance(context, dict):
         return None
-    return {"host": str(context.get("host")), "protocol": context.get("protocol")}
+    host = str(context.get("host") or "")  # empty, not "None", where it names none
+    return {"host": host, "protocol": context.get("protocol")}
 
 
 def _title(kind: ApprovalKind, params: Json, item: "_Item | None") -> str:

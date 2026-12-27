@@ -32,7 +32,8 @@ from isd_agent_bridge import (
     SessionInfo,
     UnknownApprovalError,
 )
-from isd_agent_bridge.approvals import Approvals, leads_to, scope_of
+from isd_agent_bridge.approvals import Approvals, hidden, leads_to, scope_of
+from isd_agent_bridge.codex.session import _network
 from isd_agent_bridge.core import Core, _Session, _typed
 from isd_agent_bridge.errors import ApprovalRefusedError
 from isd_agent_bridge.fake import Ask, FakeAdapter, Hang
@@ -183,6 +184,8 @@ async def test_an_approval_answers_the_same_again_and_nothing_else(
         ("command", {"about": "rerun", "network": {"host": "h"}}, None, None),
         ("command", {"about": "start"}, "make", None),
         ("command", {"about": "input", "command": "write_stdin 1 y"}, None, None),
+        ("command", {"about": "connection", "network": {"host": ""}}, None, None),
+        ("command", {"about": "rerun", "network": {"host": ""}}, "make", None),
         ("command", {"about": "start", "network": {"host": "h"}}, None, None),
         ("command", {"about": "connection"}, None, None),
         (
@@ -871,6 +874,17 @@ def test_a_form_s_secret_fields_are_only_named() -> None:
 
 
 # ---- what is hidden -----------------------------------------------------------------
+
+
+def test_what_is_hidden_is_found_at_any_depth() -> None:
+    for value in ({"<secret>": 1}, {"a": [{"b": "x <secret>"}]}, ["<secret>"]):
+        assert hidden(value)
+    assert not hidden({"a": [{"b": "secret"}], "c": None, "d": 1})
+
+
+def test_a_request_that_names_no_host_is_not_given_one() -> None:
+    assert _network({"networkApprovalContext": {}}) == {"host": "", "protocol": None}
+
 
 # each is shaped like a key, and is a part of an ordinary name
 FIRST, SECOND = "sk-learn-cluster-results.py", "sk-somebody-elses-notes.py"
