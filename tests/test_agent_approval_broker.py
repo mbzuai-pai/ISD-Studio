@@ -550,3 +550,96 @@ async def test_only_the_workspace_s_requests_are_asked_and_each_once(
     with pytest.raises(ValueError):
         none.ask_workspace(info.session_id, asked())
     await none.close(info.session_id)
+
+
+# -- what the runtime's own checks would hide, and what is on its way
+
+
+@scenario
+async def test_the_workspace_is_given_no_option_that_was_not_offered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, _fake, session, _stream, _, workspace = await waiting(tmp_path)
+    core.ask_workspace(session, asked("w1"))
+    with pytest.raises(AdapterError, match="does not offer"):
+        await core.reply(session, answer("w1", "allow-session"), actor=PERSON)
+    assert workspace.answered == []
+    assert core.request(session, "w1").state == "waiting"
+    await core.close(session)
+
+
+@scenario
+async def test_a_stop_leaves_an_answer_that_the_workspace_is_being_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, _fake, session, stream, _, workspace = await waiting(tmp_path)
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def slow(reply: ApprovalReply) -> None:
+        reached.set()
+        await release.wait()
+        workspace.answered.append(reply)
+
+    monkeypatch.setattr(workspace, "answer", slow)
+    core.ask_workspace(session, asked("w1"))
+    answering = asyncio.create_task(core.reply(session, answer("w1"), actor=PERSON))
+    await reached.wait()
+    await core.interrupt(session)
+    release.set()
+    await answering
+    record = core.request(session, "w1")
+    assert (record.state, record.reason) == ("ended", "answered")
+    assert workspace.expired == []
+    await core.close(session)
+    ends = [
+        e.data
+        for e in of(stream.seen, "approval.resolved")
+        if e.data["approval_id"] == "w1"
+    ]
+    assert len(ends) == 1
+
+
+@scenario
+async def test_a_session_that_closes_takes_no_answer_for_the_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, fake, session, _stream, _, workspace = await waiting(tmp_path)
+    core.ask_workspace(session, asked("w1"))
+    reached, release = held(monkeypatch, fake, "close")
+    closing = asyncio.create_task(core.close(session))
+    await reached.wait()
+    with pytest.raises((ApprovalRefusedError, UnknownSessionError)):
+        await core.reply(session, answer("w1"), actor=PERSON)
+    await settle()
+    assert workspace.expired == ["w1"]  # at once, however long the close takes
+    assert core.request(session, "w1").state == "ended"
+    release.set()
+    await closing
+    assert workspace.answered == []
+
+
+@scenario
+async def test_an_answer_that_is_given_when_the_runtime_goes_keeps_who_gave_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, fake, session, stream, runtime, _ = await waiting(tmp_path)
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def never(reply: ApprovalReply) -> None:
+        reached.set()
+        await release.wait()
+
+    monkeypatch.setattr(fake, "reply", never)
+    answering = asyncio.create_task(core.reply(session, answer(runtime), actor=PERSON))
+    await reached.wait()
+    native_session = core._sessions[session].native_session
+    for queue in fake._sessions[native_session].subscribers:
+        queue.put_nowait(None)
+    resolved = (await stream.until("approval.resolved")).data
+    assert (resolved["source"], resolved["reason"], resolved["option"]) == (
+        "person",
+        "session-closed",
+        "allow-once",
+    )
+    release.set()
+    await answering

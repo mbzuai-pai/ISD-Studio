@@ -1,0 +1,851 @@
+"""The record of an answer and "allow for this session" (ADR 0017)."""
+
+import asyncio
+import contextlib
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from agent_bridge_codex_support import FakeCodex, cleanup
+from agent_bridge_contract import secrets, spec
+from test_agent_bridge_core import (
+    PERSON,
+    Listening,
+    emit,
+    message,
+    of,
+    opened,
+    scenario,
+    settle,
+)
+from test_agent_event_log import Lab
+from test_agent_session_index import Service, database, recorded
+
+from isd_agent_bridge import (
+    AdapterError,
+    ApprovalOption,
+    ApprovalReply,
+    ApprovalRequest,
+    ExecutionPolicy,
+    SessionInfo,
+    UnknownApprovalError,
+)
+from isd_agent_bridge.approvals import scope_of
+from isd_agent_bridge.core import Core, _Session
+from isd_agent_bridge.errors import ApprovalRefusedError
+from isd_agent_bridge.fake import Ask, FakeAdapter, Hang
+from isd_workspace_protocol import Actor
+
+PIP = {"command": "pip install x", "cwd": "/w"}
+
+
+def run(detail: dict[str, Any] | None = None) -> Ask:
+    return Ask("command", "Run it?", PIP if detail is None else detail)
+
+
+class Seen:
+    """A session, and what its runtime was given."""
+
+    def __init__(
+        self,
+        core: Core,
+        fake: FakeAdapter,
+        info: SessionInfo,
+        stream: Listening,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self.core, self.fake, self.info, self.stream = core, fake, info, stream
+        self.id = info.session_id
+        self.given: list[str] = []
+        real = fake.reply
+
+        async def reply(answer: ApprovalReply) -> None:
+            self.given.append(answer.option)
+            await real(answer)
+
+        monkeypatch.setattr(fake, "reply", reply)
+
+    async def asked(self, number: int = 1) -> dict[str, Any]:
+        return dict((await self.stream.until("approval.requested", number)).data)
+
+    async def resolved(self, number: int = 1) -> dict[str, Any]:
+        return dict((await self.stream.until("approval.resolved", number)).data)
+
+    async def answer(self, request: dict[str, Any], option: str, **more: Any) -> None:
+        reply = ApprovalReply(approval_id=request["approval_id"], option=option, **more)
+        await self.core.reply(self.id, reply, actor=PERSON)
+
+    async def turn(self, *steps: Any, message_id: str = "m1") -> str:
+        self.fake.script(*steps)
+        turn_id = await self.core.send(self.id, message("go", message_id))
+        assert turn_id is not None
+        return turn_id
+
+    def offers(self, request: dict[str, Any]) -> list[str]:
+        return [option["id"] for option in request["options"]]
+
+    def state(self, request: dict[str, Any]) -> str:
+        return self.core.request(self.id, request["approval_id"]).state
+
+
+async def session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **options: Any
+) -> Seen:
+    core, fake, info, stream = await opened(tmp_path, **options)
+    return Seen(core, fake, info, stream, monkeypatch)
+
+
+async def approved(s: Seen, step: Ask) -> dict[str, Any]:
+    """The person allows one request of ``step`` for the session, in a turn."""
+    await s.turn(step)
+    request = await s.asked()
+    await s.answer(request, "allow-session")
+    await s.stream.until("turn.ended")
+    return request
+
+
+# ---- what an approval covers --------------------------------------------------------
+
+
+@scenario
+async def test_an_approval_answers_the_same_again_and_nothing_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    other = run({"command": "pip install y", "cwd": "/w"})
+    elsewhere = run({"command": "pip install x", "cwd": "/v"})
+    await s.turn(run(), run(), other, elsewhere)
+    first = await s.asked()
+    assert s.offers(first) == [
+        "allow-once",
+        "allow-session",
+        "deny",
+        "deny-and-stop",
+    ]
+    assert first["session_scope"] == {
+        "kind": "command",
+        "items": [{"about": "start", **PIP}],
+    }
+    await s.answer(first, "allow-session")
+    resolved = await s.resolved()
+    assert (resolved["source"], resolved["option"]) == ("person", "allow-session")
+    (approval,) = s.core.session_approvals(s.id)
+    assert approval.from_approval == first["approval_id"]
+    assert approval.rule == first["session_scope"]
+
+    second = await s.asked(2)
+    covered = await s.resolved(2)
+    assert covered == {
+        "approval_id": second["approval_id"],
+        "source": "session-approval",
+        "reason": "answered",
+        "option": "allow-session",
+        "session_approval_id": approval.session_approval_id,
+    }
+    for number in (3, 4):
+        request = await s.asked(number)
+        await settle()
+        assert s.state(request) == "waiting"
+        await s.answer(request, "deny")
+    await s.stream.until("turn.ended")
+    assert s.given == ["allow-once", "allow-once", "deny", "deny"]
+    answered = [e.data for e in of(s.stream.seen, "approval.answered")]
+    assert [(a["option"], a["source"]) for a in answered] == [
+        ("allow-session", "person"),
+        ("allow-session", "session-approval"),
+        ("deny", "person"),
+        ("deny", "person"),
+    ]
+    assert answered[1]["session_approval_id"] == approval.session_approval_id
+    kinds = [e.kind for e in s.stream.seen]
+    assert kinds.index("approval.answered") < kinds.index("approval.resolved")
+    await s.core.close(s.id)
+
+
+@pytest.mark.parametrize(
+    ("kind", "detail", "item_command", "items"),
+    [
+        ("command", {"command": "ls", "cwd": "/w"}, None, [{"about": "start"}]),
+        (
+            "command",
+            {"about": "connection", "network": {"host": "h", "protocol": "https"}},
+            None,
+            [{"about": "connection", "host": "h", "protocol": "https"}],
+        ),
+        (
+            "command",
+            {"about": "rerun", "network": {"host": "h"}},
+            "make",
+            [{"about": "rerun", "command": "make", "host": "h"}],
+        ),
+        ("command", {"about": "rerun", "network": {"host": "h"}}, None, None),
+        ("command", {"about": "start"}, "make", None),
+        ("command", {"about": "start", "network": {"host": "h"}}, None, None),
+        ("command", {"about": "connection"}, None, None),
+        (
+            "file-change",
+            {"changes": [{"path": "a", "kind": "update", "move_to": "b"}]},
+            None,
+            [{"path": "a", "change": "update", "move_to": "b"}],
+        ),
+        (
+            "file-change",
+            {
+                "changes": [
+                    {"path": "a", "kind": "add"},
+                    {"path": "b", "kind": "delete"},
+                ]
+            },
+            None,
+            None,
+        ),
+        (
+            "file-change",
+            {"changes": [{"path": "a", "kind": "add"}], "grant_root": "/w"},
+            None,
+            None,
+        ),
+        ("file-change", {"changes": [{"path": "a", "kind": "rename"}]}, None, None),
+        ("file-change", {"changes": []}, None, None),
+        ("file-change", {}, None, None),
+        (
+            "tool",
+            {"server": "s", "tool": "t", "arguments": {"x": 1}},
+            None,
+            [{"server": "s", "tool": "t"}],
+        ),
+        ("tool", {"tool": "t"}, None, None),
+        ("tool", {"server": "s"}, None, None),
+        (
+            "mcp-elicitation",
+            {"server": "s", "tool": "t", "requested_schema": {"properties": {}}},
+            None,
+            [{"server": "s", "tool": "t"}],
+        ),
+        (
+            "mcp-elicitation",
+            {"server": "s", "tool": "t", "requested_schema": {"properties": {"a": 1}}},
+            None,
+            None,
+        ),
+        ("mcp-elicitation", {"server": "s", "message": "Allow?"}, None, None),
+        ("permissions", {"permissions": {"network": True}}, None, None),
+        ("user-input", {"questions": []}, None, None),
+        ("workspace", {"command": "tag"}, None, None),
+    ],
+)
+def test_what_a_rule_can_name(
+    kind: str,
+    detail: dict[str, Any],
+    item_command: str | None,
+    items: list[dict[str, Any]] | None,
+) -> None:
+    scope = scope_of(kind, detail, command=item_command)
+    if items is None:
+        assert scope is None
+        return
+    assert scope is not None
+    assert scope.kind == ("tool" if "tool" in kind or "mcp" in kind else kind)
+    for expected, found in zip(items, scope.items, strict=True):
+        assert expected.items() <= found.items()
+
+
+@scenario
+async def test_a_runtime_s_own_for_this_session_is_not_passed_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    await s.turn(Ask("permissions", "More?", {"permissions": {"network": True}}))
+    request = await s.asked()
+    assert s.offers(request) == ["allow-once", "deny", "deny-and-stop"]
+    assert request.get("session_scope") is None
+    with pytest.raises(AdapterError):
+        await s.answer(request, "allow-session")
+    assert s.given == []
+    await s.core.close(s.id)
+
+
+@pytest.mark.parametrize("preset", ["read-only", "full", "something-newer"])
+def test_under_these_limits_nothing_is_offered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preset: str
+) -> None:
+    async def body() -> None:
+        fake = FakeAdapter()
+        core = Core({"fake": fake})
+        policy = ExecutionPolicy.model_construct(
+            preset=preset, network="off", allowed_domains=[], extra_writable=[]
+        )
+        given = spec(tmp_path).model_copy(update={"policy": policy})
+        info = await core.start("fake", given, secrets(), run_id="run-1")
+        stream = Listening(core.events(info.session_id))
+        fake.script(run())
+        await core.send(info.session_id, message("go"))
+        request = (await stream.until("approval.requested")).data
+        assert "allow-session" not in [o["id"] for o in request["options"]]
+        await core.close(info.session_id)
+
+    asyncio.run(body())
+
+
+@scenario
+async def test_a_file_is_covered_with_its_change_and_its_move_while_it_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    (tmp_path / "a.txt").write_text("a")
+    (tmp_path / "elsewhere.txt").write_text("e")
+
+    def change(**more: Any) -> Ask:
+        one = {"path": "a.txt", "kind": "update", "diff": "+x", **more}
+        return Ask("file-change", "Apply?", {"changes": [one]})
+
+    first = await approved(s, change())
+    assert first["detail"]["changes"] == [{"path": "a.txt", "kind": "update"}]
+    assert first["session_scope"]["items"] == [{"path": "a.txt", "change": "update"}]
+
+    await s.turn(change(diff="+y"), change(move_to="b.txt"), message_id="m2")
+    assert (await s.resolved(2))["source"] == "session-approval"
+    moved = await s.asked(3)
+    assert s.state(moved) == "waiting"
+    await s.answer(moved, "deny")
+    await s.stream.until("turn.ended", 2)
+
+    (tmp_path / "a.txt").unlink()
+    (tmp_path / "a.txt").symlink_to(tmp_path / "elsewhere.txt")
+    await s.turn(change(), message_id="m3")
+    linked = await s.asked(4)
+    await settle()
+    assert s.state(linked) == "waiting"
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_every_file_of_a_change_must_be_covered_by_one_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+
+    def change(*paths: str) -> Ask:
+        changes = [{"path": path, "kind": "add"} for path in paths]
+        return Ask("file-change", "Apply?", {"changes": changes})
+
+    await approved(s, change("a", "b"))
+    changed = [{"path": "a", "kind": "update"}, {"path": "b", "kind": "add"}]
+    other = Ask("file-change", "Apply?", {"changes": changed})
+    await s.turn(change("b"), other, change("a", "c"), message_id="m2")
+    assert (await s.resolved(2))["source"] == "session-approval"
+    for number in (3, 4):
+        request = await s.asked(number)
+        await settle()
+        assert s.state(request) == "waiting"
+        await s.answer(request, "deny")
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_a_request_of_a_stopped_turn_is_not_answered_from_an_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    await approved(s, run())
+    turn_id = await s.turn(Hang(), message_id="m2")
+
+    async def not_yet(session_id: str) -> None:
+        pass
+
+    monkeypatch.setattr(s.fake, "interrupt", not_yet)
+    await s.core.interrupt(s.id)
+    request = ApprovalRequest(
+        approval_id="late",
+        session_id=s.id,
+        turn_id=turn_id,
+        item_id=None,
+        kind="command",
+        title="Run it?",
+        detail=dict(PIP),
+        options=[ApprovalOption(id="allow-once", label="Allow once")],
+        raw={},
+    )
+    data = request.model_dump(mode="json")
+    emit(s.core, s.fake, s.info, "approval.requested", turn_id=turn_id, data=data)
+    await s.asked(2)
+    await settle()
+    assert s.given == ["allow-once"]
+    assert s.core.request(s.id, "late").state == "waiting"
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_a_tool_is_covered_whatever_its_arguments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+
+    def call(tool: str, q: str, server: str = "lab") -> Ask:
+        detail = {"server": server, "tool": tool, "arguments": {"q": q}}
+        return Ask("tool", "Call?", detail)
+
+    await approved(s, call("search", "a"))
+    await s.turn(
+        call("search", "b"),
+        call("remove", "a"),
+        call("search", "a", server="other"),
+        message_id="m2",
+    )
+    assert (await s.resolved(2))["source"] == "session-approval"
+    for number in (3, 4):
+        request = await s.asked(number)
+        await settle()
+        assert s.state(request) == "waiting"
+        await s.answer(request, "deny")
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_two_that_wait_and_get_the_same_yes_leave_one_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    turn_id = await s.turn(Hang())
+    await s.stream.until("turn.started")
+    for n in (1, 2):
+        request = ApprovalRequest(
+            approval_id=f"w{n}",
+            session_id=s.id,
+            turn_id=turn_id,
+            item_id=None,
+            kind="command",
+            title="Run it?",
+            detail=dict(PIP),
+            options=[ApprovalOption(id="allow-once", label="Allow once")],
+            raw={},
+        )
+        data = request.model_dump(mode="json")
+        emit(s.core, s.fake, s.info, "approval.requested", turn_id=turn_id, data=data)
+    first, second = await s.asked(1), await s.asked(2)
+    given: list[str] = []
+
+    async def reply(answer: ApprovalReply) -> None:
+        given.append(answer.option)
+
+    monkeypatch.setattr(s.fake, "reply", reply)
+    await s.answer(first, "allow-session")
+    await s.answer(second, "allow-session")
+    assert given == ["allow-once", "allow-once"]
+    assert len(s.core.session_approvals(s.id)) == 1
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_an_answer_that_could_not_be_given_leaves_no_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    await s.turn(run())
+    request = await s.asked()
+
+    async def fails(answer: ApprovalReply) -> None:
+        raise AdapterError("not now")
+
+    monkeypatch.setattr(s.fake, "reply", fails)
+    with pytest.raises(AdapterError):
+        await s.answer(request, "allow-session")
+    assert s.core.session_approvals(s.id) == []
+    assert s.state(request) == "waiting"
+    await s.core.close(s.id)
+
+
+# ---- how long it lasts --------------------------------------------------------------
+
+
+@scenario
+async def test_tighter_limits_end_it_from_the_next_turn_and_for_good(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+
+    def under(preset: str) -> ExecutionPolicy:
+        return ExecutionPolicy.model_validate({"preset": preset, "network": "off"})
+
+    async def covers(number: int, message_id: str) -> bool:
+        """A new turn asks the same again; whether an approval answered it."""
+        await s.turn(run(), message_id=message_id)
+        request = await s.asked(number)
+        await settle()
+        waits = s.state(request) == "waiting"
+        if waits:
+            await s.answer(request, "deny")
+        await s.stream.until("turn.ended", number)
+        return not waits
+
+    await approved(s, run())
+    (approval,) = s.core.session_approvals(s.id)
+    await s.core.configure(s.id, policy=under("project"))  # looser: it stays
+    assert await covers(2, "m2")
+    await s.core.configure(s.id, policy=under("ask"))  # tighter, from the next turn
+    (before,) = s.core.session_approvals(s.id)
+    assert before.suspended_by is None
+    assert not await covers(3, "m3")
+    (after,) = s.core.session_approvals(s.id)
+    assert after.suspended_by == "ask"
+    (told,) = [
+        e.data
+        for e in of(s.stream.seen, "notice")
+        if e.data["code"] == "approval-suspended"
+    ]
+    assert told["session_approval_id"] == approval.session_approval_id
+    await s.core.configure(s.id, policy=under("project"))
+    assert not await covers(4, "m4")  # it does not come back
+    await s.core.close(s.id)
+
+
+@scenario
+async def test_the_person_revokes_it_and_nobody_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    await approved(s, run())
+    (approval,) = s.core.session_approvals(s.id)
+    name = approval.session_approval_id
+    for actor in (Actor(kind="agent", session=s.id), Actor(kind="local")):
+        with pytest.raises(ApprovalRefusedError, match="Only you"):
+            await s.core.revoke(s.id, name, actor=actor)
+    with pytest.raises(UnknownApprovalError):
+        await s.core.revoke(s.id, "another", actor=PERSON)
+    await s.core.revoke(s.id, name, actor=PERSON)
+    assert s.core.session_approvals(s.id) == []
+    notice = await s.stream.until("notice")
+    while notice.data["code"] != "approval-revoked":
+        await settle()
+        notice = of(s.stream.seen, "notice")[-1]
+    assert notice.data["session_approval_id"] == name
+    await s.turn(run(), message_id="m2")
+    request = await s.asked(2)
+    await settle()
+    assert s.state(request) == "waiting"
+    await s.core.close(s.id)
+
+
+@pytest.mark.parametrize("by", ["revoke", "stop", "close"])
+def test_what_comes_while_a_covered_allow_waits_leaves_it_ungiven(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by: str
+) -> None:
+    async def body() -> None:
+        s = await session(tmp_path, monkeypatch)
+        await approved(s, run())
+        written: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        real = _Session.answering
+
+        def answering(self: _Session, pending: Any, reply: ApprovalReply) -> Any:
+            real(self, pending, reply)
+            return written
+
+        monkeypatch.setattr(_Session, "answering", answering)
+        await s.turn(run(), message_id="m2")
+        request = await s.asked(2)
+        await settle()
+        assert s.state(request) == "sending"
+        if by == "revoke":
+            (approval,) = s.core.session_approvals(s.id)
+            name = approval.session_approval_id
+            await s.core.revoke(s.id, name, actor=PERSON)
+        elif by == "stop":
+            await s.core.interrupt(s.id)
+        else:
+            await s.core.close(s.id)
+        written.set_result(None)
+        await settle()
+        assert s.given == ["allow-once"]  # the person's own, before
+        if by == "revoke":
+            assert s.state(request) == "waiting"
+            await s.answer(request, "deny")
+            await s.core.close(s.id)
+        else:
+            assert s.state(request) == "ended"
+            if by == "stop":
+                await s.core.close(s.id)
+
+    asyncio.run(body())
+
+
+@scenario
+async def test_a_closed_session_has_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    await approved(s, run())
+    await s.core.close(s.id)
+    assert s.core.session_approvals(s.id) == []
+
+
+@scenario
+async def test_a_resumed_session_starts_with_none_and_the_list_shows_what_was_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = Lab(tmp_path)
+    service = Service(lab, FakeAdapter())
+    run_id = await service.start()
+    core, fake = service.core, service.fake
+    stream = Listening(core.events("agent-1"))
+    inside = {"command": f"cat {lab.folder}/notes", "cwd": str(lab.folder)}
+    fake.script(run(inside))
+    await core.send("agent-1", message("go"))
+    request = (await stream.until("approval.requested")).data
+    reply = ApprovalReply(approval_id=request["approval_id"], option="allow-session")
+    await core.reply("agent-1", reply, actor=PERSON)
+    await stream.until("turn.ended")
+    for _ in range(100):
+        row = await service.row()
+        if row.session_approvals:
+            break
+        await asyncio.sleep(0.01)
+    (shown,) = row.session_approvals
+    assert shown["from_approval"] == request["approval_id"]
+    assert str(lab.folder) not in json.dumps(shown)  # the list is in the project
+    native_id = row.native_id
+    await core.close("agent-1")
+    assert (await service.row()).session_approvals  # it shows, and grants nothing
+
+    await service.resume(native_id, run_id)
+    assert core.session_approvals("agent-1") == []
+    again = Listening(core.events("agent-1"))
+    fake.script(run(inside))
+    await core.send("agent-1", message("go", "m2"))
+    asked = (await again.until("approval.requested", 2)).data
+    await settle()
+    assert core.request("agent-1", asked["approval_id"]).state == "waiting"
+    assert (await service.row()).session_approvals == []
+    assert database(lab.folder).exists()
+    await core.close("agent-1")
+    lab.projects.close()
+
+
+# ---- the record of an answer --------------------------------------------------------
+
+
+@scenario
+async def test_an_allow_is_on_disk_before_the_runtime_has_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = Lab(tmp_path)
+    service = Service(lab, FakeAdapter())
+    run_id = await service.start()
+    core, fake = service.core, service.fake
+    stream = Listening(core.events("agent-1"))
+    fake.script(run())
+    await core.send("agent-1", message("go"))
+    request = (await stream.until("approval.requested")).data
+    at_the_runtime: list[list[str]] = []
+    real = fake.reply
+
+    async def reply(answer: ApprovalReply) -> None:
+        at_the_runtime.append([e["kind"] for e in recorded(lab, run_id)])
+        await real(answer)
+
+    monkeypatch.setattr(fake, "reply", reply)
+    answer = ApprovalReply(approval_id=request["approval_id"], option="allow-once")
+    await core.reply("agent-1", answer, actor=PERSON)
+    await stream.until("turn.ended")
+    assert "approval.answered" in at_the_runtime[0]
+    assert "approval.resolved" not in at_the_runtime[0]
+    await core.close("agent-1")
+    lab.projects.close()
+
+
+@pytest.mark.parametrize("by", ["person", "session-approval"])
+def test_after_a_crash_an_answer_keeps_who_gave_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by: str
+) -> None:
+    async def body() -> None:
+        lab = Lab(tmp_path)
+        before = Service(lab, FakeAdapter())
+        run_id = await before.start()
+        core, fake = before.core, before.fake
+        stream = Listening(core.events("agent-1"))
+        real = fake.reply
+
+        async def never(answer: ApprovalReply) -> None:
+            await asyncio.Event().wait()
+
+        if by == "person":
+            monkeypatch.setattr(fake, "reply", never)
+            fake.script(run())
+        else:
+            fake.script(run(), run())
+        await core.send("agent-1", message("go"))
+        request = (await stream.until("approval.requested")).data
+        reply = ApprovalReply(
+            approval_id=request["approval_id"], option="allow-session"
+        )
+        if by == "person":
+            answering = asyncio.create_task(core.reply("agent-1", reply, actor=PERSON))
+        else:
+            calls = 0
+
+            async def once(answer: ApprovalReply) -> None:
+                nonlocal calls
+                calls += 1
+                await (real(answer) if calls == 1 else asyncio.Event().wait())
+
+            monkeypatch.setattr(fake, "reply", once)
+            answering = asyncio.create_task(core.reply("agent-1", reply, actor=PERSON))
+            await stream.until("approval.answered", 2)
+        await stream.until("approval.answered")
+        native_id = (await before.row()).native_id
+        gone = core._sessions["agent-1"].reader
+        assert gone is not None
+        await before.stops_without_a_word()
+        with contextlib.suppress(asyncio.CancelledError):
+            await gone
+        answering.cancel()
+
+        after = Service(lab, fake)  # the runtime still has the conversation
+        await after.resume(native_id, run_id)
+        assert after.core.session_approvals("agent-1") == []
+        await after.core.close("agent-1")  # and all of it is on the disk
+        last = [e for e in recorded(lab, run_id) if e["kind"] == "approval.resolved"]
+        data = last[-1]["data"]
+        assert (data["source"], data["reason"], data["option"]) == (
+            by,
+            "service-restarted",
+            "allow-session",
+        )
+        assert ("session_approval_id" in data) == (by == "session-approval")
+        lab.projects.close()
+
+    asyncio.run(body())
+
+
+@scenario
+async def test_a_denial_s_reason_and_typed_words_are_kept_and_no_secret_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = await session(tmp_path, monkeypatch)
+    questions = [{"id": "colour"}, {"id": "pass", "isSecret": True}]
+    await s.turn(run(), Ask("user-input", "Which?", {"questions": questions}), Hang())
+    first = await s.asked()
+    await s.answer(first, "deny", message="not this one")
+    second = await s.asked(2)
+    typed = {"colour": "red", "pass": "hunter2hunter2", "unasked": "also unnamed"}
+    await s.answer(second, "allow-once", answers=typed)
+    await s.stream.until("approval.answered", 2)
+    kept = [e.data for e in of(s.stream.seen, "approval.answered")]
+    assert kept[0]["message"] == "not this one"
+    assert kept[1]["answers"] == {"colour": "red"}
+    assert kept[1]["secret_answers"] == ["pass", "unasked"]
+    assert "message" not in kept[1]
+    emit(s.core, s.fake, s.info, "notice", data={"code": "x", "message": typed["pass"]})
+    await s.stream.until("approval.resolved", 2)
+    await settle()
+    assert [e for e in of(s.stream.seen, "notice") if e.data["code"] == "x"]
+    everything = json.dumps([e.model_dump(mode="json") for e in s.stream.seen])
+    assert "hunter2hunter2" not in everything and "also unnamed" not in everything
+    await s.core.close(s.id)
+
+
+# ---- over the Codex adapter ---------------------------------------------------------
+
+
+@scenario
+async def test_over_codex_a_command_and_a_tool_are_covered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeCodex(tmp_path)
+    core = Core({"codex": fake.adapter})
+    info = await core.start("codex", spec(tmp_path), secrets())
+    try:
+        stream = Listening(core.events(info.session_id))
+        tool = {"ask": "mcp-elicitation", "tool": "workspace_command"}
+        fake.play({"ask": "command"}, {"ask": "command"}, tool, tool)
+        await core.send(info.session_id, message("go"))
+        for number in (1, 3):
+            request = (await stream.until("approval.requested", number)).data
+            assert "allow-session" in [o["id"] for o in request["options"]]
+            reply = ApprovalReply(
+                approval_id=request["approval_id"], option="allow-session"
+            )
+            await core.reply(info.session_id, reply, actor=PERSON)
+        await stream.until("turn.ended")
+        sources = [e.data["source"] for e in of(stream.seen, "approval.resolved")]
+        assert sources == ["person", "session-approval"] * 2
+        named = of(stream.seen, "approval.requested")[2].data
+        assert named["session_scope"]["items"] == [
+            {"server": "isd", "tool": "workspace_command"}
+        ]
+        answered = [
+            e.get("decision") or e["answer"]["action"] for e in fake.events("answered")
+        ]
+        assert answered == ["accept"] * 4
+        await core.close(info.session_id)
+    finally:
+        cleanup(fake)
+
+
+@scenario
+async def test_over_codex_a_call_that_is_done_does_not_name_a_later_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeCodex(tmp_path)
+    core = Core({"codex": fake.adapter})
+    info = await core.start("codex", spec(tmp_path), secrets())
+    try:
+        stream = Listening(core.events(info.session_id))
+        first = {"ask": "mcp-elicitation", "tool": "list"}
+        fake.play(first, {"ask": "mcp-elicitation", "tool": "remove"})
+        await core.send(info.session_id, message("go"))
+        for number, tool in ((1, "list"), (2, "remove")):
+            request = (await stream.until("approval.requested", number)).data
+            assert request["detail"]["tool"] == tool
+            reply = ApprovalReply(
+                approval_id=request["approval_id"], option="allow-once"
+            )
+            await core.reply(info.session_id, reply, actor=PERSON)
+        await stream.until("turn.ended")
+        await core.close(info.session_id)
+    finally:
+        cleanup(fake)
+
+
+@scenario
+async def test_over_codex_two_calls_that_fit_leave_the_tool_unnamed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeCodex(tmp_path)
+    core = Core({"codex": fake.adapter})
+    info = await core.start("codex", spec(tmp_path), secrets())
+    try:
+        stream = Listening(core.events(info.session_id))
+        fake.play({"ask": "mcp-elicitation", "tool": "remove", "beside": "list"})
+        await core.send(info.session_id, message("go"))
+        request = (await stream.until("approval.requested")).data
+        assert "allow-session" not in [o["id"] for o in request["options"]]
+        assert request["detail"].get("tool") is None
+        await core.close(info.session_id)
+    finally:
+        cleanup(fake)
+
+
+@scenario
+async def test_over_codex_a_request_that_names_no_call_offers_no_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeCodex(tmp_path)
+    core = Core({"codex": fake.adapter})
+    info = await core.start("codex", spec(tmp_path), secrets())
+    try:
+        stream = Listening(core.events(info.session_id))
+        fake.play({"ask": "mcp-elicitation"}, {"ask": "permissions"})
+        await core.send(info.session_id, message("go"))
+        for number in (1, 2):
+            request = (await stream.until("approval.requested", number)).data
+            assert [o["id"] for o in request["options"]] == [
+                "allow-once",
+                "deny",
+                "deny-and-stop",
+            ]
+            reply = ApprovalReply(approval_id=request["approval_id"], option="deny")
+            await core.reply(info.session_id, reply, actor=PERSON)
+        await core.close(info.session_id)
+    finally:
+        cleanup(fake)

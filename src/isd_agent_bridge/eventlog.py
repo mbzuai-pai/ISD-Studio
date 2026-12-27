@@ -77,7 +77,9 @@ __all__ = [
 
 _log = logging.getLogger(__name__)
 
-DURABLE: Final[frozenset[EventKind]] = frozenset({"approval.resolved", "turn.ended"})
+DURABLE: Final[frozenset[EventKind]] = frozenset(
+    {"approval.answered", "approval.resolved", "turn.ended"}
+)
 """Events that are on the disk before a listener is given them."""
 
 _KINDS: Final = frozenset(get_args(EventKind))
