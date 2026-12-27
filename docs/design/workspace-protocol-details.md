@@ -126,6 +126,7 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 `GET /workspace/projects/{project}/events?after=<rev>&lineage=<lineage>` is the same log as server-sent events: the revisions after `after`, one `state` event, then each revision as it is committed and the state each time it changes.
 
 - A revision is `event: revision` with `id: <rev>` and the revision as its data. Nothing else carries an `id`, because a client that connects again is sent on from the last one.
+- A signal is `event: signal` with `{kind, actor, refs}`: `kind` is `highlight`, or `focus_request` for a `focus` that was not applied. Only the person and `local` are sent signals. None is kept or sent again, and a long-poll gets none. A client that does not take them is left the newest 100.
 - `lineage` goes on every one of these URLs, with `after=0` too. A browser that loses the connection asks for the same URL again and adds `Last-Event-ID`, which wins over `after`. Without the lineage in the URL, that first reconnect would be refused; with it, a restore since the connection was made is told.
 - `reset` is `event: reset`, with the body that `changes` answers, so the client can open the next stream from its `rev` and `lineage`. The stream then ends. It says `retry: 5000`, so that a client that does not read the event does not connect again in a tight loop; it gets `reset` again each time, and no revision of the new log.
 - A heartbeat is a comment, sent every 15 seconds. At each, an owner looks whether its database was replaced under it, as it does at every request, so a backup restored while the stream is open ends it with `reset`.
@@ -143,6 +144,21 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 - **What still shows.** `state_rev` counts for all readers alike, so the next state a session gets says how many changes there were since the last. A long-poll that waited is answered with the counter as it is when its wait ends, at most 25 seconds after a hidden change, and one that comes with an older `state_after` is answered at once: a session that asks learns that something changed, not what.
 - The grant is asked before and after every read of the state, and both answers must be yes. A service that changes one wakes its open streams; elsewhere they take it up at their next delivery or heartbeat (ADR 0006, section 8).
 - After a change of grants the same `state_rev` can come again, with other fields. A client takes each state it is sent and does not skip one for a number it has seen. A long-poll that was not waiting when a grant changed learns of it with the next change of state; `GET …/state` has it at once.
+
+## Setting the view (section 5)
+
+The operations that only set the view answer with an `effect`, and none of them leaves a row in `commands` (ADR 0012).
+
+| Operation | References | Arguments | `effect` |
+| --- | --- | --- | --- |
+| `workspace.open` | one | `viewer`, left out for the one the window picks | `opened` |
+| `workspace.close` | one | none | `closed` |
+| `workspace.focus` | one | none | `shown` for the person; for anyone else `shown` or `asked`, and null for an agent session without `workspace.view` |
+| `workspace.follow` | none | `session`, a session's ID or null to follow none; `paused`; at least one of the two | `set` |
+| `workspace.highlight` | 1 to 100 | none | `highlighted` |
+
+- A region, a row or another part of a resource has no tab of its own: `open` and `focus` open the resource's tab at that part, and `close` closes the tab.
+- A `focus` that is shown opens the person's tab and sets `focus`; `focus_by` is the session that it was shown for, and null where the person set it. The person's `close` of that tab clears both.
 
 ## Resolving, getting and listing (section 1)
 

@@ -1533,7 +1533,11 @@
             {
               "enum": [
                 "opened",
-                "closed"
+                "closed",
+                "shown",
+                "asked",
+                "highlighted",
+                "set"
               ],
               "type": "string"
             },
@@ -1545,7 +1549,7 @@
             }
           ],
           "default": null,
-          "description": "For a command that only sets the view, what it did (ADR 0003, section 5); null for\nany other command."
+          "description": "For a command that only sets the view, what it did (ADR 0003, section 5). Null for\nany other command, and for the ``workspace.focus`` of a session that may not see the\nperson's view, which is not told whether it was shown (ADR 0012, point 5)."
         }
       },
       "required": [
@@ -1729,6 +1733,41 @@
         "sequence"
       ],
       "title": "SequenceRecord",
+      "type": "object"
+    },
+    "Signal": {
+      "description": "Something to show the person at once: a highlight, or a request to look at what a\nsession or ``local`` did not get to show (ADR 0003, sections 4 and 5). It is sent to\nthe person and ``local`` on the stream, is not kept, and may be dropped.",
+      "properties": {
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "highlight",
+                "focus_request"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "refs": {
+          "items": {
+            "$ref": "#/$defs/ResourceRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "actor",
+        "refs"
+      ],
+      "title": "Signal",
       "type": "object"
     },
     "SplitOptions": {
@@ -1983,6 +2022,18 @@
             }
           ],
           "description": "The person's focus."
+        },
+        "focus_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whose request the person's focus follows: the session that they follow and that\nmoved it, and null where the person set it (ADR 0012, point 5)."
         },
         "open": {
           "items": {

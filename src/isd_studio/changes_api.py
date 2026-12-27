@@ -206,7 +206,8 @@ async def _events(
     """The stream's text. It ends after a ``reset``, when the service stops, and when the
     project can no longer be read; the next connection is told why."""
     loop = asyncio.get_running_loop()
-    with feed.waiter() as waiter:
+    # Signals are for the person and ``local`` (ADR 0012, point 5).
+    with feed.waiter(hears=reader.actor.kind in ("person", "local")) as waiter:
         waiter.listen(found.store)  # before the read: see ``feed``
         due = loop.time() + HEARTBEAT
         follows: _Follows | None = _Follows(reader, None)
@@ -230,6 +231,8 @@ async def _events(
                     if page.state is not None:
                         yield _event("state", page.state.model_dump_json())
                     follows = then
+                for signal in waiter.take():
+                    yield _event("signal", signal.model_dump_json())
                 if feed.closed:
                     return
                 if loop.time() >= due:

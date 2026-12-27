@@ -25,6 +25,7 @@ def workspace_state(
     empty, and a row for a key that this Studio does not know is left out."""
     empty: dict[str, Any] = {
         "focus": None,
+        "focus_by": None,
         "open": [],
         "follow_agent": None,
         "follow_paused": False,
@@ -52,6 +53,7 @@ def visible(state: WorkspaceState, actor: Actor, sees_view: bool) -> WorkspaceSt
     held_back: dict[str, Any] = {
         "open": [tab.model_copy(update={"visited": None}) for tab in tabs],
         "focus": None,
+        "focus_by": None,
         "selection": None,
         "follow_agent": None,
         "follow_paused": False,

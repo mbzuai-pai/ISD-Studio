@@ -12,36 +12,58 @@ it waits for its requests.
 import asyncio
 import contextlib
 import threading
+from collections import deque
 from collections.abc import Callable, Iterator
 
 from isd_studio.workspace.store import ProjectStore
+from isd_workspace_protocol.state import Signal
 
-__all__ = ["LOOK_SECONDS", "ChangeFeed", "Waiter"]
+__all__ = ["LOOK_SECONDS", "SIGNALS_KEPT", "ChangeFeed", "Waiter"]
 
 LOOK_SECONDS = 1.0
 """How often a waiter looks at a store that another service writes."""
+
+SIGNALS_KEPT = 100
+"""How many signals wait for a client that does not take them. Past it the oldest are
+dropped; signals may be lost, and the state never is."""
 
 
 class Waiter:
     """One client's wait. It is made and used in the service's loop; :meth:`wake` may be
     called from any thread."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, hears: bool = False) -> None:
         self._loop = asyncio.get_running_loop()
         self._woken = asyncio.Event()
-        self._deafen: Callable[[], None] | None = None
+        self._stops: list[Callable[[], None]] = []
         self._looks = False
+        self._signals: deque[Signal] | None = (
+            deque(maxlen=SIGNALS_KEPT) if hears else None
+        )
 
     def listen(self, store: ProjectStore) -> None:
         """Hear the changes of ``store`` from now on, and of no store listened to before."""
         self.deafen()
-        self._deafen = store.listen(self.wake)
+        self._stops = [store.listen(self.wake)]
+        if self._signals is not None:
+            self._stops.append(store.hear(self._hear))
         self._looks = store.read_only_reason is not None
 
     def deafen(self) -> None:
-        if self._deafen is not None:
-            self._deafen()
-            self._deafen = None
+        while self._stops:
+            self._stops.pop()()
+
+    def _hear(self, signal: Signal) -> None:
+        assert self._signals is not None
+        self._signals.append(signal)
+        self.wake()
+
+    def take(self) -> list[Signal]:
+        """The signals heard since the last call, oldest first."""
+        taken = []
+        while self._signals:
+            taken.append(self._signals.popleft())
+        return taken
 
     def wake(self) -> None:
         with contextlib.suppress(RuntimeError):  # the loop has closed: nobody waits
@@ -79,8 +101,9 @@ class ChangeFeed:
             return len(self._waiters)
 
     @contextlib.contextmanager
-    def waiter(self) -> Iterator[Waiter]:
-        waiter = Waiter()
+    def waiter(self, *, hears: bool = False) -> Iterator[Waiter]:
+        """``hears``: whether this client is sent the project's signals."""
+        waiter = Waiter(hears=hears)
         with self._lock:
             self._waiters.add(waiter)
         try:

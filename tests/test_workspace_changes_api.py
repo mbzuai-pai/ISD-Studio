@@ -1079,6 +1079,7 @@ def tab(number: str, by: dict[str, str] | None = None, visited: bool = False) ->
 # resource and opener (ADR 0012).
 ROWS: dict[str, Any] = {
     "focus": ref("1"),
+    "focus_by": ONE,
     "open": [
         tab("1"),  # the person's
         tab("2", ONE),
@@ -1159,12 +1160,12 @@ def test_what_a_reader_sees_of_the_state(who: Actor, view: bool, seen: str) -> N
     for kept in ("marks", "rev", "state_rev"):
         assert given[kept] == everything[kept]
     if all_of_it or view:
-        for kept in ("focus", "selection", "follow_agent", "follow_paused"):
+        for kept in ("focus", "focus_by", "selection", "follow_agent", "follow_paused"):
             assert given[kept] == everything[kept] is not None, kept
     else:
         # nor which of its own tabs the person has looked at, nor anything of Follow
         assert [each["visited"] for each in given["open"]] == [None] * len(seen)
-        assert (given["focus"], given["selection"]) == (None, None)
+        assert (given["focus"], given["focus_by"], given["selection"]) == (None,) * 3
         assert (given["follow_agent"], given["follow_paused"]) == (None, False)
 
 
@@ -1182,6 +1183,7 @@ def test_a_key_that_is_not_known_is_left_out_and_one_without_a_row_is_empty() ->
         "state_rev": 1,
         "rev": 0,
         "focus": None,
+        "focus_by": None,
         "open": [],
         "follow_agent": None,
         "follow_paused": False,
