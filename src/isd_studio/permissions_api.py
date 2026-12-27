@@ -30,6 +30,7 @@ from isd_studio.policy.state import (
     expiry,
 )
 from isd_studio.session_tokens import external_file
+from isd_studio.workspace.feed import ChangeFeed
 from isd_studio.workspace.registry import Registry, RegistryBusy
 from isd_studio.workspace.words import LIMIT_LABELS, say
 
@@ -86,6 +87,15 @@ def _store(request: Request) -> SettingsStore:
     if store is None:
         return SettingsStore(Registry(data_directory()))
     return cast(SettingsStore, store)
+
+
+def _wake(request: Request) -> None:
+    """Have every waiting read look again, so that what was just ended or withdrawn is
+    taken up at once and not at the next heartbeat (ADR 0006, section 8). A service that
+    did not make the change takes it up at that."""
+    feed: ChangeFeed | None = getattr(request.app.state, "changes", None)
+    if feed is not None:
+        feed.wake_all()
 
 
 def _answer(act: Callable[[], dict[str, Any]]) -> dict[str, Any] | JSONResponse:
@@ -277,6 +287,7 @@ def start_again(project: str, request: Request) -> dict[str, Any] | JSONResponse
                 sessions.tokens.close_project(uuid)
             except (OSError, service_secret.UnsafeLocation):
                 _LOG.warning("A token file of an ended session was left.")
+        _wake(request)
         return _settings(store, uuid, (say("began_again", path=aside),))
 
     return _answer(act)
@@ -307,6 +318,7 @@ def change_session(
                 draft.set_grants(session_id, frozenset(map(_granted, body.grants)))
 
         store.change(uuid, apply)
+        _wake(request)
         return _settings(store, uuid, (say("applies_next_request"),))
 
     return _answer(act)
@@ -363,6 +375,7 @@ def revoke(
             except (OSError, service_secret.UnsafeLocation):
                 # the record has the change already, so no token of it is taken
                 _LOG.warning("A token file of an ended session was left.")
+        _wake(request)
         return _settings(store, uuid, (say("applies_next_request"),))
 
     return _answer(act)

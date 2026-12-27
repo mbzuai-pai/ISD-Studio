@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -388,6 +389,23 @@ def made(studio: Service, **asked: Any) -> tuple[str, Path, str]:
     assert token not in json.dumps(said)  # the page is given the path alone
     assert said["notes"][0].startswith("Give the program the path")
     return session_id, file, token
+
+
+def test_what_ends_or_withdraws_has_every_waiting_read_look_again(
+    studio: Service, private_data_directory: Path
+) -> None:
+    woken: list[None] = []
+    studio.app.state.changes = SimpleNamespace(wake_all=lambda: woken.append(None))
+    studio.store.start_session(PROJECT, "s1")
+    assert studio.person("PATCH", SESSION_PATH, json={"grants": []})[0] == 200
+    assert len(woken) == 1
+    assert studio.person("DELETE", SESSION_PATH)[0] == 200
+    assert len(woken) == 2
+    assert studio.person("PATCH", SESSION_PATH, json={"grants": []})[0] == 409
+    assert len(woken) == 2  # nothing changed, so nobody is woken
+    break_settings(private_data_directory)
+    assert studio.person("POST", f"{PROJECT_PATH}/start-again")[0] == 200
+    assert len(woken) == 3
 
 
 def test_revoking_an_external_session_takes_its_record_and_its_token(

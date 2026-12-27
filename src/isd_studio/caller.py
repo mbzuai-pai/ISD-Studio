@@ -6,7 +6,8 @@ its own project: a route that is added stays closed to tokens until it is listed
 the project that it names is read here, before anything opens that project.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from typing import Final
@@ -14,22 +15,29 @@ from typing import Final
 from fastapi import APIRouter, HTTPException, Request
 from starlette.routing import compile_path
 
+from isd_studio import service_secret
+from isd_studio.changes_api import Reader
 from isd_studio.commands_api import project_number
 from isd_studio.policy.model import Snapshot
+from isd_studio.policy.state import VIEW
 from isd_studio.session_tokens import Holder, TokenService
-from isd_studio.workspace.registry import Registry
+from isd_studio.workspace.registry import Registry, RegistryBusy, RegistryError
+from isd_studio.workspace.words import say
 
 __all__ = [
+    "CANNOT_CHECK",
     "TOKEN_ID_HEADER",
     "TOKEN_PREFIX",
     "TOKEN_ROUTES",
     "Sessions",
+    "reader",
     "session_router",
 ]
 
 TOKEN_PREFIX: Final = b"ist1."
 TOKEN_ID_HEADER: Final = "X-ISD-Studio-Token-Id"
 """On ``/health`` beside a challenge: the id of the token whose holder wants the proof."""
+CANNOT_CHECK: Final = "Studio cannot check this session's token just now."
 
 # Each as its route is declared. ``{project}`` is the project's UUID or its integer.
 TOKEN_ROUTES: Final = (
@@ -85,6 +93,28 @@ class Sessions:
         tokens = TokenService(url, snapshot, partial(_forgets, registry))
         return cls(tokens, registry, snapshot, owns, used)
 
+    def sees_view(self, holder: Holder) -> bool:
+        """Whether the session of ``holder`` holds ``workspace.view`` now."""
+        with _checking():
+            session = self.snapshot().sessions.get(holder.session)
+        return (
+            session is not None
+            and not session.closed
+            and session.project == holder.project
+            and VIEW in session.grants
+        )
+
+    def stands(self, holder: Holder) -> bool:
+        """Whether the token of ``holder`` is still live, for a read that has been
+        waiting. Where the settings cannot be read, it raises what the door would say."""
+        with _checking():
+            if self.tokens.stands(holder):
+                return True
+            waits = self.tokens.waits(holder)
+        if waits:
+            raise HTTPException(403, say("denied_settings_unreadable"))
+        return False
+
     def admit(self, method: str, path: str, token: str) -> Holder | None:
         """Who sends ``token`` to ``path``, or None where it does not open that route. It
         reads the list of projects and opens none."""
@@ -124,6 +154,30 @@ class Sessions:
         if entry is None or entry.forgotten or entry.uuid != holder.project:
             return None
         return holder
+
+
+@contextmanager
+def _checking() -> Iterator[None]:
+    """Answer 503 where a token cannot be checked just now, as the door does."""
+    try:
+        yield
+    except (RegistryBusy, RegistryError, OSError, service_secret.UnsafeLocation) as exc:
+        raise HTTPException(503, CANNOT_CHECK) from exc
+
+
+def reader(request: Request) -> Reader:
+    """The dependency of ``changes_router`` and ``reads_router``: who reads, by the
+    credential that ``runtime.RequireSecret`` noted. A session is asked about its view
+    grant and its token at every read; the person and ``local`` are not."""
+    holder: Holder | None = request.state.holder
+    if holder is None:
+        return Reader(request.state.actor)
+    sessions: Sessions = request.app.state.sessions
+    return Reader(
+        holder.actor,
+        partial(sessions.sees_view, holder),
+        partial(sessions.stands, holder),
+    )
 
 
 def _forgets(registry: Registry, uuid: str) -> int | None:
