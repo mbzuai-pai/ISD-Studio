@@ -92,6 +92,97 @@ export function WithdrawnMessage({ onPutBack }: { onPutBack: () => void }) {
 	);
 }
 
+export type MessageFromRecordProps = {
+	/** Sending it was cut off: it is not known whether the agent has it. */
+	mayHaveArrived?: boolean;
+	/**
+	 * Why Studio cannot say that these are the person's words: something else changed the record that they are read from, or there is
+	 * nothing to compare it with (ADR 0018).
+	 */
+	record: "altered" | "unchecked";
+	/**
+	 * Only the words of a record that could not be compared can go back to the message box, and only by the person's press. The
+	 * message stays where it is then, for what is in the box can be emptied; left out once another turn has come.
+	 */
+	onPutBack?: () => void;
+	/** They went back to the message box, and the person sent them from there. */
+	sentSince?: boolean;
+	/** The words, as the record has them. Whoever changed it may have written them: what cannot be seen in them is marked. */
+	words: string;
+	/** What went with it, by name, from the same record: "RNA-001 Stem 3". */
+	attached?: readonly string[];
+};
+
+/**
+ * A message that was not sent, or may have been, whose words Studio reads from a record that it cannot answer for. It does not look
+ * like one that the person sent: what is known of it comes first, and its words stand in an outline.
+ */
+export function MessageFromRecord({
+	mayHaveArrived = false,
+	record,
+	onPutBack,
+	sentSince = false,
+	words,
+	attached = [],
+}: MessageFromRecordProps) {
+	const id = useId();
+	const putBack = record === "unchecked" && !sentSince ? onPutBack : undefined;
+	return (
+		<article
+			aria-labelledby={id}
+			data-slot="message-from-record"
+			className="mb-4.5 ml-auto grid w-fit max-w-[86%] gap-2 text-sm"
+		>
+			<h3 id={id} className="font-medium">
+				{mayHaveArrived
+					? "This message may have reached the agent"
+					: "This message was not sent"}
+			</h3>
+			<p>
+				{sentSince
+					? "You have sent these words since."
+					: [
+							mayHaveArrived &&
+								"Studio does not know whether this was sent, and does not send it again by itself.",
+							record === "altered"
+								? "Something other than Studio changed the file that this session is kept in. What you see here may not be what happened, and these may not be your words. To send them, write them again yourself."
+								: "Studio cannot tell whether these are exactly the words you wrote.",
+							// Only where they can be sent from here.
+							putBack && "Read them before you send them.",
+						]
+							.filter(Boolean)
+							.join(" ")}
+			</p>
+			<div className="whitespace-pre-wrap break-words rounded-lg border border-outline border-dashed px-3 py-2 text-base/[1.6]">
+				<AgentText prose>{words}</AgentText>
+				{attached.length > 0 && (
+					<p data-slot="record-attached" className="mt-1 text-sm text-quiet">
+						With it: <AgentText prose>{attached.join(", ")}</AgentText>
+					</p>
+				)}
+			</div>
+			{putBack && (
+				<button
+					type="button"
+					onClick={putBack}
+					className={cn(smallButton, "justify-self-start")}
+				>
+					Put in the message box
+				</button>
+			)}
+		</article>
+	);
+}
+
+/** One quiet line between the things of a turn: what changed for the session without anyone asking or answering. */
+export function TurnNote({ children }: { children: ReactNode }) {
+	return (
+		<p data-slot="turn-note" className="my-1 text-sm text-quiet">
+			{children}
+		</p>
+	);
+}
+
 export type AgentTurnProps = {
 	/** Which session speaks: "Agent". */
 	name: string;

@@ -2,7 +2,7 @@
 // menus, the confirm dialog, the marks, and the list row. Colours come from tokens only; the shell, the conversation
 // components and the viewers come with their own work.
 
-export { AgentText, agentWords, firstLine } from "./AgentText";
+export { AgentText, agentWords, firstLine, hiddenIn } from "./AgentText";
 export { useAnnouncer } from "./Announcer";
 export { AnswerRecord, type AnswerRecordProps } from "./AnswerRecord";
 export {
@@ -60,6 +60,8 @@ export {
 	type ListRowsProps,
 } from "./ListRow";
 export {
+	approvalsEnd,
+	approvalsEnded,
 	type LimitsId,
 	type LimitsInForce,
 	limitsInForce,
@@ -86,6 +88,7 @@ export {
 	unseenName,
 	unseenWord,
 } from "./marks";
+export type { MessageEdit } from "./messageEdit";
 export {
 	PeekCard,
 	PeekCardBody,
@@ -145,9 +148,12 @@ export {
 	LiveLine,
 	type LiveLineProps,
 	lastWrong,
+	MessageFromRecord,
+	type MessageFromRecordProps,
 	PersonMessage,
 	type PersonMessageProps,
 	Prose,
+	TurnNote,
 	TurnSummary,
 	type TurnSummaryProps,
 	WithdrawnMessage,
