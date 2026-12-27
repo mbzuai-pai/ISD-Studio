@@ -6,6 +6,9 @@ Nothing mounts this yet.
 """
 
 import asyncio
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import cast
 
 from isd_agent_bridge.host import LogStamp, RunLog
@@ -20,25 +23,33 @@ __all__ = ["AgentRunRecords"]
 class AgentRunRecords:
     def __init__(self, projects: Projects) -> None:
         self.projects = projects
-        self._of: dict[str, ResourceRef] = {}  # the project of each run that was asked
 
     async def start(self, project: ResourceRef, session_id: str) -> str:
         actor = Actor(kind="agent", session=session_id)
         record = await asyncio.to_thread(
             lambda: self._runs(project).create_session(actor=actor)
         )
-        self._of[record.id] = project
         return record.id
 
-    async def finish(self, run_id: str) -> None:
-        project = self._of[run_id]
+    async def finish(self, project: ResourceRef, run_id: str) -> None:
         await asyncio.to_thread(
             lambda: self._runs(project).open_session(run_id, held=False)
         )
 
+    async def reopen(self, project: ResourceRef, run_id: str) -> None:
+        await asyncio.to_thread(
+            lambda: self._runs(project).open_session(run_id, held=True)
+        )
+
     def events(self, project: ResourceRef, run_id: str) -> RunLog:
-        self._of[run_id] = project
         return _Log(self, project, run_id)
+
+    @contextmanager
+    def database(self, project: ResourceRef) -> Iterator[sqlite3.Connection]:
+        """One write to the project's session index, on the store's own connection: a
+        write of another would read as the file being changed behind the owner."""
+        with self._project(project).store.writing_sessions() as db:
+            yield db
 
     def _project(self, project: ResourceRef) -> Project:
         uuid = cast(str, parse_ref(project.uri).project)

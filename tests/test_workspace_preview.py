@@ -187,6 +187,9 @@ def test_a_folder_that_is_holds_or_lies_in_an_own_one_is_refused(
     else:
         folder = home / chosen
     monkeypatch.setenv(variable, str(folder))
+    if chosen == "projects" and made and not folder.exists():
+        preview.check()  # this volume tells letter case apart: it is another folder
+        return
     with pytest.raises(preview.Refused, match="the account's own"):
         preview.check()
     assert not (home / "Data" / "workspace.sqlite3").exists()

@@ -33,6 +33,7 @@ Notes for whoever builds on this package:
 
 from isd_agent_bridge.errors import (
     AdapterError,
+    ConversationGoneError,
     UnknownApprovalError,
     UnknownSessionError,
 )
@@ -88,6 +89,7 @@ __all__ = [
     "BridgeHost",
     "BridgeModel",
     "Capabilities",
+    "ConversationGoneError",
     "EventKind",
     "ExecutionPolicy",
     "Json",

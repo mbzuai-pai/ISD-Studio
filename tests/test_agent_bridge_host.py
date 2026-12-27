@@ -167,8 +167,11 @@ class Runs:
         self.open[run_id] = session_id
         return run_id
 
-    async def finish(self, run_id: str) -> None:
+    async def finish(self, project: ResourceRef, run_id: str) -> None:
         del self.open[run_id]
+
+    async def reopen(self, project: ResourceRef, run_id: str) -> None:
+        self.open[run_id] = run_id
 
     def events(self, project: ResourceRef, run_id: str) -> RunLog:
         return Log()
@@ -225,7 +228,7 @@ def test_a_host_built_from_doubles_is_used_through_its_protocols(
         assert events.read() is None and events.append(b"{}").size == 2
         with host.runs.database(PROJECT) as database:
             assert database.execute("select 1").fetchone() == (1,)
-        await host.runs.finish(run_id)
+        await host.runs.finish(PROJECT, run_id)
 
         await host.workspace_approvals.answer(
             ApprovalReply(approval_id="a", option="deny")

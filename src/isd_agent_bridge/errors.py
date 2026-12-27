@@ -9,6 +9,11 @@ class AdapterError(Exception):
     """
 
 
+class ConversationGoneError(AdapterError):
+    """The runtime no longer has the conversation that was to be resumed: the session
+    opens read-only from its log (ADR 0002, section 11)."""
+
+
 class UnknownSessionError(AdapterError):
     """The session ID is not one this adapter holds open."""
 

@@ -35,6 +35,7 @@ from pydantic import SecretStr
 
 from isd_agent_bridge.errors import (
     AdapterError,
+    ConversationGoneError,
     UnknownApprovalError,
     UnknownSessionError,
 )
@@ -310,7 +311,7 @@ class FakeAdapter:
         self, native_id: str, spec: SessionSpec, secrets: SessionSecrets
     ) -> SessionInfo:
         if native_id not in self._native:
-            raise AdapterError("the runtime no longer holds that session")
+            raise ConversationGoneError("the runtime no longer holds that session")
         return self._open(native_id, spec)
 
     async def fork(
