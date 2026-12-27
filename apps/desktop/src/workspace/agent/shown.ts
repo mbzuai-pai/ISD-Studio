@@ -30,7 +30,7 @@ import type { Part, Request, Row, Turn } from "./session";
 import {
 	ALSO_REVOKED,
 	ANSWERED,
-	ASKED_ABOUT_ONE,
+	ASKED_AT_ONCE,
 	answeredAs,
 	BLOCKED,
 	BREAKS_OFF,
@@ -49,6 +49,7 @@ import {
 	ONLY_REVOKED,
 	PART_WITHOUT,
 	REFUSED,
+	REVOKED_BEFORE,
 	RUNTIME_STOPPED,
 	SERVICE_STOPPED,
 	UNASKED,
@@ -419,6 +420,7 @@ function answerOf(
 				of,
 				became: "cancelled",
 				note: revoked ? ONLY_REVOKED : undefined,
+				ranAnyway: letRun(one, session) || undefined,
 			},
 		];
 	const answer = ANSWERS[answered.option];
@@ -447,16 +449,25 @@ function answerOf(
 						)
 					: undefined,
 			note: revoked
-				? ALSO_REVOKED
+				? denied
+					? ALSO_REVOKED
+					: REVOKED_BEFORE
 				: notices.some(({ code }) => code === "approval-unrecorded")
 					? UNRECORDED
 					: undefined,
+			ranAnyway: (lost && !denied && letRun(one, session)) || undefined,
 			approval: place.approvals.find(
 				({ from_approval }) => from_approval === asked.approval_id,
 			)?.session_approval_id,
 		},
 	];
 }
+/** What it asked about has a row that says what came of it. */
+const letRun = (one: FollowedRequest, { turns, requests }: Followed) => {
+	const turn = turns.find(({ id }) => id === one.asked.turn_id);
+	const act = turn && actOf(one, turn);
+	return !!turn && !!act && giverOf(act, requests, turn) === one;
+};
 /** Whoever asked has the answer. */
 const arrived = ({ reason }: NonNullable<FollowedRequest["over"]>) =>
 	reason === "answered" || reason === "covered";
@@ -507,9 +518,13 @@ const giverOf = (
 		.filter((one) => {
 			const { over } = one;
 			const again = isRerun(one, turn);
-			// The runtime took its question back: the service has it that such a command runs from then on.
+			// The runtime took its question back: the service has it that such a command runs from then on. One that was declined did not,
+			// unless it asked to run again after that: then it was that which was declined.
 			if (over?.reason === "withdrawn" && act.kind === "command")
-				return statusOf(act) !== "declined";
+				return (
+					statusOf(act) !== "declined" ||
+					(!again && askedAgain(act, requests, turn))
+				);
 			if (allows(one)) {
 				if (over && arrived(over)) return true;
 				// It may not have arrived, or not yet: what came of it tells, and what a command did before it asked to run again does not.
@@ -532,6 +547,12 @@ const isRerun = (one: FollowedRequest, turn: FollowedTurn) => {
 	const about = aboutOf(one, turn);
 	return about.kind === "command" && about.how === "rerun";
 };
+/** It ran before that: whatever is said of its end, it is no command that never ran. */
+const askedAgain = (
+	act: Act,
+	requests: readonly FollowedRequest[],
+	turn: FollowedTurn,
+) => startersOf(act, requests, turn).some((one) => isRerun(one, turn));
 const wentAnyway = (act: Act) =>
 	act.kind === "command"
 		? act.output !== "" ||
@@ -605,7 +626,7 @@ function rowOf(
 		const calls = callsOf(one, turn);
 		return calls.length > 1 && calls.includes(item);
 	});
-	const state = stateIn(item, turn, reruns);
+	const state = stateIn(item, turn, reruns, askedAgain(item, requests, turn));
 	const row = {
 		id: item.id,
 		state,
@@ -615,10 +636,10 @@ function rowOf(
 				: ANSWERED[ANSWERS[answer.option]]
 			: by
 				? UNASKED
-				: state === "denied"
-					? REFUSED
-					: unclear
-						? ASKED_ABOUT_ONE
+				: unclear
+					? ASKED_AT_ONCE
+					: state === "denied"
+						? REFUSED
 						: wider
 							? WITHIN_WIDER
 							: undefined,
@@ -722,10 +743,11 @@ function rowOf(
 	}
 }
 
-/** What became of it. `ranBefore`: it ran, was stopped by the limits, and did not get to run again. */
+/** What became of it. `ranBefore`: it ran and asked to run again. `noMore`: that is all there was, for nothing let it run again. */
 function stateIn(
 	item: Act,
 	turn: FollowedTurn,
+	noMore: boolean,
 	ranBefore: boolean,
 ): Row["state"] {
 	if (!ended(item)) {
@@ -734,7 +756,7 @@ function stateIn(
 		return item.kind === "command" &&
 			!item.lost &&
 			!item.end &&
-			!ranBefore &&
+			!noMore &&
 			["done", "failed"].includes(howEnded(turn) ?? "")
 			? "left"
 			: "lost";

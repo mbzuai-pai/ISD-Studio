@@ -41,6 +41,7 @@ export function summaryOf(turn: Turn, to: string, by: Pick<Asker, "folder">) {
 		),
 		...turn.parts.flatMap((part) =>
 			part.kind === "record" &&
+			!part.ranAnyway &&
 			(part.became === "denied" ||
 				part.became === "cancelled" ||
 				part.became === "unknown")

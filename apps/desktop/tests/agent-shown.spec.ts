@@ -994,7 +994,7 @@ test("a command that Codex stopped asking about runs from then on, whatever come
 	const all4 = shown(...told, withdrawn, ran("c1", quiet), stopped);
 	expect(summary(all4).slice(0, 3)).toEqual([
 		"No change to a file was reported",
-		"1 command stopped; 1 command cancelled",
+		"1 command stopped",
 		FREE,
 	]);
 	// The service says "declined" of what never ran.
@@ -1028,6 +1028,62 @@ test("a command that Codex stopped asking about runs from then on, whatever come
 		`Ran 1 command · 1 s > sleep 9, done, ${without}`,
 		"Done",
 	]);
+});
+
+test("a command that ran, and was then refused a second run, is never said not to have run", () => {
+	const declined = ran("c1", { status: "declined", exit_code: null });
+	const again = asks("p2", "c1", { about: "rerun", command: null });
+	const start = [
+		...begin,
+		runs("c1", "curl x"),
+		asks("p1", "c1", { command: "curl x" }),
+	];
+	const allowed = shown(
+		...start,
+		...once("p1"),
+		again,
+		...denied("p2"),
+		declined,
+		ends(),
+	);
+	expect(read(allowed)).toEqual([
+		"You allowed this once: curl x",
+		`Ran 1 command · 5 s > curl x, failed, You allowed this once, ${FREELY}`,
+		"You denied this: curl x",
+		"Done",
+	]);
+	expect(summary(allowed).slice(0, 2)).toEqual([
+		"No change to a file was reported",
+		"Ran 1 command, 1 failed; 1 request denied",
+	]);
+	// The same where the runtime took its first question back.
+	const withdrawn = shown(
+		...start,
+		over("p1", "withdrawn"),
+		again,
+		...denied("p2"),
+		declined,
+		ends(),
+	);
+	expect(read(withdrawn)[1]).toBe(
+		"Ran 1 command · 4 s > curl x, failed, Ran without your answer, Which limits it had is not known",
+	);
+	// It is counted by its row, and not by its question too.
+	expect(summary(withdrawn)[1]).toBe(
+		"Ran 1 command, 1 failed; 1 request denied",
+	);
+	// What was taken back is the second question: the first run is all there was, and the limits held that one.
+	const second = shown(
+		...begin,
+		runs("c1", "curl x"),
+		again,
+		over("p2", "withdrawn"),
+		declined,
+		ends(),
+	);
+	expect(read(second)[0]).toBe(
+		`Ran 1 command · 3 s > curl x, failed, ${UNDER}, This session's limits stopped it`,
+	);
 });
 
 test("nothing is said to run while its answer is on its way", () => {
@@ -1211,7 +1267,7 @@ test("a question about one of several calls says nothing of which", () => {
 		ends(),
 	);
 	const ONE =
-		"You were asked about one of the calls that ran at once. Which one is not known.";
+		"Several calls ran at once, and the runtime did not say which one you were asked about";
 	expect(read(turn)).toEqual([
 		`Used 3 tools > isd: run, done, ${ONE} > isd: run, done, ${ONE} > isd: list, done, ${UNDER}`,
 		"You denied this: isd: run",

@@ -81,6 +81,8 @@ export type Part =
 				reason?: string;
 			};
 			became: "allowed" | "unknown" | "denied" | "cancelled" | "revoked";
+			/** It went on without the answer: its own row is what the summary counts. */
+			ranAnyway?: boolean;
 			why?: string;
 			/** What Studio cannot vouch for: whether the agent got the answer. */
 			doubt?: string;
