@@ -2,6 +2,7 @@
 
 import logging
 import random
+import shutil
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
@@ -115,6 +116,47 @@ def done(reply: Reply) -> str | None:
 def refused(reply: Reply) -> tuple[str, str]:
     assert reply.result.status == "rejected" and reply.result.error is not None
     return reply.result.error.code, reply.result.error.message
+
+
+# A copy of the folder ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("without_project_json", [False, True])
+def test_the_tabs_of_a_copied_folder_are_the_copys(
+    projects: Projects, tmp_path: Path, without_project_json: bool
+) -> None:
+    """A copy is a project with a UUID of its own, and its tabs name it."""
+    lab = Lab(projects)
+    done(lab.open(PERSON, "d"))
+    done(lab.open(ONE, "r2"))
+    original, before = lab.project, lab.stored()
+    projects.close()
+    shutil.copytree(original.folder, tmp_path / "a copy")
+    if without_project_json:
+        (tmp_path / "a copy" / ".isd" / "project.json").unlink()
+    lab.project = projects.open(tmp_path / "a copy")
+    assert lab.project.uuid != original.uuid
+    assert [tab["ref"]["uri"] for tab in lab.stored()] == [
+        tab["ref"]["uri"].replace(original.uuid, lab.project.uuid) for tab in before
+    ]
+    done(lab.close(PERSON, "d"))
+    done(lab.close(ONE, "r2"))
+    assert lab.stored() == []
+    projects.close()
+    lab.project = projects.open(original.folder)
+    assert lab.stored() == before  # the original is as it was
+
+
+def test_a_copy_opens_although_its_state_cannot_be_read(
+    projects: Projects, tmp_path: Path
+) -> None:
+    lab = Lab(projects)
+    done(lab.open(PERSON, "r1"))
+    with lab.project.store.change_state() as change:
+        change._db.execute("UPDATE state SET value = '{'")
+    projects.close()
+    shutil.copytree(lab.project.folder, tmp_path / "a copy")
+    assert projects.open(tmp_path / "a copy").events == ["copied"]
 
 
 # Opening ----------------------------------------------------------------------------
