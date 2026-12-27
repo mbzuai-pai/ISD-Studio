@@ -1,5 +1,6 @@
 """Opening and closing tabs (ADR 0003, section 5; ADR 0012)."""
 
+import errno
 import logging
 import random
 import shutil
@@ -17,7 +18,7 @@ from isd_studio.workspace.commands import Commands, Reply
 from isd_studio.workspace.content import Content
 from isd_studio.workspace.gate import policy_gate
 from isd_studio.workspace.ids import new_ulid
-from isd_studio.workspace.projects import Project, Projects
+from isd_studio.workspace.projects import Project, ProjectError, Projects
 from isd_studio.workspace.view import VIEWERS, view_operations
 from isd_studio.workspace.visibility import visible, workspace_state
 from isd_workspace_protocol.commands import Command, Target
@@ -145,6 +146,29 @@ def test_the_tabs_of_a_copied_folder_are_the_copys(
     projects.close()
     lab.project = projects.open(original.folder)
     assert lab.stored() == before  # the original is as it was
+
+
+def test_an_interrupted_copy_that_became_the_project_keeps_its_tabs(
+    projects: Projects, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It stopped with the tabs rewritten and project.json not, and the original went."""
+    lab = Lab(projects)
+    done(lab.open(PERSON, "d"))
+    original, before = lab.project, lab.stored()
+    projects.close()
+    shutil.copytree(original.folder, tmp_path / "a copy")
+
+    def stop(*args: object, **kwargs: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("isd_studio.workspace.projects.update_info", stop)
+        with pytest.raises(ProjectError):
+            projects.open(tmp_path / "a copy")
+    shutil.rmtree(original.folder)
+    lab.project = projects.open(tmp_path / "a copy")
+    assert lab.project.uuid == original.uuid
+    assert lab.stored() == before
 
 
 def test_a_copy_opens_although_its_state_cannot_be_read(
