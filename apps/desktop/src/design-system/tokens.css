@@ -169,6 +169,8 @@
 	--warning: #e8c547; /* v1's #e2ad5a stood 12 ΔE from --danger, and a reader took the two for one colour */
 	--danger: #f07a4f;
 	--danger-wash: #392926; /* the opaque ground of a danger badge: the words are 5.0:1 on it, wherever it stands */
+	--added: #28412f; /* the ground of a line that comes, and of one that goes: --chalk stands on both */
+	--removed: #4c302a;
 
 	/* The agent tone: what an agent did or is doing. Always with the Sparkles glyph or the word "Agent". */
 	--agent: #9aa9ff;
@@ -231,6 +233,8 @@
 	--warning: #855600;
 	--danger: #b0360f;
 	--danger-wash: #f7ebe7;
+	--added: #d7eddd;
+	--removed: #f6ded6;
 
 	--agent: #3d4bb8;
 	--agent-wash: #eef0fc;

@@ -2,7 +2,13 @@
 // and enough of a session to use them by hand. It starts in one of five states and stands still there. After that it does what
 // the person does: a message starts a turn, the turn asks, an answer lets it go on, Stop stops it. Nothing here runs anything,
 // and none of it is in the production build; B04 puts a runtime in its place.
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useEffectEvent,
+	useRef,
+	useState,
+} from "react";
 import { toast } from "@/components/ui/sonner";
 import {
 	agentName,
@@ -12,19 +18,20 @@ import {
 	firstLine,
 	hiddenIn,
 	type LimitsId,
-	limitsInForce,
 	type MessageEdit,
 	type Offer,
 	type Offered,
 	type RefChipProps,
 	type RequestAnswer,
+	signsOfRequest,
 } from "@/design-system/components";
 import { spokenShortcut } from "@/design-system/shortcuts";
+import { nameOfChange } from "../agent/about";
+import { shortIn, wordsOf } from "../agent/card";
 import type {
 	AgentSession,
 	Approval,
 	Ask,
-	Asked,
 	Chip,
 	Choice,
 	FromRecord,
@@ -34,9 +41,10 @@ import type {
 	Turn,
 	Words,
 } from "../agent/session";
+import { labelOf } from "../agent/shown";
 import {
 	ALSO_REVOKED,
-	ANSWERED,
+	answeredAs,
 	BY_APPROVAL,
 	CUT_OFF,
 	ENDED,
@@ -49,7 +57,6 @@ import {
 	SHUT_DOWN,
 	START,
 	same,
-	signsIn,
 	strictness,
 	UNRECORDED,
 	WITHDRAWN,
@@ -125,6 +132,7 @@ const peekOf = (chip: Chip): RefChipProps["peek"] => {
 		note: "Sent as a reference. The agent reads it through Studio, and each read is shown.",
 	};
 };
+const FOLDER = "/data/riboswitch-study";
 const pip: Ask = {
 	command: "pip install umap-learn==0.5.7",
 	reason: "UMAP is not installed.",
@@ -133,7 +141,7 @@ const embed: Ask = {
 	command:
 		'python analysis/embed.py \\\n  --input "data/riboswitch-set.csv" \\\n  --metric cosine --neighbors 15 --min-dist 0.1 \\\n  --seed 20 --output figures/Figure-2.svg',
 	reason:
-		"The first run stopped after 200 of 412 records, because the temporary folder of this session was full. I will write the intermediate distances to a folder outside the project this time and remove them when the figure is done. The figure itself goes where you asked for it. If you would rather keep everything inside the project, deny this and I will work on half of the records at a time, which takes about three times as long.",
+		"The first run stopped after 200 of 412 records, because the temporary folder of this session was full. I will write the intermediate distances to /data/shared/tmp this time and remove them when the figure is done. The figure itself goes where you asked for it. If you would rather keep everything inside the project, deny this and I will work on half of the records at a time, which takes about three times as long.",
 };
 
 /** A command and a reason that are both longer than what stands of them. */
@@ -184,33 +192,152 @@ const ownSign: Ask = {
 const replace: Ask = {
 	command: "Replace Figure-2 v1 (made by you)",
 	reason: "The map belongs in Figure-2. I kept your caption.",
-	change: true,
+	about: {
+		kind: "workspace",
+		before: "replaces your v1 of Figure-2",
+		facts: [
+			{ name: "Target", value: "Figure-2, now v1, made by you" },
+			{ name: "Needs", value: "to replace a version that you made" },
+			{
+				name: "Change",
+				value: "a new version, v2, coloured by Stem 3. v1 is kept.",
+			},
+		],
+	},
 };
 
-/** What the card says of a request, and what its record keeps. */
-const factsOf = ({ change, under, where }: Asked) =>
-	change
-		? [
-				{ name: "Target", value: "Figure-2, now v1, made by you" },
-				{ name: "Needs", value: "to replace a version that you made" },
+/** The other kinds of request, each as a runtime can send it. */
+const KINDS = {
+	files: {
+		command: "/data/shared/families.csv\n/data/shared/README.md",
+		about: {
+			kind: "files",
+			changes: [
 				{
-					name: "Change",
-					value: "a new version, v2, coloured by Stem 3. v1 is kept.",
+					path: "/data/shared/families.csv",
+					kind: "update",
+					difference:
+						"@@ -1,4 +1,4 @@\n family,records\n-purine,48\n+purine,47\n tRNA,102\n+SAM,31",
 				},
-			]
-		: [
 				{
-					name: "Needs",
-					value: `to run without the limits of “${limitsOf(under).label}”. This one command can then change any file and use the network.`,
+					path: "/data/shared/README.md",
+					kind: "add",
+					difference:
+						"# Families\n\n- One record was in the wrong family.\n- The counts are from 412 records.\n",
 				},
-				where
-					? { name: "Runs in", value: where }
-					: {
-							name: "Runs in",
-							value: "the project folder",
-							full: "/data/riboswitch-study",
-						},
-			];
+			],
+		},
+		reason: "The shared table counts one purine riboswitch twice.",
+	},
+	folder: {
+		command: "/data/shared/families.csv",
+		about: {
+			kind: "files",
+			changes: [
+				{
+					path: "/data/shared/families.csv",
+					kind: "update",
+					difference:
+						"@@ -1,2 +1,2 @@\n family,records\n-purine,48\n+purine,47",
+				},
+			],
+			folder: "/data/shared",
+		},
+		reason: "I will keep the shared table as it is here.",
+		answers: ["once", "deny", "stop"],
+	},
+	rerun: {
+		command: "curl -O https://rfam.org/family/RF00167/alignment",
+		about: {
+			kind: "command",
+			how: "rerun",
+			command: "curl -O https://rfam.org/family/RF00167/alignment",
+			folder: "/data/riboswitch-study/data",
+			host: "rfam.org",
+		},
+		reason: "",
+	},
+	part: {
+		command: "rm -r /data/shared/figures/cache",
+		about: {
+			kind: "command",
+			how: "sub-command",
+			command: "rm -r /data/shared/figures/cache",
+			folder: FOLDER,
+			within: "make clean figures",
+		},
+		reason: "",
+	},
+	input: {
+		command: "write_stdin --session-id 1 'y\n'",
+		about: {
+			kind: "command",
+			how: "input",
+			command: "write_stdin --session-id 1 'y\n'",
+			within: "conda install -c bioconda viennarna",
+			said: "Total: 28.4 MB\nProceed ([y]/n)?",
+		},
+		reason: "conda asks whether it may go on.",
+	},
+	address: {
+		command: "Allow access to files.rcsb.org",
+		about: { kind: "command", how: "connection", host: "files.rcsb.org" },
+		reason: "",
+	},
+	permissions: {
+		command: "Grant extra permissions",
+		says: "Grant extra permissions",
+		about: {
+			kind: "permissions",
+			asked: {
+				network: { enabled: true },
+				fileSystem: { read: null, write: ["/data/shared"] },
+			},
+		},
+		reason:
+			"I will fetch 30 structures and keep them where the group keeps its own.",
+	},
+	tool: {
+		command: "zotero: add_items",
+		about: {
+			kind: "tool",
+			tool: "add_items",
+			server: "zotero",
+			input: {
+				collection: "Riboswitches",
+				dois: ["10.1038/nature02798", "10.1016/j.str.2009.06.015"],
+			},
+		},
+		reason: "",
+	},
+	question: {
+		command: "Codex asks a question",
+		says: "Codex asks a question",
+		about: {
+			kind: "question",
+			asks: [
+				"RNA-118 and RNA-240 have the same name and different sequences: 104 nt and 97 nt. Which one should I keep?\n• RNA-118: the longer one\n• RNA-240: the one in Rfam",
+			],
+		},
+		reason: "",
+		answers: ["once", "stop"],
+	},
+	other: {
+		command: "Raise the time limit of this turn",
+		says: "Raise the time limit of this turn",
+		about: { kind: "other", says: { minutes: 45, reason: "slow-tool" } },
+		reason: "",
+		answers: ["once", "deny", "stop"],
+	},
+} satisfies Record<string, Ask & Pick<Request, "answers">>;
+
+/** What the agent says of a request that was denied. It does nothing with a reason: it is no agent. */
+const WITHOUT_IT = (
+	<p>
+		I left out what you denied, and did nothing in its place. The figure is as
+		it was. Tell me how you would like me to go on.
+	</p>
+);
 
 /** The first thing that a turn does, under the limits that it has. */
 const readRows = (limits: LimitsId): Row[] => [
@@ -319,6 +446,34 @@ const question = (limits: LimitsId): Turn => ({
 	clock: "0:40",
 });
 
+/** What comes of a request that was allowed, where that is something the agent does by itself. */
+function comesOf(id: string, request: Request, how: string): Row | undefined {
+	const { about, command, under = START } = request;
+	const row = { id, text: command, state: "done", how } as const;
+	switch (about?.kind) {
+		case undefined:
+			return rowOf(id, request, under, how);
+		case "command":
+			return about.how === "input" || about.how === "connection"
+				? undefined
+				: rowOf(id, request, under, how);
+		case "files":
+			return {
+				...row,
+				doing: "Changing",
+				mono: true,
+				files: about.changes.map((one) => ({
+					path: nameOfChange(one, shortIn(FOLDER)),
+					did: one.kind === "add" ? "Created" : "Changed",
+				})),
+			};
+		case "tool":
+			return { ...row, doing: "Using", time: "2 s", mayWrite: true };
+		default:
+			return undefined;
+	}
+}
+
 /** A command that has run, or that runs: whose answer let it, and that nothing limited it. */
 function rowOf(id: string, asked: Ask, limits: LimitsId, how?: string): Row {
 	return {
@@ -336,14 +491,14 @@ function rowOf(id: string, asked: Ask, limits: LimitsId, how?: string): Row {
 }
 function ranOf(rows: Row[], id = `ran-${rows[0].id}`): Part {
 	const stopped = rows.every((row) => row.state === "stopped");
-	const what = `${rows.length} ${rows.length === 1 ? "command" : "commands"}`;
 	return {
 		id,
 		kind: "group",
-		label: stopped ? `Stopped ${what} after ${rows[0].time}` : `Ran ${what}`,
-		time: stopped
-			? undefined
-			: `${rows.reduce((sum, row) => sum + Number.parseFloat(row.time ?? "0"), 0)} s`,
+		label: `${labelOf(rows)}${stopped ? ` after ${rows[0].time}` : ""}`,
+		time:
+			stopped || !rows.some(({ time }) => time)
+				? undefined
+				: `${rows.reduce((sum, row) => sum + Number.parseFloat(row.time ?? "0"), 0)} s`,
 		rows,
 	};
 }
@@ -400,23 +555,29 @@ const answered: Part[] = [
 	},
 ];
 /** What waits: one request, two at once, one that is long, one that hides what it does, and three with the sign of a hidden part: Studio's,
- * the agent's own, and one of which that is not known. */
+ * the agent's own, and one of which that is not known. "then-question": a question waits behind a command. */
 export type Asks =
 	| "1"
 	| "2"
+	| "then-question"
 	| "long"
 	| "hiding"
 	| "key"
 	| "own-sign"
-	| "maybe-key";
+	| "maybe-key"
+	| keyof typeof KINDS;
 const ASKS: Record<Asks, Ask[]> = {
 	"1": [pip],
 	"2": [pip, embed],
+	"then-question": [pip, KINDS.question],
 	long: [script],
 	hiding: [hiding],
 	key: [key],
 	"own-sign": [ownSign],
 	"maybe-key": [maybeKey],
+	...(Object.fromEntries(
+		Object.entries(KINDS).map(([kind, ask]) => [kind, [ask]]),
+	) as Record<keyof typeof KINDS, Ask[]>),
 };
 const NOW = "07:12";
 
@@ -481,7 +642,7 @@ const interrupted = (became: Became, limits: LimitsId): Turn => {
 					? {
 							said: `You allowed this once · ${NOW}`,
 							became: "unknown",
-							doubt: maybeGiven("service", of),
+							doubt: maybeGiven("service"),
 						}
 					: {
 							said: `${CUT_OFF} · ${NOW}`,
@@ -596,11 +757,6 @@ const secondsOf = ({ since, clock = "0:00" }: Turn) => {
 	return min * 60 + s;
 };
 /** Who asks for what. Before a change that one of its own tools would make it is Studio that asks. */
-const titleOf = ({ change }: Pick<Ask, "change">, name: string) =>
-	change
-		? `Studio asks before ${name} replaces your v1 of Figure-2`
-		: `${name} (Codex) asks to run a command`;
-
 const sentence = (words: string) => (/[.…]$/.test(words) ? words : `${words}.`);
 
 /** The error in the runtime's own words, as Studio passes it on. */
@@ -712,6 +868,8 @@ export function useAgentStandIn({
 		became === "not-given" ? [givenBefore] : [],
 	);
 	const [heldMessage, setHeld] = useState<Words | null>(null);
+	/** The answer to a question, until the turn that asked has ended. */
+	const [onItsWay, setOnItsWay] = useState<Words | null>(null);
 	/** A held message that the person took back, until they write the next one. */
 	const [withdrawn, setWithdrawn] = useState<Words | null>(null);
 	const [readBack, setReadBack] = useState(() => fromRecord(became));
@@ -828,7 +986,8 @@ export function useAgentStandIn({
 		const ended = now.current.approvals.filter(({ since }) => !since);
 		// A held message begins its turn from a timer: the last turn is the one that has ended by then.
 		const { last } = now.current;
-		if (!last || strictness(limits) >= strictness(last.limits)) return [];
+		if (!last?.limits || strictness(limits) >= strictness(last.limits))
+			return [];
 		if (ended.length === 0) return [];
 		now.current.approvals = now.current.approvals.map((one) => ({
 			...one,
@@ -914,11 +1073,12 @@ export function useAgentStandIn({
 	};
 	/** Who asks for what, with the first line of the command; and the way there, unless the person is there already. */
 	const asked = (what: Ask, isThere = false) => {
-		const { command, change } = what;
-		const { any, by } = signsIn(
-			what,
-			factsOf({ ...what, under: now.current.runs.limits }),
+		const { command, about } = what;
+		const words = wordsOf(
+			{ ...what, under: now.current.runs.limits },
+			{ name, runtime: RUNTIME, folder: FOLDER },
 		);
+		const { any, by } = signsOfRequest(words);
 		const part =
 			any && by !== "agent"
 				? ` A part of it ${by === "studio" ? "is" : "may be"} hidden.`
@@ -927,7 +1087,7 @@ export function useAgentStandIn({
 			.querySelector('[data-region="agent"]')
 			?.checkVisibility();
 		say(
-			`${change ? `${titleOf({ change }, name)}.` : `${name} asks to run ${sentence(firstLine(command))}`}${part}${isThere ? "" : open ? ` Press ${spokenShortcut(REQUEST_KEY)} to go to it.` : " It waits in the agent panel."}`,
+			`${about ? `${words.title}.` : `${name} asks to run ${sentence(firstLine(command))}`}${part}${isThere ? "" : open ? ` Press ${spokenShortcut(REQUEST_KEY)} to go to it.` : " It waits in the agent panel."}`,
 		);
 	};
 	/** The request comes up, unless the person is at one already. */
@@ -1141,6 +1301,14 @@ export function useAgentStandIn({
 					: told,
 		);
 	};
+	// Once the turn has ended, by whatever ended it, the answer begins the next one.
+	const goesOut = useEffectEvent(begin);
+	const ended = last?.ended !== undefined;
+	useEffect(() => {
+		if (!onItsWay || !ended) return;
+		setOnItsWay(null);
+		goesOut(onItsWay);
+	}, [onItsWay, ended]);
 	const forced = useRef(() => {});
 	forced.current = () => end("stopped", undefined, true);
 	const stop = (answered?: Request) => {
@@ -1173,7 +1341,7 @@ export function useAgentStandIn({
 		later(SHUTS_DOWN_AFTER * 1000, () => forced.current());
 	};
 	const answer = (request: Request, what: RequestAnswer, why?: string) => {
-		const words = ANSWERED[what];
+		const words = answeredAs(what, request.about?.kind);
 		const denied = what === "deny" || what === "stop";
 		/** One that is in force for this command already is the approval: a second would outlive its Revoke. */
 		const there = now.current.approvals.find(
@@ -1184,6 +1352,8 @@ export function useAgentStandIn({
 				? {
 						id: id(),
 						command: request.command,
+						about: request.about,
+						own: request.own,
 						under: request.under,
 						when: time(),
 					}
@@ -1193,7 +1363,7 @@ export function useAgentStandIn({
 			({ command, since }) => since || command !== request.command,
 		);
 		const takenBack = denied && kept.length < now.current.approvals.length;
-		if (denied && !request.change)
+		if (denied && !request.about)
 			refused.current.set(
 				request.command,
 				`You denied this at ${time()}${why ? `: ${why}` : ""}`,
@@ -1235,12 +1405,12 @@ export function useAgentStandIn({
 			stop(request);
 			return;
 		}
-		/** What was allowed: its row says whose answer let it, and that nothing limited it. */
-		const row = rowOf(id(), request, request.under, words);
+		/** What was allowed: its row says whose answer let it, and of a command that nothing limited it. */
+		const row = denied ? undefined : comesOf(id(), request, words);
 		const left = requests.filter((r) => r !== request);
 		// The same command once more after a first refusal; another one after the first that was allowed; and then none.
 		const next: Request | null =
-			left.length > 0 || request.change
+			left.length > 0 || request.about
 				? null
 				: what === "deny" && !request.earlier
 					? {
@@ -1270,7 +1440,7 @@ export function useAgentStandIn({
 				since: Date.now(),
 				action: denied ? "drawing two components" : "drawing the map",
 				parts:
-					!denied && waits
+					row && waits
 						? [...t.parts, record, ranOf([row], id())]
 						: [...t.parts, record],
 			}),
@@ -1279,9 +1449,16 @@ export function useAgentStandIn({
 		setAt(0);
 		const comes = next ?? left[0];
 		if (comes) return asked(comes, true);
-		if (denied || request.change) {
+		if (!row) {
 			tell("working");
-			later(4000, () => finish(!denied));
+			later(4000, () => {
+				if (denied)
+					change((t) => ({
+						...t,
+						parts: [...t.parts, { id: id(), kind: "prose", text: WITHOUT_IT }],
+					}));
+				finish(!denied);
+			});
 		} else run(row, () => goOnAfter(request));
 	};
 
@@ -1310,7 +1487,14 @@ export function useAgentStandIn({
 					: {
 							...request,
 							...(typeof as === "string"
-								? { where: as }
+								? {
+										about: {
+											kind: "command",
+											how: "start",
+											command: request.command,
+											folder: as,
+										} as const,
+									}
 								: (as ?? { own: undefined, ...embed })),
 						},
 			),
@@ -1440,6 +1624,9 @@ export function useAgentStandIn({
 		setSent((n) => n + 1);
 		begin(words);
 	};
+	/** A question waits in the card that is shown: no yes answers it, and the next message does. */
+	const isAsked =
+		requests[at]?.about?.kind === "question" && last?.stopping === undefined;
 	const send = () => {
 		const words: Words = {
 			...taken(writing),
@@ -1454,6 +1641,11 @@ export function useAgentStandIn({
 		setChips([]);
 		setTakenOut(null);
 		setOffer({ why: "Still selected", chip: SELECTIONS[selected] });
+		if (isAsked) {
+			setSent((n) => n + 1);
+			setOnItsWay(words);
+			return answer(requests[at], "stop");
+		}
 		if (busy) return hold(words);
 		setSent((n) => n + 1);
 		begin(words);
@@ -1558,10 +1750,7 @@ export function useAgentStandIn({
 	return {
 		name,
 		runtime: RUNTIME,
-		describe: (asked: Asked) => ({
-			title: titleOf(asked, name),
-			facts: factsOf(asked),
-		}),
+		folder: FOLDER,
 		peekOf,
 		opens: OPENS,
 		shutsDownAfter: SHUTS_DOWN_AFTER,
@@ -1602,12 +1791,6 @@ export function useAgentStandIn({
 		/** What the running turn has, or the next one while none runs. */
 		limits: runs.limits,
 		noLimits: runs.limits === "full",
-		/** What these limits and the approvals say together, wherever it is told. */
-		inForce: limitsInForce(
-			runs.limits,
-			// None counts under limits that end them all with the next message.
-			ending && !chosen.limits ? 0 : inForce.length,
-		),
 		/** The page's own menu: the session as it is, with other limits. */
 		setNoLimits: (on: boolean) => {
 			const limits = on ? "full" : "project";
@@ -1640,18 +1823,19 @@ export function useAgentStandIn({
 			const record: Part = {
 				id: id(),
 				kind: "record",
-				said: "You took back your approval of",
+				said: "You revoked your approval of",
 				saidAfter: `· ${time()}`,
 				of: one,
 				became: "revoked",
 			};
-			say(`You took back your approval of ${sentence(firstLine(one.command))}`);
+			say(`You revoked your approval of ${sentence(firstLine(one.command))}`);
 			change((t) =>
 				busy
 					? { ...t, parts: [...t.parts, record] }
 					: { ...t, after: [...(t.after ?? []), record] },
 			);
 		},
+		onItsWay,
 		held: heldMessage,
 		editHeld,
 		withdraw,
@@ -1662,6 +1846,7 @@ export function useAgentStandIn({
 		/** How many messages went out that a turn answers at once. */
 		sent,
 		toTheEnd: () => setSent((n) => n + 1),
+		say,
 		select,
 		added: added > 0,
 		first: turns.length === 0,
@@ -1673,7 +1858,11 @@ export function useAgentStandIn({
 				: busy && last?.stopping !== undefined
 					? "The agent is stopping. You can send this in a moment."
 					: undefined,
-		meaning: busy ? "Sent when the agent is done" : undefined,
+		meaning: isAsked
+			? "Send your answer. It ends this turn."
+			: busy
+				? "Sent when the agent is done"
+				: undefined,
 		placeholder:
 			busy && last?.stopping === undefined
 				? "Sent when the agent is done"
