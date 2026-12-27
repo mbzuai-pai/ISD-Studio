@@ -1449,6 +1449,9 @@ test.describe("a Stop that takes long", () => {
 			"Stopped by you",
 		);
 		await expect(messageField(page)).toHaveValue(REASON);
+		await expect(slot(page, "composer")).toContainText(
+			"Not sent: the turn was stopped",
+		);
 	});
 
 	test("where something is written there already, the record keeps the reason", async ({
@@ -1463,6 +1466,36 @@ test.describe("a Stop that takes long", () => {
 		await record.getByRole("button").first().click();
 		await expect(record).toContainText("Your reason, not sent");
 		await expect(record).toContainText(REASON);
+	});
+
+	test("in a narrow strip it says so in one line", async ({ page }) => {
+		await page.clock.install();
+		await openShell(page, {
+			width: 480,
+			height: 800,
+			agent: "working",
+			stop: "slow",
+		});
+		const strip = page.locator('[data-slot="composer-one-row"]:visible');
+		await strip.locator("[data-slot=stop]").click();
+		await page.clock.runFor(4500);
+		const line = strip.locator("[data-slot=live-line]");
+		await expect(line).toContainText("Studio shuts the agent down");
+		expect((await line.boundingBox())?.height).toBeLessThan(24);
+	});
+
+	test("a message that is put back while the turn stops is a draft", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, agent: "working", stop: "slow" });
+		await messageField(page).fill("Then label the families");
+		await page.keyboard.press("Enter");
+		await button(page, "Withdraw").click();
+		await page.keyboard.press(`${MOD}+.`);
+		await expect(live(page)).toContainText("Stopping…");
+		await button(page, "Put back").click();
+		await expect(messageField(page)).toHaveValue("Then label the families");
+		await expect(slot(page, "composer")).not.toContainText("Held");
 	});
 
 	test("it offers no second way to stop the turn", async ({ page }) => {
@@ -1507,9 +1540,9 @@ test.describe("a Stop that takes long", () => {
 			await expect(page.getByRole("menu")).toHaveCount(0);
 			await page.clock.runFor(2500);
 			await expect(live(page)).toHaveText("Stopping…");
-			await page.clock.runFor(1500);
+			await page.clock.runFor(700);
 			await expect(live(page)).toHaveText(
-				/^Stopping… 0:0[34] If it has not stopped by 0:10, Studio shuts the agent down\. You need not do anything\.$/,
+				/^Stopping… 0:03 If it has not stopped by 0:10, Studio shuts the agent down\. You need not do anything\.$/,
 			);
 			// Whoever stopped it by the keyboard is still in the panel.
 			expect(
@@ -1525,7 +1558,7 @@ test.describe("a Stop that takes long", () => {
 				"The agent is stopping. You can send this in a moment.",
 			);
 			await expect(messageField(page)).toHaveValue("Then label the families");
-			await page.clock.runFor(6200);
+			await page.clock.runFor(7000);
 			await expect(live(page)).toHaveCount(0);
 			await expect(slot(page, "turn-summary").last()).toContainText(
 				"Stopped by you",
@@ -1604,19 +1637,49 @@ test.describe("Stop, wherever the person is", () => {
 			await page.mouse.click(...at);
 			await expect(page.getByRole("menu")).toHaveCount(0);
 			expect(await stop.boundingBox()).toEqual(box);
+			// However long the pointer stays there: whoever goes on pressing opens nothing.
+			await page.waitForTimeout(1300);
+			await page.mouse.click(...at);
+			await expect(stop).toHaveAccessibleName("Stopped");
+			await expect(page.getByRole("menu")).toHaveCount(0);
+			await page.mouse.move(box.x, box.y - 200);
 			// It goes a moment later.
 			await expect(stop).toHaveCount(0);
 			await expect(page.getByRole("menu")).toHaveCount(0);
 		});
 
-	test("whoever presses it with the keyboard is at the message once it has gone", async ({
+	test("while it has focus it stays, and Enter on it sends nothing", async ({
 		page,
 	}) => {
 		await openShell(page, running);
-		await slot(page, "stop").focus();
+		await messageField(page).fill("Not finished");
+		const messages = await slot(page, "person-message").count();
+		const stop = slot(page, "stop");
+		await stop.focus();
 		await page.keyboard.press("Enter");
-		await expect(slot(page, "stop")).toHaveCount(0);
-		await expect(messageField(page)).toBeFocused();
+		await expect(ended(page)).toContainText("Stopped by you");
+		await page.waitForTimeout(1300);
+		await page.keyboard.press("Enter");
+		await expect(stop).toBeFocused();
+		await expect(messageField(page)).toHaveValue("Not finished");
+		await expect(slot(page, "person-message")).toHaveCount(messages);
+		// It goes a moment after focus has left it.
+		await page.keyboard.press("Shift+Tab");
+		await expect(stop).toHaveCount(0);
+	});
+
+	test("in a terminal its key is the terminal's", async ({ page }) => {
+		await openShell(page, running);
+		await page.evaluate(() => {
+			const terminal = document.createElement("div");
+			terminal.dataset.keyScope = "terminal";
+			terminal.innerHTML = "<button type=button>shell</button>";
+			document.querySelector('[data-region="canvas"]')?.append(terminal);
+			terminal.querySelector("button")?.focus();
+		});
+		await page.keyboard.press(`${MOD}+.`);
+		await page.waitForTimeout(200);
+		await expect(live(page)).toHaveAttribute("data-state", "running");
 	});
 
 	test("on the canvas alone the strip says how the turn ended, until the person has been to the agent", async ({

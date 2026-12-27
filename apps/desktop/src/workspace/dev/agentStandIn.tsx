@@ -71,7 +71,12 @@ const FOR_THIS_SESSION = [
 	"“For this session”: exactly this command, without limits, until it closes or you revoke it.",
 ] as const;
 const FOR_THIS_CHANGE = ["“Allow once” applies to this change only."] as const;
-const NOT_WITH_A_KEY = ["“Allow once” applies to this command only."] as const;
+const NOT_WITH_A_KEY = [
+	"“Allow once”: this command, this one time, without limits.",
+] as const;
+/** What lifting the limits for one command means, where what it needs may have scrolled out of sight. */
+const ONCE_WITHOUT_LIMITS =
+	"Runs this once without limits: it can change any file and use the network.";
 
 /**
  * What a session may do without asking, from the strictest to none: the label, the short line of the menu, and the string that says
@@ -1062,8 +1067,10 @@ export function useAgentStandIn({
 		if (heldMessage) {
 			writeOn(heldMessage);
 			setHeld(null);
-			setNotSent(notSent);
 		}
+		// So does what came back or was written while the turn stopped: it stands there as a draft, and looks like any other.
+		if (heldMessage || comesBack || (last?.stopping && draft.trim() !== ""))
+			setNotSent(notSent);
 		apply();
 		tell(how === "stopped" ? "stopped" : "failed");
 		say(
@@ -1403,7 +1410,7 @@ export function useAgentStandIn({
 	};
 	const putBack = () => {
 		if (!withdrawn) return;
-		if (busy) hold(withdrawn);
+		if (busy && !last?.stopping) hold(withdrawn);
 		else writeOn(withdrawn);
 		setWithdrawn(null);
 	};
@@ -1718,7 +1725,7 @@ function Notice({ limits }: { limits: LimitsId }) {
 
 /**
  * `Mod+.` is Stop's key, from wherever focus is, while a Stop is in sight: its tooltip names the key and no place. In the lower panel
- * and in a tool's tab it is a job's, whether one runs or not, and a dialog holds the window out of reach.
+ * and in a terminal it is theirs, and a dialog holds the window out of reach.
  */
 function useStopKey({ busy, stopping, stop }: AgentStandInSession) {
 	const onKey = useEffectEvent((event: KeyboardEvent) => {
@@ -1726,8 +1733,11 @@ function useStopKey({ busy, stopping, stop }: AgentStandInSession) {
 		if (event.defaultPrevented || !matchesShortcut(event, "Mod+.", platform))
 			return;
 		const at = event.target;
+		const kind = focusKindOf(at);
 		const bound = boundByEditor(event, platform);
-		if (!reachesStudio("studio", focusKindOf(at), platform, bound)) return;
+		// Also on macOS, where a terminal lets the other Command keys through: whoever presses it there means what runs there.
+		if (kind === "terminal") return;
+		if (!reachesStudio("studio", kind, platform, bound)) return;
 		if (at instanceof Element && at.closest('[data-region="dock"]')) return;
 		if (document.querySelector(MODAL)) return;
 		const inSight = [...document.querySelectorAll("[data-slot=stop]")].some(
@@ -1881,12 +1891,12 @@ export function AgentPanelStandIn({
 								: request.hides
 									? {
 											without: {
-												session:
-													"Only once, as a part may be hidden",
+												session: "Only once, as a part may be hidden",
 											},
 											scope: NOT_WITH_A_KEY,
 										}
 									: { scope: FOR_THIS_SESSION })}
+							onceDoes={request.change ? undefined : ONCE_WITHOUT_LIMITS}
 							onAnswer={(what, why) => session.answer(request, what, why)}
 							onReason={(why) => session.writeReason(request, why)}
 							reasonGoes={session.reasonComesBack ? "box" : "record"}

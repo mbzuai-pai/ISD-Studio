@@ -118,6 +118,11 @@ export type RequestCardProps = {
 	reason?: string;
 	/** What the person said to the same command before: "You denied this at 22:58: no network today". */
 	earlier?: string;
+	/**
+	 * What "Allow once" does where it lifts a limit: "Runs this once without limits: it can change any file and use the network." It
+	 * stands under the answers while that one has the pointer or focus, and what the request needs may have scrolled out of sight.
+	 */
+	onceDoes?: string;
 	/** What "Allow for this session" covers, and until when; and shorter forms of the same, for a panel in which it has over two rows. */
 	scope?: readonly [string, ...string[]];
 	/**
@@ -212,6 +217,7 @@ function Card({
 	facts,
 	reason,
 	earlier,
+	onceDoes,
 	scope,
 	sessionLabel,
 	without = {},
@@ -357,7 +363,9 @@ function Card({
 	};
 	/** What an answer does, and shorter forms of it. */
 	const doing = (what: RequestAnswer): readonly string[] => {
-		const all = ANSWERS.find(({ answer }) => answer === what)?.does;
+		const all =
+			(what === "once" && onceDoes) ||
+			ANSWERS.find(({ answer }) => answer === what)?.does;
 		if (!all) return scope ?? [];
 		if (what !== "stop" || !reasonGoes || !why.trim()) return [all];
 		const goes = REASON_GOES[reasonGoes];

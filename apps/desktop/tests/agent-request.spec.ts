@@ -834,7 +834,7 @@ test.describe("the command is shown", () => {
 		// They have been shown now, and nothing more is said of them.
 		await answer(page, "Allow once").hover();
 		await expect(under(page)).toHaveText(
-			"The agent does this once and goes on.",
+			"Runs this once without limits: it can change any file and use the network.",
 		);
 		await page.waitForTimeout(300);
 		await live(page);
@@ -1576,6 +1576,15 @@ test.describe("what the card shows stands whole", () => {
 		await expect(answer(page, "Allow for this session")).toBeVisible();
 	});
 
+	test("the sign counts in what a request needs too, and not in the command alone", async ({
+		page,
+	}) => {
+		await openShell(page, WIDE);
+		await expect(slot(page, "hidden-parts")).toHaveCount(0);
+		await page.evaluate(() => window.shellDev?.askInstead("/tmp/<secret>"));
+		await expect(slot(page, "hidden-parts")).toBeVisible();
+	});
+
 	test("something else asked under the same id can be allowed for the session again", async ({
 		page,
 	}) => {
@@ -2241,7 +2250,8 @@ test.describe("a reason that was written is never lost", () => {
 test.describe("under the answers there is one place for words, always there", () => {
 	const AT_REST = /^“For this session”: exactly this command, /;
 	const says = {
-		"Allow once": "The agent does this once and goes on.",
+		"Allow once":
+			"Runs this once without limits: it can change any file and use the network.",
 		"Allow for this session":
 			"“For this session”: exactly this command, each time without limits, until you close the session, quit Studio or revoke it.",
 		"Deny…": "The agent goes on without it. You can say why.",

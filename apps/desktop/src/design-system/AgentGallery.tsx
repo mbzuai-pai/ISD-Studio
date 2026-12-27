@@ -708,8 +708,7 @@ function Requests() {
 						reason="The families are in a table that needs your key."
 						scope={["“Allow once” applies to this command only."]}
 						without={{
-							session:
-								"Only once, as a part may be hidden",
+							session: "Only once, as a part may be hidden",
 						}}
 						onAnswer={(answer) => setSaid(answer)}
 					/>

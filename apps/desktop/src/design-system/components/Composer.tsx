@@ -139,7 +139,10 @@ function SendButton({
 	);
 }
 
-/** How long Stop keeps its place after the turn has ended, in ms: a second press must not land on what would come under it. */
+/**
+ * How long Stop keeps its place after the turn has ended, in ms, and longer while the pointer or focus is on it: a second press must
+ * land on nothing, neither on what would come under the pointer nor, by Enter, on a message that nobody meant to send.
+ */
 const STOP_STAYS = 1000;
 
 /**
@@ -158,23 +161,19 @@ function StopButton({
 	const button = useRef<HTMLButtonElement>(null);
 	const there = onStop !== undefined || stopping;
 	const [stays, setStays] = useState(there);
+	const [over, setOver] = useState(false);
+	const [focused, setFocused] = useState(false);
 	useEffect(() => {
 		if (there) return setStays(true);
-		const timer = window.setTimeout(() => {
-			// It goes, and focus with it, if it is here: the message is what comes next.
-			if (button.current && button.current === document.activeElement)
-				button.current
-					.closest("[data-slot=composer], [data-slot=composer-one-row]")
-					?.querySelector<HTMLElement>("[data-slot=message-field]")
-					?.focus({ preventScroll: true });
-			setStays(false);
-		}, STOP_STAYS);
+		if (over || focused) return;
+		const timer = window.setTimeout(() => setStays(false), STOP_STAYS);
 		return () => window.clearTimeout(timer);
-	}, [there]);
+	}, [there, over, focused]);
 	if (!there && !stays) return null;
+	const says = stopping ? "Stopping" : there ? "Stop" : "Stopped";
 	return (
 		<Tooltip
-			content={stopping ? "Stopping…" : "Stop"}
+			content={stopping ? "Stopping…" : says}
 			shortcut={onStop && !stopping && <Kbd>{formatShortcut(STOP_KEY)}</Kbd>}
 			side="top"
 		>
@@ -182,10 +181,17 @@ function StopButton({
 				ref={button}
 				type="button"
 				data-slot="stop"
-				aria-label={stopping ? "Stopping" : "Stop"}
+				aria-label={says}
 				aria-disabled={!onStop || stopping || undefined}
 				aria-keyshortcuts={platformKeys(STOP_KEY)}
 				onMouseDown={keepCaret}
+				onPointerEnter={() => setOver(true)}
+				onPointerLeave={() => setOver(false)}
+				onFocus={() => setFocused(true)}
+				onBlur={() =>
+					// The window that goes to the back takes no focus from it.
+					setFocused(document.activeElement === button.current)
+				}
 				onClick={stopping ? undefined : onStop}
 				className={cn(
 					round,
