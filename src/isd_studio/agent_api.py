@@ -20,6 +20,7 @@ from collections.abc import AsyncGenerator, Callable, Coroutine, Iterator
 from typing import Annotated, Any, Final, Protocol
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
 
@@ -27,6 +28,7 @@ from isd_agent_bridge.core import Core
 from isd_agent_bridge.errors import (
     AdapterError,
     ApprovalRefusedError,
+    BrokenTextError,
     ConversationGoneError,
     DeliveryUnknownError,
     MessageIdReusedError,
@@ -82,7 +84,13 @@ _ANSWERS: Final[dict[type[AdapterError], tuple[int, AgentErrorCode]]] = {
     UnknownApprovalError: (404, "unknown_approval"),
     ApprovalRefusedError: (409, "approval_refused"),
     MessageNotHeldError: (409, "not_held"),
+    BrokenTextError: (422, "broken_text"),
 }
+
+_HALF_A_CHARACTER: Final = (
+    "This cannot be sent: part of its text is broken, such as half of an emoji. "
+    "Change the text and try again."
+)
 
 
 class Agents(Protocol):
@@ -261,6 +269,11 @@ class _Route(APIRoute):
                 )
                 record = getattr(error, "record", None)
                 return _refusal(status, code, str(error), record)
+            except RequestValidationError as error:
+                # a field with a limit refuses such text before the core is asked
+                if not any(e["type"] == "string_unicode" for e in error.errors()):
+                    raise
+                return _refusal(422, "broken_text", _HALF_A_CHARACTER)
             except HTTPException as exc:
                 if exc.status_code != 403:
                     raise

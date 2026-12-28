@@ -55,5 +55,10 @@ class ApprovalRefusedError(AdapterError):
         self.record = record
 
 
+class BrokenTextError(AdapterError):
+    """What was sent holds text that cannot be encoded, half of a character: nothing was
+    changed and nothing recorded, and the same may be sent again with the text mended."""
+
+
 class MessageNotHeldError(AdapterError):
     """A held message that is to be withdrawn is not held: nothing was changed."""

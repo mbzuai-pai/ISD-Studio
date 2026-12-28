@@ -61,6 +61,7 @@ from pathlib import Path
 from typing import Any, Final, NamedTuple, get_args
 from urllib.parse import quote
 
+from isd_agent_bridge.encoding import made_whole
 from isd_agent_bridge.host import BridgeHost, LogStamp, RunLog
 from isd_agent_bridge.interface import BridgeEvent, EventKind, SessionSpec
 from isd_agent_bridge.redact import Redactor
@@ -76,6 +77,8 @@ __all__ = [
 ]
 
 _log = logging.getLogger(__name__)
+
+_HALF: Final = re.compile(rb"\\u[dD][89a-fA-F]")  # half a character, as JSON escapes it
 
 DURABLE: Final[frozenset[EventKind]] = frozenset(
     {"approval.answered", "approval.resolved", "turn.ended"}
@@ -215,6 +218,8 @@ def read_event(line: bytes) -> BridgeEvent | None:
         known = {
             name: written[name] for name in BridgeEvent.model_fields if name in written
         }
+        if _HALF.search(line):  # written before the core mended such text, or by hand
+            known = made_whole(known)
         if known["kind"] not in _KINDS:
             known["data"] = {"method": str(known["kind"])}
             known["kind"] = "provider"

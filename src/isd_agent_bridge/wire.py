@@ -64,6 +64,7 @@ AgentErrorCode = Literal[
     "delivery_unknown",
     "approval_refused",
     "not_held",
+    "broken_text",
     "refused",
 ]
 

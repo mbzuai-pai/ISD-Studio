@@ -65,9 +65,11 @@ from isd_agent_bridge.broker import (
     Requests,
     person_only,
 )
+from isd_agent_bridge.encoding import is_whole, whole
 from isd_agent_bridge.errors import (
     AdapterError,
     ApprovalRefusedError,
+    BrokenTextError,
     DeliveryUnknownError,
     MessageIdReusedError,
     MessageNotHeldError,
@@ -236,6 +238,10 @@ _UNLISTED = (
 
 _NOT_HELD: Final = (
     "This message is not held: it was sent or withdrawn already, or never held."
+)
+_BROKEN: Final = (
+    "This cannot be sent: part of its text is broken, such as half of an emoji. "
+    "Change the text and try again."
 )
 _REUSED: Final = "This message's ID is another message's already: it was not sent."
 _UNSURE: Final = (
@@ -414,6 +420,22 @@ class _Listener:
         self.limit = len(backlog) + MAX_BEHIND
 
 
+class _Redactor(Redactor):
+    """The core's: what it lets out holds no secret, and nothing that cannot be encoded.
+    A runtime's text may hold half a character, and one event with it would stop every
+    stream at it."""
+
+    def text(self, value: str) -> str:
+        return super().text(whole(value))
+
+
+def _refuse_broken(*values: Any) -> None:
+    """Refuse what a client sent with text that cannot be encoded, before any of it is
+    recorded or given to a runtime."""
+    if not is_whole(values):
+        raise BrokenTextError(_BROKEN)
+
+
 class _Session:
     def __init__(
         self,
@@ -433,7 +455,7 @@ class _Session:
         self.native_session = native_session  # the adapter's ID of the live session
         self.info = info
         self.secrets = list(dict.fromkeys(secrets))  # every value it was ever given
-        self.redact = Redactor(self.secrets)
+        self.redact = _Redactor(self.secrets)
         # every account it was signed in to, which its log leaves out
         self.identifiers = list(dict.fromkeys(identifiers))
         self.log = log
@@ -522,8 +544,8 @@ class _Session:
         event = BridgeEvent(
             seq=self.seq,
             session_id=self.info.session_id,
-            turn_id=turn_id,
-            item_id=item_id,
+            turn_id=None if turn_id is None else whole(turn_id),
+            item_id=None if item_id is None else whole(item_id),
             at=at or self.clock(),
             kind=kind,
             data=self.redact(data),
@@ -1569,6 +1591,7 @@ class Core:
         """Start a session. Whoever made the run ``run_id`` for it ends that run where
         this raises: a session that never opened is in no list, so nothing else does."""
         adapter = self._adapter(provider)
+        _refuse_broken(spec.model, spec.reasoning_effort)
         session_id = session_id or _new_id()
         with self._taken(session_id):
             log = await self._log(session_id, run_id, spec)
@@ -1613,6 +1636,7 @@ class Core:
         restarted since the last of them passes its number, which leaves no gap.
         """
         adapter = self._adapter(provider)
+        _refuse_broken(spec.model, spec.reasoning_effort)
         with self._taken(session_id):
             log = await self._log(session_id, run_id, spec)
             version = await self._version(adapter)
@@ -1648,7 +1672,7 @@ class Core:
         with self._taken(session_id):
             log = await self._log(session_id, row.run_id, spec)
             before = self._sessions.get(session_id)
-            redact = Redactor(before.secrets if before else self._own_secrets)
+            redact = _Redactor(before.secrets if before else self._own_secrets)
             lost = gone or any(map(_says_gone, log.after(0)))
             state: Literal["closed", "failed"] = "closed"
             if not gone and row.state == "failed":
@@ -1709,6 +1733,7 @@ class Core:
         """A new session that begins with another's history. ``new_id`` is its ID, for
         whoever has to record it and make its token before the runtime starts."""
         source = self._session(session_id)
+        _refuse_broken(spec.model, spec.reasoning_effort)
         new_id = new_id or _new_id()
         with self._taken(new_id):
             log = await self._log(new_id, run_id, spec)
@@ -1828,6 +1853,7 @@ class Core:
         ID raises ``MessageIdReusedError``.
         """
         s = self._live(session_id)
+        _refuse_broken(turn.model_dump())
         before = set(s.presses)
         async with s.sending:
             self._live(session_id)  # one that waited here while it was closed
@@ -2012,6 +2038,7 @@ class Core:
         if actor.kind != "person":
             raise person_only()
         s = self._live(session_id)
+        _refuse_broken(reply.model_dump())
         pending = s.requests.waiting(reply.approval_id)
         if s.stopping(pending.request.turn_id):  # it came after the Stop
             raise pending.stopping()
@@ -2197,6 +2224,7 @@ class Core:
         policy: ExecutionPolicy | None = None,
     ) -> None:
         s = self._live(session_id)
+        _refuse_broken(model, reasoning_effort)
         async with s.sending:  # a message on its way has its settings already
             await s.adapter.configure(
                 s.native_session,
@@ -2366,7 +2394,7 @@ class Core:
         # opened again, it has its history, and what that may quote
         held = [*(before.secrets if before else self._own_secrets), *secrets]
         if info.title is not None:  # the runtime's name for it, which may quote one
-            info = info.model_copy(update={"title": Redactor(held).text(info.title)})
+            info = info.model_copy(update={"title": _Redactor(held).text(info.title)})
         s = self._sessions[session_id] = _Session(
             adapter,
             native_session,
