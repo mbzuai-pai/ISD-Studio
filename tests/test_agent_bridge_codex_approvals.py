@@ -1208,21 +1208,68 @@ def test_the_reason_of_a_slow_denial_goes_only_once_codex_has_the_answer(
     body()
 
 
-def test_a_reason_is_not_sent_where_the_turn_ends_before_the_write_is_seen_done(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def noted_late(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
+    """An answer is written at once, and this side notes that only when the event is
+    set: the runtime can act on an answer before its write is seen as done."""
     send = RuntimeProcess.send
+    take = asyncio.Event()
+
+    async def held(process: RuntimeProcess, line: bytes) -> None:
+        await send(process, line)
+        if b'"result"' in line:
+            await take.wait()
+
+    monkeypatch.setattr(RuntimeProcess, "send", held)
+    return take
+
+
+@pytest.mark.parametrize("then", ["turn-ends", "stopped", "process-ends", "closed"])
+def test_a_written_answer_is_recorded_as_had_before_the_write_is_seen_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, then: str
+) -> None:
+    """Whatever ends the request first: Codex has the answer, so it is told as had,
+    and once."""
 
     @scenario
     async def body() -> None:
-        take = asyncio.Event()
+        take = noted_late(monkeypatch)
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            after = {"say": "ok"} if then == "turn-ends" else HANG
+            request = await ask(fake, adapter, info, stream, {"ask": "command"}, after)
+            await adapter.reply(
+                ApprovalReply(approval_id=request.approval_id, option="allow-once")
+            )  # after the bound
+            await wait_until(lambda: bool(fake.events("answered")), what="the answer")
+            if then == "stopped":
+                await adapter.interrupt(info.session_id)
+            elif then == "process-ends":
+                os.kill(server_pids(fake)[0], signal.SIGKILL)
+            elif then == "closed":
+                await adapter.close(info.session_id)
+            await stream.kind("turn.ended")
+            why = (request.approval_id, "person", "answered")
+            assert resolutions(stream) == [why]
+            kinds = told(stream, "approval.resolved", "turn.ended")
+            assert kinds == ["approval.resolved", "turn.ended"]
+            take.set()  # only now is the write seen as done: nothing more is told
+            await stream.quiet_for(0.2)
+            assert resolutions(stream) == [why]
+        finally:
+            take.set()
+            if then != "closed":
+                await adapter.close(info.session_id)
+            cleanup(fake)
 
-        async def seen_late(process: RuntimeProcess, line: bytes) -> None:
-            await send(process, line)
-            if b'"result"' in line:
-                await take.wait()
+    body()
 
-        monkeypatch.setattr(RuntimeProcess, "send", seen_late)
+
+def test_a_reason_is_not_sent_where_the_turn_ends_before_the_write_is_seen_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @scenario
+    async def body() -> None:
+        take = noted_late(monkeypatch)
         fake, adapter, info, stream = await opened(tmp_path)
         try:
             after = {"say": "ok"}
@@ -1232,12 +1279,14 @@ def test_a_reason_is_not_sent_where_the_turn_ends_before_the_write_is_seen_done(
             )
             await adapter.reply(deny)  # after the bound
             await stream.kind("turn.ended")
-            why = (request.approval_id, "person", "turn-ended")
+            why = (request.approval_id, "person", "answered")
             assert resolutions(stream) == [why]
             take.set()  # only now is the write seen as done: nothing more comes of it
             await stream.quiet_for(0.2)
             (not_given,) = lost(stream)
-            assert not_given.data["message"] == "Your reason did not reach the agent."
+            assert not_given.data["message"] == (
+                "Your reason did not reach the agent: it has only your no."
+            )
             assert given(stream) == [] == fake.received("turn/steer")
         finally:
             take.set()

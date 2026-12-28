@@ -113,9 +113,10 @@ export function NameField({
 	useLayoutEffect(() => {
 		const input = field.current;
 		if (!input) return;
-		const at = document.activeElement;
-		if (at !== input && at !== document.body)
-			from.current = at as HTMLElement | null;
+		const at = document.activeElement as HTMLElement | null;
+		// What holds this field is no place where the person was. The frame puts the focus on the whole region when it finds it
+		// lost, as it can on a slow machine between the menu that goes and this field.
+		if (at && !at.contains(input)) from.current = at;
 		input.focus();
 		input.select();
 		// A long one is seen from its first word on, and not from where the cursor is.

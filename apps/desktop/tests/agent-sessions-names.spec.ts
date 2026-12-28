@@ -159,6 +159,63 @@ test.describe("a session gets a name of the person's own", () => {
 			await expect(found).toContainText("Fold rna-7 at 25 °C and compare");
 		});
 
+	// A menu gives the focus on a task after it has gone. The frame looks for a lost focus 60 ms after that, and on a slow
+	// machine it comes first: it puts the focus on the whole region, where the person never was.
+	for (const [way, { goes, back }] of Object.entries(WAYS).filter(([way]) =>
+		way.includes("menu"),
+	))
+		test(`${way}, where the menu is late, the person is not left on the region`, async ({
+			page,
+		}) => {
+			await opens(page);
+			await page.evaluate(() => {
+				const soon = window.setTimeout.bind(window);
+				window.setTimeout = ((does: () => void, ms?: number) =>
+					soon(does, ms || 300)) as typeof window.setTimeout;
+				const seen: string[] = [];
+				(window as unknown as { seen: string[] }).seen = seen;
+				document.addEventListener("focusin", ({ target }) => {
+					const region = (target as HTMLElement).dataset.region;
+					if (region) seen.push(region);
+				});
+			});
+			await goes(page);
+			await expect(nameOf(page)).toBeFocused();
+			// It is what this is about: the frame was first.
+			expect(
+				await page.evaluate(
+					() => (window as unknown as { seen: string[] }).seen,
+				),
+			).toHaveLength(1);
+			await page.keyboard.type("Folding at 25 °C");
+			await page.keyboard.press("Enter");
+			await expect(back(page)).toBeFocused();
+		});
+
+	test("and whoever clicked beside everything on the canvas is there again", async ({
+		page,
+	}) => {
+		await opens(page);
+		const canvas = page.locator("[data-region=canvas]");
+		const { x, y, width, height } = (await canvas.boundingBox()) ?? {
+			x: 0,
+			y: 0,
+			width: 0,
+			height: 0,
+		};
+		for (const key of ["Enter", "Escape"]) {
+			await page.mouse.click(x + width / 2, y + height - 20);
+			await expect(message(page)).not.toBeFocused();
+			await page.keyboard.press(`${MOD}+k`);
+			await page.keyboard.type("rename");
+			await page.keyboard.press("Enter");
+			await expect(nameOf(page)).toBeFocused();
+			await page.keyboard.press(key);
+			await expect(nameOf(page)).toHaveCount(0);
+			await expect(canvas).toBeFocused();
+		}
+	});
+
 	test("which another than the one in the panel can get too", async ({
 		page,
 	}) => {
