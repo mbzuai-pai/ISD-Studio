@@ -1002,11 +1002,13 @@ async def test_a_start_given_up_while_its_line_is_written_leaves_no_runtime(
     assert listing is not None
     put, gate, asked = listing.put, asyncio.Event(), asyncio.Event()
 
-    async def slowly(project: ResourceRef, row: Any) -> None:
+    async def slowly(
+        project: ResourceRef, row: Any, opening: str | None = None
+    ) -> None:
         if not asked.is_set():
             asked.set()
             await gate.wait()
-        await put(project, row)
+        await put(project, row, opening)
 
     listing.put = slowly  # type: ignore[method-assign]
     starting = asyncio.ensure_future(service.start("a"))

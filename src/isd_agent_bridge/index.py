@@ -6,6 +6,10 @@ conversation is, or what it may do: the data directory says both, and nothing he
 read as permission. An agent can write the project folder, so a row may say anything;
 what it says is shown, and a row that cannot be read is left out.
 
+A session is shown by the name that the person gave it, else the runtime's, else the
+first words said in it. The three are kept apart, so that taking a name back shows what
+stood there before, and a runtime's later name does not hide the person's.
+
 It holds no secret: of an MCP server its name and kind, never its arguments,
 environment or address. ``session_approvals`` shows what the session was given while it
 was last held open, and grants nothing (ADR 0017). ``grants`` are written by who gives
@@ -23,6 +27,7 @@ from pydantic import Field
 
 from isd_agent_bridge.host import RunRecords
 from isd_agent_bridge.interface import BridgeModel, Json
+from isd_agent_bridge.names import shown
 from isd_workspace_protocol import ResourceRef
 
 __all__ = ["ListedSession", "SessionIndex"]
@@ -41,7 +46,11 @@ class ListedSession(BridgeModel):
     run_id: str
     provider: str
     runtime_version: str | None = None
+    # what a person knows it by: the name they gave it, else the runtime's, else the
+    # first words said in it
     title: str | None = None
+    named: bool = False  # ``title`` is the name that the person gave it
+    unused: bool = False  # nothing was ever said in it
     created_at: datetime
     updated_at: datetime
     state: str
@@ -71,17 +80,21 @@ _WRITTEN: Final = (
     "session_approvals",
 )
 _JSON: Final = ("policy", "mcp_servers", "grants", "session_approvals")
-# the time a session was made stays, and so does a name that is not given this time
+# the time a session was made stays, and so does a runtime's name that is not given this
+# time; the first words said stay, and a later message gives them only where none are
 _UPDATED: Final = ", ".join(
-    f"{name} = COALESCE(excluded.{name}, {name})"
-    if name in ("title", "runtime_version")
-    else f"{name} = excluded.{name}"
-    for name in _WRITTEN
-    if name not in ("session_id", "created_at")
+    [
+        f"{name} = COALESCE(excluded.{name}, {name})"
+        if name in ("title", "runtime_version")
+        else f"{name} = excluded.{name}"
+        for name in _WRITTEN
+        if name not in ("session_id", "created_at")
+    ]
+    + ["opening = COALESCE(NULLIF(opening, ''), excluded.opening, opening)"]
 )
 _PUT: Final = (
-    f"INSERT INTO agent_sessions ({', '.join(_WRITTEN)}) "
-    f"VALUES ({', '.join('?' for _ in _WRITTEN)}) "
+    f"INSERT INTO agent_sessions ({', '.join(_WRITTEN)}, opening) "
+    f"VALUES ({', '.join('?' for _ in _WRITTEN)}, ?) "
     f"ON CONFLICT(session_id) DO UPDATE SET {_UPDATED}"
 )
 
@@ -92,8 +105,22 @@ class SessionIndex:
     def __init__(self, runs: RunRecords) -> None:
         self.runs = runs
 
-    async def put(self, project: ResourceRef, row: ListedSession) -> None:
-        await asyncio.to_thread(self._put, project, row)
+    async def put(
+        self, project: ResourceRef, row: ListedSession, opening: str | None = None
+    ) -> None:
+        """Write a session's line. ``row.title`` is the runtime's name for it, and
+        ``opening`` the first words said in it: None while nothing was, and empty where
+        what was said has none. What the person named it is not written here."""
+        await asyncio.to_thread(self._put, project, row, opening)
+
+    async def rename(
+        self, project: ResourceRef, session_id: str, name: str
+    ) -> ListedSession | None:
+        """Give a listed session the person's name, or with an empty one take it back.
+        Returns its line, or None where the list has no such session."""
+        await asyncio.to_thread(self._rename, project, session_id, name)
+        rows = await self.sessions(project)
+        return next((row for row in rows if row.session_id == session_id), None)
 
     async def hold(self, project: ResourceRef, run_id: str, held: bool) -> None:
         """Say in the session's run whether Studio holds it open (ADR 0016, point 2)."""
@@ -127,13 +154,22 @@ class SessionIndex:
 
     # ---- what blocks ------------------------------------------------------------
 
-    def _put(self, project: ResourceRef, row: ListedSession) -> None:
+    def _put(
+        self, project: ResourceRef, row: ListedSession, opening: str | None
+    ) -> None:
         data = row.model_dump(mode="json")
         values = [
             json.dumps(data[name]) if name in _JSON else data[name] for name in _WRITTEN
         ]
         with self.runs.database(project) as db:
-            db.execute(_PUT, values)
+            db.execute(_PUT, (*values, opening))
+
+    def _rename(self, project: ResourceRef, session_id: str, name: str) -> None:
+        with self.runs.database(project) as db:
+            db.execute(
+                "UPDATE agent_sessions SET given_name = ? WHERE session_id = ?",
+                (shown(name) or None, session_id),
+            )
 
     def _closed(self, project: ResourceRef, session_id: str) -> None:
         with self.runs.database(project) as db:
@@ -143,7 +179,7 @@ class SessionIndex:
             )
 
     def _read(self, project: ResourceRef) -> list[ListedSession]:
-        names = (*_WRITTEN, "grants")
+        names = (*_WRITTEN, "grants", "given_name", "opening")
         with self.runs.database(project) as db:
             found = db.execute(
                 f"SELECT {', '.join(names)} FROM agent_sessions "
@@ -155,7 +191,21 @@ class SessionIndex:
                 data = dict(zip(names, tuple(record), strict=True))
                 for name in _JSON:
                     data[name] = json.loads(data[name])
+                _name(data)
                 rows.append(ListedSession.model_validate(data))
             except (TypeError, ValueError) as error:
                 _log.warning("a session's row cannot be read: %s", type(error).__name__)
         return rows
+
+
+def _name(data: dict[str, object]) -> None:
+    """Of a row as it was read, what it is shown by. It may have been edited by hand, so
+    each name is made fit to show, and one that is not text is passed over."""
+    given, opening = data.pop("given_name"), data.pop("opening")
+    names = [
+        shown(name) if isinstance(name, str) else ""
+        for name in (given, data["title"], opening)
+    ]
+    data["unused"] = opening is None and data["title"] is None
+    data["named"] = bool(names[0])
+    data["title"] = next((name for name in names if name), None)

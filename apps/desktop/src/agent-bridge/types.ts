@@ -315,6 +315,7 @@ export type ListedSession = {
 	grants?: string[];
 	mcp_servers?: { [key: string]: unknown }[];
 	model?: string | null;
+	named?: boolean;
 	native_id: string;
 	policy: { [key: string]: unknown };
 	provider: string;
@@ -324,6 +325,7 @@ export type ListedSession = {
 	session_id: string;
 	state: string;
 	title?: string | null;
+	unused?: boolean;
 	updated_at: string;
 	use_runtime_config?: boolean;
 };
@@ -380,6 +382,11 @@ export type ModelOption = {
 	label: string;
 	raw: { [key: string]: unknown };
 	reasoning_efforts: string[];
+};
+
+/** The person's name for a session; an empty one takes it back. */
+export type NameSession = {
+	name: string;
 };
 
 /** A host that a command tries to reach. */

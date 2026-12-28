@@ -96,6 +96,7 @@ from isd_agent_bridge.interface import (
     UserTurn,
     WorkspaceViewAttachment,
 )
+from isd_agent_bridge.names import first_words
 from isd_agent_bridge.offers import Offers, ProviderOffer
 from isd_agent_bridge.payloads import DELTA_KINDS, EndReason, RequestRecord
 from isd_agent_bridge.redact import Redactor, written_signs
@@ -221,7 +222,9 @@ class MemoryLog:
 class Listing(Protocol):
     """The lists of the projects' sessions (``index.SessionIndex``)."""
 
-    async def put(self, project: ResourceRef, row: ListedSession) -> None: ...
+    async def put(
+        self, project: ResourceRef, row: ListedSession, opening: str | None = None
+    ) -> None: ...
     async def hold(self, project: ResourceRef, run_id: str, held: bool) -> None: ...
     async def settle(
         self, project: ResourceRef, held: Collection[str]
@@ -460,6 +463,8 @@ class _Session:
         # its line in the project's list, where there is a list
         self.listing: Listing | None = None
         self.listed: ListedSession | None = None
+        self.opening: str | None = None  # the first words said, for the list
+        self.from_record = False  # it is only read: no runtime has named it
         self.holding: bool | None = None  # what its run is yet to be told
         self.applying: Json = {}  # of the list's line, once a change is applied
         self.lister: asyncio.Task[None] | None = None
@@ -878,6 +883,10 @@ class _Session:
         if kind == "session.state":
             if self.info.state in OVER:
                 self.holding = False
+        elif _said(kind, data):
+            if self.opening:
+                return
+            self.opening = self.words_of(data)
         elif kind == "turn.started":
             if isinstance(model := data.get("model"), str):
                 self.listed = self.listed.model_copy(update={"model": model})
@@ -892,11 +901,17 @@ class _Session:
             return
         self.note()
 
+    def words_of(self, data: Json) -> str:
+        """What a message that was said gives the list to name the session by: its first
+        line, as the log holds it; empty where it has no words."""
+        text = data.get("text")
+        return first_words(self.log.clean(text)) if isinstance(text, str) else ""
+
     def note(self) -> None:
         """The session's line in the list is not what it is: write it."""
         if self.listing is None or self.listed is None:
             return
-        title = self.info.title
+        title = None if self.from_record else self.info.title
         self.listed = self.listed.model_copy(
             update={
                 "native_id": self.info.native_id,
@@ -917,7 +932,7 @@ class _Session:
                 if (held := self.holding) is not None:
                     self.holding = None
                     await self.listing.hold(self.info.project, self.listed.run_id, held)
-                await self.listing.put(self.info.project, self.listed)
+                await self.listing.put(self.info.project, self.listed, self.opening)
             except Exception as error:  # noqa: BLE001 - the list is for showing only
                 _log.warning("a session could not be listed: %s", type(error).__name__)
                 if not self.list_failed:
@@ -1448,6 +1463,13 @@ def _close_left_open(s: _Session) -> None:
         s.publish("input.withdrawn", data, turn_id=waiting.turn_id)
 
 
+def _said(kind: str, data: Json) -> bool:
+    """Is this the event of a message that the runtime has, or may have?"""
+    if kind == "input.withdrawn":
+        return bool(data.get("may_have_arrived"))
+    return kind == "input.sent"
+
+
 def _say_state(s: _Session) -> None:
     """Say what state a session is opened in where its log last says another. A runtime
     says what changes from here on, and the log of a session that was closed, or that a
@@ -1462,12 +1484,11 @@ def _recall_messages(s: _Session) -> None:
     again (ADR 0018). The log is a file, so what it holds is taken as it is found."""
     for event in s.log.after(0):
         data = event.data
-        if event.kind == "input.sent":
-            turn_id = event.turn_id
-        elif event.kind == "input.withdrawn" and data.get("may_have_arrived"):
-            turn_id = None
-        else:
+        if not _said(event.kind, data):
             continue
+        turn_id = event.turn_id if event.kind == "input.sent" else None
+        if not s.opening:
+            s.opening = s.words_of(data)
         added, digests = data.get("added"), data.get("digests")
         for one in (data.get("message_id"), *(added if type(added) is list else ())):
             if not isinstance(one, str):
@@ -1615,12 +1636,16 @@ class Core:
         run_id: str = "",
         after_seq: int,
         fork: bool = False,
+        begins_with: str | None = None,
     ) -> SessionInfo:
         """Open a stored session again, under its own ID (section 11).
 
         With ``fork`` the runtime leaves the conversation as it is and the session goes
         on in a new one that begins with its history: what a resume in a copied project
         is, whose conversation is another project's (ADR 0014).
+
+        ``begins_with`` is for a session that has no line in the list yet and whose
+        conversation was said something: the words to list it by.
 
         ``after_seq`` is a number that none of the session's events was above: its
         events number on from there (ADR 0007, point 1). A service that has not been
@@ -1644,6 +1669,7 @@ class Core:
                 identifiers,
                 after_seq=after_seq,
                 version=version,
+                begins_with=begins_with,
             )
             await self._listed(session_id)
             return opened
@@ -1692,6 +1718,7 @@ class Core:
                 identifiers=before.identifiers if before else (),
             )
             s.closing = s.closed = s.over = True
+            s.from_record = True  # ``info.title`` is what the list shows it by
             s.listing, s.workspace = self._listing, self._workspace
             _follow_requests(s, before)
             # held here before, it says itself; else the list does, which has no effort
@@ -1720,9 +1747,11 @@ class Core:
         *,
         new_id: str | None = None,
         run_id: str = "",
+        begins_with: str | None = None,
     ) -> SessionInfo:
         """A new session that begins with another's history. ``new_id`` is its ID, for
-        whoever has to record it and make its token before the runtime starts."""
+        whoever has to record it and make its token before the runtime starts.
+        ``begins_with`` is what to list it by, where the source's line says it."""
         source = self._session(session_id)
         new_id = new_id or _new_id()
         with self._taken(new_id):
@@ -1745,6 +1774,7 @@ class Core:
                 after_seq=0,
                 earlier=source.identifiers,
                 version=version,
+                begins_with=source.opening if begins_with is None else begins_with,
             )
             await self._listed(new_id)
             return opened
@@ -1813,6 +1843,14 @@ class Core:
     def last_seq(self, session_id: str) -> int:
         """The highest number that a listener of the session can have been given."""
         return self._session(session_id).released
+
+    def cleaned(self, session_id: str, text: str) -> str:
+        """``text`` without what the session's record leaves out. For a session that is
+        not held here: without the service's secrets and what is shaped like a token."""
+        s = self._sessions.get(session_id)
+        if s is None:
+            return Redactor(self._own_secrets, shapes=True).text(text)
+        return s.log.clean(s.redact.text(text))
 
     def told_seq(self, session_id: str) -> int:
         """The number of the last event that the session has to tell a new stream."""
@@ -2360,6 +2398,7 @@ class Core:
         after_seq: int,
         earlier: Sequence[str] = (),
         version: str | None = None,
+        begins_with: str | None = None,
     ) -> SessionInfo:
         native_session = info.session_id
         info = info.model_copy(update={"session_id": session_id, "run_id": run_id})
@@ -2404,6 +2443,8 @@ class Core:
             _close_left_open(s)
         _say_state(s)
         _recall_messages(s)
+        if begins_with is not None and not s.opening:
+            s.opening = begins_with
         if identifiers is None:
             _tell_of_the_record(s, "log-identifiers", _UNIDENTIFIED)
         s.listing, s.holding = self._listing, True

@@ -650,7 +650,7 @@ async def test_a_list_that_cannot_be_written_is_told_once_and_the_session_goes_o
     fake = FakeAdapter()
     service = Service(lab, fake)
 
-    async def put(project: ResourceRef, row: Any) -> None:
+    async def put(project: ResourceRef, row: Any, opening: str | None = None) -> None:
         raise sqlite3.OperationalError("database or disk is full")
 
     monkeypatch.setattr(service.index, "put", put)

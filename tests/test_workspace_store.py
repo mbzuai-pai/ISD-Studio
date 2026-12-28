@@ -3293,10 +3293,10 @@ def test_a_store_that_does_not_say_who_may_write_is_read_only_to_an_older_studio
 ) -> None:
     ProjectStore.open_owner(folder, lock).close()
     with closing(raw(folder)) as db:
-        db.execute("PRAGMA user_version = 7")
+        db.execute(f"PRAGMA user_version = {NEXT}")
         db.execute("DELETE FROM meta WHERE key = 'writers_from'")
     info = peek(folder)
-    assert info is not None and info.writers_from == 7  # not 1
+    assert info is not None and info.writers_from == NEXT  # not 1
     store = ProjectStore.open_owner(folder, lock)
     assert store.read_only_reason == "newer"
     store.close()
