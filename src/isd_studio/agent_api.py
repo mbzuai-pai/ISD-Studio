@@ -51,6 +51,7 @@ from isd_agent_bridge.wire import (
     ConfigureSession,
     ForkSession,
     MessageRequest,
+    NameSession,
     ProviderOffer,
     ReplyRequest,
     ResumeSession,
@@ -110,6 +111,9 @@ class Agents(Protocol):
     def core(self) -> Core: ...
 
     async def listed(self, project: ResourceRef) -> list[ListedSession]: ...
+    async def rename(
+        self, project: ResourceRef, session_id: str, name: str
+    ) -> ListedSession: ...
     async def start(self, project: ResourceRef, ask: StartSession) -> SessionInfo: ...
     async def resume(
         self, project: ResourceRef, session_id: str, ask: ResumeSession
@@ -159,6 +163,10 @@ def agent_router(agents: Agents, projects: Projects) -> APIRouter:
     @router.post("/projects/{project}/sessions")
     async def start(where: At, ask: StartSession) -> SessionInfo:
         return await agents.start(where, ask)
+
+    @router.post("/projects/{project}/sessions/{session_id}/name")
+    async def rename(where: At, session_id: str, ask: NameSession) -> ListedSession:
+        return await agents.rename(where, session_id, ask.name)
 
     @router.post("/projects/{project}/sessions/{session_id}/resume")
     async def resume(where: At, session_id: str, ask: ResumeSession) -> SessionInfo:
