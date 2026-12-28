@@ -7,10 +7,15 @@ from typing import Any
 
 import pytest
 from agent_bridge_codex_support import ask, cleanup, only, opened, server_pids
-from agent_bridge_contract import turn
+from agent_bridge_contract import resolutions, turn
 from agent_bridge_process_support import process_is_alive, scenario, wait_until
 
-from isd_agent_bridge import AdapterError, ApprovalReply, UnknownApprovalError
+from isd_agent_bridge import (
+    AdapterError,
+    ApprovalReply,
+    ApprovalRequest,
+    UnknownApprovalError,
+)
 from isd_agent_bridge.codex.rpc import AppServer, RpcClosed, RpcError, RpcNotSent
 from isd_agent_bridge.process import RuntimeProcess
 
@@ -711,6 +716,231 @@ def test_a_refused_request_is_told_before_the_turn_that_its_refusal_ends(
             assert told(stream, *kinds) == list(kinds)
         finally:
             await adapter.close(info.session_id)
+            cleanup(fake)
+
+    body()
+
+
+# An answer that is not written, or whose giver goes away --------------------------
+
+HALF = "cut \ud83d"  # half an emoji, as a window that cuts text can send it
+
+
+def answered(request: ApprovalRequest, text: str) -> ApprovalReply:
+    return ApprovalReply(
+        approval_id=request.approval_id, option="allow-once", answers={"q1": [text]}
+    )
+
+
+@scenario
+async def test_an_answer_that_cannot_be_written_leaves_the_request_to_be_answered(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "user-input"})
+        with pytest.raises(AdapterError, match="cannot be sent"):
+            await adapter.reply(answered(request, HALF))
+        assert resolutions(stream) == []
+        await adapter.reply(answered(request, "blue"))
+        await stream.kind("turn.ended")
+        assert resolutions(stream) == [(request.approval_id, "person", "answered")]
+        assert fake.events("answered")[0]["answer"] == {
+            "answers": {"q1": {"answers": ["blue"]}}
+        }
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_stop_refuses_a_request_whose_answer_could_not_be_written(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "user-input"})
+        with pytest.raises(AdapterError):
+            await adapter.reply(answered(request, HALF))
+        await adapter.interrupt(info.session_id)
+        await stream.kind("turn.ended")
+        assert resolutions(stream) == [(request.approval_id, "void", "stopped")]
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+def not_yet_written(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[asyncio.Event, asyncio.Event]:
+    """The next answer sets out, and reaches the runtime only when the second is set."""
+    set_out, take = asyncio.Event(), asyncio.Event()
+    send = RuntimeProcess.send
+
+    async def held(process: RuntimeProcess, line: bytes) -> None:
+        if b'"result"' in line:
+            set_out.set()
+        if set_out.is_set():  # what comes after it waits behind it, as in the one queue
+            await take.wait()
+        await send(process, line)
+
+    monkeypatch.setattr(RuntimeProcess, "send", held)
+    return set_out, take
+
+
+@pytest.mark.parametrize("given_up", ["answer", "stop"])
+def test_what_was_written_is_told_where_who_asked_goes_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given_up: str
+) -> None:
+    @scenario
+    async def body() -> None:
+        set_out, take = not_yet_written(monkeypatch)
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            request = await ask(fake, adapter, info, stream, {"ask": "command"})
+            allow = ApprovalReply(approval_id=request.approval_id, option="allow-once")
+            asking = asyncio.ensure_future(
+                adapter.reply(allow)
+                if given_up == "answer"
+                else adapter.interrupt(info.session_id)
+            )
+            await set_out.wait()
+            asking.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asking
+            await stream.kind("approval.resolved")
+            state = (await stream.kind("session.state")).data["state"]
+            assert state == "running"  # nothing waits for the person any more
+            take.set()  # the write was not given up with who asked for it
+            await stream.kind("turn.ended")
+            assert len(fake.events("answered")) == 1
+            assert resolutions(stream) == [
+                (request.approval_id, "person", "answered")
+                if given_up == "answer"
+                else (request.approval_id, "void", "stopped")
+            ]
+        finally:
+            take.set()
+            await adapter.close(info.session_id)
+            cleanup(fake)
+
+    body()
+
+
+def test_the_reason_of_a_denial_is_given_where_who_denied_goes_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @scenario
+    async def body() -> None:
+        set_out, take = not_yet_written(monkeypatch)
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            request = await ask(fake, adapter, info, stream, {"ask": "command"}, HANG)
+            deny = ApprovalReply(
+                approval_id=request.approval_id, option="deny", message="not there"
+            )
+            asking = asyncio.ensure_future(adapter.reply(deny))
+            await set_out.wait()
+            asking.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asking
+            take.set()
+            await wait_until(lambda: bool(fake.received("turn/steer")), what="it")
+            await adapter.interrupt(info.session_id)
+            await stream.kind("turn.ended")
+            assert resolutions(stream) == [(request.approval_id, "person", "answered")]
+            (steered,) = fake.received("turn/steer")
+            assert steered["input"][0]["text"].endswith("My reason:\nnot there")
+            assert lost(stream) == []
+            read = [
+                e["event"]
+                for e in fake.log()
+                if e["event"] == "response" or e.get("method") == "turn/steer"
+            ]
+            assert read == ["response", "received"]  # the answer, then the reason
+        finally:
+            take.set()
+            await adapter.close(info.session_id)
+            cleanup(fake)
+
+    body()
+
+
+@scenario
+async def test_a_denial_whose_reason_cannot_be_written_leaves_the_request(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "command"}, HANG)
+        deny = ApprovalReply(
+            approval_id=request.approval_id, option="deny", message=HALF
+        )
+        with pytest.raises(AdapterError, match="cannot be sent"):
+            await adapter.reply(deny)
+        assert resolutions(stream) == [] and given(stream) == [] == lost(stream)
+        await adapter.reply(deny.model_copy(update={"message": "not there"}))
+        await wait_until(lambda: bool(fake.received("turn/steer")), what="it")
+        assert resolutions(stream) == [(request.approval_id, "person", "answered")]
+        await adapter.interrupt(info.session_id)
+        await stream.kind("turn.ended")
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_reason_given_as_the_session_closes_is_recorded_as_not_given(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "command"}, HANG)
+        session = adapter._sessions[info.session_id]
+        session.closing = True  # as a close that has begun and not yet cancelled
+        deny = ApprovalReply(
+            approval_id=request.approval_id, option="deny", message="not there"
+        )
+        await adapter.reply(deny)
+        for task in list(session._background):  # what the close then cancels
+            task.cancel()
+        await asyncio.sleep(0)
+        assert [e.data.get("may_have_arrived") for e in lost(stream)] == [None]
+        session.closing = False
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+def test_a_stop_and_a_close_at_once_refuse_each_request_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each goes through what is pending, writing as it goes: what one has refused
+    the other leaves alone."""
+
+    @scenario
+    async def body() -> None:
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            two = {"asks_network": True, "asks_stdin": True}
+            fake.play({"command": True, "seconds": 600, **two})
+            await adapter.send(info.session_id, turn("go"))
+            await stream.until(
+                lambda _: sum(e.kind == "approval.requested" for e in stream.seen) == 2
+            )
+            set_out, take = not_yet_written(monkeypatch)
+            stopping = asyncio.ensure_future(adapter.interrupt(info.session_id))
+            await set_out.wait()  # the Stop is writing its first refusal
+            closing = asyncio.ensure_future(adapter.close(info.session_id))
+            await asyncio.sleep(0.1)  # and the close its own
+            take.set()
+            await asyncio.gather(stopping, closing)
+            ids = [r[0] for r in resolutions(stream)]
+            assert len(ids) == len(set(ids)) == 2
+            answered = [e["id"] for e in fake.events("response")]
+            assert len(answered) == len(set(answered))
+        finally:
+            take.set()
             cleanup(fake)
 
     body()

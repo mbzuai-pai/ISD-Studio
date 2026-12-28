@@ -1635,6 +1635,7 @@ class Core:
         self._cap = item_cap
         self._sessions: dict[str, _Session] = {}
         self._opening: set[str] = set()  # IDs whose sessions are being opened
+        self._answering: set[asyncio.Task[RequestRecord]] = set()
 
     # ---- sessions ---------------------------------------------------------------
 
@@ -2169,6 +2170,21 @@ class Core:
         nothing. One that allows is in the session's record before the runtime gets it
         (``broker.RECORD_LIMIT``).
         """
+        # Whoever asked for the answer may have it before this returns, so a caller that
+        # goes away does not take it back: it is seen through, and the record follows
+        answering = asyncio.ensure_future(self._reply(session_id, reply, actor=actor))
+        self._answering.add(answering)
+        answering.add_done_callback(self._answered)
+        return await asyncio.shield(answering)
+
+    def _answered(self, answering: "asyncio.Task[RequestRecord]") -> None:
+        self._answering.discard(answering)
+        if not answering.cancelled():
+            answering.exception()  # seen, also where nobody waits for it any more
+
+    async def _reply(
+        self, session_id: str, reply: ApprovalReply, *, actor: Actor
+    ) -> RequestRecord:
         if actor.kind != "person":
             raise person_only()
         s = self._live(session_id)
