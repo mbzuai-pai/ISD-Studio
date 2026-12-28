@@ -77,10 +77,11 @@ GRACES: dict[str, Any] = {"interrupt_grace": 60.0, "exit_grace": 60.0}
 #   comes before what the answer leads to;
 # * a step ``{"wait": <kind>}`` holds its turn until an event of that kind has come;
 # * a step ``{"hear": <method>}`` holds its turn until a request of that method has been
-#   answered, so a turn does not end before the reason of a denial has reached it;
+#   answered, one for each such step, so a turn does not end before the reason of a
+#   denial has reached it;
 # * a command that asked for a connection ends once the answer to that has been acted on.
 #
-# A sign that does not come in time ends the recording with an error.
+# A sign that does not come in time ends the recording with an error that names it.
 STAND_IN = """\
 import asyncio, sys
 from pathlib import Path
@@ -95,7 +96,7 @@ ask_network, wait_for = Server.ask_network, Server.wait_for
 # those that a process before this one had: the recorder counts all of a scenario's
 answers = len(list(SIGNS.glob("approval.resolved-*")))
 connection = None  # set once a request for one has been answered
-heard = {{}}  # by method: set once a request of it has been answered
+heard = {{}}  # by method: released once for each request of it that has been answered
 
 
 async def sign(name):
@@ -115,7 +116,7 @@ async def handle_after(self, message):
         await sign(f"approval.resolved-{{answers}}")
     await handle(self, message)
     if "method" in message:
-        heard.setdefault(message["method"], asyncio.Event()).set()
+        heard.setdefault(message["method"], asyncio.Semaphore(0)).release()
 
 
 async def play_after(self, turn_id, steps):
@@ -127,8 +128,12 @@ async def step_or_wait(self, turn_id, one):
     if "wait" in one:
         return await sign(one["wait"])
     if "hear" in one:
-        async with asyncio.timeout({timeout!r}):
-            await heard.setdefault(one["hear"], asyncio.Event()).wait()
+        try:
+            async with asyncio.timeout({timeout!r}):
+                await heard.setdefault(one["hear"], asyncio.Semaphore(0)).acquire()
+        except TimeoutError:
+            (SIGNS / "fault").write_text("hear " + one["hear"])
+            raise
         return None
     return await step(self, turn_id, one)
 
@@ -170,14 +175,13 @@ class Window:
             tests=str(FAKE_CODEX.parent),
             fake=FAKE_CODEX.stem,
             signs=str(self.signs),
-            timeout=TIMEOUT,
+            timeout=TIMEOUT - 5,  # it gives up first, and says what it waited for
         )
         self.script.write_text(stand_in, encoding="utf-8")
         self.fake = FakeCodex(folder, script=self.script, **GRACES)
         self.resolved = 0
-        self.reasoned: set[str] = (
-            set()
-        )  # denied with a reason, which follows the answer
+        # denied with a reason, which follows the answer
+        self.reasoned: set[str] = set()
         self.core = Core({"codex": self.fake.adapter})
         self.id = ""
         self.seen: list[BridgeEvent] = []
@@ -656,12 +660,15 @@ async def _record(name: str, folder: Path) -> str:
     about, play = SCENARIOS[name]
     window = Window(folder)
     try:
-        if play is not service_restart:  # which starts its session with a log on disk
-            await window.start()
-        await play(window)
-        await asyncio.sleep(LAST)
-        if (fault := window.signs / "fault").exists():
-            raise RuntimeError(f"{name}: the stand-in waited for {fault.read_text()}")
+        try:
+            if play is not service_restart:  # it starts its session with a log on disk
+                await window.start()
+            await play(window)
+            await asyncio.sleep(LAST)
+        finally:  # a sign that did not come, also where that ended the scenario
+            if (fault := window.signs / "fault").exists():
+                said = fault.read_text()
+                raise RuntimeError(f"{name}: the stand-in waited for {said}")
         events = _stable(window)
     finally:
         await window.end()
