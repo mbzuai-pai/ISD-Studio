@@ -378,7 +378,7 @@ async def file_change(window: Window) -> None:
     change = {
         "path": str(window.project / "notes.md"),
         "kind": {"type": "add"},
-        "diff": "+# Notes\n",
+        "diff": "# Notes\n",  # as Codex gives an added file: its bare text
     }
     window.fake.play({"ask": "file-change", "changes": [change]}, {"say": "Written."})
     await window.send("Start a file of notes.")

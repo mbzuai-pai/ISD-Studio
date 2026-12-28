@@ -38,6 +38,8 @@ import {
 	WithdrawnMessage,
 	withinLimits,
 } from "@/design-system/components";
+import { markdown } from "@/design-system/markdown";
+import { asHtml, copyWords } from "@/design-system/markdownCopy";
 import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
 import { useShell } from "../context";
 import { boundByEditor, focusKindOf, reachesStudio } from "../keys";
@@ -393,7 +395,11 @@ const attachedTo = (session: AgentSession) => [
 	...session.chips.map(nameOf),
 ];
 
-/** The one thing of a turn's menu that needs nothing outside this piece. */
+/** All that the agent said in a turn, as it wrote it. */
+const answerOf = (turn: Turn) =>
+	turn.parts
+		.flatMap((part) => (part.kind === "prose" ? [part.text.trim()] : []))
+		.join("\n\n");
 async function copySummary(turn: Turn) {
 	const text = document.querySelector<HTMLElement>(
 		`[data-turn="${turn.n}"] [data-slot=turn-summary]`,
@@ -405,7 +411,7 @@ async function copySummary(turn: Turn) {
 		...[...(text?.querySelectorAll("li") ?? [])].map((li) => li.textContent),
 	];
 	try {
-		await navigator.clipboard.writeText(lines.join("\n"));
+		await copyWords(lines.join("\n"));
 		toast("Summary copied");
 	} catch {
 		toast("The summary could not be copied");
@@ -517,7 +523,11 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 	const draw = (part: Part, turn: Turn) => {
 		switch (part.kind) {
 			case "prose":
-				return <Prose key={part.id}>{part.text}</Prose>;
+				return (
+					<Prose key={part.id} live={part.live}>
+						{part.text}
+					</Prose>
+				);
 			case "sent":
 				return (
 					<PersonMessage key={part.id} time={part.at}>
@@ -574,6 +584,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 							reason: part.of.reason,
 						}}
 						why={part.why}
+						whyAs={part.whyAs}
 						doubt={part.doubt}
 						note={part.note}
 						whyNotSent={part.whyNotSent}
@@ -774,6 +785,14 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 										onUndo={
 											turn.parts.some(({ kind }) => kind === "artifact")
 												? session.opens.undo
+												: undefined
+										}
+										answer={
+											answerOf(turn)
+												? {
+														text: () => answerOf(turn),
+														html: () => asHtml(markdown(answerOf(turn))),
+													}
 												: undefined
 										}
 										menu={[

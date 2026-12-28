@@ -102,6 +102,11 @@ export const ONLY_ONCE = {
 	unknown: "Only once, as a part may be hidden",
 } as const;
 
+/** Of the reason for a denial, where the runtime takes it only as words of its own. The denial itself has arrived. */
+export const REASON_LOST = "Your reason did not reach the agent.";
+export const REASON_UNSURE =
+	"Studio does not know whether your reason reached the agent.";
+
 /** "0:02": how long something has gone on. */
 export const clockOf = (ms: number) =>
 	`${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;

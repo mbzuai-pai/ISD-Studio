@@ -125,6 +125,18 @@ MCP_STATUS_TIMEOUT = 5.0
 BACKLOG = 2000
 # How much of the output that could not be read is kept with the event that says so
 QUOTED = 200
+# How long Codex has to take a denial's reason into the turn
+REASON_LIMIT = 10.0
+_DENIED: dict[ApprovalKind, str] = {
+    "command": "your request to run a command",
+    "file-change": "your request to change files",
+    "permissions": "your request for more permissions",
+    "user-input": "your question",
+}
+_REASON_LOST = "Your reason did not reach the agent: it has only your no."
+_REASON_NOT_SENT = "Your reason did not reach the agent."
+_REASON_UNSURE = "Studio does not know whether your reason reached the agent."
+_REASON_GIVEN = "Studio gives the agent your reason, in your name."
 
 REQUEST_KINDS: dict[str, ApprovalKind] = {
     "item/commandExecution/requestApproval": "command",
@@ -207,6 +219,7 @@ class _Pending:
     method: str
     params: Json
     link: "_Link"
+    reason: str | None = None  # of a denial that was given, for a steer of its own
 
 
 class _Link:
@@ -304,6 +317,7 @@ class CodexSession:
             set()
         )  # str(rpc id) the bridge has answered or voided
         self._background: set[asyncio.Task[None]] = set()
+        self._saying: dict[str, ApprovalRequest] = {}  # reasons on their way
         # the stream
         self._seq = 0
         self._subscribers: list[asyncio.Queue[BridgeEvent | None]] = []
@@ -1458,9 +1472,15 @@ class CodexSession:
             raise AdapterError(f"the request does not offer {reply.option!r}")
         result = _result(request.kind, entry.params, reply)
         _writable(entry.rpc_id, result)  # before anything is changed for this answer
+        reason = None
+        if reply.option == "deny" and reply.message:
+            # and the reason, which a steer of its own gives after the answer
+            _writable(entry.rpc_id, {"reason": reply.message})
+            reason = reply.message.strip() or None
         server = entry.link.server
         if server is None or entry.link.ended:
             raise AdapterError(_NOT_GIVEN)  # the process's end ends the request
+        entry.reason = reason
         item = self.items.get(request.item_id or "")
         command = self._open_commands.get(request.item_id or "")
         was_refused = item is not None and item.refused
@@ -1489,10 +1509,27 @@ class CodexSession:
             )
             self._settle_state(self._marker("reply"))
 
+        waits_for = {"codex", "reply"}
+
+        def then_the_reason(done: str) -> None:
+            """A reason goes once Codex has the answer, and once ``reply`` has let go
+            of it: a close that comes right after the answer still keeps it back."""
+            waits_for.discard(done)
+            if waits_for or reason is None:
+                return
+            if self.closing:
+                # a close may cancel the task before its first step, and the record
+                # would not say that the reason was not given
+                self._reason_lost(request, unsure=False)
+            else:
+                # not waited for: the answer is given, and whoever gave it is not held
+                self._spawn(self._say_reason(request, reason))
+
         def had() -> None:
             """Codex has the answer: only now is it told as answered (ADR 0017)."""
             if self._giving.pop(reply.approval_id, None) is entry:
                 tell()
+                then_the_reason("codex")
 
         def on_its_way() -> None:
             # at once, also while the answer is still being written: nothing waits
@@ -1501,6 +1538,7 @@ class CodexSession:
                 self._settle_state(self._marker("reply"))
             if reply.option == "deny-and-stop":
                 self._start_stop(settle=request.kind in ("command", "file-change"))
+            then_the_reason("reply")
 
         self._giving[reply.approval_id] = entry
         with _holding(server):
@@ -1534,6 +1572,8 @@ class CodexSession:
                 del self._giving[approval_id]
                 why: EndReason = "session-closed" if self.closing else reason
                 self._resolved_event(entry.request, "person", why, raw)
+                if entry.reason is not None:  # it goes only after the answer
+                    self._reason_lost(entry.request, unsure=False, answered=False)
 
     async def _hand_answer(
         self, entry: _Pending, result: Json, tell: Callable[[], None]
@@ -1553,6 +1593,76 @@ class CodexSession:
                 tell()
                 raise
             tell()
+
+    async def _say_reason(self, request: ApprovalRequest, reason: str) -> None:
+        """Codex's answer to a request has no place for the reason of a denial, so it
+        goes into the turn that asked, as the person's own words. Where that is not
+        possible or fails, the record says so: ``reason-not-delivered``."""
+        link = self._link
+        over = (
+            self.closing
+            or link is None
+            or link.ended
+            or request.turn_id is None
+            or request.turn_id != self.turn_id
+            or self._turn_over.is_set()
+        )
+        if over:
+            self._reason_lost(request, unsure=False)
+            return
+        assert link is not None
+        # no word of the request itself: what it holds is the agent's, and this is
+        # said in the person's name
+        what = _DENIED.get(request.kind, "your request")
+        said = f"I said no to {what}. My reason:\n{reason}"
+        self._saying[request.approval_id] = request
+        # before it is written: whatever becomes of it, the record has the words
+        self._emit(
+            "notice",
+            raw=self._marker("reason-sent"),
+            turn_id=request.turn_id,
+            data={
+                "code": "reason-sent",
+                "approval_id": request.approval_id,
+                "message": _REASON_GIVEN,
+                "text": said,
+            },
+        )
+        try:
+            await self._server(link).request(
+                "turn/steer",
+                {
+                    "threadId": self.native_id,
+                    "expectedTurnId": request.turn_id,
+                    "input": [{"type": "text", "text": said, "text_elements": []}],
+                },
+                timeout=REASON_LIMIT,
+            )
+        except (RpcError, RpcNotSent, AdapterError):  # Codex does not have it
+            self._reason_lost(request, unsure=False)
+        except Exception:  # noqa: BLE001 - whatever else: it may have it
+            self._reason_lost(request, unsure=True)
+        finally:
+            self._saying.pop(request.approval_id, None)
+
+    def _reason_lost(
+        self, request: ApprovalRequest, *, unsure: bool, answered: bool = True
+    ) -> None:
+        """``answered``: Codex has the no that the reason was for."""
+        lost = _REASON_LOST if answered else _REASON_NOT_SENT
+        data: Json = {
+            "code": "reason-not-delivered",
+            "approval_id": request.approval_id,
+            "message": _REASON_UNSURE if unsure else lost,
+        }
+        if unsure:
+            data["may_have_arrived"] = True
+        self._emit(
+            "notice",
+            raw=self._marker("reason-not-delivered"),
+            turn_id=request.turn_id,
+            data=data,
+        )
 
     # ---- stopping ---------------------------------------------------------------
 
@@ -2135,6 +2245,10 @@ class CodexSession:
         late = self._link
         if late is not None and late is not link:
             await self._end_process(late)
+        # the cancel below ends a steer's wait: it may have arrived
+        for waiting in self._saying.values():
+            self._reason_lost(waiting, unsure=True)
+        self._saying.clear()
         for task in list(self._background):
             task.cancel()
         await self._end_what_was_left()

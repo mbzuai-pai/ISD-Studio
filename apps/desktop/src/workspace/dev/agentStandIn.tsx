@@ -75,6 +75,7 @@ import {
 	wholly,
 } from "../returnedWords";
 import type { AgentStatus } from "../TitleRow";
+import { LINKS, REPORT, STEPS } from "./report";
 
 export type AgentState = AgentStatus | "idle";
 
@@ -332,12 +333,8 @@ const KINDS = {
 } satisfies Record<string, Ask & Pick<Request, "answers">>;
 
 /** What the agent says of a request that was denied. It does nothing with a reason: it is no agent. */
-const WITHOUT_IT = (
-	<p>
-		I left out what you denied, and did nothing in its place. The figure is as
-		it was. Tell me how you would like me to go on.
-	</p>
-);
+const WITHOUT_IT =
+	"I left out what you denied, and did nothing in its place. The figure is as it was. Tell me how you would like me to go on.";
 
 /** The first thing that a turn does, under the limits that it has. */
 const readRows = (limits: LimitsId): Row[] => [
@@ -390,19 +387,7 @@ const earlierTurn: Turn = {
 		{
 			id: "p",
 			kind: "prose",
-			text: (
-				<>
-					<p>
-						31 of the 412 records have one. They fall into three families, and
-						all but two are longer than 60 nt.
-					</p>
-					<p>
-						I counted a pseudoknot where at least two pairs cross a stem. The
-						column <code>pseudoknot</code> in the dataset agrees with that in
-						every record.
-					</p>
-				</>
-			),
+			text: "31 of the 412 records have one. They fall into three families, and all but two are longer than 60 nt.\n\nI counted a pseudoknot where at least two pairs cross a stem. The column `pseudoknot` in the dataset agrees with that in every record.",
 		},
 	],
 	state: "done",
@@ -430,13 +415,7 @@ const question = (limits: LimitsId): Turn => ({
 		{
 			id: "p",
 			kind: "prose",
-			text: (
-				<p>
-					Stem 3 is in 377 of the 412 records. For the map I need UMAP, which is
-					not installed here, so I will{" "}
-					{limits === "full" ? "install it" : "ask to install it"}.
-				</p>
-			),
+			text: `Stem 3 is in 377 of the 412 records. For the map I need UMAP, which is not installed here, so I will ${limits === "full" ? "install it" : "ask to install it"}.`,
 		},
 		...(limits === "full"
 			? [ranOf([rowOf("r-pip", pip, limits), rowOf("r-embed", embed, limits)])]
@@ -538,12 +517,7 @@ const answered: Part[] = [
 	{
 		id: "p-end",
 		kind: "prose",
-		text: (
-			<p>
-				Stem 3 is conserved: 377 of 412 records have it, and the 35 that do not
-				lie together at the left of the map. Its closing pair varies most.
-			</p>
-		),
+		text: "Stem 3 is conserved: 377 of 412 records have it, and the other 35 lie together at the left of the map. Its closing pair varies most.",
 	},
 	{
 		id: "a-end",
@@ -674,11 +648,26 @@ const fromRecord = (became?: Became): FromRecord | null => {
 		: null;
 };
 
+/** What it says at the end: a line, a report with every kind of Markdown, links of every kind, or steps with empty lines between. */
+export type Says = "report" | "links" | "steps";
+const SAID: Record<Says, string> = {
+	report: REPORT,
+	links: LINKS,
+	steps: STEPS,
+};
+const answeredWith = (says?: Says) =>
+	says
+		? answered.map((part) =>
+				part.kind === "prose" ? { ...part, text: SAID[says] } : part,
+			)
+		: answered;
+
 function start(
 	state: AgentState,
 	asks: Asks,
 	limits: LimitsId,
 	became?: Became,
+	says?: Says,
 ) {
 	const turn = question(limits);
 	const requests = (limits === "full" ? [replace] : ASKS[asks]).map(
@@ -726,7 +715,7 @@ function start(
 				...(limits === "full"
 					? []
 					: [ranOf([rowOf("r-ran", pip, limits, "You allowed this once")])]),
-				...answered,
+				...answeredWith(says),
 			);
 		case "stopped":
 			return last(
@@ -821,6 +810,7 @@ export function useAgentStandIn({
 	limits: atFirst,
 	asks,
 	became,
+	says,
 	slowStop = false,
 	started,
 	tabs,
@@ -833,6 +823,8 @@ export function useAgentStandIn({
 	asks: Asks;
 	/** What became of an answer or of a message: the first one of the session, as the page opens. */
 	became?: Became;
+	/** What it says at the end, where that is more than a line. While it works it is writing it. */
+	says?: Says;
 	/** The runtime does not react to Stop, and Studio ends it by force ten seconds later. */
 	slowStop?: boolean;
 	/** How many sessions the project has started. This is the first. */
@@ -845,7 +837,7 @@ export function useAgentStandIn({
 	const [{ turns, requests }, setSession] = useState<{
 		turns: Turn[];
 		requests: Request[];
-	}>(() => start(state, asks, atFirst, became));
+	}>(() => start(state, asks, atFirst, became, says));
 	const [at, setAt] = useState(0);
 	const [writing, setWriting] = useState(() =>
 		became === "maybe-sent"
@@ -897,10 +889,41 @@ export function useAgentStandIn({
 		timers.current = [];
 	}, []);
 	useEffect(() => quiet, [quiet]);
+	const written = useRef(0);
+	/** It writes as a model does: a few letters at a time, a few times in a second. */
+	const writes = state === "working" ? says : undefined;
+	const writtenOut = useRef(() => {});
+	useEffect(() => {
+		if (!writes) return;
+		written.current = 0;
+		const timer = window.setInterval(() => {
+			written.current += 14;
+			const text = SAID[writes].slice(0, written.current);
+			const live = written.current < SAID[writes].length;
+			setSession(({ turns, requests }) => ({
+				turns: turns.map((turn, i) =>
+					i === turns.length - 1
+						? {
+								...turn,
+								parts: [
+									...turn.parts.filter(({ id }) => id !== "report"),
+									{ id: "report", kind: "prose", text, live },
+								],
+							}
+						: turn,
+				),
+				requests,
+			}));
+			if (live) return;
+			window.clearInterval(timer);
+			writtenOut.current();
+		}, 60);
+		return () => window.clearInterval(timer);
+	}, [writes]);
 
 	/** Its turns have the limits that were chosen by now: what tighter ones end has ended, and a new session has nothing approved. */
 	const startAgain = (state: AgentState, asks: Asks, limits: LimitsId) => {
-		setSession(start(state, asks, limits));
+		setSession(start(state, asks, limits, undefined, says));
 		const had = turns.at(-1)?.limits;
 		if (state === "idle") {
 			setApprovals([]);
@@ -1036,9 +1059,7 @@ export function useAgentStandIn({
 					{
 						id: id(),
 						kind: "prose",
-						text: (
-							<p>I will look at the dataset and at your selection first.</p>
-						),
+						text: "I will look at the dataset and at your selection first.",
 					},
 				],
 			})),
@@ -1059,12 +1080,7 @@ export function useAgentStandIn({
 					{
 						id: id(),
 						kind: "prose",
-						text: (
-							<p>
-								UMAP is not installed here, so I will{" "}
-								{limits === "full" ? "install it" : "ask to install it"}.
-							</p>
-						),
+						text: `UMAP is not installed here, so I will ${limits === "full" ? "install it" : "ask to install it"}.`,
 					},
 				],
 			}));
@@ -1158,12 +1174,7 @@ export function useAgentStandIn({
 					{
 						id: id(),
 						kind: "prose",
-						text: (
-							<p>
-								I cannot install UMAP while this session may only read. Nothing
-								was drawn.
-							</p>
-						),
+						text: "I cannot install UMAP while this session may only read. Nothing was drawn.",
 					},
 				],
 			}));
@@ -1189,7 +1200,7 @@ export function useAgentStandIn({
 				...t,
 				state: "done",
 				now: undefined,
-				parts: made ? [...t.parts, ...answered] : t.parts,
+				parts: made ? [...t.parts, ...answeredWith(says)] : t.parts,
 				ended: `Done · ${time()}`,
 			}),
 		);
@@ -1201,6 +1212,7 @@ export function useAgentStandIn({
 			return null;
 		});
 	};
+	writtenOut.current = () => finish(false);
 	const reasonFor = ({ id }: Request) =>
 		reasons.current.get(id)?.trim() || undefined;
 	/**
@@ -1380,6 +1392,10 @@ export function useAgentStandIn({
 			of: request,
 			became: denied ? "denied" : "allowed",
 			why,
+			whyAs:
+				denied && why && !request.about
+					? "I said no to your request to run a command. My reason: …"
+					: undefined,
 			note: takenBack
 				? ALSO_REVOKED
 				: !denied && unrecorded.current

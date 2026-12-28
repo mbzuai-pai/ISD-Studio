@@ -178,6 +178,20 @@ def _status(status: Any) -> Any:
     return "in-progress" if status == "inProgress" else status
 
 
+# Codex gives an added or a deleted file as its bare text
+_MARKS = {"add": "+", "delete": "-"}
+
+
+def _difference(kind: Any, text: Any) -> Any:
+    """``text`` of a change as ``FileChange.diff`` says it: every line of an added file
+    begins with "+" and of a deleted one with "-". A break at the end begins no line."""
+    mark = _MARKS.get(kind)
+    if mark is None or not isinstance(text, str) or not text:
+        return text
+    lines, end = (text[:-1], "\n") if text.endswith("\n") else (text, "")
+    return mark + lines.replace("\n", "\n" + mark) + end
+
+
 def _changes(changes: Any) -> list[Json]:
     out: list[Json] = []
     for change in changes or []:
@@ -186,7 +200,7 @@ def _changes(changes: Any) -> list[Json]:
             mapped = {
                 "path": change.get("path"),
                 "kind": kind.get("type"),
-                "diff": change.get("diff"),
+                "diff": _difference(kind.get("type"), change.get("diff")),
             }
             if kind.get("move_path") is not None:  # an update that moves the file
                 mapped["move_to"] = kind["move_path"]

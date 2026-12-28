@@ -536,6 +536,7 @@ def not_yet_written(
     async def held(process: RuntimeProcess, line: bytes) -> None:
         if b'"result"' in line:
             set_out.set()
+        if set_out.is_set():  # what comes after it waits behind it, as in the one queue
             await take.wait()
         await send(process, line)
 

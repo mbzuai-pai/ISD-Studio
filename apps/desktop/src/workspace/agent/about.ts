@@ -314,6 +314,19 @@ const withoutMove = (diff: string, to?: string | null) => {
 	const end = `\n\nMoved to: ${to}`;
 	return to && diff.endsWith(end) ? diff.slice(0, -end.length) : diff;
 };
+/**
+ * The bridge puts a mark before every line of a file that is new, or that goes. Without them it is the file itself. A text that has it
+ * before some lines only came without, and those are the file's own.
+ */
+const withoutMarks = (diff: string, kind?: string | null) => {
+	const mark = { add: "+", delete: "-" }[kind ?? ""];
+	if (!mark) return diff;
+	const lines = diff.split("\n");
+	const end = lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
+	return lines.slice(0, end).every((line) => line.startsWith(mark))
+		? lines.map((line) => line.slice(1)).join("\n")
+		: diff;
+};
 /** The changes with the difference of each, which a request leaves out. */
 export const changesOf = (
 	asked: readonly FileChange[],
@@ -328,7 +341,9 @@ export const changesOf = (
 			kind: kind ?? undefined,
 			to: move_to || undefined,
 			difference:
-				difference == null ? undefined : withoutMove(difference, move_to),
+				difference == null
+					? undefined
+					: withoutMarks(withoutMove(difference, move_to), kind),
 		};
 	});
 

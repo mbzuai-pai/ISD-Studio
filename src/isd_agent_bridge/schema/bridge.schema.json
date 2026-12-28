@@ -2143,6 +2143,17 @@
           ],
           "default": null
         },
+        "from_approval": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "helpers": {
           "anyOf": [
             {
@@ -2195,6 +2206,17 @@
           "anyOf": [
             {
               "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "may_have_arrived": {
+          "anyOf": [
+            {
+              "type": "boolean"
             },
             {
               "type": "null"
@@ -2326,6 +2348,17 @@
           "default": null
         },
         "studio_config_only": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "text": {
           "anyOf": [
             {
               "type": "string"
