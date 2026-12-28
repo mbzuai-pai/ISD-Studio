@@ -131,6 +131,8 @@ test.describe("colour comes from tokens", () => {
 			// workspace-production.spec.ts holds that nothing shipped imports it, and the bundle strings below still hold that none of
 			// the components is in what ships. Piece D deletes this line.
 			if (file.includes("/src/workspace/")) return false;
+			// The viewers, too, are a development page until the canvas shows them; viewers-production.spec.ts holds that.
+			if (file.includes("/src/viewers/")) return false;
 			return /design-system\/components|ComponentGallery/.test(
 				readFileSync(file, "utf8"),
 			);

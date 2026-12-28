@@ -1,0 +1,48 @@
+// The viewers are a development page until the canvas shows them. No shipped screen imports them, and what they write is not in what
+// ships.
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+
+const src = new URL("../src/", import.meta.url);
+const files = (dir: URL): string[] =>
+	readdirSync(dir).flatMap((name) => {
+		const child = new URL(
+			name + (statSync(new URL(name, dir)).isDirectory() ? "/" : ""),
+			dir,
+		);
+		return statSync(child).isDirectory() ? files(child) : [child.pathname];
+	});
+
+test("no shipped screen imports a viewer; only the development page in main.tsx does", () => {
+	const users = files(src)
+		.filter((file) => !file.includes("/src/viewers/"))
+		.filter((file) =>
+			/["'`][^"'`\n]*viewers\//.test(readFileSync(file, "utf8")),
+		);
+	expect(users.map((user) => user.slice(user.indexOf("/src/")))).toEqual([
+		"/src/main.tsx",
+	]);
+	const main = readFileSync(new URL("main.tsx", src), "utf8");
+	// Under import.meta.env.DEV and a dynamic import, so that the production build drops both.
+	expect(main).toMatch(/import\.meta\.env\.DEV && dev\.has\("structure"\)/);
+	expect(main).toMatch(
+		/await import\(\s*"\.\/viewers\/structure\/dev\/StructurePage"\s*\)/,
+	);
+	expect(main.match(/viewers\//g)).toHaveLength(1);
+});
+
+test("the production bundle holds nothing of the viewers", () => {
+	// `npm test` builds first.
+	const dist = new URL("../dist/assets/", import.meta.url);
+	const shipped = readdirSync(dist)
+		.filter((name) => name.endsWith(".js"))
+		.map((name) => readFileSync(new URL(name, dist), "utf8"))
+		.join("\n");
+	for (const text of [
+		"structure-drawing",
+		"takes the stem or loop",
+		"RNA-001-open",
+		"Hairpin loop",
+	])
+		expect(shipped.includes(text), text).toBe(false);
+});
