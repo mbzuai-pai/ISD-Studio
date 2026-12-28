@@ -1465,6 +1465,9 @@ class CodexSession:
             raise AdapterError(f"the request does not offer {reply.option!r}")
         result = _result(request.kind, entry.params, reply)
         _writable(entry.rpc_id, result)  # before anything is changed for this answer
+        if reply.option == "deny" and reply.message:
+            # and the reason, which a steer of its own gives after the answer
+            _writable(entry.rpc_id, {"reason": reply.message})
         self._drop_pending(reply.approval_id)
         self._answered.add(str(entry.rpc_id))
         refused = (
@@ -1492,8 +1495,13 @@ class CodexSession:
             if reply.option == "deny-and-stop":
                 self._start_stop(settle=request.kind in ("command", "file-change"))
             elif reply.option == "deny" and (reason := (reply.message or "").strip()):
-                # not waited for: the answer is given, and whoever gave it is not held
-                self._spawn(self._say_reason(request, reason))
+                if self.closing:
+                    # a close may cancel the task before its first step, and the record
+                    # would not say that the reason was not given
+                    self._reason_lost(request, unsure=False)
+                else:
+                    # not waited for: the answer is given, and whoever gave it is not held
+                    self._spawn(self._say_reason(request, reason))
 
         await self._hand_answer(entry, result, tell)
 

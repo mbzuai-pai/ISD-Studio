@@ -780,6 +780,7 @@ def not_yet_written(
     async def held(process: RuntimeProcess, line: bytes) -> None:
         if b'"result"' in line:
             set_out.set()
+        if set_out.is_set():  # what comes after it waits behind it, as in the one queue
             await take.wait()
         await send(process, line)
 
@@ -851,12 +852,64 @@ def test_the_reason_of_a_denial_is_given_where_who_denied_goes_away(
             (steered,) = fake.received("turn/steer")
             assert steered["input"][0]["text"].endswith("My reason:\nnot there")
             assert lost(stream) == []
+            read = [
+                e["event"]
+                for e in fake.log()
+                if e["event"] == "response" or e.get("method") == "turn/steer"
+            ]
+            assert read == ["response", "received"]  # the answer, then the reason
         finally:
             take.set()
             await adapter.close(info.session_id)
             cleanup(fake)
 
     body()
+
+
+@scenario
+async def test_a_denial_whose_reason_cannot_be_written_leaves_the_request(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "command"}, HANG)
+        deny = ApprovalReply(
+            approval_id=request.approval_id, option="deny", message=HALF
+        )
+        with pytest.raises(AdapterError, match="cannot be sent"):
+            await adapter.reply(deny)
+        assert resolutions(stream) == [] and given(stream) == [] == lost(stream)
+        await adapter.reply(deny.model_copy(update={"message": "not there"}))
+        await wait_until(lambda: bool(fake.received("turn/steer")), what="it")
+        assert resolutions(stream) == [(request.approval_id, "person", "answered")]
+        await adapter.interrupt(info.session_id)
+        await stream.kind("turn.ended")
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_reason_given_as_the_session_closes_is_recorded_as_not_given(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "command"}, HANG)
+        session = adapter._sessions[info.session_id]
+        session.closing = True  # as a close that has begun and not yet cancelled
+        deny = ApprovalReply(
+            approval_id=request.approval_id, option="deny", message="not there"
+        )
+        await adapter.reply(deny)
+        for task in list(session._background):  # what the close then cancels
+            task.cancel()
+        await asyncio.sleep(0)
+        assert [e.data.get("may_have_arrived") for e in lost(stream)] == [None]
+        session.closing = False
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
 
 
 def test_a_stop_and_a_close_at_once_refuse_each_request_once(
