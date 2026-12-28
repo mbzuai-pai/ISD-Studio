@@ -1786,26 +1786,35 @@ async def test_a_message_sent_with_what_a_resume_left_out_is_refused(
     await service.launcher.shutdown()
 
 
+_SHAPED = "sk-" + "a1" * 12
+_HELD = "made-up-value-that-the-service-holds"  # no shape that says what it is
+
+
 @scenario
+@pytest.mark.parametrize("key", [_SHAPED, _HELD], ids=["shaped", "held"])
 @pytest.mark.parametrize(
     ("before_it", "apart"),
     [("", ""), ("", "\u200b"), ("", "\u00ad"), ("y" * 60 + " ", "")],
     ids=["plain", "kept apart", "hyphenated", "at the cut"],
 )
 async def test_the_notice_of_a_model_left_out_has_no_secret_in_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before_it: str, apart: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    before_it: str,
+    apart: str,
+    key: str,
 ) -> None:
     """Also where a character that is not seen keeps it apart, which the notice
     leaves out, and where the notice's cut would fall inside it."""
     lab = Lab(tmp_path)
     service = Service(lab)
+    service.core._own_secrets = (_HELD,)
 
     async def takes_any(session_id: str, **given: Any) -> None:
         return None  # a runtime that takes a model's name as it comes, as Codex does
 
     monkeypatch.setattr(service.runtime, "configure", takes_any)
-    key = "sk-" + "a1" * 12
-    named = f"gone {before_it}sk-{apart}{key[3:]}"
+    named = f"gone {before_it}{key[:3]}{apart}{key[3:]}"
     with monkeypatch.context() as unlisted:
         cannot_list(unlisted, service)  # else the service refuses an unlisted name
         session_id = await closed_with(service, model=named)
@@ -1917,17 +1926,18 @@ async def test_a_model_held_here_is_given_though_the_list_cannot_be_had(
 
 
 @scenario
+@pytest.mark.parametrize("key", [_SHAPED, _HELD], ids=["shaped", "held"])
 @pytest.mark.parametrize(
     ("before_it", "apart"),
     [("", ""), ("", "\u200b"), ("y" * 60 + " ", "")],
     ids=["plain", "kept apart", "at the cut"],
 )
 async def test_a_start_with_a_model_that_is_not_listed_is_refused(
-    tmp_path: Path, before_it: str, apart: str
+    tmp_path: Path, before_it: str, apart: str, key: str
 ) -> None:
     service = Service(Lab(tmp_path))
-    key = "sk-" + "a1" * 12
-    named = f"gone {before_it}sk-{apart}{key[3:]} " + "x" * 80
+    service.core._own_secrets = (_HELD,)
+    named = f"gone {before_it}{key[:3]}{apart}{key[3:]} " + "x" * 80
     with pytest.raises(ModelNotListedError) as refused:
         await service.start(preset="ask", model=named)
     said = str(refused.value)

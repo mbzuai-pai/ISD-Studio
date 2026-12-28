@@ -27,7 +27,7 @@ from pydantic import Field
 
 from isd_agent_bridge.host import RunRecords
 from isd_agent_bridge.interface import BridgeModel, Json
-from isd_agent_bridge.names import shown
+from isd_agent_bridge.names import MAX_NAME, shown
 from isd_workspace_protocol import ResourceRef
 
 __all__ = ["ListedSession", "SessionIndex"]
@@ -36,6 +36,10 @@ _log = logging.getLogger(__name__)
 
 OVER: Final[frozenset[str]] = frozenset({"closed", "failed"})
 """The states of a session that nothing holds open."""
+
+_READ_AT: Final = 64 * MAX_NAME
+"""The most characters of a stored name that are looked at. Studio writes none longer
+than ``MAX_NAME``: a longer one is another's, and must not make the list slow to read."""
 
 
 class ListedSession(BridgeModel):
@@ -223,7 +227,7 @@ def _name(data: dict[str, object]) -> None:
     each name is made fit to show, and one that is not text is passed over."""
     given, opening = data.pop("given_name"), data.pop("opening")
     names = [
-        shown(name) if isinstance(name, str) else ""
+        shown(name[:_READ_AT]) if isinstance(name, str) else ""
         for name in (given, data["title"], opening)
     ]
     data["unused"] = opening is None and data["title"] is None

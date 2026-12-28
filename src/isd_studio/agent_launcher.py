@@ -39,6 +39,7 @@ from isd_agent_bridge.interface import (
     SessionSecrets,
     SessionSpec,
 )
+from isd_agent_bridge.names import shown
 from isd_agent_bridge.wire import (
     ConfigureSession,
     ForkSession,
@@ -169,10 +170,8 @@ class AgentLauncher:
         """Give a session the person's name; an empty one takes it back. The name is of
         the list's line, so a session that is closed, or not held at all, takes one."""
         folder = self._folder(_uuid(project))
-        # cleaned before the list cuts it: a cut through a secret would leave a part
-        name = LogScrubber(project=folder, home=Path.home()).text(
-            self._core.cleaned(session_id, name)
-        )
+        paths = LogScrubber(project=folder, home=Path.home())
+        name = shown(name, lambda t: paths.text(self._core.cleaned(session_id, t)))
         with _worded("Studio could not write the project's sessions"):
             row = await self._index.rename(project, session_id, name)
         if row is None:

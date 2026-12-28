@@ -975,7 +975,11 @@ class _Session:
         """What a message that was said gives the list to name the session by: its first
         line, as the log holds it; empty where it has no words."""
         text = data.get("text")
-        return first_words(self.log.clean(text)) if isinstance(text, str) else ""
+        return first_words(text, self.clean) if isinstance(text, str) else ""
+
+    def clean(self, text: str) -> str:
+        """``text`` without what the session's record leaves out."""
+        return self.log.clean(self.redact.text(text))
 
     def note(self) -> None:
         """The session's line in the list is not what it is: write it."""
@@ -1780,13 +1784,8 @@ class Core:
                 s.left_out = s._shown_settings(left).model_dump(exclude_none=True)
 
                 # short and clean: the list's line may say anything, at any length.
-                # Cleaned again after ``shown``, which takes out what is not seen: a
-                # secret that such a character kept apart is whole there
-                def said(text: str) -> str:
-                    return s.log.clean(s.redact.text(text))
-
                 names = {
-                    key: said(shown(said(value)))
+                    key: shown(value, s.clean)
                     for key, value in (
                         ("model", asked.model),
                         ("effort", asked.reasoning_effort),
@@ -1821,11 +1820,8 @@ class Core:
             _log.warning("the models could not be had: %s", type(error).__name__)
             return
         if models and all(listed.id != model for listed in models):
-            # cleaned again after ``shown``, which takes out what is not seen
-            clean = Redactor(self._own_secrets, shapes=True).text
-            raise ModelNotListedError(
-                _NOT_LISTED.format(model=clean(shown(clean(model))))
-            )
+            clean = Redactor(self._own_secrets).text
+            raise ModelNotListedError(_NOT_LISTED.format(model=shown(model, clean)))
 
     async def _offered(
         self, provider: str, spec: SessionSpec, listed_only: bool
@@ -2095,7 +2091,7 @@ class Core:
         s = self._sessions.get(session_id)
         if s is None:
             return Redactor(self._own_secrets, shapes=True).text(text)
-        return s.log.clean(s.redact.text(text))
+        return s.clean(text)
 
     def told_seq(self, session_id: str) -> int:
         """The number of the last event that the session has to tell a new stream."""
@@ -2687,8 +2683,6 @@ class Core:
         before = self._sessions.get(session_id)  # closed, and still held here
         # opened again, it has its history, and what that may quote
         held = [*(before.secrets if before else self._own_secrets), *secrets]
-        if info.title is not None:  # the runtime's name for it, which may quote one
-            info = info.model_copy(update={"title": _Redactor(held).text(info.title)})
         s = self._sessions[session_id] = _Session(
             adapter,
             native_session,
@@ -2705,6 +2699,8 @@ class Core:
             ],
         )
         log.hide(s.identifiers)
+        if info.title is not None:  # the runtime's name for it, which may quote one
+            s.info = info.model_copy(update={"title": shown(info.title, s.clean)})
         s.workspace = self._workspace
         s.freed = partial(self._freed, s)
         s.preset = spec.policy.preset
