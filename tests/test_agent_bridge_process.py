@@ -534,18 +534,68 @@ async def test_sigterm_reaches_the_runtimes_group_not_only_the_runtime(
 ) -> None:
     # The stop signals the group, so a child of the runtime in it is told too: it writes
     # a note when it is. Both outcomes of the stop, then, and nothing is left.
-    for flags, outcome in (
-        ((), "exited"),
-        (("--ignore-eof", "--ignore-term"), "killed"),
+    for flags, outcome, grace in (
+        ((), "exited", 3.0),  # ends as soon as the runtime does
+        (("--ignore-eof", "--ignore-term"), "killed", 0.5),  # waits all of it
     ):
         note = tmp_path / f"child-{outcome}"
         fake = await start_fake(tmp_path, cleanup, "--child", str(note), *flags)
         child = fake.started("child")
-        report = await fake.process.stop(grace=0.5)
+        report = await fake.process.stop(grace=grace)
         assert report.outcome == outcome
         await wait_until(gone(child), what="the child's end")
         assert note.read_text() == "term"
         assert not report.group_ended  # nothing was left for the stop to end
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
+async def test_a_child_that_takes_a_moment_after_sigterm_is_left_to_finish(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    note = tmp_path / "note"
+    fake = await start_fake(tmp_path, cleanup, "--child", str(note), "--child-slow")
+    child = fake.started("child")
+    report = await fake.process.stop(grace=3)
+    assert report.outcome == "exited"
+    await wait_until(gone(child), what="the child's end")
+    assert note.read_text() == "term, done"  # told once, and not cut off
+    assert not report.group_ended
+
+
+# A wait made long enough to see: a stop that took it where it should not would take
+# seconds, which no slow machine explains.
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
+async def test_a_group_that_is_empty_is_not_waited_for(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runtime_module, "LEFTOVER_WAIT", 30.0)
+    fake = await start_fake(tmp_path, cleanup)
+    report = await fake.process.stop(grace=60)
+    assert report.outcome == "exited"
+    assert report.waited < 15
+    assert not report.group_ended
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
+async def test_the_wait_for_the_group_is_taken_out_of_the_grace(
+    tmp_path: Path, cleanup: Cleanup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runtime_module, "LEFTOVER_WAIT", 30.0)
+    note = tmp_path / "note"
+    fake = await start_fake(
+        tmp_path, cleanup, "--child", str(note), "--child-ignore-term"
+    )
+    child = fake.started("child")
+    report = await fake.process.stop(grace=2)
+    assert report.outcome == "exited"
+    assert report.waited < 15  # the grace, then the group's end: not a wait of 30 s
+    assert report.group_ended
+    await wait_until(gone(child), what="the child's end")
 
 
 @scenario

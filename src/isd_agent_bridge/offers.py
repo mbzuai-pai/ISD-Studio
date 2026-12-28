@@ -70,6 +70,15 @@ class Offers:
         asked = (self._one(name, fresh) for name in self._adapters)
         return list(await asyncio.gather(*asked))
 
+    async def models(self, name: str) -> list[ProviderModel]:
+        """The models that one runtime offers. Raises where they cannot be had."""
+        adapter = self._adapters[name]
+        key = (name, "models")
+        models: list[ProviderModel] = await self._had(
+            key, lambda: _models(adapter), KEPT, False
+        )
+        return models
+
     async def close(self) -> None:
         """Give up what is being asked, which ends its process, and ask nothing more."""
         self._closed = True

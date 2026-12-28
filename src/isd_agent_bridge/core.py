@@ -99,7 +99,7 @@ from isd_agent_bridge.interface import (
     UserTurn,
     WorkspaceViewAttachment,
 )
-from isd_agent_bridge.names import first_words
+from isd_agent_bridge.names import first_words, shown
 from isd_agent_bridge.offers import Offers, ProviderOffer
 from isd_agent_bridge.payloads import DELTA_KINDS, EndReason, RequestRecord
 from isd_agent_bridge.redact import Redactor, written_signs
@@ -484,6 +484,9 @@ class _Session:
         self.presses: set[object] = set()  # one token for each Stop of the person
         self.change: tuple[Json, set[str]] | None = None  # and the turns it misses
         self.runs: Json = {}  # what its turns run with, of RunSettings' fields
+        # chosen, and left out when it was resumed: the runtime's own runs, not these
+        self.left_out: Json = {}
+        self.model_unchecked = False  # ``runs`` has it only from the list's line
         self.sending = asyncio.Lock()
         self.closing = False
         self.closed = False  # the adapter has closed it
@@ -935,6 +938,8 @@ class _Session:
             for name in RunSettings.model_fields:
                 saw, got = getattr(seen, name), getattr(given, name)
                 if saw is not None and got is not None and saw != got:
+                    raise SettingsChangedError(_OTHER_SETTINGS)
+                if got is None and saw is not None and saw == self.left_out.get(name):
                     raise SettingsChangedError(_OTHER_SETTINGS)
 
     # ---- its line in the list ---------------------------------------------------
@@ -1457,6 +1462,18 @@ def _as_applied(s: _Session, spec: SessionSpec, version: str | None) -> ListedSe
     )
 
 
+_MODEL_GONE: Final = (
+    "The runtime does not list the model {model}, so this session goes on with the "
+    "runtime's own."
+)
+_MODEL_UNCHECKED: Final = (
+    "Studio could not check the model {model}, which the project's list names, against "
+    "the runtime's models, so this session goes on with the runtime's own."
+)
+_EFFORT_GONE: Final = (
+    "The model {model} does not list the reasoning effort {effort}, so this session "
+    "goes on with the model's own."
+)
 _GONE: Final = (
     "The runtime no longer has this conversation, so this session can be read and not "
     "continued. Start a new session to go on."
@@ -1707,6 +1724,7 @@ class Core:
         after_seq: int,
         fork: bool = False,
         begins_with: str | None = None,
+        listed_only: bool = False,
     ) -> SessionInfo:
         """Open a stored session again, under its own ID (section 11).
 
@@ -1720,10 +1738,15 @@ class Core:
         ``after_seq`` is a number that none of the session's events was above: its
         events number on from there (ADR 0007, point 1). A service that has not been
         restarted since the last of them passes its number, which leaves no gap.
+
+        With ``listed_only`` the model of ``spec`` is only what the project's list says,
+        which an agent can write: it is given only where the runtime lists it.
         """
         adapter = self._adapter(provider)
         _refuse_broken(spec.model, spec.reasoning_effort)
         with self._taken(session_id):
+            asked = spec
+            spec, dropped = await self._offered(provider, spec, listed_only)
             log = await self._log(session_id, run_id, spec)
             version = await self._version(adapter)
             resume = adapter.fork if fork else adapter.resume
@@ -1742,8 +1765,74 @@ class Core:
                 version=version,
                 begins_with=begins_with,
             )
+            if dropped is not None:
+                code, message = dropped
+                s = self._sessions[session_id]
+                left = {
+                    name: getattr(asked, name)
+                    for name in ("model", "reasoning_effort")
+                    if getattr(asked, name) is not None and getattr(spec, name) is None
+                }
+                s.left_out = s._shown_settings(left).model_dump(exclude_none=True)
+
+                # short and clean: the list's line may say anything, at any length.
+                # Cleaned again after ``shown``, which takes out what is not seen: a
+                # secret that such a character kept apart is whole there
+                def said(text: str) -> str:
+                    return s.log.clean(s.redact.text(text))
+
+                names = {
+                    key: said(shown(said(value)))
+                    for key, value in (
+                        ("model", asked.model),
+                        ("effort", asked.reasoning_effort),
+                    )
+                    if value is not None
+                }
+                message = message.format(**names)
+                s.publish("notice", {"code": code, "message": message})
             await self._listed(session_id)
             return opened
+
+    def goes_on_with(self, row: ListedSession) -> tuple[str | None, str | None, bool]:
+        """The model and the reasoning effort that a session that does not run goes on
+        with when it is resumed: what its view names. One that is not held here is known
+        by its list's line, which has no effort. The last says that the model is known
+        only by that line (``resume``, ``listed_only``)."""
+        s = self._sessions.get(row.session_id)
+        if s is None:
+            return _settings_of({"model": row.model}).get("model"), None, True
+        values = {**s.runs, **(s.change[0] if s.change else {})}
+        return values.get("model"), values.get("reasoning_effort"), s.model_unchecked
+
+    async def _offered(
+        self, provider: str, spec: SessionSpec, listed_only: bool
+    ) -> tuple[SessionSpec, tuple[str, str] | None]:
+        """``spec`` without a model or a reasoning effort that the runtime does not
+        list, and the notice that says so: the resume then goes on with the runtime's
+        own. Where its models cannot be had, what was chosen here is given as it is, and
+        a model that only the list's line names (``listed_only``) is not."""
+        chosen, effort = spec.model, spec.reasoning_effort
+        if chosen is None and effort is None:
+            return spec, None
+        try:
+            models = await self._offers.models(provider)
+        except Exception as error:  # noqa: BLE001 - not known is not gone
+            _log.warning("the models could not be had: %s", type(error).__name__)
+            models = []
+        if chosen is None or not (models or listed_only):
+            return spec, None
+        model = next((m for m in models if m.id == chosen), None)
+        if model is None:
+            own = {"model": None, "reasoning_effort": None}
+            code = "model-not-offered" if models else "model-not-checked"
+            said = _MODEL_GONE if models else _MODEL_UNCHECKED
+            return spec.model_copy(update=own), (code, said)
+        efforts = model.reasoning_efforts
+        if effort is None or not efforts or effort in efforts:
+            return spec, None
+        own = {"reasoning_effort": None}
+        return spec.model_copy(update=own), ("effort-not-offered", _EFFORT_GONE)
 
     async def open_record(
         self, row: ListedSession, spec: SessionSpec, *, gone: bool = True
@@ -1791,6 +1880,7 @@ class Core:
             s.closing = s.closed = s.over = True
             s.from_record = True  # ``info.title`` is what the list shows it by
             s.change = before.change if before else None  # chosen, and not used yet
+            s.model_unchecked = before.model_unchecked if before else True
             s.listing, s.workspace = self._listing, self._workspace
             _follow_requests(s, before)
             # held here before, it says itself; else the list does, which has no effort

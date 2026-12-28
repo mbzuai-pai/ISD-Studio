@@ -520,6 +520,8 @@ class AgentLauncher:
                     if own is not None
                     else await self._run(project, session_id, undo)
                 )
+                # as the view of it named them, before it is opened again
+                model, effort, listed_only = self._core.goes_on_with(row)
                 return await self._begin(
                     project,
                     session_id,
@@ -536,7 +538,10 @@ class AgentLauncher:
                         fork=resumed.fork,
                         # a line that is new takes the chosen one's name with it
                         begins_with=None if own is not None else _carried(row),
+                        listed_only=listed_only,
                     ),
+                    model=model,
+                    reasoning_effort=effort,
                 )
         except ConversationGoneError:  # no error: it opens from its record
             return await self._read_only(project, row, gone=True)

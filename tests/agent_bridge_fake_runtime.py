@@ -15,7 +15,7 @@ It does what the layer cares about in Codex's app-server and nothing else:
   moment when its input closes: a signal then runs its handler inside that wait);
 * flags give it processes the layer must reach: ``--child FILE`` (a child in the
   runtime's own group; on ``SIGTERM`` it writes FILE and exits, or with
-  ``--child-ignore-term`` it ignores it), ``--command-tree`` (the
+  ``--child-ignore-term`` it ignores it, with ``--child-slow`` it takes a moment), ``--command-tree`` (the
   command is a group leader that starts a member in its own group and exits, so the group
   outlives its leader) and ``--hold-stdout`` (a child, in a session of its own, that keeps
   the runtime's standard output open);
@@ -48,13 +48,20 @@ TREE_CODE = (
     "member = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(90)'])\n"
     "print(member.pid, flush=True)\n"
 )
-# a child that notes the SIGTERM it was sent in a file and exits, or ignores it
+# a child that notes each SIGTERM it was sent in a file and exits, at once or "slowly",
+# as one that cleans up does, or ignores it
 CHILD_CODE = (
     "import os, signal, sys, time\n"
+    "def note(word):\n"
+    "    with open(sys.argv[1], 'a') as out:\n"
+    "        out.write(word)\n"
     "def term(number, frame):\n"
-    "    open(sys.argv[1], 'w').write('term')\n"
+    "    note('term')\n"
+    "    if 'slowly' in sys.argv:\n"
+    "        time.sleep(0.2)\n"
+    "        note(', done')\n"
     "    os._exit(0)\n"
-    "ignore = len(sys.argv) > 2\n"
+    "ignore = 'ignore' in sys.argv\n"
     "signal.signal(signal.SIGTERM, signal.SIG_IGN if ignore else term)\n"
     "print('ready', flush=True)\n"
     "time.sleep(90)\n"
@@ -200,6 +207,7 @@ def main() -> None:
                 CHILD_CODE,
                 value_of("--child"),
                 *(["ignore"] if "--child-ignore-term" in ARGS else []),
+                *(["slowly"] if "--child-slow" in ARGS else []),
             ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,

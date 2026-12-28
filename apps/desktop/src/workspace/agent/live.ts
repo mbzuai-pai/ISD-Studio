@@ -231,6 +231,7 @@ export class LiveSession {
 	nextThere = () => ({ ...this.#session.applied, ...this.#session.chosen });
 	/** Something was chosen here that no session has yet. */
 	hasKept = () => Object.keys(this.#kept).length > 0;
+	kept = (): Partial<ConfigureSession> => this.#kept;
 	/** Chosen for the next turn: it counts at once, and is still to be set. */
 	choose = (what: ConfigureSession) => {
 		this.#kept = { ...this.#kept, ...told(what) };

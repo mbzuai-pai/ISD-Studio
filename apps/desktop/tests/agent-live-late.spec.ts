@@ -255,9 +255,11 @@ test.describe("an Enter that is pressed twice, or held,", () => {
 		await field(page).fill(DRAFT);
 		for (const key of [" ", "Enter"]) {
 			await limits(page).press("Enter");
-			// A key that comes before the menu has focus goes nowhere.
-			await expect(page.locator("[role=menuitemradio]:focus")).toBeVisible();
-			await page.keyboard.press("ArrowDown");
+			// A key that comes before the menu has focus goes nowhere, and the entry that is ticked has it a moment after the first one.
+			await expect(
+				page.locator("[role=menuitemradio][aria-checked=true]"),
+			).toBeFocused();
+			await page.keyboard.press("ArrowUp");
 			await page.keyboard.press(key);
 			await expect(field(page)).toBeFocused();
 			await page.keyboard.press("Enter");
