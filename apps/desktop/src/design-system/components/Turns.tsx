@@ -18,6 +18,8 @@ import {
 	signsBy,
 	WhoseSigns,
 } from "./AgentText";
+import { CopyButton, type CopyButtonProps } from "./CopyButton";
+import { Markdown } from "./Markdown";
 import { DropdownMenu, type MenuEntry } from "./Menu";
 
 const smallButton = growingButton({ size: "sm" });
@@ -223,18 +225,17 @@ export function AgentTurn({ name, turn, named, children }: AgentTurnProps) {
 	);
 }
 
-/** What the agent says. */
-export function Prose({ children }: { children: ReactNode }) {
+/** What the agent says, in its own Markdown (`prose.css`). `live`: it is still saying it. */
+export function Prose({
+	live,
+	children,
+}: {
+	live?: boolean;
+	children: string;
+}) {
 	return (
-		<div
-			data-slot="prose"
-			className={cn(
-				"break-words text-base/[1.62] [&_p]:my-2",
-				"[&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5",
-				"[&_code]:rounded-xs [&_code]:bg-fill [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em]",
-			)}
-		>
-			{children}
+		<div data-slot="prose">
+			<Markdown live={live}>{children}</Markdown>
 		</div>
 	);
 }
@@ -613,6 +614,8 @@ export type TurnSummaryProps = {
 	onUndo?: () => void;
 	onRedo?: () => void;
 	menu?: MenuEntry[];
+	/** What the agent said in it, to take along. */
+	answer?: Omit<CopyButtonProps, "label">;
 	/** The newest turn's: where focus goes when the turn ends. */
 	last?: boolean;
 };
@@ -627,6 +630,7 @@ export function TurnSummary({
 	onUndo,
 	onRedo,
 	menu,
+	answer,
 	last = false,
 }: TurnSummaryProps) {
 	return (
@@ -678,6 +682,7 @@ export function TurnSummary({
 						Redo
 					</button>
 				)}
+				{answer && <CopyButton label="Copy the answer" {...answer} />}
 				{menu && (
 					<DropdownMenu entries={menu} label="Turn">
 						<Tooltip content="Turn menu">
