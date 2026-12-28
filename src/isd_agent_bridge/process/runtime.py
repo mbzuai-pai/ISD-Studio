@@ -42,6 +42,9 @@ EXIT_GRACE = 3.0
 # 0.160.1). A turn that has not ended after this long is stuck, and closing the runtime
 # costs only a resume (ADR 0002, section 3).
 INTERRUPT_GRACE = 5.0
+# The most time that what a runtime started in its own group is given to leave by itself
+# after the runtime has, out of what is left of the grace period.
+LEFTOVER_WAIT = 0.5
 # How long to wait for the exit after the final kill, and for the output to be read to the end.
 KILL_WAIT = 2.0
 OUTPUT_WAIT = 2.0
@@ -385,8 +388,11 @@ class RuntimeProcess:
         except TimeoutError:
             pass
         if self._exited.is_set():
-            # the runtime left, and what it started in its own group may not have: they
-            # had the same SIGTERM, and are ended now (on Windows the job does it)
+            # the runtime left, and what it started in its own group may still be on its
+            # way out: they had the same SIGTERM, and are given a moment before they are
+            # ended (on Windows the job does it)
+            left = grace - (time.monotonic() - began)
+            await self._wait_for_own_group(min(left, LEFTOVER_WAIT))
             leftovers = await self._end_own_group()
             return await self._report(
                 "exited", began, groups, end=False, group_ended=leftovers
@@ -474,6 +480,15 @@ class RuntimeProcess:
         if self._job is not None:
             self._job.close()
             self._job = None
+
+    async def _wait_for_own_group(self, wait: float) -> None:
+        """Wait up to ``wait`` seconds for the group of a runtime that has exited to
+        empty by itself. Nothing is signalled."""
+        if sys.platform == "win32":
+            return
+        deadline = time.monotonic() + wait
+        while _posix.group_exists(self.pid) and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
 
     async def _end_own_group(self) -> bool:
         """End what is left in the group of a runtime that has exited. True if anything was.
