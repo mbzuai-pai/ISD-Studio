@@ -132,3 +132,6 @@ export function boundByEditor(
 		.filter((entry) => entry !== "" && isShortcut(entry))
 		.some((entry) => matchesShortcut(event, entry, platform));
 }
+
+/** Gives something another name, with focus on its row or on its name. */
+export const NAME_KEY = "F2";

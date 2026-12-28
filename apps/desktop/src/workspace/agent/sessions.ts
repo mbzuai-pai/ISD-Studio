@@ -5,6 +5,7 @@ import type * as client from "@/agent-bridge/client";
 import type { AgentFailure } from "@/agent-bridge/client";
 import type { ListedSession, ProviderOffer } from "@/agent-bridge/types";
 import { agentName } from "@/design-system/components/actors";
+import type { NotKept } from "../NameField";
 import { type AgentRoutes, isUnknown, LiveSession } from "./live";
 import { type Offer, offersOf, sentenceOf } from "./offers";
 import type { AgentSession, Choice, Turn } from "./session";
@@ -18,6 +19,7 @@ export type SessionsRoutes = AgentRoutes &
 		| "withdrawStart"
 		| "resumeSession"
 		| "openSession"
+		| "renameSession"
 	> & { listProviders: (fresh?: boolean) => Promise<ProviderOffer[]> };
 
 /** One that this window follows, or that is to begin with its first message. `key` stays when it gets its ID. */
@@ -42,6 +44,17 @@ const UNSEEN: Partial<Record<Turn["state"], Unseen>> = {
 	interrupted: "interrupted",
 };
 
+/** A name that a session did not get. */
+export type Unsaved = NotKept & {
+	id: string;
+	/** What the session is called instead. */
+	about: string;
+	/** Empty where the person took the name back. */
+	name: string;
+	/** The project does not have the session any more. */
+	isGone: boolean;
+};
+
 export type SessionsNow = {
 	/** The oldest first. Left out until they have come once. */
 	listed?: readonly ListedSession[];
@@ -50,11 +63,25 @@ export type SessionsNow = {
 	opened: readonly Opened[];
 	/** The key of the one that the panel shows. */
 	shown: string;
+	/** The person is giving the one that is shown another name, in the panel's header. Each time has a number of its own. */
+	naming?: number;
+	/** Names that were not kept, of which the person has gone on. */
+	unsaved: readonly Unsaved[];
 	offers: Offers;
 };
 
 const reasonOf = (failure: AgentFailure) =>
 	sentenceOf(failure.detail || "The service did not say why");
+
+/** A name as the service keeps it: in one line, without the signs that show nothing. */
+const kept = (name: string) =>
+	name
+		.replace(/\p{Cf}/gu, "")
+		.trim()
+		.replace(/\s+/g, " ");
+/** Whether it is called so by now; with an empty name, whether it has none of the person's own. */
+const isCalled = ({ named, title }: ListedSession, name: string) =>
+	name ? !!named && kept(title ?? "") === kept(name) : !named;
 
 /** So long until something is asked again whose answer nobody waits for, in ms, and twice as long each time after that. */
 const PAUSE = 1000;
@@ -81,6 +108,11 @@ export class Sessions {
 	readonly #drawn = new Map<string, AgentSession>();
 	/** The number of each that was ever listed here. It stays, also when others are gone. */
 	readonly #numbers = new Map<string, number>();
+	/** How often each was given a name here: only what became of the last one counts. */
+	readonly #namings = new Map<string, number>();
+	/** The names that are being kept now, by ID. */
+	readonly #saving = new Map<string, string>();
+	#nth = 0;
 	#now: SessionsNow;
 	#asked = { list: 0, offers: 0 };
 
@@ -98,6 +130,7 @@ export class Sessions {
 			opened: [first],
 			shown: first.key,
 			offers: { looking: false },
+			unsaved: [],
 		};
 	}
 
@@ -117,13 +150,13 @@ export class Sessions {
 	}
 
 	// ---- What the service has ----
-	/** The list as it is now. */
-	load = async () => {
+	/** The list as it is now. Comes back with it, or with nothing where it could not be read. */
+	load = async (): Promise<ListedSession[] | undefined> => {
 		const nth = ++this.#asked.list;
 		const isLast = () => nth === this.#asked.list;
 		try {
 			const listed = await this.routes.listSessions(this.#project);
-			if (!isLast()) return;
+			if (!isLast()) return listed;
 			const has = listed
 				// One in which nothing was ever said is nothing to come back to.
 				.filter(({ unused, named }) => !unused || named)
@@ -135,10 +168,20 @@ export class Sessions {
 			for (const { session_id: id } of has)
 				if (!this.#numbers.has(id))
 					this.#numbers.set(id, this.#numbers.size + 1);
-			this.#set({ listed: has, failure: undefined });
+			this.#set({
+				listed: has,
+				failure: undefined,
+				unsaved: this.#now.unsaved.flatMap((one) => {
+					const row = has.find(({ session_id }) => session_id === one.id);
+					// Another window has given it that name.
+					if (row && isCalled(row, one.name)) return [];
+					return !row === one.isGone ? [one] : [{ ...one, isGone: !row }];
+				}),
+			});
 			this.#followOpen();
 			this.#leaveGone();
 			this.#findsRemoved(new Set(listed.map((one) => one.session_id)));
+			return listed;
 		} catch (error) {
 			if (isLast()) this.#set({ failure: reasonOf(error as AgentFailure) });
 		}
@@ -191,6 +234,7 @@ export class Sessions {
 		this.#unseen.delete(one.key);
 		this.#set({
 			shown: one.key,
+			naming: one.key === this.#now.shown ? this.#now.naming : undefined,
 			// An empty one that nobody looks at is nothing to come back to.
 			opened: opened.filter(
 				(other) =>
@@ -245,6 +289,60 @@ export class Sessions {
 			.catch(this.#looksForIt);
 		return { id: session_id, isRead: state === "closed" && !resumable };
 	};
+	/** Gives it the person's own name, or with an empty one takes that back. Comes back with the reason where it was not kept. */
+	rename = async (id: string, name: string): Promise<NotKept | undefined> => {
+		const nth = (this.#namings.get(id) ?? 0) + 1;
+		this.#namings.set(id, nth);
+		/** The person has given it another one meanwhile, and that is what they are told of. */
+		const isOver = () => this.#namings.get(id) !== nth;
+		this.#saving.set(id, name);
+		try {
+			const row = await this.routes
+				.renameSession(this.#project, id, name)
+				.catch(this.#looksForIt);
+			if (!isOver())
+				this.#set({
+					listed: this.#now.listed?.map((one) =>
+						one.session_id === id ? row : one,
+					),
+					unsaved: this.#now.unsaved.filter((one) => one.id !== id),
+				});
+			// A list that was asked for before this has the name of before.
+			void this.load();
+		} catch (error) {
+			const { status } = error as AgentFailure;
+			const isLost = status === null || status >= 500;
+			// It may have been done, and only the answer did not arrive: the list says it.
+			const listed = isLost ? await this.load() : undefined;
+			const row = listed?.find(({ session_id }) => session_id === id);
+			if (isOver() || (row && isCalled(row, name))) return;
+			return {
+				why: reasonOf(error as AgentFailure),
+				isUnsure: isLost && !listed,
+			};
+		} finally {
+			if (!isOver()) this.#saving.delete(id);
+		}
+	};
+	/** The name that it gets now, if it is being given one: whoever gives it another begins with that. */
+	getsNamed = (id: string) => this.#saving.get(id);
+	/** The person has gone on, and this name was not kept. */
+	unnamed = (one: Omit<Unsaved, "isGone">) => {
+		const { unsaved, listed } = this.#now;
+		const isGone = !listed?.some(({ session_id }) => session_id === one.id);
+		this.#set({
+			unsaved: [
+				...unsaved.filter(({ id }) => id !== one.id),
+				{ ...one, isGone },
+			],
+		});
+	};
+	/** They have read that, or give it another name. */
+	leavesUnnamed = (id: string) =>
+		this.#set({ unsaved: this.#now.unsaved.filter((one) => one.id !== id) });
+	/** The name of the one that is shown is a field in the panel's header, or not any more. */
+	names = (isNaming: boolean) =>
+		this.#set({ naming: isNaming ? ++this.#nth : undefined });
 	/** More words for the message of the one that is shown, before what stands there already. */
 	write = (words: string) => {
 		const shown = this.#drawn.get(this.#now.shown);

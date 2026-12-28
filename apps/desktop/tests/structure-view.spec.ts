@@ -659,8 +659,8 @@ test.describe("with the keyboard", () => {
 		await expect(said).toHaveText(/^A9 added\. 16 nt of RNA-001: /);
 		await page.keyboard.press("ArrowRight");
 		await page.keyboard.press("Enter");
+		// Where Enter follows the arrow soon, what the arrow moved to is told with it and not before: "G10. " in front.
 		await expect(said).toHaveText(
-			// Both keys at once where the first is not told yet.
 			/^(G10\. )?1 nt of RNA-001 \(10\)\. Restore selects 1–9 and 66–72 again$/,
 		);
 		// That is told once, and not with every step after it.

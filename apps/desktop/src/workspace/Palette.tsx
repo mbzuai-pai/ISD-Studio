@@ -16,11 +16,16 @@ import { hasGoneOn } from "@/design-system/focus";
 import { formatShortcut } from "@/design-system/shortcuts";
 import { matchOf } from "./matching";
 
+/** The heading of what is done and not opened. */
+export const COMMANDS = "Commands";
+
 export type PaletteEntry = {
 	id: string;
 	/** The heading it stands under: "Commands", "Data". */
 	group: string;
 	label: string;
+	/** Something else that it is found by, in quieter words after its label: what a session was called before it had a name. */
+	also?: string;
 	icon?: LucideIcon;
 	/** One quiet value at the end: "412 records". */
 	value?: string;
@@ -79,14 +84,21 @@ export function Palette({
 							.map((entry) => (
 								<CommandItem
 									key={entry.id}
-									value={`${entry.label} ${entry.id}`}
+									value={[entry.label, entry.also, entry.id]
+										.filter(Boolean)
+										.join(" ")}
 									onSelect={() => {
 										chosen.current = entry;
 										onOpenChange(false);
 									}}
 								>
 									{entry.icon && <entry.icon aria-hidden />}
-									<span className="min-w-0 truncate">{entry.label}</span>
+									<span className="min-w-0 truncate">
+										{entry.label}
+										{entry.also && (
+											<span className="ml-2 text-quiet">{entry.also}</span>
+										)}
+									</span>
 									{(entry.shortcut || entry.value) && (
 										<CommandShortcut>
 											{entry.shortcut

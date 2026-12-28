@@ -23,6 +23,7 @@ from isd_agent_bridge.interface import Json
 from isd_agent_bridge.process import (
     InputClosed,
     LineTooLong,
+    Outgoing,
     RuntimeProcess,
 )
 
@@ -70,6 +71,12 @@ def line_of(message: Json) -> bytes:
     half a character in it, for one."""
     text = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
     return text.encode("utf-8") + b"\n"
+
+
+def answer_line(request_id: Any, result: Json) -> Outgoing:
+    """The line that answers a request of the server's. Its ``handed`` says whether the
+    server can have the answer, also before this side has seen the write done."""
+    return Outgoing(line_of({"id": request_id, "result": result}))
 
 
 class AppServer:
@@ -143,7 +150,9 @@ class AppServer:
     # ---- sending ----------------------------------------------------------------
 
     async def _send(self, message: Json) -> None:
-        line = line_of(message)
+        await self._send_line(line_of(message))
+
+    async def _send_line(self, line: bytes) -> None:
         try:
             await self.process.send(line)
         except InputClosed as error:
@@ -151,7 +160,7 @@ class AppServer:
         self._unread = False
 
     async def _answer(
-        self, message: Json, written: Callable[[], None] | None = None
+        self, line: bytes, written: Callable[[], None] | None = None
     ) -> None:
         """Write an answer to one of the server's requests, without waiting long for a
         runtime that reads nothing: a write to a full pipe waits until it is read or the
@@ -162,7 +171,7 @@ class AppServer:
 
         ``written`` is called once the whole line is written, which may be after this
         returns or after its caller has gone away; never where writing it fails."""
-        write = asyncio.ensure_future(self._send(message))
+        write = asyncio.ensure_future(self._send_line(line))
         self._unwritten.add(write)
         write.add_done_callback(self._written)
         if written is not None:
@@ -225,14 +234,16 @@ class AppServer:
         request_id: Any,
         result: Json,
         written: Callable[[], None] | None = None,
+        *,
+        line: Outgoing | None = None,
     ) -> None:
-        """Answer a server request; ``written`` as for ``_answer``."""
-        await self._answer({"id": request_id, "result": result}, written)
+        """Answer a server request; ``written`` as for ``_answer``. ``line`` is the
+        answer as ``answer_line`` made it, for a caller that asks whether it is handed."""
+        await self._answer(line or answer_line(request_id, result), written)
 
     async def respond_error(self, request_id: Any, code: int, message: str) -> None:
-        await self._answer(
-            {"id": request_id, "error": {"code": code, "message": message}}
-        )
+        error = {"code": code, "message": message}
+        await self._answer(line_of({"id": request_id, "error": error}))
 
     # ---- receiving --------------------------------------------------------------
 

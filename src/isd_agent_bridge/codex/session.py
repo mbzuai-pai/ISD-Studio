@@ -39,6 +39,7 @@ from isd_agent_bridge.codex.rpc import (
     RpcClosed,
     RpcError,
     RpcNotSent,
+    answer_line,
     line_of,
 )
 from isd_agent_bridge.codex.scrub import Scrubber, account_identifiers
@@ -72,6 +73,7 @@ from isd_agent_bridge.process import (
     OUTPUT_WAIT,
     CommandGroup,
     GroupsEnded,
+    Outgoing,
     ProcessError,
     ProcessRegistry,
     StopReport,
@@ -220,6 +222,9 @@ class _Pending:
     params: Json
     link: "_Link"
     reason: str | None = None  # of a denial that was given, for a steer of its own
+    # while the person's answer is being written: the line, and what tells of it as had
+    answer: Outgoing | None = None
+    had: Callable[[], None] | None = None
 
 
 class _Link:
@@ -1526,7 +1531,9 @@ class CodexSession:
                 self._spawn(self._say_reason(request, reason))
 
         def had() -> None:
-            """Codex has the answer: only now is it told as answered (ADR 0017)."""
+            """Codex has the answer: only now is it told as answered (ADR 0017). Once:
+            the write's end calls this, or whatever ends the request after the answer
+            was handed over and before that end is seen (``_end_unconfirmed``)."""
             if self._giving.pop(reply.approval_id, None) is entry:
                 tell()
                 then_the_reason("codex")
@@ -1540,10 +1547,11 @@ class CodexSession:
                 self._start_stop(settle=request.kind in ("command", "file-change"))
             then_the_reason("reply")
 
+        entry.answer, entry.had = answer_line(entry.rpc_id, result), had
         self._giving[reply.approval_id] = entry
         with _holding(server):
             try:
-                await server.respond(entry.rpc_id, result, had)
+                await server.respond(entry.rpc_id, result, had, line=entry.answer)
             except RpcClosed as error:
                 # unless its turn or its process has ended meanwhile, which told it
                 if self._giving.pop(reply.approval_id, None) is not None:
@@ -1564,11 +1572,17 @@ class CodexSession:
     def _end_unconfirmed(
         self, raw: list[Json], turn_id: str | None = None, *, stopped: bool = False
     ) -> None:
-        """End the requests whose answers are still being written, those of ``turn_id``
-        or all: whether Codex has them is not known (ADR 0017, point 2)."""
+        """End the requests whose answers are not yet seen as written, those of
+        ``turn_id`` or all. An answer that was handed to Codex is told as had: what
+        ends the request may be what Codex did with it, heard of before the write's end
+        is. For one that was not, Codex does not have it (ADR 0017, point 2)."""
         reason: EndReason = "stopped" if stopped else "turn-ended"
         for approval_id, entry in list(self._giving.items()):
             if turn_id is None or entry.request.turn_id in (turn_id, None):
+                if entry.answer is not None and entry.answer.handed:
+                    assert entry.had is not None
+                    entry.had()
+                    continue
                 del self._giving[approval_id]
                 why: EndReason = "session-closed" if self.closing else reason
                 self._resolved_event(entry.request, "person", why, raw)
