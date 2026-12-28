@@ -445,6 +445,8 @@ export function ActivityGroup({
 
 export type LiveLineProps = {
 	state: "running" | "waiting" | "stopping";
+	/** What Studio does before there is a turn, in the place of what the agent does: "Starting Codex…". */
+	starts?: string;
 	/** What it does now: "pip install umap-learn==0.5.7". Of a longer command the line has the first line. */
 	action?: string;
 	/** What it does with that, where it is no command: "Changing" a file, "Using" a tool. */
@@ -468,6 +470,7 @@ export type LiveLineProps = {
 /** What a turn that has not ended is doing. Its clock is not announced. */
 export function LiveLine({
 	state,
+	starts,
 	action,
 	doing = "Running:",
 	agentSigns,
@@ -479,7 +482,9 @@ export function LiveLine({
 	inTurn = true,
 }: LiveLineProps) {
 	const words = {
-		running: action ? (
+		running: starts ? (
+			starts
+		) : action ? (
 			<>
 				{untold && "Last known: "}
 				{doing}{" "}
@@ -499,6 +504,8 @@ export function LiveLine({
 				: "Stopping…",
 	}[state];
 	const slow = state === "stopping" && time ? note : undefined;
+	/** A sentence, and no more than that: in a turn it has the lines that it needs. */
+	const whole = state === "stopping" && untold && inTurn;
 	return (
 		<p
 			data-slot="live-line"
@@ -508,7 +515,7 @@ export function LiveLine({
 			className={cn(
 				"flex min-w-0 items-center gap-2 text-sm text-agent",
 				inTurn && "-ml-2 rounded-sm px-2 py-px",
-				slow && inTurn && "items-start",
+				((slow && inTurn) || whole) && "items-start",
 			)}
 		>
 			<span
@@ -516,7 +523,7 @@ export function LiveLine({
 				className={cn(
 					"size-2 shrink-0 rounded-full bg-current forced-colors:bg-[CanvasText]",
 					state === "running" && !untold && "motion-safe:animate-pulse",
-					slow && inTurn && "mt-1.5",
+					((slow && inTurn) || whole) && "mt-1.5",
 				)}
 			/>
 			{output && state === "running" ? (
@@ -536,7 +543,9 @@ export function LiveLine({
 					{words} <span className="ml-1 text-quiet">{slow}</span>
 				</span>
 			) : (
-				<span className="min-w-0 truncate tabular-nums">{words}</span>
+				<span className={cn("min-w-0 tabular-nums", !whole && "truncate")}>
+					{words}
+				</span>
 			)}
 			{time && state === "running" && (
 				<span className="shrink-0 tabular-nums">· {time}</span>

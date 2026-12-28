@@ -5,7 +5,7 @@ import { DEV, MOD, openShell, region, settle, toggle } from "./shell-page";
 // commands and what the host gives it, in one field over the workspace.
 
 const field = (page: Page) =>
-	page.getByRole("combobox", { name: "Search commands and resources" });
+	page.getByRole("combobox", { name: "Search commands, data and sessions" });
 const entry = (page: Page, name: string | RegExp) =>
 	page.getByRole("option", { name });
 const tool = (page: Page) =>

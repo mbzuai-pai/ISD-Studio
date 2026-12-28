@@ -20,7 +20,7 @@ test.use({ baseURL: DEV });
 const composer = messageField;
 const terminal = (page: Page) => page.getByLabel("Stand-in terminal");
 const palette = (page: Page) =>
-	page.getByLabel("Search commands and resources");
+	page.getByLabel("Search commands, data and sessions");
 const tool = (page: Page) =>
 	page.getByRole("button", { name: "Stand-in tool" });
 const safe = (page: Page) => page.getByRole("button", { name: "Keep it" });

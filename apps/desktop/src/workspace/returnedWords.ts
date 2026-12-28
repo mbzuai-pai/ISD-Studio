@@ -9,6 +9,8 @@ export type SaidOfWords = {
 	line: string;
 	/** The agent may have them, or they may not be the person's: "Not sent" is never said in the place of that. */
 	caution?: boolean;
+	/** Something went wrong with them, and the person has to know of it. */
+	wrong?: boolean;
 	/** Studio cannot answer for them: what cannot be seen in them has to be said, for the box cannot mark it. */
 	unchecked?: boolean;
 };

@@ -84,7 +84,7 @@ export type ShellProps = {
 	registry?: ViewRegistry;
 	/** The project's name at the head of the sidebar, and what its menu holds. */
 	project: SidebarProject;
-	/** New session, at the head of the sidebar; Settings, at its foot and on `Mod+,`. */
+	/** New session, at the head of the sidebar: the frame puts the person at its message box. Settings, at its foot and on `Mod+,`. */
 	onNewSession?: () => void;
 	onSettings?: () => void;
 	/** What the palette offers beside the frame's own commands: resources, tools, commands, sessions. */
@@ -95,6 +95,8 @@ export type ShellProps = {
 	composerStrip?: ReactNode;
 	/** What the agent is doing, told in the title row while its panel is closed. */
 	agentStatus?: AgentStatus | null;
+	/** The person goes to what `agentStatus` tells of: shows the session that it is about. The frame puts focus on it. */
+	onAgentStatus?: () => void;
 	/** A session uses the preset No limits: in sight whether the agent panel is open or not (ADR 0002, section 7). */
 	noLimits?: {
 		/** The session's name in the sentence that describes it: "Agent 1". The one that ran last, where there are several. */
@@ -300,6 +302,7 @@ export function Shell({
 	canvas,
 	composerStrip,
 	agentStatus = null,
+	onAgentStatus,
 	noLimits = null,
 	runningJobs = 0,
 	notice,
@@ -643,7 +646,9 @@ export function Shell({
 		setLand({ how: "spot", region: "agent", spot });
 	};
 	const openAgentAtState = () => {
-		if (agentStatus) openAgentAt(AGENT_SPOT[agentStatus]);
+		if (!agentStatus) return;
+		onAgentStatus?.();
+		openAgentAt(AGENT_SPOT[agentStatus]);
 	};
 	/** The palette lies over the workspace: a sheet that is open goes, and the person goes back to where they were before it. */
 	const openPalette = () => {
@@ -673,7 +678,14 @@ export function Shell({
 			else focusCanvas();
 		}
 		chosen?.onSelect();
+		if (chosen?.leadsTo) openAgentAt(chosen.leadsTo);
 	};
+	const newSession =
+		onNewSession &&
+		(() => {
+			onNewSession();
+			openAgentAt("composer");
+		});
 	/** To the message field, from anywhere. */
 	const goToComposer = () => {
 		setSheet(null);
@@ -771,7 +783,11 @@ export function Shell({
 			if (!hosted.agent) return;
 			// Also where none waits: a browser window has a meaning of its own for this key, and it is to load the page anew.
 			event.preventDefault();
-			if (agentStatus === "needs-you") openAgentAt(AGENT_SPOT[agentStatus]);
+			if (agentStatus === "needs-you") openAgentAtState();
+		} else if (key.id === "new") {
+			if (!newSession) return;
+			event.preventDefault();
+			newSession();
 		} else if (key.id === "settings") {
 			if (!onSettings) return;
 			event.preventDefault();
@@ -944,7 +960,7 @@ export function Shell({
 			/>
 			<SidebarContent
 				project={project}
-				onNewSession={onNewSession}
+				onNewSession={newSession}
 				onSearch={openPalette}
 				onSettings={onSettings}
 				sections={sidebarViews}
@@ -1162,6 +1178,17 @@ export function Shell({
 
 	/** What the frame itself offers in the palette. */
 	const own: PaletteEntry[] = [
+		...(newSession
+			? [
+					{
+						id: "new-session",
+						group: "Commands",
+						label: "New session",
+						shortcut: "Mod+N",
+						onSelect: newSession,
+					},
+				]
+			: []),
 		...(
 			[
 				["sidebar", "Sidebar"],
@@ -1185,7 +1212,7 @@ export function Shell({
 						group: "Commands",
 						label: "Go to the request",
 						shortcut: REQUEST_KEY,
-						onSelect: () => openAgentAt(AGENT_SPOT[agentStatus]),
+						onSelect: openAgentAtState,
 					},
 				]
 			: []),

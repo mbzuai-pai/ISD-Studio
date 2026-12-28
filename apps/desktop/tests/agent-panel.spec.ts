@@ -1434,6 +1434,8 @@ test.describe("the strip at the canvas's foot", () => {
 		page,
 	}) => {
 		await openShell(page, { width: 720, height: 900, agent: "idle" });
+		await expect(strip(page)).not.toContainText("goes to OpenAI");
+		await strip(page).getByLabel("Message to Agent 1").focus();
 		await expect(strip(page)).toContainText("goes to OpenAI");
 		await strip(page).getByLabel("Message to Agent 1").fill("How many?");
 		await page.keyboard.press("Enter");

@@ -229,6 +229,33 @@ test("a command that goes on after its turn has the output that the record gives
 	]);
 });
 
+test("a session that is closed leaves nothing that works, waits or is held", () => {
+	const { turns, requests, held, returned } = all(
+		numbered(
+			[...sent("m1", "Go")],
+			["command.started", { command: "make" }, { item: "c1" }],
+			[
+				"approval.requested",
+				{ approval_id: "a1", kind: "command", title: "Run", options: [] },
+			],
+			["input.held", { message_id: "m2", text: "Then the stems" }],
+			["session.state", { state: "closed" }, { turn: null }],
+		),
+	);
+	expect(turns[0].end?.status).toBe("interrupted");
+	expect(requests.map(({ over }) => over)).toEqual([
+		expect.objectContaining({ source: "void", reason: "session-closed" }),
+	]);
+	expect(held).toEqual([]);
+	expect(returned).toEqual([
+		expect.objectContaining({
+			text: "Then the stems",
+			reason: "session-closed",
+			turn: "t1",
+		}),
+	]);
+});
+
 test("a held message grows, goes, or comes back with why and what it waited for", () => {
 	const events = numbered(
 		["input.held", { message_id: "m2", text: "One" }],

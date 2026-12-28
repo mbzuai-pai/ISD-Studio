@@ -23,7 +23,7 @@ const composer = messageField;
 const terminal = (page: Page) => page.getByLabel("Stand-in terminal");
 const field = (page: Page) => page.getByLabel("Stand-in sidebar field");
 const palette = (page: Page) =>
-	page.getByLabel("Search commands and resources");
+	page.getByLabel("Search commands, data and sessions");
 const tool = (page: Page) =>
 	page.getByRole("button", { name: "Stand-in tool" });
 const resource = (page: Page, n: number) =>

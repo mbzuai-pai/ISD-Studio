@@ -1,0 +1,401 @@
+// The sessions of one project as this window has them: those that the service lists, those that are open here, which of them the panel
+// shows, and the one that has not begun yet. What happens in each comes through `live.ts`; `AgentSessions.tsx` keeps them alive while
+// another one is shown. Nothing here draws.
+import type * as client from "@/agent-bridge/client";
+import type { AgentFailure } from "@/agent-bridge/client";
+import type { ListedSession, ProviderOffer } from "@/agent-bridge/types";
+import { agentName } from "@/design-system/components/actors";
+import { type AgentRoutes, isUnknown, LiveSession } from "./live";
+import { type Offer, offersOf, sentenceOf } from "./offers";
+import type { AgentSession, Choice, Turn } from "./session";
+
+/** What the window asks of the service about a project's sessions. */
+export type SessionsRoutes = AgentRoutes &
+	Pick<
+		typeof client,
+		| "listSessions"
+		| "startSession"
+		| "withdrawStart"
+		| "resumeSession"
+		| "openSession"
+	> & { listProviders: (fresh?: boolean) => Promise<ProviderOffer[]> };
+
+/** One that this window follows, or that is to begin with its first message. `key` stays when it gets its ID. */
+export type Opened = { key: string; live: LiveSession; provider?: string };
+
+export type Offers = {
+	/** Left out until they have come once. */
+	all?: readonly Offer[];
+	/** They are being asked for. */
+	looking: boolean;
+	/** Why they did not come. */
+	failure?: string;
+	/** When that was, in either case. */
+	at?: number;
+};
+
+/** What a session came to while the person was in another one. */
+export type Unseen = "new answer" | "failed" | "interrupted";
+const UNSEEN: Partial<Record<Turn["state"], Unseen>> = {
+	done: "new answer",
+	failed: "failed",
+	interrupted: "interrupted",
+};
+
+export type SessionsNow = {
+	/** The oldest first. Left out until they have come once. */
+	listed?: readonly ListedSession[];
+	/** Why they did not come the last time. */
+	failure?: string;
+	opened: readonly Opened[];
+	/** The key of the one that the panel shows. */
+	shown: string;
+	offers: Offers;
+};
+
+const reasonOf = (failure: AgentFailure) =>
+	sentenceOf(failure.detail || "The service did not say why");
+
+/** So long until something is asked again whose answer nobody waits for, in ms, and twice as long each time after that. */
+const PAUSE = 1000;
+const LONGEST_PAUSE = 30_000;
+
+/** What the panel showed last, by project. */
+const LAST = "isd.agent.v2:";
+type Kept = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+function webStorage(): Kept | undefined {
+	try {
+		return localStorage;
+	} catch {
+		// Storage can be blocked.
+		return undefined;
+	}
+}
+
+export class Sessions {
+	readonly routes: SessionsRoutes;
+	readonly #project: number;
+	readonly #storage?: Kept;
+	readonly #heard = new Set<() => void>();
+	/** What the panel would draw of each, by its key. It changes with every word, and so it has listeners of its own. */
+	readonly #drawn = new Map<string, AgentSession>();
+	/** The number of each that was ever listed here. It stays, also when others are gone. */
+	readonly #numbers = new Map<string, number>();
+	#now: SessionsNow;
+	#asked = { list: 0, offers: 0 };
+
+	constructor(
+		routes: SessionsRoutes,
+		project: number,
+		storage: Kept | undefined = webStorage(),
+	) {
+		this.routes = routes;
+		this.#project = project;
+		this.#storage = storage;
+		const last = this.#last();
+		const first = last ? this.#open(last) : this.#blank();
+		this.#now = {
+			opened: [first],
+			shown: first.key,
+			offers: { looking: false },
+		};
+	}
+
+	get = () => this.#now;
+	subscribe = (hear: () => void) => {
+		this.#heard.add(hear);
+		return () => {
+			this.#heard.delete(hear);
+		};
+	};
+	#tell() {
+		for (const hear of this.#heard) hear();
+	}
+	#set(change: Partial<SessionsNow>) {
+		this.#now = { ...this.#now, ...change };
+		this.#tell();
+	}
+
+	// ---- What the service has ----
+	/** The list as it is now. */
+	load = async () => {
+		const nth = ++this.#asked.list;
+		const isLast = () => nth === this.#asked.list;
+		try {
+			const listed = await this.routes.listSessions(this.#project);
+			if (!isLast()) return;
+			const has = listed
+				// One in which nothing was ever said is nothing to come back to.
+				.filter(({ unused, named }) => !unused || named)
+				.sort(
+					(a, b) =>
+						Date.parse(a.created_at) - Date.parse(b.created_at) ||
+						a.session_id.localeCompare(b.session_id),
+				);
+			for (const { session_id: id } of has)
+				if (!this.#numbers.has(id))
+					this.#numbers.set(id, this.#numbers.size + 1);
+			this.#set({ listed: has, failure: undefined });
+			this.#followOpen();
+			this.#leaveGone();
+			this.#findsRemoved(new Set(listed.map((one) => one.session_id)));
+		} catch (error) {
+			if (isLast()) this.#set({ failure: reasonOf(error as AgentFailure) });
+		}
+	};
+	/** What there is to start a session with. `fresh`: not what the service remembers, for the person has done something about it. */
+	look = async (fresh = false) => {
+		const nth = ++this.#asked.offers;
+		const isLast = () => nth === this.#asked.offers;
+		this.#set({ offers: { ...this.#now.offers, looking: true } });
+		try {
+			const offers = await this.routes.listProviders(fresh);
+			if (isLast())
+				this.#set({
+					offers: { all: offersOf(offers), looking: false, at: Date.now() },
+				});
+		} catch (error) {
+			if (isLast())
+				this.#set({
+					offers: {
+						...this.#now.offers,
+						looking: false,
+						failure: reasonOf(error as AgentFailure),
+						at: Date.now(),
+					},
+				});
+		}
+	};
+
+	// ---- Which one is shown ----
+	/** The one with this ID, in the panel. */
+	show = (id: string) => {
+		const { opened } = this.#now;
+		const has = opened.find(({ live }) => live.id === id);
+		const one = has ?? this.#open(id);
+		this.#show(one, has ? opened : [...opened, one]);
+	};
+	/** One that is open here, by its key: it may have no ID yet. */
+	showOpened = (key: string) => {
+		const one = this.#now.opened.find((one) => one.key === key);
+		if (one) this.#show(one);
+	};
+	/** An empty one, or the one that was being written: it begins with its first message. */
+	startNew = () => {
+		const { opened } = this.#now;
+		const draft = opened.filter(this.isDraft).at(-1);
+		const one = draft ?? this.#blank();
+		this.#show(one, draft ? opened : [...opened, one]);
+	};
+	#show(one: Opened, opened = this.#now.opened) {
+		this.#unseen.delete(one.key);
+		this.#set({
+			shown: one.key,
+			// An empty one that nobody looks at is nothing to come back to.
+			opened: opened.filter(
+				(other) =>
+					other === one ||
+					!this.isDraft(other) ||
+					other.live.hasKept() ||
+					this.#drawn.get(other.key)?.draft.trim(),
+			),
+		});
+		this.#keepLast();
+	}
+	/** It has not begun, and nothing of it is on its way. */
+	isDraft = ({ key, live }: Opened) =>
+		live.get().link === "new" && !this.#drawn.get(key)?.busy;
+
+	// ---- What each one does ----
+	/** What it is called: "Agent" while its project has had no other. One that has not begun gets the next number. */
+	nameOf = (key: string) => {
+		const { opened } = this.#now;
+		const numbered = this.#numbers.size;
+		const numberOf = (id = "") => this.#numbers.get(id);
+		const one = opened.find((one) => one.key === key);
+		const unlisted = opened.filter(({ live }) => !numberOf(live.id));
+		const number =
+			numberOf(one?.live.id ?? key) ??
+			numbered + unlisted.findIndex((one) => one.key === key) + 1;
+		return agentName({ number, started: Math.max(number, numbered) });
+	};
+	begin = async (
+		{ key }: Opened,
+		provider: string,
+		request: string,
+		{ limits, model }: Partial<Choice>,
+	) => {
+		const { session_id } = await this.routes.startSession(this.#project, {
+			request_id: request,
+			provider,
+			preset: limits,
+			model,
+		});
+		this.#set({
+			opened: this.#now.opened.map((one) =>
+				one.key === key ? { ...one, provider } : one,
+			),
+		});
+		return session_id;
+	};
+	/** `isRead`: the runtime does not have the conversation any more, so it was opened only to be read. */
+	resume = async (id: string, request: string) => {
+		const { session_id, state, resumable } = await this.routes
+			.resumeSession(this.#project, id, { request_id: request })
+			.catch(this.#looksForIt);
+		return { id: session_id, isRead: state === "closed" && !resumable };
+	};
+	/** More words for the message of the one that is shown, before what stands there already. */
+	write = (words: string) => {
+		const shown = this.#drawn.get(this.#now.shown);
+		if (words.trim())
+			shown?.setDraft([words, shown.draft].filter(Boolean).join("\n"));
+	};
+	/** One that is open here has begun, or goes on as another one. */
+	changed = () => {
+		this.#keepLast();
+		void this.load();
+	};
+	/**
+	 * The person gave a start up: whatever came of it is taken back. Its answer may have been lost, so this is asked until the service
+	 * has answered, and what runs there does not stay behind.
+	 */
+	giveUp = async (request: string) => {
+		for (let pause = PAUSE; ; pause = Math.min(2 * pause, LONGEST_PAUSE))
+			try {
+				await this.routes.withdrawStart(this.#project, request);
+				return await this.load();
+			} catch (error) {
+				const { status } = error as AgentFailure;
+				if (status !== null && status < 500) return;
+				await new Promise((go) => setTimeout(go, pause));
+			}
+	};
+
+	// ---- What the panel draws ----
+	drawn = (key: string) => this.#drawn.get(key);
+	draws = (key: string, session: AgentSession) => {
+		this.#drawn.set(key, session);
+		this.#sees(key, session);
+		if (session.requests.length === 0) this.#waits.delete(key);
+		else this.#waits.add(key);
+		this.#tell();
+	};
+	gone = (key: string) => {
+		this.#drawn.delete(key);
+		this.#waits.delete(key);
+		this.#works.delete(key);
+		this.#unseen.delete(key);
+	};
+	/** Those that work, as far as this window has followed them: what it reads of the past is no news. */
+	readonly #works = new Set<string>();
+	readonly #unseen = new Map<string, Unseen>();
+	unseenIn = (key: string) => this.#unseen.get(key);
+	#sees(key: string, { busy, last }: AgentSession) {
+		const one = this.#now.opened.find((one) => one.key === key);
+		if (busy) {
+			this.#unseen.delete(key);
+			if (one?.live.get().link !== "opening") this.#works.add(key);
+		} else if (this.#works.delete(key) && key !== this.#now.shown) {
+			const what = last && UNSEEN[last.state];
+			if (what) this.#unseen.set(key, what);
+		}
+	}
+	/** The keys of those with a request that waits for the person, in the order in which they began to wait. */
+	readonly #waits = new Set<string>();
+	/** The one that has waited longest, unless the panel shows it or another that waits. */
+	waitsElsewhere = (): string | undefined =>
+		this.#waits.has(this.#now.shown) ? undefined : [...this.#waits][0];
+
+	#blank = (): Opened => ({
+		key: crypto.randomUUID(),
+		live: new LiveSession(this.routes, undefined, this.#reads),
+	});
+	#open = (id: string): Opened => ({
+		key: id,
+		live: new LiveSession(this.routes, id, this.#reads),
+	});
+	/** Has the service read a session from its record, once it has started again since. */
+	#reads = (id: string) =>
+		this.routes.openSession(this.#project, id).catch(this.#looksForIt);
+	/** Where the service does not know a session, the list says whether the project still has it. */
+	#looksForIt = async (failure: AgentFailure): Promise<never> => {
+		if (isUnknown(failure)) await this.load();
+		throw failure;
+	};
+	/**
+	 * What works or waits is followed, also where it was begun before this window was opened: it can need the person. So is one that
+	 * was closed and that somebody else has opened again.
+	 */
+	#followOpen() {
+		const { listed = [], opened } = this.#now;
+		const isOpen = new Set(
+			listed
+				.filter(({ state }) => !["closed", "failed"].includes(state))
+				.map(({ session_id }) => session_id),
+		);
+		for (const { live } of opened)
+			if (live.get().link === "over" && isOpen.has(live.id ?? "")) live.open();
+		const more = listed.filter(
+			({ session_id, state }) =>
+				["starting", "running", "awaiting-approval"].includes(state) &&
+				!opened.some(({ live }) => live.id === session_id),
+		);
+		if (more.length > 0)
+			this.#set({
+				opened: [
+					...opened,
+					...more.map(({ session_id }) => this.#open(session_id)),
+				],
+			});
+	}
+	/** The one that was shown the last time is not in this project any more. What the person has seen or written of one stays. */
+	#leaveGone() {
+		const { opened, shown, listed } = this.#now;
+		const one = opened.find(({ key }) => key === shown);
+		if (
+			!one?.live.id ||
+			one.live.get().link !== "lost" ||
+			listed?.some(({ session_id }) => session_id === one.live.id)
+		)
+			return;
+		const drawn = this.#drawn.get(one.key);
+		if (drawn && (drawn.turns.length > 0 || drawn.draft.trim())) return;
+		const next = this.#blank();
+		this.#show(
+			next,
+			opened.map((other) => (other === one ? next : other)),
+		);
+	}
+	/** Those that the project had, or that the panel opened on, and that its list does not have now. What works or can go on is there. */
+	#findsRemoved(has: ReadonlySet<string>) {
+		for (const { live } of this.#now.opened) {
+			if (!live.id) continue;
+			const { link, isGone } = live.get();
+			if (has.has(live.id)) {
+				if (isGone) live.open();
+			} else if (
+				link === "lost" ||
+				(link === "over" && this.#numbers.has(live.id))
+			)
+				live.removed();
+		}
+	}
+	#last() {
+		try {
+			return this.#storage?.getItem(LAST + this.#project) ?? undefined;
+		} catch {
+			return undefined;
+		}
+	}
+	#keepLast() {
+		const { opened, shown } = this.#now;
+		const id = opened.find(({ key }) => key === shown)?.live.id;
+		try {
+			if (id) this.#storage?.setItem(LAST + this.#project, id);
+			else this.#storage?.removeItem(LAST + this.#project);
+		} catch {
+			// Not kept.
+		}
+	}
+}

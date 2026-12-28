@@ -769,7 +769,7 @@ export const RUNTIME: AgentSession["runtime"] = {
 	to: "OpenAI",
 	where:
 		"What you send, and what the agent reads, goes to OpenAI through your ChatGPT sign-in.",
-	models: MODELS,
+	models: MODELS.map((id) => ({ id, label: id })),
 };
 /** Seconds after Stop, where the runtime does not react. */
 const SHUTS_DOWN_AFTER = 10;

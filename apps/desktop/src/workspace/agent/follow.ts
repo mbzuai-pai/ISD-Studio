@@ -125,6 +125,8 @@ export type Followed = {
 	applied: Chosen;
 	/** What was chosen and holds from the next turn on. */
 	chosen: Chosen;
+	/** The last event that said something of either. */
+	configuredAt: number;
 	/** Approvals for the session that ended, by their IDs. */
 	ended: Readonly<Record<string, At<NoticeData>>>;
 	/** The last event that can have changed those approvals: the window asks for their list again after it. */
@@ -142,6 +144,7 @@ export const NOTHING: Followed = {
 	returned: [],
 	applied: {},
 	chosen: {},
+	configuredAt: 0,
 	ended: {},
 	approvalsAt: 0,
 	usage: {},
@@ -166,12 +169,14 @@ function step(now: Followed, event: BridgeEvent): Followed {
 	const cut = now.cut.includes(id) && { missing: true as const };
 	switch (event.kind) {
 		case "session.state":
+			if (event.data.state === "closed") return closed(now, at);
 			return {
 				...now,
 				state: event.data.state,
-				turns: ["failed", "closed"].includes(event.data.state)
-					? now.turns.map((turn) => broken(turn, at))
-					: now.turns,
+				turns:
+					event.data.state === "failed"
+						? now.turns.map((turn) => broken(turn, at))
+						: now.turns,
 			};
 		case "session.configured":
 			return configured(now, event.data);
@@ -487,18 +492,55 @@ const broken = (turn: FollowedTurn, at: string): FollowedTurn => ({
 	),
 });
 
+/** What still waits when the session is over: nobody can answer it any more. */
+const cancelled = (one: FollowedRequest, at: string): FollowedRequest =>
+	one.over
+		? one
+		: {
+				...one,
+				over: {
+					approval_id: one.asked.approval_id,
+					source: "void",
+					reason: "session-closed",
+					at,
+				},
+			};
+/** The session is over, whoever tells it: nothing in it works or waits any more, and what it held goes nowhere. */
+export const closed = (now: Followed, at: string): Followed => ({
+	...now,
+	state: "closed",
+	turns: now.turns.map((turn) => broken(turn, at)),
+	requests: now.requests.map((one) => cancelled(one, at)),
+	held: [],
+	returned: [
+		...now.returned,
+		...now.held.map((one) => ({
+			...one,
+			reason: "session-closed" as const,
+			at,
+			turn: now.turns.at(-1)?.id ?? null,
+		})),
+	],
+});
+
 function configured(now: Followed, { status, ...data }: SessionConfiguredData) {
 	const what = told(data);
+	const configuredAt = now.seq;
 	if (status === "pending")
-		return { ...now, chosen: { ...now.chosen, ...what } };
+		return { ...now, configuredAt, chosen: { ...now.chosen, ...what } };
 	const chosen = Object.fromEntries(
 		Object.entries(now.chosen).filter(([name]) => !(name in what)),
 	);
-	return { ...now, applied: { ...now.applied, ...what }, chosen };
+	return {
+		...now,
+		configuredAt,
+		applied: { ...now.applied, ...what },
+		chosen,
+	};
 }
 
 /** The fields that say something. */
-const told = <Data extends object>(data: Data) =>
+export const told = <Data extends object>(data: Data) =>
 	Object.fromEntries(
 		Object.entries(data).filter(([, value]) => value != null),
 	) as Partial<Data>;

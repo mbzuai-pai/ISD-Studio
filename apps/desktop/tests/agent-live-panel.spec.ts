@@ -39,6 +39,8 @@ test("a message is answered, and nothing is offered that the session cannot do",
 	expect(message.rest[0]).toEqual({
 		text: "Hello there",
 		message_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+		// What the buttons said.
+		runs_with: { preset: "ask", model: "small" },
 	});
 });
 
@@ -434,7 +436,7 @@ test.describe("a turn", () => {
 		await expect(turns(page)).toContainText("Stopped by you");
 	});
 
-	test("that could not be stopped goes on, and says why", async ({ page }) => {
+	test("that could not be stopped goes on, and says so", async ({ page }) => {
 		await open(page);
 		await say(page, "Work");
 		await expect(
@@ -444,7 +446,7 @@ test.describe("a turn", () => {
 		await field(page).fill("Then plot them");
 		await panel(page).getByRole("button", { name: "Stop" }).click();
 		await expect(composer(page)).toContainText(
-			"Studio does not know whether the turn is stopped: The service did not answer.",
+			"The turn still runs. Studio does not know whether your Stop arrived.",
 		);
 		// Nothing has become of what is written.
 		await expect(composer(page)).not.toContainText("Not sent");
@@ -787,6 +789,49 @@ test("a message to a closed session opens it again", async ({ page }) => {
 	await expect(turns(page).nth(1)).toContainText("You wrote: Second");
 });
 
+test("limits that are chosen in a closed session hold for the message that opens it again", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "First");
+	await expect(turns(page)).toHaveCount(1);
+	await does(page, (service) => service.end());
+	const choose = async (name: RegExp) => {
+		await limits(page).click();
+		await page.getByRole("menuitemradio", { name }).click();
+	};
+	await choose(/^Read only/);
+	await expect(limits(page)).toHaveAccessibleName(/^Limits: Read only/);
+	await expect(composer(page)).not.toContainText("Not changed");
+	await say(page, "Second");
+	await expect(turns(page).nth(1)).toContainText("You wrote: Second");
+	expect(
+		(await asked(page))
+			.filter(({ route }) => /configure|send/.test(route))
+			.map(({ route }) => route),
+	).toEqual(["sendMessage", "configureSession", "sendMessage"]);
+	await expect(limits(page)).toHaveAccessibleName(/^Limits: Read only/);
+
+	// Where they cannot be set, nothing goes out, and the button says what the session has.
+	await does(page, (service) => {
+		service.end();
+		service.breaks("configureSession", {
+			status: 502,
+			code: "adapter_error" as never,
+			detail: "The runtime did not answer.",
+			record: null,
+		});
+	});
+	await choose(/^Ask first/);
+	await say(page, "Third");
+	await expect(composer(page)).toContainText(
+		"Not sent: Ask first could not be set. The runtime did not answer.",
+	);
+	await expect(field(page)).toHaveText("Third");
+	await expect(limits(page)).toHaveAccessibleName(/^Limits: Read only/);
+	await expect(turns(page)).toHaveCount(2);
+});
+
 test("tighter limits hold from the next turn on, and end what was allowed", async ({
 	page,
 }) => {
@@ -835,14 +880,20 @@ test("limits that were chosen before are not asked for again after others were c
 	await does(page, (service) => {
 		for (let i = 0; i < 3; i++)
 			service.breaks("configureSession", undefined, true);
+		for (let i = 0; i < 2; i++) service.breaks("readSession");
 	});
 	await choose(/^Ask first/);
 	await expect(composer(page)).toContainText(
 		"Studio does not know whether this was changed",
 	);
+	// Until the service answers, and says what the session runs with.
+	await expect(composer(page)).not.toContainText("does not know");
+	await expect(limits(page)).toHaveAccessibleName(/^Limits: Ask first/);
 	// Alone it is asked for again, and nobody has to hear of it.
 	await does(page, (service) => service.breaks("configureSession"));
-	await choose(/^Ask first/);
-	await expect(limits(page)).toHaveAccessibleName(/^Limits: Ask first/);
-	expect(await asked(page)).toHaveLength(7);
+	await choose(/^Read only/);
+	await expect(limits(page)).toHaveAccessibleName(/^Limits: Read only/);
+	await expect.poll(async () => (await asked(page)).length).toBe(7);
+	await expect(limits(page)).toHaveAccessibleName(/^Limits: Read only/);
+	await expect(composer(page)).not.toContainText("does not know");
 });

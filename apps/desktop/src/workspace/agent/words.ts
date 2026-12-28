@@ -82,11 +82,16 @@ export const limitsOf = (id: LimitsId) =>
 	LIMITS.find((one) => one.id === id) as (typeof LIMITS)[number];
 export const strictness = (id: LimitsId) =>
 	LIMITS.findIndex((one) => one.id === id);
+export const OWN_SETTINGS =
+	"Your own Codex settings can let the agent do more without asking.";
 /** What holds for all of them with Codex, under the list: two facts, and each has its own line. */
 export const FOR_ALL = [
 	"Commands can read files outside the project.",
-	"Your own Codex settings can let the agent do more without asking.",
+	OWN_SETTINGS,
 ];
+/** The first of them before the first message, with where that goes: it is the other half of it. */
+export const readsElsewhere = (to: string) =>
+	`It can also read files outside this project without asking, and what it reads goes to ${to} too.`;
 /** What new sessions of this project start with. */
 export const START: LimitsId = "project";
 export const nameOf = (chip: Chip) =>
@@ -145,6 +150,7 @@ export const ENDED = {
 } as const;
 export const RUNTIME_STOPPED = "The runtime stopped";
 export const SERVICE_STOPPED = "Studio's service stopped";
+export const SESSION_CLOSED = "The session was closed";
 
 /** An answer, in its record and in the row of what it let run. */
 export const ANSWERED: Record<RequestAnswer, string> = {

@@ -76,8 +76,20 @@ export type OpenOptions = {
 	says?: "report" | "links" | "steps";
 	/** The service has stopped: the line under the title row says so. */
 	notice?: "service";
-	/** A pretended service feeds the agent panel, and its runtime does this with a message while a turn runs. */
-	service?: "steer" | "queue" | "none";
+	/**
+	 * A pretended service feeds the agent panel, and its runtime does this with a message while a turn runs. "sessions": it has all
+	 * the sessions of the project, `has` of them at the start, and `offers` this to start one with.
+	 */
+	service?: "steer" | "queue" | "none" | "sessions";
+	has?: 1 | 2 | 3;
+	offers?:
+		| "api-key"
+		| "signed-out"
+		| "not-installed"
+		| "other-version"
+		| "asks-first"
+		| "slow"
+		| "unreachable";
 	/** The window has no buttons over the title row, as on Windows and Linux. */
 	buttons?: "none";
 	/** What the canvas holds: a viewer (the default) or Start, which has no viewer and so no inspector. */
@@ -107,6 +119,8 @@ export async function openShell(page: Page, options: OpenOptions) {
 		says,
 		notice,
 		service,
+		has,
+		offers,
 		buttons,
 		holds,
 	} = options;
@@ -133,6 +147,8 @@ export async function openShell(page: Page, options: OpenOptions) {
 	if (says) query.set("says", says);
 	if (notice) query.set("notice", notice);
 	if (service) query.set("service", service);
+	if (has) query.set("has", String(has));
+	if (offers) query.set("offers", offers);
 	if (buttons) query.set("buttons", buttons);
 	if (holds) query.set("canvas", holds);
 	await page.goto(`/?${query.toString().replace("shell=", "shell")}`);
@@ -178,7 +194,10 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 			).toHaveCount(hosted.includes(name) ? 1 : 0);
 	if (options.service)
 		await expect(
-			page.getByText("Ask about your data", { exact: true }),
+			// Below 868 px the canvas shows, with the strip.
+			options.width < 868
+				? page.locator("[data-slot=composer-one-row]")
+				: page.getByText("Ask about your data", { exact: true }),
 			"the service option",
 		).toBeVisible();
 	if (hosted && !hosted.includes("inspector"))
@@ -370,13 +389,13 @@ export async function actAs(page: Page, system: "mac" | "other") {
 
 /** Wait until what moves has stopped: a sheet slides in, and a box measured while it does is not where it will be. */
 export async function settle(page: Page) {
-	await page.evaluate(() =>
-		Promise.all(
-			document
-				.getAnimations()
+	// Asked in every frame: on a slow machine the end of one that had gone was once never told, and a test hung on it.
+	await page.waitForFunction(() =>
+		document.getAnimations().every(
+			(a) =>
+				a.playState !== "running" ||
 				// The dot of a turn that runs never stops.
-				.filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
-				.map((a) => a.finished.catch(() => null)),
+				a.effect?.getComputedTiming().endTime === Infinity,
 		),
 	);
 }

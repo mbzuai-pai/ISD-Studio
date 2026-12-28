@@ -330,11 +330,13 @@ export function CommandAgain({
 
 /** The command, the path or the change that a request asks for. */
 export function CommandText({
+	id,
 	name,
 	ref,
 	beside,
 	children,
 }: {
+	id?: string;
 	name: string;
 	ref: Ref<CommandHandle>;
 	beside?: ReactNode;
@@ -447,6 +449,7 @@ export function CommandText({
 			box={box}
 			data-slot="request-command"
 			data-part={name}
+			id={id}
 			beside={beside}
 			className={cn(
 				"low:[--above:6px] low:[--under:6px] mx-4 shrink",

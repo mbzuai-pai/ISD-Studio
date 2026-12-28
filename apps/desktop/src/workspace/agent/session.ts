@@ -133,6 +133,8 @@ export type Turn = {
 	words: Words;
 	parts: Part[];
 	state: "running" | "waiting" | "done" | "stopped" | "failed" | "interrupted";
+	/** There is no turn yet: the session has first to begin, or to be opened again. "Starting Codex…" */
+	starts?: string;
 	/** What it does now, while it runs; and the command, if it is one that runs. */
 	action?: string;
 	now?: Row;
@@ -162,6 +164,32 @@ export type Turn = {
 /** The limits and the model of a turn. */
 export type Choice = { limits: LimitsId; model: string };
 
+/** A provider's own page. */
+export type Page = { label: string; href: string };
+/** The terms that hold for a sign-in, and whether what is sent may be used for training. */
+export type Terms = {
+	method: string;
+	under: readonly Page[];
+	training: string;
+	/** Where the provider says that. */
+	source: Page;
+};
+/** What keeps a session from beginning, with the one step that helps, which the person takes somewhere else. */
+export type Missing = {
+	title: string;
+	says: string;
+	/** What the person gives in a terminal, word for word. Studio installs nothing and signs nobody in. */
+	command?: string;
+	/** Where the makers of the runtime, and of what it needs, say how it is installed. */
+	pages?: readonly Page[];
+	/** When and where Studio looked last. */
+	looked?: string;
+	/** What Send waits for. */
+	waits: string;
+	looking: boolean;
+	lookAgain: () => void;
+};
+
 /** What the panel needs of a session. It keeps nothing of it itself. */
 export interface AgentSession {
 	/** What it is called, here and wherever it is named. */
@@ -173,7 +201,15 @@ export interface AgentSession {
 		to: string;
 		/** Where the words go and by whose sign-in, before the first message. */
 		where: string;
-		models: readonly string[];
+		models: readonly { id: string; label: string }[];
+		/** What it runs with where nothing else is chosen or known. */
+		model?: string;
+		/** The runtime with its sign-in in short, over its models: "Codex · ChatGPT". */
+		head?: string;
+		/** Why its models are not listed. */
+		noModels?: string;
+		/** One for each case, where Studio cannot tell which it is. */
+		terms?: readonly Terms[];
 	};
 	/** The project's folder. */
 	folder: string;
@@ -205,11 +241,16 @@ export interface AgentSession {
 	/** Where such a reason goes if the turn cannot take it: to the message field, or else to the record of the request. */
 	reasonComesBack: boolean;
 
+	/** The runtime does not have the conversation any more, or the project not the session: it can only be read. */
+	isRead?: boolean;
+	/** Studio has not read yet what the session runs with: nothing here says it, and no message goes there. */
+	reads?: boolean;
 	/** What the running turn has, or the next one while none runs. */
 	limits: LimitsId;
 	noLimits: boolean;
 	/** Those that it cannot be given, each with the reason. */
 	cannot: Partial<Record<LimitsId, string>>;
+	/** Its ID among the models. */
 	model: string;
 	/** What is chosen for the next turn, where that is something else. */
 	chosen: Partial<Choice>;
@@ -241,6 +282,11 @@ export interface AgentSession {
 	say: (text: string) => void;
 	/** Nothing was said yet. */
 	first: boolean;
+	/** What was said is still being read. */
+	opening?: boolean;
+	/** It could not be read. */
+	unread?: boolean;
+	missing?: Missing;
 
 	/** Nothing can go with a message, no view and no selection either: the panel offers none and speaks of none. Left out, it can. */
 	attaches?: false;

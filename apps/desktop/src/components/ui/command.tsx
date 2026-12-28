@@ -179,7 +179,7 @@ export function CommandShortcut({
 		<span
 			data-slot="command-shortcut"
 			className={cn(
-				"ml-auto flex items-center gap-1 text-xs text-quiet",
+				"ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-quiet",
 				className,
 			)}
 			{...props}

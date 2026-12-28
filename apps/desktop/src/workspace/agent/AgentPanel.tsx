@@ -28,6 +28,7 @@ import {
 	type MenuEntry,
 	MessageField,
 	MessageFromRecord,
+	MissingNotice,
 	PersonMessage,
 	Prose,
 	RefChip,
@@ -38,6 +39,8 @@ import {
 	WithdrawnMessage,
 	withinLimits,
 } from "@/design-system/components";
+import { agentName } from "@/design-system/components/actors";
+import { useDelayedFlag } from "@/design-system/components/useDelayedFlag";
 import { markdown } from "@/design-system/markdown";
 import { asHtml, copyWords } from "@/design-system/markdownCopy";
 import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
@@ -62,6 +65,8 @@ import {
 	limitsOf,
 	NOT_ARRIVED,
 	nameOf,
+	OWN_SETTINGS,
+	readsElsewhere,
 	START,
 } from "./words";
 
@@ -111,6 +116,7 @@ function Live({
 	return (
 		<LiveLine
 			state={turn.state === "waiting" ? "waiting" : "running"}
+			starts={turn.starts}
 			action={turn.action}
 			doing={turn.now?.doing}
 			agentSigns={turn.now?.agentSigns}
@@ -153,6 +159,8 @@ const leadsTo = (id: string, label: string, onSelect?: () => void) =>
 	onSelect ? [{ id, label, onSelect }] : [];
 
 const FROM_NEXT = "From the next turn";
+/** In the place of what a session has, for as long as it takes to read that. */
+const READING = "Reading…";
 /** The limits of the session, and what stands with them. The tick stands at what is in force now. */
 const limitsMenu = (session: AgentSession): MenuEntry[] => [
 	...LIMITS.map(
@@ -167,7 +175,7 @@ const limitsMenu = (session: AgentSession): MenuEntry[] => [
 					: id === START
 						? "New sessions start here"
 						: undefined,
-			checked: session.limits === id,
+			checked: !session.reads && session.limits === id,
 			// What it has, it has: only what it does not have is out of reach.
 			unavailable: session.limits === id ? undefined : session.cannot[id],
 			onSelect: () => session.choose({ limits: id }),
@@ -199,7 +207,9 @@ const limitsMenu = (session: AgentSession): MenuEntry[] => [
 	{
 		type: "note",
 		id: "network",
-		label: inForceIn(session).network,
+		label: session.reads
+			? "Studio is reading what this session has."
+			: inForceIn(session).network,
 	},
 ];
 
@@ -245,7 +255,7 @@ function useGoOn(
 	const gave = useRef<Element | null>(null);
 	/** Whether the last thing the person did here was with a key. `:focus-visible` does not tell: what was pressed has gone. */
 	const byKey = useRef(false);
-	/** When an Enter on something else put focus in the message box, until the person does something there. */
+	/** When Enter or Space on something else put focus in the message box, until the person does something there. */
 	const gaveField = useRef<number>(undefined);
 	/** The request whose card the person left by answering it: where the answer did not arrive, it is there again. */
 	const left = useRef<string>(undefined);
@@ -261,10 +271,11 @@ function useGoOn(
 			gave.current = null;
 			byKey.current = false;
 		};
-		/** The last thing that the person did anywhere was an Enter: whatever it was on can lead to the message box. */
+		/** The last thing that the person did anywhere was to press something with a key: whatever it was can lead to the message box. */
 		let entered = false;
 		const presses = (event: Event) => {
-			entered = event instanceof KeyboardEvent && event.key === "Enter";
+			entered =
+				event instanceof KeyboardEvent && ["Enter", " "].includes(event.key);
 		};
 		// Not every engine gives focus to a button that is pressed with the pointer.
 		const went = ({ target, type }: Event) => {
@@ -432,10 +443,17 @@ const toAnswer = ({ requests, at, last, onItsWay }: AgentSession) => {
 		isStoppedBy(last)
 	);
 };
-const placeholderOf = (session: AgentSession) =>
+/** `alone`: the panel with the session's name is out of sight. Whose box it is says the box where there are several. */
+const placeholderOf = (session: AgentSession, alone = false) =>
 	toAnswer(session)
 		? "Write your answer to the question…"
-		: session.placeholder;
+		: alone && !session.busy && session.name !== agentName(ONLY)
+			? `Ask ${session.name} about your data…`
+			: session.placeholder;
+const ONLY = { number: 1, started: 1 };
+/** What was asked last, in one line. */
+const askedLast = ({ onItsWay, last }: AgentSession) =>
+	(onItsWay ?? last?.words)?.text.trim().split("\n")[0].slice(0, 200);
 
 /** The short line of the menu, where nothing before it says who: "It changes nothing and asks nothing: …". */
 const asSentences = (line: string) =>
@@ -474,15 +492,47 @@ async function copySummary(turn: Turn) {
 	}
 }
 
-function Notice({ session }: { session: AgentSession }) {
-	const { limits, noLimits, runtime } = session;
+/** What is missing. When it is there the notice goes, and whoever was on it goes on in the message box. */
+function Missing({
+	missing: { waits: _, lookAgain, ...rest },
+	goesOnTo,
+}: {
+	missing: NonNullable<AgentSession["missing"]>;
+	goesOnTo: React.RefObject<HTMLElement | null>;
+}) {
+	const all = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const notice = all.current;
+		return () => {
+			if (notice?.contains(document.activeElement)) goesOnTo.current?.focus();
+		};
+	}, [goesOnTo]);
+	return (
+		<div ref={all}>
+			<MissingNotice {...rest} onLookAgain={lookAgain} />
+		</div>
+	);
+}
+
+function Notice({
+	session,
+	goesOnTo,
+}: {
+	session: AgentSession;
+	goesOnTo: React.RefObject<HTMLElement | null>;
+}) {
+	const { limits, noLimits, runtime, missing } = session;
 	const { line, says } = limitsOf(limits);
 	const { says: network } = limitsInForce(limits);
+	if (missing) return <Missing missing={missing} goesOnTo={goesOnTo} />;
 	return (
 		<FirstMessageNotice
 			where={runtime.where}
-			may={noLimits ? line : asSentences(line)}
-			all={[[says, network].filter(Boolean).join(" ")]}
+			terms={runtime.terms}
+			may={
+				noLimits ? line : `${asSentences(line)} ${readsElsewhere(runtime.to)}`
+			}
+			all={[[says, network].filter(Boolean).join(" "), OWN_SETTINGS]}
 			startsOpen={noLimits}
 		/>
 	);
@@ -518,6 +568,39 @@ function useStopKey({ busy, stopping, stop }: AgentSession) {
 	}, []);
 }
 
+/** What was said is being read: that is said only where it takes a while. */
+function Opening() {
+	const late = useDelayedFlag(true, 400);
+	return (
+		<div className="flex flex-1 items-center justify-center text-base text-quiet">
+			<p role="status">{late && "Reading what was said…"}</p>
+		</div>
+	);
+}
+
+/** Nobody is to take a session that cannot be read for an empty one. Why it could not be read stands at the message box. */
+function Unread() {
+	return (
+		<div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center">
+			<h3 className="text-lg font-semibold">Not read yet</h3>
+			<p className="max-w-[34ch] text-balance text-base text-quiet">
+				What was said in this session is kept. It comes here once Studio can
+				read it.
+			</p>
+		</div>
+	);
+}
+
+/** The limits of a turn, where the one before it had others. */
+const changedLimits = (before: Turn | undefined, { limits }: Turn) =>
+	limits && before?.limits && limits !== before.limits
+		? limitsOf(limits).label
+		: undefined;
+
+/** The label of a model, or its ID where the runtime has not listed it. */
+const modelOf = ({ runtime }: Pick<AgentSession, "runtime">, id: string) =>
+	runtime.models.find((model) => model.id === id)?.label ?? id;
+
 /** The agent panel under its header. */
 export function AgentPanel({ session }: { session: AgentSession }) {
 	const { shown } = useShell();
@@ -550,15 +633,24 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 	const modelMenu = useMemo(
 		(): MenuEntry[] => [
 			...session.runtime.models.map(
-				(name): MenuEntry => ({
+				({ id, label }): MenuEntry => ({
 					type: "radio",
-					id: name,
-					label: name,
-					mark: session.chosen.model === name ? FROM_NEXT : undefined,
-					checked: session.model === name,
-					onSelect: () => session.choose({ model: name }),
+					id,
+					label,
+					mark: session.chosen.model === id ? FROM_NEXT : undefined,
+					checked: session.model === id,
+					onSelect: () => session.choose({ model: id }),
 				}),
 			),
+			...(session.runtime.noModels
+				? ([
+						{
+							type: "note",
+							id: "no-models",
+							label: `Studio could not read which models there are. ${session.runtime.noModels}`,
+						},
+					] as const)
+				: []),
 			...(session.busy
 				? ([
 						{
@@ -571,6 +663,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 		],
 		[
 			session.runtime.models,
+			session.runtime.noModels,
 			session.model,
 			session.chosen.model,
 			session.choose,
@@ -714,7 +807,11 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 						/>
 					)
 				}
-				notice={session.first && <Notice session={session} />}
+				notice={
+					(session.first || session.missing) && (
+						<Notice session={session} goesOnTo={field} />
+					)
+				}
 				composer={
 					<Composer
 						label={`Write to ${session.name}`}
@@ -756,43 +853,48 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 									)),
 						]}
 						attached={attachedTo(session)}
+						over={session.isRead || session.unread}
 						lines={sending.lines}
 						preset={{
-							label: now.label,
-							beyond: inForce.beyond,
+							label: session.reads ? READING : now.label,
+							beyond: session.reads ? undefined : inForce.beyond,
 							noLimits: session.noLimits,
 							entries: limitsMenu(session),
-							permissions: {
-								limits: {
-									label: now.label,
-									says: [now.says, inForce.says ?? []].flat(),
-									next:
-										session.chosen.limits &&
-										limitsOf(session.chosen.limits).label,
-								},
-								untilTurnEnds: grantedNow(session),
-								untilClosed: openedIn(session.turns, session),
-								approved: session.approvals.map((one) => ({
-									...one,
-									...approvedAs(one, session),
-									onRevoke: () => session.revoke(one.id),
-								})),
-								workspace: attaches
-									? [
-											{
-												id: "view",
-												label: "Agent sees your view",
-												note: viewNote,
-												on: session.view,
-												onChange: session.setView,
-											},
-										]
-									: [],
-							},
+							permissions: session.reads
+								? undefined
+								: {
+										limits: {
+											label: now.label,
+											says: [now.says, inForce.says ?? []].flat(),
+											next:
+												session.chosen.limits &&
+												limitsOf(session.chosen.limits).label,
+										},
+										untilTurnEnds: grantedNow(session),
+										untilClosed: openedIn(session.turns, session),
+										approved: session.approvals.map((one) => ({
+											...one,
+											...approvedAs(one, session),
+											onRevoke: () => session.revoke(one.id),
+										})),
+										workspace: attaches
+											? [
+													{
+														id: "view",
+														label: "Agent sees your view",
+														note: viewNote,
+														on: session.view,
+														onChange: session.setView,
+													},
+												]
+											: [],
+									},
 						}}
 						model={{
-							label: session.model,
-							runtime: session.runtime.name,
+							label: session.reads
+								? READING
+								: modelOf(session, session.model) || session.runtime.name,
+							runtime: session.runtime.head ?? session.runtime.name,
 							entries: modelMenu,
 						}}
 						onStop={session.busy ? session.stop : undefined}
@@ -811,7 +913,11 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 					</Composer>
 				}
 			>
-				{turns.length === 0 ? (
+				{session.opening ? (
+					<Opening />
+				) : session.unread ? (
+					<Unread />
+				) : turns.length === 0 ? (
 					<EmptyConversation
 						onExample={
 							opens.example === undefined
@@ -823,8 +929,16 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 						}
 					/>
 				) : (
-					turns.map((turn) => (
+					turns.map((turn, i) => (
 						<div key={turn.n} data-turn={turn.n}>
+							{changedLimits(turns[i - 1], turn) && (
+								<p
+									data-slot="turn-limits"
+									className="mb-2 text-center text-sm text-quiet"
+								>
+									From here on: {changedLimits(turns[i - 1], turn)}
+								</p>
+							)}
 							<PersonMessage time={turn.at}>
 								<Sent words={turn.words} peekOf={session.peekOf} />
 							</PersonMessage>
@@ -933,7 +1047,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 /** The same message at the canvas's foot, where one main region shows at a time. */
 export function AgentStrip({ session }: { session: AgentSession }) {
 	const { shown, setMain, openAgentAt } = useShell();
-	const { last, requests, busy } = session;
+	const { last, requests, busy, onItsWay } = session;
 	/** The turn that ran here: how it ended is said here too, until the next one or until the person is in the agent's half. */
 	const [ran, setRan] = useState<number>();
 	const here = shown.main === "canvas";
@@ -947,25 +1061,46 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 			: undefined;
 	useStopKey(session);
 	const sending = useSend(session);
+	const field = useRef<HTMLTextAreaElement>(null);
+	// What has to be read before the first message comes with the person who goes to write one, and stays: until then the canvas has
+	// its room, and from then on nothing on it moves under the pointer.
+	const [writes, setWrites] = useState(false);
+	useEffect(() => {
+		if (!here) setWrites(false);
+	}, [here]);
 	return (
 		<div>
 			<ComposerStrip
+				onFocus={() => setWrites(true)}
 				label={`Write to ${session.name}`}
-				attached={attachedTo(session)}
+				attached={session.attaches === false ? undefined : attachedTo(session)}
 				lines={sending.lines}
 				added={session.added}
 				onAttached={() => setMain("agent")}
-				notice={session.first && <Notice session={session} />}
+				notice={
+					(session.first || session.missing) &&
+					(writes || session.draft.trim()) && (
+						<Notice session={session} goesOnTo={field} />
+					)
+				}
 				live={
-					last &&
-					session.busy && (
+					last && session.busy ? (
 						<Live
 							turn={last}
 							shutsDownAfter={session.shutsDownAfter}
 							untold={session.untold}
 							inTurn={false}
 						/>
+					) : (
+						onItsWay && <p className="text-quiet">Sending…</p>
 					)
+				}
+				asked={askedLast(session)}
+				onShowTurn={
+					// Of one that stops the line has more to say, and there is nothing yet to go to.
+					session.stopping
+						? undefined
+						: () => openAgentAt(busy ? "live" : ended ? "answer" : "composer")
 				}
 				onStop={session.busy ? session.stop : undefined}
 				stopping={session.stopping}
@@ -982,10 +1117,11 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 				meaning={session.meaning}
 			>
 				<MessageField
+					ref={field}
 					value={session.draft}
 					onChange={session.setDraft}
 					label={`Message to ${session.name}`}
-					placeholder={placeholderOf(session)}
+					placeholder={placeholderOf(session, true)}
 				/>
 			</ComposerStrip>
 		</div>

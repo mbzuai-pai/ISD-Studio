@@ -139,13 +139,20 @@ export function SidebarSection({
 export type SidebarItem = {
 	id: string;
 	name: string;
+	/** More of it, for the tip of a name that is cut: "Agent 2 · Is this stem conserved?" */
+	whole?: string;
 	icon: LucideIcon;
 	/** One quiet value at the row's end: "412 records", "72 nt", "1 d". It gives way to the name. */
 	value?: string;
+	/** The value says what became of it, so the name gives way to it: "removed". */
+	stays?: boolean;
 	/** What a short value stands for, for the row's description: "Last used on 24 December 2026". */
 	description?: string;
-	/** A session that waits for the person, or whose agent is at work: told in words or by the running mark, and by the name. */
-	state?: "needs you" | "working";
+	/**
+	 * A session that waits for the person, whose agent is at work, or that came to an end while they were in another one: told in
+	 * words or by the running mark, and by the name.
+	 */
+	state?: "needs you" | "working" | "new answer" | "failed" | "interrupted";
 	/** The canvas has it in front, and the row says "in view"; or it is the session that the agent panel shows. */
 	current?: "in view" | "in the panel";
 	/** A folder: whether it is open. Pressing it opens and closes it. */
@@ -244,7 +251,7 @@ function SidebarRow({
 	const value = current === "in view" ? current : item.value;
 	const button = (
 		// The name is whole here where the row cuts it.
-		<Tooltip content={name} side="right" when={isCut}>
+		<Tooltip content={item.whole ?? name} side="right" when={isCut}>
 			<button
 				type="button"
 				data-sidebar-row
@@ -278,7 +285,12 @@ function SidebarRow({
 					)}
 				/>
 				{/* One line: a value that does not fit beside the name goes to a second one, which is not seen. */}
-				<span className="flex h-5 min-w-0 flex-1 flex-wrap justify-between gap-x-2.5 overflow-hidden">
+				<span
+					className={cn(
+						"flex h-5 min-w-0 flex-1 justify-between gap-x-2.5 overflow-hidden",
+						!item.stays && "flex-wrap",
+					)}
+				>
 					<span data-name className="min-w-0 max-w-full truncate">
 						{name}
 					</span>
@@ -298,15 +310,21 @@ function SidebarRow({
 				{state && (
 					<span
 						data-slot="row-state"
-						className="flex shrink-0 items-center gap-1.5 text-sm font-normal text-agent"
+						className={cn(
+							"flex shrink-0 items-center gap-1.5 text-sm font-normal",
+							state === "needs you" ? "text-agent" : "text-chalk",
+						)}
 					>
 						<span
 							className={cn(
-								"size-1.75 rounded-full bg-agent forced-colors:bg-[Highlight]",
+								"size-1.75 rounded-full forced-colors:bg-[Highlight]",
+								state === "failed" || state === "interrupted"
+									? "bg-warning"
+									: "bg-agent",
 								state === "working" && "motion-safe:animate-pulse-dot",
 							)}
 						/>
-						{state === "needs you" && "Needs you"}
+						{state !== "working" && state[0].toUpperCase() + state.slice(1)}
 					</span>
 				)}
 				{description && (
