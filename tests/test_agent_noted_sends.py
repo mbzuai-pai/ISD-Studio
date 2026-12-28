@@ -250,7 +250,7 @@ async def test_a_log_that_cannot_be_written_keeps_no_message_from_going(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, disk: str
 ) -> None:
     lab, fake, service, run_id, stream = await started(tmp_path)
-    await settle()
+    await service.core._sessions["agent-1"].log.flush()  # the start is on the disk
     release = threading.Event()
     real = SessionLog.append
 
