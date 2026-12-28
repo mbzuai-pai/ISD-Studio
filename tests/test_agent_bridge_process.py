@@ -43,6 +43,7 @@ from isd_agent_bridge.process import (
     CommandGroup,
     InputClosed,
     LineTooLong,
+    Outgoing,
     ProcessError,
     RuntimeProcess,
     UnsupportedExecutable,
@@ -328,6 +329,31 @@ async def test_a_runtime_that_exits_when_asked_ends_its_command_and_is_not_kille
     await wait_until(
         lambda: not process_is_alive(fake.command), what="the command's end"
     )
+
+
+@scenario
+async def test_a_line_says_that_the_runtime_can_have_it_before_it_can(
+    tmp_path: Path,
+) -> None:
+    """Not while its write waits, and not where it failed."""
+    reads_later = "import sys, time; time.sleep(2); sys.stdin.buffer.read()"
+    process = await RuntimeProcess.start(
+        [sys.executable, "-c", reads_later], cwd=tmp_path, env=runtime_environment()
+    )
+    try:
+        long, after = Outgoing(b"x" * 400_000 + b"\n"), Outgoing(b"after\n")
+        writing = asyncio.gather(process.send(long), process.send(after))
+        await asyncio.sleep(0.2)  # the pipe is full: neither line is whole
+        assert not long.handed and not after.handed and not writing.done()
+        await writing
+        assert long.handed and after.handed
+        process.close_input()
+        late = Outgoing(b"late\n")
+        with pytest.raises(InputClosed):
+            await process.send(late)
+        assert not late.handed
+    finally:
+        await process.stop()
 
 
 @scenario

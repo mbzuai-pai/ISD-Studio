@@ -160,6 +160,19 @@ class LineStream:
 _names = itertools.count(1)
 
 
+class Outgoing(bytes):
+    """A line for the runtime's input, ending in a newline, that says whether the runtime
+    can have it.
+
+    ``handed`` is set by the thread that writes, before it writes the newline that makes
+    the line whole: whatever the runtime does about the line comes after that, so whoever
+    hears of it finds ``handed`` set, also before ``send`` has returned. It is not set
+    for a line that waits, or whose write waits or fails before its newline.
+    """
+
+    handed: bool = False
+
+
 class RuntimeProcess:
     """A runtime that the bridge started. Use :meth:`start`."""
 
@@ -604,10 +617,18 @@ class RuntimeProcess:
                 try:
                     if self._input_broken:
                         raise BrokenPipeError
-                    stream.write(data)
+                    if isinstance(data, Outgoing):
+                        stream.write(data[:-1])
+                        stream.flush()
+                        data.handed = True  # before the runtime can have the line
+                        stream.write(data[-1:])
+                    else:
+                        stream.write(data)
                     stream.flush()
                 except Exception as error:  # noqa: BLE001 - a write can raise more than OSError
                     self._input_broken = True
+                    if isinstance(data, Outgoing):
+                        data.handed = False  # its newline did not go
                     self._post(
                         _fail, done, InputClosed(f"the runtime's input broke: {error}")
                     )
