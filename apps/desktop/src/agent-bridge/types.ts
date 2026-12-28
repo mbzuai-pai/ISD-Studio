@@ -407,6 +407,7 @@ export type NoticeData = {
 	commands?: number[] | null;
 	count?: number | null;
 	earlier_turn?: boolean | null;
+	from_approval?: string | null;
 	helpers?: number[] | null;
 	layers?: unknown[] | null;
 	left_out?: number | null;

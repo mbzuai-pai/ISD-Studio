@@ -9,6 +9,7 @@ import { type Followed, follow, NOTHING } from "../src/workspace/agent/follow";
 import type { Part, Turn } from "../src/workspace/agent/session";
 import { took, turnsOf, waitingOf } from "../src/workspace/agent/shown";
 import { summaryOf } from "../src/workspace/agent/summary";
+import { becauseOf } from "../src/workspace/agent/words";
 
 const PLACE = { folder: "/project", approvals: [] as SessionApproval[] };
 const all = (events: readonly BridgeEvent[]) => events.reduce(follow, NOTHING);
@@ -201,7 +202,7 @@ test("a request has what its card needs, looked up where the runtime left it out
 		command: "notes.md",
 		about: {
 			kind: "files",
-			changes: [{ kind: "add", difference: "+# Notes\n" }],
+			changes: [{ kind: "add", difference: "# Notes\n" }],
 		},
 	});
 	const [host] = waitingOf(asking("network-request"), PLACE);
@@ -707,7 +708,13 @@ test("nothing that a request says is lost on the way to its card", () => {
 		of("file-change", {
 			grant_root: "/data",
 			changes: [
-				{ path: "a", kind: "add", diff: "# A\n- one\n" },
+				{ path: "a", kind: "add", diff: "+# A\n+- one\n+\n++ two\n" },
+				{ path: "d", kind: "delete", diff: "-# A\n-+ one" },
+				// Without the bridge's marks, these are the file's own.
+				{ path: "e", kind: "add", diff: "+ one\ntwo\n" },
+				{ path: "f", kind: "add", diff: "" },
+				{ path: "g", kind: "add", diff: "+ one\ntwo" },
+				{ path: "h", kind: "update", diff: "+ one\n+ two\n" },
 				{ path: null, kind: "delete" },
 				{ path: "", kind: "delete" },
 				{
@@ -722,7 +729,12 @@ test("nothing that a request says is lost on the way to its card", () => {
 		kind: "files",
 		folder: "/data",
 		changes: [
-			{ path: "a", kind: "add", difference: "# A\n- one\n" },
+			{ path: "a", kind: "add", difference: "# A\n- one\n\n+ two\n" },
+			{ path: "d", kind: "delete", difference: "# A\n+ one" },
+			{ path: "e", kind: "add", difference: "+ one\ntwo\n" },
+			{ path: "f", kind: "add", difference: "" },
+			{ path: "g", kind: "add", difference: "+ one\ntwo" },
+			{ path: "h", kind: "update", difference: "+ one\n+ two\n" },
 			{ kind: "delete" },
 			{ kind: "delete" },
 			{ path: "b", kind: "update", to: "c", difference: "@@ -1 +1 @@\n-x\n+y" },
@@ -1131,6 +1143,18 @@ test("the runtime's words are its own, and Studio's are Studio's", () => {
 		ends("interrupted", { stopped_by: "person", forced_shutdown: true }),
 	);
 	expect(shut.forced).toBe(true);
+	expect(becauseOf(shut)).toMatch(/^The agent did not stop by itself/);
+	// One that failed and had to be shut down as well: why it failed comes first.
+	expect(
+		becauseOf(
+			shown(
+				...begin,
+				ends("failed", { error: "Overloaded", forced_shutdown: true }),
+			),
+		),
+	).toMatch(
+		/^Overloaded\. The agent did not stop by itself, so Studio shut it down\./,
+	);
 });
 
 test("a session that breaks off leaves no turn running", () => {
@@ -1155,7 +1179,7 @@ test("a session that breaks off leaves no turn running", () => {
 	]);
 	expect(summary(shown(...told)).slice(0, 2)).toEqual([
 		"No change to a file was reported",
-		"1 command whose end is not known",
+		"1 command may still be running",
 	]);
 	// The turn of a session that goes on again runs, and the one that broke off does not run again.
 	const [first, next] = turns(

@@ -251,8 +251,10 @@ async def test_what_a_stopped_service_left_open_is_closed_at_the_next_open(
         "approval.resolved",
         "turn.ended",
         "input.withdrawn",
+        "session.state",
     ], "numbered above what was given, a delta that no log holds included"
-    void, ended, withdrawn = closing_ones
+    void, ended, withdrawn, now = closing_ones
+    assert now.data == {"state": "idle"}  # the record said "awaiting-approval"
     assert void.data == {
         "approval_id": asked.data["approval_id"],
         "source": "void",
@@ -274,6 +276,20 @@ async def test_what_a_stopped_service_left_open_is_closed_at_the_next_open(
     for kind in ("approval.resolved", "turn.ended", "input.withdrawn"):
         assert kinds.count(kind) == 1, kind
     await third.core.close("agent-1")
+    # a start says none; each opening again says what the record did not
+    states = [
+        e["data"]["state"]
+        for e in recorded(lab, run_id)
+        if e["kind"] == "session.state"
+    ]
+    assert states == [
+        "running",
+        "awaiting-approval",
+        "idle",
+        "closed",
+        "idle",
+        "closed",
+    ]
     lab.projects.close()
 
 
@@ -427,8 +443,10 @@ async def test_a_conversation_the_runtime_no_longer_has_opens_to_be_read(
     second = Service(lab, fresh)
     with pytest.raises(ConversationGoneError):
         await second.resume(native, run_id)
-    info = await second.core.open_record(await second.row(), given_to(lab))
+    row = await second.row()
+    info = await second.core.open_record(row, given_to(lab))
     assert (info.state, info.resumable, info.run_id) == ("closed", False, run_id)
+    assert info.updated_at == row.updated_at  # reading it changes nothing
 
     async def read() -> list[BridgeEvent]:
         return [e async for e in second.core.events("agent-1")]
@@ -436,6 +454,7 @@ async def test_a_conversation_the_runtime_no_longer_has_opens_to_be_read(
     events = await asyncio.wait_for(read(), 5)
     assert [e for e in events if e.kind == "message.completed"]
     assert [e.data["status"] for e in of(events, "turn.ended")] == ["interrupted"]
+    assert of(events, "session.state")[-1].data["state"] == "closed"  # not "running"
     codes = [e.data["code"] for e in of(events, "notice")]
     assert codes.count("conversation-gone") == 1
     assert (await second.row()).state == "closed"

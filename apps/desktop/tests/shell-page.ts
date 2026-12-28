@@ -72,8 +72,12 @@ export type OpenOptions = {
 		| "altered-maybe-sent"
 		| "unchecked"
 		| "unchecked-maybe-sent";
+	/** At the end it says what it found at length, with every kind of Markdown. While it works it is writing that. */
+	says?: "report" | "links" | "steps";
 	/** The service has stopped: the line under the title row says so. */
 	notice?: "service";
+	/** A pretended service feeds the agent panel, and its runtime does this with a message while a turn runs. */
+	service?: "steer" | "queue" | "none";
 	/** The window has no buttons over the title row, as on Windows and Linux. */
 	buttons?: "none";
 	/** What the canvas holds: a viewer (the default) or Start, which has no viewer and so no inspector. */
@@ -100,7 +104,9 @@ export async function openShell(page: Page, options: OpenOptions) {
 		limits,
 		stop,
 		became,
+		says,
 		notice,
+		service,
 		buttons,
 		holds,
 	} = options;
@@ -124,7 +130,9 @@ export async function openShell(page: Page, options: OpenOptions) {
 	if (limits) query.set("limits", limits);
 	if (stop) query.set("stop", stop);
 	if (became) query.set("became", became);
+	if (says) query.set("says", says);
 	if (notice) query.set("notice", notice);
+	if (service) query.set("service", service);
 	if (buttons) query.set("buttons", buttons);
 	if (holds) query.set("canvas", holds);
 	await page.goto(`/?${query.toString().replace("shell=", "shell")}`);
@@ -168,6 +176,11 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 				page.locator(`[data-region="${name}"]`),
 				`the hosted option: ${name}`,
 			).toHaveCount(hosted.includes(name) ? 1 : 0);
+	if (options.service)
+		await expect(
+			page.getByText("Ask about your data", { exact: true }),
+			"the service option",
+		).toBeVisible();
 	if (hosted && !hosted.includes("inspector"))
 		await expect(
 			page.locator('[data-region="inspector"]'),
@@ -522,8 +535,16 @@ export async function gridOf(page: Page): Promise<RegionGrid[]> {
 					);
 					if (!words || el.closest("legend, .sr-only, [role=status]")) continue;
 				}
-				const r = el.getBoundingClientRect();
-				const style = getComputedStyle(el);
+				// Words that run on in a paragraph have no box but themselves, and end where the line breaks: the paragraph has one.
+				let holds: Element = el;
+				while (
+					!control &&
+					holds.parentElement &&
+					getComputedStyle(holds).display === "inline"
+				)
+					holds = holds.parentElement;
+				const r = holds.getBoundingClientRect();
+				const style = getComputedStyle(holds);
 				const middle = (r.top + r.bottom) / 2;
 				const words = inside(el);
 				// Words in no control may fill their box: its end is where they would end.

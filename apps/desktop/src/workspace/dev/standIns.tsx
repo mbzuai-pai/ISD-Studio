@@ -22,6 +22,7 @@ import {
 import { ConfirmDialog } from "@/design-system/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { AgentPanel } from "../agent/AgentPanel";
+import type { AgentSession } from "../agent/session";
 import { CanvasTitleRow, useShell, ViewerBody } from "../context";
 import { InspectorToggle } from "../InspectorToggle";
 import { type SidebarItem, SidebarList } from "../SidebarList";
@@ -88,7 +89,8 @@ export function useCanvasTabs(): CanvasTabs {
 type State = {
 	agent: AgentState;
 	tabs: CanvasTabs;
-	session: AgentStandInSession;
+	/** The panel's part of it can come from a pretended service. */
+	session: Omit<AgentStandInSession, keyof AgentSession> & AgentSession;
 };
 const StandIns = createContext<State | null>(null);
 export const StandInState = StandIns.Provider;

@@ -18,6 +18,8 @@ import {
 	signsBy,
 	WhoseSigns,
 } from "./AgentText";
+import { CopyButton, type CopyButtonProps } from "./CopyButton";
+import { Markdown } from "./Markdown";
 import { DropdownMenu, type MenuEntry } from "./Menu";
 
 const smallButton = growingButton({ size: "sm" });
@@ -223,18 +225,17 @@ export function AgentTurn({ name, turn, named, children }: AgentTurnProps) {
 	);
 }
 
-/** What the agent says. */
-export function Prose({ children }: { children: ReactNode }) {
+/** What the agent says, in its own Markdown (`prose.css`). `live`: it is still saying it. */
+export function Prose({
+	live,
+	children,
+}: {
+	live?: boolean;
+	children: string;
+}) {
 	return (
-		<div
-			data-slot="prose"
-			className={cn(
-				"break-words text-base/[1.62] [&_p]:my-2",
-				"[&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5",
-				"[&_code]:rounded-xs [&_code]:bg-fill [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em]",
-			)}
-		>
-			{children}
+		<div data-slot="prose">
+			<Markdown live={live}>{children}</Markdown>
 		</div>
 	);
 }
@@ -458,6 +459,8 @@ export type LiveLineProps = {
 	note?: string;
 	/** A request of this turn still waits while the agent works on. */
 	requestWaiting?: boolean;
+	/** Nothing is told of it at the moment: this is the last that was known, and nothing here goes on. */
+	untold?: boolean;
 	/** Its place in a turn, where the title row's "Working" leads. In the composer's strip it is a plain line. */
 	inTurn?: boolean;
 };
@@ -472,22 +475,28 @@ export function LiveLine({
 	time,
 	note,
 	requestWaiting,
+	untold = false,
 	inTurn = true,
 }: LiveLineProps) {
 	const words = {
 		running: action ? (
 			<>
+				{untold && "Last known: "}
 				{doing}{" "}
 				<WhoseSigns value={signsBy([{ shown: action, own: agentSigns }])}>
 					<AgentLine>{action}</AgentLine>
 				</WhoseSigns>
 			</>
 		) : (
-			"Running"
+			`${untold ? "Last known: " : ""}Running`
 		),
 		// The time by itself could be what is left.
 		waiting: `Waiting for your decision${time ? `, ${time} so far` : ""}`,
-		stopping: time ? `Stopping… ${time}` : "Stopping…",
+		stopping: untold
+			? "Stop asked for. Studio is not told whether it has stopped."
+			: time
+				? `Stopping… ${time}`
+				: "Stopping…",
 	}[state];
 	const slow = state === "stopping" && time ? note : undefined;
 	return (
@@ -506,7 +515,7 @@ export function LiveLine({
 				aria-hidden
 				className={cn(
 					"size-2 shrink-0 rounded-full bg-current forced-colors:bg-[CanvasText]",
-					state === "running" && "motion-safe:animate-pulse",
+					state === "running" && !untold && "motion-safe:animate-pulse",
 					slow && inTurn && "mt-1.5",
 				)}
 			/>
@@ -613,6 +622,8 @@ export type TurnSummaryProps = {
 	onUndo?: () => void;
 	onRedo?: () => void;
 	menu?: MenuEntry[];
+	/** What the agent said in it, to take along. */
+	answer?: Omit<CopyButtonProps, "label">;
 	/** The newest turn's: where focus goes when the turn ends. */
 	last?: boolean;
 };
@@ -627,6 +638,7 @@ export function TurnSummary({
 	onUndo,
 	onRedo,
 	menu,
+	answer,
 	last = false,
 }: TurnSummaryProps) {
 	return (
@@ -678,6 +690,7 @@ export function TurnSummary({
 						Redo
 					</button>
 				)}
+				{answer && <CopyButton label="Copy the answer" {...answer} />}
 				{menu && (
 					<DropdownMenu entries={menu} label="Turn">
 						<Tooltip content="Turn menu">
