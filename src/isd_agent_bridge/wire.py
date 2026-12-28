@@ -66,6 +66,7 @@ AgentErrorCode = Literal[
     "approval_refused",
     "not_held",
     "settings_changed",
+    "model_not_listed",
     "refused",
 ]
 

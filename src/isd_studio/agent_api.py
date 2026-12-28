@@ -31,6 +31,7 @@ from isd_agent_bridge.errors import (
     DeliveryUnknownError,
     MessageIdReusedError,
     MessageNotHeldError,
+    ModelNotListedError,
     RequestIdReusedError,
     SessionClosedError,
     SettingsChangedError,
@@ -88,6 +89,7 @@ _ANSWERS: Final[dict[type[AdapterError], tuple[int, AgentErrorCode]]] = {
     ApprovalRefusedError: (409, "approval_refused"),
     MessageNotHeldError: (409, "not_held"),
     SettingsChangedError: (409, "settings_changed"),
+    ModelNotListedError: (409, "model_not_listed"),
 }
 
 

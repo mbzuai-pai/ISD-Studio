@@ -71,6 +71,7 @@ from isd_agent_bridge.errors import (
     DeliveryUnknownError,
     MessageIdReusedError,
     MessageNotHeldError,
+    ModelNotListedError,
     SessionClosedError,
     SettingsChangedError,
     UnknownSessionError,
@@ -1434,6 +1435,9 @@ def _as_applied(s: _Session, spec: SessionSpec, version: str | None) -> ListedSe
     )
 
 
+_NOT_LISTED: Final = (
+    "The runtime does not list the model {model}. Choose one that it lists."
+)
 _MODEL_GONE: Final = (
     "The runtime does not list the model {model}, so this session goes on with the "
     "runtime's own."
@@ -1764,6 +1768,24 @@ class Core:
             return _settings_of({"model": row.model}).get("model"), None, True
         values = {**s.runs, **(s.change[0] if s.change else {})}
         return values.get("model"), values.get("reasoning_effort"), s.model_unchecked
+
+    async def check_model(self, provider: str, model: str | None) -> None:
+        """Refuse a model that the runtime's list lacks, for a start and for a change
+        of settings. Where the list cannot be had, or is empty, any name is taken, as
+        the runtime takes it. With no model named nothing is asked."""
+        if model is None:
+            return
+        try:
+            models = await self._offers.models(provider)
+        except Exception as error:  # noqa: BLE001 - not known is not gone
+            _log.warning("the models could not be had: %s", type(error).__name__)
+            return
+        if models and all(listed.id != model for listed in models):
+            # cleaned again after ``shown``, which takes out what is not seen
+            clean = Redactor(self._own_secrets, shapes=True).text
+            raise ModelNotListedError(
+                _NOT_LISTED.format(model=clean(shown(clean(model))))
+            )
 
     async def _offered(
         self, provider: str, spec: SessionSpec, listed_only: bool

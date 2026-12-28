@@ -227,6 +227,10 @@ class AgentLauncher:
         if live is None or self._core.ended(session_id):
             raise SessionClosedError(f"the session {session_id!r} is not running")
         async with live.changing:
+            # before anything is changed: a refusal leaves what holds as it was
+            await self._core.check_model(
+                self._core.info(session_id).provider, ask.model
+            )
             network = ask.network or live.network
             before = policy = None
             if ask.preset is not None:
@@ -434,6 +438,7 @@ class AgentLauncher:
 
     async def _start(self, project: ResourceRef, ask: StartSession) -> SessionInfo:
         uuid = _uuid(project)
+        await self._core.check_model(ask.provider, ask.model)  # before anything is made
         session_id = new_session_id()
         self._started[ask.request_id] = session_id
         async with _Undo() as undo:

@@ -27,6 +27,7 @@ from test_agent_event_log import Lab
 from isd_agent_bridge import (
     AdapterError,
     BridgeEvent,
+    ModelNotListedError,
     ReferenceAttachment,
     SessionInfo,
     UserTurn,
@@ -390,10 +391,10 @@ async def test_a_session_whose_process_failed_shows_what_its_next_turn_runs_with
     service.fake.play({"say": "one"})
     await service.say(session_id, "go")
     await stream.kind("turn.ended")
+    pid = server_pids(service.fake)[-1]  # the session's: a list is asked of another
     await service.launcher.configure(
-        session_id, ConfigureSession(preset="read-only", model="gpt-5-mini")
+        session_id, ConfigureSession(preset="read-only", model="fake-small")
     )
-    pid = server_pids(service.fake)[-1]
     os.kill(pid, signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
     await wait_until(
         lambda: service.core.info(session_id).state == "failed", what="failed"
@@ -402,7 +403,7 @@ async def test_a_session_whose_process_failed_shows_what_its_next_turn_runs_with
     seen = await service.launcher.settings(session_id)
     assert seen.next is not None
     then = seen.next.model_dump(exclude_none=True)
-    assert then == {"preset": "read-only", "model": "gpt-5-mini"}
+    assert then == {"preset": "read-only", "model": "fake-small"}
     service.fake.play({"say": "two"})
     after = service.core.last_seq(session_id)
     runs_with = seen.now.model_copy(update=then)
@@ -410,7 +411,7 @@ async def test_a_session_whose_process_failed_shows_what_its_next_turn_runs_with
     await service.core.send(session_id, message, runs_with=runs_with)
     started = await stream.until(lambda e: e.kind == "turn.started" and e.seq > after)
     ran = (started.data["preset"], started.data["model"])
-    assert ran == ("read-only", "gpt-5-mini")
+    assert ran == ("read-only", "fake-small")
 
 
 @scenario
@@ -458,3 +459,21 @@ async def test_the_list_names_no_model_that_nobody_chose(
     assert loaded.data["model"]  # the runtime runs one
     (row,) = await service.launcher.listed(service.lab.ref)
     assert row.model is None
+
+
+@scenario
+async def test_a_model_that_codex_leaves_out_of_its_list_cannot_be_chosen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, services: list[Service]
+) -> None:
+    service = Service(tmp_path, monkeypatch)
+    services.append(service)
+    hidden = {"request_id": "r0", "provider": "codex", "preset": "ask"}
+    ask = StartSession.model_validate({**hidden, "model": "fake-hidden"})
+    with pytest.raises(ModelNotListedError, match="fake-hidden"):
+        await service.launcher.start(service.lab.ref, ask)
+    assert not service.runs() and not service.fake.received("thread/start")
+    info, _ = await service.start(preset="ask")
+    with pytest.raises(ModelNotListedError):
+        await service.launcher.configure(
+            info.session_id, ConfigureSession(model="fake-hidden")
+        )
