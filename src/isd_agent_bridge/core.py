@@ -491,6 +491,7 @@ class _Session:
         self.sending = asyncio.Lock()
         self.closing = False
         self.closed = False  # the adapter has closed it
+        self.replaced = False  # opened again: another numbers the log's events now
         self.over = False  # no more events will come
         self.reader: asyncio.Task[None] | None = None
         # its line in the project's list, where there is a list
@@ -659,6 +660,25 @@ class _Session:
             )
             self.expiring.add(task)
             task.add_done_callback(self.expiring.discard)
+
+    # ---- a message on its way -----------------------------------------------------
+
+    async def note_sending(self, turn: UserTurn) -> None:
+        """Note that a message is about to be handed over, and wait until that is on
+        the disk (ADR 0020). A log that records no more, or takes too long, keeps no
+        message from going."""
+        written = self._publish("input.sending", self.message(turn, ()))[1]
+        if written is not None:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(RECORD_LIMIT):
+                    await asyncio.shield(written)
+
+    def never_arrived(self, turn: UserTurn) -> None:
+        """A noted message did not reach the runtime: its ID is free. Where the session
+        has been opened again meanwhile this one writes no more: the note stays open,
+        and the ID taken."""
+        if not self.replaced:
+            self.publish("input.refused", {"message_id": turn.message_id})
 
     # ---- its held message ---------------------------------------------------------
 
@@ -1492,14 +1512,15 @@ def _close_left_open(s: _Session) -> None:
     """Record the end of what a service that stopped left open in the session's log:
     requests are over, turns end as interrupted, and a held message comes back as
     withdrawn, with its words and attachments (ADR 0002, section 11; ADR 0007, point
-    5). A request that was answered keeps who answered: whether whoever asked got the
-    answer is not known (ADR 0017)."""
+    5), as does one that was about to be handed over (ADR 0020). A request that was
+    answered keeps who answered: whether whoever asked got the answer is not known
+    (ADR 0017)."""
     turns: dict[str, None] = {}
     ended: set[str] = set()
     requests: dict[str, BridgeEvent] = {}
     answered: dict[str, Json] = {}
-    held: dict[str, BridgeEvent] = {}
-    freed: set[str] = set()  # held, and a turn has completed since
+    held: dict[str, BridgeEvent] = {}  # held, or noted as about to be handed over
+    freed: set[str] = set()  # of those, what the runtime may have got
     for event in s.log.after(0):
         kind, data = event.kind, event.data
         if kind in ("turn.started", "input.sent") and event.turn_id:
@@ -1516,7 +1537,10 @@ def _close_left_open(s: _Session) -> None:
             requests.pop(str(data.get("approval_id")), None)
         elif kind == "input.held":
             held[str(data.get("message_id"))] = event
-        elif kind in ("input.sent", "input.withdrawn"):
+        elif kind == "input.sending":
+            held[str(data.get("message_id"))] = event
+            freed.add(str(data.get("message_id")))
+        elif kind in ("input.sent", "input.withdrawn", "input.refused"):
             held.pop(str(data.get("message_id")), None)
             freed.discard(str(data.get("message_id")))  # what it did is known
     for approval_id, asked in requests.items():
@@ -1574,11 +1598,20 @@ def _say_state(s: _Session) -> None:
 
 def _recall_messages(s: _Session) -> None:
     """What the session's log says went out, or may have: none of those IDs is sent
-    again (ADR 0018). The log is a file, so what it holds is taken as it is found."""
+    again (ADR 0018), nor one that was about to be handed over and of which it says no
+    more (ADR 0020). The log is a file, so what it holds is taken as it is found."""
+    went: list[BridgeEvent] = []
+    noted: dict[str, BridgeEvent] = {}  # about to be handed over, and no more said
     for event in s.log.after(0):
-        data = event.data
-        if not _said(event.kind, data):
+        if event.kind == "input.sending":
+            noted[str(event.data.get("message_id"))] = event
             continue
+        if event.kind in ("input.sent", "input.withdrawn", "input.refused"):
+            noted.pop(str(event.data.get("message_id")), None)
+        if _said(event.kind, event.data):
+            went.append(event)
+    for event in (*went, *noted.values()):
+        data = event.data
         turn_id = event.turn_id if event.kind == "input.sent" else None
         if not s.opening:
             s.opening = s.words_of(data)
@@ -1593,8 +1626,9 @@ def _recall_messages(s: _Session) -> None:
 
 def _follow_requests(s: _Session, before: _Session | None) -> None:
     """The requests a session that is opened again has had, to say of an answer to one
-    why it does not count."""
+    why it does not count. ``before`` is replaced by it."""
     if before is not None:
+        before.replaced = True
         s.requests = before.requests
         return
     for event in s.log.after(0):
@@ -2164,8 +2198,8 @@ class Core:
                 # A turn that the adapter has ended is not joined: what it has told is
                 # taken in before this looks
                 await asyncio.sleep(0)
-            s.as_seen(runs_with, held=False)  # nothing is awaited from here to the hand
-            return await self._give(s, turn, prepared, before)
+            s.as_seen(runs_with, held=False)
+            return await self._give(s, turn, prepared, before, runs_with)
 
     async def withdraw(
         self, session_id: str, message_id: str, *, actor: Actor
@@ -2221,10 +2255,26 @@ class Core:
             await self._sent(s, turn, turn_id, set(), s.free_at, added)
 
     async def _give(
-        self, s: _Session, turn: UserTurn, prepared: PreparedTurn, before: set[object]
+        self,
+        s: _Session,
+        turn: UserTurn,
+        prepared: PreparedTurn,
+        before: set[object],
+        runs_with: RunSettings | None,
     ) -> str:
-        """Hand a message to the runtime and record it as sent. ``before`` holds the
-        Stops that had been pressed when it set out."""
+        """Note a message, hand it to the runtime and record what became of it
+        (ADR 0020). ``before`` holds the Stops that had been pressed when it set
+        out."""
+        s.writing = True  # ``close`` waits for what becomes of it to be recorded
+        try:
+            await s.note_sending(turn)
+            # the session may have been closed, or given other settings, meanwhile
+            self._live(s.info.session_id)
+            s.as_seen(runs_with, held=False)  # nothing is awaited from here to the hand
+        except BaseException:
+            s.writing = False
+            s.never_arrived(turn)
+            raise
         running = set(s.turns)
         try:
             turn_id = await self._hand_over(s, prepared)
@@ -2234,6 +2284,8 @@ class Core:
                 if isinstance(error, Exception) and not isinstance(error, AdapterError):
                     # whoever asked is told which failure it is, not left to guess
                     raise DeliveryUnknownError(_UNSURE) from error
+            else:
+                s.never_arrived(turn)
             raise
         await self._sent(s, turn, turn_id, running, before)
         return turn_id

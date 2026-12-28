@@ -279,6 +279,8 @@ EventKind = Literal[
     "input.held",
     "input.withdrawn",
     "input.sent",
+    "input.sending",
+    "input.refused",
     "message.delta",
     "message.completed",
     "reasoning.delta",

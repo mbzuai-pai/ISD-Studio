@@ -67,7 +67,7 @@ class ModelNotListedError(AdapterError):
 
 class SettingsChangedError(AdapterError):
     """A message that would be worked on with other than what its sender saw: nothing
-    was sent, held or recorded, and its ID is not taken."""
+    was sent or held, and its ID is not taken."""
 
 
 class MessageNotHeldError(AdapterError):

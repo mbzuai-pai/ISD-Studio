@@ -127,6 +127,19 @@ class InputHeldData(BridgeModel):
     digests: dict[str, str] = Field(default_factory=dict)
 
 
+class InputSendingData(InputHeldData):
+    """A message that is about to be handed to the runtime, noted so that a service
+    that stops here does not send it twice (ADR 0020). What becomes of it follows:
+    ``input.sent``, ``input.withdrawn`` or ``input.refused``."""
+
+
+class InputRefusedData(BridgeModel):
+    """A noted message did not reach the runtime: its ID is free. Who sent it gets the
+    error, and there is nothing else to do."""
+
+    message_id: str
+
+
 class InputWithdrawnData(BridgeModel):
     """A message that is not known to be sent: it goes back to the composer. A held one
     (ADR 0007), or one sent straight away whose arrival is not known (ADR 0018)."""
@@ -513,6 +526,8 @@ EVENT_DATA: dict[EventKind, type[BridgeModel]] = {
     "input.held": InputHeldData,
     "input.withdrawn": InputWithdrawnData,
     "input.sent": InputSentData,
+    "input.sending": InputSendingData,
+    "input.refused": InputRefusedData,
     "message.delta": MessageDeltaData,
     "message.completed": MessageCompletedData,
     "reasoning.delta": ReasoningDeltaData,

@@ -7,9 +7,14 @@
       "turn_id": null,
       "item_id": null,
       "at": "2026-01-01T00:00:00.123456Z",
-      "kind": "provider",
+      "kind": "input.sending",
       "data": {
-        "method": "remoteControl/status/changed"
+        "message_id": "message-1",
+        "text": "Read the data.",
+        "attachments": [],
+        "digests": {
+          "message-1": "45c74a7ce7b3b6a7cd805e9a30d8cb77ddeaad4b2f16ab45d9132e9ca4d3fb89"
+        }
       },
       "provider": "codex",
       "raw": []
@@ -22,7 +27,7 @@
       "at": "2026-01-01T00:00:01.123456Z",
       "kind": "provider",
       "data": {
-        "method": "thread/started"
+        "method": "remoteControl/status/changed"
       },
       "provider": "codex",
       "raw": []
@@ -33,6 +38,19 @@
       "turn_id": null,
       "item_id": null,
       "at": "2026-01-01T00:00:02.123456Z",
+      "kind": "provider",
+      "data": {
+        "method": "thread/started"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 4,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:03.123456Z",
       "kind": "notice",
       "data": {
         "code": "runtime-config",
@@ -61,11 +79,11 @@
       "raw": []
     },
     {
-      "seq": 4,
+      "seq": 5,
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:03.123456Z",
+      "at": "2026-01-01T00:00:04.123456Z",
       "kind": "input.sent",
       "data": {
         "message_id": "message-1",
@@ -80,11 +98,11 @@
       "raw": []
     },
     {
-      "seq": 5,
+      "seq": 6,
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:04.123456Z",
+      "at": "2026-01-01T00:00:05.123456Z",
       "kind": "turn.started",
       "data": {
         "model": null,
@@ -96,11 +114,11 @@
       "raw": []
     },
     {
-      "seq": 6,
+      "seq": 7,
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:05.123456Z",
+      "at": "2026-01-01T00:00:06.123456Z",
       "kind": "session.state",
       "data": {
         "state": "running"
@@ -109,11 +127,11 @@
       "raw": []
     },
     {
-      "seq": 7,
+      "seq": 8,
       "session_id": "session-1",
       "turn_id": null,
       "item_id": null,
-      "at": "2026-01-01T00:00:06.123456Z",
+      "at": "2026-01-01T00:00:07.123456Z",
       "kind": "input.held",
       "data": {
         "message_id": "message-2",
@@ -127,11 +145,11 @@
       "raw": []
     },
     {
-      "seq": 8,
+      "seq": 9,
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:07.123456Z",
+      "at": "2026-01-01T00:00:08.123456Z",
       "kind": "turn.ended",
       "data": {
         "status": "interrupted",
@@ -143,11 +161,11 @@
       "raw": []
     },
     {
-      "seq": 9,
+      "seq": 10,
       "session_id": "session-1",
       "turn_id": null,
       "item_id": null,
-      "at": "2026-01-01T00:00:08.123456Z",
+      "at": "2026-01-01T00:00:09.123456Z",
       "kind": "input.withdrawn",
       "data": {
         "message_id": "message-2",
@@ -162,11 +180,11 @@
       "raw": []
     },
     {
-      "seq": 10,
+      "seq": 11,
       "session_id": "session-1",
       "turn_id": null,
       "item_id": null,
-      "at": "2026-01-01T00:00:09.123456Z",
+      "at": "2026-01-01T00:00:10.123456Z",
       "kind": "session.state",
       "data": {
         "state": "idle"

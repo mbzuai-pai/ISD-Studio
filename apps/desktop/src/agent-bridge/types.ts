@@ -113,6 +113,8 @@ export type BridgeEventData = {
 	error: ErrorData;
 	"file.changed": FileChangedData;
 	"input.held": InputHeldData;
+	"input.refused": InputRefusedData;
+	"input.sending": InputSendingData;
 	"input.sent": InputSentData;
 	"input.withdrawn": InputWithdrawnData;
 	"message.completed": MessageCompletedData;
@@ -277,6 +279,27 @@ export type ForkSession = {
  * text and attachments, and it keeps the first message's ID.
  */
 export type InputHeldData = {
+	added?: string[];
+	attachments?: (ReferenceAttachment | WorkspaceViewAttachment)[];
+	digests?: { [key: string]: string };
+	message_id: string;
+	text: string;
+};
+
+/**
+ * A noted message did not reach the runtime: its ID is free. Who sent it gets the
+ * error, and there is nothing else to do.
+ */
+export type InputRefusedData = {
+	message_id: string;
+};
+
+/**
+ * A message that is about to be handed to the runtime, noted so that a service
+ * that stops here does not send it twice (ADR 0020). What becomes of it follows:
+ * `input.sent`, `input.withdrawn` or `input.refused`.
+ */
+export type InputSendingData = {
 	added?: string[];
 	attachments?: (ReferenceAttachment | WorkspaceViewAttachment)[];
 	digests?: { [key: string]: string };
@@ -806,6 +829,8 @@ export const EVENT_KINDS: ReadonlySet<string> = new Set([
 	"error",
 	"file.changed",
 	"input.held",
+	"input.refused",
+	"input.sending",
 	"input.sent",
 	"input.withdrawn",
 	"message.completed",

@@ -1,8 +1,8 @@
 """The bridge's models match the interface block of ADR 0002, field for field.
 
 The ADR is accepted and is not edited, so its code block is the specification, with the
-method that ADR 0016 adds to the protocol and the types that ADR 0017 adds or changes:
-this test reads all three, and fails when a model gains, loses, reorders, retypes or re-defaults
+method that ADR 0016 adds to the protocol and the types that ADR 0017 and ADR 0020 add
+or change: this test reads them all, and fails when a model gains, loses, reorders, retypes or re-defaults
 a field, when an alias such as ``EventKind`` changes, or when a method of
 ``AgentAdapter`` changes its parameters or its result.
 """
@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ADR = ROOT / "docs" / "adr" / "0002-agent-adapter-interface.md"
 ADDS = ROOT / "docs" / "adr" / "0016-a-sessions-log-and-run.md"
 CHANGES = ROOT / "docs" / "adr" / "0017-answers-and-approvals-for-a-session.md"
+NOTED = ROOT / "docs" / "adr" / "0020-a-message-is-noted-before-it-is-handed-over.md"
 
 # What this module defines that the ADR's block does not.
 NOT_IN_ADR = {"BridgeModel"}  # the shared base of every model; see its docstring
@@ -95,11 +96,16 @@ def added_methods() -> dict[str, Method]:
 
 
 def changed_types() -> tuple[dict[str, list[Field]], dict[str, str]]:
-    """The classes and aliases that ADR 0017 adds or writes anew."""
-    text = CHANGES.read_text(encoding="utf-8")
-    block = re.search(r"```python\n(.*?)```", text, re.DOTALL)
-    assert block is not None, "ADR 0017 holds its types as Python"
-    classes, aliases, _ = definitions(block.group(1))
+    """The classes and aliases that ADR 0017 and then ADR 0020 add or write anew."""
+    classes: dict[str, list[Field]] = {}
+    aliases: dict[str, str] = {}
+    for adr in (CHANGES, NOTED):
+        text = adr.read_text(encoding="utf-8")
+        block = re.search(r"```python\n(.*?)```", text, re.DOTALL)
+        assert block is not None, f"{adr.name} holds its types as Python"
+        found_classes, found_aliases, _ = definitions(block.group(1))
+        classes |= found_classes
+        aliases |= found_aliases
     return classes, aliases
 
 

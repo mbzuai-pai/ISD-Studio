@@ -281,7 +281,7 @@ def test_the_name_isd_belongs_to_studios_own_server() -> None:
 
 
 def test_the_event_kinds_and_approval_kinds_are_the_adrs() -> None:
-    assert len(get_args(EventKind)) == len(set(get_args(EventKind))) == 26
+    assert len(get_args(EventKind)) == len(set(get_args(EventKind))) == 28
     assert {"approval.requested", "approval.answered", "approval.resolved"} <= set(
         get_args(EventKind)
     )
