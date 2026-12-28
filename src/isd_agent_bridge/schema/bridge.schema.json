@@ -568,6 +568,8 @@
             "input.held",
             "input.withdrawn",
             "input.sent",
+            "input.sending",
+            "input.refused",
             "message.delta",
             "message.completed",
             "reasoning.delta",
@@ -1522,6 +1524,70 @@
         "text"
       ],
       "title": "InputHeldData",
+      "type": "object"
+    },
+    "InputRefusedData": {
+      "additionalProperties": false,
+      "description": "A noted message did not reach the runtime: its ID is free. Who sent it gets the\nerror, and there is nothing else to do.",
+      "properties": {
+        "message_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message_id"
+      ],
+      "title": "InputRefusedData",
+      "type": "object"
+    },
+    "InputSendingData": {
+      "additionalProperties": false,
+      "description": "A message that is about to be handed to the runtime, noted so that a service\nthat stops here does not send it twice (ADR 0020). What becomes of it follows:\n``input.sent``, ``input.withdrawn`` or ``input.refused``.",
+      "properties": {
+        "added": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "attachments": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "reference": "#/$defs/ReferenceAttachment",
+                "workspace-view": "#/$defs/WorkspaceViewAttachment"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ReferenceAttachment"
+              },
+              {
+                "$ref": "#/$defs/WorkspaceViewAttachment"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "digests": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message_id",
+        "text"
+      ],
+      "title": "InputSendingData",
       "type": "object"
     },
     "InputSentData": {
@@ -4513,6 +4579,8 @@
     "error": "#/$defs/ErrorData",
     "file.changed": "#/$defs/FileChangedData",
     "input.held": "#/$defs/InputHeldData",
+    "input.refused": "#/$defs/InputRefusedData",
+    "input.sending": "#/$defs/InputSendingData",
     "input.sent": "#/$defs/InputSentData",
     "input.withdrawn": "#/$defs/InputWithdrawnData",
     "message.completed": "#/$defs/MessageCompletedData",

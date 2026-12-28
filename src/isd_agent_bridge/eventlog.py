@@ -81,7 +81,7 @@ _log = logging.getLogger(__name__)
 _HALF: Final = re.compile(rb"\\u[dD][89a-fA-F]")  # half a character, as JSON escapes it
 
 DURABLE: Final[frozenset[EventKind]] = frozenset(
-    {"approval.answered", "approval.resolved", "turn.ended"}
+    {"approval.answered", "approval.resolved", "turn.ended", "input.sending"}
 )
 """Events that are on the disk before a listener is given them."""
 

@@ -7,9 +7,14 @@
       "turn_id": null,
       "item_id": null,
       "at": "2026-01-01T00:00:00.123456Z",
-      "kind": "provider",
+      "kind": "input.sending",
       "data": {
-        "method": "remoteControl/status/changed"
+        "message_id": "message-1",
+        "text": "Make one.txt.",
+        "attachments": [],
+        "digests": {
+          "message-1": "62140144b97940edd68aa65b67d9582aea081c486c0df309d8b25503d45c8811"
+        }
       },
       "provider": "codex",
       "raw": []
@@ -22,7 +27,7 @@
       "at": "2026-01-01T00:00:01.123456Z",
       "kind": "provider",
       "data": {
-        "method": "thread/started"
+        "method": "remoteControl/status/changed"
       },
       "provider": "codex",
       "raw": []
@@ -33,6 +38,19 @@
       "turn_id": null,
       "item_id": null,
       "at": "2026-01-01T00:00:02.123456Z",
+      "kind": "provider",
+      "data": {
+        "method": "thread/started"
+      },
+      "provider": "codex",
+      "raw": []
+    },
+    {
+      "seq": 4,
+      "session_id": "session-1",
+      "turn_id": null,
+      "item_id": null,
+      "at": "2026-01-01T00:00:03.123456Z",
       "kind": "notice",
       "data": {
         "code": "runtime-config",
@@ -61,11 +79,11 @@
       "raw": []
     },
     {
-      "seq": 4,
+      "seq": 5,
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:03.123456Z",
+      "at": "2026-01-01T00:00:04.123456Z",
       "kind": "input.sent",
       "data": {
         "message_id": "message-1",
@@ -80,11 +98,11 @@
       "raw": []
     },
     {
-      "seq": 5,
+      "seq": 6,
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:04.123456Z",
+      "at": "2026-01-01T00:00:05.123456Z",
       "kind": "turn.started",
       "data": {
         "model": null,
@@ -96,11 +114,11 @@
       "raw": []
     },
     {
-      "seq": 6,
+      "seq": 7,
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:05.123456Z",
+      "at": "2026-01-01T00:00:06.123456Z",
       "kind": "session.state",
       "data": {
         "state": "running"
@@ -109,11 +127,11 @@
       "raw": []
     },
     {
-      "seq": 7,
+      "seq": 8,
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": "item-1",
-      "at": "2026-01-01T00:00:06.123456Z",
+      "at": "2026-01-01T00:00:07.123456Z",
       "kind": "command.started",
       "data": {
         "command": "touch one.txt",
@@ -131,11 +149,11 @@
       "raw": []
     },
     {
-      "seq": 8,
+      "seq": 9,
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": "item-1",
-      "at": "2026-01-01T00:00:07.123456Z",
+      "at": "2026-01-01T00:00:08.123456Z",
       "kind": "approval.requested",
       "data": {
         "approval_id": "approval-1",
@@ -192,11 +210,11 @@
       "raw": []
     },
     {
-      "seq": 9,
+      "seq": 10,
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:08.123456Z",
+      "at": "2026-01-01T00:00:09.123456Z",
       "kind": "session.state",
       "data": {
         "state": "awaiting-approval"
@@ -209,7 +227,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": "item-1",
-      "at": "2026-01-01T00:00:09.123456Z",
+      "at": "2026-01-01T00:00:10.123456Z",
       "kind": "approval.resolved",
       "data": {
         "approval_id": "approval-1",
@@ -224,7 +242,7 @@
       "session_id": "session-1",
       "turn_id": "turn-1",
       "item_id": null,
-      "at": "2026-01-01T00:00:10.123456Z",
+      "at": "2026-01-01T00:00:11.123456Z",
       "kind": "turn.ended",
       "data": {
         "status": "interrupted"
@@ -237,7 +255,7 @@
       "session_id": "session-1",
       "turn_id": null,
       "item_id": null,
-      "at": "2026-01-01T00:00:11.123456Z",
+      "at": "2026-01-01T00:00:12.123456Z",
       "kind": "session.state",
       "data": {
         "state": "idle"
@@ -250,7 +268,7 @@
       "session_id": "session-1",
       "turn_id": null,
       "item_id": null,
-      "at": "2026-01-01T00:00:12.123456Z",
+      "at": "2026-01-01T00:00:13.123456Z",
       "kind": "provider",
       "data": {
         "method": "remoteControl/status/changed"
@@ -263,7 +281,7 @@
       "session_id": "session-1",
       "turn_id": null,
       "item_id": null,
-      "at": "2026-01-01T00:00:13.123456Z",
+      "at": "2026-01-01T00:00:14.123456Z",
       "kind": "provider",
       "data": {
         "method": "thread/started"
@@ -276,7 +294,7 @@
       "session_id": "session-1",
       "turn_id": null,
       "item_id": null,
-      "at": "2026-01-01T00:00:14.123456Z",
+      "at": "2026-01-01T00:00:15.123456Z",
       "kind": "notice",
       "data": {
         "code": "runtime-config",
