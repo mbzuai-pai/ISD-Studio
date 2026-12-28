@@ -33,6 +33,7 @@ from isd_agent_bridge.errors import (
     MessageNotHeldError,
     RequestIdReusedError,
     SessionClosedError,
+    SettingsChangedError,
     UnknownApprovalError,
     UnknownSessionError,
 )
@@ -56,6 +57,7 @@ from isd_agent_bridge.wire import (
     ReplyRequest,
     ResumeSession,
     Sent,
+    SessionSettings,
     SessionView,
     StartSession,
     StreamEnd,
@@ -85,6 +87,7 @@ _ANSWERS: Final[dict[type[AdapterError], tuple[int, AgentErrorCode]]] = {
     UnknownApprovalError: (404, "unknown_approval"),
     ApprovalRefusedError: (409, "approval_refused"),
     MessageNotHeldError: (409, "not_held"),
+    SettingsChangedError: (409, "settings_changed"),
 }
 
 
@@ -131,6 +134,10 @@ class Agents(Protocol):
         ...
 
     async def fork(self, session_id: str, ask: ForkSession) -> SessionInfo: ...
+    async def settings(self, session_id: str) -> SessionSettings:
+        """What it runs with, or goes on with when it is opened again."""
+        ...
+
     async def configure(self, session_id: str, ask: ConfigureSession) -> None: ...
     async def close(self, session_id: str) -> None: ...
 
@@ -190,10 +197,11 @@ def agent_router(agents: Agents, projects: Projects) -> APIRouter:
     @router.get("/sessions/{session_id}")
     async def session(session_id: str) -> SessionView:
         capabilities = await agents.core.capabilities(session_id)
+        settings = await agents.settings(session_id)
         return SessionView(  # the rest is of one moment: no wait in between
             info=agents.core.info(session_id),
             capabilities=capabilities,
-            settings=agents.core.settings(session_id),
+            settings=settings,
             last_seq=agents.core.told_seq(session_id),
         )
 
@@ -224,7 +232,10 @@ def agent_router(agents: Agents, projects: Projects) -> APIRouter:
     @router.post("/sessions/{session_id}/messages")
     async def send(session_id: str, ask: MessageRequest) -> Sent:
         turn_id = await agents.core.send(
-            session_id, ask.turn(), after_turn=ask.after_turn
+            session_id,
+            ask.turn(),
+            after_turn=ask.after_turn,
+            runs_with=ask.runs_with,
         )
         return Sent(turn_id=turn_id)
 

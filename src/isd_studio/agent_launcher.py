@@ -43,6 +43,8 @@ from isd_agent_bridge.wire import (
     ConfigureSession,
     ForkSession,
     ResumeSession,
+    RunSettings,
+    SessionSettings,
     StartSession,
     Withdrawn,
 )
@@ -212,6 +214,13 @@ class AgentLauncher:
         return await self._once(
             ask.request_id, ("fork", session_id), partial(self._fork, session_id)
         )
+
+    async def settings(self, session_id: str) -> SessionSettings:
+        """What a session runs with; of one that does not run, what it goes on with when
+        it is opened again. Its last step waits for nothing, so the answer is of one
+        moment with what is read after it."""
+        again = await self._again(self._core.info(session_id))
+        return self._core.settings(session_id, again)
 
     async def configure(self, session_id: str, ask: ConfigureSession) -> None:
         uuid = _uuid(self._core.info(session_id).project)
@@ -665,6 +674,29 @@ class AgentLauncher:
             return
         if not (await self._core.provider_capabilities(provider)).project_preset:
             await self._choose(project, session_id, "ask")
+
+    async def _again(self, info: SessionInfo) -> RunSettings:
+        """The limits that a resume would give a session: the preset that the data folder
+        has for its conversation, and no network (ADR 0002, section 7). Without a record
+        it is what :meth:`_without_project` gives a new one. Nothing is written, and a
+        preset that cannot be read, or that no resume would give, is not known."""
+        uuid = _uuid(info.project)
+        try:
+            read = await asyncio.to_thread(self._settings.read, uuid)
+            own = read.held.session_of(info.native_id)
+            if own is not None:
+                preset = read.held.preset_of(own)
+            elif read.held.begun_again is not None:
+                return RunSettings(network="off")  # the resume is refused
+            else:
+                preset = read.held.new_session_preset
+                if preset == "project":
+                    can = await self._core.provider_capabilities(info.provider)
+                    preset = "project" if can.project_preset else "ask"
+        except Exception as error:  # noqa: BLE001 - it is shown, and a resume says why
+            _log.warning("a session's preset is not known: %s", type(error).__name__)
+            return RunSettings(network="off")
+        return RunSettings.model_validate({"preset": preset, "network": "off"})
 
     async def _preset(self, project: str, session_id: str) -> str:
         """The preset in force, as the data folder has it (ADR 0002, section 7), for the

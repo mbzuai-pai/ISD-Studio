@@ -72,6 +72,7 @@ from isd_agent_bridge.errors import (
     MessageIdReusedError,
     MessageNotHeldError,
     SessionClosedError,
+    SettingsChangedError,
     UnknownSessionError,
 )
 from isd_agent_bridge.host import WorkspaceApprovals
@@ -245,6 +246,10 @@ _NOT_HELD: Final = (
 _REUSED: Final = "This message's ID is another message's already: it was not sent."
 _UNSURE: Final = (
     "It is not known whether the agent got this message: it is not sent again."
+)
+_OTHER_SETTINGS: Final = (
+    "What this session runs with is not what you saw when you sent the message, so the "
+    "message was not sent. Look at its settings and send it again."
 )
 _REVOKED: Final = "You revoked an approval for this session: the agent asks again."
 _REFUSED: Final = (
@@ -856,24 +861,59 @@ class _Session:
         self.listed = self.listed.model_copy(update={"session_approvals": given})
         self.note()
 
-    def settings(self) -> SessionSettings:
-        """What the session runs with and what its next turn changes, with no secret
-        and no path: a model's name is a client's word or the runtime's."""
+    def settings(self, again: RunSettings | None = None) -> SessionSettings:
+        """What the session runs with and what its next turn changes. One that does not
+        run has what it goes on with when it is opened again: ``again`` says the limits
+        that it then gets, and what was chosen and not used counts."""
+        chosen = {} if self.change is None else self.change[0]
+        if self.over or self.closing:
+            values = {**self.runs, **chosen}
+            if again is not None:
+                values.update(preset=again.preset, network=again.network)
+            return SessionSettings(now=self._shown_settings(values))
+        # one whose runtime failed has a next turn too: its next message starts the
+        # runtime again, with what was chosen
+        then = {k: v for k, v in chosen.items() if self.runs.get(k) != v}
+        return SessionSettings(
+            now=self._shown_settings(self.runs),
+            next=self._shown_settings(then) if then else None,
+        )
 
-        def shown(values: Json) -> RunSettings:
-            return RunSettings.model_validate(
-                {
-                    name: self.log.clean(self.redact.text(value))
-                    if name in ("model", "reasoning_effort")
-                    else value
-                    for name, value in values.items()
-                }
-            )
+    def _shown_settings(self, values: Json) -> RunSettings:
+        """``values`` as they are told, with no secret and no path: a model's name is a
+        client's word or the runtime's."""
+        return RunSettings.model_validate(
+            {
+                name: self.log.clean(self.redact.text(value))
+                if name in ("model", "reasoning_effort")
+                else value
+                for name, value in values.items()
+            }
+        )
 
-        ended = self.closing or self.info.state in OVER  # there is no next turn
-        change = {} if ended or self.change is None else self.change[0]
-        then = {k: v for k, v in change.items() if self.runs.get(k) != v}
-        return SessionSettings(now=shown(self.runs), next=shown(then) if then else None)
+    def as_seen(self, seen: RunSettings | None, *, held: bool) -> None:
+        """Refuse a message that would be worked on with other than ``seen``, which is
+        what its sender saw. A value that is not known on either side is no difference.
+
+        A ``held`` message, and one that begins a turn, gets what the next turn gets.
+        One that joins a running turn gets what that turn runs with; where the person
+        has stopped that turn, it may begin the next one instead, so both count."""
+        if seen is None:
+            return
+        change, without = self.change or ({}, set())
+        after = {**self.runs, **change}
+        # A turn that began after the change has it, also before it has said so
+        joins = bool(self.turns) and not held
+        gets = [self.runs if joins and self.turns <= without else after]
+        if joins and self.turns <= self.stopped:
+            # the adapter may find the turn over by the time the message reaches it
+            gets.append(after)
+        for values in gets:
+            given = self._shown_settings(values)
+            for name in RunSettings.model_fields:
+                saw, got = getattr(seen, name), getattr(given, name)
+                if saw is not None and got is not None and saw != got:
+                    raise SettingsChangedError(_OTHER_SETTINGS)
 
     # ---- its line in the list ---------------------------------------------------
 
@@ -914,14 +954,18 @@ class _Session:
         if self.listing is None or self.listed is None:
             return
         title = None if self.from_record else self.info.title
-        self.listed = self.listed.model_copy(
-            update={
-                "native_id": self.info.native_id,
-                "state": self.info.state,
-                "title": None if title is None else self.log.clean(title),
-                "updated_at": self.clock(),
-            }
-        )
+        update: Json = {
+            "native_id": self.info.native_id,
+            "state": self.info.state,
+            "title": None if title is None else self.log.clean(title),
+            "updated_at": self.clock(),
+        }
+        # a model chosen where no turn runs and none waits: the list has it at once, so
+        # a service that starts anew knows of it
+        model = None if self.change is None else self.change[0].get("model")
+        if model is not None and not self.turns and self.held is None:
+            update["model"] = self.log.clean(self.redact.text(model))
+        self.listed = self.listed.model_copy(update=update)
         self.unlisted = True
         if self.lister is None or self.lister.done():
             self.lister = asyncio.get_running_loop().create_task(self._list())
@@ -1722,6 +1766,7 @@ class Core:
             )
             s.closing = s.closed = s.over = True
             s.from_record = True  # ``info.title`` is what the list shows it by
+            s.change = before.change if before else None  # chosen, and not used yet
             s.listing, s.workspace = self._listing, self._workspace
             _follow_requests(s, before)
             # held here before, it says itself; else the list does, which has no effort
@@ -1896,9 +1941,12 @@ class Core:
         """What the session's runtime can do."""
         return await self._session(session_id).adapter.capabilities()
 
-    def settings(self, session_id: str) -> SessionSettings:
-        """What the session runs with, now and from its next turn."""
-        return self._session(session_id).settings()
+    def settings(
+        self, session_id: str, again: RunSettings | None = None
+    ) -> SessionSettings:
+        """What the session runs with, now and from its next turn. ``again``, of a
+        session that does not run: the limits that it gets when it is opened again."""
+        return self._session(session_id).settings(again)
 
     def last_seq(self, session_id: str) -> int:
         """The highest number that a listener of the session can have been given."""
@@ -1926,7 +1974,12 @@ class Core:
     # ---- turns ------------------------------------------------------------------
 
     async def send(
-        self, session_id: str, turn: UserTurn, *, after_turn: bool = False
+        self,
+        session_id: str,
+        turn: UserTurn,
+        *,
+        after_turn: bool = False,
+        runs_with: RunSettings | None = None,
     ) -> str | None:
         """Give the person's message to the runtime; its turn's ID, or None where it
         is held instead (ADR 0007, point 4): where a turn runs and the runtime takes no
@@ -1939,6 +1992,10 @@ class Core:
         answers its turn, a held one answers None, and one that may have arrived raises
         ``DeliveryUnknownError`` again; nothing is sent. Another message under such an
         ID raises ``MessageIdReusedError``.
+
+        ``runs_with`` is what the person saw that a new message is worked on with.
+        Where it would be worked on with something else, ``SettingsChangedError`` is
+        raised and nothing is sent or held.
         """
         s = self._live(session_id)
         before = set(s.presses)
@@ -1962,12 +2019,18 @@ class Core:
             takes = (await s.adapter.capabilities()).mid_turn_input
             if s.held is not None or (s.turns and (after_turn or takes == "none")):
                 self._live(session_id)  # nothing is held by a session that is closing
+                s.as_seen(runs_with, held=True)
                 if s.held is None:
                     s.hold(turn)
                 else:
                     s.hold(_joined(s.held, turn), [*s.added, turn.message_id])
                 return None
             prepared = await self._render(turn)
+            if runs_with is not None and s.turns:
+                # A turn that the adapter has ended is not joined: what it has told is
+                # taken in before this looks
+                await asyncio.sleep(0)
+            s.as_seen(runs_with, held=False)  # nothing is awaited from here to the hand
             return await self._give(s, turn, prepared, before)
 
     async def withdraw(
@@ -2329,12 +2392,16 @@ class Core:
             if not change:
                 return
             if model is not None:
-                s.applying["model"] = model
+                s.applying["model"] = s.log.clean(s.redact.text(model))
             if policy is not None:
                 s.applying["policy"] = _cleaned(s.log, policy)
             s.change = change, set(s.turns)
-            if s.turns:
+            # Also between a turn and the message that waited for it: that message goes
+            # with the change, so whoever holds it is told before it does
+            if s.turns or s.held is not None:
                 s.publish("session.configured", {"status": "pending", **change})
+            elif model is not None:
+                s.note()
 
     # ---- the stream -------------------------------------------------------------
 

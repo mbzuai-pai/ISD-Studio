@@ -4,6 +4,8 @@ adapter, with the service's own settings, tokens and run records, and the stand-
 
 import asyncio
 import json
+import os
+import signal
 import sys
 import time
 from collections.abc import Iterator
@@ -34,7 +36,7 @@ from isd_agent_bridge.codex import adapter as codex_adapter
 from isd_agent_bridge.codex.rpc import ANSWER_LIMIT, AppServer
 from isd_agent_bridge.process.runtime import EXIT_GRACE, RuntimeProcess
 from isd_agent_bridge.redact import REMOVED
-from isd_agent_bridge.wire import StartSession
+from isd_agent_bridge.wire import ConfigureSession, StartSession
 from isd_studio import safeguards, service_end
 from isd_studio.agent_host import (
     NO_ATTACHMENTS,
@@ -374,3 +376,38 @@ async def test_an_answer_is_waited_for_again_once_a_real_runtime_reads(
         await wait_until(lambda: not server._unread, what="the late write")
     finally:
         await process.stop()
+
+
+@scenario
+async def test_a_session_whose_process_failed_shows_what_its_next_turn_runs_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, services: list[Service]
+) -> None:
+    """It is not over: its next message starts Codex again, with what was chosen."""
+    service = Service(tmp_path, monkeypatch)
+    services.append(service)
+    info, stream = await service.start(preset="ask")
+    session_id = info.session_id
+    service.fake.play({"say": "one"})
+    await service.say(session_id, "go")
+    await stream.kind("turn.ended")
+    await service.launcher.configure(
+        session_id, ConfigureSession(preset="read-only", model="gpt-5-mini")
+    )
+    pid = server_pids(service.fake)[-1]
+    os.kill(pid, signal.SIGKILL)  # type: ignore[attr-defined,unused-ignore]
+    await wait_until(
+        lambda: service.core.info(session_id).state == "failed", what="failed"
+    )
+    assert not service.core.ended(session_id)
+    seen = await service.launcher.settings(session_id)
+    assert seen.next is not None
+    then = seen.next.model_dump(exclude_none=True)
+    assert then == {"preset": "read-only", "model": "gpt-5-mini"}
+    service.fake.play({"say": "two"})
+    after = service.core.last_seq(session_id)
+    runs_with = seen.now.model_copy(update=then)
+    message = UserTurn(message_id="m2", text="again")
+    await service.core.send(session_id, message, runs_with=runs_with)
+    started = await stream.until(lambda e: e.kind == "turn.started" and e.seq > after)
+    ran = (started.data["preset"], started.data["model"])
+    assert ran == ("read-only", "gpt-5-mini")

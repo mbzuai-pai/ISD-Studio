@@ -65,6 +65,7 @@ AgentErrorCode = Literal[
     "delivery_unknown",
     "approval_refused",
     "not_held",
+    "settings_changed",
     "refused",
 ]
 
@@ -79,6 +80,16 @@ class AgentError(BridgeModel):
     )
 
 
+class RunSettings(BridgeModel):
+    """The limits and the model of a session's turns. None: not known, which for the
+    model and the effort is also where nobody chose one and no turn has named it."""
+
+    preset: Literal["read-only", "ask", "project", "full"] | None = None
+    network: Literal["off", "allowlist", "on"] | None = None
+    model: str | None = None
+    reasoning_effort: str | None = None
+
+
 class MessageRequest(UserTurn):
     """A message to send. ``message_id`` is taken once (ADR 0018): a request that got no
     answer is safely made again as it was."""
@@ -89,6 +100,22 @@ class MessageRequest(UserTurn):
         default_factory=list, max_length=MAX_ATTACHMENTS
     )
     after_turn: bool = False  # hold it until the turn that runs completes
+    runs_with: RunSettings | None = Field(
+        default=None,
+        description=(
+            "What the person saw that this message is worked on with. Of a message "
+            "that begins a turn or is held, that is what the next turn gets; of one "
+            "that joins the running turn, what that turn runs with, and where the "
+            "person has stopped that turn, also what the next turn gets. A held "
+            "message goes with what is chosen for the next turn by the time it goes. A "
+            "field that is "
+            "null is not compared, nor is one that the service does not know, such as "
+            "a model that nobody named. Where one differs, the message is refused with "
+            "``settings_changed``: nothing is sent, held or recorded, and the same "
+            "``message_id`` may be sent again. A message asked again under an ID that "
+            "has gone out or is held is not compared."
+        ),
+    )
 
     def turn(self) -> UserTurn:
         return UserTurn(
@@ -114,21 +141,15 @@ class ReplyRequest(BridgeModel):
         return ApprovalReply(approval_id=approval_id, **dict(self))
 
 
-class RunSettings(BridgeModel):
-    """The limits and the model of a session's turns. None: not known, which for the
-    model and the effort is also where nobody chose one and no turn has named it."""
-
-    preset: Literal["read-only", "ask", "project", "full"] | None = None
-    network: Literal["off", "allowlist", "on"] | None = None
-    model: str | None = None
-    reasoning_effort: str | None = None
-
-
 class SessionSettings(BridgeModel):
     """What a session runs with. A change applies from the next turn (ADR 0002,
-    section 9), so there may be two."""
+    section 9), so there may be two. A session that does not run has no next turn:
+    ``now`` is then what it goes on with when it is opened again. Its preset and network
+    are those that opening it gives. Its model and effort are those chosen last, which
+    opening it does not by itself give to the runtime. One whose runtime failed and that
+    has not ended has a next turn: its next message starts the runtime again."""
 
-    now: RunSettings  # of a session that has ended: what it ran with last
+    now: RunSettings
     next: RunSettings | None = None  # only what the next turn changes
 
 
