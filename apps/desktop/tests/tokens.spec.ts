@@ -32,7 +32,7 @@ const ramp = {
 	"--ramp-5": "#ad3448",
 	"--ramp-6": "#8c2b3b",
 };
-const [r1, r2, r3, r4, r5, r6] = Object.values(ramp);
+const [, r2, r3, r4, r5, r6] = Object.values(ramp);
 
 // What the document's tables give, token by token and theme by theme: sections 5.1 and 7. A step of the ramp is written
 // as its value.
@@ -79,12 +79,12 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--chart-5": "#9887ef",
 		"--chart-6": "#0aac23",
 		"--heat-0": "#27292d",
-		"--heat-1": r6,
-		"--heat-2": r5,
-		"--heat-3": r4,
-		"--heat-4": r3,
-		"--heat-5": r2,
-		"--heat-6": r1,
+		"--heat-1": "#5a2e34",
+		"--heat-2": r6,
+		"--heat-3": r5,
+		"--heat-4": r4,
+		"--heat-5": r3,
+		"--heat-6": r2,
 		"--div-neg-4": "#84b9f3",
 		"--div-neg-3": "#519ced",
 		"--div-neg-2": "#2370cd",
@@ -278,7 +278,8 @@ for (const theme of themes) {
 				"--action-press",
 				"--on-action",
 				"--chart-1",
-				"--heat-1",
+				"--heat-2",
+				"--heat-3",
 				"--heat-6",
 				"--div-pos-1",
 				"--div-pos-4",
@@ -289,14 +290,16 @@ for (const theme of themes) {
 				theme === "dark"
 					? {
 							"--chart-1": documented.dark["--accent"],
-							"--heat-1": step(6),
-							"--heat-6": step(1),
+							"--heat-2": step(6),
+							"--heat-3": step(5),
+							"--heat-6": step(2),
 							"--div-pos-1": step(6),
 							"--div-pos-4": step(2),
 						}
 					: {
 							"--chart-1": step(4),
-							"--heat-1": step(2),
+							// Its --heat-2 is a literal, and the project's own to give, as --heat-1 is in the dark theme.
+							"--heat-3": step(3),
 							"--heat-6": step(6),
 							"--div-pos-1": step(2),
 							"--div-pos-4": step(6),

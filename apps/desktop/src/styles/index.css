@@ -256,11 +256,11 @@
 	color: var(--chalk);
 }
 
-/* The colour line as a fill, for data: low values nearest the surface, in both themes. */
+/* The colour line as a fill, for data: low values nearest the surface, in both themes. It begins with the second stop: the
+   first is so near the surface that the start of a bar, or a short one, would not show. */
 @utility bg-heat {
 	background-image: linear-gradient(
 		90deg,
-		var(--heat-1),
 		var(--heat-2),
 		var(--heat-3),
 		var(--heat-4),

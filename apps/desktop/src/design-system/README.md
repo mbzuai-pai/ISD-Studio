@@ -30,9 +30,10 @@ documents disagree, the documents are right. The component kit is still in `src/
 - `--select` (the person's selection on the interface), `--select-wash` and `--ring` (the focus ring) are neutral: `--chalk` and a grey
   lift, in both themes, whatever the project. A colour that names a step of the project's ramp (the `--heat-*`, `--div-pos-*` and
   `--chart-1` stops) is declared again for every `[data-project]`, so that it resolves against that project's ramp.
-  Two values are literals and belong to the project's own blocks: `--accent-2` in the project's block, and, in light, `--heat-2`. The
-  generic light block carries RiboLoop's value for the second (`#ed7d86`, the midpoint of ramp-2 and ramp-3 in OKLab); a project with another ramp declares its own in a `[data-theme="light"] [data-project="…"]` block, as the `riboloop`
-  blocks do for `--accent-2` and `--heat-2`. They are literals, and not `color-mix()`, so that no webview needs to
+  Three values are literals and belong to the project's own blocks: `--accent-2`, `--heat-1` in dark and `--heat-2` in light. The
+  generic blocks carry RiboLoop's values for the heat stops: `#5a2e34`, the midpoint of ink-3 and ramp-6 in OKLab, and `#ed7d86`, the
+  midpoint of ramp-2 and ramp-3. A project with another ramp declares its own, in a `[data-project="…"]` block after the generic dark
+  one and in a `[data-theme="light"] [data-project="…"]` block, as the `riboloop` blocks do. They are literals, and not `color-mix()`, so that no webview needs to
   support it and the canvas code and the tests can read the token values as text.
 - A `data-theme="dark"` block that holds a `[data-project]` block inside a light page is not supported: both light descendant selectors match
   it and the later, light, one wins. A light block inside a dark page works, with or without a project block.
