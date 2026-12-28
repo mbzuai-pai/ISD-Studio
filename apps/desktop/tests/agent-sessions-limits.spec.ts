@@ -61,13 +61,11 @@ const ranOn = (page: Page, id = "session-1") =>
 		id,
 	);
 /** By another window. No event tells of it between two turns. */
-const elsewhere = (page: Page, what: ConfigureSession) =>
+const elsewhere = (page: Page, what: ConfigureSession, id = "session-1") =>
 	page.evaluate(
-		(what) =>
-			window.shellDev?.sessions
-				.of("session-1")
-				.routes.configureSession("session-1", what),
-		what,
+		([what, id]) =>
+			window.shellDev?.sessions.of(id).routes.configureSession(id, what),
+		[what, id] as const,
 	);
 /** A session whose first turn ran under Read only. */
 async function begun(page: Page) {
@@ -1909,6 +1907,40 @@ test.describe("what is chosen in an open session holds at once, or the panel say
 					record: null,
 				});
 		}, times);
+	/** From now on it cannot be read what any session has, until the answer of this is called. */
+	const cannotRead = async (page: Page) => {
+		const broken = await page.evaluateHandle(() => {
+			const { sessions } = window.shellDev ?? {};
+			if (!sessions) throw new Error("no service is pretended here");
+			const { routes } = sessions;
+			const { readSession } = routes;
+			const why = { code: null, detail: "It broke.", record: null };
+			Object.assign(routes, {
+				readSession: async () => {
+					throw { status: 500, ...why };
+				},
+			});
+			return { routes, readSession };
+		});
+		return () =>
+			broken.evaluate(
+				({ routes, readSession }) =>
+					void Object.assign(routes, { readSession }),
+			);
+	};
+	/** The service has it by now that the next turn runs with this. */
+	const isSet = (page: Page, preset: string, id = "session-1") =>
+		expect
+			.poll(() =>
+				page.evaluate(async (id) => {
+					const one = await window.shellDev?.sessions
+						.of(id)
+						.routes.readSession(id);
+					const { now, next } = one?.settings ?? {};
+					return next?.preset ?? now?.preset;
+				}, id),
+			)
+			.toBe(preset);
 	const closed = async (page: Page, first: RegExp) => {
 		await open(page);
 		await choose(page, first);
@@ -1930,7 +1962,7 @@ test.describe("what is chosen in an open session holds at once, or the panel say
 		);
 		await choose(page, READ_ONLY);
 		await expect(limits(page)).toHaveAccessibleName(/^Limits: Read only/);
-		await page.waitForTimeout(200);
+		await isSet(page, "read-only");
 		expect(await theirs(page)).toBe("read-only");
 		// And the model, which nobody else has chosen, was set with the opening.
 		expect(await ranOn(page)).toBe("large");
@@ -1943,7 +1975,7 @@ test.describe("what is chosen in an open session holds at once, or the panel say
 		await choose(page, READ_ONLY);
 		await opensElsewhere(page);
 		await comesBack(page);
-		await page.waitForTimeout(300);
+		await isSet(page, "read-only");
 		await shows(page, "Read only");
 		await expect(composer(page)).not.toContainText("elsewhere");
 		expect(await theirs(page)).toBe("read-only");
@@ -1954,16 +1986,18 @@ test.describe("what is chosen in an open session holds at once, or the panel say
 	}) => {
 		await closed(page, PROJECT);
 		await opensElsewhere(page);
-		// The panel, the message, what is done once that has come back, and the choice.
-		await failsToRead(page, 4);
+		const canRead = await cannotRead(page);
 		await say(page, "Go on");
 		await expect(composer(page)).toContainText(
 			"Not sent: Studio could not read what this session goes on with. It broke.",
 		);
-		// Nothing was chosen, so nothing else is said.
-		await page.waitForTimeout(300);
+		// Nothing was chosen, and still the button may be wrong.
+		await expect(composer(page)).toContainText(
+			"This session may have other limits than the button shows. Studio tries again before your next message.",
+		);
 		await expect(composer(page)).not.toContainText("not set yet");
 		await choose(page, READ_ONLY);
+		await expect(composer(page)).not.toContainText("may have other limits");
 		await expect(composer(page)).toContainText(
 			"What you chose is not set yet. Studio tries again before your next message.",
 		);
@@ -1971,6 +2005,7 @@ test.describe("what is chosen in an open session holds at once, or the panel say
 		// The other window is not held up by that.
 		expect(await theirs(page)).toBe("project");
 		await expect(composer(page)).toContainText("not set yet");
+		await canRead();
 		await composer(page)
 			.getByRole("button", { name: "Stop the turn and apply now" })
 			.click();
@@ -1988,16 +2023,17 @@ test.describe("what is chosen in an open session holds at once, or the panel say
 	}) => {
 		await closed(page, PROJECT);
 		await opensElsewhere(page);
-		await failsToRead(page, 4);
+		const canRead = await cannotRead(page);
 		await say(page, "Go on");
 		await expect(composer(page)).toContainText("Not sent: Studio could not");
-		await page.waitForTimeout(300);
+		await expect(composer(page)).toContainText("may have other limits");
 		await field(page).fill("");
 		await choose(page, READ_ONLY);
 		await expect(composer(page)).toContainText(
 			"Not set yet: Studio could not read what this session goes on with. It broke. Studio tries again before your next message.",
 		);
 		await shows(page, "Read only");
+		await canRead();
 		await goesOn(page);
 		expect((await ranWith(page, "session-1")).at(-1)).toBe("read-only");
 	});
@@ -2008,11 +2044,12 @@ test.describe("what is chosen in an open session holds at once, or the panel say
 		await closed(page, PROJECT);
 		await choose(page, READ_ONLY);
 		await opensElsewhere(page);
-		await failsToRead(page, 3);
+		const canRead = await cannotRead(page);
 		await say(page, "Go on");
 		await expect(composer(page)).toContainText(
 			"What you chose is not set yet. Studio tries again before your next message.",
 		);
+		await canRead();
 		await field(page).press("Enter");
 		await expect(turns(page).last()).toContainText("You wrote: Go on");
 		await expect(composer(page)).not.toContainText("not set yet");
@@ -2147,7 +2184,7 @@ test.describe("what is chosen in an open session holds at once, or the panel say
 		await choose(page, ASK);
 		await choose(page, READ_ONLY);
 		await reads.goesOn();
-		await page.waitForTimeout(300);
+		await isSet(page, "read-only");
 		await expect(composer(page)).not.toContainText("elsewhere");
 		expect(await theirs(page)).toBe("read-only");
 		expect(await ranOn(page)).toBe("large");
@@ -2158,10 +2195,11 @@ test.describe("what is chosen in an open session holds at once, or the panel say
 	}) => {
 		await closed(page, PROJECT);
 		await opensElsewhere(page);
-		await failsToRead(page, 3);
+		const canRead = await cannotRead(page);
 		await say(page, "Go on");
 		await expect(composer(page)).toContainText("Not sent: Studio could not");
-		await page.waitForTimeout(300);
+		await expect(composer(page)).toContainText("may have other limits");
+		await canRead();
 		const reads = await holds(page, "readSession", "session-1");
 		await page.evaluate((busy) => {
 			const one = window.shellDev?.sessions.of("session-1");
@@ -2175,6 +2213,221 @@ test.describe("what is chosen in an open session holds at once, or the panel say
 		await shows(page, "Work in this project");
 	});
 
+	/** It is sent, and taken back while the session is opened or read for it: that goes on once `goesOn` lets it. */
+	const takenBack = async (
+		page: Page,
+		at: "resumeSession" | "readSession",
+		during?: () => Promise<unknown>,
+	) => {
+		const held = await holds(page, at);
+		await say(page, "Go on");
+		await expect(turns(page).last()).toContainText("Starting Codex");
+		await page.waitForTimeout(300);
+		await stop(page).click();
+		await expect(field(page)).toHaveText("Go on");
+		await during?.();
+		await page.waitForTimeout(100);
+		await held.goesOn();
+		await page.waitForTimeout(500);
+	};
+
+	for (const at of ["resumeSession", "readSession"] as const)
+		for (const [where, prepares, id] of [
+			["", async () => {}, "session-1"],
+			[
+				" in another session that it goes on as",
+				(page: Page) =>
+					does(page, (sessions) => {
+						sessions.goesOnAsAnother = true;
+					}),
+				"session-2",
+			],
+			[
+				", also where another window has made the limits wider",
+				(page: Page) => opensElsewhere(page, { preset: "project" }),
+				"session-1",
+			],
+		] as const)
+			test(`what is chosen after a message was taken back counts, and not what the message had${where} (${at})`, async ({
+				page,
+			}) => {
+				await closed(page, ASK);
+				await choose(page, PROJECT);
+				await chooseModel(page, "Large");
+				await prepares(page);
+				await takenBack(page, at, async () => {
+					await choose(page, READ_ONLY);
+					await chooseModel(page, "Small");
+				});
+				await isSet(page, "read-only", id);
+				await shows(page, "Read only");
+				await expect(composer(page)).not.toContainText("elsewhere");
+				await expect(composer(page)).not.toContainText("another one");
+				expect(await theirs(page, id)).toBe("read-only");
+				expect(await ranOn(page, id)).toBe("small");
+			});
+
+	test("and tighter limits from elsewhere that the panel has not shown yet count over it", async ({
+		page,
+	}) => {
+		await closed(page, ASK);
+		await opensElsewhere(page, { preset: "read-only" });
+		await takenBack(page, "readSession", () => choose(page, PROJECT));
+		await expect(composer(page)).toContainText(
+			"This session was changed elsewhere, from Work in this project to Read only",
+		);
+		await shows(page, "Read only");
+		expect(await theirs(page)).toBe("read-only");
+	});
+
+	test("while it counts over those that the panel has shown, and is not said to be somebody else's", async ({
+		page,
+	}) => {
+		await closed(page, ASK);
+		await opensElsewhere(page, { preset: "read-only" });
+		await takenBack(page, "resumeSession", async () => {
+			await comesBack(page);
+			await expect(composer(page)).toContainText(
+				"This session was changed elsewhere, from Ask first to Read only",
+			);
+			await choose(page, PROJECT);
+		});
+		await isSet(page, "project");
+		await shows(page, "Work in this project");
+		await expect(composer(page)).not.toContainText("elsewhere");
+		expect(await theirs(page)).toBe("project");
+	});
+
+	for (const at of ["resumeSession", "readSession"] as const)
+		test(`what somebody else has chosen is announced once where the message is taken back (${at})`, async ({
+			page,
+		}) => {
+			await closed(page, ASK);
+			await opensElsewhere(page, { preset: "read-only" });
+			const spoken = await hears(page);
+			await takenBack(page, at);
+			const line =
+				"This session was changed elsewhere, from Ask first to Read only";
+			await expect(composer(page)).toContainText(line);
+			await page.waitForTimeout(500);
+			expect(
+				(await spoken()).filter((said) => said.includes("changed elsewhere")),
+			).toEqual([line]);
+		});
+
+	test("that it is not set yet stands there until it is", async ({ page }) => {
+		await closed(page, ASK);
+		await opensElsewhere(page, { model: "large" });
+		const canRead = await cannotRead(page);
+		await say(page, "Go on");
+		await expect(composer(page)).toContainText("Not sent: Studio could not");
+		await expect(composer(page)).toContainText("may have other limits");
+		await choose(page, READ_ONLY);
+		await expect(composer(page)).toContainText("not set yet");
+		await canRead();
+		await comesBack(page);
+		await expect(composer(page)).not.toContainText("not set yet");
+		await shows(page, "Read only");
+		expect(await theirs(page)).toBe("read-only");
+	});
+
+	test("limits that were made wider elsewhere are said, also where they could not be read at first and nobody chose here", async ({
+		page,
+	}) => {
+		await closed(page, READ_ONLY);
+		await opensElsewhere(page, { preset: "project" });
+		const canRead = await cannotRead(page);
+		await say(page, "Go on");
+		await expect(composer(page)).toContainText("Not sent: Studio could not");
+		await expect(composer(page)).toContainText(
+			"This session may have other limits than the button shows.",
+		);
+		await canRead();
+		await comesBack(page);
+		await expect(composer(page)).toContainText(
+			"This session was changed elsewhere, from Read only to Work in this project",
+		);
+		await shows(page, "Work in this project");
+		await expect(composer(page)).not.toContainText("may have other limits");
+	});
+
+	test("a session that goes on as another one can be changed elsewhere later, as any other", async ({
+		page,
+	}) => {
+		await closed(page, ASK);
+		await does(page, (sessions) => {
+			sessions.goesOnAsAnother = true;
+		});
+		await goesOn(page, 1);
+		await elsewhere(page, { preset: "read-only" }, "session-2");
+		await comesBack(page);
+		await expect(composer(page)).toContainText(
+			"This session was changed elsewhere, from Ask first to Read only",
+		);
+		await expect(composer(page)).not.toContainText("another one");
+	});
+
+	test("also where the first message there was taken back, and what was chosen for it is no news", async ({
+		page,
+	}) => {
+		await closed(page, ASK);
+		await does(page, (sessions) => {
+			sessions.goesOnAsAnother = true;
+			// It has the same already.
+			sessions.begins = async ({ routes }) => {
+				await routes.configureSession("session-2", { preset: "read-only" });
+			};
+		});
+		await choose(page, READ_ONLY);
+		const spoken = await hears(page);
+		await takenBack(page, "resumeSession");
+		await isSet(page, "read-only", "session-2");
+		await shows(page, "Read only");
+		expect((await spoken()).join()).not.toContain("another one");
+		// Closed and opened once more it is the same, and what was chosen there meanwhile is not undone.
+		await does(page, async (sessions) => {
+			sessions.goesOnAsAnother = false;
+			sessions.of("session-2").end();
+		});
+		await page.waitForTimeout(200);
+		await chooseModel(page, "Large");
+		await does(page, async ({ routes }) => {
+			await routes.resumeSession(1, "session-2", { request_id: "other" });
+			await routes.configureSession("session-2", { preset: "ask" });
+		});
+		await field(page).press("Enter");
+		await expect(composer(page)).toContainText(
+			"Not sent: this session was changed elsewhere, from Read only to Ask first. Send it again if that is right.",
+		);
+	});
+
+	test("nor is it another one for ever, where nothing was chosen for a message that was taken back", async ({
+		page,
+	}) => {
+		await closed(page, ASK);
+		await does(page, (sessions) => {
+			sessions.goesOnAsAnother = true;
+			sessions.begins = async ({ routes }) => {
+				await routes.configureSession("session-2", { preset: "ask" });
+			};
+		});
+		await takenBack(page, "resumeSession");
+		await does(page, async (sessions) => {
+			sessions.goesOnAsAnother = false;
+			sessions.of("session-2").end();
+		});
+		await page.waitForTimeout(200);
+		await chooseModel(page, "Large");
+		await does(page, async ({ routes }) => {
+			await routes.resumeSession(1, "session-2", { request_id: "other" });
+			await routes.configureSession("session-2", { preset: "project" });
+		});
+		await field(page).press("Enter");
+		await expect(composer(page)).toContainText(
+			"Not sent: this session was changed elsewhere, from Ask first to Work in this project. Send it again if that is right.",
+		);
+	});
+
 	test("a session that goes on as another one was not changed elsewhere, also where that was read late", async ({
 		page,
 	}) => {
@@ -2185,23 +2438,16 @@ test.describe("what is chosen in an open session holds at once, or the panel say
 		await does(page, (sessions) => {
 			sessions.of("session-1").end();
 			sessions.goesOnAsAnother = true;
-			sessions.begins = async (one) => {
-				for (const _ of "1234")
-					one.breaks("readSession", {
-						status: 500,
-						code: null,
-						detail: "It broke.",
-						record: null,
-					});
-				await one.routes.configureSession("session-2", {
-					preset: "read-only",
-				});
+			sessions.begins = async ({ routes }) => {
+				await routes.configureSession("session-2", { preset: "read-only" });
 			};
 		});
 		await page.waitForTimeout(200);
 		const spoken = await hears(page);
+		const canRead = await cannotRead(page);
 		await say(page, "Go on");
 		await expect(composer(page)).toContainText("Not sent: Studio could not");
+		await canRead();
 		await expect(async () => {
 			await page.waitForTimeout(300);
 			await field(page).press("Enter");

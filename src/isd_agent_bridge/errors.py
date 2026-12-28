@@ -60,6 +60,11 @@ class BrokenTextError(AdapterError):
     changed and nothing recorded, and the same may be sent again with the text mended."""
 
 
+class ModelNotListedError(AdapterError):
+    """A start or a change of settings that names a model which the runtime's list
+    lacks: nothing was started and nothing was changed."""
+
+
 class SettingsChangedError(AdapterError):
     """A message that would be worked on with other than what its sender saw: nothing
     was sent, held or recorded, and its ID is not taken."""

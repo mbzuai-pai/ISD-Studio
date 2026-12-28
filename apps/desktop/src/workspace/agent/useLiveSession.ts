@@ -574,23 +574,26 @@ export function useLiveSession({
 				);
 				nth = choices.current;
 				// The panel says it, as whatever changes elsewhere (`looksAtNext`).
-				if (found) await showsWhat(found);
+				if (found) await isShown();
 			} while (nth !== choices.current);
 			if (!out.current && live.hasKept() && !live.isClosed())
 				sets(mine.current ?? {});
 		} catch (error) {
-			// It stays at the buttons, and is not set yet. That is news to who chose something.
-			if (out.current || !mine.current) return;
+			// It stays at the buttons, and is not set yet.
+			if (out.current) return;
 			const { detail } = error as Failed;
 			// Why stands there already where a message has just come back for the same.
 			const isSaid = box.current.parts.some(({ said }) =>
 				said?.line.includes(detail),
 			);
-			const what = isSaid
-				? "What you chose is not set yet."
-				: `Not set yet: ${detail}`;
+			const why = isSaid ? "" : `${detail} `;
+			const what = !mine.current
+				? `${why}This session may have other limits than the button shows.`
+				: isSaid
+					? "What you chose is not set yet."
+					: `Not set yet: ${detail}`;
 			const text = `${what} Studio tries again before your next message.`;
-			setTrouble({ text });
+			setTrouble({ text, until: () => !live.hasKept() });
 			say(text);
 		} finally {
 			looking.current--;
@@ -606,8 +609,8 @@ export function useLiveSession({
 	const opened = useEffectEvent(() => {
 		if (isOpenNow) setsWhatWaits();
 	});
-	// biome-ignore lint/correctness/useExhaustiveDependencies: somebody else can have opened it
-	useEffect(() => opened(), [isOpenNow]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: somebody else can have opened it, or it could not be read before
+	useEffect(() => opened(), [isOpenNow, view]);
 
 	// ---- What another window changes ----
 	/** What the next turn gets, as the service told it. */
@@ -665,7 +668,10 @@ export function useLiveSession({
 		knownNext.current = comesNext;
 		const hasRestarted = restarts !== restartsSeen.current;
 		restartsSeen.current = restarts;
+		// From here on it is a session as any other, unless something still waits to be compared with it.
+		if (!live.hasKept()) goesOnAs.current = undefined;
 		if (!was || !differs(was, comesNext)) {
+			unlike.current = undefined;
 			if (maybeSet.current) maybeSet.current.isAsked = true;
 			return;
 		}
@@ -771,11 +777,8 @@ export function useLiveSession({
 			};
 		}
 	};
-	/** Asks the service what the session runs with, and waits a moment for that. */
-	const looksAgain = () => {
-		live.doubt();
-		return live.until(() => live.get().isKnown, TOLD_WITHIN);
-	};
+	/** The buttons show what the session has by the time that it is said, or a moment has gone by. */
+	const isShown = () => live.until(() => live.get().isKnown, TOLD_WITHIN);
 	/**
 	 * Before anything that was kept here is set: what the session has by now, and what of it somebody else has chosen since. That is let
 	 * go here, and the rest that the session lacks is kept, to be set. `saw`: what is to hold here. `had`: what the session had as far as
@@ -832,6 +835,9 @@ export function useLiveSession({
 			// An earlier choice from here that was set after all is no news.
 			return its !== knew[name] && !tried.some((one) => one[name] === its);
 		});
+		// The buttons are read again where they do not show that yet: nothing is known in between.
+		const there = live.nextThere();
+		if (others.some((name) => there[name] !== has[name])) live.doubt();
 		letGo(others, has);
 		// What the person saw is what they get.
 		const lacks = PARTS.filter(
@@ -850,17 +856,6 @@ export function useLiveSession({
 		if (others.length > 0) setSettled((n) => n + 1);
 		return { others, saw: sees, has };
 	};
-	/** The buttons show what somebody else has chosen by the time that it is said: else a message would be refused for the same. */
-	const showsWhat = async ({
-		others,
-		has,
-	}: {
-		others: readonly Part[];
-		has: Seen["next"];
-	}) => {
-		const there = live.nextThere();
-		if (others.some((name) => there[name] !== has[name])) await looksAgain();
-	};
 	/** For a message: it comes back where somebody else has chosen something since, and says it. */
 	const goesOnWith = async (
 		isGivenUp: () => boolean,
@@ -868,17 +863,18 @@ export function useLiveSession({
 		had: Seen["next"],
 	) => {
 		looking.current++;
+		// Taken back it holds nothing any more: what was chosen by then counts, and the panel compares that (`setsWhatWaits`).
 		const found = await compares(
 			() => seen.next,
 			had,
-			undefined,
+			isGivenUp,
 			() => !isGivenUp(),
 		).finally(() => {
 			looking.current--;
 		});
 		if (!found?.others.length) return;
-		await showsWhat(found);
-		// Then no message says it, and the panel does (`looksAtNext`).
+		await isShown();
+		// Then the panel says it (`looksAtNext`).
 		if (isGivenUp()) return;
 		const { others, saw, has } = found;
 		const gets = { ...saw, ...pick(has, others) };
@@ -935,7 +931,8 @@ export function useLiveSession({
 		if (live.id !== to) {
 			followed.current = undefined;
 			// What it has was not changed elsewhere, and nothing that was tried before counts for it.
-			knownNext.current = undefined;
+			knownNext.current = { ...live.nextThere(), ...told(live.kept()) };
+			unlike.current = "another";
 			maybeSet.current = undefined;
 			goesOnAs.current = to;
 		}
@@ -998,7 +995,8 @@ export function useLiveSession({
 				.catch(async (error: Failed) => {
 					unsure ||= error.unsure || error.code === "delivery_unknown";
 					if (error.code !== "settings_changed") throw error;
-					await looksAgain();
+					live.doubt();
+					await isShown();
 					// What was chosen meanwhile is held against what somebody else has chosen, as any other.
 					await looksFirst();
 					throw { detail: changedElsewhere(seen.next) };

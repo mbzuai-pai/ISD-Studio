@@ -17,6 +17,7 @@ from isd_agent_bridge import (
     BridgeEvent,
     Capabilities,
     McpServer,
+    ModelNotListedError,
     RequestIdReusedError,
     SessionClosedError,
     SessionInfo,
@@ -25,6 +26,7 @@ from isd_agent_bridge import (
     SettingsChangedError,
     UnknownSessionError,
     UserTurn,
+    offers,
 )
 from isd_agent_bridge.core import Core
 from isd_agent_bridge.eventlog import file_logs
@@ -1483,7 +1485,9 @@ async def test_the_list_takes_a_chosen_model_with_no_secret_in_it(
     info = await service.start(preset="ask")
     await said_once(service, info.session_id)
     token = service.token()
-    await service.configure(info.session_id, model=f"large {token}")
+    with monkeypatch.context() as unlisted:
+        cannot_list(unlisted, service)  # else the service refuses an unlisted name
+        await service.configure(info.session_id, model=f"large {token}")
 
     async def listed_model() -> str:
         await service.core._session(info.session_id).noted()
@@ -1608,6 +1612,23 @@ async def test_a_preset_that_cannot_be_read_is_not_named(
 # ---- what a resume gives the runtime ---------------------------------------------
 
 
+def ask_each_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep no list of models, for a test that changes what the runtime lists."""
+    monkeypatch.setattr(offers, "KEPT", 0.0)
+
+
+def cannot_list(monkeypatch: pytest.MonkeyPatch, service: Service) -> list[None]:
+    """The runtime's models cannot be had. Returns one item for each time asked."""
+    asked: list[None] = []
+
+    async def list_models() -> list[Any]:
+        asked.append(None)
+        raise AdapterError("no list")
+
+    monkeypatch.setattr(service.runtime, "list_models", list_models)
+    return asked
+
+
 async def closed_with(service: Service, **chosen: str) -> str:
     """A session that was closed after a turn and after a choice for its next one."""
     info = await service.start(preset="ask")
@@ -1672,6 +1693,7 @@ async def test_a_resume_leaves_out_what_the_runtime_no_longer_offers(
     gets: tuple[str | None, str | None],
     told: str | None,
 ) -> None:
+    ask_each_time(monkeypatch)
     lab = Lab(tmp_path)
     service = Service(lab)
     session_id = await closed_with(service, model="fake-small", reasoning_effort="high")
@@ -1740,6 +1762,7 @@ async def test_a_message_sent_with_what_a_resume_left_out_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, left_out: str
 ) -> None:
     """The view named it before the resume; the runtime's own runs now."""
+    ask_each_time(monkeypatch)
     lab = Lab(tmp_path)
     service = Service(lab)
     session_id = await closed_with(service, model="fake-small", reasoning_effort="high")
@@ -1783,7 +1806,9 @@ async def test_the_notice_of_a_model_left_out_has_no_secret_in_it(
     monkeypatch.setattr(service.runtime, "configure", takes_any)
     key = "sk-" + "a1" * 12
     named = f"gone {before_it}sk-{apart}{key[3:]}"
-    session_id = await closed_with(service, model=named)
+    with monkeypatch.context() as unlisted:
+        cannot_list(unlisted, service)  # else the service refuses an unlisted name
+        session_id = await closed_with(service, model=named)
     after = service.core.last_seq(session_id)
     await service.resume(session_id)
     told = ""
@@ -1885,4 +1910,121 @@ async def test_a_model_held_here_is_given_though_the_list_cannot_be_had(
     monkeypatch.setattr(service.runtime, "list_models", list_models)
     await service.resume(session_id)
     assert given(service) == ("fake-large", None)
+    await service.launcher.shutdown()
+
+
+# ---- a model that the runtime does not list --------------------------------------
+
+
+@scenario
+@pytest.mark.parametrize(
+    ("before_it", "apart"),
+    [("", ""), ("", "\u200b"), ("y" * 60 + " ", "")],
+    ids=["plain", "kept apart", "at the cut"],
+)
+async def test_a_start_with_a_model_that_is_not_listed_is_refused(
+    tmp_path: Path, before_it: str, apart: str
+) -> None:
+    service = Service(Lab(tmp_path))
+    key = "sk-" + "a1" * 12
+    named = f"gone {before_it}sk-{apart}{key[3:]} " + "x" * 80
+    with pytest.raises(ModelNotListedError) as refused:
+        await service.start(preset="ask", model=named)
+    said = str(refused.value)
+    assert "gone " in said and key[:6] not in said and len(said) < 180
+    # nothing was made
+    assert not service.records() and not service.runs() and not service.runtime.started
+    # and the same request may be asked again
+    info = await service.start(preset="ask", model="fake-large")
+    assert service.runtime.started[-1].model == "fake-large" and info.state == "idle"
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_a_change_to_a_model_that_is_not_listed_changes_nothing(
+    tmp_path: Path,
+) -> None:
+    service = Service(Lab(tmp_path))
+    info = await service.start(preset="ask", model="fake-large")
+    before = await shown(service, info.session_id)
+    with pytest.raises(ModelNotListedError, match="gone"):
+        # the preset asked with it is tighter, and is not taken either
+        await service.configure(info.session_id, model="gone", preset="read-only")
+    assert await shown(service, info.session_id) == before
+    assert service.preset(info.session_id) == "ask"
+    await service.configure(info.session_id, model="fake-small")
+    assert (await shown(service, info.session_id))[1] == {"model": "fake-small"}
+    await service.launcher.shutdown()
+
+
+@scenario
+@pytest.mark.parametrize("list_is", ["not had", "empty"])
+async def test_without_a_list_any_model_is_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, list_is: str
+) -> None:
+    service = Service(Lab(tmp_path))
+
+    async def empty() -> list[Any]:
+        return []
+
+    async def takes_any(session_id: str, **given: Any) -> None:
+        return None
+
+    if list_is == "empty":
+        monkeypatch.setattr(service.runtime, "list_models", empty)
+    else:
+        cannot_list(monkeypatch, service)
+    monkeypatch.setattr(service.runtime, "_check_model", lambda model: None)
+    monkeypatch.setattr(service.runtime, "configure", takes_any)
+    info = await service.start(preset="ask", model="gone")
+    await service.configure(info.session_id, model="gone too")
+    assert service.runtime.started[-1].model == "gone"
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_the_list_is_asked_only_for_a_named_model_and_once_while_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = Service(Lab(tmp_path))
+    offered = await service.runtime.list_models()
+    asked: list[None] = []
+
+    async def list_models() -> list[Any]:
+        asked.append(None)
+        return offered
+
+    monkeypatch.setattr(service.runtime, "list_models", list_models)
+    info = await service.start(preset="ask")
+    await service.configure(info.session_id, preset="read-only")
+    assert not asked
+    await service.core.offers()  # as the window does before a start
+    assert len(asked) == 1
+    await service.start("r2", preset="ask", model="fake-large")
+    await service.configure(info.session_id, model="fake-small")
+    assert len(asked) == 1
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_a_start_withdrawn_while_the_list_is_asked_makes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = Service(Lab(tmp_path))
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def list_models() -> list[Any]:
+        asked.set()
+        await answer.wait()
+        return []
+
+    monkeypatch.setattr(service.runtime, "list_models", list_models)
+    starting = asyncio.ensure_future(service.start(preset="ask", model="fake-large"))
+    await asked.wait()
+    gone = await service.launcher.withdraw_start(service.lab.ref, "r1")
+    assert gone.session_id is None and not gone.kept
+    with pytest.raises(AdapterError, match="withdrawn"):
+        await starting
+    assert not service.records() and not service.runs() and not service.runtime.started
+    answer.set()
     await service.launcher.shutdown()

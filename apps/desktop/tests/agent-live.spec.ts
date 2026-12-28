@@ -1127,9 +1127,11 @@ test.describe("what is chosen in a session that is closed", () => {
 	test("and is in doubt once somebody else has opened the session again is known again, and so is what happens there", async () => {
 		const { service, live } = await closed();
 		service.resume();
-		await send(service, "From elsewhere");
+		const sent = send(service, "From elsewhere");
+		// At once: the window can hear by itself that it is open again.
 		live.doubt();
 		expect(live.get()).toMatchObject({ isKnown: false, link: "over" });
+		await sent;
 		await until(() => live.get().isKnown, true);
 		await until(() => live.get().link, "following");
 		expect(live.get().session.turns.at(-1)?.sent?.text).toBe("From elsewhere");
