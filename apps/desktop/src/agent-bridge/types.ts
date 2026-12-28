@@ -352,6 +352,7 @@ export type ListedSession = {
 	session_id: string;
 	state: string;
 	title?: string | null;
+	title_without_name?: string | null;
 	unused?: boolean;
 	updated_at: string;
 	use_runtime_config?: boolean;

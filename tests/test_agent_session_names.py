@@ -246,13 +246,17 @@ async def test_the_persons_name_stays_and_taking_it_back_shows_what_was_there(
     info = await service.start()
     named = await rename(service, info.session_id, "  Probe\u202e run ")
     assert known_by(named) == ("Probe run", True, True)
+    assert named.title_without_name is None  # nothing was said in it yet
     with closing(sqlite3.connect(database(service.lab.folder))) as db:
         stored = db.execute("SELECT given_name FROM agent_sessions").fetchall()
     assert stored == [("Probe run",)]  # made fit to show where it is written too
     await say(service, info.session_id, "Look at the data", "m1")
-    assert known_by(await line(service, info.session_id)) == ("Probe run", True, False)
+    named = await line(service, info.session_id)
+    assert known_by(named) == ("Probe run", True, False)
+    assert named.title_without_name == "Look at the data"  # it is found by that too
     back = await rename(service, info.session_id, "")
     assert known_by(back) == ("Look at the data", False, False)
+    assert back.title_without_name is None  # it has no name to take back
     # what shows nothing takes a name back as an empty one does
     await rename(service, info.session_id, "Again")
     assert (await rename(service, info.session_id, " \u202e ")).named is False
@@ -369,6 +373,8 @@ async def test_a_runtimes_name_takes_over_from_the_words_and_not_from_the_person
     await after.launcher.close(info.session_id)
     await after.resume(info.session_id, "r3")  # the runtime names it again
     assert known_by(await line(after, info.session_id)) == ("Mine", True, False)
+    without = (await line(after, info.session_id)).title_without_name
+    assert without == "What the runtime calls it"
     back = await rename(after, info.session_id, "")
     assert back.title == "What the runtime calls it"
     await after.launcher.shutdown()
@@ -512,6 +518,30 @@ async def test_an_edited_name_is_text_to_show_and_nothing_else(tmp_path: Path) -
         assert title is not None and title.startswith("evil secondx")
         assert len(title) == MAX_NAME
         write(service.lab.folder, f"UPDATE agent_sessions SET {column} = NULL")
+    # so is what the session is called without the person's name
+    for column in ("title", "opening"):
+        write(
+            service.lab.folder,
+            f"UPDATE agent_sessions SET given_name = 'Mine', {column} = ?",
+            edited,
+        )
+        row = await line(service, info.session_id)
+        assert row.named and row.title == "Mine"
+        assert row.title_without_name is not None
+        assert row.title_without_name.startswith("evil secondx")
+        assert len(row.title_without_name) == MAX_NAME
+        write(
+            service.lab.folder,
+            f"UPDATE agent_sessions SET given_name = NULL, {column} = NULL",
+        )
+    # a name that shows nothing is none
+    write(
+        service.lab.folder,
+        "UPDATE agent_sessions SET given_name = ?, opening = 'Words'",
+        " \u202e ",
+    )
+    row = await line(service, info.session_id)
+    assert (row.named, row.title, row.title_without_name) == (False, "Words", None)
     # what is not text names nothing, and the line is still shown
     write(
         service.lab.folder,

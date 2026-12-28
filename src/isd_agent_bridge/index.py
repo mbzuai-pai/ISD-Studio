@@ -56,6 +56,9 @@ class ListedSession(BridgeModel):
     # first words said in it
     title: str | None = None
     named: bool = False  # ``title`` is the name that the person gave it
+    # what ``title`` is once that name is taken back: None unless ``named``, and None too
+    # where no title is left then
+    title_without_name: str | None = None
     unused: bool = False  # nothing was ever said in it
     created_at: datetime
     updated_at: datetime
@@ -232,4 +235,6 @@ def _name(data: dict[str, object]) -> None:
     ]
     data["unused"] = opening is None and data["title"] is None
     data["named"] = bool(names[0])
-    data["title"] = next((name for name in names if name), None)
+    without = next((name for name in names[1:] if name), None)
+    data["title"] = names[0] or without
+    data["title_without_name"] = without if names[0] else None
