@@ -619,8 +619,9 @@ def input_of(adapter: CodexAdapter, info: SessionInfo) -> RuntimeProcess:
     return link.server.process
 
 
+@pytest.mark.parametrize("first", ["allow-once", "deny"])
 def test_an_answer_that_could_not_be_written_leaves_its_request_waiting(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
 ) -> None:
     send = RuntimeProcess.send
     broken = True
@@ -638,8 +639,24 @@ def test_an_answer_that_could_not_be_written_leaves_its_request_waiting(
         try:
             request = await ask(fake, adapter, info, stream, {"ask": "command"})
             allow = ApprovalReply(approval_id=request.approval_id, option="allow-once")
+            session = adapter._sessions[info.session_id]
+
+            def as_it_stands() -> Any:
+                item = session.items[request.item_id or ""]
+                command = session._open_commands.get(request.item_id or "")
+                return (
+                    set(session.pending),
+                    set(item.approvals),
+                    item.refused,
+                    None if command is None else command.since,
+                    set(session._answered),
+                )
+
+            before = as_it_stands()
+            given = allow.model_copy(update={"option": first})
             with pytest.raises(AdapterError, match="not given"):
-                await adapter.reply(allow)
+                await adapter.reply(given)
+            assert as_it_stands() == before  # nothing of the answer is left
             assert not resolutions(stream)
             states = [e.data["state"] for e in only(stream.seen, "session.state")]
             assert states[-1] == "awaiting-approval"

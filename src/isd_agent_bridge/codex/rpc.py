@@ -165,7 +165,7 @@ class AppServer:
         write = asyncio.ensure_future(self._send(message))
         self._unwritten.add(write)
         write.add_done_callback(self._written)
-        if written is not None:  # before the wait's own, so it is told within the wait
+        if written is not None:
 
             def done(write: "asyncio.Task[None]") -> None:
                 if not write.cancelled() and write.exception() is None:
