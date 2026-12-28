@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from agent_bridge_codex_support import FakeCodex, cleanup
+from agent_bridge_codex_support import FakeCodex, cleanup, every_preset
 from agent_bridge_contract import secrets, spec
 from agent_bridge_process_support import wait_until
 from test_agent_bridge_core import (
@@ -33,6 +33,11 @@ from isd_agent_bridge.wire import RunSettings
 
 ASK = ExecutionPolicy(preset="ask", network="off")  # what ``spec`` starts with
 PROJECT = ExecutionPolicy(preset="project", network="off")
+
+
+@pytest.fixture(autouse=True)
+def _on_every_system(monkeypatch: pytest.MonkeyPatch) -> None:
+    every_preset(monkeypatch)  # "project" is reported only where it was tried
 
 
 def saw(preset: str, **more: Any) -> RunSettings:
