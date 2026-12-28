@@ -892,7 +892,8 @@ test.describe("what a session runs with", () => {
 		await send(service, "Hello");
 		await until(() => runs(live).applied, RUNS);
 		service.end();
-		// Another window opens it again, which leaves the model to the runtime.
+		// Another window opens it again, and the runtime does not list that model any more.
+		service.unlisted = "small";
 		service.resume();
 		live.open();
 		await until(() => live.get().link, "following");

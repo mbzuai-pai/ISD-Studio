@@ -812,17 +812,16 @@ export function useLiveSession({
 		const { next = {}, tried = [] } = before.current ?? {};
 		const knew: Seen["next"] = { ...had, ...next };
 		const isUnseen = (name: Part) => !had && !knew[name];
-		// The model of the next turn is lost at times when a session is opened again, and the service names that of the last one then.
 		const ran = live.get().session.turns.at(-1)?.runs.model;
-		const isSure = isAnother ? !!chose.model : has.model !== ran;
 		const others = PARTS.filter((name) => {
 			const its = has[name];
 			if (!its || !sees[name] || its === sees[name]) return false;
 			const isTight = name === "preset" && isTighter(has.preset, sees.preset);
 			// It has settings of its own, and another window can have it open: what was chosen there is not undone without a word, and
 			// neither are its limits made wider.
-			if (isAnother) return name === "model" ? isSure : isTight;
-			if (name === "model" && !isSure) return false;
+			if (isAnother) return name === "model" ? !!chose.model : isTight;
+			// A service that has started again has lost a model that was chosen while a turn ran, and names that of the turn.
+			if (name === "model" && its === ran) return false;
 			// Who has just chosen tighter limits gets them, whatever was chosen elsewhere.
 			if (
 				name === "preset" &&
@@ -841,9 +840,7 @@ export function useLiveSession({
 		letGo(others, has);
 		// What the person saw is what they get.
 		const lacks = PARTS.filter(
-			(name) =>
-				!others.includes(name) &&
-				(sees[name] !== has[name] || (name === "model" && !isSure)),
+			(name) => !others.includes(name) && sees[name] !== has[name],
 		);
 		keeps(pick(sees, lacks), has);
 		knownNext.current = { ...knownNext.current, ...pick(sees, others) };

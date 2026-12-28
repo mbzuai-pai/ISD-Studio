@@ -172,7 +172,8 @@ export class LiveSession {
 			listed: new Set(),
 			view: undefined,
 			failure: undefined,
-			isKnown: true,
+			// Of another one that this one goes on as nothing is known until it has been read.
+			isKnown: !id || Object.keys(applied).length > 0,
 			link: id ? "opening" : "new",
 		});
 	}

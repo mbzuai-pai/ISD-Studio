@@ -161,7 +161,11 @@ test.describe("a session that is opened again runs with what the button shows", 
 	test("and with the model that it had, also where it goes on as another one", async ({
 		page,
 	}) => {
-		await begun(page);
+		await open(page);
+		await choose(page, READ_ONLY);
+		await chooseModel(page, "Large");
+		await say(page, "Hello");
+		await expect(turns(page)).toContainText("You wrote: Hello");
 		await does(page, (sessions) => {
 			sessions.of("session-1").end();
 			sessions.goesOnAsAnother = true;
@@ -175,7 +179,7 @@ test.describe("a session that is opened again runs with what the button shows", 
 				.asked.filter(({ route }) => route === "configureSession")
 				.map(({ with: [, what] }) => what),
 		);
-		expect(set).toEqual([{ preset: "read-only", model: "small" }]);
+		expect(set).toEqual([{ preset: "read-only", model: "large" }]);
 	});
 });
 
@@ -1010,6 +1014,7 @@ test.describe("a message does not overtake what was chosen before it", () => {
 		await begun(page);
 		await does(page, (sessions) => sessions.of("session-1").end());
 		await page.waitForTimeout(200);
+		await chooseModel(page, "Large");
 		const sets = await holds(page, "configureSession", "session-1");
 		await say(page, "Go on");
 		await expect(turns(page).last()).toContainText("Starting Codex");
@@ -2313,6 +2318,113 @@ test.describe("what is chosen in an open session holds at once, or the panel say
 			expect(
 				(await spoken()).filter((said) => said.includes("changed elsewhere")),
 			).toEqual([line]);
+		});
+
+	for (const at of ["resumeSession", "readSession"] as const)
+		test(`the model that the session had stays where a message is taken back (${at})`, async ({
+			page,
+		}) => {
+			await open(page);
+			await chooseModel(page, "Large");
+			await say(page, "Hello");
+			await expect(turns(page)).toContainText("You wrote: Hello");
+			await does(page, (sessions) => sessions.of("session-1").end());
+			await page.waitForTimeout(200);
+			await takenBack(page, at);
+			await hasModel(page, "Large");
+			await field(page).press("Enter");
+			await expect(turns(page).last()).toContainText("You wrote: Go on");
+			expect(await ranOn(page)).toBe("large");
+		});
+
+	test("and one that the runtime does not list any more is said to be that, and the message goes without it", async ({
+		page,
+	}) => {
+		await open(page);
+		await chooseModel(page, "Large");
+		await say(page, "Hello");
+		await expect(turns(page)).toContainText("You wrote: Hello");
+		await does(page, (sessions) => {
+			const one = sessions.of("session-1");
+			one.end();
+			one.unlisted = "large";
+		});
+		await page.waitForTimeout(200);
+		await say(page, "Go on");
+		await expect(composer(page)).toContainText(
+			"Not sent: Large could not be set. The runtime does not list the model large. Choose one that it lists.",
+		);
+		await expect(field(page)).toHaveText("Go on");
+		await hasModel(page, "Small");
+		await field(page).press("Enter");
+		await expect(turns(page).last()).toContainText("You wrote: Go on");
+	});
+
+	test("nothing is shown of another session that it goes on as before that has been read, and what differs there is said", async ({
+		page,
+	}) => {
+		await closed(page, READ_ONLY);
+		await does(page, (sessions) => {
+			sessions.goesOnAsAnother = true;
+		});
+		const canRead = await cannotRead(page);
+		await takenBack(page, "resumeSession");
+		await expect(limits(page)).toHaveAccessibleName("Limits: Reading…");
+		await canRead();
+		await comesBack(page);
+		await expect(composer(page)).toContainText(
+			"This session goes on as another one, which has Work in this project instead of Read only",
+		);
+		await shows(page, "Work in this project");
+	});
+
+	test("and a message that is sent again meanwhile waits in the box, and nothing is said to have changed", async ({
+		page,
+	}) => {
+		await closed(page, ASK);
+		await does(page, (sessions) => {
+			sessions.goesOnAsAnother = true;
+			sessions.begins = async ({ routes }) => {
+				await routes.configureSession("session-2", { preset: "ask" });
+			};
+		});
+		const spoken = await hears(page);
+		await takenBack(page, "readSession", async () => {
+			await expect(limits(page)).toHaveAccessibleName("Limits: Reading…");
+			await field(page).press("Enter");
+			await page.waitForTimeout(100);
+			await expect(field(page)).toHaveText("Go on");
+		});
+		await shows(page, "Ask first");
+		await field(page).press("Enter");
+		await expect(turns(page).last()).toContainText("You wrote: Go on");
+		expect(await ranWith(page, "session-2")).toEqual(["ask"]);
+		expect((await spoken()).join()).not.toMatch(/elsewhere|another one/);
+	});
+
+	for (const isAnother of [false, true])
+		test(`that the button may be wrong is announced once, however often it cannot be read${isAnother ? ", also of another session" : ""}`, async ({
+			page,
+		}) => {
+			await closed(page, ASK);
+			if (isAnother)
+				await does(page, (sessions) => {
+					sessions.goesOnAsAnother = true;
+				});
+			else await opensElsewhere(page);
+			const spoken = await hears(page);
+			await cannotRead(page);
+			await say(page, "Go on");
+			await expect(composer(page)).toContainText("may have other limits");
+			for (const _ of "123") {
+				await comesBack(page);
+				await page.waitForTimeout(200);
+			}
+			expect(
+				(await spoken()).filter((said) =>
+					said.includes("may have other limits"),
+				),
+			).toHaveLength(1);
 		});
 
 	test("that it is not set yet stands there until it is", async ({ page }) => {

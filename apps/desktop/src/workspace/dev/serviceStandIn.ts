@@ -258,7 +258,9 @@ export class ServiceStandIn {
 		this.#model = this.#next.model ?? this.#model;
 		this.#next = {};
 	}
-	/** With the limits that the project keeps, and without the model. */
+	/** The runtime lists this model no more, or never did: a session that had it is resumed without, and nobody can choose it. */
+	unlisted?: string;
+	/** With the limits that the project keeps, and the model that its view names. */
 	resume() {
 		const isOpen = !this.#over && !this.#unknown;
 		this.#reads();
@@ -268,7 +270,12 @@ export class ServiceStandIn {
 		this.#states(this.isGone ? "closed" : "idle");
 		if (this.isGone) return;
 		this.#preset = this.#stored;
+		if (!this.unlisted || this.#model !== this.unlisted) return;
 		this.#model = null;
+		this.#tell("notice", {
+			code: "model-not-offered",
+			message: `The runtime does not list the model ${this.unlisted}, so this session goes on with the runtime's own.`,
+		});
 	}
 	/** It has another record under this ID, and a shorter one. */
 	forget() {
@@ -376,6 +383,12 @@ export class ServiceStandIn {
 				const what = Object.fromEntries(
 					Object.entries(asked[1]).filter(([, value]) => value),
 				) as ConfigureSession;
+				if (what.model && what.model === this.unlisted)
+					throw refused(
+						409,
+						"model_not_listed",
+						`The runtime does not list the model ${what.model}. Choose one that it lists.`,
+					);
 				this.#next = { ...this.#next, ...what };
 				this.#stored = what.preset ?? this.#stored;
 				// While no turn runs nothing tells of it: it comes with the next one.
