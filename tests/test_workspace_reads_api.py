@@ -423,6 +423,18 @@ def test_a_file_outside_the_folder_is_read_for_the_person_and_local_only(
     assert state_of(lab, "artifact/1", actor=AGENT) == "current"
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs a user whom a file's mode binds",
+)
+def test_a_file_that_may_not_be_read_is_missing(lab: Lab) -> None:
+    lab.scores.chmod(0)
+    try:
+        assert state_of(lab, "artifact/1") == "missing"
+    finally:
+        lab.scores.chmod(0o644)
+
+
 @pytest.mark.skipif(os.name == "nt", reason="needs a symbolic link")
 def test_a_link_that_leaves_the_folder_is_not_followed(lab: Lab) -> None:
     lab.scores.unlink()

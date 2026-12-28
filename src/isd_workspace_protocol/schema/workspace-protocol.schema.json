@@ -1151,6 +1151,317 @@
       "title": "MarkInfo",
       "type": "object"
     },
+    "ModelChain": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "residues": {
+          "description": "In the order of the file, missing ones in their places.",
+          "items": {
+            "$ref": "#/$defs/ModelResidue"
+          },
+          "type": "array"
+        },
+        "unplaced": {
+          "description": "Missing residues whose place in the chain the file does not tell.",
+          "items": {
+            "$ref": "#/$defs/ModelResidue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "residues",
+        "unplaced"
+      ],
+      "title": "ModelChain",
+      "type": "object"
+    },
+    "ModelMap": {
+      "properties": {
+        "by": {
+          "anyOf": [
+            {
+              "const": "proposed",
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "``proposed``: Studio aligned the sequences just now, and no person has confirmed\nit. A reader treats a value that it does not know as not confirmed either."
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/ModelMapRun"
+          },
+          "type": "array"
+        },
+        "chains": {
+          "items": {
+            "$ref": "#/$defs/ModelMapChain"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "by",
+        "runs",
+        "chains"
+      ],
+      "title": "ModelMap",
+      "type": "object"
+    },
+    "ModelMapChain": {
+      "description": "What a person must know of the proposal for one chain.",
+      "properties": {
+        "chain": {
+          "type": "string"
+        },
+        "note": {
+          "description": "Why nothing or only part is proposed, as sentences; often empty.",
+          "type": "string"
+        },
+        "left_out": {
+          "description": "Residues of the polymer with coordinates that are in no run: nucleotides, and those\nwhose chemistry is not known.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ambiguous": {
+          "description": "Residues that equally good alignments put in different places, or leave out.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "differing": {
+          "description": "Residues in the runs whose base is not that of their position.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "chain",
+        "note",
+        "left_out",
+        "ambiguous",
+        "differing"
+      ],
+      "title": "ModelMapChain",
+      "type": "object"
+    },
+    "ModelMapRun": {
+      "description": "Consecutive residues at consecutive record positions from ``start``.",
+      "properties": {
+        "chain": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "start": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "chain",
+        "from",
+        "to",
+        "start"
+      ],
+      "title": "ModelMapRun",
+      "type": "object"
+    },
+    "ModelResidue": {
+      "properties": {
+        "number": {
+          "description": "The author's, with its insertion code: ``52A``.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "letter": {
+          "description": "The base or amino acid, or that of the parent; ``N`` or ``X`` where the file does\nnot say, and empty for water and other residues.",
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "nucleotide",
+                "amino",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "A value that a reader does not know is treated as ``other``."
+        },
+        "water": {
+          "type": "boolean"
+        },
+        "modified": {
+          "type": "boolean"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "In the record, as proposed. A missing residue has the position it aligns to, and is\nin no run of the map."
+        },
+        "atoms": {
+          "description": "``[name, element, x, y, z]``, in ångströms. Empty for a residue that the file names\nas missing.",
+          "items": {
+            "maxItems": 5,
+            "minItems": 5,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "number",
+        "name",
+        "letter",
+        "kind",
+        "water",
+        "modified",
+        "position",
+        "atoms"
+      ],
+      "title": "ModelResidue",
+      "type": "object"
+    },
+    "ModelStructure": {
+      "description": "The first model of a ``.pdb``, ``.ent``, ``.cif`` or ``.mmcif`` file.",
+      "properties": {
+        "lineage": {
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "The file, pinned to the hash of the bytes that were read for this answer."
+        },
+        "state": {
+          "description": "Of the reference asked: ``gone`` where it names another version than this one,\nwhich is the latest.",
+          "enum": [
+            "current",
+            "stale",
+            "gone",
+            "missing",
+            "unresolved"
+          ],
+          "type": "string"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The record that was asked about, pinned; null where none was."
+        },
+        "record_state": {
+          "anyOf": [
+            {
+              "enum": [
+                "current",
+                "stale",
+                "gone",
+                "missing",
+                "unresolved"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same, of ``of``."
+        },
+        "notes": {
+          "description": "Sentences for the person: what they must know about the file and the answer.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "const": "model",
+          "type": "string"
+        },
+        "chains": {
+          "items": {
+            "$ref": "#/$defs/ModelChain"
+          },
+          "type": "array"
+        },
+        "map": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelMap"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null where no record was asked about."
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "ref",
+        "state",
+        "record",
+        "record_state",
+        "notes",
+        "kind",
+        "chains",
+        "map"
+      ],
+      "title": "ModelStructure",
+      "type": "object"
+    },
     "OpenTab": {
       "description": "A resource open in the workspace.",
       "properties": {
@@ -1760,6 +2071,148 @@
         "more"
       ],
       "title": "Revision",
+      "type": "object"
+    },
+    "SecondaryStructure": {
+      "description": "The first structure of a ``.dbn``, ``.ct`` or ``.bpseq`` file.",
+      "properties": {
+        "lineage": {
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "The file, pinned to the hash of the bytes that were read for this answer."
+        },
+        "state": {
+          "description": "Of the reference asked: ``gone`` where it names another version than this one,\nwhich is the latest.",
+          "enum": [
+            "current",
+            "stale",
+            "gone",
+            "missing",
+            "unresolved"
+          ],
+          "type": "string"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The record that was asked about, pinned; null where none was."
+        },
+        "record_state": {
+          "anyOf": [
+            {
+              "enum": [
+                "current",
+                "stale",
+                "gone",
+                "missing",
+                "unresolved"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same, of ``of``."
+        },
+        "notes": {
+          "description": "Sentences for the person: what they must know about the file and the answer.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "const": "secondary",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sequence": {
+          "description": "As written; empty where the file gives none.",
+          "type": "string"
+        },
+        "length": {
+          "type": "integer"
+        },
+        "pairs": {
+          "description": "``[i, j]`` with ``1 <= i < j <= length``.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "numbering": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A CT file's natural numbers, where any differs from the position."
+        },
+        "entries": {
+          "description": "How many structures the file has.",
+          "type": "integer"
+        },
+        "matches": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether length and sequence are the record's, U and T and case aside; with no\nsequence in the file, the length alone. Null where no record was asked about."
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "ref",
+        "state",
+        "record",
+        "record_state",
+        "notes",
+        "kind",
+        "name",
+        "sequence",
+        "length",
+        "pairs",
+        "numbering",
+        "entries",
+        "matches"
+      ],
+      "title": "SecondaryStructure",
       "type": "object"
     },
     "SelectionInfo": {

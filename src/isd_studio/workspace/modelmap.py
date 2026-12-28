@@ -9,10 +9,11 @@ and :func:`to_positions` and :func:`to_residues` translate with a map. A refusal
 
 import bisect
 import math
+import string
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
-from typing import Final, TypedDict
+from typing import Final, NamedTuple, TypedDict
 
 from isd_studio.workspace.modelfiles import (
     Chain,
@@ -30,7 +31,9 @@ __all__ = [
     "Proposal",
     "Run",
     "Translation",
+    "cells",
     "check",
+    "folded",
     "propose",
     "to_positions",
     "to_residues",
@@ -103,6 +106,10 @@ _WILD: Final = "*"  # a place that the author numbers leave, free to stand on an
 _MAX_POSITION: Final = 10**9
 _NUCLEOTIDE: Final = frozenset({"rna", "dna"})
 _BASES: Final = frozenset("ACGU")
+_FOLDED: Final = {
+    **str.maketrans(string.ascii_lowercase, string.ascii_uppercase),
+    **str.maketrans("tT", "UU"),
+}
 _MIN_RUN: Final = 4  # matches that a stretch needs; fewer are found by chance anywhere
 
 
@@ -254,16 +261,20 @@ def _jumps(chain: Chain, indexes: list[int]) -> list[tuple[int, int]]:
     return found
 
 
-def _by_numbers(
-    letters: str, jumps: list[tuple[int, int]], most: int
-) -> tuple[str, list[int]]:
-    """The chain with a free place for each number that a jump leaves out, and for each
-    letter its index without them, or -1. At most ``most`` places are added."""
+def _places(jumps: list[tuple[int, int]], most: int) -> dict[int, int]:
+    """The free places after each letter that a jump follows: one for each number that the
+    jump leaves out, at most ``most`` of them together."""
     after = {}
     for k, step in jumps:
         if 1 < step <= most + 1:
             after[k] = step - 1
             most -= step - 1
+    return after
+
+
+def _by_numbers(letters: str, after: dict[int, int]) -> tuple[str, list[int]]:
+    """The chain with its free places, and for each letter its index without them, or
+    -1."""
     padded: list[str] = []
     origin: list[int] = []
     for k, letter in enumerate(letters):
@@ -378,6 +389,58 @@ def _joined(named: list[str]) -> str:
     return " and ".join(filter(None, [", ".join(named[:-1]), named[-1]]))
 
 
+def folded(sequence: str) -> str:
+    """ASCII letters in upper case and T as U, one for one: ``str.upper`` makes some
+    letters into two, which would move every position after them."""
+    return sequence.translate(_FOLDED)
+
+
+class _Given(NamedTuple):
+    """What :func:`propose` aligns of a chain and a record."""
+
+    nucleotides: list[int]
+    unknown: set[int]
+    indexes: list[int]
+    """The residues of the chain that are aligned."""
+    letters: str
+    jumps: list[tuple[int, int]]
+    after: dict[int, int]
+    """The free places that are aligned too; see :func:`_places`."""
+
+
+def _given(chain: Chain, length: int) -> _Given:
+    """For a record of ``length`` bases, whose bases are not looked at: what this takes
+    does not grow with the record, so it can be asked for every chain of a file."""
+    residues = chain.residues
+    nucleotides = [n for n, r in enumerate(residues) if r.kind in _NUCLEOTIDE]
+    # Residues of the polymer whose chemistry is not known.
+    unknown = {n for n, r in enumerate(residues) if r.kind == "other" and r.polymer}
+    # What is aligned runs from the first to the last nucleotide whose base is known. In
+    # between, the others hold their places as ``N``. Outside, none could be proposed, and
+    # in a file without ``TER`` they may well be ions and ligands.
+    based = [n for n in nucleotides if residues[n].letter.replace("T", "U") in _BASES]
+    indexes = [
+        n
+        for n in sorted({*nucleotides, *unknown})
+        if based and based[0] <= n <= based[-1]
+    ]
+    letters = "".join(residues[n].letter or "N" for n in indexes).replace("T", "U")
+    jumps = _jumps(chain, indexes)
+    after = _places(jumps, length)
+    if (len(letters) + sum(after.values())) * length > MAX_ALIGNMENT:
+        after = {}  # the free places alone would make it too long
+    return _Given(nucleotides, unknown, indexes, letters, jumps, after)
+
+
+def cells(chain: Chain, sequence: str) -> int:
+    """How much :func:`propose` aligns for this chain: residues and free places times
+    positions, of each of its alignments together. What takes its time."""
+    given = _given(chain, len(sequence))
+    letters = len(given.letters)
+    padded = letters + sum(given.after.values()) if given.after else 0
+    return (letters + padded) * len(sequence)
+
+
 def propose(chain: Chain, sequence: str) -> Proposal:
     """A map for one chain onto a record, by aligning their bases. T and U are the same.
     Where the numbers of the chain jump and nothing is listed as missing, the gap goes
@@ -394,28 +457,13 @@ def propose(chain: Chain, sequence: str) -> Proposal:
     numbered chains with one differing base get the mild note that the map "starts or
     stops" somewhere, mostly where that base is near an end."""
     residues = chain.residues
-    nucleotides = [n for n, r in enumerate(residues) if r.kind in _NUCLEOTIDE]
-    # Residues of the polymer whose chemistry is not known.
-    unknown = {n for n, r in enumerate(residues) if r.kind == "other" and r.polymer}
-    # What is aligned runs from the first to the last nucleotide whose base is known. In
-    # between, the others hold their places as ``N``. Outside, none could be proposed, and
-    # in a file without ``TER`` they may well be ions and ligands.
-    based = [n for n in nucleotides if residues[n].letter.replace("T", "U") in _BASES]
-    indexes = [
-        n
-        for n in sorted({*nucleotides, *unknown})
-        if based and based[0] <= n <= based[-1]
-    ]
-    letters = "".join(residues[n].letter or "N" for n in indexes).replace("T", "U")
     if len(sequence) > _MAX_RECORD:
         raise ModelFileError(
             f"The record has more than {_MAX_RECORD:,} bases, too many to align."
         )
-    record = sequence.upper().replace("T", "U").replace(_WILD, "N")
-    jumps = _jumps(chain, indexes)
-    padded, origin = _by_numbers(letters, jumps, len(record))
-    if len(padded) * len(record) > MAX_ALIGNMENT:
-        padded = letters  # the free places alone would make it too long
+    nucleotides, unknown, indexes, letters, jumps, after = _given(chain, len(sequence))
+    record = folded(sequence).replace(_WILD, "N")
+    padded, origin = _by_numbers(letters, after)
     if len(letters) * len(record) > MAX_ALIGNMENT:
         raise ModelFileError(
             f"A chain of {len(letters):,} residues and a record of {len(sequence):,} "

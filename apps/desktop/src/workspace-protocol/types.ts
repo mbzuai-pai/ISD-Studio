@@ -295,6 +295,96 @@ export type MarkInfo = {
 	replaced: boolean;
 };
 
+export type ModelChain = {
+	id: string;
+	/** In the order of the file, missing ones in their places. */
+	residues: ModelResidue[];
+	/** Missing residues whose place in the chain the file does not tell. */
+	unplaced: ModelResidue[];
+};
+
+export type ModelMap = {
+	/**
+	 * `proposed`: Studio aligned the sequences just now, and no person has confirmed
+	 * it. A reader treats a value that it does not know as not confirmed either.
+	 */
+	by: "proposed" | (string & Record<never, never>);
+	runs: ModelMapRun[];
+	chains: ModelMapChain[];
+};
+
+/** What a person must know of the proposal for one chain. */
+export type ModelMapChain = {
+	chain: string;
+	/** Why nothing or only part is proposed, as sentences; often empty. */
+	note: string;
+	/**
+	 * Residues of the polymer with coordinates that are in no run: nucleotides, and those
+	 * whose chemistry is not known.
+	 */
+	left_out: string[];
+	/** Residues that equally good alignments put in different places, or leave out. */
+	ambiguous: string[];
+	/** Residues in the runs whose base is not that of their position. */
+	differing: number;
+};
+
+/** Consecutive residues at consecutive record positions from `start`. */
+export type ModelMapRun = {
+	chain: string;
+	from: string;
+	to: string;
+	start: number;
+};
+
+export type ModelResidue = {
+	/** The author's, with its insertion code: `52A`. */
+	number: string;
+	name: string;
+	/**
+	 * The base or amino acid, or that of the parent; `N` or `X` where the file does
+	 * not say, and empty for water and other residues.
+	 */
+	letter: string;
+	/** A value that a reader does not know is treated as `other`. */
+	kind: "nucleotide" | "amino" | "other" | (string & Record<never, never>);
+	water: boolean;
+	modified: boolean;
+	/**
+	 * In the record, as proposed. A missing residue has the position it aligns to, and is
+	 * in no run of the map.
+	 */
+	position: number | null;
+	/**
+	 * `[name, element, x, y, z]`, in ångströms. Empty for a residue that the file names
+	 * as missing.
+	 */
+	atoms: [string, string, number, number, number][];
+};
+
+/** The first model of a `.pdb`, `.ent`, `.cif` or `.mmcif` file. */
+export type ModelStructure = {
+	lineage: string;
+	rev: number;
+	/** The file, pinned to the hash of the bytes that were read for this answer. */
+	ref: ResourceRef;
+	/**
+	 * Of the reference asked: `gone` where it names another version than this one,
+	 * which is the latest.
+	 */
+	state: "current" | "stale" | "gone" | "missing" | "unresolved";
+	/** The record that was asked about, pinned; null where none was. */
+	record: ResourceRef | null;
+	/** The same, of `of`. */
+	record_state: "current" | "stale" | "gone" | "missing" | "unresolved" | null;
+	/** Sentences for the person: what they must know about the file and the answer. */
+	notes: string[];
+	kind: "model";
+	chains: ModelChain[];
+	/** Null where no record was asked about. */
+	map: ModelMap | null;
+};
+
 /** A resource open in the workspace. */
 export type OpenTab = {
 	ref: ResourceRef;
@@ -473,6 +563,41 @@ export type Revision = {
 	 * interface may say "probably the agent", never that it was.
 	 */
 	observed_actor?: Actor | null;
+};
+
+/** The first structure of a `.dbn`, `.ct` or `.bpseq` file. */
+export type SecondaryStructure = {
+	lineage: string;
+	rev: number;
+	/** The file, pinned to the hash of the bytes that were read for this answer. */
+	ref: ResourceRef;
+	/**
+	 * Of the reference asked: `gone` where it names another version than this one,
+	 * which is the latest.
+	 */
+	state: "current" | "stale" | "gone" | "missing" | "unresolved";
+	/** The record that was asked about, pinned; null where none was. */
+	record: ResourceRef | null;
+	/** The same, of `of`. */
+	record_state: "current" | "stale" | "gone" | "missing" | "unresolved" | null;
+	/** Sentences for the person: what they must know about the file and the answer. */
+	notes: string[];
+	kind: "secondary";
+	name: string;
+	/** As written; empty where the file gives none. */
+	sequence: string;
+	length: number;
+	/** `[i, j]` with `1 <= i < j <= length`. */
+	pairs: [number, number][];
+	/** A CT file's natural numbers, where any differs from the position. */
+	numbering: number[] | null;
+	/** How many structures the file has. */
+	entries: number;
+	/**
+	 * Whether length and sequence are the record's, U and T and case aside; with no
+	 * sequence in the file, the length alone. Null where no record was asked about.
+	 */
+	matches: boolean | null;
 };
 
 /** The person's selection, or a frozen one. */

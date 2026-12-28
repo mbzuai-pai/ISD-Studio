@@ -50,6 +50,7 @@ from isd_studio.policy.operations import OPERATIONS as POLICY_OPERATIONS
 from isd_studio.policy.state import VIEW
 from isd_studio.reads_api import reads_router
 from isd_studio.session_tokens import LIFETIME, holder_proof
+from isd_studio.structures_api import structures_router
 from isd_studio.workspace.commands import Commands
 from isd_studio.workspace.feed import ChangeFeed
 from isd_studio.workspace.gate import policy_gate
@@ -117,6 +118,7 @@ class Studio:
         app.include_router(command_router(commands, self.projects, sender))
         app.include_router(changes_router(self.projects, caller.reader))
         app.include_router(reads_router(self.projects, caller.reader))
+        app.include_router(structures_router(self.projects, caller.reader))
         app.include_router(caller.session_router())
         app.add_middleware(runtime.RequireSecret)
         return app
@@ -459,6 +461,7 @@ def version_2_routers() -> list[APIRouter]:
         command_router(nothing, nothing, nothing),
         changes_router(nothing, lambda: nothing),
         reads_router(nothing, lambda: nothing),
+        structures_router(nothing, lambda: nothing),
         caller.session_router(),
         agent_api.agent_router(nothing, nothing),
     ]
@@ -501,6 +504,7 @@ CLOSED = frozenset(
         ("POST", "/agent/sessions/{session_id}/configure"),
         ("POST", "/agent/sessions/{session_id}/fork"),
         ("POST", "/agent/sessions/{session_id}/close"),
+        ("GET", "/workspace/projects/{project}/structure"),
         ("GET", "/atlas"),
         ("GET", "/atlas/features"),
         ("POST", "/bench/metrics"),

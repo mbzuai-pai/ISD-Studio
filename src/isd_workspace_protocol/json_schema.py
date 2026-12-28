@@ -58,6 +58,15 @@ from isd_workspace_protocol.state import (
     WorkspaceState,
     WorkspaceView,
 )
+from isd_workspace_protocol.structures import (
+    ModelChain,
+    ModelMap,
+    ModelMapChain,
+    ModelMapRun,
+    ModelResidue,
+    ModelStructure,
+    SecondaryStructure,
+)
 from isd_workspace_protocol.v1 import (
     Artifact,
     Dataset,
@@ -107,6 +116,13 @@ MODELS: tuple[type[BaseModel], ...] = (
     ListedArtifact,
     ListedSelection,
     Listing,
+    SecondaryStructure,
+    ModelResidue,
+    ModelChain,
+    ModelMapRun,
+    ModelMapChain,
+    ModelMap,
+    ModelStructure,
     Project,
     Dataset,
     DatasetRecord,
