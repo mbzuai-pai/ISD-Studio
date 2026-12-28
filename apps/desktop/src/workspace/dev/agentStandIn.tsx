@@ -1363,6 +1363,10 @@ export function useAgentStandIn({
 			of: request,
 			became: denied ? "denied" : "allowed",
 			why,
+			whyAs:
+				denied && why && !request.about
+					? "I said no to your request to run a command. My reason: …"
+					: undefined,
 			note: takenBack
 				? ALSO_REVOKED
 				: !denied && unrecorded.current

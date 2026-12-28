@@ -617,7 +617,7 @@ test.describe("the record of a request", () => {
 			await expect(record(page).locator("dt")).toHaveText([
 				"Needs",
 				"Runs in",
-				...(how === "Deny…" ? ["Your reason"] : []),
+				...(how === "Deny…" ? ["Your reason", "In your name"] : []),
 				// For how long, and for what: the button has gone by then.
 				...(how === "Allow for this session" ? ["Allowed"] : []),
 			]);

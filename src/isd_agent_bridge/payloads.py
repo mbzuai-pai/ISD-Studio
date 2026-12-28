@@ -441,8 +441,14 @@ class NoticeData(Held):
     session_approval_id: str | None = None
     from_approval: str | None = None
     # approval-not-given, approval-unrecorded: the request it is about; approval-revoked,
-    # where a refusal ended the approval: the refused request
+    # where a refusal ended the approval: the refused request; reason-sent and
+    # reason-not-delivered: the request that was denied
     approval_id: str | None = None
+    # reason-sent: the words Studio gives the agent in the person's name, as recorded
+    text: str | None = None
+    # reason-not-delivered (of the reason given with a "deny", for ``approval_id``): no
+    # answer came, so the runtime may have it
+    may_have_arrived: bool | None = None
     # thread-started-again
     native_id: str | None = None
     previous_native_id: str | None = None

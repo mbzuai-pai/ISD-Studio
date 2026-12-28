@@ -408,6 +408,7 @@ export type NoticeData = {
 	left_out?: number | null;
 	left_out_at?: number | null;
 	left_out_events?: number | null;
+	may_have_arrived?: boolean | null;
 	mcp_loaded?: unknown;
 	mcp_servers?: unknown;
 	message?: string | null;
@@ -422,6 +423,7 @@ export type NoticeData = {
 	session_approval_id?: string | null;
 	status?: string | null;
 	studio_config_only?: string | null;
+	text?: string | null;
 	unconfirmed?: string[] | null;
 	withheld?: unknown;
 };

@@ -632,7 +632,7 @@ test.describe("a request", () => {
 		);
 		await record.getByRole("button").click();
 		await expect(record.locator("dl")).toContainText(
-			"Your reasonno network today",
+			"Your reasonno network todayIn your nameI said no to your request to run a command. My reason: …",
 		);
 	});
 
