@@ -190,7 +190,8 @@ async def test_a_withdrawal_goes_on_when_who_asked_for_it_goes_away(
     starting = asyncio.ensure_future(service.start())
     await settled(lambda: service.runtime.opens == ["start"])
     taking = asyncio.ensure_future(withdraw(service))
-    await settled(lambda: bool(service.launcher._taking))
+    await asyncio.sleep(0)  # one step: it is under way, and nothing of it is done
+    assert service.launcher._taking
     taking.cancel()  # the window that asked is gone
     with pytest.raises(AdapterError, match="withdrawn"):
         await starting
