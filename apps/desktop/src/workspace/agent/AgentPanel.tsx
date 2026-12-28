@@ -60,6 +60,7 @@ import {
 	FOR_ALL,
 	LIMITS,
 	limitsOf,
+	NOT_ARRIVED,
 	nameOf,
 	START,
 } from "./words";
@@ -69,23 +70,27 @@ function Live({
 	turn,
 	shutsDownAfter,
 	requestWaiting,
+	untold,
 	inTurn,
 }: {
 	turn: Turn;
 	shutsDownAfter: number;
 	/** A request of the session's waits, whatever the turn does. */
 	requestWaiting?: boolean;
+	/** Nothing is told of it at the moment: no clock goes on for what may be over. */
+	untold?: boolean;
 	inTurn?: boolean;
 }) {
 	const since = turn.stopping ?? turn.since;
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
-		if (since === undefined) return;
+		if (since === undefined || untold) return;
 		setNow(Date.now());
 		const timer = window.setInterval(() => setNow(Date.now()), 1000);
 		return () => window.clearInterval(timer);
-	}, [since]);
+	}, [since, untold]);
 	if (turn.stopping !== undefined) {
+		if (untold) return <LiveLine state="stopping" untold inTurn={inTurn} />;
 		const passed = Math.max(0, now - turn.stopping);
 		const by = clockOf(shutsDownAfter * 1000);
 		return (
@@ -110,11 +115,14 @@ function Live({
 			doing={turn.now?.doing}
 			agentSigns={turn.now?.agentSigns}
 			requestWaiting={requestWaiting}
+			untold={untold}
 			inTurn={inTurn}
 			time={
-				turn.since === undefined
-					? turn.clock
-					: clockOf(Math.max(0, now - turn.since))
+				untold
+					? undefined
+					: turn.since === undefined
+						? turn.clock
+						: clockOf(Math.max(0, now - turn.since))
 			}
 		/>
 	);
@@ -140,12 +148,15 @@ function Sent({
 	);
 }
 
+/** An entry that leads out of the panel, where there is something that it leads to. */
+const leadsTo = (id: string, label: string, onSelect?: () => void) =>
+	onSelect ? [{ id, label, onSelect }] : [];
+
 const FROM_NEXT = "From the next turn";
 /** The limits of the session, and what stands with them. The tick stands at what is in force now. */
 const limitsMenu = (session: AgentSession): MenuEntry[] => [
-	...LIMITS.map(({ id, label, line }): MenuEntry => {
-		const none = id === "full" && !session.noLimits;
-		return {
+	...LIMITS.map(
+		({ id, label, line }): MenuEntry => ({
 			type: "radio",
 			id,
 			label,
@@ -157,12 +168,11 @@ const limitsMenu = (session: AgentSession): MenuEntry[] => [
 						? "New sessions start here"
 						: undefined,
 			checked: session.limits === id,
-			unavailable: none
-				? `Not yet tested with ${session.runtime.name}`
-				: undefined,
+			// What it has, it has: only what it does not have is out of reach.
+			unavailable: session.limits === id ? undefined : session.cannot[id],
 			onSelect: () => session.choose({ limits: id }),
-		};
-	}),
+		}),
+	),
 	...FOR_ALL.map(
 		(label, i): MenuEntry => ({ type: "note", id: `limits-all-${i}`, label }),
 	),
@@ -226,28 +236,49 @@ function useGoOn(
 	panel: React.RefObject<HTMLElement | null>,
 	field: React.RefObject<HTMLElement | null>,
 ) {
-	const { goTo, requests, last, toTheEnd } = session;
+	const { requests, at: shown, last, toTheEnd } = session;
+	/** The person was in the card of a request last, with a key or the pointer: it can have gone by the time that this is asked. */
+	const inCard = useRef(false);
+	const request = requests[shown]?.id;
+	const had = useRef(request);
 	/** The record that Studio gave focus to. Whoever presses something on it is reading it, and it is theirs. */
 	const gave = useRef<Element | null>(null);
 	/** Whether the last thing the person did here was with a key. `:focus-visible` does not tell: what was pressed has gone. */
 	const byKey = useRef(false);
-	/** When a key on something else put focus in the message box, until the person does something there. */
+	/** When an Enter on something else put focus in the message box, until the person does something there. */
 	const gaveField = useRef<number>(undefined);
-	/** Whether the last turn was stopped when the requests were drawn last. */
+	/** The request whose card the person left by answering it: where the answer did not arrive, it is there again. */
+	const left = useRef<string>(undefined);
+	/** Whether the last turn is stopped, or being stopped; and whether it was when the person did something here last. */
 	const stopped = useRef(false);
+	const before = useRef(false);
 	/** To the message box, from a button that leads there. */
-	const write = useCallback(() => {
-		field.current?.focus();
-		// After a click there is no Enter that could be pressed twice.
-		if (byKey.current) gaveField.current = performance.now();
-	}, [field]);
+	const write = useCallback(() => field.current?.focus(), [field]);
 	useEffect(() => {
 		const on = panel.current;
 		const press = () => {
+			before.current = stopped.current;
 			gave.current = null;
 			byKey.current = false;
 		};
+		/** The last thing that the person did anywhere was an Enter: whatever it was on can lead to the message box. */
+		let entered = false;
+		const presses = (event: Event) => {
+			entered = event instanceof KeyboardEvent && event.key === "Enter";
+		};
+		// Not every engine gives focus to a button that is pressed with the pointer.
+		const went = ({ target, type }: Event) => {
+			inCard.current =
+				(target as Element | null)?.closest("[data-slot=request-card]") != null;
+			if (type === "focusin" && target === field.current && entered)
+				gaveField.current = performance.now();
+		};
+		document.addEventListener("keydown", presses, true);
+		document.addEventListener("pointerdown", presses, true);
+		document.addEventListener("focusin", went, true);
+		document.addEventListener("pointerdown", went, true);
 		const key = (event: KeyboardEvent) => {
+			before.current = stopped.current;
 			byKey.current = true;
 			const since = event.timeStamp - (gaveField.current ?? -LATE);
 			// An Enter for what stood there before, pressed twice or held: it does not send what waits to be written on.
@@ -268,6 +299,10 @@ function useGoOn(
 		};
 		on?.addEventListener("input", written, true);
 		return () => {
+			document.removeEventListener("keydown", presses, true);
+			document.removeEventListener("pointerdown", presses, true);
+			document.removeEventListener("focusin", went, true);
+			document.removeEventListener("pointerdown", went, true);
 			on?.removeEventListener("input", written, true);
 			on?.removeEventListener("pointerdown", press, true);
 			on?.removeEventListener("keydown", key, true);
@@ -286,13 +321,23 @@ function useGoOn(
 		};
 		const at = document.activeElement;
 		const log = panel.current?.querySelector("[role=log]");
-		const was = stopped.current;
 		stopped.current = last !== undefined && isStoppedBy(last);
-		if (goTo.current) {
-			goTo.current = false;
-			// Whoever stops a turn has something to say next, and a reason that they wrote stands there already. One that had been
-			// stopped before was not stopped by this answer.
-			if (stopped.current && !was) {
+		const was = had.current;
+		const isOver = was !== undefined && !requests.some(({ id }) => id === was);
+		const isBack = request !== undefined && request === left.current;
+		had.current = request;
+		// Whoever was in the card goes on with what became of it. Its end can be told long after the press: somebody who has gone to
+		// write or to look at something meanwhile is left there.
+		const isFree =
+			!at ||
+			at.contains(panel.current) ||
+			at.closest("[data-slot=request-card]") !== null;
+		const goesOn = isOver && inCard.current && isFree;
+		if (goesOn) left.current = was;
+		if (goesOn) {
+			// Whoever stops a turn has something to say next, and a reason that they wrote stands there already. Studio's own requests
+			// wait on after a stop: that turn was not stopped by this answer.
+			if (stopped.current && !before.current) {
 				write();
 				// What became of the turn stands at its end.
 				if (byKey.current) toTheEnd();
@@ -304,11 +349,18 @@ function useGoOn(
 		} else if (
 			// The person has stayed on the record: they go on with what comes.
 			(at === gave.current && at?.matches("[data-slot=answer-record]")) ||
+			// Their answer did not arrive, and its request is there again.
+			(isBack && isFree) ||
 			// Or the request leaves the turns no room, and what they were at is not to be seen.
 			(requests.length > 0 && log?.contains(at) && !log.checkVisibility())
 		)
 			go(requests.length > 0 ? "request" : "answer");
 	}, [requests, last?.state]);
+	// The card of another request is no end of the one before it, and whoever sees the one again that they had left is back there.
+	useLayoutEffect(() => {
+		had.current = request;
+		if (request === left.current) left.current = undefined;
+	}, [request]);
 	return write;
 }
 
@@ -329,12 +381,13 @@ function useSend(session: AgentSession) {
 		/** The message was begun before the question came. */
 		begun: boolean;
 		told?: number;
-		/** The question led them to the message box: they know what they write. */
-		led?: boolean;
+		/** The question that led them to the message box, or that they have answered there: they know what they write. */
+		knows?: string;
 	}>({ question, begun: writes });
-	if (it.question !== question) setIt({ question, begun: writes });
+	if (it.question !== question)
+		setIt({ question, begun: writes, knows: it.knows });
 	else if (!writes && (it.begun || it.told !== undefined))
-		setIt({ question, begun: false, led: it.led });
+		setIt({ question, begun: false, knows: it.knows });
 	const came = useRef(0);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: it is the coming of a question that counts
 	useEffect(() => {
@@ -344,15 +397,18 @@ function useSend(session: AgentSession) {
 		it.told === undefined ? [] : [{ id: "question", text: ASKED_MEANWHILE }];
 	return {
 		lines: [...lines, ...session.lines],
-		answers: () => setIt({ question, begun: false, led: true }),
+		answers: () => setIt({ question, begun: false, knows: question }),
 		send: () => {
 			const now = performance.now();
 			const early = now - Math.max(came.current, it.told ?? 0) < SETTLES;
 			const unasked = early || (it.begun && it.told === undefined);
-			if (question && !it.led && unasked) {
+			if (question && it.knows !== question && unasked) {
 				setIt({ ...it, told: now });
 				say(ASKED_MEANWHILE);
-			} else send();
+			} else {
+				if (question) setIt({ ...it, knows: question });
+				send();
+			}
 		},
 	};
 }
@@ -469,7 +525,8 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 	const field = useRef<HTMLTextAreaElement>(null);
 	const write = useGoOn(session, panel, field);
 	const sending = useSend(session);
-	const { turns, requests, at, last, held, onItsWay } = session;
+	const { turns, requests, at, last, held, onItsWay, opens } = session;
+	const attaches = session.attaches !== false;
 	const request = requests[at];
 	const card = request && cardOf(request, session);
 	const count =
@@ -606,7 +663,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 						version={part.version}
 						made={`Changed by ${session.name}`}
 						thumbnail={part.thumbnail}
-						onOpen={() => session.opens.artifact(part.name)}
+						onOpen={() => session.opens.artifact?.(part.name)}
 					/>
 				);
 		}
@@ -633,8 +690,16 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 								onNext: () => session.setAt((at + 1) % requests.length),
 							}}
 							reason={request.reason}
-							earlier={request.earlier}
+							// One and the same answer: what it says of it stands where the hand is.
+							earlier={
+								session.notArrived?.[request.id] &&
+								request.earlier === NOT_ARRIVED
+									? undefined
+									: request.earlier
+							}
 							onAnswer={(what, why) => session.answer(request, what, why)}
+							going={session.answering?.has(request.id)}
+							failed={session.notArrived?.[request.id]}
 							onReason={(why) => session.writeReason(request, why)}
 							onWrite={
 								request.about?.kind === "question"
@@ -653,45 +718,41 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 					<Composer
 						label={`Write to ${session.name}`}
 						tray={
-							<ContextTray
-								view={{
-									on: session.view,
-									onChange: session.setView,
-									tabs: session.tabs,
-									note: viewNote,
-								}}
-								chips={session.chips.map((chip) => ({
-									...chip,
-									peek: session.peekOf(chip),
-									onPinnedChange: chip.following
-										? (pinned: boolean) => session.pin(chip.id, pinned)
-										: undefined,
-								}))}
-								onRemove={session.remove}
-								offered={session.offered}
-								rows={requests.length > 0 ? 1 : 2}
-							/>
+							attaches && (
+								<ContextTray
+									view={{
+										on: session.view,
+										onChange: session.setView,
+										tabs: session.tabs,
+										note: viewNote,
+									}}
+									chips={session.chips.map((chip) => ({
+										...chip,
+										peek: session.peekOf(chip),
+										onPinnedChange: chip.following
+											? (pinned: boolean) => session.pin(chip.id, pinned)
+											: undefined,
+									}))}
+									onRemove={session.remove}
+									offered={session.offered}
+									rows={requests.length > 0 ? 1 : 2}
+								/>
+							)
 						}
 						attach={[
-							{
-								id: "project",
-								label: "From the project…",
-								onSelect: session.opens.projectFiles,
-							},
-							{
-								id: "computer",
-								label: "From this computer…",
-								onSelect: session.opens.computerFiles,
-							},
+							...leadsTo("project", "From the project…", opens.projectFiles),
+							...leadsTo(
+								"computer",
+								"From this computer…",
+								opens.computerFiles,
+							),
 							...(session.view
 								? []
-								: [
-										{
-											id: "view",
-											label: "Your view, with this message only",
-											onSelect: session.opens.viewOnce,
-										},
-									]),
+								: leadsTo(
+										"view",
+										"Your view, with this message only",
+										opens.viewOnce,
+									)),
 						]}
 						attached={attachedTo(session)}
 						lines={sending.lines}
@@ -715,15 +776,17 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 									...approvedAs(one, session),
 									onRevoke: () => session.revoke(one.id),
 								})),
-								workspace: [
-									{
-										id: "view",
-										label: "Agent sees your view",
-										note: viewNote,
-										on: session.view,
-										onChange: session.setView,
-									},
-								],
+								workspace: attaches
+									? [
+											{
+												id: "view",
+												label: "Agent sees your view",
+												note: viewNote,
+												on: session.view,
+												onChange: session.setView,
+											},
+										]
+									: [],
 							},
 						}}
 						model={{
@@ -749,10 +812,14 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 			>
 				{turns.length === 0 ? (
 					<EmptyConversation
-						onExample={() => {
-							session.setDraft("Which records have no Stem 3?");
-							write();
-						}}
+						onExample={
+							opens.example === undefined
+								? undefined
+								: () => {
+										session.setDraft(opens.example ?? "");
+										write();
+									}
+						}
 					/>
 				) : (
 					turns.map((turn) => (
@@ -767,6 +834,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 										turn={turn}
 										shutsDownAfter={session.shutsDownAfter}
 										requestWaiting={requests.length > 0}
+										untold={session.untold}
 									/>
 								)}
 								{turn.ended && (
@@ -775,7 +843,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 										because={becauseOf(turn)}
 										lines={summaryOf(turn, session.runtime.to, session)}
 										last={turn === last}
-										onReview={session.opens.review}
+										onReview={opens.review}
 										onRetry={
 											turn.state === "failed" && turn === last
 												? () => session.retry(turn.words)
@@ -783,7 +851,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 										}
 										onUndo={
 											turn.parts.some(({ kind }) => kind === "artifact")
-												? session.opens.undo
+												? opens.undo
 												: undefined
 										}
 										answer={
@@ -795,11 +863,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 												: undefined
 										}
 										menu={[
-											{
-												id: "history",
-												label: "Show in History",
-												onSelect: session.opens.history,
-											},
+											...leadsTo("history", "Show in History", opens.history),
 											{
 												id: "copy",
 												label: "Copy the summary",
@@ -897,6 +961,7 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 						<Live
 							turn={last}
 							shutsDownAfter={session.shutsDownAfter}
+							untold={session.untold}
 							inTurn={false}
 						/>
 					)

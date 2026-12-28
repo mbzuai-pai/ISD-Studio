@@ -459,6 +459,8 @@ export type LiveLineProps = {
 	note?: string;
 	/** A request of this turn still waits while the agent works on. */
 	requestWaiting?: boolean;
+	/** Nothing is told of it at the moment: this is the last that was known, and nothing here goes on. */
+	untold?: boolean;
 	/** Its place in a turn, where the title row's "Working" leads. In the composer's strip it is a plain line. */
 	inTurn?: boolean;
 };
@@ -473,22 +475,28 @@ export function LiveLine({
 	time,
 	note,
 	requestWaiting,
+	untold = false,
 	inTurn = true,
 }: LiveLineProps) {
 	const words = {
 		running: action ? (
 			<>
+				{untold && "Last known: "}
 				{doing}{" "}
 				<WhoseSigns value={signsBy([{ shown: action, own: agentSigns }])}>
 					<AgentLine>{action}</AgentLine>
 				</WhoseSigns>
 			</>
 		) : (
-			"Running"
+			`${untold ? "Last known: " : ""}Running`
 		),
 		// The time by itself could be what is left.
 		waiting: `Waiting for your decision${time ? `, ${time} so far` : ""}`,
-		stopping: time ? `Stopping… ${time}` : "Stopping…",
+		stopping: untold
+			? "Stop asked for. Studio is not told whether it has stopped."
+			: time
+				? `Stopping… ${time}`
+				: "Stopping…",
 	}[state];
 	const slow = state === "stopping" && time ? note : undefined;
 	return (
@@ -507,7 +515,7 @@ export function LiveLine({
 				aria-hidden
 				className={cn(
 					"size-2 shrink-0 rounded-full bg-current forced-colors:bg-[CanvasText]",
-					state === "running" && "motion-safe:animate-pulse",
+					state === "running" && !untold && "motion-safe:animate-pulse",
 					slow && inTurn && "mt-1.5",
 				)}
 			/>

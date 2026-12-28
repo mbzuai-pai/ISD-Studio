@@ -15,7 +15,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -90,6 +90,8 @@ class AppServer:
         self.output_ended = asyncio.Event()
         self._unread = False  # an answer was not written in time
         self._unwritten: set[asyncio.Task[None]] = set()  # such answers, until written
+        self._holds = 0  # blocks that hold back what the runtime says
+        self._free = asyncio.Event()  # set as the last of them ends
 
     @classmethod
     async def launch(
@@ -210,6 +212,25 @@ class AppServer:
 
     # ---- receiving --------------------------------------------------------------
 
+    @contextlib.contextmanager
+    def holding_output(self) -> Iterator[None]:
+        """Take in nothing more of what the runtime says until the block ends. Around an
+        answer and the event that tells of it, so that what the answer sets off comes
+        after that event. The pipe is still read, so an answer's write does not wait
+        for this."""
+        self._holds += 1
+        self._free.clear()
+        try:
+            yield
+        finally:
+            self._holds -= 1
+            if not self._holds:
+                self._free.set()
+
+    async def _not_held(self) -> None:
+        while self._holds:  # asked again: one may begin as another ends
+            await self._free.wait()
+
     async def _read(self) -> None:
         stream = self.process.lines()
         try:
@@ -217,10 +238,13 @@ class AppServer:
                 try:
                     line = await stream.__anext__()
                 except StopAsyncIteration:
+                    await self._not_held()  # nor is its end taken in before
                     break
                 except LineTooLong as error:
+                    await self._not_held()
                     self._on_problem("line-too-long", str(error))
                     continue
+                await self._not_held()
                 self._dispatch(line)
         finally:
             self.output_ended.set()

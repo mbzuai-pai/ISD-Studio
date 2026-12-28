@@ -109,9 +109,16 @@ export const clockOf = (ms: number) =>
 /** Under "Stopped by you", where it took force. */
 export const SHUT_DOWN =
 	"The agent did not stop by itself, so Studio shut it down. Your next message starts it again, with this conversation.";
-/** Why a turn ended as it did: Studio's words where it took force, and else the runtime's own. */
-export const becauseOf = ({ forced, because }: Turn) =>
-	forced ? SHUT_DOWN : because;
+/** Why a turn ended as it did, in the runtime's own words; and what Studio did, where that took force. */
+export const becauseOf = ({
+	forced,
+	because,
+}: Pick<Turn, "forced" | "because">) =>
+	forced && because
+		? `${/[.…!?]$/.test(because) ? because : `${because}.`} ${SHUT_DOWN}`
+		: forced
+			? SHUT_DOWN
+			: because;
 
 /** What is said of a turn that does not end as done: in the turn, in the record of a request that waited, and at the draft. */
 export const ENDED = {
