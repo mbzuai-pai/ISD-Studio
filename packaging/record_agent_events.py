@@ -76,6 +76,8 @@ GRACES: dict[str, Any] = {"interrupt_grace": 60.0, "exit_grace": 60.0}
 # * it acts on an answer once the request is recorded as resolved, so "approval.resolved"
 #   comes before what the answer leads to;
 # * a step ``{"wait": <kind>}`` holds its turn until an event of that kind has come;
+# * a step ``{"hear": <method>}`` holds its turn until a request of that method has been
+#   answered, so a turn does not end before the reason of a denial has reached it;
 # * a command that asked for a connection ends once the answer to that has been acted on.
 #
 # A sign that does not come in time ends the recording with an error.
@@ -93,6 +95,7 @@ ask_network, wait_for = Server.ask_network, Server.wait_for
 # those that a process before this one had: the recorder counts all of a scenario's
 answers = len(list(SIGNS.glob("approval.resolved-*")))
 connection = None  # set once a request for one has been answered
+heard = {{}}  # by method: set once a request of it has been answered
 
 
 async def sign(name):
@@ -111,6 +114,8 @@ async def handle_after(self, message):
         answers += 1
         await sign(f"approval.resolved-{{answers}}")
     await handle(self, message)
+    if "method" in message:
+        heard.setdefault(message["method"], asyncio.Event()).set()
 
 
 async def play_after(self, turn_id, steps):
@@ -121,6 +126,10 @@ async def play_after(self, turn_id, steps):
 async def step_or_wait(self, turn_id, one):
     if "wait" in one:
         return await sign(one["wait"])
+    if "hear" in one:
+        async with asyncio.timeout({timeout!r}):
+            await heard.setdefault(one["hear"], asyncio.Event()).wait()
+        return None
     return await step(self, turn_id, one)
 
 
@@ -166,6 +175,9 @@ class Window:
         self.script.write_text(stand_in, encoding="utf-8")
         self.fake = FakeCodex(folder, script=self.script, **GRACES)
         self.resolved = 0
+        self.reasoned: set[str] = (
+            set()
+        )  # denied with a reason, which follows the answer
         self.core = Core({"codex": self.fake.adapter})
         self.id = ""
         self.seen: list[BridgeEvent] = []
@@ -197,8 +209,11 @@ class Window:
         elif event.kind == "approval.resolved":
             if event.data.get("reason") == "service-restarted":
                 return  # nobody answered it: the process that asked has gone
+            if event.data["approval_id"] in self.reasoned:
+                return  # the notice that gives its reason is the sign
+        if event.kind == "approval.resolved" or event.data.get("code") == "reason-sent":
             self.resolved += 1
-            name = f"{name}-{self.resolved}"
+            name = f"approval.resolved-{self.resolved}"
         (self.signs / name).touch()
 
     def of(self, kind: str) -> list[BridgeEvent]:
@@ -237,6 +252,8 @@ class Window:
         reply = ApprovalReply(
             approval_id=request.data["approval_id"], option=option, **more
         )
+        if reply.message:
+            self.reasoned.add(reply.approval_id)
         await self.core.reply(self.id, reply, actor=PERSON)
 
     async def end(self) -> None:
@@ -339,7 +356,11 @@ async def allowed_for_session(window: Window) -> None:
 
 @scenario("request-denied", "A command is denied with a reason and the turn goes on.")
 async def denied(window: Window) -> None:
-    window.fake.play(command_line(window), {"say": "I did not make the file."})
+    window.fake.play(
+        command_line(window),
+        {"hear": "turn/steer"},
+        {"say": "I did not make the file."},
+    )
     await window.send("Make one.txt.")
     await window.answer("deny", message="Do not add files.")
     await window.idle()
