@@ -40,6 +40,12 @@ const refused = (
 /** No answer came: the service may have done it. */
 export const NO_ANSWER = refused(null, null, "The service did not answer.");
 
+/** What it says of a message that the runtime may have, whenever it is asked for it. */
+const UNSURE = refused(
+	504,
+	"delivery_unknown",
+	"The runtime did not say that it has the message.",
+);
 /** What the service says of a session that it does not have at hand: it has started again since. */
 const UNKNOWN = refused(404, "unknown_session", "There is no such session.");
 
@@ -74,6 +80,8 @@ export class ServiceStandIn {
 	#waits: ApprovalRequest[] = [];
 	#held?: Said;
 	#said = new Map<string, string | null>();
+	/** Those of which it does not know whether the runtime has them. */
+	#unsure = new Set<string>();
 	#approvals: (SessionApproval & { command: string })[] = [];
 	#preset: NonNullable<ConfigureSession["preset"]>;
 	/** Nobody chose one, or it was not kept: the runtime takes its own. */
@@ -87,6 +95,8 @@ export class ServiceStandIn {
 	#takesNoAnswer?: number;
 	#losesMessage = false;
 	#diesSending = false;
+	/** What is written down of a message before the runtime gets it, until it is known what became of it. */
+	#noted?: Said;
 	/** Nobody is there. The shell says so of what is asked, and tries on with the streams, without a word. */
 	#away = false;
 	#connects = new Set<() => void>();
@@ -127,7 +137,7 @@ export class ServiceStandIn {
 	}
 	/** Nothing was ever said in it. */
 	get isUnused() {
-		return this.#said.size === 0;
+		return this.#said.size + this.#unsure.size === 0;
 	}
 
 	// ---- What a test does to it ----
@@ -202,6 +212,21 @@ export class ServiceStandIn {
 			this.#tell("turn.ended", { status: "interrupted" }, { turn: this.#turn });
 		this.#turn = undefined;
 		this.#back("service-restarted");
+		if (this.#noted) this.#loses(this.#noted, "service-restarted");
+	}
+	/** Whether the runtime has this message nobody can say, and under its ID it does not go again. */
+	#loses(
+		{ message_id, text }: Said,
+		reason: BridgeEventData["input.withdrawn"]["reason"],
+	) {
+		this.#noted = undefined;
+		this.#unsure.add(message_id);
+		this.#tell("input.withdrawn", {
+			message_id,
+			text,
+			reason,
+			may_have_arrived: true,
+		});
 	}
 	/** A stored session is opened to be read. */
 	readonly load = async () => {
@@ -231,6 +256,16 @@ export class ServiceStandIn {
 	/** It cannot give the next message to the runtime, and does not know how far it got. */
 	losesMessage() {
 		this.#losesMessage = true;
+	}
+	/** The record has a message that may have gone, and Studio has nothing to compare its words with. */
+	findsUnchecked(text: string) {
+		this.#tell("input.withdrawn", {
+			message_id: "unchecked",
+			text,
+			reason: "service-restarted",
+			may_have_arrived: true,
+			record: "unchecked",
+		});
 	}
 	/** The shell holds back what the service tells, and passes it on later: the answers are here before the events. */
 	tells(on: boolean) {
@@ -458,9 +493,10 @@ export class ServiceStandIn {
 	}
 
 	#send({ message_id, text, after_turn, runs_with }: MessageRequest) {
-		const before = this.#said.get(message_id);
-		if (before !== undefined) return { turn_id: before };
 		this.#isOpen();
+		const before = this.#said.get(message_id);
+		if (this.#unsure.has(message_id)) throw UNSURE;
+		if (before !== undefined) return { turn_id: before };
 		const waits =
 			this.#held || after_turn || this.#capabilities.mid_turn_input === "none";
 		const { now, next } = this.#settings();
@@ -478,24 +514,16 @@ export class ServiceStandIn {
 					);
 		if (this.#diesSending) {
 			this.#diesSending = false;
+			this.#notes({ message_id, text });
 			this.got.push(text);
 			this.restart();
 			throw NO_ANSWER;
 		}
 		if (this.#losesMessage) {
 			this.#losesMessage = false;
-			this.#said.set(message_id, null);
-			this.#tell("input.withdrawn", {
-				message_id,
-				text,
-				reason: "send-failed",
-				may_have_arrived: true,
-			});
-			throw refused(
-				504,
-				"delivery_unknown",
-				"The runtime did not say that it has the message.",
-			);
+			this.#notes({ message_id, text });
+			this.#loses({ message_id, text }, "send-failed");
+			throw UNSURE;
 		}
 		const takes = this.#capabilities.mid_turn_input;
 		if (this.#held || (this.#turn && (after_turn || takes === "none"))) {
@@ -511,6 +539,8 @@ export class ServiceStandIn {
 			this.#tell("input.held", this.#held);
 			return { turn_id: null };
 		}
+		this.#notes({ message_id, text });
+		this.#noted = undefined;
 		this.got.push(text);
 		if (this.#turn) {
 			this.#said.set(message_id, this.#turn);
@@ -524,6 +554,11 @@ export class ServiceStandIn {
 		return { turn_id: this.#begin({ message_id, text }) };
 	}
 
+	/** A message is noted before the runtime gets it. */
+	#notes(message: Said) {
+		this.#noted = message;
+		this.#tell("input.sending", message);
+	}
 	#begin(message: Said) {
 		const turn = `turn-${++this.#count.turn}`;
 		this.#turn = turn;
@@ -800,9 +835,14 @@ export class ServiceStandIn {
 		this.got.push(held.text);
 		this.#begin(held);
 	}
-	/** The held message goes back to the person. */
+	/** The held message goes back to the person, and its IDs are free again. */
 	#back(reason: BridgeEventData["input.withdrawn"]["reason"]) {
 		if (this.#held) this.#tell("input.withdrawn", { ...this.#held, reason });
+		for (const id of [
+			this.#held?.message_id ?? "",
+			...(this.#held?.added ?? []),
+		])
+			this.#said.delete(id);
 		this.#held = undefined;
 	}
 	/** What was chosen comes into force with a turn, and ends the approvals given under looser limits. */

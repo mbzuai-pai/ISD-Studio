@@ -657,9 +657,9 @@ test.describe("a message that does not arrive", () => {
 		await say(page, "Hello");
 		await expect(field(page)).toHaveText("Hello");
 		await expect(composer(page)).toContainText(
-			"The agent may have this message already",
+			"Not sent again: Codex is not signed in. The agent may have this message already",
 		);
-		await expect(composer(page)).not.toContainText("Not sent");
+		await expect(composer(page)).not.toContainText("Not sent:");
 	});
 
 	test("and that turns out to have gone is not left in the box to be sent again", async ({

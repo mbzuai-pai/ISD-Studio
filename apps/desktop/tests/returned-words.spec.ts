@@ -15,6 +15,8 @@ import {
 	saying,
 	taken,
 	wholly,
+	withoutMessages,
+	withoutWords,
 } from "../src/workspace/returnedWords";
 
 const MAYBE = { line: "The agent may have it.", caution: true };
@@ -266,6 +268,86 @@ test("a message takes its cautions along, and two that are held together keep bo
 	const again = putBefore(draftOf(), both);
 	expect(lines(again)).toEqual([MAYBE.line, UNCHECKED.line]);
 	expect(lines(without(again, `${words}\n`))).toEqual([UNCHECKED.line]);
+});
+
+test("words that are elsewhere now leave the box, and what else stands there stays as it is", () => {
+	const doubted = { text: words, said: MAYBE };
+	const alone = draftOf(words, MAYBE);
+	expect(withoutWords(alone, doubted).text).toBe("");
+	const more = typed(alone, "\nMore");
+	expect(withoutWords(more, doubted)).toMatchObject({
+		text: "More",
+		parts: [],
+	});
+	// Before them, and on both sides, with what is known of it.
+	const after = putBefore(alone, {
+		text: "Before",
+		parts: wholly("Before", STOPPED),
+	});
+	expect(withoutWords(after, doubted).text).toBe("Before");
+	const between = withoutWords(typed(after, "\nMore"), doubted);
+	expect(between.text).toBe("Before\nMore");
+	expect(line(between)).toBe(STOPPED.line);
+	expect(about(between)).toBe("Before");
+	// An undo brings them back, with what is said of them.
+	const undone = edited(between, `Before\n${words}\nMore`, {
+		by: "undo",
+		from: 0,
+		to: 0,
+	});
+	expect(line(undone)).toBe(MAYBE.line);
+	// Ends of lines as another system has them.
+	const windows = { text: "One\r\nTwo", said: MAYBE };
+	expect(withoutWords(draftOf(windows.text, MAYBE), windows).text).toBe("");
+});
+
+test("words that the person has changed, and the same ones that are said of something else, stay in the box", () => {
+	const doubted = { text: words, said: MAYBE };
+	const changed = typed(draftOf(words, MAYBE), " now");
+	const other = over(draftOf(words, MAYBE), 0, 4, "Next");
+	const before = over(draftOf(words, MAYBE), 0, 0, "Now: ");
+	const others = [changed, other, before, draftOf(words, STOPPED), draftOf()];
+	for (const draft of others) expect(withoutWords(draft, doubted)).toBe(draft);
+});
+
+test("messages that have gone are taken out of the ones they went with, whole or not at all", () => {
+	const without = (text: string, ...all: [string | undefined, boolean?][]) =>
+		withoutMessages(
+			text,
+			all.map(([words, isOut = false]) => ({ words, isOut })),
+		);
+	const all = "Load it\n\nPlot it\nby group\n\nPlot it";
+	const [load, group, plot] = ["Load it", "Plot it\nby group", "Plot it"];
+	expect(without(all, [load, true], [group], [plot])).toBe(
+		"Plot it\nby group\n\nPlot it",
+	);
+	expect(without(all, [load], [group, true], [plot])).toBe(
+		"Load it\n\nPlot it",
+	);
+	expect(without(all, [load], [group], [plot, true])).toBe(
+		"Load it\n\nPlot it\nby group",
+	);
+	expect(without(all, [load, true], [group], [plot, true])).toBe(group);
+	expect(without("Load it", [load, true])).toBe("");
+	expect(without(all, [load], [group], [plot])).toBe(all);
+	// One that has the other as a line or a part of its own stays whole.
+	const steps = "Do this:\n\nPlot it\n\nThen stop";
+	expect(without(`${steps}\n\nPlot it`, [steps], [plot, true])).toBe(steps);
+	expect(without(`${steps}\n\nPlot it`, [steps, true], [plot])).toBe(plot);
+	// Of another window's the words are not known.
+	const theirs = "Do this:\nPlot it\nThen stop";
+	expect(without(`${theirs}\n\nPlot it`, [undefined], [plot, true])).toBe(
+		theirs,
+	);
+	expect(without(`Plot it\n\n${theirs}`, [plot, true], [undefined])).toBe(
+		theirs,
+	);
+	expect(
+		without(`${steps}\n\nPlot it`, [undefined], [plot, true]),
+	).toBeUndefined();
+	expect(without(all, [undefined], [undefined, true])).toBeUndefined();
+	expect(without(all, [undefined], ["Load", true])).toBeUndefined();
+	expect(without(all, [undefined], ["", true])).toBeUndefined();
 });
 
 test("a long draft takes no time that is felt", () => {

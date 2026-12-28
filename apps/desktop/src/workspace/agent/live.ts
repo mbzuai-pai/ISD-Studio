@@ -47,6 +47,11 @@ export type Live = {
 	isGone?: boolean;
 	/** How often this window has found that the service had started again since: what it had only in mind is lost then. */
 	restarts: number;
+	/**
+	 * Another number, which no session had before, whenever the service may have forgotten which messages it was sent here: the session
+	 * was closed, goes on as another one or is gone, or the service has started again.
+	 */
+	memory: number;
 };
 
 /** What came within so short a time is drawn at once, in ms. A frame would never come while the window is hidden. */
@@ -58,6 +63,8 @@ const ASK_SOON = 700;
 const ASK_AGAIN = 5000;
 /** So long an event may take that belongs to an answer which is here, in ms. */
 export const TOLD_WITHIN = 1500;
+let memories = 0;
+const another = () => ++memories;
 /** The service has started again since, and has the session only in its list. */
 export const isUnknown = (failure: AgentFailure) =>
 	failure.code === "unknown_session";
@@ -97,6 +104,7 @@ export class LiveSession {
 		isKnown: false,
 		link: "opening",
 		restarts: 0,
+		memory: another(),
 	};
 	/** The session as the service tells it, without what was chosen here and is not set yet. */
 	#session = NOTHING;
@@ -152,6 +160,8 @@ export class LiveSession {
 		const has = told(applied);
 		this.#kept = without(this.#kept, has);
 		if (id !== this.#id) this.#become(id, has);
+		// It was closed, or the service had started again without a word of it here: what went before can be forgotten.
+		else this.#set({ memory: another() });
 		this.open();
 	};
 	/** The session that began was taken back, and there is none again. What was chosen stays chosen. */
@@ -175,6 +185,7 @@ export class LiveSession {
 			// Of another one that this one goes on as nothing is known until it has been read.
 			isKnown: !id || Object.keys(applied).length > 0,
 			link: id ? "opening" : "new",
+			memory: another(),
 		});
 	}
 
@@ -215,7 +226,12 @@ export class LiveSession {
 	removed = () => {
 		if (this.#now.isGone) return;
 		this.close();
-		this.#set({ link: "lost", failure: undefined, isGone: true });
+		this.#set({
+			link: "lost",
+			failure: undefined,
+			isGone: true,
+			memory: another(),
+		});
 	};
 
 	/** It is closed, or was when the service told of it last: only a message opens it again. */
@@ -459,7 +475,11 @@ export class LiveSession {
 			);
 		// What it did until then is in its record, and so is how that ended.
 		this.#loaded = true;
-		this.#set({ link: "opening", restarts: this.#now.restarts + 1 });
+		this.#set({
+			link: "opening",
+			restarts: this.#now.restarts + 1,
+			memory: another(),
+		});
 		this.#load(id).then(
 			() => {
 				// Nobody may want it any more by now.
@@ -492,8 +512,15 @@ export class LiveSession {
 		const was = this.#now;
 		let { link } = was;
 		let session = this.#session;
+		let { memory } = was;
 		for (const { event, data } of events) {
 			if (event === "agent") {
+				// It is told so also where another window has opened it again since.
+				if (
+					data.kind === "session.state" &&
+					["closed", "failed"].includes(data.data.state)
+				)
+					memory = another();
 				this.#tells = true;
 				this.#isThere = true;
 				if (link === "lost") link = "opening";
@@ -508,7 +535,12 @@ export class LiveSession {
 				return this.#gone(data);
 			} else {
 				// The service has less of it than this window: what it says counts, from the beginning.
-				this.#set({ session: NOTHING, approvals: [], listed: new Set() });
+				this.#set({
+					session: NOTHING,
+					approvals: [],
+					listed: new Set(),
+					memory: another(),
+				});
 				this.#follow();
 				void this.#read();
 				void this.list();
@@ -516,7 +548,7 @@ export class LiveSession {
 			}
 		}
 		// Whatever was wrong, it is told again.
-		this.#set({ ...this.#linked(link, session), failure: undefined });
+		this.#set({ ...this.#linked(link, session), failure: undefined, memory });
 		if (was.link === "lost" && this.#past === undefined) void this.#read();
 		// What was chosen for it in another window while no turn ran is in no event, and it goes on with that.
 		if (was.link === "following" && link === "over") void this.#read();
