@@ -553,9 +553,9 @@ async def test_after_a_restart_a_session_shows_what_its_list_says_it_ran_with(
     again = {"preset": "read-only", "network": "off", "model": "fake-large"}
     assert await shown(after, info.session_id) == (again, None)
     await after.resume(info.session_id)
-    # what the person chose holds from here; no model is chosen, and none is known
-    held = ({"preset": "read-only", "network": "off"}, None)
-    assert await shown(after, info.session_id) == held
+    # what the person chose holds from here, and the runtime is given the model named
+    assert await shown(after, info.session_id) == (again, None)
+    assert after.runtime.started[-1].model == "fake-large"
     await after.launcher.shutdown()
 
 
