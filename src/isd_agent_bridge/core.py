@@ -1734,9 +1734,15 @@ class Core:
                     if getattr(asked, name) is not None and getattr(spec, name) is None
                 }
                 s.left_out = s._shown_settings(left).model_dump(exclude_none=True)
-                # short and clean: the list's line may say anything, at any length
+
+                # short and clean: the list's line may say anything, at any length.
+                # Cleaned again after ``shown``, which takes out what is not seen: a
+                # secret that such a character kept apart is whole there
+                def said(text: str) -> str:
+                    return s.log.clean(s.redact.text(text))
+
                 names = {
-                    key: shown(s.log.clean(s.redact.text(value)))
+                    key: said(shown(said(value)))
                     for key, value in (
                         ("model", asked.model),
                         ("effort", asked.reasoning_effort),

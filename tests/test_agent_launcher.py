@@ -1764,9 +1764,16 @@ async def test_a_message_sent_with_what_a_resume_left_out_is_refused(
 
 
 @scenario
+@pytest.mark.parametrize(
+    ("before_it", "apart"),
+    [("", ""), ("", "\u200b"), ("", "\u00ad"), ("y" * 60 + " ", "")],
+    ids=["plain", "kept apart", "hyphenated", "at the cut"],
+)
 async def test_the_notice_of_a_model_left_out_has_no_secret_in_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before_it: str, apart: str
 ) -> None:
+    """Also where a character that is not seen keeps it apart, which the notice
+    leaves out, and where the notice's cut would fall inside it."""
     lab = Lab(tmp_path)
     service = Service(lab)
 
@@ -1775,7 +1782,8 @@ async def test_the_notice_of_a_model_left_out_has_no_secret_in_it(
 
     monkeypatch.setattr(service.runtime, "configure", takes_any)
     key = "sk-" + "a1" * 12
-    session_id = await closed_with(service, model=f"gone {key}")
+    named = f"gone {before_it}sk-{apart}{key[3:]}"
+    session_id = await closed_with(service, model=named)
     after = service.core.last_seq(session_id)
     await service.resume(session_id)
     told = ""
@@ -1784,7 +1792,7 @@ async def test_the_notice_of_a_model_left_out_has_no_secret_in_it(
             if event.kind == "notice" and event.data["code"] == "model-not-offered":
                 told = event.data["message"]
                 break
-    assert "gone " in told and key not in told
+    assert "gone " in told and key[:6] not in told
     await service.launcher.shutdown()
 
 
@@ -1793,7 +1801,7 @@ _WRITTEN = "written-" + "x" * 390
 
 
 @scenario
-@pytest.mark.parametrize("held", ["opened again", "not opened"])
+@pytest.mark.parametrize("held", ["opened again", "opened twice", "not opened"])
 @pytest.mark.parametrize(
     ("row_says", "list_is", "gets", "told"),
     [
@@ -1832,8 +1840,10 @@ async def test_a_model_that_only_the_list_names_is_given_only_where_it_is_listed
     monkeypatch.setattr(service.runtime, "list_models", list_models)
     monkeypatch.setattr(service.runtime, "_check_model", lambda model: None)
     seen = None
-    if held == "opened again":  # its view names what the line says
+    if held != "not opened":  # its view names what the line says
         await service.launcher.open(lab.ref, session_id)
+        if held == "opened twice":  # the line is still all that is known of it
+            await service.launcher.open(lab.ref, session_id)
         seen = (await service.launcher.settings(session_id)).now
         assert seen.model == row_says
     await service.resume(session_id)
