@@ -1,5 +1,6 @@
 // A project's sessions as its list has them: what each is called, and what there is to know of it from outside. The most recent first.
 import type { ListedSession } from "@/agent-bridge/types";
+import type { Naming } from "../NameField";
 import type { AgentSession } from "./session";
 import type { Opened, Sessions, Unseen } from "./sessions";
 
@@ -22,6 +23,12 @@ export type SessionRow = {
 	description?: string;
 	/** What a menu says beside its name. */
 	told?: string;
+	/** What it was called before the person gave it a name. It is found by that too. */
+	before?: string;
+	/** The project has it, so the person can give it another name. */
+	naming?: Pick<Naming, "was" | "otherwise" | "isOtherwise">;
+	/** Why they cannot, where that is so. */
+	unnamable?: "not begun" | "not read" | "unreadable" | "removed";
 	shown: boolean;
 };
 
@@ -50,13 +57,11 @@ const inFull = (then: number) =>
 		year: "numeric",
 	})} at ${new Date(then).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 
+const oneLine = (text?: string | null) =>
+	text?.trim().split("\n")[0].replace(/\s+/g, " ").slice(0, 200) || undefined;
 /** What it is about: its own name, or else what the person said first. */
 const aboutOf = (row?: ListedSession, drawn?: AgentSession) =>
-	(row?.title ?? drawn?.turns[0]?.words.text)
-		?.trim()
-		.split("\n")[0]
-		.replace(/\s+/g, " ")
-		.slice(0, 200) || undefined;
+	oneLine(row?.title) ?? oneLine(drawn?.turns[0]?.words.text);
 
 /** What it does: what this window sees of it, or else what the list said. */
 function stateOf(
@@ -136,13 +141,32 @@ export function sessionRows(
 		const seen = drawn?.opening ? undefined : drawn;
 		const agent = sessions.nameOf(key);
 		const about = aboutOf(row, seen);
+		const id = row?.session_id ?? one?.live.id;
+		const state = stateOf(row, seen, sessions.unseenIn(key), isRead);
 		return {
 			key,
-			id: row?.session_id ?? one?.live.id,
+			id,
 			name: [agent, about].filter(Boolean).join(" · "),
 			agent,
 			about,
-			...stateOf(row, seen, sessions.unseenIn(key), isRead),
+			before: oneLine(row?.title_without_name),
+			naming: row && {
+				was: about ?? "",
+				otherwise:
+					oneLine(row.named ? row.title_without_name : about) ??
+					"Its first message names it",
+				isOtherwise: !row.named,
+			},
+			unnamable: row
+				? undefined
+				: !id
+					? "not begun"
+					: state.value === "removed"
+						? "removed"
+						: failure
+							? "unreadable"
+							: "not read",
+			...state,
 			shown: key === shown,
 		};
 	};

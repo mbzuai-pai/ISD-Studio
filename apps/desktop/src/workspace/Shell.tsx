@@ -52,7 +52,7 @@ import {
 	shownLayout,
 	sizeField,
 } from "./layout";
-import { Palette, type PaletteEntry } from "./Palette";
+import { COMMANDS, Palette, type PaletteEntry } from "./Palette";
 import {
 	activeControl,
 	createPlaces,
@@ -346,7 +346,10 @@ export function Shell({
 	const [land, setLand] = useState<Landing | null>(null);
 	const [paletteOpen, setPaletteOpen] = useState(false);
 	/** Where the person was when the palette opened. */
-	const beforePalette = useRef<Focusable | null>(null);
+	const beforePalette = useRef<{
+		from?: Focusable | null;
+		region?: string | null;
+	}>({});
 	const [places] = useState(createPlaces);
 	/** Where focus goes when the menu that has it lets go, and what is done there. */
 	const owed = useRef<{ go: () => void; to: Focusable } | null>(null);
@@ -657,7 +660,7 @@ export function Shell({
 			sheet && at && regionOf(at) === sheet
 				? places.before(sheet)
 				: at && homeOf(at);
-		beforePalette.current = from;
+		beforePalette.current = { from, region: from && regionOf(from) };
 		if (sheet) {
 			places.leave(sheet);
 			setSheet(null);
@@ -668,12 +671,16 @@ export function Shell({
 		else open();
 	};
 	const paletteClosed = (chosen: PaletteEntry | null, goneOn: boolean) => {
-		const from = beforePalette.current;
-		beforePalette.current = null;
-		// Whoever has gone on by then is where they are. Whoever opened it from the page, or from what is gone, has the
-		// canvas.
+		const { from, region } = beforePalette.current;
+		beforePalette.current = {};
+		// Whoever has gone on by then is where they are. Whoever opened it from the page has the canvas, and from what is gone,
+		// as the field of a name is, its region.
 		if (!goneOn) {
-			const to = comingBackTo(from);
+			const around = region ? element(region) : null;
+			const to =
+				from && !from.isConnected && drawn(around)
+					? landing(around)
+					: comingBackTo(from ?? null);
 			if (drawn(to)) places.goTo(to, { preventScroll: true }, "back");
 			else focusCanvas();
 		}
@@ -1182,7 +1189,7 @@ export function Shell({
 			? [
 					{
 						id: "new-session",
-						group: "Commands",
+						group: COMMANDS,
 						label: "New session",
 						shortcut: "Mod+N",
 						onSelect: newSession,
@@ -1200,7 +1207,7 @@ export function Shell({
 			.filter(([region]) => hosted[region])
 			.map(([region, name]) => ({
 				id: `toggle-${region}`,
-				group: "Commands",
+				group: COMMANDS,
 				label: `${toggles[region].pressed ? "Hide" : "Show"} ${name}`,
 				shortcut: TOGGLE_KEYS[region],
 				onSelect: () => toggle(region, "key"),
@@ -1209,7 +1216,7 @@ export function Shell({
 			? [
 					{
 						id: "request",
-						group: "Commands",
+						group: COMMANDS,
 						label: "Go to the request",
 						shortcut: REQUEST_KEY,
 						onSelect: openAgentAtState,
@@ -1218,7 +1225,7 @@ export function Shell({
 			: []),
 		{
 			id: "reset-layout",
-			group: "Commands",
+			group: COMMANDS,
 			label: "Reset layout",
 			onSelect: reset,
 		},
@@ -1226,7 +1233,7 @@ export function Shell({
 			? [
 					{
 						id: "settings",
-						group: "Commands",
+						group: COMMANDS,
 						label: "Settings",
 						shortcut: "Mod+,",
 						onSelect: onSettings,
@@ -1339,7 +1346,12 @@ export function Shell({
 				<Palette
 					open={paletteOpen}
 					onOpenChange={setPaletteOpen}
-					entries={[...palette, ...own]}
+					// The host's commands stand with the frame's, after what can be opened.
+					entries={[
+						...palette.filter((entry) => entry.group !== COMMANDS),
+						...palette.filter((entry) => entry.group === COMMANDS),
+						...own,
+					]}
 					onClosed={paletteClosed}
 				/>
 			</div>

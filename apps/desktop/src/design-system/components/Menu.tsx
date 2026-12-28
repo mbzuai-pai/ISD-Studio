@@ -412,6 +412,20 @@ const describedBy = (
 				.map(noteId)
 				.join(" ") || undefined;
 
+/** The function key that an entry shows works in the menu that shows it, too. Whether it is one of an entry. */
+function chooseByKey(event: React.KeyboardEvent<HTMLElement>): boolean {
+	const { key, ctrlKey, metaKey, altKey, shiftKey, currentTarget } = event;
+	if (!/^F\d+$/.test(key) || ctrlKey || metaKey || altKey || shiftKey)
+		return false;
+	const item = currentTarget.querySelector<HTMLElement>(
+		`[role^=menuitem][aria-keyshortcuts="${key}"]`,
+	);
+	if (!item) return false;
+	event.preventDefault();
+	item.click();
+	return true;
+}
+
 export type DropdownMenuProps = MenuStateProps & {
 	entries: MenuEntry[];
 	/** The element that opens the menu: a button. It takes `aria-haspopup`, `aria-expanded` and the arrow keys. */
@@ -466,8 +480,11 @@ export function DropdownMenu({
 					onPointerUpCapture={({ target }) => {
 						isChoice.current = isItem(target);
 					}}
-					onKeyDownCapture={({ key, target }) => {
-						isChoice.current = ["Enter", " "].includes(key) && isItem(target);
+					onKeyDownCapture={(event) => {
+						const { key, target } = event;
+						isChoice.current =
+							chooseByKey(event) ||
+							(["Enter", " "].includes(key) && isItem(target));
 					}}
 					onCloseAutoFocus={(event) => {
 						const chose = isChoice.current;
@@ -558,6 +575,7 @@ export function ContextMenu({
 				<ContextPrimitive.Content
 					aria-label={label}
 					collisionPadding={8}
+					onKeyDownCapture={chooseByKey}
 					loop
 					aria-describedby={describedBy(state.status, messageId, entries)}
 					aria-busy={state.status === "loading" || undefined}

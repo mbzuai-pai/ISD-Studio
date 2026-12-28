@@ -123,18 +123,16 @@ export function focusAfterRemoval(
 /**
  * Show, Show again, Go to, Open in canvas and a click on a reference take the person to a viewer. The viewer then
  * ignores Enter and Space for a second, so that a second press of the key that brought the person there selects
- * nothing. Returns a function that ends the guard early.
+ * nothing. In a field a space is written, so there it ignores Enter alone (`keys`). Returns a function that ends the guard early.
  */
 export function ignoreActivationKeys(
 	element: HTMLElement,
 	milliseconds = 1000,
+	keys: readonly string[] = ["Enter", " "],
 ): () => void {
 	const until = performance.now() + milliseconds;
 	const block = (event: KeyboardEvent) => {
-		if (
-			(event.key === "Enter" || event.key === " ") &&
-			performance.now() < until
-		) {
+		if (keys.includes(event.key) && performance.now() < until) {
 			event.preventDefault();
 			event.stopImmediatePropagation();
 		}
