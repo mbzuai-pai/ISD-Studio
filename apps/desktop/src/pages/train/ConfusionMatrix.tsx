@@ -1,6 +1,9 @@
+import { useRef } from "react";
 import { Section } from "@/components";
+import { lettersOn, type Rgb } from "@/design-system/colour";
 import { cn } from "@/lib/utils";
-import { heat, heatGradient, useWidth } from "./chart";
+import { heatGradient, heatRgb, rgbText, usePalette } from "@/pages/atlas/heat";
+import { useWidth } from "./chart";
 
 export type PredRow = {
 	id: string;
@@ -10,18 +13,26 @@ export type PredRow = {
 };
 
 const ROW_HEADER = 152;
+/** The letters on painted data, whichever is easier to read there (design system, section 5.3). */
+const LIGHT: Rgb = [255, 255, 255];
+const DARK: Rgb = [0, 0, 0];
 
 /**
  * Observed (rows) against predicted (columns) classes on the test records: counts in the cells, shaded by the share
- * of the observed class on a sequential ramp from ink-3 (none) to the ramp's bright end (all). Cells size to the
+ * of the observed class on the heat tokens, from none to all. Cells size to the
  * width, so 2 to about 12 classes stay readable; wider matrices scroll sideways.
  */
 export function ConfusionMatrix({ rows }: { rows: PredRow[] }) {
+	return rows.length > 0 ? <Matrix rows={rows} /> : null;
+}
+
+function Matrix({ rows }: { rows: PredRow[] }) {
 	const [ref, width] = useWidth<HTMLDivElement>();
+	const table = useRef<HTMLTableElement>(null);
+	const palette = usePalette(table);
 	const labels = [
 		...new Set(rows.flatMap((r) => [String(r.target), String(r.prediction)])),
 	].sort();
-	if (!labels.length) return null;
 	const cell = Math.round(
 		Math.min(
 			80,
@@ -48,6 +59,7 @@ export function ConfusionMatrix({ rows }: { rows: PredRow[] }) {
 		>
 			<div ref={ref} className="min-w-0 overflow-x-auto">
 				<table
+					ref={table}
 					aria-label="Confusion matrix: observed classes in rows, predicted classes in columns"
 					className="border-separate border-spacing-[3px] text-xs"
 				>
@@ -119,6 +131,7 @@ export function ConfusionMatrix({ rows }: { rows: PredRow[] }) {
 										).length;
 										const share = actual.length ? n / actual.length : 0;
 										const percent = Math.round(share * 100);
+										const fill = palette && heatRgb(palette.heat, share);
 										return (
 											<td
 												key={predicted}
@@ -127,14 +140,14 @@ export function ConfusionMatrix({ rows }: { rows: PredRow[] }) {
 													"rounded-sm text-center font-medium tabular-nums",
 													n === 0
 														? "font-normal text-quiet"
-														: share >= 0.5
-															? "text-ink"
-															: "text-chalk",
+														: fill && lettersOn(fill, LIGHT, DARK) === DARK
+															? "text-on-data-dark"
+															: "text-on-data-light",
 												)}
 												style={{
 													width: cell,
 													height,
-													backgroundColor: heat(share),
+													backgroundColor: fill ? rgbText(fill) : undefined,
 												}}
 											>
 												{n}

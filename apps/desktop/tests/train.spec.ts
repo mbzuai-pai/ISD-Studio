@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { contrast, parseColour } from "../src/design-system/colour";
 import {
 	type FixtureOptions,
 	fixtureOptions,
@@ -493,3 +494,48 @@ test("training warnings are shown verbatim above the metrics, and a result witho
 	expect(warning?.y ?? Infinity).toBeLessThan(firstTile?.y ?? 0);
 	expect(errors).toEqual([]);
 });
+
+for (const theme of ["dark", "light"] as const)
+	test(`every count of the confusion matrix can be read on its cell, ${theme}`, async ({
+		page,
+	}) => {
+		const errors = await open(page, { seed: "demo", rich: true });
+		await page.addInitScript(
+			(theme) => localStorage.setItem("isd-theme", theme),
+			theme,
+		);
+		await page.goto("/#projects");
+		await page.getByRole("button", { name: /Switch project/ }).click();
+		await page.getByRole("option", { name: /Probe benchmark/ }).click();
+		await page.getByRole("button", { name: "Jobs", exact: true }).click();
+		await page
+			.getByRole("row", { name: /#23\b/ })
+			.getByRole("button", { name: "Open in Train" })
+			.click();
+		const matrix = page.getByRole("table", { name: /^Confusion matrix/ });
+		await expect(matrix).toBeVisible();
+		await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+		const cells = await matrix.locator("td[title]").evaluateAll((all) =>
+			all.map((cell) => {
+				const { color, backgroundColor } = getComputedStyle(cell);
+				return {
+					color,
+					backgroundColor,
+					title: (cell as HTMLElement).title,
+				};
+			}),
+		);
+		// Where a count is about half of its row the cell is neither dark nor light.
+		expect(cells.map(({ title }) => title).join()).toMatch(/\((5\d|6[0-5])%\)/);
+		const hard = cells
+			.map(({ title, color, backgroundColor }) => ({
+				title,
+				ratio: contrast(
+					parseColour(color).rgb,
+					parseColour(backgroundColor).rgb,
+				),
+			}))
+			.filter(({ ratio }) => ratio < 4.5);
+		expect(hard).toEqual([]);
+		expect(errors).toEqual([]);
+	});
