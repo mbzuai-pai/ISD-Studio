@@ -1543,6 +1543,50 @@ async def test_the_view_of_a_conversation_with_no_record_says_what_a_new_one_get
 
 
 @scenario
+async def test_the_view_names_the_preset_of_the_record_that_has_its_conversation(
+    tmp_path: Path,
+) -> None:
+    """The list's line and the data folder's record of its conversation have other IDs:
+    a resume goes on as the record's session, with its preset."""
+    lab = Lab(tmp_path)
+    service = Service(lab)
+    info = await service.start(preset="ask")
+    await service.launcher.close(info.session_id)
+
+    def kept_elsewhere(draft: Any) -> None:
+        draft.remove_session(info.session_id)
+        grants = frozenset({VIEW})
+        draft.add_session("kept", origin="internal", preset="read-only", grants=grants)
+        draft.add_native("kept", info.native_id)
+
+    service.change(kept_elsewhere)
+    assert (await shown(service, info.session_id))[0]["preset"] == "read-only"
+    again = await service.resume(info.session_id)
+    assert again.session_id == "kept"
+    assert service.runtime.started[-1].policy.preset == "read-only"
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_no_preset_is_named_where_the_resume_would_be_refused(
+    tmp_path: Path, private_data_directory: Path
+) -> None:
+    """After the settings were started again, a conversation with no record is refused."""
+    lab = Lab(tmp_path)
+    service = Service(lab)
+    info = await service.start(preset="ask")
+    await service.launcher.close(info.session_id)
+    held = private_data_directory / "permissions" / f"{lab.project.uuid}.json"
+    held.write_bytes(b"{")
+    service.settings.start_again(lab.project.uuid)
+    now, then = await shown(service, info.session_id)
+    assert "preset" not in now and (now["network"], then) == ("off", None)
+    with pytest.raises(AdapterError):
+        await service.resume(info.session_id)
+    await service.launcher.shutdown()
+
+
+@scenario
 async def test_a_preset_that_cannot_be_read_is_not_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

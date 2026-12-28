@@ -865,8 +865,9 @@ class _Session:
             if again is not None:
                 values.update(preset=again.preset, network=again.network)
             return SessionSettings(now=self._shown_settings(values))
-        change = {} if self.info.state in OVER else chosen  # no next turn
-        then = {k: v for k, v in change.items() if self.runs.get(k) != v}
+        # one whose runtime failed has a next turn too: its next message starts the
+        # runtime again, with what was chosen
+        then = {k: v for k, v in chosen.items() if self.runs.get(k) != v}
         return SessionSettings(
             now=self._shown_settings(self.runs),
             next=self._shown_settings(then) if then else None,

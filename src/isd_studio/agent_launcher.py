@@ -678,13 +678,15 @@ class AgentLauncher:
         """The limits that a resume would give a session: the preset that the data folder
         has for its conversation, and no network (ADR 0002, section 7). Without a record
         it is what :meth:`_without_project` gives a new one. Nothing is written, and a
-        preset that cannot be read is not known."""
+        preset that cannot be read, or that no resume would give, is not known."""
         uuid = _uuid(info.project)
         try:
             read = await asyncio.to_thread(self._settings.read, uuid)
             own = read.held.session_of(info.native_id)
             if own is not None:
                 preset = read.held.preset_of(own)
+            elif read.held.begun_again is not None:
+                return RunSettings(network="off")  # the resume is refused
             else:
                 preset = read.held.new_session_preset
                 if preset == "project":
