@@ -219,6 +219,19 @@ class ForkSession(BridgeModel):
     request_id: str = _ID
 
 
+class WithdrawStart(BridgeModel):
+    """A start to take back, by the ``request_id`` it was asked under."""
+
+    request_id: str = _ID
+
+
+class Withdrawn(BridgeModel):
+    """What became of a start that was taken back."""
+
+    session_id: str | None = None  # the session it had made, where it had one
+    kept: bool = False  # something was said in it, so it stays as it is
+
+
 class NameSession(BridgeModel):
     """The person's name for a session; an empty one takes it back."""
 

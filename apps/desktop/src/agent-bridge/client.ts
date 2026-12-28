@@ -19,6 +19,7 @@ import type {
 	StreamEnd,
 	StreamReset,
 	UserTurn,
+	Withdrawn,
 } from "./types";
 
 // The agent's routes and stream, as the shell passes them on (src-tauri/src/agent.rs and
@@ -99,6 +100,14 @@ export const listSessions = (projectId: number) =>
 
 export const startSession = (projectId: number, body: StartSession) =>
 	ask<SessionInfo>("start", { projectId, body });
+
+/** Take back a start by its `request_id`, for a Stop while the runtime starts. A
+ * session in which something was said stays: the answer says `kept`. */
+export const withdrawStart = (projectId: number, requestId: string) =>
+	ask<Withdrawn>("withdraw_start", {
+		projectId,
+		body: { request_id: requestId },
+	});
 
 /** The answer's `session_id` is the one to go on with: it may be another. */
 export const resumeSession = (

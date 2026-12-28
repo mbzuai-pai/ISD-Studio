@@ -760,6 +760,17 @@ export type UserTurn = {
 	text: string;
 };
 
+/** A start to take back, by the `request_id` it was asked under. */
+export type WithdrawStart = {
+	request_id: string;
+};
+
+/** What became of a start that was taken back. */
+export type Withdrawn = {
+	kept?: boolean;
+	session_id?: string | null;
+};
+
 /** What the workspace service asks about (ADR 0003's `authorize`). */
 export type WorkspaceDetail = {
 	agent_signs?: AgentSigns[] | null;
