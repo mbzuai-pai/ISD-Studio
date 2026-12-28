@@ -39,6 +39,7 @@ from isd_agent_bridge.codex.rpc import (
     RpcClosed,
     RpcError,
     RpcNotSent,
+    line_of,
 )
 from isd_agent_bridge.codex.scrub import Scrubber, account_identifiers
 from isd_agent_bridge.codex.unused import UnusedThreads
@@ -83,6 +84,10 @@ from isd_agent_bridge.redact import written_signs
 log = logging.getLogger(__name__)
 
 PROVIDER = "codex"
+_UNWRITABLE = (
+    "This answer cannot be sent: part of its text is broken, such as half of an emoji. "
+    "Change it and answer again."
+)
 
 # After a refusal that ends the turn by itself (`cancel` of a command or a file change
 # did, in A02, within milliseconds), how long to wait before also sending turn/interrupt.
@@ -1459,6 +1464,10 @@ class CodexSession:
         if reply.option not in {option.id for option in request.options}:
             raise AdapterError(f"the request does not offer {reply.option!r}")
         result = _result(request.kind, entry.params, reply)
+        _writable(entry.rpc_id, result)  # before anything is changed for this answer
+        if reply.option == "deny" and reply.message:
+            # and the reason, which a steer of its own gives after the answer
+            _writable(entry.rpc_id, {"reason": reply.message})
         self._drop_pending(reply.approval_id)
         self._answered.add(str(entry.rpc_id))
         refused = (
@@ -1471,13 +1480,8 @@ class CodexSession:
             item.refused = True
         elif not refused:
             self._starts_now(request)
-        server = entry.link.server
-        # ``approval.resolved`` says that the runtime has the answer (ADR 0017), so it is
-        # told after the write, which can fail; what the answer sets off is read after it
-        with _holding(server):
-            if server is not None and not entry.link.ended:
-                with contextlib.suppress(RpcClosed):
-                    await server.respond(entry.rpc_id, result)
+
+        def tell() -> None:
             if item is not None and item.open_command:
                 self._command_opens(entry.link)  # the command that was waiting runs now
             self._resolved_event(
@@ -1488,11 +1492,37 @@ class CodexSession:
                 reply.option,
             )
             self._settle_state(self._marker("reply"))
-        if reply.option == "deny-and-stop":
-            self._start_stop(settle=request.kind in ("command", "file-change"))
-        elif reply.option == "deny" and (reason := (reply.message or "").strip()):
-            # not waited for: the answer is given, and whoever gave it is not held
-            self._spawn(self._say_reason(request, reason))
+            if reply.option == "deny-and-stop":
+                self._start_stop(settle=request.kind in ("command", "file-change"))
+            elif reply.option == "deny" and (reason := (reply.message or "").strip()):
+                if self.closing:
+                    # a close may cancel the task before its first step, and the record
+                    # would not say that the reason was not given
+                    self._reason_lost(request, unsure=False)
+                else:
+                    # not waited for: the answer is given, and whoever gave it is not held
+                    self._spawn(self._say_reason(request, reason))
+
+        await self._hand_answer(entry, result, tell)
+
+    async def _hand_answer(
+        self, entry: _Pending, result: Json, tell: Callable[[], None]
+    ) -> None:
+        """Write an answer, then ``tell`` of it. ``approval.resolved`` says that the
+        runtime has the answer (ADR 0017), so it is told after the write, which can
+        fail; what the answer sets off is read after it. A caller that goes away does
+        not stop the write (``AppServer.respond``), so the answer is told all the
+        same."""
+        server = entry.link.server
+        with _holding(server):
+            try:
+                if server is not None and not entry.link.ended:
+                    with contextlib.suppress(RpcClosed):
+                        await server.respond(entry.rpc_id, result)
+            except asyncio.CancelledError:
+                tell()
+                raise
+            tell()
 
     async def _say_reason(self, request: ApprovalRequest, reason: str) -> None:
         """Codex's answer to a request has no place for the reason of a denial, so it
@@ -1669,33 +1699,39 @@ class CodexSession:
 
     async def _void_pending(self) -> bool:
         """Refuse each pending request in the form it accepts. True if one was a cancel."""
-        cancelled = False
-        for approval_id, entry in list(self.pending.items()):
-            self._drop_pending(approval_id)
-            self._answered.add(str(entry.rpc_id))
-            result = _void_result(entry.request.kind)
-            if entry.request.kind in ("command", "file-change"):
-                cancelled = True
-                item = self.items.get(entry.request.item_id or "")
-                if item is not None and _asks_to_start(entry.request):
-                    item.refused = True
-            server = entry.link.server
-            with _holding(server):  # as in ``reply``: a refused turn ends after this
-                if server is not None and not entry.link.ended:
-                    with contextlib.suppress(RpcClosed):
-                        await server.respond(entry.rpc_id, result)
-                self._resolved_event(
-                    entry.request,
-                    "void",
-                    "session-closed" if self.closing else "stopped",
-                    self._marker("void", method=entry.method),
+        waiting = list(self.pending.items())
+        # a cancel of the turn's, whoever of two callers gets to write it
+        cancelled = any(
+            e.request.kind in ("command", "file-change") for _, e in waiting
+        )
+        try:
+            for approval_id, entry in waiting:
+                if self._drop_pending(approval_id) is None:
+                    continue  # a close or a Stop that came meanwhile refused it
+                self._answered.add(str(entry.rpc_id))
+                result = _void_result(entry.request.kind)
+                if entry.request.kind in ("command", "file-change"):
+                    item = self.items.get(entry.request.item_id or "")
+                    if item is not None and _asks_to_start(entry.request):
+                        item.refused = True
+                await self._hand_answer(
+                    entry, result, functools.partial(self._tell_void, entry)
                 )
-        # nothing that the runtime said meanwhile is taken in before this is told too
-        if self.pending == {} and self.state != "failed":
-            # a session that failed reports ``failed`` until it closes, not ``idle``
-            # because a close found nothing pending
-            self._settle_state(self._marker("void"))
+        finally:  # also where the Stop or the close is given up on the way
+            # nothing that the runtime said meanwhile is taken in before this is told
+            if self.pending == {} and self.state != "failed":
+                # a session that failed reports ``failed`` until it closes, not ``idle``
+                # because a close found nothing pending
+                self._settle_state(self._marker("void"))
         return cancelled
+
+    def _tell_void(self, entry: _Pending) -> None:
+        self._resolved_event(
+            entry.request,
+            "void",
+            "session-closed" if self.closing else "stopped",
+            self._marker("void", method=entry.method),
+        )
 
     def _recorded_groups(self) -> tuple[CommandGroup, ...]:
         try:
@@ -2257,6 +2293,16 @@ def _turn_of(params: Json) -> str | None:
 def _item_of(params: Json) -> str | None:
     value = params.get("itemId") or (params.get("item") or {}).get("id")
     return str(value) if value else None
+
+
+def _writable(rpc_id: Any, result: Json) -> None:
+    """Refuse an answer that cannot be written, while nothing is changed for it: the
+    request waits on, to be answered again or refused by a Stop."""
+    try:
+        line_of({"id": rpc_id, "result": result})
+    except (TypeError, ValueError, RecursionError):
+        # ``from None``: that error holds the whole line, what was typed included
+        raise AdapterError(_UNWRITABLE) from None
 
 
 def _holding(server: AppServer | None) -> contextlib.AbstractContextManager[None]:
