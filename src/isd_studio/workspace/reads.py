@@ -64,6 +64,7 @@ __all__ = [
     "View",
     "get",
     "listing",
+    "located",
     "mentioned",
     "path_in_project",
     "resolve",
@@ -682,21 +683,26 @@ def _artifact(view: View, number: int) -> _Found | None:
 
 
 def _readable(view: View, storage: str, path: str) -> bool:
-    """Whether the artifact's file is there to be read by this actor. The path is what
-    ``.isd/`` says, so a file of the project is looked at only where it really lies inside
-    the folder, outside ``.isd/``, and one outside only for the person and ``local``."""
+    return located(view, storage, path) is not None
+
+
+def located(view: View, storage: str, path: str) -> Path | None:
+    """Where an artifact's file is, links followed, if it is there to be read by this actor.
+    The path is what ``.isd/`` says, so a file of the project is looked at only where it
+    really lies inside the folder, outside ``.isd/``, and one outside only for the person
+    and ``local``."""
     try:
         if storage == "external":
             if not view.sees_outside:
-                return False
-            file = Path(path)
+                return None
+            file = Path(path).resolve(strict=True)
         else:
             folder = view.folder.resolve(strict=True)
             file = (folder / path).resolve(strict=True)
             parts = file.relative_to(folder).parts
             # ``.ISD`` is the same folder where names are matched without their case
             if not parts or parts[0].casefold() == ISD_FOLDER:
-                return False
-        return file.is_file() and os.access(file, os.R_OK)
+                return None
+        return file if file.is_file() and os.access(file, os.R_OK) else None
     except (OSError, ValueError, RuntimeError):  # RuntimeError: a loop of links
-        return False
+        return None

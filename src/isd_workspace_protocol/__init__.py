@@ -98,6 +98,15 @@ from isd_workspace_protocol.state import (
     WorkspaceState,
     WorkspaceView,
 )
+from isd_workspace_protocol.structures import (
+    ModelChain,
+    ModelMap,
+    ModelMapChain,
+    ModelMapRun,
+    ModelResidue,
+    ModelStructure,
+    SecondaryStructure,
+)
 from isd_workspace_protocol.v1 import (
     Artifact,
     Dataset,
@@ -147,6 +156,12 @@ __all__ = [
     "Listing",
     "Mark",
     "MarkInfo",
+    "ModelChain",
+    "ModelMap",
+    "ModelMapChain",
+    "ModelMapRun",
+    "ModelResidue",
+    "ModelStructure",
     "OpenTab",
     "ParsedRef",
     "PredictionRecord",
@@ -167,6 +182,7 @@ __all__ = [
     "ResultEffect",
     "ResultStatus",
     "Revision",
+    "SecondaryStructure",
     "Segment",
     "SelectionInfo",
     "SelectionShape",
