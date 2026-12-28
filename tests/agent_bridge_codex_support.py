@@ -42,6 +42,7 @@ account's home whatever ``HOME`` says. A child inherits the stand-in home, and t
 that stops it.
 """
 
+import asyncio
 import concurrent.futures
 import contextlib
 import json
@@ -73,7 +74,7 @@ from isd_agent_bridge import (
     SessionInfo,
 )
 from isd_agent_bridge.codex import CodexAdapter
-from isd_agent_bridge.process import COMMAND
+from isd_agent_bridge.process import COMMAND, RuntimeProcess
 
 if not ON_WINDOWS:
     from isd_agent_bridge.process import _posix
@@ -523,6 +524,23 @@ def cleanup(fake: FakeCodex) -> None:
     """End what the fake started and is still alive: only what it can still tell is the same process."""
     fake.log()  # holds what was not seen yet
     fake.held.end_all()
+
+
+def not_yet_written(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[asyncio.Event, asyncio.Event]:
+    """The next answer sets out, and reaches the runtime only when the second is set."""
+    set_out, take = asyncio.Event(), asyncio.Event()
+    send = RuntimeProcess.send
+
+    async def held(process: RuntimeProcess, line: bytes) -> None:
+        if b'"result"' in line:
+            set_out.set()
+            await take.wait()
+        await send(process, line)
+
+    monkeypatch.setattr(RuntimeProcess, "send", held)
+    return set_out, take
 
 
 async def ask(
