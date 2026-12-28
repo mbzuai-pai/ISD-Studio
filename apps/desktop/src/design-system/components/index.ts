@@ -34,6 +34,8 @@ export {
 	type FirstMessageNoticeProps,
 	MessageField,
 	type MessageFieldProps,
+	MissingNotice,
+	type MissingNoticeProps,
 	type SendKey,
 	sends,
 } from "./Composer";

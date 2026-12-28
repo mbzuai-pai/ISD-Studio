@@ -62,19 +62,27 @@ export class ServiceStandIn {
 		Capabilities,
 		"mid_turn_input" | "project_preset" | "full_preset"
 	>;
-	#hearing = new Set<(event: AgentStreamEvent) => void>();
+	/** Those that hear it, each with what connects it again after what it has heard. */
+	#hearing = new Map<(event: AgentStreamEvent) => void, () => void>();
 	#faults: Fault[] = [];
 	#seq = 0;
 	#count = { turn: 0, item: 0, approval: 0, given: 0 };
 	#turn?: string;
 	#item?: string;
+	/** The command that began last has not ended. */
+	#isRunning = false;
 	#waits: ApprovalRequest[] = [];
 	#held?: Said;
 	#said = new Map<string, string | null>();
 	#approvals: (SessionApproval & { command: string })[] = [];
-	#preset: NonNullable<ConfigureSession["preset"]> = "ask";
-	#model = "small";
+	#preset: NonNullable<ConfigureSession["preset"]>;
+	/** Nobody chose one, or it was not kept: the runtime takes its own. */
+	#model: string | null;
+	/** What the project keeps of the limits: the last that was chosen, whether a turn has had it or not. A resume begins with it. */
+	#stored: NonNullable<ConfigureSession["preset"]>;
 	#next: ConfigureSession = {};
+	/** The runtime has thrown the conversation away, and what tried to open it again knows. */
+	#lost = false;
 	#over = false;
 	#takesNoAnswer?: number;
 	#losesMessage = false;
@@ -89,21 +97,46 @@ export class ServiceStandIn {
 	/** What has been asked and waits to be let go. */
 	#queue?: (() => void)[];
 
-	constructor({ takes = "queue" as Capabilities["mid_turn_input"] } = {}) {
+	readonly id: string;
+
+	constructor({
+		takes = "queue" as Capabilities["mid_turn_input"],
+		id = SESSION,
+		preset = "ask" as NonNullable<ConfigureSession["preset"]>,
+		model = "small",
+	} = {}) {
+		this.id = id;
+		this.#preset = preset;
+		this.#stored = preset;
+		this.#model = model;
 		this.#capabilities = {
 			mid_turn_input: takes,
 			project_preset: true,
 			full_preset: false,
 		};
-		this.#tell("session.configured", {
-			status: "applied",
-			preset: this.#preset,
-			model: this.#model,
+		// What it runs with is in no event before its first turn.
+		this.#tell("notice", {
+			code: "runtime-config",
+			message: "This session runs the user's own configuration.",
 		});
-		this.#tell("session.state", { state: "idle" });
+	}
+	get state() {
+		if (this.#over) return "closed" as const;
+		if (this.#waits.length > 0) return "awaiting-approval" as const;
+		return this.#turn ? ("running" as const) : ("idle" as const);
+	}
+	/** Nothing was ever said in it. */
+	get isUnused() {
+		return this.#said.size === 0;
 	}
 
 	// ---- What a test does to it ----
+	/** Nobody tells how a command ended whose turn was stopped. */
+	losesCommands = false;
+	/** The runtime takes this long to stop, in ms. Until then the turn that was stopped runs. */
+	stopsFor = 0;
+	/** The turn that the person has stopped. */
+	#stopped?: string;
 	/** The next time that this is asked for, it goes wrong. `done`: the service did it all the same, and only its answer is lost. */
 	breaks(route: keyof AgentRoutes, as = NO_ANSWER, done = false) {
 		this.#faults.push({ route, as, done });
@@ -116,14 +149,21 @@ export class ServiceStandIn {
 	diesSending() {
 		this.#diesSending = true;
 	}
-	/** Whether anybody is there. */
+	/** Milliseconds that the shell waits before it tries a stream again whose service was away. */
+	pauses = 0;
+	/** Whether anybody is there. The shell opens its streams again by itself, and says nothing meanwhile. */
 	isThere(is: boolean) {
 		this.#away = !is;
-		if (!is) return this.#hearing.clear();
+		if (is) return void setTimeout(this.#connect, this.pauses);
+		for (const connect of this.#hearing.values()) this.#connects.add(connect);
+		this.#hearing.clear();
+	}
+	#connect = () => {
+		if (this.#away) return;
 		const connects = [...this.#connects];
 		this.#connects.clear();
 		for (const connect of connects) connect();
-	}
+	};
 	/** The command that "Work" runs ends, and with it the turn. */
 	finish() {
 		this.#ended("completed");
@@ -133,8 +173,8 @@ export class ServiceStandIn {
 	/** The shell gives the connection up. Things go on, and nobody is told. */
 	disconnect() {
 		const hearing = this.#hearing;
-		this.#hearing = new Set();
-		for (const hear of hearing)
+		this.#hearing = new Map();
+		for (const hear of hearing.keys())
 			hear({
 				event: "closed",
 				id: null,
@@ -145,9 +185,12 @@ export class ServiceStandIn {
 	restart() {
 		this.#unknown = true;
 		this.#approvals = [];
+		// What was chosen while a turn ran is in no list yet, apart from the limits.
+		if (this.#turn) this.#next.model = undefined;
+		this.#goesOnWith();
 		const hearing = this.#hearing;
-		this.#hearing = new Set();
-		for (const hear of hearing)
+		this.#hearing = new Map();
+		for (const hear of hearing.keys())
 			hear({ event: "closed", id: null, data: UNKNOWN });
 	}
 	/** It has the session from its record, and says there how what ran has ended. */
@@ -163,10 +206,22 @@ export class ServiceStandIn {
 	/** A stored session is opened to be read. */
 	readonly load = async () => {
 		await new Promise((go) => setTimeout(go, this.delay));
+		// Somebody can have opened it meanwhile to go on with it. Then it is at hand.
+		if (!this.#over && !this.#unknown) return;
 		this.#reads();
 		this.#over = true;
-		this.#tell("session.state", { state: "closed" });
+		this.#states("closed");
 	};
+	/** It is said where the last thing that was said of it is something else. */
+	#states(state: "idle" | "closed") {
+		const last = this.events
+			.filter(({ kind }) => kind === "session.state")
+			.at(-1);
+		const { state: was = "idle" } = (last?.data ?? {}) as { state?: string };
+		if (was !== state) this.#tell("session.state", { state });
+	}
+	/** The runtime does not have the conversation any more. */
+	isGone = false;
 	/** What is asked of it from now on waits until it is let go, however long whoever looks takes. */
 	waits(is: boolean) {
 		const queue = this.#queue;
@@ -186,17 +241,41 @@ export class ServiceStandIn {
 	/** The session is closed, by whom ever. */
 	end() {
 		this.#back("session-closed");
+		this.#void("session-closed");
 		this.#over = true;
+		this.#goesOnWith();
+		this.#turn = undefined;
+		this.#isRunning = false;
 		this.#approvals = [];
 		this.#tell("session.state", { state: "closed" });
-		for (const hear of this.#hearing)
+		for (const hear of this.#hearing.keys())
 			hear({ event: "end", id: null, data: { state: "closed" } });
 		this.#hearing.clear();
 	}
+	/** One that does not run says what it would go on with. */
+	#goesOnWith() {
+		this.#preset = this.#stored;
+		this.#model = this.#next.model ?? this.#model;
+		this.#next = {};
+	}
+	/** The runtime lists this model no more, or never did: a session that had it is resumed without, and nobody can choose it. */
+	unlisted?: string;
+	/** With the limits that the project keeps, and the model that its view names. */
 	resume() {
+		const isOpen = !this.#over && !this.#unknown;
 		this.#reads();
-		this.#over = false;
-		this.#tell("session.state", { state: "idle" });
+		if (isOpen) return;
+		this.#lost = this.isGone;
+		this.#over = this.isGone;
+		this.#states(this.isGone ? "closed" : "idle");
+		if (this.isGone) return;
+		this.#preset = this.#stored;
+		if (!this.unlisted || this.#model !== this.unlisted) return;
+		this.#model = null;
+		this.#tell("notice", {
+			code: "model-not-offered",
+			message: `The runtime does not list the model ${this.unlisted}, so this session goes on with the runtime's own.`,
+		});
 	}
 	/** It has another record under this ID, and a shorter one. */
 	forget() {
@@ -204,8 +283,8 @@ export class ServiceStandIn {
 		this.#seq = 0;
 		this.#tell("session.state", { state: "idle" });
 		const hearing = this.#hearing;
-		this.#hearing = new Set();
-		for (const hear of hearing)
+		this.#hearing = new Map();
+		for (const hear of hearing.keys())
 			hear({ event: "reset", id: null, data: { after: 99, last: 1 } });
 	}
 
@@ -214,8 +293,9 @@ export class ServiceStandIn {
 		followSession: (...asked) =>
 			this.#answers("followSession", asked, () => {
 				const [, after, hear] = asked;
-				const has = { on: true };
+				const has = { on: true, upTo: after };
 				const told = (event: AgentStreamEvent) => {
+					if (event.event === "agent") has.upTo = event.data.seq;
 					const pass = () => has.on && hear(event);
 					if (this.#kept) this.#kept.push(pass);
 					else pass();
@@ -230,11 +310,11 @@ export class ServiceStandIn {
 					if (this.#unknown)
 						return told({ event: "closed", id: null, data: UNKNOWN });
 					for (const event of this.events)
-						if (event.seq > after)
+						if (event.seq > has.upTo)
 							told({ event: "agent", id: String(event.seq), data: event });
 					if (this.#over)
 						told({ event: "end", id: null, data: { state: "closed" } });
-					else this.#hearing.add(told);
+					else this.#hearing.set(told, connect);
 				};
 				setTimeout(connect, this.late);
 				return async () => {
@@ -250,10 +330,10 @@ export class ServiceStandIn {
 					native_id: "native-1",
 					project: { type: "project", id: "1" } as never,
 					provider: "codex",
-					resumable: true,
+					resumable: !this.#lost,
 					run_id: "run-1",
-					session_id: SESSION,
-					state: this.#over ? "closed" : this.#turn ? "running" : "idle",
+					session_id: this.id,
+					state: this.state,
 					title: null,
 					updated_at: this.events.at(-1)?.at ?? "",
 				},
@@ -268,8 +348,7 @@ export class ServiceStandIn {
 			this.#answers("sendMessage", asked, () => this.#send(asked[1])),
 		withdrawMessage: (...asked) =>
 			this.#answers("withdrawMessage", asked, () => {
-				if (this.#over)
-					throw refused(409, "session_closed", "The session is closed.");
+				this.#isOpen();
 				const held = this.#held;
 				if (held?.message_id !== asked[1])
 					throw refused(409, "not_held", "The message is not held any more.");
@@ -277,13 +356,18 @@ export class ServiceStandIn {
 				return { message_id: held.message_id, text: held.text };
 			}),
 		interruptSession: (...asked) =>
-			this.#answers("interruptSession", asked, () => this.#stop()),
+			this.#answers("interruptSession", asked, () => {
+				this.#isOpen();
+				return this.#stop();
+			}),
 		replyToRequest: (...asked) =>
-			this.#answers("replyToRequest", asked, () =>
-				this.#reply(asked[1], asked[2]),
-			),
+			this.#answers("replyToRequest", asked, () => {
+				this.#isOpen();
+				return this.#reply(asked[1], asked[2]);
+			}),
 		revokeApproval: (...asked) =>
 			this.#answers("revokeApproval", asked, () => {
+				this.#isOpen();
 				const one = this.#approvals.find(
 					(one) => one.session_approval_id === asked[1],
 				);
@@ -295,16 +379,33 @@ export class ServiceStandIn {
 			}),
 		configureSession: (...asked) =>
 			this.#answers("configureSession", asked, () => {
+				this.#isOpen();
 				const what = Object.fromEntries(
 					Object.entries(asked[1]).filter(([, value]) => value),
 				) as ConfigureSession;
+				if (what.model && what.model === this.unlisted)
+					throw refused(
+						409,
+						"model_not_listed",
+						`The runtime does not list the model ${what.model}. Choose one that it lists.`,
+					);
 				this.#next = { ...this.#next, ...what };
+				this.#stored = what.preset ?? this.#stored;
 				// While no turn runs nothing tells of it: it comes with the next one.
 				if (this.#turn)
-					this.#tell("session.configured", { status: "pending", ...what });
+					this.#tell("session.configured", {
+						status: "pending",
+						...this.#next,
+						...(this.#next.preset && { network: "off" as const }),
+					});
 			}),
 	};
 
+	/** Whatever acts on a session that is closed is refused. */
+	#isOpen() {
+		if (this.#over)
+			throw refused(409, "session_closed", "The session is closed.");
+	}
 	async #answers<Answer>(
 		route: keyof AgentRoutes,
 		asked: unknown[],
@@ -342,7 +443,7 @@ export class ServiceStandIn {
 	) {
 		const event = {
 			seq: ++this.#seq,
-			session_id: SESSION,
+			session_id: this.id,
 			turn_id: turn ?? null,
 			item_id: item ?? null,
 			at: new Date().toISOString(),
@@ -352,15 +453,29 @@ export class ServiceStandIn {
 			raw: [],
 		} as unknown as BridgeEvent;
 		this.events.push(event);
-		for (const hear of this.#hearing)
+		for (const hear of this.#hearing.keys())
 			hear({ event: "agent", id: String(event.seq), data: event });
 	}
 
-	#send({ message_id, text, after_turn }: MessageRequest) {
+	#send({ message_id, text, after_turn, runs_with }: MessageRequest) {
 		const before = this.#said.get(message_id);
 		if (before !== undefined) return { turn_id: before };
-		if (this.#over)
-			throw refused(409, "session_closed", "The session is closed.");
+		this.#isOpen();
+		const waits =
+			this.#held || after_turn || this.#capabilities.mid_turn_input === "none";
+		const { now, next } = this.#settings();
+		const after = { ...now, ...next };
+		// A turn that was stopped can be over before the message is there, which then begins the next one: it has to fit both.
+		const gets = !this.#turn || waits ? [after] : [now];
+		if (this.#turn && this.#turn === this.#stopped) gets.push(after);
+		for (const name of ["preset", "model"] as const)
+			for (const { [name]: one } of gets)
+				if (runs_with?.[name] && one && runs_with[name] !== one)
+					throw refused(
+						409,
+						"settings_changed",
+						"What this session runs with is not what you saw.",
+					);
 		if (this.#diesSending) {
 			this.#diesSending = false;
 			this.got.push(text);
@@ -442,6 +557,7 @@ export class ServiceStandIn {
 	}
 
 	#starts(command: string) {
+		this.#isRunning = true;
 		this.#item = `item-${++this.#count.item}`;
 		this.#tell(
 			"command.started",
@@ -450,6 +566,7 @@ export class ServiceStandIn {
 		);
 	}
 	#ended(status: string, item = this.#item) {
+		if (item === this.#item) this.#isRunning = false;
 		this.#tell(
 			"command.ended",
 			{ status, exit_code: status === "completed" ? 0 : null } as never,
@@ -521,7 +638,7 @@ export class ServiceStandIn {
 	#requests(what: object) {
 		const request = {
 			approval_id: `approval-${++this.#count.approval}`,
-			session_id: SESSION,
+			session_id: this.id,
 			turn_id: this.#turn,
 			item_id: this.#item,
 			options: OPTIONS,
@@ -547,11 +664,13 @@ export class ServiceStandIn {
 		);
 	}
 	/** Studio's own wait on. None of the others does any more, and nobody has answered. */
-	#void(reason: "stopped" | "service-restarted") {
+	#void(reason: "stopped" | "service-restarted" | "session-closed") {
+		const goesOn = (request: ApprovalRequest) =>
+			reason !== "session-closed" && isOwn(request);
 		const all = this.#waits;
-		this.#waits = all.filter(isOwn);
+		this.#waits = all.filter(goesOn);
 		for (const request of all)
-			if (!isOwn(request)) this.#resolved(request, { source: "void", reason });
+			if (!goesOn(request)) this.#resolved(request, { source: "void", reason });
 	}
 	#resolved({ approval_id, item_id }: ApprovalRequest, how: object) {
 		this.#tell(
@@ -651,7 +770,16 @@ export class ServiceStandIn {
 	#stop() {
 		if (!this.#turn) return;
 		this.#void("stopped");
-		this.#endTurn("interrupted", { stopped_by: "person" });
+		if (this.#item && this.#isRunning && !this.losesCommands)
+			this.#ended("stopped");
+		const turn = this.#turn;
+		const ends = () => {
+			if (this.#turn === turn)
+				this.#endTurn("interrupted", { stopped_by: "person" });
+		};
+		if (!this.stopsFor) return ends();
+		this.#stopped = turn;
+		setTimeout(ends, this.stopsFor);
 	}
 	#endTurn(
 		status: BridgeEventData["turn.ended"]["status"],

@@ -592,6 +592,8 @@ function Card({
 						// Every way to the card leads to its heading, and never to an answer.
 						data-agent-spot="request"
 						data-card-heading
+						// Whoever comes to it hears what is asked with it.
+						aria-describedby={subject === undefined ? undefined : `${id}-asked`}
 						onFocus={(event) => {
 							// A key has led here from elsewhere. A press on the heading is no way to it.
 							if (
@@ -617,6 +619,7 @@ function Card({
 				<WhoseSigns value={signs.by}>
 					{subject !== undefined && (
 						<CommandText
+							id={`${id}-asked`}
 							name={subjectName}
 							ref={command}
 							beside={inRow && further}

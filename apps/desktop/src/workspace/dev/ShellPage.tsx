@@ -10,14 +10,20 @@
 // `service=steer|queue|none` (the agent panel is fed by a pretended service, as the window will be by the real one: its runtime
 // takes a message while a turn runs, queues it, or does not take it; `serviceStandIn.ts` says what the messages do, and
 // `window.shellDev.service` is that service; `agent` and what goes with it have no effect then),
+// `service=sessions` (as that, with all the sessions of a project, which `sessionsStandIn.ts` keeps: `has` is how many there are at
+// the start, and `offers` what is there to start one with: ready, api-key, signed-out, not-installed,
+// other-version, asks-first (no limits of the project) or unreachable (the service does not say);
+// `window.shellDev.sessions` is that service),
 // `theme=light|dark`. The project's menu changes the
 // same things while the page runs. `window.shellDev` lets a test register and take away the views of a region.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { type MenuEntry, useAnnouncer } from "@/design-system/components";
 import { setThemePreference } from "@/design-system/theme";
 import { AgentStrip } from "../agent/AgentPanel";
+import { newSessionIn } from "../agent/SessionViews";
 import { CanvasTitleRow } from "../context";
 import { Shell } from "../Shell";
 import { createViewRegistry, type ViewRegion } from "../views";
@@ -32,6 +38,7 @@ import {
 	useAgentStandIn,
 } from "./agentStandIn";
 import type { ServiceStandIn } from "./serviceStandIn";
+import { OFFERS, type SessionsStandIn } from "./sessionsStandIn";
 import {
 	CanvasStandIn,
 	RESOURCES,
@@ -41,6 +48,7 @@ import {
 	WindowButtons,
 } from "./standIns";
 import { useServiceStandIn } from "./useServiceStandIn";
+import { useSessionsStandIn } from "./useSessionsStandIn";
 
 const ALL: ViewRegion[] = ["sidebar", "inspector", "dock", "agent"];
 
@@ -59,6 +67,8 @@ declare global {
 			withdraw: () => void;
 			/** The pretended service that feeds the panel, with `service=…`. */
 			service: ServiceStandIn;
+			/** The one with several sessions, with `service=sessions`. */
+			sessions: SessionsStandIn;
 		};
 	}
 }
@@ -97,7 +107,9 @@ const OPTIONS: Record<string, readonly string[] | null> = {
 	became: BECAME,
 	says: ["report", "links", "steps"],
 	notice: ["service"],
-	service: ["steer", "queue", "none"],
+	service: ["steer", "queue", "none", "sessions"],
+	offers: [...Object.keys(OFFERS), "unreachable"],
+	has: null,
 	theme: ["light", "dark"],
 };
 
@@ -160,6 +172,7 @@ export function ShellPage() {
 			null,
 		);
 	const serving = useRef<ServiceStandIn>(null);
+	const serves = useRef<SessionsStandIn>(null);
 	useEffect(() => {
 		const undo = new Map<ViewRegion, () => void>();
 		const show = (region: ViewRegion) => {
@@ -180,6 +193,9 @@ export function ShellPage() {
 			withdraw: () => dev.current?.withdrawFirst(),
 			get service() {
 				return serving.current as ServiceStandIn;
+			},
+			get sessions() {
+				return serves.current as SessionsStandIn;
 			},
 		};
 		return () => {
@@ -204,11 +220,27 @@ export function ShellPage() {
 	});
 	const { noLimits } = session;
 	dev.current = session;
-	const takes = query.get("service") as Parameters<typeof useServiceStandIn>[0];
+	const served = query.get("service");
+	const several = useSessionsStandIn(
+		served === "sessions"
+			? { offers: query.get("offers"), has: Number(query.get("has") ?? 0) }
+			: null,
+		say,
+	);
+	const takes = (served === "sessions" ? null : served) as Parameters<
+		typeof useServiceStandIn
+	>[0];
 	const followed = useServiceStandIn(takes, say);
 	serving.current = followed.service;
 	// What is no part of the panel stays as it is: how many sessions there are, and the trace of the canvas.
-	const shown = takes ? { ...session, ...followed.session } : session;
+	const shown = {
+		...session,
+		...(takes && followed.session),
+		...several.session,
+	};
+	serves.current = several.service;
+	const attention =
+		ATTENTION[several.sessions ? (several.status ?? "idle") : agent];
 	const projectMenu: MenuEntry[] = [
 		{ type: "heading", id: "h-project", label: "Stand-in projects" },
 		...["alpha", "beta"].map(
@@ -281,21 +313,31 @@ export function ShellPage() {
 	const buttons = query.get("buttons") !== "none";
 	return (
 		<TooltipProvider delayDuration={300}>
-			<StandInState value={{ agent, tabs, session: shown }}>
+			<StandInState
+				value={{ agent, tabs, session: shown, sessions: several.sessions }}
+			>
+				{several.hosts}
 				<Shell
 					projectKey={project}
 					registry={registry}
 					project={{ name: `Stand-in ${project}`, menu: projectMenu }}
-					onNewSession={leadsOut("New session", "a new session opens here")}
+					onNewSession={
+						several.sessions
+							? newSessionIn(several.sessions)
+							: leadsOut("New session", "a new session opens here")
+					}
 					onSettings={leadsOut("Settings", "Settings open here")}
-					palette={RESOURCES.map((item) => ({
-						id: item.id,
-						group: "Data",
-						label: item.name,
-						icon: item.icon,
-						value: item.value,
-						onSelect: () => tabs.open(item.id, item.name),
-					}))}
+					palette={[
+						...several.entries,
+						...RESOURCES.map((item) => ({
+							id: item.id,
+							group: "Data",
+							label: item.name,
+							icon: item.icon,
+							value: item.value,
+							onSelect: () => tabs.open(item.id, item.name),
+						})),
+					]}
 					canvas={
 						query.get("canvas") === "start" ? (
 							<>
@@ -309,7 +351,13 @@ export function ShellPage() {
 						)
 					}
 					composerStrip={<AgentStrip session={shown} />}
-					agentStatus={agent === "idle" ? null : agent}
+					agentStatus={
+						several.sessions ? several.status : agent === "idle" ? null : agent
+					}
+					onAgentStatus={() => {
+						const waits = several.sessions?.waitsElsewhere();
+						if (waits) flushSync(() => several.sessions?.showOpened(waits));
+					}}
 					noLimits={
 						noLimits
 							? { session: session.name, onOpen: trace("no limits") }
@@ -327,7 +375,7 @@ export function ShellPage() {
 								}
 							: null
 					}
-					attention={ATTENTION[agent] ? { agent: ATTENTION[agent] } : undefined}
+					attention={attention ? { agent: attention } : undefined}
 					windowButtons={buttons}
 				/>
 				{buttons && <WindowButtons />}

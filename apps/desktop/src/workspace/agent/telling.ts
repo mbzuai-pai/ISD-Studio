@@ -123,20 +123,24 @@ export const endingWith = (
 export const linesFor = ({
 	writing,
 	chosen,
+	joins,
 	ending,
 	applyNow,
 }: {
 	writing: Draft;
 	chosen: Partial<Choice>;
+	/** What is sent now still goes into the turn that runs, which has these limits. */
+	joins?: string;
 	ending?: string;
 	/** Tighter limits are chosen, and the turn can be stopped for them. */
 	applyNow?: () => void;
 }): ComposerLine[] => [
-	...said(writing).map(({ line, unchecked, words }) => {
+	...said(writing).map(({ line, unchecked, wrong, caution, words }) => {
 		// The outline marks them, and a message box cannot.
 		const hidden = unchecked ? hiddenIn(words, true) : 0;
 		return {
 			id: line,
+			wrong: wrong || caution,
 			text:
 				hidden > 0
 					? `${line} ${hidden} ${hidden === 1 ? "character" : "characters"} in them cannot be seen here.`
@@ -147,7 +151,13 @@ export const linesFor = ({
 		? [
 				{
 					id: "next",
-					text: fromNextTurn(chosen),
+					text: [
+						fromNextTurn(chosen),
+						joins &&
+							`What you send now still goes into this turn, with ${joins}.`,
+					]
+						.filter(Boolean)
+						.join(". "),
 					action: applyNow && {
 						label: "Stop the turn and apply now",
 						onSelect: applyNow,

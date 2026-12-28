@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/command";
 import { hasGoneOn } from "@/design-system/focus";
 import { formatShortcut } from "@/design-system/shortcuts";
+import { matchOf } from "./matching";
 
 export type PaletteEntry = {
 	id: string;
@@ -26,6 +27,8 @@ export type PaletteEntry = {
 	/** In the document's notation (`Mod+B`). */
 	shortcut?: string;
 	onSelect: () => void;
+	/** It leads into the agent panel: the frame opens it with the person at this place (`data-agent-spot`). */
+	leadsTo?: string;
 };
 
 export function Palette({
@@ -51,7 +54,10 @@ export function Palette({
 			onOpenChange={onOpenChange}
 			title="Search and commands"
 			// The name of the field: cmdk names it by its label, whatever `aria-label` says.
-			commandProps={{ label: "Search commands and resources" }}
+			commandProps={{
+				label: "Search commands, data and sessions",
+				filter: matchOf,
+			}}
 			className="w-[min(560px,calc(100vw-32px))]"
 			onCloseAutoFocus={(event) => {
 				event.preventDefault();
@@ -62,7 +68,7 @@ export function Palette({
 		>
 			<CommandInput
 				wrapperClassName="border-b-0"
-				placeholder="Type a command or the name of a resource"
+				placeholder="Search commands, data and sessions"
 			/>
 			<CommandList className="max-h-[min(420px,calc(72vh-60px))] pb-1.5">
 				<CommandEmpty>Nothing matches.</CommandEmpty>

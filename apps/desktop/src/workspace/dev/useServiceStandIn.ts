@@ -27,9 +27,8 @@ export function useServiceStandIn(
 	}, [live, takes]);
 	const reopen = useCallback(async () => {
 		service.resume();
-		live.open();
-		return SESSION;
-	}, [service, live]);
+		return { id: SESSION };
+	}, [service]);
 	const session = useLiveSession({
 		live,
 		routes: service.routes,

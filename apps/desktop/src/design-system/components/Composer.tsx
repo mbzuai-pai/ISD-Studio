@@ -36,7 +36,9 @@ import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { formatShortcut, REQUEST_KEY } from "../shortcuts";
+import { CopyButton } from "./CopyButton";
 import type { BeyondLimits } from "./limitsInForce";
+import { PageLink } from "./Markdown";
 import { DropdownMenu, type MenuEntry, platformKeys } from "./Menu";
 import { kindOfEdit, type MessageEdit } from "./messageEdit";
 import { type PermissionListProps, PermissionPopover } from "./Permissions";
@@ -308,6 +310,8 @@ export function MessageField({
 export type ComposerLine = {
 	id: string;
 	text: string;
+	/** Something did not work, or may not have: it is not to be overlooked. */
+	wrong?: boolean;
 	action?: {
 		label: string;
 		onSelect: () => void;
@@ -354,9 +358,25 @@ function Lines({ id, lines }: { id: string; lines?: readonly ComposerLine[] }) {
 			}}
 			className="grid gap-1 px-4 pt-1 text-sm text-quiet low:order-last low:basis-full low:px-2.5"
 		>
-			{lines.map(({ id, text, action }) => (
-				<li key={id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-					{text}
+			{lines.map(({ id, text, wrong, action }) => (
+				<li
+					key={id}
+					className={cn(
+						"flex flex-wrap items-center gap-x-2 gap-y-1",
+						wrong && "text-chalk",
+					)}
+				>
+					{wrong ? (
+						<span className="flex min-w-0 items-start gap-1.5">
+							<TriangleAlert
+								aria-hidden
+								className="mt-0.75 size-3.5 shrink-0 text-warning forced-colors:text-[color:CanvasText]"
+							/>
+							<span className="min-w-0">{text}</span>
+						</span>
+					) : (
+						text
+					)}
 					{action && (
 						<button
 							type="button"
@@ -475,6 +495,8 @@ export type ComposerProps = Sending & {
 	onStop?: () => void;
 	/** Stop was pressed, and the turn has not ended yet. */
 	stopping?: boolean;
+	/** Nothing goes out from here any more: what was written stands there, and the limits, the model and "+" say nothing any more. */
+	over?: boolean;
 	/**
 	 * One row, in a low panel: the field, how much goes with the message, "+", the limits, Stop and Send. The chips show while the
 	 * card has focus, and the menu of "+" has the model and the limits as well. Where the card is narrow the limits' name has no
@@ -495,6 +517,7 @@ export function Composer({
 	model,
 	onStop,
 	stopping,
+	over = false,
 	low = false,
 	className,
 	...sending
@@ -503,9 +526,9 @@ export function Composer({
 	const linesId = useId();
 	const card = useRef<HTMLDivElement>(null);
 	const { send, told, onKeyDown } = useSending(sending);
-	const { beyond } = preset;
+	const beyond = over ? undefined : preset.beyond;
 	/** It has to be in sight: some commands, or all of them, run without limits. */
-	const mustShow = beyond !== undefined || preset.noLimits === true;
+	const mustShow = beyond !== undefined || (!over && preset.noLimits === true);
 	const PresetGlyph = preset.noLimits ? TriangleAlert : Shield;
 	const presetButton = useRef<HTMLButtonElement>(null);
 	const plus = useRef<HTMLButtonElement>(null);
@@ -648,12 +671,13 @@ export function Composer({
 						className="hidden h-1 basis-full low:@max-[560px]/composer:block"
 					/>
 				)}
-				{(holdsAll || attach.length > 0) && (
+				{!over && (holdsAll || attach.length > 0) && (
 					<DropdownMenu
 						entries={holdsAll ? all : attach}
 						label={holdsAll ? ALL : "Attach"}
 						side="top"
 						onCloseAutoFocus={onCloseAutoFocus}
+						goesOnTo={field}
 					>
 						<Tooltip content={holdsAll ? ALL : "Attach"} side="top">
 							<button
@@ -671,57 +695,60 @@ export function Composer({
 						</Tooltip>
 					</DropdownMenu>
 				)}
-				<DropdownMenu
-					entries={limits}
-					label="Limits of this session"
-					side="top"
-					onCloseAutoFocus={onCloseAutoFocus}
-				>
-					<Tooltip
-						content={beyond && `${preset.label}. ${beyond.says}`}
+				{!over && (
+					<DropdownMenu
+						entries={limits}
+						label="Limits of this session"
 						side="top"
-						// Their name alone is whole on the button.
-						when={() => beyond !== undefined}
+						onCloseAutoFocus={onCloseAutoFocus}
+						goesOnTo={field}
 					>
-						<button
-							ref={presetButton}
-							type="button"
-							// "No limits" in the title row leads here.
-							data-agent-spot="preset"
-							data-slot="preset"
-							aria-label={`Limits: ${[preset.label, beyond?.words].filter(Boolean).join(" · ")}`}
-							aria-describedby={beyond && `${reasonId}-limits`}
-							className={cn(
-								pill,
-								preset.noLimits && "font-medium text-warning",
-								"low:shrink-0",
-								// The menu of "+" has them.
-								!mustShow && "low:@max-[560px]/composer:hidden",
-							)}
+						<Tooltip
+							content={beyond && `${preset.label}. ${beyond.says}`}
+							side="top"
+							// Their name alone is whole on the button.
+							when={() => beyond !== undefined}
 						>
-							<PresetGlyph aria-hidden className="size-4 shrink-0" />
-							{beyond ? (
-								<>
-									<span data-form className={cn(form, "low:hidden!")}>
-										{preset.label} · {beyond.words}
+							<button
+								ref={presetButton}
+								type="button"
+								// "No limits" in the title row leads here.
+								data-agent-spot="preset"
+								data-slot="preset"
+								aria-label={`Limits: ${[preset.label, beyond?.words].filter(Boolean).join(" · ")}`}
+								aria-describedby={beyond && `${reasonId}-limits`}
+								className={cn(
+									pill,
+									preset.noLimits && "font-medium text-warning",
+									"low:shrink-0",
+									// The menu of "+" has them.
+									!mustShow && "low:@max-[560px]/composer:hidden",
+								)}
+							>
+								<PresetGlyph aria-hidden className="size-4 shrink-0" />
+								{beyond ? (
+									<>
+										<span data-form className={cn(form, "low:hidden!")}>
+											{preset.label} · {beyond.words}
+										</span>
+										<span data-form className={cn(form, "low:inline!")}>
+											{preset.label} {beyond.short}
+										</span>
+									</>
+								) : (
+									<span data-form className={form}>
+										{preset.label}
 									</span>
-									<span data-form className={cn(form, "low:inline!")}>
-										{preset.label} {beyond.short}
-									</span>
-								</>
-							) : (
-								<span data-form className={form}>
-									{preset.label}
-								</span>
-							)}
-							<ChevronDown
-								aria-hidden
-								className="size-3 shrink-0 low:hidden in-data-[tight=both]:hidden"
-							/>
-						</button>
-					</Tooltip>
-				</DropdownMenu>
-				{preset.permissions && (
+								)}
+								<ChevronDown
+									aria-hidden
+									className="size-3 shrink-0 low:hidden in-data-[tight=both]:hidden"
+								/>
+							</button>
+						</Tooltip>
+					</DropdownMenu>
+				)}
+				{!over && preset.permissions && (
 					<PermissionPopover
 						{...preset.permissions}
 						open={permissionsOpen}
@@ -744,17 +771,33 @@ export function Composer({
 						mustShow && "low:@max-[560px]/composer:block",
 					)}
 				/>
-				<DropdownMenu entries={models} label="Model" side="top" align="end">
-					<button
-						type="button"
-						data-slot="model"
-						aria-label={`Model: ${model.label}, ${model.runtime}`}
-						className={cn(pill, "shrink-0 low:hidden in-data-alone:hidden")}
+				{!over && (
+					<DropdownMenu
+						entries={models}
+						label="Model"
+						side="top"
+						align="end"
+						goesOnTo={field}
 					>
-						{model.label}
-						<ChevronDown aria-hidden className="size-3 in-data-tight:hidden" />
-					</button>
-				</DropdownMenu>
+						<button
+							type="button"
+							data-slot="model"
+							aria-label={`Model: ${
+								// Where it has no model to name, it is called by the runtime itself.
+								model.runtime.startsWith(model.label)
+									? model.runtime
+									: `${model.label}, ${model.runtime}`
+							}`}
+							className={cn(pill, "shrink-0 low:hidden in-data-alone:hidden")}
+						>
+							{model.label}
+							<ChevronDown
+								aria-hidden
+								className="size-3 in-data-tight:hidden"
+							/>
+						</button>
+					</DropdownMenu>
+				)}
 				<StopButton onStop={onStop} stopping={stopping} className="ml-0.5" />
 				<SendButton
 					send={send}
@@ -811,12 +854,14 @@ function AttachedCount({
 
 export type ComposerStripProps = Sending & {
 	label: string;
-	/** The names of all that goes with the message, "Your view" first: "RNA-001 Stem 3". */
-	attached: readonly string[];
+	/** The names of all that goes with the message, "Your view" first: "RNA-001 Stem 3". Left out where nothing can go with it. */
+	attached?: readonly string[];
 	/** A selection was just added: the count says so beside itself. */
 	added?: boolean;
 	/** Opens the agent panel, where they are. */
 	onAttached: () => void;
+	/** The person has come to it. */
+	onFocus?: () => void;
 	/** The message's field. */
 	children: ReactNode;
 	/** While a turn runs: its live line, and Stop. */
@@ -829,6 +874,10 @@ export type ComposerStripProps = Sending & {
 	/** "1 request waiting": Show opens the agent panel at it. */
 	waiting?: string;
 	onShow?: () => void;
+	/** What was asked, beside what became of it: the person's own words, or the first line of them. */
+	asked?: string;
+	/** Opens the agent panel at the turn that runs, or at how it ended. */
+	onShowTurn?: () => void;
 	/** What has to be read before the first message: a `FirstMessageNotice`. */
 	notice?: ReactNode;
 	/** What there is to say about the message or about the next turn. */
@@ -842,13 +891,16 @@ export function ComposerStrip({
 	attached,
 	added = false,
 	onAttached,
+	onFocus,
 	children,
 	live,
 	ended,
 	onStop,
 	stopping,
 	waiting,
+	asked,
 	onShow,
+	onShowTurn,
 	notice,
 	lines,
 	className,
@@ -863,23 +915,35 @@ export function ComposerStrip({
 			role="group"
 			aria-label={label}
 			data-slot="composer-one-row"
+			onFocus={onFocus}
 			className={cn("grid grid-cols-1 gap-1.5", className)}
 		>
 			{notice}
 			{(live || waiting || ended) && (
 				<div className="flex min-h-7 items-center gap-2 pl-1 text-sm">
-					<div className="min-w-0 flex-1">
-						{waiting ? (
-							<span className="text-agent">{waiting}</span>
-						) : (
-							live || (
-								<p data-slot="ended" className="truncate text-quiet">
-									{ended}
-								</p>
-							)
+					{/* One line: where what was asked has no room for some words beside the rest, it goes to a second one, out of sight. */}
+					<div className="flex h-5 min-w-0 flex-1 flex-wrap items-center gap-x-2.5 overflow-hidden">
+						<div className="min-w-0 max-w-full">
+							{waiting ? (
+								<span className="text-agent">{waiting}</span>
+							) : (
+								live || (
+									<p data-slot="ended" className="truncate text-chalk">
+										{ended}
+									</p>
+								)
+							)}
+						</div>
+						{asked && (
+							<p
+								data-slot="asked"
+								className="h-5 min-w-[14ch] flex-1 truncate text-quiet"
+							>
+								“{asked}”
+							</p>
 						)}
 					</div>
-					{waiting && onShow && (
+					{waiting && onShow ? (
 						<Tooltip
 							content="Go to the request"
 							shortcut={<Kbd>{formatShortcut(REQUEST_KEY)}</Kbd>}
@@ -896,6 +960,18 @@ export function ComposerStrip({
 								Show
 							</button>
 						</Tooltip>
+					) : (
+						onShowTurn && (
+							<Tooltip content={ended ? "Go to the answer" : "Go to the turn"}>
+								<button
+									type="button"
+									onClick={onShowTurn}
+									className={cn(growingButton({ size: "sm" }), "-mr-1.5")}
+								>
+									Show
+								</button>
+							</Tooltip>
+						)
 					)}
 				</div>
 			)}
@@ -903,7 +979,7 @@ export function ComposerStrip({
 				data-low
 				className="group/composer floating flex items-end rounded-[22px] p-1.5 shadow-card focus-within:shadow-[0_0_0_1.5px_var(--outline)] forced-colors:focus-within:outline-2"
 			>
-				<AttachedCount attached={attached} onClick={onAttached} />
+				{attached && <AttachedCount attached={attached} onClick={onAttached} />}
 				{added && (
 					<span className="self-center pl-2 text-sm text-quiet">Added</span>
 				)}
@@ -944,8 +1020,44 @@ export type FirstMessageNoticeProps = {
 	startsOpen?: boolean;
 	/** The person's own settings of the runtime, when it loaded any; `onShow` opens the list. */
 	own?: { text: string; onShow: () => void };
+	/** The terms that hold for the sign-in, one for each case where nobody can say which it is. */
+	terms?: readonly SignInTerms[];
 	className?: string;
 };
+type ProviderPage = { label: string; href: string };
+export type SignInTerms = {
+	/** "ChatGPT sign-in (Plus)" */
+	method: string;
+	under: readonly ProviderPage[];
+	/** Whether what is sent may be used for training: a sentence. */
+	training: string;
+	/** Where the provider says that. */
+	source: ProviderPage;
+};
+
+/** A part of the notice that is folded until the person wants it. */
+function Folded({
+	label,
+	open = false,
+	children,
+}: {
+	label: string;
+	open?: boolean;
+	children: ReactNode;
+}) {
+	return (
+		<Collapsible defaultOpen={open}>
+			<CollapsibleTrigger className="group -mx-1.5 mt-1 inline-flex min-h-(--target-min) items-center gap-1.5 rounded-sm px-1.5 hover:text-chalk">
+				{label}
+				<ChevronDown
+					aria-hidden
+					className="size-3 transition-transform group-data-[state=open]:rotate-180"
+				/>
+			</CollapsibleTrigger>
+			<CollapsibleContent>{children}</CollapsibleContent>
+		</Collapsible>
+	);
+}
 
 /** Before the first message to a runtime: where it goes, and what the agent may do without asking. */
 export function FirstMessageNotice({
@@ -954,6 +1066,7 @@ export function FirstMessageNotice({
 	all,
 	startsOpen = false,
 	own,
+	terms = [],
 	className,
 }: FirstMessageNoticeProps) {
 	const more = all.filter((text) => text !== may);
@@ -982,23 +1095,126 @@ export function FirstMessageNotice({
 				</p>
 			)}
 			{more.length > 0 && (
-				<Collapsible defaultOpen={startsOpen}>
-					<CollapsibleTrigger className="group -mx-1.5 mt-1 inline-flex min-h-(--target-min) items-center gap-1.5 rounded-sm px-1.5 hover:text-chalk">
-						All it can do without asking
-						<ChevronDown
-							aria-hidden
-							className="size-3 transition-transform group-data-[state=open]:rotate-180"
-						/>
-					</CollapsibleTrigger>
-					<CollapsibleContent>
-						{more.map((text) => (
-							<p key={text} className="pt-1.5 text-chalk">
-								{text}
-							</p>
-						))}
-					</CollapsibleContent>
-				</Collapsible>
+				<Folded label="All it can do without asking" open={startsOpen}>
+					{more.map((text) => (
+						<p key={text} className="pt-1.5 text-chalk">
+							{text}
+						</p>
+					))}
+				</Folded>
 			)}
+			{terms.length > 0 && (
+				<Folded label="Terms and training">
+					{terms.length > 1 && (
+						<p className="pt-1.5">
+							Studio cannot tell which of these is yours.
+						</p>
+					)}
+					{terms.map(({ method, under, training, source }) => (
+						<div key={method} className="pt-1.5">
+							<p className="font-medium text-chalk">{method}</p>
+							<p>
+								{under.map(({ label, href }, i) => (
+									<span key={href}>
+										{i > 0 && " · "}
+										<PageLink to={href}>{label}</PageLink>
+									</span>
+								))}
+							</p>
+							<p>
+								{training} <PageLink to={source.href}>{source.label}</PageLink>
+							</p>
+						</div>
+					))}
+				</Folded>
+			)}
+		</section>
+	);
+}
+
+export type MissingNoticeProps = {
+	/** "Codex is not signed in" */
+	title: string;
+	/** What to do about it, in a sentence or two. */
+	says: string;
+	/** What the person gives in a terminal, word for word. */
+	command?: string;
+	/** Where the makers of what is missing say how to get it. */
+	pages?: readonly { label: string; href: string }[];
+	/** When and where Studio looked last: a second look that finds the same is not to seem none. */
+	looked?: string;
+	/** It is being looked for again. */
+	looking?: boolean;
+	onLookAgain: () => void;
+	className?: string;
+};
+
+/** What keeps a session from beginning, in the place of the notice before the first message, with one step to take. */
+export function MissingNotice({
+	title,
+	says,
+	command,
+	pages = [],
+	looked,
+	looking = false,
+	onLookAgain,
+	className,
+}: MissingNoticeProps) {
+	return (
+		<section
+			aria-label="Before you can ask"
+			data-slot="missing-notice"
+			data-agent-spot="missing"
+			tabIndex={-1}
+			className={cn(
+				"rounded-[14px] bg-ink px-3.5 py-3 text-sm text-quiet forced-colors:border",
+				className,
+			)}
+		>
+			<div className="relative">
+				{/* It is said when it comes, whole, and when another look has found something else, or the same again. */}
+				<div role="status">
+					<p className="flex items-start gap-1.5 font-medium text-chalk">
+						<TriangleAlert
+							aria-hidden
+							className="mt-0.5 size-3.5 shrink-0 text-warning forced-colors:text-[color:CanvasText]"
+						/>
+						{title}
+					</p>
+					<p className="mt-1">{says}</p>
+					{command && (
+						<p className="mt-2 rounded-md bg-fill py-1.75 pr-10 pl-2.5 forced-colors:border">
+							<code className="block break-all font-mono text-xs/[18px] text-chalk select-text">
+								{command}
+							</code>
+						</p>
+					)}
+				</div>
+				{command && (
+					// Beside what is said, for a button in there would be read as a part of it.
+					<span className="absolute right-0.5 bottom-0.5">
+						<CopyButton label="Copy the command" text={() => command} />
+					</span>
+				)}
+			</div>
+			<p role="status" className="mt-2 empty:sr-only">
+				{looked}
+			</p>
+			<div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+				<button
+					type="button"
+					aria-disabled={looking || undefined}
+					onClick={looking ? undefined : onLookAgain}
+					className={growingButton({ size: "sm" })}
+				>
+					{looking ? "Looking…" : "Look again"}
+				</button>
+				{pages.map(({ label, href }) => (
+					<PageLink key={href} to={href}>
+						{label}
+					</PageLink>
+				))}
+			</div>
 		</section>
 	);
 }

@@ -424,6 +424,10 @@ export type DropdownMenuProps = MenuStateProps & {
 	align?: "start" | "center" | "end";
 	/** Called as the menu closes; `preventDefault()` keeps focus where the caller has put it. */
 	onCloseAutoFocus?: (event: Event) => void;
+	/**
+	 * Where the person goes on after a choice, in the place of the button. Whoever closes the menu without one is on the button again.
+	 */
+	goesOnTo?: () => HTMLElement | null | undefined;
 };
 
 /** A menu that opens from a button, with Enter, Space or the arrow keys, or a click. */
@@ -436,10 +440,14 @@ export function DropdownMenu({
 	side = "bottom",
 	align = "start",
 	onCloseAutoFocus,
+	goesOnTo,
 	...state
 }: DropdownMenuProps) {
 	const container = usePortalContainer();
 	const messageId = useId();
+	const isChoice = useRef(false);
+	const isItem = (target: EventTarget) =>
+		(target as Element).closest("[role^=menuitem]") !== null;
 	return (
 		<DropdownPrimitive.Root open={open} onOpenChange={onOpenChange}>
 			<DropdownPrimitive.Trigger asChild>{children}</DropdownPrimitive.Trigger>
@@ -455,7 +463,21 @@ export function DropdownMenu({
 					loop
 					aria-describedby={describedBy(state.status, messageId, entries)}
 					aria-busy={state.status === "loading" || undefined}
-					onCloseAutoFocus={onCloseAutoFocus}
+					onPointerUpCapture={({ target }) => {
+						isChoice.current = isItem(target);
+					}}
+					onKeyDownCapture={({ key, target }) => {
+						isChoice.current = ["Enter", " "].includes(key) && isItem(target);
+					}}
+					onCloseAutoFocus={(event) => {
+						const chose = isChoice.current;
+						isChoice.current = false;
+						onCloseAutoFocus?.(event);
+						const to = chose && !event.defaultPrevented && goesOnTo?.();
+						if (!to) return;
+						event.preventDefault();
+						to.focus();
+					}}
 					className={cn(contentClass, dropdownRoom)}
 				>
 					<MenuBody

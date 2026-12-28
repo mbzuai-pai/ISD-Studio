@@ -22,7 +22,13 @@ import {
 import { ConfirmDialog } from "@/design-system/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { AgentPanel } from "../agent/AgentPanel";
+import {
+	SessionsList,
+	SessionsMenu,
+	SessionsPanel,
+} from "../agent/SessionViews";
 import type { AgentSession } from "../agent/session";
+import type { Sessions } from "../agent/sessions";
 import { CanvasTitleRow, useShell, ViewerBody } from "../context";
 import { InspectorToggle } from "../InspectorToggle";
 import { type SidebarItem, SidebarList } from "../SidebarList";
@@ -91,6 +97,8 @@ type State = {
 	tabs: CanvasTabs;
 	/** The panel's part of it can come from a pretended service. */
 	session: Omit<AgentStandInSession, keyof AgentSession> & AgentSession;
+	/** Its sessions come from a pretended service too. */
+	sessions?: Sessions | null;
 };
 const StandIns = createContext<State | null>(null);
 export const StandInState = StandIns.Provider;
@@ -205,6 +213,10 @@ const sessionTitle = (session: ShownSession, name: string) =>
 	session.started > 1 ? `${agentName(session)} · ${name}` : name;
 
 function SessionsStandIn() {
+	const { sessions } = useStandIns();
+	return sessions ? <SessionsList sessions={sessions} /> : <TwoSessions />;
+}
+function TwoSessions() {
 	const { agent, session } = useStandIns();
 	const { openAgentAt } = useShell();
 	const { started } = session;
@@ -347,7 +359,9 @@ function ToolsStandIn() {
 
 /** The session's name, which opens the list of sessions. */
 function SessionHead() {
-	const { started } = useStandIns().session;
+	const { sessions, session } = useStandIns();
+	const { started } = session;
+	if (sessions) return <SessionsMenu sessions={sessions} />;
 	return (
 		<button
 			type="button"
@@ -363,7 +377,8 @@ function SessionHead() {
 
 function AgentStandIn() {
 	const { shown } = useShell();
-	const { agent, session } = useStandIns();
+	const { agent, session, sessions } = useStandIns();
+	if (sessions) return <SessionsPanel sessions={sessions} />;
 	return (
 		<div
 			data-agent={agent}

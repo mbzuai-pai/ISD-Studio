@@ -103,6 +103,7 @@ export function SidebarContent({
 					<SidebarCommand
 						icon={SquarePen}
 						label="New session"
+						shortcut="Mod+N"
 						onClick={onNewSession}
 					/>
 				)}

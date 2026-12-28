@@ -55,6 +55,7 @@ import {
 	REVOKED_BEFORE,
 	RUNTIME_STOPPED,
 	SERVICE_STOPPED,
+	SESSION_CLOSED,
 	UNASKED,
 	UNRECORDED,
 	WITHDRAWN,
@@ -444,17 +445,20 @@ function becauseOf(turn: FollowedTurn, { requests, returned }: Followed) {
 	switch (howEnded(turn)) {
 		case "failed":
 			return turn.end?.error ?? undefined;
-		case "interrupted":
+		case "interrupted": {
 			// Said only where something shows it: the end itself does not tell what broke off.
-			return requests.some(
-				({ asked, over }) =>
-					asked.turn_id === turn.id && over?.reason === "service-restarted",
-			) ||
-				returned.some(
-					(one) => one.turn === turn.id && one.reason === "service-restarted",
-				)
-				? SERVICE_STOPPED
-				: (turn.end?.error ?? undefined);
+			const reasons = [
+				...requests
+					.filter(({ asked }) => asked.turn_id === turn.id)
+					.map(({ over }) => over?.reason),
+				...returned
+					.filter((one) => one.turn === turn.id)
+					.map(({ reason }) => reason),
+			];
+			if (reasons.includes("service-restarted")) return SERVICE_STOPPED;
+			if (reasons.includes("session-closed")) return SESSION_CLOSED;
+			return turn.end?.error ?? undefined;
+		}
 		default:
 			return undefined;
 	}
@@ -562,7 +566,7 @@ function closedAs({ over }: FollowedRequest) {
 		case "service-restarted":
 			return CUT_OFF;
 		case "session-closed":
-			return "Cancelled: the session was closed";
+			return `Cancelled: ${SESSION_CLOSED.toLowerCase()}`;
 		case "withdrawn":
 			return WITHDRAWN;
 		default:

@@ -197,10 +197,12 @@ const SHORT = 160;
 function Link({
 	to,
 	picture = false,
+	className = "prose-link",
 	children,
 }: {
 	to: string;
 	picture?: boolean;
+	className?: string;
 	children: readonly Inline[];
 }) {
 	const [copied, copy] = useCopy();
@@ -250,7 +252,7 @@ function Link({
 				}
 			>
 				<PopoverTrigger asChild>
-					<button type="button" data-slot="prose-link" className="prose-link">
+					<button type="button" data-slot="prose-link" className={className}>
 						{picture && "Picture: "}
 						<Words>{children}</Words>
 					</button>
@@ -290,6 +292,22 @@ function Link({
 		</Popover>
 	);
 }
+
+/** The same for words of Studio's own that lead to a page. */
+export const PageLink = ({
+	to,
+	children,
+}: {
+	to: string;
+	children: string;
+}) => (
+	<Link
+		to={to}
+		className="rounded-[3px] text-left underline decoration-outline decoration-1 underline-offset-3 hover:text-chalk aria-expanded:text-chalk"
+	>
+		{[{ kind: "text", text: children }]}
+	</Link>
+);
 
 /** What stands above code and a table: what it is, and what can be done with it. */
 function Bar({ name, children }: { name?: ReactNode; children?: ReactNode }) {

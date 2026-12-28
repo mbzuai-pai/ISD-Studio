@@ -33,6 +33,7 @@ export type ShellKeyId =
 	| "request"
 	| "list"
 	| "palette"
+	| "new"
 	| "settings";
 
 export type ShellKey = {
@@ -55,6 +56,7 @@ export const SHELL_KEYS: readonly ShellKey[] = [
 	{ id: "palette", keys: "Mod+K", scope: "studio" },
 	{ id: "palette", keys: "Mod+Shift+P", scope: "always" },
 	{ id: "palette", keys: "Mod+Shift+F", scope: "always" },
+	{ id: "new", keys: "Mod+N", scope: "studio" },
 	{ id: "settings", keys: "Mod+,", scope: "studio" },
 ];
 

@@ -17,6 +17,7 @@ import {
 	shownLayout,
 	sizeOf,
 } from "../src/workspace/layout";
+import { matchOf } from "../src/workspace/matching";
 import {
 	layoutKey,
 	readLayout,
@@ -732,6 +733,45 @@ test.describe("the stored layout", () => {
 	});
 });
 
+test.describe("what the palette finds", () => {
+	const all = [
+		"Why did job 14 fail? Agent 3",
+		"Fold rna-7 at 25 °C and compare the two structures with the one in the paper Agent 2",
+		"New session new-session",
+		"RNA-001 rna-001",
+		"Show Inspector toggle-inspector",
+	];
+	const found = (typed: string) =>
+		all
+			.map((text) => [matchOf(text, typed), text.split(" ")[0]] as const)
+			.filter(([score]) => score > 0)
+			.sort(([a], [b]) => b - a)
+			.map(([, name]) => name);
+
+	test("begins with it, or has words that do, in any order", () => {
+		expect(found("new ses")).toEqual(["New"]);
+		expect(found("fail job")).toEqual(["Why"]);
+		expect(found("job 14")).toEqual(["Why"]);
+		expect(found("agent 2")).toEqual(["Fold"]);
+		expect(found("inspector")).toEqual(["Show"]);
+		// What begins with it comes first.
+		expect(found("rna")).toEqual(["RNA-001", "Fold"]);
+	});
+
+	test("with or without the signs in a name, and in the middle of a word last", () => {
+		expect(found("rna-7")).toEqual(["Fold"]);
+		expect(found("rna7")).toEqual(["Fold"]);
+		expect(found("001")).toEqual(["RNA-001"]);
+		expect(found("spect")).toEqual(["Show"]);
+	});
+
+	test("never by letters that only stand in a row somewhere", () => {
+		expect(found("ftp")).toEqual([]);
+		expect(found("?")).toEqual([]);
+		expect(found("  ")).toHaveLength(all.length);
+	});
+});
+
 test.describe("the keys of the shell, registered once with their scope", () => {
 	test("are exactly the keys of section 11 that the shell owns", () => {
 		expect(SHELL_KEYS.map((k) => [k.id, k.keys])).toEqual([
@@ -747,6 +787,7 @@ test.describe("the keys of the shell, registered once with their scope", () => {
 			["palette", "Mod+K"],
 			["palette", "Mod+Shift+P"],
 			["palette", "Mod+Shift+F"],
+			["new", "Mod+N"],
 			["settings", "Mod+,"],
 		]);
 		expect(TOGGLE_KEYS).toEqual({

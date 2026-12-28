@@ -2638,6 +2638,7 @@ test.describe("confirm dialog", () => {
 	test("confirming runs: it is announced, Close stays usable, a press outside does nothing, a failure puts focus on Close, and trying again ends on the line that records it", async ({
 		page,
 	}) => {
+		await page.clock.install();
 		await openGallery(page);
 		const dialogs = section(page, DARK, "Confirm dialog");
 		const opener = dialogs.getByRole("button", { name: "Stop a job…" });
@@ -2646,6 +2647,8 @@ test.describe("confirm dialog", () => {
 		const dialog = page.getByRole("alertdialog", { name: "Stop job 14?" });
 		await page.keyboard.press("Tab");
 		await expect.poll(() => focused(page)).toMatchObject({ text: "Stop job" });
+		// It works for as long as this looks at it, also on a slow machine.
+		await hold(page);
 		await page.keyboard.press("Enter");
 		// Working: the acting button takes the host's word and is busy, and a polite status says it once. The status is outside
 		// everything that is busy: assistive technology may hold back what changes inside a busy part until it stops, and by then
@@ -2676,6 +2679,7 @@ test.describe("confirm dialog", () => {
 		await page.mouse.click(4, 4);
 		await expect(dialog).toBeVisible();
 		expect(await focused(page)).toMatchObject({ text: "Stopping…" });
+		await page.clock.resume();
 
 		// Failed: the alert reads the message, and focus goes to "Close", the safe button.
 		await expect(dialog.getByRole("alert")).toHaveText(
