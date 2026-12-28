@@ -38,7 +38,7 @@ const paintedOf = (page: Page) =>
 			...at.querySelectorAll<SVGCircleElement>("circle[data-position]"),
 		];
 		const letters = [
-			...at.querySelectorAll<SVGTextElement>("g[font-size] text"),
+			...at.querySelectorAll<SVGTextElement>("[data-slot=letters] text"),
 		];
 		const middleOf = (one: Element) => {
 			const { left, top, width, height } = one.getBoundingClientRect();
@@ -217,7 +217,7 @@ for (const name of ["pseudoknot", "kissing"] as const)
 						0.01,
 				) + 1;
 			const paths = at.querySelectorAll<SVGPathElement>(
-				"[data-slot=crossing-pairs] path:not([data-line])",
+				"[data-slot=crossing-pairs] path",
 			);
 			return [...paths]
 				.flatMap((path) => (path.getAttribute("d") ?? "").split(/(?=M)/))
@@ -425,7 +425,7 @@ test.describe("the pointer", () => {
 		await expect(selection(page)).not.toContainText("45");
 		await page.getByRole("button", { name: "Fit" }).click();
 		await drags(40);
-		await drawing(page).dispatchEvent("pointercancel");
+		await drawing(page).dispatchEvent("pointercancel", { pointerId: 1 });
 		await page.mouse.move(at.x + 200, at.y + 90);
 		expect((await paintedOf(page))[44].at.x).toBeCloseTo(at.x + 40, 0);
 		await page.mouse.up();

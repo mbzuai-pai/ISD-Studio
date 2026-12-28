@@ -146,16 +146,50 @@ export function selectionText(
 		: `${nt} nt of ${name}: ${rangesText(ranges)}`;
 }
 
-/** "mean SHAPE 0.12": of several bases, of those of them that were measured. */
+/** "mean SHAPE 0.12, 2 not measured": of several bases, of those of them that were measured. */
 export function meanText(
 	ranges: readonly Range[],
 	track: Track | undefined,
 ): string {
 	if (!track || countOf(ranges) < 2) return "";
-	const values = positionsIn(ranges).flatMap((at) => valueAt(track, at) ?? []);
+	const all = positionsIn(ranges);
+	const values = all.flatMap((at) => valueAt(track, at) ?? []);
 	if (values.length === 0) return `${track.name} not measured`;
-	const sum = values.reduce((all, value) => all + value, 0);
-	return `mean ${track.name} ${valueText(sum / values.length)}`;
+	const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+	const missing = all.length - values.length;
+	return `mean ${track.name} ${valueText(mean)}${missing > 0 ? `, ${missing} not measured` : ""}`;
+}
+
+/** The selected bases as a table for a spreadsheet: a line for each, its fields apart by tabs. */
+export function tableOf(
+	{ sequence, elements }: Structured,
+	ranges: readonly Range[],
+	tracks: readonly Track[],
+): string {
+	// A name is one field on one line.
+	const field = (text: string) => text.replace(/\s+/g, " ");
+	return [
+		[
+			"Position",
+			"Base",
+			"Paired with",
+			"Part",
+			...tracks.map(({ name }) => name),
+		],
+		...positionsIn(ranges).map((at) => [
+			`${at}`,
+			sequence[at - 1],
+			`${elements.at(at).partner ?? ""}`,
+			partAt(elements, at).name,
+			// Twelve digits are more than any instrument has, and without the noise of a sum.
+			...tracks.map((track) => {
+				const value = valueAt(track, at);
+				return value === undefined ? "" : `${Number(value.toPrecision(12))}`;
+			}),
+		]),
+	]
+		.map((fields) => fields.map(field).join("\t"))
+		.join("\n");
 }
 
 /** "Stem 3", "20 and 22", "57 nt": for a button. */
@@ -173,13 +207,21 @@ export function changeText(
 	tracks?: readonly Track[],
 ): string {
 	const [at, end] = now.cursor;
-	if (isSame(now.ranges, was.ranges))
+	if (isSame(now.ranges, was.ranges)) {
+		// With a step to the next base nobody wants to hear all this at every end of a stem.
+		const part = partAt(of.elements, at);
+		const isNew =
+			at === end &&
+			Math.abs(at - was.cursor[0]) > 1 &&
+			part !== partAt(of.elements, was.cursor[0]);
 		return [
 			cursorText(of, now.cursor, tracks),
 			at === end && has(now.ranges, at) && "selected",
+			isNew && part.ranges.length > 0 && partText(part),
 		]
 			.filter(Boolean)
 			.join(" · ");
+	}
 	if (now.ranges.length === 0) return "Selection cleared";
 	const summary = selectionText(of, now.ranges);
 	if (at !== end || partOf(of.elements, now.ranges)) return summary;
@@ -275,8 +317,26 @@ const isCalled = (name: string, wanted: readonly string[]) => {
 		return at >= 0;
 	});
 };
-/** "10" and "C10" are a position; "10-20" and "Stem 3" are selected. Else the reason why it is none, in words. */
+/**
+ * "10" and "C10" are a position; "10-20" and "Stem 3" are selected, and so are several of them with commas between. Else the reason why
+ * it is none, in words.
+ */
 export function targetOf(
+	text: string,
+	of: Structured,
+): Target | { why: string } {
+	const items = text.split(/[,;+]|\band\b/i).filter((item) => item.trim());
+	if (items.length < 2) return oneTarget(items[0] ?? text, of);
+	const targets = items.map((item) => oneTarget(item, of));
+	const ranges: Range[] = [];
+	for (const [i, target] of targets.entries()) {
+		if ("why" in target) return { why: `${items[i].trim()}: ${target.why}` };
+		ranges.push(...(target.ranges ?? [target.cursor]));
+	}
+	const [first] = targets as Target[];
+	return { cursor: first.cursor, ranges: joined(ranges) };
+}
+function oneTarget(
 	text: string,
 	{ sequence, elements }: Structured,
 ): Target | { why: string } {

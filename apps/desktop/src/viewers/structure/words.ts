@@ -14,6 +14,8 @@ export type Word<Key> = {
 	from: Point;
 	/** The direction to look in first, in radians. */
 	towards: number;
+	/** It looks no further round than this to either side; all round where this is left out. */
+	spread?: number;
 	/** How far from there it begins to look, and gives up. */
 	near: number;
 	far: number;
@@ -21,14 +23,25 @@ export type Word<Key> = {
 	isOwn?: (position: number) => boolean;
 	/** Which of the areas is its own: it may not stand in another. */
 	area?: number;
+	/** Where else it can begin to look, in this order. */
+	also?: readonly Pick<Word<Key>, "from" | "towards" | "isClear">[];
+	/** Whether nothing else is between it and a word that is here. */
+	isClear?: (at: Point) => boolean;
+	/** Rather over the lines here, which are its own, than nowhere. */
+	over?: readonly Point[];
 };
 export type Placed<Key> = { key: Key; text: string; at: Point };
 
-const meets = (a: Box, b: Box) =>
+export const meets = (a: Box, b: Box) =>
 	a.x < b.x + b.width &&
 	b.x < a.x + a.width &&
 	a.y < b.y + b.height &&
 	b.y < a.y + a.height;
+
+const cornerOf = (
+	{ x, y }: Point,
+	{ width, height }: Pick<Box, "width" | "height">,
+) => ({ x: x - width / 2, y: y - height / 2 });
 
 /** A name is no further than this from the nearest base of its own, in pixels. */
 export const BESIDE = 24;
@@ -98,8 +111,10 @@ export function placed<Key>(
 	radius: number,
 	/** The outlines of the parts. */
 	areas: readonly (readonly (readonly Point[])[])[] = [],
-	/** Points of the lines that go across, near enough to each other that no word fits between two. */
-	lines: readonly Point[] = [],
+	/** Points of the lines that go across, near enough to each other that no word fits between two; or how to tell. */
+	lines: readonly Point[] | ((box: Box) => boolean) = [],
+	/** What other words take. */
+	standing: readonly Box[] = [],
 ): Placed<Key>[] {
 	const chain = new Cells(Math.max(4 * radius, 24));
 	bases.forEach(({ x, y }, index) => {
@@ -124,24 +139,34 @@ export function placed<Key>(
 		return isTooNear ? undefined : position;
 	};
 	const across = new Cells(24);
-	lines.forEach(({ x, y }, index) => {
+	const points = typeof lines === "function" ? [] : lines;
+	points.forEach(({ x, y }, index) => {
 		across.put(index, { x, y, width: 0, height: 0 });
 	});
-	const isOnLine = (box: Box) =>
-		lines.length > 0 &&
-		across.some(box, 2, (index) => {
-			const { x, y } = lines[index];
-			return (
-				x > box.x - 2 &&
-				x < box.x + box.width + 2 &&
-				y > box.y - 2 &&
-				y < box.y + box.height + 2
-			);
-		});
+	const isOnLine = (box: Box) => {
+		if (typeof lines === "function") return lines(box);
+		return (
+			points.length > 0 &&
+			across.some(box, 2, (index) => {
+				const { x, y } = points[index];
+				return (
+					x > box.x - 2 &&
+					x < box.x + box.width + 2 &&
+					y > box.y - 2 &&
+					y < box.y + box.height + 2
+				);
+			})
+		);
+	};
 	const taken: Box[] = [];
 	const places = new Cells(48);
 	const isTaken = (box: Box) =>
 		places.some(box, 0, (index) => meets(taken[index], box));
+	const takes = (box: Box) => {
+		places.put(taken.length, box);
+		taken.push(box);
+	};
+	for (const box of standing) takes(box);
 	const regions = new Cells(96);
 	areas.forEach((outlines, index) => {
 		for (const points of outlines) {
@@ -169,9 +194,31 @@ export function placed<Key>(
 	const step = radius > 2.5 ? 4 : 8;
 	const out: Placed<Key>[] = [];
 	const placeOf = (word: Word<Key>): Placed<Key> | undefined => {
+		const { also = [], over = [], key, text, width, height } = word;
+		for (const one of [word, ...also.map((other) => ({ ...word, ...other }))]) {
+			const found = placeFrom(one);
+			if (found) return found;
+		}
+		for (const at of over) {
+			const box = { ...cornerOf(at, word), width, height };
+			if (
+				isFull(box) ||
+				isTaken(box) ||
+				nearest(box, radius + 1, radius + 1) === undefined
+			)
+				continue;
+			takes(box);
+			return { key, text, at };
+		}
+		return undefined;
+	};
+	const placeFrom = (word: Word<Key>): Placed<Key> | undefined => {
 		const { width, height, from, near: first, far, isOwn } = word;
+		const turns = TURNS.filter(
+			(turn) => Math.abs(turn) <= (word.spread ?? Math.PI) + 1e-9,
+		);
 		for (let away = first; away <= far; away += step)
-			for (const turn of TURNS) {
+			for (const turn of turns) {
 				const x = Math.cos(word.towards + turn);
 				const y = Math.sin(word.towards + turn);
 				// Its edge is this far away, and not its middle.
@@ -179,12 +226,7 @@ export function placed<Key>(
 					x: from.x + x * (away + (Math.abs(x) * width) / 2),
 					y: from.y + y * (away + (Math.abs(y) * height) / 2),
 				};
-				const box = {
-					x: at.x - width / 2,
-					y: at.y - height / 2,
-					width,
-					height,
-				};
+				const box = { ...cornerOf(at, word), width, height };
 				if (isFull(box) || isTaken(box) || isOnLine(box)) continue;
 				const base = nearest(
 					box,
@@ -193,8 +235,8 @@ export function placed<Key>(
 				);
 				if (base === undefined || (isOwn && !(base && isOwn(base)))) continue;
 				if (isInAnother(at, width, word.area)) continue;
-				places.put(taken.length, box);
-				taken.push(box);
+				if (word.isClear?.(at) === false) continue;
+				takes(box);
 				return { key: word.key, text: word.text, at };
 			}
 		return undefined;

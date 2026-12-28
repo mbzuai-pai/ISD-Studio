@@ -18,34 +18,36 @@ const KEYS: readonly (readonly [string, string])[] = [
 	[`N, ${k("Shift+N")}`, "The next stem or loop, the one before"],
 	["Page Up, Page Down", "Ten bases back or on"],
 	["Home, End", "The first and the last base"],
-	["G", "Go to a position, a range or a name"],
+	["G", "Go to a position, a range, a name, or several with commas"],
+	["T", "Go to what is selected"],
 	["Enter", "Select this base alone"],
 	["Space", "Add this base, or take it out"],
-	[
-		"Shift with the above",
-		"Select from here to there, beside what S has selected",
-	],
+	["Shift with the above", "Select from here to there"],
+	["Space, then Shift", "The same, beside what is selected"],
 	[`S, ${k("Shift+S")}`, "Select the stem or loop, or add it"],
 	["P", "Add the bases that the selected ones are paired with"],
 	[k("Mod+A"), "Select everything"],
 	["Esc", "Clear the selection"],
+	[k("Mod+Z"), "Back to the selection before this one"],
+	[k("Mod+Shift+Z"), "On again to the one after it"],
 	[k("Mod+C"), "Copy the selected sequence"],
 	["+  −  0", "Closer, further away, all of it"],
 	[`${ALT} with an arrow`, "Move the view that way"],
 ];
 const POINTER: readonly (readonly [string, string])[] = [
-	["Click", "Select a base; on a name, that stem or loop"],
+	["Click", "Select a base; on a name, on an arc or in a loop, all of it"],
 	["Double click", "Select the stem or loop"],
 	["Shift and click", "Select from the last base to this one"],
 	[`${MOD} and click`, "Add a base, or take it out"],
 	["Drag", "Move the drawing"],
+	["Drag along the line of an arc diagram", "Select from here to there"],
 	[`Pinch, or ${MOD} and the wheel`, "Closer, or further away"],
 ];
 const SIGNS: readonly (readonly [string, string])[] = [
 	["Dotted edge", "This base was not measured"],
-	["Dot between two bases", "A G–U pair"],
-	["Ring between two bases", "Another pair that is not a standard one"],
-	["Curved lines", "The pairs of a pseudoknot"],
+	["Dot on a pair", "A G–U pair"],
+	["Ring on a pair", "Another pair that is not a standard one"],
+	["Curved lines, dashed in an arc diagram", "The pairs of a pseudoknot"],
 ];
 
 const List = ({
@@ -104,11 +106,14 @@ export function Keys({
 					event.preventDefault();
 					onOpenChange(false);
 				}}
-				className="grid max-h-(--radix-popover-content-available-height) w-max max-w-(--radix-popover-content-available-width) gap-4 overflow-y-auto p-3"
+				// Beside each other in a wide window, which is often a low one.
+				className="flex max-h-(--radix-popover-content-available-height) w-max max-w-(--radix-popover-content-available-width) flex-col gap-x-8 gap-y-4 overflow-y-auto p-3 lg:flex-row"
 			>
 				<List title="Keys" rows={KEYS} />
-				<List title="With the pointer" rows={POINTER} />
-				<List title="In the drawing" rows={SIGNS} isKeys={false} />
+				<div className="grid content-start gap-4">
+					<List title="With the pointer" rows={POINTER} />
+					<List title="In the drawing" rows={SIGNS} isKeys={false} />
+				</div>
 			</PopoverContent>
 		</Popover>
 	);

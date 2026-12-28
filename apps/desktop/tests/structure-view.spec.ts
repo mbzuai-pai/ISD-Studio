@@ -193,6 +193,10 @@ test.describe("with the pointer", () => {
 	});
 });
 
+/** The keyboard goes somewhere else on the page. */
+const leaves = (page: Page) =>
+	page.evaluate(() => (document.activeElement as HTMLElement).blur());
+
 test.describe("with the keyboard", () => {
 	test.beforeEach(async ({ page }) => {
 		await opens(page);
@@ -202,10 +206,14 @@ test.describe("with the keyboard", () => {
 	test("the keys are told while it is in use, and ? shows every one", async ({
 		page,
 	}) => {
+		// At a button of the view one still sees where one is, and beyond it no more.
 		await page.keyboard.press("Shift+Tab");
+		await expect(drawing(page)).not.toBeFocused();
+		await expect(cursor(page)).toBeVisible();
+		await leaves(page);
 		await expect(cursor(page)).toHaveCount(0);
 		await expect(selection(page)).toContainText("Click a base");
-		await page.keyboard.press("Tab");
+		await drawing(page).focus();
 		await expect(cursor(page)).toBeVisible();
 		await expect(readout(page)).toContainText("A1 · paired with U72");
 		await page.keyboard.press("ArrowRight");
@@ -246,7 +254,10 @@ test.describe("with the keyboard", () => {
 		// Whoever sees that clears it, perhaps.
 		await page.keyboard.press("Escape");
 		await expect(selection(page)).toHaveText("Cleared");
-		// What comes back is what took longer to select, and the button says what that is.
+		// First what went last, then the one before it, and the button says what that is.
+		await expect(restore(page)).toHaveText("Restore 18–20");
+		await restore(page).click();
+		await expect(selection(page)).toHaveText("3 nt of RNA-001 (18–20)");
 		await expect(restore(page)).toHaveText("Restore 15 nt");
 		await restore(page).hover();
 		await expect(page.getByRole("tooltip")).toHaveText(
@@ -254,25 +265,27 @@ test.describe("with the keyboard", () => {
 		);
 		await restore(page).click();
 		await expect(selection(page)).toHaveText(built);
-		await expect(restore(page)).toHaveCount(0);
+		// And round again: what was put aside for it is behind the others.
+		await expect(restore(page)).toHaveText("Restore 18–20");
 		// One base more or less is no loss, and neither is another stem than the one before.
 		await page.keyboard.press("Space");
 		await expect(selection(page)).toHaveText(
 			"16 nt of RNA-001: 1–7, 16, 18 and 66–72",
 		);
-		await expect(restore(page)).toHaveCount(0);
+		await expect(restore(page)).toHaveText("Restore 18–20");
+		// All of it is one key, and what was there took more.
 		await page.keyboard.press(`${MOD}+a`);
-		await expect(restore(page)).toHaveCount(0);
+		await expect(restore(page)).toHaveText("Restore 16 nt");
 		await page.keyboard.press("s");
 		await expect(selection(page)).toContainText("Hairpin loop 1 of RNA-001");
-		await expect(restore(page)).toHaveCount(0);
+		await expect(restore(page)).toHaveText("Restore 16 nt");
 		// Pressed with a key, a second press of it does nothing in the drawing.
 		await button(page, "Clear").focus();
 		await page.keyboard.press("Space");
 		await expect(drawing(page)).toBeFocused();
 		await page.keyboard.press("Space");
 		await expect(selection(page)).toHaveText("Cleared");
-		// It is there until another one of as many runs has been put together.
+		await expect(restore(page)).toHaveText("Restore 16 nt");
 		await page.keyboard.press("Home");
 		const adds = async (runs: number) => {
 			for (let i = 0; i < runs; i++) {
@@ -290,7 +303,7 @@ test.describe("with the keyboard", () => {
 		await expect(restore(page)).toHaveText("Restore 3 nt");
 		await adds(1);
 		await expect(selection(page)).toHaveText("3 nt of RNA-001: 8, 10 and 12");
-		await expect(restore(page)).toHaveCount(0);
+		await expect(restore(page)).toHaveText("Restore 3 nt");
 	});
 
 	test("comes back to the cursor, also where the drawing was moved away from it", async ({
@@ -298,16 +311,95 @@ test.describe("with the keyboard", () => {
 	}) => {
 		for (let i = 0; i < 6; i++) await page.keyboard.press("+");
 		for (let i = 0; i < 12; i++) await page.keyboard.press("Alt+ArrowUp");
-		await page.keyboard.press("Shift+Tab");
 		const pane = await drawing(page).boundingBox();
 		if (!pane) throw new Error("no pane");
-		expect((await placeOf(page, 1)).y).toBeGreaterThan(pane.y + pane.height);
+		// From a button of the view the drawing is found as it was left: it can have been moved with that button.
+		await page.keyboard.press("Shift+Tab");
 		await page.keyboard.press("Tab");
+		await expect(drawing(page)).toBeFocused();
+		expect((await placeOf(page, 1)).y).toBeGreaterThan(pane.y + pane.height);
+		await leaves(page);
+		await drawing(page).focus();
 		await expect(cursor(page)).toBeVisible();
 		// Clear of the buttons in the corner too.
 		await expect
 			.poll(async () => (await placeOf(page, 1)).y)
 			.toBeLessThan(pane.y + pane.height - 40);
+	});
+
+	test("the buttons that move the view are out of the way of the keyboard, and there for the pointer", async ({
+		page,
+	}) => {
+		const buttons = button(page, "Move the view left").locator("..");
+		const isSeen = () =>
+			buttons.evaluate((at) => Number(getComputedStyle(at).opacity));
+		const { x, y } = await placeOf(page, 20);
+		await page.mouse.move(x, y);
+		for (let i = 0; i < 4; i++) await page.keyboard.press("+");
+		// The pointer lies where it was, over the drawing.
+		await expect.poll(isSeen).toBe(0);
+		await page.mouse.move(x + 3, y);
+		await expect.poll(isSeen).toBe(1);
+		await page.keyboard.press("ArrowRight");
+		await expect.poll(isSeen).toBe(0);
+		// The keyboard can come to them too.
+		await button(page, "Move the view left").focus();
+		await expect.poll(isSeen).toBe(1);
+	});
+
+	test("zooming keeps the cursor where it is, also on the first base", async ({
+		page,
+	}) => {
+		for (const form of ["Drawing", "Arc diagram"]) {
+			if (form !== "Drawing") {
+				await page.keyboard.press("0");
+				await button(page, "Drawn as: Drawing").click();
+				await page.getByRole("menuitemradio", { name: form }).click();
+				await drawing(page).focus();
+			}
+			await page.keyboard.press("Home");
+			const there = await placeOf(page, 1);
+			for (let i = 0; i < 5; i++) await page.keyboard.press("+");
+			const { x, y } = await placeOf(page, 1);
+			expect(Math.abs(x - there.x), form).toBeLessThan(1);
+			// The line of the arc diagram goes down while the arcs get higher.
+			const down = y - there.y;
+			if (form === "Drawing") expect(Math.abs(down)).toBeLessThan(1);
+			else expect(down).toBeGreaterThan(-1);
+		}
+	});
+
+	test("at a high zoom the bases that come next are in sight", async ({
+		page,
+	}) => {
+		for (let i = 0; i < 12; i++) await page.keyboard.press("+");
+		const pane = await drawing(page).boundingBox();
+		if (!pane) throw new Error("no pane");
+		const isIn = async (position: number) => {
+			const { x, y } = await placeOf(page, position);
+			return (
+				x > pane.x &&
+				x < pane.x + pane.width &&
+				y > pane.y &&
+				y < pane.y + pane.height
+			);
+		};
+		for (let at = 2; at < 24; at++) {
+			await page.keyboard.press("ArrowRight");
+			await expect(readout(page)).toContainText(`${at} · `);
+			expect(await isIn(at + 1), `the base after ${at}`).toBe(true);
+		}
+	});
+
+	test("a selected base under the cursor does not look like the cursor alone", async ({
+		page,
+	}) => {
+		const wide = async () => (await cursor(page).boundingBox())?.width ?? 0;
+		await page.keyboard.press("ArrowRight");
+		const alone = await wide();
+		await page.keyboard.press("Space");
+		await expect(page.locator("[data-slot=drawing-selection]")).toHaveCount(1);
+		expect(await wide()).toBeGreaterThan(alone + 6);
 	});
 
 	test("a key that is held adds a base once, and the keys that act on the whole show no cursor", async ({
@@ -568,7 +660,8 @@ test.describe("with the keyboard", () => {
 		await page.keyboard.press("ArrowRight");
 		await page.keyboard.press("Enter");
 		await expect(said).toHaveText(
-			"1 nt of RNA-001 (10). Restore selects 1–9 and 66–72 again",
+			// Both keys at once where the first is not told yet.
+			/^(G10\. )?1 nt of RNA-001 \(10\)\. Restore selects 1–9 and 66–72 again$/,
 		);
 		// That is told once, and not with every step after it.
 		await page.keyboard.press("Shift+ArrowRight");
@@ -576,7 +669,9 @@ test.describe("with the keyboard", () => {
 			/^C11 added\. 2 nt of RNA-001 \(10–11\)\. mean SHAPE [\d.]+$/,
 		);
 		await page.keyboard.press("+");
-		await expect(said).toHaveText("125 % of its size in full view");
+		await expect(said).toHaveText(
+			"125 % of its size in full view, with letters",
+		);
 		await page.keyboard.press("0");
 		await expect(said).toHaveText("All of it is in view");
 	});
@@ -766,7 +861,7 @@ test("Go to in a long RNA leads to letters that can be read, and zooming stays t
 	expect(at.x).toBeCloseTo(middle.x, 0);
 	expect(at.y).toBeCloseTo(middle.y, 0);
 	await expect(
-		drawing(page).locator("g[font-size] text").first(),
+		drawing(page).locator("[data-slot=letters] text").first(),
 	).toBeVisible();
 	for (let i = 0; i < 3; i++) await button(page, "Zoom in").click();
 	expect((await placeOf(page, 700)).x).toBeCloseTo(at.x, 0);
@@ -867,10 +962,12 @@ test("what comes back is what is lost: not a run made shorter, not everything", 
 	await base(page, 50).click();
 	await expect(restore(page)).toHaveText("Restore 10–30");
 	await restore(page).click();
+	await expect(restore(page)).toHaveCount(0);
+	// All of it takes the place of what was there, and clearing it does not lose that.
 	await page.keyboard.press(`${MOD}+a`);
-	await expect(restore(page)).toHaveCount(0);
-	await base(page, 50).click();
-	await expect(restore(page)).toHaveCount(0);
+	await expect(restore(page)).toHaveText("Restore 10–30");
+	await page.keyboard.press("Escape");
+	await expect(restore(page)).toHaveText("Restore 10–30");
 });
 
 test("Labels shows and hides the names", async ({ page }) => {
@@ -892,7 +989,7 @@ test("a pseudoknot is drawn across, and is selected as a stem is", async ({
 	);
 	// On one of its lines, half way between the two strands.
 	const line = await page
-		.locator("[data-slot=crossing-pairs] [data-line]")
+		.locator("[data-slot=crossing-pairs] path")
 		.evaluate((at) => {
 			const path = at as SVGPathElement;
 			const middle = path

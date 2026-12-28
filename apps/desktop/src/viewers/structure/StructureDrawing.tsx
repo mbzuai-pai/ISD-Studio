@@ -1,4 +1,4 @@
-// The planar drawing of a secondary structure (docs/design/workspace-interaction.md, section 13; design system, section 5.3). A
+// The drawing of a secondary structure, planar or as arcs over a line (docs/design/workspace-interaction.md, section 13; design system, section 5.3). A
 // click takes the nearest base and a double click the stem or loop that is outlined under the pointer; dragging moves the
 // drawing, and `Mod` with the wheel, a pinch and the buttons make it larger and smaller. The keys are those of every view of a record.
 import {
@@ -6,6 +6,7 @@ import {
 	ArrowLeft,
 	ArrowRight,
 	ArrowUp,
+	ChevronDown,
 	Minus,
 	Plus,
 } from "lucide-react";
@@ -23,19 +24,31 @@ import {
 	useState,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu } from "@/design-system/components";
 import { detectPlatform } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
-import { betweenBases, type Curve, type Drawn } from "./crossing";
+import { arcsOf, bendFor } from "./arcs";
+import {
+	awayFrom,
+	betweenBases,
+	type Curve,
+	type Drawn,
+	drawnOf,
+	pointOn,
+} from "./crossing";
 import type { Pair, StructureElement } from "./elements";
-import type { Point } from "./layout";
-import { fittedWith, type Name, sizeOf, wordsAt } from "./names";
+import { layoutOf, type Point } from "./layout";
+import { fittedWith, type Name, wordsAt, wordsIn } from "./names";
 import { Cursor, Selected } from "./Outlines";
 import { type Painted, type Track, usePaint } from "./paint";
 import { everything, pressed } from "./pickKeys";
 import { factsOf, pairKind, partAt, type Structured } from "./say";
 import {
+	has,
+	isSame,
 	type Picked,
 	picked as pickedAlone,
+	positionsIn,
 	stretchedTo,
 	taken,
 	toggled,
@@ -44,11 +57,14 @@ import { Tool } from "./Tool";
 import {
 	goneTo,
 	hasLetters,
+	heightOfLine,
 	heldBy,
 	isWithin,
 	LETTER,
+	letterAt,
 	moved,
 	RADIUS,
+	radiusAt,
 	type Size,
 	showing,
 	toLayout,
@@ -64,37 +80,94 @@ const DRAWN = 20;
 const CLICK = 4;
 /** A click takes the nearest base this near, in pixels. */
 const REACH = 12;
+/** And a line that is this near, where there is no base. */
+const LINE = 5;
+/** So often a run goes on while the pointer is held at the edge of the pane, in ms. */
+const HELD = 100;
 
-const curvesPath = (curves: readonly Curve[]) =>
+/** The positions that the person is looking at: what is selected there, or where the cursor is, or what is in the middle. */
+/** Dragged by fewer pixels up or down than this, an arc diagram goes to the side only. */
+const LEVEL = 8;
+/** Where the person has gone to. */
+type Own = View & {
+	/** Up or down too: else the line of an arc diagram stands where there is the most to see, at every size of the pane. */
+	isMoved?: boolean;
+};
+/** What is shown then: never the empty ground beside the drawing. */
+function seenAs(
+	own: Own,
+	layout: Parameters<typeof heldBy>[0] & { isLine?: boolean },
+	fit: View,
+	size: Size,
+): Own {
+	const held = { ...heldBy(layout, own), isMoved: own.isMoved };
+	if (!layout.isLine || own.isMoved) return held;
+	const line = heightOfLine(layout, fit, size, own.unit);
+	return { ...held, y: (size.height / 2 - line) / own.unit };
+}
+
+function lookedAt(
+	view: View,
+	size: Size,
+	bases: readonly Point[],
+	{ ranges, cursor }: Picked,
+): readonly number[] {
+	const isIn = (position: number) => {
+		const { x, y } = toPane(view, size, bases[position - 1]);
+		return x > 0 && x < size.width && y > 0 && y < size.height;
+	};
+	const selected = positionsIn(ranges).filter(isIn);
+	if (selected.length > 0) return selected;
+	const away = ({ x, y }: Point) => Math.hypot(x - view.x, y - view.y);
+	const middle =
+		cursor[0] > 1 && isIn(cursor[0])
+			? cursor[0]
+			: bases.reduce(
+					(best, base, i) => (away(base) < away(bases[best]) ? i : best),
+					0,
+				) + 1;
+	return positionsIn([
+		[Math.max(1, middle - 8), Math.min(bases.length, middle + 8)],
+	]);
+}
+
+const curvesAt = (curves: readonly Curve[], unit: number) =>
 	curves
 		.map((points) => {
-			const [a, b, c, d] = points.map(
-				({ x, y }) => `${x * DRAWN} ${y * DRAWN}`,
-			);
+			const [a, b, c, d] = points.map(({ x, y }) => `${x * unit} ${y * unit}`);
 			return `M${a}C${b} ${c} ${d}`;
 		})
 		.join("");
 
-/** The chain, the pairs and the bases, which stay as they are while the drawing is moved or marked. */
-const Bases = memo(function Bases({
+/** The chain and the pairs, which stay as they are while the drawing is moved or marked. */
+const Lines = memo(function Lines({
 	structured: { sequence, elements },
 	layout,
-	painted,
-	withLetters,
 }: {
 	structured: Structured;
 	layout: Drawn;
-	painted: readonly Painted[];
-	withLetters: boolean;
 }) {
 	const { bases } = layout;
 	const at = (position: number) => bases[position - 1];
 	const line = ([i, j]: Pair) =>
 		`M${at(i).x * DRAWN} ${at(i).y * DRAWN}L${at(j).x * DRAWN} ${at(j).y * DRAWN}`;
-	const marked = elements.nested.flatMap(([i, j]) => {
-		const kind = pairKind(sequence[i - 1], sequence[j - 1]);
-		return kind ? [{ i, j, kind }] : [];
-	});
+	/** The pairs that a straight line joins. */
+	const straight = elements.list.flatMap((element, index) =>
+		"pairs" in element && layout.lines[index].length === 0 ? element.pairs : [],
+	);
+	const marked = elements.list.flatMap((element, index) =>
+		"pairs" in element
+			? element.pairs.flatMap(([i, j], n) => {
+					const kind = pairKind(sequence[i - 1], sequence[j - 1]);
+					if (!kind) return [];
+					const curve = layout.lines[index][n];
+					const middle = curve
+						? pointOn(curve, 0.5)
+						: { x: (at(i).x + at(j).x) / 2, y: (at(i).y + at(j).y) / 2 };
+					return [{ i, middle, kind }];
+				})
+			: [],
+	);
 	return (
 		<>
 			<g
@@ -109,24 +182,25 @@ const Bases = memo(function Bases({
 				/>
 				<path
 					vectorEffect="non-scaling-stroke"
-					d={elements.nested.map(line).join("")}
+					d={straight.map(line).join("")}
 				/>
 				{elements.list.map((element, index) => {
 					if (layout.lines[index].length === 0) return null;
-					const d = curvesPath(layout.lines[index]);
+					const d = curvesAt(layout.lines[index], DRAWN);
 					return (
-						<g key={element.name} data-slot="crossing-pairs">
+						<g
+							key={element.name}
+							data-slot={
+								element.kind === "pseudoknot" ? "crossing-pairs" : "arcs"
+							}
+						>
 							<path
 								vectorEffect="non-scaling-stroke"
-								className="stroke-outline"
-								d={d}
-							/>
-							{/* What can be pointed at is wider than what is seen. */}
-							<path
-								data-line={index}
-								vectorEffect="non-scaling-stroke"
-								className="[stroke-width:10px]"
-								stroke="transparent"
+								className={
+									layout.isLine && element.kind === "pseudoknot"
+										? "stroke-chalk/70 [stroke-dasharray:5_3]"
+										: "stroke-outline"
+								}
 								d={d}
 							/>
 						</g>
@@ -134,19 +208,42 @@ const Bases = memo(function Bases({
 				})}
 			</g>
 			{/* As drawings of RNA have it: a dot for G and U, a ring for any other two that are no standard pair. */}
-			{marked.map(({ i, j, kind }) => (
+			{marked.map(({ i, middle, kind }) => (
 				<circle
 					key={i}
 					data-pair={kind}
-					cx={((at(i).x + at(j).x) / 2) * DRAWN}
-					cy={((at(i).y + at(j).y) / 2) * DRAWN}
+					cx={middle.x * DRAWN}
+					cy={middle.y * DRAWN}
 					r={(kind === "wobble" ? 0.11 : 0.14) * DRAWN}
-					className={
-						kind === "wobble" ? "fill-quiet" : "fill-(--ground) stroke-quiet"
-					}
+					className={cn(
+						"[transform-box:fill-box] [transform-origin:center] [transform:scale(var(--mark))]",
+						kind === "wobble" ? "fill-quiet" : "fill-(--ground) stroke-quiet",
+					)}
 				/>
 			))}
-			<g className="stroke-outline [stroke-width:var(--edge)]">
+		</>
+	);
+});
+
+/** The bases, which stay as they are for as long. */
+const Bases = memo(function Bases({
+	structured: { sequence },
+	layout,
+	painted,
+	withLetters,
+}: {
+	structured: Structured;
+	layout: Drawn;
+	painted: readonly Painted[];
+	withLetters: boolean;
+}) {
+	const { bases } = layout;
+	return (
+		<>
+			<g
+				className="stroke-outline [stroke-width:var(--edge)]"
+				style={layout.isLine ? { transform: "scaleY(var(--tall))" } : undefined}
+			>
 				{bases.map(({ x, y }, i) => (
 					<circle
 						// biome-ignore lint/suspicious/noArrayIndexKey: a base is its position
@@ -164,8 +261,9 @@ const Bases = memo(function Bases({
 			{withLetters && (
 				<g
 					aria-hidden
-					className="pointer-events-none font-mono"
-					fontSize={LETTER * DRAWN}
+					data-slot="letters"
+					// The middle of a capital, which `dominant-baseline` finds in one engine and not in another.
+					className="pointer-events-none font-mono [font-size:calc(var(--letter)*1px)] [transform:translateY(calc(var(--letter)*0.35px))]"
 					textAnchor="middle"
 				>
 					{bases.map(({ x, y }, i) => (
@@ -173,8 +271,7 @@ const Bases = memo(function Bases({
 							// biome-ignore lint/suspicious/noArrayIndexKey: a base is its position
 							key={i}
 							x={x * DRAWN}
-							// The middle of a capital, which `dominant-baseline` finds in one engine and not in another.
-							y={(y + LETTER * 0.35) * DRAWN}
+							y={y * DRAWN}
 							fill={painted[i]?.on}
 						>
 							{sequence[i]}
@@ -186,6 +283,7 @@ const Bases = memo(function Bases({
 	);
 });
 
+const MODIFIERS: readonly string[] = ["Alt", "Control", "Meta", "Shift"];
 const PAN = {
 	ArrowLeft: [1, 0],
 	ArrowRight: [-1, 0],
@@ -199,26 +297,48 @@ const MOVES = [
 	["ArrowDown", "Move the view down", ArrowDown],
 ] as const;
 
+/** Where the buttons for these moves are: no word is half under them. */
+const cornerOf = ({ width, height }: Size, isLine = false) => ({
+	x: width - 136,
+	y: isLine ? 0 : height - 40,
+	width: 136,
+	height: 40,
+});
+
+/** How a structure is drawn. */
+export type Form = "drawing" | "arcs";
+const FORMS: Record<Form, string> = {
+	drawing: "Drawing",
+	arcs: "Arc diagram",
+};
+
 export function StructureDrawing({
 	structured,
-	layout,
+	form,
+	onForm,
 	picked,
 	went,
 	onPick,
+	onDrag,
 	onHover,
 	onSay,
 	onTell,
 	onGoTo,
+	onReturn,
+	onFormChosen,
 	track,
 	withCursor,
 	description,
 }: {
 	structured: Structured;
-	layout: Drawn;
+	form: Form;
+	onForm: (form: Form) => void;
 	picked: Picked;
 	/** What the person asked to be taken to: it is brought near, and not only into sight. */
 	went?: Picked;
-	onPick: (now: Picked) => void;
+	onPick: (now: Picked, by: "key" | "pointer") => void;
+	/** What would be picked if the pointer were let go now; nothing where that has been given up. It comes back as `picked`. */
+	onDrag: (now?: Picked) => void;
 	/** The base and the stem or loop under the pointer. */
 	onHover: (position?: number, part?: StructureElement) => void;
 	/** Why a key or the wheel did nothing. */
@@ -227,6 +347,10 @@ export function StructureDrawing({
 	onTell: (what: string) => void;
 	/** `G` was pressed. */
 	onGoTo: () => void;
+	/** `T` was pressed: back to what is selected. */
+	onReturn: () => void;
+	/** Another drawing was chosen in the menu, which has closed: with a key, or with the pointer. */
+	onFormChosen: (byKey: boolean) => void;
 	track?: Track;
 	/** The keyboard is in use. */
 	withCursor: boolean;
@@ -235,7 +359,6 @@ export function StructureDrawing({
 }) {
 	const { sequence, elements, name } = structured;
 	const facts = useMemo(() => factsOf(structured), [structured]);
-	const { bases, parts } = layout;
 	const stage = useRef<HTMLDivElement>(null);
 	const graphic = useRef<SVGSVGElement>(null);
 	const [size, setSize] = useState<Size>();
@@ -249,6 +372,15 @@ export function StructureDrawing({
 		watches.observe(at);
 		return () => watches.disconnect();
 	}, []);
+	const bend = form === "arcs" && size ? bendFor(elements, size) : 0;
+	const layout = useMemo(
+		() =>
+			form === "arcs"
+				? arcsOf(elements, bend)
+				: drawnOf(elements, layoutOf(elements)),
+		[elements, form, bend],
+	);
+	const { bases, parts } = layout;
 	const [withNames, setWithNames] = useState(true);
 	const fit = useMemo(
 		() =>
@@ -258,27 +390,61 @@ export function StructureDrawing({
 		[layout, size, withNames],
 	);
 	/** Left out while all of it is shown: it stays so in a pane that changes its size. */
-	const [own, setOwn] = useState<View>();
-	const view = own ?? fit;
+	const [own, setOwn] = useState<Own>();
+	// The other form shows what this one was moved to.
+	const [seen, setSeen] = useState(layout);
+	if (seen !== layout) {
+		setSeen(layout);
+		if (seen.isLine !== layout.isLine && own && fit && size) {
+			const kept = lookedAt(own, size, seen.bases, picked);
+			setOwn(
+				goneTo(
+					fit,
+					size,
+					kept.map((position) => bases[position - 1]),
+					layout.isLine,
+				),
+			);
+		}
+	}
+	const view = useMemo(
+		() => (own && fit && size ? seenAs(own, layout, fit, size) : fit),
+		[own, layout, fit, size],
+	);
 	const unit = view?.unit ?? 0;
 	const smallest = (fit?.unit ?? 1) / 2;
 	const placed = useMemo(
 		() => (unit > 0 ? wordsAt(layout, unit, withNames) : []),
 		[layout, unit, withNames],
 	);
-	/** While all of the drawing is shown no word is cut: one that a small pane has no room for is left out. */
-	const words = useMemo(() => {
-		if (own || !fit || !size) return placed;
-		return placed.filter(({ at, text, key }) => {
-			const { width, height } = sizeOf(key, text);
-			return (
-				Math.abs(at.x - fit.x * fit.unit) + width / 2 <= size.width / 2 &&
-				Math.abs(at.y - fit.y * fit.unit) + height / 2 <= size.height / 2
-			);
-		});
-	}, [placed, own, fit, size]);
+	/** The stems that are selected as a whole, while they are few. */
+	const wanted = useMemo(() => {
+		const all = elements.list.flatMap((element, index) =>
+			"pairs" in element &&
+			element.ranges.every(([from, to]) =>
+				picked.ranges.some(([a, b]) => a <= from && to <= b),
+			)
+				? [index]
+				: [],
+		);
+		return withNames && all.length <= 8 ? all : [];
+	}, [elements, picked.ranges, withNames]);
 	const painted = usePaint(stage, track, sequence.length);
-	const radius = RADIUS * unit;
+	const radius = radiusAt(unit, layout.isLine);
+	/** What depends on the size, for lines and bases that are drawn once. */
+	const drawnAt = {
+		// Bases of a few pixels would be all edge.
+		"--edge": Math.min(1, unit / 10),
+		"--tall": radius / (RADIUS * unit),
+		"--letter": (layout.isLine ? letterAt(unit) : LETTER) * DRAWN,
+		// On an arc there is nothing beside it that says what kind of pair it is.
+		"--mark": layout.isLine
+			? Math.max(1, Math.min(2.2, unit * 0.3) / (0.11 * unit))
+			: 1,
+		"--chain": Math.min(1.5, Math.max(0.5, unit / 6)),
+		// In a tiny drawing an empty base is hardly there, and the chain would seem to be broken.
+		"--line-of-chain": unit < 6 ? "var(--outline)" : "var(--line-2)",
+	} as CSSProperties;
 
 	const origin = view &&
 		size && {
@@ -294,29 +460,57 @@ export function StructureDrawing({
 			origin.x + (layout.box.x + layout.box.width) * unit > size.width ||
 			origin.y + (layout.box.y + layout.box.height) * unit > size.height);
 
-	const change = (to: (view: View, size: Size) => View) =>
+	const words = useMemo(
+		() =>
+			view && size
+				? wordsIn(
+						layout,
+						placed,
+						view,
+						size,
+						wanted,
+						isPartly ? cornerOf(size, layout.isLine) : undefined,
+					)
+				: [],
+		[layout, placed, view, size, wanted, isPartly],
+	);
+
+	const change = (to: (view: Own, size: Size) => Own) =>
 		setOwn((now) => {
-			const from = now ?? fit;
-			return from && size ? heldBy(layout, to(from, size)) : now;
+			if (!fit || !size) return now;
+			const from = now ? seenAs(now, layout, fit, size) : fit;
+			return seenAs(to(from, size), layout, fit, size);
 		});
 	const pan = (right: number, down: number) =>
-		change((view) => moved(view, right, down));
+		change((view) => {
+			// Two fingers that go along the line are never quite level.
+			const isLevel =
+				layout.isLine && !view.isMoved && Math.abs(down) < Math.abs(right) / 2;
+			return {
+				...moved(view, right, isLevel ? 0 : down),
+				isMoved: view.isMoved || (down !== 0 && !isLevel),
+			};
+		});
 	const zoom = (factor: number, at?: Point) =>
 		change((view, size) => {
+			// The line stays in the pane: with the arcs in the middle it would soon be out of sight, and all bases with it.
+			const line = layout.isLine ? toPane(view, size, bases[0]).y : -1;
+			const onLine = line > 0 && line < size.height ? { y: line } : undefined;
 			// The middle of a large drawing is often empty: where the person is stays where it is, else what is selected.
-			const isUsed = picked.ranges.length > 0 || picked.cursor[0] > 1;
+			const isUsed =
+				withCursor || picked.ranges.length > 0 || picked.cursor[0] > 1;
 			const kept = [picked.cursor, ...picked.ranges]
 				.map(([from]) => toPane(view, size, bases[from - 1]))
 				.find(
 					({ x, y }) => x > 0 && x < size.width && y > 0 && y < size.height,
 				);
-			return zoomed(
-				view,
-				size,
-				factor,
-				smallest,
-				at ?? (isUsed ? kept : undefined),
-			);
+			const next = zoomed(view, size, factor, smallest, {
+				x: size.width / 2,
+				y: size.height / 2,
+				...(at ?? (isUsed ? kept : undefined)),
+				...onLine,
+			});
+			return { ...next, isMoved: view.isMoved };
 		});
 
 	/** With a key or a button, which say what came of it. */
@@ -330,12 +524,30 @@ export function StructureDrawing({
 					: "It does not get any smaller",
 			);
 		zoom(factor);
-		onTell(`${Math.round((next / fit.unit) * 100)} % of its size in full view`);
+		onTell(
+			`${Math.round((next / fit.unit) * 100)} % of its size in full view, ${hasLetters(next, layout.isLine) ? "with" : "without"} letters`,
+		);
 	};
 	const fits = () => {
 		setOwn(undefined);
 		onTell("All of it is in view");
 	};
+
+	/** The arcs of the pairs whose bases are both selected. */
+	const selectedArcs = useMemo(
+		() =>
+			(["stem", "pseudoknot"] as const).flatMap((kind) => {
+				const curves = elements.list.flatMap((element, index) =>
+					layout.isLine && "pairs" in element && element.kind === kind
+						? layout.lines[index].filter((_, i) =>
+								element.pairs[i].every((one) => has(picked.ranges, one)),
+							)
+						: [],
+				);
+				return curves.length > 0 ? [{ kind, curves }] : [];
+			}),
+		[layout, elements, picked.ranges],
+	);
 
 	// ---- What is brought into sight ----
 	const shown = useRef(picked);
@@ -354,25 +566,41 @@ export function StructureDrawing({
 		const points = (isSelected ? picked.ranges : [picked.cursor]).flatMap(
 			([from, to]) => bases.slice(from - 1, to),
 		);
-		const next = (picked === went ? goneTo : showing)(view, size, points);
+		const next =
+			picked === went
+				? goneTo(
+						view,
+						size,
+						points,
+						layout.isLine,
+						Math.max(
+							0,
+							...selectedArcs.flatMap(({ curves }) =>
+								curves.map((curve) => -pointOn(curve, 0.5).y),
+							),
+						),
+					)
+				: showing(view, size, points, layout.isLine);
 		if (next.x !== view.x || next.y !== view.y || next.unit !== view.unit)
-			setOwn(next);
-	}, [picked, went, own, view, size, bases]);
+			setOwn({ ...next, isMoved: picked !== went && own?.isMoved });
+	}, [picked, went, own, view, size, bases, layout, selectedArcs]);
 	/** The keyboard has come here, and the cursor can be where the pointer has moved the drawing away from. */
 	const hadCursor = useRef(withCursor);
 	useLayoutEffect(() => {
 		const comes = withCursor && !hadCursor.current;
 		hadCursor.current = withCursor;
-		// It is shown while the person says where to go, too, and nothing moves before they have.
+		// It is shown at the buttons of the view and while the person says where to go, too: whoever comes from there has moved the
+		// drawing on purpose, or not at all.
 		const isHere = document.activeElement === graphic.current;
-		if (!comes || !isHere || !own || !size) return;
+		if (!comes || !isHere || !own || !view || !size) return;
 		const [from, to] = picked.cursor;
-		const next = showing(own, size, bases.slice(from - 1, to));
-		if (next.x !== own.x || next.y !== own.y) setOwn(next);
-	}, [withCursor, own, size, bases, picked.cursor]);
+		const next = showing(view, size, bases.slice(from - 1, to), layout.isLine);
+		if (next.x !== view.x || next.y !== view.y)
+			setOwn({ ...next, isMoved: own.isMoved });
+	}, [withCursor, own, view, size, bases, layout, picked.cursor]);
 	const picks = (by: "key" | "pointer") => (now: Picked) => {
 		picker.current = by;
-		onPick(now);
+		onPick(now, by);
 	};
 	const press = picks("key");
 	const click = picks("pointer");
@@ -380,10 +608,10 @@ export function StructureDrawing({
 	// ---- The pointer ----
 	const [hovered, setHovered] = useState<number>();
 	const [baseUnder, setBaseUnder] = useState<number>();
-	/** The line of this pair, where it is one that goes across. */
+	/** The line of this pair, where it has one of its own. */
 	const lineAt = (position = 0) =>
 		elements.list.flatMap((element, index) =>
-			element.kind === "pseudoknot"
+			"pairs" in element
 				? layout.lines[index].filter((_, i) =>
 						element.pairs[i].includes(position),
 					)
@@ -444,15 +672,39 @@ export function StructureDrawing({
 		around.sort((a, b) => areas[a] - areas[b]);
 		return around[0] ?? (base && elements.list.indexOf(partAt(elements, base)));
 	};
-	/** The part whose name, or the line of whose pairs, is under the pointer. */
-	const partUnder = (at: Element | null, what: "part" | "line") => {
-		const key = at?.closest(`[data-${what}]`)?.getAttribute(`data-${what}`);
+	/** The part whose name is under the pointer. */
+	const namedAt = (at: Element | null) => {
+		const key = at?.closest("[data-part]")?.getAttribute("data-part");
 		return key ? Number(key) : undefined;
 	};
+	/** The part of whose pairs this is the nearest line. */
+	const lineNear = (point: Point) => {
+		if (!view || !size) return undefined;
+		const at = toLayout(view, size, point);
+		let nearest = LINE / unit;
+		let part: number | undefined;
+		layout.lines.forEach((curves, index) => {
+			for (const curve of curves) {
+				const away = awayFrom(curve, at, nearest);
+				if (away > nearest) continue;
+				nearest = away;
+				part = index;
+			}
+		});
+		return part;
+	};
+	/** The graphic takes the pointer while it is down, so what is under it has to be asked for. */
+	const underAt = ({
+		clientX,
+		clientY,
+	}: {
+		clientX: number;
+		clientY: number;
+	}) => document.elementFromPoint(clientX, clientY);
 	/** What a double click would take, and a click on its name or on its line. */
 	const partOf = (at: Element | null, point: Point) =>
-		partUnder(at, "part") ??
-		(baseNear(point) ? undefined : partUnder(at, "line")) ??
+		namedAt(at) ??
+		(baseNear(point) ? undefined : lineNear(point)) ??
 		partNear(point);
 	const isMod = (event: { metaKey: boolean; ctrlKey: boolean }) =>
 		detectPlatform() === "mac" ? event.metaKey : event.ctrlKey;
@@ -473,20 +725,45 @@ export function StructureDrawing({
 			),
 		);
 	};
-	const drag = useRef<{ x: number; y: number; view: View; isMoved: boolean }>(
-		undefined,
-	);
+	const drag = useRef<{
+		pointer: number;
+		x: number;
+		y: number;
+		view: Own;
+		isMoved: boolean;
+		/** It began on a base of a straight line: it selects from there, and does not move the drawing. */
+		run?: Picked;
+		/** As far as the pointer has come. */
+		now?: Picked;
+	}>(undefined);
 	const [isDragged, setDragged] = useState(false);
+	/** What a run that is dragged from this base begins with. */
+	const runFrom = (
+		base: number,
+		event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean },
+	): Picked => {
+		if (event.shiftKey) return picked;
+		if (!isMod(event)) return pickedAlone([base, base]);
+		const { ranges } = picked;
+		return { ranges, cursor: [base, base], anchor: base, beside: ranges };
+	};
 	const onPointerDown = (event: PointerEvent<SVGSVGElement>) => {
-		if (event.button !== 0 || !view) return;
+		// A second finger does nothing while the first one is down.
+		if (event.button !== 0 || !view || drag.current) return;
 		event.currentTarget.setPointerCapture(event.pointerId);
+		const base = layout.isLine ? baseNear(pointOf(event)) : undefined;
+		const isNamed = namedAt(event.target as Element) !== undefined;
 		drag.current = {
+			pointer: event.pointerId,
 			x: event.clientX,
 			y: event.clientY,
 			view,
 			isMoved: false,
+			run: base && !isNamed ? runFrom(base, event) : undefined,
 		};
 	};
+	/** Where the pointer lies over the drawing. */
+	const rests = useRef<{ clientX: number; clientY: number }>(undefined);
 	const hovers = (base: number | undefined, part: number | undefined) => {
 		setHovered(part);
 		setBaseUnder(base);
@@ -494,30 +771,89 @@ export function StructureDrawing({
 	};
 	const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
 		const from = drag.current;
+		rests.current = { clientX: event.clientX, clientY: event.clientY };
 		if (!from) {
 			const point = pointOf(event);
 			return hovers(baseNear(point), partOf(event.target as Element, point));
 		}
+		if (event.pointerId !== from.pointer) return;
 		const right = event.clientX - from.x;
 		const down = event.clientY - from.y;
 		if (!from.isMoved && Math.hypot(right, down) < CLICK) return;
 		from.isMoved = true;
+		if (from.run) {
+			at.current = { clientX: event.clientX, clientY: event.clientY };
+			setSelecting(true);
+			return selectsTo();
+		}
 		setDragged(true);
 		hovers(undefined, undefined);
-		setOwn(heldBy(layout, moved(from.view, right, down)));
+		// The line stays where it is until the drawing is moved up or down on purpose.
+		const isLevel =
+			layout.isLine && !from.view.isMoved && Math.abs(down) < LEVEL;
+		setOwn({
+			...moved(from.view, right, isLevel ? 0 : down),
+			isMoved: from.view.isMoved || !isLevel,
+		});
+	};
+	/** The drawing has moved under a pointer that lies still. */
+	const hoversAgain = useEffectEvent(() => {
+		if (!rests.current || !isPointing || drag.current) return;
+		const point = pointOf(rests.current);
+		hovers(baseNear(point), partOf(underAt(rests.current), point));
+	});
+	// biome-ignore lint/correctness/useExhaustiveDependencies: whenever it is looked at from elsewhere.
+	useEffect(() => hoversAgain(), [view, layout]);
+	const at = useRef({ clientX: 0, clientY: 0 });
+	const [isSelecting, setSelecting] = useState(false);
+	/** The run goes to where the pointer is now. */
+	const selectsTo = useEffectEvent(() => {
+		const from = drag.current;
+		if (!from?.run || !view || !size) return;
+		const { x } = toLayout(view, size, pointOf(at.current));
+		const position = Math.min(Math.max(Math.round(x), 1), bases.length);
+		if (from.now?.cursor[0] === position) return;
+		hovers(position, undefined);
+		from.now = stretchedTo(from.run, position);
+		// As with a key the view follows, so that the run can go on where the pane ends.
+		picker.current = "key";
+		onDrag(from.now);
+	});
+	// And on and on while the pointer is held there.
+	useEffect(() => {
+		if (!isSelecting) return;
+		const timer = setInterval(() => selectsTo(), HELD);
+		return () => clearInterval(timer);
+	}, [isSelecting]);
+	/** The pointer was used after the keyboard: it can also lie still over the drawing. */
+	const [isPointing, setPointing] = useState(true);
+	const givesUp = () => {
+		setSelecting(false);
+		if (drag.current?.now) {
+			// What was selected before is there again, and the person stays where they are.
+			picker.current = "pointer";
+			onDrag();
+		}
+		drag.current = undefined;
+		setDragged(false);
 	};
 	const onPointerUp = (event: PointerEvent<SVGSVGElement>) => {
 		const from = drag.current;
+		if (event.pointerId !== from?.pointer) return;
 		drag.current = undefined;
 		setDragged(false);
-		if (!from || from.isMoved) return;
-		// The graphic has taken the pointer: what is under it has to be asked for.
-		const under = document.elementFromPoint(event.clientX, event.clientY);
+		setSelecting(false);
+		if (from.now) {
+			onDrag();
+			// It is what is shown already: nothing has to be brought into sight.
+			onPick(from.now, "pointer");
+		}
+		if (from.isMoved) return;
+		const under = underAt(event);
 		const position = baseNear(pointOf(event));
-		const named =
-			partUnder(under, "part") ??
-			(position ? undefined : partUnder(under, "line"));
-		if (named !== undefined) return takes(named, event);
+		// What is shaded under the pointer is what it takes.
+		const part = position ? namedAt(under) : partOf(under, pointOf(event));
+		if (part !== undefined) return takes(part, event);
 		if (!position) return;
 		if (isMod(event)) click(toggled(picked, [position, position]));
 		else if (event.shiftKey) click(stretchedTo(picked, position));
@@ -578,6 +914,15 @@ export function StructureDrawing({
 	const onKeyDown = (event: KeyboardEvent<SVGSVGElement>) => {
 		const { key, altKey, ctrlKey, metaKey, shiftKey } = event;
 		if (event.nativeEvent.isComposing) return;
+		// While the pointer selects, the keys have nothing to do but to end that.
+		if (drag.current?.now) {
+			event.preventDefault();
+			if (key === "Escape") {
+				event.stopPropagation();
+				givesUp();
+			}
+			return;
+		}
 		// Held down it would add a base and take it out again, and so on.
 		if (event.repeat && key === " ") return event.preventDefault();
 		if (altKey) {
@@ -598,6 +943,8 @@ export function StructureDrawing({
 			"0": fits,
 			g: onGoTo,
 			G: onGoTo,
+			t: onReturn,
+			T: onReturn,
 		}[key];
 		if (does) {
 			event.preventDefault();
@@ -610,6 +957,8 @@ export function StructureDrawing({
 		else press(result.now);
 	};
 
+	/** Something in the menu was chosen: it was not only closed. */
+	const isChosen = useRef(false);
 	const describedBy = useId();
 	const outline = hovered === undefined ? undefined : parts[hovered];
 	const across = lineAt(
@@ -618,10 +967,48 @@ export function StructureDrawing({
 	return (
 		<section
 			aria-label="2D drawing"
+			onKeyDownCapture={({ key }) => {
+				// One that is held for the wheel or a click is no use of the keyboard.
+				if (!MODIFIERS.includes(key)) setPointing(false);
+			}}
+			onPointerMoveCapture={() => setPointing(true)}
+			onWheelCapture={() => setPointing(true)}
 			className="group/pane relative flex min-h-0 min-w-0 flex-col overflow-clip rounded-2xl bg-ink [--ground:var(--ink)] forced-colors:[--chalk:CanvasText] forced-colors:[--ground:Canvas] forced-colors:[--line-2:CanvasText] forced-colors:[--outline:CanvasText] forced-colors:[--quiet:CanvasText] forced-colors:[--ring:Highlight]"
 		>
 			<div className="flex min-h-11 items-center gap-0.5 py-1 pr-2 pl-4">
-				<h3 className="mr-auto text-base font-semibold">2D</h3>
+				<h3 className="text-base font-semibold">2D</h3>
+				<div className="mr-auto pl-1">
+					<DropdownMenu
+						label="Drawn as"
+						onCloseAutoFocus={(event) => {
+							if (!isChosen.current) return;
+							isChosen.current = false;
+							event.preventDefault();
+							onFormChosen(!isPointing);
+						}}
+						entries={(Object.keys(FORMS) as Form[]).map((one) => ({
+							type: "radio",
+							id: one,
+							label: FORMS[one],
+							checked: one === form,
+							onSelect: () => {
+								isChosen.current = true;
+								onForm(one);
+								onTell(`Drawn as: ${FORMS[one]}`);
+							},
+						}))}
+					>
+						<Button
+							variant="ghost"
+							size="sm"
+							aria-label={`Drawn as: ${FORMS[form]}`}
+							className="text-quiet"
+						>
+							{FORMS[form]}
+							<ChevronDown aria-hidden />
+						</Button>
+					</DropdownMenu>
+				</div>
 				<Tool label="Zoom out" onClick={() => zoomsBy(0.8)}>
 					<Minus aria-hidden />
 				</Tool>
@@ -654,20 +1041,26 @@ export function StructureDrawing({
 					onPointerDown={onPointerDown}
 					onPointerMove={onPointerMove}
 					onPointerUp={onPointerUp}
-					onPointerCancel={() => {
-						drag.current = undefined;
-						setDragged(false);
+					onPointerCancel={({ pointerId }) => {
+						if (pointerId === drag.current?.pointer) givesUp();
 					}}
-					onPointerLeave={() => hovers(undefined, undefined)}
+					onPointerLeave={() => {
+						rests.current = undefined;
+						hovers(undefined, undefined);
+					}}
 					onDoubleClick={(event) => {
 						const point = pointOf(event);
-						const part = partOf(event.target as Element, point);
+						const part = partOf(underAt(event), point);
 						if (part !== undefined) takes(part, event, baseNear(point));
 					}}
 					onKeyDown={onKeyDown}
 					className={cn(
 						"focus-inside absolute inset-0 size-full touch-none select-none rounded-xl",
-						isDragged ? "cursor-grabbing" : "cursor-grab",
+						isDragged
+							? "cursor-grabbing"
+							: layout.isLine && baseUnder !== undefined
+								? "cursor-text"
+								: "cursor-grab",
 					)}
 				>
 					{origin && (
@@ -696,24 +1089,27 @@ export function StructureDrawing({
 									radius={radius}
 								/>
 							)}
-							{/* Bases of a few pixels would be all edge. */}
-							<g
-								transform={`scale(${unit / DRAWN})`}
-								style={
-									{
-										"--edge": Math.min(1, unit / 10),
-										"--chain": Math.min(1.5, Math.max(0.5, unit / 6)),
-										// In a tiny drawing an empty base is hardly there, and the chain would seem to be broken.
-										"--line-of-chain":
-											unit < 6 ? "var(--outline)" : "var(--line-2)",
-									} as CSSProperties
-								}
-							>
+							<g transform={`scale(${unit / DRAWN})`} style={drawnAt}>
+								<Lines structured={structured} layout={layout} />
+							</g>
+							{/* Under the bases, or they would go through the letters. */}
+							{selectedArcs.map(({ kind, curves }) => (
+								<path
+									key={kind}
+									data-slot="selected-arcs"
+									d={curvesAt(curves, unit)}
+									className={cn(
+										"pointer-events-none fill-none stroke-chalk [stroke-width:2px] forced-colors:[stroke-width:3.5px]",
+										kind === "pseudoknot" && "[stroke-dasharray:5_3]",
+									)}
+								/>
+							))}
+							<g transform={`scale(${unit / DRAWN})`} style={drawnAt}>
 								<Bases
 									structured={structured}
 									layout={layout}
 									painted={painted}
-									withLetters={hasLetters(unit)}
+									withLetters={hasLetters(unit, layout.isLine)}
 								/>
 							</g>
 							{across.length > 0 && (
@@ -732,13 +1128,26 @@ export function StructureDrawing({
 									className="pointer-events-none fill-none stroke-chalk [stroke-width:3px]"
 								/>
 							)}
-							<Words words={words} bases={bases} unit={unit} />
+							<g aria-hidden textAnchor="middle">
+								{words.map((word) => (
+									<Word
+										key={word.key}
+										word={word}
+										bases={bases}
+										unit={unit}
+										radius={radius}
+									/>
+								))}
+							</g>
 							{withCursor && (
 								<Cursor
 									at={picked.cursor}
 									bases={bases}
 									unit={unit}
 									radius={radius}
+									isOutside={picked.ranges.some((range) =>
+										isSame([range], [picked.cursor]),
+									)}
 								/>
 							)}
 						</g>
@@ -748,7 +1157,15 @@ export function StructureDrawing({
 					{description}
 				</p>
 				{isPartly && (
-					<div className="absolute right-2 bottom-2 flex gap-1 opacity-0 transition-opacity group-focus-within/pane:opacity-100 group-hover/pane:opacity-100 pointer-coarse:opacity-100">
+					// For the pointer: with the keyboard they would lie over the cursor, and `Alt` with the arrows does the same.
+					<div
+						className={cn(
+							// Under the line there are names all along, and over it there is more room.
+							layout.isLine ? "top-2" : "bottom-2",
+							"absolute right-2 flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 pointer-coarse:opacity-100",
+							isPointing && "group-hover/pane:opacity-100",
+						)}
+					>
 						{MOVES.map(([key, label, Icon]) => (
 							<Tool
 								key={key}
@@ -766,62 +1183,64 @@ export function StructureDrawing({
 	);
 }
 
-/** The numbers with their ticks, and the names, which are pressed for what they name. */
-const Words = memo(function Words({
-	words,
+/** A number with its tick, or a name, which is pressed for what it names. */
+const Word = memo(function Word({
+	word: { key, text, at, leads },
 	bases,
 	unit,
+	radius,
 }: {
-	words: readonly Name[];
+	word: Name;
 	bases: readonly Point[];
 	unit: number;
+	radius: number;
 }) {
+	const [kind, value] = key.split(" ");
+	if (kind === "part")
+		return (
+			<g>
+				{leads && (
+					<path
+						d={`M${leads.x} ${leads.y}L${at.x} ${at.y - 7}`}
+						className="pointer-events-none stroke-outline"
+					/>
+				)}
+				<text
+					data-part={value}
+					x={at.x}
+					y={at.y + 4}
+					className="cursor-pointer fill-chalk text-xs font-medium"
+					stroke="var(--ground)"
+					strokeWidth="4"
+					paintOrder="stroke"
+				>
+					{text}
+				</text>
+			</g>
+		);
+	const base = bases[Number(value) - 1];
+	const [x, y] = [base.x * unit, base.y * unit];
+	const away = Math.hypot(at.x - x, at.y - y) || 1;
+	const on = (distance: number) =>
+		`${x + ((at.x - x) * distance) / away} ${y + ((at.y - y) * distance) / away}`;
 	return (
-		<g aria-hidden textAnchor="middle">
-			{words.map(({ key, text, at }) => {
-				const [kind, value] = key.split(" ");
-				if (kind === "part")
-					return (
-						<text
-							key={key}
-							data-part={value}
-							x={at.x}
-							y={at.y + 4}
-							className="cursor-pointer fill-chalk text-xs font-medium"
-							stroke="var(--ground)"
-							strokeWidth="4"
-							paintOrder="stroke"
-						>
-							{text}
-						</text>
-					);
-				const base = bases[Number(value) - 1];
-				const [x, y] = [base.x * unit, base.y * unit];
-				const away = Math.hypot(at.x - x, at.y - y) || 1;
-				const on = (distance: number) =>
-					`${x + ((at.x - x) * distance) / away} ${y + ((at.y - y) * distance) / away}`;
-				const edge = RADIUS * unit;
-				return (
-					<g key={key} className="pointer-events-none">
-						{kind === "number" && (
-							<path
-								d={`M${on(edge + 1.5)}L${on(edge + 4.5)}`}
-								className="stroke-quiet"
-							/>
-						)}
-						<text
-							x={at.x}
-							y={at.y + 4}
-							className="fill-quiet text-[11px] tabular-nums"
-							stroke="var(--ground)"
-							strokeWidth="3"
-							paintOrder="stroke"
-						>
-							{text}
-						</text>
-					</g>
-				);
-			})}
+		<g className="pointer-events-none">
+			{kind === "number" && (
+				<path
+					d={`M${on(radius + 1.5)}L${on(radius + 4.5)}`}
+					className="stroke-quiet"
+				/>
+			)}
+			<text
+				x={at.x}
+				y={at.y + 4}
+				className="fill-quiet text-[11px] tabular-nums"
+				stroke="var(--ground)"
+				strokeWidth="3"
+				paintOrder="stroke"
+			>
+				{text}
+			</text>
 		</g>
 	);
 });

@@ -92,16 +92,19 @@ export const Cursor = memo(function Cursor({
 	bases,
 	unit,
 	radius,
+	isOutside = false,
 }: {
 	at: Range;
 	bases: readonly Point[];
 	unit: number;
 	radius: number;
+	/** This base alone is selected: the arcs stand round that line, and not on it. */
+	isOutside?: boolean;
 }) {
 	const [points] = runsOf([at], bases, unit);
 	const [first] = points;
 	if (!first) return null;
-	const away = radius + 5;
+	const away = radius + (isOutside ? 9.5 : 5);
 	let d: string;
 	if (points.length === 1)
 		d = [45, 135, 225, 315]

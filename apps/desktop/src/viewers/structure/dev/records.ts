@@ -122,18 +122,21 @@ export function tracksOf({ name, sequence, pairs }: Record): Track[] {
 			},
 		];
 	const random = chance(7);
+	const thousandths = (value: number) => Math.round(value * 1000) / 1000;
 	const paired = new Set(pairs.flat());
 	const reactivity = Array.from({ length: sequence.length }, (_, i) => {
 		if (i % 23 === 11) return null;
 		const high = paired.has(i + 1) ? 0.12 : 0.65;
-		return Math.min(1, Math.max(0, high + (random() - 0.5) * 0.5));
+		return thousandths(Math.min(1, Math.max(0, high + (random() - 0.5) * 0.5)));
 	});
 	return [
 		{ name: "SHAPE", values: reactivity, least: 0, most: 1 },
 		{
 			name: "SHAPE minus prediction",
 			values: reactivity.map((value) =>
-				value === null ? null : value - 0.3 + (random() - 0.5) * 0.6,
+				value === null
+					? null
+					: thousandths(value - 0.3 + (random() - 0.5) * 0.6),
 			),
 			least: -1,
 			most: 1,
