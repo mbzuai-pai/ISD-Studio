@@ -491,7 +491,9 @@ class _Session:
         self.sending = asyncio.Lock()
         self.closing = False
         self.closed = False  # the adapter has closed it
-        self.replaced = False  # opened again: another numbers the log's events now
+        # closed, or opened again: it writes no more of its own (``_publish``)
+        self.finished = False
+        self.replaced = False  # opened again since
         self.over = False  # no more events will come
         self.reader: asyncio.Task[None] | None = None
         # its line in the project's list, where there is a list
@@ -516,6 +518,13 @@ class _Session:
         self.freed: Callable[[Awaitable[None] | None], None] | None = None
         self.delivering: asyncio.Task[None] | None = None
         self.writing = False  # the held message is being given to the runtime
+        # one for all the openings of this session: the held messages that are with the
+        # runtime, and the ends of messages that came where no session was open to tell
+        # them, as they came and when, by the message's ID
+        self.underway: set[str] = set()
+        self.untold: dict[str, tuple[EventKind, Json, str | None, datetime]] = {}
+        # the session that is open under this one's ID, if one is
+        self.now: Callable[[], _Session | None] = lambda: None
         self.workspace: WorkspaceApprovals | None = None
         self.expiring: set[asyncio.Task[None]] = set()
         self.approvals = Approvals()  # for this session, while it is held open
@@ -556,10 +565,10 @@ class _Session:
         at: datetime | None = None,
     ) -> tuple[BridgeEvent, Awaitable[None] | None]:
         """``publish``, and what is done once the event is on the disk, where it has to
-        be there before anyone hears of it."""
-        self.seq += 1
+        be there before anyone hears of it. A session that is finished writes nothing:
+        another numbers the log's events, or its closing has been recorded."""
         event = BridgeEvent(
-            seq=self.seq,
+            seq=self.seq + 1,
             session_id=self.info.session_id,
             turn_id=None if turn_id is None else whole(turn_id),
             item_id=None if item_id is None else whole(item_id),
@@ -569,8 +578,11 @@ class _Session:
             provider=self.adapter.provider,
             raw=self.redact(raw or []),
         )
+        self.requests.seen(event)  # also what only memory keeps: it has ended
+        if self.finished:
+            return event, None
+        self.seq = event.seq
         self.log.numbered(event.seq)
-        self.requests.seen(event)
         self._note_if(event)
         wait = None if kind in DELTA_KINDS else self.log.append(event)
         if wait is None and not self.outbox:
@@ -675,10 +687,37 @@ class _Session:
 
     def never_arrived(self, turn: UserTurn) -> None:
         """A noted message did not reach the runtime: its ID is free. Where the session
-        has been opened again meanwhile this one writes no more: the note stays open,
-        and the ID taken."""
+        was opened again before that was known, the note stays without an end, and the
+        ID taken (ADR 0020, point 2)."""
         if not self.replaced:
-            self.publish("input.refused", {"message_id": turn.message_id})
+            self.tell("input.refused", {"message_id": turn.message_id})
+
+    def tell(
+        self,
+        kind: Literal["input.sent", "input.withdrawn", "input.refused"],
+        data: Json,
+        *,
+        turn_id: str | None = None,
+    ) -> None:
+        """Say what became of a message. It is the one thing that a finished session
+        still has said: by the session that is open then, among whose events it is
+        numbered, and where none is open by the next opening (``_tell_untold``)."""
+        message_id = str(data["message_id"])
+        self.underway.discard(message_id)
+        if not self.finished:
+            self.publish(kind, data, turn_id=turn_id)
+            return
+        now = self.now()
+        if now is None:
+            self.untold[message_id] = kind, self.redact(data), turn_id, self.clock()
+            return
+        ids = (message_id, *data.get("added", ()))
+        if kind == "input.sent":
+            now.gone.update(dict.fromkeys(ids, turn_id))
+        elif not data.get("may_have_arrived"):  # known not to have arrived: free
+            for one in ids:
+                now.gone.pop(one, None)
+        now.publish(kind, self.redact(data), turn_id=turn_id)
 
     # ---- its held message ---------------------------------------------------------
 
@@ -707,7 +746,7 @@ class _Session:
         if may_have_arrived:
             data["may_have_arrived"] = True
             self.gone.update(dict.fromkeys((turn.message_id, *added)))
-        self.publish("input.withdrawn", data)
+        self.tell("input.withdrawn", data)
 
     def message(self, turn: UserTurn, added: Sequence[str]) -> Json:
         """A message as an ``input`` event holds it, with the hash of each of its IDs."""
@@ -1003,7 +1042,7 @@ class _Session:
 
     def note(self) -> None:
         """The session's line in the list is not what it is: write it."""
-        if self.listing is None or self.listed is None:
+        if self.finished or self.listing is None or self.listed is None:
             return
         title = None if self.from_record else self.info.title
         update: Json = {
@@ -1580,6 +1619,14 @@ def _close_left_open(s: _Session) -> None:
         s.publish("input.withdrawn", data, turn_id=waiting.turn_id)
 
 
+def _tell_untold(s: _Session) -> None:
+    """Write, as they came and in that order, the ends of messages that came while no
+    session was open to tell them, each with the time at which it came."""
+    for kind, data, turn_id, at in s.untold.values():
+        s.publish(kind, data, turn_id=turn_id, at=at)
+    s.untold.clear()
+
+
 def _said(kind: str, data: Json) -> bool:
     """Is this the event of a message that the runtime has, or may have?"""
     if kind == "input.withdrawn":
@@ -1599,11 +1646,15 @@ def _say_state(s: _Session) -> None:
 def _recall_messages(s: _Session) -> None:
     """What the session's log says went out, or may have: none of those IDs is sent
     again (ADR 0018), nor one that was about to be handed over and of which it says no
-    more (ADR 0020). The log is a file, so what it holds is taken as it is found."""
+    more (ADR 0020), nor a held one that is with the runtime now. The log is a file, so
+    what it holds is taken as it is found."""
     went: list[BridgeEvent] = []
     noted: dict[str, BridgeEvent] = {}  # about to be handed over, and no more said
     for event in s.log.after(0):
-        if event.kind == "input.sending":
+        if event.kind == "input.sending" or (
+            event.kind == "input.held"
+            and str(event.data.get("message_id")) in s.underway
+        ):
             noted[str(event.data.get("message_id"))] = event
             continue
         if event.kind in ("input.sent", "input.withdrawn", "input.refused"):
@@ -1626,10 +1677,12 @@ def _recall_messages(s: _Session) -> None:
 
 def _follow_requests(s: _Session, before: _Session | None) -> None:
     """The requests a session that is opened again has had, to say of an answer to one
-    why it does not count. ``before`` is replaced by it."""
+    why it does not count, and of its messages what is not known yet. ``before`` is
+    finished with that."""
     if before is not None:
-        before.replaced = True
+        before.finished = before.replaced = True
         s.requests = before.requests
+        s.underway, s.untold = before.underway, before.untold
         return
     for event in s.log.after(0):
         s.requests.seen(event)
@@ -1947,6 +2000,8 @@ class Core:
                 s.note()
             if before is None:
                 _close_left_open(s)
+            else:
+                _tell_untold(s)
             _say_state(s)
             if gone and not any(map(_says_gone, log.after(0))):
                 s.publish("notice", {"code": "conversation-gone", "message": _GONE})
@@ -2016,7 +2071,7 @@ class Core:
         assert s.reader is not None
         await s.reader
         await s.settle()
-        s.closed = True
+        s.closed = s.finished = True
 
     # ---- a session nothing was said in ------------------------------------------
 
@@ -2168,7 +2223,7 @@ class Core:
         _refuse_broken(turn.model_dump())
         before = set(s.presses)
         async with s.sending:
-            self._live(session_id)  # one that waited here while it was closed
+            self._still(s)  # one that waited here while it was closed
             # of what the client sent: asked again, it is pinned as it was then
             one, digest = turn.message_id, _digest(s, turn)
             waits = s.held is not None and one in (s.held.message_id, *s.added)
@@ -2186,7 +2241,7 @@ class Core:
             turn = await self._pinned(turn)
             takes = (await s.adapter.capabilities()).mid_turn_input
             if s.held is not None or (s.turns and (after_turn or takes == "none")):
-                self._live(session_id)  # nothing is held by a session that is closing
+                self._still(s)  # nothing is held by a session that is closing
                 s.as_seen(runs_with, held=True)
                 if s.held is None:
                     s.hold(turn)
@@ -2200,6 +2255,12 @@ class Core:
                 await asyncio.sleep(0)
             s.as_seen(runs_with, held=False)
             return await self._give(s, turn, prepared, before, runs_with)
+
+    def _still(self, s: _Session) -> None:
+        """Raise unless ``s`` is still the session that is open under its ID: one that
+        was closed and opened again while something was waited for is another."""
+        if self._live(s.info.session_id) is not s:
+            raise SessionClosedError(f"the session {s.info.session_id!r} was closed")
 
     async def withdraw(
         self, session_id: str, message_id: str, *, actor: Actor
@@ -2245,8 +2306,15 @@ class Core:
                 return
             added = s.added
             s.held, s.added = None, []  # the runtime's from here: nobody takes it back
+            s.underway.add(turn.message_id)
             try:
                 turn_id = await self._hand_over(s, prepared)
+            except asyncio.CancelledError:
+                if (task := asyncio.current_task()) is not None and task.cancelling():
+                    raise  # the service shuts down: the log tells it when next opened
+                # the adapter's own: whether the runtime has it is not known
+                s.back(turn, added, "send-failed", may_have_arrived=True)
+                return
             except Exception as error:  # noqa: BLE001 - whatever sends it
                 _log.warning("a held message was not sent: %s", type(error).__name__)
                 unsure = _may_have_arrived(error)
@@ -2269,7 +2337,7 @@ class Core:
         try:
             await s.note_sending(turn)
             # the session may have been closed, or given other settings, meanwhile
-            self._live(s.info.session_id)
+            self._still(s)
             s.as_seen(runs_with, held=False)  # nothing is awaited from here to the hand
         except BaseException:
             s.writing = False
@@ -2318,8 +2386,10 @@ class Core:
         if turn_id in running:
             how = (await s.adapter.capabilities()).mid_turn_input
         data = {**s.message(turn, added), "how": how}
-        s.publish("input.sent", data, turn_id=turn_id)
-        if missed:
+        s.tell("input.sent", data, turn_id=turn_id)
+        # not by a finished session: its runtime is gone, and the requests that it
+        # would go through are the open session's
+        if missed and not s.finished:
             try:
                 with _stopped_by_person(s):
                     await s.adapter.interrupt(s.native_session)
@@ -2699,6 +2769,10 @@ class Core:
             raise SessionClosedError(f"the session {session_id!r} is closed")
         return s
 
+    def _open_now(self, session_id: str) -> _Session | None:
+        s = self._sessions.get(session_id)
+        return None if s is None or s.over or s.closing else s
+
     @contextlib.contextmanager
     def _taken(self, session_id: str | None) -> Iterator[None]:
         """Keep an ID to one session while it is opened, which takes a while."""
@@ -2755,6 +2829,7 @@ class Core:
             s.info = info.model_copy(update={"title": shown(info.title, s.clean)})
         s.workspace = self._workspace
         s.freed = partial(self._freed, s)
+        s.now = partial(self._open_now, session_id)
         s.preset = spec.policy.preset
         s.runs = _settings_of(
             {
@@ -2771,6 +2846,8 @@ class Core:
         log.watch(partial(_tell_of_the_record, s))
         if before is None:  # not held here: the service may have stopped in its midst
             _close_left_open(s)
+        else:
+            _tell_untold(s)
         _say_state(s)
         _recall_messages(s)
         if begins_with is not None and not s.opening:
