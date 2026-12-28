@@ -1,0 +1,44 @@
+// Development-only page of the structure viewer: `npm run dev`, then open /?structure, or /?structure=large for another record of
+// `records.ts`. `&theme=dark` or `light` and `&width=…&height=…` set how it is shown, and `&tracks=none` leaves the values out. It
+// follows the address without loading again, as a tab does whose record changes. Not in the production bundle.
+import { useMemo, useSyncExternalStore } from "react";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { setThemePreference } from "@/design-system/theme";
+import { RecordView } from "../RecordView";
+import { RECORDS, type RecordName, tracksOf } from "./records";
+
+const theme = new URLSearchParams(location.search).get("theme");
+if (theme === "dark" || theme === "light") setThemePreference(theme);
+
+const follows = (changed: () => void) => {
+	addEventListener("popstate", changed);
+	return () => removeEventListener("popstate", changed);
+};
+
+export function StructurePage() {
+	const search = useSyncExternalStore(follows, () => location.search);
+	const query = new URLSearchParams(search);
+	const name = (query.get("structure") || "RNA-001") as RecordName;
+	const record = RECORDS[name] ?? RECORDS["RNA-001"];
+	const values = useMemo(() => tracksOf(record), [record]);
+	const tracks = query.get("tracks") === "none" ? undefined : values;
+	const sizeOf = (side: string) => {
+		const size = Number(query.get(side));
+		return size > 0 ? size : undefined;
+	};
+	return (
+		<TooltipProvider>
+			<main
+				className="bg-ink-2 p-4 text-base text-chalk"
+				style={{
+					width: sizeOf("width") ?? "100vw",
+					height: sizeOf("height") ?? "100vh",
+				}}
+			>
+				<RecordView record={record} tracks={tracks} />
+			</main>
+			<Toaster />
+		</TooltipProvider>
+	);
+}

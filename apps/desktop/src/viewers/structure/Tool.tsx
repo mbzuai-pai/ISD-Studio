@@ -1,0 +1,28 @@
+// A button that is only a glyph: its name is in its tip.
+import type { ReactNode } from "react";
+import { Button, type ButtonProps } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
+import { Tooltip } from "@/components/ui/tooltip";
+
+export function Tool({
+	label,
+	shortcut,
+	children,
+	...props
+}: { label: string; shortcut?: string; children: ReactNode } & ButtonProps) {
+	return (
+		<Tooltip content={label} shortcut={shortcut && <Kbd>{shortcut}</Kbd>}>
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				aria-label={label}
+				aria-keyshortcuts={shortcut}
+				// Its tip says no more than its name.
+				aria-describedby={undefined}
+				{...props}
+			>
+				{children}
+			</Button>
+		</Tooltip>
+	);
+}
