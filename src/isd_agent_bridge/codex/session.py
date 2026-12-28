@@ -45,6 +45,7 @@ from isd_agent_bridge.codex.scrub import Scrubber, account_identifiers
 from isd_agent_bridge.codex.unused import UnusedThreads
 from isd_agent_bridge.errors import (
     AdapterError,
+    BrokenTextError,
     ConversationGoneError,
     DeliveryUnknownError,
     UnknownApprovalError,
@@ -2302,7 +2303,7 @@ def _writable(rpc_id: Any, result: Json) -> None:
         line_of({"id": rpc_id, "result": result})
     except (TypeError, ValueError, RecursionError):
         # ``from None``: that error holds the whole line, what was typed included
-        raise AdapterError(_UNWRITABLE) from None
+        raise BrokenTextError(_UNWRITABLE) from None
 
 
 def _holding(server: AppServer | None) -> contextlib.AbstractContextManager[None]:

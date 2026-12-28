@@ -224,8 +224,11 @@ async def test_half_a_surrogate_pair_does_not_stop_the_record(
     log = await lab.log(run_id)
     await written(log, event(1, text="a\udcffb"))
     assert lab.told == []
+    assert b"a\\udcffb" in lab.path(run_id).read_bytes()  # kept as it was written
     again = await lab.log(run_id)
-    assert again.after(0)[0].data == {"text": "a\udcffb"}
+    # what is read is what can be served: the core mends such text before it gets here
+    assert again.after(0)[0].data == {"text": "a\ufffdb"}
+    again.after(0)[0].model_dump_json()
     lab.projects.close()
 
 

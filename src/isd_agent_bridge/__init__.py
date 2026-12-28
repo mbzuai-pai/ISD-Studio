@@ -34,6 +34,7 @@ Notes for whoever builds on this package:
 from isd_agent_bridge.errors import (
     AdapterError,
     ApprovalRefusedError,
+    BrokenTextError,
     ConversationGoneError,
     DeliveryUnknownError,
     MessageIdReusedError,
@@ -96,6 +97,7 @@ __all__ = [
     "BridgeEvent",
     "BridgeHost",
     "BridgeModel",
+    "BrokenTextError",
     "Capabilities",
     "ConversationGoneError",
     "DeliveryUnknownError",

@@ -524,6 +524,36 @@ def test_every_error_of_the_bridge_s_has_its_answer_and_the_panel_the_codes() ->
     assert set(listed["properties"]["code"]["enum"]) == codes
 
 
+# Text that is broken ----------------------------------------------------------------
+
+
+def test_half_a_character_is_refused_in_words_wherever_it_is(lab: Lab) -> None:
+    """A field with a limit refuses it before the core is asked, the others reach the
+    core: the answer is the same."""
+    half = "\\ud83d"  # as the request's bytes escape it
+    with window(lab) as w:
+
+        def post(path: str, body: str) -> tuple[int, str]:
+            headers = {**bearer(DESKTOP), "Content-Type": "application/json"}
+            reply = w.client.post(path, headers=headers, content=body.encode())
+            return refused((reply.status_code, reply.json()))
+
+        broken = (422, "broken_text")
+        messages = f"{w.at}/messages"
+        assert post(messages, f'{{"message_id": "m1", "text": "a {half}"}}') == broken
+        lab.fake.script(Ask("command", "Run it?", {"command": "ls", "cwd": "/w"}))
+        assert w.send("go")[0] == 200
+        asked = w.until("approval.requested").data["approval_id"]
+        reply = f"{w.at}/approvals/{asked}"
+        assert post(reply, f'{{"option": "deny", "message": "{half}"}}') == broken
+        for field in ("answers", "updated_input", "granted"):
+            body = f'{{"option": "allow-once", "{field}": {{"q": "{half}"}}}}'
+            assert post(reply, body) == broken
+        # what is wrong otherwise is answered as before
+        status, said = w.ask("POST", messages, json={"message_id": "m2"})
+        assert status == 422 and said["detail"][0]["type"] == "missing"
+
+
 # The stream -------------------------------------------------------------------------
 
 
