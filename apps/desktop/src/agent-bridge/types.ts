@@ -311,7 +311,8 @@ export type InputWithdrawnData = {
 
 /**
  * One session as the list shows it: what it was, as it was last applied. Its model
- * may be one chosen since, which no turn has had yet.
+ * may be one chosen since, which no turn has had yet, and a resume after a restart
+ * gives it to the runtime where the runtime lists it.
  */
 export type ListedSession = {
 	created_at: string;
@@ -623,8 +624,9 @@ export type SessionScope = {
  * section 9), so there may be two. A session that does not run has no next turn:
  * `now` is then what it goes on with when it is opened again. Its preset and network
  * are those that opening it gives. Its model and effort are those chosen last, which
- * opening it does not by itself give to the runtime. One whose runtime failed and that
- * has not ended has a next turn: its next message starts the runtime again.
+ * resuming it gives to the runtime, unless the runtime does not list them. One
+ * whose runtime failed and that has not ended has a next turn: its next message starts
+ * the runtime again.
  */
 export type SessionSettings = {
 	next?: RunSettings | null;

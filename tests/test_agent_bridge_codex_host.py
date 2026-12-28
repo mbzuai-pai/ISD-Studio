@@ -46,7 +46,7 @@ from isd_agent_bridge.codex.rpc import ANSWER_LIMIT, AppServer
 from isd_agent_bridge.process import InputClosed
 from isd_agent_bridge.process.runtime import EXIT_GRACE, RuntimeProcess
 from isd_agent_bridge.redact import REMOVED
-from isd_agent_bridge.wire import ConfigureSession, StartSession
+from isd_agent_bridge.wire import ConfigureSession, ResumeSession, StartSession
 from isd_studio import safeguards, service_end
 from isd_studio.agent_host import (
     NO_ATTACHMENTS,
@@ -505,3 +505,50 @@ async def test_an_answer_that_is_not_written_leaves_the_request_waiting_in_the_r
         assert [e.kind for e in stream.seen].count("approval.answered") == 2
     finally:
         await service.launcher.shutdown()
+
+
+@scenario
+async def test_a_resume_gives_codex_the_model_and_effort_that_the_view_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, services: list[Service]
+) -> None:
+    service = Service(tmp_path, monkeypatch)
+    services.append(service)
+    info, stream = await service.start(preset="ask")
+    session_id = info.session_id
+    chosen = ConfigureSession(model="fake-small", reasoning_effort="high")
+    await service.launcher.configure(session_id, chosen)
+    service.fake.play({"say": "one"})
+    await service.say(session_id, "go")
+    await stream.kind("turn.ended")
+    await service.launcher.close(session_id)
+    seen = (await service.launcher.settings(session_id)).now
+    assert (seen.model, seen.reasoning_effort) == ("fake-small", "high")
+    ask = ResumeSession(request_id="r2")
+    await service.launcher.resume(service.lab.ref, session_id, ask)
+    assert service.fake.received("thread/resume")[-1]["model"] == "fake-small"
+    service.fake.play({"say": "two"})
+    after = service.core.last_seq(session_id)
+    message = UserTurn(message_id="m2", text="again")
+    await service.core.send(session_id, message, runs_with=seen)
+    again = Stream(service.core, session_id)  # type: ignore[arg-type]
+    await again.until(lambda e: e.kind == "turn.ended" and e.seq > after)
+    turn = service.fake.received("turn/start")[-1]
+    assert (turn["model"], turn["effort"]) == ("fake-small", "high")
+
+
+@scenario
+async def test_the_list_names_no_model_that_nobody_chose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, services: list[Service]
+) -> None:
+    """A resume after a restart reads the list's model as a choice: Codex's own
+    configuration names one too, which is not written there."""
+    service = Service(tmp_path, monkeypatch)
+    services.append(service)
+    info, stream = await service.start(preset="ask")
+    service.fake.play({"say": "one"})
+    await service.say(info.session_id, "go")
+    await stream.kind("turn.ended")
+    loaded = next(e for e in stream.seen if e.data.get("code") == "runtime-config")
+    assert loaded.data["model"]  # the runtime runs one
+    (row,) = await service.launcher.listed(service.lab.ref)
+    assert row.model is None
