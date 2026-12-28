@@ -748,7 +748,7 @@ class Server:
                 "status": "inProgress",
                 "changes": step.get(
                     "changes",
-                    [{"path": "a.txt", "kind": {"type": "add"}, "diff": "+hi\n"}],
+                    [{"path": "a.txt", "kind": {"type": "add"}, "diff": "hi\n"}],
                 ),
             }
             self.item(turn_id, item, True)

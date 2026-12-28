@@ -1,6 +1,7 @@
 """Approvals through the Codex adapter (ADR 0002, section 8): what each answer sends back."""
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ from agent_bridge_process_support import process_is_alive, scenario, wait_until
 
 from isd_agent_bridge import AdapterError, ApprovalReply, UnknownApprovalError
 from isd_agent_bridge.codex.rpc import AppServer, RpcClosed, RpcError, RpcNotSent
+from isd_agent_bridge.process import RuntimeProcess
 
 
 def options(request: Any) -> set[str]:
@@ -633,3 +635,82 @@ async def test_a_state_follows_the_turn_and_its_requests(tmp_path: Path) -> None
     finally:
         await adapter.close(info.session_id)
         cleanup(fake)
+
+
+# The order of an answer and of what it sets off --------------------------------------
+
+
+def slow_to_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make an answer's write return only once the event loop has the end of the turn
+    that the answer set off: an order that a slow machine gives. It waits for that line
+    and for no length of time."""
+    arrived = asyncio.Event()
+    post, respond = RuntimeProcess._post, AppServer.respond
+
+    def posting(process: RuntimeProcess, call: Callable[..., Any], *args: Any) -> None:
+        post(process, call, *args)
+        if any(isinstance(a, bytes) and b"turn/completed" in a for a in args):
+            post(process, arrived.set)
+
+    async def responding(server: AppServer, request_id: Any, result: Any) -> None:
+        await respond(server, request_id, result)
+        async with asyncio.timeout(10):
+            await arrived.wait()
+
+    monkeypatch.setattr(RuntimeProcess, "_post", posting)
+    monkeypatch.setattr(AppServer, "respond", responding)
+
+
+def told(stream: Any, *kinds: str) -> list[str]:
+    return [e.kind for e in stream.seen if e.kind in kinds]
+
+
+def test_an_answer_is_told_before_anything_that_it_sets_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow_to_answer(monkeypatch)
+
+    @scenario
+    async def body() -> None:
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            request = await ask(
+                fake, adapter, info, stream, {"ask": "command"}, {"say": "x"}
+            )
+            await adapter.reply(
+                ApprovalReply(approval_id=request.approval_id, option="deny")
+            )
+            await stream.kind("turn.ended")
+            kinds = ("approval.resolved", "message.completed", "turn.ended")
+            assert told(stream, *kinds) == list(kinds)
+            await wait_until(
+                lambda: stream.seen[-1].kind == "session.state", what="the last state"
+            )
+            states = [e.data["state"] for e in only(stream.seen, "session.state")]
+            assert states == ["running", "awaiting-approval", "running", "idle"]
+        finally:
+            await adapter.close(info.session_id)
+            cleanup(fake)
+
+    body()
+
+
+def test_a_refused_request_is_told_before_the_turn_that_its_refusal_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow_to_answer(monkeypatch)
+
+    @scenario
+    async def body() -> None:
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            await ask(fake, adapter, info, stream, {"ask": "command"})
+            await adapter.interrupt(info.session_id)
+            assert (await stream.kind("turn.ended")).data["status"] == "interrupted"
+            kinds = ("approval.resolved", "turn.ended")
+            assert told(stream, *kinds) == list(kinds)
+        finally:
+            await adapter.close(info.session_id)
+            cleanup(fake)
+
+    body()

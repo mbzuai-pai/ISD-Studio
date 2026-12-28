@@ -1472,19 +1472,22 @@ class CodexSession:
         elif not refused:
             self._starts_now(request)
         server = entry.link.server
-        if server is not None and not entry.link.ended:
-            with contextlib.suppress(RpcClosed):
-                await server.respond(entry.rpc_id, result)
-        if item is not None and item.open_command:
-            self._command_opens(entry.link)  # the command that was waiting runs now
-        self._resolved_event(
-            request,
-            "person",
-            "answered",
-            self._marker("reply", option=reply.option),
-            reply.option,
-        )
-        self._settle_state(self._marker("reply"))
+        # ``approval.resolved`` says that the runtime has the answer (ADR 0017), so it is
+        # told after the write, which can fail; what the answer sets off is read after it
+        with _holding(server):
+            if server is not None and not entry.link.ended:
+                with contextlib.suppress(RpcClosed):
+                    await server.respond(entry.rpc_id, result)
+            if item is not None and item.open_command:
+                self._command_opens(entry.link)  # the command that was waiting runs now
+            self._resolved_event(
+                request,
+                "person",
+                "answered",
+                self._marker("reply", option=reply.option),
+                reply.option,
+            )
+            self._settle_state(self._marker("reply"))
         if reply.option == "deny-and-stop":
             self._start_stop(settle=request.kind in ("command", "file-change"))
         elif reply.option == "deny" and (reason := (reply.message or "").strip()):
@@ -1677,15 +1680,17 @@ class CodexSession:
                 if item is not None and _asks_to_start(entry.request):
                     item.refused = True
             server = entry.link.server
-            if server is not None and not entry.link.ended:
-                with contextlib.suppress(RpcClosed):
-                    await server.respond(entry.rpc_id, result)
-            self._resolved_event(
-                entry.request,
-                "void",
-                "session-closed" if self.closing else "stopped",
-                self._marker("void", method=entry.method),
-            )
+            with _holding(server):  # as in ``reply``: a refused turn ends after this
+                if server is not None and not entry.link.ended:
+                    with contextlib.suppress(RpcClosed):
+                        await server.respond(entry.rpc_id, result)
+                self._resolved_event(
+                    entry.request,
+                    "void",
+                    "session-closed" if self.closing else "stopped",
+                    self._marker("void", method=entry.method),
+                )
+        # nothing that the runtime said meanwhile is taken in before this is told too
         if self.pending == {} and self.state != "failed":
             # a session that failed reports ``failed`` until it closes, not ``idle``
             # because a close found nothing pending
@@ -2252,6 +2257,10 @@ def _turn_of(params: Json) -> str | None:
 def _item_of(params: Json) -> str | None:
     value = params.get("itemId") or (params.get("item") or {}).get("id")
     return str(value) if value else None
+
+
+def _holding(server: AppServer | None) -> contextlib.AbstractContextManager[None]:
+    return contextlib.nullcontext() if server is None else server.holding_output()
 
 
 def _no_record(error: RpcError) -> bool:
