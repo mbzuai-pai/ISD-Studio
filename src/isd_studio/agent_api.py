@@ -33,6 +33,7 @@ from isd_agent_bridge.errors import (
     DeliveryUnknownError,
     MessageIdReusedError,
     MessageNotHeldError,
+    ModelNotListedError,
     RequestIdReusedError,
     SessionClosedError,
     SettingsChangedError,
@@ -91,6 +92,7 @@ _ANSWERS: Final[dict[type[AdapterError], tuple[int, AgentErrorCode]]] = {
     MessageNotHeldError: (409, "not_held"),
     BrokenTextError: (422, "broken_text"),
     SettingsChangedError: (409, "settings_changed"),
+    ModelNotListedError: (409, "model_not_listed"),
 }
 
 _HALF_A_CHARACTER: Final = (

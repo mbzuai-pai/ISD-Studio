@@ -25,7 +25,11 @@ from test_workspace_runs import no_hazard
 import isd_agent_bridge
 from isd_agent_bridge import core as core_module
 from isd_agent_bridge.core import Core
-from isd_agent_bridge.errors import AdapterError, DeliveryUnknownError
+from isd_agent_bridge.errors import (
+    AdapterError,
+    DeliveryUnknownError,
+    ModelNotListedError,
+)
 from isd_agent_bridge.fake import Ask, FakeAdapter, Hang, Say
 from isd_agent_bridge.index import ListedSession
 from isd_agent_bridge.interface import SessionInfo, UserTurn
@@ -347,6 +351,24 @@ def test_a_message_is_sent_once_and_another_under_its_id_is_a_conflict(
         assert w.send("go") == (200, said)  # asked again: the same, and nothing sent
         assert refused(w.send("stop")) == (409, "message_id_reused")
         assert len(lab.fake.sent) == 1
+
+
+@pytest.mark.parametrize("asked", ["start", "configure"])
+def test_a_model_that_the_runtime_does_not_list_is_a_conflict(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, asked: str
+) -> None:
+    async def refuses(*given: Any) -> None:
+        raise ModelNotListedError("The runtime does not list the model gone.")
+
+    with window(lab) as w:
+        monkeypatch.setattr(lab.service, asked, refuses)
+        if asked == "start":
+            body = {"request_id": "r2", "provider": "fake", "model": "gone"}
+            answer = w.ask("POST", lab.sessions_of_project, json=body)
+        else:
+            answer = w.ask("POST", f"{w.at}/configure", json={"model": "gone"})
+        assert refused(answer) == (409, "model_not_listed")
+        assert "gone" in answer[1]["detail"]
 
 
 def test_a_message_that_would_run_with_other_limits_is_a_conflict(lab: Lab) -> None:

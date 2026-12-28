@@ -67,6 +67,7 @@ AgentErrorCode = Literal[
     "not_held",
     "broken_text",
     "settings_changed",
+    "model_not_listed",
     "refused",
 ]
 
