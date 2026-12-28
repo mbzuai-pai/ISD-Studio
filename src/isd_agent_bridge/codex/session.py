@@ -45,6 +45,7 @@ from isd_agent_bridge.codex.scrub import Scrubber, account_identifiers
 from isd_agent_bridge.codex.unused import UnusedThreads
 from isd_agent_bridge.errors import (
     AdapterError,
+    BrokenTextError,
     ConversationGoneError,
     DeliveryUnknownError,
     UnknownApprovalError,
@@ -88,6 +89,7 @@ _UNWRITABLE = (
     "This answer cannot be sent: part of its text is broken, such as half of an emoji. "
     "Change it and answer again."
 )
+_NOT_GIVEN = "Codex is not taking input, so this answer was not given to it."
 
 # After a refusal that ends the turn by itself (`cancel` of a command or a file change
 # did, in A02, within milliseconds), how long to wait before also sending turn/interrupt.
@@ -132,6 +134,7 @@ _DENIED: dict[ApprovalKind, str] = {
     "user-input": "your question",
 }
 _REASON_LOST = "Your reason did not reach the agent: it has only your no."
+_REASON_NOT_SENT = "Your reason did not reach the agent."
 _REASON_UNSURE = "Studio does not know whether your reason reached the agent."
 _REASON_GIVEN = "Studio gives the agent your reason, in your name."
 
@@ -216,6 +219,7 @@ class _Pending:
     method: str
     params: Json
     link: "_Link"
+    reason: str | None = None  # of a denial that was given, for a steer of its own
 
 
 class _Link:
@@ -296,6 +300,8 @@ class CodexSession:
         self.state: str = "starting"
         self.items: dict[str, _Item] = {}
         self.pending: dict[str, _Pending] = {}
+        # an answer that is being written: no longer pending, and not yet told
+        self._giving: dict[str, _Pending] = {}
         # by item ID, across turns and processes; and the IDs whose end Studio told
         self._open_commands: dict[str, _OpenCommand] = {}
         self._told_ended: set[str] = set()  # commands whose end the adapter told
@@ -1067,6 +1073,7 @@ class CodexSession:
         self._end_turn(turn_id, status, turn.get("error"), [message])
 
     def _end_turn(self, turn_id: str, status: str, error: Any, raw: list[Json]) -> None:
+        self._end_unconfirmed(raw, turn_id, stopped=status == "interrupted")
         self._emit(
             "turn.ended",
             raw=raw,
@@ -1465,9 +1472,19 @@ class CodexSession:
             raise AdapterError(f"the request does not offer {reply.option!r}")
         result = _result(request.kind, entry.params, reply)
         _writable(entry.rpc_id, result)  # before anything is changed for this answer
+        reason = None
         if reply.option == "deny" and reply.message:
             # and the reason, which a steer of its own gives after the answer
             _writable(entry.rpc_id, {"reason": reply.message})
+            reason = reply.message.strip() or None
+        server = entry.link.server
+        if server is None or entry.link.ended:
+            raise AdapterError(_NOT_GIVEN)  # the process's end ends the request
+        entry.reason = reason
+        item = self.items.get(request.item_id or "")
+        command = self._open_commands.get(request.item_id or "")
+        was_refused = item is not None and item.refused
+        since = None if command is None else command.since
         self._drop_pending(reply.approval_id)
         self._answered.add(str(entry.rpc_id))
         refused = (
@@ -1475,7 +1492,6 @@ class CodexSession:
             and request.kind in ("command", "file-change")
             and _asks_to_start(request)
         )
-        item = self.items.get(request.item_id or "")
         if item is not None and refused:
             item.refused = True
         elif not refused:
@@ -1492,27 +1508,81 @@ class CodexSession:
                 reply.option,
             )
             self._settle_state(self._marker("reply"))
+
+        waits_for = {"codex", "reply"}
+
+        def then_the_reason(done: str) -> None:
+            """A reason goes once Codex has the answer, and once ``reply`` has let go
+            of it: a close that comes right after the answer still keeps it back."""
+            waits_for.discard(done)
+            if waits_for or reason is None:
+                return
+            if self.closing:
+                # a close may cancel the task before its first step, and the record
+                # would not say that the reason was not given
+                self._reason_lost(request, unsure=False)
+            else:
+                # not waited for: the answer is given, and whoever gave it is not held
+                self._spawn(self._say_reason(request, reason))
+
+        def had() -> None:
+            """Codex has the answer: only now is it told as answered (ADR 0017)."""
+            if self._giving.pop(reply.approval_id, None) is entry:
+                tell()
+                then_the_reason("codex")
+
+        def on_its_way() -> None:
+            # at once, also while the answer is still being written: nothing waits
+            # for the person, and the Stop ends a runtime that reads nothing
+            if reply.approval_id in self._giving:
+                self._settle_state(self._marker("reply"))
             if reply.option == "deny-and-stop":
                 self._start_stop(settle=request.kind in ("command", "file-change"))
-            elif reply.option == "deny" and (reason := (reply.message or "").strip()):
-                if self.closing:
-                    # a close may cancel the task before its first step, and the record
-                    # would not say that the reason was not given
-                    self._reason_lost(request, unsure=False)
-                else:
-                    # not waited for: the answer is given, and whoever gave it is not held
-                    self._spawn(self._say_reason(request, reason))
+            then_the_reason("reply")
 
-        await self._hand_answer(entry, result, tell)
+        self._giving[reply.approval_id] = entry
+        with _holding(server):
+            try:
+                await server.respond(entry.rpc_id, result, had)
+            except RpcClosed as error:
+                # unless its turn or its process has ended meanwhile, which told it
+                if self._giving.pop(reply.approval_id, None) is not None:
+                    self.pending[reply.approval_id] = entry
+                    self._answered.discard(str(entry.rpc_id))
+                    if item is not None:
+                        item.approvals.add(reply.approval_id)
+                        item.refused = was_refused
+                    if command is not None and since is not None:
+                        command.since = since
+                    self._settle_state(self._marker("reply"))
+                raise AdapterError(_NOT_GIVEN) from error
+            except asyncio.CancelledError:
+                on_its_way()  # the write goes on, and tells of itself
+                raise
+        on_its_way()
+
+    def _end_unconfirmed(
+        self, raw: list[Json], turn_id: str | None = None, *, stopped: bool = False
+    ) -> None:
+        """End the requests whose answers are still being written, those of ``turn_id``
+        or all: whether Codex has them is not known (ADR 0017, point 2)."""
+        reason: EndReason = "stopped" if stopped else "turn-ended"
+        for approval_id, entry in list(self._giving.items()):
+            if turn_id is None or entry.request.turn_id in (turn_id, None):
+                del self._giving[approval_id]
+                why: EndReason = "session-closed" if self.closing else reason
+                self._resolved_event(entry.request, "person", why, raw)
+                if entry.reason is not None:  # it goes only after the answer
+                    self._reason_lost(entry.request, unsure=False, answered=False)
 
     async def _hand_answer(
         self, entry: _Pending, result: Json, tell: Callable[[], None]
     ) -> None:
-        """Write an answer, then ``tell`` of it. ``approval.resolved`` says that the
-        runtime has the answer (ADR 0017), so it is told after the write, which can
-        fail; what the answer sets off is read after it. A caller that goes away does
-        not stop the write (``AppServer.respond``), so the answer is told all the
-        same."""
+        """Write a refusal of Studio's, then ``tell`` of it. It ends the request
+        whether or not it arrives, as ``void``: no answer of the person's is claimed
+        (ADR 0017). What the refusal sets off is read after it is told. A caller that
+        goes away does not stop the write (``AppServer.respond``), so it is told all
+        the same."""
         server = entry.link.server
         with _holding(server):
             try:
@@ -1575,11 +1645,15 @@ class CodexSession:
         finally:
             self._saying.pop(request.approval_id, None)
 
-    def _reason_lost(self, request: ApprovalRequest, *, unsure: bool) -> None:
+    def _reason_lost(
+        self, request: ApprovalRequest, *, unsure: bool, answered: bool = True
+    ) -> None:
+        """``answered``: Codex has the no that the reason was for."""
+        lost = _REASON_LOST if answered else _REASON_NOT_SENT
         data: Json = {
             "code": "reason-not-delivered",
             "approval_id": request.approval_id,
-            "message": _REASON_UNSURE if unsure else _REASON_LOST,
+            "message": _REASON_UNSURE if unsure else lost,
         }
         if unsure:
             data["may_have_arrived"] = True
@@ -2068,6 +2142,7 @@ class CodexSession:
                 item.refused = True  # it waited for the person: it never ran
             self._drop_pending(approval_id)
             self._resolved_event(entry.request, "runtime", "turn-ended", marker)
+        self._end_unconfirmed(marker, stopped=link.planned)
         self.items = {i: it for i, it in self.items.items() if it.completed}
         if link.planned:
             # a stop closed the process and the output ended before Codex reported the
@@ -2302,7 +2377,7 @@ def _writable(rpc_id: Any, result: Json) -> None:
         line_of({"id": rpc_id, "result": result})
     except (TypeError, ValueError, RecursionError):
         # ``from None``: that error holds the whole line, what was typed included
-        raise AdapterError(_UNWRITABLE) from None
+        raise BrokenTextError(_UNWRITABLE) from None
 
 
 def _holding(server: AppServer | None) -> contextlib.AbstractContextManager[None]:

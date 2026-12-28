@@ -255,7 +255,8 @@ test.describe("an Enter that is pressed twice, or held,", () => {
 		await field(page).fill(DRAFT);
 		for (const key of [" ", "Enter"]) {
 			await limits(page).press("Enter");
-			await expect(page.getByRole("menu")).toBeVisible();
+			// A key that comes before the menu has focus goes nowhere.
+			await expect(page.locator("[role=menuitemradio]:focus")).toBeVisible();
 			await page.keyboard.press("ArrowDown");
 			await page.keyboard.press(key);
 			await expect(field(page)).toBeFocused();
@@ -535,7 +536,8 @@ test.describe("focus after an answer", () => {
 		// Where the pointer has not moved, the press could be the second one of the last.
 		await page.mouse.move(0, 0);
 		await answer(page, "Allow once");
-		await expect(turns(page)).toContainText("Done.");
+		// Of the whole panel: the card says why, where a press did not count.
+		await expect(panel(page)).toContainText("Done.");
 		await page.keyboard.type("it");
 		await expect(field(page)).toHaveText("Then plot it");
 	});

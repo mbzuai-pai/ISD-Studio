@@ -389,15 +389,21 @@ export async function actAs(page: Page, system: "mac" | "other") {
 
 /** Wait until what moves has stopped: a sheet slides in, and a box measured while it does is not where it will be. */
 export async function settle(page: Page) {
-	// Asked in every frame: on a slow machine the end of one that had gone was once never told, and a test hung on it.
-	await page.waitForFunction(() =>
-		document.getAnimations().every(
-			(a) =>
-				a.playState !== "running" ||
-				// The dot of a turn that runs never stops.
-				a.effect?.getComputedTiming().endTime === Infinity,
-		),
-	);
+	/** What still moves, and how far it is. */
+	const moving = () =>
+		document.getAnimations().flatMap((one) => {
+			const { effect, playState, currentTime } = one;
+			const end = effect?.getComputedTiming().endTime;
+			// The dot of a turn that runs never stops.
+			if (playState !== "running" || end === Infinity) return [];
+			const at = effect instanceof KeyframeEffect ? effect.target : null;
+			return `${at?.outerHTML.slice(0, 120)} at ${currentTime} of ${end}, ${at?.isConnected ? "there" : "gone"}`;
+		});
+	// Asked again and again: on a slow machine the end of one that had gone was once never told, and a test hung on it. Not in every
+	// frame: such a machine once drew none for a minute.
+	await expect
+		.poll(() => page.evaluate(moving), { timeout: 20_000, intervals: [50] })
+		.toEqual([]);
 }
 
 /** What a scroll or a press has changed is on the screen: the frame it was asked for in, and the one after it. */

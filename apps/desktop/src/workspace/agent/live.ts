@@ -274,10 +274,13 @@ export class LiveSession {
 			void this.#read();
 		}
 	}
-	/** It could not be set, so the session goes on with what it has. Answers with what that was. */
-	dropKept = () => {
+	/** It could not be set, so the session goes on with what it has: all of it, or only these parts. Answers with what was kept. */
+	dropKept = (parts?: readonly (keyof ConfigureSession)[]) => {
 		const kept = this.#kept;
 		this.#kept = {};
+		for (const [name, value] of Object.entries(kept))
+			if (parts && !parts.includes(name as keyof ConfigureSession))
+				this.#kept = { ...this.#kept, [name]: value };
 		this.#set({});
 		return kept;
 	};

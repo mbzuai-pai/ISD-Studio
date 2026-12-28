@@ -138,6 +138,16 @@ type Going = {
 	 */
 	starts?: { at: number; sent?: boolean; stopping?: number };
 };
+type Part = keyof Seen["next"];
+const PARTS = ["preset", "model"] as const satisfies readonly Part[];
+/** These limits let the agent do less than those. */
+const isTighter = (
+	these: Seen["next"]["preset"],
+	those: Seen["next"]["preset"],
+) =>
+	!!these &&
+	!!those &&
+	strictness(limitsOf(these).id) < strictness(limitsOf(those).id);
 const settingsOf = ({ limits, model }: Choice): Seen["next"] => ({
 	preset: limits,
 	model: model || undefined,
@@ -157,7 +167,7 @@ type Doubt = { since?: SessionView; still: string };
 /** Nothing has been told for so long, in ms, while the agent works: the service is asked whether it is there. */
 const STILL_THERE = 10_000;
 const OTHER_SETTINGS =
-	"the limits or the model of this session are not the ones you saw. Look at them, and send it again.";
+	"the agent could not go on with the limits and the model that you saw. Look at them, and send it again.";
 const NOT_ANSWERED =
 	"Your answer has not reached the agent. It still waits for one.";
 /** It takes along what is written. */
@@ -263,14 +273,21 @@ export function useLiveSession({
 	const [trouble, setTrouble] = useState<Trouble>();
 	/** What the next turn gets, as the person has chosen it or was shown it: what differs from it was changed elsewhere. */
 	const knownNext = useRef<Seen["next"]>(undefined);
-	/** The same from before the person chose something that is not set yet: that counts again where it cannot be set. */
-	const before = useRef<{ next?: Seen["next"] }>(undefined);
+	/**
+	 * Of each part that is kept here and not set yet, what the session had of it as far as the person knew: that counts again where it
+	 * cannot be set, and what differs from it was changed elsewhere. `tried`: what was asked for since.
+	 */
+	const before = useRef<{ next: Seen["next"]; tried: Seen["next"][] }>(
+		undefined,
+	);
 	/**
 	 * Chosen here, and the answer to setting it was lost: each of these can have been set all the same, and later than the service was
 	 * asked. `turns`: so many there were by then.
 	 */
 	const maybeSet = useRef<{
 		tried: Seen["next"][];
+		/** What was chosen last of it. */
+		last: Seen["next"];
 		turns: number;
 		isAsked?: true;
 	}>(undefined);
@@ -427,7 +444,10 @@ export function useLiveSession({
 			waits,
 			tried,
 			done: surely(() =>
-				live.setKept(isSet, (what) => tried.push(told(what))),
+				live.setKept(isSet, (what) => {
+					tried.push(told(what));
+					before.current?.tried.push(told(what));
+				}),
 			).then(
 				() => {
 					mine.current = undefined;
@@ -437,12 +457,16 @@ export function useLiveSession({
 					// It is still kept then, for the session that is opened again.
 					if (isShut(error)) throw error;
 					// What it falls back to was not changed elsewhere, and what differs from that was.
-					knownNext.current = before.current?.next;
+					knownNext.current = {
+						...knownNext.current,
+						...before.current?.next,
+					};
 					before.current = undefined;
 					const kept = live.dropKept();
 					if (error.unsure) {
 						const { turns } = live.get().session;
-						maybeSet.current = { tried, turns: turns.length };
+						const last = told(kept);
+						maybeSet.current = { tried, last, turns: turns.length };
 						live.doubt();
 					}
 					// What the person has chosen, and else what the session had when they saw it last. What was set by then is not in it.
@@ -462,6 +486,17 @@ export function useLiveSession({
 		it.done.then(over, over);
 		return it;
 	};
+	/** Keeps this for the next message. `there`: what the session has of it, as far as the person knows. What was kept before stays known. */
+	const keeps = (what: Seen["next"], there: Seen["next"] = {}) => {
+		const parts = PARTS.filter((name) => what[name]);
+		if (!parts.length) return;
+		live.choose(what);
+		const { next = {}, tried = [] } = before.current ?? {};
+		const knew = Object.fromEntries(parts.map((name) => [name, there[name]]));
+		before.current = { next: { ...told(knew), ...next }, tried };
+	};
+	/** It is being read what the session has: what is chosen meanwhile is compared with that as well. */
+	const looking = useRef(false);
 	/** How often the person has chosen: what became of an earlier choice is no news after that. */
 	const choices = useRef(0);
 	const choose = (what: Partial<Choice>) => {
@@ -469,14 +504,14 @@ export function useLiveSession({
 		const nth = ++choices.current;
 		const isLast = () => nth === choices.current;
 		const asked = { preset: what.limits, model: what.model };
-		live.choose(asked);
+		const isWaiting = looking.current || (live.hasKept() && !setting.current);
+		keeps(asked, knownNext.current);
 		if (out.current) {
 			const { seen } = out.current;
 			const { preset = seen.next.preset, model = seen.next.model } = asked;
 			seen.next = { preset, model };
 		}
 		mine.current = { ...mine.current, ...what };
-		before.current ??= { next: knownNext.current };
 		maybeSet.current = undefined;
 		knownNext.current = {
 			...knownNext.current,
@@ -484,8 +519,9 @@ export function useLiveSession({
 			...(what.model && { model: what.model }),
 		};
 		setElsewhere(undefined);
-		// Nothing runs that it could be told: it is set before the next message goes.
-		if (!live.id || live.isClosed()) return;
+		// Nothing runs that it could be told, or something else waits here since the session was closed. Then the next message looks first
+		// what the session has by now (`goesOnWith`), and it is set before that goes.
+		if (!live.id || live.isClosed() || isWaiting) return;
 		const it = setKept();
 		it.done
 			.then(() => {
@@ -514,17 +550,21 @@ export function useLiveSession({
 		...chosen,
 	});
 	/** "from Read only to Work in this project"; nothing where one is not known or both are the same. */
-	const differs = (was: Seen["next"], has: Seen["next"]) => {
+	const differs = (
+		was: Seen["next"],
+		has: Seen["next"],
+		as = (was: string, has: string) => `from ${was} to ${has}`,
+	) => {
 		const nameOf = (id: string) => named({ model: id }).model;
 		return [
 			was.preset &&
 				has.preset &&
 				was.preset !== has.preset &&
-				`from ${limitsOf(was.preset).label} to ${limitsOf(has.preset).label}`,
+				as(limitsOf(was.preset).label, limitsOf(has.preset).label),
 			was.model &&
 				has.model &&
 				was.model !== has.model &&
-				`from ${nameOf(was.model)} to ${nameOf(has.model)}`,
+				as(nameOf(was.model) ?? "", nameOf(has.model) ?? ""),
 		]
 			.filter(Boolean)
 			.join(" and ");
@@ -536,7 +576,7 @@ export function useLiveSession({
 	const ownOf = (was: Seen["next"], has: Seen["next"]): Seen["next"] => {
 		const { tried = [], turns: n = 0 } = maybeSet.current ?? {};
 		const since = live.get().session.turns.slice(n);
-		const own = (["preset", "model"] as const).filter(
+		const own = PARTS.filter(
 			(name) =>
 				has[name] !== was[name] &&
 				tried.some((one) => one[name] && one[name] === has[name]) &&
@@ -567,8 +607,8 @@ export function useLiveSession({
 			chose.preset === comesNext.preset &&
 			lastTurn?.runs.model === comesNext.model;
 		// What the person has just chosen they see at the button. It is news where it comes late, or was not their last choice.
-		const { tried = [], isAsked } = maybeSet.current ?? {};
-		const isLast = differs({ ...chose, ...tried.at(-1) }, chose) === "";
+		const { last: lastChosen, isAsked } = maybeSet.current ?? {};
+		const isLast = differs({ ...chose, ...lastChosen }, chose) === "";
 		const isNews = isOwn && (isAsked || !isLast);
 		if (isOwn) {
 			maybeSet.current = undefined;
@@ -653,6 +693,116 @@ export function useLiveSession({
 			};
 		}
 	};
+	/** Asks the service what the session runs with, and waits a moment for that. */
+	const looksAgain = () => {
+		live.doubt();
+		return live.until(() => live.get().isKnown, TOLD_WITHIN);
+	};
+	/** The session that this one goes on as, by its ID, until it is known what that one has. */
+	const goesOnAs = useRef<string>(undefined);
+	/**
+	 * Before anything that was kept here is set. Somebody else can have chosen since what this window was never told: nothing is set over
+	 * that, and the message comes back and says it. The rest stays kept, and is set before the message goes. `had`: what the session had
+	 * as far as this window knew.
+	 */
+	const goesOnWith = async (
+		isGivenUp: () => boolean,
+		seen: Going["seen"],
+		had: Seen["next"],
+	) => {
+		const to = live.id ?? "";
+		looking.current = true;
+		const { settings } = await surely(
+			() => routes.readSession(to),
+			() => !isGivenUp(),
+		)
+			.catch(({ code, detail }: Failed) => {
+				// It stays at the buttons, and the next message asks again.
+				keeps(seen.next, had);
+				throw {
+					code,
+					detail: `Studio could not read what this session goes on with. ${detail}`,
+				};
+			})
+			.finally(() => {
+				looking.current = false;
+			});
+		const saw = seen.next;
+		const isAnother = goesOnAs.current === to;
+		goesOnAs.current = undefined;
+		if (!settings) return;
+		const chose = told(settings.next ?? {});
+		const has: Seen["next"] = { ...told(settings.now), ...chose };
+		const { next = {}, tried = [] } = before.current ?? {};
+		// The model of the next turn is lost at times when a session is opened again, and the service names that of the last one then.
+		const ran = live.get().session.turns.at(-1)?.runs.model;
+		const isSure = isAnother ? !!chose.model : has.model !== ran;
+		const others = PARTS.filter((name) => {
+			const its = has[name];
+			if (!its || its === saw[name]) return false;
+			// It has settings of its own, and another window can have it open: what was chosen there is not undone without a word, and
+			// neither are its limits made wider.
+			if (isAnother)
+				return name === "model" ? isSure : isTighter(has.preset, saw.preset);
+			if (name === "model" && !isSure) return false;
+			// An earlier choice from here that was set after all is no news.
+			return (
+				its !== (next[name] ?? had[name]) &&
+				!tried.some((one) => one[name] === its)
+			);
+		});
+		letGo(others, has);
+		// What the person saw is what they get.
+		const lacks = PARTS.filter(
+			(name) =>
+				!others.includes(name) &&
+				(saw[name] !== has[name] || (name === "model" && !isSure)),
+		);
+		keeps(Object.fromEntries(lacks.map((name) => [name, saw[name]])), has);
+		if (!others.length) return;
+		// The buttons show it by the time that the words are back: else the next message would be refused for the same.
+		const there = live.nextThere();
+		if (others.some((name) => there[name] !== has[name])) await looksAgain();
+		// Then no message says it, and the panel does.
+		if (isGivenUp()) return;
+		const gets = {
+			...saw,
+			...Object.fromEntries(others.map((name) => [name, has[name]])),
+		};
+		const instead = differs(
+			saw,
+			gets,
+			(was, has) => `${has} instead of ${was}`,
+		);
+		throw {
+			detail: isAnother
+				? `the session goes on as another one, which has ${instead}. Send it again if that is right.`
+				: changedElsewhere(saw, gets),
+		};
+	};
+	/** Somebody else has chosen this: what is kept here of the same is let go, and nothing else. Of the rest it is known now what it has. */
+	const letGo = (others: readonly Part[], has: Seen["next"]) => {
+		live.dropKept(others);
+		const { next, tried = [] } = before.current ?? {};
+		if (!next || !live.hasKept()) {
+			mine.current = undefined;
+			before.current = undefined;
+			return;
+		}
+		const left = PARTS.filter((name) => name in next && !others.includes(name));
+		before.current = {
+			next: Object.fromEntries(
+				left.map((name) => [name, has[name] ?? next[name]]),
+			),
+			tried,
+		};
+		const { limits, model } = mine.current ?? {};
+		const rest = told({
+			limits: others.includes("preset") ? undefined : limits,
+			model: others.includes("model") ? undefined : model,
+		});
+		mine.current = Object.keys(rest).length > 0 ? rest : undefined;
+	};
 	const opensAgain = async (
 		isGivenUp: () => boolean,
 		seen: Going["seen"],
@@ -670,47 +820,18 @@ export function useLiveSession({
 			};
 		});
 		// Another one in the place of this one: nothing in it is news.
-		const isAnother = live.id !== to;
-		if (isAnother) followed.current = undefined;
+		if (live.id !== to) {
+			followed.current = undefined;
+			// What it has was not changed elsewhere, and nothing that was tried before counts for it.
+			knownNext.current = undefined;
+			maybeSet.current = undefined;
+			goesOnAs.current = to;
+		}
 		// Also where the person has given the message up: it is open, and what happens in it is told here.
 		live.goOn(to);
 		// Why is said where it can be read from now on.
 		if (isRead) throw { detail: "this session can only be read now" };
-		// Nobody else has chosen anything in that one yet.
-		if (isAnother) return live.choose(seen.next);
-		// Somebody else can have chosen since what this window was never told. Only what was chosen here is set over it, and only where
-		// it is not over something that the person has not seen.
-		const { settings } = await surely(
-			() => routes.readSession(to),
-			() => !isGivenUp(),
-		).catch(({ detail }: Failed) => {
-			throw {
-				detail: `Studio could not read what this session goes on with. ${detail}`,
-			};
-		});
-		if (!settings) return;
-		// What was chosen since the message was sent counts for it too.
-		const saw = seen.next;
-		const has: Seen["next"] = {
-			...told(settings.now),
-			...told(settings.next ?? {}),
-		};
-		// The model of the next turn is lost at times when a session is opened again, and that of the last one counts. The limits are kept,
-		// unless the service cannot say which ones they are.
-		const ran = live.get().session.turns.at(-1)?.runs.model;
-		if (!has.model || has.model === ran) has.model = undefined;
-		live.choose({
-			preset: has.preset ? undefined : saw.preset,
-			model: has.model ? undefined : saw.model,
-		});
-		const isOther = (["preset", "model"] as const).some(
-			(name) => has[name] && has[name] !== saw[name] && has[name] !== had[name],
-		);
-		if (!isOther) return;
-		live.dropKept();
-		mine.current = undefined;
-		before.current = undefined;
-		throw { detail: changedElsewhere(saw, has) };
+		await goesOnWith(isGivenUp, seen, had);
 	};
 	/** Why the service did not take a message with what the person saw: what the session runs with now, where that is known. */
 	const changedElsewhere = (saw: Seen["next"], has?: Seen["next"]) => {
@@ -765,8 +886,7 @@ export function useLiveSession({
 				.catch(async (error: Failed) => {
 					unsure ||= error.unsure || error.code === "delivery_unknown";
 					if (error.code !== "settings_changed") throw error;
-					live.doubt();
-					await live.until(() => live.get().isKnown, TOLD_WITHIN);
+					await looksAgain();
 					throw { detail: changedElsewhere(seen.next) };
 				});
 			if (await live.until(isTold, TOLD_WITHIN)) return;
@@ -786,6 +906,12 @@ export function useLiveSession({
 		const isGivenUp = () => out.current?.id !== messageId;
 		/** What this window knew that the session goes on with, without what was chosen here and is not set yet. */
 		const had = live.nextThere();
+		/** Something is kept that could not be set: the session can have been changed since. */
+		const looksFirst = async () => {
+			if (!live.hasKept() || setting.current) return;
+			await goesOnWith(isGivenUp, seen, had);
+			if (isGivenUp()) throw GIVEN_UP;
+		};
 		/** Has first a session for it, and shows that in the turns. */
 		const goFirst = async (has: typeof begins | typeof opensAgain) => {
 			const starts = { at: Date.now() };
@@ -807,7 +933,8 @@ export function useLiveSession({
 			if (!live.id) await goFirst(begins);
 			else if (live.isClosed()) await goFirst(opensAgain);
 			else
-				await setsKept()
+				await looksFirst()
+					.then(setsKept)
 					.then(() => goTo(id))
 					.catch((error: Failed) => {
 						// It has been closed just now, or the service has started again, and this window did not know it yet. Where a try

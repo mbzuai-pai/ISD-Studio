@@ -349,8 +349,15 @@ test("whoever goes up with the keyboard has a way back to the end too", async ({
 }) => {
 	await open(page);
 	await turns(page).focus();
+	// Chromium lets a key go that comes before its last scroll has ended.
+	const ends = await turns(page).evaluateHandle((el) => ({
+		scroll: new Promise((done) =>
+			el.addEventListener("scrollend", done, { once: true }),
+		),
+	}));
 	await page.keyboard.press("PageUp");
 	await expect(latest(page)).toBeVisible();
+	await ends.evaluate(({ scroll }) => scroll.then(() => {}));
 	await page.keyboard.press("End");
 	await expect(latest(page)).toHaveCount(0);
 	// Also who has gone to something in the turns, and turns the wheel then.
