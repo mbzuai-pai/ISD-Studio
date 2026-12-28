@@ -114,10 +114,9 @@ export function NameField({
 		const input = field.current;
 		if (!input) return;
 		const at = document.activeElement as HTMLElement | null;
-		// A whole region is no place where the person was: the frame puts the focus there when it finds it lost, as it can
-		// between the menu that goes and this field, on a slow machine.
-		if (at !== input && at !== document.body && !at?.dataset.region)
-			from.current = at;
+		// What holds this field is no place where the person was. The frame puts the focus on the whole region when it finds it
+		// lost, as it can on a slow machine between the menu that goes and this field.
+		if (at && !at.contains(input)) from.current = at;
 		input.focus();
 		input.select();
 		// A long one is seen from its first word on, and not from where the cursor is.
