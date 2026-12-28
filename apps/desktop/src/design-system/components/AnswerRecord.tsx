@@ -54,6 +54,8 @@ export type AnswerRecordProps = {
 	};
 	/** What the person gave as the reason for a denial. Its first line is in sight, for it tells two denials of one command apart. */
 	why?: string;
+	/** What the agent was told of it in the person's name, where that is more than the reason. Nothing is said for them unseen. */
+	whyAs?: string;
 	/**
 	 * What Studio cannot vouch for: "It is not known whether the agent got this answer: …". It is in sight always, for whoever does
 	 * not open the record would take the answer as given.
@@ -89,6 +91,7 @@ export function AnswerRecord({
 		inLine,
 	},
 	why,
+	whyAs,
 	doubt,
 	note,
 	whyNotSent,
@@ -207,6 +210,7 @@ export function AnswerRecord({
 									</About>
 								))}
 								{why && <About name="Your reason">{why}</About>}
+								{whyAs && <About name="In your name">{whyAs}</About>}
 								{whyNotSent && (
 									<About name="Your reason, not sent">{whyNotSent}</About>
 								)}

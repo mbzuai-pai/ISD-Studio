@@ -16,7 +16,7 @@ from isd_agent_bridge import (
     ApprovalRequest,
     UnknownApprovalError,
 )
-from isd_agent_bridge.codex.rpc import AppServer
+from isd_agent_bridge.codex.rpc import AppServer, RpcClosed, RpcError, RpcNotSent
 from isd_agent_bridge.process import RuntimeProcess
 
 
@@ -265,6 +265,259 @@ async def test_a_question_that_does_not_block_may_be_skipped(tmp_path: Path) -> 
         )
         await stream.kind("turn.ended")
         assert fake.events("answered")[0]["answer"] == {"answers": {}}
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+HANG = {"hang": True}  # the turn goes on, so there is one to say the reason in
+
+
+def is_lost(event: Any) -> bool:
+    return bool(event.kind == "notice" and event.data["code"] == "reason-not-delivered")
+
+
+def lost(stream: Any) -> list[Any]:
+    return [e for e in stream.seen if is_lost(e)]
+
+
+def given(stream: Any) -> list[Any]:
+    """The notices of what Studio gave the agent in the person's name."""
+    return [e for e in stream.seen if e.data.get("code") == "reason-sent"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "what"),
+    [
+        ("command", "your request to run a command"),
+        ("file-change", "your request to change files"),
+        ("permissions", "your request for more permissions"),
+        ("mcp-elicitation", "your request"),
+        ("user-input", "your question"),
+    ],
+)
+@scenario
+async def test_the_reason_of_a_denial_goes_into_the_turn_as_the_persons_words(
+    tmp_path: Path, kind: str, what: str
+) -> None:
+    """Codex's answer to a request has no place for it."""
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        step = {"ask": kind, "blocking": False}  # a question that may be skipped
+        request = await ask(fake, adapter, info, stream, step, HANG)
+        await adapter.reply(
+            ApprovalReply(
+                approval_id=request.approval_id,
+                option="deny",
+                message="  use the other folder \n",
+            )
+        )
+        await wait_until(lambda: bool(fake.received("turn/steer")), what="the steer")
+        (steered,) = fake.received("turn/steer")
+        assert steered["expectedTurnId"] == request.turn_id
+        assert [part["text"] for part in steered["input"]] == [
+            f"I said no to {what}. My reason:\nuse the other folder"
+        ]
+        await adapter.interrupt(info.session_id)
+        await stream.kind("turn.ended")
+        assert lost(stream) == []
+        (told,) = given(stream)
+        assert told.data["approval_id"] == request.approval_id
+        assert told.data["text"] == steered["input"][0]["text"]
+        assert told.turn_id == request.turn_id
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@pytest.mark.parametrize(
+    ("option", "message"),
+    [
+        ("deny", None),
+        ("deny", " \n "),
+        ("allow-once", "a word with a yes is not a reason"),
+        ("deny-and-stop", "the window puts this back into the message box"),
+    ],
+    ids=["no-words", "blank", "allowed", "deny-and-stop"],
+)
+@scenario
+async def test_an_answer_with_no_reason_to_pass_on_steers_nothing(
+    tmp_path: Path, option: str, message: str | None
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(
+            fake, adapter, info, stream, {"ask": "command"}, {"say": "ok"}
+        )
+        await adapter.reply(
+            ApprovalReply(
+                approval_id=request.approval_id, option=option, message=message
+            )
+        )
+        await stream.kind("turn.ended")
+        assert fake.received("turn/steer") == [] and lost(stream) == []
+        assert given(stream) == []
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@pytest.mark.parametrize(
+    ("failure", "unsure"),
+    [
+        (RpcError("turn/steer", {"code": -32600, "message": "another turn"}), False),
+        (RpcNotSent("the process had ended"), False),
+        (RpcClosed("it ended while this was asked"), True),
+        (TimeoutError(), True),
+    ],
+    ids=["refused", "not-sent", "closed", "no-answer"],
+)
+@scenario
+async def test_a_reason_that_did_not_arrive_is_never_said_to_have(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    unsure: bool,
+) -> None:
+    real = AppServer.request
+
+    async def request_(self: AppServer, method: str, *args: Any, **kw: Any) -> Any:
+        if method == "turn/steer":
+            raise failure
+        return await real(self, method, *args, **kw)
+
+    monkeypatch.setattr(AppServer, "request", request_)
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "command"}, HANG)
+        await adapter.reply(
+            ApprovalReply(
+                approval_id=request.approval_id, option="deny", message="not this"
+            )
+        )
+        told = (await stream.until(is_lost)).data
+        assert told["approval_id"] == request.approval_id
+        assert told.get("may_have_arrived", False) is unsure
+        assert ("does not know" in told["message"]) is unsure
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_reason_is_not_said_into_a_session_that_is_closing(
+    tmp_path: Path,
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "command"}, HANG)
+        await adapter.reply(
+            ApprovalReply(
+                approval_id=request.approval_id, option="deny", message="not this"
+            )
+        )
+    finally:
+        await adapter.close(info.session_id)  # before the reason goes
+        cleanup(fake)
+    told = (await stream.until(is_lost)).data
+    assert told["approval_id"] == request.approval_id
+    assert "may_have_arrived" not in told
+    assert fake.received("turn/steer") == [] and given(stream) == []
+
+
+@scenario
+async def test_the_words_are_recorded_before_they_are_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = AppServer.request
+    held: list[int] = []
+    fake, adapter, info, stream = await opened(tmp_path)
+    session = adapter._sessions[info.session_id]
+
+    async def request_(self: AppServer, method: str, *args: Any, **kw: Any) -> Any:
+        if method == "turn/steer":
+            held.append(session._seq)  # the last event when the write is asked for
+        return await real(self, method, *args, **kw)
+
+    monkeypatch.setattr(AppServer, "request", request_)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "command"}, HANG)
+        await adapter.reply(
+            ApprovalReply(
+                approval_id=request.approval_id, option="deny", message="not this"
+            )
+        )
+        await wait_until(lambda: bool(held), what="the steer")
+        notice = await stream.until(lambda e: e.data.get("code") == "reason-sent")
+        assert notice.seq <= held[0]
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+
+
+@scenario
+async def test_a_reason_on_its_way_when_the_session_closes_may_have_arrived(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A steer whose wait outlives the output of the process is ended by the close."""
+    real = AppServer.request
+    steered = asyncio.Event()
+
+    async def request_(self: AppServer, method: str, *args: Any, **kw: Any) -> Any:
+        if method != "turn/steer":
+            return await real(self, method, *args, **kw)
+        steered.set()
+        await asyncio.Event().wait()  # no answer, and the end of the output is not seen
+
+    monkeypatch.setattr(AppServer, "request", request_)
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(fake, adapter, info, stream, {"ask": "command"}, HANG)
+        await adapter.reply(
+            ApprovalReply(
+                approval_id=request.approval_id, option="deny", message="not this"
+            )
+        )
+        await asyncio.wait_for(steered.wait(), 5)
+    finally:
+        await adapter.close(info.session_id)
+        cleanup(fake)
+    told = (await stream.until(is_lost)).data
+    assert told["approval_id"] == request.approval_id
+    assert told["may_have_arrived"] is True
+    assert len(lost(stream)) == 1
+
+
+@scenario
+async def test_a_reason_for_a_turn_that_is_over_is_not_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, adapter, info, stream = await opened(tmp_path)
+    try:
+        request = await ask(
+            fake, adapter, info, stream, {"ask": "command"}, {"say": "ok"}
+        )
+        session = adapter._sessions[info.session_id]
+        spawn, later = session._spawn, []
+
+        def keep(coro: Any) -> None:
+            if coro.cr_code.co_name == "_say_reason":
+                later.append(coro)
+            else:
+                spawn(coro)
+
+        monkeypatch.setattr(session, "_spawn", keep)
+        await adapter.reply(
+            ApprovalReply(
+                approval_id=request.approval_id, option="deny", message="not this"
+            )
+        )
+        await stream.kind("turn.ended")
+        await later[0]
+        told = (await stream.until(is_lost)).data
+        assert told["approval_id"] == request.approval_id
+        assert "may_have_arrived" not in told
+        assert fake.received("turn/steer") == []
     finally:
         await adapter.close(info.session_id)
         cleanup(fake)
@@ -565,6 +818,39 @@ def test_what_was_written_is_told_where_who_asked_goes_away(
                 if given_up == "answer"
                 else (request.approval_id, "void", "stopped")
             ]
+        finally:
+            take.set()
+            await adapter.close(info.session_id)
+            cleanup(fake)
+
+    body()
+
+
+def test_the_reason_of_a_denial_is_given_where_who_denied_goes_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @scenario
+    async def body() -> None:
+        set_out, take = not_yet_written(monkeypatch)
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            request = await ask(fake, adapter, info, stream, {"ask": "command"}, HANG)
+            deny = ApprovalReply(
+                approval_id=request.approval_id, option="deny", message="not there"
+            )
+            asking = asyncio.ensure_future(adapter.reply(deny))
+            await set_out.wait()
+            asking.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asking
+            take.set()
+            await wait_until(lambda: bool(fake.received("turn/steer")), what="it")
+            await adapter.interrupt(info.session_id)
+            await stream.kind("turn.ended")
+            assert resolutions(stream) == [(request.approval_id, "person", "answered")]
+            (steered,) = fake.received("turn/steer")
+            assert steered["input"][0]["text"].endswith("My reason:\nnot there")
+            assert lost(stream) == []
         finally:
             take.set()
             await adapter.close(info.session_id)

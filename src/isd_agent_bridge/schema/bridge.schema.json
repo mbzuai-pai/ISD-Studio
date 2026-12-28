@@ -2212,6 +2212,17 @@
           ],
           "default": null
         },
+        "may_have_arrived": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "mcp_loaded": {
           "default": null
         },
@@ -2336,6 +2347,17 @@
           "default": null
         },
         "studio_config_only": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "text": {
           "anyOf": [
             {
               "type": "string"

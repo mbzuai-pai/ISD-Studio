@@ -49,6 +49,8 @@ import {
 	NOT_GIVEN,
 	ONLY_REVOKED,
 	PART_WITHOUT,
+	REASON_LOST,
+	REASON_UNSURE,
 	REFUSED,
 	REVOKED_BEFORE,
 	RUNTIME_STOPPED,
@@ -160,12 +162,28 @@ function wholeOf(one: FollowedRequest, session: Followed) {
 	]);
 }
 
-const denialOf = ({ answered, over }: FollowedRequest) =>
+const denialOf = ({ answered, over, notices }: FollowedRequest) =>
 	answered &&
 	over?.reason === "answered" &&
 	["deny", "stop"].includes(ANSWERS[answered.option])
-		? `You denied this at ${clock(answered.at)}${answered.message ? `: ${answered.message}` : ""}`
+		? `You denied this at ${clock(answered.at)}${answered.message ? `${DENIED_BUT[reasonDoubt(notices) ?? ""] ?? ""}: ${answered.message}` : ""}`
 		: undefined;
+const DENIED_BUT: Record<string, string> = {
+	[REASON_LOST]: ", but your reason did not reach the agent",
+	[REASON_UNSURE]:
+		", and Studio does not know whether your reason reached the agent",
+};
+/** What is wrong with the reason for a denial, where the agent was to get it by itself. */
+function reasonDoubt(notices: FollowedRequest["notices"]) {
+	const lost = notices.find(({ code }) => code === "reason-not-delivered");
+	return lost && (lost.may_have_arrived ? REASON_UNSURE : REASON_LOST);
+}
+/** What Studio wrote to the agent in the person's name. Their reason stands above it already. */
+function inTheirName(notices: FollowedRequest["notices"], reason = "") {
+	const { text } = notices.find(({ code }) => code === "reason-sent") ?? {};
+	if (!text || !reason || !text.endsWith(reason)) return text ?? undefined;
+	return `${text.slice(0, -reason.length).trimEnd()} …`;
+}
 
 /**
  * How many of the signs of a hidden part in what its card shows the agent wrote itself. It is not known of what was looked up
@@ -447,6 +465,8 @@ function answerOf(
 	const lost = over !== undefined && !arrived(over);
 	if (answered.source === "session-approval" && !lost) return [];
 	const denied = answer === "deny" || answer === "stop";
+	const why = answered.message ?? undefined;
+	const reasonIs = reasonDoubt(notices);
 	return [
 		{
 			id,
@@ -460,14 +480,15 @@ function answerOf(
 			} · ${clock(answered.at)}`,
 			of,
 			became: denied ? "denied" : lost ? "unknown" : "allowed",
-			why: answered.message ?? undefined,
+			why,
+			whyAs: reasonIs === REASON_LOST ? undefined : inTheirName(notices, why),
 			doubt:
 				lost && !denied
 					? maybeGiven(
 							over.reason === "service-restarted" ? "service" : "unknown",
 							of.about,
 						)
-					: undefined,
+					: reasonIs,
 			note: revoked
 				? denied
 					? ALSO_REVOKED

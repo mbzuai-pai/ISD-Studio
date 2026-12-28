@@ -584,6 +584,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 							reason: part.of.reason,
 						}}
 						why={part.why}
+						whyAs={part.whyAs}
 						doubt={part.doubt}
 						note={part.note}
 						whyNotSent={part.whyNotSent}

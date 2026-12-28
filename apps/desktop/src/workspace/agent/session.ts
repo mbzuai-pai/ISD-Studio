@@ -85,6 +85,8 @@ export type Part =
 			/** It went on without the answer: its own row is what the summary counts. */
 			ranAnyway?: boolean;
 			why?: string;
+			/** The words in which the agent was given it, in the person's name. */
+			whyAs?: string;
 			/** What Studio cannot vouch for: whether the agent got the answer. */
 			doubt?: string;
 			/** What else came of the answer. */

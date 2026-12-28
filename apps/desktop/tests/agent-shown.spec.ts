@@ -130,6 +130,83 @@ test("what was denied never counts as run", () => {
 	]);
 });
 
+test("what became of the reason for a denial stands at its record, and nowhere else", () => {
+	const events = recorded("request-denied");
+	const at = events.findIndex(
+		({ kind, data }) => kind === "notice" && data.code === "reason-sent",
+	);
+	const sent = events[at];
+	if (sent?.kind !== "notice") throw new Error("no reason was sent");
+	const first = sent.data.approval_id;
+	/** The same is asked again in the turn, and waits. */
+	const again = events.flatMap((event): BridgeEvent[] =>
+		event.kind === "approval.requested"
+			? [{ ...event, data: { ...event.data, approval_id: "again" } }]
+			: [],
+	);
+	const session = (notice?: object) => {
+		const then = notice && {
+			...sent,
+			data: { approval_id: first, ...notice },
+		};
+		return all(
+			[
+				...events.slice(0, at + 1),
+				...(then ? [then as BridgeEvent] : []),
+				...again,
+				...events
+					.slice(at + 1)
+					.filter(({ kind }) => !/^(turn|session)\./.test(kind)),
+			].map((event, i) => ({ ...event, seq: i + 1 }) as BridgeEvent),
+		);
+	};
+	const record = (notice?: object) => {
+		const [turn] = turnsOf(session(notice), PLACE);
+		const [part, ...others] = turn.parts.filter(
+			({ kind }) => kind === "record",
+		);
+		expect(others).toEqual([]);
+		return part.kind === "record" ? part : undefined;
+	};
+	const askedAgain = (notice?: object) =>
+		waitingOf(session(notice), PLACE).map(({ id, earlier }) => ({
+			id,
+			earlier: earlier?.replace(/\d\d:\d\d/, "00:00"),
+		}));
+	const denied = "You denied this at 00:00";
+	const why = "Do not add files.";
+	const whyAs = "I said no to your request to run a command. My reason: …";
+	expect(record()).toMatchObject({ why, whyAs, doubt: undefined });
+	expect(askedAgain()).toEqual([{ id: "again", earlier: `${denied}: ${why}` }]);
+
+	const lost = { code: "reason-not-delivered", message: "It is lost." };
+	const doubt = "Your reason did not reach the agent.";
+	expect(record(lost)).toMatchObject({ why, whyAs: undefined, doubt });
+	expect(askedAgain(lost)).toEqual([
+		{
+			id: "again",
+			earlier: `${denied}, but your reason did not reach the agent: ${why}`,
+		},
+	]);
+
+	const maybe = { code: "reason-not-delivered", may_have_arrived: true };
+	const unsure = "Studio does not know whether your reason reached the agent.";
+	expect(record(maybe)).toMatchObject({ why, whyAs, doubt: unsure });
+	expect(askedAgain(maybe)).toEqual([
+		{
+			id: "again",
+			earlier: `${denied}, and Studio does not know whether your reason reached the agent: ${why}`,
+		},
+	]);
+
+	// Of another request it says nothing here.
+	expect(record({ ...lost, approval_id: "again" })).toMatchObject({
+		why,
+		whyAs,
+		doubt: undefined,
+	});
+});
+
 test("a turn says how it ended and why, where that is known", () => {
 	const ends = (name: string) => read(turns(recorded(name))[0]);
 	expect(ends("turn-stopped")).toEqual([
