@@ -36,6 +36,8 @@ from isd_agent_bridge.wire import (
     MAX_REASON,
     MAX_TEXT,
     AgentErrorCode,
+    RunSettings,
+    SessionSettings,
     Withdrawn,
 )
 from isd_studio import agent_api, caller, changes_api, runtime, safeguards
@@ -101,6 +103,9 @@ class Service:
     async def fork(self, session_id: str, ask: Any) -> SessionInfo:
         self.asked.append(("fork", session_id, ask.request_id))
         return self.core.info(session_id)
+
+    async def settings(self, session_id: str) -> SessionSettings:
+        return self.core.settings(session_id)
 
     async def configure(self, session_id: str, ask: Any) -> None:
         self.asked.append(("configure", session_id, ask.preset, ask.model))
@@ -314,6 +319,15 @@ def test_a_session_says_what_its_runtime_can_do(
         assert said["last_seq"] == core.told_seq(w.id) > 0
         monkeypatch.setattr(core, "told_seq", lambda _: 7)  # and no other number
         assert w.ask("GET", w.at, SERVICE)[1]["last_seq"] == 7
+        # the settings are the service's to say, which knows what opening it again gives
+        again = SessionSettings(now=RunSettings(preset="read-only", network="off"))
+
+        async def settings(session_id: str) -> SessionSettings:
+            return again
+
+        monkeypatch.setattr(w.lab.service, "settings", settings)
+        said = w.ask("GET", w.at, SERVICE)[1]
+        assert said["settings"] == again.model_dump(mode="json")
         assert refused(w.ask("GET", "/agent/sessions/nothing")) == (
             404,
             "unknown_session",

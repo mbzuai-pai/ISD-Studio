@@ -855,10 +855,17 @@ class _Session:
         self.listed = self.listed.model_copy(update={"session_approvals": given})
         self.note()
 
-    def settings(self) -> SessionSettings:
-        """What the session runs with and what its next turn changes."""
-        ended = self.closing or self.info.state in OVER  # there is no next turn
-        change = {} if ended or self.change is None else self.change[0]
+    def settings(self, again: RunSettings | None = None) -> SessionSettings:
+        """What the session runs with and what its next turn changes. One that does not
+        run has what it goes on with when it is opened again: ``again`` says the limits
+        that it then gets, and what was chosen and not used counts."""
+        chosen = {} if self.change is None else self.change[0]
+        if self.over or self.closing:
+            values = {**self.runs, **chosen}
+            if again is not None:
+                values.update(preset=again.preset, network=again.network)
+            return SessionSettings(now=self._shown_settings(values))
+        change = {} if self.info.state in OVER else chosen  # no next turn
         then = {k: v for k, v in change.items() if self.runs.get(k) != v}
         return SessionSettings(
             now=self._shown_settings(self.runs),
@@ -940,14 +947,18 @@ class _Session:
         if self.listing is None or self.listed is None:
             return
         title = None if self.from_record else self.info.title
-        self.listed = self.listed.model_copy(
-            update={
-                "native_id": self.info.native_id,
-                "state": self.info.state,
-                "title": None if title is None else self.log.clean(title),
-                "updated_at": self.clock(),
-            }
-        )
+        update: Json = {
+            "native_id": self.info.native_id,
+            "state": self.info.state,
+            "title": None if title is None else self.log.clean(title),
+            "updated_at": self.clock(),
+        }
+        # a model chosen where no turn runs and none waits: the list has it at once, so
+        # a service that starts anew knows of it
+        model = None if self.change is None else self.change[0].get("model")
+        if model is not None and not self.turns and self.held is None:
+            update["model"] = self.log.clean(self.redact.text(model))
+        self.listed = self.listed.model_copy(update=update)
         self.unlisted = True
         if self.lister is None or self.lister.done():
             self.lister = asyncio.get_running_loop().create_task(self._list())
@@ -1738,6 +1749,7 @@ class Core:
             )
             s.closing = s.closed = s.over = True
             s.from_record = True  # ``info.title`` is what the list shows it by
+            s.change = before.change if before else None  # chosen, and not used yet
             s.listing, s.workspace = self._listing, self._workspace
             _follow_requests(s, before)
             # held here before, it says itself; else the list does, which has no effort
@@ -1911,9 +1923,12 @@ class Core:
         """What the session's runtime can do."""
         return await self._session(session_id).adapter.capabilities()
 
-    def settings(self, session_id: str) -> SessionSettings:
-        """What the session runs with, now and from its next turn."""
-        return self._session(session_id).settings()
+    def settings(
+        self, session_id: str, again: RunSettings | None = None
+    ) -> SessionSettings:
+        """What the session runs with, now and from its next turn. ``again``, of a
+        session that does not run: the limits that it gets when it is opened again."""
+        return self._session(session_id).settings(again)
 
     def last_seq(self, session_id: str) -> int:
         """The highest number that a listener of the session can have been given."""
@@ -2343,7 +2358,7 @@ class Core:
             if not change:
                 return
             if model is not None:
-                s.applying["model"] = model
+                s.applying["model"] = s.log.clean(s.redact.text(model))
             if policy is not None:
                 s.applying["policy"] = _cleaned(s.log, policy)
             s.change = change, set(s.turns)
@@ -2351,6 +2366,8 @@ class Core:
             # with the change, so whoever holds it is told before it does
             if s.turns or s.held is not None:
                 s.publish("session.configured", {"status": "pending", **change})
+            elif model is not None:
+                s.note()
 
     # ---- the stream -------------------------------------------------------------
 

@@ -146,6 +146,14 @@ class ProjectSettings:
             return "project"
         return "ask" if self.default_preset == "ask" else "read-only"
 
+    def session_of(self, native: str) -> str | None:
+        """The session that has the conversation the runtime calls ``native``."""
+        native = _conversation(native)
+        for session_id, session in self.sessions.items():
+            if native in session.native:
+                return session_id
+        return None
+
     def preset_of(self, session_id: str) -> str:
         """The preset in force: ``full`` only where the project allows it, and where it
         was chosen for this folder. Without it such a session has what new sessions
@@ -497,10 +505,9 @@ class SettingsStore:
 
         def apply(draft: Draft) -> None:
             settings = draft.settings
-            for session_id, session in settings.sessions.items():
-                if native in session.native:
-                    resumed.append(Resumed(session_id, fork=False))
-                    return
+            if (own := settings.session_of(native)) is not None:
+                resumed.append(Resumed(own, fork=False))
+                return
             if settings.begun_again is not None:
                 raise SettingsRefused("session_before_start_again")
             others, unread = self._elsewhere(project)
