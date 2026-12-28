@@ -19,6 +19,26 @@ export const pointOn = ([a, b, c, d]: Curve, share: number): Point => {
 	return { x: of("x"), y: of("y") };
 };
 
+/** How far this point is from the line; only as near as `reach` for certain. */
+export function awayFrom(curve: Curve, at: Point, reach: number): number {
+	const isBeside = (axis: "x" | "y") =>
+		curve.every((one) => one[axis] < at[axis] - reach) ||
+		curve.every((one) => one[axis] > at[axis] + reach);
+	if (isBeside("x") || isBeside("y")) return Infinity;
+	const away = (share: number) => {
+		const { x, y } = pointOn(curve, share);
+		return Math.hypot(x - at.x, y - at.y);
+	};
+	// The nearest of some points of it, and then nearer and nearer.
+	let best = 0;
+	for (let step = 1; step <= 2 * STEPS; step++)
+		if (away(step / (2 * STEPS)) < away(best)) best = step / (2 * STEPS);
+	for (let by = 1 / (4 * STEPS); by > 1e-6; by /= 2)
+		for (const share of [Math.max(0, best - by), Math.min(1, best + by)])
+			if (away(share) < away(best)) best = share;
+	return away(best);
+}
+
 /**
  * How a line goes: out of both strands, each to one side of the chain and this share of its length far, the next one of the helix a
  * little further or less far; or over everything between them.
@@ -208,8 +228,15 @@ export function betweenBases(curve: Curve): readonly Point[] {
 	);
 }
 
-/** A layout with the lines of its pseudoknots, by part; there are none for any other part. All of them are inside the box. */
-export type Drawn = Layout & { lines: readonly (readonly Curve[])[] };
+/**
+ * A layout with the lines of its pairs, by part and in the order of its pairs: those of its pseudoknots, and in an arc diagram those
+ * of the stems too. The pairs of a stem without lines are straight. All of them are inside the box.
+ */
+export type Drawn = Layout & {
+	lines: readonly (readonly Curve[])[];
+	/** The sequence is one straight line. */
+	isLine?: boolean;
+};
 export function drawnOf(
 	{ list }: Pick<StructureElements, "list">,
 	layout: Layout,

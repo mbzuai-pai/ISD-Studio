@@ -17,17 +17,15 @@ import { DropdownMenu, type MenuEntry } from "@/design-system/components";
 import { focusWithRing, ignoreActivationKeys } from "@/design-system/focus";
 import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
-import { drawnOf } from "./crossing";
 import {
 	elementsOf,
 	type SecondaryStructure,
 	type StructureElement,
 } from "./elements";
 import { Keys } from "./Keys";
-import { layoutOf } from "./layout";
 import { endsOf, gradientOf, type Track, useScale, valueAt } from "./paint";
 import { everything, pressed } from "./pickKeys";
-import { StructureDrawing } from "./StructureDrawing";
+import { type Form, StructureDrawing } from "./StructureDrawing";
 import {
 	baseText,
 	changeText,
@@ -44,6 +42,7 @@ import {
 	selectionText,
 	shortText,
 	structureText,
+	tableOf,
 	targetOf,
 	valueText,
 } from "./say";
@@ -64,14 +63,27 @@ const KEYS =
 	"Arrows move · Enter selects · Space adds · S takes the stem or loop · G goes to · ? shows every key";
 const KEYS_SHORT = "Arrows move · Enter selects · ? shows every key";
 const MOD = detectPlatform() === "mac" ? "⌘" : "Ctrl";
-const HOW = `Click a base · Shift extends · ${MOD} adds · double click takes the stem or loop · drag moves the drawing`;
+const HOW = `Click a base or a loop · Shift extends · ${MOD} adds · double click takes the stem or loop · drag moves the drawing`;
+const HOW_ARCS = `Click a base, an arc or a loop, or drag along the line · Shift extends · ${MOD} adds`;
 const HOW_SHORT = "Click a base · double click takes its stem or loop";
 /** How long the button says that it has copied. */
 const COPIED = 2000;
+/** So many selections that are gone can be had back. */
+const KEPT = 20;
+/** So many steps can be gone back. */
+const STEPS = 100;
 /** A double click is one selection, and is said once. */
 const DOUBLE = 300;
 /** So long the key that led to the drawing does nothing there, in ms: it may have been pressed twice. */
 const LATE = 500;
+
+type Steps = {
+	back: readonly Picked[];
+	on: readonly Picked[];
+	/** The last step made a run longer or shorter with Shift and a key. */
+	isRun?: boolean;
+};
+const NO_STEPS: Steps = { back: [], on: [] };
 
 const RESTORES = ({ ranges }: Picked) =>
 	`Restore selects ${rangesText(ranges)} again`;
@@ -106,13 +118,12 @@ function Recorded({ record, tracks = NONE }: RecordViewProps) {
 	const [structured] = useState(
 		(): Structured => ({ name, sequence, elements: elementsOf(record) }),
 	);
-	const layout = useMemo(
-		() => drawnOf(structured.elements, layoutOf(structured.elements)),
-		[structured],
-	);
+	const [form, setForm] = useState<Form>("drawing");
 	const facts = useMemo(() => factsOf(structured), [structured]);
 	const [picked, setPicked] = useState<Picked>(NOTHING);
-	const [before, setBefore] = useState<Picked>();
+	/** Selections that are gone, the one that went last at the end. */
+	const [lost, setLost] = useState<readonly Picked[]>([]);
+	const before = lost.at(-1);
 	const [hovered, setHovered] = useState<{
 		position?: number;
 		part?: StructureElement;
@@ -167,26 +178,97 @@ function Recorded({ record, tracks = NONE }: RecordViewProps) {
 		countOf(ranges) > 1 &&
 		countOf(ranges) < sequence.length &&
 		!partOf(structured.elements, ranges);
-	const pick = (now: Picked) => {
+	/** What was selected before, step by step, and what a step back has left. */
+	const [steps, setSteps] = useState<Steps>(NO_STEPS);
+	const pick = (now: Picked, by?: "key" | "pointer") => {
 		setWhy(undefined);
 		setPicked(now);
 		if (now.ranges === picked.ranges) return;
-		// One that was put together is kept until there is another such one, of as many runs: a single run is soon taken again.
-		const isWorthMore = (than: Picked) =>
-			before &&
-			isBuilt(before) &&
-			!(isBuilt(than) && than.ranges.length >= before.ranges.length);
-		const isGone = isLost(picked, now);
-		if (isWorthMore(isGone ? picked : now)) return;
-		if (isGone && (isBuilt(picked) || now.ranges.length === 0))
-			setBefore(picked);
-		else if (now.ranges.length > 0) setBefore(undefined);
+		setLost((all) => lostNow(all, picked, now));
+		// A run that a held key makes longer and longer is one step.
+		const isRun =
+			by === "key" &&
+			now.anchor !== undefined &&
+			now.anchor === picked.anchor &&
+			now.beside === picked.beside;
+		if (isSame(now.ranges, picked.ranges)) return;
+		setSteps(({ back, isRun: wasRun }) => ({
+			// The drawing and what is round it both take an Escape: that is one step.
+			back:
+				(isRun && wasRun) || back.at(-1) === picked
+					? back
+					: [...back, picked].slice(-STEPS),
+			on: [],
+			isRun,
+		}));
 	};
+	/** One step back, or on again after it. */
+	const steppedTo = (to: Picked | undefined, now: Steps) => {
+		if (!to) return;
+		setWhy(undefined);
+		// As a new one: it was not asked for by name again, and is only brought into sight. With nothing selected the person stays here.
+		setPicked(to.ranges.length > 0 ? { ...to } : cleared(picked));
+		setLost((all) => lostNow(all, picked, to));
+		setSteps({ ...now, isRun: false });
+	};
+	const goesBack = () => {
+		const { back, on } = steps;
+		if (back.length === 0)
+			return says("There is no earlier selection to bring back");
+		steppedTo(back.at(-1), {
+			back: back.slice(0, -1),
+			on: [...on, picked],
+		});
+	};
+	const goesOn = () => {
+		const { back, on } = steps;
+		if (on.length === 0) return says("There is no later selection");
+		steppedTo(on.at(-1), { back: [...back, picked], on: on.slice(0, -1) });
+	};
+	/** One that was put together is worth keeping. Any other is offered again only while there is none, and once nothing is selected. */
+	const lostNow = (all: readonly Picked[], was: Picked, now: Picked) => {
+		const others = all.filter((one) => !isSame(one.ranges, now.ranges));
+		const isGone = isLost(was, now) || countOf(now.ranges) === sequence.length;
+		if (was.ranges.length === 0 || !isGone) return others.filter(isBuilt);
+		const kept = others.filter(
+			(one) => isBuilt(one) && !isSame(one.ranges, was.ranges),
+		);
+		if (isBuilt(was)) return [...kept, was].slice(-KEPT);
+		return kept.length === 0 && now.ranges.length === 0 ? [was] : kept;
+	};
+	/** The last one that went. What is selected now goes behind all others, so that pressing again and again leads to each of them. */
+	const restores = () => {
+		if (!before) return;
+		setWhy(undefined);
+		// As a new one: it was not asked for by name again, and is only brought into sight.
+		setPicked({ ...before });
+		setSteps(({ back }) => ({
+			back: [...back, picked].slice(-STEPS),
+			on: [],
+		}));
+		setLost((all) => [
+			...(isBuilt(picked) ? [picked] : []),
+			...all.slice(0, -1).filter((one) => !isSame(one.ranges, picked.ranges)),
+		]);
+	};
+	/** To what is selected, as if it had been asked for by name. */
+	const returns = () => {
+		if (picked.ranges.length === 0) return says("Nothing is selected");
+		const now = { ...picked };
+		setWent(now);
+		setPicked(now);
+		// Nothing of it has changed that would have to be told.
+		last.current = { ...last.current, picked: now };
+		speaks("What is selected is in view");
+	};
+	/** What a pointer that is down would select: shown like the selection, which it is once it is let go. */
+	const [dragged, setDragged] = useState<Picked>();
+	const shown = dragged ?? picked;
 	const summary =
-		picked.ranges.length > 0
-			? selectionText(structured, picked.ranges)
+		shown.ranges.length > 0
+			? selectionText(structured, shown.ranges)
 			: undefined;
-	const mean = meanText(picked.ranges, told[0]);
+	const mean = meanText(shown.ranges, told[0]);
 	const isThere = isByKey || picked.ranges.length > 0;
 	const readout =
 		why ??
@@ -289,6 +371,12 @@ function Recorded({ record, tracks = NONE }: RecordViewProps) {
 			shortcut: "P",
 			onSelect: () => does("p"),
 		},
+		{
+			id: "return",
+			label: "Go to what is selected",
+			shortcut: "T",
+			onSelect: returns,
+		},
 	];
 	const copying: MenuEntry[] = [
 		{
@@ -307,6 +395,12 @@ function Recorded({ record, tracks = NONE }: RecordViewProps) {
 						.join("\n"),
 					"FASTA",
 				),
+		},
+		{
+			id: "table",
+			label: tracks.length > 0 ? "Table, with its values" : "Table",
+			onSelect: () =>
+				copies(tableOf(structured, picked.ranges, tracks), "Table"),
 		},
 		{
 			id: "dot-bracket",
@@ -353,6 +447,14 @@ function Recorded({ record, tracks = NONE }: RecordViewProps) {
 					event.preventDefault();
 					pick(everything(picked, { sequence }));
 				}
+				if (matchesShortcut(event.nativeEvent, "Mod+Z")) {
+					event.preventDefault();
+					goesBack();
+				}
+				if (matchesShortcut(event.nativeEvent, "Mod+Shift+Z")) {
+					event.preventDefault();
+					goesOn();
+				}
 				if (event.key === "Escape" && picked.ranges.length > 0) {
 					event.preventDefault();
 					pick(cleared(picked));
@@ -374,7 +476,10 @@ function Recorded({ record, tracks = NONE }: RecordViewProps) {
 				if (at.matches("[data-slot=structure-drawing]:focus-visible"))
 					setByKey(true);
 			}}
-			onBlurCapture={() => setByKey(false)}
+			onBlurCapture={({ currentTarget, relatedTarget }) => {
+				// At a button of the view the person still wants to see where they are.
+				if (!currentTarget.contains(relatedTarget)) setByKey(false);
+			}}
 		>
 			<div className="flex min-h-8 items-center gap-3">
 				<h2 className="mr-auto min-w-0 truncate text-base font-semibold">
@@ -416,11 +521,13 @@ function Recorded({ record, tracks = NONE }: RecordViewProps) {
 			</div>
 			<div className="grid min-h-40 flex-1">
 				<StructureDrawing
+					form={form}
+					onForm={setForm}
 					structured={structured}
-					layout={layout}
-					picked={picked}
+					picked={shown}
 					went={went}
 					onPick={pick}
+					onDrag={setDragged}
 					onHover={(position, part) => {
 						setHovered({ position, part });
 						if (part) setWhy(undefined);
@@ -428,6 +535,11 @@ function Recorded({ record, tracks = NONE }: RecordViewProps) {
 					onSay={says}
 					onTell={speaks}
 					onGoTo={() => setGoing(true)}
+					onReturn={returns}
+					onFormChosen={(byKey) => {
+						goesToDrawing(byKey ? undefined : []);
+						setByKey(byKey);
+					}}
 					track={track}
 					// Where the person is stays to be seen while they say where to go.
 					withCursor={isByKey || isGoing}
@@ -478,32 +590,35 @@ function Recorded({ record, tracks = NONE }: RecordViewProps) {
 				) : (
 					<>
 						<div className="flex min-w-0 basis-full items-center gap-1 @xl/record:flex-1">
-							<p data-slot="selection" className="min-w-0 truncate">
-								{summary ?? (
-									<span className="text-quiet">
-										{before ? (
-											"Cleared"
-										) : (
-											<>
-												<span className="@3xl/record:hidden">
-													{isByKey ? KEYS_SHORT : HOW_SHORT}
-												</span>
-												<span className="hidden @3xl/record:inline">
-													{isByKey ? KEYS : HOW}
-												</span>
-											</>
-										)}
-									</span>
-								)}
-							</p>
-							{mean && (
-								<p
-									data-slot="mean"
-									className="hidden shrink-0 pl-2 text-quiet @md/record:block"
-								>
-									{mean}
+							{/* The mean goes to a second line, which is not seen, where it would cut off what is selected. */}
+							<div className="flex h-8 min-w-0 flex-1 flex-wrap overflow-hidden">
+								<p data-slot="selection" className="max-w-full truncate">
+									{summary ?? (
+										<span className="text-quiet">
+											{before ? (
+												"Cleared"
+											) : (
+												<>
+													<span className="@3xl/record:hidden">
+														{isByKey ? KEYS_SHORT : HOW_SHORT}
+													</span>
+													<span className="hidden @3xl/record:inline">
+														{isByKey ? KEYS : form === "arcs" ? HOW_ARCS : HOW}
+													</span>
+												</>
+											)}
+										</span>
+									)}
 								</p>
-							)}
+								{mean && (
+									<p
+										data-slot="mean"
+										className="shrink-0 pl-2 whitespace-nowrap text-quiet"
+									>
+										{mean}
+									</p>
+								)}
+							</div>
 							{before && (
 								<Tooltip content={RESTORES(before)}>
 									<Button
@@ -511,13 +626,16 @@ function Recorded({ record, tracks = NONE }: RecordViewProps) {
 										variant="ghost"
 										className="ml-auto max-w-48"
 										onClick={({ detail }) => {
-											pick(before);
-											setBefore(undefined);
+											restores();
 											goesToDrawing(detail ? [] : undefined);
 										}}
 									>
 										<span className="truncate">
-											Restore {shortText(structured, before.ranges)}
+											Restore
+											<span className="sr-only @lg/record:not-sr-only">
+												{" "}
+												{shortText(structured, before.ranges)}
+											</span>
 										</span>
 									</Button>
 								</Tooltip>
@@ -684,7 +802,7 @@ function GoTo({
 				)}
 			>
 				{why ??
-					`A position from 1 to ${structured.sequence.length}, a range or a name`}
+					`A position from 1 to ${structured.sequence.length}, a range, a name, or several with commas`}
 			</span>
 		</form>
 	);

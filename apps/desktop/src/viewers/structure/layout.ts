@@ -34,6 +34,8 @@ export type ElementShape = {
 	 */
 	outlines: readonly (readonly Point[])[];
 	label: Point;
+	/** Where its name begins to look for its place. Left out where that is the middle of its bases. */
+	stands?: Point;
 };
 
 export type Layout = {

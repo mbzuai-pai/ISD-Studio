@@ -15,7 +15,9 @@ import {
 	dotBracketOf,
 	meanText,
 	pairKind,
+	partText,
 	type Structured,
+	tableOf,
 	targetOf,
 } from "../src/viewers/structure/say";
 import {
@@ -57,7 +59,9 @@ test("T pairs as U does, small letters as large ones, and what may be a standard
 
 test("a mean is that of the bases that were measured", () => {
 	const values = [0.2, null, 0.4, Number.NaN, 0.6, null];
-	expect(meanText([[1, 3]], track(values, 0, 1))).toBe("mean SHAPE 0.3");
+	expect(meanText([[1, 3]], track(values, 0, 1))).toBe(
+		"mean SHAPE 0.3, 1 not measured",
+	);
 	expect(
 		meanText(
 			[
@@ -66,7 +70,7 @@ test("a mean is that of the bases that were measured", () => {
 			],
 			track(values, 0, 1),
 		),
-	).toBe("mean SHAPE 0.4");
+	).toBe("mean SHAPE 0.4, 2 not measured");
 	expect(meanText([[4, 4]], track(values, 0, 1))).toBe("");
 	expect(
 		meanText(
@@ -78,7 +82,96 @@ test("a mean is that of the bases that were measured", () => {
 		),
 	).toBe("SHAPE not measured");
 	// There are fewer values than bases.
-	expect(meanText([[5, 9]], track(values, 0, 1))).toBe("mean SHAPE 0.6");
+	expect(meanText([[5, 9]], track(values, 0, 1))).toBe(
+		"mean SHAPE 0.6, 4 not measured",
+	);
+	expect(
+		meanText(
+			[
+				[1, 1],
+				[3, 3],
+			],
+			track(values, 0, 1),
+		),
+	).toBe("mean SHAPE 0.3");
+});
+
+test("what is selected can be copied as a table, with every track", () => {
+	const record = structured("R", "GAAAC", [[1, 5]]);
+	const tracks = [
+		track([0.25, null, 1.123456, 2], 0, 1),
+		{ ...track([1, 2, 3, 4, 5], 0, 1), name: "DMS\t(2nd)\nrun" },
+	];
+	expect(
+		tableOf(
+			record,
+			[
+				[1, 2],
+				[5, 5],
+			],
+			tracks,
+		).split("\n"),
+	).toEqual([
+		"Position\tBase\tPaired with\tPart\tSHAPE\tDMS (2nd) run",
+		"1\tG\t5\tStem 1\t0.25\t1",
+		"2\tA\t\tHairpin loop 1\t\t2",
+		"5\tC\t1\tStem 1\t\t5",
+	]);
+	expect(tableOf(record, [[3, 3]], []).split("\n")).toEqual([
+		"Position\tBase\tPaired with\tPart",
+		"3\tA\t\tHairpin loop 1",
+	]);
+	// The value as it is, and not as it is said.
+	expect(tableOf(record, [[3, 3]], tracks)).toContain("\t1.123456\t3");
+	// Without the noise of a sum.
+	const sums = [{ ...tracks[0], values: [0.1 + 0.2, 1.1 * 3] }];
+	expect(tableOf(record, [[1, 2]], sums)).toMatch(/\t0\.3\n.*\t3\.3$/);
+});
+
+test("several places can be asked for at once", () => {
+	const RNA = of("RNA-001");
+	const stem = RNA.elements.list.find(({ name }) => name === "Stem 2");
+	expect(targetOf("34-60, 8-9", RNA)).toEqual({
+		cursor: [34, 60],
+		ranges: [
+			[8, 9],
+			[34, 60],
+		],
+	});
+	expect(targetOf("4 and 5", RNA)).toEqual({
+		cursor: [4, 4],
+		ranges: [[4, 5]],
+	});
+	expect(targetOf("stem 2; 1", RNA)).toEqual({
+		cursor: [stem?.ranges[0][0], stem?.ranges[0][0]],
+		ranges: [[1, 1], ...(stem?.ranges ?? [])],
+	});
+	// A comma at the end is no second place.
+	expect(targetOf("7,", RNA)).toEqual(targetOf("7", RNA));
+	expect(targetOf("8-9, 90", RNA)).toEqual({
+		why: "90: Positions run from 1 to 72",
+	});
+	expect(targetOf("8-9, stem", RNA)).toEqual({
+		why: "stem: Which one? Stem 1, Stem 2 or Stem 3",
+	});
+});
+
+test("a jump to another part says all of that part, a step does not", () => {
+	const RNA = of("RNA-001");
+	const [first, second] = ["Stem 1", "Stem 2"].map((wanted) => {
+		const part = RNA.elements.list.find(({ name }) => name === wanted);
+		if (!part) throw new Error(`there is no ${wanted}`);
+		return part;
+	});
+	const at = (position: number) => movedTo(NOTHING, [position, position]);
+	const jump = changeText(RNA, at(first.ranges[0][0]), at(second.ranges[0][0]));
+	expect(jump).toContain(partText(second));
+	const [from, to] = second.ranges[0];
+	expect(changeText(RNA, at(from - 1), at(from))).not.toContain(
+		partText(second),
+	);
+	// In the same part there is nothing new to say.
+	expect(changeText(RNA, at(from), at(to))).not.toContain(partText(second));
 });
 
 test("a signed scale is as long on both sides of zero, however far the values go to one of them", () => {
