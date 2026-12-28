@@ -39,9 +39,10 @@ import {
 import type { Pair, StructureElement } from "./elements";
 import { layoutOf, type Point } from "./layout";
 import { fittedWith, type Name, wordsAt, wordsIn } from "./names";
-import { Cursor, Selected } from "./Outlines";
+import { Cursor, Pointed, Selected } from "./Outlines";
 import { type Painted, type Track, usePaint } from "./paint";
 import { everything, pressed } from "./pickKeys";
+import { useChosen, usePointing } from "./pointing";
 import { factsOf, pairKind, partAt, type Structured } from "./say";
 import {
 	has,
@@ -85,9 +86,10 @@ const LINE = 5;
 /** So often a run goes on while the pointer is held at the edge of the pane, in ms. */
 const HELD = 100;
 
-/** The positions that the person is looking at: what is selected there, or where the cursor is, or what is in the middle. */
 /** Dragged by fewer pixels up or down than this, an arc diagram goes to the side only. */
 const LEVEL = 8;
+/** Two fingers that rest for longer, in ms, begin a new swipe. */
+const PAUSE = 200;
 /** Where the person has gone to. */
 type Own = View & {
 	/** Up or down too: else the line of an arc diagram stands where there is the most to see, at every size of the pane. */
@@ -106,6 +108,7 @@ function seenAs(
 	return { ...held, y: (size.height / 2 - line) / own.unit };
 }
 
+/** The positions that the person is looking at: what is selected there, or where the cursor is, or what is in the middle. */
 function lookedAt(
 	view: View,
 	size: Size,
@@ -283,7 +286,6 @@ const Bases = memo(function Bases({
 	);
 });
 
-const MODIFIERS: readonly string[] = ["Alt", "Control", "Meta", "Shift"];
 const PAN = {
 	ArrowLeft: [1, 0],
 	ArrowRight: [-1, 0],
@@ -318,6 +320,7 @@ export function StructureDrawing({
 	onForm,
 	picked,
 	went,
+	pointed,
 	onPick,
 	onDrag,
 	onHover,
@@ -336,7 +339,9 @@ export function StructureDrawing({
 	picked: Picked;
 	/** What the person asked to be taken to: it is brought near, and not only into sight. */
 	went?: Picked;
-	onPick: (now: Picked, by: "key" | "pointer") => void;
+	/** What the pointer is on in another view. */
+	pointed?: { position?: number; part?: StructureElement };
+	onPick: (now: Picked, by: "key" | "pointer" | "double") => void;
 	/** What would be picked if the pointer were let go now; nothing where that has been given up. It comes back as `picked`. */
 	onDrag: (now?: Picked) => void;
 	/** The base and the stem or loop under the pointer. */
@@ -482,15 +487,27 @@ export function StructureDrawing({
 			return seenAs(to(from, size), layout, fit, size);
 		});
 	const pan = (right: number, down: number) =>
-		change((view) => {
-			// Two fingers that go along the line are never quite level.
-			const isLevel =
-				layout.isLine && !view.isMoved && Math.abs(down) < Math.abs(right) / 2;
-			return {
-				...moved(view, right, isLevel ? 0 : down),
-				isMoved: view.isMoved || (down !== 0 && !isLevel),
-			};
-		});
+		change((view) => ({
+			...moved(view, right, down),
+			isMoved: view.isMoved || down !== 0,
+		}));
+	/** Two fingers that go along the line are never quite level. A swipe is many small events, and is judged as a whole. */
+	const swipe = useRef({ right: 0, down: 0, at: 0, isLevel: true });
+	const swipes = (right: number, down: number, at: number) => {
+		if (!layout.isLine || own?.isMoved) return pan(right, down);
+		const before =
+			at - swipe.current.at < PAUSE
+				? swipe.current
+				: { right: 0, down: 0, isLevel: true };
+		const all = { right: before.right + right, down: before.down + down };
+		const isLevel =
+			before.isLevel &&
+			Math.abs(all.down) < Math.max(LEVEL, Math.abs(all.right) / 2);
+		swipe.current = { ...all, at, isLevel };
+		if (isLevel) return pan(right, 0);
+		// What it had gone up or down until it was seen not to be level comes with it.
+		pan(right, before.isLevel ? all.down : down);
+	};
 	const zoom = (factor: number, at?: Point) =>
 		change((view, size) => {
 			// The line stays in the pane: with the arcs in the middle it would soon be out of sight, and all bases with it.
@@ -598,12 +615,13 @@ export function StructureDrawing({
 		if (next.x !== view.x || next.y !== view.y)
 			setOwn({ ...next, isMoved: own.isMoved });
 	}, [withCursor, own, view, size, bases, layout, picked.cursor]);
-	const picks = (by: "key" | "pointer") => (now: Picked) => {
-		picker.current = by;
+	const picks = (by: "key" | "pointer" | "double") => (now: Picked) => {
+		picker.current = by === "key" ? "key" : "pointer";
 		onPick(now, by);
 	};
 	const press = picks("key");
 	const click = picks("pointer");
+	const doubleClick = picks("double");
 
 	// ---- The pointer ----
 	const [hovered, setHovered] = useState<number>();
@@ -713,11 +731,12 @@ export function StructureDrawing({
 		index: number,
 		event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean },
 		from?: number,
+		isDouble = false,
 	) => {
 		const { ranges } = elements.list[index];
 		if (ranges.length === 0) return;
 		const cursor = from ?? ranges[0][0];
-		click(
+		(isDouble ? doubleClick : click)(
 			taken(
 				picked,
 				isMod(event) || event.shiftKey ? [...picked.ranges, ...ranges] : ranges,
@@ -798,7 +817,7 @@ export function StructureDrawing({
 	};
 	/** The drawing has moved under a pointer that lies still. */
 	const hoversAgain = useEffectEvent(() => {
-		if (!rests.current || !isPointing || drag.current) return;
+		if (!rests.current || !pointing.isPointing || drag.current) return;
 		const point = pointOf(rests.current);
 		hovers(baseNear(point), partOf(underAt(rests.current), point));
 	});
@@ -825,8 +844,8 @@ export function StructureDrawing({
 		const timer = setInterval(() => selectsTo(), HELD);
 		return () => clearInterval(timer);
 	}, [isSelecting]);
-	/** The pointer was used after the keyboard: it can also lie still over the drawing. */
-	const [isPointing, setPointing] = useState(true);
+	const pointing = usePointing();
+	const menu = useChosen(() => onFormChosen(!pointing.isPointing));
 	const givesUp = () => {
 		setSelecting(false);
 		if (drag.current?.now) {
@@ -870,7 +889,11 @@ export function StructureDrawing({
 					`All of it is in sight. A pinch, or ${MOD_SIGN} and the wheel, zooms`,
 				);
 			event.preventDefault();
-			return pan(-event.deltaX * lines, -event.deltaY * lines);
+			return swipes(
+				-event.deltaX * lines,
+				-event.deltaY * lines,
+				event.timeStamp,
+			);
 		}
 		event.preventDefault();
 		zoom(
@@ -957,22 +980,19 @@ export function StructureDrawing({
 		else press(result.now);
 	};
 
-	/** Something in the menu was chosen: it was not only closed. */
-	const isChosen = useRef(false);
 	const describedBy = useId();
-	const outline = hovered === undefined ? undefined : parts[hovered];
+	const outline =
+		hovered === undefined
+			? parts.find(({ element }) => element === pointed?.part)
+			: parts[hovered];
+	const ringed = pointed?.position ? bases[pointed.position - 1] : undefined;
 	const across = lineAt(
 		isDragged ? undefined : (baseUnder ?? (withCursor ? picked.cursor[0] : 0)),
 	);
 	return (
 		<section
 			aria-label="2D drawing"
-			onKeyDownCapture={({ key }) => {
-				// One that is held for the wheel or a click is no use of the keyboard.
-				if (!MODIFIERS.includes(key)) setPointing(false);
-			}}
-			onPointerMoveCapture={() => setPointing(true)}
-			onWheelCapture={() => setPointing(true)}
+			{...pointing.handlers}
 			className="group/pane relative flex min-h-0 min-w-0 flex-col overflow-clip rounded-2xl bg-ink [--ground:var(--ink)] forced-colors:[--chalk:CanvasText] forced-colors:[--ground:Canvas] forced-colors:[--line-2:CanvasText] forced-colors:[--outline:CanvasText] forced-colors:[--quiet:CanvasText] forced-colors:[--ring:Highlight]"
 		>
 			<div className="flex min-h-11 items-center gap-0.5 py-1 pr-2 pl-4">
@@ -980,19 +1000,14 @@ export function StructureDrawing({
 				<div className="mr-auto pl-1">
 					<DropdownMenu
 						label="Drawn as"
-						onCloseAutoFocus={(event) => {
-							if (!isChosen.current) return;
-							isChosen.current = false;
-							event.preventDefault();
-							onFormChosen(!isPointing);
-						}}
+						onCloseAutoFocus={menu.onCloseAutoFocus}
 						entries={(Object.keys(FORMS) as Form[]).map((one) => ({
 							type: "radio",
 							id: one,
 							label: FORMS[one],
 							checked: one === form,
 							onSelect: () => {
-								isChosen.current = true;
+								menu.chooses();
 								onForm(one);
 								onTell(`Drawn as: ${FORMS[one]}`);
 							},
@@ -1051,7 +1066,7 @@ export function StructureDrawing({
 					onDoubleClick={(event) => {
 						const point = pointOf(event);
 						const part = partOf(underAt(event), point);
-						if (part !== undefined) takes(part, event, baseNear(point));
+						if (part !== undefined) takes(part, event, baseNear(point), true);
 					}}
 					onKeyDown={onKeyDown}
 					className={cn(
@@ -1139,6 +1154,12 @@ export function StructureDrawing({
 									/>
 								))}
 							</g>
+							{ringed && (
+								<Pointed
+									at={{ x: ringed.x * unit, y: ringed.y * unit }}
+									radius={radius + 4}
+								/>
+							)}
 							{withCursor && (
 								<Cursor
 									at={picked.cursor}
@@ -1157,13 +1178,11 @@ export function StructureDrawing({
 					{description}
 				</p>
 				{isPartly && (
-					// For the pointer: with the keyboard they would lie over the cursor, and `Alt` with the arrows does the same.
 					<div
+						// Under the line there are names all along, and over it there is more room.
 						className={cn(
-							// Under the line there are names all along, and over it there is more room.
+							pointing.className,
 							layout.isLine ? "top-2" : "bottom-2",
-							"absolute right-2 flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 pointer-coarse:opacity-100",
-							isPointing && "group-hover/pane:opacity-100",
 						)}
 					>
 						{MOVES.map(([key, label, Icon]) => (

@@ -15,15 +15,15 @@ const k = (text: string) => formatShortcut(text);
 const KEYS: readonly (readonly [string, string])[] = [
 	["← →", "The base before, the base after"],
 	["↑ ↓", "To the base it is paired with, and back"],
-	[`N, ${k("Shift+N")}`, "The next stem or loop, the one before"],
 	["Page Up, Page Down", "Ten bases back or on"],
 	["Home, End", "The first and the last base"],
+	["Shift with one of these", "Select from here to there"],
+	[`N, ${k("Shift+N")}`, "The next stem or loop, the one before"],
 	["G", "Go to a position, a range, a name, or several with commas"],
-	["T", "Go to what is selected"],
+	["T", "Go to what is selected, or to the base that you are on"],
 	["Enter", "Select this base alone"],
 	["Space", "Add this base, or take it out"],
-	["Shift with the above", "Select from here to there"],
-	["Space, then Shift", "The same, beside what is selected"],
+	["Space, then Shift", "Select from here to there, beside what is selected"],
 	[`S, ${k("Shift+S")}`, "Select the stem or loop, or add it"],
 	["P", "Add the bases that the selected ones are paired with"],
 	[k("Mod+A"), "Select everything"],
@@ -32,7 +32,7 @@ const KEYS: readonly (readonly [string, string])[] = [
 	[k("Mod+Shift+Z"), "On again to the one after it"],
 	[k("Mod+C"), "Copy the selected sequence"],
 	["+  −  0", "Closer, further away, all of it"],
-	[`${ALT} with an arrow`, "Move the view that way"],
+	[`${ALT} with an arrow`, "Move the drawing that way"],
 ];
 const POINTER: readonly (readonly [string, string])[] = [
 	["Click", "Select a base; on a name, on an arc or in a loop, all of it"],
@@ -43,8 +43,28 @@ const POINTER: readonly (readonly [string, string])[] = [
 	["Drag along the line of an arc diagram", "Select from here to there"],
 	[`Pinch, or ${MOD} and the wheel`, "Closer, or further away"],
 ];
+/** What the hand and the keyboard do in the 3D model and nowhere else. */
+const MODEL: readonly (readonly [string, string])[] = [
+	["Drag", "Turn the model"],
+	["Shift and drag, or the right button", "Move it"],
+	["Wheel, or a pinch", "Closer, or further away"],
+	["Double click on protein or an ion", "Bring it to the middle"],
+	["T", "Closer to what is selected; again: the next copy of it"],
+	["G, then B:110", "Residue 110 of chain B, in the numbering of the file"],
+	[`${ALT} with an arrow`, "Turn it that way"],
+	[`${ALT} and Shift with an arrow`, "Move it that way"],
+	["0 again", "Back to how it was turned at first"],
+];
+/** Where the 3D view is a table. Its rows go down, so the arrows change places. */
+const TABLE: readonly (readonly [string, string])[] = [
+	["↑ ↓", "The row above, the row below"],
+	["← →", "To the base it is paired with, and back"],
+	["Page Up, Page Down", "Ten rows up or down"],
+	["Home, End", "The first and the last row"],
+	[k("Mod+C"), "Copy the selected bases as a table"],
+];
 const SIGNS: readonly (readonly [string, string])[] = [
-	["Dotted edge", "This base was not measured"],
+	["Dotted edge, or dots on the model", "This base was not measured"],
 	["Dot on a pair", "A G–U pair"],
 	["Ring on a pair", "Another pair that is not a standard one"],
 	["Curved lines, dashed in an arc diagram", "The pairs of a pseudoknot"],
@@ -79,11 +99,14 @@ export function Keys({
 	isOpen,
 	onOpenChange,
 	onClosed,
+	withModel,
 }: {
 	isOpen: boolean;
 	onOpenChange: (isOpen: boolean) => void;
 	/** It has gone. True where it has said itself where the person goes on; else they are on its button. */
 	onClosed: () => boolean;
+	/** The record has a 3D model too. */
+	withModel: boolean;
 }) {
 	return (
 		<Popover open={isOpen} onOpenChange={onOpenChange}>
@@ -107,13 +130,23 @@ export function Keys({
 					onOpenChange(false);
 				}}
 				// Beside each other in a wide window, which is often a low one.
-				className="flex max-h-(--radix-popover-content-available-height) w-max max-w-(--radix-popover-content-available-width) flex-col gap-x-8 gap-y-4 overflow-y-auto p-3 lg:flex-row"
+				className="max-h-(--radix-popover-content-available-height) w-max max-w-(--radix-popover-content-available-width) overflow-y-auto p-3 pb-0"
 			>
-				<List title="Keys" rows={KEYS} />
-				<div className="grid content-start gap-4">
-					<List title="With the pointer" rows={POINTER} />
-					<List title="In the drawing" rows={SIGNS} isKeys={false} />
+				<div className="flex flex-col gap-x-8 gap-y-4 lg:flex-row">
+					<List title="Keys" rows={KEYS} />
+					<div className="grid content-start gap-4">
+						<List title="With the pointer" rows={POINTER} />
+						{withModel && <List title="In the 3D model" rows={MODEL} />}
+						{withModel && <List title="In its table" rows={TABLE} />}
+						<List title="In the drawing" rows={SIGNS} isKeys={false} />
+					</div>
 				</div>
+				{/* What goes on below the edge fades there; at the end this lies over nothing. */}
+				<div
+					aria-hidden
+					data-slot="more"
+					className="pointer-events-none sticky bottom-0 -mx-3 h-8 bg-linear-to-t from-ink-2 to-transparent forced-colors:hidden"
+				/>
 			</PopoverContent>
 		</Popover>
 	);

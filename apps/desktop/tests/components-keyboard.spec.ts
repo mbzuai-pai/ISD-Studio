@@ -397,18 +397,21 @@ test.describe("reference chips and peeks", () => {
 		await expect(tray.getByRole("listitem")).toHaveCount(3);
 		await chips.getByRole("button", { name: "RNA-007:35–52" }).hover();
 		await expect(tooltip(page)).toBeVisible();
-		// Measured once the page has scrolled the chip into view.
-		const under = await hidden.boundingBox();
-		if (!under) throw new Error("the tray's remove button has no box");
-		const x = under.x + under.width / 2;
-		const y = under.y + under.height / 2;
-		const card = await tooltip(page).boundingBox();
-		if (!card) throw new Error("the peek has no box");
-		// The peek covers the hidden button: this is the case the reader found, so the test must be in it.
-		expect(x).toBeGreaterThan(card.x);
-		expect(x).toBeLessThan(card.x + card.width);
-		expect(y).toBeGreaterThan(card.y);
-		expect(y).toBeLessThan(card.y + card.height);
+		let [x, y] = [0, 0];
+		// The two are measured one after the other, and the page may still scroll the chip into view.
+		await expect(async () => {
+			const card = await tooltip(page).boundingBox();
+			if (!card) throw new Error("the peek has no box");
+			const under = await hidden.boundingBox();
+			if (!under) throw new Error("the tray's remove button has no box");
+			x = under.x + under.width / 2;
+			y = under.y + under.height / 2;
+			// The peek covers the hidden button: this is the case the reader found, so the test must be in it.
+			expect(x).toBeGreaterThan(card.x);
+			expect(x).toBeLessThan(card.x + card.width);
+			expect(y).toBeGreaterThan(card.y);
+			expect(y).toBeLessThan(card.y + card.height);
+		}).toPass({ timeout: 5000 });
 
 		await page.mouse.move(x, y, { steps: 8 });
 		await page.mouse.click(x, y);

@@ -535,6 +535,6 @@ test("Go to shows all of a range, however far in the person was", async ({
 	await page.keyboard.type("the end");
 	await page.keyboard.press("Enter");
 	await expect(page.getByRole("status")).toHaveText(
-		"Nothing here is called so. It takes a position, a range such as 10–20, or a name such as 5′ end",
+		"Nothing here has that name. It takes a position, a range such as 10–20, or a name such as 5′ end",
 	);
 });
