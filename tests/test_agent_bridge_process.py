@@ -10,6 +10,7 @@ import contextlib
 import ctypes
 import json
 import os
+import queue
 import signal
 import subprocess
 import sys
@@ -19,7 +20,8 @@ import time
 import weakref
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from agent_bridge_process_support import (
@@ -43,6 +45,7 @@ from isd_agent_bridge.process import (
     CommandGroup,
     InputClosed,
     LineTooLong,
+    Outgoing,
     ProcessError,
     RuntimeProcess,
     UnsupportedExecutable,
@@ -328,6 +331,72 @@ async def test_a_runtime_that_exits_when_asked_ends_its_command_and_is_not_kille
     await wait_until(
         lambda: not process_is_alive(fake.command), what="the command's end"
     )
+
+
+@pytest.mark.parametrize("breaks_at", [None, 0, 1, 2, 3])
+def test_a_line_says_that_the_runtime_can_have_it_before_its_newline_goes(
+    breaks_at: int | None,
+) -> None:
+    """And no longer says so where the newline could not go, or any step before it."""
+    line = Outgoing(b"answer\n")
+    steps: list[tuple[bytes, bool]] = []
+
+    def step(data: bytes = b"flush") -> None:
+        steps.append((data, line.handed))
+        if breaks_at == len(steps) - 1:
+            raise BrokenPipeError
+
+    ends: list[str] = []
+    waiting: queue.Queue[tuple[bytes, None] | None] = queue.Queue()
+    waiting.put((line, None))
+    waiting.put(None)
+    RuntimeProcess._write_input(
+        cast(
+            RuntimeProcess,
+            SimpleNamespace(
+                _popen=SimpleNamespace(
+                    stdin=SimpleNamespace(write=step, flush=step, close=lambda: None)
+                ),
+                _input=waiting,
+                _input_broken=False,
+                _post=lambda does, *_: ends.append(does.__name__),
+            ),
+        )
+    )
+    whole = [
+        (b"answer", False),
+        (b"flush", False),
+        (b"\n", True),
+        (b"flush", True),
+    ]
+    assert steps == whole[: 4 if breaks_at is None else breaks_at + 1]
+    assert line.handed == (breaks_at is None)
+    assert ends == ["_succeed" if breaks_at is None else "_fail"]
+
+
+@scenario
+async def test_a_line_does_not_say_that_the_runtime_can_have_it_while_its_write_waits(
+    tmp_path: Path,
+) -> None:
+    """Nor where the input was closed before it."""
+    reads_later = "import sys, time; time.sleep(2); sys.stdin.buffer.read()"
+    process = await RuntimeProcess.start(
+        [sys.executable, "-c", reads_later], cwd=tmp_path, env=runtime_environment()
+    )
+    try:
+        long, after = Outgoing(b"x" * 400_000 + b"\n"), Outgoing(b"after\n")
+        writing = asyncio.gather(process.send(long), process.send(after))
+        await asyncio.sleep(0.2)  # the pipe is full: neither line is whole
+        assert not long.handed and not after.handed and not writing.done()
+        await writing
+        assert long.handed and after.handed
+        process.close_input()
+        late = Outgoing(b"late\n")
+        with pytest.raises(InputClosed):
+            await process.send(late)
+        assert not late.handed
+    finally:
+        await process.stop()
 
 
 @scenario

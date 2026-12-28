@@ -1692,19 +1692,35 @@ test.describe("a Stop that takes long", () => {
 	}) => {
 		await page.clock.install();
 		await openShell(page, { ...WIDE, agent: "working", stop: "slow" });
-		await button(page, "Stop").click();
-		const heard = page.locator("[data-slot=announcer]");
-		await page.clock.runFor(2500);
-		await expect(heard).not.toContainText("Still stopping");
-		await page.clock.runFor(700);
-		await expect(heard).toContainText(
+		// The page's clock runs on by itself between two steps, on a slow machine for seconds: past the forced shutdown, and past
+		// the time a line stays. Held, it goes only as far as it is told.
+		await hold(page);
+		// Each line is kept as it is announced, so one that has gone again counts too.
+		await page.locator("[data-slot=announcer]").evaluate((at) => {
+			const heard: string[] = [];
+			(window as unknown as { heard: string[] }).heard = heard;
+			new MutationObserver((changes) => {
+				for (const { addedNodes } of changes)
+					for (const line of addedNodes) heard.push(line.textContent ?? "");
+			}).observe(at, { childList: true });
+		});
+		const stillStopping = () =>
+			page.evaluate(() =>
+				(window as unknown as { heard: string[] }).heard.filter((line) =>
+					line.startsWith("Still stopping"),
+				),
+			);
+		const once = [
 			"Still stopping. If it goes on, Studio shuts the agent down. You need not do anything.",
-		);
+		];
+		await button(page, "Stop").click();
+		await page.clock.runFor(2500);
+		expect(await stillStopping()).toEqual([]);
+		await page.clock.runFor(700);
+		await expect.poll(stillStopping).toEqual(once);
 		for (let second = 0; second < 5; second++) {
 			await page.clock.runFor(1000);
-			expect(
-				await heard.locator("p", { hasText: "Still stopping" }).count(),
-			).toBeLessThan(2);
+			expect(await stillStopping()).toEqual(once);
 		}
 	});
 
