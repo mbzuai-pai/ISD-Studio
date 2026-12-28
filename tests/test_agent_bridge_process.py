@@ -534,18 +534,33 @@ async def test_sigterm_reaches_the_runtimes_group_not_only_the_runtime(
 ) -> None:
     # The stop signals the group, so a child of the runtime in it is told too: it writes
     # a note when it is. Both outcomes of the stop, then, and nothing is left.
-    for flags, outcome in (
-        ((), "exited"),
-        (("--ignore-eof", "--ignore-term"), "killed"),
+    for flags, outcome, grace in (
+        ((), "exited", 3.0),  # ends as soon as the runtime does
+        (("--ignore-eof", "--ignore-term"), "killed", 0.5),  # waits all of it
     ):
         note = tmp_path / f"child-{outcome}"
         fake = await start_fake(tmp_path, cleanup, "--child", str(note), *flags)
         child = fake.started("child")
-        report = await fake.process.stop(grace=0.5)
+        report = await fake.process.stop(grace=grace)
         assert report.outcome == outcome
         await wait_until(gone(child), what="the child's end")
         assert note.read_text() == "term"
         assert not report.group_ended  # nothing was left for the stop to end
+
+
+@scenario
+@pytest.mark.skipif(ON_WINDOWS, reason="process groups are not on Windows")
+async def test_a_child_that_takes_a_moment_after_sigterm_is_left_to_finish(
+    tmp_path: Path, cleanup: Cleanup
+) -> None:
+    note = tmp_path / "note"
+    fake = await start_fake(tmp_path, cleanup, "--child", str(note), "--child-slow")
+    child = fake.started("child")
+    report = await fake.process.stop(grace=3)
+    assert report.outcome == "exited"
+    await wait_until(gone(child), what="the child's end")
+    assert note.read_text() == "term, done"  # told once, and not cut off
+    assert not report.group_ended
 
 
 @scenario
