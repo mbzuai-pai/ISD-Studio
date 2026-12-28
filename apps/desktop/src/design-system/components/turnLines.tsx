@@ -114,7 +114,8 @@ export function turnLines({
 	const words = {
 		stopped: all("stopped"),
 		left: all("left running"),
-		lost: all("whose end is not known"),
+		// Whoever stopped it takes it for over: what may go on is told as that.
+		lost: { ...all("whose end is not known"), command: "may still be running" },
 		unknown: {
 			command: "may have run",
 			change: "may have been made",

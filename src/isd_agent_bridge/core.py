@@ -769,12 +769,16 @@ class _Session:
         self.preset = preset
         if ended:
             self.note_approvals()
+        asked = {
+            a.session_approval_id: a.from_approval for a in self.approvals.listed()
+        }
         return [
             (
                 "notice",
                 {
                     "code": "approval-suspended",
                     "session_approval_id": given,
+                    "from_approval": asked[given],
                     "message": _SUSPENDED,
                 },
             )
@@ -801,12 +805,13 @@ class _Session:
         self.refusals.append((pending.scope, pending.real, pending.request))
         ended = self.approvals.every_covering(pending.scope, pending.real)
         for given in ended:
-            self.approvals.revoke(given)
+            gone = self.approvals.revoke(given)
             self.publish(
                 "notice",
                 {
                     "code": "approval-revoked",
                     "session_approval_id": given,
+                    "from_approval": gone.from_approval,
                     "approval_id": pending.request.approval_id,  # what was refused
                     "message": _REFUSED,
                 },
@@ -820,12 +825,13 @@ class _Session:
         unless a refusal that came meanwhile covers it: that refusal ends it as well."""
         for scope, real, request in self.refusals[mark:]:
             if made is not None and self.approvals.covers(made, scope, real):
-                self.approvals.revoke(made)
+                gone = self.approvals.revoke(made)
                 self.publish(
                     "notice",
                     {
                         "code": "approval-revoked",
                         "session_approval_id": made,
+                        "from_approval": gone.from_approval,
                         "approval_id": request.approval_id,  # what was refused
                         "message": _REFUSED,
                     },
@@ -1466,6 +1472,15 @@ def _said(kind: str, data: Json) -> bool:
     return kind == "input.sent"
 
 
+def _say_state(s: _Session) -> None:
+    """Say what state a session is opened in where its log last says another. A runtime
+    says what changes from here on, and the log of a session that was closed, or that a
+    service that stopped left in the middle of a turn, says what is not so any more."""
+    said = [e.data.get("state") for e in s.log.after(0) if e.kind == "session.state"]
+    if said and said[-1] != s.info.state:
+        s.publish("session.state", {"state": s.info.state})
+
+
 def _recall_messages(s: _Session) -> None:
     """What the session's log says went out, or may have: none of those IDs is sent
     again (ADR 0018). The log is a file, so what it holds is taken as it is found."""
@@ -1720,6 +1735,7 @@ class Core:
                 s.note()
             if before is None:
                 _close_left_open(s)
+            _say_state(s)
             if gone and not any(map(_says_gone, log.after(0))):
                 s.publish("notice", {"code": "conversation-gone", "message": _GONE})
             await s.settle()
@@ -2227,6 +2243,7 @@ class Core:
             {
                 "code": "approval-revoked",
                 "session_approval_id": session_approval_id,
+                "from_approval": approval.from_approval,
                 "message": _REVOKED,
             },
         )
@@ -2483,6 +2500,7 @@ class Core:
         log.watch(partial(_tell_of_the_record, s))
         if before is None:  # not held here: the service may have stopped in its midst
             _close_left_open(s)
+        _say_state(s)
         _recall_messages(s)
         if begins_with is not None and not s.opening:
             s.opening = begins_with
