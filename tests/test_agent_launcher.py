@@ -1732,3 +1732,57 @@ async def test_a_resume_of_a_session_with_no_choice_asks_for_no_models(
     await service.resume(session_id)
     assert given(service) == (None, None) and not asked
     await service.launcher.shutdown()
+
+
+@scenario
+@pytest.mark.parametrize("left_out", ["model", "reasoning_effort"])
+async def test_a_message_sent_with_what_a_resume_left_out_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, left_out: str
+) -> None:
+    """The view named it before the resume; the runtime's own runs now."""
+    lab = Lab(tmp_path)
+    service = Service(lab)
+    session_id = await closed_with(service, model="fake-small", reasoning_effort="high")
+    seen = (await service.launcher.settings(session_id)).now
+    small, large = await service.runtime.list_models()
+
+    async def list_models() -> list[Any]:
+        if left_out == "model":
+            return [large]
+        return [small.model_copy(update={"reasoning_efforts": ["low"]}), large]
+
+    monkeypatch.setattr(service.runtime, "list_models", list_models)
+    monkeypatch.setattr(service.runtime, "_check_model", lambda model: None)
+    await service.resume(session_id)
+    message = UserTurn(message_id="after", text="go on")
+    with pytest.raises(SettingsChangedError):
+        await service.core.send(session_id, message, runs_with=seen)
+    now = (await service.launcher.settings(session_id)).now
+    assert getattr(now, left_out) is None
+    assert await service.core.send(session_id, message, runs_with=now)
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_the_notice_of_a_model_left_out_has_no_secret_in_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = Lab(tmp_path)
+    service = Service(lab)
+
+    async def takes_any(session_id: str, **given: Any) -> None:
+        return None  # a runtime that takes a model's name as it comes, as Codex does
+
+    monkeypatch.setattr(service.runtime, "configure", takes_any)
+    key = "sk-" + "a1" * 12
+    session_id = await closed_with(service, model=f"gone {key}")
+    after = service.core.last_seq(session_id)
+    await service.resume(session_id)
+    told = ""
+    async with asyncio.timeout(5):
+        async for event in service.core.events(session_id, after):
+            if event.kind == "notice" and event.data["code"] == "model-not-offered":
+                told = event.data["message"]
+                break
+    assert "gone " in told and key not in told
+    await service.launcher.shutdown()

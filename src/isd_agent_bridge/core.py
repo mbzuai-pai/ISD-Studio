@@ -462,6 +462,8 @@ class _Session:
         self.presses: set[object] = set()  # one token for each Stop of the person
         self.change: tuple[Json, set[str]] | None = None  # and the turns it misses
         self.runs: Json = {}  # what its turns run with, of RunSettings' fields
+        # chosen, and left out when it was resumed: the runtime's own runs, not these
+        self.left_out: Json = {}
         self.sending = asyncio.Lock()
         self.closing = False
         self.closed = False  # the adapter has closed it
@@ -907,6 +909,8 @@ class _Session:
             for name in RunSettings.model_fields:
                 saw, got = getattr(seen, name), getattr(given, name)
                 if saw is not None and got is not None and saw != got:
+                    raise SettingsChangedError(_OTHER_SETTINGS)
+                if got is None and saw is not None and saw == self.left_out.get(name):
                     raise SettingsChangedError(_OTHER_SETTINGS)
 
     # ---- its line in the list ---------------------------------------------------
@@ -1430,11 +1434,11 @@ def _as_applied(s: _Session, spec: SessionSpec, version: str | None) -> ListedSe
 
 
 _MODEL_GONE: Final = (
-    "The runtime no longer offers the model {model}, so this session goes on with the "
+    "The runtime does not list the model {model}, so this session goes on with the "
     "runtime's own."
 )
 _EFFORT_GONE: Final = (
-    "The model {model} no longer offers the reasoning effort {effort}, so this session "
+    "The model {model} does not list the reasoning effort {effort}, so this session "
     "goes on with the model's own."
 )
 _GONE: Final = (
@@ -1692,6 +1696,7 @@ class Core:
         """
         adapter = self._adapter(provider)
         with self._taken(session_id):
+            asked = spec
             spec, dropped = await self._offered(provider, spec)
             log = await self._log(session_id, run_id, spec)
             version = await self._version(adapter)
@@ -1714,6 +1719,12 @@ class Core:
             if dropped is not None:
                 code, message = dropped
                 s = self._sessions[session_id]
+                left = {
+                    name: getattr(asked, name)
+                    for name in ("model", "reasoning_effort")
+                    if getattr(asked, name) is not None and getattr(spec, name) is None
+                }
+                s.left_out = s._shown_settings(left).model_dump(exclude_none=True)
                 message = s.log.clean(s.redact.text(message))
                 s.publish("notice", {"code": code, "message": message})
             await self._listed(session_id)
