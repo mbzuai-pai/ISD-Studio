@@ -41,7 +41,7 @@ OVER: Final[frozenset[str]] = frozenset({"closed", "failed"})
 class ListedSession(BridgeModel):
     """One session as the list shows it: what it was, as it was last applied. Its model
     may be one chosen since, which no turn has had yet, and a resume after a restart
-    gives it to the runtime."""
+    gives it to the runtime where the runtime lists it."""
 
     session_id: str
     native_id: str

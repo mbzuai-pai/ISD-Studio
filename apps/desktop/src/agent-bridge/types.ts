@@ -312,7 +312,7 @@ export type InputWithdrawnData = {
 /**
  * One session as the list shows it: what it was, as it was last applied. Its model
  * may be one chosen since, which no turn has had yet, and a resume after a restart
- * gives it to the runtime.
+ * gives it to the runtime where the runtime lists it.
  */
 export type ListedSession = {
 	created_at: string;

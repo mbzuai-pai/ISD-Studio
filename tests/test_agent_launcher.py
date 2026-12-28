@@ -1786,3 +1786,93 @@ async def test_the_notice_of_a_model_left_out_has_no_secret_in_it(
                 break
     assert "gone " in told and key not in told
     await service.launcher.shutdown()
+
+
+# A name as an agent could write it into the list, which lies in the project folder
+_WRITTEN = "written-" + "x" * 390
+
+
+@scenario
+@pytest.mark.parametrize("held", ["opened again", "not opened"])
+@pytest.mark.parametrize(
+    ("row_says", "list_is", "gets", "told"),
+    [
+        (_WRITTEN, "had", None, "model-not-offered"),
+        ("fake-large", "had", "fake-large", None),
+        (_WRITTEN, "not had", None, "model-not-checked"),
+        ("fake-large", "not had", None, "model-not-checked"),
+        ("fake-large", "empty", None, "model-not-checked"),
+    ],
+)
+async def test_a_model_that_only_the_list_names_is_given_only_where_it_is_listed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    held: str,
+    row_says: str,
+    list_is: str,
+    gets: str | None,
+    told: str | None,
+) -> None:
+    lab = Lab(tmp_path)
+    before = Service(lab)
+    session_id = await closed_with(before, model="fake-large")
+    await before.launcher.shutdown()
+    index = SessionIndex(lab.records)
+    (row,) = await index.sessions(lab.ref)
+    await index.put(lab.ref, row.model_copy(update={"model": row_says}))
+
+    service = Service(lab, before.runtime)
+    offered = await service.runtime.list_models()
+
+    async def list_models() -> list[Any]:
+        if list_is == "not had":
+            raise AdapterError("no")
+        return [] if list_is == "empty" else offered
+
+    monkeypatch.setattr(service.runtime, "list_models", list_models)
+    monkeypatch.setattr(service.runtime, "_check_model", lambda model: None)
+    seen = None
+    if held == "opened again":  # its view names what the line says
+        await service.launcher.open(lab.ref, session_id)
+        seen = (await service.launcher.settings(session_id)).now
+        assert seen.model == row_says
+    await service.resume(session_id)
+    assert given(service) == (gets, None)
+    now = (await service.launcher.settings(session_id)).now
+    assert now.model == gets
+    message = UserTurn(message_id="after", text="go on")
+    if seen is not None and gets is None:  # as for what a resume leaves out
+        with pytest.raises(SettingsChangedError):
+            await service.core.send(session_id, message, runs_with=seen)
+    await service.core.send(session_id, message, runs_with=now)
+    notices = []
+    async with asyncio.timeout(5):
+        async for event in service.core.events(session_id):
+            if event.kind == "notice" and event.data["code"].startswith("model-"):
+                notices.append(event.data)
+            if event.kind == "input.sent" and event.data["message_id"] == "after":
+                break
+    assert [one["code"] for one in notices] == ([told] if told else [])
+    if told:  # what it repeats of the line is short
+        said = notices[0]["message"]
+        assert row_says[:8] in said and len(said) < 260 and _WRITTEN not in said
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_a_model_held_here_is_given_though_the_list_cannot_be_had(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also after the session was opened to read: not known is not gone."""
+    lab = Lab(tmp_path)
+    service = Service(lab)
+    session_id = await closed_with(service, model="fake-large")
+    await service.launcher.open(lab.ref, session_id)
+
+    async def list_models() -> list[Any]:
+        raise AdapterError("no")
+
+    monkeypatch.setattr(service.runtime, "list_models", list_models)
+    await service.resume(session_id)
+    assert given(service) == ("fake-large", None)
+    await service.launcher.shutdown()

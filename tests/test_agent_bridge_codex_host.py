@@ -440,3 +440,21 @@ async def test_a_resume_gives_codex_the_model_and_effort_that_the_view_names(
     await again.until(lambda e: e.kind == "turn.ended" and e.seq > after)
     turn = service.fake.received("turn/start")[-1]
     assert (turn["model"], turn["effort"]) == ("fake-small", "high")
+
+
+@scenario
+async def test_the_list_names_no_model_that_nobody_chose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, services: list[Service]
+) -> None:
+    """A resume after a restart reads the list's model as a choice: Codex's own
+    configuration names one too, which is not written there."""
+    service = Service(tmp_path, monkeypatch)
+    services.append(service)
+    info, stream = await service.start(preset="ask")
+    service.fake.play({"say": "one"})
+    await service.say(info.session_id, "go")
+    await stream.kind("turn.ended")
+    loaded = next(e for e in stream.seen if e.data.get("code") == "runtime-config")
+    assert loaded.data["model"]  # the runtime runs one
+    (row,) = await service.launcher.listed(service.lab.ref)
+    assert row.model is None

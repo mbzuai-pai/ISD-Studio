@@ -1664,7 +1664,7 @@
     },
     "ListedSession": {
       "additionalProperties": false,
-      "description": "One session as the list shows it: what it was, as it was last applied. Its model\nmay be one chosen since, which no turn has had yet, and a resume after a restart\ngives it to the runtime.",
+      "description": "One session as the list shows it: what it was, as it was last applied. Its model\nmay be one chosen since, which no turn has had yet, and a resume after a restart\ngives it to the runtime where the runtime lists it.",
       "properties": {
         "created_at": {
           "format": "date-time",
