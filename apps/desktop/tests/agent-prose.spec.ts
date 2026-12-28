@@ -1,6 +1,7 @@
 // What the agent says at length, as a person sees and uses it, at /?shell (docs/design/workspace-interaction.md, section 3,
 // "Prose"). How its Markdown is read is held by markdown.spec.ts.
 import { expect, type Page, test } from "@playwright/test";
+import { hold } from "./clock";
 import { failures, probe } from "./components-page";
 import {
 	DEV,
@@ -30,6 +31,25 @@ const answerCopied = (page: Page) =>
 		.locator("[data-slot=turn-summary]")
 		.last()
 		.getByRole("status");
+/**
+ * The agent has begun to write, and goes on only as far as the page's clock is let go: on a slow machine it has ended before a test
+ * has looked at what it needs.
+ */
+const openWriting = async (page: Page, says = "report") => {
+	await page.clock.install();
+	await hold(page);
+	await page.setViewportSize(WIDE);
+	await page.goto(`/?shell&theme=dark&agent=working&says=${says}`);
+	await expect(turns(page)).toBeVisible({ timeout: 30_000 });
+};
+/** It writes until this is so. */
+const writesUntil = async (page: Page, isSo: () => Promise<boolean>) => {
+	for (let i = 0; i < 400; i++) {
+		if (await isSo()) return;
+		await page.clock.runFor(60);
+	}
+	throw new Error("It wrote all it had, and this was never so");
+};
 /** In a panel that a person has made narrow. */
 const narrow = async (page: Page) => {
 	await prose(page).evaluate((el) => {
@@ -347,37 +367,45 @@ test("whoever goes up with the keyboard has a way back to the end too", async ({
 	await expect(latest(page)).toHaveCount(0);
 });
 
-test("a list whose items come apart while it is being written keeps what is marked in it, and the address that is open", async ({
-	page,
-}) => {
-	const loose = () => prose(page).locator("ol:not([data-tight])");
-	const tight = () => prose(page).locator("ol[data-tight]");
-	await open(page, { agent: "working", says: "steps" });
-	await expect(prose(page).getByText(/the 412 records/)).toBeVisible();
-	await expect(tight()).toHaveCount(1);
-	const marked = await prose(page).evaluate((el) => {
-		const words = document
-			.createTreeWalker(
-				el.querySelector("li p") as Element,
-				NodeFilter.SHOW_TEXT,
-			)
-			.nextNode() as Text;
-		getSelection()?.setBaseAndExtent(words, 0, words, 13);
-		return String(getSelection());
+test.describe("a list whose items come apart while it is being written", () => {
+	const loose = (page: Page) => prose(page).locator("ol:not([data-tight])");
+	const tight = (page: Page) => prose(page).locator("ol[data-tight]");
+	test.beforeEach(async ({ page }) => {
+		await openWriting(page, "steps");
+		await page.clock.runFor(1200);
+		await expect(prose(page).getByText(/the 412 records/)).toBeVisible();
+		await expect(tight(page)).toHaveCount(1);
 	});
-	expect(marked).toBe("The alignment");
-	await expect(loose()).toHaveCount(1, { timeout: 15_000 });
-	expect(await page.evaluate(() => String(getSelection()))).toBe(marked);
 
-	await open(page, { agent: "working", says: "steps" });
-	await prose(page).getByRole("button", { name: "Rfam" }).click();
-	const address = page.getByRole("dialog", { name: "Address" });
-	await expect(address).toBeVisible();
-	await expect(tight()).toHaveCount(1);
-	await expect(loose()).toHaveCount(1, { timeout: 15_000 });
-	await expect(address).toBeVisible();
-	await page.keyboard.press("Escape");
-	await expect(prose(page).getByRole("button", { name: "Rfam" })).toBeFocused();
+	test("keeps what is marked in it", async ({ page }) => {
+		const marked = await prose(page).evaluate((el) => {
+			const words = document
+				.createTreeWalker(
+					el.querySelector("li p") as Element,
+					NodeFilter.SHOW_TEXT,
+				)
+				.nextNode() as Text;
+			getSelection()?.setBaseAndExtent(words, 0, words, 13);
+			return String(getSelection());
+		});
+		expect(marked).toBe("The alignment");
+		await page.clock.resume();
+		await expect(loose(page)).toHaveCount(1, { timeout: 15_000 });
+		expect(await page.evaluate(() => String(getSelection()))).toBe(marked);
+	});
+
+	test("keeps the address that is open", async ({ page }) => {
+		const link = prose(page).getByRole("button", { name: "Rfam" });
+		await link.click();
+		const address = page.getByRole("dialog", { name: "Address" });
+		await expect(address).toBeVisible();
+		await expect(tight(page)).toHaveCount(1);
+		await page.clock.resume();
+		await expect(loose(page)).toHaveCount(1, { timeout: 15_000 });
+		await expect(address).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(link).toBeFocused();
+	});
 });
 
 test("a link shows where it leads and goes nowhere", async ({
@@ -457,8 +485,9 @@ const SAID = "Shall I go on with the second one?";
 test("while it writes, no sign of its Markdown flickers, the end stays in view, and half of something is not offered to be copied", async ({
 	page,
 }) => {
-	await open(page, { agent: "working" });
-	await expect(prose(page).getByText("have Stem 3.").first()).toBeVisible();
+	await openWriting(page);
+	const words = prose(page).getByText("have Stem 3.").first();
+	await writesUntil(page, () => words.isVisible());
 	/** Every sign that stood in sight at any time, and whether Copy stood at what was still written. */
 	await prose(page).evaluate((el) => {
 		const seen: string[] = [];
@@ -480,8 +509,9 @@ test("while it writes, no sign of its Markdown flickers, the end stays in view, 
 				note("copy of half the table");
 		}).observe(el, { childList: true, characterData: true, subtree: true });
 	});
+	await page.clock.resume();
 	await expect(prose(page).getByText(SAID)).toBeInViewport({
-		timeout: 20_000,
+		timeout: 30_000,
 	});
 	expect(
 		await page.evaluate(() => (window as unknown as { seen: string[] }).seen),
@@ -495,8 +525,9 @@ test("while it writes, no sign of its Markdown flickers, the end stays in view, 
 test("what a person marks while it writes stays marked, and stays where it is", async ({
 	page,
 }) => {
-	await open(page, { agent: "working" });
-	await expect(prose(page).getByText(/together at the/)).toBeVisible();
+	await openWriting(page);
+	const words = prose(page).getByText(/together at the/);
+	await writesUntil(page, () => words.isVisible());
 	// In the paragraph that is still being written: some of its words, up to its end so far.
 	const marked = await prose(page).evaluate((el) => {
 		const text = document.createTreeWalker(
@@ -515,23 +546,25 @@ test("what a person marks while it writes stays marked, and stays where it is", 
 	const tall = () => turns(page).evaluate((el) => el.scrollHeight);
 	await settle(page);
 	const [at, before] = [await top(), await tall()];
-	await expect.poll(tall, { timeout: 15_000 }).toBeGreaterThan(before + 200);
+	await writesUntil(page, async () => (await tall()) > before + 200);
 	expect(await top()).toBe(at);
 	expect(await page.evaluate(() => String(getSelection()))).toBe(marked);
 	await expect(latest(page)).toBeVisible();
 	// They let it go, and go on with what comes by a press.
 	await page.evaluate(() => getSelection()?.removeAllRanges());
 	await latest(page).click();
+	await page.clock.resume();
 	await expect(prose(page).getByText(SAID)).toBeInViewport({
-		timeout: 20_000,
+		timeout: 30_000,
 	});
 });
 
 test("marking that began outside the turns holds them too, and whoever goes to the end follows again with words still marked", async ({
 	page,
 }) => {
-	await open(page, { agent: "working" });
-	await expect(prose(page).getByText(/together at the/)).toBeVisible();
+	await openWriting(page);
+	const words = prose(page).getByText(/together at the/);
+	await writesUntil(page, () => words.isVisible());
 	const top = () => turns(page).evaluate((el) => el.scrollTop);
 	const tall = () => turns(page).evaluate((el) => el.scrollHeight);
 	await prose(page).evaluate((el) => {
@@ -544,7 +577,7 @@ test("marking that began outside the turns holds them too, and whoever goes to t
 	});
 	await settle(page);
 	const [at, before] = [await top(), await tall()];
-	await expect.poll(tall, { timeout: 15_000 }).toBeGreaterThan(before + 200);
+	await writesUntil(page, async () => (await tall()) > before + 200);
 	expect(await top()).toBe(at);
 	// By a key, which takes nothing from what is marked.
 	await latest(page).focus();
@@ -557,8 +590,9 @@ test("marking that began outside the turns holds them too, and whoever goes to t
 	await expect(latest(page)).toBeVisible();
 	await page.mouse.wheel(0, 3000);
 	await expect(latest(page)).toHaveCount(0);
+	await page.clock.resume();
 	await expect(prose(page).getByText(SAID)).toBeInViewport({
-		timeout: 20_000,
+		timeout: 30_000,
 	});
 	expect(await marked()).toBeGreaterThan(0);
 });
@@ -566,50 +600,52 @@ test("marking that began outside the turns holds them too, and whoever goes to t
 test("whoever goes to the end while a line comes has reached it, though the end is further down by then", async ({
 	page,
 }) => {
-	await open(page, { agent: "working" });
-	await expect(prose(page).getByRole("table")).toBeVisible();
+	await openWriting(page);
+	await writesUntil(page, () => prose(page).getByRole("table").isVisible());
 	await turns(page).hover();
 	await page.mouse.wheel(0, -300);
 	await expect(latest(page)).toBeVisible();
 	/** Scrolls when the next line has come: to where the end was before it, or to some other place. */
-	const arrives = (where: "end" | "above") =>
-		turns(page).evaluate(
-			(el, where) =>
-				new Promise<void>((done) => {
-					const end = () => el.scrollHeight - el.clientHeight;
-					let was = end();
-					const lines = new MutationObserver(() => {
-						const now = end();
-						if (now - was > 24) {
-							lines.disconnect();
-							el.scrollTop = where === "end" ? was : was - 60;
-							done();
-						}
-						was = now;
-					});
-					lines.observe(el, {
-						subtree: true,
-						childList: true,
-						characterData: true,
-					});
-				}),
-			where,
+	const arrives = async (where: "end" | "above") => {
+		await turns(page).evaluate((el, where) => {
+			const end = () => el.scrollHeight - el.clientHeight;
+			let was = end();
+			el.dataset.waits = "";
+			const lines = new MutationObserver(() => {
+				const now = end();
+				if (now - was > 24) {
+					lines.disconnect();
+					el.scrollTop = where === "end" ? was : was - 60;
+					delete el.dataset.waits;
+				}
+				was = now;
+			});
+			lines.observe(el, {
+				subtree: true,
+				childList: true,
+				characterData: true,
+			});
+		}, where);
+		await writesUntil(page, () =>
+			turns(page).evaluate((el) => el.dataset.waits === undefined),
 		);
+	};
 	await arrives("above");
-	await page.waitForTimeout(300);
+	await page.clock.runFor(300);
 	await expect(latest(page)).toBeVisible();
 	await arrives("end");
 	await expect(latest(page)).toHaveCount(0);
+	await page.clock.resume();
 	await expect(prose(page).getByText(SAID)).toBeInViewport({
-		timeout: 20_000,
+		timeout: 30_000,
 	});
 });
 
 test("whoever reads further up while it writes stays there", async ({
 	page,
 }) => {
-	await open(page, { agent: "working" });
-	await expect(prose(page).getByRole("table")).toBeVisible();
+	await openWriting(page);
+	await writesUntil(page, () => prose(page).getByRole("table").isVisible());
 	const top = () => turns(page).evaluate((el) => el.scrollTop);
 	await turns(page).hover();
 	await page.mouse.wheel(0, -200);
@@ -619,7 +655,7 @@ test("whoever reads further up while it writes stays there", async ({
 	const at = await top();
 	const tall = () => turns(page).evaluate((el) => el.scrollHeight);
 	const before = await tall();
-	await expect.poll(tall, { timeout: 15_000 }).toBeGreaterThan(before + 200);
+	await writesUntil(page, async () => (await tall()) > before + 200);
 	expect(await top()).toBe(at);
 });
 

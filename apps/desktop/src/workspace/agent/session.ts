@@ -1,6 +1,6 @@
 // What the agent panel draws, and what a session has to offer it. The stand-in at /?shell is one such session; the service's
 // events are to make the other.
-import type { ReactNode, RefObject } from "react";
+import type { ReactNode } from "react";
 import type {
 	ActivityRowProps,
 	ComposerLine,
@@ -184,6 +184,8 @@ export interface AgentSession {
 	busy: boolean;
 	/** Stop was pressed, and the turn has not ended yet: there is nothing more to press. */
 	stopping: boolean;
+	/** Nothing is told of the session at the moment: what runs and waits here is as it was last known. */
+	untold?: boolean;
 	/** How many seconds after Stop Studio shuts the runtime down, where it goes on. */
 	shutsDownAfter: number;
 	stop: () => void;
@@ -193,17 +195,21 @@ export interface AgentSession {
 	/** Which of them is shown. */
 	at: number;
 	setAt: (at: number) => void;
+	/** The requests whose answers are on their way, by ID. */
+	answering?: ReadonlySet<string>;
+	/** Those whose answers did not arrive, or may not have, by ID, and what is known of it. They can be answered again. */
+	notArrived?: Readonly<Record<string, string>>;
 	answer: (request: Request, what: RequestAnswer, why?: string) => void;
 	/** The reason that is being written for this request. */
 	writeReason: (request: Request, why: string) => void;
 	/** Where such a reason goes if the turn cannot take it: to the message field, or else to the record of the request. */
 	reasonComesBack: boolean;
-	/** Where focus goes after what the person just did is drawn: the next request, or the line that records the answer. */
-	goTo: RefObject<boolean>;
 
 	/** What the running turn has, or the next one while none runs. */
 	limits: LimitsId;
 	noLimits: boolean;
+	/** Those that it cannot be given, each with the reason. */
+	cannot: Partial<Record<LimitsId, string>>;
 	model: string;
 	/** What is chosen for the next turn, where that is something else. */
 	chosen: Partial<Choice>;
@@ -236,6 +242,8 @@ export interface AgentSession {
 	/** Nothing was said yet. */
 	first: boolean;
 
+	/** Nothing can go with a message, no view and no selection either: the panel offers none and speaks of none. Left out, it can. */
+	attaches?: false;
 	/** Whether the agent may see the person's view, and the names of the tabs in it. */
 	view: boolean;
 	setView: (on: boolean) => void;
@@ -259,8 +267,8 @@ export interface AgentSession {
 	readBack: FromRecord | null;
 	putReadBack: () => void;
 
-	/** What leads out of the panel. */
-	opens: {
+	/** What leads out of the panel. What is left out is not offered. */
+	opens: Partial<{
 		artifact: (name: string) => void;
 		review: () => void;
 		undo: () => void;
@@ -269,5 +277,7 @@ export interface AgentSession {
 		projectFiles: () => void;
 		computerFiles: () => void;
 		viewOnce: () => void;
-	};
+		/** A first message, for this project's data. */
+		example: string;
+	}>;
 }
