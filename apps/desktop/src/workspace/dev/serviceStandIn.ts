@@ -86,6 +86,8 @@ export class ServiceStandIn {
 	#unknown = false;
 	/** What the shell has heard and does not pass on yet. */
 	#kept?: (() => void)[];
+	/** What has been asked and waits to be let go. */
+	#queue?: (() => void)[];
 
 	constructor({ takes = "queue" as Capabilities["mid_turn_input"] } = {}) {
 		this.#capabilities = {
@@ -165,6 +167,12 @@ export class ServiceStandIn {
 		this.#over = true;
 		this.#tell("session.state", { state: "closed" });
 	};
+	/** What is asked of it from now on waits until it is let go, however long whoever looks takes. */
+	waits(is: boolean) {
+		const queue = this.#queue;
+		this.#queue = is ? (queue ?? []) : undefined;
+		if (!is) for (const go of queue ?? []) go();
+	}
 	/** It cannot give the next message to the runtime, and does not know how far it got. */
 	losesMessage() {
 		this.#losesMessage = true;
@@ -306,6 +314,7 @@ export class ServiceStandIn {
 		const at = this.#faults.findIndex((fault) => fault.route === route);
 		const [fault] = at < 0 ? [] : this.#faults.splice(at, 1);
 		await new Promise((go) => setTimeout(go, this.delay));
+		if (this.#queue) await new Promise<void>((go) => this.#queue?.push(go));
 		if (fault && !fault.done) throw fault.as;
 		if (this.#away && route !== "followSession") throw NO_ANSWER;
 		// The shell opens a stream before it asks, and tells on it what the service says.

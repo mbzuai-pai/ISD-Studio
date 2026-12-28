@@ -63,10 +63,9 @@ test.describe("a request", () => {
 		await open(page);
 		await say(page, "Run touch one.txt");
 		await expect(card(page)).toBeVisible();
-		await does(page, (service) => {
-			service.delay = 300;
-		});
+		await does(page, (service) => service.waits(true));
 		await card(page).getByRole("button", { name: "Allow once" }).dblclick();
+		await does(page, (service) => service.waits(false));
 		await expect(card(page)).toHaveCount(0);
 		const replies = (await asked(page)).filter(
 			({ route }) => route === "replyToRequest",
@@ -79,9 +78,7 @@ test.describe("a request", () => {
 	}) => {
 		await open(page);
 		await say(page, "Run touch one.txt");
-		await does(page, (service) => {
-			service.delay = 2500;
-		});
+		await does(page, (service) => service.waits(true));
 		await answer(page, "Allow once");
 		const words = card(page).locator("[data-slot=under-the-answers]");
 		await expect(words).toHaveText("Your answer is on its way.");
@@ -93,6 +90,7 @@ test.describe("a request", () => {
 			await card(page).getByRole("button", { name }).click({ force: true });
 		await expect(words).toHaveText("Your answer is on its way.");
 		await expect(once).toBeVisible();
+		await does(page, (service) => service.waits(false));
 		await expect(card(page)).toHaveCount(0);
 		await expect(turns(page)).toContainText("Done.");
 		const replies = (await asked(page)).filter(
@@ -133,11 +131,10 @@ test.describe("a request", () => {
 		await page.mouse.move(0, 0);
 		await expect(words).toContainText("The runtime is busy.");
 		// What was wrong with the last answer is gone with the next one, and not when that has been told.
-		await does(page, (service) => {
-			service.delay = 1000;
-		});
+		await does(page, (service) => service.waits(true));
 		await answer(page, "Allow once");
 		expect(await words.textContent()).not.toContain("busy");
+		await does(page, (service) => service.waits(false));
 		await expect(turns(page)).toContainText("Done.");
 		await expect(card(page)).toHaveCount(0);
 	});
@@ -251,9 +248,7 @@ test.describe("a request", () => {
 		await open(page);
 		await say(page, "Both touch a and touch b");
 		await expect(card(page)).toContainText("touch a");
-		await does(page, (service) => {
-			service.delay = 2500;
-		});
+		await does(page, (service) => service.waits(true));
 		await answer(page, "Deny…");
 		await page.getByRole("textbox", { name: /why/i }).fill("Keep a");
 		await page.keyboard.press("Enter");
@@ -266,7 +261,8 @@ test.describe("a request", () => {
 		await expect(
 			card(page).locator("[data-slot=under-the-answers]"),
 		).toHaveText("Your answer is on its way.");
-		await expect(card(page)).toHaveCount(0, { timeout: 10_000 });
+		await does(page, (service) => service.waits(false));
+		await expect(card(page)).toHaveCount(0);
 		await expect(turns(page)).toContainText("Your reason: Keep a");
 		await expect(field(page)).toHaveText("");
 		const replies = (await asked(page)).filter(
@@ -467,10 +463,9 @@ test.describe("a turn", () => {
 		await open(page);
 		await say(page, "Fail");
 		await expect(turns(page)).toContainText("The model is overloaded.");
-		await does(page, (service) => {
-			service.delay = 300;
-		});
+		await does(page, (service) => service.waits(true));
 		await turns(page).getByRole("button", { name: "Retry" }).dblclick();
+		await does(page, (service) => service.waits(false));
 		await expect(turns(page)).toHaveCount(2);
 		await page.waitForTimeout(700);
 		await expect(turns(page)).toHaveCount(2);
@@ -539,10 +534,9 @@ test.describe("a message that is taken back", () => {
 		await expect(turns(page)).toHaveCount(1);
 		await say(page, "First after");
 		await expect(held(page)).toContainText("First after");
-		await does(page, (service) => {
-			service.delay = 300;
-		});
+		await does(page, (service) => service.waits(true));
 		await held(page).getByRole("button", { name: "Edit" }).dblclick();
+		await does(page, (service) => service.waits(false));
 		await expect(field(page)).toHaveText("First after");
 		await page.waitForTimeout(700);
 		await expect(field(page)).toHaveText("First after");

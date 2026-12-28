@@ -278,7 +278,7 @@ test("an answer that fails while the person looks at another request leads back 
 	await say(page, "Both touch a and touch b");
 	await expect(card(page)).toContainText("touch a");
 	await does(page, (service) => {
-		service.delay = 600;
+		service.waits(true);
 		service.breaks("replyToRequest", {
 			status: 409,
 			code: "refused",
@@ -290,6 +290,7 @@ test("an answer that fails while the person looks at another request leads back 
 	await answer(page, "Allow once");
 	await card(page).getByRole("button", { name: "Next request" }).click();
 	await expect(card(page)).toContainText("touch b");
+	await does(page, (service) => service.waits(false));
 	const line = composer(page).getByText(
 		"An answer that you gave before counts for nothing yet.",
 	);
@@ -345,17 +346,15 @@ test("a failed answer makes room for what an answer does, once the person goes t
 });
 
 test.describe("the first answer counts", () => {
-	const slow = (page: Page) =>
-		does(page, (service) => {
-			service.delay = 2500;
-		});
+	const waits = (page: Page) => does(page, (service) => service.waits(true));
+	const goesOn = (page: Page) => does(page, (service) => service.waits(false));
 	const answers = async (page: Page) =>
 		(await asked(page)).filter(({ route }) => route === "replyToRequest");
 
 	test("and none is begun while it is on its way", async ({ page }) => {
 		await open(page);
 		await say(page, "Run touch one.txt");
-		await slow(page);
+		await waits(page);
 		await answer(page, "Allow once");
 		// As long as the answers of any request wait for whoever sees it for the first time.
 		await page.waitForTimeout(1200);
@@ -366,6 +365,7 @@ test.describe("the first answer counts", () => {
 		// Now, and not only once the card has gone.
 		expect(await card(page).getByRole("textbox").count()).toBe(0);
 		await expect(card(page)).toContainText("Your answer is on its way.");
+		await goesOn(page);
 		await expect(turns(page)).toContainText("Done.");
 		expect(await answers(page)).toHaveLength(1);
 	});
@@ -376,12 +376,13 @@ test.describe("the first answer counts", () => {
 		await answer(page, "Deny…");
 		await page.keyboard.type("Keep it");
 		await page.waitForTimeout(1100);
-		await slow(page);
+		await waits(page);
 		await page.keyboard.press("Enter");
 		await page.waitForTimeout(1300);
 		await page.keyboard.press("Enter");
 		await page.waitForTimeout(200);
 		await expect(card(page)).toContainText("Your answer is on its way.");
+		await goesOn(page);
 		await expect(turns(page)).toContainText("Then I leave it.");
 		expect(await answers(page)).toHaveLength(1);
 	});
@@ -416,12 +417,12 @@ test.describe("focus after an answer", () => {
 		await open(page);
 		await say(page, "Run touch one.txt");
 		await expect(card(page)).toBeVisible();
-		await does(page, (service) => {
-			service.delay = 700;
-		});
+		await does(page, (service) => service.waits(true));
 		await answer(page, "Allow once");
 		await field(page).click();
-		await field(page).pressSequentially("Then plot it", { delay: 90 });
+		await field(page).pressSequentially("Then plot");
+		await does(page, (service) => service.waits(false));
+		await field(page).pressSequentially(" it", { delay: 90 });
 		await expect(card(page)).toHaveCount(0);
 		await expect(turns(page)).toContainText("Done.");
 		await expect(field(page)).toBeFocused();
@@ -760,13 +761,12 @@ test("a turn is not tried again while another message is on its way, and that is
 	await say(page, "Fail");
 	const again = turns(page).getByRole("button", { name: /^(Try again|Retry)/ });
 	await expect(again).toBeVisible();
-	await does(page, (service) => {
-		service.delay = 900;
-	});
+	await does(page, (service) => service.waits(true));
 	await say(page, "Hello");
 	await again.click();
 	const line = "Not sent again: your last message is still on its way.";
 	await expect(composer(page)).toContainText(line);
+	await does(page, (service) => service.waits(false));
 	await expect(turns(page)).toContainText(["Fail", "You wrote: Hello"]);
 	await expect(composer(page)).not.toContainText(line);
 	expect(await got(page)).toEqual(["Fail", "Hello"]);
