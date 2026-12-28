@@ -5,14 +5,16 @@
 // Each list is one tab stop, on the row in front or the one used last, with that row's menu after it. The up and down arrows go
 // through the rows of all the sections that are open, Home and End to the first and the last, and the right and left arrows
 // unfold and fold a folder.
-import { ChevronRight, Ellipsis, type LucideIcon } from "lucide-react";
+import { ChevronRight, Ellipsis, type LucideIcon, Pencil } from "lucide-react";
 import {
 	type ComponentProps,
 	type KeyboardEvent,
 	type ReactNode,
 	useId,
+	useRef,
 	useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { Kbd } from "@/components/ui/kbd";
 import { isCut, Tooltip } from "@/components/ui/tooltip";
 import {
@@ -24,6 +26,8 @@ import { platformKeys } from "@/design-system/components/Menu";
 import { focusWithRing } from "@/design-system/focus";
 import { formatShortcut } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
+import { NAME_KEY } from "./keys";
+import { NameField, type Naming } from "./NameField";
 
 /** Every row and command of the sidebar: a rounded control 8 px inside its edges, with 8 px of its own before the glyph. */
 const LINE =
@@ -161,6 +165,8 @@ export type SidebarItem = {
 	level?: number;
 	/** The row's menu: from its "···" button and from a right click. */
 	menu?: readonly MenuEntry[];
+	/** The person can give it another name: "Rename" is the last of its menu, and F2 does the same. */
+	naming?: Naming;
 	onSelect: () => void;
 };
 
@@ -171,8 +177,16 @@ const rowsAround = (el: Element) => [
 ];
 
 /** The arrow keys of the rows, over all the sections: a row that is folded away is not drawn and is passed by. */
-function onRowKey(event: KeyboardEvent<HTMLButtonElement>, item: SidebarItem) {
+function onRowKey(
+	event: KeyboardEvent<HTMLButtonElement>,
+	item: SidebarItem,
+	onName: () => void,
+) {
 	if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+	if (event.key === NAME_KEY && item.naming) {
+		event.preventDefault();
+		return onName();
+	}
 	const here = event.currentTarget;
 	if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
 		if (item.expanded === (event.key === "ArrowLeft")) {
@@ -244,15 +258,45 @@ function SidebarRow({
 		state,
 		current,
 		description,
-		menu = [],
+		naming,
 		level = 0,
 	} = item;
+	const row = useRef<HTMLButtonElement>(null);
+	const [isNaming, setNaming] = useState(false);
+	const [menuOpen, setMenuOpen] = useState(false);
+	// What it is in has it no more, and with it goes the field.
+	if (isNaming && !naming) setNaming(false);
+	/** The field takes the row's place when the menu has gone, which would take the person back to its button. */
+	const wantsName = useRef(false);
+	const onMenuGone = (event: Event) => {
+		if (!wantsName.current) return;
+		wantsName.current = false;
+		event.preventDefault();
+		setNaming(true);
+	};
+	const menu: readonly MenuEntry[] = [
+		...(item.menu ?? []),
+		...(naming
+			? [
+					{
+						id: "rename",
+						label: "Rename",
+						icon: Pencil,
+						shortcut: NAME_KEY,
+						onSelect: () => {
+							wantsName.current = true;
+						},
+					},
+				]
+			: []),
+	];
 	const describedBy = useId();
 	const value = current === "in view" ? current : item.value;
 	const button = (
 		// The name is whole here where the row cuts it.
 		<Tooltip content={item.whole ?? name} side="right" when={isCut}>
 			<button
+				ref={row}
 				type="button"
 				data-sidebar-row
 				// Whoever goes to the sidebar comes to its first list, and not to a heading.
@@ -266,7 +310,8 @@ function SidebarRow({
 				tabIndex={tabStop ? 0 : -1}
 				onClick={item.onSelect}
 				onFocus={onUse}
-				onKeyDown={(event) => onRowKey(event, item)}
+				aria-keyshortcuts={naming && NAME_KEY}
+				onKeyDown={(event) => onRowKey(event, item, () => setNaming(true))}
 				// The whole row is the button and its ring runs round the whole of it; the menu's button lies on its end.
 				className={cn(
 					LINE,
@@ -335,16 +380,41 @@ function SidebarRow({
 			</button>
 		</Tooltip>
 	);
+	if (isNaming && naming)
+		return (
+			<li data-slot="sidebar-row" className="relative rounded-md">
+				<span
+					className="flex min-h-8 items-start gap-2.5 py-0.5 pr-0.5 pl-2"
+					style={level > 0 ? { paddingLeft: 8 + 26 * level } : undefined}
+				>
+					<Icon aria-hidden className="mt-1.5 size-4 shrink-0 text-chalk" />
+					<NameField
+						naming={naming}
+						onDone={() => flushSync(() => setNaming(false))}
+						leadsTo={() => row.current}
+						// Its words stand where the name stands.
+						className="-ml-2.25 flex-1"
+					/>
+				</span>
+			</li>
+		);
 	return (
 		<li
 			data-slot="sidebar-row"
 			className={cn(
 				"group/row relative rounded-md",
 				current ? "selected" : "hover:bg-(--row-hover)",
+				// The row whose menu is open is seen under it.
+				!current && menuOpen && "bg-(--row-hover)",
 			)}
 		>
 			{menu.length > 0 ? (
-				<ContextMenu entries={[...menu]} label={`Actions for ${name}`}>
+				<ContextMenu
+					entries={[...menu]}
+					label={`Actions for ${name}`}
+					onOpenChange={setMenuOpen}
+					onCloseAutoFocus={onMenuGone}
+				>
 					{button}
 				</ContextMenu>
 			) : (
@@ -355,6 +425,8 @@ function SidebarRow({
 					entries={[...menu]}
 					label={`Actions for ${name}`}
 					align="start"
+					onOpenChange={setMenuOpen}
+					onCloseAutoFocus={onMenuGone}
 				>
 					<Tooltip content={`Actions for ${name}`} side="right">
 						<button

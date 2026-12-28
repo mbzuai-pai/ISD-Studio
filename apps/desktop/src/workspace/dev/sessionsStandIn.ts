@@ -16,6 +16,7 @@ type OfProject =
 	| "startSession"
 	| "resumeSession"
 	| "openSession"
+	| "renameSession"
 	| "withdrawStart";
 type Fault = { route: OfProject; as: AgentFailure; done: boolean };
 
@@ -130,6 +131,8 @@ export class SessionsStandIn {
 	/** A session that is opened again goes on as another one. */
 	goesOnAsAnother = false;
 	#rows: ListedSession[] = [];
+	/** The names that the person gave. */
+	readonly #names = new Map<string, string>();
 	readonly #begun = new Map<
 		string,
 		{ as: string; info: Promise<SessionInfo> }
@@ -211,7 +214,10 @@ export class SessionsStandIn {
 		sendMessage: async (id, body) => {
 			const row = this.#rows.find(({ session_id }) => session_id === id);
 			if (row) row.updated_at = new Date().toISOString();
-			return this.of(id).routes.sendMessage(id, body);
+			const sent = await this.of(id).routes.sendMessage(id, body);
+			// It is called by the first words that were said in it.
+			if (row) row.title ??= body.text.trim().split("\n")[0].slice(0, 80);
+			return sent;
 		},
 		withdrawMessage: async (id, message) =>
 			this.of(id).routes.withdrawMessage(id, message),
@@ -230,10 +236,7 @@ export class SessionsStandIn {
 			}),
 		listSessions: (...asked) =>
 			this.#answers("listSessions", asked, () =>
-				this.#rows.map((row) => {
-					const { state, isUnused } = this.of(row.session_id);
-					return { ...row, state, unused: isUnused };
-				}),
+				this.#rows.map((row) => this.#listed(row)),
 			),
 		startSession: (...asked) =>
 			this.#answers("startSession", asked, () => {
@@ -293,7 +296,34 @@ export class SessionsStandIn {
 				await this.of(asked[1]).load();
 				return this.#info(this.#row(asked[1]));
 			}),
+		renameSession: (...asked) =>
+			this.#answers("renameSession", asked, () => {
+				const [, id, words] = asked;
+				const row = this.#row(id);
+				if (words.length > 80)
+					throw {
+						...refused(null, "A name has at most 80 characters."),
+						status: 422,
+					};
+				const seen = words.replace(/\p{Cf}/gu, "");
+				this.#names.set(id, seen.split(/\s+/).filter(Boolean).join(" "));
+				return this.#listed(row);
+			}),
 	};
+	#listed(row: ListedSession): ListedSession {
+		const { state, isUnused } = this.of(row.session_id);
+		const name = this.#names.get(row.session_id);
+		return {
+			...row,
+			state,
+			unused: isUnused,
+			...(name && {
+				title: name,
+				named: true,
+				title_without_name: row.title,
+			}),
+		};
+	}
 	#row(id: string) {
 		const row = this.#rows.find(({ session_id }) => session_id === id);
 		if (!row) throw UNKNOWN;

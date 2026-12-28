@@ -378,7 +378,18 @@ Each edit names the versions it was based on (ADR 0003). If the person saves ove
 
 ## 8. Sessions
 
-The sidebar's Sessions section lists the project's sessions, the most recent first, each with its state, and the menu on the session's name in the panel is the same list with the date each was last used. The panel opens on the session that was in it last; where that one is no longer in the project, on a new one. A row of the sidebar shows what the session is about, which is its name or else the first message, for that is how a person knows it again, and when it was used last, which stays also where the name is cut; the agent's number is in its tip and its description. The panel's header and its menu show both, as in "Agent 1 · Is this stem conserved?". The palette finds sessions by either. A session gets a name of the person's own there too (not built yet).
+The sidebar's Sessions section lists the project's sessions, the most recent first, each with its state, and the menu on the session's name in the panel is the same list with the date each was last used. The panel opens on the session that was in it last; where that one is no longer in the project, on a new one. A row of the sidebar shows what the session is about, which is its name or else the first message, for that is how a person knows it again, and when it was used last, which stays also where the name is cut; the agent's number is in its tip and its description. The panel's header and its menu show both, as in "Agent 1 · Is this stem conserved?". The palette finds sessions by either.
+
+**A name of the person's own.** Rename is in the menu of a session's row and, for the session in the panel, in the menu on its name and in the palette, which says which one it is; `F2` does the same on the row and, for the session in the panel, anywhere in the panel, the message box included. It works in those menus too, which show it. The name becomes a field where it stands, with all of it selected, and seen from its first word on.
+
+- Enter keeps what was written, and so does going on to something else in the window. Escape leaves the name as it was, but not once it is being saved. Where the person goes on with a press, the field stays until it is let go, so that nothing moves away under it, or until the next key where the system keeps the end of the press for itself. Going to another window does neither: a word of the name may be fetched there.
+- An empty field takes the name back. What the session is called then, its first message or the runtime's own name for it, stands in the field before that is done; "Its first message names it" where there is neither.
+- A name has 80 characters at the most. Who writes on is told so under the field.
+- A name that could not be kept stays in the field with the reason under it while the person is there: Enter tries again. Where they have gone on, the field goes, and a line over the panel says which session was not renamed to what, and why, with "Try again" and "Leave it". While the panel is not shown, that line is at the top of the list, and where it cannot be seen there either, in a list that is folded or scrolled away, a notice says it, with "Show". It also says where the session has left the project meanwhile. The line goes when the session has that name after all, or the person gives it another one here. It stays where another window has given it a different name: nothing that was written goes unseen. After either button the person is in the message box, or in the list.
+- Where only the service's answer was lost, Studio looks in the list whether the session has the name. If that cannot be read either, the field and the line say that the name may not be saved, and not that it was not.
+- After Enter or Escape the person is on the row again, or where they were in the panel, at the same place in what they wrote. After going on they are where they went. Whoever came from a button, such as "Allow once" or Stop, is on the name after Enter and not on that button, and what they are on takes no Enter and no Space for a second. Whoever came from a field they were writing in, such as the reason for a denial, is in it again, and it takes no Enter for 0.6 seconds: a second press of the key answers no request and sends nothing.
+- A session with a name of the person's own is found in the palette by what it was called before as well, which stands beside its name in quiet words.
+- A session has a name once its first message is sent. Until then the menu on its name says that, and its row has no menu. Where a session cannot be renamed, `F2` in the panel says why in a notice, for the person may type a name already, and it would go into the message. While a name is still being saved, `F2` opens the field again for the next one.
 
 | State | Shown in the list as | The composer |
 | --- | --- | --- |
@@ -457,7 +468,8 @@ The manual tools work in every case in which Studio's service runs.
 | `F6`, `Shift+F6` | Next and previous region, of those that are open |
 | `Mod+=`, `Mod+-`, `Mod+0` | Interface zoom |
 | `Mod+/` | The list of keyboard shortcuts, which is also an item in Settings |
-| Escape | Close the topmost peek, menu, sheet or overlay. Otherwise, in a data viewer, clear the selection. It never discards a draft. |
+| `F2` | On a session's row, and in the agent panel for the session in it: give it another name (section 8). In a table that can be edited: edit the cell. |
+| Escape | Leave a name as it was; or close the topmost peek, menu, sheet or overlay. Otherwise, in a data viewer, clear the selection. It never discards a draft. |
 | The keys of section 1 | Move the position cursor and select, in every data viewer |
 | `Alt` + arrow keys, `+`, `-`, `0` | Pan a 2D drawing or turn a 3D model; zoom; reset |
 
