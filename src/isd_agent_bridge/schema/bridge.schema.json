@@ -3498,7 +3498,7 @@
     },
     "SessionSettings": {
       "additionalProperties": false,
-      "description": "What a session runs with. A change applies from the next turn (ADR 0002,\nsection 9), so there may be two. A session that does not run has no next turn:\n``now`` is then what it goes on with when it is opened again. Its preset and network\nare those that opening it gives. Its model and effort are those chosen last, which\nopening it does not by itself give to the runtime. One whose runtime failed and that\nhas not ended has a next turn: its next message starts the runtime again.",
+      "description": "What a session runs with. A change applies from the next turn (ADR 0002,\nsection 9), so there may be two. A session that does not run has no next turn:\n``now`` is then what it goes on with when it is opened again. Its preset and network\nare those that opening it gives. Its model and effort are those chosen last, which\nresuming it gives to the runtime, unless the runtime no longer offers them. One\nwhose runtime failed and that has not ended has a next turn: its next message starts\nthe runtime again.",
       "properties": {
         "next": {
           "anyOf": [

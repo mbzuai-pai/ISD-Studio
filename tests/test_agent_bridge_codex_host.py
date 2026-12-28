@@ -36,7 +36,7 @@ from isd_agent_bridge.codex import adapter as codex_adapter
 from isd_agent_bridge.codex.rpc import ANSWER_LIMIT, AppServer
 from isd_agent_bridge.process.runtime import EXIT_GRACE, RuntimeProcess
 from isd_agent_bridge.redact import REMOVED
-from isd_agent_bridge.wire import ConfigureSession, StartSession
+from isd_agent_bridge.wire import ConfigureSession, ResumeSession, StartSession
 from isd_studio import safeguards, service_end
 from isd_studio.agent_host import (
     NO_ATTACHMENTS,
@@ -411,3 +411,32 @@ async def test_a_session_whose_process_failed_shows_what_its_next_turn_runs_with
     started = await stream.until(lambda e: e.kind == "turn.started" and e.seq > after)
     ran = (started.data["preset"], started.data["model"])
     assert ran == ("read-only", "gpt-5-mini")
+
+
+@scenario
+async def test_a_resume_gives_codex_the_model_and_effort_that_the_view_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, services: list[Service]
+) -> None:
+    service = Service(tmp_path, monkeypatch)
+    services.append(service)
+    info, stream = await service.start(preset="ask")
+    session_id = info.session_id
+    chosen = ConfigureSession(model="fake-small", reasoning_effort="high")
+    await service.launcher.configure(session_id, chosen)
+    service.fake.play({"say": "one"})
+    await service.say(session_id, "go")
+    await stream.kind("turn.ended")
+    await service.launcher.close(session_id)
+    seen = (await service.launcher.settings(session_id)).now
+    assert (seen.model, seen.reasoning_effort) == ("fake-small", "high")
+    ask = ResumeSession(request_id="r2")
+    await service.launcher.resume(service.lab.ref, session_id, ask)
+    assert service.fake.received("thread/resume")[-1]["model"] == "fake-small"
+    service.fake.play({"say": "two"})
+    after = service.core.last_seq(session_id)
+    message = UserTurn(message_id="m2", text="again")
+    await service.core.send(session_id, message, runs_with=seen)
+    again = Stream(service.core, session_id)  # type: ignore[arg-type]
+    await again.until(lambda e: e.kind == "turn.ended" and e.seq > after)
+    turn = service.fake.received("turn/start")[-1]
+    assert (turn["model"], turn["effort"]) == ("fake-small", "high")

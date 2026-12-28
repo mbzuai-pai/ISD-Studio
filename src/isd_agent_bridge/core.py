@@ -1429,6 +1429,14 @@ def _as_applied(s: _Session, spec: SessionSpec, version: str | None) -> ListedSe
     )
 
 
+_MODEL_GONE: Final = (
+    "The runtime no longer offers the model {model}, so this session goes on with the "
+    "runtime's own."
+)
+_EFFORT_GONE: Final = (
+    "The model {model} no longer offers the reasoning effort {effort}, so this session "
+    "goes on with the model's own."
+)
 _GONE: Final = (
     "The runtime no longer has this conversation, so this session can be read and not "
     "continued. Start a new session to go on."
@@ -1684,6 +1692,7 @@ class Core:
         """
         adapter = self._adapter(provider)
         with self._taken(session_id):
+            spec, dropped = await self._offered(provider, spec)
             log = await self._log(session_id, run_id, spec)
             version = await self._version(adapter)
             resume = adapter.fork if fork else adapter.resume
@@ -1702,8 +1711,52 @@ class Core:
                 version=version,
                 begins_with=begins_with,
             )
+            if dropped is not None:
+                code, message = dropped
+                s = self._sessions[session_id]
+                message = s.log.clean(s.redact.text(message))
+                s.publish("notice", {"code": code, "message": message})
             await self._listed(session_id)
             return opened
+
+    def goes_on_with(self, row: ListedSession) -> tuple[str | None, str | None]:
+        """The model and the reasoning effort that a session that does not run goes on
+        with when it is resumed: what its view names. One that is not held here is known
+        by its list's line, which has no effort."""
+        s = self._sessions.get(row.session_id)
+        if s is None:
+            values = _settings_of({"model": row.model})
+        else:
+            values = {**s.runs, **(s.change[0] if s.change else {})}
+        return values.get("model"), values.get("reasoning_effort")
+
+    async def _offered(
+        self, provider: str, spec: SessionSpec
+    ) -> tuple[SessionSpec, tuple[str, str] | None]:
+        """``spec`` without a model or a reasoning effort that the runtime no longer
+        offers, and the notice that says so: the resume then goes on with the runtime's
+        own. Where its models cannot be had, as chosen."""
+        chosen, effort = spec.model, spec.reasoning_effort
+        if chosen is None and effort is None:
+            return spec, None
+        try:
+            models = await self._offers.models(provider)
+        except Exception as error:  # noqa: BLE001 - not known is not gone
+            _log.warning("the models could not be had: %s", type(error).__name__)
+            return spec, None
+        if chosen is None or not models:
+            return spec, None
+        model = next((m for m in models if m.id == chosen), None)
+        if model is None:
+            own = {"model": None, "reasoning_effort": None}
+            said = _MODEL_GONE.format(model=chosen)
+            return spec.model_copy(update=own), ("model-not-offered", said)
+        efforts = model.reasoning_efforts
+        if effort is None or not efforts or effort in efforts:
+            return spec, None
+        said = _EFFORT_GONE.format(model=chosen, effort=effort)
+        own = {"reasoning_effort": None}
+        return spec.model_copy(update=own), ("effort-not-offered", said)
 
     async def open_record(
         self, row: ListedSession, spec: SessionSpec, *, gone: bool = True
