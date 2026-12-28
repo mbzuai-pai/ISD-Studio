@@ -43,7 +43,10 @@ from isd_agent_bridge.wire import (
     ConfigureSession,
     ForkSession,
     ResumeSession,
+    RunSettings,
+    SessionSettings,
     StartSession,
+    Withdrawn,
 )
 from isd_studio.policy.model import PRESETS
 from isd_studio.policy.state import (
@@ -80,6 +83,9 @@ _STILL_LOOSER: Final = (
 
 def _no_servers(project: str, session_id: str, token_file: Path) -> list[McpServer]:
     return []
+
+
+_WITHDRAWN = "This start was withdrawn."
 
 
 def _nobody(project: str, session_id: str) -> None:
@@ -134,6 +140,9 @@ class AgentLauncher:
         self._live: dict[str, _Live] = {}
         # by request_id: what was asked, and the start that answers it
         self._asked: dict[str, tuple[object, asyncio.Task[SessionInfo]]] = {}
+        self._started: dict[str, str] = {}  # by request_id: the session a start makes
+        self._withdrawn: dict[str, None] = {}  # request_ids that ask for nothing more
+        self._taking: set[asyncio.Task[Withdrawn]] = set()  # starts being taken back
         # by project and session ID: what is being done with it just now
         self._busy: dict[tuple[str, str], tuple[str, asyncio.Task[object]]] = {}
         self._stopping = False
@@ -170,6 +179,22 @@ class AgentLauncher:
             raise UnknownSessionError(f"no session {session_id!r} in this project")
         return row
 
+    async def withdraw_start(self, project: ResourceRef, request_id: str) -> Withdrawn:
+        """Take back the start that was asked under ``request_id``. One under way is
+        cancelled and what it made taken back; one that was answered is closed and taken
+        out of the list, unless something was said in it; and one that has not arrived
+        yet is refused when it does."""
+        taking = asyncio.ensure_future(self._take_back(_uuid(project), request_id))
+        self._taking.add(taking)
+
+        def done(one: "asyncio.Task[Withdrawn]") -> None:
+            self._taking.discard(one)
+            if not one.cancelled():
+                one.exception()  # seen, also where nobody waits for it any more
+
+        taking.add_done_callback(done)
+        return await asyncio.shield(taking)  # it goes on where who asked goes away
+
     async def resume(
         self, project: ResourceRef, session_id: str, ask: ResumeSession
     ) -> SessionInfo:
@@ -189,6 +214,13 @@ class AgentLauncher:
         return await self._once(
             ask.request_id, ("fork", session_id), partial(self._fork, session_id)
         )
+
+    async def settings(self, session_id: str) -> SessionSettings:
+        """What a session runs with; of one that does not run, what it goes on with when
+        it is opened again. Its last step waits for nothing, so the answer is of one
+        moment with what is read after it."""
+        again = await self._again(self._core.info(session_id))
+        return self._core.settings(session_id, again)
 
     async def configure(self, session_id: str, ask: ConfigureSession) -> None:
         uuid = _uuid(self._core.info(session_id).project)
@@ -243,7 +275,7 @@ class AgentLauncher:
             task.cancel()
         live = dict(self._live)
         await asyncio.gather(
-            *(asyncio.wait({task}) for task in under_way | closing),
+            *(asyncio.wait({task}) for task in under_way | closing | self._taking),
             *(_tried(partial(self._shut, s, one)) for s, one in live.items()),
         )
         later = {s: one for s, one in self._live.items() if s not in live}
@@ -270,27 +302,96 @@ class AgentLauncher:
         """One start for one ``request_id``: a client that lost the answer asks again
         with it and gets that answer, also while it is still under way. A start that
         failed left nothing running and is forgotten, so the ID may be asked again."""
+        if request_id in self._withdrawn:
+            raise AdapterError(_WITHDRAWN)
         held = self._asked.get(request_id)
         if held is not None:
             if held[0] != asked:
                 raise RequestIdReusedError(
                     "This request_id has asked for something else already."
                 )
-            return await asyncio.shield(held[1])
+            return await self._answer(request_id, held[1])
         self._refuse_if_stopping()
         task = asyncio.ensure_future(make())
         self._asked[request_id] = asked, task
         for old in list(self._asked)[: max(0, len(self._asked) - REMEMBERED)]:
             if self._asked[old][1].done():
                 del self._asked[old]
+                self._started.pop(old, None)
 
         def settled(done: asyncio.Task[SessionInfo]) -> None:
             if done.cancelled() or done.exception() is not None:
                 self._asked.pop(request_id, None)  # the trimming may have had it
+                self._started.pop(request_id, None)
 
         task.add_done_callback(settled)
-        # the start goes on where the client that asked for it goes away
-        return await asyncio.shield(task)
+        return await self._answer(request_id, task)
+
+    async def _answer(
+        self, request_id: str, task: "asyncio.Task[SessionInfo]"
+    ) -> SessionInfo:
+        try:
+            # the start goes on where the client that asked for it goes away
+            return await asyncio.shield(task)
+        except BaseException:
+            # the start was withdrawn, not the one who waits for it
+            if task.done() and request_id in self._withdrawn:
+                raise AdapterError(_WITHDRAWN) from None
+            raise
+
+    async def _take_back(self, project: str, request_id: str) -> Withdrawn:
+        held = self._asked.get(request_id)
+        if held is not None and cast(tuple[object, ...], held[0])[:2] != (
+            "start",
+            project,
+        ):
+            raise RequestIdReusedError(
+                "This request_id did not ask for a start in this project."
+            )
+        # before the start is cancelled, which forgets it
+        session_id = self._started.get(request_id)
+        under_way = held is not None and not held[1].done()
+        # it may be listed already and have been sent a message: then it goes on
+        if (
+            under_way
+            and session_id is not None
+            and not await self._core.seal_unsaid(session_id)
+        ):
+            return Withdrawn(session_id=session_id, kept=True)
+        self._withdrawn[request_id] = None
+        for old in list(self._withdrawn)[: max(0, len(self._withdrawn) - REMEMBERED)]:
+            del self._withdrawn[old]
+        if held is None:
+            return Withdrawn()  # it has not arrived, or left nothing behind
+        task = held[1]
+        if not task.done():
+            task.cancel()
+            await asyncio.wait({task})  # until what it made is taken back
+        if session_id is None:
+            return Withdrawn()
+        discard = partial(self._discard, project, session_id)
+        try:
+            gone = await self._one(project, session_id, "close", discard)
+        except BaseException:
+            self._withdrawn.pop(request_id, None)  # it is as it was: ask again
+            raise
+        if not gone:
+            self._withdrawn.pop(request_id, None)  # the start still has its answer
+        return Withdrawn(session_id=session_id, kept=not gone)
+
+    async def _discard(self, project: str, session_id: str) -> bool:
+        """Close a session in which nothing was said and take it away: its line, its
+        record and its token. Its run stays, ended. False where it is kept."""
+        if not await self._core.close_unsaid(session_id):
+            return False
+        live = self._live.get(session_id)
+        if live is not None:
+            await self._over(session_id, live)
+        with _worded("Studio could not take this session out of the list"):
+            if not await self._core.forget(session_id):
+                return False
+        await self._forget(project, session_id)
+        return True
 
     async def _one(
         self,
@@ -335,6 +436,7 @@ class AgentLauncher:
     async def _start(self, project: ResourceRef, ask: StartSession) -> SessionInfo:
         uuid = _uuid(project)
         session_id = new_session_id()
+        self._started[ask.request_id] = session_id
         async with _Undo() as undo:
             await self._record(uuid, session_id, undo)
             if ask.preset is not None:
@@ -572,6 +674,29 @@ class AgentLauncher:
             return
         if not (await self._core.provider_capabilities(provider)).project_preset:
             await self._choose(project, session_id, "ask")
+
+    async def _again(self, info: SessionInfo) -> RunSettings:
+        """The limits that a resume would give a session: the preset that the data folder
+        has for its conversation, and no network (ADR 0002, section 7). Without a record
+        it is what :meth:`_without_project` gives a new one. Nothing is written, and a
+        preset that cannot be read, or that no resume would give, is not known."""
+        uuid = _uuid(info.project)
+        try:
+            read = await asyncio.to_thread(self._settings.read, uuid)
+            own = read.held.session_of(info.native_id)
+            if own is not None:
+                preset = read.held.preset_of(own)
+            elif read.held.begun_again is not None:
+                return RunSettings(network="off")  # the resume is refused
+            else:
+                preset = read.held.new_session_preset
+                if preset == "project":
+                    can = await self._core.provider_capabilities(info.provider)
+                    preset = "project" if can.project_preset else "ask"
+        except Exception as error:  # noqa: BLE001 - it is shown, and a resume says why
+            _log.warning("a session's preset is not known: %s", type(error).__name__)
+            return RunSettings(network="off")
+        return RunSettings.model_validate({"preset": preset, "network": "off"})
 
     async def _preset(self, project: str, session_id: str) -> str:
         """The preset in force, as the data folder has it (ADR 0002, section 7), for the

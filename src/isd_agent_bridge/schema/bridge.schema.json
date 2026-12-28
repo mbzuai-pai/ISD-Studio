@@ -55,6 +55,7 @@
             "approval_refused",
             "not_held",
             "broken_text",
+            "settings_changed",
             "refused"
           ],
           "type": "string"
@@ -1664,7 +1665,7 @@
     },
     "ListedSession": {
       "additionalProperties": false,
-      "description": "One session as the list shows it: what it was, as it was last applied.",
+      "description": "One session as the list shows it: what it was, as it was last applied. Its model\nmay be one chosen since, which no turn has had yet.",
       "properties": {
         "created_at": {
           "format": "date-time",
@@ -2026,6 +2027,18 @@
           "maxLength": 200,
           "minLength": 1,
           "type": "string"
+        },
+        "runs_with": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the person saw that this message is worked on with. Of a message that begins a turn or is held, that is what the next turn gets; of one that joins the running turn, what that turn runs with, and where the person has stopped that turn, also what the next turn gets. A held message goes with what is chosen for the next turn by the time it goes. A field that is null is not compared, nor is one that the service does not know, such as a model that nobody named. Where one differs, the message is refused with ``settings_changed``: nothing is sent, held or recorded, and the same ``message_id`` may be sent again. A message asked again under an ID that has gone out or is held is not compared."
         },
         "text": {
           "maxLength": 200000,
@@ -3519,7 +3532,7 @@
     },
     "SessionSettings": {
       "additionalProperties": false,
-      "description": "What a session runs with. A change applies from the next turn (ADR 0002,\nsection 9), so there may be two.",
+      "description": "What a session runs with. A change applies from the next turn (ADR 0002,\nsection 9), so there may be two. A session that does not run has no next turn:\n``now`` is then what it goes on with when it is opened again. Its preset and network\nare those that opening it gives. Its model and effort are those chosen last, which\nopening it does not by itself give to the runtime. One whose runtime failed and that\nhas not ended has a next turn: its next message starts the runtime again.",
       "properties": {
         "next": {
           "anyOf": [
@@ -4349,6 +4362,45 @@
         "text"
       ],
       "title": "UserTurn",
+      "type": "object"
+    },
+    "WithdrawStart": {
+      "additionalProperties": false,
+      "description": "A start to take back, by the ``request_id`` it was asked under.",
+      "properties": {
+        "request_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "title": "WithdrawStart",
+      "type": "object"
+    },
+    "Withdrawn": {
+      "additionalProperties": false,
+      "description": "What became of a start that was taken back.",
+      "properties": {
+        "kept": {
+          "default": false,
+          "type": "boolean"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "Withdrawn",
       "type": "object"
     },
     "WorkspaceDetail": {

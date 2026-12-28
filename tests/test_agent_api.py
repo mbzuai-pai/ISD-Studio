@@ -36,6 +36,9 @@ from isd_agent_bridge.wire import (
     MAX_REASON,
     MAX_TEXT,
     AgentErrorCode,
+    RunSettings,
+    SessionSettings,
+    Withdrawn,
 )
 from isd_studio import agent_api, caller, changes_api, runtime, safeguards
 from isd_studio.policy import v1 as policy_v1
@@ -83,6 +86,10 @@ class Service:
         given = spec(self.folder).model_copy(update={"project": project})
         return await self.core.start(ask.provider, given, secrets(), run_id="run")
 
+    async def withdraw_start(self, project: ResourceRef, request_id: str) -> Withdrawn:
+        self.asked.append(("withdraw", project.uri, request_id))
+        return Withdrawn(session_id="s", kept=True)
+
     async def resume(
         self, project: ResourceRef, session_id: str, ask: Any
     ) -> SessionInfo:
@@ -96,6 +103,9 @@ class Service:
     async def fork(self, session_id: str, ask: Any) -> SessionInfo:
         self.asked.append(("fork", session_id, ask.request_id))
         return self.core.info(session_id)
+
+    async def settings(self, session_id: str) -> SessionSettings:
+        return self.core.settings(session_id)
 
     async def configure(self, session_id: str, ask: Any) -> None:
         self.asked.append(("configure", session_id, ask.preset, ask.model))
@@ -217,7 +227,7 @@ def test_every_route_of_the_router_has_a_row(lab: Lab) -> None:
         for route in agent_api.agent_router(lab.service, cast(Projects, None)).routes
         for method in route.methods  # type: ignore[attr-defined]
     }
-    assert routes == set(ROUTES) and len(ROUTES) == 17
+    assert routes == set(ROUTES) and len(ROUTES) == 18
     for route in ROUTES:
         expected = "agent.read" if route in READS else "agent.control"
         assert policy_v1.PROJECT_ROUTES[route] == expected, route
@@ -263,6 +273,10 @@ def test_what_starts_or_changes_a_runtime_is_the_service_s(lab: Lab) -> None:
         assert w.ask("GET", lab.sessions_of_project) == (200, [])
         assert w.ask("POST", f"{stored}/open")[0] == 200
         assert w.ask("POST", f"{stored}/resume", json={"request_id": "r2"})[0] == 200
+        taken = w.ask(
+            "POST", f"{lab.sessions_of_project}/withdraw", json={"request_id": "r4"}
+        )
+        assert taken == (200, {"session_id": "s", "kept": True})
         status, line = w.ask("POST", f"{stored}/name", json={"name": "Probe run"})
         assert (status, line["title"], line["named"]) == (200, "Probe run", True)
         assert w.ask("POST", f"{w.at}/fork", json={"request_id": "r3"})[0] == 200
@@ -274,6 +288,7 @@ def test_what_starts_or_changes_a_runtime_is_the_service_s(lab: Lab) -> None:
             ("listed", lab.uri),
             ("open", lab.uri, w.id),
             ("resume", lab.uri, w.id, "r2"),
+            ("withdraw", lab.uri, "r4"),
             ("rename", lab.uri, w.id, "Probe run"),
             ("fork", w.id, "r3"),
             ("configure", w.id, "read-only", "m"),
@@ -304,6 +319,15 @@ def test_a_session_says_what_its_runtime_can_do(
         assert said["last_seq"] == core.told_seq(w.id) > 0
         monkeypatch.setattr(core, "told_seq", lambda _: 7)  # and no other number
         assert w.ask("GET", w.at, SERVICE)[1]["last_seq"] == 7
+        # the settings are the service's to say, which knows what opening it again gives
+        again = SessionSettings(now=RunSettings(preset="read-only", network="off"))
+
+        async def settings(session_id: str) -> SessionSettings:
+            return again
+
+        monkeypatch.setattr(w.lab.service, "settings", settings)
+        said = w.ask("GET", w.at, SERVICE)[1]
+        assert said["settings"] == again.model_dump(mode="json")
         assert refused(w.ask("GET", "/agent/sessions/nothing")) == (
             404,
             "unknown_session",
@@ -323,6 +347,21 @@ def test_a_message_is_sent_once_and_another_under_its_id_is_a_conflict(
         assert w.send("go") == (200, said)  # asked again: the same, and nothing sent
         assert refused(w.send("stop")) == (409, "message_id_reused")
         assert len(lab.fake.sent) == 1
+
+
+def test_a_message_that_would_run_with_other_limits_is_a_conflict(lab: Lab) -> None:
+    with window(lab) as w:
+        looser = {"preset": "project", "network": "off"}
+        status, said = w.send("go", runs_with=looser)
+        assert (status, said["code"]) == (409, "settings_changed")
+        assert "not sent" in said["detail"]
+        assert lab.fake.sent == []
+        lab.fake.script(Say("done"))
+        shown = w.ask("GET", w.at, SERVICE)[1]["settings"]["now"]
+        status, said = w.send("go", runs_with=shown)  # under the same ID
+        assert status == 200 and said["turn_id"]
+        # an ID that has gone out answers as it did, whatever is said with it
+        assert w.send("go", runs_with=looser) == (200, said)
 
 
 def test_a_held_message_is_withdrawn_once(lab: Lab) -> None:

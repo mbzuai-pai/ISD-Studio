@@ -22,17 +22,19 @@ from isd_agent_bridge import (
     SessionInfo,
     SessionSecrets,
     SessionSpec,
+    SettingsChangedError,
     UnknownSessionError,
     UserTurn,
 )
 from isd_agent_bridge.core import Core
 from isd_agent_bridge.eventlog import file_logs
-from isd_agent_bridge.fake import FakeAdapter, default_capabilities
+from isd_agent_bridge.fake import FakeAdapter, Hang, Say, default_capabilities
 from isd_agent_bridge.index import SessionIndex
 from isd_agent_bridge.wire import (
     ConfigureSession,
     ForkSession,
     ResumeSession,
+    RunSettings,
     StartSession,
 )
 from isd_studio import agent_launcher
@@ -458,6 +460,27 @@ async def test_a_resume_goes_on_with_what_the_settings_hold(tmp_path: Path) -> N
 
 
 @scenario
+async def test_a_message_is_not_sent_into_a_resume_that_took_another_preset(
+    tmp_path: Path,
+) -> None:
+    """The window showed the session as it was closed; the resume takes what the
+    settings hold, which another window may have changed."""
+    service = Service(Lab(tmp_path))
+    info = await service.start(preset="ask")
+    await service.launcher.close(info.session_id)
+    service.change(lambda draft: draft.set_preset(info.session_id, "project"))
+    await service.resume(info.session_id)
+    message = UserTurn(message_id="m1", text="go")
+    shown = RunSettings(preset="ask", network="off")
+    with pytest.raises(SettingsChangedError):
+        await service.core.send(info.session_id, message, runs_with=shown)
+    assert service.runtime.sent == []
+    shown = RunSettings(preset="project", network="off")
+    assert await service.core.send(info.session_id, message, runs_with=shown)
+    await service.launcher.shutdown()
+
+
+@scenario
 async def test_a_resume_of_an_open_session_answers_it(tmp_path: Path) -> None:
     service = Service(Lab(tmp_path))
     info = await service.start()
@@ -523,17 +546,16 @@ async def test_after_a_restart_a_session_shows_what_its_list_says_it_ran_with(
     await before.configure(info.session_id, preset="read-only")
     await before.launcher.shutdown()
 
-    def shown() -> tuple[Any, Any]:
-        held = after.launcher.core.settings(info.session_id)
-        return held.now.model_dump(exclude_none=True), held.next
-
     after = Service(lab, before.runtime)
     await after.launcher.open(lab.ref, info.session_id)
-    ran = {"preset": "ask", "network": "off", "model": "fake-large"}
-    assert shown() == (ran, None)  # the list holds no effort
+    # the preset chosen, which the list does not have; the model that its last turn
+    # would have had; and no effort, which the list does not hold
+    again = {"preset": "read-only", "network": "off", "model": "fake-large"}
+    assert await shown(after, info.session_id) == (again, None)
     await after.resume(info.session_id)
     # what the person chose holds from here; no model is chosen, and none is known
-    assert shown() == ({"preset": "read-only", "network": "off"}, None)
+    held = ({"preset": "read-only", "network": "off"}, None)
+    assert await shown(after, info.session_id) == held
     await after.launcher.shutdown()
 
 
@@ -786,6 +808,23 @@ async def test_where_project_is_not_reported_a_start_without_a_preset_gets_ask(
     assert service.runtime.started[-1].policy.preset == gets
     held = service.settings.read(service.lab.project.uuid).held
     assert held.default_preset == default  # the project's own is not rewritten
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_where_project_is_not_reported_a_message_is_compared_with_what_it_gets(
+    tmp_path: Path,
+) -> None:
+    service = without_project(Lab(tmp_path))
+    info = (
+        await service.start()
+    )  # the project's default is ``project``: it gets ``ask``
+    message = UserTurn(message_id="m1", text="go")
+    shown = RunSettings(preset="project", network="off")
+    with pytest.raises(SettingsChangedError):
+        await service.core.send(info.session_id, message, runs_with=shown)
+    shown = RunSettings(preset="ask", network="off")
+    assert await service.core.send(info.session_id, message, runs_with=shown)
     await service.launcher.shutdown()
 
 
@@ -1311,3 +1350,256 @@ async def test_a_shutdown_while_a_close_is_under_way_closes_the_runtime_once(
     await service.launcher.shutdown()
     await closing
     assert len(closed) == 1
+
+
+# What the view of a session that does not run says ----------------------------------
+
+
+async def shown(service: Service, session_id: str) -> tuple[Any, Any]:
+    held = await service.launcher.settings(session_id)
+    after = None if held.next is None else held.next.model_dump(exclude_none=True)
+    return held.now.model_dump(exclude_none=True), after
+
+
+async def said_once(service: Service, session_id: str) -> None:
+    """One whole turn."""
+    before = service.core.last_seq(session_id)
+    await service.core.send(session_id, UserTurn(message_id="m1", text="go"))
+    async with asyncio.timeout(5):
+        async for event in service.core.events(session_id, before):
+            if event.kind == "turn.ended":
+                break
+
+
+async def taken_as_seen(service: Service, session_id: str) -> None:
+    """A message with what the view said is taken after the resume."""
+    seen = (await service.launcher.settings(session_id)).now
+    await service.resume(session_id, "again")
+    message = UserTurn(message_id="after", text="go on")
+    assert await service.core.send(session_id, message, runs_with=seen)
+
+
+@scenario
+async def test_after_a_restart_the_view_names_the_preset_that_a_resume_takes(
+    tmp_path: Path,
+) -> None:
+    lab = Lab(tmp_path)
+    before = Service(lab)
+    info = await before.start(preset="project")
+    await said_once(before, info.session_id)
+    await before.configure(info.session_id, preset="read-only")  # between turns
+    await before.launcher.shutdown()
+
+    after = Service(lab, before.runtime)
+    await after.launcher.open(lab.ref, info.session_id)
+    now, then = await shown(after, info.session_id)
+    assert (now["preset"], now["network"], then) == ("read-only", "off", None)
+    await taken_as_seen(after, info.session_id)
+    assert after.runtime.started[-1].policy.preset == "read-only"
+    await after.launcher.shutdown()
+
+
+@scenario
+async def test_the_view_of_a_closed_session_follows_the_settings(
+    tmp_path: Path,
+) -> None:
+    """Another window, or the permissions' route, may choose after it was opened."""
+    lab = Lab(tmp_path)
+    service = Service(lab)
+    info = await service.start(preset="ask", network="on")
+    assert (await shown(service, info.session_id))[0]["network"] == "on"  # it runs
+    await service.launcher.close(info.session_id)
+    now, _ = await shown(service, info.session_id)
+    assert (now["preset"], now["network"]) == ("ask", "off")
+    service.change(lambda draft: draft.set_preset(info.session_id, "read-only"))
+    assert (await shown(service, info.session_id))[0]["preset"] == "read-only"
+    await service.launcher.open(lab.ref, info.session_id)
+    service.change(lambda draft: draft.set_preset(info.session_id, "project"))
+    assert (await shown(service, info.session_id))[0]["preset"] == "project"
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_the_view_of_a_closed_session_has_what_was_chosen_and_not_used(
+    tmp_path: Path,
+) -> None:
+    lab = Lab(tmp_path)
+    service = Service(lab)
+    info = await service.start(preset="ask", network="on", model="fake-small")
+    await said_once(service, info.session_id)
+    await service.configure(
+        info.session_id,
+        preset="read-only",
+        model="fake-large",
+        reasoning_effort="high",
+    )
+    await service.launcher.close(info.session_id)
+    chosen = {
+        "preset": "read-only",
+        "network": "off",
+        "model": "fake-large",
+        "reasoning_effort": "high",
+    }
+    assert await shown(service, info.session_id) == (chosen, None)
+    await service.launcher.open(lab.ref, info.session_id)  # opened to read
+    assert await shown(service, info.session_id) == (chosen, None)
+    await taken_as_seen(service, info.session_id)
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_a_model_chosen_between_turns_is_still_known_after_a_restart(
+    tmp_path: Path,
+) -> None:
+    lab = Lab(tmp_path)
+    before = Service(lab)
+    info = await before.start(preset="ask", model="fake-small")
+    await said_once(before, info.session_id)
+    await before.configure(info.session_id, model="fake-large", reasoning_effort="high")
+    await before.core._session(info.session_id).noted()
+    (line,) = await before.launcher.listed(lab.ref)
+    assert line.model == "fake-large"  # at once
+    await before.launcher.shutdown()
+
+    after = Service(lab, before.runtime)
+    await after.launcher.open(lab.ref, info.session_id)
+    again = {"preset": "ask", "network": "off", "model": "fake-large"}
+    assert await shown(after, info.session_id) == (again, None)  # no effort is held
+    await taken_as_seen(after, info.session_id)
+    await after.launcher.shutdown()
+
+
+@scenario
+async def test_the_list_takes_a_chosen_model_with_no_secret_in_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = Lab(tmp_path)
+    service = Service(lab)
+
+    async def takes_any(session_id: str, **given: Any) -> None:
+        return None  # a runtime that takes a model's name as it comes, as Codex does
+
+    monkeypatch.setattr(service.runtime, "configure", takes_any)
+    info = await service.start(preset="ask")
+    await said_once(service, info.session_id)
+    token = service.token()
+    await service.configure(info.session_id, model=f"large {token}")
+
+    async def listed_model() -> str:
+        await service.core._session(info.session_id).noted()
+        (line,) = await service.launcher.listed(lab.ref)
+        return str(line.model)
+
+    at_once = await listed_model()
+    assert at_once.startswith("large ") and token not in at_once
+    # and as the next turn takes it
+    await service.core.send(info.session_id, UserTurn(message_id="m2", text="go"))
+    await service.launcher.close(info.session_id)
+    assert token not in await listed_model()
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_a_model_chosen_during_a_turn_is_listed_when_that_turn_ends(
+    tmp_path: Path,
+) -> None:
+    lab = Lab(tmp_path)
+    service = Service(lab)
+    info = await service.start(preset="ask", model="fake-small")
+    service.runtime.script(Say("working"), Hang())
+    await service.core.send(info.session_id, UserTurn(message_id="m1", text="go"))
+    await service.configure(info.session_id, model="fake-large")
+
+    async def listed_model() -> str | None:
+        await service.core._session(info.session_id).noted()
+        (line,) = await service.launcher.listed(lab.ref)
+        return line.model
+
+    assert await listed_model() == "fake-small"  # the turn runs with it
+    await service.core.interrupt(info.session_id)
+    async with asyncio.timeout(5):
+        while await listed_model() != "fake-large":
+            await asyncio.sleep(0.01)
+    await service.launcher.shutdown()
+
+
+@pytest.mark.parametrize("reports_project", [True, False])
+@scenario
+async def test_the_view_of_a_conversation_with_no_record_says_what_a_new_one_gets(
+    tmp_path: Path, reports_project: bool
+) -> None:
+    """As after a copy from another computer: the list names it, the data folder not."""
+    lab = Lab(tmp_path)
+    service = Service(lab) if reports_project else without_project(lab)
+    gets = "project" if reports_project else "ask"
+    info = await service.start(preset="read-only")
+    await service.launcher.close(info.session_id)
+    service.change(lambda draft: draft.remove_session(info.session_id))
+    assert (await shown(service, info.session_id))[0]["preset"] == gets
+    again = await service.resume(info.session_id)
+    assert service.runtime.started[-1].policy.preset == gets
+    assert service.preset(again.session_id) == gets
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_the_view_names_the_preset_of_the_record_that_has_its_conversation(
+    tmp_path: Path,
+) -> None:
+    """The list's line and the data folder's record of its conversation have other IDs:
+    a resume goes on as the record's session, with its preset."""
+    lab = Lab(tmp_path)
+    service = Service(lab)
+    info = await service.start(preset="ask")
+    await service.launcher.close(info.session_id)
+
+    def kept_elsewhere(draft: Any) -> None:
+        draft.remove_session(info.session_id)
+        grants = frozenset({VIEW})
+        draft.add_session("kept", origin="internal", preset="read-only", grants=grants)
+        draft.add_native("kept", info.native_id)
+
+    service.change(kept_elsewhere)
+    assert (await shown(service, info.session_id))[0]["preset"] == "read-only"
+    again = await service.resume(info.session_id)
+    assert again.session_id == "kept"
+    assert service.runtime.started[-1].policy.preset == "read-only"
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_no_preset_is_named_where_the_resume_would_be_refused(
+    tmp_path: Path, private_data_directory: Path
+) -> None:
+    """After the settings were started again, a conversation with no record is refused."""
+    lab = Lab(tmp_path)
+    service = Service(lab)
+    info = await service.start(preset="ask")
+    await service.launcher.close(info.session_id)
+    held = private_data_directory / "permissions" / f"{lab.project.uuid}.json"
+    held.write_bytes(b"{")
+    service.settings.start_again(lab.project.uuid)
+    now, then = await shown(service, info.session_id)
+    assert "preset" not in now and (now["network"], then) == ("off", None)
+    with pytest.raises(AdapterError):
+        await service.resume(info.session_id)
+    await service.launcher.shutdown()
+
+
+@scenario
+async def test_a_preset_that_cannot_be_read_is_not_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = Lab(tmp_path)
+    service = Service(lab)
+    info = await service.start(preset="ask")
+    await service.launcher.close(info.session_id)
+
+    def unreadable(project: str) -> Any:
+        raise OSError("no")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(service.settings, "read", unreadable)
+        now, then = await shown(service, info.session_id)
+    assert "preset" not in now and (now["network"], then) == ("off", None)
+    await service.launcher.shutdown()

@@ -35,6 +35,7 @@ from isd_agent_bridge.errors import (
     MessageNotHeldError,
     RequestIdReusedError,
     SessionClosedError,
+    SettingsChangedError,
     UnknownApprovalError,
     UnknownSessionError,
 )
@@ -58,10 +59,13 @@ from isd_agent_bridge.wire import (
     ReplyRequest,
     ResumeSession,
     Sent,
+    SessionSettings,
     SessionView,
     StartSession,
     StreamEnd,
     StreamReset,
+    Withdrawn,
+    WithdrawStart,
 )
 from isd_studio import changes_api, safeguards
 from isd_studio.workspace.feed import ChangeFeed
@@ -86,6 +90,7 @@ _ANSWERS: Final[dict[type[AdapterError], tuple[int, AgentErrorCode]]] = {
     ApprovalRefusedError: (409, "approval_refused"),
     MessageNotHeldError: (409, "not_held"),
     BrokenTextError: (422, "broken_text"),
+    SettingsChangedError: (409, "settings_changed"),
 }
 
 _HALF_A_CHARACTER: Final = (
@@ -123,6 +128,9 @@ class Agents(Protocol):
         self, project: ResourceRef, session_id: str, name: str
     ) -> ListedSession: ...
     async def start(self, project: ResourceRef, ask: StartSession) -> SessionInfo: ...
+    async def withdraw_start(
+        self, project: ResourceRef, request_id: str
+    ) -> Withdrawn: ...
     async def resume(
         self, project: ResourceRef, session_id: str, ask: ResumeSession
     ) -> SessionInfo:
@@ -134,6 +142,10 @@ class Agents(Protocol):
         ...
 
     async def fork(self, session_id: str, ask: ForkSession) -> SessionInfo: ...
+    async def settings(self, session_id: str) -> SessionSettings:
+        """What it runs with, or goes on with when it is opened again."""
+        ...
+
     async def configure(self, session_id: str, ask: ConfigureSession) -> None: ...
     async def close(self, session_id: str) -> None: ...
 
@@ -172,6 +184,10 @@ def agent_router(agents: Agents, projects: Projects) -> APIRouter:
     async def start(where: At, ask: StartSession) -> SessionInfo:
         return await agents.start(where, ask)
 
+    @router.post("/projects/{project}/sessions/withdraw")
+    async def withdraw_start(where: At, ask: WithdrawStart) -> Withdrawn:
+        return await agents.withdraw_start(where, ask.request_id)
+
     @router.post("/projects/{project}/sessions/{session_id}/name")
     async def rename(where: At, session_id: str, ask: NameSession) -> ListedSession:
         return await agents.rename(where, session_id, ask.name)
@@ -189,10 +205,11 @@ def agent_router(agents: Agents, projects: Projects) -> APIRouter:
     @router.get("/sessions/{session_id}")
     async def session(session_id: str) -> SessionView:
         capabilities = await agents.core.capabilities(session_id)
+        settings = await agents.settings(session_id)
         return SessionView(  # the rest is of one moment: no wait in between
             info=agents.core.info(session_id),
             capabilities=capabilities,
-            settings=agents.core.settings(session_id),
+            settings=settings,
             last_seq=agents.core.told_seq(session_id),
         )
 
@@ -223,7 +240,10 @@ def agent_router(agents: Agents, projects: Projects) -> APIRouter:
     @router.post("/sessions/{session_id}/messages")
     async def send(session_id: str, ask: MessageRequest) -> Sent:
         turn_id = await agents.core.send(
-            session_id, ask.turn(), after_turn=ask.after_turn
+            session_id,
+            ask.turn(),
+            after_turn=ask.after_turn,
+            runs_with=ask.runs_with,
         )
         return Sent(turn_id=turn_id)
 

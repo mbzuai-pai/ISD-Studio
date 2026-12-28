@@ -64,6 +64,8 @@ from isd_agent_bridge.wire import (
     StartSession,
     StreamEnd,
     StreamReset,
+    Withdrawn,
+    WithdrawStart,
 )
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema" / "bridge.schema.json"
@@ -96,6 +98,8 @@ PUBLIC_MODELS: tuple[type[BaseModel], ...] = (
     ResumeSession,
     ForkSession,
     NameSession,
+    WithdrawStart,
+    Withdrawn,
     AgentError,
     StreamReset,
     StreamEnd,

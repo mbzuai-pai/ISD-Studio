@@ -808,10 +808,10 @@ async def test_a_change_between_turns_is_the_next_turns_until_that_starts(
     await core.configure(info.session_id, model="fake-small")
     await core.configure(info.session_id, model="fake-large")
     assert settings_of(core, info.session_id) == (now, None)
-    # and a session that has ended has no next turn
+    # a session that has ended has no next turn: what was chosen is what it goes on with
     await core.configure(info.session_id, model="fake-small")
     await core.close(info.session_id)
-    assert settings_of(core, info.session_id) == (now, None)
+    assert settings_of(core, info.session_id) == (now | {"model": "fake-small"}, None)
 
 
 @scenario

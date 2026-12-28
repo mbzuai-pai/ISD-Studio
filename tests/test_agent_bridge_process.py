@@ -337,7 +337,7 @@ async def test_a_runtime_that_ignores_its_closed_input_is_asked_again_by_signal(
     # On macOS and Linux the input is closed and the group gets SIGTERM, one right after
     # the other (the sequence A02 tested); Windows has no signal, so only the force is left.
     fake = await start_fake(tmp_path, cleanup, "--command", "--ignore-eof")
-    report = await fake.process.stop(grace=1.0)
+    report = await fake.process.stop(grace=EXIT_GRACE)
     assert report.outcome == ("killed" if ON_WINDOWS else "exited")
     assert not process_is_alive(fake.process.pid)
     await wait_until(

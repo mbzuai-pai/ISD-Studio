@@ -60,5 +60,10 @@ class BrokenTextError(AdapterError):
     changed and nothing recorded, and the same may be sent again with the text mended."""
 
 
+class SettingsChangedError(AdapterError):
+    """A message that would be worked on with other than what its sender saw: nothing
+    was sent, held or recorded, and its ID is not taken."""
+
+
 class MessageNotHeldError(AdapterError):
     """A held message that is to be withdrawn is not held: nothing was changed."""

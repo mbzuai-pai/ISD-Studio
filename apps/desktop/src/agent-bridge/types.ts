@@ -7,7 +7,7 @@ import type { ResourceRef, WorkspaceView } from "../workspace-protocol/types";
 
 /** Why an `/agent/*` route did not do what it was asked. */
 export type AgentError = {
-	code: "denied" | "unknown_session" | "unknown_approval" | "session_closed" | "message_id_reused" | "request_id_reused" | "delivery_unknown" | "approval_refused" | "not_held" | "broken_text" | "refused";
+	code: "denied" | "unknown_session" | "unknown_approval" | "session_closed" | "message_id_reused" | "request_id_reused" | "delivery_unknown" | "approval_refused" | "not_held" | "broken_text" | "settings_changed" | "refused";
 	detail: string;
 	record?: RequestRecord | null;
 };
@@ -309,7 +309,10 @@ export type InputWithdrawnData = {
 	text: string;
 };
 
-/** One session as the list shows it: what it was, as it was last applied. */
+/**
+ * One session as the list shows it: what it was, as it was last applied. Its model
+ * may be one chosen since, which no turn has had yet.
+ */
 export type ListedSession = {
 	created_at: string;
 	grants?: string[];
@@ -373,6 +376,8 @@ export type MessageRequest = {
 	after_turn?: boolean;
 	attachments?: (ReferenceAttachment | WorkspaceViewAttachment)[];
 	message_id: string;
+	/** What the person saw that this message is worked on with. Of a message that begins a turn or is held, that is what the next turn gets; of one that joins the running turn, what that turn runs with, and where the person has stopped that turn, also what the next turn gets. A held message goes with what is chosen for the next turn by the time it goes. A field that is null is not compared, nor is one that the service does not know, such as a model that nobody named. Where one differs, the message is refused with `settings_changed`: nothing is sent, held or recorded, and the same `message_id` may be sent again. A message asked again under an ID that has gone out or is held is not compared. */
+	runs_with?: RunSettings | null;
 	text: string;
 };
 
@@ -615,7 +620,11 @@ export type SessionScope = {
 
 /**
  * What a session runs with. A change applies from the next turn (ADR 0002,
- * section 9), so there may be two.
+ * section 9), so there may be two. A session that does not run has no next turn:
+ * `now` is then what it goes on with when it is opened again. Its preset and network
+ * are those that opening it gives. Its model and effort are those chosen last, which
+ * opening it does not by itself give to the runtime. One whose runtime failed and that
+ * has not ended has a next turn: its next message starts the runtime again.
  */
 export type SessionSettings = {
 	next?: RunSettings | null;
@@ -758,6 +767,17 @@ export type UserTurn = {
 	attachments?: (ReferenceAttachment | WorkspaceViewAttachment)[];
 	message_id: string;
 	text: string;
+};
+
+/** A start to take back, by the `request_id` it was asked under. */
+export type WithdrawStart = {
+	request_id: string;
+};
+
+/** What became of a start that was taken back. */
+export type Withdrawn = {
+	kept?: boolean;
+	session_id?: string | null;
 };
 
 /** What the workspace service asks about (ADR 0003's `authorize`). */
