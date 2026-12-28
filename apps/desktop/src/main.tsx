@@ -6,7 +6,8 @@ import "./styles/index.css";
 
 // Development-only browser preview: `npm run dev`, then open /?fixture (demo workspace), /?fixture=empty (first run),
 // /?fixture=reset (demo, discarding changes), /?kit (component gallery), /?tokens (the design tokens in both themes) or
-// /?components (the version 2.0 components in both themes) or /?shell (the workspace shell's frame with stand-in views).
+// /?components (the version 2.0 components in both themes), /?shell (the workspace shell's frame with stand-in views) or
+// /?structure (a record with its secondary structure).
 // import.meta.env.DEV is false in `vite build`, so neither the fixture nor the galleries are in the production bundle.
 if (import.meta.env.DEV) {
 	const mode = new URLSearchParams(location.search).get("fixture");
@@ -40,6 +41,11 @@ if (import.meta.env.DEV && dev.has("kit")) {
 } else if (import.meta.env.DEV && dev.has("shell")) {
 	const { ShellPage } = await import("./workspace/dev/ShellPage");
 	createRoot(root).render(<ShellPage />);
+} else if (import.meta.env.DEV && dev.has("structure")) {
+	const { StructurePage } = await import(
+		"./viewers/structure/dev/StructurePage"
+	);
+	createRoot(root).render(<StructurePage />);
 } else if (import.meta.env.DEV && dev.has("tokens")) {
 	const { TokenGallery } = await import("./design-system/TokenGallery");
 	createRoot(root).render(<TokenGallery />);
