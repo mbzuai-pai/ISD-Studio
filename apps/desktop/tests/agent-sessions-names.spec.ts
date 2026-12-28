@@ -1365,6 +1365,8 @@ test("one that has not begun has no name yet, and the menu says when", async ({
 	await expect(item).toHaveAttribute("aria-disabled", "true");
 	await expect(item).toContainText("Once its first message is sent");
 	await page.keyboard.press("Escape");
+	// The menu gives the focus back a moment after it has closed.
+	await expect(head(page)).toBeFocused();
 	// Whoever presses its key is told, for a name that they type then goes into the message.
 	await message(page).focus();
 	await page.keyboard.press("F2");
