@@ -13,6 +13,19 @@ export type SaidOfWords = {
 	wrong?: boolean;
 	/** Studio cannot answer for them: what cannot be seen in them has to be said, for the box cannot mark it. */
 	unchecked?: boolean;
+	/** That the agent has them or may have them, in a sentence: it stays true whatever else goes wrong with them, and is said once. */
+	maybe?: string;
+	/** The message that they were, while nobody has changed them. Sent again under its ID, a service that knows it does not count it twice. */
+	again?: Again;
+};
+export type Again = {
+	id: string;
+	/** All of its words. */
+	text: string;
+	/** That it counts once is certain while the service remembers what it did then (`live.ts`). Without this it never is. */
+	memory?: number;
+	/** Said in the place of the other one, while that is certain. */
+	line: string;
 };
 /** Where they stand in the text. Two of these can stand over the same words: held again, they were not sent, and may have been before. */
 export type Part = {
@@ -135,6 +148,66 @@ export function learned(draft: Draft, was: SaidOfWords, said: SaidOfWords) {
 		seen,
 	};
 }
+
+/** Messages that go as one have an empty line between them. */
+const BETWEEN = "\n\n";
+/**
+ * What is left of messages that went as one without those of them that are out; undefined where one of these is not found in there.
+ * `words`: each one's, in their order, where they are known here.
+ */
+export function withoutMessages(
+	text: string,
+	all: readonly { words?: string; isOut: boolean }[],
+) {
+	const left = all.filter(({ isOut }) => !isOut);
+	if (all.map(({ words }) => words).join(BETWEEN) === text)
+		return left.map(({ words }) => words).join(BETWEEN);
+	// Not all are known: these are looked for, and found only where there is no other place that has the same.
+	let rest = `${BETWEEN}${text}${BETWEEN}`;
+	for (const { words, isOut } of all) {
+		if (!isOut) continue;
+		const one = `${BETWEEN}${words}${BETWEEN}`;
+		const at = words ? rest.indexOf(one) : -1;
+		if (at < 0 || at !== rest.lastIndexOf(one)) return undefined;
+		rest = rest.slice(0, at) + BETWEEN + rest.slice(at + one.length);
+	}
+	return rest.slice(BETWEEN.length, -BETWEEN.length);
+}
+
+/** The draft without words that stand in it as they came back. Once the person has changed them they are their own, and stay. */
+export function withoutWords(
+	draft: Draft,
+	{ text, said }: { text: string; said: SaidOfWords },
+): Draft {
+	const words = text.replace(/\r\n?/g, "\n");
+	const part = draft.parts.find(
+		(one) => one.said === said && draft.text.slice(one.from, one.to) === words,
+	);
+	const before = draft.text.slice(0, part?.from);
+	const after = draft.text.slice(part?.to);
+	// What is written on beside them makes them another message.
+	if (!part || !/(^|\n)$/.test(before) || !/^(\n|$)/.test(after)) return draft;
+	const at = after.startsWith("\n") ? before : before.replace(/\n$/, "");
+	return edited(draft, at + after.replace(/^\n/, ""), {
+		by: "typing",
+		from: at.length,
+		to: at.length,
+	});
+}
+
+/** The message that all of the box is. */
+export const sameAgain = ({ text, parts }: Draft) =>
+	parts.find(({ said: { again } }) => again?.text === text.trim())?.said.again;
+
+/** The draft as it is said while it is certain that this message counts once. */
+export const asSame = (draft: Draft, again: Again): Draft => ({
+	...draft,
+	parts: draft.parts.map((part) =>
+		part.said.again === again
+			? { ...part, said: { ...part.said, line: again.line } }
+			: part,
+	),
+});
 
 /** Where the two texts part, from their beginnings and from the end of the old one. */
 function changed(was: string, text: string, edit?: MessageEdit) {

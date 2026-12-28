@@ -10,7 +10,12 @@ import {
 } from "@/design-system/components";
 import { spokenShortcut } from "@/design-system/shortcuts";
 import { REQUEST_KEY } from "../keys";
-import { type Draft, said } from "../returnedWords";
+import {
+	type Again,
+	type Draft,
+	type SaidOfWords,
+	said,
+} from "../returnedWords";
 import { type Asker, wordsOf } from "./card";
 import type { Ask, Choice, Turn } from "./session";
 import {
@@ -21,15 +26,43 @@ import {
 	strictness,
 } from "./words";
 
-/** Of a message that may have gone (ADR 0018): what cut it off, and what sending it again can do. */
-export const maybeSent = (why: "service" | "runtime" | "unknown") =>
+export type Doubt = "service" | "runtime" | "unknown";
+/** What cut it off, and what sending it again can do. */
+export const maybeSent = (why: Doubt, countsOnce = false) =>
 	`The agent may have this message already: ${
 		{
 			service: `${SERVICE_STOPPED} before it knew whether this was sent`,
 			runtime: "sending it failed, and Studio does not know how far it got",
 			unknown: "Studio got no answer when it was sent",
 		}[why]
-	}. If you send it again, the agent may do the work twice.`;
+	}. ${
+		countsOnce
+			? "Send it again unchanged: the agent gets it once."
+			: "If you send it again, the agent may do the work twice."
+	}`;
+/** Why a message did not go this time, where it may have gone before that. */
+const notAgain = (why = "") => (why ? `Not sent again: ${sentence(why)} ` : "");
+/** Of words that the agent has or may have. */
+export const mayHave = (maybe: string, not?: string): SaidOfWords => ({
+	line: `${notAgain(not)}${maybe}`,
+	caution: true,
+	wrong: true,
+	maybe,
+});
+/**
+ * Of a message that may have gone (ADR 0018). `not`: why it did not go again. `again`: it goes under its ID the next time too.
+ */
+export const inDoubt = (
+	why: Doubt,
+	not?: string,
+	again?: Omit<Again, "line">,
+): SaidOfWords => ({
+	...mayHave(maybeSent(why), not),
+	again: again && {
+		...again,
+		line: `${notAgain(not)}${maybeSent(why, true)}`,
+	},
+});
 /** Of such a message, once it is known that it has gone. The words in the box may be others by then. */
 export const ALREADY_SENT =
 	"The agent has this message already, as you sent it. If you send it again, the agent may do the work twice.";

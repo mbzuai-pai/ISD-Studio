@@ -346,6 +346,34 @@ test.describe("what another window chose in a closed session is not undone witho
 		await expect(composer(page)).not.toContainText("Not sent");
 	});
 
+	test("nor the model of the last turn, which another window has chosen again", async ({
+		page,
+	}) => {
+		await begun(page);
+		await chooseModel(page, "Large");
+		await expect
+			.poll(() =>
+				page.evaluate(() =>
+					window.shellDev?.sessions
+						.of("session-1")
+						.routes.readSession("session-1")
+						.then(({ settings }) => settings?.next?.model),
+				),
+			)
+			.toBe("large");
+		await does(page, (sessions) => sessions.of("session-1").end());
+		await page.waitForTimeout(200);
+		await does(page, (sessions) => sessions.of("session-1").resume());
+		await elsewhere(page, { model: "small" });
+		await does(page, (sessions) => sessions.of("session-1").end());
+		await say(page, "Go on");
+		await expect(composer(page)).toContainText(
+			"changed elsewhere, from Large to Small",
+		);
+		await expect(field(page)).toHaveText("Go on");
+		await hasModel(page, "Small");
+	});
+
 	test("while a choice that was made here since counts where nobody else chose", async ({
 		page,
 	}) => {
@@ -2415,16 +2443,24 @@ test.describe("what is chosen in an open session holds at once, or the panel say
 			const spoken = await hears(page);
 			await cannotRead(page);
 			await say(page, "Go on");
-			await expect(composer(page)).toContainText("may have other limits");
+			await expect(composer(page)).toContainText(
+				"Not sent: Studio could not read what this session goes on with.",
+			);
+			// Of another session no limits are shown yet that could be wrong.
+			await expect(composer(page)).toContainText(
+				isAnother ? "Studio is reading this session" : "may have other limits",
+			);
 			for (const _ of "123") {
 				await comesBack(page);
 				await page.waitForTimeout(200);
 			}
-			expect(
-				(await spoken()).filter((said) =>
-					said.includes("may have other limits"),
-				),
-			).toHaveLength(1);
+			const said = (await spoken()).join("\n");
+			expect(said.split("could not read what")).toHaveLength(2);
+			expect(said.split("may have other limits")).toHaveLength(
+				isAnother ? 1 : 2,
+			);
+			if (isAnother)
+				await expect(composer(page)).not.toContainText("Studio tries again");
 		});
 
 	test("that it is not set yet stands there until it is", async ({ page }) => {

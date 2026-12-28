@@ -22,22 +22,27 @@ import {
 	type RequestAnswer,
 } from "@/design-system/components";
 import {
+	asSame,
 	draftOf,
 	edited,
 	gone,
 	learned,
 	putBefore,
 	type SaidOfWords,
+	sameAgain,
 	saying,
 	type Told,
 	taken,
 	wholly,
+	withoutMessages,
+	withoutWords,
 } from "../returnedWords";
 import { closed, type Followed, stateOf, told } from "./follow";
 import {
 	type AgentRoutes,
 	getsNext,
 	isShut,
+	isUnknown,
 	type LiveSession,
 	TOLD_WITHIN,
 } from "./live";
@@ -59,9 +64,12 @@ import {
 	endingWith,
 	fromNextTurn,
 	HELD_ALREADY,
+	inDoubt,
 	linesFor,
 	maybeSent,
+	mayHave,
 	UNCHECKED,
+	type Doubt as WhyNot,
 } from "./telling";
 import { ENDED, limitsOf, SERVICE_STOPPED, START, strictness } from "./words";
 
@@ -70,8 +78,11 @@ const OPTIONS = Object.fromEntries(
 	Object.entries(ANSWERS).map(([option, answer]) => [answer, option]),
 ) as Record<RequestAnswer, string>;
 
-/** What went wrong, and whether it may have been done all the same: by this try, or by one before it whose answer was lost. */
-type Failed = AgentFailure & { unsure: boolean };
+/**
+ * What went wrong, and whether it may have been done all the same: by this try, or by one before it whose answer was lost. `asks`: what
+ * the person can do with a message now. It is not said of one that may be there: to send that again can do the work twice.
+ */
+type Failed = AgentFailure & { unsure: boolean; asks?: string };
 /**
  * Where no answer came the service may have done it: the same is asked again, while it is still what the person wants. Only for what
  * it does once however often it is asked. That is not so for Stop: a second one would end the turn that has begun since. Rejects
@@ -133,6 +144,8 @@ type Going = {
 	seen: Partial<Seen> & Pick<Seen, "next">;
 	after?: string;
 	answers?: string;
+	/** It was sent before, and nobody knows whether it arrived: when it was sent again, and what the person was told that it counts for. */
+	again?: { at: number; memory?: number };
 	/**
 	 * It waits for its session, which has first to begin or to be opened again. `sent`: it is there, and has the message. `stopping`:
 	 * since when the turn that it begins is to stop.
@@ -157,6 +170,8 @@ const settingsOf = ({ limits, model }: Choice): Seen["next"] => ({
 });
 /** The person gave the start up: the words of its message are back already. */
 const GIVEN_UP = Symbol("given up");
+/** The service may have forgotten the message since the person was told that it counts once. */
+const FORGOTTEN = Symbol("forgotten");
 /** What did not work, until the next thing that the person does or, where it was not known, until this has been told. */
 type Trouble = {
 	text: string;
@@ -169,8 +184,12 @@ type Trouble = {
 type Doubt = { since?: SessionView; still: string };
 /** Nothing has been told for so long, in ms, while the agent works: the service is asked whether it is there. */
 const STILL_THERE = 10_000;
-const OTHER_SETTINGS =
-	"the agent could not go on with the limits and the model that you saw. Look at them, and send it again.";
+const OTHER_SETTINGS = {
+	detail:
+		"the agent could not go on with the limits and the model that you saw.",
+	asks: "Look at them, and send it again.",
+};
+const IF_RIGHT = "Send it again if that is right.";
 const NOT_ANSWERED =
 	"Your answer has not reached the agent. It still waits for one.";
 /** It takes along what is written. */
@@ -230,6 +249,7 @@ export function useLiveSession({
 		failure,
 		isGone,
 		restarts,
+		memory,
 	} = useSyncExternalStore(live.subscribe, live.get);
 	const isLost = link === "lost";
 	const session = useMemo(
@@ -277,6 +297,8 @@ export function useLiveSession({
 		new Map<string, { text: string; said: SaidOfWords; isHeld?: true }>(),
 	);
 	const [withdrawn, setWithdrawn] = useState<Words | null>(null);
+	/** Messages that were on their way when the person stopped the turn. They are not tried again: they would begin another one. */
+	const letGoOf = useRef(new Set<string>());
 	const [sent, setSent] = useState(0);
 	const [trouble, setTrouble] = useState<Trouble>();
 	/** What the next turn gets, as the person has chosen it or was shown it: what differs from it was changed elsewhere. */
@@ -324,7 +346,7 @@ export function useLiveSession({
 	const lastTurn = session.turns.at(-1);
 	/** Once its turn is told there is nothing more of its start to show, and it stands there once. */
 	const starting =
-		going && !toldOf(session, going.id) ? going.starts : undefined;
+		going && !isToldOf(session, going) ? going.starts : undefined;
 	const busy = lastTurn !== undefined && !lastTurn.end;
 	const stopping = busy && stopAt?.turn === lastTurn.id;
 
@@ -586,13 +608,16 @@ export function useLiveSession({
 			const isSaid = box.current.parts.some(({ said }) =>
 				said?.line.includes(detail),
 			);
+			// Of another session the button shows no limits yet, and the panel says that it is read. It is asked again without a message.
+			const { isKnown } = live.get();
+			if (!isKnown && !mine.current && isSaid) return;
 			const why = isSaid ? "" : `${detail} `;
 			const what = !mine.current
-				? `${why}This session may have other limits than the button shows.`
+				? `${why}${isKnown ? "This session may have other limits than the button shows." : ""}`
 				: isSaid
 					? "What you chose is not set yet."
 					: `Not set yet: ${detail}`;
-			const text = `${what} Studio tries again before your next message.`;
+			const text = `${what.trim()} Studio tries again ${isKnown ? "before your next message" : "by itself"}.`;
 			setTrouble({ text, until: () => !live.hasKept() });
 			say(text);
 		} finally {
@@ -812,7 +837,12 @@ export function useLiveSession({
 		const { next = {}, tried = [] } = before.current ?? {};
 		const knew: Seen["next"] = { ...had, ...next };
 		const isUnseen = (name: Part) => !had && !knew[name];
-		const ran = live.get().session.turns.at(-1)?.runs.model;
+		const ran = live.get().session.turns.at(-1);
+		// A service that has started again has lost a model that was chosen while a turn ran, and names that of the turn. This window may
+		// not have heard of it yet.
+		const isLost =
+			has.model === ran?.runs.model &&
+			(!ran?.end || live.get().restarts !== restartsSeen.current);
 		const others = PARTS.filter((name) => {
 			const its = has[name];
 			if (!its || !sees[name] || its === sees[name]) return false;
@@ -820,8 +850,7 @@ export function useLiveSession({
 			// It has settings of its own, and another window can have it open: what was chosen there is not undone without a word, and
 			// neither are its limits made wider.
 			if (isAnother) return name === "model" ? !!chose.model : isTight;
-			// A service that has started again has lost a model that was chosen while a turn ran, and names that of the turn.
-			if (name === "model" && its === ran) return false;
+			if (name === "model" && isLost) return false;
 			// Who has just chosen tighter limits gets them, whatever was chosen elsewhere.
 			if (
 				name === "preset" &&
@@ -879,10 +908,10 @@ export function useLiveSession({
 		// It is said with the message.
 		knownNext.current = undefined;
 		unlike.current = undefined;
+		if (!isAnother) throw changedElsewhere(saw, gets);
 		throw {
-			detail: isAnother
-				? `the session goes on as another one, which has ${insteadOf(saw, gets)}. Send it again if that is right.`
-				: changedElsewhere(saw, gets),
+			detail: `the session goes on as another one, which has ${insteadOf(saw, gets)}.`,
+			asks: IF_RIGHT,
 		};
 	};
 	/** Somebody else has chosen this: what is kept here of the same is let go, and nothing else. Of the rest it is known now what it has. */
@@ -954,7 +983,10 @@ export function useLiveSession({
 			own && `what you chose has been set after all, ${own}`,
 			what && `this session was changed elsewhere, ${what}`,
 		];
-		return `${both.filter(Boolean).join(", and ")}. Send it again if that is right.`;
+		return {
+			detail: `${both.filter(Boolean).join(", and ")}.`,
+			asks: IF_RIGHT,
+		};
 	};
 	/**
 	 * A message that was to join the turn that ran begins the next one where it comes too late. The person saw the limits of the first:
@@ -968,20 +1000,74 @@ export function useLiveSession({
 		// Sent again it begins the next turn, though nothing here has told yet that this one is over.
 		setTooLateFor(lastTurn?.id);
 		throw {
-			detail: `it came too late for the turn with ${was.label}, and the next one has ${is.label}. Send it again if that is right.`,
+			detail: `it came too late for the turn with ${was.label}, and the next one has ${is.label}.`,
+			asks: IF_RIGHT,
 		};
 	};
-	const goesOut = async ({ id: messageId, words, seen }: Going) => {
-		known.current.set(messageId, words);
+	/** What was known of words before this: that they may have gone is said once, and of this message only what is known now. */
+	const besides = (words: Told, ids: readonly string[], said?: SaidOfWords) =>
+		(words.parts ?? []).filter(
+			({ said: one }) =>
+				!ids.includes(one.again?.id ?? "") && !(said?.maybe && one.maybe),
+		);
+	/** What is still to be said of the box to whoever listens: what holds there depends on what else it has. */
+	const [unsaid, setUnsaid] = useState<SaidOfWords>();
+	/** It did not go, or nobody knows: its words are back in the box, once, with what is known of it now. */
+	const comesHome = (id: string, words: Words, said: SaidOfWords) => {
+		// Retry sends what stands in the box as well.
+		const was = gaveBack.current.get(id)?.said;
+		gaveBack.current.set(id, { text: words.text, said });
+		setWriting((before) => {
+			return was && before.parts.some((part) => part.said === was)
+				? learned(before, was, said)
+				: putBefore(before, {
+						text: words.text,
+						parts: [...besides(words, [id], said), ...wholly(words.text, said)],
+					});
+		});
+		setUnsaid(said);
+	};
+	/** When each message was sent again last: what was told of it before that says nothing of what becomes of it now. */
+	const sentAgain = useRef(new Map<string, { at: number }>());
+	const goesOut = async (message: Going) => {
+		const { id: messageId, words, seen, again } = message;
+		if (again) sentAgain.current.set(messageId, again);
+		letGoOf.current.delete(messageId);
+		// Once it is told that this one is held or back, nobody doubts any more whether it had gone before.
+		known.current.set(messageId, {
+			text: words.text,
+			parts: besides(words, [messageId]),
+		});
 		const body = { message_id: messageId, text: words.text };
-		const isTold = (now: Followed) => toldOf(now, messageId);
-		/** One of the tries may have brought it there, whatever a later one says. */
-		let unsure = false;
+		const isTold = (now: Followed) => isToldOf(now, message);
+		/** Why nobody knows whether it is there: one of the tries may have brought it, whatever a later one says. */
+		let doubt: WhyNot | undefined;
+		/** It may have been there before this. */
+		let wasThere = again !== undefined;
+		/** Asked for once more under its ID, the service would answer the same. */
+		let isRefusedAlways = false;
+		let remembered = live.get().memory;
+		const remembers = () => remembered === live.get().memory;
+		/** The person was told that it counts once. */
+		const promised = again?.memory !== undefined;
+		const keepsPromise = () => {
+			if (promised && again.memory !== live.get().memory) throw FORGOTTEN;
+		};
+		const isLetGo = () => letGoOf.current.has(messageId);
 		const goTo = async (to: string) => {
 			request.current = undefined;
-			// The service refuses it where it would be worked on with something else.
-			const goesWith = (runs_with: Seen["next"]) =>
-				surely(() => routes.sendMessage(to, { ...body, runs_with }));
+			remembered = live.get().memory;
+			keepsPromise();
+			// The service refuses it where it would be worked on with something else. It is not tried again once the service may have
+			// forgotten the try before, nor once it is told what that try has done: given back, its ID is free, and the agent would get it.
+			const goesWith = async (runs_with: Seen["next"]) => {
+				// It waited for something until now, and would begin another turn after the one that was stopped.
+				if (isLetGo()) throw { detail: "you pressed Stop before it had gone." };
+				return surely(
+					() => routes.sendMessage(to, { ...body, runs_with }),
+					() => remembers() && !isLetGo() && !isTold(live.get().session),
+				);
+			};
 			await goesWith(seen.now ?? seen.next)
 				.catch((error: Failed) => {
 					// The turn that it was to join has ended, so it begins the next one, and the person saw what that gets.
@@ -990,13 +1076,25 @@ export function useLiveSession({
 					return goesWith(seen.next);
 				})
 				.catch(async (error: Failed) => {
-					unsure ||= error.unsure || error.code === "delivery_unknown";
-					if (error.code !== "settings_changed") throw error;
+					const { code, unsure } = error;
+					if (unsure) doubt ??= "unknown";
+					// It says that of this ID whenever it is asked.
+					if (code === "delivery_unknown" || code === "message_id_reused") {
+						doubt = "runtime";
+						isRefusedAlways = true;
+					}
+					// The bridge looks first whether it has it: what it refuses has never been there, as far as it remembers.
+					else if (code && !isShut(error) && (!again || promised)) {
+						wasThere = false;
+						// It looks for the message and then at the settings, so the tries before have not brought it either.
+						if (code === "settings_changed" && remembers()) doubt = undefined;
+					}
+					if (code !== "settings_changed") throw error;
 					live.doubt();
 					await isShown();
 					// What was chosen meanwhile is held against what somebody else has chosen, as any other.
 					await looksFirst();
-					throw { detail: changedElsewhere(seen.next) };
+					throw changedElsewhere(seen.next);
 				});
 			if (await live.until(isTold, TOLD_WITHIN)) return;
 			// The session had ended for this window, and somebody else has opened it again: it is there, and nothing here tells of it.
@@ -1006,11 +1104,12 @@ export function useLiveSession({
 			setKept(true).done.catch((error: Failed & { what?: string }) => {
 				if (isShut(error)) throw error;
 				const { what, detail, unsure } = error;
-				throw {
-					detail: unsure
-						? `Studio does not know whether ${what} was set. Look at the buttons, and send it again.`
-						: `${what} could not be set. ${detail}`,
-				};
+				throw unsure
+					? {
+							detail: `Studio does not know whether ${what} was set.`,
+							asks: "Look at the buttons, and send it again.",
+						}
+					: { detail: `${what} could not be set. ${detail}` };
 			});
 		const isGivenUp = () => out.current?.id !== messageId;
 		/** What this window knew that the session goes on with, without what was chosen here and is not set yet. */
@@ -1025,21 +1124,17 @@ export function useLiveSession({
 		const goFirst = async (has: typeof begins | typeof opensAgain) => {
 			const starts = { at: Date.now() };
 			say(`Starting ${runtime.name}`);
-			goes({ id: messageId, words, seen, starts });
+			goes({ ...message, starts });
 			const isOver = () => {
 				if (isGivenUp()) throw GIVEN_UP;
 			};
 			await has(isGivenUp, seen, had).finally(isOver);
 			await setsKept().finally(isOver);
-			goes({
-				id: messageId,
-				words,
-				seen,
-				starts: { ...starts, sent: true },
-			});
+			goes({ ...message, starts: { ...starts, sent: true } });
 			await goTo(live.id ?? "");
 		};
 		try {
+			keepsPromise();
 			if (!live.id) await goFirst(begins);
 			else if (live.isClosed()) await goFirst(opensAgain);
 			else
@@ -1047,35 +1142,84 @@ export function useLiveSession({
 					.then(setsKept)
 					.then(() => goTo(id))
 					.catch((error: Failed) => {
-						// It has been closed just now, or the service has started again, and this window did not know it yet. Where a try
-						// before may have brought it there, the runtime can have it, and the service that has started since does not know that.
-						if (!isShut(error) || unsure) throw error;
-						return goFirst(opensAgain);
+						// It has been closed just now, or the service has started again, and this window did not know it yet. Where the runtime can
+						// have it, by a try before or though the person was told that it counts once, that is said first.
+						if (!isShut(error)) throw error;
+						if (!doubt && !promised) return goFirst(opensAgain);
+						if (isUnknown(error)) doubt = "service";
+						throw error;
 					});
 		} catch (error) {
 			if (error === GIVEN_UP) return;
+			doubt ??= wasThere ? "unknown" : undefined;
 			// The session tells itself what became of a message that it took, a moment later at times.
 			if (
-				unsure
+				doubt
 					? await live.until(isTold, TOLD_WITHIN)
 					: isTold(live.get().session)
 			)
 				return;
 			if (out.current?.id === messageId) goes(null);
 			known.current.delete(messageId);
-			const { detail } = error as Failed;
-			const line = unsure ? maybeSent("unknown") : `Not sent: ${detail}`;
-			if (unsure) live.check();
-			const said = { line, caution: unsure, wrong: true };
-			gaveBack.current.set(messageId, { text: words.text, said });
-			back(words, said);
-			say(line);
+			const { detail = "", asks, code, status } = error as Partial<Failed>;
+			/** What was said of words in it that went before, as another message. */
+			const before = new Set(
+				besides(words, [messageId]).flatMap(({ said }) => said.maybe ?? []),
+			);
+			if (!doubt)
+				return comesHome(
+					messageId,
+					words,
+					before.size > 0
+						? mayHave([...before].join(" "), detail)
+						: {
+								line: `Not sent: ${asks ? `${detail} ${asks}` : detail}`,
+								wrong: true,
+							},
+				);
+			live.check();
+			/** The service does not know it, or may not know it any more. */
+			const isForgotten =
+				error === FORGOTTEN || isShut({ code } as AgentFailure);
+			// Without an answer, or where the doubt says it all, there is no reason of its own.
+			const saysNothing = status === null || isRefusedAlways || isForgotten;
+			// Another message with these words may have gone as well: then once is not all that the agent can get.
+			const isCertain =
+				before.size === 0 && (!again || promised) && !isForgotten;
+			comesHome(
+				messageId,
+				words,
+				inDoubt(
+					doubt,
+					saysNothing ? undefined : detail,
+					isRefusedAlways
+						? undefined
+						: {
+								id: messageId,
+								text: words.text,
+								memory: isCertain ? remembered : undefined,
+							},
+				),
+			);
 		}
 	};
+	/** The message that stands in the box, where it was sent before. Known to be there, whoever sends its words wants them done again. */
+	const wasSent = sameAgain(writing);
+	const same = wasSent && !goesOn(session, wasSent.id) ? wasSent : undefined;
+	/** It is certain that it counts once, and that is said. */
+	const isOnce = same !== undefined && same.memory === memory;
+	/** The ID of a message with these words: a service that knows it already does not give it to the agent twice, whatever is certain here. */
+	const asBefore = (words: Words): Pick<Going, "id" | "again"> =>
+		same?.text === words.text
+			? {
+					id: same.id,
+					again: { at: Date.now(), memory: isOnce ? memory : undefined },
+				}
+			: { id: crypto.randomUUID() };
 	/** Sends it, unless another one is on its way: whoever pressed twice meant it once. */
 	const goOut = (words: Words) => {
 		if (out.current || !isKnown) return false;
-		const message = { id: crypto.randomUUID(), words, seen: asSeen(goesInto) };
+		const message = { ...asBefore(words), words, seen: asSeen(goesInto) };
 		setTrouble(undefined);
 		setElsewhere(undefined);
 		setWithdrawn(null);
@@ -1098,39 +1242,56 @@ export function useLiveSession({
 		const words: Words = { ...taken(writing), chips: [] };
 		if (!words.text || out.current || !isKnown) return;
 		setWriting(gone);
+		// From here on it is on its way again.
+		if (same) gaveBack.current.delete(same.id);
 		if (!busy || steers || question) setSent((n) => n + 1);
 		if (!question || !lastTurn) return void goOut(words);
 		// The turn that asked cannot take it: it goes when that has ended.
 		setWithdrawn(null);
-		const message = { id: crypto.randomUUID(), words, after: lastTurn.id };
+		const message = { ...asBefore(words), words, after: lastTurn.id };
 		goes({ ...message, answers: question.id, seen: asSeen(false) });
 		void answer(question, "stop");
 	};
 	/** What was said of a message whose answer may have ended the turn: once it has, this is not so any more. */
-	const inDoubt = useRef<{ turn: string; said: SaidOfWords }>(undefined);
+	const maybeEnds = useRef<{
+		turn: string;
+		said: SaidOfWords;
+		ended: SaidOfWords;
+	}>(undefined);
 	/** This answer was to stop the turn, and did not count: the request waits on, or something else came of it. */
 	const endsNothing = (request: string, unsure = false) => {
 		setStopAt((was) => (was?.by === request ? undefined : was));
 		const message = out.current;
 		if (message?.answers !== request) return;
 		goes(null);
-		const said = {
-			line: unsure
-				? "Not sent: Studio does not know whether your answer ended the turn"
-				: "Not sent: your answer did not end the turn",
-		};
-		if (unsure && message.after)
-			inDoubt.current = { turn: message.after, said };
-		back(message.words, said);
+		const why = unsure
+			? "Studio does not know whether your answer ended the turn"
+			: "your answer did not end the turn";
+		const { id, words, after, again } = message;
+		const doubts = (not?: string) =>
+			inDoubt("unknown", not, { id, text: words.text, memory: again?.memory });
+		const said = again ? doubts(why) : { line: `Not sent: ${why}` };
+		if (unsure && after)
+			maybeEnds.current = {
+				turn: after,
+				said,
+				ended: again
+					? doubts()
+					: { line: "Not sent yet. The turn has ended: you can send it now" },
+			};
+		if (again) return comesHome(id, words, said);
+		back(words, said);
 		say(said.line);
 	};
 	const endsAfterAll = (now: Followed) => {
-		const { turn, said } = inDoubt.current ?? {};
-		if (!said || !now.turns.some(({ id, end }) => id === turn && end)) return;
-		inDoubt.current = undefined;
-		const line = "Not sent yet. The turn has ended: you can send it now";
-		if (writing.parts.some((part) => part.said === said)) say(line);
-		setWriting((before) => learned(before, said, { line }));
+		const { turn, said, ended } = maybeEnds.current ?? {};
+		if (!said || !ended) return;
+		if (!now.turns.some(({ id, end }) => id === turn && end)) return;
+		maybeEnds.current = undefined;
+		if (writing.parts.some((part) => part.said === said)) setUnsaid(ended);
+		for (const one of gaveBack.current.values())
+			if (one.said === said) one.said = ended;
+		setWriting((before) => learned(before, said, ended));
 	};
 	// A turn that the answer ended: now it can go.
 	const waitsFor = going?.after;
@@ -1139,9 +1300,11 @@ export function useLiveSession({
 	);
 	const release = useEffectEvent(() => {
 		if (!going) return;
-		const { id, words, seen } = going;
-		goes({ id, words, seen });
-		void goesOut({ id, words, seen }).finally(setsWhatWaits);
+		const { after, answers, ...message } = going;
+		// The try before has brought it meanwhile.
+		if (isToldOf(session, message)) return goes(null);
+		goes(message);
+		void goesOut(message).finally(setsWhatWaits);
 	});
 	useEffect(() => {
 		if (waitsFor && hasEnded) release();
@@ -1159,12 +1322,27 @@ export function useLiveSession({
 				: null,
 		[heldMessage],
 	);
+	/** What is left of messages that went as one without these of them; undefined where one of these is not found in there. */
+	const leftOf = (
+		text: string,
+		message: Message,
+		isOut: (id: string) => boolean,
+	) =>
+		withoutMessages(
+			text,
+			idsOf(message).map((id) => ({
+				words: (known.current.get(id) ?? gaveBack.current.get(id))?.text,
+				isOut: isOut(id),
+			})),
+		);
 	/** The message that is being taken back, by its ID: a second press would bring its words again. */
 	const comes = useRef<string>(undefined);
 	/** What the person wants done with the words of messages that they took back, where the service has not told yet that it did it. */
 	const wanted = useRef(new Map<string, (text: string) => void>());
 	/** Takes the held message back, and does this with its words. */
-	const takeBack = async (then: (words: Words) => void) => {
+	const takeBack = async (
+		then: (words: Words, inBox: ReadonlySet<string>) => void,
+	) => {
 		if (!heldMessage || !held) return;
 		const { message_id } = heldMessage;
 		if (comes.current === message_id) return;
@@ -1173,7 +1351,12 @@ export function useLiveSession({
 		const isIt = (one: Message) => idsOf(one).includes(message_id);
 		const comesTo = (text: string) => {
 			wanted.current.delete(message_id);
-			then({ ...held, text });
+			// They can stand in the box as well, since they were in doubt.
+			const inBox = idsOf(heldMessage).filter((id) => {
+				const had = gaveBack.current.get(id);
+				return had && withoutWords(box.current, had) !== box.current;
+			});
+			then({ ...held, text }, new Set(inBox));
 		};
 		wanted.current.set(message_id, comesTo);
 		try {
@@ -1258,6 +1441,7 @@ export function useLiveSession({
 		setTrouble(undefined);
 		if (why) reasons.current.set(request.id, why);
 		const message = what === "deny" ? why?.trim() || undefined : undefined;
+		if (what === "stop" && out.current) letGoOf.current.add(out.current.id);
 		if (what === "stop" && lastTurn)
 			setStopAt({ turn: lastTurn.id, at: Date.now(), by: request.id });
 		const option = OPTIONS[what];
@@ -1332,13 +1516,21 @@ export function useLiveSession({
 			if (live.id) live.leave();
 		}
 		known.current.delete(one.id);
-		const line = `Not sent: you stopped it before ${runtime.name} had started`;
+		const why = `you stopped it before ${runtime.name} had started`;
+		// It may have gone before that all the same, and the record can still tell so.
+		if (one.again) {
+			const { text } = one.words;
+			const again = { id: one.id, text, memory: undefined };
+			return comesHome(one.id, one.words, inDoubt("unknown", why, again));
+		}
+		const line = `Not sent: ${why}`;
 		back(one.words, { line });
 		say(line);
 	};
 	const stop = () => {
 		if (out.current?.starts) return stopStarting(out.current);
 		if (!busy || stopping) return;
+		if (out.current) letGoOf.current.add(out.current.id);
 		setTrouble(undefined);
 		// "Stop the turn and apply now": it is tried once more where it could not be set.
 		setsWhatWaits();
@@ -1393,7 +1585,7 @@ export function useLiveSession({
 	const changes = useEffectEvent((was: Followed | undefined, now: Followed) => {
 		endsAfterAll(now);
 		// A message that has gone has its own place now.
-		if (going && !going.after && toldOf(now, going.id)) {
+		if (going && !going.after && isToldOf(now, going)) {
 			goes(null);
 			if (going.starts?.stopping) stop();
 		}
@@ -1401,26 +1593,40 @@ export function useLiveSession({
 			comesBack(one, now, was === undefined);
 		for (const [id, { text, said }] of gaveBack.current) {
 			// Of a session that is gone nothing is told: that it is closed is what this window makes of it.
-			if (isGone || !toldOf(now, id)) continue;
-			const isIt = (one: Message) => idsOf(one).includes(id);
-			const isHeld = now.held.some(isIt);
-			const cameBack = now.returned.find(isIt);
+			const it = { id, again: sentAgain.current.get(id) };
+			if (isGone || !isToldOf(now, it)) continue;
+			const isHeld = now.held.some((one) => idsOf(one).includes(id));
+			const cameBack = now.returned.filter((one) => isBack(one, it)).at(-1);
 			// It came back as one that may have arrived, and now it is known that it has: nobody is to send it twice.
 			const learns: SaidOfWords = isHeld
-				? { line: HELD_ALREADY, caution: true }
+				? { line: HELD_ALREADY, caution: true, maybe: HELD_ALREADY }
 				: !cameBack
-					? { line: ALREADY_SENT, caution: true }
+					? { line: ALREADY_SENT, caution: true, maybe: ALREADY_SENT }
 					: cameBack.may_have_arrived
-						? said
+						? // The service says from now on that it does not know, whenever it is asked for this one.
+							{ ...said, again: undefined }
 						: { line: notSentAs(cameBack.reason) };
 			// The words in the box have what they were told the first time, whatever happens after that.
-			const knows = learns.line === said.line ? said : learns;
+			const knows = learns.line === said.line && !said.again ? said : learns;
 			// What is held can still come back. Where the box has nothing else, it is cleared, and then its words come again.
 			if (isHeld && writing.text !== text)
 				gaveBack.current.set(id, { text, said: knows, isHeld });
 			else gaveBack.current.delete(id);
 			if (knows === said) continue;
-			if (writing.parts.some((part) => part.said === said)) say(knows.line);
+			// It stood in the box when Retry sent it, and has left it: that is no news.
+			const hasLeft = !cameBack && writing.text === text && going?.id === id;
+			// What was promised of it does not hold any more: that is said with this, and not once more after it (`forgets`).
+			const isPromised =
+				said.again?.memory !== undefined &&
+				said.again.memory === remembered.current;
+			if (
+				!hasLeft &&
+				(knows.line !== said.line || isPromised) &&
+				writing.parts.some((part) => part.said === said)
+			) {
+				say(knows.line);
+				remembered.current = memory;
+			}
 			setWriting((before) =>
 				before.text === text && !cameBack
 					? gone(before)
@@ -1477,6 +1683,10 @@ export function useLiveSession({
 				.map((id) => wanted.current.get(id))
 				.find((then) => then)?.(one.text);
 		if (one.record) return;
+		// Sent again since they went on, or what becomes of them is still to come: their words are no longer these.
+		const isOn = (id: string) =>
+			goesOn(now, id) || !isBack(one, { id, again: sentAgain.current.get(id) });
+		const ids = idsOf(one).filter((id) => !isOn(id));
 		// Read again later, it is only of use while nothing has come after it.
 		if (
 			past &&
@@ -1491,23 +1701,37 @@ export function useLiveSession({
 				? writing.parts.some((part) => part.said === said)
 				: said !== undefined;
 		};
-		if (idsOf(one).every(isThere)) return;
-		const parts = partsOf(one, known.current);
-		if (out.current && idsOf(one).includes(out.current.id)) goes(null);
-		for (const id of idsOf(one)) known.current.delete(id);
-		const line = one.may_have_arrived
+		if (ids.every(isThere)) return;
+		const left = leftOf(one.text, one, isOn);
+		const hasMore = left === undefined;
+		const text = left ?? one.text;
+		const parts = partsOf({ ...one, text }, known.current);
+		if (out.current && ids.includes(out.current.id)) goes(null);
+		for (const id of ids) known.current.delete(id);
+		const may = one.may_have_arrived
 			? maybeSent(one.reason === "service-restarted" ? "service" : "runtime")
-			: notSentAs(one.reason);
+			: hasMore
+				? ALREADY_SENT
+				: undefined;
+		const line = may ?? notSentAs(one.reason);
 		const said = {
 			line,
-			caution: one.may_have_arrived || undefined,
+			caution: may !== undefined || undefined,
+			maybe: may,
 			wrong: one.reason !== "turn-interrupted",
 		};
+		// Of those that were sent last the words can stand in the box already: they come with the others now.
+		for (const id of ids) {
+			const had = gaveBack.current.get(id);
+			if (!had || withoutWords(writing, had) === writing) continue;
+			gaveBack.current.delete(id);
+			setWriting((before) =>
+				withoutWords(learned(before, had.said, said), { text: had.text, said }),
+			);
+		}
 		// The project can have the session again, and then it holds the message still.
-		if (isGone)
-			for (const id of idsOf(one))
-				gaveBack.current.set(id, { text: one.text, said });
-		back({ text: one.text, chips: [], parts }, said);
+		if (isGone) for (const id of ids) gaveBack.current.set(id, { text, said });
+		back({ text, chips: [], parts: besides({ text, parts }, [], said) }, said);
 		say(line);
 	};
 	const followed = useRef<Followed>(undefined);
@@ -1541,6 +1765,26 @@ export function useLiveSession({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: it is what this waits for
 	useEffect(() => stopped(), [stopping]);
 
+	/** The service may have forgotten what it was sent: that it counts once is not certain any more. */
+	const remembered = useRef(memory);
+	const forgets = useEffectEvent(() => {
+		const before = remembered.current;
+		remembered.current = memory;
+		if (!same || same.memory !== before || isOnce) return;
+		for (const { said } of writing.parts)
+			if (said.again === same) return say(said.line);
+	});
+	// biome-ignore lint/correctness/useExhaustiveDependencies: it is what this waits for
+	useEffect(() => forgets(), [memory]);
+
+	const tellUnsaid = useEffectEvent(() => {
+		if (!unsaid) return;
+		setUnsaid(undefined);
+		say(isOnce && unsaid.again === same ? same.line : unsaid.line);
+	});
+	// biome-ignore lint/correctness/useExhaustiveDependencies: it is what this waits for
+	useEffect(() => tellUnsaid(), [unsaid]);
+
 	const readBack = useMemo(() => fromRecord(session), [session]);
 	const putReadBack = () => {
 		// A second press, with the words there already, only leads there.
@@ -1551,6 +1795,7 @@ export function useLiveSession({
 				.filter(Boolean)
 				.join(" "),
 			caution: true,
+			maybe: mayHaveArrived ? maybeSent("service") : undefined,
 			unchecked: true,
 		});
 	};
@@ -1673,7 +1918,7 @@ export function useLiveSession({
 				]
 			: []),
 		...linesFor({
-			writing,
+			writing: isOnce ? asSame(writing, same) : writing,
 			chosen: named(chosen),
 			joins:
 				chosen.limits && goesInto && !stopping
@@ -1701,11 +1946,11 @@ export function useLiveSession({
 		stop,
 		retry: (words) => {
 			if (goOut(words)) return setSent((n) => n + 1);
-			const first = out.current?.id;
+			const first = out.current;
 			const text = first
 				? "Not sent again: your last message is still on its way."
 				: "Not sent again: Studio is still reading this session. Try it in a moment.";
-			setTrouble({ text, until: (now) => !!first && toldOf(now, first) });
+			setTrouble({ text, until: (now) => !!first && isToldOf(now, first) });
 			say(text);
 		},
 
@@ -1781,11 +2026,21 @@ export function useLiveSession({
 
 		onItsWay: starting ? null : (going?.words ?? null),
 		held,
-		editHeld: () => void takeBack(back),
+		editHeld: () =>
+			void takeBack((words, inBox) => {
+				for (const id of inBox) {
+					const had = gaveBack.current.get(id);
+					if (had) setWriting((before) => withoutWords(before, had));
+				}
+				back(words);
+			}),
 		withdraw: () =>
-			void takeBack((words) => {
-				setWithdrawn(words);
+			void takeBack((words, inBox) => {
 				say("Message withdrawn");
+				// What stands in the box is theirs there, and is not put back a second time.
+				const text = leftOf(words.text, heldMessage, (id) => inBox.has(id));
+				if (text === undefined) return setWithdrawn(words);
+				if (text) setWithdrawn(inBox.size > 0 ? { text, chips: [] } : words);
 			}),
 		withdrawn,
 		putBack: () => {
@@ -1817,12 +2072,11 @@ function partsOf(message: Message, known: ReadonlyMap<string, Told>) {
 		}));
 	});
 }
-/** The service has told of this message: it is sent, held or back. */
-const toldOf = ({ turns, held, returned }: Followed, id: string) => {
+/** The service holds this message, or the runtime has it. Its ID can have come back before that: then it was free, and was used again. */
+const goesOn = ({ turns, held }: Followed, id: string) => {
 	const has = (one: Message) => idsOf(one).includes(id);
 	return (
 		held.some(has) ||
-		returned.some(has) ||
 		turns.some(
 			({ sent, items }) =>
 				(sent && has(sent)) ||
@@ -1830,6 +2084,14 @@ const toldOf = ({ turns, held, returned }: Followed, id: string) => {
 		)
 	);
 };
+/** It came back, since it was sent again if it was. */
+const isBack = (
+	one: Followed["returned"][number],
+	{ id, again }: { id: string; again?: { at: number } },
+) => idsOf(one).includes(id) && !(again && Date.parse(one.at) < again.at);
+/** What became of it is told. That it came back before it was sent again is no news of that. */
+const isToldOf = (now: Followed, it: { id: string; again?: { at: number } }) =>
+	goesOn(now, it.id) || now.returned.some((one) => isBack(one, it));
 const sentAfter = (
 	{ turns, held }: Followed,
 	{ text, at }: Followed["returned"][number],

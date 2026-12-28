@@ -561,25 +561,6 @@ test.describe("focus after an answer", () => {
 	});
 });
 
-test("a message goes once where the service stops while it sends it", async ({
-	page,
-}) => {
-	await open(page);
-	await does(page, (service) => service.diesSending());
-	await say(page, "Start the long job");
-	await expect(field(page)).toHaveText("Start the long job");
-	await expect(composer(page)).toContainText(
-		"The agent may have this message already",
-	);
-	// All tries have gone by then, and the service is there again.
-	await page.waitForTimeout(1500);
-	expect(await got(page)).toEqual(["Start the long job"]);
-	// The person decides, and then it goes.
-	await field(page).press("Enter");
-	await expect(turns(page)).toContainText("You wrote: Start the long job");
-	expect(await got(page)).toHaveLength(2);
-});
-
 test.describe("a held message", () => {
 	const hold = async (page: Page) => {
 		await open(page, "none");

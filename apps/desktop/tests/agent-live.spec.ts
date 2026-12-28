@@ -125,9 +125,12 @@ test.describe("a service that has started again", () => {
 		});
 		live.open();
 		await until(() => live.get().link, "following");
+		const { memory } = live.get();
 		service.restart();
 		await until(() => live.get().link, "lost");
 		expect(live.get().failure?.code).toBe("unknown_session");
+		// What it was sent before that it does not know any more.
+		expect(live.get().memory).not.toBe(memory);
 		await new Promise((go) => setTimeout(go, 200));
 		expect(loads).toBe(1);
 		// Whoever tries again has it read again.
@@ -420,6 +423,36 @@ test.describe("a stream that ends", () => {
 		await send(service, "New");
 		await until(said, ["You wrote: New"]);
 	});
+});
+
+test.describe("what the service knows of the messages that it was sent", () => {
+	test("holds while only the way there is lost", async () => {
+		const { service, live, said } = opened();
+		await until(() => live.get().link, "following");
+		const { memory } = live.get();
+		await send(service, "Hello");
+		service.disconnect();
+		await until(() => live.get().link, "lost");
+		live.open();
+		await until(() => live.get().link, "following");
+		await until(said, ["You wrote: Hello"]);
+		expect(live.get().memory).toBe(memory);
+	});
+
+	for (const [what, happens] of [
+		["the session is closed", ({ service }) => service.end()],
+		["it has another record", ({ service }) => service.forget()],
+		["it has started again", ({ service }) => service.restart()],
+		["the session is removed", ({ live }) => live.removed()],
+	] as [string, (all: ReturnType<typeof opened>) => void][])
+		test(`does not once ${what}`, async () => {
+			const all = opened();
+			await send(all.service, "Hello");
+			await until(all.said, ["You wrote: Hello"]);
+			const { memory } = all.live.get();
+			happens(all);
+			await until(() => all.live.get().memory !== memory, true);
+		});
 });
 
 test("what is chosen between two turns is known before the service tells of it", async () => {
