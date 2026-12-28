@@ -18,6 +18,7 @@ from isd_agent_bridge.interface import (
     SessionInfo,
     UserTurn,
 )
+from isd_agent_bridge.names import MAX_NAME
 from isd_agent_bridge.payloads import RequestRecord
 
 __all__ = [
@@ -217,6 +218,12 @@ class ResumeSession(BridgeModel):
 
 class ForkSession(BridgeModel):
     request_id: str = _ID
+
+
+class NameSession(BridgeModel):
+    """The person's name for a session; an empty one takes it back."""
+
+    name: str = Field(max_length=MAX_NAME)
 
 
 class StreamReset(BridgeModel):

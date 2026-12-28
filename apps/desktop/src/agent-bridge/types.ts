@@ -315,6 +315,7 @@ export type ListedSession = {
 	grants?: string[];
 	mcp_servers?: { [key: string]: unknown }[];
 	model?: string | null;
+	named?: boolean;
 	native_id: string;
 	policy: { [key: string]: unknown };
 	provider: string;
@@ -324,6 +325,7 @@ export type ListedSession = {
 	session_id: string;
 	state: string;
 	title?: string | null;
+	unused?: boolean;
 	updated_at: string;
 	use_runtime_config?: boolean;
 };
@@ -382,6 +384,11 @@ export type ModelOption = {
 	reasoning_efforts: string[];
 };
 
+/** The person's name for a session; an empty one takes it back. */
+export type NameSession = {
+	name: string;
+};
+
 /** A host that a command tries to reach. */
 export type NetworkHost = {
 	host: string;
@@ -395,11 +402,13 @@ export type NoticeData = {
 	commands?: number[] | null;
 	count?: number | null;
 	earlier_turn?: boolean | null;
+	from_approval?: string | null;
 	helpers?: number[] | null;
 	layers?: unknown[] | null;
 	left_out?: number | null;
 	left_out_at?: number | null;
 	left_out_events?: number | null;
+	may_have_arrived?: boolean | null;
 	mcp_loaded?: unknown;
 	mcp_servers?: unknown;
 	message?: string | null;
@@ -414,6 +423,7 @@ export type NoticeData = {
 	session_approval_id?: string | null;
 	status?: string | null;
 	studio_config_only?: string | null;
+	text?: string | null;
 	unconfirmed?: string[] | null;
 	withheld?: unknown;
 };

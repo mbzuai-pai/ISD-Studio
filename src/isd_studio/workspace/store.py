@@ -473,6 +473,18 @@ It is for showing them. ``policy``, ``grants`` and ``session_approvals`` say wha
 applied and are never read as permission (ADR 0006, ADR 0014): an agent can write the
 project folder. It holds no secret."""
 
+_SCHEMA_7 = """
+ALTER TABLE agent_sessions ADD COLUMN given_name TEXT;
+ALTER TABLE agent_sessions ADD COLUMN opening TEXT DEFAULT '';
+"""
+"""Schema 7: what a listed session is known by, beside the runtime's ``title``.
+
+``given_name`` is the name that the person gave it. ``opening`` is the first line of the
+first message said in it: null while nothing was ever said, and empty where something
+was that has no words. A line written before this step, or made by an older Studio,
+reads as empty, so that no session is taken for one that was never used. An older Studio
+that writes a line this one made leaves its ``opening`` as it was."""
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, _SCHEMA_1, 1),
     Migration(2, _SCHEMA_2, 1),
@@ -480,6 +492,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(4, _SCHEMA_4, 3),
     Migration(5, _SCHEMA_5, 3),
     Migration(6, _SCHEMA_6, 3),
+    Migration(7, _SCHEMA_7, 3),
 )
 """The schema, step by step. Append; never edit a step that has been released."""
 

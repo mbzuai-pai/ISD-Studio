@@ -1694,6 +1694,10 @@
           ],
           "default": null
         },
+        "named": {
+          "default": false,
+          "type": "boolean"
+        },
         "native_id": {
           "type": "string"
         },
@@ -1741,6 +1745,10 @@
             }
           ],
           "default": null
+        },
+        "unused": {
+          "default": false,
+          "type": "boolean"
         },
         "updated_at": {
           "format": "date-time",
@@ -2064,6 +2072,21 @@
       "title": "ModelOption",
       "type": "object"
     },
+    "NameSession": {
+      "additionalProperties": false,
+      "description": "The person's name for a session; an empty one takes it back.",
+      "properties": {
+        "name": {
+          "maxLength": 80,
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "NameSession",
+      "type": "object"
+    },
     "NetworkHost": {
       "additionalProperties": false,
       "description": "A host that a command tries to reach.",
@@ -2143,6 +2166,17 @@
           ],
           "default": null
         },
+        "from_approval": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "helpers": {
           "anyOf": [
             {
@@ -2195,6 +2229,17 @@
           "anyOf": [
             {
               "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "may_have_arrived": {
+          "anyOf": [
+            {
+              "type": "boolean"
             },
             {
               "type": "null"
@@ -2326,6 +2371,17 @@
           "default": null
         },
         "studio_config_only": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "text": {
           "anyOf": [
             {
               "type": "string"

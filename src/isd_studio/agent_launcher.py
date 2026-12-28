@@ -29,7 +29,7 @@ from isd_agent_bridge.errors import (
     SessionClosedError,
     UnknownSessionError,
 )
-from isd_agent_bridge.eventlog import OtherSessionsLog
+from isd_agent_bridge.eventlog import LogScrubber, OtherSessionsLog
 from isd_agent_bridge.host import RunRecords, SessionTokens
 from isd_agent_bridge.index import ListedSession, SessionIndex
 from isd_agent_bridge.interface import (
@@ -45,6 +45,7 @@ from isd_agent_bridge.wire import (
     ResumeSession,
     StartSession,
 )
+from isd_studio.policy.model import PRESETS
 from isd_studio.policy.state import (
     Draft,
     Resumed,
@@ -152,6 +153,22 @@ class AgentLauncher:
         return await self._once(
             ask.request_id, asked, partial(self._start, project, ask)
         )
+
+    async def rename(
+        self, project: ResourceRef, session_id: str, name: str
+    ) -> ListedSession:
+        """Give a session the person's name; an empty one takes it back. The name is of
+        the list's line, so a session that is closed, or not held at all, takes one."""
+        folder = self._folder(_uuid(project))
+        # cleaned before the list cuts it: a cut through a secret would leave a part
+        name = LogScrubber(project=folder, home=Path.home()).text(
+            self._core.cleaned(session_id, name)
+        )
+        with _worded("Studio could not write the project's sessions"):
+            row = await self._index.rename(project, session_id, name)
+        if row is None:
+            raise UnknownSessionError(f"no session {session_id!r} in this project")
+        return row
 
     async def resume(
         self, project: ResourceRef, session_id: str, ask: ResumeSession
@@ -415,6 +432,8 @@ class AgentLauncher:
                         run_id=run_id,
                         after_seq=0,
                         fork=resumed.fork,
+                        # a line that is new takes the chosen one's name with it
+                        begins_with=None if own is not None else _carried(row),
                     ),
                 )
         except ConversationGoneError:  # no error: it opens from its record
@@ -448,6 +467,12 @@ class AgentLauncher:
         project = held.project
         uuid = _uuid(project)
         session_id = new_session_id()
+        # what the fork is listed by; without the list, what the core has seen said
+        begins_with: str | None = None
+        with contextlib.suppress(AdapterError):
+            rows = await self.listed(project)
+            of = next((r for r in rows if r.session_id == source), None)
+            begins_with = None if of is None else _carried(of)
         async with _Undo() as undo:
             await self._record(uuid, session_id, undo)
             await self._as_its_source(uuid, session_id, source)
@@ -459,7 +484,12 @@ class AgentLauncher:
                 _policy(await self._preset(uuid, session_id), "off"),
                 undo,
                 lambda spec, secrets: self._core.fork(
-                    source, spec, secrets, new_id=session_id, run_id=run_id
+                    source,
+                    spec,
+                    secrets,
+                    new_id=session_id,
+                    run_id=run_id,
+                    begins_with=begins_with,
                 ),
             )
 
@@ -544,10 +574,14 @@ class AgentLauncher:
             await self._choose(project, session_id, "ask")
 
     async def _preset(self, project: str, session_id: str) -> str:
-        """The preset in force, as the data folder has it (ADR 0002, section 7)."""
+        """The preset in force, as the data folder has it (ADR 0002, section 7), for the
+        runtime. One that is none of Studio's, of a newer Studio or written by hand, is
+        read as the tightest, as such a default is. The policy gate reads the stored one
+        and refuses the session every tool of Studio's (ADR 0006, R12)."""
         with _worded("Studio could not read this session's settings"):
             read = await asyncio.to_thread(self._settings.read, project)
-            return read.held.preset_of(session_id)
+            preset = read.held.preset_of(session_id)
+        return preset if preset in PRESETS else "read-only"
 
     async def _run(self, project: ResourceRef, session_id: str, undo: "_Undo") -> str:
         finish = partial(self._records.finish, project)
@@ -753,6 +787,12 @@ def _uuid(project: ResourceRef) -> str:
 
 def _policy(preset: str, network: str) -> ExecutionPolicy:
     return ExecutionPolicy.model_validate({"preset": preset, "network": network})
+
+
+def _carried(row: ListedSession) -> str | None:
+    """What to list a session by that begins with this one's conversation: nothing
+    where nothing was ever said in it."""
+    return None if row.unused else row.title or ""
 
 
 def _row(rows: list[ListedSession], session_id: str) -> ListedSession:

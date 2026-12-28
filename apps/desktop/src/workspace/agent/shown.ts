@@ -27,7 +27,7 @@ import {
 	type ItemOf,
 	stateOf,
 } from "./follow";
-import type { Part, Request, Row, Turn } from "./session";
+import type { Approval, Part, Request, Row, Turn } from "./session";
 import {
 	ALSO_REVOKED,
 	ANSWERED,
@@ -49,6 +49,8 @@ import {
 	NOT_GIVEN,
 	ONLY_REVOKED,
 	PART_WITHOUT,
+	REASON_LOST,
+	REASON_UNSURE,
 	REFUSED,
 	REVOKED_BEFORE,
 	RUNTIME_STOPPED,
@@ -148,6 +150,36 @@ export function waitingOf(session: Followed, place: Place): Waiting[] {
 	});
 }
 
+/** The approvals for the session that the service lists now, each as its request had it. One that tighter limits ended stays among them. */
+export const approvedIn = (
+	session: Followed,
+	place: Place,
+	listed: ReadonlySet<string>,
+): Approval[] =>
+	place.approvals.flatMap((one) => {
+		// What ended it is told, and the list may not have been read again since.
+		const ended = session.ended[one.session_approval_id];
+		if (
+			!listed.has(one.session_approval_id) ||
+			ended?.code === "approval-revoked"
+		)
+			return [];
+		const by = one.suspended_by ?? (ended && session.applied.preset);
+		const from = session.requests.find(
+			({ asked }) => asked.approval_id === one.from_approval,
+		);
+		return [
+			{
+				id: one.session_approval_id,
+				when: clock(one.given_at),
+				since: LIMITS.find(({ id }) => id === by)?.id,
+				...(from
+					? recordOf(from, session, place)
+					: { command: "What this session's record no longer tells" }),
+			},
+		];
+	});
+
 /** All that is asked, to tell whether it is the same: two that read the same in one line can ask for different things. */
 function wholeOf(one: FollowedRequest, session: Followed) {
 	const { kind, title, detail } = one.asked;
@@ -160,12 +192,28 @@ function wholeOf(one: FollowedRequest, session: Followed) {
 	]);
 }
 
-const denialOf = ({ answered, over }: FollowedRequest) =>
+const denialOf = ({ answered, over, notices }: FollowedRequest) =>
 	answered &&
 	over?.reason === "answered" &&
 	["deny", "stop"].includes(ANSWERS[answered.option])
-		? `You denied this at ${clock(answered.at)}${answered.message ? `: ${answered.message}` : ""}`
+		? `You denied this at ${clock(answered.at)}${answered.message ? `${DENIED_BUT[reasonDoubt(notices) ?? ""] ?? ""}: ${answered.message}` : ""}`
 		: undefined;
+const DENIED_BUT: Record<string, string> = {
+	[REASON_LOST]: ", but your reason did not reach the agent",
+	[REASON_UNSURE]:
+		", and Studio does not know whether your reason reached the agent",
+};
+/** What is wrong with the reason for a denial, where the agent was to get it by itself. */
+function reasonDoubt(notices: FollowedRequest["notices"]) {
+	const lost = notices.find(({ code }) => code === "reason-not-delivered");
+	return lost && (lost.may_have_arrived ? REASON_UNSURE : REASON_LOST);
+}
+/** What Studio wrote to the agent in the person's name. Their reason stands above it already. */
+function inTheirName(notices: FollowedRequest["notices"], reason = "") {
+	const { text } = notices.find(({ code }) => code === "reason-sent") ?? {};
+	if (!text || !reason || !text.endsWith(reason)) return text ?? undefined;
+	return `${text.slice(0, -reason.length).trimEnd()} …`;
+}
 
 /**
  * How many of the signs of a hidden part in what its card shows the agent wrote itself. It is not known of what was looked up
@@ -245,7 +293,7 @@ function turnOf(
 	for (const item of inOrder(turn.items, during))
 		switch (item.kind) {
 			case "message":
-				if (item.text.trim()) add(...proseOf(item));
+				if (item.text.trim()) add(...proseOf(item, turn));
 				break;
 			case "sent":
 				add({
@@ -359,7 +407,10 @@ function inOrder(items: readonly Item[], apart: readonly Item[]) {
 }
 
 /** The agent's words, and what is known to be missing from them. */
-function proseOf({ id, text, end, missing }: ItemOf<"message">): Part[] {
+function proseOf(
+	{ id, text, end, missing }: ItemOf<"message">,
+	turn: FollowedTurn,
+): Part[] {
 	const says = (what: string, text: string): Part => ({
 		id: `${what}-${id}`,
 		kind: "note",
@@ -367,7 +418,7 @@ function proseOf({ id, text, end, missing }: ItemOf<"message">): Part[] {
 	});
 	return [
 		...(missing ? [says("begins", `${NO_BEGINNING("this message")}.`)] : []),
-		{ id, kind: "prose", text },
+		{ id, kind: "prose", text, live: !end && !turn.end },
 		...(end?.left_out
 			? [says("left-out", `${leftOut(end.left_out, "this message")}.`)]
 			: []),
@@ -444,6 +495,8 @@ function answerOf(
 	const lost = over !== undefined && !arrived(over);
 	if (answered.source === "session-approval" && !lost) return [];
 	const denied = answer === "deny" || answer === "stop";
+	const why = answered.message ?? undefined;
+	const reasonIs = reasonDoubt(notices);
 	return [
 		{
 			id,
@@ -457,14 +510,21 @@ function answerOf(
 			} · ${clock(answered.at)}`,
 			of,
 			became: denied ? "denied" : lost ? "unknown" : "allowed",
-			why: answered.message ?? undefined,
+			// A turn that it stops cannot take the reason along.
+			...(answer === "stop"
+				? { whyNotSent: why }
+				: {
+						why,
+						whyAs:
+							reasonIs === REASON_LOST ? undefined : inTheirName(notices, why),
+					}),
 			doubt:
 				lost && !denied
 					? maybeGiven(
 							over.reason === "service-restarted" ? "service" : "unknown",
 							of.about,
 						)
-					: undefined,
+					: reasonIs,
 			note: revoked
 				? denied
 					? ALSO_REVOKED
