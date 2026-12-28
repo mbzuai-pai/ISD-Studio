@@ -453,6 +453,9 @@ function noticed(now: Followed, event: BridgeEvent, data: NoticeData) {
 				notGiven: request.answered?.source,
 				notices: [...request.notices, data],
 			}));
+		// What became of the reason for a denial, where the runtime's answer has no place for it.
+		case "reason-sent":
+		case "reason-not-delivered":
 		case "approval-unrecorded":
 			return withRequest(now, data.approval_id ?? "", (request) => ({
 				...request,
