@@ -130,23 +130,3 @@ export function tickText(n: number) {
 	const mantissa = clean(n / 10 ** exp);
 	return `${mantissa}e${exp}`;
 }
-
-// Five of the design system's seven heat tokens (section 7), so that the scale follows the theme and the project.
-const stops = [
-	"var(--heat-0)",
-	"var(--heat-1)",
-	"var(--heat-3)",
-	"var(--heat-5)",
-	"var(--heat-6)",
-];
-
-/** The sequential heat ramp: the lowest heat token at 0 to the highest at 1. */
-export function heat(t: number) {
-	const x = Math.min(1, Math.max(0, t)) * (stops.length - 1);
-	const i = Math.min(stops.length - 2, Math.floor(x));
-	const u = Math.round((x - i) * 100);
-	return `color-mix(in oklab, ${stops[i + 1]} ${u}%, ${stops[i]})`;
-}
-
-/** The same ramp as a CSS gradient, for the legend. */
-export const heatGradient = `linear-gradient(90deg, ${stops.join(", ")})`;

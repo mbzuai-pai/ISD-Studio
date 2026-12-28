@@ -278,6 +278,7 @@ for (const theme of themes) {
 				"--action-press",
 				"--on-action",
 				"--chart-1",
+				"--heat-1",
 				"--heat-2",
 				"--heat-3",
 				"--heat-6",
@@ -298,6 +299,7 @@ for (const theme of themes) {
 						}
 					: {
 							"--chart-1": step(4),
+							"--heat-1": step(2),
 							// Its --heat-2 is a literal, and the project's own to give, as --heat-1 is in the dark theme.
 							"--heat-3": step(3),
 							"--heat-6": step(6),
@@ -668,18 +670,28 @@ for (const theme of themes) {
 	});
 }
 
-test("the light --heat-2 is the midpoint of --ramp-2 and --ramp-3 in OKLab", async ({
-	page,
-}) => {
-	await load(page, "light");
-	const c = await colours(page, "plain", ["--ramp-2", "--ramp-3", "--heat-2"]);
-	const a = toOklab(c["--ramp-2"]);
-	const b = toOklab(c["--ramp-3"]);
-	const h = toOklab(c["--heat-2"]);
-	const middle = a.map((v, i) => (v + b[i]) / 2);
-	const distance =
-		100 * Math.hypot(h[0] - middle[0], h[1] - middle[1], h[2] - middle[2]);
-	expect(distance).toBeLessThan(0.5);
+for (const [theme, name, from, to] of [
+	["dark", "--heat-1", "--ink-3", "--ramp-6"],
+	["light", "--heat-2", "--ramp-2", "--ramp-3"],
+] as const)
+	test(`the ${theme} ${name} is the midpoint of ${from} and ${to} in OKLab`, async ({
+		page,
+	}) => {
+		await load(page, theme);
+		const c = await colours(page, "plain", [from, to, name]);
+		const b = toOklab(c[to]);
+		const h = toOklab(c[name]);
+		const off = toOklab(c[from]).map((v, i) => (v + b[i]) / 2 - h[i]);
+		expect(100 * Math.hypot(...off)).toBeLessThan(0.5);
+	});
+
+test("a bar whose length is the value begins with a step that shows on its track", () => {
+	const index = readFileSync(
+		new URL("../src/styles/index.css", import.meta.url),
+		"utf8",
+	);
+	const bar = /@utility bg-heat \{([^}]*)\}/.exec(index)?.[1] ?? "";
+	expect(bar.match(/--heat-\d/g)?.[0]).toBe("--heat-2");
 });
 
 test("switching the theme attribute changes every themed token without a reload", async ({

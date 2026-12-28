@@ -428,7 +428,7 @@ Charts use a fixed order of six colours. The first is the project's own; the oth
   | Dark | `--ink-3` | `#5a2e34` | `--ramp-6` | `--ramp-5` | `--ramp-4` | `--ramp-3` | `--ramp-2` |
   | Light | `--ink-3` | `--ramp-2` | `#ed7d86` | `--ramp-3` | `--ramp-4` | `--ramp-5` | `--ramp-6` |
 
-  `--ramp-1` is left out in both themes. On white it is too pale to see (1.4:1; `--ramp-2` is 2.2:1). On the dark sheet it stands out most of all, but it has little colour: the highest values looked faded beside those in the middle, and like the person's selection, which is drawn in chalk. The step that this leaves to fill is in each theme where the ramp has its largest gap: `--heat-1` in dark is the midpoint of `--ink-3` and `--ramp-6` in OKLab, `--heat-2` in light that of `--ramp-2` and `--ramp-3`. A bar whose length already is the value begins with `--heat-2`, so that a short one shows.
+  `--ramp-1` is left out in both themes. On white it is too pale to see (1.4:1; `--ramp-2` is 2.2:1). On the dark sheet it stands out most of all, but it has little colour: the highest values looked faded beside those in the middle, and like the person's selection, which is drawn in chalk. The step that this leaves to fill is a colour of its own: `--heat-1` in dark is the midpoint of `--ink-3` and `--ramp-6` in OKLab, which are the furthest apart there, and `--heat-2` in light that of `--ramp-2` and `--ramp-3`. A bar whose length already is the value begins with `--heat-2`, so that a short one shows.
 - **Signed values** use two arms of four steps that meet at `--ink-3`:
 
   | | `--div-neg-4` | `--div-neg-3` | `--div-neg-2` | `--div-neg-1` | zero | `--div-pos-1` | `--div-pos-2` | `--div-pos-3` | `--div-pos-4` |
