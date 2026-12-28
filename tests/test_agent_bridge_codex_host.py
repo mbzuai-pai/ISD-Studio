@@ -14,7 +14,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from agent_bridge_codex_support import FAKE_CODEX, FakeCodex, cleanup, server_pids
+from agent_bridge_codex_support import (
+    FAKE_CODEX,
+    FakeCodex,
+    cleanup,
+    not_yet_written,
+    server_pids,
+)
 from agent_bridge_contract import Stream
 from agent_bridge_process_support import (
     process_is_alive,
@@ -22,10 +28,13 @@ from agent_bridge_process_support import (
     scenario,
     wait_until,
 )
+from test_agent_bridge_core import PERSON
 from test_agent_event_log import Lab
 
 from isd_agent_bridge import (
     AdapterError,
+    ApprovalRefusedError,
+    ApprovalReply,
     BridgeEvent,
     ReferenceAttachment,
     SessionInfo,
@@ -34,6 +43,7 @@ from isd_agent_bridge import (
 from isd_agent_bridge.codex import CodexAdapter
 from isd_agent_bridge.codex import adapter as codex_adapter
 from isd_agent_bridge.codex.rpc import ANSWER_LIMIT, AppServer
+from isd_agent_bridge.process import InputClosed
 from isd_agent_bridge.process.runtime import EXIT_GRACE, RuntimeProcess
 from isd_agent_bridge.redact import REMOVED
 from isd_agent_bridge.wire import ConfigureSession, StartSession
@@ -411,3 +421,87 @@ async def test_a_session_whose_process_failed_shows_what_its_next_turn_runs_with
     started = await stream.until(lambda e: e.kind == "turn.started" and e.seq > after)
     ran = (started.data["preset"], started.data["model"])
     assert ran == ("read-only", "gpt-5-mini")
+
+
+@pytest.mark.parametrize("then", ["written", "stopped"])
+@scenario
+async def test_an_answer_on_its_way_is_recorded_as_had_only_once_it_is_written(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    services: list[Service],
+    then: str,
+) -> None:
+    """The reply returns after the bound with the request still on its way, and the
+    record ends it once: as answered when the write is done, and else with why."""
+    service = Service(tmp_path, monkeypatch)
+    services.append(service)
+    _, take = not_yet_written(monkeypatch)
+    info, stream = await service.start()
+    service.fake.next_turn_asks("command")
+    await service.say(info.session_id, "go")
+    asked = await stream.kind("approval.requested")
+    approval_id = str(asked.data["approval_id"])
+    core, session_id = service.core, info.session_id
+    answer = ApprovalReply(approval_id=approval_id, option="allow-once")
+    try:
+        record = await core.reply(session_id, answer, actor=PERSON)
+        assert record.state == "sending"
+        assert [r.state for r in core.requests(session_id)] == ["sending"]
+        with pytest.raises(ApprovalRefusedError):  # it counts once
+            await core.reply(session_id, answer, actor=PERSON)
+        if then == "written":
+            take.set()
+        else:
+            await core.interrupt(session_id)
+        resolved = (await stream.kind("approval.resolved")).data
+        why = "answered" if then == "written" else "stopped"
+        assert (resolved["source"], resolved["reason"]) == ("person", why)
+        assert resolved["option"] == "allow-once"
+        await stream.kind("turn.ended")
+        assert core.requests(session_id) == []
+    finally:
+        take.set()
+        await service.launcher.shutdown()
+
+
+@scenario
+async def test_an_answer_that_is_not_written_leaves_the_request_waiting_in_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, services: list[Service]
+) -> None:
+    service = Service(tmp_path, monkeypatch)
+    services.append(service)
+    send = RuntimeProcess.send
+    failures = [True]
+
+    async def failing_once(process: RuntimeProcess, line: bytes) -> None:
+        if b'"result"' in line and failures:
+            failures.pop()
+            raise InputClosed("the runtime's input is closed")
+        await send(process, line)
+
+    monkeypatch.setattr(RuntimeProcess, "send", failing_once)
+    info, stream = await service.start()
+    service.fake.next_turn_asks("command")
+    await service.say(info.session_id, "go")
+    asked = await stream.kind("approval.requested")
+    core, session_id = service.core, info.session_id
+    answer = ApprovalReply(
+        approval_id=str(asked.data["approval_id"]), option="allow-once"
+    )
+    try:
+        with pytest.raises(AdapterError, match="not given"):
+            await core.reply(session_id, answer, actor=PERSON)
+        notice = await stream.until(
+            lambda e: e.kind == "notice" and e.data["code"] == "approval-not-given"
+        )
+        assert notice.data["approval_id"] == answer.approval_id
+        [waiting] = core.requests(session_id)
+        assert waiting.state == "waiting"
+        await core.reply(session_id, answer, actor=PERSON)
+        resolved = (await stream.kind("approval.resolved")).data
+        assert (resolved["source"], resolved["reason"]) == ("person", "answered")
+        await stream.kind("turn.ended")
+        assert core.requests(session_id) == []
+        assert [e.kind for e in stream.seen].count("approval.answered") == 2
+    finally:
+        await service.launcher.shutdown()

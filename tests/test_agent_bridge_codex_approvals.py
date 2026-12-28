@@ -1,12 +1,22 @@
 """Approvals through the Codex adapter (ADR 0002, section 8): what each answer sends back."""
 
 import asyncio
+import os
+import signal
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
-from agent_bridge_codex_support import ask, cleanup, only, opened, server_pids
+from agent_bridge_codex_support import (
+    ask,
+    cleanup,
+    not_yet_written,
+    only,
+    opened,
+    server_pids,
+)
 from agent_bridge_contract import resolutions, turn
 from agent_bridge_process_support import process_is_alive, scenario, wait_until
 
@@ -14,10 +24,18 @@ from isd_agent_bridge import (
     AdapterError,
     ApprovalReply,
     ApprovalRequest,
+    SessionInfo,
     UnknownApprovalError,
 )
-from isd_agent_bridge.codex.rpc import AppServer, RpcClosed, RpcError, RpcNotSent
-from isd_agent_bridge.process import RuntimeProcess
+from isd_agent_bridge.codex.adapter import CodexAdapter
+from isd_agent_bridge.codex.rpc import (
+    ANSWER_LIMIT,
+    AppServer,
+    RpcClosed,
+    RpcError,
+    RpcNotSent,
+)
+from isd_agent_bridge.process import InputClosed, RuntimeProcess
 
 
 def options(request: Any) -> set[str]:
@@ -646,24 +664,29 @@ async def test_a_state_follows_the_turn_and_its_requests(tmp_path: Path) -> None
 
 
 def slow_to_answer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make an answer's write return only once the event loop has the end of the turn
-    that the answer set off: an order that a slow machine gives. It waits for that line
-    and for no length of time."""
+    """Make an answer's write be seen as done only once the event loop has the end of
+    the turn that the answer set off: an order that a slow machine gives. It waits for
+    that line and for no length of time."""
     arrived = asyncio.Event()
-    post, respond = RuntimeProcess._post, AppServer.respond
+    post, send = RuntimeProcess._post, RuntimeProcess.send
 
     def posting(process: RuntimeProcess, call: Callable[..., Any], *args: Any) -> None:
         post(process, call, *args)
         if any(isinstance(a, bytes) and b"turn/completed" in a for a in args):
             post(process, arrived.set)
 
-    async def responding(server: AppServer, request_id: Any, result: Any) -> None:
-        await respond(server, request_id, result)
-        async with asyncio.timeout(10):
-            await arrived.wait()
+    async def sending(process: RuntimeProcess, line: bytes) -> None:
+        await send(process, line)
+        if b'"result"' in line:
+            async with asyncio.timeout(10):
+                await arrived.wait()
 
     monkeypatch.setattr(RuntimeProcess, "_post", posting)
-    monkeypatch.setattr(AppServer, "respond", responding)
+    monkeypatch.setattr(RuntimeProcess, "send", sending)
+
+
+def state_of(stream: Any) -> str:
+    return str(only(stream.seen, "session.state")[-1].data["state"])
 
 
 def told(stream: Any, *kinds: str) -> list[str]:
@@ -770,26 +793,8 @@ async def test_a_stop_refuses_a_request_whose_answer_could_not_be_written(
         cleanup(fake)
 
 
-def not_yet_written(
-    monkeypatch: pytest.MonkeyPatch,
-) -> tuple[asyncio.Event, asyncio.Event]:
-    """The next answer sets out, and reaches the runtime only when the second is set."""
-    set_out, take = asyncio.Event(), asyncio.Event()
-    send = RuntimeProcess.send
-
-    async def held(process: RuntimeProcess, line: bytes) -> None:
-        if b'"result"' in line:
-            set_out.set()
-        if set_out.is_set():  # what comes after it waits behind it, as in the one queue
-            await take.wait()
-        await send(process, line)
-
-    monkeypatch.setattr(RuntimeProcess, "send", held)
-    return set_out, take
-
-
 @pytest.mark.parametrize("given_up", ["answer", "stop"])
-def test_what_was_written_is_told_where_who_asked_goes_away(
+def test_what_is_written_is_told_where_who_asked_goes_away(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given_up: str
 ) -> None:
     @scenario
@@ -808,10 +813,13 @@ def test_what_was_written_is_told_where_who_asked_goes_away(
             asking.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await asking
-            await stream.kind("approval.resolved")
-            state = (await stream.kind("session.state")).data["state"]
-            assert state == "running"  # nothing waits for the person any more
+            # nothing waits for the person any more; a refusal ends its request
+            # however far its write has come, an answer only once Codex has it
+            await wait_until(lambda: state_of(stream) == "running", what="running")
+            await asyncio.sleep(0.1)
+            assert len(resolutions(stream)) == (given_up == "stop")
             take.set()  # the write was not given up with who asked for it
+            await stream.kind("approval.resolved")
             await stream.kind("turn.ended")
             assert len(fake.events("answered")) == 1
             assert resolutions(stream) == [
@@ -941,6 +949,347 @@ def test_a_stop_and_a_close_at_once_refuse_each_request_once(
             assert len(answered) == len(set(answered))
         finally:
             take.set()
+            cleanup(fake)
+
+    body()
+
+
+# Answered only where Codex has the answer -------------------------------------------
+
+
+def input_of(adapter: CodexAdapter, info: SessionInfo) -> RuntimeProcess:
+    link = adapter._sessions[info.session_id]._link
+    assert link is not None and link.server is not None
+    return link.server.process
+
+
+@pytest.mark.parametrize("first", ["allow-once", "deny"])
+def test_an_answer_that_could_not_be_written_leaves_its_request_waiting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    send = RuntimeProcess.send
+    broken = True
+
+    async def failing(process: RuntimeProcess, line: bytes) -> None:
+        if broken and b'"result"' in line:
+            raise InputClosed("the runtime's input is closed")
+        await send(process, line)
+
+    @scenario
+    async def body() -> None:
+        nonlocal broken
+        monkeypatch.setattr(RuntimeProcess, "send", failing)
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            request = await ask(fake, adapter, info, stream, {"ask": "command"})
+            allow = ApprovalReply(approval_id=request.approval_id, option="allow-once")
+            session = adapter._sessions[info.session_id]
+
+            def as_it_stands() -> Any:
+                item = session.items[request.item_id or ""]
+                command = session._open_commands.get(request.item_id or "")
+                return (
+                    set(session.pending),
+                    set(item.approvals),
+                    item.refused,
+                    None if command is None else command.since,
+                    set(session._answered),
+                )
+
+            before = as_it_stands()
+            answer = allow.model_copy(update={"option": first, "message": "a word"})
+            with pytest.raises(AdapterError, match="not given"):
+                await adapter.reply(answer)
+            assert as_it_stands() == before  # nothing of the answer is left
+            assert not resolutions(stream)
+            # and nothing of its words: they would go after an answer that Codex has
+            assert given(stream) == [] == lost(stream)
+            assert fake.received("turn/steer") == []
+            states = [e.data["state"] for e in only(stream.seen, "session.state")]
+            assert states[-1] == "awaiting-approval"
+            broken = False
+            await adapter.reply(allow)  # it waited: the answer goes
+            await stream.kind("turn.ended")
+            assert resolutions(stream) == [(request.approval_id, "person", "answered")]
+            assert len(fake.events("answered")) == 1
+            assert given(stream) == [] == lost(stream)  # at no time since
+        finally:
+            await adapter.close(info.session_id)
+            cleanup(fake)
+
+    body()
+
+
+def test_an_answer_that_could_not_be_written_is_refused_by_a_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = RuntimeProcess.send
+    failures = [True]
+
+    async def failing_once(process: RuntimeProcess, line: bytes) -> None:
+        if b'"result"' in line and failures:
+            failures.pop()
+            raise InputClosed("the runtime's input is closed")
+        await send(process, line)
+
+    @scenario
+    async def body() -> None:
+        monkeypatch.setattr(RuntimeProcess, "send", failing_once)
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            request = await ask(fake, adapter, info, stream, {"ask": "command"})
+            allow = ApprovalReply(approval_id=request.approval_id, option="allow-once")
+            with pytest.raises(AdapterError):
+                await adapter.reply(allow)
+            await adapter.interrupt(info.session_id)
+            await stream.kind("turn.ended")
+            assert resolutions(stream) == [(request.approval_id, "void", "stopped")]
+            # its command waited for the answer and never ran: the Stop ended no process
+            assert process_is_alive(server_pids(fake)[0])
+        finally:
+            await adapter.close(info.session_id)
+            cleanup(fake)
+
+    body()
+
+
+def test_an_answer_to_a_closed_input_is_not_given_and_the_process_s_end_ends_it(
+    tmp_path: Path,
+) -> None:
+    @scenario
+    async def body() -> None:
+        fake, adapter, info, stream = await opened(
+            tmp_path, environment={"FAKE_CODEX_IGNORE_EOF": "1"}
+        )
+        try:
+            request = await ask(fake, adapter, info, stream, {"ask": "command"})
+            process = input_of(adapter, info)
+            process.close_input()
+            allow = ApprovalReply(approval_id=request.approval_id, option="allow-once")
+            with pytest.raises(AdapterError, match="not given"):
+                await adapter.reply(allow)
+            assert not resolutions(stream)
+            os.kill(server_pids(fake)[0], signal.SIGKILL)
+            await stream.kind("turn.ended")
+            assert resolutions(stream) == [
+                (request.approval_id, "runtime", "turn-ended")
+            ]
+        finally:
+            await adapter.close(info.session_id)
+            cleanup(fake)
+
+    body()
+
+
+@pytest.mark.parametrize(
+    "then", ["written", "stopped", "process-ends", "closed", "deny-and-stop"]
+)
+def test_a_slow_write_is_told_as_answered_only_once_it_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, then: str
+) -> None:
+    @scenario
+    async def body() -> None:
+        _, take = not_yet_written(monkeypatch)
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            request = await ask(fake, adapter, info, stream, {"ask": "command"})
+            option = "deny-and-stop" if then == "deny-and-stop" else "allow-once"
+            began = time.monotonic()
+            await adapter.reply(
+                ApprovalReply(approval_id=request.approval_id, option=option)
+            )
+            assert (
+                ANSWER_LIMIT <= time.monotonic() - began
+            )  # it returns after the bound
+            if then != "deny-and-stop":
+                assert not resolutions(stream)
+                # nothing waits for the person any more
+                await wait_until(lambda: state_of(stream) == "running", what="running")
+            if then == "written":
+                take.set()
+            elif then == "stopped":
+                await adapter.interrupt(info.session_id)
+            elif then == "process-ends":
+                os.kill(server_pids(fake)[0], signal.SIGKILL)
+            elif then == "closed":
+                await adapter.close(info.session_id)
+            await stream.kind("turn.ended")
+            why = {
+                "written": "answered",
+                "stopped": "stopped",
+                "process-ends": "turn-ended",
+                "closed": "session-closed",
+                "deny-and-stop": "stopped",  # its Stop did not wait for the write
+            }[then]
+            assert resolutions(stream) == [(request.approval_id, "person", why)]
+            # told before the turn that it was of is told as ended
+            kinds = told(stream, "approval.resolved", "turn.ended")
+            assert kinds == ["approval.resolved", "turn.ended"]
+            take.set()  # written after all: nothing more is told
+            await asyncio.sleep(0.2)
+            assert len(resolutions(stream)) == 1
+        finally:
+            take.set()
+            if then != "closed":
+                await adapter.close(info.session_id)
+            cleanup(fake)
+
+    body()
+
+
+@pytest.mark.parametrize("then", ["written", "stopped", "process-ends", "closed"])
+def test_the_reason_of_a_slow_denial_goes_only_once_codex_has_the_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, then: str
+) -> None:
+    """A reason that never goes is recorded so, with no word that Codex has the no."""
+
+    @scenario
+    async def body() -> None:
+        _, take = not_yet_written(monkeypatch)
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            request = await ask(fake, adapter, info, stream, {"ask": "command"}, HANG)
+            deny = ApprovalReply(
+                approval_id=request.approval_id, option="deny", message="not there"
+            )
+            await adapter.reply(deny)  # after the bound
+            await wait_until(lambda: state_of(stream) == "running", what="running")
+            assert resolutions(stream) == [] == given(stream) == lost(stream)
+            assert fake.received("turn/steer") == []
+            if then == "written":
+                take.set()
+                await wait_until(lambda: bool(fake.received("turn/steer")), what="it")
+                await adapter.interrupt(info.session_id)
+            elif then == "stopped":
+                await adapter.interrupt(info.session_id)
+            elif then == "process-ends":
+                os.kill(server_pids(fake)[0], signal.SIGKILL)
+            else:
+                await adapter.close(info.session_id)
+            await stream.kind("turn.ended")
+            why = {
+                "written": "answered",
+                "stopped": "stopped",
+                "process-ends": "turn-ended",
+                "closed": "session-closed",
+            }[then]
+            assert resolutions(stream) == [(request.approval_id, "person", why)]
+            if then == "written":
+                (steered,) = fake.received("turn/steer")
+                assert steered["input"][0]["text"].endswith("My reason:\nnot there")
+                assert lost(stream) == [] and len(given(stream)) == 1
+            else:
+                (not_given,) = lost(stream)
+                assert not_given.data["approval_id"] == request.approval_id
+                assert not_given.data["message"] == (
+                    "Your reason did not reach the agent."
+                )
+                assert "may_have_arrived" not in not_given.data
+                assert given(stream) == [] == fake.received("turn/steer")
+                told_of = [
+                    e.data.get("code", e.kind)
+                    for e in stream.seen
+                    if e.kind in ("approval.resolved", "turn.ended") or is_lost(e)
+                ]
+                assert told_of == [
+                    "approval.resolved",
+                    "reason-not-delivered",
+                    "turn.ended",
+                ]
+                take.set()  # written after all: nothing more is told of it
+                await asyncio.sleep(0.2)
+                assert len(lost(stream)) == 1 and given(stream) == []
+        finally:
+            take.set()
+            if then != "closed":
+                await adapter.close(info.session_id)
+            cleanup(fake)
+
+    body()
+
+
+def test_a_reason_is_not_sent_where_the_turn_ends_before_the_write_is_seen_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send = RuntimeProcess.send
+
+    @scenario
+    async def body() -> None:
+        take = asyncio.Event()
+
+        async def seen_late(process: RuntimeProcess, line: bytes) -> None:
+            await send(process, line)
+            if b'"result"' in line:
+                await take.wait()
+
+        monkeypatch.setattr(RuntimeProcess, "send", seen_late)
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            after = {"say": "ok"}
+            request = await ask(fake, adapter, info, stream, {"ask": "command"}, after)
+            deny = ApprovalReply(
+                approval_id=request.approval_id, option="deny", message="not there"
+            )
+            await adapter.reply(deny)  # after the bound
+            await stream.kind("turn.ended")
+            why = (request.approval_id, "person", "turn-ended")
+            assert resolutions(stream) == [why]
+            take.set()  # only now is the write seen as done: nothing more comes of it
+            await stream.quiet_for(0.2)
+            (not_given,) = lost(stream)
+            assert not_given.data["message"] == "Your reason did not reach the agent."
+            assert given(stream) == [] == fake.received("turn/steer")
+        finally:
+            take.set()
+            await adapter.close(info.session_id)
+            cleanup(fake)
+
+    body()
+
+
+def test_a_slow_answer_to_a_request_of_no_turn_ends_with_the_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No turn's end will end it, so the end of the process does."""
+
+    @scenario
+    async def body() -> None:
+        _, take = not_yet_written(monkeypatch)
+        fake, adapter, info, stream = await opened(tmp_path)
+        try:
+            session = adapter._sessions[info.session_id]
+            assert session._link is not None
+            # as Codex sends one that no turn asked, between turns
+            session._on_request(
+                session._link,
+                {
+                    "id": 900,
+                    "method": "mcpServer/elicitation/request",
+                    "params": {
+                        "threadId": session.native_id,
+                        "turnId": None,
+                        "serverName": "isd",
+                        "mode": "form",
+                        "message": "Say yes?",
+                        "requestedSchema": {"type": "object", "properties": {}},
+                    },
+                },
+            )
+            asked = await stream.kind("approval.requested")
+            assert asked.turn_id is None
+            request = ApprovalRequest.model_validate(asked.data)
+            await adapter.reply(
+                ApprovalReply(approval_id=request.approval_id, option="deny")
+            )
+            assert not resolutions(stream)
+            os.kill(server_pids(fake)[0], signal.SIGKILL)
+            await stream.kind("approval.resolved")
+            assert resolutions(stream) == [
+                (request.approval_id, "person", "turn-ended")
+            ]
+        finally:
+            take.set()
+            await adapter.close(info.session_id)
             cleanup(fake)
 
     body()

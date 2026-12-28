@@ -150,16 +150,28 @@ class AppServer:
             raise RpcClosed("the app-server's input is closed") from error
         self._unread = False
 
-    async def _answer(self, message: Json) -> None:
+    async def _answer(
+        self, message: Json, written: Callable[[], None] | None = None
+    ) -> None:
         """Write an answer to one of the server's requests, without waiting long for a
         runtime that reads nothing: a write to a full pipe waits until it is read or the
         process ends, and a close answers what is pending before it ends the process.
         What is not written in time stays in line and is written if the runtime reads
         again. After one that was not, the next are not waited for until it is, so that
-        several requests cost the wait once."""
+        several requests cost the wait once.
+
+        ``written`` is called once the whole line is written, which may be after this
+        returns or after its caller has gone away; never where writing it fails."""
         write = asyncio.ensure_future(self._send(message))
         self._unwritten.add(write)
         write.add_done_callback(self._written)
+        if written is not None:
+
+            def done(write: "asyncio.Task[None]") -> None:
+                if not write.cancelled() and write.exception() is None:
+                    written()
+
+            write.add_done_callback(done)
         await asyncio.wait({write}, timeout=0 if self._unread else ANSWER_LIMIT)
         if write.done():
             write.result()
@@ -208,9 +220,14 @@ class AppServer:
         finally:
             self._pending.pop(request_id, None)
 
-    async def respond(self, request_id: Any, result: Json) -> None:
-        """Answer a server request."""
-        await self._answer({"id": request_id, "result": result})
+    async def respond(
+        self,
+        request_id: Any,
+        result: Json,
+        written: Callable[[], None] | None = None,
+    ) -> None:
+        """Answer a server request; ``written`` as for ``_answer``."""
+        await self._answer({"id": request_id, "result": result}, written)
 
     async def respond_error(self, request_id: Any, code: int, message: str) -> None:
         await self._answer(
