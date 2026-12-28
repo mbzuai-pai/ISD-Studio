@@ -12,22 +12,17 @@ import {
 import { toast } from "@/components/ui/sonner";
 import {
 	agentName,
-	approvalsEnd,
 	approvalsEnded,
-	type ComposerLine,
 	firstLine,
-	hiddenIn,
 	type LimitsId,
 	type MessageEdit,
 	type Offer,
 	type Offered,
 	type RefChipProps,
 	type RequestAnswer,
-	signsOfRequest,
 } from "@/design-system/components";
-import { spokenShortcut } from "@/design-system/shortcuts";
 import { nameOfChange } from "../agent/about";
-import { shortIn, wordsOf } from "../agent/card";
+import { shortIn } from "../agent/card";
 import type {
 	AgentSession,
 	Approval,
@@ -42,6 +37,16 @@ import type {
 	Words,
 } from "../agent/session";
 import { labelOf } from "../agent/shown";
+import {
+	askedIn,
+	endingWith,
+	fromNextTurn,
+	linesFor,
+	maybeSent,
+	sentence,
+	UNCHECKED,
+	untested,
+} from "../agent/telling";
 import {
 	ALSO_REVOKED,
 	answeredAs,
@@ -62,14 +67,12 @@ import {
 	WITHDRAWN,
 	WITHOUT_LIMITS,
 } from "../agent/words";
-import { REQUEST_KEY } from "../keys";
 import {
 	draftOf,
 	edited,
 	gone,
 	joined,
 	putBefore,
-	said,
 	saying,
 	taken,
 	wholly,
@@ -572,10 +575,7 @@ export const BECAME = [
 ] as const;
 export type Became = (typeof BECAME)[number];
 /** Where a restart of the service left it open; where the runtime did, it says "Sending it failed, and Studio does not know how far it got." */
-const MAYBE_SENT =
-	"The agent may have this message already: Studio's service stopped before it knew whether this was sent. If you send it again, the agent may do the work twice.";
-const UNCHECKED =
-	"Studio cannot tell whether these are exactly the words you wrote. Read them before you send them.";
+const MAYBE_SENT = maybeSent("service");
 const cameBack: Words = {
 	text: "Then do the same for the loops, and write the counts to results/loops.csv",
 	chips: [],
@@ -745,8 +745,6 @@ const secondsOf = ({ since, clock = "0:00" }: Turn) => {
 	const [min, s] = clock.split(":").map(Number);
 	return min * 60 + s;
 };
-/** Who asks for what. Before a change that one of its own tools would make it is Studio that asks. */
-const sentence = (words: string) => (/[.…]$/.test(words) ? words : `${words}.`);
 
 /** The error in the runtime's own words, as Studio passes it on. */
 const RUNTIME_ERROR = "stream disconnected before completion";
@@ -765,20 +763,8 @@ const ENDS = {
 const endedAt = (how: keyof typeof ENDED, at: string) =>
 	`${ENDED[how].turn} · ${at}`;
 
-/** What is chosen for the turn after this one, in the composer and to assistive technology. Nothing where nothing is. */
-const fromNextTurn = ({
-	limits,
-	model,
-}: {
-	limits?: LimitsId;
-	model?: string;
-}) => {
-	const all = [limits && limitsOf(limits).label, model].filter(Boolean);
-	return all.length > 0 ? `From the next turn: ${all.join(", ")}` : "";
-};
-
 const MODELS = ["gpt-5.5", "gpt-5.5-mini"];
-const RUNTIME: AgentSession["runtime"] = {
+export const RUNTIME: AgentSession["runtime"] = {
 	name: "Codex",
 	to: "OpenAI",
 	where:
@@ -801,6 +787,7 @@ const OPENS: AgentSession["opens"] = {
 		"this computer's files open here to attach one",
 	),
 	viewOnce: leadsOut("Your view", "your view goes with this message only"),
+	example: "Which records have no Stem 3?",
 };
 
 /** The session, which the panel, the strip at the canvas's foot and the page's menu share. */
@@ -877,7 +864,6 @@ export function useAgentStandIn({
 	const seq = useRef(0);
 	const timers = useRef<number[]>([]);
 	/** Where focus goes after what the person just did is drawn: the next request, or the line that records the answer. */
-	const goTo = useRef(false);
 	/** What the person said no to last: an agent that asks for it again, in this turn or in a later one, asks with that in sight. */
 	const refused = useRef(new Map<string, string>());
 
@@ -896,8 +882,11 @@ export function useAgentStandIn({
 	useEffect(() => {
 		if (!writes) return;
 		written.current = 0;
+		const began = performance.now();
 		const timer = window.setInterval(() => {
-			written.current += 14;
+			// By the clock: where the page is slow more comes at a time, as from a model, and it is done as soon.
+			const steps = Math.floor((performance.now() - began) / 60);
+			written.current = 14 * Math.max(1, steps);
 			const text = SAID[writes].slice(0, written.current);
 			const live = written.current < SAID[writes].length;
 			setSession(({ turns, requests }) => ({
@@ -978,15 +967,10 @@ export function useAgentStandIn({
 		setChosen({});
 	};
 	const inForce = approvals.filter(({ since }) => !since);
-	/** What the next turn ends if it has these limits: the approvals that count were given under those of the last one. */
-	const endingWith = (coming: LimitsId) => {
-		const had = last?.limits ?? coming;
-		return inForce.length > 0 && strictness(coming) < strictness(had)
-			? approvalsEnd(limitsOf(coming).label, limitsOf(had).label)
-			: undefined;
-	};
+	const endsWith = (coming: LimitsId) =>
+		endingWith(coming, last?.limits ?? coming, inForce.length > 0);
 	const choose = (what: Partial<typeof runs>) => {
-		const ends = what.limits && endingWith(what.limits)?.line;
+		const ends = what.limits && endsWith(what.limits)?.line;
 		if (!busy) {
 			if (ends) say(ends);
 			return setRuns((before) => ({ ...before, ...what }));
@@ -1087,25 +1071,15 @@ export function useAgentStandIn({
 			want(pip);
 		});
 	};
-	/** Who asks for what, with the first line of the command; and the way there, unless the person is there already. */
-	const asked = (what: Ask, isThere = false) => {
-		const { command, about } = what;
-		const words = wordsOf(
-			{ ...what, under: now.current.runs.limits },
-			{ name, runtime: RUNTIME, folder: FOLDER },
-		);
-		const { any, by } = signsOfRequest(words);
-		const part =
-			any && by !== "agent"
-				? ` A part of it ${by === "studio" ? "is" : "may be"} hidden.`
-				: "";
-		const open = document
-			.querySelector('[data-region="agent"]')
-			?.checkVisibility();
+	/** It is told, with the way there unless the person is there already. */
+	const asked = (what: Ask, isThere = false) =>
 		say(
-			`${about ? `${words.title}.` : `${name} asks to run ${sentence(firstLine(command))}`}${part}${isThere ? "" : open ? ` Press ${spokenShortcut(REQUEST_KEY)} to go to it.` : " It waits in the agent panel."}`,
+			askedIn(
+				{ ...what, under: now.current.runs.limits },
+				{ name, runtime: RUNTIME, folder: FOLDER },
+				isThere,
+			),
 		);
-	};
 	/** The request comes up, unless the person is at one already. */
 	const ask = (what: Ask) => {
 		const { limits } = now.current.runs;
@@ -1224,9 +1198,6 @@ export function useAgentStandIn({
 		reasonComesBack ? undefined : reasonFor(request);
 	/** The records of the requests that the end of the turn refuses, and what was written for them, in the message field. */
 	const refuse = (said: string, answered?: Request) => {
-		// The card goes, and whoever was in it goes on with what became of it.
-		if (document.activeElement?.closest("[data-slot=request-card]"))
-			goTo.current = true;
 		const records = requests
 			.filter((request) => request !== answered)
 			.map(
@@ -1411,7 +1382,6 @@ export function useAgentStandIn({
 			approval: what === "session" ? (approval ?? there)?.id : undefined,
 		};
 		if (!denied) unrecorded.current = false;
-		goTo.current = true;
 		if (approval) {
 			now.current.approvals = [...now.current.approvals, approval];
 			setApprovals(now.current.approvals);
@@ -1520,8 +1490,6 @@ export function useAgentStandIn({
 	const withdrawFirst = () => {
 		const [gone, ...left] = requests;
 		if (left.length === 0) return;
-		goTo.current =
-			document.activeElement?.closest("[data-slot=request-card]") != null;
 		change(
 			(t) => ({
 				...t,
@@ -1732,36 +1700,16 @@ export function useAgentStandIn({
 			}),
 		});
 	};
-	const ending = endingWith(chosen.limits ?? runs.limits);
+	const ending = endsWith(chosen.limits ?? runs.limits);
 	const tighter =
 		chosen.limits !== undefined &&
 		strictness(chosen.limits) < strictness(runs.limits);
-	const lines: ComposerLine[] = [
-		...said(writing).map(({ line, unchecked, words }) => {
-			// The outline marks them, and a message box cannot.
-			const hidden = unchecked ? hiddenIn(words, true) : 0;
-			return {
-				id: line,
-				text:
-					hidden > 0
-						? `${line} ${hidden} ${hidden === 1 ? "character" : "characters"} in them cannot be seen here.`
-						: line,
-			};
-		}),
-		...(chosen.limits || chosen.model
-			? [
-					{
-						id: "next",
-						text: fromNextTurn(chosen),
-						action:
-							tighter && !last?.stopping
-								? { label: "Stop the turn and apply now", onSelect: stop }
-								: undefined,
-					},
-				]
-			: []),
-		...(ending ? [{ id: "ending", text: ending.line }] : []),
-	];
+	const lines = linesFor({
+		writing,
+		chosen,
+		ending: ending?.line,
+		applyNow: tighter && !last?.stopping ? () => stop() : undefined,
+	});
 
 	return {
 		name,
@@ -1807,6 +1755,7 @@ export function useAgentStandIn({
 		/** What the running turn has, or the next one while none runs. */
 		limits: runs.limits,
 		noLimits: runs.limits === "full",
+		cannot: { full: untested(RUNTIME.name) },
 		/** The page's own menu: the session as it is, with other limits. */
 		setNoLimits: (on: boolean) => {
 			const limits = on ? "full" : "project";
@@ -1866,7 +1815,6 @@ export function useAgentStandIn({
 		select,
 		added: added > 0,
 		first: turns.length === 0,
-		goTo,
 		// What is held goes only after a turn that completes, and this one will not.
 		unavailable:
 			draft.trim() === ""
