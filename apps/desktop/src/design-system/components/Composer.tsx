@@ -308,15 +308,50 @@ export function MessageField({
 export type ComposerLine = {
 	id: string;
 	text: string;
-	action?: { label: string; onSelect: () => void };
+	action?: {
+		label: string;
+		onSelect: () => void;
+		/** What has focus once the line has gone with this, by its `data-agent-spot`. Left out, it is the message box. */
+		leadsTo?: string;
+	};
 };
 
 function Lines({ id, lines }: { id: string; lines?: readonly ComposerLine[] }) {
+	/** The button that the person is on, and the composer it is in. */
+	const on = useRef<{ button: Element; within: Element | null }>(null);
+	/** Where the button that was pressed last leads to. */
+	const leads = useRef<string>(undefined);
+	const goes = ({ target }: { target: EventTarget }) => {
+		const button = (target as Element).closest("button");
+		on.current = button && {
+			button,
+			within: button.closest("[data-slot^=composer]:not([data-slot$=lines])"),
+		};
+	};
+	useLayoutEffect(() => {
+		if (!on.current || on.current.button.isConnected) return;
+		const { within } = on.current;
+		on.current = null;
+		// It went with what it was about. Whoever pressed it writes next, or goes on with what it leads to.
+		if (document.activeElement !== document.body) return;
+		const to =
+			leads.current &&
+			document.querySelector<HTMLElement>(
+				`[data-agent-spot~="${leads.current}"]`,
+			);
+		(to || within?.querySelector<HTMLElement>("[data-initial-focus]"))?.focus();
+	});
 	if (!lines?.length) return null;
 	return (
 		<ul
 			id={id}
 			data-slot="composer-lines"
+			onFocus={goes}
+			onPointerDown={goes}
+			onBlur={() => {
+				// Another window in front changes nothing here.
+				if (document.hasFocus()) on.current = null;
+			}}
 			className="grid gap-1 px-4 pt-1 text-sm text-quiet low:order-last low:basis-full low:px-2.5"
 		>
 			{lines.map(({ id, text, action }) => (
@@ -325,7 +360,10 @@ function Lines({ id, lines }: { id: string; lines?: readonly ComposerLine[] }) {
 					{action && (
 						<button
 							type="button"
-							onClick={action.onSelect}
+							onClick={() => {
+								leads.current = action.leadsTo;
+								action.onSelect();
+							}}
 							className={growingButton({ size: "sm" })}
 						>
 							{action.label}
@@ -514,9 +552,13 @@ export function Composer({
 		...model.entries,
 	];
 	const all: MenuEntry[] = [
-		{ type: "heading", id: "h-attach", label: "Attach" },
-		...attach,
-		{ type: "separator", id: "s-model" },
+		...(attach.length > 0
+			? ([
+					{ type: "heading", id: "h-attach", label: "Attach" },
+					...attach,
+					{ type: "separator", id: "s-model" },
+				] satisfies MenuEntry[])
+			: []),
 		...models,
 		{ type: "separator", id: "s-limits" },
 		...limits,
@@ -606,27 +648,29 @@ export function Composer({
 						className="hidden h-1 basis-full low:@max-[560px]/composer:block"
 					/>
 				)}
-				<DropdownMenu
-					entries={holdsAll ? all : attach}
-					label={holdsAll ? ALL : "Attach"}
-					side="top"
-					onCloseAutoFocus={onCloseAutoFocus}
-				>
-					<Tooltip content={holdsAll ? ALL : "Attach"} side="top">
-						<button
-							ref={plus}
-							type="button"
-							data-slot="attach"
-							aria-label={holdsAll ? ALL : "Attach"}
-							className={cn(
-								round,
-								"text-quiet hover:bg-fill hover:text-chalk aria-expanded:bg-fill",
-							)}
-						>
-							<Plus aria-hidden className="size-4" />
-						</button>
-					</Tooltip>
-				</DropdownMenu>
+				{(holdsAll || attach.length > 0) && (
+					<DropdownMenu
+						entries={holdsAll ? all : attach}
+						label={holdsAll ? ALL : "Attach"}
+						side="top"
+						onCloseAutoFocus={onCloseAutoFocus}
+					>
+						<Tooltip content={holdsAll ? ALL : "Attach"} side="top">
+							<button
+								ref={plus}
+								type="button"
+								data-slot="attach"
+								aria-label={holdsAll ? ALL : "Attach"}
+								className={cn(
+									round,
+									"text-quiet hover:bg-fill hover:text-chalk aria-expanded:bg-fill",
+								)}
+							>
+								<Plus aria-hidden className="size-4" />
+							</button>
+						</Tooltip>
+					</DropdownMenu>
+				)}
 				<DropdownMenu
 					entries={limits}
 					label="Limits of this session"

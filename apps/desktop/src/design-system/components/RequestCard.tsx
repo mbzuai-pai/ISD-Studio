@@ -48,6 +48,7 @@ import {
 } from "./AgentText";
 import {
 	comesAfterAnAnswer,
+	lastAnswerTo,
 	type NoAnswer,
 	useAnswerGuard,
 } from "./answerGuard";
@@ -175,6 +176,10 @@ export type RequestCardProps = {
 	onWrite?: () => void;
 	/** `why` is the reason for a denial, if the person gave one. */
 	onAnswer: (answer: RequestAnswer, why?: string) => void;
+	/** An answer was given, and what it was given to has not said yet that it has it. */
+	going?: boolean;
+	/** What became of the last answer where it did not arrive. It stands where the hand is, for the card would move if it stood below. */
+	failed?: string;
 	/**
 	 * The reason as it is written. Only a denial takes it along. Whoever stops the turn has most likely written what they want to say
 	 * next, and a turn can also end by itself meanwhile: the host keeps it, so that it is never lost.
@@ -271,6 +276,8 @@ function Card({
 	without = {},
 	onWrite,
 	onAnswer,
+	going = false,
+	failed,
 	onReason,
 	reasonGoes,
 	way,
@@ -301,6 +308,13 @@ function Card({
 	}>({ pointer: null, focus: null });
 	/** An answer was given: until the host takes the card away there is nothing to say of another press. */
 	const given = useRef(false);
+	/** What was said of an answer that did not arrive, once the person has gone to an answer again. */
+	const [read, setRead] = useState<string>();
+	const slow = useSlow(going);
+	useEffect(() => {
+		// It did not arrive: the next press is an answer again, or is told why it is none.
+		if (!going) given.current = false;
+	}, [going]);
 	const field = useRef<HTMLTextAreaElement>(null);
 	const denyButton = useRef<HTMLButtonElement>(null);
 	const ways = {
@@ -313,7 +327,7 @@ function Card({
 	const { goesOn, below, inRow, toBelow } = useBelow(body);
 	const command = useRef<CommandHandle>(null);
 	/** The hand can still be on the request before: as it was when this one came. */
-	const [another] = useState(() => replaces || comesAfterAnAnswer());
+	const [another] = useState(() => replaces || comesAfterAnAnswer(request));
 	const { live, ready, refuses, again, gave, held } = useAnswerGuard(group, {
 		another,
 		onView: () => {
@@ -354,8 +368,8 @@ function Card({
 	const give = (what: RequestAnswer, reason?: string) => {
 		given.current = true;
 		setRefused(null);
-		gave();
-		written.current.delete(request);
+		setRead(undefined);
+		gave(request, what);
 		onAnswer(what, reason);
 	};
 	const answer = (what: RequestAnswer) => {
@@ -393,8 +407,9 @@ function Card({
 	const none = (why: NoAnswer) => {
 		if (!given.current) setRefused((was) => ({ n: numbered(was), why }));
 	};
-	/** A press on an answer: it is given, or the person is told why not. */
+	/** A press on an answer: it is given, or the person is told why not. While one is on its way that is said, and no other counts. */
 	const pressed = (what: () => void) => () => {
+		if (going) return;
 		const why = refuses();
 		if (why) none(why);
 		else what();
@@ -409,7 +424,7 @@ function Card({
 		"bg-transparent shadow-[inset_0_0_0_1px_var(--outline)] hover:bg-fill",
 		"aria-disabled:bg-transparent aria-disabled:shadow-[inset_0_0_0_1px_var(--line-2)]",
 	);
-	const waits = !live || undefined;
+	const waits = !live || slow || undefined;
 	/** A press on an answer leaves focus where it is, and with it the form of the composer that the answers stand on. */
 	const press = {
 		"aria-disabled": waits,
@@ -419,7 +434,9 @@ function Card({
 	const goes = (which: "pointer" | "focus", to: RequestAnswer | null) => {
 		by.current[which] = to;
 		setOn(to ?? by.current.pointer ?? by.current.focus);
-		if (to) setRefused(null);
+		if (!to) return;
+		setRefused(null);
+		if (which === "focus") setRead(failed);
 	};
 	/** What an answer does, and shorter forms of it. */
 	const doing = (what: RequestAnswer): readonly string[] => {
@@ -439,7 +456,12 @@ function Card({
 		: on
 			? doing(on)
 			: scope;
-	const refusal = refused && refusedWords(refused, subjectName);
+	/** What became of a press here. That an answer did not arrive is the host's to announce: the card can have been gone meanwhile. */
+	const pressSays = slow
+		? "Your answer is on its way."
+		: refused && refusedWords(refused, subjectName);
+	// What an answer does is said again to whoever points at one.
+	const refusal = pressSays ?? (on && read === failed ? undefined : failed);
 	const asked =
 		subject ??
 		changes
@@ -715,7 +737,7 @@ function Card({
 								}}
 								onEnter={() => {
 									// The key that opened the field, still down.
-									if (held()) return;
+									if (held() || going) return;
 									// A second press at once, with nothing written yet or with the denial on its way.
 									if ((given.current || !why.trim()) && !ready()) none("early");
 									else deny();
@@ -783,6 +805,12 @@ function Card({
 									// Not "enter": React does not tell that of an answer that comes under a pointer that rests.
 									onPointerOver={() => goes("pointer", what)}
 									onPointerOut={() => goes("pointer", null)}
+									// The words of an answer that did not arrive give way to whoever points at another one. Under a pointer that
+									// rests, or that is still on the one it pressed, nobody has read them yet.
+									onPointerMove={({ movementX, movementY }) => {
+										if (what === lastAnswerTo(request)) return;
+										if (movementX || movementY) setRead(failed);
+									}}
 									onFocus={() => goes("focus", what)}
 									onBlur={() => goes("focus", null)}
 									{...press}
@@ -807,21 +835,40 @@ function Card({
 						))}
 					</div>
 				)}
-				<p
+				<div
 					data-slot="under-the-answers"
 					className={cn(
-						"mt-1.5 h-8 overflow-hidden text-xs/4 in-data-tiny:mt-1",
+						// Nothing moves for what is said here: another answer would come under the pointer.
+						"mt-1.5 h-8 text-xs/4 in-data-tiny:mt-1",
 						refusal ? "font-medium" : "text-quiet",
 					)}
 				>
-					{refusal ?? (words && <InTwoRows forms={words} />)}
-				</p>
+					{refusal ? (
+						<Refusal key={refusal}>{refusal}</Refusal>
+					) : (
+						words && <InTwoRows forms={words} />
+					)}
+				</div>
 				<p role="status" className="sr-only">
-					{refusal && <span key={refused?.n}>{refusal}</span>}
+					{pressSays && (
+						<span key={slow ? "slow" : refused?.n}>{pressSays}</span>
+					)}
 				</p>
 			</div>
 		</section>
 	);
+}
+
+/** So long an answer may take before there is anything to say of it, in ms. */
+const SLOW = 400;
+function useSlow(going: boolean) {
+	const [slow, setSlow] = useState(false);
+	useEffect(() => {
+		if (!going) return setSlow(false);
+		const timer = window.setTimeout(() => setSlow(true), SLOW);
+		return () => window.clearTimeout(timer);
+	}, [going]);
+	return slow;
 }
 
 /** Runs when a part is drawn again that was not: the panel has come back. */
@@ -920,6 +967,42 @@ function focusOnce(el: HTMLElement) {
 	el.addEventListener("blur", () => el.removeAttribute("tabindex"), {
 		once: true,
 	});
+}
+
+/** Two rows of why an answer did not count. The reason can be as long as the service has it: then it scrolls, by the keyboard too. */
+function Refusal({ children }: { children: string }) {
+	const box = useRef<HTMLDivElement>(null);
+	const [long, setLong] = useState(false);
+	const [end, setEnd] = useState(false);
+	useLayoutEffect(() => {
+		const el = box.current;
+		if (!el) return;
+		const look = () => setLong(el.scrollHeight > el.clientHeight + 1);
+		look();
+		const observer = new ResizeObserver(look);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, []);
+	return (
+		<div
+			ref={box}
+			{...(long && {
+				role: "group",
+				"aria-label": "Why your answer did not count",
+				tabIndex: 0,
+			})}
+			onScroll={({ currentTarget: el }) =>
+				setEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 1)
+			}
+			className={cn(
+				"h-full overflow-y-auto rounded-xs",
+				// With focus its ring shows that there is more, and would fade too.
+				long && !end && "not-focus-visible:mask-b-from-50%",
+			)}
+		>
+			{children}
+		</div>
+	);
 }
 
 /** The first of the forms that two rows are enough for. */

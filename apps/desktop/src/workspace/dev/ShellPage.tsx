@@ -7,6 +7,9 @@
 // `sessions=1` (the project has started one session; two when left out), `jobs` (how many run; default 2), `limits=none` (a session uses No limits), `notice=service` (the service has stopped),
 // `became` (what became of an answer or of a message, `BECAME` in agentStandIn: not-given and unrecorded with a session that waits, what may have been sent with agent=finished, the others with agent=failed),
 // `says=report` (it says at the end what it found, with headings, a list, a table and code; with agent=working it is writing that; `links`, two of which name another place than they lead to, or `steps`),
+// `service=steer|queue|none` (the agent panel is fed by a pretended service, as the window will be by the real one: its runtime
+// takes a message while a turn runs, queues it, or does not take it; `serviceStandIn.ts` says what the messages do, and
+// `window.shellDev.service` is that service; `agent` and what goes with it have no effect then),
 // `theme=light|dark`. The project's menu changes the
 // same things while the page runs. `window.shellDev` lets a test register and take away the views of a region.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -28,6 +31,7 @@ import {
 	type AgentStandInSession as Session,
 	useAgentStandIn,
 } from "./agentStandIn";
+import type { ServiceStandIn } from "./serviceStandIn";
 import {
 	CanvasStandIn,
 	RESOURCES,
@@ -36,6 +40,7 @@ import {
 	useCanvasTabs,
 	WindowButtons,
 } from "./standIns";
+import { useServiceStandIn } from "./useServiceStandIn";
 
 const ALL: ViewRegion[] = ["sidebar", "inspector", "dock", "agent"];
 
@@ -52,6 +57,8 @@ declare global {
 			end: (how: "failed" | "interrupted") => void;
 			/** The runtime takes back the request that is shown, and another one waits. */
 			withdraw: () => void;
+			/** The pretended service that feeds the panel, with `service=…`. */
+			service: ServiceStandIn;
 		};
 	}
 }
@@ -90,6 +97,7 @@ const OPTIONS: Record<string, readonly string[] | null> = {
 	became: BECAME,
 	says: ["report", "links", "steps"],
 	notice: ["service"],
+	service: ["steer", "queue", "none"],
 	theme: ["light", "dark"],
 };
 
@@ -151,6 +159,7 @@ export function ShellPage() {
 		useRef<Pick<Session, "askMore" | "askInstead" | "end" | "withdrawFirst">>(
 			null,
 		);
+	const serving = useRef<ServiceStandIn>(null);
 	useEffect(() => {
 		const undo = new Map<ViewRegion, () => void>();
 		const show = (region: ViewRegion) => {
@@ -169,6 +178,9 @@ export function ShellPage() {
 			askInstead: (as) => dev.current?.askInstead(as),
 			end: (how) => dev.current?.end(how),
 			withdraw: () => dev.current?.withdrawFirst(),
+			get service() {
+				return serving.current as ServiceStandIn;
+			},
 		};
 		return () => {
 			for (const region of [...undo.keys()]) hide(region);
@@ -192,6 +204,11 @@ export function ShellPage() {
 	});
 	const { noLimits } = session;
 	dev.current = session;
+	const takes = query.get("service") as Parameters<typeof useServiceStandIn>[0];
+	const followed = useServiceStandIn(takes, say);
+	serving.current = followed.service;
+	// What is no part of the panel stays as it is: how many sessions there are, and the trace of the canvas.
+	const shown = takes ? { ...session, ...followed.session } : session;
 	const projectMenu: MenuEntry[] = [
 		{ type: "heading", id: "h-project", label: "Stand-in projects" },
 		...["alpha", "beta"].map(
@@ -264,7 +281,7 @@ export function ShellPage() {
 	const buttons = query.get("buttons") !== "none";
 	return (
 		<TooltipProvider delayDuration={300}>
-			<StandInState value={{ agent, tabs, session }}>
+			<StandInState value={{ agent, tabs, session: shown }}>
 				<Shell
 					projectKey={project}
 					registry={registry}
@@ -291,7 +308,7 @@ export function ShellPage() {
 							<CanvasStandIn />
 						)
 					}
-					composerStrip={<AgentStrip session={session} />}
+					composerStrip={<AgentStrip session={shown} />}
 					agentStatus={agent === "idle" ? null : agent}
 					noLimits={
 						noLimits
