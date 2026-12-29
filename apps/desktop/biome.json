@@ -11,7 +11,10 @@
 			"formatter": { "enabled": false }
 		},
 		{
-			"includes": ["tests/fixtures/agent-events/*.json"],
+			"includes": [
+				"tests/fixtures/agent-events/*.json",
+				"tests/fixtures/structures/*.json"
+			],
 			"formatter": { "enabled": false }
 		},
 		{
