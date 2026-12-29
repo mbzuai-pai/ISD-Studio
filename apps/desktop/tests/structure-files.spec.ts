@@ -988,11 +988,14 @@ test("a second or a held press of the key that opened the list or led to bases s
 		await expect(selection(page)).toHaveText(text);
 	};
 	await expect(selection(page)).toHaveText(isStem);
+	// How long after the first a press still counts as the second is a matter of time, which a slow machine has more of.
+	await page.clock.install({ time: 0 });
+	await page.clock.pauseAt(1000);
 	const button = files(page);
 	await button.focus();
 	// Twice, and held down.
 	await page.keyboard.press("Enter");
-	await page.waitForTimeout(90);
+	await page.clock.runFor(90);
 	for (let i = 0; i < 4; i++) await page.keyboard.down("Enter");
 	await page.keyboard.up("Enter");
 	await expect(about(page)).toBeFocused();
@@ -1000,9 +1003,11 @@ test("a second or a held press of the key that opened the list or led to bases s
 	const isLed = "2 nt of HP-001 (7–8)";
 	const show = about(page).getByRole("button", { name: /^Not in chain A/ });
 	await show.press("Enter");
+	// The list gives the focus away a moment after it has closed.
+	await page.clock.runFor(10);
 	await expect(selection(page)).toHaveText(isLed);
 	await expect(drawing(page)).toBeFocused();
-	await page.waitForTimeout(90);
+	await page.clock.runFor(90);
 	await page.keyboard.press("Enter");
 	await isStill(isLed);
 	// Held for longer than anyone waits for the second press.
@@ -1010,7 +1015,7 @@ test("a second or a held press of the key that opened the list or led to bases s
 	await show.focus();
 	for (let i = 0; i < 12; i++) {
 		await page.keyboard.down("Enter");
-		await page.waitForTimeout(70);
+		await page.clock.runFor(70);
 	}
 	await page.keyboard.up("Enter");
 	await isStill(isLed);
@@ -1020,6 +1025,7 @@ test("a second or a held press of the key that opened the list or led to bases s
 	// With the pointer nothing has to be waited for.
 	await button.click();
 	await show.click();
+	await page.clock.runFor(10);
 	await expect(drawing(page)).toBeFocused();
 	await page.keyboard.press("Enter");
 	await expect(selection(page)).not.toHaveText(isLed);
