@@ -91,10 +91,11 @@ async fn once(
         let body = reply.json::<Value>().await;
         return Err(failure(Some(status), &body.unwrap_or(Value::Null)));
     }
-    let text = reply.text().await.map_err(lost)?; // cut off: there is no answer
-                                                  // What the window cannot parse, Tauri there sends for a second time by another way, and
-                                                  // keeps to that way. So it is looked over here, which keeps nothing of it; a 204's empty
-                                                  // text fails too.
+    // Cut off, there is no answer.
+    let text = reply.text().await.map_err(lost)?;
+    // What the window cannot parse, Tauri there sends for a second time by another way, and
+    // keeps to that way. So it is looked over here, which keeps nothing of it; a 204's empty
+    // text fails too.
     if serde_json::from_str::<&RawValue>(&text).is_err() {
         return Err(failure(None, &Value::Null));
     }
