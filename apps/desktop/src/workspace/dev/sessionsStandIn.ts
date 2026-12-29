@@ -17,6 +17,7 @@ type OfProject =
 	| "resumeSession"
 	| "openSession"
 	| "renameSession"
+	| "closeSession"
 	| "withdrawStart";
 type Fault = { route: OfProject; as: AgentFailure; done: boolean };
 
@@ -296,6 +297,8 @@ export class SessionsStandIn {
 				await this.of(asked[1]).load();
 				return this.#info(this.#row(asked[1]));
 			}),
+		closeSession: (...asked) =>
+			this.#answers("closeSession", asked, () => this.of(asked[0]).end()),
 		renameSession: (...asked) =>
 			this.#answers("renameSession", asked, () => {
 				const [, id, words] = asked;

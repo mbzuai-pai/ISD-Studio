@@ -87,7 +87,7 @@ const WAYS = {
 	"from the menu over the panel": {
 		goes: async (page: Page) => {
 			await head(page).click();
-			await page.getByRole("menuitem", { name: "Rename this session" }).click();
+			await page.getByRole("menuitem", { name: "Rename" }).click();
 		},
 		back: head,
 	},
@@ -109,7 +109,9 @@ const WAYS = {
 	"with F2 in the menu of its row": {
 		goes: async (page: Page) => {
 			await row(page, FOLD).click({ button: "right" });
-			await expect(page.getByRole("menuitem")).toBeVisible();
+			await expect(
+				page.getByRole("menuitem", { name: "Rename" }),
+			).toBeVisible();
 			await page.keyboard.press("F2");
 		},
 		back: (page: Page) => row(page, "Folding at 25 °C"),
@@ -1418,7 +1420,7 @@ test("one that has not begun has no name yet, and the menu says when", async ({
 	await open(page, { has: 1 });
 	await newSession(page);
 	await head(page).click();
-	const item = page.getByRole("menuitem", { name: /^Rename this session/ });
+	const item = page.getByRole("menuitem", { name: /^Rename( |$)/ });
 	await expect(item).toHaveAttribute("aria-disabled", "true");
 	await expect(item).toContainText("Once its first message is sent");
 	await page.keyboard.press("Escape");
@@ -1451,7 +1453,7 @@ test("one that is not in the list yet cannot be renamed, and nobody says that it
 	const list = await holds(page, "listSessions");
 	await say(page, "Compare the two");
 	await list.isAsked();
-	const item = page.getByRole("menuitem", { name: /^Rename this session/ });
+	const item = page.getByRole("menuitem", { name: /^Rename( |$)/ });
 	await head(page).click();
 	await expect(item).toContainText("Once the sessions have been read");
 	await page.keyboard.press("Escape");

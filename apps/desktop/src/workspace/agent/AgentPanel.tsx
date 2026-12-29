@@ -9,6 +9,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { growingButton } from "@/components/ui/button";
 import { toast } from "@/components/ui/sonner";
 import {
 	ActivityGroup,
@@ -44,6 +45,7 @@ import { useDelayedFlag } from "@/design-system/components/useDelayedFlag";
 import { markdown } from "@/design-system/markdown";
 import { asHtml, copyWords } from "@/design-system/markdownCopy";
 import { detectPlatform, matchesShortcut } from "@/design-system/shortcuts";
+import { cn } from "@/lib/utils";
 import { useShell } from "../context";
 import { boundByEditor, focusKindOf, reachesStudio } from "../keys";
 import { MODAL } from "../Shell";
@@ -57,6 +59,8 @@ import {
 	wordsOf,
 } from "./card";
 import type { AgentSession, Part, Turn, Words } from "./session";
+import type { Closed } from "./sessions";
+import { clock } from "./shown";
 import { summaryOf } from "./summary";
 import {
 	becauseOf,
@@ -397,7 +401,7 @@ const isStoppedBy = ({ state, stopping }: Turn) =>
 	state === "stopped" || stopping !== undefined;
 /** A question waits, or the person ended the turn at one: what they write next is the answer. */
 const toAnswer = ({ requests, at, last, onItsWay }: AgentSession) => {
-	if (onItsWay) return false;
+	if (onItsWay || last?.past) return false;
 	if (requests.length > 0)
 		return requests[at]?.about?.kind === "question" && !last?.stopping;
 	const record = last?.parts.filter(({ kind }) => kind === "record").at(-1);
@@ -570,7 +574,24 @@ const modelOf = ({ runtime }: Pick<AgentSession, "runtime">, id: string) =>
 	runtime.models.find((model) => model.id === id)?.label ?? id;
 
 /** The agent panel under its header. */
-export function AgentPanel({ session }: { session: AgentSession }) {
+const closedAs = ({ at, hadAllowed, not }: Closed) =>
+	not
+		? `${not.isUnsure ? "May not have been closed" : "Not closed"}. ${not.why}`
+		: `Closed${hadAllowed ? " · what you allowed has ended" : ""} · ${clock(new Date(at).toISOString())}`;
+
+export function AgentPanel({
+	session,
+	closing = false,
+	closed,
+	onClose,
+}: {
+	session: AgentSession;
+	/** It takes a while to close it. */
+	closing?: boolean;
+	/** What came of closing it here, as long as it has not gone on since. */
+	closed?: Closed;
+	onClose?: () => void;
+}) {
 	const { shown } = useShell();
 	const panel = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
@@ -586,6 +607,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 			0,
 		) +
 		(held ? 1 : 0) +
+		(closed ? 1 : 0) +
 		(onItsWay ? 1 : 0);
 	const records = last?.parts.filter((part) => part.kind === "record") ?? [];
 	const lastRecord =
@@ -1002,6 +1024,27 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 						</div>
 					))
 				)}
+				{/* It is there before it has something to say, so that a screen reader says what comes into it. */}
+				<div
+					role="status"
+					data-slot="session-closed"
+					className="mt-4 text-center text-sm text-quiet empty:sr-only"
+				>
+					{closed ? closedAs(closed) : closing && !session.busy && "Closing…"}
+					{closed?.not && (
+						<button
+							type="button"
+							onClick={() => {
+								onClose?.();
+								// The button goes away.
+								write();
+							}}
+							className={cn(growingButton({ size: "sm" }), "ml-2")}
+						>
+							Try again
+						</button>
+					)}
+				</div>
 				{onItsWay && (
 					<PersonMessage time="now" state="sending">
 						<Sent words={onItsWay} peekOf={session.peekOf} />

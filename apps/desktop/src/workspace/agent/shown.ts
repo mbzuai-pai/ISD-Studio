@@ -400,6 +400,7 @@ function turnOf(
 		action: now?.text,
 		now,
 		limits,
+		past: turn.past,
 		since: end ? undefined : began,
 		...(end && {
 			ended: `${byAnswer ? ENDED_BY_ANSWER : how && how !== "done" ? ENDED[how].turn : "Done"} · ${clock(end.at)}`,

@@ -531,3 +531,132 @@ test("of one that is still being read the list tells which limits it has", async
 		expect(opened.find(({ key }) => key === shown)?.start, id).toBe(start);
 	}
 });
+
+test("a closed one says whether anything was allowed: an approval that is in force, a folder, or what the list knows", async () => {
+	const { service, sessions } = made();
+	for (let i = 0; i < 5; i++) await service.has(`No. ${i}`, HOUR, ["Hello"]);
+	await sessions.load();
+	const closes = async (id: string, what?: Partial<AgentSession>) => {
+		if (what) {
+			sessions.show(id);
+			sessions.draws(id, drawn({ approvals: [], folder: "/p", ...what }));
+		}
+		expect(await sessions.close(id)).toBeUndefined();
+		return sessions.closedAs(id)?.hadAllowed;
+	};
+	const given: Record<string, string> = { id: "a1", command: "ls" };
+	const opens = {
+		state: "done",
+		parts: [
+			{
+				kind: "record",
+				became: "allowed",
+				of: {
+					about: { kind: "files", changes: [{ path: "/d/x" }], folder: "/d" },
+				},
+			},
+		],
+	} as unknown as Turn;
+	const approvals = (ended: boolean) =>
+		[{ ...given, ended }] as unknown as AgentSession["approvals"];
+	expect(await closes("session-1", { approvals: approvals(false) })).toBe(true);
+	expect(await closes("session-2", { approvals: approvals(true) })).toBe(false);
+	expect(await closes("session-3", { turns: [opens] })).toBe(true);
+	expect(await closes("session-4", { turns: [{ ...opens, past: true }] })).toBe(
+		false,
+	);
+	// One that this window has not read.
+	const list = service.routes.listSessions;
+	const listsAs = async (project: number) =>
+		(await list(project)).map((row) => ({
+			...row,
+			session_approvals: [given],
+		}));
+	Object.assign(service.routes, { listSessions: listsAs });
+	await sessions.load();
+	expect(await closes("session-5")).toBe(true);
+	expect(await closes("session-5", { opening: true })).toBe(true);
+	// It was put out of force before.
+	given.suspended_by = "read-only";
+	await sessions.load();
+	expect(await closes("session-5", { opening: true })).toBe(false);
+});
+
+test("one can be closed while its runtime holds it, and is busy while a turn runs or waits", async () => {
+	const { service, sessions } = made();
+	await service.has("No. 1", HOUR, ["Hello"]);
+	const list = service.routes.listSessions;
+	const as = async (state: ListedSession["state"]) => {
+		const listsAs = async (project: number) =>
+			(await list(project)).map((row) => ({ ...row, state }));
+		Object.assign(service.routes, { listSessions: listsAs });
+		await sessions.load();
+		const row = sessionRows(sessions).find(({ about }) => about === "No. 1");
+		return [row?.isOpen, row?.isBusy];
+	};
+	expect(await as("idle")).toEqual([true, false]);
+	for (const state of ["closed", "failed"])
+		expect(await as(state), state).toEqual([false, false]);
+	// This window follows it from here on.
+	for (const state of ["running", "starting", "awaiting-approval"])
+		expect(await as(state), state).toEqual([true, true]);
+});
+
+test("closing does not wait longer for a turn to stop than Stop itself takes", async () => {
+	const { service, sessions } = made();
+	await service.has("No. 1", HOUR, ["Hello"]);
+	await sessions.load();
+	sessions.show("session-1");
+	let stops = 0;
+	const works = drawn({
+		busy: true,
+		approvals: [],
+		stop: () => {
+			stops++;
+			sessions.draws("session-1", { ...works, stopping: true });
+		},
+	});
+	sessions.draws("session-1", works);
+	sessions.stopsWithin = 300;
+	const isClosed = sessions.close("session-1");
+	const asked = () =>
+		service.asked.filter(({ route }) => route === "closeSession").length;
+	await new Promise((goesOn) => setTimeout(goesOn, 100));
+	expect([stops, asked()]).toEqual([1, 0]);
+	expect(await isClosed).toBeUndefined();
+	expect(asked()).toBe(1);
+});
+
+test("a closed one is told as closed until something was said in it, and again where that did not arrive", async () => {
+	const { service, sessions } = made();
+	await service.has("No. 1", HOUR, ["Hello"]);
+	await sessions.load();
+	sessions.show("session-1");
+	const [{ live }] = sessions.get().opened.filter(({ live }) => live.id);
+	live.open();
+	const turn = (n: number) => ({ n, parts: [] }) as unknown as Turn;
+	const draws = (...turns: Turn[]) =>
+		sessions.draws("session-1", drawn({ approvals: [], folder: "/p", turns }));
+	const is = () => !!sessions.closedAs("session-1");
+	await until(() => live.get().link, "following");
+	draws(turn(1));
+	expect(await sessions.close("session-1")).toBeUndefined();
+	expect(is()).toBe(true);
+	await until(live.isClosed, true);
+	expect(is()).toBe(true);
+	// A message begins to open it again, and comes back.
+	draws(turn(1), turn(2));
+	expect(is()).toBe(false);
+	draws(turn(1));
+	expect(is()).toBe(true);
+	// Somebody goes on with it and ends it, and this window reads it only then.
+	const { routes } = service.of("session-1");
+	await service.routes.resumeSession(1, "session-1", { request_id: "again" });
+	await routes.sendMessage("session-1", { message_id: "m2", text: "And?" });
+	service.of("session-1").end();
+	live.open();
+	await until(() => live.get().session.turns.length, 2);
+	draws(turn(1), turn(2));
+	await until(is, false);
+	live.close();
+});

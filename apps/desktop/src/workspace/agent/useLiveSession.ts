@@ -309,6 +309,8 @@ export function useLiveSession({
 	const [withdrawn, setWithdrawn] = useState<Words | null>(null);
 	/** Messages that were on their way when the person stopped the turn. They are not tried again: they would begin another one. */
 	const letGoOf = useRef(new Set<string>());
+	/** Those that were on their way when they closed the session. */
+	const closedUnder = useRef(new Set<string>());
 	const [sent, setSent] = useState(0);
 	const [trouble, setTrouble] = useState<Trouble>();
 	/** What the next turn gets, as the person has chosen it or was shown it: what differs from it was changed elsewhere. */
@@ -444,7 +446,14 @@ export function useLiveSession({
 		model: runtime.models.find(({ id }) => id === model)?.label ?? model,
 	});
 	const failed =
-		(not: string, unknown: string, still: string, until?: Trouble["until"]) =>
+		(
+			not: string,
+			unknown: string,
+			still: string,
+			until?: Trouble["until"],
+			/** Nobody needs to know any more then that it was refused. */
+			past?: Trouble["until"],
+		) =>
 		(error: Failed) => {
 			// It can have been told while nobody knew it yet.
 			if (error.unsure && until?.(live.get().session)) return;
@@ -452,6 +461,7 @@ export function useLiveSession({
 			const text = wentWrong(error, not, unknown);
 			setTrouble({
 				text,
+				until: past,
 				...(error.unsure && {
 					until,
 					doubt: { since: live.get().view, still },
@@ -1159,6 +1169,10 @@ export function useLiveSession({
 						// It has been closed just now, or the service has started again, and this window did not know it yet. Where the runtime can
 						// have it, by a try before or though the person was told that it counts once, that is said first.
 						if (!isShut(error)) throw error;
+						if (closedUnder.current.delete(messageId)) {
+							wasThere = false;
+							throw { detail: "you closed the session before it had gone." };
+						}
 						if (!doubt && !promised) return goFirst(opensAgain);
 						if (isUnknown(error)) doubt = "service";
 						throw error;
@@ -1287,6 +1301,8 @@ export function useLiveSession({
 	/** What was said of a message whose answer may have ended the turn: once it has, this is not so any more. */
 	const maybeEnds = useRef<{
 		turn: string;
+		/** Left out once the person has ended the turn without it. */
+		question?: string;
 		said: SaidOfWords;
 		ended: SaidOfWords;
 	}>(undefined);
@@ -1306,6 +1322,7 @@ export function useLiveSession({
 		if (unsure && after)
 			maybeEnds.current = {
 				turn: after,
+				question: request,
 				said,
 				ended: again
 					? doubts()
@@ -1316,9 +1333,10 @@ export function useLiveSession({
 		say(said.line);
 	};
 	const endsAfterAll = (now: Followed) => {
-		const { turn, said, ended } = maybeEnds.current ?? {};
-		if (!said || !ended) return;
+		const { turn, question, said, ended } = maybeEnds.current ?? {};
+		if (!turn || !said || !ended) return;
 		if (!now.turns.some(({ id, end }) => id === turn && end)) return;
+		if (question) answered.current = { turn, question };
 		maybeEnds.current = undefined;
 		if (writing.parts.some((part) => part.said === said)) setUnsaid(ended);
 		for (const one of gaveBack.current.values())
@@ -1475,6 +1493,9 @@ export function useLiveSession({
 		if (why) reasons.current.set(request.id, why);
 		const message = what === "deny" ? why?.trim() || undefined : undefined;
 		if (what === "stop" && out.current) letGoOf.current.add(out.current.id);
+		// "Stop the turn", without a message that goes with it.
+		if (what === "stop" && out.current?.answers !== request.id)
+			delete maybeEnds.current?.question;
 		if (what === "stop" && lastTurn)
 			setStopAt({ turn: lastTurn.id, at: Date.now(), by: request.id });
 		const option = OPTIONS[what];
@@ -1582,8 +1603,12 @@ export function useLiveSession({
 					"the turn is stopped",
 					"The turn still runs. Studio does not know whether your Stop arrived.",
 					hasEnded,
+					hasEnded,
 				)(error);
 			});
+	};
+	const letsGo = () => {
+		if (out.current) closedUnder.current.add(out.current.id);
 	};
 	const revoke = (approval: string) => {
 		const one = approved.find((one) => one.id === approval);
@@ -1977,6 +2002,7 @@ export function useLiveSession({
 		untold: isLost || (link === "opening" && failure !== undefined),
 		shutsDownAfter: 10,
 		stop,
+		letsGo,
 		retry: (words) => {
 			if (goOut(words)) return setSent((n) => n + 1);
 			const first = out.current;

@@ -946,6 +946,10 @@ test("what the person let every command of a turn do is known from what they ans
 		"Write anywhere in /data",
 	]);
 	expect(openedIn([turn(record(opens, "denied"))], BY)).toEqual([]);
+	// It was open until the session was closed.
+	const before = { ...turn(record(opens)), past: true };
+	expect(openedIn([before], BY)).toEqual([]);
+	expect(openedIn([before, turn(record(opens))], BY)).toHaveLength(1);
 	const opened = exceptionsOf([], [], ["Write anywhere in /data"]);
 	expect(opened).toMatchObject({ folders: 1, others: 0 });
 	// Nobody can take it back from the runtime, so that it is told under Read only too, where no approval counts.

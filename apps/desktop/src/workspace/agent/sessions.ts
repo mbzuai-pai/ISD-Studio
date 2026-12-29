@@ -6,7 +6,14 @@ import type { AgentFailure } from "@/agent-bridge/client";
 import type { ListedSession, ProviderOffer } from "@/agent-bridge/types";
 import { agentName } from "@/design-system/components/actors";
 import type { NotKept } from "../NameField";
-import { type AgentRoutes, isUnknown, LiveSession } from "./live";
+import { openedIn } from "./card";
+import {
+	type AgentRoutes,
+	isShut,
+	isUnknown,
+	LiveSession,
+	TOLD_WITHIN,
+} from "./live";
 import { type Offer, offersOf, sentenceOf } from "./offers";
 import type { AgentSession, Choice, Turn } from "./session";
 import { START, tighterOf } from "./words";
@@ -21,6 +28,7 @@ export type SessionsRoutes = AgentRoutes &
 		| "resumeSession"
 		| "openSession"
 		| "renameSession"
+		| "closeSession"
 	> & { listProviders: (fresh?: boolean) => Promise<ProviderOffer[]> };
 
 /** One that this window follows, or that is to begin with its first message. `key` stays when it gets its ID. */
@@ -74,11 +82,28 @@ export type SessionsNow = {
 	naming?: number;
 	/** Names that were not kept, of which the person has gone on. */
 	unsaved: readonly Unsaved[];
+	/** What came of closing them here, by ID. They can have gone on since (`closedAs`). */
+	closed: Readonly<Record<string, Closed>>;
+	/** The IDs of those that are being closed. */
+	closing: Readonly<Record<string, "now" | "for long">>;
 	offers: Offers;
 };
+/** What came of closing a session: it is closed, or why it is `not`. `turns`: so many it had then, once this window has read it. */
+export type Closed = {
+	at: number;
+	hadAllowed: boolean;
+	turns?: number;
+	not?: NotKept;
+};
+/** Nothing is said of closing that is over within this time. */
+const CLOSES_WITHIN = 500;
 
 const reasonOf = (failure: AgentFailure) =>
 	sentenceOf(failure.detail || "The service did not say why");
+
+/** Its runtime holds it. */
+export const isHeld = ({ state }: ListedSession) =>
+	!["closed", "failed"].includes(state);
 
 /** A name as the service keeps it: in one line, without the signs that show nothing. */
 const kept = (name: string) =>
@@ -138,6 +163,8 @@ export class Sessions {
 			shown: first.key,
 			offers: { looking: false },
 			unsaved: [],
+			closed: {},
+			closing: {},
 		};
 	}
 
@@ -359,6 +386,139 @@ export class Sessions {
 			if (!isOver()) this.#saving.delete(id);
 		}
 	};
+	/**
+	 * Ends its runtime, and with that what was allowed until then. What it works on is stopped first, as Stop does it: closed under it,
+	 * nobody would hear what became of its commands. Comes back with the reason where it goes on.
+	 */
+	close = async (id: string): Promise<NotKept | undefined> => {
+		const { [id]: before, ...closed } = this.#now.closed;
+		if (this.#now.closing[id]) return;
+		const key = this.#now.opened.find(({ live }) => live.id === id)?.key ?? "";
+		/** What this window has read of it. */
+		const read = () => {
+			const drawn = this.#drawn.get(key);
+			return drawn?.opening ? undefined : drawn;
+		};
+		const is = (closing: "now" | "for long") =>
+			this.#set({ closing: { ...this.#now.closing, [id]: closing } });
+		this.#set({ closed });
+		this.#ends.delete(id);
+		is("now");
+		const late = setTimeout(() => is("for long"), CLOSES_WITHIN);
+		try {
+			await this.#stops(key);
+			const given = read();
+			const hadAllowed = given
+				? given.approvals.some(({ ended }) => !ended) ||
+					openedIn(given.turns, given).length > 0
+				: !!this.#now.listed?.some(
+						(one) =>
+							one.session_id === id &&
+							one.session_approvals?.some((one) => !one.suspended_by),
+					);
+			this.#drawn.get(key)?.letsGo?.();
+			const not = await this.#closes(id);
+			const was: Closed = { at: Date.now(), hadAllowed, not };
+			this.#set({ closed: { ...this.#now.closed, [id]: was } });
+			const one = this.#now.opened.find(({ live }) => live.id === id);
+			if (one) this.#hears(one.live);
+			if (!not) void this.load();
+			return not;
+		} finally {
+			clearTimeout(late);
+			const { [id]: over, ...closing } = this.#now.closing;
+			this.#set({ closing });
+		}
+	};
+	/** What came of closing it here, as long as it has not gone on since. */
+	closedAs = (id = ""): Closed | undefined => {
+		const was = this.#now.closed[id];
+		const one = this.#now.opened.find(({ live }) => live.id === id);
+		if (!was || !one) return was;
+		const { isGone, session } = one.live.get();
+		const end = this.#ends.get(id);
+		if (isGone || end === "goes on") return;
+		const turns = session.turns.length;
+		if (was.not)
+			return end === undefined && turns <= (was.turns ?? turns)
+				? was
+				: undefined;
+		// The end and what came after it were heard together.
+		if (end === undefined && turns > (was.turns ?? turns)) return;
+		// A message opens it again, which the panel shows as a turn already.
+		const shown = this.#drawn.get(one.key)?.turns.length ?? 0;
+		return end !== undefined && shown > turns ? undefined : was;
+	};
+	/** Those whose end the window has heard of since they were to be closed here: with so many turns, or that they go on since. */
+	readonly #ends = new Map<string, number | "goes on">();
+	#hears = (live: LiveSession) => {
+		const { id } = live;
+		const { link, session } = live.get();
+		// What it reads of the past is no news.
+		if (!id || link === "opening") return;
+		const turns = session.turns.length;
+		const { [id]: was } = this.#now.closed;
+		const end = this.#ends.get(id);
+		if (end === undefined) {
+			if (live.isClosed()) this.#ends.set(id, turns);
+		} else if (end !== "goes on" && (!live.isClosed() || turns > end))
+			this.#ends.set(id, "goes on");
+		if (!was || was.turns !== undefined) return;
+		// Somebody else went on with it before this window read it.
+		if (Date.parse(session.turns.at(-1)?.at ?? "") > was.at)
+			this.#ends.set(id, "goes on");
+		this.#set({ closed: { ...this.#now.closed, [id]: { ...was, turns } } });
+	};
+	/** Stop shuts an agent down that does not stop by itself, and closing does not wait longer than that takes. */
+	stopsWithin = 15_000;
+	#stops(key: string) {
+		const now = () => this.#drawn.get(key);
+		if (!now()?.busy) return;
+		now()?.stop();
+		return new Promise<void>((goes) => {
+			let isStopping = false;
+			let failed: ReturnType<typeof setTimeout> | undefined;
+			const looks = () => {
+				const { busy, stopping } = now() ?? {};
+				if (!busy) return done();
+				if (stopping) {
+					isStopping = true;
+					clearTimeout(failed);
+					failed = undefined;
+				}
+				// Where it could not be stopped it is closed all the same. A turn that only began then is stopped a moment later.
+				else if (isStopping) failed ??= setTimeout(() => done(), 1000);
+			};
+			const forgets = this.subscribe(looks);
+			const limit = setTimeout(() => done(), this.stopsWithin);
+			const done = () => {
+				clearTimeout(limit);
+				clearTimeout(failed);
+				forgets();
+				goes();
+			};
+		});
+	}
+	#closes = async (id: string): Promise<NotKept | undefined> => {
+		try {
+			await this.routes.closeSession(id);
+		} catch (failure) {
+			const error = failure as AgentFailure;
+			// It is over already: the service has started again, or somebody else has closed it.
+			if (!isShut(error)) {
+				// It may have been done, and only the answer did not arrive.
+				const listed = await this.load();
+				const row = listed?.find(({ session_id }) => session_id === id);
+				if (!row || isHeld(row)) {
+					const one = this.#now.opened.find(({ live }) => live.id === id);
+					// The window hears of the end a moment after the answer would have come.
+					const within = row ? 0 : TOLD_WITHIN;
+					if (await one?.live.until(one.live.isClosed, within)) return;
+					return { why: reasonOf(error), isUnsure: !listed };
+				}
+			}
+		}
+	};
 	/** The name that it gets now, if it is being given one: whoever gives it another begins with that. */
 	getsNamed = (id: string) => this.#saving.get(id);
 	/** The person has gone on, and this name was not kept. */
@@ -431,7 +591,11 @@ export class Sessions {
 			if (one?.live.get().link !== "opening") this.#works.add(key);
 		} else if (this.#works.delete(key) && key !== this.#now.shown) {
 			const what = last && UNSEEN[last.state];
-			if (what) this.#unseen.set(key, what);
+			// That it broke off is no news to whoever closes it.
+			const id = one?.live.id ?? "";
+			const { closing, closed } = this.#now;
+			const isClosing = closing[id] || (closed[id] && !closed[id].not);
+			if (what && !isClosing) this.#unseen.set(key, what);
 		}
 	}
 	/** The keys of those with a request that waits for the person, in the order in which they began to wait. */
@@ -440,14 +604,12 @@ export class Sessions {
 	waitsElsewhere = (): string | undefined =>
 		this.#waits.has(this.#now.shown) ? undefined : [...this.#waits][0];
 
-	#blank = (): Opened => ({
-		key: crypto.randomUUID(),
-		live: new LiveSession(this.routes, undefined, this.#reads),
-	});
-	#open = (id: string): Opened => ({
-		key: id,
-		live: new LiveSession(this.routes, id, this.#reads),
-	});
+	#blank = (): Opened => this.#open();
+	#open = (id?: string): Opened => {
+		const live = new LiveSession(this.routes, id, this.#reads);
+		live.subscribe(() => this.#hears(live));
+		return { key: id ?? crypto.randomUUID(), live };
+	};
 	/** Has the service read a session from its record, once it has started again since. */
 	#reads = (id: string) =>
 		this.routes.openSession(this.#project, id).catch(this.#looksForIt);
@@ -463,9 +625,7 @@ export class Sessions {
 	#followOpen() {
 		const { listed = [], opened } = this.#now;
 		const isOpen = new Set(
-			listed
-				.filter(({ state }) => !["closed", "failed"].includes(state))
-				.map(({ session_id }) => session_id),
+			listed.filter(isHeld).map(({ session_id }) => session_id),
 		);
 		for (const { live } of opened)
 			if (live.get().link === "over" && isOpen.has(live.id ?? "")) live.open();

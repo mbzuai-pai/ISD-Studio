@@ -146,10 +146,14 @@ export type SidebarItem = {
 	/** More of it, for the tip of a name that is cut: "Agent 2 · Is this stem conserved?" */
 	whole?: string;
 	icon: LucideIcon;
+	/** Its sign steps back: a session that is closed. */
+	isDim?: boolean;
 	/** One quiet value at the row's end: "412 records", "72 nt", "1 d". It gives way to the name. */
 	value?: string;
 	/** The value says what became of it, so the name gives way to it: "removed". */
 	stays?: boolean;
+	/** The value is a state, as "failed" is: it does not give way to the menu's button either. */
+	isState?: boolean;
 	/** What a short value stands for, for the row's description: "Last used on 24 December 2026". */
 	description?: string;
 	/**
@@ -165,7 +169,7 @@ export type SidebarItem = {
 	level?: number;
 	/** The row's menu: from its "···" button and from a right click. */
 	menu?: readonly MenuEntry[];
-	/** The person can give it another name: "Rename" is the last of its menu, and F2 does the same. */
+	/** The person can give it another name: "Rename" is the first of its menu, and F2 does the same. */
 	naming?: Naming;
 	onSelect: () => void;
 };
@@ -275,7 +279,6 @@ function SidebarRow({
 		setNaming(true);
 	};
 	const menu: readonly MenuEntry[] = [
-		...(item.menu ?? []),
 		...(naming
 			? [
 					{
@@ -289,6 +292,7 @@ function SidebarRow({
 					},
 				]
 			: []),
+		...(item.menu ?? []),
 	];
 	const describedBy = useId();
 	const { value } = item;
@@ -327,6 +331,7 @@ function SidebarRow({
 					className={cn(
 						"size-4 shrink-0",
 						current ? "text-chalk" : "text-word-2",
+						item.isDim && "opacity-60",
 					)}
 				/>
 				{/* One line: a value that does not fit beside the name goes to a second one, which is not seen. */}
@@ -345,6 +350,7 @@ function SidebarRow({
 							className={cn(
 								"shrink-0 text-sm font-normal text-quiet",
 								menu.length > 0 &&
+									!item.isState &&
 									"group-focus-within/row:opacity-0 group-hover/row:opacity-0 group-has-[[aria-label^=Actions][aria-expanded=true]]/row:opacity-0 pointer-coarse:opacity-0",
 							)}
 						>
