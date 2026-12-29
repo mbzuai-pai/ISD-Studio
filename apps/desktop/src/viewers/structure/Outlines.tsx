@@ -86,6 +86,26 @@ export const Selected = memo(function Selected({
 	);
 });
 
+/** A thin ring round the base that the pointer is on in another view. */
+export const Pointed = ({ at, radius }: { at: Point; radius: number }) => (
+	<g data-slot="pointed" className="pointer-events-none fill-none">
+		<circle
+			cx={at.x}
+			cy={at.y}
+			r={radius}
+			stroke="var(--ground)"
+			strokeWidth="4"
+		/>
+		<circle
+			cx={at.x}
+			cy={at.y}
+			r={radius}
+			stroke="var(--chalk)"
+			strokeWidth="1.5"
+		/>
+	</g>
+);
+
 /** Four short arcs round a base, or two corners at either end of a run: a closed line is always a selection. */
 export const Cursor = memo(function Cursor({
 	at,

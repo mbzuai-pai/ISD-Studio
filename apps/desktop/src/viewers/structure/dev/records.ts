@@ -99,6 +99,12 @@ export const RECORDS = {
 		"(((..((((.[[[[...))))..(((((.....]]]]...)))))...)))",
 	),
 	hairpin: record("HP-1", "GGCGCAAGCC", "(((....)))"),
+	// Three turns of a helix: upright it needs more room than a wide pane has, and seen on end it hides most of itself.
+	rod: record(
+		"HP-2",
+		"GGCAUCGUACGGAUCCGUAAGCUUGCAUCGGAGAAAUCCGAUGCAAGCUUACGGAUCCGUACGAUGCC",
+		"((((((((((((((((((((((((((((((((....))))))))))))))))))))))))))))))))",
+	),
 	unpaired: record("Linker", "AUAUAUAACAUAUAAC", "................"),
 	one: record("One", "A", "."),
 	empty: record("Nothing", "", ""),

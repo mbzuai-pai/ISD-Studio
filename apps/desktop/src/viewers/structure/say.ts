@@ -23,6 +23,25 @@ export type Structured = {
 	name: string;
 	sequence: string;
 	elements: StructureElements;
+	/** Where it has a 3D model. */
+	file?: FileNames;
+	/** Said in place of all that the model has for a base: which of its residues the person is on. */
+	place?: string;
+};
+/** What the file of a model calls the bases of a record. */
+export type FileNames = {
+	/** "116 in the file · not in chain A"; nothing where it has every base by its own number. */
+	textOf: (position: number) => string;
+	/** For a table: what each copy has for a base, and how far that is from its partner. */
+	columns: readonly { head: string; cellOf: (position: number) => string }[];
+	/** For "A:116", a residue by its chain and number; none for a text that is not written so. */
+	targetOf: (text: string) => Target | { why: string } | undefined;
+	/** For "B110", a chain and a number without a colon: only where the record has nothing of this name. */
+	meantBy: (text: string) => Target | undefined;
+	/** How to write a number that the file has and the record does not. */
+	hintFor: (text: string) => string | undefined;
+	/** "A:101 is number 101 of the file", where its numbers are others. */
+	example?: string;
 };
 
 export const rangeText = ([from, to]: Range) =>
@@ -81,7 +100,7 @@ export function valueText(value: number): string {
 
 /** "A37 · paired with U57 · Stem 3 · SHAPE 0.42" */
 export function baseText(
-	{ sequence, elements }: Structured,
+	{ sequence, elements, file, place }: Structured,
 	position: number,
 	tracks: readonly Track[] = [],
 ): string {
@@ -103,6 +122,7 @@ export function baseText(
 			const value = valueAt(track, position);
 			return `${track.name} ${value === undefined ? "not measured" : valueText(value)}`;
 		}),
+		place ?? file?.textOf(position),
 	]
 		.filter(Boolean)
 		.join(" · ");
@@ -125,7 +145,12 @@ export function cursorText(
 	const [from, to] = cursor;
 	if (from === to) return baseText(of, from, tracks);
 	const part = partOf(of.elements, [cursor]);
-	return [`${of.name}:${rangeText(cursor)}`, `${to - from + 1} nt`, part?.name]
+	return [
+		`${of.name}:${rangeText(cursor)}`,
+		`${to - from + 1} nt`,
+		part?.name,
+		of.place,
+	]
 		.filter(Boolean)
 		.join(" · ");
 }
@@ -162,10 +187,11 @@ export function meanText(
 
 /** The selected bases as a table for a spreadsheet: a line for each, its fields apart by tabs. */
 export function tableOf(
-	{ sequence, elements }: Structured,
+	{ sequence, elements, file }: Structured,
 	ranges: readonly Range[],
 	tracks: readonly Track[],
 ): string {
+	const columns = file?.columns ?? [];
 	// A name is one field on one line.
 	const field = (text: string) => text.replace(/\s+/g, " ");
 	return [
@@ -175,6 +201,7 @@ export function tableOf(
 			"Paired with",
 			"Part",
 			...tracks.map(({ name }) => name),
+			...columns.map(({ head }) => head),
 		],
 		...positionsIn(ranges).map((at) => [
 			`${at}`,
@@ -186,6 +213,7 @@ export function tableOf(
 				const value = valueAt(track, at);
 				return value === undefined ? "" : `${Number(value.toPrecision(12))}`;
 			}),
+			...columns.map(({ cellOf }) => cellOf(at)),
 		]),
 	]
 		.map((fields) => fields.map(field).join("\t"))
@@ -198,6 +226,9 @@ export function shortText({ elements }: Structured, ranges: readonly Range[]) {
 	if (part) return part.name;
 	return ranges.length < 3 ? rangesText(ranges) : `${countOf(ranges)} nt`;
 }
+
+/** Behind what is told of a base that is all that is selected. */
+export const ALONE = " · selected";
 
 /** What a screen reader says when something has changed: where the cursor is, or what is selected and what of it is new. */
 export function changeText(
@@ -226,7 +257,7 @@ export function changeText(
 	const summary = selectionText(of, now.ranges);
 	if (at !== end || partOf(of.elements, now.ranges)) return summary;
 	const isIn = has(now.ranges, at);
-	const isOne = Math.abs(countOf(now.ranges) - countOf(was.ranges)) === 1;
+	const isOne = countOf(now.ranges) - countOf(was.ranges) === (isIn ? 1 : -1);
 	const what =
 		was.ranges.length > 0 && isOne && isIn !== has(was.ranges, at)
 			? isIn
@@ -234,7 +265,22 @@ export function changeText(
 				: " taken out"
 			: "";
 	if (!what && was.cursor[0] === at) return summary;
+	// Alone it is told as a base is where the cursor comes to it; and so is one that the person has gone on to at once.
+	if (!what && (!isIn || countOf(now.ranges) === 1))
+		return `${cursorText(of, now.cursor, tracks)}${isIn ? ALONE : `. ${summary}`}`;
 	return `${of.sequence[at - 1]}${at}${what}. ${summary}`;
+}
+
+/** What a step back or on leads to: the cursor goes with it, and is on a base that has nothing to do with what has changed. */
+export function stepText(of: Structured, was: Picked, now: Picked): string {
+	const [at] = now.cursor;
+	const isThere = at === was.cursor[0];
+	return [
+		now.ranges.length > 0 ? selectionText(of, now.ranges) : "Selection cleared",
+		!isThere && `The cursor is on ${of.sequence[at - 1]}${at}`,
+	]
+		.filter(Boolean)
+		.join(". ");
 }
 
 /** "21 base pairs in 3 stems and 1 pseudoknot" */
@@ -294,7 +340,19 @@ const choiceOf = (names: readonly string[]) =>
 	names.length > 4
 		? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`
 		: `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
-export type Target = { cursor: Range; ranges?: readonly Range[] };
+export type Target = {
+	cursor: Range;
+	ranges: readonly Range[];
+	/** In this chain of the model, where a residue was asked for by its own number. */
+	chain?: string;
+};
+/** What a view is asked to bring into sight. */
+export type Sought = {
+	ranges: readonly Range[];
+	chain?: string;
+	/** Asked for again: what is in sight already comes closer. */
+	isAgain?: boolean;
+};
 const tokensOf = (text: string) =>
 	text.toLowerCase().match(/\p{L}+|\d+/gu) ?? [];
 /**
@@ -331,15 +389,33 @@ export function targetOf(
 	const ranges: Range[] = [];
 	for (const [i, target] of targets.entries()) {
 		if ("why" in target) return { why: `${items[i].trim()}: ${target.why}` };
-		ranges.push(...(target.ranges ?? [target.cursor]));
+		ranges.push(...target.ranges);
 	}
-	const [first] = targets as Target[];
-	return { cursor: first.cursor, ranges: joined(ranges) };
+	const all = targets as Target[];
+	const chains = [...new Set(all.flatMap(({ chain }) => chain ?? []))];
+	// What is selected is selected in every copy: a list of two chains would not mean what it says.
+	if (chains.length > 1)
+		return {
+			why: `These are in chains ${chains.slice(0, -1).join(", ")} and ${chains.at(-1)}: go to one chain at a time`,
+		};
+	return {
+		cursor: all[0].cursor,
+		ranges: joined(ranges),
+		...(chains.length > 0 && { chain: chains[0] }),
+	};
 }
-function oneTarget(
-	text: string,
-	{ sequence, elements }: Structured,
-): Target | { why: string } {
+function oneTarget(text: string, of: Structured): Target | { why: string } {
+	const { sequence, elements, file } = of;
+	const inFile = file?.targetOf(text);
+	if (inFile) return inFile;
+	// "Stem 3 in chain B" is looked at there.
+	const [, what, id] = /^(.+?)\s+in\s+(chain\s+\S+)\s*$/i.exec(text) ?? [];
+	const there = id && file?.targetOf(id);
+	if (there) {
+		if ("why" in there) return there;
+		const target = oneTarget(what, of);
+		return "why" in target ? target : { ...target, chain: there.chain };
+	}
 	const last = sequence.length;
 	const [, end, isPart] = /^\s*([35])\s*['′’]\s*(end)?\s*$/i.exec(text) ?? [];
 	// The unpaired bases there have this name, where there are some.
@@ -348,10 +424,12 @@ function oneTarget(
 	if (named) return { cursor: named.ranges[0], ranges: named.ranges };
 	if (end) {
 		const at = end === "5" ? 1 : last;
-		return { cursor: [at, at] };
+		return { cursor: [at, at], ranges: [[at, at]] };
 	}
 	const numbers =
-		/^\s*([a-z])?(\d+)\s*(?:(?:[-–—]|\.\.)\s*([a-z])?(\d+)\s*)?$/i.exec(text);
+		/^\s*([a-z])?(\d+)\s*(?:(?:[-–—]|\.\.|to\b)\s*([a-z])?(\d+)\s*)?$/i.exec(
+			text,
+		);
 	/** As the readout writes this base. */
 	const isBase = (letter: string | undefined, at: number) =>
 		letter?.toUpperCase() === sequence[at - 1]?.toUpperCase();
@@ -367,7 +445,16 @@ function oneTarget(
 			.map(([letter, number]) => ({ letter, at: Number(number) }));
 		const [a, b = a] = ends.map(({ at }) => at);
 		if (Math.min(a, b) < 1 || Math.max(a, b) > last)
-			return { why: `Positions run from 1 to ${last}` };
+			return (
+				file?.meantBy(text) ?? {
+					why: [
+						`Positions run from 1 to ${last}`,
+						file?.hintFor(`${a < 1 || a > last ? a : b}`),
+					]
+						.filter(Boolean)
+						.join(". "),
+				}
+			);
 		// "C30", as the readout writes a base: another letter there is another base than the person has in mind.
 		for (const { letter, at } of ends)
 			if (letter && !isBase(letter, at))
@@ -375,9 +462,7 @@ function oneTarget(
 					why: `Position ${at} is ${sequence[at - 1]}, not ${letter.toUpperCase()}`,
 				};
 		const range: Range = [Math.min(a, b), Math.max(a, b)];
-		return ends.length === 1
-			? { cursor: range }
-			: { cursor: range, ranges: [range] };
+		return { cursor: range, ranges: [range] };
 	}
 	const wanted = tokensOf(text);
 	const parts = elements.list.filter((part) => part.ranges.length > 0);
@@ -392,10 +477,14 @@ function oneTarget(
 		const [[first]] = found[0].ranges;
 		return { cursor: [first, first], ranges: found[0].ranges };
 	}
+	const meant = found.length === 0 && file?.meantBy(text);
+	if (meant) return meant;
 	return {
 		why:
 			found.length > 1
 				? `Which one? ${choiceOf(found.map((part) => part.name))}`
-				: `Nothing here is called so. It takes a position, a range such as 10–20, or a name such as ${parts[0]?.name ?? "Stem 1"}`,
+				: // Whoever is told what is wrong has no need of a list of what there is.
+					(file?.hintFor(text) ??
+					`Nothing here has that name. It takes a position, a range such as 10–20, or a name such as ${parts[0]?.name ?? "Stem 1"}`),
 	};
 }

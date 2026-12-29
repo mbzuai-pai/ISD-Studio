@@ -53,6 +53,8 @@ export type MenuEntry =
 			type: "check";
 			checked: boolean;
 			onCheckedChange?: (checked: boolean) => void;
+			/** The menu stays open, where a person may want to change several of them. */
+			staysOpen?: boolean;
 	  })
 	/** One choice among several: a run of radio entries is one group, and exactly the one with `checked` is on. */
 	| (EntryBase & {
@@ -205,7 +207,11 @@ function Entry({ entry, P }: { entry: MenuEntry; P: Primitive }) {
 				{...common}
 				checked={entry.checked}
 				onCheckedChange={unavailable ? undefined : entry.onCheckedChange}
-				onSelect={unavailable ? (event) => event.preventDefault() : undefined}
+				onSelect={
+					unavailable || entry.staysOpen
+						? (event) => event.preventDefault()
+						: undefined
+				}
 			>
 				{body}
 			</P.CheckboxItem>

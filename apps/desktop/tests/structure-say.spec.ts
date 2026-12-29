@@ -260,13 +260,17 @@ test("a key that leaves the selection as it was says where the cursor is", () =>
 
 test("an end is a place, and by its whole name the unpaired bases that stand there", () => {
 	const tRNA = of("tRNA-Phe");
-	expect(targetOf("3'", tRNA)).toEqual({ cursor: [76, 76] });
+	expect(targetOf("3'", tRNA)).toEqual({
+		cursor: [76, 76],
+		ranges: [[76, 76]],
+	});
 	expect(targetOf("3′ end", tRNA)).toEqual({
 		cursor: [73, 76],
 		ranges: [[73, 76]],
 	});
 	expect(targetOf("3'end", tRNA)).toEqual(targetOf("3′ end", tRNA));
 	// Here the first base is paired, so that no unpaired end has the name.
-	expect(targetOf("5' end", tRNA)).toEqual({ cursor: [1, 1] });
-	expect(targetOf("5′", of("pseudoknot"))).toEqual({ cursor: [1, 1] });
+	const first = { cursor: [1, 1], ranges: [[1, 1]] };
+	expect(targetOf("5' end", tRNA)).toEqual(first);
+	expect(targetOf("5′", of("pseudoknot"))).toEqual(first);
 });

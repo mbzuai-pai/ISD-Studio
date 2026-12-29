@@ -253,19 +253,27 @@ test.describe("an Enter that is pressed twice, or held,", () => {
 	}) => {
 		await open(page);
 		await field(page).fill(DRAFT);
-		for (const key of [" ", "Enter"]) {
+		for (const [key, arrow, chosen] of [
+			[" ", "ArrowUp", "Read only"],
+			["Enter", "ArrowDown", "Ask first"],
+		]) {
 			await limits(page).press("Enter");
 			// A key that comes before the menu has focus goes nowhere, and the entry that is ticked has it a moment after the first one.
 			await expect(
 				page.locator("[role=menuitemradio][aria-checked=true]"),
 			).toBeFocused();
-			await page.keyboard.press("ArrowUp");
+			await page.keyboard.press(arrow);
+			// The menu moves its focus a moment after the arrow: a key at once would choose the entry before.
+			await expect(
+				page.getByRole("menuitemradio", { name: new RegExp(`^${chosen}`) }),
+			).toBeFocused();
 			await page.keyboard.press(key);
 			await expect(field(page)).toBeFocused();
 			await page.keyboard.press("Enter");
 			await page.waitForTimeout(200);
 			expect(await sent(page)).toBe(0);
 			await expect(field(page)).toHaveText(DRAFT);
+			await expect(limits(page)).toContainText(chosen);
 		}
 	});
 	const sent = async (page: Page) =>

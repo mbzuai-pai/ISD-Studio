@@ -267,6 +267,7 @@ test.describe("what is drawn where", () => {
 
 	test("in a pane that shows a part, no word is cut, and a stem whose top is out of it is named at its own arcs", () => {
 		const cut: string[] = [];
+		const over: string[] = [];
 		const wrong: string[] = [];
 		const [size, small] = [
 			{ width: 1200, height: 560 },
@@ -303,6 +304,15 @@ test.describe("what is drawn where", () => {
 								y > pane.height - height / 2
 							)
 								cut.push(`${key} ${text}`);
+							for (const other of words) {
+								if (other.key === word) break;
+								const its = sizeOf(other.key, other.text);
+								if (
+									Math.abs(other.at.x - at.x) < (its.width + width) / 2 - 1 &&
+									Math.abs(other.at.y - at.y) < (its.height + height) / 2 - 1
+								)
+									over.push(`${key} ${text} ${other.text}`);
+							}
 						}
 						const old = new Set(placed);
 						for (const word of words.filter((one) => !old.has(one))) {
@@ -336,6 +346,7 @@ test.describe("what is drawn where", () => {
 					}
 			}
 		expect(cut).toEqual([]);
+		expect(over).toEqual([]);
 		expect(wrong).toEqual([]);
 		expect(named).toBeGreaterThan(400);
 		expect(unnamed / named).toBeLessThan(0.05);
@@ -915,8 +926,11 @@ test.describe("by hand", () => {
 	}) => {
 		await opens(page, "large");
 		await drawing(page).focus();
+		// Without a selection to where the person is.
 		await page.keyboard.press("t");
-		await expect(readout(page)).toHaveText("Nothing is selected");
+		await expect(page.locator("[aria-live=polite].sr-only")).toHaveText(
+			"G1 is in view",
+		);
 		await page.keyboard.press("g");
 		await page.keyboard.type("Hairpin loop 19");
 		await page.keyboard.press("Enter");
@@ -982,6 +996,33 @@ test.describe("by hand", () => {
 		await page.keyboard.press("Enter");
 		await page.keyboard.press(`${MOD}+Shift+z`);
 		await expect(readout(page)).toHaveText("There is no later selection");
+	});
+
+	test("a run by the keyboard is one step, and a long way can be gone back", async ({
+		page,
+	}) => {
+		await opens(page);
+		await drawing(page).focus();
+		// From the bare cursor.
+		for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
+		for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+ArrowRight");
+		await expect(selection(page)).toContainText("(4–8)");
+		// The cursor alone was moved between two runs: they are two steps.
+		await page.keyboard.press("ArrowRight");
+		for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+ArrowRight");
+		await expect(selection(page)).toContainText("(9–12)");
+		await page.keyboard.press(`${MOD}+z`);
+		await expect(selection(page)).toContainText("(4–8)");
+		await page.keyboard.press(`${MOD}+z`);
+		await expect(selection(page)).not.toContainText("nt of");
+		await page.keyboard.press(`${MOD}+Shift+z`);
+		await expect(selection(page)).toContainText("(4–8)");
+		for (let i = 0; i < 30; i++) {
+			await page.keyboard.press("ArrowRight");
+			await page.keyboard.press("Enter");
+		}
+		for (let i = 0; i < 30; i++) await page.keyboard.press(`${MOD}+z`);
+		await expect(selection(page)).toContainText("(4–8)");
 	});
 
 	test("a stray click is taken back, whatever it did", async ({ page }) => {
@@ -1189,7 +1230,7 @@ test.describe("by hand", () => {
 				return x > pane.x && x < pane.x + pane.width;
 			})
 			.toBe(true);
-		// The run is given up far from what was selected: the person stays where they are.
+		// The run is given up: the person stays where they are, and keeps what was selected.
 		const from = await placeOf(page, 900);
 		const to = await placeOf(page, 904);
 		await page.mouse.move(from.x, from.y);
@@ -1200,10 +1241,10 @@ test.describe("by hand", () => {
 		await page.keyboard.press("s");
 		await expect(selection(page)).toContainText("(900–904)");
 		await page.keyboard.press("Escape");
-		await expect(selection(page)).toContainText("(212–216)");
+		await expect(selection(page)).toHaveText("1 nt of lncRNA-7 (900)");
 		expect((await placeOf(page, 900)).x).toBeCloseTo(from.x, 0);
 		await page.mouse.up();
-		await expect(selection(page)).toContainText("(212–216)");
+		await expect(selection(page)).toHaveText("1 nt of lncRNA-7 (900)");
 	});
 
 	test("a second finger does nothing while the first one selects", async ({
@@ -1329,6 +1370,7 @@ test.describe("by hand", () => {
 		await page.keyboard.press("g");
 		await page.keyboard.type("600");
 		await page.keyboard.press("Enter");
+		await page.keyboard.press("Escape");
 		await expect(readout(page)).toContainText("600 · ");
 		const pane = await drawing(page).boundingBox();
 		if (!pane) throw new Error("there is no pane");
@@ -1374,6 +1416,12 @@ test.describe("by hand", () => {
 		for (let i = 0; i < 8; i++) await page.mouse.wheel(40, i % 2 ? 6 : -9);
 		await page.waitForTimeout(100);
 		expect(await under()).toBeCloseTo(60, 0);
+		// Nor do they begin so: what counts is where they go in the end.
+		await page.waitForTimeout(250);
+		await page.mouse.wheel(1, 3);
+		for (let i = 0; i < 6; i++) await page.mouse.wheel(30, 3);
+		await page.waitForTimeout(100);
+		expect(await under()).toBeCloseTo(60, 0);
 		await page.mouse.move(x + width / 2, y + 60);
 		await page.mouse.down();
 		await page.mouse.move(x + width / 2 - 90, y + 65, { steps: 5 });
@@ -1393,6 +1441,15 @@ test.describe("by hand", () => {
 		// All of it, and it begins anew.
 		await page.keyboard.press("0");
 		await expect.poll(under).toBeGreaterThan(60);
+		// Two fingers that go up take the line along, by as much as they went: also what was too little to tell.
+		await page.mouse.move(x + width / 2, y + height / 2);
+		await page.keyboard.down(MOD);
+		for (let i = 0; i < 14; i++) await page.mouse.wheel(0, -160);
+		await page.keyboard.up(MOD);
+		await expect.poll(under).toBeCloseTo(60, 0);
+		await page.waitForTimeout(250);
+		for (let i = 0; i < 6; i++) await page.mouse.wheel(1, -5);
+		await expect.poll(under).toBeCloseTo(30, 0);
 	});
 
 	test("an arc is found from beside it, and a base at its foot before it", async ({
