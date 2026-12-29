@@ -267,6 +267,8 @@ test("what is selected has a bright line round it, what is pointed at a thin one
 	expect(light(over[1])).toBeLessThan(light(selected[1]) - 200);
 	for (const all of [plain, over, selected]) expect(all[3]).toEqual(GROUND);
 	expect(selected[0]).toEqual(plain[0]);
+	// Its colour is a value: a pointer that rests on it makes no other value of it.
+	expect(over[0]).toEqual(plain[0]);
 	// In another copy than the one that the person is on there is a gap too, but the line has less light; what is pointed at has no gap.
 	expect(also[2]).toEqual(GROUND);
 	expect(light(also[1])).toBeLessThan(light(selected[1]) - 120);
@@ -412,13 +414,14 @@ test("a residue has the colour of its base, and its marks", () => {
 			coloursOf(positions, tones, {
 				values,
 				selected: [[2, 3]],
-				hovered: [[3, 4]],
+				hovered: new Set([1, 4]),
 			}),
 		),
 	).toEqual([
 		[...BLUE, SELECTED],
 		[...tones.plain, UNMEASURED | SELECTED | HOVERED],
-		[...tones.plain, OTHER | ATOMS],
+		// Beside values the red of an oxygen would be taken for one.
+		[...tones.edge, OTHER],
 		[...BLUE, SELECTED],
 		[...RED, HOVERED],
 	]);

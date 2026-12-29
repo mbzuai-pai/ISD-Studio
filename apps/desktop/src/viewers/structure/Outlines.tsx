@@ -86,9 +86,50 @@ export const Selected = memo(function Selected({
 	);
 });
 
-/** A thin ring round the base that the pointer is on in another view. */
-export const Pointed = ({ at, radius }: { at: Point; radius: number }) => (
-	<g data-slot="pointed" className="pointer-events-none fill-none">
+/** Where a loop is what a click would take: a wash behind its bases, where the selection will have a line round them. */
+export const Taken = ({
+	name,
+	ranges,
+	bases,
+	unit,
+	radius,
+}: {
+	name: string;
+	ranges: readonly Range[];
+	bases: readonly Point[];
+	unit: number;
+	radius: number;
+}) => (
+	<g
+		data-slot="drawing-outline"
+		data-name={name}
+		className="pointer-events-none fill-none stroke-chalk/18 forced-colors:stroke-[Highlight]"
+		strokeLinecap="round"
+		strokeLinejoin="round"
+	>
+		<path
+			d={runsOf(ranges, bases, unit)
+				.map((run) => pathOf(run.length > 1 ? run : [...run, ...run]))
+				.join("")}
+			strokeWidth={2 * (radius + 5)}
+		/>
+	</g>
+);
+
+/** A thin ring round the base that the pointer is on in any view, and a quieter one round each that a selected molecule touches. */
+export const Pointed = ({
+	at,
+	radius,
+	isQuiet = false,
+}: {
+	at: Point;
+	radius: number;
+	isQuiet?: boolean;
+}) => (
+	<g
+		data-slot={isQuiet ? "touched" : "pointed"}
+		className="pointer-events-none fill-none"
+	>
 		<circle
 			cx={at.x}
 			cy={at.y}
@@ -100,7 +141,7 @@ export const Pointed = ({ at, radius }: { at: Point; radius: number }) => (
 			cx={at.x}
 			cy={at.y}
 			r={radius}
-			stroke="var(--chalk)"
+			stroke={isQuiet ? "var(--quiet)" : "var(--chalk)"}
 			strokeWidth="1.5"
 		/>
 	</g>

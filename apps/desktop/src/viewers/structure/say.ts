@@ -173,7 +173,7 @@ export function cursorText(
 
 /** "Stem 3 of RNA-001: 34–41 and 53–60, 8 pairs" */
 export function selectionText(
-	{ name, elements }: Structured,
+	{ name, sequence, elements }: Structured,
 	ranges: readonly Range[],
 ): string {
 	const nt = countOf(ranges);
@@ -182,6 +182,8 @@ export function selectionText(
 		const size = "pairs" in part ? pairCount(part.pairs.length) : `${nt} nt`;
 		return `${part.name} of ${name}: ${rangesText(ranges)}, ${size}`;
 	}
+	if (nt === 1)
+		return `${sequence[ranges[0][0] - 1]}${ranges[0][0]} of ${name}`;
 	return ranges.length === 1
 		? `${nt} nt of ${name} (${rangeText(ranges[0])})`
 		: `${nt} nt of ${name}: ${rangesText(ranges)}`;

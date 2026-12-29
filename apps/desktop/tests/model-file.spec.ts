@@ -161,7 +161,7 @@ test("Go to takes a chain and a number, and says how where it has none", () => {
 		chain: "A",
 	});
 	expect(targetOf("A:117-119", of)).toEqual({
-		why: "17–19 (117–119 in the file) is missing in chain A",
+		why: "17–19 (would be 117–119) is missing in chain A",
 	});
 	expect(targetOf("A:114-B:116", of)).toHaveProperty("why");
 	expect(targetOf("10 to 12", of)).toEqual({
@@ -283,7 +283,7 @@ test("what a copy lacks has rows, a gap, and is said", () => {
 		{ from: 0, to: 1, range: [3, 4], text: "Not in chain A: 3–4" },
 	]);
 	expect(complex.gaps.map(({ text }) => text)).toEqual([
-		"Not in chain A: 17–19 (117–119 in the file)",
+		"Not in chain A: 17–19 (would be 117–119)",
 	]);
 	expect(notesOf(file, [[1, 7]])).toEqual([
 		"Not in the model: 7",
@@ -318,8 +318,8 @@ test("what a copy lacks has rows, a gap, and is said", () => {
 		small,
 	);
 	expect(notesOf(shifted, [[1, 7]])).toEqual([
-		"Not in the model: 3–4 and 6–7 (13–14 and 16–17 in the file)",
-		"Not in chain B: 2 (12 in the file)",
+		"Not in the model: 3–4 and 6–7 (would be 13–14 and 16–17)",
+		"Not in chain B: 2 (would be 12)",
 	]);
 	const uneven = fileOf(
 		linkedOf({ A: ["1 G 1", "5 U 5"], B: ["11 G 1", "15 U 5"] }),
@@ -352,7 +352,7 @@ test("a pair of the record that the model does not make is said to be none", () 
 	const stem = elements.list.find(({ kind }) => kind === "stem");
 	if (!pseudoknot || !stem) throw new Error("the record has both");
 	expect(notesOf(file, pseudoknot.ranges)).toEqual([
-		"Far apart in the model: all 4 pairs",
+		"Far apart in the model: all 4 pairs, 41–69 Å between the nearest atoms",
 	]);
 	expect(notesOf(file, stem.ranges)).toEqual([
 		"All 6 pairs in the model: base centres 4.3 Å apart · hydrogen bonds not checked",
@@ -429,17 +429,19 @@ test("a pair of the record that the model does not make is said to be none", () 
 			[2, 2],
 			[18, 18],
 		]),
-	).toEqual(["Far apart in the model: the pair"]);
-	expect(file.names.textOf(2)).toBe("81 Å from C18 in the model");
-	expect(file.names.textOf(18)).toBe("81 Å from G2 in the model");
+	).toEqual([
+		"Far apart in the model: the pair, 68.7 Å between the nearest atoms",
+	]);
+	expect(file.names.textOf(2)).toBe("68.7 Å from C18 in the model");
+	expect(file.names.textOf(18)).toBe("68.7 Å from G2 in the model");
 	expect(file.names.textOf(stem.ranges[0][0])).toBe("");
-	expect(file.placeOf(1)).toBe("81 Å from C18 in the model");
+	expect(file.placeOf(1)).toBe("68.7 Å from C18 in the model");
 	// Before anything is selected it is said of all of it, with the name of what is not there.
 	expect(notesOf(file)).toEqual([
-		"Far apart in the model: 4 of 10 pairs (Pseudoknot 1)",
+		"Far apart in the model: 4 of 10 pairs (Pseudoknot 1), 41–69 Å between the nearest atoms",
 	]);
 	expect(file.contents()).toBe(
-		"All 36 nt are in the model. Far apart in the model: 4 of 10 pairs (Pseudoknot 1)",
+		"All 36 nt are in the model. Far apart in the model: 4 of 10 pairs (Pseudoknot 1), 41–69 Å between the nearest atoms",
 	);
 	expect(notesOf(plain)).toEqual([
 		"All 21 pairs in the model: base centres 4.3 Å apart · hydrogen bonds not checked",
@@ -470,8 +472,8 @@ test("a pair of the record that the model does not make is said to be none", () 
 		of,
 	);
 	expect(notesOf(two, pseudoknot.ranges)).toEqual([
-		"Far apart in chain A: all 4 pairs",
-		"Far apart in chain B: 3 of 4 pairs",
+		"Far apart in chain A: all 4 pairs, 41–69 Å between the nearest atoms",
+		"Far apart in chain B: 3 of 4 pairs, 41–61 Å between the nearest atoms",
 	]);
 	expect(two.notesOn(pseudoknot.ranges)[1]).toMatchObject({
 		chain: "B",
@@ -481,12 +483,12 @@ test("a pair of the record that the model does not make is said to be none", () 
 		],
 	});
 	expect(two.names.textOf(2)).toBe(
-		"in chains A and B · 81 Å from C18 in chain A",
+		"in chains A and B · 68.7 Å from C18 in chain A",
 	);
 	expect(two.names.textOf(3)).toBe(
-		"in chains A and B · 73 Å from G17 in the model",
+		"in chains A and B · 61 Å from G17 in the model",
 	);
-	expect(two.placeOf(1)).toBe("chain A · 81 Å from C18");
+	expect(two.placeOf(1)).toBe("chain A · 68.7 Å from C18");
 });
 
 test("two bases are a pair up to 12 Å from each other, from middle to middle", () => {
@@ -518,7 +520,7 @@ test("two bases are a pair up to 12 Å from each other, from middle to middle", 
 		"The pair in the model: base centres 11.9 Å apart · hydrogen bonds not checked",
 	]);
 	expect(notesOf(fileOf(at(12.1), of), ends)).toEqual([
-		"Far apart in the model: the pair",
+		"Far apart in the model: the pair, 12.1 Å between the nearest atoms",
 	]);
 	expect(notesOf(fileOf(at(5.4, 6.1), of), ends)).toEqual([
 		"The pair in chains A and B: base centres 5.4–6.1 Å apart · hydrogen bonds not checked",
@@ -536,7 +538,7 @@ test("the parts of a file are its chains and its small molecules, and each can b
 		["MG", undefined, undefined],
 	]);
 	expect(complex.contents()).toBe(
-		"Chains A and B are RNA-001. Chain P: protein, 10 residues. Also in the file: BNZ and MG. Not in chain A: 17–19 (117–119 in the file). All 21 pairs in chains A and B: base centres 4.3 Å apart · hydrogen bonds not checked",
+		"Chains A and B are RNA-001. Chain P: protein, 10 residues. Also in the file: BNZ and MG. Not in chain A: 17–19 (would be 117–119). All 21 pairs in chains A and B: base centres 4.3 Å apart · hydrogen bonds not checked",
 	);
 	const all = complex.parts.flatMap(({ residues }) => residues);
 	expect(new Set(all).size).toBe(complex.residues.length);
@@ -581,7 +583,7 @@ test("the parts of a file are its chains and its small molecules, and each can b
 	expect(complex.whereAre([[17, 19]], "A")).toBe("in chain B");
 	// And it is the one that they are looked at in, if it has any of them.
 	expect(complex.mainOf([[16, 18]], "A")).toBe("A");
-	expect(complex.mainOf([[17, 19]], "A")).toBeUndefined();
+	expect(complex.mainOf([[17, 19]], "A")).toBe("A");
 	expect(complex.mainOf([[16, 18]])).toBeUndefined();
 	expect(plain.mainOf([[16, 18]], "A")).toBeUndefined();
 	expect(plain.whereAre([[16, 18]])).toBe("");
@@ -599,7 +601,7 @@ test("the parts of a file are its chains and its small molecules, and each can b
 		{ hasChains: true, isLessCopies: true },
 	);
 	expect(notesOf(onlyA, [[16, 20]])).toEqual([
-		"Not in chain A: 17–19 (117–119 in the file)",
+		"Not in chain A: 17–19 (would be 117–119)",
 	]);
 	// Without an ion or the protein it still is the whole record that is seen.
 	const withoutSmall = fileOf(
@@ -701,7 +703,7 @@ test("a word leads to its own residue: the ends of a chain to its tips", () => {
 		"Chain B 5′",
 		"3′",
 		"17–19 missing",
-		"U8 is Ψ (PSU)",
+		"Ψ8",
 		"Chain A",
 		"Chain B",
 		"Chain P",
@@ -783,7 +785,7 @@ test("a word leads to its own residue: the ends of a chain to its tips", () => {
 	expect(named("Chain A")).toEqual(all);
 	expect(named("3′", 1)).toEqual({ ranges: [[72, 72]], chain: "B" });
 	expect(named("A16", 1)).toEqual({ ranges: [[16, 16]], chain: "B" });
-	expect(named("17–19 missing")).toEqual({ ranges: [[17, 19]] });
+	expect(named("17–19 missing")).toEqual({ ranges: [[17, 19]], chain: "A" });
 	const [{ first, length, what }] = complex.others;
 	expect(what).toBe("Chain P is protein, 10 residues");
 	expect(named("Chain P")).toEqual({ other: first, count: length });
@@ -795,9 +797,9 @@ test("a word leads to its own residue: the ends of a chain to its tips", () => {
 	expect(told("Chain B")).toBe("Chain B · 72 nt of RNA-001");
 	expect(told("Chain P")).toBe(what);
 	expect(told("17–19 missing")).toBe(
-		"Not in chain A: 17–19 (117–119 in the file)",
+		"Not in chain A: 17–19 (would be 117–119)",
 	);
-	for (const text of ["3′", "A16", "U8 is Ψ (PSU)", "BNZ"])
+	for (const text of ["3′", "A16", "Ψ8", "BNZ"])
 		expect(told(text), text).toBeUndefined();
 	expect(complex.why(first)).toMatch(/ is not part of RNA-001/);
 	expect(labelsOf(plain, record.sequence, [], true)[0].names).toEqual({
@@ -839,14 +841,16 @@ test("a modified base has its name in the model, unless there are many", () => {
 		["1 G 1", "2 PSU 2", "5 U 5"],
 		["1 G 1", "2 G 2", "5 U 5"],
 	];
-	expect(textsOf({ A: a })).toEqual(["G2 is Ψ (PSU)"]);
+	expect(textsOf({ A: a })).toEqual(["G2 is Ψ"]);
 	// The copies need not be the same.
-	expect(textsOf({ A: a, B: b })).toEqual(["G2 is Ψ (PSU)"]);
-	expect(textsOf({ A: a, B: a })).toEqual(["G2 is Ψ (PSU)", "G2 is Ψ (PSU)"]);
+	expect(textsOf({ A: a, B: b })).toEqual(["G2 is Ψ"]);
+	expect(textsOf({ A: a, B: a })).toEqual(["G2 is Ψ", "G2 is Ψ"]);
 	// The base that the keyboard is on has one word.
-	expect(textsOf({ A: a }, 2)).toEqual(["G2 is Ψ (PSU)"]);
+	expect(textsOf({ A: a }, 2)).toEqual(["G2 is Ψ"]);
 	// At an end it is written with the end.
-	expect(textsOf({ A: ["1 PSU 1", "2 G 2"] }, 1)).toEqual(["5′ G1 is Ψ (PSU)"]);
+	const atEnd = { A: ["1 PSU 1", "2 G 2"] };
+	expect(textsOf(atEnd, 1)).toEqual(["5′ G1 is Ψ"]);
+	expect(textsOf(atEnd)).toEqual(["5′ G1 is Ψ"]);
 	// In a tRNA there would be nothing else to read.
 	const many = Object.fromEntries("ABCDEFGHI".split("").map((id) => [id, a]));
 	expect(textsOf(many)).toEqual([]);
@@ -945,7 +949,7 @@ test("what is beside the record says which bases it touches, and how near", () =
 	const textOf = (file: ModelFile, text: string) =>
 		file.siteText(siteOf(file, text));
 	expect(textOf(bound, "BNZ")).toBe(
-		"BNZ 201 in chain L · within 4 Å in chain A: A21 3.3 Å (its C5 to BNZ C5) and C22 3.4 Å (its C4 to BNZ C2), 121 and 122 in the file",
+		"BNZ 201 in chain L · in chain A: A21 (121) 3.3 Å, its C5 to BNZ C5 · C22 (122) 3.4 Å, its C4 to BNZ C2",
 	);
 	// Of a protein it is said which of its residues that is, also one that is the nearest of no base.
 	expect(textOf(bound, "chain P")).toBe(
@@ -977,9 +981,25 @@ test("what is beside the record says which bases it touches, and how near", () =
 		residue.atoms[0].x = places[i];
 	const two = fileOf(between, small);
 	expect(textOf(two, "MG")).toBe(
-		"MG 1 in chain M · within 4 Å in chain A: G1 1.0 Å (its P to MG P, a bond or a clash); in chain B: G1 1.0 Å (its P to MG P, a bond or a clash) and G2 2.0 Å (its P to MG P, a bond or a clash)",
+		"MG 1 in chain M · in chain A: G1 1.0 Å, its P to MG P, a bond or a clash · in chain B: G1 1.0 Å, its P to MG P, a bond or a clash · G2 2.0 Å, its P to MG P, a bond or a clash",
 	);
 	expect(two.besideIt(siteOf(two, "MG")).chain).toBeUndefined();
+	// What is a part of one of the chains is there told of both by name, also where the other one is nearer.
+	const inOwn = linkedOf({
+		A: ["1 G 1", "2 G 2", "9 MG"],
+		B: ["1 G 1", "2 G 2"],
+	});
+	for (const [i, residue] of inOwn.model.chains
+		.flatMap(({ residues }) => residues)
+		.entries())
+		residue.atoms[0].x = [40, 3.2, 0, -2.9, -40][i];
+	expect(textOf(fileOf(inOwn, small), "MG")).toBe(
+		"MG 9 in chain A · in chain B: G1 2.9 Å, its P to MG P · in chain A: G2 3.2 Å, its P to MG P",
+	);
+	inOwn.model.chains[1].residues[0].atoms[0].x = -30;
+	expect(textOf(fileOf(inOwn, small), "MG")).toBe(
+		"MG 9 in chain A · G2 3.2 Å, its P to MG P",
+	);
 	const crowd = linkedOf({
 		A: ["1 G 1", "2 G 2", "3 C 3", "4 A 4", "5 U 5"],
 		M: ["1 MG"],
@@ -988,7 +1008,7 @@ test("what is beside the record says which bases it touches, and how near", () =
 		residue.atoms[0].x = i;
 	crowd.model.chains[1].residues[0].atoms[0].x = 0.5;
 	expect(textOf(fileOf(crowd, small), "MG")).toBe(
-		"MG 1 in chain M · within 4 Å: 5 nt, the nearest G1 0.5 Å (its P to MG P, a bond or a clash)",
+		"MG 1 in chain M · 5 nt within 4 Å, the nearest G1 0.5 Å, its P to MG P, a bond or a clash",
 	);
 	// Of many residues and bases it is how many.
 	const crowdOf = (called: string) => {
@@ -1013,7 +1033,7 @@ test("what is beside the record says which bases it touches, and how near", () =
 	for (const called of ["HOH", "SOL", "TIP3"]) {
 		const wet = fileOf(crowdOf(called), small);
 		expect(textOf(wet, "W:1")).toMatch(
-			new RegExp(`^${called} 1 in chain W · within 4 Å: 5 nt, the nearest G1 `),
+			new RegExp(`^${called} 1 in chain W · 5 nt within 4 Å, the nearest G1 `),
 		);
 		expect(wet.measuresOf([], undefined, siteOf(wet, "W:1"))).toHaveLength(5);
 		const [, ...copied] =
@@ -1056,7 +1076,7 @@ test("under the pointer it is told what it is, which atom, and what it touches",
 	const at = (text: string) =>
 		bound.residues.indexOf(siteOf(bound, text).residues[0]);
 	expect(bound.placeOf(at("BNZ"), "C5")).toBe(
-		"BNZ 201 atom C5 in chain L · within 4 Å in chain A: A21 3.3 Å (its C5 to BNZ C5) and C22 3.4 Å (its C4 to BNZ C2), 121 and 122 in the file",
+		"BNZ 201 atom C5 in chain L · in chain A: A21 (121) 3.3 Å, its C5 to BNZ C5 · C22 (122) 3.4 Å, its C4 to BNZ C2",
 	);
 	expect(bound.placeOf(at("P:1"))).toMatch(
 		/^MET 1 in chain P · not part of RNA-001 · \d+\.\d Å from [ACGU]\d+ in chain A$/,
@@ -1072,20 +1092,18 @@ test("what touches the bases that are selected is told of them", () => {
 	const loop: Range[] = [[16, 25]];
 	const textsOf = (...asked: Parameters<ModelFile["besideThem"]>) =>
 		bound.besideThem(...asked).map(({ text }) => text);
-	expect(textsOf(loop)).toEqual([
-		"BNZ 201 within 4 Å: 3.3 Å from A21 in chain A",
-	]);
+	expect(textsOf(loop)).toEqual(["BNZ 201: 3.3 Å from A21 in chain A"]);
 	expect(bound.besideThem(loop)[0].site.place).toBe("BNZ 201 in chain L");
 	// In the copy that is meant, and of protein all of it.
 	expect(textsOf(loop, "A")).toHaveLength(1);
 	expect(textsOf(loop, "B")).toEqual([]);
 	expect(textsOf([[30, 41]])).toEqual([
-		"MG 202 within 4 Å: 2.1 Å from A33 in chain A",
-		"Chain P within 4 Å: 2.9 Å from C40 in chain A",
+		"MG 202: 2.1 Å from A33 in chain A",
+		"Chain P: 2.9 Å from C40 in chain A",
 	]);
 	expect(bound.besideThem([[40, 41]])[0].site.residues).toHaveLength(10);
 	// The nearest first, and not in the order of the sequence.
-	expect(textsOf([[16, 41]]).map((text) => text.split(" within")[0])).toEqual([
+	expect(textsOf([[16, 41]]).map((text) => text.split(":")[0])).toEqual([
 		"MG 202",
 		"Chain P",
 		"BNZ 201",
@@ -1104,10 +1122,10 @@ test("what touches the bases that are selected is told of them", () => {
 		{ chain: second, position: 39 },
 	];
 	expect(textsOf(two, undefined, spots("A", "B"))).toEqual([
-		"BNZ 201 within 4 Å: 3.3 Å from A21 in chain A",
+		"BNZ 201: 3.3 Å from A21 in chain A",
 	]);
 	expect(textsOf(two, undefined, spots("B", "A"))).toEqual([
-		"Chain P within 4 Å: 3.9 Å from U39 in chain A",
+		"Chain P: 3.9 Å from U39 in chain A",
 	]);
 	expect(textsOf(two)).toHaveLength(2);
 });
@@ -1139,7 +1157,9 @@ test("a base says what is beside it, and in which copy", () => {
 test("a copied table and the copied distances say what touches a base", () => {
 	const of = { ...record, file: bound.names };
 	const [head, first, second] = tableOf(of, [[21, 22]], []).split("\n");
-	const at = head.split("\t").indexOf("Within 4 Å in chain A");
+	const at = head
+		.split("\t")
+		.indexOf("Within 4 Å in chain A, other bases left out");
 	expect(at).toBeGreaterThan(0);
 	expect(first.split("\t")[at]).toBe("BNZ 201 (3.3)");
 	expect(second.split("\t")[at]).toBe("BNZ 201 (3.4)");
@@ -1240,7 +1260,7 @@ test("two that are no bases are measured from one to the other", () => {
 	expect(bound.measureNotes([], undefined, both)).toEqual([
 		{
 			text: `BNZ 201 to MG 202: ${first.far.toFixed(1)} Å between the nearest atoms, ${first.from.atom} and MG`,
-			isFar: true,
+			measured: [[first]],
 		},
 	]);
 	expect(bound.distancesOf([], undefined, both)).toContain(
@@ -1464,7 +1484,7 @@ test("a neighbour in the strand touches nothing, by its number and also with a l
 	const against = linkedOf({ A: ["1 G 1", "2 G 2", "3 C 3", "4 BNZ"] });
 	Object.assign(residuesOf(against.model)[3].atoms[0], { x: 12 + 1.7 });
 	expect(fileOf(against, small).hasTouches()).toBe(true);
-	expect(fileOf(against, small).placeOf(3)).toContain("within 4 Å: C3 1.7 Å");
+	expect(fileOf(against, small).placeOf(3)).toContain("· C3 1.7 Å");
 	// Nor does what is no base, whatever its number, be it a ligand or the end of a protein.
 	expect(near("100 GTP")).toBe(true);
 	expect(near("100 A", "101 G 1", "amino")).toBe(true);
@@ -1559,7 +1579,7 @@ test("water is not measured: a base that only water is near to has nothing besid
 		.split("\n")
 		.map((line) => line.split("\t"));
 	const [inA, inB] = ["A", "B"].map((id) =>
-		head.indexOf(`Within 4 Å in chain ${id}`),
+		head.indexOf(`Within 4 Å in chain ${id}, other bases left out`),
 	);
 	expect([first[inA], second[inA], third[inA]]).toEqual([
 		"water (1.0)",
@@ -1780,7 +1800,7 @@ test("protein that a file has in the chain of the record touches it like any oth
 	const file = fileOf(linked, small);
 	expect(file.names.textOf(2)).toBe("3.0 Å from LYS 101");
 	expect(file.besideThem([[1, 2]]).map(({ text }) => text)).toEqual([
-		"101–102 of the file within 4 Å: 3.0 Å from G1",
+		"101–102 of the file: 3.0 Å from G1",
 	]);
 	const protein = file.names.targetOf("protein");
 	if (!protein || "why" in protein || !protein.site) throw new Error("none");
@@ -1799,7 +1819,7 @@ test("protein that a file has in the chain of the record touches it like any oth
 	expect(folded.names.textOf(2)).toBe("3.3 Å from G 60");
 	expect(folded.names.textOf(3)).toBe("");
 	expect(folded.siteText(siteOf(folded, "G 60"))).toBe(
-		"G 60 · not matched to small · within 4 Å: G2 3.3 Å (its P to G P)",
+		"G 60 · not matched to small · G2 3.3 Å, its P to G P",
 	);
 	expect(
 		folded.distancesOf([], undefined, siteOf(folded, "G 60"))?.split("\n"),
@@ -1870,8 +1890,8 @@ test("a base that is another one in the file is called what it is there", () => 
 		linkedOf({ A: ["1 G 1", "102 A 2", "3 PSU 3", "4 A 4"] }),
 		small,
 	);
-	expect(file.names.textOf(2)).toBe("A 102 instead of G in the file");
-	expect(file.placeOf(1)).toBe("A 102 instead of G in the file");
+	expect(file.names.textOf(2)).toBe("base A, not G (102) in the file");
+	expect(file.placeOf(1)).toBe("base A, not G (102) in the file");
 	expect(file.insteadOf(0)).toBeUndefined();
 	// What is modified is told as that.
 	expect(file.insteadOf(2)).toBeUndefined();
@@ -1888,14 +1908,14 @@ test("a base that is another one in the file is called what it is there", () => 
 	expect(second.split("\t")[at]).toBe("A");
 	const labels = labelsOf(file, small.sequence, [], true);
 	expect(labels.map(({ text }) => text)).toEqual(
-		expect.arrayContaining(["G2 is A", "C3 is Ψ (PSU)"]),
+		expect.arrayContaining(["G2 is A", "C3 is Ψ"]),
 	);
 	// Thymine is what the bases of DNA have for uracil, and of what is unknown nobody can tell.
 	const same = fileOf(linkedOf({ A: ["5 T 5", "6 N 6"] }), small);
 	expect(same.insteadOf(0)).toBeUndefined();
 	expect(same.insteadOf(1)).toBeUndefined();
 	const other = fileOf(linkedOf({ A: ["2 G 2", "3 T 4"] }), small);
-	expect(other.names.textOf(4)).toBe("T 3 instead of A in the file");
+	expect(other.names.textOf(4)).toBe("base T, not A (3) in the file");
 	const [heads, last] = tableOf(
 		{
 			...small,
@@ -1996,7 +2016,7 @@ test("what the file has and nobody could link is not said to be missing", () => 
 	]);
 	// The strand goes on there.
 	expect(file.gaps.map(({ from, to, text }) => [from, to, text])).toEqual([
-		[3, 4, "Not in chain A: 5 (105 in the file)"],
+		[3, 4, "Not in chain A: 5 (would be 105)"],
 		[9, 10, "Not in chain B: 4–5"],
 	]);
 	const whole = linkedOf({
@@ -2038,7 +2058,7 @@ test("a base that nobody could link is not said to be no part of the record", ()
 			placed({ model, positions }, [0, 20, 40, far, 90, 120, 150, 180, 210]),
 			small,
 		);
-	const isLinked = "A 104 · not matched to small · within 4 Å: G1 3.0 Å";
+	const isLinked = "A 104 · not matched to small · G1 (101) 3.0 Å";
 	expect(at(3).placeOf(3)).toContain(isLinked);
 	expect(at(3).siteText(at(3).siteOf(3))).toContain(isLinked);
 	expect(at(60).siteText(at(60).siteOf(3))).toContain(
@@ -2350,7 +2370,7 @@ test("a note on the file knows the bases that it tells of", () => {
 	);
 	// Whoever is led there looks at that chain, and is not taken to another one that has them.
 	expect(file.mainOf([[3, 4]], "A")).toBe("A");
-	expect(file.mainOf([[7, 7]], "B")).toBeUndefined();
+	expect(file.mainOf([[7, 7]], "B")).toBe("B");
 	// What stands in their place is what is to be seen of them, also once one of them is taken out; nothing is measured from it to the
 	// same bases in another copy, unless that one is asked for.
 	if (!site) throw new Error("nothing in their place");
@@ -2380,6 +2400,25 @@ test("a note on the file knows the bases that it tells of", () => {
 	]);
 	expect(alone6).toMatch(/^C6 .* 6\.0 Å/);
 	expect(alone6).not.toMatch(nearest);
+	// It stands in the place of 4, and in the other copy it is just that one which it touches: then it is one of those too.
+	const near = fileOf(
+		{
+			...placed(
+				linkedOf({
+					A: ["101 G 1", "102 G 2", "103 C", "104 A", "106 C 6", "107 C 7"],
+					B: ["1 G 1", "2 G 2", "3 C 3", "4 A 4", "6 C 6", "20 G"],
+				}),
+				[0, 6, 12, 18, 24, 30, 200, 206, 212, 21, 224, 260],
+			),
+			unlinked: new Set([2, 3]),
+		},
+		small,
+	);
+	const [touches4] = near
+		.measureNotes([[4, 7]], undefined, near.unlinkedNotes()[0].those?.site)
+		.map(({ text }) => text);
+	expect(touches4).toMatch(/^A4 in chain B .* 3\.0 Å/);
+	expect(touches4).toMatch(/ · the nearest of the bases that are/);
 	const { measuredCopy } = file;
 	expect(measuredCopy([[4, 7]], undefined, site)).toBe("A");
 	expect(measuredCopy([[3, 4]], undefined, site)).toBeUndefined();
@@ -2402,9 +2441,9 @@ test("a base that is another one in the file is named with what it is there, and
 	);
 	const file = fileOf(linked, small);
 	const mg = siteOf(file, "MG");
-	expect(file.siteText(mg)).toContain("G2 (A) 2.5 Å");
+	expect(file.siteText(mg)).toContain("G2 (A 102) 2.5 Å");
 	expect(file.measuresOf([], undefined, mg).map(file.measureText)).toEqual([
-		"G2 (A), P: 2.5 Å",
+		"G2 (P) 2.5 Å",
 		"C3 (P) 3.5 Å",
 	]);
 	expect(file.measureNotes([[1, 2]])[0].text).toMatch(/^G1 to G2 \(A\): /);
@@ -2569,17 +2608,22 @@ test("what nobody could link ends no strand", () => {
 			.filter(({ unless }) => !unless)
 			.map(({ text }) => text);
 	const all = ["101 G 1", "102 G 2", "103 C 3", "104 A 4"];
-	expect(wordsOf({ A: all })).toEqual(["5′", "3′"]);
+	// What the file lacks beyond an end is told there: the strand of the record goes on.
+	expect(wordsOf({ A: all })).toEqual(["5′", "3′ (5–7 missing)"]);
+	expect(wordsOf({ A: all.slice(1) })).toEqual([
+		"5′ (1 missing)",
+		"3′ (5–7 missing)",
+	]);
 	expect(wordsOf({ A: [...all, "105 U"] })).toEqual(["5′"]);
 	// The last base that is linked has its name where it is selected.
 	expect(wordsOf({ A: [...all, "105 U"] }, [[4, 4]])).toEqual(["5′", "A4"]);
 	const from2 = ["101 G", ...all.slice(1)];
-	expect(wordsOf({ A: from2 })).toEqual(["3′"]);
+	expect(wordsOf({ A: from2 })).toEqual(["3′ (5–7 missing)"]);
 	expect(wordsOf({ A: from2, B: all })).toEqual([
 		"Chain A",
-		"3′",
+		"3′ (5–7 missing)",
 		"Chain B 5′",
-		"3′",
+		"3′ (5–7 missing)",
 	]);
 	// What is before the record and what follows it is none of it: that ends where it ends.
 	const end = ["105 U 5", "106 C 6", "107 C 7"];
@@ -2641,7 +2685,7 @@ test("the base that the file has before the record is bound to it, and does not 
 	expect(file.names.textOf(1)).toBe("");
 	expect(file.besideThem([[1, 1]])).toEqual([]);
 	expect(file.besideThem([[1, 2]]).map(({ text }) => text)).toEqual([
-		"MG 1 within 4 Å: 3.0 Å from G2",
+		"MG 1: 3.0 Å from G2",
 	]);
 	expect(file.placeOf(0)).toBe("G 0 in chain A · not part of small");
 });
@@ -2661,6 +2705,19 @@ test("between neighbours what hangs on the sugar or the phosphate is not of the 
 	const file = fileOf(linked, small);
 	expect(file.measureNotes(next)[0].text).toMatch(
 		/^G1 to G2: 10\.0 Å between the nearest atoms of the bases, [NC]\d and [NC]\d \(the backbone joins them\)$/,
+	);
+	// Bases that lie in each other clash, also of neighbours: that is not what the backbone does.
+	const flat = linkedOf({ A: ["1 G 1", "2 G 2", "3 C 3"] });
+	for (const [i, residue] of residuesOf(flat.model).entries())
+		(residue as { atoms: Residue["atoms"] }).atoms = ring.map((name, k) => ({
+			name,
+			element: name[0],
+			x: i,
+			y: k * 2,
+			z: 0,
+		}));
+	expect(fileOf(flat, small).measureNotes(next)[0].text).toMatch(
+		/^G1 to G2: 1\.0 Å between the nearest atoms of the bases, .* \(a bond or a clash\)$/,
 	);
 	// Where the file has only one of the two bases it is measured between all atoms of both, as in a loop that is not ordered.
 	const [first, second] = residuesOf(linked.model);
@@ -2803,14 +2860,6 @@ test("what is no metal is not called one", () => {
 	expect(namesOf("C", "N", "B")).toEqual(["C", "N", "other"]);
 	expect(namesOf("XE", "MG")).toEqual(["C", "other"]);
 	expect(namesOf("SE")).toEqual(["C", "S"]);
-	// Beside a track only what is not the record has these colours, and the ion's name stands beside it.
-	expect(bound.otherTints(true, new Set())).toEqual([]);
-	expect(bound.otherTints(false, new Set()).map(([called]) => called)).toEqual([
-		"C",
-		"N",
-		"O",
-		"metal",
-	]);
 });
 
 test("the atom under the pointer is the one in front", () => {
@@ -2849,4 +2898,110 @@ test("the atom under the pointer is the one in front", () => {
 	// Beside everything it is the nearest, and a hydrogen is none.
 	expect(nameAt([...bond, atom("H1", 3, 0, 9)], 40, 0)).toBe("C2");
 	expect(nameAt([], 0, 0)).toBeUndefined();
+});
+
+test("the number between two neighbours tells the same as what is written of it", () => {
+	const toldOf = (file: ModelFile, ranges: readonly Range[]) => [
+		file.measuresOf(ranges).map(file.measureTold),
+		file.measureNotes(ranges).map(({ text }) => text),
+	];
+	const [[number], [note]] = toldOf(plain, [[1, 2]]);
+	expect(number).toMatch(
+		/^A1 to G2: 2\.\d Å between the nearest atoms of the bases, \S+ and \S+ \(the backbone joins them\)$/,
+	);
+	expect(note).toBe(number);
+	// Of a model that has only phosphorus it is their distance, which is no clash.
+	const chain = linkedOf({ A: ["1 G 1", "2 G 2", "3 C 3"] });
+	for (const [i, residue] of chain.model.chains[0].residues.entries())
+		residue.atoms[0].x = i * 1.6;
+	const [[bond], [bondNote]] = toldOf(fileOf(chain, small), [[1, 2]]);
+	expect(bond).toBe(
+		"G1 to G2: 1.6 Å between the nearest atoms, P and P (the backbone joins them)",
+	);
+	expect(bondNote).toBe(bond);
+	const [[far]] = toldOf(plain, [
+		[20, 20],
+		[45, 45],
+	]);
+	expect(far).toMatch(/^A20 to C45: 62\.1 Å between the nearest atoms, /);
+});
+
+test("a base is found by the sign that the model writes for it", () => {
+	const linked = linkedOf({ A: ["1 G 1", "2 PSU 2", "3 5MC 3", "4 A 4"] });
+	const of = { name: "small", sequence: "GUCA" };
+	const file = fileOf(linked, of);
+	const found = (text: string) =>
+		targetOf(text, {
+			...of,
+			elements: elementsOf({ ...of, pairs: [] }),
+			file: file.names,
+		});
+	const at = (position: number) => ({
+		cursor: [position, position],
+		ranges: [[position, position]],
+	});
+	for (const text of ["Ψ2", "ψ2", " Ψ 2"])
+		expect(found(text), text).toEqual(at(2));
+	for (const text of ["m⁵C3", "m5C3", "M5c 3"])
+		expect(found(text), text).toEqual(at(3));
+	// Another base has another sign, and a number alone is a position.
+	expect(found("Ψ2 in chain A")).toEqual({ ...at(2), chain: "A" });
+	expect(found("Ψ2 in chain Q")).toHaveProperty("why");
+	expect(found("Ψ3")).toHaveProperty("why");
+	expect(found("2")).toEqual(at(2));
+	expect(found("A2")).toHaveProperty("why");
+});
+
+test("a gap has both of its ends, and is one of its own chain", () => {
+	const file = fileOf(
+		linkedOf({
+			A: ["1 G 1", "2 G 2", "5 U 5", "6 C 6"],
+			B: ["1 G 1", "2 G 2", "3 C 3", "4 A 4", "5 U 5", "6 C 6"],
+		}),
+		small,
+	);
+	expect(file.aroundIn("A", [[3, 4]])).toEqual([1, 2]);
+	expect(file.aroundIn("A", [[4, 4]])).toEqual([1, 2]);
+	// It is drawn as one only in the chain that goes on behind it: where the other one ends there is nothing to see.
+	const isDrawnIn = (chains: Record<string, readonly string[]>) =>
+		fileOf(linkedOf(chains), small)
+			.notesOn([[3, 3]])
+			.map(({ text, isDrawn }) => [text, isDrawn]);
+	const [a, whole] = [
+		["1 G 1", "2 G 2", "5 U 5"],
+		["1 G 1", "2 G 2"],
+	];
+	expect(isDrawnIn({ A: a, B: a })).toEqual([["Not in the model: 3", true]]);
+	expect(isDrawnIn({ A: a, B: whole })).toEqual([
+		["Not in the model: 3", false],
+	]);
+});
+
+test("the drawing takes a base that nobody could match for one to check, and not for one that is missing", () => {
+	const chain = ["1 G 1", "2 G 2", "3 C", "5 U 5"];
+	const linked = { ...linkedOf({ A: chain }), unlinked: new Set([2]) };
+	const { marks } = fileOf(linked, small);
+	expect(marks.toCheck).toContain(3);
+	expect(marks.missing).not.toContain(3);
+	expect(marks.missing).toEqual(expect.arrayContaining([6, 7]));
+	// Where it is known to be no part of the record its place is empty.
+	const known = fileOf({ ...linked, unlinked: new Set() }, small).marks;
+	expect(known.toCheck).toEqual([]);
+	expect(known.missing).toEqual([3, 4, 6, 7]);
+});
+
+test("a note of a distance tells which measures it stands for: one where all copies have the same", () => {
+	const chain = ["1 G 1", "2 G 2", "3 C 3", "4 A 4"];
+	const sizes = (shift: number) => {
+		const linked = linkedOf({ A: chain, B: chain });
+		residuesOf(linked.model)[7].atoms[0].x += shift;
+		return fileOf(linked, small)
+			.measureNotes([
+				[1, 1],
+				[4, 4],
+			])
+			.map(({ measured }) => measured?.map((same) => same.length));
+	};
+	expect(sizes(0)).toEqual([[2]]);
+	expect(sizes(7)).toEqual([[1, 1]]);
 });

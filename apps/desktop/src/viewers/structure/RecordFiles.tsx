@@ -1,6 +1,6 @@
 // A record with the structure files that it has: they are read by Studio, and what a person must know of a file is said where it is drawn
 // (docs/design/workspace-interaction.md, section 13, "Files").
-import { FileText, TriangleAlert } from "lucide-react";
+import { Info, TriangleAlert } from "lucide-react";
 import {
 	type ReactNode,
 	useCallback,
@@ -128,12 +128,15 @@ const withThose = (
 ): readonly Told[] => [
 	...told.filter(({ isDoubt }) => isDoubt),
 	...unlinked.map(({ text, those }) => ({ text, those, isDoubt: true })),
-	...facts
-		.filter(({ isWell }) => !isWell)
-		.map(({ text, those, ranges, chain }) => ({
-			text,
-			those: those ?? (ranges && { ranges, chain }),
-		})),
+	...[true, false].flatMap((isFirst) =>
+		facts
+			.filter(({ isWell, isDoubt = false }) => !isWell && isDoubt === isFirst)
+			.map(({ text, isDoubt, those, ranges, chain }) => ({
+				text,
+				isDoubt,
+				those: those ?? (ranges && { ranges, chain }),
+			})),
+	),
 	...told.filter(({ isDoubt, isWell }) => !isDoubt && !isWell),
 	...facts.filter(({ isWell }) => isWell),
 	...told.filter(({ isDoubt, isWell }) => !isDoubt && isWell),
@@ -190,10 +193,14 @@ export function RecordFiles({
 					? "It is a secondary structure, and not a 3D model."
 					: undefined,
 	};
+	/** The file whose notes are open. They stay so when it has been read, and its name stands over the drawing. */
+	const [opened, setOpened] = useState<ViewName>();
 	const told = {
 		"2D": useTold("secondary", flat.reading, secondary?.name, name, sequence),
 		"3D": useTold("model", solid.reading, model?.name, name, sequence),
 	};
+	// A file that was not read has nothing to tell but why, which stands in the view; read again it does not open its list by itself.
+	if (opened && whys[opened] && told[opened].length === 0) setOpened(undefined);
 	const files = [
 		{ view: "2D" as const, file: secondary, ...flat },
 		{ view: "3D" as const, file: model, ...solid },
@@ -206,14 +213,12 @@ export function RecordFiles({
 		else if (why)
 			instead[view] = (
 				<Fails
-					name={file.name}
 					isRead={reading.state === "read"}
 					hint={
-						reading.state !== "read"
-							? undefined
-							: (reading.answer.kind === "model") === (view === "3D")
-								? "Once the file is corrected, it can be read again."
-								: ANOTHER
+						reading.state === "read" &&
+						(reading.answer.kind === "model") !== (view === "3D")
+							? ANOTHER
+							: undefined
 					}
 					tries={tries}
 					why={why}
@@ -244,6 +249,15 @@ export function RecordFiles({
 	const goesOn = useRef<ViewName>(undefined);
 	/** The view that has the keyboard, or had it until what they were on was gone. */
 	const within = useRef<ViewName>(undefined);
+	/** And there they were on the name of its file, or in what that tells. */
+	const isOnName = useRef(false);
+	const nameIn = useCallback(
+		(place: HTMLElement) =>
+			isOnName.current
+				? place.querySelector<HTMLElement>("button[data-slot=file]")
+				: null,
+		[],
+	);
 	const asksAgain = (view: ViewName, again: () => void) => {
 		goesOn.current = view;
 		placeOf(view)?.focus({ preventScroll: true });
@@ -262,7 +276,9 @@ export function RecordFiles({
 	const tells = useEffectEvent(() => {
 		const news = states.filter((one, i) => one !== heard.current[i]);
 		heard.current = states;
-		if (news.length > 0) say(news.join(". "));
+		// Many a reason ends in a full stop of its own.
+		if (news.length > 0)
+			say(news.map((one) => one.replace(/\.$/, "")).join(". "));
 	});
 	// biome-ignore lint/correctness/useExhaustiveDependencies: whenever something has become of a file
 	useEffect(() => {
@@ -278,15 +294,20 @@ export function RecordFiles({
 		const view = within.current;
 		if (!view || !waiting.includes(view)) return;
 		if (document.activeElement !== document.body) return;
-		goesOn.current = view;
-		placeOf(view)?.focus({ preventScroll: true });
-	}, [waiting, placeOf]);
+		const place = placeOf(view);
+		if (!place) return;
+		const name = nameIn(place);
+		if (!name) goesOn.current = view;
+		(name ?? place).focus({ preventScroll: true });
+	}, [waiting, placeOf, nameIn]);
 	const settled = files
 		.filter(({ reading }) => reading.state !== "reading")
 		.map(({ view }) => view)
 		.join();
 	useEffect(() => {
-		const view = goesOn.current;
+		// The name stands over the drawing once there is one, as another button.
+		const view =
+			goesOn.current ?? (isOnName.current ? within.current : undefined);
 		if (!view || !settled.includes(view)) return;
 		goesOn.current = undefined;
 		const at = document.activeElement;
@@ -298,14 +319,18 @@ export function RecordFiles({
 			...place.querySelectorAll<HTMLElement>("[data-slot=again]"),
 			...drawingsIn(place),
 		];
-		first?.focus({ preventScroll: true });
-	}, [settled, placeOf]);
+		(nameIn(place) ?? first)?.focus({ preventScroll: true });
+	}, [settled, placeOf, nameIn]);
 	return (
 		<div
 			ref={root}
 			className="contents"
 			onFocusCapture={({ target }) => {
-				within.current = viewOf(target);
+				const at = openedBy(target);
+				within.current = (at
+					?.closest("[data-view]")
+					?.getAttribute("data-view") ?? undefined) as ViewName | undefined;
+				isOnName.current = !!at?.closest("[data-slot=file]");
 			}}
 			onBlurCapture={({ target, relatedTarget }) => {
 				// They have left it, and it is neither gone nor has another window come to the front.
@@ -325,32 +350,42 @@ export function RecordFiles({
 				coming={coming.length > 0 ? listed(coming) : undefined}
 				linked={linked}
 				instead={instead}
-				about={({ summary, onLead, ...has }) => (
-					<Files
-						files={files.map(({ view, file, reading }) => ({
-							view,
-							name: file.name,
-							summary: view === "3D" ? summary : undefined,
-							isReading: reading.state === "reading",
-							told: view === "3D" ? withThose(told[view], has) : told[view],
-							why: whys[view],
-						}))}
-						onLead={onLead}
-					/>
-				)}
+				toCheck={files
+					.filter(
+						({ view }) =>
+							whys[view] || told[view].some(({ isDoubt }) => isDoubt),
+					)
+					.map(({ view }) => view)}
+				title={(view, { summary, onLead, ...has }) => {
+					const one = files.find((file) => file.view === view);
+					return (
+						one && (
+							<Title
+								name={one.file.name}
+								summary={view === "3D" ? summary : undefined}
+								isReading={one.reading.state === "reading"}
+								told={view === "3D" ? withThose(told[view], has) : told[view]}
+								why={whys[view]}
+								isOpen={opened === view}
+								onOpen={(isOpen) => setOpened(isOpen ? view : undefined)}
+								onLead={onLead}
+							/>
+						)
+					);
+				}}
 			/>
 		</div>
 	);
 }
 
-/** The view that this is in. A menu that is open over a view is of the one that its button is in. */
-const viewOf = (at: Element | null): ViewName | undefined => {
-	const menu = at?.closest("[role=menu]")?.id;
-	return menu
-		? viewOf(document.querySelector(`[aria-controls="${CSS.escape(menu)}"]`))
-		: ((at?.closest("[data-view]")?.getAttribute("data-view") ?? undefined) as
-				| ViewName
-				| undefined);
+/** The button of the menu or of the list that this is in, or this itself: they are drawn elsewhere, and belong to where that button is. */
+const openedBy = (at: Element | null): Element | null => {
+	const box = at?.closest("[data-view], [role=menu], [role=dialog]");
+	return box?.id && !box.hasAttribute("data-view")
+		? openedBy(
+				document.querySelector(`[aria-controls="${CSS.escape(box.id)}"]`),
+			)
+		: at;
 };
 
 /** "hairpin.pdb was still not read" */
@@ -380,14 +415,12 @@ function Waits({ name }: { name: string }) {
 }
 
 function Fails({
-	name,
 	isRead,
 	hint,
 	tries,
 	why,
 	onAgain,
 }: {
-	name: string;
 	/** The file is whole, and still it cannot be drawn. */
 	isRead: boolean;
 	/** What helps. */
@@ -399,112 +432,130 @@ function Fails({
 	return (
 		<div className="grid min-h-0 flex-1 content-center justify-items-center gap-3 overflow-y-auto p-6 text-center text-sm">
 			<div className="grid max-w-prose gap-1">
-				<p>{becameOf(name, isRead, tries)}</p>
-				<p className="text-quiet">{why}</p>
-				{/* The same file would only give the same answer. */}
+				{/* The name of the file stands over it, and the reason says that it was not read. */}
+				{isRead && <p>Not drawn</p>}
+				<p className={cn(isRead && "text-quiet")}>{why}</p>
 				{hint && <p className="text-quiet">{hint}</p>}
+				{/* It can fail as fast as before: then the number shows that something was done. */}
+				{tries > 1 && <p className="text-quiet">Tried {tries} times</p>}
 			</div>
-			<Button size="sm" variant="secondary" data-slot="again" onClick={onAgain}>
+			<Button
+				size="sm"
+				variant="secondary"
+				data-slot="again"
+				className="bg-ink-2 shadow-card"
+				onClick={onAgain}
+			>
 				Read it again
 			</Button>
-			{/* It can fail as fast as before: then this is what shows that something was done. */}
-			{tries > 1 && <p className="text-quiet">Tried {tries} times</p>}
 		</div>
 	);
 }
 
-type About = {
-	view: ViewName;
+type Lead = InFile["onLead"];
+
+/** The file that a view is of; pressed it tells what is to be known of it, and has a sign where that has to be checked. */
+function Title({
+	name,
+	summary,
+	isReading,
+	told,
+	why,
+	isOpen,
+	onOpen: setOpen,
+	onLead,
+}: {
 	name: string;
 	/** "Chains A and B are RNA-001. …" */
 	summary?: string;
 	isReading: boolean;
 	told: readonly Told[];
 	why?: string;
-};
-type Lead = InFile["onLead"];
-
-/** Which files the views are of, and what is to be known of each: behind a button that says whether something is. */
-function Files({ files, onLead }: { files: readonly About[]; onLead: Lead }) {
-	const [isOpen, setOpen] = useState(false);
+	isOpen: boolean;
+	onOpen: (isOpen: boolean) => void;
+	onLead: Lead;
+}) {
 	/** Where the person goes once this is closed. */
 	const leads = useRef<Parameters<Lead>>(undefined);
-	const told = files.flatMap(({ told }) => told);
-	const failed = files.filter(({ why }) => why).length;
-	const isDoubtful = failed > 0 || told.some(({ isDoubt }) => isDoubt);
-	// As many as whoever opens it finds.
-	const count = told.length + failed;
-	if (files.length === 0) return null;
-	const names = listed(files.map(({ name }) => name));
-	const isOne = files.length === 1;
-	const many = count > 0 && `${count} ${count === 1 ? "note" : "notes"}`;
-	const isOther = told.some(({ isOther }) => isOther) && "another version";
+	const notes = why ? [{ text: why, isDoubt: true }, ...told] : told;
+	const isDoubtful = notes.some(({ isDoubt }) => isDoubt);
+	// Of a file that is not drawn nobody asks how much of it is.
+	const part = why ? undefined : told.find((one) => one.part)?.part;
+	const [isCut, setCut] = useState(false);
+	const words = useRef<HTMLSpanElement>(null);
+	const measures = () =>
+		setCut(
+			!!words.current && words.current.scrollWidth > words.current.clientWidth,
+		);
+	// Why it is not drawn stands where the drawing would be, and there is no more to tell.
+	if (why && told.length === 0)
+		return (
+			<p
+				data-slot="file"
+				className="flex min-w-0 items-center gap-2 px-2 font-medium text-sm"
+			>
+				<span data-slot="file-name" className="truncate">
+					{name}
+				</span>
+				<TriangleAlert
+					aria-label="something to check"
+					className="size-3.5 shrink-0 text-warning"
+				/>
+			</p>
+		);
 	return (
-		<Popover open={isOpen} onOpenChange={setOpen}>
+		<Popover
+			open={isOpen}
+			onOpenChange={(isOpen) => {
+				measures();
+				setOpen(isOpen);
+			}}
+		>
 			<PopoverTrigger asChild>
 				<Button
 					variant="ghost"
 					size="sm"
-					data-slot="files"
-					// It gives way before the record's name does, down to what is never cut.
-					className="min-w-auto shrink-[99999] text-quiet"
-					title={[names, many, isOther].filter(Boolean).join(" · ")}
+					data-slot="file"
+					className="min-w-8 shrink font-medium"
+					// Only where not all of it can be read.
+					title={isCut ? name : undefined}
+					onPointerEnter={measures}
 				>
-					{isDoubtful ? (
-						<TriangleAlert aria-hidden className="text-warning" />
-					) : (
-						<FileText aria-hidden />
-					)}
-					{/* Where there is no room the names give way, then that it is another version, and how much there is to know never. */}
+					{/* Of two or three letters nobody can tell which file it is. */}
 					<span
-						className={cn(
-							"grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,auto)]",
-							isOne
-								? "@sm/record:grid-cols-[minmax(3rem,1fr)_auto_minmax(0,auto)]"
-								: "@4xl/record:grid-cols-[minmax(3rem,1fr)_auto_minmax(0,auto)]",
-						)}
+						ref={words}
+						data-slot="file-name"
+						className="truncate @max-[21rem]/pane:sr-only"
 					>
-						<span
-							className={cn(
-								"col-start-1 truncate",
-								!isOne && "hidden @4xl/record:inline",
-								isOne && many && "@max-sm/record:hidden",
-							)}
-						>
-							{names}
-						</span>
-						{!isOne && (
-							<span
-								className={cn(
-									"col-start-1 truncate @4xl/record:hidden",
-									many && "@max-lg/record:hidden",
-								)}
-							>{`${files.length} files`}</span>
-						)}
-						{many && (
-							<span className="col-start-2">
-								<span
-									className={cn(
-										"pl-1",
-										isOne ? "@max-sm/record:hidden" : "@max-lg/record:hidden",
-									)}
-								>
-									·{" "}
-								</span>
-								{many}
-							</span>
-						)}
-						{isOther && (
-							<span className="col-start-3 truncate pl-1">· {isOther}</span>
-						)}
+						{name}
 					</span>
-					{isDoubtful && <span className="sr-only">(something to check)</span>}
+					{/* There is more of it than is shown: where there is no room to say so, what is behind this button does. */}
+					{part && (
+						<span className="font-normal @max-[30rem]/pane:sr-only">
+							{`· ${part}`}
+						</span>
+					)}
+					{/* No arrow: nothing is chosen here. */}
+					{isDoubtful ? (
+						<TriangleAlert
+							aria-label="something to check"
+							className="text-warning"
+						/>
+					) : (
+						<Info
+							aria-hidden
+							className={cn(
+								"text-quiet",
+								part && "@max-[30rem]/pane:text-chalk",
+							)}
+						/>
+					)}
 				</Button>
 			</PopoverTrigger>
 			<PopoverContent
-				align="end"
+				align="start"
 				collisionPadding={8}
-				aria-label="Files"
+				aria-label={name}
 				tabIndex={0}
 				className="[:root:not([data-pointer])_&:focus]:outline-solid max-h-(--radix-popover-content-available-height) w-96 max-w-(--radix-popover-content-available-width) overflow-y-auto p-4"
 				// Not on the first thing in it: a second press of the key that opened this would lead away.
@@ -520,36 +571,26 @@ function Files({ files, onLead }: { files: readonly About[]; onLead: Lead }) {
 					leads.current = undefined;
 				}}
 			>
-				<div className="grid gap-4 text-sm">
-					{files.map(({ view, name, summary, isReading, told, why }) => {
-						const notes = why ? [{ text: why, isDoubt: true }, ...told] : told;
-						return (
-							<section key={view} aria-label={name} className="grid gap-1.5">
-								<h3 className="flex gap-2 font-semibold">
-									<span className="min-w-0 break-all">{name}</span>
-									<span className="font-normal text-quiet">{view}</span>
-								</h3>
-								{summary && <p>{summary}.</p>}
-								<ul className="grid gap-1.5 empty:hidden">
-									{notes.map((one) => (
-										<FileNote
-											key={one.text}
-											note={one}
-											onLead={(...where) => {
-												leads.current = where;
-												setOpen(false);
-											}}
-										/>
-									))}
-								</ul>
-								{!summary && notes.length === 0 && (
-									<p className="text-quiet">
-										{isReading ? "Being read…" : "Nothing to note"}
-									</p>
-								)}
-							</section>
-						);
-					})}
+				<div className="grid gap-1.5 text-sm">
+					{isCut && <p className="break-words font-medium">{name}</p>}
+					{summary && <p>{summary}.</p>}
+					<ul className="grid gap-1.5 empty:hidden">
+						{notes.map((one) => (
+							<FileNote
+								key={one.text}
+								note={one}
+								onLead={(...where) => {
+									leads.current = where;
+									setOpen(false);
+								}}
+							/>
+						))}
+					</ul>
+					{!summary && notes.length === 0 && (
+						<p className="text-quiet">
+							{isReading ? "Being read…" : "Nothing to note"}
+						</p>
+					)}
 				</div>
 			</PopoverContent>
 		</Popover>

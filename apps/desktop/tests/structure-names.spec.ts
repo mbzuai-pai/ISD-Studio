@@ -71,13 +71,14 @@ for (const [name, record] of Object.entries(RECORDS)) {
 	});
 }
 
-test("every stem and loop of a small structure is named, and every tenth position is numbered", () => {
+test("every stem and loop of a small structure is named, its ends are marked once, and every tenth position is numbered", () => {
 	const layout = layoutOf(elementsOf(RECORDS["tRNA-Phe"]));
 	const words = wordsAt(layout, 16, true).map(({ text }) => text);
 	const names = layout.parts
 		.filter(({ element }) => element.ranges.length > 0)
 		.map(({ element }) => element.name);
-	expect(names.filter((name) => !words.includes(name))).toEqual([]);
+	// "3′" stands at the end of the chain, and says all that "3′ end" beside it would.
+	expect(names.filter((name) => !words.includes(name))).toEqual(["3′ end"]);
 	expect(words.filter((word) => /^\d+$/.test(word)).map(Number)).toEqual([
 		10, 20, 30, 40, 50, 60, 70,
 	]);

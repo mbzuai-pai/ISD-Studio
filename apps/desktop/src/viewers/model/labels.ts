@@ -2,7 +2,7 @@
 // short line to it, or on it where that is large enough; a base in a helix has its neighbours all round, and a word that only stood
 // near it would name one of them.
 import type { Range } from "../structure/elements";
-import { begun } from "../structure/say";
+import { begun, rangesText } from "../structure/say";
 import { positionsIn } from "../structure/selection";
 import type { Size } from "./camera";
 import { type Copy, chainText, type ModelFile, signOf } from "./file";
@@ -53,7 +53,8 @@ const EVERY = 14;
 /** One in so many atoms of a base is a place that its name can lead to. */
 const EACH = 4;
 /** Half of a tube, and of a base across. */
-const [TUBE, BASE] = [1.05, 3];
+const TUBE = 1.05;
+export const BASE = 3;
 
 export function labelsOf(
 	{
@@ -67,6 +68,7 @@ export function labelsOf(
 		spanOf,
 		insteadOf,
 		isUnlinked,
+		copyOf,
 	}: ModelFile,
 	sequence: string,
 	ranges: readonly Range[],
@@ -87,7 +89,7 @@ export function labelsOf(
 		ends.length * copies.length <= ENDS
 			? ends
 			: [ends[0], ends[ends.length - 1]];
-	const chainOf = (id: string) => (hasChains ? id : undefined);
+	const chainOf = (id: string) => (hasChains && id ? id : undefined);
 	const measuredIn = (id: string) =>
 		copies.flatMap((copy) =>
 			copy.id === id
@@ -104,12 +106,21 @@ export function labelsOf(
 		]),
 	];
 	const baseText = (position: number) => `${sequence[position - 1]}${position}`;
-	/** One copy can have another base there than the next, and that has to be seen. */
+	/**
+	 * One copy can have another base there than the next, and that has to be seen: "G2 is A". A modified one of the same kind that has a
+	 * sign of its own is written as everybody writes it, "Ψ11".
+	 */
 	const textIn = ({ at }: Copy, position: number) => {
 		const residue = at.get(position) ?? -1;
-		const { isModified, name } = residues[residue] ?? {};
-		const isOther = isModified || insteadOf(residue) !== undefined;
-		return `${baseText(position)}${isOther && name ? ` is ${signOf(name)}` : ""}`;
+		const { isModified, name, letter } = residues[residue] ?? {};
+		if (!name) return baseText(position);
+		if (insteadOf(residue) !== undefined)
+			return `${baseText(position)} is ${name}`;
+		if (!isModified) return baseText(position);
+		const sign = signOf(name) ?? name;
+		return sign !== name && letter === sequence[position - 1].replace("T", "U")
+			? `${sign}${position}`
+			: `${baseText(position)} is ${sign}`;
 	};
 	const spotsOf = (residue: number): Spot[] => {
 		const { atoms } = residues[residue];
@@ -154,21 +165,37 @@ export function labelsOf(
 			residues[residue].isModified || insteadOf(residue) ? [position] : [],
 		),
 	);
-	const ofModified =
-		modified.flat().length > MODIFIED
-			? []
-			: copies.flatMap((copy, i) =>
-					modified[i]
-						.filter((position) => !namedIn(copy.id).includes(position))
-						.flatMap(baseIn(copy, i)),
-				);
+	const isFew = modified.flat().length <= MODIFIED;
+	const ofModified = isFew
+		? copies.flatMap((copy, i) =>
+				modified[i]
+					.filter((position) => !namedIn(copy.id).includes(position))
+					.flatMap(baseIn(copy, i)),
+			)
+		: [];
+	/** What the record has beyond an end of the copy, and the copy lacks: the strand of the record does not end here. */
+	const beyond = (
+		copy: Copy,
+		position: number,
+		way: 1 | -1,
+	): Range | undefined => {
+		let last = position;
+		while (
+			last + way >= 1 &&
+			last + way <= sequence.length &&
+			!isUnlinked(copy, last + way)
+		)
+			last += way;
+		if (last === position) return undefined;
+		return way > 0 ? [position + 1, last] : [last, position - 1];
+	};
 	const ofGaps = gaps.map(({ from, to, range, called, text }): Label => {
 		const [a, b] = acrossOf(residues, from, to);
 		return {
 			key: `gap ${from}`,
 			text: called,
 			spots: [{ at: mean([a, b]), thick: 0, along: [a, b] }],
-			names: { ranges: [range] },
+			names: { ranges: [range], chain: chainOf(copyOf(from) ?? "") },
 			tells: text,
 		};
 	});
@@ -176,7 +203,7 @@ export function labelsOf(
 	if (!withNames) return [...ofBases, ...ofGaps];
 	const namesOf = (copy: Copy) => {
 		const [from, to] = spanOf(copy);
-		const [has, all] = [copy.at.size, to - from + 1];
+		const [has, all] = [copy.at.size, sequence.length];
 		// Some that are not matched may well be there.
 		const isOpen = positionsIn([[from, to]]).some((one) =>
 			isUnlinked(copy, one),
@@ -191,12 +218,16 @@ export function labelsOf(
 		const [first, last] = spanOf(copy).map((one) => at.get(one) as number);
 		const [begin, end] = endsOf(residues, first, last);
 		const both = spanOf(copy).map((position, which): Label => {
-			const isNamed = namedIn(id).includes(position);
+			const isNamed =
+				namedIn(id).includes(position) ||
+				(isFew && modified[i].includes(position));
 			// Where the strand goes on in bases that nobody could link, this is no end of it.
 			const isEnd = !isUnlinked(copy, position + (which === 0 ? -1 : 1));
+			const lacks = beyond(copy, position, which === 0 ? -1 : 1);
 			const text = [
 				which === 0 && hasChains && id && `Chain ${id}`,
 				isEnd && (which === 0 ? "5′" : "3′"),
+				lacks && `(${rangesText([lacks])} missing)`,
 				isNamed && textIn(copy, position),
 			]
 				.filter(Boolean)
@@ -360,6 +391,17 @@ const FREE = 2;
 export const isOnWord = ({ x, y, text }: Point & { text: string }, at: Point) =>
 	Math.abs(at.x - x) <= wideOf(text) / 2 + 2 &&
 	Math.abs(at.y - y) <= LINE / 2 + 1;
+/** Whether a point is on a line, and not on what is at its ends. */
+export const isOnLine = (at: Point, a: Point, b: Point) => {
+	const long = Math.hypot(b.x - a.x, b.y - a.y);
+	if (long === 0) return false;
+	const [right, down] = [(b.x - a.x) / long, (b.y - a.y) / long];
+	const along = (at.x - a.x) * right + (at.y - a.y) * down;
+	const beside = Math.abs((at.y - a.y) * right - (at.x - a.x) * down);
+	return beside <= NEAR_LINE && along > AT_ENDS && along < long - AT_ENDS;
+};
+const NEAR_LINE = 4;
+const AT_ENDS = 10;
 /** Whether a word would lie on a circle, or in it. */
 export const isInCircle = (box: Box, at: Point, radius: number) =>
 	Math.hypot(
@@ -373,7 +415,7 @@ const TICKS = [7, 20, 34];
 const WAYS: readonly Way[] = TICKS.flatMap((tick) =>
 	DIRECTIONS.map((direction) => ({ direction, tick })),
 );
-const isOver = (a: Box, b: Box) =>
+export const isOver = (a: Box, b: Box) =>
 	a.x < b.x + b.width &&
 	b.x < a.x + a.width &&
 	a.y < b.y + b.height &&
@@ -398,6 +440,8 @@ export function boxOnLine(
 	b: Point,
 	text: string,
 	taken: readonly Box[],
+	/** Not every place will do. */
+	willDo: (box: Box) => boolean = () => true,
 ): Box | undefined {
 	const [right, down] = [b.x - a.x, b.y - a.y];
 	const long = Math.hypot(right, down);
@@ -415,7 +459,22 @@ export function boxOnLine(
 		long > under + 2 * SEEN_LINE
 			? ALONG.map((share) => on(share))
 			: BESIDE.map((side) => on(0.5, x * away * side, y * away * side));
-	return boxes.find((box) => !taken.some((other) => isOver(other, box)));
+	return boxes.find(
+		(box) => willDo(box) && !taken.some((other) => isOver(other, box)),
+	);
+}
+export const isSameBox = (a: Box, b: Box) =>
+	a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+/** The least box around two. */
+export function boxAround(one: Box, other: Box): Box {
+	const x = Math.min(one.x, other.x);
+	const y = Math.min(one.y, other.y);
+	return {
+		x,
+		y,
+		width: Math.max(one.x + one.width, other.x + other.width) - x,
+		height: Math.max(one.y + one.height, other.y + other.height) - y,
+	};
 }
 
 /** Whether a line goes through a box. */
@@ -430,6 +489,8 @@ const isAcross = (
 	});
 /** A word that lies on its own line is worse than any other. */
 const ACROSS = 3;
+/** The line of one word that another one lies on seems to begin there, and to lead from that. */
+const HIDDEN = 0.6;
 /** What a way costs that is not the first one: a word that covers half of itself in the model is worth as much. */
 const costOf = ({ direction, tick }: Way) =>
 	0.04 * Math.abs(direction) + 0.15 * TICKS.indexOf(tick);
@@ -480,7 +541,7 @@ export function placedLabels<T extends Wanted>(
 				x: at.x + right * far,
 				y: at.y + down * far,
 			});
-			const [begin, end] = [away + FREE, away + FREE + way.tick];
+			const end = away + FREE + way.tick;
 			// So far it is from the middle of the word to its edge in this direction.
 			const half = Math.min(
 				(width / 2 + FREE) / Math.max(Math.abs(right), 1e-6),
@@ -488,13 +549,29 @@ export function placedLabels<T extends Wanted>(
 			);
 			const place = on(end + half);
 			return isFree(place, text)
-				? { ...one, ...place, way, line: [on(begin), on(end)] }
+				? // From the thing itself: a line that began beside it would lead to whatever is next to it.
+					{ ...one, ...place, way, line: [at, on(end)] }
 				: undefined;
 		};
-		const costAt = (place: Point) =>
-			clearOf && isAcross(boxOf(place, text), clearOf) ? ACROSS : 0;
+		const costAt = ({ x, y, line }: Written<T>) => {
+			const box = boxOf({ x, y }, text);
+			const isHidden = out.some(
+				(other) =>
+					(line &&
+						isAcross(boxOf(other, other.text), {
+							from: line[0],
+							to: line[1],
+						})) ||
+					(other.line &&
+						isAcross(box, { from: other.line[0], to: other.line[1] })),
+			);
+			return (
+				(clearOf && isAcross(box, clearOf) ? ACROSS : 0) +
+				(isHidden ? HIDDEN : 0)
+			);
+		};
 		let best: Written<T> | undefined = one.way && placeAt(one.way);
-		if (best && costAt(best) > 0) best = undefined;
+		if (best && costAt(best) >= ACROSS) best = undefined;
 		let least = best ? 0 : Number.POSITIVE_INFINITY;
 		for (const way of WAYS) {
 			if (costOf(way) >= least) continue;

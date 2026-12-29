@@ -385,7 +385,7 @@ export function ResidueTable({
 	);
 	const near = withPairs && NEAR;
 	const partners = withPairs
-		? `Partner: position in ${name}, and Å between the base centres`
+		? "Partner: Å between base centres"
 		: `${noPairs ?? `No secondary structure of ${name} is known`}, so no partners are told`;
 	return (
 		<>
@@ -641,7 +641,7 @@ export function ResidueTable({
 						<span className="hidden truncate @min-[40rem]/pane:block">
 							{partners}
 							{withNear &&
-								` · Within ${TOUCHING} Å: between the nearest atoms, without water`}
+								` · Within ${TOUCHING} Å: nearest atoms, no bases or water`}
 						</span>
 						<span
 							className={cn(

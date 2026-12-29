@@ -23,8 +23,8 @@ export const radiusAt = (unit: number, isLine = false) =>
 		RADIUS * unit,
 		isLine ? (hasLetters(unit, true) ? HIGH_ENOUGH : 3.5) : 0,
 	);
-/** A small hairpin does not fill a large pane with a few large disks. */
-export const LARGEST_FITTED = 30;
+/** A small hairpin fills a pane as well as it can, but not with a few huge disks. */
+export const LARGEST_FITTED = 44;
 export const LARGEST = 60;
 /** Letters stand in bases from here on: they are 10 px high (design system, section 5.3). */
 export const LETTER = 0.62;
@@ -155,7 +155,7 @@ export function showing(
 }
 
 /** From here on a base can be told from its neighbours, and pointed at. */
-const CLEAR = 9;
+export const CLEAR = 9;
 /**
  * Where the person asked to go, all of it. What can be made out as the drawing stands is only brought into sight; anything else comes
  * to the middle, and so large that its letters can be read, as far as all of it fits.
