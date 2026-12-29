@@ -134,7 +134,7 @@ export type RequestCardProps = {
 	/** "Needs", then "Runs in": what the runtime reported, and nothing that Studio guessed. `full` is the whole of a short form. */
 	facts: readonly {
 		name: string;
-		/** What matters most of it, in Studio's words. It comes first and stands out: "no limits for this command." */
+		/** What matters most of it, in Studio's words. It comes first and stands out: "to run without this session's limits." */
 		lead?: string;
 		value: string;
 		full?: string;
@@ -160,18 +160,22 @@ export type RequestCardProps = {
 	labels?: Partial<Record<RequestAnswer, string>>;
 	/**
 	 * What an answer does here, where there is more to say than of any request: "Runs this once without limits: it can change any file
-	 * and use the network." It stands under the answers while that one has the pointer or focus, and what the request needs may have
+	 * and use the network." It can have shorter forms. It stands over the answers while that one has the pointer or focus, and what the request needs may have
 	 * scrolled out of sight.
 	 */
-	does?: Partial<Record<RequestAnswer, string>>;
+	does?: Partial<Record<RequestAnswer, string | readonly string[]>>;
 	/**
-	 * What an answer lets happen, in three or four words on the button itself: "without limits", "from any command". Whoever
-	 * is in a hurry reads the title, the block and the buttons. `does` and `scope` say the same whole, for assistive technology too.
+	 * What an answer covers that lasts longer than this once, in three or four words on the button itself: "this command, every time",
+	 * "from any command". Whoever is in a hurry reads the title, the block and the buttons. `scope` says the same whole, for assistive
+	 * technology too. What "Allow once" lets happen the card says.
 	 */
 	holds?: Partial<Record<RequestAnswer, string>>;
 	/** What "Allow for this session" covers, and until when; and shorter forms of the same, for a panel in which it has over two rows. */
 	scope?: readonly [string, ...string[]];
-	/** An answer that this request does not take, with the line that stands in its place, or with nothing there. */
+	/**
+	 * An answer that this request does not take, with the line that stands in its place. Without words its place stays empty, and each
+	 * of the others where it always is; with `null` it has no place either.
+	 */
 	without?: Partial<Record<RequestAnswer, string | null>>;
 	/** Leads to the message box, where the answer to this request is written. */
 	onWrite?: () => void;
@@ -325,7 +329,7 @@ function Card({
 	const returning = useRef(false);
 	const group = useRef<HTMLDivElement>(null);
 	const body = useRef<HTMLDivElement>(null);
-	const { goesOn, below, inRow, toBelow } = useBelow(body);
+	const { goesOn, below, unseen, inRow, toBelow } = useBelow(body);
 	const command = useRef<CommandHandle>(null);
 	/** The hand can still be on the request before: as it was when this one came. */
 	const [another] = useState(() => replaces || comesAfterAnAnswer(request));
@@ -444,6 +448,7 @@ function Card({
 		const all =
 			doesHere[what] ?? ANSWERS.find(({ answer }) => answer === what)?.does;
 		if (!all) return scope ?? [];
+		if (typeof all !== "string") return all;
 		if (what !== "stop" || !reasonGoes || !why.trim()) return [all];
 		const goes = REASON_GOES[reasonGoes];
 		return [`${all} ${goes}`, goes];
@@ -457,6 +462,22 @@ function Card({
 		: on
 			? doing(on)
 			: undefined;
+	/** Before anybody comes to an answer. Where what matters most of it is out of sight, it is first what allowing it does. */
+	const once = "once" in without ? [] : doing("once");
+	const atRest =
+		!unseen || once.length === 0
+			? scope
+			: "session" in without
+				? once
+				: [
+						...(scope ?? []).map((one) => `${once[0]} ${one}`),
+						// Both in few words: a bare "for this session" would not say how much that is.
+						...once.map((one) =>
+							holds.session
+								? `${one} “For this session”: ${holds.session}.`
+								: one,
+						),
+					];
 	/** Each answer says it itself, to whoever is about to give it. A finger comes to none before it presses. */
 	const isTouched = window.matchMedia("(hover: none)").matches;
 	/** What became of a press here. That an answer did not arrive is the host's to announce: the card can have been gone meanwhile. */
@@ -477,7 +498,8 @@ function Card({
 		changes?.filter(({ difference }) => difference === undefined).length ?? 0;
 	// Of a fact too: what a command is typed into can be another one than it seems.
 	const hidden = facts.reduce(
-		(n, { value, printed }) => n + hiddenIn(value, printed),
+		(n, { lead = "", value, printed }) =>
+			n + hiddenIn(lead) + hiddenIn(value, printed),
 		hiddenIn(asked, prose),
 	);
 	const signs = signsOfRequest({
@@ -728,19 +750,32 @@ function Card({
 					{refusal ? (
 						<Refusal key={refusal}>{refusal}</Refusal>
 					) : (
-						(said ?? scope) && (
-							<div
-								className={cn(
-									"h-full min-w-0 flex-1 content-end",
-									// Where the answers have no room to say what they hold, it is said here before anybody comes to one.
-									!said &&
-										!isTouched &&
-										"hidden low:block low:@min-[40rem]/answers:hidden",
-								)}
-							>
-								<InTwoRows forms={said ?? scope ?? []} />
-							</div>
-						)
+						<>
+							{(said ?? atRest) && (
+								<div
+									className={cn(
+										SAYS,
+										// Where the answers have no room to say what they hold, it is said here before anybody comes to one.
+										!said &&
+											!isTouched &&
+											"hidden low:block low:@min-[40rem]/answers:hidden",
+									)}
+								>
+									<InTwoRows forms={said ?? atRest ?? []} />
+								</div>
+							)}
+							{/* Where they say it themselves, only what the request needs, while that is out of sight. */}
+							{!said && !isTouched && unseen && once.length > 0 && (
+								<div
+									className={cn(
+										SAYS,
+										"low:hidden low:@min-[40rem]/answers:block",
+									)}
+								>
+									<InTwoRows forms={once} />
+								</div>
+							)}
+						</>
 					)}
 				</div>
 				{denying ? (
@@ -817,6 +852,7 @@ function Card({
 						{ANSWERS.map(({ answer: what, label }) => {
 							const no = without[what];
 							if (no === null) return null;
+							if (no === "") return <span key={what} aria-hidden />;
 							if (no)
 								return (
 									<p
@@ -835,9 +871,6 @@ function Card({
 									data-answer={what}
 									aria-describedby={describedBy(what)}
 									onClick={pressed(() => answer(what))}
-									data-alone={
-										(what === "once" && without.session === null) || undefined
-									}
 									// Not "enter": React does not tell that of an answer that comes under a pointer that rests.
 									onPointerOver={() => goes("pointer", what)}
 									onPointerOut={() => goes("pointer", null)}
@@ -850,7 +883,6 @@ function Card({
 									onFocus={() => goes("focus", what)}
 									onBlur={() => goes("focus", null)}
 									{...press}
-									className={cn(button, "data-alone:col-span-2")}
 								>
 									{labels[what] ?? label}
 									{holds[what] && (
@@ -911,10 +943,10 @@ function useComesBack(part: RefObject<HTMLElement | null>, then: () => void) {
 }
 
 /** The parts of the card that do not stand whole above the row over its foot. */
-const partsBelow = (body: HTMLElement) => {
+const partsBelow = (body: HTMLElement, which = "[data-part]") => {
 	const fold = body.getBoundingClientRect().bottom - footOf(body);
 	return goesOnBelow(body)
-		? [...body.querySelectorAll<HTMLElement>("[data-part]")].filter(
+		? [...body.querySelectorAll<HTMLElement>(which)].filter(
 				(part) => part.getBoundingClientRect().bottom > fold + AIR + 1,
 			)
 		: [];
@@ -924,6 +956,7 @@ const partsBelow = (body: HTMLElement) => {
 function useBelow(part: RefObject<HTMLElement | null>) {
 	const [goesOn, setGoesOn] = useState(false);
 	const [below, setBelow] = useState("");
+	const [unseen, setUnseen] = useState(false);
 	const [inRow, setInRow] = useState(false);
 	/** The button had focus. It keeps that in its other place, and where it goes the text of the card has it. */
 	const had = useRef(false);
@@ -945,6 +978,7 @@ function useBelow(part: RefObject<HTMLElement | null>) {
 				document.activeElement?.hasAttribute("data-parts-below") ?? false;
 			setGoesOn(goesOnBelow(el));
 			setInRow(inCommandsRow(el));
+			setUnseen(partsBelow(el, "[data-lead]").length > 0);
 			setBelow(
 				partsBelow(el)
 					.map(({ dataset }) => dataset.part)
@@ -964,6 +998,8 @@ function useBelow(part: RefObject<HTMLElement | null>) {
 		goesOn,
 		/** Their names, or nothing. */
 		below,
+		/** The words of a fact that matter most are among them. */
+		unseen,
 		/** They are named in the row of the command's own button. */
 		inRow,
 		/** The first of them comes to the upper edge, with the line that begins it. */
@@ -1028,6 +1064,7 @@ function Refusal({ children }: { children: string }) {
 	);
 }
 
+const SAYS = "h-full min-w-0 flex-1 content-end";
 /** The first of the forms that two rows are enough for. */
 function InTwoRows({ forms }: { forms: readonly string[] }) {
 	const el = useRef<HTMLSpanElement>(null);
@@ -1188,7 +1225,11 @@ function Fact({
 
 /** The words of a fact that come first. */
 export const Lead = ({ children }: { children?: string }) =>
-	children && <strong className="font-semibold">{children} </strong>;
+	children && (
+		<strong data-lead className="font-semibold">
+			<AgentText>{children}</AgentText>{" "}
+		</strong>
+	);
 
 /** A command among the facts, in rows of their height. */
 export const CODE_FACT = "whitespace-pre-wrap font-mono text-xs/5";

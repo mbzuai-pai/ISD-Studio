@@ -161,9 +161,7 @@ test("Permissions says where what the agent reads goes: no command on the networ
 	await button(page, /^Limits:/).click();
 	const menu = page.getByRole("menu");
 	await expect(menu.getByText("Commands cannot use the network")).toBeVisible();
-	await menu
-		.getByRole("menuitem", { name: "Permissions of this session…" })
-		.click();
+	await menu.getByRole("menuitem", { name: "Permissions…" }).click();
 	await expect(
 		page.getByRole("dialog", { name: /^Permissions/ }),
 	).toContainText("What the agent reads goes to OpenAI.");
@@ -293,9 +291,7 @@ test("the first words say what is read outside the project, and all of it stands
 	await expect(notice.getByText(own)).toBeHidden();
 	// Permissions tells of these settings as well.
 	await button(page, /^Limits:/).click();
-	await page
-		.getByRole("menuitem", { name: "Permissions of this session…" })
-		.click();
+	await page.getByRole("menuitem", { name: "Permissions…" }).click();
 	const permissions = page.getByRole("dialog", { name: /^Permissions/ });
 	await expect(permissions).toContainText(own);
 	await page.keyboard.press("Escape");
@@ -389,11 +385,14 @@ test("the message box says to answer first only where what is written waits for 
 	await say(page, "Run touch x");
 	await expect(slot(page, "request-card")).toBeVisible();
 	await expect(field(page)).toHaveAttribute("placeholder", FIRST);
-	// It takes a message while it waits: the box says what Send says.
+	// It takes a message while it waits, and that is no answer: Send says where it goes.
 	await openLive(page);
 	await say(page, "Run touch x");
 	await expect(slot(page, "request-card")).toBeVisible();
-	await expect(field(page)).toHaveAttribute("placeholder", INTO);
+	await expect(field(page)).toHaveAttribute(
+		"placeholder",
+		"Answer the request, or write to the agent",
+	);
 	await field(page).fill("And the stems");
 	await expect(send()).toHaveAccessibleDescription(new RegExp(INTO));
 	// Studio's own question holds nobody up.
@@ -446,9 +445,7 @@ test("with the view off it is said that what is attached goes all the same, for 
 	/** What Permissions says under the switch, as the switch's own peek does. */
 	const says = async () => {
 		await button(page, /^Limits:/).click();
-		await page
-			.getByRole("menuitem", { name: /^Permissions of this session/ })
-			.click();
+		await page.getByRole("menuitem", { name: /^Permissions…/ }).click();
 		const list = page.getByRole("dialog", { name: /^Permissions/ });
 		await expect(list).toBeVisible();
 		const text = (await list.textContent()) ?? "";

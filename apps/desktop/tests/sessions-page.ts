@@ -21,9 +21,7 @@ export const rows = (page: Page) =>
 export const row = (page: Page, name: string | RegExp) =>
 	rows(page).getByRole("button", { name }).first();
 export const head = (page: Page) =>
-	panel(page)
-		.getByRole("button", { name: /^(New session|Agent)/ })
-		.first();
+	panel(page).locator("[data-slot=session-title]");
 
 export async function open(page: Page, options: Partial<OpenOptions> = {}) {
 	await openShell(page, {

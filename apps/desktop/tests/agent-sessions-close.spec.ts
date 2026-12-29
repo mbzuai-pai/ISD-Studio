@@ -65,7 +65,8 @@ test("one at rest is closed from the menu over the panel, and its next message o
 });
 
 test("one that has not begun has nothing to close", async ({ page }) => {
-	await open(page);
+	await open(page, { has: 1 });
+	await newSession(page);
 	await head(page).click();
 	await expect(entry(page, "New session")).toBeVisible();
 	await expect(page.getByRole("menuitem", { name: /lose/ })).toHaveCount(0);

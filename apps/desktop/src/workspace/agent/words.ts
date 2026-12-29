@@ -42,8 +42,10 @@ export const NOT_WITH_A_KEY = [
 	"“Allow once”: this command, this one time, without limits.",
 ] as const;
 /** What lifting the limits for one command means, where what it needs may have scrolled out of sight. */
-export const ONCE_WITHOUT_LIMITS =
-	"Runs this once without limits: it can change any file and use the network.";
+export const ONCE_WITHOUT_LIMITS = [
+	"Runs this once without limits: it can change any file and use the network.",
+	"Runs this once without limits.",
+] as const;
 
 /**
  * What a session may do without asking, from the strictest to none: the label, the short line of the menu, and the string that says
@@ -95,6 +97,8 @@ export const strictness = (id: LimitsId) =>
 	LIMITS.findIndex((one) => one.id === id);
 /** In the message field while the turn waits for an answer, and what is written waits for the turn. */
 export const ANSWER_FIRST = "Answer first, or write for later";
+/** Where it takes a message meanwhile, which answers nothing. */
+export const ANSWER_ABOVE = "Answer the request, or write to the agent";
 export const OWN_SETTINGS =
 	"Your own Codex settings can let the agent do more without asking.";
 /** What new sessions of this project start with, unless the one before had tighter ones. */
@@ -168,8 +172,11 @@ export const ANSWERED: Record<RequestAnswer, string> = {
 	once: "You allowed this once",
 	session: "You allowed this for the session",
 	deny: "You denied this",
-	stop: "You denied this and stopped the turn",
+	// That the turn was stopped its summary says, where it does (`DENIED_AND_STOPPED`).
+	stop: "You denied this",
 };
+/** Where the turn broke off by itself before it could be stopped. */
+export const DENIED_AND_STOPPED = "You denied this and stopped the turn";
 export const BY_APPROVAL = "Allowed by your session approval";
 export const WITHOUT_LIMITS = "Ran without this session's limits";
 /** The end of a request that nobody answered, where its turn's end does not say it. */
@@ -222,7 +229,7 @@ export const answeredAs = (
 		(kind === "files" &&
 			folder &&
 			answer === "once" &&
-			"You allowed this and opened the folder") ||
+			"You allowed this and any change in the folder") ||
 		ANSWERED[answer]
 	);
 };
@@ -235,6 +242,8 @@ export const WITHIN_WIDER =
 	"Not asked: within the wider limits that you allowed for this turn";
 export const BLOCKED = "This session's limits stopped it";
 export const REFUSED = "Refused without asking you";
+/** Of a tool or a change where another one of the turn was asked about: under the record of that it would pass for allowed. */
+export const NOT_ASKED = "Not asked";
 /** The runtime went on without the answer that it had asked for. */
 export const UNASKED = "Ran without your answer";
 export const LIMITS_UNKNOWN = "Which limits it had is not known";

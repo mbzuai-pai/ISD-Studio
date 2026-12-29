@@ -367,7 +367,6 @@ const readRows = (limits: LimitsId): Row[] => [
 		mono: true,
 		state: "failed",
 		time: "0.6 s",
-		note: "Exit code 1",
 		preset: limitsOf(limits).label,
 		ran: limits === "full" ? "without" : "within",
 		output:
@@ -432,16 +431,16 @@ const question = (limits: LimitsId): Turn => ({
 });
 
 /** What comes of a request that was allowed, where that is something the agent does by itself. */
-function comesOf(id: string, request: Request, how: string): Row | undefined {
+function comesOf(id: string, request: Request): Row | undefined {
 	const { about, command, under = START } = request;
-	const row = { id, text: command, state: "done", how } as const;
+	const row = { id, text: command, state: "done" } as const;
 	switch (about?.kind) {
 		case undefined:
-			return rowOf(id, request, under, how);
+			return rowOf(id, request, under);
 		case "command":
 			return about.how === "input" || about.how === "connection"
 				? undefined
-				: rowOf(id, request, under, how);
+				: rowOf(id, request, under);
 		case "files":
 			return {
 				...row,
@@ -459,8 +458,8 @@ function comesOf(id: string, request: Request, how: string): Row | undefined {
 	}
 }
 
-/** A command that has run, or that runs: whose answer let it, and that nothing limited it. */
-function rowOf(id: string, asked: Ask, limits: LimitsId, how?: string): Row {
+/** A command that has run, or that runs, and that nothing limited. */
+function rowOf(id: string, asked: Ask, limits: LimitsId): Row {
 	return {
 		id,
 		text: asked.command,
@@ -471,7 +470,7 @@ function rowOf(id: string, asked: Ask, limits: LimitsId, how?: string): Row {
 		ran: "without",
 		...(limits === "full"
 			? { preset: limitsOf(limits).label }
-			: { note: WITHOUT_LIMITS, how }),
+			: { note: WITHOUT_LIMITS }),
 	};
 }
 function ranOf(rows: Row[], id = `ran-${rows[0].id}`): Part {
@@ -542,6 +541,7 @@ export type Asks =
 	| "then-question"
 	| "long"
 	| "hiding"
+	| "hiding-folder"
 	| "key"
 	| "own-sign"
 	| "maybe-key"
@@ -552,6 +552,12 @@ const ASKS: Record<Asks, Ask[]> = {
 	"then-question": [pip, KINDS.question],
 	long: [script],
 	hiding: [hiding],
+	"hiding-folder": [
+		{
+			...KINDS.folder,
+			about: { ...KINDS.folder.about, folder: "/data/\u202eerahs" },
+		},
+	],
 	key: [key],
 	"own-sign": [ownSign],
 	"maybe-key": [maybeKey],
@@ -715,9 +721,7 @@ function start(
 			return last(
 				{ state: "done", ended: `Done · ${NOW}` },
 				record(`You allowed this once · ${NOW}`, "allowed"),
-				...(limits === "full"
-					? []
-					: [ranOf([rowOf("r-ran", pip, limits, "You allowed this once")])]),
+				...(limits === "full" ? [] : [ranOf([rowOf("r-ran", pip, limits)])]),
 				...answeredWith(says),
 			);
 		case "stopped":
@@ -1142,7 +1146,6 @@ export function useAgentStandIn({
 								mono: true,
 								state: "failed",
 								time: "1 s",
-								note: "Exit code 1",
 								preset: limitsOf(limits).label,
 								ran: "within",
 								output: "ERROR: Could not find a version that satisfies it",
@@ -1164,7 +1167,7 @@ export function useAgentStandIn({
 				({ command, since }) => command === what.command && !since,
 			)
 		)
-			run(rowOf(id(), what, limits, BY_APPROVAL), goOn);
+			run({ ...rowOf(id(), what, limits), how: BY_APPROVAL }, goOn);
 		else ask(what);
 	};
 	/** After the install the figure is drawn. It takes the place of the person's, about which Studio asks under No limits here. */
@@ -1404,7 +1407,7 @@ export function useAgentStandIn({
 			return;
 		}
 		/** What was allowed: its row says whose answer let it, and of a command that nothing limited it. */
-		const row = denied ? undefined : comesOf(id(), request, words);
+		const row = denied ? undefined : comesOf(id(), request);
 		const left = requests.filter((r) => r !== request);
 		// The same command once more after a first refusal; another one after the first that was allowed; and then none.
 		const next: Request | null =

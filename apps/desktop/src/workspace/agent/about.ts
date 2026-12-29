@@ -217,12 +217,17 @@ export function aboutOf(
 		}
 		case "workspace": {
 			const { command, targets } = asked.detail as WorkspaceDetail;
+			const { name, op } = (command ?? {}) as Record<string, unknown>;
 			return {
 				kind: "workspace",
+				before: TAKES_AWAY[String(op ?? name)],
 				facts: [
-					{ name: "Command", value: linesOf(command) },
-					{ name: "Changes", value: linesOf(targets) },
-				].filter(({ value }) => value),
+					{ name: "Command", of: command },
+					{ name: "Changes", of: targets },
+				].flatMap(({ name, of }) => {
+					const value = saysAll(asked.title, of) ? "" : linesOf(of);
+					return value ? [{ name, value }] : [];
+				}),
 			};
 		}
 		case "user-input": {
@@ -242,6 +247,29 @@ export function aboutOf(
 	}
 }
 
+/** Of Studio's own commands those that take something away: "changes" would be too small a word for it. */
+const TAKES_AWAY: Partial<Record<string, string>> = {
+	delete: "deletes something of yours",
+	"artifacts.remove": "removes something of yours",
+};
+/**
+ * Whether the title has all of it already: a command that is no more than its first word, "delete" in "Delete Figure-2", or one thing
+ * that is all that it names after that. Anything else is shown: two names in a title can read as one, and nothing that is asked is
+ * left out.
+ */
+function saysAll(title: string, one: unknown) {
+	const [does, ...names] = title.split(" ");
+	if (Array.isArray(one))
+		return one.length === 0 || (one.length === 1 && one[0] === names.join(" "));
+	const { name, ...rest } = (one ?? {}) as { name?: unknown };
+	return (
+		typeof name === "string" &&
+		name !== "" &&
+		Object.keys(rest).length === 0 &&
+		(does === name ||
+			does === name.replace(/^./, (first) => first.toUpperCase()))
+	);
+}
 /** A question with its choices, a line for each. One that reads otherwise stands as it came: nothing that is asked is left out. */
 function questionOf(one: unknown): string {
 	const { question, header, options, multiSelect } = {

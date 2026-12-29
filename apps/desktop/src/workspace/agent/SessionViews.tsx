@@ -91,6 +91,8 @@ const namingOf = (
 			}
 		: undefined;
 
+/** What it is about, for that is how a person knows it again; the agent and its number while nothing was said in it. */
+const titleOf = ({ about, agent }: SessionRow) => about ?? agent;
 /** What closing does is in its name: what runs or waits ends with it. */
 const closingOf = ({ isBusy }: SessionRow) =>
 	isBusy ? "Stop and close" : "Close";
@@ -98,9 +100,9 @@ const closingOf = ({ isBusy }: SessionRow) =>
 const failedToClose = new Map<string, string | number>();
 /** Closes it, and says what came of it where the line in the conversation is not on the screen. */
 async function closes(sessions: Sessions, row: SessionRow) {
-	const { id, about, agent } = row;
+	const { id } = row;
 	if (!id) return;
-	const what = `“${shortened(about ?? agent)}”`;
+	const what = `“${shortened(titleOf(row))}”`;
 	const not = await sessions.close(id);
 	// Each is one of its own: pressing "Try again" takes the one before away, and would take the next one along.
 	const before = failedToClose.get(id);
@@ -165,7 +167,7 @@ export function useSessionEntries(sessions: Sessions): PaletteEntry[] {
 				// It is searched too.
 				id: row.agent,
 				group: "Sessions",
-				label: row.about ?? row.agent,
+				label: titleOf(row),
 				also: row.before,
 				icon: Sparkles,
 				value: row.state === "needs you" ? "Needs you" : row.told,
@@ -178,7 +180,7 @@ export function useSessionEntries(sessions: Sessions): PaletteEntry[] {
 							id: "rename",
 							group: COMMANDS,
 							// Another row of the list can have the keyboard.
-							label: `Rename “${shortened(inPanel.about ?? inPanel.agent)}”`,
+							label: `Rename “${shortened(titleOf(inPanel))}”`,
 							icon: Pencil,
 							shortcut: NAME_KEY,
 							onSelect: () => sessions.names(true),
@@ -191,7 +193,7 @@ export function useSessionEntries(sessions: Sessions): PaletteEntry[] {
 						{
 							id: "close",
 							group: COMMANDS,
-							label: `${closingOf(shown)} “${shortened(shown.about ?? shown.agent)}”`,
+							label: `${closingOf(shown)} “${shortened(titleOf(shown))}”`,
 							icon: Power,
 							onSelect: () => void closes(sessions, shown),
 						},
@@ -326,10 +328,6 @@ export function SessionsList({ sessions }: { sessions: Sessions }) {
 		sessions.subscribe,
 		() => sessions.get().failure,
 	);
-	const isRead = useSyncExternalStore(
-		sessions.subscribe,
-		() => sessions.get().listed !== undefined,
-	);
 	/** Whoever tries again is told, also where it is the same. */
 	const [tries, setTries] = useState(0);
 	const all = useRef<HTMLDivElement>(null);
@@ -361,15 +359,10 @@ export function SessionsList({ sessions }: { sessions: Sessions }) {
 			</div>
 			<SidebarList
 				label="Sessions"
-				emptyText={
-					isRead && !failure
-						? "Nothing was asked in this project yet."
-						: undefined
-				}
 				items={rows.map((row) => ({
 					id: row.key,
 					// What it is about has the room; which agent it was is said in the tip and in the description.
-					name: row.about ?? row.agent,
+					name: titleOf(row),
 					whole: row.name,
 					icon: Sparkles,
 					state: row.state,
@@ -436,6 +429,7 @@ export function SessionsPanel({ sessions }: { sessions: Sessions }) {
 	);
 	const rows = useSessionRows(sessions);
 	const about = rows.find(({ key }) => key === waits)?.about;
+	const waiting = rows.filter(({ state }) => state === "needs you").length;
 	const row = rows.find(({ key }) => key === shown);
 	const id = row?.id;
 	const closed = useSyncExternalStore(sessions.subscribe, () =>
@@ -498,13 +492,18 @@ export function SessionsPanel({ sessions }: { sessions: Sessions }) {
 						data-slot="other-session-waits"
 						className={cn(LINE, "flex min-h-9 items-center gap-2 py-1 pr-1")}
 					>
-						<span
-							aria-hidden
-							className="size-2 shrink-0 rounded-full bg-warning forced-colors:bg-[CanvasText]"
-						/>
 						<span className="min-w-0 flex-1 truncate">
-							{sessions.nameOf(waits)} needs a decision
-							{about && <span className="text-quiet">: {about}</span>}
+							{waiting > 1
+								? `${waiting} sessions`
+								: (about ?? sessions.nameOf(waits))}
+						</span>
+						{/* As their rows say it: it is the same, in another place. */}
+						<span className="inline-flex shrink-0 items-center gap-1.5 text-agent">
+							<span
+								aria-hidden
+								className="size-1.75 rounded-full bg-agent forced-colors:bg-[CanvasText]"
+							/>
+							{waiting > 1 ? "Need you" : "Needs you"}
 						</span>
 						<button
 							type="button"
@@ -583,15 +582,20 @@ export function SessionsMenu({ sessions }: { sessions: Sessions }) {
 				leadsTo.current = "composer";
 			},
 		},
-		{
-			id: "rename",
-			label: "Rename",
-			shortcut: NAME_KEY,
-			unavailable: naming ? undefined : whyNot[0],
-			onSelect: () => {
-				leadsTo.current = "name";
-			},
-		},
+		// One that has not begun is nothing yet that could have a name.
+		...(!shown || shown.unnamable === "not begun"
+			? []
+			: [
+					{
+						id: "rename",
+						label: "Rename",
+						shortcut: NAME_KEY,
+						unavailable: naming ? undefined : whyNot[0],
+						onSelect: () => {
+							leadsTo.current = "name";
+						},
+					},
+				]),
 		...(shown?.isOpen
 			? [
 					{
@@ -606,7 +610,10 @@ export function SessionsMenu({ sessions }: { sessions: Sessions }) {
 			(row): MenuEntry => ({
 				type: "radio",
 				id: row.key,
-				label: row.name,
+				// Two with the same name are told apart by the number that their marks have. It stands first: a long name is cut.
+				label: rows.some((one) => one !== row && titleOf(one) === titleOf(row))
+					? `${row.agent} · ${titleOf(row)}`
+					: titleOf(row),
 				mark: row.state === "needs you" ? "Needs you" : row.told,
 				checked: row.shown,
 				onSelect: () => {
@@ -627,6 +634,16 @@ export function SessionsMenu({ sessions }: { sessions: Sessions }) {
 				className="max-w-90 flex-1"
 			/>
 		);
+	// There is no other to go to, and this one is new already.
+	if (entries.length === 1)
+		return (
+			<span
+				data-slot="session-title"
+				className="flex min-h-8 items-center px-2 text-base font-medium"
+			>
+				New session
+			</span>
+		);
 	return (
 		<DropdownMenu
 			label="Sessions"
@@ -644,11 +661,14 @@ export function SessionsMenu({ sessions }: { sessions: Sessions }) {
 				<button
 					ref={button}
 					type="button"
+					data-slot="session-title"
+					// The marks of what it changed have its number.
+					aria-description={shown?.about && shown.agent}
 					aria-keyshortcuts={naming && NAME_KEY}
 					className="focus-inside flex min-h-8 min-w-0 items-center gap-1 rounded-md px-2 text-base font-medium hover:bg-fill aria-expanded:bg-fill"
 				>
 					<span data-name className="truncate">
-						{shown?.name ?? "New session"}
+						{shown ? titleOf(shown) : "New session"}
 					</span>
 					<ChevronDown aria-hidden className="size-3.5 shrink-0 text-quiet" />
 				</button>

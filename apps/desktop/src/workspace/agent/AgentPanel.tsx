@@ -55,7 +55,6 @@ import {
 	exceptionsOf,
 	grantedIn,
 	openedIn,
-	TO_ANSWER,
 	wordsOf,
 } from "./card";
 import type { AgentSession, Part, Turn, Words } from "./session";
@@ -692,7 +691,6 @@ export function AgentPanel({
 				);
 			case "record": {
 				const words = wordsOf(part.of, session);
-				const facts = words.facts.filter(({ name }) => name !== TO_ANSWER);
 				const approval = session.approvals.find(
 					({ id }) => id === part.approval,
 				);
@@ -708,7 +706,7 @@ export function AgentPanel({
 							...words,
 							facts: part.approval
 								? [
-										...facts,
+										...words.facts,
 										{
 											name: inForce ? "Allowed" : "Was allowed",
 											value: approvedAs(
@@ -721,7 +719,7 @@ export function AgentPanel({
 											).covers,
 										},
 									]
-								: facts,
+								: words.facts,
 							reason: part.of.reason,
 						}}
 						why={part.why}

@@ -107,6 +107,7 @@ type Allowed = {
 	subjectName?: string;
 	changes?: readonly { path: string; difference?: string }[];
 	facts: readonly {
+		lead?: string;
 		value: string;
 		full?: string;
 		agentSigns?: number | null;
@@ -134,8 +135,8 @@ export function signsOfRequest({
 			own: agentSigns.changes,
 		},
 		// An empty `full` is none: the card shows `value` then.
-		...facts.map(({ value, full, agentSigns: own }) => ({
-			shown: full || value,
+		...facts.map(({ lead = "", value, full, agentSigns: own }) => ({
+			shown: `${lead} ${full || value}`,
 			own,
 		})),
 	];

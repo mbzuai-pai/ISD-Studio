@@ -97,7 +97,7 @@ test("a command that was allowed stands under the answer that let it run", () =>
 	const [once] = turns(recorded("request-allowed-once"));
 	expect(read(once)).toEqual([
 		"You allowed this once: touch one.txt",
-		"Ran 1 command · 4 s > touch one.txt, done, You allowed this once, Ran without this session's limits",
+		"Ran 1 command · 4 s > touch one.txt, done, Ran without this session's limits",
 		"Done.",
 		"Done",
 	]);
@@ -133,7 +133,7 @@ test("what was denied never counts as run", () => {
 	]);
 	const [stopped] = turns(recorded("request-denied-and-stopped"));
 	expect(read(stopped)).toEqual([
-		"You denied this and stopped the turn: touch one.txt",
+		"You denied this: touch one.txt",
 		"Stopped by you",
 	]);
 });
@@ -235,7 +235,7 @@ test("files, tools, permissions and questions are not called commands", () => {
 	const [files] = turns(recorded("file-change"));
 	expect(read(files)).toEqual([
 		"You allowed this once: notes.md",
-		"Changed 1 file > notes.md, done, You allowed this once",
+		"Changed 1 file > notes.md, done",
 		"Written.",
 		"Done",
 	]);
@@ -243,7 +243,7 @@ test("files, tools, permissions and questions are not called commands", () => {
 	const [tool] = turns(recorded("mcp-tool-approval"));
 	expect(read(tool).slice(0, 2)).toEqual([
 		"You allowed this once: isd: workspace_command",
-		"Used 1 tool · 4 s > isd: workspace_command, done, You allowed this once",
+		"Used 1 tool · 4 s > isd: workspace_command, done",
 	]);
 	// What a tool does to files, only the tool knows.
 	expect(summary(tool)[0]).toBe("No change to a file was reported");
@@ -395,7 +395,7 @@ test("what the agent does between two pieces of its words is one group", () => {
 		),
 	);
 	expect(read(turn)).toEqual([
-		"Ran 2 commands; used 1 tool > ls, done, not asked (Work in this project) > python a.py, failed, not asked (Work in this project), Exit code 1 > Searched for “UMAP”, done, not asked (Work in this project)",
+		"Ran 2 commands; used 1 tool > ls, done, not asked (Work in this project) > python a.py, failed, not asked (Work in this project) > Searched for “UMAP”, done, not asked (Work in this project)",
 		"So.",
 		"running",
 	]);
@@ -577,7 +577,7 @@ test("a command that ran, and may not run again without limits, has run", () => 
 	);
 	expect(read(yes)).toEqual([
 		"You allowed this once: curl x",
-		`Ran 1 command · 2 s > curl x, done, You allowed this once, ${FREELY}`,
+		`Ran 1 command · 2 s > curl x, done, ${FREELY}`,
 		"Done",
 	]);
 });
@@ -625,7 +625,7 @@ test("what is asked while a command runs says nothing of how it came to run", ()
 	);
 	expect(read(both)).toEqual([
 		"You allowed this once: pip install",
-		`Ran 1 command · 5 s > pip install, done, You allowed this once, ${FREELY}`,
+		`Ran 1 command · 5 s > pip install, done, ${FREELY}`,
 		`You denied this: ${type}`,
 		"Done",
 	]);
@@ -888,16 +888,49 @@ test("nothing that a request says is lost on the way to its card", () => {
 			"as a text",
 		],
 	});
+	// What its title says already is not said again, and anything else is.
+	const own = (title: string, command: unknown, targets: unknown[]) => {
+		const [name, data, ...at] = wants("p", "workspace", { command, targets });
+		const { about: is } = about([name, { ...data, title }, ...at] as Told);
+		return is?.kind === "workspace"
+			? is.facts.map(({ name, value }) => `${name} ${value}`)
+			: undefined;
+	};
+	const FIGURE = "Delete Figure-2";
+	expect(own(FIGURE, { name: "delete" }, ["Figure-2"])).toEqual([]);
+	expect(own(FIGURE, { name: "replace" }, ["Figure-2", "Figure-3"])).toEqual([
+		"Command name: replace",
+		"Changes - Figure-2\n- Figure-3",
+	]);
+	expect(own(FIGURE, { name: "delete", versions: 3 }, [])).toEqual([
+		"Command name: delete\nversions: 3",
+	]);
+	// Each has a place of its own in the title: the name of one is not said by a longer one, nor by another of its name.
+	const LOOP = "Delete Stem loop";
+	for (const [title, ...targets] of [
+		[LOOP, "Stem", "Stem loop"],
+		[LOOP, "Stem"],
+		[LOOP, "loop"],
+		[LOOP, "Stem", "loop"],
+		[FIGURE, "Figure-2", "Figure-2"],
+	])
+		expect(own(title, { name: "delete" }, targets), title).toHaveLength(1);
+	expect(own(LOOP, undefined, ["Stem loop"])).toEqual([]);
+	// What is done is its first word, and not a part of a name.
 	expect(
-		of("workspace", { command: { name: "delete" }, targets: ["Figure-2"] })
-			.about,
-	).toEqual({
-		kind: "workspace",
-		facts: [
-			{ name: "Command", value: "name: delete" },
-			{ name: "Changes", value: "- Figure-2" },
-		],
-	});
+		own("Delete Restore point", { name: "restore" }, ["Restore point"]),
+	).toEqual(["Command name: restore"]);
+	// To take something away is no mere change.
+	const before = (command: unknown) => {
+		const { about } = of("workspace", { command, targets: [] });
+		return about?.kind === "workspace" ? about.before : "no such request";
+	};
+	expect(before({ name: "delete" })).toBe("deletes something of yours");
+	expect(before({ op: "artifacts.remove" })).toBe("removes something of yours");
+	expect(before({ op: "artifacts.register" })).toBeUndefined();
+	expect(before(undefined)).toBeUndefined();
+	for (const like of ["Figure", "2", "Figure-20", { name: "Figure-2" }])
+		expect(own(FIGURE, undefined, [like])).toHaveLength(1);
 	// Where the service counted them and found none in what is asked, the agent wrote none; where it did not count, nobody knows.
 	const run = { about: "start", command: "make" };
 	expect(of("command", { ...run, agent_signs: [] }).own).toBe(0);
@@ -1233,7 +1266,9 @@ test("an allowed change that opened a folder is told as that, and a turn that wa
 	const [turn] = turns(
 		events(...begin, wants("p1", "file-change", change), ...once("p1"), ends()),
 	);
-	expect(read(turn)[0]).toMatch(/^You allowed this and opened the folder: /);
+	expect(read(turn)[0]).toMatch(
+		/^You allowed this and any change in the folder: /,
+	);
 	const nothing = (how: string) =>
 		summaryOf(shown(...begin, ends(how)), "OpenAI", PLACE).find(
 			({ id }) => id === "none",
@@ -1468,7 +1503,7 @@ test("a command that ran, and was then refused a second run, is never said not t
 	);
 	expect(read(allowed)).toEqual([
 		"You allowed this once: curl x",
-		`Ran 1 command · 5 s > curl x, failed, You allowed this once, ${FREELY}`,
+		`Ran 1 command · 5 s > curl x, failed, ${FREELY}`,
 		"You denied this: curl x",
 		"Done",
 	]);
@@ -1565,14 +1600,14 @@ test("an answer that may not have arrived is not said to have let anything run, 
 	expect(lost("allow-once", ran("c1", none))[0]).toBe(DOUBT);
 	expect(lost("allow-once", ran("c1", none))).toHaveLength(2);
 	expect(lost("allow-once", ran("c1"))[1]).toBe(
-		`Ran 1 command · 2 s > pip install, done, You allowed this once, ${FREELY}`,
+		`Ran 1 command · 2 s > pip install, done, ${FREELY}`,
 	);
 	expect(
 		lost("allow-once", ran("c1", { status: "failed", exit_code: null }))[1],
-	).toContain("pip install, failed, You allowed this once");
+	).toContain("pip install, failed");
 	expect(
 		lost("allow-once", ran("c1", { ...none, output: "Collecting" }))[1],
-	).toContain("pip install, stopped, You allowed this once");
+	).toContain("pip install, stopped");
 	// Of a no there is no doubt: whether it arrived or not, nothing ran.
 	expect(lost("deny", ran("c1", none))[0]).toBe("You denied this: pip install");
 	// One that asked to run again, and failed, may have failed before it asked.
@@ -1580,9 +1615,7 @@ test("an answer that may not have arrived is not said to have let anything run, 
 	const failed = ran("c1", { status: "failed", exit_code: 7 });
 	expect(lost("allow-once", failed, again)[0]).toContain(BLOCKED);
 	expect(lost("allow-once", failed, again)[1]).toContain("It is not known");
-	expect(lost("allow-once", ran("c1"), again)[1]).toContain(
-		"done, You allowed this once",
-	);
+	expect(lost("allow-once", ran("c1"), again)[1]).toContain("done");
 	// The answer of an approval leaves a record where nobody knows whether it arrived.
 	const covered = shown(
 		...begin,
@@ -1723,7 +1756,8 @@ test("a question about a call is about the one that was under way", () => {
 	expect(read(one).slice(0, 3)).toEqual([
 		`Used 1 tool · 1 s > ${RUN}, ${UNDER}`,
 		"You allowed this once: isd: run",
-		`Used 2 tools > ${RUN}, You allowed this once > ${RUN}, ${UNDER}`,
+		// Under the record of an answer one that nobody was asked about would pass for allowed: it says so.
+		`Used 2 tools > ${RUN} > ${RUN}, Not asked`,
 	]);
 	// One that names its call leaves no question.
 	const named = shown(
@@ -1738,8 +1772,158 @@ test("a question about a call is about the one that was under way", () => {
 	expect(read(named).slice(0, 3)).toEqual([
 		`Used 1 tool · 5 s > ${RUN}, ${UNDER}`,
 		"You allowed this once: isd: run",
-		`Used 1 tool · 3 s > ${RUN}, You allowed this once`,
+		`Used 1 tool · 3 s > ${RUN}`,
 	]);
+});
+
+test("a change that nobody was asked about says so after one that was allowed, and not after a denial", () => {
+	const change = (id: string): Told => [
+		"file.changed",
+		{ status: "completed", changes: [{ path: `/p/${id}`, kind: "add" }] },
+		id,
+	];
+	const after = (...answer: Told[]) =>
+		read(
+			shown(
+				...begin,
+				wants("p1", "file-change", {
+					changes: [{ path: "/p/a", kind: "add" }],
+				}),
+				...answer,
+				change("b"),
+				ends(),
+			),
+		).at(-2);
+	expect(after(...once("p1"))).toMatch(/done, Not asked$/);
+	expect(after(...denied("p1"))).toMatch(/project\)$/);
+	// The same again would say that the denial did not count.
+	const same = (...answer: Told[]) =>
+		read(
+			shown(
+				...begin,
+				wants("p1", "file-change", {
+					changes: [{ path: "/p/b", kind: "add" }],
+				}),
+				...answer,
+				change("b"),
+				ends(),
+			),
+		).at(-2);
+	expect(same(...denied("p1"))).toMatch(/done, Not asked$/);
+	// What was allowed was a command: nobody takes that for a yes to a change.
+	const turn = shown(
+		...begin,
+		runs("c1", "curl x"),
+		asks("p1", "c1"),
+		...once("p1"),
+		ran("c1"),
+		change("b"),
+		ends(),
+	);
+	expect(read(turn).at(-2)).not.toContain("Not asked");
+});
+
+test("what the person denied and the agent then does without asking says that nobody was asked", () => {
+	const again = (command: string) =>
+		read(
+			shown(
+				...begin,
+				asks("p1", "c1", { command: "make clean" }),
+				...denied("p1"),
+				runs("c2", command),
+				ran("c2"),
+				ends(),
+			),
+		).at(-2);
+	expect(again("make clean")).toBe(
+		"Ran 1 command · 1 s > make clean, done, Not asked",
+	);
+	expect(again("ls")).toBe(`Ran 1 command · 1 s > ls, done, ${UNDER}`);
+	const tool = (name: string) =>
+		read(
+			shown(
+				...begin,
+				wants("p1", "tool", { tool: "run", server: "isd" }),
+				...denied("p1"),
+				["tool.started", { tool: name, server: "isd" }, "u2"],
+				["tool.ended", { tool: name, status: "completed" }, "u2"],
+				ends(),
+			),
+		).at(-2);
+	expect(tool("run")).toMatch(/done, Not asked$/);
+	expect(tool("list")).toMatch(/project\)$/);
+});
+
+test("one that begins while another waits for its answer was not asked about either", () => {
+	const call = (id: string): Told => [
+		"tool.started",
+		{ tool: "run", server: "isd" },
+		id,
+	];
+	const done = (id: string): Told => [
+		"tool.ended",
+		{ tool: "run", server: "isd", status: "completed" },
+		id,
+	];
+	expect(
+		read(
+			shown(
+				...begin,
+				call("u1"),
+				wants("p1", "tool", { tool: "run", server: "isd" }, "u1"),
+				call("u2"),
+				...once("p1"),
+				done("u1"),
+				done("u2"),
+				ends(),
+			),
+		)[1],
+	).toMatch(/^Used 2 tools.* > isd: run, done > isd: run, done, Not asked$/);
+});
+
+test("a command whose limits nobody told says so", () => {
+	const turn = shown(
+		begin[0],
+		["turn.started", {}],
+		runs("c1", "ls"),
+		ran("c1"),
+		ends(),
+	);
+	expect(read(turn)[0]).toMatch(/Which limits it had is not known$/);
+});
+
+test("a denial that was to stop a turn says so where the turn's end does not", () => {
+	const after = (...end: Told[]) =>
+		read(
+			shown(
+				...begin,
+				runs("c1", "curl x"),
+				asks("p1", "c1"),
+				answers("p1", "deny-and-stop"),
+				over("p1", "answered"),
+				...end,
+			),
+		)[0];
+	expect(after()).toBe("You denied this: pip install");
+	expect(after(stopped)).toBe("You denied this: pip install");
+	expect(after(ends("interrupted"))).toBe(
+		"You denied this and stopped the turn: pip install",
+	);
+	expect(after(ends("failed"))).toBe(
+		"You denied this and stopped the turn: pip install",
+	);
+	// One of Studio's own can wait beyond its turn, and stops none then.
+	expect(
+		read(
+			shown(
+				...begin,
+				asks("p1", "c1"),
+				ends(),
+				answers("p1", "deny-and-stop"),
+				over("p1", "answered"),
+			),
+		)[0],
+	).toBe("You denied this: pip install");
 });
 
 test("a tool that failed is said to have, whichever way it says it", () => {
@@ -2165,7 +2349,7 @@ test("limits that this window does not know are not said to be limits", () => {
 	});
 	expect(facts[0]).toMatchObject({
 		name: "Needs",
-		lead: "no limits for this one command.",
+		lead: "to run without this session's limits.",
 	});
 });
 

@@ -53,7 +53,7 @@ const didThere = (page: Page, route: string) =>
 async function opens(page: Page, options: Parameters<typeof open>[1] = {}) {
 	await open(page, { has: 3, ...options });
 	await row(page, FOLD).click();
-	await expect(head(page)).toContainText("Agent 2 · Fold rna-7");
+	await expect(head(page)).toContainText("Fold rna-7");
 	// The panel has read it, and with that the list.
 	await expect
 		.poll(async () => (await asked(page, "listSessions")).length)
@@ -149,7 +149,7 @@ test.describe("a session gets a name of the person's own", () => {
 			await expect(back(page)).toBeFocused();
 			await expect(nameOf(page)).toHaveCount(0);
 			await expect(row(page, "Folding at 25 °C")).toBeVisible();
-			await expect(head(page)).toHaveText("Agent 2 · Folding at 25 °C");
+			await expect(head(page)).toHaveText("Folding at 25 °C");
 			expect(await named(page)).toEqual([["session-2", "Folding at 25 °C"]]);
 			await page.keyboard.press(`${MOD}+k`);
 			await page.keyboard.type("folding at");
@@ -228,7 +228,7 @@ test.describe("a session gets a name of the person's own", () => {
 		await page.keyboard.type("The stem");
 		await page.keyboard.press("Enter");
 		await expect(row(page, "The stem")).toBeFocused();
-		await expect(head(page)).toContainText("Agent 2 · Fold rna-7");
+		await expect(head(page)).toContainText("Fold rna-7");
 		expect(await named(page)).toEqual([["session-1", "The stem"]]);
 	});
 
@@ -286,17 +286,17 @@ test.describe("a session gets a name of the person's own", () => {
 		await expect(message(page)).toBeFocused();
 		// And the one that comes next is not being named, also while that name is still being saved.
 		await row(page, /^Is this stem/).click();
-		await expect(head(page)).toContainText("Agent 1 · Is this stem");
+		await expect(head(page)).toContainText("Is this stem");
 		await head(page).focus();
 		await page.keyboard.press("F2");
 		await page.keyboard.type("The stem");
 		const naming = await holds(page, "renameSession");
 		await row(page, "Over the panel").click();
 		await naming.isAsked();
-		await expect(head(page)).toHaveText("Agent 2 · Over the panel");
+		await expect(head(page)).toHaveText("Over the panel");
 		await naming.goesOn();
 		await expect(row(page, "The stem")).toBeVisible();
-		await expect(head(page)).toHaveText("Agent 2 · Over the panel");
+		await expect(head(page)).toHaveText("Over the panel");
 		await row(page, "Over the panel").focus();
 		await page.keyboard.press("F2");
 		await page.keyboard.type("In the sidebar");
@@ -587,7 +587,7 @@ test.describe("a session gets a name of the person's own", () => {
 		await expect(row(page, "The stem")).toBeFocused();
 		await page.keyboard.press("Enter");
 		await expect(row(page, "The stem")).toBeFocused();
-		await expect(head(page)).toContainText("Agent 2");
+		await expect(head(page)).toContainText("Fold rna-7");
 	});
 
 	test("with an input method, whose Enter and Escape are its own", async ({
@@ -738,7 +738,7 @@ test("an empty field takes the name back, and says before what the session is ca
 	await page.keyboard.press("Backspace");
 	await expect(nameOf(page)).toHaveAttribute("placeholder", FOLD);
 	await page.keyboard.press("Enter");
-	await expect(head(page)).toContainText("Agent 2 · Fold rna-7");
+	await expect(head(page)).toContainText("Fold rna-7");
 	await expect(row(page, FOLD)).toBeVisible();
 	// Also of one that was not opened in this window.
 	await row(page, /^Is this stem/).focus();
@@ -797,7 +797,7 @@ test.describe("a name that is not kept", () => {
 			await page.keyboard.type("Folding at 25 °C");
 			// The panel goes on to another session, and the field over it goes.
 			await row(page, /^Is this stem/).click();
-			await expect(head(page)).toContainText("Agent 1 · Is this stem");
+			await expect(head(page)).toContainText("Is this stem");
 			const line = unsaved(page);
 			await expect(line).toHaveCount(1);
 			await expect(line).toContainText(
@@ -1122,7 +1122,7 @@ test.describe("a name that is not kept", () => {
 		await page.waitForTimeout(200);
 		expect(await rows(page).last().boundingBox()).toEqual(below);
 		await page.mouse.up();
-		await expect(head(page)).toContainText("Agent 1 · Is this stem");
+		await expect(head(page)).toContainText("Is this stem");
 		await expect(row(page, "Folding")).toBeVisible();
 		expect(await named(page)).toHaveLength(2);
 	});
@@ -1414,15 +1414,13 @@ test.describe("while a name is being saved", () => {
 	});
 });
 
-test("one that has not begun has no name yet, and the menu says when", async ({
+test("one that has not begun has no name yet, and the menu does not offer it", async ({
 	page,
 }) => {
 	await open(page, { has: 1 });
 	await newSession(page);
 	await head(page).click();
-	const item = page.getByRole("menuitem", { name: /^Rename( |$)/ });
-	await expect(item).toHaveAttribute("aria-disabled", "true");
-	await expect(item).toContainText("Once its first message is sent");
+	await expect(page.getByRole("menuitem")).toHaveText([/^New session/]);
 	await page.keyboard.press("Escape");
 	// The menu gives the focus back a moment after it has closed.
 	await expect(head(page)).toBeFocused();
