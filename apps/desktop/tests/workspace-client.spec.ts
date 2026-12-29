@@ -1,0 +1,120 @@
+import { expect, test } from "@playwright/test";
+import {
+	type ListQuery,
+	listResources,
+	ReadRefusal,
+	readResource,
+	readStructure,
+	resolveReference,
+} from "../src/workspace-protocol/client";
+
+// The window's client of the workspace's reads (src/workspace-protocol/client.ts) against a
+// stand-in for the shell; no page is needed. What the shell does with each read is tested in
+// src-tauri/src/reads.rs.
+
+/** Stands in for the shell while `run` calls it, and gives what it was asked. */
+async function asked(
+	answer: () => Promise<unknown>,
+	run: () => Promise<unknown>,
+) {
+	const calls: unknown[] = [];
+	Object.assign(globalThis, {
+		window: {
+			__TAURI_INTERNALS__: {
+				invoke: (command: string, args: unknown) => {
+					// as it crosses to the shell, where what is undefined is left out
+					calls.push([command, JSON.parse(JSON.stringify(args))]);
+					return answer();
+				},
+			},
+		},
+	});
+	try {
+		await run();
+	} finally {
+		Reflect.deleteProperty(globalThis, "window");
+	}
+	return calls;
+}
+
+test("each function asks the shell for its own read and gives the answer", async () => {
+	const answer = { rev: 1 };
+	const got: unknown[] = [];
+	const calls = await asked(
+		() => Promise.resolve(answer),
+		async () => {
+			got.push(
+				await readStructure(3, "a"),
+				await readStructure(3, "a", "r"),
+				await readResource(3, "a"),
+				await listResources(3, { kind: "record", dataset: 4, after: 100 }),
+				await resolveReference(3, "@x"),
+			);
+		},
+	);
+	const call = (read: string, query: object) => [
+		"workspace_read",
+		{ read, projectId: 3, query },
+	];
+	expect(calls).toEqual([
+		call("structure", { ref: "a" }),
+		call("structure", { ref: "a", of: "r" }),
+		call("resource", { ref: "a" }),
+		call("resources", { kind: "record", dataset: 4, after: 100 }),
+		call("resolve", { q: "@x" }),
+	]);
+	expect(got).toEqual(Array(5).fill(answer));
+});
+
+// The type checker reads this one: an expected error that does not come fails `tsc`.
+test("a list is asked only as the route takes it", () => {
+	const taken: ListQuery[] = [
+		{ kind: "record", dataset: 1 },
+		{ kind: "artifact" },
+		{ kind: "artifact", experiment: 1 },
+		{ kind: "dataset", after: 1, limit: 2 },
+	];
+	const refused: ListQuery[] = [
+		// @ts-expect-error records are those of a dataset
+		{ kind: "record" },
+		// @ts-expect-error only records have a dataset
+		{ kind: "artifact", dataset: 1 },
+		// @ts-expect-error only artifacts are listed by experiment
+		{ kind: "dataset", experiment: 1 },
+		// @ts-expect-error only artifacts are listed by experiment
+		{ kind: "record", dataset: 1, experiment: 1 },
+	];
+	expect([taken.length, refused.length]).toEqual([4, 4]);
+});
+
+for (const [what, rejection, status, detail] of [
+	[
+		"the service's",
+		{ status: 404, code: null, detail: "It is not there", record: null },
+		404,
+		"It is not there",
+	],
+	[
+		"Tauri's own",
+		"command workspace_read not found",
+		null,
+		"command workspace_read not found",
+	],
+] as const)
+	test(`${what} refusal reaches the caller as data, asked once`, async () => {
+		let caught: unknown;
+		const calls = await asked(
+			() => Promise.reject(rejection),
+			async () => {
+				caught = await readResource(3, "a").catch((error) => error);
+			},
+		);
+		expect(caught).toBeInstanceOf(ReadRefusal);
+		const { message } = caught as ReadRefusal;
+		expect({ ...(caught as ReadRefusal), message }).toMatchObject({
+			status,
+			detail,
+			message: detail,
+		});
+		expect(calls).toHaveLength(1);
+	});
