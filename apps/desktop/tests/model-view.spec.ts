@@ -13,6 +13,8 @@ import { RECORDS } from "../src/viewers/structure/dev/records";
 import { DEV } from "./components-page";
 
 test.use({ baseURL: DEV, viewport: { width: 1200, height: 640 } });
+// GitHub's machine has no graphics card: there each picture of the model takes its processor a good part of a second.
+test.describe.configure({ timeout: process.env.CI ? 180_000 : 30_000 });
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
 
 const model = (page: Page) =>

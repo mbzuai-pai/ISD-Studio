@@ -132,6 +132,7 @@ precision highp int;
 uniform sampler2D lit, owner, depth;
 uniform vec3 ground, words, edge;
 uniform float radius, eye, finer, scale, edged;
+uniform int marked;
 out vec4 shown;
 ivec2 last;
 ivec2 inside(vec2 at) { return clamp(ivec2(at), ivec2(0), last); }
@@ -149,8 +150,9 @@ void main() {
 	vec4 own = texelFetch(owner, ivec2(at), 0);
 	bool isThere = own.r + own.g + own.b > 0.0;
 	vec3 colour = isThere ? texelFetch(lit, ivec2(at), 0).rgb : ground;
-	float near = nearAt(at);
+	float near = 0.0;
 	if (isThere) {
+		near = nearAt(at);
 		// Darker where something close stands before it.
 		float shade = 0.0;
 		float reach = clamp(5.0 * scale * finer, 5.0, 70.0);
@@ -163,12 +165,14 @@ void main() {
 		colour *= 1.0 - 0.34 * shade / 16.0 * 1.6;
 	}
 	// The edge of what stands before something farther away.
-	float step = 0.0;
-	for (int i = 0; i < 4; i++) {
-		vec2 to = i == 0 ? vec2(1, 0) : i == 1 ? vec2(-1, 0) : i == 2 ? vec2(0, 1) : vec2(0, -1);
-		step = max(step, near - nearAt(at + to * finer * 0.9));
+	if (isThere) {
+		float step = 0.0;
+		for (int i = 0; i < 4; i++) {
+			vec2 to = i == 0 ? vec2(1, 0) : i == 1 ? vec2(-1, 0) : i == 2 ? vec2(0, 1) : vec2(0, -1);
+			step = max(step, near - nearAt(at + to * finer * 0.9));
+		}
+		colour = mix(colour, edge, edged * smoothstep(1.2, 3.0, step));
 	}
-	if (isThere) colour = mix(colour, edge, edged * smoothstep(1.2, 3.0, step));
 	// And a gap in what is much farther away than what crosses before it: that shows which of them is in front.
 	float gap = 0.0;
 	if (isThere)
@@ -182,16 +186,20 @@ void main() {
 	bool isOver = isThere && (marks & ${HOVERED}) != 0;
 	bool isAlso = isThere && (marks & ${ALSO}) != 0;
 	float line = 0.0, casing = 0.0, thin = 0.0, also = 0.0, beside = 0.0;
-	for (int i = 0; i < 16; i++) {
+	// Without a graphics card this is most of the work, and most pictures have none of these lines.
+	if (marked != 0) for (int i = 0; i < 16; i++) {
 		vec2 to = vec2(cos(float(i) * 0.3926991), sin(float(i) * 0.3926991)) * finer;
-		if (!isIn) {
-			for (int k = 0; k < 2; k++)
-				if ((marksAt(at + to * (k == 0 ? 1.1 : 2.2)) & ${SELECTED}) != 0) line = 1.0;
-			if ((marksAt(at + to * 3.3) & ${SELECTED}) != 0) casing = 1.0;
-		} else if ((marksAt(at + to * 1.1) & ${SELECTED}) == 0) casing = 1.0;
-		if (!isAlso && (marksAt(at + to * 1.1) & ${ALSO}) != 0) beside = 1.0;
-		if (!isAlso && (marksAt(at + to * 2.2) & ${ALSO}) != 0) also = 1.0;
-		if (!isOver && (marksAt(at + to * 1.2) & ${HOVERED}) != 0) thin = 1.0;
+		if ((marked & ${SELECTED | ALSO}) != 0) {
+			int next = marksAt(at + to * 1.1);
+			int second = marksAt(at + to * 2.2);
+			if (!isIn) {
+				if (((next | second) & ${SELECTED}) != 0) line = 1.0;
+				if ((marksAt(at + to * 3.3) & ${SELECTED}) != 0) casing = 1.0;
+			} else if ((next & ${SELECTED}) == 0) casing = 1.0;
+			if (!isAlso && (next & ${ALSO}) != 0) beside = 1.0;
+			if (!isAlso && (second & ${ALSO}) != 0) also = 1.0;
+		}
+		if ((marked & ${HOVERED}) != 0 && !isOver && (marksAt(at + to * 1.2) & ${HOVERED}) != 0) thin = 1.0;
 	}
 	if (isOver) colour = mix(colour, words, 0.2);
 	if (thin > 0.0) colour = mix(colour, words, 0.6);
@@ -274,6 +282,8 @@ export class Stage {
 	private readonly widest: number;
 	private buffers: WebGLBuffer[] = [];
 	private corners = 0;
+	/** Which of the lines round residues there are to draw. */
+	private marked = 0;
 	private shown: Shape | undefined;
 
 	/** Nothing where this window has no WebGL 2. */
@@ -368,6 +378,9 @@ export class Stage {
 	/** Four numbers for each residue: its colour, and its marks. */
 	paints(colours: Uint8Array) {
 		const { gl } = this;
+		this.marked = 0;
+		for (let i = 3; i < colours.length; i += 4) this.marked |= colours[i];
+		this.marked &= SELECTED | ALSO | HOVERED;
 		const rows = Math.max(1, Math.ceil(colours.length / 4 / ROW));
 		const all = new Uint8Array(rows * ROW * 4);
 		all.set(colours);
@@ -482,6 +495,7 @@ export class Stage {
 		gl.viewport(0, 0, wide, high);
 		this.takes(over);
 		this.common(over, look.radius, look.tones, large.finer);
+		gl.uniform1i(over.at("marked"), this.marked);
 		gl.uniform1f(over.at("scale"), look.camera.scale);
 		gl.uniform1f(over.at("edged"), this.edged(look.camera.scale));
 		(["lit", "owner", "depth"] as const).forEach((name, i) => {
