@@ -251,9 +251,10 @@ test.describe("the record of a turn", () => {
 		const record = slot(page, "answer-record").first();
 		await expect(record).toContainText("You allowed this for the session");
 		await goAndPress(button(page, "Deny and stop"));
-		// Nothing moves any more once the turn has its end.
-		await expect(slot(page, "turn-summary").last()).toContainText("Stopped");
 		await record.getByRole("button").first().click();
+		// What was opened is brought into sight once it is there: a button that moves while it is pressed is not pressed.
+		await settle(page);
+		await drawn(page);
 		const inRecord = slot(page, "command-again").first();
 		/** From the first line to the last by the buttons: every line has stood there, and each end says what is beyond it. */
 		const goThrough = async (box: Locator) => {

@@ -973,6 +973,8 @@ test("in a small window a file that comes later does not take the place of the o
 test("a second or a held press of the key that opened the list or led to bases selects nothing", async ({
 	page,
 }) => {
+	// How long after the first a press still counts as the second is a matter of time, which a slow machine has more of.
+	await page.clock.install({ time: 0 });
 	await opens(page, "doubts,notes");
 	await expect(model(page)).toBeVisible();
 	const goes = async (text: string) => {
@@ -988,9 +990,8 @@ test("a second or a held press of the key that opened the list or led to bases s
 		await expect(selection(page)).toHaveText(text);
 	};
 	await expect(selection(page)).toHaveText(isStem);
-	// How long after the first a press still counts as the second is a matter of time, which a slow machine has more of.
-	await page.clock.install({ time: 0 });
-	await page.clock.pauseAt(1000);
+	// So much later the field of "Go to" keeps no press away any more.
+	await page.clock.pauseAt(600_000);
 	const button = files(page);
 	await button.focus();
 	// Twice, and held down.
