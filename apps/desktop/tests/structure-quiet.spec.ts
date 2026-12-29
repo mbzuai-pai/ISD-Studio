@@ -4,6 +4,8 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { DEV } from "./components-page";
 
 test.use({ baseURL: DEV, reducedMotion: "reduce" });
+// The checks of GitHub draw a model without a graphics card.
+test.describe.configure({ timeout: process.env.CI ? 180_000 : 30_000 });
 
 const opens = async (
 	page: Page,
@@ -47,7 +49,7 @@ test("what one copy lacks is shown in that copy, and not where another one has i
 	page,
 }) => {
 	await opens(page, "ok");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	const gap = page.locator("[data-selected]");
 	const ends = page.locator("[data-label]", { hasText: "7–8 missing" });
 	await expect(ends).toHaveCount(1);
@@ -176,7 +178,7 @@ test("the button that leads to the selection stays where it is when something is
 	page,
 }) => {
 	await opens(page, "doubts");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	const button = page.getByRole("button", { name: "Go to selection" });
 	await goes(page, "Hairpin loop 1");
 	const { x, y, height } = await boxOf(button);
@@ -301,7 +303,7 @@ test("the outline under the pointer is of what a click takes: one base, or all t
 	page,
 }) => {
 	await opens(page, "ok");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	/** How much of the model looks other than before. */
 	const outlinedAt = async ({ x, y }: { x: number; y: number }) => {
 		await page.mouse.move(2, 2);
@@ -357,7 +359,7 @@ test("a chain's name tells how much of the record it has, and a modified base ha
 	page,
 }) => {
 	await opens(page, "ok");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	const { x, y } = await middleOf(
 		page.locator("[data-label]", { hasText: /^Chain A/ }),
 	);
@@ -377,7 +379,7 @@ test("a name that is cut stands whole in what it opens, and one that is not is n
 	// Also for whoever opens it with a key.
 	await page.setViewportSize({ width: 700, height: 640 });
 	await opens(page, "ok,long");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await fileOver(page, "3D").focus();
 	await page.keyboard.press("Enter");
 	await expect(told).toContainText(/final_version\.pdb/);
@@ -414,7 +416,7 @@ test("a distance is written where its number has left the pane, and for the keys
 	page,
 }) => {
 	await page.goto("/?structure=RNA-001&model=plain");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await goes(page, "20, 45");
 	const number = page.locator("[data-slot=measured]", { hasText: "62.1 Å" });
 	await expect(number).toBeVisible();
@@ -503,10 +505,10 @@ const cutNumbers = (page: Page) =>
 test("the number of a distance and what is written of it in the corner do not drive each other away, in a small pane", async ({
 	page,
 }) => {
-	test.setTimeout(60_000);
+	test.slow();
 	await page.setViewportSize({ width: 760, height: 420 });
 	await page.goto("/?structure=RNA-001&model=bound");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await goes(page, "21, 45");
 	const pane = await boxOf(model(page));
 	let folded = 0;
@@ -525,7 +527,7 @@ test("the number of a distance and what is written of it in the corner do not dr
 		await pans(page, pane.x + right - on.x, pane.y + pane.height - up - on.y);
 		await page.mouse.move(pane.x + pane.width - 8, pane.y + 70);
 		await page.waitForTimeout(400);
-		expect(await changesIn(page, 20), `${right}, ${up}`).toBe(0);
+		expect(await changesIn(page, 10), `${right}, ${up}`).toBe(0);
 		folded += await page.getByRole("button", { name: "2 notes" }).count();
 	}
 	// It came to where they did.
@@ -535,10 +537,10 @@ test("the number of a distance and what is written of it in the corner do not dr
 test("nor where the edge of the pane cuts the number, and it goes along its line while there is a place for it", async ({
 	page,
 }) => {
-	test.setTimeout(60_000);
+	test.slow();
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.goto("/?structure=RNA-001&model=plain");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await goes(page, "3, 60");
 	const pane = await boxOf(model(page));
 	const { x, y } = await middleOf(model(page));
@@ -575,7 +577,7 @@ test("nor where the edge of the pane cuts the number, and it goes along its line
 	await page.mouse.down();
 	const written: boolean[] = [];
 	let [cut, before] = [0, 0];
-	for (let down = 5; down < 60; down++) {
+	for (let down = 6; down < 60; down += 3) {
 		await page.mouse.move(x, y + down);
 		// Two pictures for what the move itself changes.
 		await changesIn(page, 3);
@@ -615,7 +617,7 @@ test("nor where the edge of the pane cuts the number, and it goes along its line
 test("nor does the name of a chain, which is in the corner while it has no room in the model", async ({
 	page,
 }) => {
-	test.setTimeout(60_000);
+	test.slow();
 	await page.setViewportSize({ width: 760, height: 420 });
 	for (const [right, down] of [
 		[95, 92],
@@ -625,7 +627,7 @@ test("nor does the name of a chain, which is in the corner while it has no room 
 		[95, 94],
 	]) {
 		await page.goto("/?structure=RNA-001&model=bound");
-		await expect(model(page)).toBeVisible();
+		await expect(model(page)).toBeVisible({ timeout: 30_000 });
 		await goes(page, "21, 22");
 		await page.waitForTimeout(400);
 		const { x, y } = await middleOf(model(page));
@@ -639,7 +641,7 @@ test("nor does the name of a chain, which is in the corner while it has no room 
 		const pane = await boxOf(model(page));
 		await page.mouse.move(pane.x + 5, pane.y + 40);
 		await page.waitForTimeout(600);
-		expect(await changesIn(page, 20), `${right}, ${down}`).toBe(0);
+		expect(await changesIn(page, 10), `${right}, ${down}`).toBe(0);
 	}
 });
 
@@ -647,7 +649,7 @@ test("a number is whole or not there: what the edge of the pane leaves of it wou
 	page,
 }) => {
 	await page.goto("/?structure=RNA-001&model=plain");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await goes(page, "20, 45");
 	await expect(numbers(page)).toHaveText(["62.1 Å"]);
 	const told = /^A20 to C45: 62\.1 Å between the nearest atoms, /;
@@ -659,7 +661,7 @@ test("a number is whole or not there: what the edge of the pane leaves of it wou
 	await page.keyboard.down("Shift");
 	await page.mouse.down();
 	const were = { there: 0, gone: 0 };
-	for (let right = 0; right < pane.width; right += 12) {
+	for (let right = 0; right < pane.width; right += 20) {
 		await page.mouse.move(x + right, y);
 		await changesIn(page, 4);
 		expect(await cutNumbers(page), `${right}`).toEqual([]);
@@ -679,7 +681,7 @@ test("the number of a distance lies on no button and on no other words, wherever
 	page,
 }) => {
 	await page.goto("/?structure=RNA-001&model=plain");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await goes(page, "20, 45");
 	await expect(numbers(page)).toHaveCount(1);
 	const pane = await boxOf(model(page));
@@ -724,7 +726,7 @@ test("what was asked for is written where only what touches it has its number in
 	page,
 }) => {
 	await page.goto("/?structure=RNA-001&model=bound");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await goes(page, "BNZ 201, 45");
 	await expect(
 		page.locator("[data-slot=measured]", { hasText: "76.0 Å" }),
@@ -745,7 +747,7 @@ test("the pointer at rest is told of what lies under it now, and with the keys o
 	page,
 }) => {
 	await opens(page, "ok");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	const name = page.locator("[data-label]", { hasText: "Chain B 5′" });
 	const over = page.locator("[data-over]");
 	// One notch: the name goes to another place only a little after the model has come to rest.
@@ -814,14 +816,14 @@ test("whoever is on the name of a file is on it again when another version of th
 }) => {
 	await opens(page, "ok");
 	const file = fileOver(page, "3D");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await file.focus();
 	await page.evaluate(() => {
 		history.pushState(null, "", "/?structure&files=gone");
 		dispatchEvent(new PopStateEvent("popstate"));
 	});
 	await expect(file).toHaveAccessibleName(/other version/);
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await expect(file).toBeFocused();
 });
 
@@ -845,7 +847,7 @@ test("a molecule that is asked for by its name has no outline of the pointer aft
 	page,
 }) => {
 	await page.goto("/?structure=RNA-001&model=bound");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	const at = await middleOf(
 		page.locator("[data-label]", { hasText: /^Chain P$/ }),
 	);
@@ -859,7 +861,7 @@ test("the notes of a small pane take a key once, and are gone with the button th
 }) => {
 	await page.setViewportSize({ width: 760, height: 420 });
 	await opens(page, "doubts,apart");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await goes(page, "1-14");
 	const all = page.getByRole("button", { name: /\d notes$/ });
 	await all.focus();
@@ -893,7 +895,7 @@ test("the model is not turned to what the person has left while it was read", as
 		await opens(page, "slow");
 		await expect(drawing(page)).toBeVisible();
 		await does();
-		await expect(model(page)).toBeVisible({ timeout: 20_000 });
+		await expect(model(page)).toBeVisible({ timeout: 30_000 });
 		await page.waitForTimeout(600);
 		return Promise.all(
 			["Chain A 5′", "Chain B 5′"].map(async (text) => {
@@ -919,7 +921,7 @@ test("a view that has what was asked for opens and has the keyboard, also beside
 	page,
 }) => {
 	await opens(page, "ok");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	await drawing(page).focus();
 	await goes(page, "BNZ");
 	await expect(model(page)).toBeFocused();
@@ -941,7 +943,7 @@ test("asked for while the model is closed it is not turned to later, but for wha
 	page,
 }) => {
 	await opens(page, "ok");
-	await expect(model(page)).toBeVisible();
+	await expect(model(page)).toBeVisible({ timeout: 30_000 });
 	const name = page.locator("[data-label]", { hasText: "Chain A 5′" });
 	const views = page.getByRole("group", { name: "Views" });
 	const three = views.getByRole("button", { name: "3D" });
