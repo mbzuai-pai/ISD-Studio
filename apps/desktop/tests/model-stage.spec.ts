@@ -3,6 +3,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
 	ALSO,
+	ATOMS,
 	coloursOf,
 	HOVERED,
 	type Look,
@@ -23,6 +24,8 @@ type Square = {
 	half: number;
 	colour?: [number, number, number];
 	marks?: number;
+	/** Which element's colour it has where its residue has no value: 0 for none. */
+	tint?: number;
 };
 const RED: [number, number, number] = [200, 40, 40];
 const BLUE: [number, number, number] = [40, 40, 200];
@@ -39,12 +42,16 @@ type Asked = {
 	points?: readonly (readonly [number, number])[];
 	boxes?: readonly { x: number; y: number; width: number; height: number }[];
 	count?: number;
+	/** From where on something is behind, in ångströms from the middle. */
+	front?: number;
+	/** How large the whole model is: where it is much larger than the pane, one is close up. */
+	radius?: number;
 };
 /** Draws them, looked at along z, and says what is there. */
 async function drawn(page: Page, asked: Asked) {
 	await page.goto("/?structure=one");
 	return page.evaluate(
-		async ({ squares, size, ratio, points, boxes, count, tones }) => {
+		async ({ squares, size, ratio, points, boxes, count, tones, ...rest }) => {
 			const at = "/src/viewers/model/stage.ts";
 			const { Stage: Drawing } = (await import(at)) as {
 				Stage: typeof Stage;
@@ -71,6 +78,9 @@ async function drawn(page: Page, asked: Asked) {
 				owners: new Float32Array(
 					squares.flatMap(({ owner }) => [owner, owner, owner, owner]),
 				),
+				tints: new Uint8Array(
+					squares.flatMap(({ tint = 0 }) => [tint, tint, tint, tint]),
+				),
 				corners: new Uint32Array(
 					squares.flatMap((_, i) =>
 						[0, 1, 2, 0, 2, 3].map((one) => 4 * i + one),
@@ -95,8 +105,8 @@ async function drawn(page: Page, asked: Asked) {
 					scale: 10,
 				},
 				size,
-				radius: 20,
 				tones,
+				...rest,
 			};
 			stage.draw(look);
 			// As the browser shows it: scaled down to the size of the pane.
@@ -143,12 +153,15 @@ async function drawn(page: Page, asked: Asked) {
 			points: [],
 			boxes: [],
 			count: 0,
+			front: 0,
+			radius: 20,
 			...asked,
 			tones: {
 				ground: GROUND,
 				words: WORDS,
 				edge: EDGE,
 				plain: [128, 128, 128],
+				elements: [BLUE, RED, RED, RED, RED, [150, 60, 200], EDGE],
 			} as unknown as Look["tones"],
 		},
 	);
@@ -405,7 +418,7 @@ test("a residue has the colour of its base, and its marks", () => {
 	).toEqual([
 		[...BLUE, SELECTED],
 		[...tones.plain, UNMEASURED | SELECTED | HOVERED],
-		[...tones.plain, OTHER],
+		[...tones.plain, OTHER | ATOMS],
 		[...BLUE, SELECTED],
 		[...RED, HOVERED],
 	]);
@@ -416,14 +429,29 @@ test("a residue has the colour of its base, and its marks", () => {
 			isAlso: (residue) => residue === 3,
 		}),
 	).map((row) => row[3]);
-	expect(marks).toEqual([SELECTED, 0, OTHER, ALSO, 0]);
+	expect(marks).toEqual([
+		ATOMS | SELECTED,
+		ATOMS,
+		OTHER | ATOMS,
+		ATOMS | ALSO,
+		ATOMS,
+	]);
+	// Where the person wants no colour the atoms have none, also those that are not the record's; but what is measured keeps its elements.
+	const plain = rows(
+		coloursOf(positions, tones, {
+			withElements: false,
+			selected: [],
+			close: new Set([1]),
+		}),
+	).map((row) => row[3]);
+	expect(plain).toEqual([0, ATOMS, OTHER, 0, 0]);
 	// Without a track nothing is missing, and what is not the record stands back.
 	expect(rows(coloursOf(positions, tones, { selected: [] }))).toEqual([
-		[...tones.plain, 0],
-		[...tones.plain, 0],
-		[...tones.edge, OTHER],
-		[...tones.plain, 0],
-		[...tones.plain, 0],
+		[...tones.plain, ATOMS],
+		[...tones.plain, ATOMS],
+		[...tones.edge, OTHER | ATOMS],
+		[...tones.plain, ATOMS],
+		[...tones.plain, ATOMS],
 	]);
 });
 
@@ -439,4 +467,69 @@ test("a drawing that nobody looks at holds nothing, and serves the next view", a
 	expect(held).toBe(1);
 	expect(again).toBe("the same");
 	expect(whenLost).toBe(false);
+});
+
+test("an atom has the colour of its element where its residue has no value", async ({
+	page,
+}) => {
+	// Of the elements in the test the first is blue and the second one red.
+	const { colours } = await drawn(page, {
+		squares: [
+			{ owner: 0, at: [-5, 0, 0], half: 2, marks: ATOMS, tint: 1 },
+			{ owner: 1, at: [0, 0, 0], half: 2, marks: ATOMS, tint: 2 },
+			{ owner: 2, at: [5, 0, 0], half: 2, marks: ATOMS },
+			{ owner: 3, at: [0, 6, 0], half: 2, colour: RED, tint: 1 },
+		],
+		points: [
+			[50, 100],
+			[100, 100],
+			[150, 100],
+			[100, 40],
+		],
+	});
+	expect(colours[0][2]).toBeGreaterThan(colours[0][0] + 80);
+	expect(colours[1][0]).toBeGreaterThan(colours[1][2] + 80);
+	expect(Math.abs(colours[2][0] - colours[2][2])).toBeLessThan(4);
+	// A value is not covered by what the atom is.
+	expect(colours[3][0]).toBeGreaterThan(colours[3][2] + 80);
+});
+
+test("what is far behind goes into the ground, a value less than the rest, and what is selected not at all", async ({
+	page,
+}) => {
+	const at = (z: number): Square[] => [
+		{ owner: 0, at: [-5, 0, z], half: 2, marks: ATOMS },
+		{ owner: 1, at: [0, 0, z], half: 2 },
+		{ owner: 2, at: [5, 0, z], half: 2, marks: ATOMS | SELECTED },
+	];
+	const points = [
+		[60, 100],
+		[100, 100],
+		[140, 100],
+	] as const;
+	const radius = 100;
+	const near = await drawn(page, { squares: at(0), points, radius });
+	const far = await drawn(page, { squares: at(-28), points, radius });
+	const left = far.colours.map(
+		(one, i) =>
+			(light(one) - light(GROUND)) / (light(near.colours[i]) - light(GROUND)),
+	);
+	expect(left[0]).toBeLessThan(0.4);
+	expect(left[1]).toBeGreaterThan(0.55);
+	expect(left[1]).toBeLessThan(0.75);
+	expect(left[2]).toBeGreaterThan(0.9);
+	// Where all that is in the pane is as far away, it is what the person looks at.
+	const front = await drawn(page, {
+		squares: at(-28),
+		points,
+		radius,
+		front: -28,
+	});
+	for (const [i, one] of front.colours.entries())
+		expect(
+			(light(one) - light(GROUND)) / (light(near.colours[i]) - light(GROUND)),
+		).toBeGreaterThan(0.9);
+	// And all of a model in view is not faded: only close up is anything behind.
+	const all = await drawn(page, { squares: at(-12), points, radius: 14 });
+	expect(light(all.colours[0])).toBe(light(all.colours[1]));
 });

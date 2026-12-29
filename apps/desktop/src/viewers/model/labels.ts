@@ -2,10 +2,10 @@
 // short line to it, or on it where that is large enough; a base in a helix has its neighbours all round, and a word that only stood
 // near it would name one of them.
 import type { Range } from "../structure/elements";
-import { rangeText } from "../structure/say";
+import { begun, rangeText } from "../structure/say";
 import { positionsIn } from "../structure/selection";
 import type { Size } from "./camera";
-import { begun, type Copy, chainText, type ModelFile, signOf } from "./file";
+import { type Copy, chainText, type ModelFile, signOf } from "./file";
 import { length, less, mean, type Vec } from "./model";
 import { endsOf, middleOf, traceOf, trunkOf } from "./shape";
 
@@ -39,13 +39,10 @@ export type Label = {
 	/** What it names is so small that a word on it would hide it. */
 	isSmall?: boolean;
 };
-/**
- * What a word is pressed for: a chain or some bases of the record, in this copy; or something that is not the record, with why it is not
- * selected.
- */
+/** What a word is pressed for: a chain or some bases of the record, in this copy; or so many residues that are not the record. */
 export type Named =
 	| { ranges: readonly Range[]; chain?: string; isChain?: boolean }
-	| { other: number; why?: string };
+	| { other: number; count?: number };
 
 /** So many ends of selected runs are labelled. */
 const ENDS = 8;
@@ -68,6 +65,7 @@ export function labelsOf(
 		gaps,
 		hasChains,
 		spanOf,
+		insteadOf,
 	}: ModelFile,
 	sequence: string,
 	ranges: readonly Range[],
@@ -78,6 +76,8 @@ export function labelsOf(
 	isNear = false,
 	/** The copy that these are selected in, where that is not all of them. */
 	main?: string,
+	/** Bases that something is measured to, by their residue. */
+	measured: readonly number[] = [],
 ): readonly Label[] {
 	const ends = ranges.flatMap(([from, to]) =>
 		from === to ? [from] : [from, to],
@@ -87,17 +87,28 @@ export function labelsOf(
 			? ends
 			: [ends[0], ends[ends.length - 1]];
 	const chainOf = (id: string) => (hasChains ? id : undefined);
+	const measuredIn = (id: string) =>
+		copies.flatMap((copy) =>
+			copy.id === id
+				? [...copy.at].flatMap(([position, residue]) =>
+						measured.includes(residue) ? [position] : [],
+					)
+				: [],
+		);
 	const namedIn = (id: string) => [
 		...new Set([
 			...(cursor && (cursor.chain ?? id) === id ? [cursor.position] : []),
 			...named,
+			...(measured.length > 0 ? measuredIn(id) : []),
 		]),
 	];
 	const baseText = (position: number) => `${sequence[position - 1]}${position}`;
 	/** One copy can have another base there than the next, and that has to be seen. */
 	const textIn = ({ at }: Copy, position: number) => {
-		const { isModified, name } = residues[at.get(position) ?? -1] ?? {};
-		return `${baseText(position)}${isModified && name ? ` is ${signOf(name)}` : ""}`;
+		const residue = at.get(position) ?? -1;
+		const { isModified, name } = residues[residue] ?? {};
+		const isOther = isModified || insteadOf(residue) !== undefined;
+		return `${baseText(position)}${isOther && name ? ` is ${signOf(name)}` : ""}`;
 	};
 	const spotsOf = (residue: number): Spot[] => {
 		const { atoms } = residues[residue];
@@ -139,7 +150,7 @@ export function labelsOf(
 	);
 	const modified = copies.map(({ at }) =>
 		[...at].flatMap(([position, residue]) =>
-			residues[residue].isModified ? [position] : [],
+			residues[residue].isModified || insteadOf(residue) ? [position] : [],
 		),
 	);
 	const ofModified =
@@ -234,12 +245,12 @@ export function labelsOf(
 				),
 			)
 		: [];
-	const ofOthers = others.flatMap(({ id, first, length, why }): Label[] => [
+	const ofOthers = others.flatMap(({ id, first, length, what }): Label[] => [
 		{
 			key: `other ${first}`,
 			text: begun(chainText(id)),
-			names: { other: first, why },
-			tells: why,
+			names: { other: first, count: length },
+			tells: what,
 			spots: [
 				{
 					at: traceOf(residues[first]) ?? middleOf(residues[first]),
@@ -253,7 +264,7 @@ export function labelsOf(
 			id,
 			`other ${first}`,
 			Array.from({ length }, (_, i) => first + i),
-			{ names: { other: first, why }, tells: why },
+			{ names: { other: first, count: length }, tells: what },
 		),
 	]);
 	const ofSmall = small.map((residue): Label => {
@@ -366,6 +377,38 @@ export const boxOf = ({ x, y }: Point, text: string): Box => ({
 	width: wideOf(text),
 	height: LINE,
 });
+
+/** So much of a line is seen on either side of its length, or that stands beside it. */
+const SEEN_LINE = 16;
+/** Where on a line its length can stand: in the middle first. */
+const ALONG = [0.5, 0.36, 0.64, 0.24, 0.76];
+/** And beside it: on the one side or the other, or a little further away. */
+const BESIDE = [1, -1, 2, -2];
+/** Where the length of a line is written: on it, or beside a short one, and not over another length; nowhere if there is no room. */
+export function boxOnLine(
+	a: Point,
+	b: Point,
+	text: string,
+	taken: readonly Box[],
+): Box | undefined {
+	const [right, down] = [b.x - a.x, b.y - a.y];
+	const long = Math.hypot(right, down);
+	const on = (share: number, x = 0, y = 0) =>
+		boxOf({ x: a.x + right * share + x, y: a.y + down * share + y }, text);
+	const { width, height } = on(0);
+	// Of the line so much lies under the word.
+	const under = Math.min(
+		width / Math.max(Math.abs(right / long), 1e-6),
+		height / Math.max(Math.abs(down / long), 1e-6),
+	);
+	const [x, y] = long > 0 ? [-down / long, right / long] : [0, -1];
+	const away = Math.abs(x) * (width / 2) + Math.abs(y) * (height / 2) + 3;
+	const boxes =
+		long > under + 2 * SEEN_LINE
+			? ALONG.map((share) => on(share))
+			: BESIDE.map((side) => on(0.5, x * away * side, y * away * side));
+	return boxes.find((box) => !taken.some((other) => isOver(other, box)));
+}
 
 /** Whether a line goes through a box. */
 const isAcross = (

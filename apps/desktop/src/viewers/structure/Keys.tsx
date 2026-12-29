@@ -48,9 +48,20 @@ const MODEL: readonly (readonly [string, string])[] = [
 	["Drag", "Turn the model"],
 	["Shift and drag, or the right button", "Move it"],
 	["Wheel, or a pinch", "Closer, or further away"],
-	["Double click on protein or an ion", "Bring it to the middle"],
+	[
+		"Click on a ligand, an ion or protein",
+		"Select it, and measure to the bases within 4 Å",
+	],
+	["Double click on it", "Bring it to the middle"],
+	[
+		`${MOD} and click a second base, ligand or ion`,
+		"The distance between the two, also from copy to copy",
+	],
+	[`${k("Mod+C")} on a ligand`, "Copy its distances as a table"],
 	["T", "Closer to what is selected; again: the next copy of it"],
 	["G, then B:110", "Residue 110 of chain B, in the numbering of the file"],
+	["G, then MG 202, or chain P", "A ligand, an ion or protein"],
+	["G, then BNZ, 24, or A:133, B:165", "How far apart these two are"],
 	[`${ALT} with an arrow`, "Turn it that way"],
 	[`${ALT} and Shift with an arrow`, "Move it that way"],
 	["0 again", "Back to how it was turned at first"],
@@ -64,10 +75,11 @@ const TABLE: readonly (readonly [string, string])[] = [
 	[k("Mod+C"), "Copy the selected bases as a table"],
 ];
 const SIGNS: readonly (readonly [string, string])[] = [
-	["Dotted edge, or dots on the model", "This base was not measured"],
+	["Dotted edge, or dots on the model", "No value was measured for this base"],
 	["Dot on a pair", "A G–U pair"],
 	["Ring on a pair", "Another pair that is not a standard one"],
 	["Curved lines, dashed in an arc diagram", "The pairs of a pseudoknot"],
+	["Atoms in the model", "N blue, O red, P orange, S yellow, metals violet"],
 ];
 
 const List = ({
@@ -133,12 +145,14 @@ export function Keys({
 				className="max-h-(--radix-popover-content-available-height) w-max max-w-(--radix-popover-content-available-width) overflow-y-auto p-3 pb-0"
 			>
 				<div className="flex flex-col gap-x-8 gap-y-4 lg:flex-row">
-					<List title="Keys" rows={KEYS} />
+					<div className="grid content-start gap-4">
+						<List title="Keys" rows={KEYS} />
+						<List title="In the drawing" rows={SIGNS} isKeys={false} />
+					</div>
 					<div className="grid content-start gap-4">
 						<List title="With the pointer" rows={POINTER} />
 						{withModel && <List title="In the 3D model" rows={MODEL} />}
 						{withModel && <List title="In its table" rows={TABLE} />}
-						<List title="In the drawing" rows={SIGNS} isKeys={false} />
 					</div>
 				</div>
 				{/* What goes on below the edge fades there; at the end this lies over nothing. */}

@@ -21,10 +21,65 @@ export type Shape = {
 	places: Float32Array;
 	normals: Float32Array;
 	owners: Float32Array;
+	/** The colour of its element, by its number in `TINTED`; 0 where a corner has that of its residue. */
+	tints: Uint8Array;
 	corners: Uint32Array;
 	/** Half of how thick most of it is, in ångströms. */
 	thick: number;
 };
+
+/** Elements that have a colour of their own, as chemists draw them: carbon has that of what it belongs to. The last ones are all others. */
+export const TINTED = [
+	["N"],
+	["O"],
+	["P"],
+	["S", "SE"],
+	["F", "CL", "BR", "I"],
+	[],
+] as const satisfies readonly (readonly string[])[];
+/** Which these are, and how they are called beside them. */
+export const TINT_COLOURS = [
+	["N", "--chart-2"],
+	["O", "--accent"],
+	["P", "--chart-3"],
+	["S", "--warning"],
+	["halogen", "--chart-6"],
+	["metal", "--chart-5"],
+] as const;
+const TINTS = new Map<string, number>([
+	["C", 0],
+	["H", 0],
+	["D", 0],
+	...TINTED.flatMap((those, i) =>
+		those.map((element): [string, number] => [element, i + 1]),
+	),
+]);
+const tintOf = ({ element }: Atom) =>
+	TINTS.get(element.toUpperCase()) ?? TINTED.length;
+/** Carbon, where it has a colour of its own: beside a ligand a red carbon would be taken for an oxygen. */
+export const CARBON = TINTED.length + 1;
+/** They have the colour of the metals, but not their name; and what the file does not tell is no metal either. */
+const NO_METAL = /^(|B|SI|AS|TE|HE|NE|AR|KR|XE)$/i;
+/** Those that this model has something of. */
+export function tintsIn({ chains }: Model) {
+	const found = new Set<number>();
+	let isMetal = true;
+	for (const { residues } of chains)
+		for (const { atoms } of residues)
+			for (const atom of atoms) {
+				const tint = tintOf(atom);
+				found.add(tint);
+				if (tint === TINTED.length && NO_METAL.test(atom.element))
+					isMetal = false;
+			}
+	return [
+		["C", "--quiet"] as const,
+		...TINT_COLOURS.filter((_, i) => found.has(i + 1)).map(
+			([called, token]) =>
+				[called === "metal" && !isMetal ? "other" : called, token] as const,
+		),
+	];
+}
 
 /** In ångströms. */
 const TUBE = 1.05;
@@ -43,11 +98,20 @@ class Builder {
 	private places: number[] = [];
 	private normals: number[] = [];
 	private owners: number[] = [];
+	private tints: number[] = [];
 	private corners: number[] = [];
+	/** What comes next has this one. */
+	tint = 0;
+	/** And carbon this one: 0 where it has that of its residue. */
+	carbon = 0;
+	tintOf(atom: Atom) {
+		return tintOf(atom) || this.carbon;
+	}
 	corner(place: Vec, normal: Vec, owner: number) {
-		this.places.push(...place);
-		this.normals.push(...normal);
+		this.places.push(place[0], place[1], place[2]);
+		this.normals.push(normal[0], normal[1], normal[2]);
 		this.owners.push(owner);
+		this.tints.push(this.tint);
 		return this.owners.length - 1;
 	}
 	triangle(a: number, b: number, c: number) {
@@ -59,12 +123,13 @@ class Builder {
 			places: new Float32Array(this.places),
 			normals: new Float32Array(this.normals),
 			owners: new Float32Array(this.owners),
+			tints: new Uint8Array(this.tints),
 			corners: new Uint32Array(this.corners),
 		};
 	}
 }
 
-type Knot = { at: Vec; owner: number };
+type Knot = { at: Vec; owner: number; tint?: number };
 
 /** A round tube through these points, its ends closed by half balls. */
 function tube(to: Builder, knots: readonly Knot[], radius: number) {
@@ -119,16 +184,20 @@ function tube(to: Builder, knots: readonly Knot[], radius: number) {
 			last = now;
 		}
 	};
-	knots.forEach(({ at, owner }, i) => {
+	knots.forEach(({ at, owner, tint = 0 }, i) => {
 		const along = directionAt(i);
 		// Carried along without a twist of its own.
 		normal = unit(less(normal, times(along, dot(normal, along))));
-		if (i === 0) cap(at, along, owner, true);
+		if (i === 0) {
+			to.tint = tint;
+			cap(at, along, owner, true);
+		}
 		// Where one residue ends and the next begins there are two rings: no colour runs into the other.
 		const before = knots[i - 1];
-		if (before && before.owner !== owner) {
+		if (before && (before.owner !== owner || (before.tint ?? 0) !== tint)) {
 			const edge = ring(at, along, radius, 0, before.owner);
 			if (last) joins(last, edge);
+			to.tint = tint;
 			last = ring(at, along, radius, 0, owner);
 		} else {
 			const now = ring(at, along, radius, 0, owner);
@@ -137,6 +206,7 @@ function tube(to: Builder, knots: readonly Knot[], radius: number) {
 		}
 		if (i === knots.length - 1) cap(at, along, owner, false);
 	});
+	to.tint = 0;
 }
 
 function ball(to: Builder, at: Vec, radius: number, owner: number) {
@@ -170,6 +240,22 @@ const stick = (to: Builder, a: Vec, b: Vec, owner: number, radius = STICK) =>
 		],
 		radius,
 	);
+
+/** The stick of a bond: each half has the colour of its atom. */
+function bond(to: Builder, a: Atom, b: Atom, owner: number, radius: number) {
+	const [from, end] = [placeOf(a), placeOf(b)];
+	const [tint, other] = [to.tintOf(a), to.tintOf(b)];
+	const middle = times(add(from, end), 0.5);
+	tube(
+		to,
+		[
+			{ at: from, owner, tint },
+			...(tint === other ? [] : [{ at: middle, owner, tint: other }]),
+			{ at: end, owner, tint: other },
+		],
+		radius,
+	);
+}
 
 const RINGS = {
 	// Queuosine and others have a carbon in place of the N7.
@@ -237,12 +323,16 @@ function plate(to: Builder, points: readonly Vec[], owner: number) {
 }
 
 const placeOf = ({ x, y, z }: Atom): Vec => [x, y, z];
-const atomOf = ({ atoms }: Residue, ...names: string[]): Vec | undefined => {
+const atomIn = ({ atoms }: Residue, ...names: string[]) => {
 	for (const name of names) {
 		const atom = atoms.find((one) => one.name === name);
-		if (atom) return placeOf(atom);
+		if (atom) return atom;
 	}
 	return undefined;
+};
+const atomOf = (residue: Residue, ...names: string[]): Vec | undefined => {
+	const atom = atomIn(residue, ...names);
+	return atom && placeOf(atom);
 };
 /** Where the backbone passes a residue. The first one of a chain often has no phosphorus. */
 export const traceOf = (residue: Residue): Vec | undefined =>
@@ -311,6 +401,8 @@ function between(a: Vec, b: Vec, c: Vec, d: Vec, t: number): Vec {
 export function ribbon(
 	{ chains }: Model,
 	gaps: readonly { to: number }[],
+	/** Of these every atom is drawn as well. */
+	close: ReadonlySet<number> = new Set(),
 ): Shape {
 	const to = new Builder();
 	const begin = new Set(gaps.map((gap) => gap.to));
@@ -376,7 +468,11 @@ export function ribbon(
 			);
 			run.forEach(({ index }, i) => {
 				const residue = residues[index - first];
-				if (residue.kind === "nucleotide")
+				if (close.has(index)) {
+					to.carbon = CARBON;
+					lone(to, residue, index);
+					to.carbon = 0;
+				} else if (residue.kind === "nucleotide")
 					base(
 						to,
 						residue,
@@ -429,6 +525,18 @@ const RADII: Record<string, number> = {
 	F: 0.57,
 	CL: 1.02,
 };
+const heavyOf = (atoms: readonly Atom[]) =>
+	atoms.filter(({ element }) => !/^[HD]$/i.test(element));
+const isBound = (one: Atom, other: Atom) => {
+	const [a, b] = [one, other].map(
+		({ element }) => RADII[element.toUpperCase()],
+	);
+	return (
+		a !== undefined &&
+		b !== undefined &&
+		length(less(placeOf(one), placeOf(other))) < (a + b) * 1.25
+	);
+};
 /** Of a molecule whose hydrogens the file has not: water, ammonia. */
 const LIGHT = new Set(["C", "N", "O", "P", "S"]);
 /** Balls and sticks of these atoms, and the bonds between them; hydrogens are left out. */
@@ -438,23 +546,64 @@ function lone(
 	index: number,
 	size = { ball: 0.45, stick: 0.22 },
 ) {
-	const heavy = atoms.filter(({ element }) => element.toUpperCase() !== "H");
+	const heavy = heavyOf(atoms);
 	heavy.forEach((atom, i) => {
 		// An ion has no bonds that say what it is: chlorine and bromine are such, too, where they are alone.
 		const isAlone =
 			heavy.length === 1 && !LIGHT.has(atom.element.toUpperCase());
 		const reach = isAlone ? undefined : RADII[atom.element.toUpperCase()];
+		to.tint = to.tintOf(atom);
 		ball(to, placeOf(atom), reach ? size.ball : 0.9, index);
+		to.tint = 0;
 		if (!reach) return;
-		for (const other of heavy.slice(i + 1)) {
-			const far = RADII[other.element.toUpperCase()];
-			if (
-				far &&
-				length(less(placeOf(atom), placeOf(other))) < (reach + far) * 1.25
-			)
-				stick(to, placeOf(atom), placeOf(other), index, size.stick);
+		for (const other of heavy.slice(i + 1))
+			if (isBound(atom, other)) bond(to, atom, other, index, size.stick);
+	});
+}
+/** So far from the middle of an atom it is still that one that the pointer is on, in ångströms. */
+const BALL = 0.45;
+/** The atom that is seen in one place of the pane, or of the bond that is seen there the nearer one: what is behind it is not meant. */
+export function atomSeen(
+	atoms: readonly Atom[],
+	at: { x: number; y: number },
+	/** Where it is on the pane, how near it is, and how large an ångström is there. */
+	seen: (place: Vec) => { x: number; y: number; near: number; scale: number },
+): Atom | undefined {
+	const all = heavyOf(atoms).map((atom) => ({ atom, ...seen(placeOf(atom)) }));
+	const awayOf = ({ x, y }: { x: number; y: number }) =>
+		Math.hypot(x - at.x, y - at.y);
+	let front: { atom: Atom; near: number } | undefined;
+	const adds = (atom: Atom, near: number) => {
+		if (!front || near > front.near) front = { atom, near };
+	};
+	/** How far a round thing stands out there: nothing beside it. */
+	const outOf = (away: number, size: number) =>
+		away < size ? Math.sqrt(size * size - away * away) : undefined;
+	all.forEach((one, i) => {
+		const out = outOf(awayOf(one) / one.scale, BALL);
+		if (out !== undefined) adds(one.atom, one.near + out);
+		for (const other of all.slice(i + 1)) {
+			if (!isBound(one.atom, other.atom)) continue;
+			const [x, y] = [other.x - one.x, other.y - one.y];
+			const part = Math.max(
+				0,
+				Math.min(
+					1,
+					((at.x - one.x) * x + (at.y - one.y) * y) / (x * x + y * y || 1),
+				),
+			);
+			const there = { x: one.x + part * x, y: one.y + part * y };
+			const thick = outOf(awayOf(there) / one.scale, THIN);
+			if (thick !== undefined)
+				adds(
+					part < 0.5 ? one.atom : other.atom,
+					one.near + part * (other.near - one.near) + thick,
+				);
 		}
 	});
+	if (front) return front.atom;
+	const [nearest] = all.sort((a, b) => awayOf(a) - awayOf(b));
+	return nearest?.atom;
 }
 
 /** Every atom and every bond. */
@@ -466,12 +615,12 @@ export function sticks({ chains }: Model): Shape {
 			lone(to, residue, first + i, { ball: 0.4, stick: THIN });
 			const next = residues[i + 1];
 			const [end, begin] = [
-				atomOf(residue, "O3'", "C"),
-				next && atomOf(next, "P", "N"),
+				atomIn(residue, "O3'", "C"),
+				next && atomIn(next, "P", "N"),
 			];
 			// The bond belongs to the residue that comes after it, as its phosphorus does.
-			if (end && begin && length(less(end, begin)) < 2.4)
-				stick(to, end, begin, first + i + 1, THIN);
+			if (end && begin && length(less(placeOf(end), placeOf(begin))) < 2.4)
+				bond(to, end, begin, first + i + 1, THIN);
 		});
 		first += residues.length;
 	}
