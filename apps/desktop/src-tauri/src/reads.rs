@@ -322,7 +322,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_secret_is_the_shells_to_handle() {
+    fn a_refused_call_is_the_shells_to_handle() {
         let (url, _) = service(vec![
             "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         ]);
