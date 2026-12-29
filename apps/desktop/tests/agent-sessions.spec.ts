@@ -370,6 +370,47 @@ test.describe("the limits of the next session", () => {
 		await expect(button(page, "Read only")).toBeVisible();
 	});
 
+	test("are not wider for what was once chosen for one that is still empty", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Fold rna-7");
+		await expect(turns(page)).toHaveCount(1);
+		await newSession(page);
+		await choose(page, /^Ask first/);
+		await row(page, /^Fold rna-7/).click();
+		// A tighter choice stays.
+		await newSession(page);
+		await expect(button(page, "Ask first")).toBeVisible();
+		await choose(page, /^Work in this project/);
+		// Nor is a choice undone for the one that is shown.
+		await newSession(page);
+		await expect(button(page, "Work in this project")).toBeVisible();
+		await row(page, /^Fold rna-7/).click();
+		await choose(page, /^Read only/);
+		await newSession(page);
+		await expect(button(page, "Read only")).toBeVisible();
+		await say(page, "What is in this file?");
+		await expect(rows(page)).toHaveCount(2);
+		expect((await presets(page)).at(-1)).toBe("read-only");
+	});
+
+	test("are the chosen ones for one with words in it, wherever the person comes from", async ({
+		page,
+	}) => {
+		await open(page);
+		await choose(page, /^Read only/);
+		await say(page, "What is in this file?");
+		await expect(turns(page)).toHaveCount(1);
+		await newSession(page);
+		await choose(page, /^Work in this project/);
+		await field(page).fill("Later");
+		await row(page, /^What is in this file/).click();
+		await newSession(page);
+		await expect(field(page)).toHaveText("Later");
+		await expect(button(page, "Work in this project")).toBeVisible();
+	});
+
 	test("take over what was chosen in the one before for its next turn", async ({
 		page,
 	}) => {

@@ -10,6 +10,7 @@ import {
 	composer,
 	does,
 	field,
+	hears,
 	held,
 	limits,
 	open,
@@ -390,14 +391,131 @@ test.describe("a request", () => {
 		await say(page, "Ask which colour");
 		await expect(card(page)).toContainText("Which colour?");
 		await page.waitForTimeout(1100);
+		const heard = await hears(page);
 		await say(page, "Blue, as before");
 		await expect(turns(page)).toHaveCount(2);
 		await expect(turns(page).nth(1)).toContainText(
 			"You wrote: Blue, as before",
 		);
+		// It is told as answered, and nobody hears that they stopped it.
+		const first = turns(page).first();
+		await expect(first).toContainText("You answered with your next message");
+		await expect(first).toContainText("Ended with your answer");
+		await expect.poll(heard).toContain("Ended with your answer");
+		expect((await heard()).join()).not.toContain("Stopped");
 		const routes = (await asked(page)).map(({ route }) => route);
 		expect(routes).toEqual(["sendMessage", "replyToRequest", "sendMessage"]);
 	});
+});
+
+test("an answer that could not be sent is told as one only once it is, and a turn that was stopped never", async ({
+	page,
+}) => {
+	const first = turns(page).first();
+	const STOPPED = "You ended the turn at this question";
+	const ANSWERED = "You answered with your next message";
+	await open(page);
+	await say(page, "Ask which colour");
+	await expect(card(page)).toContainText("Which colour?");
+	await page.waitForTimeout(1100);
+	await does(page, (service) =>
+		service.breaks("sendMessage", {
+			status: 422,
+			code: "refused",
+			detail: "Too long.",
+			record: null,
+		}),
+	);
+	await say(page, "Blue");
+	await expect(composer(page)).toContainText("Not sent");
+	await expect(first).toContainText(STOPPED);
+	await expect(first).toContainText("Stopped by you");
+	// Also with other words it is the answer that begins the next turn.
+	await say(page, "Light blue");
+	await expect(turns(page)).toHaveCount(2);
+	await expect(first).toContainText(ANSWERED);
+	await expect(first).toContainText("Ended with your answer");
+	// Its record has the question, and no longer how to answer it.
+	await first.getByRole("button", { name: /Which colour/ }).click();
+	await expect(first).not.toContainText("write in the message box");
+	// What is said after that answers nothing.
+	await say(page, "Ask which shape");
+	const third = turns(page).nth(2);
+	await expect(card(page)).toContainText("Which shape?");
+	await answer(page, "Stop the turn");
+	await expect(third).toContainText("Stopped by you");
+	await say(page, "Fold it");
+	await expect(turns(page)).toHaveCount(4);
+	await page.waitForTimeout(200);
+	await expect(third).toContainText(STOPPED);
+	await expect(third).toContainText("Stopped by you");
+	await expect(third).not.toContainText(ANSWERED);
+	// The two tries of the answer have the question's ID, and no other message has it.
+	const ids = (await asked(page))
+		.filter(({ route }) => route === "sendMessage")
+		.map(
+			({ rest: [message] }) => (message as { message_id: string }).message_id,
+		);
+	expect(ids.map((id) => id.startsWith("answer:"))).toEqual([
+		false,
+		true,
+		true,
+		false,
+		false,
+	]);
+});
+
+test("of two requests it is the question on the screen that a message answers", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Own Figure-2");
+	await expect(card(page)).toContainText("Figure-2");
+	// Studio's own question outlives the turn.
+	await panel(page).getByRole("button", { name: "Stop", exact: true }).click();
+	await expect(turns(page)).toContainText("Stopped by you");
+	await say(page, "Ask which colour");
+	await expect(turns(page)).toHaveCount(2);
+	await panel(page).getByRole("button", { name: "Next request" }).click();
+	await expect(card(page)).toContainText("Which colour?");
+	await page.waitForTimeout(1100);
+	await say(page, "Blue");
+	await expect(turns(page)).toHaveCount(3);
+	await expect(turns(page).nth(1)).toContainText(
+		"You answered with your next message",
+	);
+	await expect(turns(page).nth(1)).toContainText("Ended with your answer");
+});
+
+test("while the answer is on its way the turn that asked is not told as stopped", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Ask which colour");
+	await expect(card(page)).toContainText("Which colour?");
+	await page.waitForTimeout(1100);
+	// Everything that is told of the first turn from here on.
+	const told = await turns(page)
+		.first()
+		.evaluateHandle((turn) => {
+			const told: string[] = [];
+			const looks = () => told.push(turn.textContent ?? "");
+			new MutationObserver(looks).observe(turn, {
+				childList: true,
+				subtree: true,
+				characterData: true,
+			});
+			return told;
+		});
+	await does(page, (service) => {
+		service.delay = 400;
+	});
+	await say(page, "Blue");
+	await expect(turns(page).first()).toContainText("Ended with your answer");
+	await expect(turns(page)).toHaveCount(2);
+	const all = (await told.jsonValue()).join("\n");
+	expect(all).toContain("Ended with your answer");
+	expect(all).not.toContain("Stopped by you");
 });
 
 test("a message that answers a question is back where the answer did not arrive", async ({

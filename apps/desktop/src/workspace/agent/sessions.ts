@@ -238,6 +238,15 @@ export class Sessions {
 		// One that was begun after a session with tighter limits keeps them, wherever the person has been meanwhile.
 		const start =
 			draft?.start && draft.key !== shown ? tighterOf(draft.start, now) : now;
+		const chosen = draft?.live.kept().preset;
+		// With nothing written in it, it is a new one to the person: what they once chose for it gives it no wider limits.
+		if (
+			chosen &&
+			draft.key !== shown &&
+			!this.#hasWords(draft) &&
+			tighterOf(chosen, now) !== chosen
+		)
+			draft.live.choose({ preset: now });
 		const one = { ...(draft ?? this.#blank()), start };
 		this.#show(one, [...opened.filter((other) => other !== draft), one]);
 	};
@@ -266,11 +275,12 @@ export class Sessions {
 					other === one ||
 					!this.isDraft(other) ||
 					other.live.hasKept() ||
-					this.#drawn.get(other.key)?.draft.trim(),
+					this.#hasWords(other),
 			),
 		});
 		this.#keepLast();
 	}
+	#hasWords = ({ key }: Opened) => !!this.#drawn.get(key)?.draft.trim();
 	/** It has not begun, and nothing of it is on its way. */
 	isDraft = ({ key, live }: Opened) =>
 		live.get().link === "new" && !this.#drawn.get(key)?.busy;

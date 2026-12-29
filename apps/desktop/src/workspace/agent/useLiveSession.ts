@@ -37,7 +37,7 @@ import {
 	withoutMessages,
 	withoutWords,
 } from "../returnedWords";
-import { closed, type Followed, stateOf, told } from "./follow";
+import { closed, type Followed, idOfAnswer, stateOf, told } from "./follow";
 import {
 	type AgentRoutes,
 	getsNext,
@@ -360,7 +360,11 @@ export function useLiveSession({
 	const busy = lastTurn !== undefined && !lastTurn.end;
 	const stopping = busy && stopAt?.turn === lastTurn.id;
 
-	const drawn = useMemo(() => turnsOf(session, place), [session, place]);
+	const sending = going?.id;
+	const drawn = useMemo(
+		() => turnsOf(session, place, sending),
+		[session, place, sending],
+	);
 	const turns = useMemo(() => {
 		const all = drawn.map((turn, i): Turn => {
 			const parts = turn.parts.map((part) =>
@@ -1219,17 +1223,31 @@ export function useLiveSession({
 	/** It is certain that it counts once, and that is said. */
 	const isOnce = same !== undefined && same.memory === memory;
 	/** The ID of a message with these words: a service that knows it already does not give it to the agent twice, whatever is certain here. */
-	const asBefore = (words: Words): Pick<Going, "id" | "again"> =>
+	const asBefore = (
+		words: Words,
+		answers?: string,
+	): Pick<Going, "id" | "again"> =>
 		same?.text === words.text
 			? {
 					id: same.id,
 					again: { at: Date.now(), memory: isOnce ? memory : undefined },
 				}
-			: { id: crypto.randomUUID() };
+			: { id: answers ? idOfAnswer(answers) : crypto.randomUUID() };
+	/** The turn that the person ended with an answer to its question. */
+	const answered = useRef<{ turn: string; question: string }>(undefined);
 	/** Sends it, unless another one is on its way: whoever pressed twice meant it once. */
 	const goOut = (words: Words) => {
 		if (out.current || !isKnown) return false;
-		const message = { ...asBefore(words), words, seen: asSeen(goesInto) };
+		// That answer came back, and nothing has come after its turn: this is the answer now.
+		const answers =
+			answered.current?.turn === lastTurn?.id
+				? answered.current?.question
+				: undefined;
+		const message = {
+			...asBefore(words, answers),
+			words,
+			seen: asSeen(goesInto),
+		};
 		setTrouble(undefined);
 		setElsewhere(undefined);
 		setWithdrawn(null);
@@ -1258,7 +1276,11 @@ export function useLiveSession({
 		if (!question || !lastTurn) return void goOut(words);
 		// The turn that asked cannot take it: it goes when that has ended.
 		setWithdrawn(null);
-		const message = { ...asBefore(words), words, after: lastTurn.id };
+		const message = {
+			...asBefore(words, question.id),
+			words,
+			after: lastTurn.id,
+		};
 		goes({ ...message, answers: question.id, seen: asSeen(false) });
 		void answer(question, "stop");
 	};
@@ -1311,6 +1333,7 @@ export function useLiveSession({
 	const release = useEffectEvent(() => {
 		if (!going) return;
 		const { after, answers, ...message } = going;
+		if (after && answers) answered.current = { turn: after, question: answers };
 		// The try before has brought it meanwhile.
 		if (isToldOf(session, message)) return goes(null);
 		goes(message);
@@ -1676,7 +1699,7 @@ export function useLiveSession({
 		const before = was.turns.at(-1);
 		const after = now.turns.at(-1);
 		if (after?.end && !(before?.id === after.id && before.end)) {
-			const how = turnsOf(now, place).at(-1);
+			const how = turnsOf(now, place, out.current?.id).at(-1);
 			const ended = how && endedAs(how);
 			if (ended) say(ended);
 		}

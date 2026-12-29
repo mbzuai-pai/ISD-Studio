@@ -21,6 +21,7 @@ import type { Ask, Choice, Turn } from "./session";
 import {
 	becauseOf,
 	ENDED,
+	ENDED_BY_ANSWER,
 	limitsOf,
 	SERVICE_STOPPED,
 	strictness,
@@ -123,7 +124,7 @@ export function endedAs(turn: Turn) {
 		turn.state !== "interrupted"
 	)
 		return undefined;
-	const { turn: how } = ENDED[turn.state];
+	const how = turn.byAnswer ? ENDED_BY_ANSWER : ENDED[turn.state].turn;
 	const because = becauseOf(turn);
 	const lost = turn.parts
 		.flatMap((part) => (part.kind === "group" ? part.rows : []))

@@ -495,6 +495,8 @@ test("a new one begins with the limits of the one before where these are tighter
 	// Of the first one nobody has chosen anything.
 	expect(startsAfter()).toBe("project");
 	expect(startsAfter("full")).toBe("project");
+	// What was chosen for it is not undone while the person has it before them.
+	expect(shown()?.live.kept().preset).toBe("full");
 	expect(startsAfter("ask")).toBe("ask");
 	expect(startsAfter("read-only")).toBe("read-only");
 	// It is the one that is shown that counts, and there is only one empty one.

@@ -50,10 +50,12 @@ import {
 import {
 	ALSO_REVOKED,
 	ANSWER_FIRST,
+	ANSWERED_IN_WORDS,
 	answeredAs,
 	BY_APPROVAL,
 	CUT_OFF,
 	ENDED,
+	ENDED_BY_ANSWER,
 	limitsOf,
 	maybeGiven,
 	NOT_GIVEN,
@@ -867,6 +869,8 @@ export function useAgentStandIn({
 	/** Where focus goes after what the person just did is drawn: the next request, or the line that records the answer. */
 	/** What the person said no to last: an agent that asks for it again, in this turn or in a later one, asks with that in sight. */
 	const refused = useRef(new Map<string, string>());
+	/** The turn ends with the person's answer to its question, which goes once it has. */
+	const inWords = useRef(false);
 
 	const later = (ms: number, what: () => void) => {
 		timers.current.push(window.setTimeout(what, ms));
@@ -1227,7 +1231,8 @@ export function useAgentStandIn({
 	) => {
 		quiet();
 		const { request: record, message: notSent } = ENDED[how];
-		const told = shutDown ? `${ENDS[how].told}. ${SHUT_DOWN}` : ENDS[how].told;
+		const as = inWords.current ? ENDED_BY_ANSWER : ENDS[how].told;
+		const told = shutDown ? `${as}. ${SHUT_DOWN}` : as;
 		const { records, comesBack } = refuse(record, answered);
 		change(
 			(t) =>
@@ -1257,7 +1262,10 @@ export function useAgentStandIn({
 							: []),
 						...records,
 					],
-					ended: endedAt(how, time()),
+					ended: inWords.current
+						? `${ENDED_BY_ANSWER} · ${time()}`
+						: endedAt(how, time()),
+					byAnswer: inWords.current || undefined,
 					...(shutDown ? { forced: true } : { because: ENDS[how].because }),
 				}),
 			() => [],
@@ -1290,6 +1298,7 @@ export function useAgentStandIn({
 	const ended = last?.ended !== undefined;
 	useEffect(() => {
 		if (!onItsWay || !ended) return;
+		inWords.current = false;
 		setOnItsWay(null);
 		goesOut(onItsWay);
 	}, [onItsWay, ended]);
@@ -1325,8 +1334,10 @@ export function useAgentStandIn({
 		later(SHUTS_DOWN_AFTER * 1000, () => forced.current());
 	};
 	const answer = (request: Request, what: RequestAnswer, why?: string) => {
-		const words = answeredAs(what, request.about);
-		const denied = what === "deny" || what === "stop";
+		const words = inWords.current
+			? ANSWERED_IN_WORDS
+			: answeredAs(what, request.about);
+		const denied = !inWords.current && (what === "deny" || what === "stop");
 		/** One that is in force for this command already is the approval: a second would outlive its Revoke. */
 		const there = now.current.approvals.find(
 			({ command, since }) => !since && command === request.command,
@@ -1629,6 +1640,7 @@ export function useAgentStandIn({
 		if (isAsked) {
 			setSent((n) => n + 1);
 			setOnItsWay(words);
+			inWords.current = true;
 			return answer(requests[at], "stop");
 		}
 		if (busy) return hold(words);
