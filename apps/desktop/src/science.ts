@@ -85,10 +85,7 @@ type Action =
 	| "features"
 	| "probe"
 	| "changes"
-	| "state"
-	| "resolve"
-	| "resource"
-	| "resources";
+	| "state";
 type Args = {
 	projectId?: number;
 	datasetId?: number;
