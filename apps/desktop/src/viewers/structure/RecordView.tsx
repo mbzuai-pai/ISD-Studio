@@ -396,7 +396,8 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 			now.anchor !== undefined &&
 			now.anchor === (picked.anchor ?? picked.cursor[0]) &&
 			now.beside === picked.beside;
-		if (isSame(now.ranges, picked.ranges)) return;
+		const isAsNow = isSame(now.ranges, picked.ranges);
+		if (isAsNow && by !== "double") return;
 		const clicked = by === "key" ? undefined : presses.current;
 		setSteps(({ back, isRun: wasRun }) => {
 			const next = (all: readonly Step[]) => ({ back: all, on: [], isRun });
@@ -410,6 +411,8 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 						isSame(ranges, now.ranges) && chain === isAt.current.meant;
 					return next(back.slice(0, isAsWas ? at : at + 1));
 				}
+				// A part of one base that is selected: its first click has changed nothing either.
+				if (isAsNow) return next(back);
 			}
 			return next(withStep(back, { ...was, clicked }));
 		});
@@ -976,6 +979,8 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 							hidden={hidden}
 							onHide={(now) => {
 								setHidden(now);
+								// "Chain A is shown again" is so no more.
+								setWhy(undefined);
 								setOn(({ chain, meant }) => ({
 									chain: seenOf(chain, now),
 									meant: seenOf(meant, now),

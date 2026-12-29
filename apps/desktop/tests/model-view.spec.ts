@@ -3174,3 +3174,164 @@ test("no name lies under the buttons that turn the model, where it could not be 
 	);
 	expect(presses).toEqual([true, true, true]);
 });
+
+/** How far the ring of the keyboard is outside of the pane, or nearer to its edge than this. */
+async function ringOut(page: Page, edge = 20) {
+	await still(page);
+	const pane = await model(page).boundingBox();
+	const ring = await inModel(page)
+		.locator("[data-slot=drawing-cursor]")
+		.first()
+		.boundingBox();
+	if (!pane || !ring) throw new Error("there is no ring");
+	const [x, y] = [ring.x + ring.width / 2, ring.y + ring.height / 2];
+	return Math.max(
+		pane.x + edge - x,
+		pane.y + edge - y,
+		x - pane.x - pane.width + edge,
+		y - pane.y - pane.height + edge,
+		0,
+	);
+}
+
+test("the base that the keyboard is on stays in the pane when the model is turned, however the person came close to it", async ({
+	page,
+}) => {
+	// One after the other the same way: a base that is not kept goes out of it.
+	const turns = async () => {
+		for (let i = 0; i < 4; i++) {
+			await page.keyboard.press("Alt+ArrowRight");
+			expect(await ringOut(page), `${i}`).toBe(0);
+		}
+	};
+	// All is in view while the person walks, and then they come closer.
+	await opens(page);
+	await model(page).focus();
+	await page.keyboard.press("Home");
+	for (let i = 0; i < 44; i++) await page.keyboard.press("ArrowRight");
+	await expect(readout(page)).toContainText("45 · ");
+	for (let i = 0; i < 8; i++) await page.keyboard.press("+");
+	await turns();
+	// The view is closed there and opened again.
+	await goesTo(page, "3");
+	await page.keyboard.press("t");
+	for (let i = 0; i < 7; i++) await page.keyboard.press("+");
+	for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowRight");
+	await button(page, "3D").click();
+	await expect(model(page)).toHaveCount(0);
+	await button(page, "3D").click();
+	await model(page).focus();
+	await turns();
+	// In the table they go on, and come back to the picture.
+	await shows(page, "Ribbon", "Table");
+	await table(page).focus();
+	for (let i = 0; i < 3; i++) await page.keyboard.press("PageDown");
+	await page.keyboard.press("Tab");
+	await button(page, "Shown as: Table").focus();
+	await page.keyboard.press("Enter");
+	await page.getByRole("menuitemradio", { name: "Ribbon" }).press("Enter");
+	await expect(model(page)).toBeVisible();
+	expect(await ringOut(page)).toBe(0);
+});
+
+test("with ⌘ a double click on what is selected already changes nothing, and is no step", async ({
+	page,
+}) => {
+	await opens(page);
+	await still(page);
+	const twice = async () => {
+		for (const clickCount of [1, 2]) {
+			await page.mouse.down({ clickCount });
+			await page.mouse.up({ clickCount });
+			// So long that the names of what is selected now are there: at some of these one comes to where the pointer is.
+			await page.waitForTimeout(120);
+		}
+	};
+	for (const [position, name] of [
+		[11, "Stem 2 of RNA-001: 10–15 and 26–31, 6 pairs"],
+		[36, "Stem 3 of "],
+		[44, "Hairpin loop 2 of RNA-001: 42–52, 11 nt"],
+		[45, "Hairpin loop 2 of RNA-001: 42–52, 11 nt"],
+		[51, "Hairpin loop 2 of RNA-001: 42–52, 11 nt"],
+	] as const) {
+		await drawing(page).getByText("Hairpin loop 1", { exact: true }).click();
+		const at = await placeOf(page, position - 1);
+		await page.mouse.move(at.x, at.y);
+		await twice();
+		await expect(selection(page), `${position}`).toContainText(name);
+		await page.keyboard.down(MOD);
+		await twice();
+		await page.keyboard.up(MOD);
+		await expect(selection(page), `${position}`).toContainText(name);
+		await page.keyboard.press(`${MOD}+z`);
+		await expect(selection(page), `${position}`).toContainText(
+			"Hairpin loop 1",
+		);
+	}
+});
+
+test("a double click on a part of one base that is selected is no step", async ({
+	page,
+}) => {
+	await page.goto("/?structure=one&model");
+	const base = page.locator('circle[data-position="1"]');
+	await expect(model(page)).toBeVisible();
+	// In the drawing: in the model its name comes to where the pointer is.
+	for (let i = 0; i < 3; i++) {
+		await base.dblclick();
+		await expect(selection(page)).toContainText("Unpaired of One");
+		await page.waitForTimeout(600);
+	}
+	await page.keyboard.press(`${MOD}+z`);
+	await expect(selection(page)).not.toContainText("of One");
+});
+
+test("what the pointer came to after the table stays there when the first key comes", async ({
+	page,
+}) => {
+	for (const by of ["click", "wheel"]) {
+		await opens(page, "complex");
+		await shows(page, "Ribbon", "Table");
+		await shows(page, "Table", "Ribbon");
+		await still(page);
+		const name = await label(page, "BNZ").boundingBox();
+		if (!name) throw new Error("it has its name");
+		if (by === "click") await page.mouse.dblclick(name.x + 4, name.y + 6);
+		else {
+			await page.mouse.move(name.x + 4, name.y + 6);
+			for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -60);
+		}
+		await still(page);
+		await page.waitForTimeout(250);
+		const before = await label(page, "BNZ").boundingBox();
+		await model(page).focus();
+		await page.keyboard.press("Alt+ArrowRight");
+		await page.keyboard.press("Alt+ArrowLeft");
+		await still(page);
+		await page.waitForTimeout(250);
+		const after = await label(page, "BNZ").boundingBox();
+		if (!before || !after) throw new Error(`${by}: it is out of the pane`);
+		expect(Math.hypot(after.x - before.x, after.y - before.y), by).toBeLessThan(
+			30,
+		);
+	}
+});
+
+test("that something is shown again is said only as long as it is", async ({
+	page,
+}) => {
+	await opens(page, "complex");
+	const parts = page.getByRole("button", { name: /^Parts/ });
+	const chain = page.getByRole("menuitemcheckbox", { name: /^Chain A/ });
+	const presses = async () => {
+		await parts.click();
+		await chain.click();
+		await page.keyboard.press("Escape");
+		await expect(parts).toBeFocused();
+	};
+	await presses();
+	await goesTo(page, "A:110");
+	await expect(readout(page)).toContainText("Chain A is shown again");
+	await presses();
+	await expect(readout(page)).not.toContainText("shown again");
+});

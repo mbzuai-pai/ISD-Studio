@@ -497,7 +497,7 @@ export function ModelDrawing({
 		onTell(`Moved ${key.replace("Arrow", "").toLowerCase()}`);
 	};
 	/** What the next turn is about. */
-	const aim = useRef<Aim>("there");
+	const aim = useRef<Aim>(look?.own ? "cursor" : "there");
 	/** Close up it is known once a turn begins: not something far before or behind what the person looks at. */
 	const aimed = (camera: Camera) => {
 		const { current: about } = aim;
@@ -609,6 +609,8 @@ export function ModelDrawing({
 							one.y < size.height,
 					)
 				: undefined;
+		// And from then on also while it is turned.
+		if (at) aim.current = "cursor";
 		const share = zoom(factor, at, now);
 		if (share) onTell(`${Math.round(share * 100)} % of its size in full view`);
 		else
@@ -934,6 +936,15 @@ export function ModelDrawing({
 		if (next !== camera) goes({ camera: heldTo(next, centre, radius) });
 		aim.current = "cursor";
 	});
+	/** In the table the person may have gone on from what the picture shows: it follows once the keyboard is in it again. */
+	const wasTable = useRef(isTable);
+	useEffect(() => {
+		if (isTable) wasTable.current = true;
+		else if (withCursor && wasTable.current) {
+			wasTable.current = false;
+			follows();
+		}
+	}, [isTable, withCursor]);
 	const follower = useRef(picked.cursor);
 	const answered = useRef(sought);
 	useEffect(() => {
@@ -1041,6 +1052,8 @@ export function ModelDrawing({
 				: wordUnder(event);
 		const camera = event.button > 2 ? undefined : stops()?.camera;
 		if (!camera) return;
+		// Whoever looks round with the pointer after the table has gone on from there.
+		wasTable.current = false;
 		event.currentTarget.setPointerCapture(event.pointerId);
 		drag.current = {
 			x: event.clientX,
@@ -1101,8 +1114,10 @@ export function ModelDrawing({
 		setDragged(false);
 		if (!from || from.isMoved || event.button !== 0) return;
 		if (isOnPressed(event)) return;
+		// The first click may have brought a name to where the second one is: that one is meant for the model as well.
+		const isOnModel = isSecond.current && !wordPress.current;
 		wordPress.current = undefined;
-		if (from.word) {
+		if (from.word && !isOnModel) {
 			const { clientX: x, clientY: y } = event;
 			const { names } = from.word;
 			wordPress.current = { x, y, names };
@@ -1141,6 +1156,7 @@ export function ModelDrawing({
 		const camera = stops()?.camera;
 		const residue = factor > 1 ? residueAt(event) : undefined;
 		if (!camera) return;
+		wasTable.current = false;
 		if (factor > 1)
 			aim.current =
 				residue === undefined
