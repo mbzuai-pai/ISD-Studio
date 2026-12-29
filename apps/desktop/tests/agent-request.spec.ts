@@ -452,7 +452,7 @@ test.describe("an answer counts from a second after the answers came into view, 
 	for (const [requests, says] of [
 		[
 			"long",
-			/^Runs this once without limits: it can change any file and use the network\.$/,
+			/^Runs this without limits: it can change any file and use the network\.$/,
 		],
 		["other", /^Allows it\. Studio cannot say what that does\.$/],
 	] as const)
@@ -2680,7 +2680,7 @@ test.describe("over the answers there is one place for words, always there", () 
 				});
 			await expect(under(page)).toHaveText(
 				!isSeen
-					? /^Runs this once without limits[.:]/
+					? /^Runs this without limits[.:]/
 					: isTold
 						? ""
 						: /^“For this session”/,

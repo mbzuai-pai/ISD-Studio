@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { BridgeEvent, SessionApproval } from "../src/agent-bridge/types";
-import { cardOf } from "../src/workspace/agent/card";
+import { cardOf, foldersOpened } from "../src/workspace/agent/card";
 import {
 	answeredIn,
 	type Followed,
@@ -13,7 +13,7 @@ import {
 	NOTHING,
 } from "../src/workspace/agent/follow";
 import type { Part, Turn } from "../src/workspace/agent/session";
-import { took, turnsOf, waitingOf } from "../src/workspace/agent/shown";
+import { howOf, took, turnsOf, waitingOf } from "../src/workspace/agent/shown";
 import { summaryOf } from "../src/workspace/agent/summary";
 import { endedAs } from "../src/workspace/agent/telling";
 import { becauseOf } from "../src/workspace/agent/words";
@@ -45,7 +45,7 @@ const line = (part: Part): string => {
 			return [
 				[part.label, part.time].filter(Boolean).join(" · "),
 				...part.rows.map(({ text, state, preset, how, note }) =>
-					[text, state, preset ? `not asked (${preset})` : how, note]
+					[text, state, how, preset && `not asked (${preset})`, note]
 						.filter(Boolean)
 						.join(", "),
 				),
@@ -1269,6 +1269,20 @@ test("an allowed change that opened a folder is told as that, and a turn that wa
 	expect(read(turn)[0]).toMatch(
 		/^You allowed this and any change in the folder: /,
 	);
+	// Also where the runtime left out which folder: nobody forgets that there was one.
+	const unnamed = turns(
+		events(
+			...begin,
+			wants("p1", "file-change", { ...change, grant_root: "" }),
+			...once("p1"),
+			ends(),
+		),
+	);
+	expect(read(unnamed[0])[0]).toMatch(
+		/^You allowed this and any change in the folder: /,
+	);
+	expect(foldersOpened(unnamed, PLACE)).toHaveLength(1);
+	expect(foldersOpened([turn], PLACE)).toEqual(["/data"]);
 	const nothing = (how: string) =>
 		summaryOf(shown(...begin, ends(how)), "OpenAI", PLACE).find(
 			({ id }) => id === "none",
@@ -1757,7 +1771,7 @@ test("a question about a call is about the one that was under way", () => {
 		`Used 1 tool · 1 s > ${RUN}, ${UNDER}`,
 		"You allowed this once: isd: run",
 		// Under the record of an answer one that nobody was asked about would pass for allowed: it says so.
-		`Used 2 tools > ${RUN} > ${RUN}, Not asked`,
+		`Used 2 tools > ${RUN} > ${RUN}, Not asked, ${UNDER}`,
 	]);
 	// One that names its call leaves no question.
 	const named = shown(
@@ -1794,8 +1808,10 @@ test("a change that nobody was asked about says so after one that was allowed, a
 				ends(),
 			),
 		).at(-2);
-	expect(after(...once("p1"))).toMatch(/done, Not asked$/);
-	expect(after(...denied("p1"))).toMatch(/project\)$/);
+	expect(after(...once("p1"))).toMatch(
+		/done, Not asked, not asked \(Work in this project\)$/,
+	);
+	expect(after(...denied("p1"))).toMatch(/done, not asked \(.*project\)$/);
 	// The same again would say that the denial did not count.
 	const same = (...answer: Told[]) =>
 		read(
@@ -1809,7 +1825,7 @@ test("a change that nobody was asked about says so after one that was allowed, a
 				ends(),
 			),
 		).at(-2);
-	expect(same(...denied("p1"))).toMatch(/done, Not asked$/);
+	expect(same(...denied("p1"))).toContain("done, Not asked, ");
 	// What was allowed was a command: nobody takes that for a yes to a change.
 	const turn = shown(
 		...begin,
@@ -1836,9 +1852,17 @@ test("what the person denied and the agent then does without asking says that no
 			),
 		).at(-2);
 	expect(again("make clean")).toBe(
-		"Ran 1 command · 1 s > make clean, done, Not asked",
+		`Ran 1 command · 1 s > make clean, done, Not asked, ${UNDER}`,
 	);
 	expect(again("ls")).toBe(`Ran 1 command · 1 s > ls, done, ${UNDER}`);
+	// The limits that it had say more, once the session has others.
+	const how = "Not asked";
+	expect(howOf({ how }, "Read only", "Read only")).toBe(how);
+	expect(howOf({ how }, "Read only", "No limits")).toBe(
+		"Not asked: within the limits this session had then (Read only)",
+	);
+	expect(howOf({ how }, undefined, "No limits")).toBe(how);
+	expect(howOf({}, "Read only", "Read only")).toBeUndefined();
 	const tool = (name: string) =>
 		read(
 			shown(
@@ -1850,8 +1874,8 @@ test("what the person denied and the agent then does without asking says that no
 				ends(),
 			),
 		).at(-2);
-	expect(tool("run")).toMatch(/done, Not asked$/);
-	expect(tool("list")).toMatch(/project\)$/);
+	expect(tool("run")).toContain("done, Not asked, ");
+	expect(tool("list")).toMatch(/done, not asked \(.*project\)$/);
 });
 
 test("one that begins while another waits for its answer was not asked about either", () => {
@@ -1878,7 +1902,7 @@ test("one that begins while another waits for its answer was not asked about eit
 				ends(),
 			),
 		)[1],
-	).toMatch(/^Used 2 tools.* > isd: run, done > isd: run, done, Not asked$/);
+	).toMatch(/^Used 2 tools.* > isd: run, done > isd: run, done, Not asked, /);
 });
 
 test("a command whose limits nobody told says so", () => {
@@ -1906,6 +1930,8 @@ test("a denial that was to stop a turn says so where the turn's end does not", (
 		)[0];
 	expect(after()).toBe("You denied this: pip install");
 	expect(after(stopped)).toBe("You denied this: pip install");
+	// It was done before the stop reached it: nothing was stopped.
+	expect(after(ends())).toBe("You denied this: pip install");
 	expect(after(ends("interrupted"))).toBe(
 		"You denied this and stopped the turn: pip install",
 	);

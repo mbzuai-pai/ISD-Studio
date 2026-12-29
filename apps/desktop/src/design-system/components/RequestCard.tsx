@@ -464,15 +464,20 @@ function Card({
 			: undefined;
 	/** Before anybody comes to an answer. Where what matters most of it is out of sight, it is first what allowing it does. */
 	const once = "once" in without ? [] : doing("once");
+	/** The same of both answers that allow it: said of "once" alone, the other one would pass for what has the limits. */
+	const allowing =
+		"session" in without
+			? once
+			: once.map((one) => one.replace("Runs this once", "Runs this"));
 	const atRest =
 		!unseen || once.length === 0
 			? scope
 			: "session" in without
 				? once
 				: [
-						...(scope ?? []).map((one) => `${once[0]} ${one}`),
+						...(scope ?? []).map((one) => `${allowing[0]} ${one}`),
 						// Both in few words: a bare "for this session" would not say how much that is.
-						...once.map((one) =>
+						...allowing.map((one) =>
 							holds.session
 								? `${one} “For this session”: ${holds.session}.`
 								: one,
@@ -772,7 +777,7 @@ function Card({
 										"low:hidden low:@min-[40rem]/answers:block",
 									)}
 								>
-									<InTwoRows forms={once} />
+									<InTwoRows forms={allowing} />
 								</div>
 							)}
 						</>

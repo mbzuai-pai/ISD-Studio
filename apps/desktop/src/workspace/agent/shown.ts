@@ -5,6 +5,7 @@ import {
 	approvalsEnded,
 	type LimitsId,
 	type RequestAnswer,
+	withinLimits,
 } from "@/design-system/components";
 import {
 	type About,
@@ -67,6 +68,16 @@ import {
 	WITHIN_WIDER,
 	WITHOUT_LIMITS,
 } from "./words";
+
+/**
+ * How a row's act came to run. The limits that it had, where the session has others now, say more than that nobody was asked. `now` is
+ * the name of those.
+ */
+export const howOf = (
+	{ how }: Pick<Row, "how">,
+	then: string | undefined,
+	now: string,
+) => (then && withinLimits(then, now)) || how;
 
 /** What the window knows beside the events. */
 export type Place = {
@@ -553,7 +564,7 @@ function answerOf(one: FollowedRequest, item: Item, whole: Whole): Part[] {
 							answer === "stop" &&
 							turn?.end &&
 							answered.at <= turn.end.at &&
-							howEnded(turn) !== "stopped"
+							!["stopped", "done"].includes(howEnded(turn) ?? "")
 						? DENIED_AND_STOPPED
 						: (says ?? `You answered “${optionOf(one)}”`)
 			} · ${clock(answered.at)}`,
@@ -803,7 +814,6 @@ function rowOf(
 			!unclear &&
 			state !== "denied" &&
 			!wider &&
-			!passes &&
 			limits && { preset: limitsOf(limits).label }),
 	};
 	const began = (answer ? answer.at : by?.over?.at) ?? item.at;

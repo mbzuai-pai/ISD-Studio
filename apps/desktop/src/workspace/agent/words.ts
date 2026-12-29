@@ -227,7 +227,7 @@ export const answeredAs = (
 			"You allowed this for the turn") ||
 		(kind === "other" && answer === "once" && "You allowed this") ||
 		(kind === "files" &&
-			folder &&
+			folder !== undefined &&
 			answer === "once" &&
 			"You allowed this and any change in the folder") ||
 		ANSWERED[answer]

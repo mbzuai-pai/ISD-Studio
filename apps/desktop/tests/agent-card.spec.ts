@@ -217,6 +217,14 @@ test("files are named with what is done to them, and where they are", () => {
 	expect(facts(files([["/x/a"]], ""))[0]).toContain(
 		"all of a folder that was not named.",
 	);
+	// Why it is asked is seen where the title or the folder says that it lies outside, and is told where neither does.
+	const why = (about: About) => facts(about).join("\n");
+	const LETS =
+		"Limits “Work in this project” lets the agent change files in the project folder only.";
+	expect(why(files([["/x/a"]]))).not.toContain("Limits");
+	expect(why(files([["/x/a"]], "/x"))).not.toContain("Limits");
+	for (const unlike of ["/project/out", ""])
+		expect(why(files([["/x/a"]], unlike)), unlike).toContain(LETS);
 	// Without a name there is nothing to say yes to in the dark.
 	expect(card(files([])).subject).toBe("The runtime did not say which files.");
 	// What was there before cannot be brought back by a later no.
@@ -349,8 +357,27 @@ test("the buttons say in short what the lines under them say whole", () => {
 		"bash run.sh; ls",
 		"Rscript a.R",
 		"snakemake -n",
-	])
+		"~/fold a",
+		"uv run fold.py",
+	]) {
 		expect(holds(run), run).toBe("even if its script changes");
+		// Codex hands every command to a shell.
+		const inShell = `/bin/zsh -lc ${JSON.stringify(run)}`;
+		expect(holds(inShell), inShell).toBe("even if its script changes");
+	}
+	// The shell is no script, nor is a file that a command only names, nor a tool of the system.
+	for (const run of [
+		"touch one.txt",
+		"rm old.py",
+		"cat fold.py",
+		"git add src/app.ts",
+		"/bin/rm a",
+		"/usr/bin/wc -l a",
+		"python -V",
+		"python -c 1; rm fold.py",
+	])
+		for (const one of [run, `/bin/zsh -lc '${run}'`, `bash -c "${run}"`])
+			expect(holds(one), one).toBe("this command, every time");
 	// Only what the two differ in: that there are no limits holds for both, and the card says it of both.
 	expect(JSON.stringify(card(undefined).holds)).not.toContain("limits");
 	const address = (command?: string): About => ({

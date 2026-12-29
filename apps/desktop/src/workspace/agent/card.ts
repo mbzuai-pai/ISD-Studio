@@ -237,9 +237,14 @@ const UNKNOWN = {
 	value: "Studio cannot say what allowing this does.",
 };
 
-/** A program by its path, one that does what a file tells it, or a name that is a script's: "./fold", "make", "python fold.py". */
+/**
+ * A program by its path that is none of the system's, one that does what a file tells it, or a script behind what runs it: "./fold",
+ * "make", "python fold.py". "rm old.py" only names one.
+ */
 const RUNS_A_FILE =
-	/(?:^|[\n;&|]\s*)(?:\.{0,2}\/\S|(?:make|snakemake|nextflow|npm|npx)\b)|[^\s"']\.(?:py|r|sh|bash|zsh|pl|rb|m?js|ts|jl|nf|smk)(?=$|[\s;&|"'])/i;
+	/(?:^|[\n;&|]\s*)(?:(?!\/(?:usr\/)?s?bin\/)(?:\.{0,2}|~)\/\S|(?:make|snakemake|nextflow|npm|npx)\b)|(?:^|[\s;&|])(?:python[\d.]*|Rscript|(?:ba|z)?sh|perl|ruby|node|julia|uv run|source)\s[^\n;&|]{0,200}[^\s"']\.(?:py|r|sh|bash|zsh|pl|rb|m?js|ts|jl)(?=$|[\s;&|"'])/i;
+/** Codex hands every command to a shell, "/bin/zsh -lc 'touch a'": what that is given is what runs. */
+const IN_A_SHELL = /^\S*\b(?:ba|z)?sh\s+-l?c\s+["']?/;
 
 function commandWords(
 	about: Extract<About, { kind: "command" }>,
@@ -318,7 +323,7 @@ function commandWords(
 	 * the one that has them. That what it runs may be another thing by then matters most where it plainly runs a file.
 	 */
 	const holds = (what: string) => ({
-		session: RUNS_A_FILE.test(command)
+		session: RUNS_A_FILE.test(command.replace(IN_A_SHELL, ""))
 			? "even if its script changes"
 			: `this ${what}, every time`,
 	});
@@ -596,7 +601,9 @@ export const foldersOpened = (
 	...new Set(
 		turns.flatMap((turn) =>
 			allowedIn(turn, "files").flatMap(({ about }) =>
-				about.folder ? [placeOf(about.folder, shortIn(by.folder))] : [],
+				about.folder !== undefined
+					? [placeOf(about.folder, shortIn(by.folder))]
+					: [],
 			),
 		),
 	),
@@ -776,7 +783,10 @@ function filesOf(
 				: []),
 			...(under === "full"
 				? [ASKS_ANYWAY]
-				: under === "project" && all
+				: under === "project" &&
+						all &&
+						(folder === undefined ||
+							(folder !== "" && short(folder) === folder))
 					? // Where they are says why it is asked: the title does, or the folder.
 						[]
 					: [

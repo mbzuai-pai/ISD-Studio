@@ -38,7 +38,6 @@ import {
 	TurnNote,
 	TurnSummary,
 	WithdrawnMessage,
-	withinLimits,
 } from "@/design-system/components";
 import { agentName } from "@/design-system/components/actors";
 import { useDelayedFlag } from "@/design-system/components/useDelayedFlag";
@@ -59,7 +58,7 @@ import {
 } from "./card";
 import type { AgentSession, Part, Turn, Words } from "./session";
 import type { Closed } from "./sessions";
-import { clock } from "./shown";
+import { clock, howOf } from "./shown";
 import { summaryOf } from "./summary";
 import {
 	becauseOf,
@@ -681,7 +680,7 @@ export function AgentPanel({
 						time={part.time}
 						rows={part.rows.map(({ preset, ran: _, read: __, ...row }) => ({
 							...row,
-							how: preset ? withinLimits(preset, now.label) : row.how,
+							how: howOf(row, preset, now.label),
 						}))}
 						endedTheTurn={
 							turn.state === "failed" &&
