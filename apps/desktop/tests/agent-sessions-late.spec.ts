@@ -507,9 +507,7 @@ test("a session whose past cannot be read is not taken for an empty one", async 
 	const all = panel(page);
 	await expect(all).toContainText("Not read yet", { timeout: 9000 });
 	await expect(all).toContainText("What was said in this session is kept.");
-	await expect(
-		all.getByRole("heading", { name: "Ask about your data" }),
-	).toHaveCount(0);
+	await expect(all.locator("[data-slot=empty-conversation]")).toHaveCount(0);
 	await expect(composer(page)).toContainText("This session could not be read:");
 	await field(page).fill("Go on");
 	await field(page).press("Enter");
@@ -612,6 +610,9 @@ test.describe("a closed session whose runtime is missing", () => {
 		await expect(line).toHaveCount(0);
 		await expect(missing(page)).toBeFocused();
 		await expect(missing(page).locator("code")).toHaveText("codex login");
+		// That Studio has looked is told once somebody has asked it to: it may have found the same.
+		await expect(missing(page)).not.toContainText("Studio asked Codex at");
+		await missing(page).getByRole("button", { name: "Look again" }).click();
 		await expect(missing(page)).toContainText(
 			/Studio asked Codex at \d\d:\d\d:\d\d whether you are signed in\./,
 		);

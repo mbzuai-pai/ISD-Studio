@@ -30,7 +30,7 @@ const answers = (page: Page) =>
 const FOUR = ["Allow once", "Allow for this session", "Deny…", "Deny and stop"];
 const TAKES: Record<Kind, readonly string[]> = {
 	files: FOUR,
-	folder: FOUR.filter((_, i) => i !== 1),
+	folder: ["Allow and open the folder", "Deny…", "Deny and stop"],
 	rerun: FOUR,
 	part: FOUR,
 	input: FOUR.filter((_, i) => i !== 1),
@@ -42,10 +42,10 @@ const TAKES: Record<Kind, readonly string[]> = {
 };
 /** What the answers that allow let happen, under their names. */
 const HOLDS: Record<Kind, readonly string[]> = {
-	files: ["these 2 changes", "any later change"],
-	folder: ["and any in that folder"],
-	rerun: ["without limits", "each time without limits"],
-	part: ["without limits", "each time without limits"],
+	files: ["these 2 changes", "these 2 files, any change"],
+	folder: ["until this session closes"],
+	rerun: ["without limits", "this command, no limits"],
+	part: ["without limits", "this part, no limits"],
 	input: [],
 	address: ["this connection", "from any command"],
 	permissions: ["every command"],
@@ -63,6 +63,13 @@ for (const kind of Object.keys(KINDS) as Kind[])
 			// Below 868 px the canvas is what is shown.
 			const show = page.getByRole("button", { name: "Show", exact: true });
 			if (size.width < 868) await show.click();
+			// What stands for the session says so once the person is at its button, and nothing says it before.
+			await page.mouse.move(10, 10);
+			// In a low window the answers have no room to say what they hold: there it is told at once, where the card does not say it.
+			const said = expect(slot(page, "answers-say"));
+			if (size.height > 600 || kind === "permissions")
+				await said.toHaveText("", { useInnerText: true });
+			else await said.not.toHaveText("", { useInnerText: true });
 			await live(page);
 			await expect(answers(page)).toHaveCount(TAKES[kind].length);
 			for (const [i, name] of TAKES[kind].entries())
@@ -77,11 +84,11 @@ for (const kind of Object.keys(KINDS) as Kind[])
 			expect(new Set(heights).size).toBe(1);
 			for (const button of await answers(page).all())
 				await expect(button).toBeInViewport({ ratio: 1 });
-			// No word on a button or under the answers is cut.
+			// No word on a button or over the answers is cut.
 			const cut = await card(page).evaluate((el) =>
 				[
 					...el.querySelectorAll<HTMLElement>(
-						"[data-answer], [data-slot=under-the-answers]",
+						"[data-answer], [data-slot=answers-say]",
 					),
 				]
 					.filter(
@@ -92,11 +99,12 @@ for (const kind of Object.keys(KINDS) as Kind[])
 					.map(({ textContent }) => textContent),
 			);
 			expect(cut).toEqual([]);
-			// What stands for the session says so in the words of its button.
-			if (TAKES[kind].includes("Allow for this session"))
-				await expect(slot(page, "under-the-answers")).toContainText(
+			if (TAKES[kind].includes("Allow for this session")) {
+				await answers(page).filter({ hasText: "for this session" }).focus();
+				await expect(slot(page, "answers-say")).toContainText(
 					"“For this session”:",
 				);
+			}
 		});
 
 for (const theme of THEMES)
@@ -173,7 +181,7 @@ const after = async (page: Page, answer: string) => {
 	await limits.click();
 	const network = await page
 		.getByRole("menu")
-		.getByText(/^Network:/)
+		.getByText(/^Commands can/)
 		.textContent();
 	await page
 		.getByRole("menuitem", { name: "Permissions of this session…" })
@@ -186,25 +194,25 @@ const after = async (page: Page, answer: string) => {
 for (const [kind, network, shown, covers] of [
 	[
 		"files",
-		"Network: off",
+		"Commands cannot use the network",
 		"/data/shared/families.csv",
 		"Any later change to these 2 files, until you close the session or quit Studio.",
 	],
 	[
 		"address",
-		"Network: off, except 1 address",
+		"Commands cannot use the network, except where you allowed it",
 		"files.rcsb.org",
 		"This address, from any command, until you close the session or quit Studio.",
 	],
 	[
 		"tool",
-		"Network: off",
+		"Commands cannot use the network",
 		"zotero: add_items",
 		"This tool, with any input, until you close the session or quit Studio.",
 	],
 	[
 		"rerun",
-		"Network: off, except 1 command",
+		"Commands cannot use the network, except where you allowed it",
 		"curl -O https://rfam.org/family/RF00167/alignment",
 		"Exactly this command, started in data, in the project folder, each time without this session's limits, until you close the session or quit Studio.",
 	],
@@ -235,7 +243,7 @@ test("permissions: what every command may do until the turn ends is told while i
 		"Use the network · Write anywhere in /data/shared",
 	);
 	expect(name).toContain("1 exception");
-	expect(network).toBe("Network: on until this turn ends");
+	expect(network).toBe("Commands can use the network until this turn ends");
 	const turn = list.locator("[data-slot=until-turn-ends]");
 	await expect(turn).toContainText("Use the network");
 	await expect(turn).toContainText("Write anywhere in /data/shared");
@@ -458,14 +466,30 @@ test("folder: what a change opens for writing is told before, and stays in the p
 }) => {
 	await open(page, "folder");
 	await live(page);
-	await expect(slot(page, "under-the-answers")).toHaveText(
-		"“Allow once”: this change, and from then on any in that folder, without asking.",
+	// Before anybody is at an answer: among the facts, and in the words of the answer.
+	await expect(card(page)).toContainText(
+		"all of /data/shared, until this session closes. The agent can then change and delete anything there without asking.",
 	);
-	await answers(page).first().click();
+	await expect(slot(page, "answer-holds").first()).toHaveText(
+		"until this session closes",
+	);
+	// The one answer that allows it is not called "once", and has the room of both.
+	const allows = answers(page).first();
+	await expect(allows).toHaveAccessibleName(/^Allow and open the folder/);
+	const [wide, half] = await Promise.all(
+		[allows, answers(page).last()].map((one) => one.boundingBox()),
+	);
+	expect(wide?.width).toBeGreaterThan(2 * (half?.width ?? 0));
+	await allows.click();
+	await expect(slot(page, "answer-record").last()).toContainText(
+		"You allowed this and opened the folder",
+	);
 	await page.locator("[data-slot=preset]").click();
 	await page.getByRole("menuitem", { name: /1 exception$/ }).click();
-	await expect(page.locator("[data-slot=until-closed]")).toContainText(
-		"Write anywhere in /data/shared",
+	const until = page.locator("[data-slot=until-closed]");
+	await expect(until).toContainText("Write anywhere in /data/shared");
+	await expect(until).toContainText(
+		"It cannot be taken back alone: it ends when the session closes.",
 	);
 });
 

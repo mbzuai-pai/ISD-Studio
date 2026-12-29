@@ -509,7 +509,7 @@ function answerOf(
 				answered.source === "session-approval"
 					? BY_APPROVAL
 					: answer
-						? answeredAs(answer, of.about.kind)
+						? answeredAs(answer, of.about)
 						: `You answered “${optionOf(one)}”`
 			} · ${clock(answered.at)}`,
 			of,

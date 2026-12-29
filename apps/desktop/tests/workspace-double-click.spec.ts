@@ -213,7 +213,7 @@ for (const gap of GAPS)
 			// A row that is in view already: its words are the same before the first click and after it.
 			await row(page).click();
 			await page.waitForTimeout(600);
-			await recordOn(page, "Resource 2in view");
+			await recordOn(page, "Resource 226 nt");
 			await clicks(page, at, gap);
 			expect(await reached(page)).toEqual([
 				...["pointerdown", "mousedown", "click"],

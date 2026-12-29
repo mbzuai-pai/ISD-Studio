@@ -463,7 +463,7 @@ export function CommandText({
 }
 
 /** Whose words they are, before they begin: nothing in them can pass for Studio's own. */
-export const AGENT_SAYS = "The agent says (not checked by Studio)";
+export const AGENT_SAYS = "The agent says";
 
 /**
  * The agent's reason, in the second ink, under a line of Studio's that says whose words they are and beside a rule. It is the first

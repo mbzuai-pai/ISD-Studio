@@ -28,7 +28,7 @@ test("a message is answered, and nothing is offered that the session cannot do",
 		0,
 	);
 	await expect(
-		panel(page).getByRole("button", { name: "Use an example question" }),
+		panel(page).getByRole("button", { name: "Which records have no Stem 3?" }),
 	).toHaveCount(0);
 	await say(page, "Hello there");
 	await expect(turns(page)).toHaveCount(1);
@@ -82,7 +82,7 @@ test.describe("a request", () => {
 		await say(page, "Run touch one.txt");
 		await does(page, (service) => service.waits(true));
 		await answer(page, "Allow once");
-		const words = card(page).locator("[data-slot=under-the-answers]");
+		const words = card(page).locator("[data-slot=answers-say]");
 		await expect(words).toHaveText("Your answer is on its way.");
 		const once = card(page).getByRole("button", { name: "Allow once" });
 		await expect(once).toHaveAttribute("aria-disabled", "true");
@@ -120,7 +120,7 @@ test.describe("a request", () => {
 		const once = card(page).getByRole("button", { name: "Allow once" });
 		const place = await once.boundingBox();
 		await answer(page, "Allow once");
-		const words = card(page).locator("[data-slot=under-the-answers]");
+		const words = card(page).locator("[data-slot=answers-say]");
 		await expect(words).toHaveText(
 			"Your answer did not reach the agent: The runtime is busy.",
 		);
@@ -219,9 +219,9 @@ test.describe("a request", () => {
 			.poll(async () => (await replies()).length, { intervals: [20] })
 			.toBe(2);
 		await page.waitForTimeout(400);
-		await expect(
-			card(page).locator("[data-slot=under-the-answers]"),
-		).toHaveText("Your answer is on its way.");
+		await expect(card(page).locator("[data-slot=answers-say]")).toHaveText(
+			"Your answer is on its way.",
+		);
 		await does(page, (service) => service.tells(true));
 		await expect(card(page)).toHaveCount(0);
 		await expect(turns(page)).toContainText("You allowed this once");
@@ -260,9 +260,9 @@ test.describe("a request", () => {
 		// The first one goes on saying so, and takes no second answer.
 		await card(page).getByRole("button", { name: "Previous request" }).click();
 		await expect(card(page)).toContainText("touch a");
-		await expect(
-			card(page).locator("[data-slot=under-the-answers]"),
-		).toHaveText("Your answer is on its way.");
+		await expect(card(page).locator("[data-slot=answers-say]")).toHaveText(
+			"Your answer is on its way.",
+		);
 		await does(page, (service) => service.waits(false));
 		await expect(card(page)).toHaveCount(0);
 		await expect(turns(page)).toContainText("Your reason: Keep a");

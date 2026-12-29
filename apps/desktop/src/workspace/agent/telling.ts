@@ -82,7 +82,8 @@ export function askedIn(
 	by: Asker,
 	isThere = false,
 ) {
-	const words = wordsOf(what, by);
+	// Told wherever the person is: which session it is, and not only what runs it.
+	const words = wordsOf(what, { ...by, runtime: { name: by.name } });
 	const { any, by: whose } = signsOfRequest(words);
 	const part =
 		any && whose !== "agent"

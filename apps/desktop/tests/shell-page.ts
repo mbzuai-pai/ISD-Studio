@@ -197,7 +197,7 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 			// Below 868 px the canvas shows, with the strip.
 			options.width < 868
 				? page.locator("[data-slot=composer-one-row]")
-				: page.getByText("Ask about your data", { exact: true }),
+				: page.locator("[data-slot=empty-conversation]"),
 			"the service option",
 		).toBeVisible();
 	if (hosted && !hosted.includes("inspector"))
@@ -212,7 +212,7 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 		).toHaveAttribute("data-agent", agent);
 	if (requests)
 		await expect(
-			page.getByText(
+			page.locator("[data-slot=request-card]").getByText(
 				{
 					2: "Request 1 of 2",
 					"then-question": "Request 1 of 2",

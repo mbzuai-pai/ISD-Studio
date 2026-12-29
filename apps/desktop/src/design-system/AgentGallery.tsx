@@ -37,8 +37,7 @@ import {
 import { Row, Section } from "./GalleryParts";
 
 const PROJECT = "Work in this project";
-const NO_LIMITS =
-	"Nothing is confined, and no command asks. Only Studio's own tools ask before they replace or remove your work.";
+const NO_LIMITS = "Nothing is confined, and no command asks.";
 const NO_LIMITS_AT_ALL =
 	"Nothing is confined: the agent's commands can do whatever your account can, and none of them asks. Studio's own tools still ask before they replace or remove something of yours, and before they write outside the project folder. A command can do all of that without asking.";
 const nothing = () => {};
@@ -59,16 +58,14 @@ const presets = (noLimits: boolean): MenuEntry[] => [
 		type: "radio",
 		id: "ask",
 		label: "Ask first",
-		description:
-			"Runs commands that cannot change files. Asks before it changes one.",
+		description: "Asks before it changes a file.",
 		checked: false,
 	},
 	{
 		type: "radio",
 		id: "project",
 		label: PROJECT,
-		description:
-			"Changes files and runs commands in the project folder without asking. Asks before it writes elsewhere.",
+		description: "Asks before it writes outside the project folder.",
 		checked: !noLimits,
 	},
 	{
@@ -127,8 +124,8 @@ function Tray({
 				onChange: setOn,
 				tabs: TABS,
 				note: on
-					? "The names of the 3 tabs you have open, and which one is in front. While the switch is on, the agent can also read what is open in these tabs and what you have selected."
-					: "The agent cannot see your tabs or what you have selected. What is attached to this message stays in it.",
+					? "The agent can read what is open in your 3 tabs, and what you have selected."
+					: "The agent cannot see your tabs or what you have selected.",
 			}}
 			chips={chips}
 			onRemove={(id) =>
@@ -315,7 +312,7 @@ function Notices() {
 				<AtPanelWidth>
 					<FirstMessageNotice
 						where="What you send, and what the agent reads, goes to OpenAI through your ChatGPT sign-in."
-						may="It works freely in the project folder and asks before it writes elsewhere."
+						may="Without asking, it changes files and runs commands in this project, and reads files outside it too."
 						all={[
 							"The agent reads, writes and runs commands inside the project folder without asking. It asks before writing anywhere else.",
 							"Its commands cannot use the network.",
@@ -375,13 +372,13 @@ function Strips() {
 						meaning="Sent when the agent is done"
 						live={
 							<LiveLine
-								state="waiting"
+								state="running"
 								action="pip install umap-learn==0.5.7"
 								time="0:40"
 							/>
 						}
 						onStop={nothing}
-						waiting="1 request waiting"
+						waiting="Codex asks to run a command"
 						onShow={nothing}
 					>
 						<MessageField
@@ -630,10 +627,7 @@ function Turns() {
 							subject: "python - <<'EOF'\nimport umap\n\nprint(umap)\nEOF",
 						}}
 					/>
-					<AnswerRecord
-						said="Closed: the turn ended before you answered · 07:15"
-						asked={install}
-					/>
+					<AnswerRecord said="Not answered · 07:15" asked={install} />
 					<AnswerRecord
 						said="You revoked your approval of"
 						saidAfter="· 21:52"
@@ -676,12 +670,6 @@ function Turns() {
 						action="python analysis/embed.py"
 						output="200 of 412 records"
 						time="0:12"
-						requestWaiting
-					/>
-					<LiveLine
-						state="waiting"
-						action="pip install umap-learn==0.5.7"
-						time="0:40"
 					/>
 					<LiveLine state="stopping" />
 					<LiveLine
@@ -702,7 +690,7 @@ const NEEDS = {
 	lead: "no limits for this one command.",
 	value: "It can then change any file and use the network.",
 };
-const HOLDS = { once: "without limits", session: "each time without limits" };
+const HOLDS = { once: "without limits", session: "this command, no limits" };
 const FOLDER = "/data/riboswitch-study";
 const REASON =
 	"The first run stopped after 200 of 412 records, because the temporary folder of this session was full. I will write the intermediate distances to a folder outside the project this time and remove them when the figure is done. The figure itself goes where you asked for it. If you would rather keep everything inside the project, deny this and I will work on half of the records at a time, which takes about three times as long.";
@@ -715,7 +703,7 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="long"
-						title="Agent 1 (Codex) asks to run a command"
+						title="Codex asks to run a command"
 						place={{ at: 1, of: 2, onPrevious: nothing, onNext: nothing }}
 						subject="python analysis/embed.py --metric cosine --seed 20"
 						facts={[
@@ -725,7 +713,7 @@ function Requests() {
 						reason={REASON}
 						scope={[
 							"“For this session”: exactly this command, each time without limits, even if a script that it runs has changed, until you close the session, quit Studio or revoke it in Permissions.",
-							"“For this session”: exactly this command, even if a script that it runs has changed, until the session closes or you revoke it.",
+							"“For this session”: exactly this command, without limits, even if its script changes, until the session closes or you revoke it.",
 							"“For this session”: exactly this command, without limits, until the session closes or you revoke it.",
 						]}
 						holds={HOLDS}
@@ -737,7 +725,7 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="again"
-						title="Agent 1 (Codex) asks to install a package"
+						title="Codex asks to install a package"
 						after="again"
 						subject="pip install umap-learn==0.5.7"
 						facts={[NEEDS]}
@@ -754,7 +742,7 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="hidden-part"
-						title="Agent 1 (Codex) asks to run a command"
+						title="Codex asks to run a command"
 						subject={
 							'curl -H "Authorization: Bearer <secret>" https://data.example.org/families.csv \\\n  -o data/families.csv'
 						}
@@ -771,7 +759,7 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="own-sign"
-						title="Agent 1 (Codex) asks to run a command"
+						title="Codex asks to run a command"
 						subject="sort <secret> families.txt"
 						facts={[NEEDS]}
 						agentSigns={{ subject: 1 }}
@@ -783,7 +771,7 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="tool"
-						title="Agent 1 (Codex) asks to use a tool"
+						title="Codex asks to use a tool"
 						subject={"get_record of ena-browser\naccession: X56734"}
 						subjectName="Tool"
 						headed
@@ -808,7 +796,7 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="change"
-						title="Agent 1 (Codex) asks to change a file outside the project folder"
+						title="Codex asks to change a file outside the project folder"
 						changes={[
 							{
 								path: "/data/shared/families.csv",
@@ -834,7 +822,7 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="files"
-						title="Agent 1 (Codex) asks to change 3 files outside the project folder"
+						title="Codex asks to change 3 files outside the project folder"
 						changes={[
 							{
 								path: "/data/shared/families.csv",
@@ -863,7 +851,7 @@ function Requests() {
 				<AtPanelWidth>
 					<RequestCard
 						id="question"
-						title="Agent 1 (Codex) asks a question"
+						title="Codex asks a question"
 						subject="Two records have the same name and different sequences. Which one should I keep?"
 						subjectName="Question"
 						prose
@@ -899,7 +887,7 @@ function Conversations() {
 						notice={
 							<FirstMessageNotice
 								where="What you send, and what the agent reads, goes to OpenAI through your ChatGPT sign-in."
-								may="It works freely in the project folder and asks before it writes elsewhere."
+								may="Without asking, it changes files and runs commands in this project, and reads files outside it too."
 								all={["Its commands cannot use the network."]}
 							/>
 						}
@@ -914,7 +902,7 @@ function Conversations() {
 						request={
 							<RequestCard
 								id="pip"
-								title="Agent 1 (Codex) asks to install a package"
+								title="Codex asks to install a package"
 								subject="pip install umap-learn==0.5.7"
 								facts={[
 									NEEDS,
@@ -945,7 +933,7 @@ function Conversations() {
 								For the map I need UMAP, which is not installed here.
 							</Prose>
 							<LiveLine
-								state="waiting"
+								state="running"
 								action="pip install umap-learn==0.5.7"
 								time="0:02"
 								inTurn
@@ -1005,7 +993,7 @@ function Permissions() {
 							{
 								id: "view",
 								label: "Agent sees your view",
-								note: "The names of the 3 tabs you have open, and which one is in front.",
+								note: "The agent can read what is open in your 3 tabs, and what you have selected.",
 								on: view,
 								onChange: setView,
 							},

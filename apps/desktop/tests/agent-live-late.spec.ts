@@ -385,7 +385,7 @@ test("a failed answer makes room for what an answer does, once the person goes t
 		}),
 	);
 	await answer(page, "Allow once");
-	const words = card(page).locator("[data-slot=under-the-answers]");
+	const words = card(page).locator("[data-slot=answers-say]");
 	await expect(words).toContainText("The runtime is busy.");
 	// A hand is never quite still.
 	const box = await card(page)
@@ -865,13 +865,23 @@ test("a service that has gone is noticed with the first thing asked of it, and t
 	await expect(field(page)).toHaveText("Second", { timeout: 6000 });
 	const lost = composer(page).getByText("What you see may be out of date");
 	await expect(lost).toBeVisible();
-	await composer(page).getByRole("button", { name: "Try again" }).click();
+	// It asks at once, and not only the next time that the window does so by itself.
+	const asks = await composer(page)
+		.getByRole("button", { name: "Try again" })
+		.evaluate(async (button: HTMLElement) => {
+			const asked = () => window.shellDev?.service.asked.length ?? 0;
+			const before = asked();
+			button.click();
+			await new Promise((passed) => setTimeout(passed, 50));
+			return asked() - before;
+		});
+	expect(asks).toBeGreaterThan(0);
 	// The shell says that the stream is open, and nobody is there.
 	await page.waitForTimeout(600);
 	await expect(lost).toBeVisible();
+	// The window tries by itself as well: here nobody presses.
 	await does(page, (service) => service.isThere(true));
-	await composer(page).getByRole("button", { name: "Try again" }).click();
-	await expect(lost).toHaveCount(0);
+	await expect(lost).toHaveCount(0, { timeout: 12_000 });
 	await field(page).press("Enter");
 	await expect(turns(page)).toHaveCount(2);
 });

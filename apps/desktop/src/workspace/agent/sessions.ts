@@ -9,6 +9,7 @@ import type { NotKept } from "../NameField";
 import { type AgentRoutes, isUnknown, LiveSession } from "./live";
 import { type Offer, offersOf, sentenceOf } from "./offers";
 import type { AgentSession, Choice, Turn } from "./session";
+import { START, tighterOf } from "./words";
 
 /** What the window asks of the service about a project's sessions. */
 export type SessionsRoutes = AgentRoutes &
@@ -23,7 +24,13 @@ export type SessionsRoutes = AgentRoutes &
 	> & { listProviders: (fresh?: boolean) => Promise<ProviderOffer[]> };
 
 /** One that this window follows, or that is to begin with its first message. `key` stays when it gets its ID. */
-export type Opened = { key: string; live: LiveSession; provider?: string };
+export type Opened = {
+	key: string;
+	live: LiveSession;
+	provider?: string;
+	/** The limits that it begins with, where none are chosen for it. */
+	start?: Choice["limits"];
+};
 
 export type Offers = {
 	/** Left out until they have come once. */
@@ -225,11 +232,29 @@ export class Sessions {
 	};
 	/** An empty one, or the one that was being written: it begins with its first message. */
 	startNew = () => {
-		const { opened } = this.#now;
+		const { opened, shown } = this.#now;
 		const draft = opened.filter(this.isDraft).at(-1);
-		const one = draft ?? this.#blank();
-		this.#show(one, draft ? opened : [...opened, one]);
+		const now = this.#startsWith();
+		// One that was begun after a session with tighter limits keeps them, wherever the person has been meanwhile.
+		const start =
+			draft?.start && draft.key !== shown ? tighterOf(draft.start, now) : now;
+		const one = { ...(draft ?? this.#blank()), start };
+		this.#show(one, [...opened.filter((other) => other !== draft), one]);
 	};
+	/** Whoever has just worked under tighter limits than the usual ones does not mean the next session to have wider ones. */
+	#startsWith() {
+		const from = this.#now.opened.find(({ key }) => key === this.#now.shown);
+		const { chosen, applied } = from?.live.get().session ?? {};
+		// While it is still being read, only the list tells which it has.
+		const listed = this.#now.listed?.find(
+			({ session_id }) => session_id === from?.live.id,
+		);
+		const has = (chosen?.preset ??
+			applied?.preset ??
+			listed?.policy.preset ??
+			from?.start) as Choice["limits"] | undefined;
+		return tighterOf(has ?? START, START);
+	}
 	#show(one: Opened, opened = this.#now.opened) {
 		this.#unseen.delete(one.key);
 		this.#set({

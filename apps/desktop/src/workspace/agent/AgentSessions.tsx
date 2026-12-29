@@ -106,6 +106,7 @@ const Host = memo(function Host({
 		runtime: offer,
 		can: offer.can,
 		fullAllowed,
+		start: one.start,
 		begin: useCallback(
 			(request, what) => sessions.begin(one, provider, request, what),
 			[sessions, one, provider],
@@ -136,8 +137,16 @@ const Host = memo(function Host({
 		if (id && said > 0) sessions.changed();
 	}, [sessions, id, said, session.busy]);
 	const { looking, failure, all, at } = offers;
+	/** The person has asked for another look: only then is it told that there was one, for it may have found the same. */
+	const [asked, setAsked] = useState(false);
 	const missing = useMemo((): Missing | undefined => {
-		const again = { looking, lookAgain: () => void sessions.look(true) };
+		const again = {
+			looking,
+			lookAgain: () => {
+				setAsked(true);
+				void sessions.look(true);
+			},
+		};
 		const when = at ? new Date(at).toLocaleTimeString("en-GB") : "";
 		const cannot = `${failure} If that does not change in a minute, quit Studio and open it again.`;
 		if (offer.missing)
@@ -146,7 +155,9 @@ const Host = memo(function Host({
 				...again,
 				looked: failure
 					? `Studio could not look again at ${when}: ${cannot}`
-					: offer.missing.looked(when),
+					: asked
+						? offer.missing.looked(when)
+						: undefined,
 			};
 		if (failure && !all)
 			return {
@@ -157,7 +168,7 @@ const Host = memo(function Host({
 				...again,
 			};
 		return undefined;
-	}, [sessions, offer, looking, failure, all, at]);
+	}, [sessions, offer, looking, failure, all, at, asked]);
 	const isNew = id === undefined;
 	/** The person has asked what there is to do before a closed session can go on. */
 	const [helps, setHelps] = useState(false);

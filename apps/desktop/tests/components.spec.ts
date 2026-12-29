@@ -552,7 +552,7 @@ test.describe("names and sizes", () => {
 						Math.min(own.bottom, row.bottom) - Math.max(own.top, row.top);
 					return { width: height > 1 ? own.width : 0, high: live.clientHeight };
 				}, width);
-			const [wide, narrow] = [await seen("640px"), await seen("400px")];
+			const [wide, narrow] = [await seen("640px"), await seen("360px")];
 			expect(wide.width).toBeGreaterThan(100);
 			expect(narrow.width).toBe(0);
 			expect(narrow.high).toBe(wide.high);

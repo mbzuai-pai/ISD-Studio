@@ -264,6 +264,8 @@ test.describe("in the shell", () => {
 						.filter((other) => {
 							const c = other.getBoundingClientRect();
 							return (
+								// What lies in the turns goes under the title row and away again as they scroll.
+								!other.closest("[role=log]") &&
 								// The close mark of a tab and the menu of a row are not there to see until they are pointed at.
 								other.checkVisibility({ opacityProperty: true }) &&
 								c.width > 0 &&
@@ -506,7 +508,8 @@ test.describe("in the shell", () => {
 	test("it stays under the pointer, and goes when the pointer leaves it or Escape is pressed", async ({
 		page,
 	}) => {
-		await openShell(page, { width: 1360, height: 860 });
+		// With no turn yet: nothing lies under it that has a tooltip of its own.
+		await openShell(page, { width: 1360, height: 860, agent: "idle" });
 		for (const leave of ["the pointer", "Escape"]) {
 			await rest(page, toggle(page, "dock"));
 			const b = await tip(page).boundingBox();

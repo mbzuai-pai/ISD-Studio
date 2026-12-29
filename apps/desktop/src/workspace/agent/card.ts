@@ -70,8 +70,6 @@ export const aboutIn = ({ about, command }: Pick<Asked, "about" | "command">) =>
 /** Left out where nobody told the window which limits there are: then they have no name here, and are not said to be none. */
 type Under = LimitsId | undefined;
 const quoted = (under: LimitsId) => `“${limitsOf(under).label}”`;
-const limitsNow = (under: Under) =>
-	`this session's limits${under ? ` (${quoted(under)})` : ""}`;
 const count = (n: number, one: string, more: string) =>
 	n === 1 ? one : `${n} ${more}`;
 /** What a runtime asks though there are no limits that would make it ask. */
@@ -89,7 +87,8 @@ const notTold = (what: string) => ({
 
 export function wordsOf(request: Asked, by: Asker): Words {
 	const about = aboutIn(request);
-	const asks = `${by.name} (${by.runtime.name}) asks`;
+	// The panel is that of one session: which one it is stands over it.
+	const asks = `${by.runtime.name} asks`;
 	const { command, own, under } = request;
 	const signs = { subject: own };
 	const short = shortIn(by.folder);
@@ -111,9 +110,13 @@ export function wordsOf(request: Asked, by: Asker): Words {
 					{
 						name: "Needs",
 						lead: "all of this, for every command until this turn ends.",
-						value: writes
-							? "Writing includes changing and deleting what is there."
-							: "",
+						value: [
+							writes && "Writing includes changing and deleting what is there.",
+							// It is answered whole.
+							all.length > 1 && "To allow only a part, deny it and say which.",
+						]
+							.filter(Boolean)
+							.join(" "),
 					},
 				],
 				labels: { once: "Allow for this turn" },
@@ -124,9 +127,6 @@ export function wordsOf(request: Asked, by: Asker): Words {
 				without: {
 					session: "Only for this turn: it cannot be allowed for longer",
 				},
-				rest: [
-					"You cannot allow a part of it alone. Deny it and say what you would allow: the agent can then ask for that.",
-				],
 			};
 		}
 		case "tool": {
@@ -216,7 +216,7 @@ export function wordsOf(request: Asked, by: Asker): Words {
 			};
 		case "workspace":
 			return {
-				title: `Studio asks before ${by.name} ${about.before ?? "changes something of yours"}`,
+				title: `Studio asks before ${by.runtime.name} ${about.before ?? "changes something of yours"}`,
 				subject: command,
 				subjectName: "Change",
 				agentSigns: signs,
@@ -302,12 +302,15 @@ function commandWords(
 				? `${short(folder)}, in the project folder`
 				: "the project folder";
 	const runsIn = [
-		...(folder === undefined || inside === undefined
+		// The project folder is where every command runs: only another place has to be told, and that nobody knows it.
+		...(inside === "the project folder" ||
+		// Of one that runs already, and of a connection, it is told where it is known.
+		(inside === undefined && ["input", "connection"].includes(how))
 			? []
 			: [
 					{
 						name: "Runs in",
-						value: inside,
+						value: inside ?? "a folder that the runtime did not say",
 						full: inside === folder ? undefined : folder,
 					},
 				]),
@@ -339,7 +342,7 @@ function commandWords(
 	const holds = (what: string) => ({
 		once: under === "full" ? undefined : "without limits",
 		session:
-			under === "full" ? `exactly this ${what}` : "each time without limits",
+			under === "full" ? `exactly this ${what}` : `this ${what}, no limits`,
 	});
 	switch (how) {
 		case "start":
@@ -455,13 +458,17 @@ function commandWords(
 					about.command
 						? { name: "For", value: about.command, mono: true }
 						: { name: "For", value: WHICH_COMMAND },
-					{
-						name: "Blocked by",
-						value:
-							under === "full"
-								? "perhaps your own Codex settings: under “No limits” Studio keeps no command off the network."
-								: `${limitsNow(under)}, which keep commands off the network.`,
-					},
+					under === "full"
+						? {
+								name: "Blocked by",
+								value:
+									"perhaps your own Codex settings: under “No limits” Studio keeps no command off the network.",
+							}
+						: {
+								name: "Needs",
+								lead: "the network for this one connection.",
+								value: "It can then send data there. Studio cannot see what.",
+							},
 					...runsIn,
 				],
 				does: {
@@ -672,7 +679,6 @@ export function cardOf(
 ) {
 	const { rest, covers, inLine, without = {}, ...words } = wordsOf(request, by);
 	const signs = signsOfRequest(words);
-	const { kind } = aboutIn(request);
 	const takes =
 		request.answers ?? (["once", "session", "deny", "stop"] as const);
 	/** Beside what the runtime takes: a yes that answers nothing is no answer, and no approval is kept of what has a sign in it. */
@@ -691,14 +697,6 @@ export function cardOf(
 	};
 	return {
 		...words,
-		facts: [
-			...words.facts,
-			// It matters to whoever decides that nobody said what it is for.
-			...(request.reason === "" &&
-			["command", "files", "permissions", "tool"].includes(kind)
-				? [{ name: "Reason", value: "The agent gave none." }]
-				: []),
-		],
 		without: Object.fromEntries(
 			(Object.keys(no) as RequestAnswer[])
 				.filter((answer) => !offered(answer))
@@ -782,7 +780,9 @@ function filesOf(
 				? [
 						{
 							name: "Also",
-							value: `asks to write anywhere in ${wide} from then on, without asking. That includes changing and deleting what is there.`,
+							lead: `all of ${wide}, until this session closes.`,
+							value:
+								"The agent can then change and delete anything there without asking.",
 						},
 					]
 				: []),
@@ -790,22 +790,28 @@ function filesOf(
 		does: {
 			once: wide
 				? // The folder has its line above: a long one would push the end of this out of its two rows.
-					`Makes ${these}. The agent may then write anywhere in that folder without asking.`
+					`Makes ${these}, and opens that folder to the agent until this session closes. You cannot take that back alone.`
 				: `Makes ${n === 1 ? "this change" : `these ${n || ""} changes`.replace("  ", " ")} and no other.`,
 		},
+		// It holds for longer than once, and says so before anything else.
+		labels: wide ? { once: "Allow and open the folder" } : undefined,
 		holds: {
 			once: wide
-				? "and any in that folder"
+				? "until this session closes"
 				: n === 0
 					? undefined
 					: n === 1
 						? "this change"
 						: `these ${n} changes`,
-			session: "any later change",
+			session:
+				n === 0
+					? "any later change"
+					: `${n === 1 ? "this file" : `these ${n} files`}, any change`,
 		},
 		without: {
+			// The one answer that allows it has the room of both.
 			session: wide
-				? "There is no other way to allow this"
+				? null
 				: removes
 					? "Deleting can only be allowed once"
 					: "This can only be allowed once",
@@ -818,7 +824,7 @@ function filesOf(
 				},
 		rest: wide
 			? [
-					`“Allow once”: ${these}, and from then on any in that folder, without asking.`,
+					`Allowing opens that folder to the agent until this session closes. You cannot take that back alone.`,
 				]
 			: FOR_THIS_CHANGE,
 	};

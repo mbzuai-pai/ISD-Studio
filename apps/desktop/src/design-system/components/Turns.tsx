@@ -2,7 +2,7 @@
 // The person's message is a bubble at the right; what the agent says stands on the sheet without a box; what it does is a quiet
 // line that opens. These components draw what they are given: which turn there is and what is true of it now is the host's.
 import { ChevronRight, Ellipsis, TriangleAlert } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { growingButton } from "@/components/ui/button";
 import {
 	Collapsible,
@@ -21,6 +21,7 @@ import {
 import { CopyButton, type CopyButtonProps } from "./CopyButton";
 import { Markdown } from "./Markdown";
 import { DropdownMenu, type MenuEntry } from "./Menu";
+import type { TurnLine } from "./turnLines";
 
 const smallButton = growingButton({ size: "sm" });
 
@@ -394,7 +395,7 @@ export type ActivityGroupProps = {
 
 /**
  * The agent's actions between two pieces of its prose: one line that opens to them. An agent that tries something, fails and
- * goes on is ordinary work: the line says "1 failed", and the group is folded like every other.
+ * goes on is ordinary work: the line says "1 failed" as quietly as the rest, and the group is folded like every other.
  */
 export function ActivityGroup({
 	label,
@@ -412,20 +413,16 @@ export function ActivityGroup({
 			onOpenChange={setOpen}
 		>
 			<CollapsibleTrigger className="group -ml-2 inline-flex min-h-[30px] max-w-full items-center gap-1.5 rounded-md px-2 text-left text-base/5 text-quiet hover:bg-fill hover:text-chalk">
-				{wrong && (
-					<TriangleAlert
-						aria-hidden
-						className="size-4 shrink-0 text-danger forced-colors:text-[color:CanvasText]"
-					/>
-				)}
 				<span>
 					{label}
-					{wrong && (
+					{wrong && `, ${wrong}`}
+					{time && (
 						<>
-							, <span className="text-danger">{wrong}</span>
+							{" "}
+							{/* A number stays with its unit. */}
+							<span className="whitespace-nowrap">· {time}</span>
 						</>
 					)}
-					{time && ` · ${time}`}
 				</span>
 				<ChevronRight
 					aria-hidden
@@ -444,7 +441,7 @@ export function ActivityGroup({
 }
 
 export type LiveLineProps = {
-	state: "running" | "waiting" | "stopping";
+	state: "running" | "stopping";
 	/** What Studio does before there is a turn, in the place of what the agent does: "Starting Codex…". */
 	starts?: string;
 	/** What it does now: "pip install umap-learn==0.5.7". Of a longer command the line has the first line. */
@@ -459,8 +456,6 @@ export type LiveLineProps = {
 	time?: string;
 	/** Of a stop that takes long: what happens if it goes on, "If it has not stopped by 0:10, Studio shuts the agent down.". */
 	note?: string;
-	/** A request of this turn still waits while the agent works on. */
-	requestWaiting?: boolean;
 	/** Nothing is told of it at the moment: this is the last that was known, and nothing here goes on. */
 	untold?: boolean;
 	/** Its place in a turn, where the title row's "Working" leads. In the composer's strip it is a plain line. */
@@ -477,7 +472,6 @@ export function LiveLine({
 	output,
 	time,
 	note,
-	requestWaiting,
 	untold = false,
 	inTurn = true,
 }: LiveLineProps) {
@@ -495,8 +489,6 @@ export function LiveLine({
 		) : (
 			`${untold ? "Last known: " : ""}Running`
 		),
-		// The time by itself could be what is left.
-		waiting: `Waiting for your decision${time ? `, ${time} so far` : ""}`,
 		stopping: untold
 			? "Stop asked for. Studio is not told whether it has stopped."
 			: time
@@ -550,14 +542,13 @@ export function LiveLine({
 			{time && state === "running" && (
 				<span className="shrink-0 tabular-nums">· {time}</span>
 			)}
-			{requestWaiting && state === "running" && (
-				<span className="shrink-0 text-quiet">Request waiting</span>
-			)}
 		</p>
 	);
 }
 
 export type ArtifactCardProps = {
+	/** It stands in a turn of the agent that made it: nobody has to be told whose it is. */
+	isOwn?: boolean;
 	name: string;
 	/** "v1". */
 	version: string;
@@ -580,6 +571,7 @@ export function ArtifactCard({
 	state,
 	onOpen,
 	openLabel = "Open",
+	isOwn = false,
 }: ArtifactCardProps) {
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
@@ -603,7 +595,7 @@ export function ArtifactCard({
 						<span className="truncate text-base font-medium">{name}</span>
 						<span className="shrink-0 text-xs text-quiet">{version}</span>
 					</p>
-					<p className="text-sm text-agent">{made}</p>
+					{!isOwn && <p className="text-sm text-agent">{made}</p>}
 					{state && <p className="text-sm font-medium">{state}</p>}
 				</div>
 				<button type="button" onClick={onOpen} className={smallButton}>
@@ -622,8 +614,13 @@ export type TurnSummaryProps = {
 	because?: string;
 	/** What is true of it since: "Undone by you · 14:20 · 2 of 2 steps". */
 	since?: string;
-	/** What changed, what ran, what was read and where that went, and how long it took. One line each. */
-	lines: readonly { id: string; text: ReactNode }[];
+	/**
+	 * What changed, what ran, what was read and where that went, and how long it took. One line each. Those that nobody has to know
+	 * (`isQuiet`) are there once the heading is pressed.
+	 */
+	lines: readonly TurnLine[];
+	/** It did not come to its end: of all that it says this is what is looked for. */
+	failed?: boolean;
 	onReview?: () => void;
 	/** The turn failed: sends the same message again. */
 	onRetry?: () => void;
@@ -642,6 +639,7 @@ export function TurnSummary({
 	because,
 	since,
 	lines,
+	failed = false,
 	onReview,
 	onRetry,
 	onUndo,
@@ -650,70 +648,137 @@ export function TurnSummary({
 	answer,
 	last = false,
 }: TurnSummaryProps) {
+	const [isOpen, setOpen] = useState(false);
+	const id = useId();
+	const details = useRef<HTMLUListElement>(null);
+	// The last turn ends where the panel does: what opens there is brought into sight.
+	useEffect(() => {
+		if (isOpen) details.current?.scrollIntoView({ block: "nearest" });
+	}, [isOpen]);
+	const quiet = lines.filter(({ isQuiet }) => isQuiet);
+	const telling = lines.filter(({ isQuiet }) => !isQuiet);
+	/** It ended, and there is nothing else to tell: a line like those of what the agent did, and no card. */
+	const isLine = telling.every(({ isPlain }) => isPlain) && !because && !since;
+	const list = (some: readonly TurnLine[]) =>
+		some.map(({ id, text }) => (
+			<li key={id} className="break-words">
+				{text}
+			</li>
+		));
 	return (
 		<section
 			aria-label={`Summary: ${ended}`}
 			data-slot="turn-summary"
 			data-card
-			className="mt-3 rounded-[14px] px-3.5 py-3 text-sm text-quiet shadow-[0_0_0_1px_var(--edge)] forced-colors:border"
+			className={cn(
+				"@container/summary text-sm text-quiet",
+				isLine
+					? "mt-1"
+					: "mt-3 rounded-[14px] px-3.5 py-2 shadow-[0_0_0_1px_var(--edge)] forced-colors:border",
+			)}
+			data-line={isLine || undefined}
 		>
-			<h4
-				tabIndex={-1}
-				data-agent-spot={last ? "answer" : undefined}
-				data-card-heading
-				className="text-base font-medium text-chalk"
-			>
-				{ended}
-			</h4>
+			<div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+				<h4
+					tabIndex={-1}
+					data-agent-spot={last ? "answer" : undefined}
+					data-card-heading
+					className={cn(
+						"mr-auto flex items-center rounded-sm text-base",
+						!isLine && "font-medium text-chalk",
+					)}
+				>
+					{failed && (
+						<TriangleAlert
+							aria-hidden
+							className="mr-1.5 size-4 shrink-0 text-danger forced-colors:text-[color:CanvasText]"
+						/>
+					)}
+					{quiet.length > 0 ? (
+						<button
+							type="button"
+							aria-expanded={isOpen}
+							aria-controls={id}
+							onClick={() => setOpen((is) => !is)}
+							className="group -ml-2 inline-flex min-h-[30px] items-center gap-1.5 rounded-md px-2 text-left hover:bg-fill hover:text-chalk"
+						>
+							{ended}
+							<ChevronRight
+								aria-hidden
+								className="size-3 shrink-0 transition-transform group-aria-expanded:rotate-90"
+							/>
+						</button>
+					) : (
+						ended
+					)}
+				</h4>
+				<div className="flex items-center gap-1.5">
+					{onRetry && (
+						<button type="button" onClick={onRetry} className={smallButton}>
+							Retry
+						</button>
+					)}
+					{onReview && !lines.some(({ isNothing }) => isNothing) && (
+						<button type="button" onClick={onReview} className={smallButton}>
+							Review
+						</button>
+					)}
+					{onUndo && (
+						// A narrow panel has this and Copy in the menu alone: the row stays one row.
+						<button
+							type="button"
+							onClick={onUndo}
+							className={cn(smallButton, menu && "@max-[19rem]/summary:hidden")}
+						>
+							Undo…
+						</button>
+					)}
+					{onRedo && (
+						<button type="button" onClick={onRedo} className={smallButton}>
+							Redo
+						</button>
+					)}
+					{/* Their names stand below them: above the first row of the turns is the title row, whose toggles they would lie over. */}
+					{answer && (
+						<span className="hidden @min-[19rem]/summary:contents">
+							<CopyButton label="Copy the answer" side="bottom" {...answer} />
+						</span>
+					)}
+					{menu && (
+						<DropdownMenu entries={menu} label="Turn">
+							<Tooltip content="Turn menu" side="bottom">
+								<button
+									type="button"
+									aria-label="Turn menu"
+									className={growingButton({
+										variant: "ghost",
+										size: "icon-sm",
+									})}
+								>
+									<Ellipsis aria-hidden />
+								</button>
+							</Tooltip>
+						</DropdownMenu>
+					)}
+				</div>
+			</div>
 			{because && (
 				<p className="break-words text-chalk">
 					<AgentText prose>{because}</AgentText>
 				</p>
 			)}
 			{since && <p className="text-base font-medium text-chalk">{since}</p>}
-			<ul className="mt-1 mb-2 grid gap-[3px]">
-				{lines.map(({ id, text }) => (
-					<li key={id} className="break-words">
-						{text}
-					</li>
-				))}
+			{telling.length > 0 && (
+				<ul className="mb-1 grid gap-[3px]">{list(telling)}</ul>
+			)}
+			<ul
+				ref={details}
+				id={id}
+				hidden={!isOpen}
+				className="mb-1 scroll-mb-2 space-y-[3px]"
+			>
+				{list(quiet)}
 			</ul>
-			<div className="flex flex-wrap items-center gap-1.5">
-				{onRetry && (
-					<button type="button" onClick={onRetry} className={smallButton}>
-						Retry
-					</button>
-				)}
-				{onReview && (
-					<button type="button" onClick={onReview} className={smallButton}>
-						Review
-					</button>
-				)}
-				{onUndo && (
-					<button type="button" onClick={onUndo} className={smallButton}>
-						Undo…
-					</button>
-				)}
-				{onRedo && (
-					<button type="button" onClick={onRedo} className={smallButton}>
-						Redo
-					</button>
-				)}
-				{answer && <CopyButton label="Copy the answer" {...answer} />}
-				{menu && (
-					<DropdownMenu entries={menu} label="Turn">
-						<Tooltip content="Turn menu">
-							<button
-								type="button"
-								aria-label="Turn menu"
-								className={growingButton({ variant: "ghost", size: "icon-sm" })}
-							>
-								<Ellipsis aria-hidden />
-							</button>
-						</Tooltip>
-					</DropdownMenu>
-				)}
-			</div>
 		</section>
 	);
 }
@@ -721,29 +786,29 @@ export function TurnSummary({
 /** A session with no message yet. */
 export function EmptyConversation({
 	refers = false,
+	example,
 	onExample,
 }: {
 	/** There is a list behind "@" in the message field. Where there is none, nothing speaks of it. */
 	refers?: boolean;
-	/** Puts an example question in the message field. */
+	/** A question to try: a press puts it in the message field. */
+	example?: string;
 	onExample?: () => void;
 }) {
 	return (
-		<div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center">
-			<h3 className="text-lg font-semibold">Ask about your data</h3>
+		<div
+			data-slot="empty-conversation"
+			className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center"
+		>
 			{refers && (
 				<p className="max-w-[30ch] text-balance text-base text-quiet">
 					Type <strong className="font-semibold text-chalk">@</strong> to refer
 					to a record, a stem or a figure.
 				</p>
 			)}
-			{onExample && (
-				<button
-					type="button"
-					onClick={onExample}
-					className={cn(smallButton, "mt-3")}
-				>
-					Use an example question
+			{example && (
+				<button type="button" onClick={onExample} className={smallButton}>
+					{example}
 				</button>
 			)}
 		</div>

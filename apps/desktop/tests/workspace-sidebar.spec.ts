@@ -253,7 +253,7 @@ test.describe("rows", () => {
 			row(page, "Stand-in viewer, 72 nt, in view").locator(
 				"[data-slot=row-value]",
 			),
-		).toHaveText("in view");
+		).toHaveText("72 nt");
 		await row(page, "Resource 2, 26 nt").click();
 		expect(await washed()).toEqual([
 			"Agent 1 · Stand-in session, needs you: wash",

@@ -479,3 +479,53 @@ test("the panel opens on the one that was in it last, and by project", async () 
 	sessions.startNew();
 	expect(again(1)).not.toBe("session-1");
 });
+
+test("a new one begins with the limits of the one before where these are tighter than the usual ones", () => {
+	const { sessions } = made();
+	const shown = () => {
+		const { opened, shown } = sessions.get();
+		return opened.find(({ key }) => key === shown);
+	};
+	const startsAfter = (preset?: "read-only" | "ask" | "project" | "full") => {
+		// With words in it it stays, and so does what was chosen for it.
+		if (preset) shown()?.live.choose({ preset });
+		sessions.startNew();
+		return shown()?.start;
+	};
+	// Of the first one nobody has chosen anything.
+	expect(startsAfter()).toBe("project");
+	expect(startsAfter("full")).toBe("project");
+	expect(startsAfter("ask")).toBe("ask");
+	expect(startsAfter("read-only")).toBe("read-only");
+	// It is the one that is shown that counts, and there is only one empty one.
+	expect(startsAfter("project")).toBe("project");
+	expect(sessions.get().opened).toHaveLength(1);
+});
+
+test("of one that is still being read the list tells which limits it has", async () => {
+	const { service, sessions } = made();
+	const begins = async (preset: "read-only" | "full") => {
+		const { session_id } = await service.routes.startSession(1, {
+			provider: "codex",
+			preset,
+			request_id: preset,
+		} as Parameters<typeof service.routes.startSession>[1]);
+		// One in which nothing was said is not listed.
+		await service.routes.sendMessage(session_id, {
+			message_id: preset,
+			text: "Hello",
+		});
+		return session_id;
+	};
+	const [tight, wide] = [await begins("read-only"), await begins("full")];
+	await sessions.load();
+	for (const [id, start] of [
+		[tight, "read-only"],
+		[wide, "project"],
+	] as const) {
+		sessions.show(id);
+		sessions.startNew();
+		const { opened, shown } = sessions.get();
+		expect(opened.find(({ key }) => key === shown)?.start, id).toBe(start);
+	}
+});

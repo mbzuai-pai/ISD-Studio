@@ -27,11 +27,6 @@ import {
 	useState,
 } from "react";
 import { growingButton } from "@/components/ui/button";
-import {
-	Collapsible,
-	CollapsibleContent,
-	CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -548,7 +543,6 @@ export function Composer({
 	const choices = preset.entries.filter(({ type }) => type === "radio");
 	const facts = preset.entries.filter(({ type }) => type !== "radio");
 	const limits: MenuEntry[] = [
-		{ type: "heading", id: "h-limits", label: "Limits of this session" },
 		// The way to the list stands under the choice and over what only tells: in a low window the menu ends before that does.
 		...choices,
 		...(preset.permissions
@@ -565,7 +559,6 @@ export function Composer({
 							goingOn.current = true;
 						},
 					},
-					{ type: "separator", id: "s-told" },
 				] satisfies MenuEntry[])
 			: []),
 		...facts,
@@ -584,6 +577,8 @@ export function Composer({
 			: []),
 		...models,
 		{ type: "separator", id: "s-limits" },
+		// Its own button says what they are: among others they have to be told apart.
+		{ type: "heading", id: "h-limits", label: "Limits of this session" },
 		...limits,
 	];
 	const field = () =>
@@ -871,7 +866,7 @@ export type ComposerStripProps = Sending & {
 	stopping?: boolean;
 	/** How the turn ended that ran while the strip was in sight: "Stopped by you · 12:40". */
 	ended?: string;
-	/** "1 request waiting": Show opens the agent panel at it. */
+	/** "Codex asks to run a command", "2 requests waiting": Show opens the agent panel at it. */
 	waiting?: string;
 	onShow?: () => void;
 	/** What was asked, beside what became of it: the person's own words, or the first line of them. */
@@ -925,7 +920,7 @@ export function ComposerStrip({
 					<div className="flex h-5 min-w-0 flex-1 flex-wrap items-center gap-x-2.5 overflow-hidden">
 						<div className="min-w-0 max-w-full">
 							{waiting ? (
-								<span className="text-agent">{waiting}</span>
+								<p className="truncate text-agent">{waiting}</p>
 							) : (
 								live || (
 									<p data-slot="ended" className="truncate text-chalk">
@@ -1035,30 +1030,6 @@ export type SignInTerms = {
 	source: ProviderPage;
 };
 
-/** A part of the notice that is folded until the person wants it. */
-function Folded({
-	label,
-	open = false,
-	children,
-}: {
-	label: string;
-	open?: boolean;
-	children: ReactNode;
-}) {
-	return (
-		<Collapsible defaultOpen={open}>
-			<CollapsibleTrigger className="group -mx-1.5 mt-1 inline-flex min-h-(--target-min) items-center gap-1.5 rounded-sm px-1.5 hover:text-chalk">
-				{label}
-				<ChevronDown
-					aria-hidden
-					className="size-3 transition-transform group-data-[state=open]:rotate-180"
-				/>
-			</CollapsibleTrigger>
-			<CollapsibleContent>{children}</CollapsibleContent>
-		</Collapsible>
-	);
-}
-
 /** Before the first message to a runtime: where it goes, and what the agent may do without asking. */
 export function FirstMessageNotice({
 	where,
@@ -1070,6 +1041,19 @@ export function FirstMessageNotice({
 	className,
 }: FirstMessageNoticeProps) {
 	const more = all.filter((text) => text !== may);
+	const id = useId();
+	/** One of its parts at a time: they open in the same place. */
+	const [open, setOpen] = useState<"all" | "terms" | undefined>(
+		startsOpen ? "all" : undefined,
+	);
+	const parts = [
+		...(more.length > 0
+			? [{ part: "all", label: "All it can do without asking" } as const]
+			: []),
+		...(terms.length > 0
+			? [{ part: "terms", label: "Used for training?" } as const]
+			: []),
+	];
 	return (
 		<section
 			aria-label="Before your first message"
@@ -1094,40 +1078,54 @@ export function FirstMessageNotice({
 					</button>
 				</p>
 			)}
-			{more.length > 0 && (
-				<Folded label="All it can do without asking" open={startsOpen}>
-					{more.map((text) => (
-						<p key={text} className="pt-1.5 text-chalk">
-							{text}
-						</p>
+			{parts.length > 0 && (
+				<div className="mt-1 flex flex-wrap gap-x-4">
+					{parts.map(({ part, label }) => (
+						<button
+							key={part}
+							type="button"
+							aria-expanded={open === part}
+							aria-controls={`${id}-${part}`}
+							onClick={() => setOpen(open === part ? undefined : part)}
+							className="group -mx-1.5 inline-flex min-h-(--target-min) items-center gap-1.5 rounded-sm px-1.5 hover:text-chalk"
+						>
+							{label}
+							<ChevronDown
+								aria-hidden
+								className="size-3 transition-transform group-aria-expanded:rotate-180"
+							/>
+						</button>
 					))}
-				</Folded>
+				</div>
 			)}
-			{terms.length > 0 && (
-				<Folded label="Terms and training">
-					{terms.length > 1 && (
-						<p className="pt-1.5">
-							Studio cannot tell which of these is yours.
+			<div id={`${id}-all`} hidden={open !== "all"}>
+				{more.map((text) => (
+					<p key={text} className="pt-1.5 text-chalk">
+						{text}
+					</p>
+				))}
+			</div>
+			<div id={`${id}-terms`} hidden={open !== "terms"}>
+				{terms.length > 1 && (
+					<p className="pt-1.5">Studio cannot tell which of these is yours.</p>
+				)}
+				{terms.map(({ method, under, training, source }) => (
+					<div key={method} className="pt-1.5">
+						<p className="font-medium text-chalk">{method}</p>
+						<p>
+							{under.map(({ label, href }, i) => (
+								<span key={href}>
+									{i > 0 && " · "}
+									<PageLink to={href}>{label}</PageLink>
+								</span>
+							))}
 						</p>
-					)}
-					{terms.map(({ method, under, training, source }) => (
-						<div key={method} className="pt-1.5">
-							<p className="font-medium text-chalk">{method}</p>
-							<p>
-								{under.map(({ label, href }, i) => (
-									<span key={href}>
-										{i > 0 && " · "}
-										<PageLink to={href}>{label}</PageLink>
-									</span>
-								))}
-							</p>
-							<p>
-								{training} <PageLink to={source.href}>{source.label}</PageLink>
-							</p>
-						</div>
-					))}
-				</Folded>
-			)}
+						<p>
+							{training} <PageLink to={source.href}>{source.label}</PageLink>
+						</p>
+					</div>
+				))}
+			</div>
 		</section>
 	);
 }
@@ -1139,7 +1137,7 @@ export type MissingNoticeProps = {
 	says: string;
 	/** What the person gives in a terminal, word for word. */
 	command?: string;
-	/** Where the makers of what is missing say how to get it. */
+	/** Where the makers of what is missing say how to get it. One whose name stands in `says` is led to from there. */
 	pages?: readonly { label: string; href: string }[];
 	/** When and where Studio looked last: a second look that finds the same is not to seem none. */
 	looked?: string;
@@ -1160,6 +1158,8 @@ export function MissingNotice({
 	onLookAgain,
 	className,
 }: MissingNoticeProps) {
+	const inSays = pages.find(({ label }) => says.includes(label));
+	const [before, after] = inSays ? says.split(inSays.label, 2) : [says];
 	return (
 		<section
 			aria-label="Before you can ask"
@@ -1181,7 +1181,11 @@ export function MissingNotice({
 						/>
 						{title}
 					</p>
-					<p className="mt-1">{says}</p>
+					<p className="mt-1">
+						{before}
+						{inSays && <PageLink to={inSays.href}>{inSays.label}</PageLink>}
+						{after}
+					</p>
 					{command && (
 						<p className="mt-2 rounded-md bg-fill py-1.75 pr-10 pl-2.5 forced-colors:border">
 							<code className="block break-all font-mono text-xs/[18px] text-chalk select-text">
@@ -1209,11 +1213,13 @@ export function MissingNotice({
 				>
 					{looking ? "Looking…" : "Look again"}
 				</button>
-				{pages.map(({ label, href }) => (
-					<PageLink key={href} to={href}>
-						{label}
-					</PageLink>
-				))}
+				{pages
+					.filter((page) => page !== inSays)
+					.map(({ label, href }) => (
+						<PageLink key={href} to={href}>
+							{label}
+						</PageLink>
+					))}
 			</div>
 		</section>
 	);

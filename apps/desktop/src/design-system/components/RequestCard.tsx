@@ -10,8 +10,9 @@
 // drawn and not obeyed (`AgentText.tsx`), and a line of Studio's says so, as it does where Studio hid a part. What gives way in a low panel is decided by the panel
 // (`Conversation.tsx`): the answers never do.
 //
-// Under the answers there is one place for words, two rows high in every window. What "for this session" covers, what the answer
-// under the pointer does, and why a press did not count all stand there and nowhere else, so that none of them moves an answer.
+// Between what is asked and the answers there is one place for words, two rows high in every window, and empty until there is
+// something to say. What the answer under the pointer does, and why a press did not count, stand there and nowhere else, so that
+// none of them moves an answer.
 import {
 	ArrowDown,
 	ChevronLeft,
@@ -109,7 +110,7 @@ export type FileChange = {
 export type RequestCardProps = {
 	/** The request's own id. With a new one the card starts anew, and with the same one too where something else is asked. */
 	id: string;
-	/** Who asks for what: "Agent (Codex) asks to run a command". */
+	/** Who asks for what: "Codex asks to run a command". */
 	title: string;
 	/** It takes the place of one that was just answered: another one, or the same command once more. */
 	after?: "next" | "again";
@@ -449,13 +450,15 @@ function Card({
 	};
 	const does = (what: RequestAnswer) => doing(what)[0];
 	/** What stands in the one place for words now, and shorter forms of it. */
-	const words = denying
+	const said = denying
 		? [
 				"The agent goes on without it. What you write here goes with your answer.",
 			]
 		: on
 			? doing(on)
-			: scope;
+			: undefined;
+	/** Each answer says it itself, to whoever is about to give it. A finger comes to none before it presses. */
+	const isTouched = window.matchMedia("(hover: none)").matches;
 	/** What became of a press here. That an answer did not arrive is the host's to announce: the card can have been gone meanwhile. */
 	const pressSays = slow
 		? "Your answer is on its way."
@@ -714,13 +717,40 @@ function Card({
 						<AgentText prose>{earlier}</AgentText>
 					</p>
 				)}
+				<div
+					data-slot="answers-say"
+					className={cn(
+						// Nothing moves for what is said here: another answer would come under the pointer.
+						"mb-1.5 flex h-8 items-end text-xs/4 in-data-tiny:mb-1",
+						refusal ? "font-medium" : "text-quiet",
+					)}
+				>
+					{refusal ? (
+						<Refusal key={refusal}>{refusal}</Refusal>
+					) : (
+						(said ?? scope) && (
+							<div
+								className={cn(
+									"h-full min-w-0 flex-1 content-end",
+									// Where the answers have no room to say what they hold, it is said here before anybody comes to one.
+									!said &&
+										!isTouched &&
+										"hidden low:block low:@min-[40rem]/answers:hidden",
+								)}
+							>
+								<InTwoRows forms={said ?? scope ?? []} />
+							</div>
+						)
+					)}
+				</div>
 				{denying ? (
 					// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
 					<div
 						ref={group}
 						role="group"
 						aria-label="Deny"
-						className="grid grid-cols-2 gap-2"
+						// As high as the answers while the field has one line: what is said over them stays where it is.
+						className="grid grid-cols-2 gap-x-2 gap-y-2.5 in-data-tiny:gap-y-2"
 					>
 						<div className="col-span-2 flex flex-wrap items-start gap-x-2">
 							<label
@@ -805,6 +835,9 @@ function Card({
 									data-answer={what}
 									aria-describedby={describedBy(what)}
 									onClick={pressed(() => answer(what))}
+									data-alone={
+										(what === "once" && without.session === null) || undefined
+									}
 									// Not "enter": React does not tell that of an answer that comes under a pointer that rests.
 									onPointerOver={() => goes("pointer", what)}
 									onPointerOut={() => goes("pointer", null)}
@@ -817,6 +850,7 @@ function Card({
 									onFocus={() => goes("focus", what)}
 									onBlur={() => goes("focus", null)}
 									{...press}
+									className={cn(button, "data-alone:col-span-2")}
 								>
 									{labels[what] ?? label}
 									{holds[what] && (
@@ -838,20 +872,6 @@ function Card({
 						))}
 					</div>
 				)}
-				<div
-					data-slot="under-the-answers"
-					className={cn(
-						// Nothing moves for what is said here: another answer would come under the pointer.
-						"mt-1.5 h-8 text-xs/4 in-data-tiny:mt-1",
-						refusal ? "font-medium" : "text-quiet",
-					)}
-				>
-					{refusal ? (
-						<Refusal key={refusal}>{refusal}</Refusal>
-					) : (
-						words && <InTwoRows forms={words} />
-					)}
-				</div>
 				<p role="status" className="sr-only">
 					{pressSays && (
 						<span key={slow ? "slow" : refused?.n}>{pressSays}</span>

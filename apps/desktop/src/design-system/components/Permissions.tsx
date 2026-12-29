@@ -7,7 +7,6 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { type ReactNode, type RefObject, useId, useRef } from "react";
 import { growingButton } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { focusAfterRemoval } from "../focus";
 import { AgentCommand, firstLine } from "./AgentText";
 import { CommandAgain } from "./LongText";
@@ -107,76 +106,75 @@ export function PermissionList({
 					</p>
 				</div>
 			)}
-			<div className={part}>
-				<h3 className={head}>Exceptions of this session</h3>
-				{untilClosed.length > 0 && (
-					<div data-slot="until-closed" className="mt-1.5 mb-3">
-						<CommandAgain name="Permissions" lines={6}>
-							<AgentCommand>{untilClosed.join("\n")}</AgentCommand>
-						</CommandAgain>
-						<p className="mt-1 text-quiet">
-							You allowed this with a change to a file. It cannot be taken back
-							alone: it ends when the session closes.
-						</p>
-					</div>
-				)}
-				{approved.length === 0 ? (
-					untilClosed.length === 0 && (
-						<p className="mt-1 text-quiet">
-							Nothing. What you allow for this session is listed here.
-						</p>
-					)
-				) : (
-					<ul ref={list} className="mt-1.5 grid gap-3">
-						{approved.map((one, at) => (
-							<li key={one.id}>
-								<CommandAgain lines={6}>
-									<AgentCommand>{one.command}</AgentCommand>
-								</CommandAgain>
-								<div className="mt-1 flex items-start gap-2">
-									<div className="min-w-0 flex-1">
-										{one.mark && (
-											<p data-slot="approval-mark" className="font-medium">
-												{one.mark}
+			{(approved.length > 0 || untilClosed.length > 0) && (
+				<div className={part}>
+					<h3 className={head}>Exceptions of this session</h3>
+					{untilClosed.length > 0 && (
+						<div data-slot="until-closed" className="mt-1.5 mb-3">
+							<CommandAgain name="Permissions" lines={6}>
+								<AgentCommand>{untilClosed.join("\n")}</AgentCommand>
+							</CommandAgain>
+							<p className="mt-1 text-quiet">
+								You allowed this with a change to a file. It cannot be taken
+								back alone: it ends when the session closes.
+							</p>
+						</div>
+					)}
+					{approved.length > 0 && (
+						<ul ref={list} className="mt-1.5 grid gap-3">
+							{approved.map((one, at) => (
+								<li key={one.id}>
+									<CommandAgain lines={6}>
+										<AgentCommand>{one.command}</AgentCommand>
+									</CommandAgain>
+									<div className="mt-1 flex items-start gap-2">
+										<div className="min-w-0 flex-1">
+											{one.mark && (
+												<p data-slot="approval-mark" className="font-medium">
+													{one.mark}
+												</p>
+											)}
+											<p className="text-quiet">
+												{one.covers} Allowed at {one.when}.
 											</p>
-										)}
-										<p className="text-quiet">
-											{one.covers} Allowed at {one.when}.
-										</p>
+										</div>
+										<button
+											type="button"
+											data-revoke
+											aria-label={`${one.ended ? "Remove from the list" : "Revoke"}: ${firstLine(one.command)}`}
+											onClick={() => {
+												one.onRevoke();
+												// Its button goes with it: on to the next one, else the previous one, else the heading.
+												requestAnimationFrame(() => {
+													if (heading.current)
+														focusAfterRemoval(
+															[
+																...(list.current?.querySelectorAll<HTMLElement>(
+																	"[data-revoke]",
+																) ?? []),
+															],
+															at,
+															heading.current,
+														);
+												});
+											}}
+											className={growingButton({ size: "sm" })}
+										>
+											{one.ended ? "Remove" : "Revoke"}
+										</button>
 									</div>
-									<button
-										type="button"
-										data-revoke
-										aria-label={`${one.ended ? "Remove from the list" : "Revoke"}: ${firstLine(one.command)}`}
-										onClick={() => {
-											one.onRevoke();
-											// Its button goes with it: on to the next one, else the previous one, else the heading.
-											requestAnimationFrame(() => {
-												if (heading.current)
-													focusAfterRemoval(
-														[
-															...(list.current?.querySelectorAll<HTMLElement>(
-																"[data-revoke]",
-															) ?? []),
-														],
-														at,
-														heading.current,
-													);
-											});
-										}}
-										className={growingButton({ size: "sm" })}
-									>
-										{one.ended ? "Remove" : "Revoke"}
-									</button>
-								</div>
-							</li>
-						))}
-					</ul>
-				)}
-			</div>
+								</li>
+							))}
+						</ul>
+					)}
+					<p className="mt-3 text-quiet">
+						An allowed command can do more than it says. Revoking does not undo
+						what was done.
+					</p>
+				</div>
+			)}
 			{workspace.length > 0 && (
 				<div className={part}>
-					<h3 className={head}>Workspace access</h3>
 					{workspace.map(({ id: key, label, note, on, onChange }) => (
 						<div key={key} className="mt-1.5 flex items-start gap-2.5">
 							<Switch label={label} on={on} onChange={onChange} />
@@ -188,10 +186,6 @@ export function PermissionList({
 					))}
 				</div>
 			)}
-			<p className={cn(part, "text-quiet")}>
-				An allowed command can do more than it says. Read it before you allow
-				it. Revoking does not undo what was done.
-			</p>
 		</section>
 	);
 }
