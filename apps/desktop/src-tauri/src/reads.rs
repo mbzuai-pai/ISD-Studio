@@ -6,7 +6,7 @@
 use crate::agent::{failure, percent_encoded};
 use crate::prediction::{refused, request};
 use reqwest::{Method, RequestBuilder, StatusCode};
-use serde_json::{json, Value};
+use serde_json::{json, value::RawValue, Value};
 use std::time::Duration;
 use tauri::{ipc::Response, AppHandle};
 
@@ -87,12 +87,57 @@ async fn once(
     if let Some(message) = refused(status) {
         return Err(failure(Some(status), &json!({ "detail": message })));
     }
-    if status.is_success() {
-        reply.text().await.map_err(lost) // cut off: there is no answer
-    } else {
+    if !status.is_success() {
         let body = reply.json::<Value>().await;
-        Err(failure(Some(status), &body.unwrap_or(Value::Null)))
+        return Err(failure(Some(status), &body.unwrap_or(Value::Null)));
     }
+    let text = reply.text().await.map_err(lost)?; // cut off: there is no answer
+                                                  // What the window cannot parse, Tauri there sends for a second time by another way, and
+                                                  // keeps to that way. So it is looked over here, which keeps nothing of it; a 204's empty
+                                                  // text fails too.
+    if serde_json::from_str::<&RawValue>(&text).is_err() {
+        return Err(failure(None, &Value::Null));
+    }
+    Ok(text)
+}
+
+/// What a read needs of the shell, so that it can be tested without the app.
+trait Shell {
+    fn request(&self, method: Method, path: &str) -> Result<RequestBuilder, String>;
+    fn refused(&self, status: StatusCode) -> Option<String>;
+}
+
+impl Shell for AppHandle {
+    fn request(&self, method: Method, path: &str) -> Result<RequestBuilder, String> {
+        request(self, method, path)
+    }
+
+    fn refused(&self, status: StatusCode) -> Option<String> {
+        refused(self, status)
+    }
+}
+
+/// The request of a read as it is sent: to the service, with the time it is given.
+fn prepared(
+    shell: &impl Shell,
+    read: &str,
+    project_id: Option<&Value>,
+    query: Option<&Value>,
+) -> Result<RequestBuilder, Value> {
+    let unsent = |words: String| failure(None, &json!({ "detail": words }));
+    let (method, path) = operation(read, project_id, query).map_err(unsent)?;
+    let request = shell.request(method, &path).map_err(unsent)?;
+    Ok(limited(read, request))
+}
+
+async fn answer(
+    shell: &impl Shell,
+    read: &str,
+    project_id: Option<&Value>,
+    query: Option<&Value>,
+) -> Result<String, Value> {
+    let request = prepared(shell, read, project_id, query)?;
+    once(request, |status| shell.refused(status)).await
 }
 
 /// One read of a project, by its name in `READS`.
@@ -103,10 +148,7 @@ pub async fn workspace_read(
     project_id: Option<Value>,
     query: Option<Value>,
 ) -> Result<Response, Value> {
-    let unsent = |words: String| failure(None, &json!({ "detail": words }));
-    let (method, path) = operation(&read, project_id.as_ref(), query.as_ref()).map_err(unsent)?;
-    let builder = limited(&read, request(&app, method, &path).map_err(unsent)?);
-    let text = once(builder, |status| refused(&app, status)).await?;
+    let text = answer(&app, &read, project_id.as_ref(), query.as_ref()).await?;
     Ok(Response::new(text)) // text is sent to the window as the JSON it is
 }
 
@@ -254,13 +296,54 @@ mod tests {
         }
     }
 
+    /// The shell's part, for a service at this address.
+    struct Stand(String);
+
+    impl Shell for Stand {
+        fn request(&self, method: Method, path: &str) -> Result<RequestBuilder, String> {
+            Ok(client().request(method, format!("{}{path}", self.0)))
+        }
+
+        fn refused(&self, status: StatusCode) -> Option<String> {
+            (status == StatusCode::UNAUTHORIZED).then(|| "the shell's words".into())
+        }
+    }
+
     #[test]
     fn a_structure_is_given_longer() {
+        let shell = Stand("http://127.0.0.1:1".into());
         let given = |read| {
-            let request = limited(read, client().get("http://127.0.0.1:1/"));
+            let request = prepared(&shell, read, Some(&json!(7)), None).unwrap();
             request.build().unwrap().timeout().copied()
         };
         assert_eq!(given("structure"), Some(STRUCTURE_LIMIT));
         assert_eq!(given("resource"), None); // the client's own
+    }
+
+    #[test]
+    fn a_refused_secret_is_the_shells_to_handle() {
+        let (url, _) = service(vec![
+            "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        ]);
+        let shell = Stand(url);
+        let project = json!(7);
+        let read = answer(&shell, "resource", Some(&project), None);
+        let refusal = tauri::async_runtime::block_on(read).unwrap_err();
+        assert_eq!(refusal["status"], 401);
+        assert_eq!(refusal["detail"], "the shell's words");
+    }
+
+    #[test]
+    fn what_is_no_json_is_no_answer() {
+        for reply in [
+            "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>",
+        ] {
+            let (url, _) = service(vec![reply]);
+            let failed = ask(Method::GET, url).unwrap_err();
+            assert_eq!(failed["status"], Value::Null, "{reply:?}");
+            assert_eq!(failed["detail"], "The local runtime did not answer");
+        }
     }
 }

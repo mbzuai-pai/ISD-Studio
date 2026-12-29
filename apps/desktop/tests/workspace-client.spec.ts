@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+	type ListQuery,
 	listResources,
 	ReadRefusal,
 	readResource,
@@ -63,6 +64,27 @@ test("each function asks the shell for its own read and gives the answer", async
 		call("resolve", { q: "@x" }),
 	]);
 	expect(got).toEqual(Array(5).fill(answer));
+});
+
+// The type checker reads this one: an expected error that does not come fails `tsc`.
+test("a list is asked only as the route takes it", () => {
+	const taken: ListQuery[] = [
+		{ kind: "record", dataset: 1 },
+		{ kind: "artifact" },
+		{ kind: "artifact", experiment: 1 },
+		{ kind: "dataset", after: 1, limit: 2 },
+	];
+	const refused: ListQuery[] = [
+		// @ts-expect-error records are those of a dataset
+		{ kind: "record" },
+		// @ts-expect-error only records have a dataset
+		{ kind: "artifact", dataset: 1 },
+		// @ts-expect-error only artifacts are listed by experiment
+		{ kind: "dataset", experiment: 1 },
+		// @ts-expect-error only artifacts are listed by experiment
+		{ kind: "record", dataset: 1, experiment: 1 },
+	];
+	expect([taken.length, refused.length]).toEqual([4, 4]);
 });
 
 for (const [what, rejection, status, detail] of [

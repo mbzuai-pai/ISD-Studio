@@ -8,7 +8,8 @@ import type {
 } from "./types";
 
 // The workspace's reads, as the shell passes them on (src-tauri/src/reads.rs). Nothing here
-// keeps an answer or asks a second time: who no longer wants one drops it.
+// keeps an answer or asks a second time: who no longer wants one drops it. That does not
+// cancel the request: a structure's holds one of the service's two places until it is answered.
 
 /** What every function here rejects with. `status` is null where the service said nothing. */
 export class ReadRefusal extends Error {
@@ -47,17 +48,21 @@ export const readStructure = (projectId: number, ref: string, of?: string) =>
 export const readResource = (projectId: number, ref: string) =>
 	ask<Resource>("resource", projectId, { ref });
 
-/** One page of a list: `dataset` goes with the records, `experiment` may go with the artifacts. */
-export const listResources = (
-	projectId: number,
-	query: {
-		kind: Listing["items"][number]["kind"];
-		after?: number;
-		limit?: number;
-		dataset?: number;
-		experiment?: number;
-	},
-) => ask<Listing>("resources", projectId, query);
+type Kind = Listing["items"][number]["kind"];
+
+/** Which page of which list, as the route takes them together. */
+export type ListQuery = { after?: number; limit?: number } & (
+	| { kind: "record"; dataset: number; experiment?: never }
+	| { kind: "artifact"; dataset?: never; experiment?: number }
+	| {
+			kind: Exclude<Kind, "record" | "artifact">;
+			dataset?: never;
+			experiment?: never;
+	  }
+);
+
+export const listResources = (projectId: number, query: ListQuery) =>
+	ask<Listing>("resources", projectId, query);
 
 export const resolveReference = (projectId: number, q: string) =>
 	ask<Resolution>("resolve", projectId, { q });
