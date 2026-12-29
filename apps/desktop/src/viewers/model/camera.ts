@@ -53,6 +53,33 @@ export function onPane(
 	};
 }
 
+/** So much of what is in the pane may lie before the place that the depth is counted from. */
+const BEFORE = 0.1;
+/**
+ * From where on something in the pane lies behind what is looked at, in ångströms from the middle: once a view was moved to the side
+ * all that is in it can lie far behind the place that it turns about.
+ */
+export function frontOf(
+	camera: Camera,
+	size: Size,
+	radius: number,
+	places: readonly Vec[],
+	/** Where the person is, or what is selected: the nearest of these is not behind. */
+	about: readonly Vec[] = [],
+) {
+	const inPane = (those: readonly Vec[]) =>
+		those
+			.flatMap((place) => {
+				const { x, y, near } = onPane(camera, size, radius, place);
+				const isIn = x > 0 && y > 0 && x < size.width && y < size.height;
+				return isIn ? [near] : [];
+			})
+			.sort((a, b) => b - a);
+	const inside = inPane(places);
+	const front = inside[Math.floor(inside.length * BEFORE)] ?? 0;
+	return Math.min(0, front, inPane(about)[0] ?? 0);
+}
+
 /** As far as the farthest point is from this one. */
 export const radiusOf = (points: readonly Vec[], middle: Vec) =>
 	Math.max(

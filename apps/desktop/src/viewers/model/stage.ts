@@ -5,7 +5,7 @@ import type { Rgb } from "@/design-system/colour";
 import type { Range } from "../structure/elements";
 import { has } from "../structure/selection";
 import { type Camera, eyeOf, type Size } from "./camera";
-import type { Shape } from "./shape";
+import { CARBON, type Shape } from "./shape";
 
 export const SELECTED = 1;
 export const HOVERED = 2;
@@ -16,7 +16,17 @@ export const ALSO = 8;
 /** It is not the record: it has no value, and its colour says nothing. */
 export const OTHER = 16;
 
-export type Tones = { ground: Rgb; words: Rgb; edge: Rgb; plain: Rgb };
+/** Its atoms have the colours of their elements where they are drawn one by one: no value is told by its colour. */
+export const ATOMS = 32;
+
+export type Tones = {
+	ground: Rgb;
+	words: Rgb;
+	edge: Rgb;
+	plain: Rgb;
+	/** Those of the elements, in the order of `TINTED`, and the last one that of carbon. */
+	elements: readonly Rgb[];
+};
 
 /**
  * For each residue its colour and its marks, by the position that it is in the record, if it is one. The values are the colours of the
@@ -27,27 +37,41 @@ export function coloursOf(
 	tones: Tones,
 	{
 		values,
+		withElements = true,
 		selected,
 		isAlso,
 		hovered = [],
+		beside,
+		close,
 	}: {
 		values?: readonly (Rgb | undefined)[];
+		/** Without values the atoms of the record have the colours of their elements. */
+		withElements?: boolean;
 		selected: readonly Range[];
 		/** Whether this residue is of another copy than the one that the person is on. */
 		isAlso?: (residue: number) => boolean;
 		hovered?: readonly Range[];
+		/** What is selected and is not the record, by residue. */
+		beside?: ReadonlySet<number>;
+		/** What is measured, by residue, where no value is told by a colour: there its elements are. */
+		close?: ReadonlySet<number>;
 	},
 ): Uint8Array {
 	const out = new Uint8Array(positions.length * 4);
 	for (const [i, position] of positions.entries()) {
 		// What is not the record stands back where no colour tells them apart.
 		if (position === undefined) {
-			out.set([...(values ? tones.plain : tones.edge), OTHER], i * 4);
+			const marks =
+				OTHER |
+				(values || withElements ? ATOMS : 0) |
+				(beside?.has(i) ? SELECTED : 0);
+			out.set([...(values ? tones.plain : tones.edge), marks], i * 4);
 			continue;
 		}
 		const value = values?.[position - 1];
 		const marks =
-			(values && !value ? UNMEASURED : 0) |
+			(values ? (value ? 0 : UNMEASURED) : withElements ? ATOMS : 0) |
+			(close?.has(i) ? ATOMS : 0) |
 			(has(selected, position) ? (isAlso?.(i) ? ALSO : SELECTED) : 0) |
 			(has(hovered, position) ? HOVERED : 0);
 		// Without a track it has the tone of the words: that of a base in the drawing is too near to the ground without its edge.
@@ -66,6 +90,16 @@ const MOST_PIXELS = 7e6;
 /** Residues in a row of the table of colours. */
 const ROW = 1024;
 
+/** Close up what lies behind the thing that is looked at stands back: how far, from none to all of it. */
+const FADES = `
+uniform float reach, close, front;
+float behind(float near) { return close * smoothstep(0.15, 1.4, (front - near) / reach); }`;
+/** Never less than this, in ångströms: a base and what it is paired with are one thing. */
+const NEAR_BY = 14;
+/** What is behind goes so far into the ground; and where its colour is a value less, which would be taken for another one. */
+const FADED = 0.7;
+const FADED_VALUE = 0.35;
+
 const SOLID = {
 	corner: `#version 300 es
 precision highp float;
@@ -73,6 +107,7 @@ precision highp int;
 layout(location=0) in vec3 place;
 layout(location=1) in vec3 normal;
 layout(location=2) in float owner;
+layout(location=3) in float tint;
 uniform mat3 turn;
 uniform vec3 at;
 uniform vec2 pane;
@@ -82,11 +117,13 @@ out vec3 lean;
 out float near;
 flat out vec4 colour;
 flat out int whose;
+flat out int element;
 void main() {
 	vec3 seen = (place - at) * turn;
 	lean = normal * turn;
 	near = seen.z;
 	whose = int(owner + 0.5);
+	element = int(tint + 0.5);
 	colour = texelFetch(paint, ivec2(whose % ${ROW}, whose / ${ROW}), 0);
 	gl_Position = vec4(seen.xy * scale * 2.0 / pane, radius / eye - seen.z / radius, 1.0 - seen.z / eye);
 }`,
@@ -97,14 +134,16 @@ in vec3 lean;
 in float near;
 flat in vec4 colour;
 flat in int whose;
+flat in int element;
 uniform vec3 ground, edge;
-uniform float radius, finer;
+uniform vec3 elements[${CARBON}];
+uniform float radius, finer;${FADES}
 layout(location=0) out vec4 lit;
 layout(location=1) out vec4 owner;
 void main() {
 	vec3 n = normalize(lean);
 	int marks = int(colour.a * 255.0 + 0.5);
-	vec3 base = colour.rgb;
+	vec3 base = element > 0 && (marks & ${ATOMS}) != 0 ? elements[element - 1] : colour.rgb;
 	if ((marks & ${UNMEASURED}) != 0) {
 		vec2 cell = mod(gl_FragCoord.xy / finer, 5.0) - 2.5;
 		base = mix(edge, ground, smoothstep(1.0, 1.4, length(cell)) * 0.82);
@@ -114,7 +153,8 @@ void main() {
 	vec3 shown = base * (0.74 + 0.34 * light + 0.06 * back);
 	// What is farther away fades into the ground: little where the colour is a value, and most of what is not the record.
 	float most = (marks & ${OTHER}) != 0 ? 0.7 : 0.3;
-	shown = mix(shown, ground, most * smoothstep(0.75, -1.0, near / radius));
+	bool isChosen = (marks & ${SELECTED | ALSO}) != 0;
+	shown = mix(shown, ground, max(most * smoothstep(0.75, -1.0, near / radius), isChosen ? 0.0 : ((marks & ${ATOMS}) != 0 ? ${FADED} : ${FADED_VALUE}) * behind(near)));
 	lit = vec4(min(shown, vec3(1.0)), 1.0);
 	int number = whose + 1;
 	owner = vec4(float(number & 255), float((number >> 8) & 255), float(number >> 16), float(marks)) / 255.0;
@@ -131,7 +171,7 @@ precision highp float;
 precision highp int;
 uniform sampler2D lit, owner, depth;
 uniform vec3 ground, words, edge;
-uniform float radius, eye, finer, scale, edged;
+uniform float radius, eye, finer, scale, edged;${FADES}
 uniform int marked;
 out vec4 shown;
 ivec2 last;
@@ -171,7 +211,7 @@ void main() {
 			vec2 to = i == 0 ? vec2(1, 0) : i == 1 ? vec2(-1, 0) : i == 2 ? vec2(0, 1) : vec2(0, -1);
 			step = max(step, near - nearAt(at + to * finer * 0.9));
 		}
-		colour = mix(colour, edge, edged * smoothstep(1.2, 3.0, step));
+		colour = mix(colour, mix(edge, ground, ${FADED} * behind(near)), edged * smoothstep(1.2, 3.0, step));
 	}
 	// And a gap in what is much farther away than what crosses before it: that shows which of them is in front.
 	float gap = 0.0;
@@ -261,7 +301,14 @@ type Target = {
 	finer: number;
 };
 
-export type Look = { camera: Camera; size: Size; radius: number; tones: Tones };
+export type Look = {
+	camera: Camera;
+	size: Size;
+	radius: number;
+	tones: Tones;
+	/** From where on something lies behind what is looked at, in ångströms from the middle: that itself where it is not given. */
+	front?: number;
+};
 
 /**
  * The drawings that no view has now. A window has only so many, and in some one that was given up counts until much later: with each view
@@ -355,16 +402,23 @@ export class Stage {
 	shape(shape: Shape) {
 		if (this.shown === shape) return;
 		this.shown = shape;
-		const { places, normals, owners, corners } = shape;
+		const { places, normals, owners, tints, corners } = shape;
 		const { gl } = this;
 		this.empties();
 		gl.bindVertexArray(this.shapes);
-		this.buffers = [places, normals, owners].map((data, i) => {
+		this.buffers = [places, normals, owners, tints].map((data, i) => {
 			const buffer = gl.createBuffer();
 			gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
 			gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
 			gl.enableVertexAttribArray(i);
-			gl.vertexAttribPointer(i, i < 2 ? 3 : 1, gl.FLOAT, false, 0, 0);
+			gl.vertexAttribPointer(
+				i,
+				i < 2 ? 3 : 1,
+				data === tints ? gl.UNSIGNED_BYTE : gl.FLOAT,
+				false,
+				0,
+				0,
+			);
 			return buffer;
 		});
 		const buffer = gl.createBuffer();
@@ -423,8 +477,9 @@ export class Stage {
 		gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
 	}
 
-	private solids(to: Target, { camera, size, radius, tones }: Look) {
+	private solids(to: Target, look: Look) {
 		const { gl, solid } = this;
+		const { camera, size, tones } = look;
 		gl.bindFramebuffer(gl.FRAMEBUFFER, to.frame);
 		gl.viewport(0, 0, to.wide, to.high);
 		gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
@@ -437,7 +492,11 @@ export class Stage {
 		gl.uniform3fv(solid.at("at"), camera.at as unknown as number[]);
 		gl.uniform2f(solid.at("pane"), size.width, size.height);
 		gl.uniform1f(solid.at("scale"), camera.scale);
-		this.common(solid, radius, tones, to.finer);
+		this.common(solid, look, to.finer);
+		gl.uniform3fv(
+			solid.at("elements"),
+			tones.elements.flat().map((one) => one / 255),
+		);
 		gl.activeTexture(gl.TEXTURE0);
 		gl.bindTexture(gl.TEXTURE_2D, this.paint);
 		gl.uniform1i(solid.at("paint"), 0);
@@ -452,11 +511,19 @@ export class Stage {
 	}
 	private common(
 		program: Program,
-		radius: number,
-		tones: Tones,
+		{ camera, size, radius, tones, front = 0 }: Look,
 		finer: number,
 	) {
 		const { gl } = this;
+		// Half of what the pane shows; and only where that is less than all of the model.
+		const half = Math.max(size.width, size.height) / 2 / camera.scale;
+		const reach = Math.max(NEAR_BY, half);
+		gl.uniform1f(program.at("reach"), reach);
+		gl.uniform1f(program.at("front"), front);
+		gl.uniform1f(
+			program.at("close"),
+			Math.min(1, Math.max(0, 1.5 - (1.5 * reach) / radius)),
+		);
 		// The middle can be at the edge of the model, and then the other edge is twice as far away.
 		gl.uniform1f(program.at("radius"), 2 * radius);
 		gl.uniform1f(program.at("eye"), eyeOf(radius));
@@ -494,7 +561,7 @@ export class Stage {
 		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 		gl.viewport(0, 0, wide, high);
 		this.takes(over);
-		this.common(over, look.radius, look.tones, large.finer);
+		this.common(over, look, large.finer);
 		gl.uniform1i(over.at("marked"), this.marked);
 		gl.uniform1f(over.at("scale"), look.camera.scale);
 		gl.uniform1f(over.at("edged"), this.edged(look.camera.scale));

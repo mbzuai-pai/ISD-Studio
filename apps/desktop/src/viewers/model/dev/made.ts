@@ -11,6 +11,7 @@ import {
 	length,
 	less,
 	type Model,
+	mean,
 	type Residue,
 	times,
 	unit,
@@ -411,5 +412,124 @@ export const complexOf = (
 			...none(protein),
 			...none(others),
 		],
+	};
+};
+
+/** These atoms, brought to this place and from there back along the way that they came until they touch nothing nearer than this. */
+const beside = (
+	group: readonly Residue[],
+	place: Vec,
+	way: Vec,
+	others: readonly Residue[],
+	nearest: number,
+): Residue[] => {
+	const theirs = others.flatMap(({ atoms }) => atoms);
+	const own = group.flatMap(({ atoms }) => atoms);
+	const start = less(place, mean(own.map(({ x, y, z }): Vec => [x, y, z])));
+	const at = (far: number) => add(start, times(way, far));
+	const isFree = (far: number) => {
+		const [right, up, front] = at(far);
+		return own.every(({ x, y, z }) =>
+			theirs.every(
+				(one) =>
+					Math.hypot(x + right - one.x, y + up - one.y, z + front - one.z) >=
+					nearest,
+			),
+		);
+	};
+	let far = 0;
+	while (!isFree(far) && far < 60) far += 0.1;
+	const [right, up, front] = at(far);
+	return group.map((residue) => ({
+		...residue,
+		atoms: residue.atoms.map((one) => ({
+			...one,
+			x: one.x + right,
+			y: one.y + up,
+			z: one.z + front,
+		})),
+	}));
+};
+/**
+ * The same file, but what is in it besides the RNA touches the first copy: the small molecule lies on two bases of the first hairpin
+ * loop, the ion is at the backbone, and the protein lies beside a stem.
+ */
+export const boundOf = (
+	record: SecondaryStructure & { name: string },
+): Linked => {
+	const linked = complexOf(record);
+	const [first, second, protein, small] = linked.model.chains;
+	const rna = first.residues;
+	const middleOf = (from: number, to: number) =>
+		mean(
+			rna
+				.slice(from, to + 1)
+				.flatMap(({ atoms }) => atoms.slice(-6))
+				.map(({ x, y, z }): Vec => [x, y, z]),
+		);
+	const [ring, ion] = small.residues;
+	const away = (at: Vec, from: Vec) => unit(less(at, from));
+	const loop = middleOf(17, 18);
+	const [ligand] = beside([ring], loop, away(loop, middleOf(8, 13)), rna, 3.3);
+	const back = rna[30].atoms[0];
+	const phosphate: Vec = [back.x, back.y, back.z];
+	const [magnesium] = beside(
+		[ion],
+		phosphate,
+		away(phosphate, middleOf(28, 32)),
+		[...rna, ligand],
+		2.1,
+	);
+	const stem = middleOf(35, 38);
+	return {
+		...linked,
+		model: {
+			...linked.model,
+			name: `${record.name}, bound`,
+			chains: [
+				first,
+				second,
+				{
+					...protein,
+					residues: beside(
+						protein.residues,
+						stem,
+						[0, 0, 1],
+						[...rna, ligand],
+						2.9,
+					),
+				},
+				{ ...small, residues: [ligand, magnesium] },
+			],
+		},
+	};
+};
+
+/** The same with the RNA there a third time, as a crystal often has it: with one copy hidden there is still more than one to look at. */
+export const threeOf = (
+	record: SecondaryStructure & { name: string },
+): Linked => {
+	const { model, positions } = boundOf(record);
+	const [first, second] = model.chains;
+	const xOf = (at: number) => second.residues[at].atoms[0].x;
+	const own = first.residues[0].atoms[0].x;
+	return {
+		model: {
+			name: `${record.name}, three copies`,
+			chains: [
+				...model.chains,
+				{
+					id: "C",
+					residues: second.residues.map((residue) => ({
+						...residue,
+						atoms: residue.atoms.map((one) => ({
+							...one,
+							x: one.x + xOf(0) - own,
+						})),
+					})),
+				},
+			],
+		},
+		positions: [...positions, ...second.residues.map((_, i) => i + 1)],
 	};
 };

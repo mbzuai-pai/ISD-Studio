@@ -1,5 +1,6 @@
 // What is said of a record's bases: the readout line, the selection's summary, and what "Go to" takes
 // (docs/design/workspace-interaction.md, section 1).
+import type { BaseIn, Site } from "../model/file";
 import {
 	CLOSING,
 	OPENING,
@@ -33,7 +34,10 @@ export type FileNames = {
 	/** "116 in the file · not in chain A"; nothing where it has every base by its own number. */
 	textOf: (position: number) => string;
 	/** For a table: what each copy has for a base, and how far that is from its partner. */
-	columns: readonly { head: string; cellOf: (position: number) => string }[];
+	columnsOf: () => readonly {
+		head: string;
+		cellOf: (position: number) => string;
+	}[];
 	/** For "A:116", a residue by its chain and number; none for a text that is not written so. */
 	targetOf: (text: string) => Target | { why: string } | undefined;
 	/** For "B110", a chain and a number without a colon: only where the record has nothing of this name. */
@@ -42,6 +46,10 @@ export type FileNames = {
 	hintFor: (text: string) => string | undefined;
 	/** "A:101 is number 101 of the file", where its numbers are others. */
 	example?: string;
+	/** What is in the file and is not the record, by the names that lead to it: "BNZ", "MG", "chain P". */
+	others?: readonly string[];
+	/** Several of these as one that is looked at. */
+	together?: (all: readonly Site[]) => Site;
 };
 
 export const rangeText = ([from, to]: Range) =>
@@ -191,7 +199,7 @@ export function tableOf(
 	ranges: readonly Range[],
 	tracks: readonly Track[],
 ): string {
-	const columns = file?.columns ?? [];
+	const columns = file?.columnsOf() ?? [];
 	// A name is one field on one line.
 	const field = (text: string) => text.replace(/\s+/g, " ");
 	return [
@@ -335,16 +343,26 @@ export function dotBracketOf(
 	return { text, cut };
 }
 
+/** With a capital, as a sentence begins. */
+export const begun = (text: string) =>
+	text.charAt(0).toUpperCase() + text.slice(1);
+
 /** "Stem 1, Stem 2, Stem 3 and 4 more" */
 const choiceOf = (names: readonly string[]) =>
-	names.length > 4
-		? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`
-		: `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
+	names.length < 2
+		? (names[0] ?? "")
+		: names.length > 4
+			? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`
+			: `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
 export type Target = {
 	cursor: Range;
 	ranges: readonly Range[];
 	/** In this chain of the model, where a residue was asked for by its own number. */
 	chain?: string;
+	/** Two bases in two copies, to measure from one to the other. */
+	spots?: readonly BaseIn[];
+	/** Something of the file that is not the record: alone, or beside the ranges. */
+	site?: Site;
 };
 /** What a view is asked to bring into sight. */
 export type Sought = {
@@ -352,6 +370,10 @@ export type Sought = {
 	chain?: string;
 	/** Asked for again: what is in sight already comes closer. */
 	isAgain?: boolean;
+	/** And from where all of it is seen already on to the next copy. */
+	isNext?: boolean;
+	/** What is not the record comes to the middle. */
+	site?: Site;
 };
 const tokensOf = (text: string) =>
 	text.toLowerCase().match(/\p{L}+|\d+/gu) ?? [];
@@ -375,6 +397,11 @@ const isCalled = (name: string, wanted: readonly string[]) => {
 		return at >= 0;
 	});
 };
+/** "10–20": a range to show how one is written, of bases that are there. */
+export const rangeIn = (sequence: string) => {
+	const { length } = sequence;
+	return length >= 20 ? "10–20" : length >= 8 ? "3–8" : `1–${length}`;
+};
 /**
  * "10" and "C10" are a position; "10-20" and "Stem 3" are selected, and so are several of them with commas between. Else the reason why
  * it is none, in words.
@@ -393,15 +420,24 @@ export function targetOf(
 	}
 	const all = targets as Target[];
 	const chains = [...new Set(all.flatMap(({ chain }) => chain ?? []))];
+	const spots = all.flatMap(({ chain, ranges: [[from, to] = [0, 1]] }) =>
+		chain !== undefined && from === to ? [{ chain, position: from }] : [],
+	);
+	// "A:145, B:120": from the one to the other.
+	if (chains.length === 2 && all.length === 2 && spots.length === 2)
+		return { cursor: all[0].cursor, ranges: joined(ranges), spots };
 	// What is selected is selected in every copy: a list of two chains would not mean what it says.
 	if (chains.length > 1)
 		return {
 			why: `These are in chains ${chains.slice(0, -1).join(", ")} and ${chains.at(-1)}: go to one chain at a time`,
 		};
+	const sites = all.flatMap(({ site }) => site ?? []);
 	return {
-		cursor: all[0].cursor,
+		// With "BNZ, 24" the person is on 24.
+		cursor: (all.find(({ site }) => !site) ?? all[0]).cursor,
 		ranges: joined(ranges),
 		...(chains.length > 0 && { chain: chains[0] }),
+		...(sites.length > 0 && { site: of.file?.together?.(sites) ?? sites[0] }),
 	};
 }
 function oneTarget(text: string, of: Structured): Target | { why: string } {
@@ -414,7 +450,17 @@ function oneTarget(text: string, of: Structured): Target | { why: string } {
 	if (there) {
 		if ("why" in there) return there;
 		const target = oneTarget(what, of);
-		return "why" in target ? target : { ...target, chain: there.chain };
+		if ("why" in target) return target;
+		const where = there.site?.text ?? `chain ${there.chain}`;
+		if (target.site)
+			return {
+				why: `${begun(where)} has no ${what.trim()}: there is ${target.site.place}`,
+			};
+		if (there.site)
+			return {
+				why: `${begun(where)} is not ${of.name}, and has no ${what.trim()}`,
+			};
+		return { ...target, chain: there.chain };
 	}
 	const last = sequence.length;
 	const [, end, isPart] = /^\s*([35])\s*['′’]\s*(end)?\s*$/i.exec(text) ?? [];
@@ -485,6 +531,6 @@ function oneTarget(text: string, of: Structured): Target | { why: string } {
 				? `Which one? ${choiceOf(found.map((part) => part.name))}`
 				: // Whoever is told what is wrong has no need of a list of what there is.
 					(file?.hintFor(text) ??
-					`Nothing here has that name. It takes a position, a range such as 10–20, or a name such as ${parts[0]?.name ?? "Stem 1"}`),
+					`Nothing here has that name. It takes a position, a range such as ${rangeIn(sequence)}, or a name such as ${choiceOf([parts[0]?.name ?? "Stem 1", ...(file?.others ?? [])])}`),
 	};
 }

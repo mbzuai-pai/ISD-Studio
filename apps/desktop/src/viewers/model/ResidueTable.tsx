@@ -11,6 +11,7 @@ import {
 	useEffectEvent,
 	useId,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -27,7 +28,15 @@ import {
 	stretchedTo,
 	toggled,
 } from "../structure/selection";
-import { chainText, type Going, type ModelFile, type Row } from "./file";
+import {
+	chainText,
+	type Going,
+	type ModelFile,
+	type Row,
+	RUN,
+	type Site,
+} from "./file";
+import { TOUCHING } from "./near";
 
 const ROW = 28;
 /** Rows that are there above and below what is seen. */
@@ -38,14 +47,22 @@ const PAGE = 10;
 const LOOKS = ["+", "=", "-", "0"];
 
 const COLUMNS =
-	"grid items-center gap-x-2 px-2 @max-[27rem]/pane:gap-x-1 @max-[27rem]/pane:px-1";
+	"grid items-center gap-x-2 px-2 @max-[32rem]/pane:gap-x-1 @max-[27rem]/pane:px-1";
 /** With the values of a track, and without. */
 const WITH_VALUES =
-	"grid-cols-[2rem_minmax(2.75rem,0.8fr)_minmax(4rem,1.1fr)_minmax(3.5rem,1fr)_minmax(3.75rem,0.9fr)_minmax(6rem,1.4fr)_minmax(5.5rem,1.3fr)] @max-[27rem]/pane:grid-cols-[1.25rem_minmax(0,2.5fr)_minmax(0,3.5fr)_minmax(0,3.4fr)_minmax(0,3.6fr)_minmax(0,5fr)]";
+	"grid-cols-[2rem_minmax(2.75rem,0.8fr)_minmax(4rem,1.1fr)_minmax(3.5rem,1fr)_minmax(3.75rem,0.9fr)_minmax(6rem,1.4fr)_minmax(5.5rem,1.3fr)] @max-[32rem]/pane:grid-cols-[1.5rem_minmax(2.25rem,0.8fr)_minmax(3.5rem,1.1fr)_minmax(3.25rem,1fr)_minmax(3.25rem,0.9fr)_minmax(4.75rem,1.4fr)_minmax(5.5rem,1.3fr)] @max-[27rem]/pane:grid-cols-[1.25rem_minmax(0,2.5fr)_minmax(0,3.5fr)_minmax(0,3.4fr)_minmax(0,3.6fr)_minmax(0,5fr)]";
 /** A narrow pane has no room for the partners beside the values; the line below the views tells that of the base that the person is on. */
 const NO_ROOM = "@max-[27rem]/pane:hidden";
 const WITHOUT =
 	"grid-cols-[2rem_minmax(2.75rem,0.8fr)_minmax(4rem,1.1fr)_minmax(3.5rem,1fr)_minmax(3.75rem,0.9fr)_minmax(6rem,1.4fr)] @max-[27rem]/pane:grid-cols-[1.25rem_minmax(0,2.5fr)_minmax(0,3.6fr)_minmax(0,3.4fr)_minmax(0,3.4fr)_minmax(0,5fr)]";
+
+/** What touches each base has a column where there is room for it. */
+const NEAR = "hidden @min-[40rem]/pane:block";
+const IF_WIDE = "@max-[40rem]/pane:hidden";
+const NEAR_WITH_VALUES =
+	"@min-[40rem]/pane:grid-cols-[2rem_minmax(2.75rem,0.8fr)_minmax(4rem,1.1fr)_minmax(3.5rem,1fr)_minmax(3.75rem,0.9fr)_minmax(6rem,1.4fr)_minmax(5.5rem,1.3fr)_minmax(7rem,1.6fr)]";
+const NEAR_WITHOUT =
+	"@min-[40rem]/pane:grid-cols-[2rem_minmax(2.75rem,0.8fr)_minmax(4rem,1.1fr)_minmax(3.5rem,1fr)_minmax(3.75rem,0.9fr)_minmax(6rem,1.4fr)_minmax(7rem,1.8fr)]";
 
 export function ResidueTable({
 	structured: { name, sequence },
@@ -56,12 +73,15 @@ export function ResidueTable({
 	chain,
 	meant,
 	onChain,
+	site,
+	onSite,
 	onAside,
 	onKeyDown,
 	onSay,
 	onTell,
 	track,
 	withCursor,
+	told,
 	description,
 }: {
 	structured: Structured;
@@ -75,6 +95,9 @@ export function ResidueTable({
 	/** The one that the selection is meant in: none where that is every copy. */
 	meant?: string;
 	onChain: (chain: string | undefined, how?: Going) => void;
+	/** What is selected and is not the record. */
+	site?: Site;
+	onSite: (site: Site, isBeside: boolean) => void;
 	/** The person is on a row that is no base of the record, or no longer. */
 	onAside: (what: string | undefined) => void;
 	/** The keys that every view of the record has. */
@@ -83,6 +106,8 @@ export function ResidueTable({
 	onTell: (what: string) => void;
 	track?: Track;
 	withCursor: boolean;
+	/** How far apart what is selected is, as the person has asked. */
+	told: string;
 	description: string;
 }) {
 	const { rows } = file;
@@ -107,13 +132,22 @@ export function ResidueTable({
 		return () => watches.disconnect();
 	}, []);
 
+	const rowOfSite = (of: Site) => {
+		const [first] = file.whereIs(of);
+		return first === undefined
+			? -1
+			: rows.findIndex(({ index }) => index === first);
+	};
 	/** The row that the person is on, for as long as the cursor of the record is where it was then. */
-	const [own, setOwn] = useState<{
-		row: number;
-		chain: string;
-		cursor: Range;
-		rows: readonly Row[];
-	}>();
+	const [own, setOwn] = useState<
+		| { row: number; chain: string; cursor: Range; rows: readonly Row[] }
+		| undefined
+	>(() => {
+		// Whoever has selected something else than bases opens the table to read about that.
+		const row = site && picked.ranges.length === 0 ? rowOfSite(site) : -1;
+		const { cursor } = picked;
+		return row < 0 ? undefined : { row, chain: rows[row].chain, cursor, rows };
+	});
 	const isOn = (row: number, cursor: Range, how?: Going) => {
 		setOwn({ row, chain: rows[row].chain, cursor, rows });
 		const isBase = rows[row].position !== undefined;
@@ -167,6 +201,11 @@ export function ResidueTable({
 		shown.current = { picked, row: cursor };
 	}, [picked, cursor]);
 	const bringsBack = useEffectEvent(() => {
+		const other = sought?.site ? rowOfSite(sought.site) : -1;
+		if (other >= 0) {
+			isOn(other, picked.cursor, "cursor");
+			return brings(other);
+		}
 		if (!sought?.ranges[0]) return;
 		const row = rowOf(sought.ranges[0][0], sought.chain);
 		if (row < 0) return;
@@ -184,8 +223,8 @@ export function ResidueTable({
 
 	const nameOf = ({ index }: Row) =>
 		index === undefined ? "" : file.placeOf(index);
-	const whyNot = ({ index }: Row) =>
-		index === undefined ? "" : file.why(index);
+	const whyNot = ({ index }: Row, because?: string) =>
+		index === undefined ? "" : file.why(index, because);
 	/** To this row: the cursor of the record goes with it, where the record has it. */
 	const goes = (to: number, isRun: boolean) => {
 		let at = Math.min(Math.max(to, 0), rows.length - 1);
@@ -199,7 +238,7 @@ export function ResidueTable({
 				`This is the ${to < cursor ? "first" : "last"} row${isRun && file.hasChains ? ` of ${chainText(of)}` : ""}`,
 			);
 		if (row.position === undefined) {
-			if (isRun) return onSay(whyNot(row));
+			if (isRun) return onSay(whyNot(row, RUN));
 			isOn(at, picked.cursor, "cursor");
 			return onTell(nameOf(row));
 		}
@@ -227,6 +266,13 @@ export function ResidueTable({
 		if (isPlain && (key === "t" || key === "T")) {
 			event.preventDefault();
 			const [first] = picked.ranges;
+			// Not the record, and the only thing that is selected: its first row.
+			const other = first || !site ? -1 : rowOfSite(site);
+			if (other >= 0) {
+				isOn(other, picked.cursor, "cursor");
+				brings(other);
+				return onTell(nameOf(rows[other]));
+			}
 			if (!first) {
 				brings(cursor);
 				return onTell("The row that you are on is in view");
@@ -265,7 +311,9 @@ export function ResidueTable({
 		].includes(key);
 		if (isPlain && isOnRow && row && row.position === undefined) {
 			event.preventDefault();
-			return onSay(whyNot(row));
+			return row.index !== undefined && (key === "Enter" || key === " ")
+				? onSite(file.siteOf(row.index), key === " ")
+				: onSay(whyNot(row));
 		}
 		if (file.hasChains && row?.position !== undefined)
 			onChain(row.chain, "cursor");
@@ -282,12 +330,13 @@ export function ResidueTable({
 	const takes = (event: MouseEvent, at: number) => {
 		const row = rows[at];
 		const { position } = row;
-		if (position === undefined) {
-			isOn(at, picked.cursor);
-			return onSay(whyNot(row));
-		}
 		const isBox = (event.target as Element).closest("[data-box]") !== null;
 		const isBeside = event.shiftKey || isBox || isMod(event);
+		if (position === undefined) {
+			isOn(at, picked.cursor);
+			if (row.index !== undefined) onSite(file.siteOf(row.index), isBeside);
+			return;
+		}
 		const here: Range = [position, position];
 		const now = event.shiftKey
 			? stretchedTo(picked, position)
@@ -301,6 +350,17 @@ export function ResidueTable({
 		onPick(now, "pointer");
 	};
 	const seen = rows.slice(view.from, view.from + view.count);
+	const others = new Set(site ? file.whereIs(site) : []);
+	const withNear = useMemo(() => file.hasTouches(), [file]);
+	const isAllBases = useMemo(
+		() => rows.every(({ position }) => position !== undefined),
+		[rows],
+	);
+	const columns = cn(
+		COLUMNS,
+		track ? WITH_VALUES : WITHOUT,
+		withNear && (track ? NEAR_WITH_VALUES : NEAR_WITHOUT),
+	);
 	return (
 		<>
 			<div
@@ -331,19 +391,20 @@ export function ResidueTable({
 					role="row"
 					aria-rowindex={1}
 					className={cn(
-						COLUMNS,
-						track ? WITH_VALUES : WITHOUT,
+						columns,
 						"sticky top-0 z-1 h-7 border-line border-b bg-ink px-3 text-quiet",
 					)}
 				>
 					<span role="columnheader">
 						<span className="sr-only">Selected</span>
 					</span>
-					{["Chain", "Number", "Base", "Position"].map((text) => (
-						<span key={text} role="columnheader" className="truncate">
-							{text}
-						</span>
-					))}
+					{["Chain", "Number", isAllBases ? "Base" : "Residue", "Position"].map(
+						(text) => (
+							<span key={text} role="columnheader" className="truncate">
+								{text}
+							</span>
+						),
+					)}
 					<span
 						role="columnheader"
 						className={cn("truncate", track && NO_ROOM)}
@@ -355,14 +416,20 @@ export function ResidueTable({
 							{track.name}
 						</span>
 					)}
+					{withNear && (
+						<span role="columnheader" className={cn("truncate", NEAR)}>
+							{`Within ${TOUCHING} Å`}
+						</span>
+					)}
 				</div>
 				<div
 					role="rowgroup"
 					className="relative"
 					style={{ height: rows.length * ROW }}
 				>
-					{seen.map(({ chain, residue, position, number }, i) => {
-						const isAlso = main !== undefined && chain !== main;
+					{seen.map(({ chain, residue, position, number, ...row }, i) => {
+						const isAlso =
+							position !== undefined && main !== undefined && chain !== main;
 						const index = view.from + i;
 						const partner =
 							position === undefined
@@ -372,20 +439,27 @@ export function ResidueTable({
 							track && position !== undefined
 								? valueAt(track, position)
 								: undefined;
+						// What is no base has neither a position nor a partner nor a value: what it touches stands there in a narrow pane.
+						const touches =
+							row.index === undefined ? "" : file.touchesOf(row.index);
+						const isWide = position === undefined && touches !== "";
+						const instead =
+							row.index === undefined ? undefined : file.insteadOf(row.index);
 						const isSelected =
-							position !== undefined && has(picked.ranges, position);
+							position === undefined
+								? row.index !== undefined && others.has(row.index)
+								: has(picked.ranges, position);
 						return (
 							<div
 								key={index}
 								id={`${id}${index}`}
 								role="row"
 								aria-rowindex={index + 2}
-								aria-selected={position === undefined ? undefined : isSelected}
+								aria-selected={isSelected}
 								data-position={position}
 								onClick={(event) => takes(event, index)}
 								className={cn(
-									COLUMNS,
-									track ? WITH_VALUES : WITHOUT,
+									columns,
 									"absolute inset-x-1 h-7 cursor-default rounded-md tabular-nums hover:bg-ink-3",
 									(position === undefined || !residue) && "text-quiet",
 									isSelected && !isAlso && "bg-select-wash",
@@ -398,23 +472,21 @@ export function ResidueTable({
 							>
 								<span
 									role="gridcell"
-									data-box={position}
+									data-box={index}
 									className="grid h-7 place-content-center"
 								>
-									{position !== undefined && (
-										<span
-											aria-hidden
-											className={cn(
-												"grid size-4 place-content-center rounded-sm border border-outline text-[11px] leading-none",
-												isSelected &&
-													(isAlso
-														? "border-quiet text-quiet"
-														: "border-chalk bg-chalk text-ink forced-colors:border-[CanvasText]"),
-											)}
-										>
-											{isSelected && "✓"}
-										</span>
-									)}
+									<span
+										aria-hidden
+										className={cn(
+											"grid size-4 place-content-center rounded-sm border border-outline text-[11px] leading-none",
+											isSelected &&
+												(isAlso
+													? "border-quiet text-quiet"
+													: "border-chalk bg-chalk text-ink forced-colors:border-[CanvasText]"),
+										)}
+									>
+										{isSelected && "✓"}
+									</span>
 								</span>
 								<span role="gridcell" className="truncate">
 									{chain || "none"}
@@ -444,8 +516,20 @@ export function ResidueTable({
 									{residue?.isModified && residue.letter !== residue.name && (
 										<span className="text-quiet"> ({residue.letter})</span>
 									)}
+									{instead && (
+										<span className="text-quiet"> not {instead}</span>
+									)}
 								</span>
-								<span role="gridcell">
+								{isWide && (
+									<span
+										role="gridcell"
+										className="@min-[40rem]/pane:hidden col-[5/-1] truncate"
+										title={touches}
+									>
+										{`within ${TOUCHING} Å: ${touches}`}
+									</span>
+								)}
+								<span role="gridcell" className={cn(isWide && IF_WIDE)}>
 									{position ?? (
 										<>
 											<span aria-hidden>none</span>
@@ -455,7 +539,11 @@ export function ResidueTable({
 								</span>
 								<span
 									role="gridcell"
-									className={cn("truncate", track && NO_ROOM)}
+									className={cn(
+										"truncate",
+										track && NO_ROOM,
+										isWide && IF_WIDE,
+									)}
 								>
 									{partner && (
 										<>
@@ -470,14 +558,24 @@ export function ResidueTable({
 									)}
 								</span>
 								{track && (
-									<span role="gridcell" className="truncate">
-										{position === undefined ? (
-											""
-										) : value === undefined ? (
+									<span
+										role="gridcell"
+										className={cn("truncate", isWide && IF_WIDE)}
+									>
+										{position === undefined ? null : value === undefined ? (
 											<span className="text-quiet">not measured</span>
 										) : (
 											valueText(value)
 										)}
+									</span>
+								)}
+								{withNear && (
+									<span
+										role="gridcell"
+										className={cn("truncate", NEAR)}
+										title={touches}
+									>
+										{touches}
 									</span>
 								)}
 							</div>
@@ -490,12 +588,35 @@ export function ResidueTable({
 				data-slot="table-note"
 				className="absolute inset-x-3 bottom-0 flex h-7 items-center text-quiet text-xs"
 			>
-				<span className={cn("truncate", track && NO_ROOM)}>
-					{`Partner: its position in ${name}, and the distance between the two base centres`}
-				</span>
-				{track && (
+				{file.isLess && (
+					<span className="shrink-0">What is hidden is left out.&nbsp;</span>
+				)}
+				{told ? (
+					<span className="truncate text-chalk" title={told}>
+						{told}
+					</span>
+				) : (
+					<>
+						<span className="hidden truncate @min-[40rem]/pane:block">
+							{`Partner: position in ${name}, and Å between the base centres`}
+							{withNear &&
+								` · Within ${TOUCHING} Å: between the nearest atoms, without water`}
+						</span>
+						<span
+							className={cn(
+								"truncate @min-[40rem]/pane:hidden",
+								track && NO_ROOM,
+							)}
+						>
+							{withNear
+								? "Partner: Å between base centres · what is near: line below"
+								: `Partner: position in ${name}, and Å between the base centres`}
+						</span>
+					</>
+				)}
+				{track && !told && (
 					<span className="@max-[27rem]/pane:block hidden truncate">
-						The line below tells the partner
+						{`The line below tells the partner${withNear ? " and what is near" : ""}`}
 					</span>
 				)}
 			</p>

@@ -14,7 +14,8 @@ const outline = (page: Page) => page.locator("[data-slot=drawing-outline]");
 const cursor = (page: Page) => page.locator("[data-slot=drawing-cursor]");
 const button = (page: Page, name: string) =>
 	page.getByRole("button", { name, exact: true });
-const restore = (page: Page) => page.getByRole("button", { name: /^Restore / });
+const restore = (page: Page) =>
+	page.getByRole("button", { name: /^Select .* again$/ });
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
 
 async function opens(page: Page, record = "RNA-001") {
@@ -255,30 +256,30 @@ test.describe("with the keyboard", () => {
 		await page.keyboard.press("Escape");
 		await expect(selection(page)).toHaveText("Cleared");
 		// First what went last, then the one before it, and the button says what that is.
-		await expect(restore(page)).toHaveText("Restore 18–20");
+		await expect(restore(page)).toHaveText("Select 18–20 again");
 		await restore(page).click();
 		await expect(selection(page)).toHaveText("3 nt of RNA-001 (18–20)");
-		await expect(restore(page)).toHaveText("Restore 15 nt");
+		await expect(restore(page)).toHaveText("Select 15 nt again");
 		await restore(page).hover();
 		await expect(page.getByRole("tooltip")).toHaveText(
-			"Restore selects 1–7, 16 and 66–72 again",
+			"Select again brings back 1–7, 16 and 66–72",
 		);
 		await restore(page).click();
 		await expect(selection(page)).toHaveText(built);
 		// And round again: what was put aside for it is behind the others.
-		await expect(restore(page)).toHaveText("Restore 18–20");
+		await expect(restore(page)).toHaveText("Select 18–20 again");
 		// One base more or less is no loss, and neither is another stem than the one before.
 		await page.keyboard.press("Space");
 		await expect(selection(page)).toHaveText(
 			"16 nt of RNA-001: 1–7, 16, 18 and 66–72",
 		);
-		await expect(restore(page)).toHaveText("Restore 18–20");
+		await expect(restore(page)).toHaveText("Select 18–20 again");
 		// All of it is one key, and what was there took more.
 		await page.keyboard.press(`${MOD}+a`);
-		await expect(restore(page)).toHaveText("Restore 16 nt");
+		await expect(restore(page)).toHaveText("Select 16 nt again");
 		await page.keyboard.press("s");
 		await expect(selection(page)).toContainText("Hairpin loop 1 of RNA-001");
-		await expect(restore(page)).toHaveText("Restore 16 nt");
+		await expect(restore(page)).toHaveText("Select 16 nt again");
 		// Pressed with a key, a second press of it does nothing in the drawing.
 		await button(page, "Clear").focus();
 		await page.keyboard.press("Space");
@@ -286,9 +287,9 @@ test.describe("with the keyboard", () => {
 		await page.keyboard.press("Space");
 		await expect(selection(page)).toHaveText("Cleared");
 		// What was cleared comes back first, and then what it took the place of.
-		await expect(restore(page)).toHaveText("Restore Hairpin loop 1");
+		await expect(restore(page)).toHaveText("Select Hairpin loop 1 again");
 		await restore(page).click();
-		await expect(restore(page)).toHaveText("Restore 16 nt");
+		await expect(restore(page)).toHaveText("Select 16 nt again");
 		await page.keyboard.press("Escape");
 		await page.keyboard.press("Home");
 		const adds = async (runs: number) => {
@@ -304,10 +305,10 @@ test.describe("with the keyboard", () => {
 		await page.keyboard.press("Enter");
 		await adds(1);
 		await expect(selection(page)).toHaveText("2 nt of RNA-001: 8 and 10");
-		await expect(restore(page)).toHaveText("Restore 3 nt");
+		await expect(restore(page)).toHaveText("Select 3 nt again");
 		await adds(1);
 		await expect(selection(page)).toHaveText("3 nt of RNA-001: 8, 10 and 12");
-		await expect(restore(page)).toHaveText("Restore 3 nt");
+		await expect(restore(page)).toHaveText("Select 3 nt again");
 	});
 
 	test("comes back to the cursor, also where the drawing was moved away from it", async ({
@@ -666,7 +667,7 @@ test.describe("with the keyboard", () => {
 		// Where Enter follows the arrow soon, what the arrow moved to is told with it and not before: "G10. " in front.
 		await expect(said).toHaveText(
 			// Both keys at once where the first is not told yet.
-			/^((G10\. )?1 nt of RNA-001 \(10\)|G10 · .* · selected)\. Restore selects 1–9 and 66–72 again$/,
+			/^((G10\. )?1 nt of RNA-001 \(10\)|G10 · .* · selected)\. Select again brings back 1–9 and 66–72$/,
 		);
 		// That is told once, and not with every step after it.
 		await page.keyboard.press("Shift+ArrowRight");
@@ -726,7 +727,9 @@ test("what is selected is copied as sequence, as FASTA and with its pairs", asyn
 	await expect.poll(clipboard).toBe("GUAGC");
 	await page.keyboard.press("Escape");
 	await page.keyboard.press(`${MOD}+c`);
-	await expect(readout(page)).toHaveText("Nothing is selected");
+	await expect(readout(page)).toHaveText(
+		"Nothing was copied: nothing is selected",
+	);
 	await expect.poll(clipboard).toBe("GUAGC");
 	// Pairs that cross have brackets of their own.
 	await opens(page, "pseudoknot");
@@ -960,19 +963,19 @@ test("what comes back is what is lost: not a run made shorter, not everything", 
 	await expect(selection(page)).toContainText("21 nt of RNA-001 (10–30)");
 	await expect(restore(page)).toHaveCount(0);
 	await base(page, 50).click();
-	await expect(restore(page)).toHaveText("Restore 10–30");
+	await expect(restore(page)).toHaveText("Select 10–30 again");
 	// Everything is taken again with one key.
 	await drawing(page).focus();
 	await page.keyboard.press(`${MOD}+a`);
 	await base(page, 50).click();
-	await expect(restore(page)).toHaveText("Restore 10–30");
+	await expect(restore(page)).toHaveText("Select 10–30 again");
 	await restore(page).click();
 	await expect(restore(page)).toHaveCount(0);
 	// All of it takes the place of what was there, and clearing it does not lose that.
 	await page.keyboard.press(`${MOD}+a`);
-	await expect(restore(page)).toHaveText("Restore 10–30");
+	await expect(restore(page)).toHaveText("Select 10–30 again");
 	await page.keyboard.press("Escape");
-	await expect(restore(page)).toHaveText("Restore 10–30");
+	await expect(restore(page)).toHaveText("Select 10–30 again");
 });
 
 test("a click that went astray does not lose the stem or loop that was selected", async ({
@@ -982,13 +985,13 @@ test("a click that went astray does not lose the stem or loop that was selected"
 	const loop = drawing(page).getByText("Hairpin loop 1", { exact: true });
 	await loop.click();
 	await base(page, 50).click();
-	await expect(restore(page)).toHaveText("Restore Hairpin loop 1");
+	await expect(restore(page)).toHaveText("Select Hairpin loop 1 again");
 	// Nor does another one, nor clearing that base.
 	await base(page, 52).click();
-	await expect(restore(page)).toHaveText("Restore Hairpin loop 1");
+	await expect(restore(page)).toHaveText("Select Hairpin loop 1 again");
 	await drawing(page).focus();
 	await page.keyboard.press("Escape");
-	await expect(restore(page)).toHaveText("Restore Hairpin loop 1");
+	await expect(restore(page)).toHaveText("Select Hairpin loop 1 again");
 	await restore(page).click();
 	await expect(selection(page)).toContainText("Hairpin loop 1 of RNA-001:");
 	await expect(restore(page)).toHaveCount(0);

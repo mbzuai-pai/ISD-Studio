@@ -6,6 +6,7 @@ import {
 	type Camera,
 	firstTurn,
 	fitted,
+	frontOf,
 	heldTo,
 	inSight,
 	onPane,
@@ -18,7 +19,7 @@ import {
 	zoomed,
 } from "../src/viewers/model/camera";
 import { complexOf, made } from "../src/viewers/model/dev/made";
-import { placedLabels } from "../src/viewers/model/labels";
+import { boxOnLine, placedLabels } from "../src/viewers/model/labels";
 import {
 	dot,
 	length,
@@ -34,6 +35,7 @@ import {
 	ribbon,
 	type Shape,
 	sticks,
+	TINTED,
 	traceOf,
 } from "../src/viewers/model/shape";
 import { RECORDS } from "../src/viewers/structure/dev/records";
@@ -527,9 +529,26 @@ test.describe("what it is built of", () => {
 		});
 		const triangles = (model: Model) => sticks(model).corners.length / 3;
 		const alone = triangles(two(1.1, "H"));
+		// As a crystal in heavy water has it.
+		expect(triangles(two(1.1, "D"))).toBe(alone);
 		expect(triangles(two(3))).toBe(2 * alone);
 		expect(triangles(two(1.5))).toBeGreaterThan(2 * alone);
 		expect(isAt(sticks(two(1.1, "H")), 0.6, 2)).toBe(false);
+		// Each half of a bond has the colour of its atom.
+		const { places, tints } = sticks(two(1.4, "O"));
+		const between = (from: number, to: number) =>
+			new Set(
+				[...tints].filter((_, i) => {
+					const [x, y, z] = places.slice(3 * i, 3 * i + 3);
+					// Of the stick alone: the balls are thicker.
+					return x > from && x < to && Math.hypot(y, z) < 0.3;
+				}),
+			);
+		const tintOf = (name: string) =>
+			TINTED.findIndex((all) => (all as readonly string[]).includes(name)) + 1;
+		expect(between(0.6, 0.8)).toEqual(new Set([0, tintOf("O")]));
+		expect(between(1.35, 1.45)).toContain(tintOf("O"));
+		expect(between(-0.05, 0.05)).toContain(0);
 	});
 
 	test("the middle of a nucleotide is that of its base", () => {
@@ -663,4 +682,69 @@ test("labels stand beside what they name, in the pane, and not on each other", (
 	// What is out of sight has no label at the edge.
 	const [out] = placedLabels([{ ...wanted[0], at: { x: -90, y: 50 } }], pane);
 	expect(out).toBeUndefined();
+});
+
+test("the length of a line stands on it, beside a short one, and never on another", () => {
+	const middleOfBox = (box?: ReturnType<typeof boxOnLine>) =>
+		box && [box.x + box.width / 2, box.y + box.height / 2];
+	const a = { x: 100, y: 100 };
+	const long = [a, { x: 300, y: 100 }, "3.4 Å"] as const;
+	const first = boxOnLine(...long, []);
+	expect(middleOfBox(first)).toEqual([200, 100]);
+	// Where another length stands it moves along the line.
+	const second = boxOnLine(...long, first ? [first] : []);
+	expect(second).toMatchObject({ y: first?.y });
+	expect(Math.abs((second?.x ?? 0) - (first?.x ?? 0))).toBeGreaterThanOrEqual(
+		first?.width ?? 0,
+	);
+	// So short that the length would hide it: it stands beside it, on the side that is free.
+	const short = [a, { x: 130, y: 100 }, "3.4 Å"] as const;
+	const [below, above] = [[], [{ x: 90, y: 101, width: 60, height: 20 }]].map(
+		(taken) => boxOnLine(...short, taken),
+	);
+	expect(below?.y).toBeGreaterThan(100);
+	expect((above?.y ?? 100) + (above?.height ?? 0)).toBeLessThan(100);
+	expect(middleOfBox(below)?.[0]).toBe(115);
+	// Down the pane there is room for it on a line where across it would not be.
+	expect(middleOfBox(boxOnLine(a, { x: 100, y: 160 }, "3.4 Å", []))).toEqual([
+		100, 130,
+	]);
+	// Seen from its end a line has no length, and with no room there is none.
+	expect(boxOnLine(a, a, "3.4 Å", [])).toBeDefined();
+	const all = [{ x: 0, y: 0, width: 400, height: 400 }];
+	expect(boxOnLine(...long, all)).toBeUndefined();
+	expect(boxOnLine(...short, all)).toBeUndefined();
+});
+
+test("what the person looks at is not behind, however the model was moved", () => {
+	const from = (x: number): Camera => ({
+		turn: [
+			[1, 0, 0],
+			[0, 1, 0],
+			[0, 0, 1],
+		],
+		at: [x, 0, 0],
+		scale: 10,
+	});
+	// Two parts, 200 Å from each other, of which the second one is 30 Å further back.
+	const [near, far] = [0, -30].map((z, i) =>
+		Array.from(
+			{ length: 20 },
+			(_, one): Vec => [i * 200 + one - 10, 0, z + (one % 3)],
+		),
+	);
+	const frontAt = (x: number, about: readonly Vec[] = []) =>
+		frontOf(from(x), size, 120, [...near, ...far], about);
+	expect(frontAt(0)).toBe(0);
+	// Moved to the second part: that is what is looked at now, and not something behind it.
+	const front = frontAt(200);
+	expect(front).toBeGreaterThan(-31);
+	expect(front).toBeLessThan(-27);
+	// What is selected does not stand back either, as long as it can be seen.
+	const behind: Vec = [2, 0, -50];
+	expect(frontAt(0, [behind])).toBeCloseTo(-50, 5);
+	expect(frontAt(200, [behind])).toBe(front);
+	// The nearest of several is what counts, and with nothing in the pane there is no front.
+	expect(frontAt(0, [behind, [3, 0, -20]])).toBeCloseTo(-20, 5);
+	expect(frontAt(900)).toBe(0);
 });
