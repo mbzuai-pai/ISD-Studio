@@ -622,9 +622,12 @@ export const foldersOpened = (
 		),
 	),
 ];
-/** The same as Permissions lists it. */
+/** Those that are open now, as Permissions lists them: they end with the session's runtime. */
 export const openedIn = (turns: readonly Turn[], by: Pick<Asker, "folder">) =>
-	foldersOpened(turns, by).map((folder) => `${WRITE}${folder}`);
+	foldersOpened(
+		turns.filter(({ past }) => !past),
+		by,
+	).map((folder) => `${WRITE}${folder}`);
 
 /** The addresses that the person let it reach, now or with an approval for the session. */
 export const reachedIn = (turn: Turn) => [

@@ -148,7 +148,8 @@ export function AnswerRecord({
 						className="group flex min-h-(--target-min) w-full flex-wrap items-baseline gap-x-2 rounded-md px-2 py-0.5 text-left hover:bg-fill hover:text-chalk"
 					>
 						<span>{said}</span>
-						<span className="flex min-w-[min(100%,144px)] flex-1 items-center gap-1.5">
+						{/* As high with the words after the command as without: what is said later of an approval moves nothing under it. */}
+						<span className="flex min-h-[1lh] min-w-[min(100%,144px)] flex-1 items-center gap-1.5">
 							<span
 								className={cn(
 									"min-w-0",

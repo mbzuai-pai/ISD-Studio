@@ -1,8 +1,8 @@
 // A project's sessions as its list has them: what each is called, and what there is to know of it from outside. The most recent first.
 import type { ListedSession } from "@/agent-bridge/types";
-import type { Naming } from "../NameField";
+import type { Naming, NotKept } from "../NameField";
 import type { AgentSession } from "./session";
-import type { Opened, Sessions, Unseen } from "./sessions";
+import { isHeld, type Opened, type Sessions, type Unseen } from "./sessions";
 
 export type SessionRow = {
 	key: string;
@@ -25,6 +25,12 @@ export type SessionRow = {
 	told?: string;
 	/** What it was called before the person gave it a name. It is found by that too. */
 	before?: string;
+	/** Its runtime holds it and nobody closes it yet, so it can be closed. */
+	isOpen: boolean;
+	/** Nothing holds it. */
+	isClosed: boolean;
+	/** A turn runs or waits, and is stopped where the session is closed. */
+	isBusy: boolean;
 	/** The project has it, so the person can give it another name. */
 	naming?: Pick<Naming, "was" | "otherwise" | "isOtherwise">;
 	/** Why they cannot, where that is so. */
@@ -70,6 +76,7 @@ function stateOf(
 	unseen: Unseen | undefined,
 	/** The list is as the service has it now. */
 	isRead: boolean,
+	closes: { isClosing: boolean; not?: NotKept },
 ): Pick<SessionRow, "state" | "value" | "stays" | "told" | "description"> {
 	const waits = drawn
 		? drawn.requests.length > 0
@@ -79,6 +86,15 @@ function stateOf(
 		? drawn.busy
 		: row?.state === "running" || row?.state === "starting";
 	if (works) return { state: "working", told: "Working" };
+	if (closes.isClosing)
+		return { value: "closing…", stays: true, told: "Closing…" };
+	if (row && closes.not)
+		return {
+			value: "not closed",
+			stays: true,
+			told: "Not closed",
+			description: closes.not.why,
+		};
 	if (unseen)
 		return {
 			state: unseen,
@@ -129,7 +145,10 @@ function stateOf(
 }
 
 export function sessionRows(
-	sessions: Pick<Sessions, "get" | "drawn" | "nameOf" | "isDraft" | "unseenIn">,
+	sessions: Pick<
+		Sessions,
+		"get" | "drawn" | "nameOf" | "isDraft" | "unseenIn" | "closedAs"
+	>,
 ): SessionRow[] {
 	const { listed = [], failure, opened, shown } = sessions.get();
 	const isRead = sessions.get().listed !== undefined && !failure;
@@ -142,7 +161,16 @@ export function sessionRows(
 		const agent = sessions.nameOf(key);
 		const about = aboutOf(row, seen);
 		const id = row?.session_id ?? one?.live.id;
-		const state = stateOf(row, seen, sessions.unseenIn(key), isRead);
+		const closing = id && sessions.get().closing[id];
+		const state = stateOf(row, seen, sessions.unseenIn(key), isRead, {
+			isClosing: closing === "for long",
+			not: sessions.closedAs(id)?.not,
+		});
+		/** The project does not have it any more, whatever else there is to say of it. */
+		const isGone =
+			!row && isRead && !!seen && seen.turns.length > 0 && !!seen.untold;
+		const isHeldNow =
+			seen || !row ? !!one?.live.id && !one.live.isClosed() : isHeld(row);
 		return {
 			key,
 			id,
@@ -150,6 +178,13 @@ export function sessionRows(
 			agent,
 			about,
 			before: oneLine(row?.title_without_name),
+			isOpen: !isGone && !closing && isHeldNow,
+			isClosed: !!row && !isHeldNow,
+			isBusy: seen
+				? seen.busy
+				: ["running", "starting", "awaiting-approval"].includes(
+						row?.state ?? "",
+					),
 			naming: row && {
 				was: about ?? "",
 				otherwise:
@@ -161,7 +196,7 @@ export function sessionRows(
 				? undefined
 				: !id
 					? "not begun"
-					: state.value === "removed"
+					: isGone
 						? "removed"
 						: failure
 							? "unreadable"

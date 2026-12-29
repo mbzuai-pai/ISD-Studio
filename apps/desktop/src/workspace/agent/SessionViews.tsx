@@ -1,6 +1,6 @@
 // Where the person goes from one session to another: the sidebar's Sessions section, and the menu on the session's name in the
 // panel's header (docs/design/workspace-interaction.md, section 8). Both are one list.
-import { ChevronDown, Pencil, Sparkles } from "lucide-react";
+import { ChevronDown, Pencil, Power, Sparkles } from "lucide-react";
 import {
 	useEffect,
 	useEffectEvent,
@@ -90,7 +90,46 @@ const namingOf = (
 					sessions.unnamed({ id, about: about ?? agent, name, ...not }),
 			}
 		: undefined;
-const RENAME = "Rename this session";
+
+/** What closing does is in its name: what runs or waits ends with it. */
+const closingOf = ({ isBusy }: SessionRow) =>
+	isBusy ? "Stop and close" : "Close";
+/** The notice about each session that did not close. */
+const failedToClose = new Map<string, string | number>();
+/** Closes it, and says what came of it where the line in the conversation is not on the screen. */
+async function closes(sessions: Sessions, row: SessionRow) {
+	const { id, about, agent } = row;
+	if (!id) return;
+	const what = `“${shortened(about ?? agent)}”`;
+	const not = await sessions.close(id);
+	// Each is one of its own: pressing "Try again" takes the one before away, and would take the next one along.
+	const before = failedToClose.get(id);
+	if (before !== undefined) toast.dismiss(before);
+	failedToClose.delete(id);
+	const closed = sessions.closedAs(id);
+	const line =
+		row.key === sessions.get().shown &&
+		document.querySelector("[data-slot=session-closed]:not(:empty)");
+	// It goes on already, or says it itself.
+	if (!closed || (line && (await isInSight(line)))) return;
+	if (not) {
+		const { why, isUnsure } = not;
+		const notice = toast(
+			`${what} ${isUnsure ? "may not have been" : "was not"} closed. ${why}`,
+			{
+				duration: 10_000,
+				action: {
+					label: "Try again",
+					onClick: () => void closes(sessions, row),
+				},
+			},
+		);
+		failedToClose.set(id, notice);
+	} else
+		toast(
+			`${what} is closed.${closed.hadAllowed ? " What you allowed has ended." : ""}`,
+		);
+}
 /** Why a session cannot be renamed: in the menu, and where its key was pressed. */
 const UNNAMABLE = {
 	"not begun": [
@@ -118,7 +157,8 @@ const shortened = (text: string) =>
 /** The sessions for the palette: found by what they are about, and by the agent's number. The one in the panel can be renamed there. */
 export function useSessionEntries(sessions: Sessions): PaletteEntry[] {
 	const rows = useSessionRows(sessions);
-	const inPanel = rows.find(({ shown, naming }) => shown && naming);
+	const shown = rows.find((row) => row.shown);
+	const inPanel = shown?.naming && shown;
 	return useMemo(
 		() => [
 			...rows.map((row) => ({
@@ -146,8 +186,19 @@ export function useSessionEntries(sessions: Sessions): PaletteEntry[] {
 						},
 					]
 				: []),
+			...(shown?.isOpen
+				? [
+						{
+							id: "close",
+							group: COMMANDS,
+							label: `${closingOf(shown)} “${shortened(shown.about ?? shown.agent)}”`,
+							icon: Power,
+							onSelect: () => void closes(sessions, shown),
+						},
+					]
+				: []),
 		],
-		[sessions, rows, inPanel],
+		[sessions, rows, shown, inPanel],
 	);
 }
 
@@ -324,11 +375,26 @@ export function SessionsList({ sessions }: { sessions: Sessions }) {
 					state: row.state,
 					value: row.value,
 					stays: row.stays,
-					description: [row.about && row.agent, row.description]
+					isDim: row.isClosed,
+					description: [
+						row.about && row.agent,
+						row.isClosed && "Closed",
+						row.description,
+					]
 						.filter(Boolean)
 						.join(". "),
 					current: row.shown ? "in the panel" : undefined,
 					naming: namingOf(sessions, row),
+					menu: row.isOpen
+						? [
+								{
+									id: "close",
+									label: `${closingOf(row)} session`,
+									icon: Power,
+									onSelect: () => void closes(sessions, row),
+								},
+							]
+						: undefined,
 					onSelect: () => go(row),
 				}))}
 			/>
@@ -367,9 +433,17 @@ export function SessionsPanel({ sessions }: { sessions: Sessions }) {
 		sessions.subscribe,
 		sessions.waitsElsewhere,
 	);
-	const about = useSessionRows(sessions).find(
-		({ key }) => key === waits,
-	)?.about;
+	const rows = useSessionRows(sessions);
+	const about = rows.find(({ key }) => key === waits)?.about;
+	const row = rows.find(({ key }) => key === shown);
+	const id = row?.id;
+	const closed = useSyncExternalStore(sessions.subscribe, () =>
+		sessions.closedAs(id),
+	);
+	const closing = useSyncExternalStore(
+		sessions.subscribe,
+		() => sessions.get().closing[id ?? ""],
+	);
 	/** The notices about names that were not kept, by session. Each is one of its own: the end of the one before would take it along. */
 	const notices = useRef(new Map<string, string | number>());
 	const closesNotice = (id: string) => {
@@ -446,7 +520,15 @@ export function SessionsPanel({ sessions }: { sessions: Sessions }) {
 			</div>
 			<div className="min-h-0 flex-1">
 				{/* Another session is another panel: where it was scrolled to and what was unfolded are not this one's. */}
-				{session && <AgentPanel key={shown} session={session} />}
+				{session && (
+					<AgentPanel
+						key={shown}
+						session={session}
+						closing={closing === "for long"}
+						closed={closed}
+						onClose={row && (() => void closes(sessions, row))}
+					/>
+				)}
 			</div>
 		</div>
 	);
@@ -502,13 +584,22 @@ export function SessionsMenu({ sessions }: { sessions: Sessions }) {
 		},
 		{
 			id: "rename",
-			label: RENAME,
+			label: "Rename",
 			shortcut: NAME_KEY,
 			unavailable: naming ? undefined : whyNot[0],
 			onSelect: () => {
 				leadsTo.current = "name";
 			},
 		},
+		...(shown?.isOpen
+			? [
+					{
+						id: "close",
+						label: `${closingOf(shown)} session`,
+						onSelect: () => void closes(sessions, shown),
+					},
+				]
+			: []),
 		...(rows.length > 0 ? ([{ type: "separator", id: "rows" }] as const) : []),
 		...rows.map(
 			(row): MenuEntry => ({

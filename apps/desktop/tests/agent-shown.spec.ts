@@ -1141,6 +1141,14 @@ test("a question that a message answers is told as answered, by the message on i
 	expect(answeredIn([{ message_id: idOfAnswer("a:b") }])).toEqual(["a:b"]);
 });
 
+test("a turn before the session was closed is known as one: what was opened in it is not open any more", () => {
+	const past = (...told: Told[]) => turns(events(...begin, ...told))[0].past;
+	expect(past(ends("completed"))).toBeUndefined();
+	expect(past(ends("completed"), ["session.state", { state: "closed" }])).toBe(
+		true,
+	);
+});
+
 test("a message that went into the turn while it ran stands where it came", () => {
 	const turn = shown(
 		...begin,

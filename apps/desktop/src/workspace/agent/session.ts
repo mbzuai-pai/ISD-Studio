@@ -133,6 +133,8 @@ export type Turn = {
 	words: Words;
 	parts: Part[];
 	state: "running" | "waiting" | "done" | "stopped" | "failed" | "interrupted";
+	/** The session was closed or broke off since: what was opened in it until then is not open any more. */
+	past?: boolean;
 	/** There is no turn yet: the session has first to begin, or to be opened again. "Starting Codex…" */
 	starts?: string;
 	/** What it does now, while it runs; and the command, if it is one that runs. */
@@ -227,6 +229,8 @@ export interface AgentSession {
 	/** How many seconds after Stop Studio shuts the runtime down, where it goes on. */
 	shutsDownAfter: number;
 	stop: () => void;
+	/** The person closes the session: a message that is on its way does not open it again. */
+	letsGo?: () => void;
 	retry: (words: Words) => void;
 
 	requests: readonly Request[];
