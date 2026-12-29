@@ -947,7 +947,9 @@ export function StructureDrawing({
 			return;
 		}
 		// Held down it would add a base and take it out again, and so on.
-		if (event.repeat && key === " ") return event.preventDefault();
+		// A key that is held down led here, or has selected what it can.
+		if (event.repeat && (key === " " || key === "Enter"))
+			return event.preventDefault();
 		if (altKey) {
 			const by = PAN[key as keyof typeof PAN];
 			if (!by || ctrlKey || metaKey) return;

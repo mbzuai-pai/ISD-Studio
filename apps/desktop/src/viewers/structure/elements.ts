@@ -35,7 +35,9 @@ export type LoopElement = {
 		| "fivePrimeEnd"
 		| "threePrimeEnd"
 		| "linker"
-		| "unpaired";
+		| "unpaired"
+		/** Nobody has said what the base belongs to. */
+		| "unknown";
 	name: string;
 	/** Its unpaired bases only; a loop may have none. */
 	ranges: readonly Range[];
@@ -60,6 +62,8 @@ export type Place = {
 
 export type StructureElements = {
 	length: number;
+	/** Whether anybody has given the structure: without one a base is neither paired nor unpaired, and has no stem or loop. */
+	isKnown: boolean;
 	/** In the order in which they begin along the sequence. */
 	list: readonly StructureElement[];
 	/** By 5′ base, as are the crossing ones. */
@@ -104,6 +108,30 @@ export function pairsOf(dotBracket: string): [number, number][] {
 			);
 	});
 	return pairs.sort((a, b) => a[0] - b[0]);
+}
+
+/** Of a record that has a sequence, and no secondary structure. */
+export function unknownOf(sequence: string): StructureElements {
+	const element: LoopElement = {
+		kind: "unknown",
+		name: "",
+		ranges: [],
+		closing: [],
+	};
+	const place: Place = {
+		element,
+		partner: null,
+		isCrossing: false,
+		pseudoknot: null,
+	};
+	return {
+		length: sequence.length,
+		isKnown: false,
+		list: [],
+		nested: [],
+		crossing: [],
+		at: () => place,
+	};
 }
 
 /** The partner of each position, 0 where there is none; index 0 is not used. */
@@ -391,6 +419,7 @@ export function elementsOf(structure: SecondaryStructure): StructureElements {
 
 	return {
 		length,
+		isKnown: true,
 		list,
 		nested: stems.flatMap(pairsIn).sort((a, b) => a[0] - b[0]),
 		crossing: knots.flatMap(pairsIn).sort((a, b) => a[0] - b[0]),

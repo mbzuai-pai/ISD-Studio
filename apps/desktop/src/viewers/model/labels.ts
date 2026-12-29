@@ -2,7 +2,7 @@
 // short line to it, or on it where that is large enough; a base in a helix has its neighbours all round, and a word that only stood
 // near it would name one of them.
 import type { Range } from "../structure/elements";
-import { begun, rangeText } from "../structure/say";
+import { begun } from "../structure/say";
 import { positionsIn } from "../structure/selection";
 import type { Size } from "./camera";
 import { type Copy, chainText, type ModelFile, signOf } from "./file";
@@ -66,6 +66,7 @@ export function labelsOf(
 		hasChains,
 		spanOf,
 		insteadOf,
+		isUnlinked,
 	}: ModelFile,
 	sequence: string,
 	ranges: readonly Range[],
@@ -161,11 +162,11 @@ export function labelsOf(
 						.filter((position) => !namedIn(copy.id).includes(position))
 						.flatMap(baseIn(copy, i)),
 				);
-	const ofGaps = gaps.map(({ from, to, range, text }): Label => {
+	const ofGaps = gaps.map(({ from, to, range, called, text }): Label => {
 		const [a, b] = acrossOf(residues, from, to);
 		return {
 			key: `gap ${from}`,
-			text: `${rangeText(range)} missing`,
+			text: called,
 			spots: [{ at: mean([a, b]), thick: 0, along: [a, b] }],
 			names: { ranges: [range] },
 			tells: text,
@@ -176,20 +177,26 @@ export function labelsOf(
 	const namesOf = (copy: Copy) => {
 		const [from, to] = spanOf(copy);
 		const [has, all] = [copy.at.size, to - from + 1];
+		// Some that are not matched may well be there.
+		const isOpen = positionsIn([[from, to]]).some((one) =>
+			isUnlinked(copy, one),
+		);
 		return {
 			names: { ranges: [[from, to]], chain: copy.id, isChain: true },
-			tells: `${begun(chainText(copy.id))} · ${has < all ? `${has} of ` : ""}${to - from + 1} nt of ${record}`,
+			tells: `${begun(chainText(copy.id))} · ${has < all ? `${has} of ` : ""}${all} nt of ${record}${isOpen ? " matched" : ""}`,
 		} satisfies Pick<Label, "names" | "tells">;
 	};
 	const ofEnds = copies.flatMap((copy, i): Label[] => {
 		const { id, at } = copy;
 		const [first, last] = spanOf(copy).map((one) => at.get(one) as number);
 		const [begin, end] = endsOf(residues, first, last);
-		return spanOf(copy).map((position, which): Label => {
+		const both = spanOf(copy).map((position, which): Label => {
 			const isNamed = namedIn(id).includes(position);
+			// Where the strand goes on in bases that nobody could link, this is no end of it.
+			const isEnd = !isUnlinked(copy, position + (which === 0 ? -1 : 1));
 			const text = [
 				which === 0 && hasChains && id && `Chain ${id}`,
-				which === 0 ? "5′" : "3′",
+				isEnd && (which === 0 ? "5′" : "3′"),
 				isNamed && textIn(copy, position),
 			]
 				.filter(Boolean)
@@ -211,6 +218,7 @@ export function labelsOf(
 						}),
 			};
 		});
+		return both.filter(({ text }) => text !== "");
 	});
 	/** Close up it must be known which chain this is: its name stands somewhere along it while the word at its end cannot be seen. */
 	const nameOf = (

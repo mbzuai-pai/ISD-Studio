@@ -22,7 +22,12 @@ export type Residue = {
 	atoms: readonly Atom[];
 };
 export type Chain = { id: string; residues: readonly Residue[] };
-export type Model = { name: string; chains: readonly Chain[] };
+export type Model = {
+	name: string;
+	/** The file that it was read from: "hairpin.pdb". */
+	file?: string;
+	chains: readonly Chain[];
+};
 
 export type Vec = readonly [number, number, number];
 export const add = (a: Vec, b: Vec): Vec => [
@@ -74,4 +79,10 @@ export type Linked = {
 	model: Model;
 	/** By residue: the position in the record, and none for one that the record does not have. */
 	positions: readonly (number | undefined)[];
+	/** Of its strands, the residues that Studio could not link to the record. Where nobody has told, these are the nucleotides without a position. */
+	unlinked?: ReadonlySet<number>;
+	/** The nucleotides of which the file does not have every atom. */
+	lacking?: ReadonlySet<number>;
+	/** The chains of nucleotides that nobody has compared with the record. */
+	uncompared?: readonly string[];
 };

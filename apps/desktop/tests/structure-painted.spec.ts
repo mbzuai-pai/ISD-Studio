@@ -310,7 +310,7 @@ test("letters that a file can hold and values that are none are shown as they ar
 	);
 });
 
-test("another record, or another state of the same one, starts afresh, and one without a sequence says so", async ({
+test("another record starts afresh, another state of the same one keeps the bases, and one without a sequence says so", async ({
 	page,
 }) => {
 	const errors: Error[] = [];
@@ -333,10 +333,36 @@ test("another record, or another state of the same one, starts afresh, and one w
 	await base(page, 3).dblclick();
 	await expect(selection(page)).toContainText("Stem 1 of RNA-001");
 	const before = (await paintedOf(page))[2].at;
+	// Where another part of it was looked at closely, the other drawing is seen as a whole.
+	for (let i = 0; i < 3; i++)
+		await page.getByRole("button", { name: "Zoom in" }).click();
+	await page.waitForTimeout(400);
+	await drawing(page).getByText("Stem 1", { exact: true }).hover();
+	await expect(readout(page)).toHaveText("Stem 1 · 1–7 and 66–72 · 7 pairs");
 	await becomes(page, "RNA-001-open");
-	await expect(readout(page)).toHaveText("14 base pairs in 2 stems");
-	await expect(selection(page)).toContainText("Click a base");
+	// The pointer is on it still, which is told of nothing that is not there.
+	await expect(readout(page)).not.toContainText("Stem 1");
+	const box = await drawing(page).boundingBox();
+	if (!box) throw new Error("no drawing");
+	const outside = (await paintedOf(page)).filter(
+		({ at: { x, y } }) =>
+			x < box.x || y < box.y || x > box.x + box.width || y > box.y + box.height,
+	);
+	expect(outside).toEqual([]);
+	// The same bases are selected, by what they are now: this stem is open here.
+	await expect(selection(page)).toHaveText("14 nt of RNA-001: 1–7 and 66–72");
+	await expect(page.locator("[data-slot=drawing-selection]")).toHaveCount(1);
+	await expect(readout(page)).toHaveText(/^G3 · unpaired · /);
 	expect((await paintedOf(page))[2].at).not.toEqual(before);
+	await drawing(page).focus();
+	await page.keyboard.press("Escape");
+	await expect(readout(page)).toContainText("G3 · unpaired");
+	await becomes(page, "RNA-001");
+	await drawing(page).focus();
+	await page.keyboard.press(
+		process.platform === "darwin" ? "Meta+z" : "Control+z",
+	);
+	await expect(selection(page)).toContainText("Stem 1 of RNA-001");
 	await becomes(page, "one");
 	await expect(readout(page)).toHaveText("No base pairs");
 	await expect(base(page, 1)).toBeVisible();

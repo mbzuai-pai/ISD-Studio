@@ -34,6 +34,7 @@ import {
 	middleOf,
 	ribbon,
 	type Shape,
+	stacksOf,
 	sticks,
 	TINTED,
 	traceOf,
@@ -97,6 +98,49 @@ test.describe("where it is looked at from", () => {
 		};
 		expect(wide(fit.turn, 0)).toBeGreaterThan(wide(fit.turn, 1));
 		expect(wide(fit.turn, 1)).toBeGreaterThan(wide(fit.turn, 2));
+	});
+
+	test("a short helix is seen from the side, and not along its axis", () => {
+		const helix = (length: number) => {
+			const half = Math.floor(length / 2);
+			const strand = "GCAUG".repeat(10).slice(0, half);
+			const other = [...strand]
+				.reverse()
+				.map((base) => ({ G: "C", C: "G", A: "U", U: "A" })[base])
+				.join("");
+			return made("H", {
+				sequence: `${strand}GAAA${other}`,
+				pairs: [...strand].map((_, i): [number, number] => [
+					i + 1,
+					2 * half + 4 - i,
+				]),
+			});
+		};
+		for (const long of [6, 10, 16, 40]) {
+			const one = helix(long);
+			const residues = residuesOf(one);
+			const stacks = stacksOf(residues);
+			expect(stacks).toHaveLength(residues.length);
+			const turn = firstTurn(pointsOf(one), stacks);
+			isTurn(turn);
+			// How far the bases of the stem are stacked along the line of sight.
+			const stem = stacks.slice(0, long / 2);
+			const along = stem.reduce((sum, v) => sum + dot(v, turn[2]) ** 2, 0);
+			expect(along / stem.length).toBeLessThan(0.25);
+			// And the same side is up, however it lies in the file: turned over it would be another picture of the same model.
+			for (const [a, b, c] of [
+				[1, 1, 1],
+				[-1, -1, 1],
+				[-1, 1, -1],
+				[1, -1, -1],
+			]) {
+				const lies = ([x, y, z]: Vec): Vec => [a * x, b * y, c * z];
+				const [, up] = firstTurn(pointsOf(one).map(lies), stacks.map(lies));
+				expect(dot(up, [0.6, 0.5, 0.62])).toBeGreaterThanOrEqual(0);
+			}
+		}
+		// Without bases it goes by the places alone.
+		expect(firstTurn(points, [])).toEqual(firstTurn(points));
 	});
 
 	test("a drag to the right brings the left side to the front, and one down the top", () => {

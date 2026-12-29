@@ -22,7 +22,11 @@ export type RecordFacts = {
 	partnerOf: (position: number) => number | undefined;
 	/** The bases of the stem or loop that this one is in. */
 	partOf: (position: number) => readonly Range[] | undefined;
+	/** Nobody has given the record a secondary structure: there are no partners, stems and loops to go to. */
+	whyUnknown?: string;
 };
+/** They go by the pairs. */
+const BY_PAIRS = ["ArrowUp", "ArrowDown", "s", "S", "n", "N", "p", "P"];
 
 /** What a key does: what is picked then, or why nothing is, in words. None where the key means nothing here. */
 export type Pressed = { now: Picked } | { why: string } | undefined;
@@ -30,11 +34,13 @@ export type Pressed = { now: Picked } | { why: string } | undefined;
 export function pressed(
 	now: Picked,
 	{ key, shiftKey }: { key: string; shiftKey: boolean },
-	{ sequence, partnerOf, partOf }: RecordFacts,
+	{ sequence, partnerOf, partOf, whyUnknown }: RecordFacts,
 ): Pressed {
 	const [from, to] = now.cursor;
 	const last = sequence.length;
 	if (last === 0) return undefined;
+	if (whyUnknown && BY_PAIRS.includes(key))
+		return { why: `${whyUnknown}, so nothing is paired` };
 	const baseAt = (position: number) => `${sequence[position - 1]}${position}`;
 	const goes = (position: number): Pressed => {
 		const at = Math.min(Math.max(position, 1), last);

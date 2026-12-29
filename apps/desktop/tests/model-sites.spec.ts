@@ -9,7 +9,7 @@ import {
 } from "../src/viewers/model/camera";
 import { boundOf } from "../src/viewers/model/dev/made";
 import { mean, residuesOf, type Vec } from "../src/viewers/model/model";
-import { middleOf } from "../src/viewers/model/shape";
+import { middleOf, stacksOf } from "../src/viewers/model/shape";
 import { RECORDS } from "../src/viewers/structure/dev/records";
 import { DEV } from "./components-page";
 
@@ -96,7 +96,8 @@ async function placeOf(page: Page, chain: string, position: number) {
 	const box = await model(page).boundingBox();
 	if (!box) throw new Error("there is no model");
 	const radius = radiusOf(points, mean(points));
-	const camera = fitted(points, firstTurn(points), box, radius);
+	const turn = firstTurn(points, stacksOf(residues));
+	const camera = fitted(points, turn, box, radius);
 	const own = new Set(whole.chains.find(({ id }) => id === chain)?.residues);
 	const residue = residues.find(
 		(one, i) => own.has(one) && positions[i] === position,
@@ -247,15 +248,16 @@ test("Go to leads to it by its name, and comes close enough to read the distance
 				a.y >= b.y + b.height ||
 				b.y >= a.y + a.height,
 		).toBe(true);
-		// So near that a contact of 3 Å is a line and not a dot.
+		// So near that a contact of 3 Å is a line and not a dot; one of the two may point at the person.
 		const long = await lines(page)
 			.locator("line")
-			.first()
-			.evaluate((line) => {
-				const { width, height } = line.getBoundingClientRect();
-				return Math.hypot(width, height);
-			});
-		expect(long).toBeGreaterThan(20);
+			.evaluateAll((all) =>
+				all.map((line) => {
+					const { width, height } = line.getBoundingClientRect();
+					return Math.hypot(width, height);
+				}),
+			);
+		expect(Math.max(...long)).toBeGreaterThan(20);
 	}
 	await goesTo(page, "P:3-7");
 	await expect(selection(page)).toHaveText("3–7 of chain P");
@@ -863,7 +865,12 @@ test("where two atoms are behind each other the one in front is told", async ({
 	const box = await model(page).boundingBox();
 	if (!box) throw new Error("there is no model");
 	const radius = radiusOf(points, mean(points));
-	const camera = fitted(points, firstTurn(points), box, radius);
+	const camera = fitted(
+		points,
+		firstTurn(points, stacksOf(residuesOf(whole))),
+		box,
+		radius,
+	);
 	const seen = all.map((one) => ({
 		...one,
 		...onPane(camera, box, radius, one.at),
@@ -1231,6 +1238,61 @@ test("what was selected in a copy stays there when that is hidden, however it wa
 	await expect(copies(page)).toHaveText("in chain A");
 	await page.keyboard.press(`${MOD}+z`);
 	await expect(copies(page)).toHaveText(isHidden);
+});
+
+test("of several bases in a copy that is hidden one is taken out: the others are meant there still", async ({
+	page,
+}) => {
+	await opens(page);
+	await goesTo(page, "A:120, A:145");
+	await expect(copies(page)).toHaveText("in chain A, also in chain B");
+	await hides(page, /^Chain A/);
+	const isHidden = "in chain A (hidden), also in chain B";
+	await expect(copies(page)).toHaveText(isHidden);
+	await model(page).focus();
+	await page.keyboard.press("Space");
+	await expect(selection(page)).toHaveText(/^1 nt of RNA-001 \((20|45)\)$/);
+	await expect(copies(page)).toHaveText(isHidden);
+	// A click without a key is another selection, though the base was in the last one.
+	await page.keyboard.press(`${MOD}+z`);
+	await expect(selection(page)).toHaveText("2 nt of RNA-001: 20 and 45");
+	const at = await drawing(page)
+		.locator("[data-slot=drawing-cursor]")
+		.boundingBox();
+	if (!at) throw new Error("no cursor");
+	await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+	await expect(selection(page)).toHaveText(/^1 nt of RNA-001/);
+	await expect(copies(page)).toHaveText("in chain B");
+});
+
+test("beside a ligand nothing is told of a base in a hidden copy that is not shown", async ({
+	page,
+}) => {
+	await opens(page);
+	await goesTo(page, "B:120");
+	await hides(page, /^Chain B/);
+	await model(page).focus();
+	await page.keyboard.press("0");
+	await page.waitForTimeout(400);
+	await presses(page, "BNZ", ["ControlOrMeta"]);
+	await expect(readout(page)).toContainText("BNZ 201");
+	await expect(copies(page)).toHaveText("in chain B (hidden), also in chain A");
+	await expect(note(page).filter({ hasText: " to BNZ" })).toHaveCount(0);
+	await expect(said(page)).toContainText("BNZ 201");
+	await expect(said(page)).not.toContainText("A20 in chain A to BNZ");
+	// What touches the base of that number in the copy that is seen is not told of the one that was meant.
+	await page.keyboard.press("Escape");
+	await goesTo(page, "B:120-122");
+	await hides(page, /^Chain B/);
+	await expect(copies(page)).toHaveText("in chain B (hidden), also in chain A");
+	await page.waitForTimeout(200);
+	await expect(note(page).filter({ hasText: "BNZ" })).toHaveCount(0);
+	await hides(page, /^Chain B/);
+	await goesTo(page, "A:121");
+	await hides(page, /^Chain A/);
+	await expect(
+		note(page).filter({ hasText: /BNZ.*chain A is hidden/ }),
+	).toHaveCount(1);
 });
 
 test("of three copies one is hidden: the others are looked at, and what was selected in it stays there", async ({

@@ -59,13 +59,26 @@ const WITHOUT =
 /** What touches each base has a column where there is room for it. */
 const NEAR = "hidden @min-[40rem]/pane:block";
 const IF_WIDE = "@max-[40rem]/pane:hidden";
+/** Where no pairs are known there are no partners, and what touches each base has their place at every width. */
+const BARE = [
+	"grid-cols-[2rem_minmax(2.75rem,0.8fr)_minmax(4rem,1.1fr)_minmax(3.5rem,1fr)_minmax(3.75rem,0.9fr)]",
+	"@max-[27rem]/pane:grid-cols-[1.25rem_minmax(0,2.5fr)_minmax(0,3.6fr)_minmax(0,3.4fr)_minmax(0,3.4fr)]",
+];
+const BARE_WITH_ONE = [
+	"grid-cols-[2rem_minmax(2.75rem,0.8fr)_minmax(4rem,1.1fr)_minmax(3.5rem,1fr)_minmax(3.75rem,0.9fr)_minmax(6rem,1.5fr)]",
+	"@max-[27rem]/pane:grid-cols-[1.25rem_minmax(0,2.5fr)_minmax(0,3.6fr)_minmax(0,3.4fr)_minmax(0,3.4fr)_minmax(0,5fr)]",
+];
+const BARE_WITH_BOTH = [
+	"grid-cols-[2rem_minmax(2.75rem,0.8fr)_minmax(4rem,1.1fr)_minmax(3.5rem,1fr)_minmax(3.75rem,0.9fr)_minmax(5.5rem,1.3fr)_minmax(6rem,1.6fr)]",
+	"@max-[27rem]/pane:grid-cols-[1.25rem_minmax(0,2.2fr)_minmax(0,3fr)_minmax(0,2.6fr)_minmax(0,3fr)_minmax(0,4fr)_minmax(0,5fr)]",
+];
 const NEAR_WITH_VALUES =
 	"@min-[40rem]/pane:grid-cols-[2rem_minmax(2.75rem,0.8fr)_minmax(4rem,1.1fr)_minmax(3.5rem,1fr)_minmax(3.75rem,0.9fr)_minmax(6rem,1.4fr)_minmax(5.5rem,1.3fr)_minmax(7rem,1.6fr)]";
 const NEAR_WITHOUT =
 	"@min-[40rem]/pane:grid-cols-[2rem_minmax(2.75rem,0.8fr)_minmax(4rem,1.1fr)_minmax(3.5rem,1fr)_minmax(3.75rem,0.9fr)_minmax(6rem,1.4fr)_minmax(7rem,1.8fr)]";
 
 export function ResidueTable({
-	structured: { name, sequence },
+	structured: { name, sequence, elements, noPairs },
 	file,
 	picked,
 	sought,
@@ -352,15 +365,28 @@ export function ResidueTable({
 	const seen = rows.slice(view.from, view.from + view.count);
 	const others = new Set(site ? file.whereIs(site) : []);
 	const withNear = useMemo(() => file.hasTouches(), [file]);
+	const withPairs = elements.isKnown;
 	const isAllBases = useMemo(
 		() => rows.every(({ position }) => position !== undefined),
 		[rows],
 	);
 	const columns = cn(
 		COLUMNS,
-		track ? WITH_VALUES : WITHOUT,
-		withNear && (track ? NEAR_WITH_VALUES : NEAR_WITHOUT),
+		withPairs
+			? [
+					track ? WITH_VALUES : WITHOUT,
+					withNear && (track ? NEAR_WITH_VALUES : NEAR_WITHOUT),
+				]
+			: track && withNear
+				? BARE_WITH_BOTH
+				: track || withNear
+					? BARE_WITH_ONE
+					: BARE,
 	);
+	const near = withPairs && NEAR;
+	const partners = withPairs
+		? `Partner: position in ${name}, and Å between the base centres`
+		: `${noPairs ?? `No secondary structure of ${name} is known`}, so no partners are told`;
 	return (
 		<>
 			<div
@@ -405,19 +431,21 @@ export function ResidueTable({
 							</span>
 						),
 					)}
-					<span
-						role="columnheader"
-						className={cn("truncate", track && NO_ROOM)}
-					>
-						Partner
-					</span>
+					{withPairs && (
+						<span
+							role="columnheader"
+							className={cn("truncate", track && NO_ROOM)}
+						>
+							Partner
+						</span>
+					)}
 					{track && (
 						<span role="columnheader" className="truncate">
 							{track.name}
 						</span>
 					)}
 					{withNear && (
-						<span role="columnheader" className={cn("truncate", NEAR)}>
+						<span role="columnheader" className={cn("truncate", near)}>
 							{`Within ${TOUCHING} Å`}
 						</span>
 					)}
@@ -439,10 +467,12 @@ export function ResidueTable({
 							track && position !== undefined
 								? valueAt(track, position)
 								: undefined;
-						// What is no base has neither a position nor a partner nor a value: what it touches stands there in a narrow pane.
+						// What is no base has neither a position nor a partner nor a value: what it touches stands there in a narrow pane, but where that has a column at every width.
 						const touches =
 							row.index === undefined ? "" : file.touchesOf(row.index);
-						const isWide = position === undefined && touches !== "";
+						const isOpen = row.index !== undefined && file.isOpen(row.index);
+						const isWide =
+							withPairs && position === undefined && touches !== "";
 						const instead =
 							row.index === undefined ? undefined : file.insteadOf(row.index);
 						const isSelected =
@@ -526,37 +556,48 @@ export function ResidueTable({
 										className="@min-[40rem]/pane:hidden col-[5/-1] truncate"
 										title={touches}
 									>
-										{`within ${TOUCHING} Å: ${touches}`}
+										{`${isOpen ? "not matched · " : ""}within ${TOUCHING} Å: ${touches}`}
 									</span>
 								)}
-								<span role="gridcell" className={cn(isWide && IF_WIDE)}>
-									{position ?? (
-										<>
-											<span aria-hidden>none</span>
-											<span className="sr-only">not in the record</span>
-										</>
-									)}
-								</span>
 								<span
 									role="gridcell"
-									className={cn(
-										"truncate",
-										track && NO_ROOM,
-										isWide && IF_WIDE,
-									)}
+									className={cn("whitespace-nowrap", isWide && IF_WIDE)}
 								>
-									{partner && (
+									{position ?? (
 										<>
-											{partner.text}
-											{partner.away !== undefined && (
-												<span className={cn(!partner.isApart && "text-quiet")}>
-													{" · "}
-													{partner.away.toFixed(1)} Å
-												</span>
-											)}
+											<span aria-hidden>{isOpen ? "not matched" : "none"}</span>
+											<span className="sr-only">
+												{isOpen
+													? "not matched to the record"
+													: "not in the record"}
+											</span>
 										</>
 									)}
 								</span>
+								{withPairs && (
+									<span
+										role="gridcell"
+										className={cn(
+											"truncate",
+											track && NO_ROOM,
+											isWide && IF_WIDE,
+										)}
+									>
+										{partner && (
+											<>
+												{partner.text}
+												{partner.away !== undefined && (
+													<span
+														className={cn(!partner.isApart && "text-quiet")}
+													>
+														{" · "}
+														{partner.away.toFixed(1)} Å
+													</span>
+												)}
+											</>
+										)}
+									</span>
+								)}
 								{track && (
 									<span
 										role="gridcell"
@@ -572,7 +613,7 @@ export function ResidueTable({
 								{withNear && (
 									<span
 										role="gridcell"
-										className={cn("truncate", NEAR)}
+										className={cn("truncate", near)}
 										title={touches}
 									>
 										{touches}
@@ -598,23 +639,23 @@ export function ResidueTable({
 				) : (
 					<>
 						<span className="hidden truncate @min-[40rem]/pane:block">
-							{`Partner: position in ${name}, and Å between the base centres`}
+							{partners}
 							{withNear &&
 								` · Within ${TOUCHING} Å: between the nearest atoms, without water`}
 						</span>
 						<span
 							className={cn(
 								"truncate @min-[40rem]/pane:hidden",
-								track && NO_ROOM,
+								withPairs && track && NO_ROOM,
 							)}
 						>
-							{withNear
+							{withPairs && withNear
 								? "Partner: Å between base centres · what is near: line below"
-								: `Partner: position in ${name}, and Å between the base centres`}
+								: partners}
 						</span>
 					</>
 				)}
-				{track && !told && (
+				{withPairs && track && !told && (
 					<span className="@max-[27rem]/pane:block hidden truncate">
 						{`The line below tells the partner${withNear ? " and what is near" : ""}`}
 					</span>

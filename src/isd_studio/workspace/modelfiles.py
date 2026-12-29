@@ -28,6 +28,8 @@ and one with no ``label_seq_id`` in mmCIF are not part of the polymer, unless ``
 
 **Alternative locations.** One is chosen for a whole residue: that of the highest mean
 occupancy, the first of equals. Its atoms are kept with those that have only one location.
+Atoms with no location marked are one of these where each marked atom is there without a mark
+as well.
 """
 
 import bisect
@@ -1103,14 +1105,29 @@ def _kind(
 
 def _one_location(rows: list[_Raw]) -> tuple[list[_Raw], bool]:
     """The rows of the residue at one location, and whether others were dropped."""
+    marked = {row[4:6] for row in rows if row[6]}
+    if not marked:
+        return rows, False
+    # An atom without a mark is a location too where a marked one has the same atom.
+    twins = marked & {row[4:6] for row in rows if not row[6]}
     occupancies: dict[str, list[float]] = {}
     for row in rows:
-        if row[6]:
+        if row[6] or row[4:6] in twins:
             occupancies.setdefault(row[6], []).append(row[10].occupancy or 0.0)
-    if not occupancies:
-        return rows, False
-    chosen = max(occupancies, key=lambda a: sum(occupancies[a]) / len(occupancies[a]))
-    kept = [row for row in rows if not row[6] or row[6] == chosen]
+
+    def mean(location: str) -> float:
+        return sum(occupancies[location]) / len(occupancies[location])
+
+    chosen = max(occupancies, key=mean)
+    if chosen:
+        kept = [row for row in rows if not row[6] or row[6] == chosen]
+    else:
+        # What has a place at a marked location only is taken from the best of these.
+        names = {row[4] for row in rows if not row[6]}
+        alone = {key for key in marked - twins if key[0] in names}
+        marks = dict.fromkeys(row[6] for row in rows if row[6] and row[4:6] in alone)
+        best = max(marks, key=mean, default="")
+        kept = [r for r in rows if not r[6] or (r[6] == best and r[4:6] in alone)]
     return kept, len(kept) < len(rows)
 
 
