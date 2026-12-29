@@ -152,6 +152,8 @@ export type Turn = {
 	reportedOnly?: boolean;
 	/** Studio had to shut the runtime down to end it. */
 	forced?: boolean;
+	/** The person ended it by answering its question in the message box, which begins the next one. */
+	byAnswer?: boolean;
 	/** In seconds, once it has ended and where they are known: how long it worked, and how long it waited for the person. */
 	worked?: number;
 	waited?: number;

@@ -20,6 +20,7 @@ import {
 } from "./about";
 import { shortIn } from "./card";
 import {
+	answeredIn,
 	type Followed,
 	type FollowedRequest,
 	type FollowedTurn,
@@ -31,6 +32,7 @@ import type { Approval, Part, Request, Row, Turn } from "./session";
 import {
 	ALSO_REVOKED,
 	ANSWERED,
+	ANSWERED_IN_WORDS,
 	ASKED_AT_ONCE,
 	answeredAs,
 	BLOCKED,
@@ -38,6 +40,7 @@ import {
 	BY_APPROVAL,
 	CUT_OFF,
 	ENDED,
+	ENDED_BY_ANSWER,
 	LIMITS,
 	LIMITS_UNKNOWN,
 	leftOut,
@@ -86,11 +89,22 @@ export const ANSWERS: Record<string, RequestAnswer> = {
 	"deny-and-stop": "stop",
 };
 
-export function turnsOf(session: Followed, place: Place): Turn[] {
+/** `sending`: the ID of a message on its way, which can be the answer to a question. */
+export function turnsOf(
+	session: Followed,
+	place: Place,
+	sending?: string,
+): Turn[] {
 	const refused = new Set(
 		Object.values(session.ended).flatMap(
 			({ approval_id }) => approval_id ?? [],
 		),
+	);
+	const inWords = new Set(
+		answeredIn([
+			...(sending === undefined ? [] : [{ message_id: sending }]),
+			...session.turns.flatMap(({ sent }) => sent ?? []),
+		]),
 	);
 	return session.turns.map((turn, i) => {
 		const next = session.turns[i + 1]?.at;
@@ -100,6 +114,7 @@ export function turnsOf(session: Followed, place: Place): Turn[] {
 		return turnOf(turn, i + 1, apart, {
 			session,
 			refused,
+			inWords,
 			place,
 		});
 	});
@@ -108,8 +123,19 @@ type Whole = {
 	session: Followed;
 	/** The requests whose refusal ended an approval too. */
 	refused: ReadonlySet<string>;
+	/** The questions that the person answered in the message box. */
+	inWords: ReadonlySet<string>;
 	place: Place;
 };
+/** The person ended the turn at this question with a message that answers it. */
+const isInWords = (
+	{ asked, answered }: FollowedRequest,
+	{ inWords }: Pick<Whole, "inWords">,
+) =>
+	inWords.has(asked.approval_id) &&
+	answered !== null &&
+	answered !== undefined &&
+	ANSWERS[answered.option] === "stop";
 
 const turnFor = ({ asked }: FollowedRequest, session: Followed) =>
 	session.turns.find(({ id }) => id === asked.turn_id);
@@ -278,6 +304,8 @@ function turnOf(
 		(one) => stateOf(one) === "waiting" && !isOwn(one),
 	);
 	const how = howEnded(turn);
+	const byAnswer =
+		how === "stopped" && requests.some((one) => isInWords(one, whole));
 	const during = apart.filter(({ at }) => !end || at < end.at);
 	const parts: Part[] = [];
 	let rows: Row[] = [];
@@ -374,7 +402,8 @@ function turnOf(
 		limits,
 		since: end ? undefined : began,
 		...(end && {
-			ended: `${how && how !== "done" ? ENDED[how].turn : "Done"} · ${clock(end.at)}`,
+			ended: `${byAnswer ? ENDED_BY_ANSWER : how && how !== "done" ? ENDED[how].turn : "Done"} · ${clock(end.at)}`,
+			byAnswer: byAnswer || undefined,
 			because: becauseOf(turn, session),
 			forced: end.forced_shutdown || undefined,
 			reportedOnly: true,
@@ -472,11 +501,8 @@ const limitsIn = (
 	LIMITS.find(({ id }) => id === (turn?.runs.preset ?? applied.preset))?.id;
 
 /** The record of an answer, or of the end of a request without one. None while it waits, or where an approval for the session answered. */
-function answerOf(
-	one: FollowedRequest,
-	item: Item,
-	{ session, refused, place }: Whole,
-): Part[] {
+function answerOf(one: FollowedRequest, item: Item, whole: Whole): Part[] {
+	const { session, refused, place } = whole;
 	const { asked, answered, over, notices } = one;
 	if (stateOf(one) === "waiting") return [];
 	const id = `record-${asked.approval_id}`;
@@ -499,6 +525,16 @@ function answerOf(
 	const lost = over !== undefined && !arrived(over);
 	if (answered.source === "session-approval" && !lost) return [];
 	const denied = answer === "deny" || answer === "stop";
+	if (isInWords(one, whole))
+		return [
+			{
+				id,
+				kind: "record",
+				said: `${ANSWERED_IN_WORDS} · ${clock(answered.at)}`,
+				of,
+				became: "allowed",
+			},
+		];
 	const why = answered.message ?? undefined;
 	const reasonIs = reasonDoubt(notices);
 	return [

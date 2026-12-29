@@ -545,6 +545,23 @@ export const told = <Data extends object>(data: Data) =>
 		Object.entries(data).filter(([, value]) => value != null),
 	) as Partial<Data>;
 
+/**
+ * The ID of a message that answers a question. It has that question's in it: so every window knows what the message was, and still
+ * does after a restart, for a message keeps its ID in the record (ADR 0018).
+ */
+export function idOfAnswer(approval: string) {
+	const own = crypto.randomUUID();
+	// No slash: an ID stands in an address too.
+	const id = `answer:${approval}:${own}`;
+	// The service takes no longer one.
+	return id.length > 200 ? own : id;
+}
+/** The questions that these messages answered. */
+export const answeredIn = (messages: readonly { message_id: string }[]) =>
+	messages.flatMap(
+		({ message_id }) => /^answer:(.+):[^:]+$/.exec(message_id)?.[1] ?? [],
+	);
+
 const sameMessage =
 	(a: { message_id: string }) =>
 	(b: { message_id: string }): boolean =>

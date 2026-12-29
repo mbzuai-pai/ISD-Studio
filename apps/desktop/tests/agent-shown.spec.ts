@@ -5,10 +5,17 @@ import { expect, test } from "@playwright/test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { BridgeEvent, SessionApproval } from "../src/agent-bridge/types";
 import { cardOf } from "../src/workspace/agent/card";
-import { type Followed, follow, NOTHING } from "../src/workspace/agent/follow";
+import {
+	answeredIn,
+	type Followed,
+	follow,
+	idOfAnswer,
+	NOTHING,
+} from "../src/workspace/agent/follow";
 import type { Part, Turn } from "../src/workspace/agent/session";
 import { took, turnsOf, waitingOf } from "../src/workspace/agent/shown";
 import { summaryOf } from "../src/workspace/agent/summary";
+import { endedAs } from "../src/workspace/agent/telling";
 import { becauseOf } from "../src/workspace/agent/words";
 
 const PLACE = { folder: "/project", approvals: [] as SessionApproval[] };
@@ -1072,6 +1079,66 @@ test("a question that was not answered says what the person did", () => {
 		stopped,
 	);
 	expect(read(turn)[0]).toBe("You ended the turn at this question: user-input");
+});
+
+test("a question that a message answers is told as answered, by the message on its way and by its ID for good", () => {
+	const asked: Told[] = [
+		...begin,
+		wants("p1", "user-input", { questions: [] }),
+		answers("p1", "deny-and-stop"),
+		over("p1", "answered"),
+	];
+	const answered = [
+		"You answered with your next message: user-input",
+		"Ended with your answer",
+	];
+	const before = all(events(...asked, stopped));
+	const whileGoing = (id: string) => read(turnsOf(before, PLACE, id)[0]);
+	expect(whileGoing(idOfAnswer("p1"))).toEqual(answered);
+	expect(whileGoing("m2")[1]).toBe("Stopped by you");
+	// What the next turn begins with has the question's ID in its own.
+	const next = (message_id: string) =>
+		turns(
+			events(
+				...asked,
+				stopped,
+				["input.sent", { message_id, how: "new-turn", text: "Blue" }],
+				["turn.started", {}],
+			).map((event, i, { length }) =>
+				i < length - 2 ? event : { ...event, turn_id: "t2" },
+			),
+		)[0];
+	const turn = next(idOfAnswer("p1"));
+	expect(read(turn)).toEqual(answered);
+	expect(endedAs(turn)).toBe("Ended with your answer");
+	const lines = summaryOf(turn, "OpenAI", PLACE);
+	expect(lines.map(({ id }) => id)).not.toContain("ran");
+	expect(lines.find(({ id }) => id === "none")?.isQuiet).toBe(true);
+	// Any other message comes after a turn that was stopped.
+	for (const other of ["m2", idOfAnswer("p2")])
+		expect(read(next(other))).toEqual([
+			"You ended the turn at this question: user-input",
+			"Stopped by you",
+		]);
+	// One that was skipped has no answer, whatever was said next.
+	const skipped = all(
+		events(
+			...begin,
+			wants("p1", "user-input", { questions: [] }),
+			answers("p1", "deny"),
+			over("p1", "answered"),
+			ends("completed"),
+		),
+	);
+	expect(read(turnsOf(skipped, PLACE, idOfAnswer("p1"))[0])[0]).not.toContain(
+		"answered with your next message",
+	);
+	// Where something else ended it that is what it says.
+	const failed = all(events(...asked, ends("failed")));
+	expect(read(turnsOf(failed, PLACE, idOfAnswer("p1"))[0])[1]).toBe("Failed");
+	// The service takes no ID of more than 200 characters.
+	expect(idOfAnswer("p".repeat(200)).length).toBeLessThanOrEqual(200);
+	expect(answeredIn([{ message_id: idOfAnswer("a:b") }])).toEqual(["a:b"]);
 });
 
 test("a message that went into the turn while it ran stands where it came", () => {

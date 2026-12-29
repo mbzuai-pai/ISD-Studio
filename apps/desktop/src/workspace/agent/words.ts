@@ -155,6 +155,10 @@ export const ENDED = {
 		message: "Not sent: the turn was interrupted",
 	},
 } as const;
+/** Of a turn that the person ended by answering its question in the message box: nobody stopped that. */
+export const ENDED_BY_ANSWER = "Ended with your answer";
+/** The record of that question. The answer stands under it: it begins the next turn. */
+export const ANSWERED_IN_WORDS = "You answered with your next message";
 export const RUNTIME_STOPPED = "The runtime stopped";
 export const SERVICE_STOPPED = "Studio's service stopped";
 export const SESSION_CLOSED = "The session was closed";

@@ -387,7 +387,7 @@ test("question: a message that was begun before it came is not taken for its ans
 	await page.clock.resume();
 	const record = slot(page, "answer-record");
 	await expect(
-		record.filter({ hasText: "You ended the turn at this question" }),
+		record.filter({ hasText: "You answered with your next message" }),
 	).toHaveCount(1);
 	await expect(slot(page, "person-message").last()).toContainText("RNA-118.");
 });
@@ -411,7 +411,7 @@ test("question: a message that waited in its box as the question came goes out o
 	await page.waitForTimeout(1100);
 	await message(page).press("Enter");
 	await expect(slot(page, "answer-record").last()).toContainText(
-		"You ended the turn at this question",
+		"You answered with your next message",
 	);
 });
 
@@ -427,7 +427,7 @@ test("question: whoever sends it again after they were told answers with it", as
 	await page.clock.resume();
 	const record = slot(page, "answer-record");
 	await expect(
-		record.filter({ hasText: "You ended the turn at this question" }),
+		record.filter({ hasText: "You answered with your next message" }),
 	).toHaveCount(1);
 	await expect(slot(page, "composer-lines")).toHaveCount(0);
 });
@@ -515,8 +515,13 @@ test("question: the message box answers it at once, and the answer is not held b
 	await expect(sent).toContainText("RNA-118, the longer one.");
 	await expect(sent).toHaveAttribute("data-state", "sent");
 	await expect(slot(page, "answer-record")).toContainText(
-		"You ended the turn at this question",
+		"You answered with your next message",
 	);
+	// Nobody stopped it, and nothing is left unanswered.
+	const ended = slot(page, "turn-summary").last();
+	await expect(ended).toHaveAccessibleName(/^Summary: Ended with your answer/);
+	await expect(ended).toHaveAttribute("data-line", "true");
+	await expect(ended).not.toContainText("not answered");
 	// The agent goes on with it, in a turn of its own.
 	await expect(slot(page, "live-line")).toContainText("Running");
 	await expect(field).toHaveValue("");

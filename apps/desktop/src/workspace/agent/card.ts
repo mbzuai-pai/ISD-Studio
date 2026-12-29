@@ -21,6 +21,8 @@ import {
 	ONLY_ONCE,
 } from "./words";
 
+/** What the card of a question says of how it is answered. Its record does not: that is over. */
+export const TO_ANSWER = "To answer";
 /** What a card and a record say of a request, beside who asks and when. */
 type Words = Pick<
 	RequestCardProps,
@@ -186,7 +188,7 @@ export function wordsOf(request: Asked, by: Asker): Words {
 				prose: true,
 				facts: [
 					{
-						name: "To answer",
+						name: TO_ANSWER,
 						value:
 							"write in the message box. Sending it ends this turn, and the agent goes on with your answer.",
 					},
