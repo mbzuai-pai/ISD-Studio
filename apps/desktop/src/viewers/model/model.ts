@@ -17,6 +17,8 @@ export type Residue = {
 	letter: string;
 	kind: "nucleotide" | "amino" | "other";
 	isModified?: boolean;
+	/** Where the reader of the file says so; where it does not, the name tells. */
+	isWater?: boolean;
 	atoms: readonly Atom[];
 };
 export type Chain = { id: string; residues: readonly Residue[] };

@@ -150,6 +150,8 @@ export const chainsText = (ids: readonly string[]) =>
 export const RUN = "a range goes from base to base";
 /** The names that water has: the same as those that Studio's reader knows. */
 const WATER = new Set(["HOH", "DOD", "WAT", "SOL", "H2O", "TIP", "TIP3"]);
+/** Who read the file may know that it has another name for it. */
+const isWater = ({ name, isWater }: Residue) => isWater ?? WATER.has(name);
 /** As it is written on paper: "C1′" */
 const atomName = (atom: string) => atom.replace(/['*]/g, "′");
 const atomText = ({ atom }: End) => atomName(atom);
@@ -284,7 +286,7 @@ export function fileOf(
 		positions[residue] === undefined && !isFlank(residue);
 	/** What is told of the record as something that touches it. Water does so everywhere, and is only told of where somebody asks for it. */
 	const isBeside = (residue: number) =>
-		isElse(residue) && !WATER.has(residues[residue].name);
+		isElse(residue) && !isWater(residues[residue]);
 	/**
 	 * All that a residue is a part of, from its first residue on, and how many these are: of protein its whole chain. Where a chain has
 	 * the record and protein, as in a file without names of chains, it is what lies between its bases and is not one.
@@ -1010,8 +1012,8 @@ export function fileOf(
 	const nearWater = () => {
 		if (!wet) {
 			const found = new Map<number, number>();
-			const water = residues.flatMap(({ name }, i) =>
-				isElse(i) && WATER.has(name) ? [i] : [],
+			const water = residues.flatMap((residue, i) =>
+				isElse(i) && isWater(residue) ? [i] : [],
 			);
 			for (const { from, to, far } of touching(recordAtoms(), atomsOf(water)))
 				for (const { residue } of [from, to])
@@ -1062,7 +1064,7 @@ export function fileOf(
 	const kindAs = (text: string): Target | { why: string } | undefined => {
 		const asked = text.trim().toLowerCase();
 		const isOther = (i: number) =>
-			positions[i] === undefined && !WATER.has(residues[i].name);
+			positions[i] === undefined && !isWater(residues[i]);
 		const found =
 			asked === "protein"
 				? residues.flatMap((residue, i) => {
@@ -1127,7 +1129,7 @@ export function fileOf(
 			const isIt =
 				asked === `${name}${number}`.toUpperCase() ||
 				(kind === "other" && asked === name.toUpperCase()) ||
-				(asked === "WATER" && WATER.has(name));
+				(asked === "WATER" && isWater(residues[i]));
 			const isThere = !id || chainOf(i).id.toUpperCase() === id.toUpperCase();
 			return positions[i] === undefined && isIt && isThere ? [i] : [];
 		});
@@ -1623,7 +1625,7 @@ export function fileOf(
 	const small = new Map<string, number[]>();
 	residues.forEach((residue, i) => {
 		if (positions[i] !== undefined || isPolymer(residue)) return;
-		const called = WATER.has(residue.name) ? "Water" : residue.name;
+		const called = isWater(residue) ? "Water" : residue.name;
 		small.set(called, [...(small.get(called) ?? []), i]);
 	});
 	const kinds = [...small].filter(([called]) => called !== "Water");
@@ -1810,11 +1812,10 @@ export function fileOf(
 		/** Whether this residue touches the record, or is touched by something. */
 		isTouched: (residue: Residue) =>
 			(hasOthers && allTouches().has(numberOf.get(residue) ?? -1)) ||
-			(WATER.has(residue.name) && nearWater().has(numberOf.get(residue) ?? -1)),
+			(isWater(residue) && nearWater().has(numberOf.get(residue) ?? -1)),
 		/** Of several waters at once nothing is told but that they are none of it. */
 		isWater: (site: Site) =>
-			site.residues.length > 1 &&
-			site.residues.every(({ name }) => WATER.has(name)),
+			site.residues.length > 1 && site.residues.every(isWater),
 		insteadOf,
 		freeOf,
 		isAcross,
