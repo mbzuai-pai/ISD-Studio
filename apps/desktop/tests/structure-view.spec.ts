@@ -36,13 +36,13 @@ test.describe("with the pointer", () => {
 	test("a click takes the nearest base within 12 pixels, and nothing on empty ground", async ({
 		page,
 	}) => {
-		await expect(selection(page)).toContainText("Click a base");
-		await expect(readout(page)).toHaveText("21 base pairs in 3 stems");
+		await expect(selection(page)).toHaveText("");
+		await expect(readout(page)).toHaveText("");
 		const { x, y } = await placeOf(page, 1);
 		await page.mouse.click(x - 10, y + 4);
-		await expect(selection(page)).toHaveText("1 nt of RNA-001 (1)");
+		await expect(selection(page)).toHaveText("A1 of RNA-001");
 		await page.mouse.click(x - 60, y - 60);
-		await expect(selection(page)).toHaveText("1 nt of RNA-001 (1)");
+		await expect(selection(page)).toHaveText("A1 of RNA-001");
 	});
 
 	test("Shift extends along the sequence, and Mod adds or takes out one base", async ({
@@ -61,15 +61,17 @@ test.describe("with the pointer", () => {
 		);
 	});
 
-	test("a double click takes what is outlined under the pointer, and so does a click on a name", async ({
+	test("on a base that base is marked, and its stem or loop only where a click takes that", async ({
 		page,
 	}) => {
 		await base(page, 3).hover();
-		await expect(outline(page)).toHaveAttribute("data-name", "Stem 1");
+		const ring = drawing(page).locator("[data-slot=pointed]");
+		await expect(ring).toHaveCount(1);
+		await expect(outline(page)).toHaveCount(0);
 		await expect(readout(page)).toHaveText(
 			/^G3 · paired with C70 · Stem 1 · SHAPE /,
 		);
-		await expect(selection(page)).toContainText("Click a base");
+		await expect(selection(page)).toHaveText("");
 		await base(page, 3).dblclick();
 		await expect(selection(page)).toHaveText(
 			"Stem 1 of RNA-001: 1–7 and 66–72, 7 pairs",
@@ -78,13 +80,15 @@ test.describe("with the pointer", () => {
 		const [a, b] = [await placeOf(page, 43), await placeOf(page, 49)];
 		await page.mouse.dblclick((a.x + b.x) / 2, (a.y + b.y) / 2);
 		await expect(outline(page)).toHaveAttribute("data-name", "Hairpin loop 2");
-		await expect(readout(page)).toHaveText("Hairpin loop 2 · 42–52 · 11 nt");
+		// What is selected already is not told a second time.
+		await expect(readout(page)).toHaveText("");
 		await expect(selection(page)).toHaveText(
 			"Hairpin loop 2 of RNA-001: 42–52, 11 nt",
 		);
 		const name = drawing(page).getByText("Stem 3", { exact: true });
 		await name.hover();
 		await expect(outline(page)).toHaveAttribute("data-name", "Stem 3");
+		await expect(ring).toHaveCount(0);
 		await name.click();
 		await expect(selection(page)).toContainText("Stem 3 of RNA-001:");
 	});
@@ -116,11 +120,11 @@ test.describe("with the pointer", () => {
 		const after = await placeOf(page, 45);
 		expect(after.x).toBeCloseTo(x - 80, 0);
 		expect(after.y).toBeCloseTo(y + 40, 0);
-		await expect(selection(page)).toContainText("Click a base");
+		await expect(selection(page)).toHaveText("");
 		await page.mouse.down();
 		await page.mouse.move(after.x + 2, after.y + 2);
 		await page.mouse.up();
-		await expect(selection(page)).toHaveText("1 nt of RNA-001 (45)");
+		await expect(selection(page)).toHaveText("C45 of RNA-001");
 		expect((await placeOf(page, 45)).x).toBeCloseTo(after.x, 0);
 		await button(page, "Fit").click();
 		await expect
@@ -204,7 +208,7 @@ test.describe("with the keyboard", () => {
 		await drawing(page).focus();
 	});
 
-	test("the keys are told while it is in use, and ? shows every one", async ({
+	test("? shows every key, and nothing is written of them before", async ({
 		page,
 	}) => {
 		// At a button of the view one still sees where one is, and beyond it no more.
@@ -213,13 +217,12 @@ test.describe("with the keyboard", () => {
 		await expect(cursor(page)).toBeVisible();
 		await leaves(page);
 		await expect(cursor(page)).toHaveCount(0);
-		await expect(selection(page)).toContainText("Click a base");
+		await expect(selection(page)).toHaveText("");
 		await drawing(page).focus();
 		await expect(cursor(page)).toBeVisible();
 		await expect(readout(page)).toContainText("A1 · paired with U72");
 		await page.keyboard.press("ArrowRight");
 		await expect(readout(page)).toContainText("G2 · paired with C71");
-		await expect(selection(page)).toHaveText(/^Arrows move · .* every key$/);
 		const keys = page.getByRole("dialog", { name: "Keys" });
 		await page.keyboard.press("?");
 		await expect(keys).toContainText("Add this base, or take it out");
@@ -254,7 +257,7 @@ test.describe("with the keyboard", () => {
 		await expect(selection(page)).toHaveText("3 nt of RNA-001 (18–20)");
 		// Whoever sees that clears it, perhaps.
 		await page.keyboard.press("Escape");
-		await expect(selection(page)).toHaveText("Cleared");
+		await expect(selection(page)).toHaveText("");
 		// First what went last, then the one before it, and the button says what that is.
 		await expect(restore(page)).toHaveText("Select 18–20 again");
 		await restore(page).click();
@@ -285,7 +288,7 @@ test.describe("with the keyboard", () => {
 		await page.keyboard.press("Space");
 		await expect(drawing(page)).toBeFocused();
 		await page.keyboard.press("Space");
-		await expect(selection(page)).toHaveText("Cleared");
+		await expect(selection(page)).toHaveText("");
 		// What was cleared comes back first, and then what it took the place of.
 		await expect(restore(page)).toHaveText("Select Hairpin loop 1 again");
 		await restore(page).click();
@@ -414,7 +417,7 @@ test.describe("with the keyboard", () => {
 		await page.keyboard.down("Space");
 		await page.keyboard.down("Space");
 		await page.keyboard.up("Space");
-		await expect(selection(page)).toHaveText("1 nt of RNA-001 (1)");
+		await expect(selection(page)).toHaveText("A1 of RNA-001");
 		await page.keyboard.press("Shift+S");
 		await expect(selection(page)).toContainText("Stem 1 of RNA-001");
 		await expect(cursor(page)).toBeVisible();
@@ -434,7 +437,7 @@ test.describe("with the keyboard", () => {
 		await page.keyboard.press("PageDown");
 		await expect(readout(page)).toContainText("C11 · paired with G30");
 		await page.keyboard.press("Enter");
-		await expect(selection(page)).toHaveText("1 nt of RNA-001 (11)");
+		await expect(selection(page)).toHaveText("C11 of RNA-001");
 		for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+ArrowRight");
 		await expect(selection(page)).toHaveText("4 nt of RNA-001 (11–14)");
 		await page.keyboard.press("ArrowDown");
@@ -446,7 +449,7 @@ test.describe("with the keyboard", () => {
 			"8 nt of RNA-001: 11–14 and 27–30",
 		);
 		await page.keyboard.press("Escape");
-		await expect(selection(page)).toHaveText("Cleared");
+		await expect(selection(page)).toHaveText("");
 		await restore(page).click();
 		await expect(selection(page)).toHaveText(
 			"8 nt of RNA-001: 11–14 and 27–30",
@@ -565,11 +568,11 @@ test.describe("with the keyboard", () => {
 		await expect(drawing(page)).toBeFocused();
 		await page.keyboard.press("Enter");
 		await expect(readout(page)).toContainText("G30 · paired with C11");
-		await expect(selection(page)).toHaveText("1 nt of RNA-001 (30)");
+		await expect(selection(page)).toHaveText("G30 of RNA-001");
 		// After another key it is no second Enter, and Space is another key.
 		await page.keyboard.press("ArrowRight");
 		await page.keyboard.press("Enter");
-		await expect(selection(page)).toHaveText("1 nt of RNA-001 (31)");
+		await expect(selection(page)).toHaveText("C31 of RNA-001");
 		await page.keyboard.press("g");
 		// What was asked for is there, to be changed or written over.
 		await expect(field).toHaveValue("30");
@@ -587,7 +590,7 @@ test.describe("with the keyboard", () => {
 		await page.keyboard.type("10-20");
 		await page.keyboard.press("Enter");
 		await expect(selection(page)).toHaveText("11 nt of RNA-001 (10–20)");
-		await expect(readout(page)).toHaveText("RNA-001:10–20 · 11 nt");
+		await expect(readout(page)).toHaveText("");
 		// It grows from there to either side.
 		await page.keyboard.press("Shift+ArrowRight");
 		await page.keyboard.press("Shift+ArrowRight");
@@ -607,7 +610,7 @@ test.describe("with the keyboard", () => {
 	}) => {
 		const said = page.locator("[aria-live=polite].sr-only");
 		await expect(drawing(page)).toHaveAccessibleDescription(
-			"Secondary structure of RNA-001: 72 nt, 21 base pairs in 3 stems. Coloured by SHAPE. Nothing is selected. The cursor is on A1 · paired with U72 · Stem 1 · SHAPE 0. The question mark shows every key",
+			"Secondary structure of RNA-001: 72 nt, 21 base pairs in 3 stems. Coloured by SHAPE, from 0 to 1. Nothing is selected. The cursor is on A1 · paired with U72 · Stem 1 · SHAPE 0. The question mark shows every key",
 		);
 		await said.evaluate((at) => {
 			const heard: string[] = [];
@@ -667,7 +670,7 @@ test.describe("with the keyboard", () => {
 		// Where Enter follows the arrow soon, what the arrow moved to is told with it and not before: "G10. " in front.
 		await expect(said).toHaveText(
 			// Both keys at once where the first is not told yet.
-			/^((G10\. )?1 nt of RNA-001 \(10\)|G10 · .* · selected)\. Select again brings back 1–9 and 66–72$/,
+			/^((G10\. )?G10 of RNA-001|G10 · .* · selected)\. Select again brings back 1–9 and 66–72$/,
 		);
 		// That is told once, and not with every step after it.
 		await page.keyboard.press("Shift+ArrowRight");
@@ -768,11 +771,10 @@ test("whatever a key selects, the menu can select as well", async ({
 	await restore(page).click();
 	await base(page, 3).dblclick();
 	await button(page, "More for the selection").click();
-	for (const name of [/^Select Stem 1/, /^Add Stem 1/])
-		await expect(page.getByRole("menuitem", { name })).toHaveAttribute(
-			"aria-disabled",
-			"true",
-		);
+	// What would change nothing is not offered.
+	await expect(page.getByRole("menuitem").first()).toBeVisible();
+	for (const name of [/^Select Stem 1/, /^Add Stem 1/, /^Add the partners/])
+		await expect(page.getByRole("menuitem", { name })).toHaveCount(0);
 	await page.keyboard.press("Escape");
 	await expect(selection(page)).toContainText("Stem 1 of RNA-001");
 	// Why an item does nothing is told, as it is after its key.
@@ -788,12 +790,12 @@ test("whatever a key selects, the menu can select as well", async ({
 	// The keyboard is on the button now, and Escape clears from there too.
 	await expect(button(page, "More for the selection")).toBeFocused();
 	await page.keyboard.press("Escape");
-	await expect(selection(page)).toHaveText("Cleared");
+	await expect(selection(page)).toHaveText("");
 	// The button has gone with the selection, and the keyboard is not left nowhere.
 	await expect(drawing(page)).toBeFocused();
 	await restore(page).click();
 	await button(page, "Clear").click();
-	await expect(selection(page)).toHaveText("Cleared");
+	await expect(selection(page)).toHaveText("");
 	await expect(drawing(page)).toBeFocused();
 });
 
@@ -809,13 +811,13 @@ test("Colour by paints the bases with a track, or with none", async ({
 			);
 	const legend = page.locator("[data-slot=legend]");
 	expect(await fills()).toBeGreaterThan(5);
-	await expect(legend).toHaveText("not measured01SHAPE");
+	await expect(legend).toHaveText("01");
 	const chooses = async (name: string) => {
 		await page.getByRole("button", { name: /^Colour by/ }).click();
 		await page.getByRole("menuitemradio", { name, exact: true }).click();
 	};
 	await chooses("SHAPE minus prediction");
-	await expect(legend).toHaveText("not measured−11SHAPE minus prediction");
+	await expect(legend).toHaveText("−11");
 	await chooses("No colour");
 	await expect(legend).toHaveCount(0);
 	expect(await fills()).toBe(1);
@@ -1023,9 +1025,6 @@ test("a pseudoknot is drawn across, and is selected as a stem is", async ({
 	page,
 }) => {
 	await opens(page, "pseudoknot");
-	await expect(readout(page)).toHaveText(
-		"10 base pairs in 1 stem and 1 pseudoknot",
-	);
 	// On one of its lines, half way between the two strands.
 	const line = await page
 		.locator("[data-slot=crossing-pairs] path")
@@ -1049,12 +1048,7 @@ test("a pseudoknot is drawn across, and is selected as a stem is", async ({
 	);
 });
 
-for (const [record, words] of [
-	["one", "No base pairs"],
-	["unpaired", "No base pairs"],
-	["hairpin", "3 base pairs in 1 stem"],
-	["large", /base pairs in \d+ stems$/],
-] as const)
+for (const record of ["one", "unpaired", "hairpin", "large"])
 	test(`all of ${record} is in sight when it opens, at every size, with no word cut`, async ({
 		page,
 	}) => {
@@ -1065,7 +1059,7 @@ for (const [record, words] of [
 		]) {
 			await page.setViewportSize({ width, height });
 			await opens(page, record);
-			await expect(readout(page)).toHaveText(words);
+			await expect(drawing(page)).toBeVisible();
 			const cut = await drawing(page).evaluate((at) => {
 				const pane = at.getBoundingClientRect();
 				return [...at.querySelectorAll("circle, text")].filter((one) => {
@@ -1082,13 +1076,9 @@ for (const [record, words] of [
 		}
 	});
 
-test("what is measured and how to see the keys are not cut in a pane of middling width", async ({
+test("what is measured is not cut in a pane of middling width", async ({
 	page,
 }) => {
-	const isCut = (slot: string) =>
-		page
-			.locator(`[data-slot=${slot}]`)
-			.evaluate((at) => at.scrollWidth > at.clientWidth);
 	for (const width of [620, 700, 800]) {
 		await page.setViewportSize({ width, height: 520 });
 		await opens(page, "kissing");
@@ -1096,15 +1086,10 @@ test("what is measured and how to see the keys are not cut in a pane of middling
 		await expect(readout(page)).toHaveText(
 			/^C11 · paired with G37 · Pseudoknot 1 · Hairpin loop 1 · SHAPE [\d.]+$/,
 		);
-		expect(await isCut("readout"), `the readout at ${width}`).toBe(false);
-		await page.mouse.move(2, 2);
-		await drawing(page).focus();
-		await expect(
-			selection(page)
-				.getByText(/every key$/)
-				.filter({ visible: true }),
-		).toBeVisible();
-		expect(await isCut("selection"), `the keys at ${width}`).toBe(false);
+		expect(
+			await readout(page).evaluate((at) => at.scrollWidth > at.clientWidth),
+			`at ${width}`,
+		).toBe(false);
 	}
 });
 

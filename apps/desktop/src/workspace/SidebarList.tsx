@@ -152,6 +152,8 @@ export type SidebarItem = {
 	value?: string;
 	/** The value says what became of it, so the name gives way to it: "removed". */
 	stays?: boolean;
+	/** The value is a state, as "failed" is: it does not give way to the menu's button either. */
+	isState?: boolean;
 	/** What a short value stands for, for the row's description: "Last used on 24 December 2026". */
 	description?: string;
 	/**
@@ -348,6 +350,7 @@ function SidebarRow({
 							className={cn(
 								"shrink-0 text-sm font-normal text-quiet",
 								menu.length > 0 &&
+									!item.isState &&
 									"group-focus-within/row:opacity-0 group-hover/row:opacity-0 group-has-[[aria-label^=Actions][aria-expanded=true]]/row:opacity-0 pointer-coarse:opacity-0",
 							)}
 						>

@@ -184,6 +184,9 @@ test("where it goes on the conversation says so with the reason, until it is clo
 		"Not closed. The runtime does not answer.",
 	);
 	await expect(row(page, /^Fold rna-7/)).toContainText("not closed");
+	await expect(row(page, /^Fold rna-7/)).toHaveAccessibleDescription(
+		/The runtime does not answer\./,
+	);
 	await page.waitForTimeout(300);
 	expect(await notices(page).count()).toBe(0);
 	const again = line(page).getByRole("button", { name: "Try again" });
@@ -215,6 +218,20 @@ test("what did not work is over once the session goes on, or somebody else has c
 	await expect(turns(page)).toHaveCount(2);
 });
 
+test("nor is it said of one that was removed from the project since", async ({
+	page,
+}) => {
+	await begins(page);
+	await breaks(page, "The runtime does not answer");
+	await head(page).click();
+	await entry(page, "Close session").click();
+	await expect(line(page)).toContainText("Not closed.");
+	await does(page, (sessions) => sessions.remove("session-1"));
+	await comesBack(page);
+	await expect(row(page, /^Fold rna-7/)).toContainText("removed");
+	await expect(line(page)).toBeEmpty();
+});
+
 test("of one that is not in the panel a notice says it, however often it is tried again, and its row keeps it", async ({
 	page,
 }) => {
@@ -234,7 +251,20 @@ test("of one that is not in the panel a notice says it, however often it is trie
 	await page.waitForTimeout(600);
 	await expect(notices(page)).toHaveCount(1);
 	await expect(notices(page)).toContainText("Nor now.");
-	await expect(row(page, /^Fold rna-7/)).toContainText("not closed");
+	// Though the button of its menu is there.
+	const word = row(page, /^Fold rna-7/).locator("[data-slot=row-value]");
+	await expect(word).toHaveText("not closed");
+	await row(page, /^Fold rna-7/).hover();
+	const actions = page.getByRole("button", { name: /^Actions for Fold/ });
+	await expect(actions).toHaveCSS("opacity", "1");
+	await expect(word).toHaveCSS("opacity", "1");
+	const [at, button] = [await word.boundingBox(), await actions.boundingBox()];
+	expect((at?.x ?? 0) + (at?.width ?? 0)).toBeLessThanOrEqual(button?.x ?? 0);
+	// When one was used gives way to it.
+	await row(page, /^Is this stem/).hover();
+	await expect(
+		row(page, /^Is this stem/).locator("[data-slot=row-value]"),
+	).toHaveCSS("opacity", "0");
 	// The conversation has the reason, for whoever did not see the notice.
 	await row(page, /^Fold rna-7/).click();
 	await expect(line(page)).toContainText("Not closed. Nor now.");
@@ -255,6 +285,7 @@ test("where nobody can tell whether it is closed, that is said", async ({
 	await head(page).click();
 	await entry(page, "Close session").click();
 	await expect(line(page)).toContainText("May not have been closed.");
+	await expect(row(page, /^Fold rna-7/)).toContainText("may be open");
 });
 
 test("the sign of one that is closed steps back, and its row says so to whoever does not see it", async ({
@@ -308,6 +339,155 @@ test("a message that was sent while it was being closed is answered, and the lin
 	await expect(line(page)).toHaveText(/^Closed · /);
 	await page.waitForTimeout(300);
 	await expect(line(page)).toHaveText(/^Closed · /);
+});
+
+test("what goes on before the answer to closing is there is not told as closed", async ({
+	page,
+}) => {
+	await begins(page);
+	const late = await page.evaluateHandle(() => {
+		const { routes } = window.shellDev?.sessions ?? {};
+		if (!routes) throw new Error("no service is pretended here");
+		const closes = routes.closeSession;
+		const waits: (() => void)[] = [];
+		Object.assign(routes, {
+			closeSession: async (id: string) => {
+				await closes(id);
+				await new Promise<void>((go) => waits.push(go));
+			},
+		});
+		return waits;
+	});
+	await head(page).click();
+	await entry(page, "Close session").click();
+	await expect.poll(() => late.evaluate((waits) => waits.length)).toBe(1);
+	await expect(line(page)).toHaveText("Closing…");
+	await say(page, "Work");
+	await expect(turns(page)).toHaveCount(2);
+	await expect(turns(page).last()).toContainText("Running");
+	// It does not say that beside a turn that runs.
+	await expect(line(page)).toBeEmpty();
+	await late.evaluate((waits) => {
+		for (const go of waits) go();
+	});
+	await head(page).click();
+	await expect(entry(page, "Stop and close session")).toBeVisible();
+	await page.keyboard.press("Escape");
+	expect(await line(page).textContent()).toBe("");
+	expect(await notices(page).count()).toBe(0);
+});
+
+for (const [what, says] of [
+	["closed", /^Closed · /],
+	["not closed", "Not closed. The runtime does not answer."],
+] as const)
+	test(`opening a long one from its row keeps what came of closing it (${what})`, async ({
+		page,
+	}) => {
+		await open(page, { has: 2 });
+		await page.evaluate(async () => {
+			const service = window.shellDev?.sessions.of("session-1");
+			if (!service) throw new Error("no service is pretended here");
+			const { routes } = service;
+			for (let i = 0; i < 5; i++)
+				await routes.sendMessage("session-1", {
+					message_id: `m${i}`,
+					text: `Earlier ${i}`,
+				});
+			// Its past comes piece by piece.
+			const follows = routes.followSession;
+			Object.assign(routes, {
+				followSession: (
+					id: string,
+					after: number,
+					hear: Parameters<typeof follows>[2],
+				) => {
+					let last = Promise.resolve();
+					return follows(id, after, (event) => {
+						last = last
+							.then(() => new Promise<void>((go) => setTimeout(go, 15)))
+							.then(() => hear(event));
+					});
+				},
+			});
+		});
+		if (what === "not closed")
+			await breaks(page, "The runtime does not answer");
+		await rows(page).nth(1).click({ button: "right" });
+		await entry(page, "Close session").click();
+		await expect(notices(page)).toHaveCount(1);
+		await rows(page).nth(1).click();
+		await expect(line(page)).toContainText(says);
+		await expect(turns(page)).toHaveCount(6);
+		await page.waitForTimeout(300);
+		await expect(line(page)).toContainText(says);
+	});
+
+test("where one breaks off that was not closed that is told as any other", async ({
+	page,
+}) => {
+	await begins(page, "Work");
+	await expect(turns(page)).toContainText("Running");
+	await does(page, (sessions) =>
+		sessions.of("session-1").breaks("interruptSession", {
+			status: 500,
+			code: null,
+			detail: "It does not stop",
+			record: null,
+		}),
+	);
+	await breaks(page, "The runtime does not answer");
+	await newSession(page);
+	await row(page, /^Work/).click({ button: "right" });
+	await entry(page, "Stop and close session").click();
+	await expect(notices(page)).toContainText("“Work” was not closed.");
+	await does(page, (sessions) => sessions.of("session-1").end());
+	await expect(row(page, /^Work/)).toContainText("Interrupted");
+});
+
+for (const isEnded of [false, true])
+	test(`one that somebody else goes on with before it is read here is not told as closed (${isEnded ? "and has ended again" : "and is open"})`, async ({
+		page,
+	}) => {
+		await open(page, { has: 2 });
+		await rows(page).nth(1).click({ button: "right" });
+		await entry(page, "Close session").click();
+		await expect(notices(page)).toHaveCount(1);
+		await page.waitForTimeout(20);
+		await page.evaluate(async (isEnded) => {
+			const { sessions } = window.shellDev ?? {};
+			await sessions?.routes.resumeSession(1, "session-1", {
+				request_id: "elsewhere",
+			});
+			const service = sessions?.of("session-1");
+			await service?.routes.sendMessage("session-1", {
+				message_id: "elsewhere",
+				text: "And at 25 °C?",
+			});
+			if (isEnded) service?.end();
+		}, isEnded);
+		await row(page, /^Is this stem/).click();
+		await expect(turns(page)).toHaveCount(2);
+		await page.waitForTimeout(300);
+		expect(await line(page).textContent()).toBe("");
+	});
+
+test("where the service does not answer for a while, that it was not closed is said all the same", async ({
+	page,
+}) => {
+	await begins(page);
+	await expect(turns(page)).toContainText("Done");
+	await does(page, (sessions) => sessions.of("session-1").isThere(false));
+	await say(page, "And at 25 °C?");
+	await expect(page.locator("[data-slot=composer]")).toContainText(
+		"may be out of date",
+		{ timeout: 6000 },
+	);
+	await breaks(page, "The service does not answer");
+	await head(page).click();
+	await entry(page, "Close session").click();
+	await expect(line(page)).toContainText("Not closed.");
+	await expect(row(page, /^Fold rna-7/)).toContainText("not closed");
 });
 
 test("after closing the message box does not ask for the answer to a question any more", async ({
@@ -462,6 +642,10 @@ test("where closing takes long the conversation says so, and there is nothing mo
 	expect(await line(page).textContent()).toBe("");
 	await expect(line(page)).toHaveText("Closing…");
 	await expect(row(page, /^Fold rna-7/)).toContainText("closing…");
+	await row(page, /^Fold rna-7/).hover();
+	await expect(
+		row(page, /^Fold rna-7/).locator("[data-slot=row-value]"),
+	).toHaveCSS("opacity", "1");
 	await head(page).click();
 	await expect(entry(page, "Rename")).toBeVisible();
 	await expect(page.getByRole("menuitem", { name: /lose/ })).toHaveCount(0);

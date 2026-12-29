@@ -88,30 +88,13 @@ export type SessionsNow = {
 	closing: Readonly<Record<string, "now" | "for long">>;
 	offers: Offers;
 };
-/**
- * `turns`: so many it had then, where this window had read it. `heard`: the window has heard of the end since. `not`: why it is not
- * closed.
- */
+/** What came of closing a session: it is closed, or why it is `not`. `turns`: so many it had then, once this window has read it. */
 export type Closed = {
 	at: number;
 	hadAllowed: boolean;
 	turns?: number;
-	heard?: boolean;
 	not?: NotKept;
 };
-/** Nobody has gone on with it, and it is open or closed as it was then. The answer can be here before the window hears of the end. */
-const isStill = (
-	{ turns, heard, not }: Closed,
-	live: LiveSession,
-	drawn: AgentSession,
-) => {
-	const isSame = turns === drawn.turns.length;
-	if (live.isClosed()) return !not && (isSame || !heard);
-	return !heard && (isSame || (turns === undefined && !!not));
-};
-/** A message is on its way, or opens the closed session again. */
-const isSending = (live: LiveSession, { onItsWay, busy }: AgentSession) =>
-	!!onItsWay || (busy && live.isClosed());
 /** Nothing is said of closing that is over within this time. */
 const CLOSES_WITHIN = 500;
 
@@ -419,6 +402,7 @@ export class Sessions {
 		const is = (closing: "now" | "for long") =>
 			this.#set({ closing: { ...this.#now.closing, [id]: closing } });
 		this.#set({ closed });
+		this.#ends.delete(id);
 		is("now");
 		const late = setTimeout(() => is("for long"), CLOSES_WITHIN);
 		try {
@@ -434,9 +418,10 @@ export class Sessions {
 					);
 			this.#drawn.get(key)?.letsGo?.();
 			const not = await this.#closes(id);
-			const turns = read()?.turns.length;
-			const was: Closed = { at: Date.now(), hadAllowed, turns, not };
+			const was: Closed = { at: Date.now(), hadAllowed, not };
 			this.#set({ closed: { ...this.#now.closed, [id]: was } });
+			const one = this.#now.opened.find(({ live }) => live.id === id);
+			if (one) this.#hears(one.live);
 			if (!not) void this.load();
 			return not;
 		} finally {
@@ -449,22 +434,39 @@ export class Sessions {
 	closedAs = (id = ""): Closed | undefined => {
 		const was = this.#now.closed[id];
 		const one = this.#now.opened.find(({ live }) => live.id === id);
-		const drawn = one && this.#drawn.get(one.key);
-		if (!was || !drawn || drawn.opening) return was;
-		return isStill(was, one.live, drawn) ? was : undefined;
+		if (!was || !one) return was;
+		const { isGone, session } = one.live.get();
+		const end = this.#ends.get(id);
+		if (isGone || end === "goes on") return;
+		const turns = session.turns.length;
+		if (was.not)
+			return end === undefined && turns <= (was.turns ?? turns)
+				? was
+				: undefined;
+		// A message opens it again, which the panel shows as a turn already.
+		const shown = this.#drawn.get(one.key)?.turns.length ?? 0;
+		return end !== undefined && shown > turns ? undefined : was;
 	};
-	#goesOn(key: string, drawn: AgentSession) {
-		const live = this.#now.opened.find((one) => one.key === key)?.live;
-		const { [live?.id ?? ""]: was, ...closed } = this.#now.closed;
-		if (!live?.id || !was || drawn.opening || isSending(live, drawn)) return;
-		const heard = live.isClosed();
-		const turns = drawn.turns.length;
-		if (!isStill(was, live, drawn)) this.#set({ closed });
-		else if (heard !== !!was.heard || turns !== was.turns)
-			this.#set({
-				closed: { ...closed, [live.id]: { ...was, heard, turns } },
-			});
-	}
+	/** Those whose end the window has heard of since they were to be closed here: with so many turns, or that they go on since. */
+	readonly #ends = new Map<string, number | "goes on">();
+	#hears = (live: LiveSession) => {
+		const { id } = live;
+		const { link, session } = live.get();
+		// What it reads of the past is no news.
+		if (!id || link === "opening") return;
+		const turns = session.turns.length;
+		const { [id]: was } = this.#now.closed;
+		const end = this.#ends.get(id);
+		if (end === undefined) {
+			if (live.isClosed()) this.#ends.set(id, turns);
+		} else if (end !== "goes on" && (!live.isClosed() || turns > end))
+			this.#ends.set(id, "goes on");
+		if (!was || was.turns !== undefined) return;
+		// Somebody else went on with it before this window read it.
+		if (Date.parse(session.turns.at(-1)?.at ?? "") > was.at)
+			this.#ends.set(id, "goes on");
+		this.#set({ closed: { ...this.#now.closed, [id]: { ...was, turns } } });
+	};
 	/** Stop shuts an agent down that does not stop by itself, and closing does not wait longer than that takes. */
 	stopsWithin = 15_000;
 	#stops(key: string) {
@@ -566,7 +568,6 @@ export class Sessions {
 	draws = (key: string, session: AgentSession) => {
 		this.#drawn.set(key, session);
 		this.#sees(key, session);
-		this.#goesOn(key, session);
 		if (session.requests.length === 0) this.#waits.delete(key);
 		else this.#waits.add(key);
 		this.#tell();
@@ -601,14 +602,12 @@ export class Sessions {
 	waitsElsewhere = (): string | undefined =>
 		this.#waits.has(this.#now.shown) ? undefined : [...this.#waits][0];
 
-	#blank = (): Opened => ({
-		key: crypto.randomUUID(),
-		live: new LiveSession(this.routes, undefined, this.#reads),
-	});
-	#open = (id: string): Opened => ({
-		key: id,
-		live: new LiveSession(this.routes, id, this.#reads),
-	});
+	#blank = (): Opened => this.#open();
+	#open = (id?: string): Opened => {
+		const live = new LiveSession(this.routes, id, this.#reads);
+		live.subscribe(() => this.#hears(live));
+		return { key: id ?? crypto.randomUUID(), live };
+	};
 	/** Has the service read a session from its record, once it has started again since. */
 	#reads = (id: string) =>
 		this.routes.openSession(this.#project, id).catch(this.#looksForIt);

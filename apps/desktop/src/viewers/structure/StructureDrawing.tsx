@@ -7,14 +7,17 @@ import {
 	ArrowRight,
 	ArrowUp,
 	ChevronDown,
+	Maximize,
 	Minus,
 	Plus,
+	Tag,
 } from "lucide-react";
 import {
 	type CSSProperties,
 	type KeyboardEvent,
 	memo,
 	type PointerEvent,
+	type ReactNode,
 	useEffect,
 	useEffectEvent,
 	useId,
@@ -38,8 +41,9 @@ import {
 } from "./crossing";
 import type { Pair, StructureElement } from "./elements";
 import { layoutOf, type Point } from "./layout";
+import { isOnSign, Marked, type Marks, NO_MARKS } from "./Marks";
 import { fittedWith, type Name, wordsAt, wordsIn } from "./names";
-import { Cursor, Pointed, Selected } from "./Outlines";
+import { Cursor, Pointed, Selected, Taken } from "./Outlines";
 import { type Painted, type Track, usePaint } from "./paint";
 import { everything, pressed } from "./pickKeys";
 import { useChosen, usePointing } from "./pointing";
@@ -54,8 +58,9 @@ import {
 	taken,
 	toggled,
 } from "./selection";
-import { Tool } from "./Tool";
+import { SWITCH, Tool } from "./Tool";
 import {
+	CLEAR,
 	goneTo,
 	hasLetters,
 	heightOfLine,
@@ -228,19 +233,24 @@ const Lines = memo(function Lines({
 	);
 });
 
+const AWAY = "opacity-45 forced-colors:opacity-100";
 /** The bases, which stay as they are for as long. */
 const Bases = memo(function Bases({
 	structured: { sequence },
 	layout,
 	painted,
+	missing,
 	withLetters,
 }: {
 	structured: Structured;
 	layout: Drawn;
 	painted: readonly Painted[];
+	/** The model has none of these: they stand back, as what is not there. */
+	missing: readonly number[];
 	withLetters: boolean;
 }) {
 	const { bases } = layout;
+	const isAway = new Set(missing);
 	return (
 		<>
 			<g
@@ -258,6 +268,7 @@ const Bases = memo(function Bases({
 						vectorEffect="non-scaling-stroke"
 						fill={painted[i]?.fill ?? "var(--ground)"}
 						strokeDasharray={painted[i]?.fill ? undefined : "1.5 2"}
+						className={isAway.has(i + 1) ? AWAY : undefined}
 					/>
 				))}
 			</g>
@@ -276,6 +287,7 @@ const Bases = memo(function Bases({
 							x={x * DRAWN}
 							y={y * DRAWN}
 							fill={painted[i]?.on}
+							className={isAway.has(i + 1) ? AWAY : undefined}
 						>
 							{sequence[i]}
 						</text>
@@ -314,6 +326,30 @@ const FORMS: Record<Form, string> = {
 	arcs: "Arc diagram",
 };
 
+const isLoop = ({ element }: { element: StructureElement }) =>
+	"closing" in element;
+/** Whether this is on the loop's side of every pair around it, and not on one of these or behind it. */
+const isInLoop = (
+	element: StructureElement,
+	bases: readonly Point[],
+	at: Point,
+	least: number,
+) => {
+	const own = positionsIn(element.ranges).map((one) => bases[one - 1]);
+	if (!("closing" in element) || own.length === 0) return true;
+	const middle = {
+		x: own.reduce((sum, { x }) => sum + x, 0) / own.length,
+		y: own.reduce((sum, { y }) => sum + y, 0) / own.length,
+	};
+	return element.closing.every(([i, j]) => {
+		const [a, b] = [bases[i - 1], bases[j - 1]];
+		const long = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+		const beside = ({ x, y }: Point) =>
+			((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) / long;
+		return beside(at) * Math.sign(beside(middle)) > least;
+	});
+};
+
 export function StructureDrawing({
 	structured,
 	form,
@@ -332,6 +368,9 @@ export function StructureDrawing({
 	track,
 	withCursor,
 	description,
+	marks = NO_MARKS,
+	touched = [],
+	title,
 }: {
 	structured: Structured;
 	form: Form;
@@ -361,6 +400,12 @@ export function StructureDrawing({
 	withCursor: boolean;
 	/** What it shows and what is selected, for who cannot see it. */
 	description: string;
+	/** What a model tells of these bases. */
+	marks?: Marks;
+	/** What is selected and is not the record touches these. */
+	touched?: readonly number[];
+	/** The file that this is. */
+	title?: ReactNode;
 }) {
 	const { sequence, elements, name } = structured;
 	const facts = useMemo(() => factsOf(structured), [structured]);
@@ -390,9 +435,10 @@ export function StructureDrawing({
 	const fit = useMemo(
 		() =>
 			size && size.width > 0 && size.height > 0
-				? fittedWith(layout, size, withNames)
+				? // With room for the names also while there are none: nothing moves when they come and go.
+					fittedWith(layout, size, true)
 				: undefined,
-		[layout, size, withNames],
+		[layout, size],
 	);
 	/** Left out while all of it is shown: it stays so in a pane that changes its size. */
 	const [own, setOwn] = useState<Own>();
@@ -531,6 +577,11 @@ export function StructureDrawing({
 		});
 
 	/** With a key or a button, which say what came of it. */
+	/** It does not get any larger, or any smaller. */
+	const isAtEnd = (factor: number) =>
+		view !== undefined &&
+		size !== undefined &&
+		zoomed(view, size, factor, smallest).unit === view.unit;
 	const zoomsBy = (factor: number) => {
 		if (!view || !size || !fit) return;
 		const next = zoomed(view, size, factor, smallest).unit;
@@ -583,6 +634,8 @@ export function StructureDrawing({
 		const points = (isSelected ? picked.ranges : [picked.cursor]).flatMap(
 			([from, to]) => bases.slice(from - 1, to),
 		);
+		// In full view all of it is there already, and large enough.
+		if (!own && !layout.isLine && view.unit >= CLEAR) return;
 		const next =
 			picked === went
 				? goneTo(
@@ -654,7 +707,13 @@ export function StructureDrawing({
 				position = i + 1;
 			}
 		});
-		return position;
+		// The sign of a base is a part of it, and no way to its stem.
+		const signed = marks.toCheck.find((one) => {
+			const { x, y } = bases[one - 1];
+			const from = { x: (at.x - x) * unit, y: (at.y - y) * unit };
+			return isOnSign(from, unit, radius, layout.isLine);
+		});
+		return signed ?? position;
 	};
 	const areas = useMemo(
 		() =>
@@ -680,13 +739,24 @@ export function StructureDrawing({
 		const at = toLayout(view, size, point);
 		const isOnBase =
 			base !== undefined &&
-			Math.hypot(bases[base - 1].x - at.x, bases[base - 1].y - at.y) <= RADIUS;
+			(marks.toCheck.includes(base) ||
+				Math.hypot(bases[base - 1].x - at.x, bases[base - 1].y - at.y) <=
+					RADIUS);
 		if (isOnBase) return elements.list.indexOf(partAt(elements, base));
-		const around = parts
+		const inside = parts
 			.map((_, index) => index)
 			.filter((index) =>
 				parts[index].outlines.some((outline) => isWithin(outline, at)),
 			);
+		// The pair that closes a loop, and what is behind it, belongs to the stem.
+		const inStem = inside.some((index) => parts[index].element.kind === "stem");
+		const around = inside.filter(
+			(index) =>
+				layout.isLine ||
+				!inStem ||
+				!isLoop(parts[index]) ||
+				isInLoop(parts[index].element, bases, at, LINE / unit),
+		);
 		around.sort((a, b) => areas[a] - areas[b]);
 		return around[0] ?? (base && elements.list.indexOf(partAt(elements, base)));
 	};
@@ -983,11 +1053,15 @@ export function StructureDrawing({
 	};
 
 	const describedBy = useId();
+	/** What a click would take: on a base it is that base, and its stem or loop only on the name or the line of that. */
 	const outline =
 		hovered === undefined
 			? parts.find(({ element }) => element === pointed?.part)
-			: parts[hovered];
-	const ringed = pointed?.position ? bases[pointed.position - 1] : undefined;
+			: baseUnder === undefined
+				? parts[hovered]
+				: undefined;
+	const underIs = isDragged ? undefined : baseUnder;
+	const ringed = bases[(pointed?.position ?? underIs ?? 0) - 1];
 	const across = lineAt(
 		isDragged ? undefined : (baseUnder ?? (withCursor ? picked.cursor[0] : 0)),
 	);
@@ -995,11 +1069,11 @@ export function StructureDrawing({
 		<section
 			aria-label="2D drawing"
 			{...pointing.handlers}
-			className="group/pane relative flex min-h-0 min-w-0 flex-col overflow-clip rounded-2xl bg-ink [--ground:var(--ink)] forced-colors:[--chalk:CanvasText] forced-colors:[--ground:Canvas] forced-colors:[--line-2:CanvasText] forced-colors:[--outline:CanvasText] forced-colors:[--quiet:CanvasText] forced-colors:[--ring:Highlight]"
+			className="group/pane @container/pane relative flex min-h-0 min-w-0 flex-col overflow-clip rounded-2xl bg-ink [--ground:var(--ink)] forced-colors:[--chalk:CanvasText] forced-colors:[--ground:Canvas] forced-colors:[--line-2:CanvasText] forced-colors:[--outline:CanvasText] forced-colors:[--quiet:CanvasText] forced-colors:[--ring:Highlight]"
 		>
-			<div className="flex min-h-11 items-center gap-0.5 py-1 pr-2 pl-4">
-				<h3 className="text-base font-semibold">2D</h3>
-				<div className="mr-auto pl-1">
+			<div className="flex min-h-11 items-center gap-0.5 px-2 py-1 @max-[20rem]/pane:gap-0 @max-[20rem]/pane:px-1">
+				{title}
+				<div className="mr-auto @max-[26rem]/pane:[&_svg]:hidden">
 					<DropdownMenu
 						label="Drawn as"
 						onCloseAutoFocus={menu.onCloseAutoFocus}
@@ -1026,24 +1100,31 @@ export function StructureDrawing({
 						</Button>
 					</DropdownMenu>
 				</div>
-				<Tool label="Zoom out" onClick={() => zoomsBy(0.8)}>
+				<Tool
+					label="Zoom out"
+					aria-disabled={isAtEnd(0.8) || undefined}
+					onClick={() => zoomsBy(0.8)}
+				>
 					<Minus aria-hidden />
 				</Tool>
-				<Tool label="Zoom in" onClick={() => zoomsBy(1.25)}>
+				<Tool
+					label="Zoom in"
+					aria-disabled={isAtEnd(1.25) || undefined}
+					onClick={() => zoomsBy(1.25)}
+				>
 					<Plus aria-hidden />
 				</Tool>
-				<Button variant="ghost" size="sm" onClick={fits}>
-					Fit
-				</Button>
-				<Button
-					variant="ghost"
-					size="sm"
+				<Tool label="Fit" onClick={fits}>
+					<Maximize aria-hidden />
+				</Tool>
+				<Tool
+					label="Labels"
 					aria-pressed={withNames}
-					className="aria-pressed:bg-select-wash aria-pressed:text-chalk aria-pressed:shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:aria-pressed:outline-1"
+					className={SWITCH}
 					onClick={() => setWithNames((on) => !on)}
 				>
-					Labels
-				</Button>
+					<Tag aria-hidden />
+				</Tool>
 			</div>
 			<div ref={stage} className="relative min-h-0 flex-1">
 				<svg
@@ -1072,7 +1153,7 @@ export function StructureDrawing({
 					}}
 					onKeyDown={onKeyDown}
 					className={cn(
-						"focus-inside absolute inset-0 size-full touch-none select-none rounded-xl",
+						"focus-line absolute inset-0 size-full touch-none select-none rounded-xl",
 						isDragged
 							? "cursor-grabbing"
 							: layout.isLine && baseUnder !== undefined
@@ -1082,7 +1163,16 @@ export function StructureDrawing({
 				>
 					{origin && (
 						<g transform={`translate(${origin.x} ${origin.y})`}>
-							{outline && !isDragged && (
+							{outline && !isDragged && !layout.isLine && isLoop(outline) && (
+								<Taken
+									name={outline.element.name}
+									ranges={outline.element.ranges}
+									bases={bases}
+									unit={unit}
+									radius={radius}
+								/>
+							)}
+							{outline && !isDragged && (layout.isLine || !isLoop(outline)) && (
 								<g
 									data-slot="drawing-outline"
 									data-name={outline.element.name}
@@ -1126,9 +1216,19 @@ export function StructureDrawing({
 									structured={structured}
 									layout={layout}
 									painted={painted}
+									missing={marks.missing}
 									withLetters={hasLetters(unit, layout.isLine)}
 								/>
 							</g>
+							{marks.toCheck.length > 0 && (
+								<Marked
+									positions={marks.toCheck}
+									bases={bases}
+									unit={unit}
+									radius={radius}
+									isLine={layout.isLine}
+								/>
+							)}
 							{across.length > 0 && (
 								<path
 									data-slot="line-of-pair"
@@ -1156,6 +1256,19 @@ export function StructureDrawing({
 									/>
 								))}
 							</g>
+							{touched.map((position) => {
+								// What is selected has its own line there.
+								if (has(picked.ranges, position)) return null;
+								const { x, y } = bases[position - 1];
+								return (
+									<Pointed
+										key={position}
+										at={{ x: x * unit, y: y * unit }}
+										radius={radius + 4}
+										isQuiet
+									/>
+								);
+							})}
 							{ringed && (
 								<Pointed
 									at={{ x: ringed.x * unit, y: ringed.y * unit }}

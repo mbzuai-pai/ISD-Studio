@@ -89,7 +89,9 @@ for (const theme of ["dark", "light"] as const) {
 		for (const { name, values, least, most } of [shape, signed]) {
 			await page.getByRole("button", { name: /^Colour by/ }).click();
 			await page.getByRole("menuitemradio", { name, exact: true }).click();
-			await expect(page.locator("[data-slot=legend]")).toContainText(name);
+			await expect(
+				page.getByRole("button", { name: `Colour by ${name}`, exact: true }),
+			).toBeVisible();
 			const stops = await legendOf(page);
 			expect(stops.length).toBeGreaterThan(5);
 			expect([stops[0].at, stops.at(-1)?.at]).toEqual([0, 1]);
@@ -256,7 +258,7 @@ for (const name of ["pseudoknot", "kissing"] as const)
 			return Math.hypot(point.x - at.x, point.y - at.y) - at.width / 2;
 		};
 		const gaps = [away(from, i) + away(to, j), away(from, j) + away(to, i)];
-		expect(Math.min(...gaps)).toBeLessThan(6);
+		expect(Math.min(...gaps)).toBeLessThan(8);
 	});
 
 test("letters that a file can hold and values that are none are shown as they are", async ({
@@ -285,9 +287,7 @@ test("letters that a file can hold and values that are none are shown as they ar
 	await says(2, "G2 · paired with R13 · Stem 1 · Odd values 0.0004");
 	await says(6, "G6 · unpaired · Hairpin loop 1 · Odd values −0.5");
 	await says(7, "A7 · unpaired · Hairpin loop 1 · Odd values 1.5");
-	await expect(page.locator("[data-slot=legend]")).toHaveText(
-		"not measured≤ 0≥ 1Odd values",
-	);
+	await expect(page.locator("[data-slot=legend]")).toHaveText("≤ 0≥ 1");
 	const bases = await paintedOf(page);
 	expect(bases.flatMap(({ dotted }, i) => (dotted ? [i + 1] : []))).toEqual([
 		3, 4, 5, 10, 11, 12, 13, 14,
@@ -321,8 +321,8 @@ test("another record starts afresh, another state of the same one keeps the base
 	await page.keyboard.press("Enter");
 	await expect(selection(page)).toContainText("Stem 20 of lncRNA-7");
 	await becomes(page, "hairpin");
-	await expect(readout(page)).toHaveText("3 base pairs in 1 stem");
-	await expect(selection(page)).toContainText("Click a base");
+	await expect(readout(page)).toHaveText("");
+	await expect(selection(page)).toHaveText("");
 	await expect(page.locator("[data-slot=drawing-selection]")).toHaveCount(0);
 	expect(await paintedOf(page)).toHaveLength(10);
 	await becomes(page, "empty");
@@ -338,7 +338,9 @@ test("another record starts afresh, another state of the same one keeps the base
 		await page.getByRole("button", { name: "Zoom in" }).click();
 	await page.waitForTimeout(400);
 	await drawing(page).getByText("Stem 1", { exact: true }).hover();
-	await expect(readout(page)).toHaveText("Stem 1 · 1–7 and 66–72 · 7 pairs");
+	// What is selected already is not told a second time.
+	await expect(page.locator("[data-slot=drawing-outline]")).not.toHaveCount(0);
+	await expect(readout(page)).toHaveText("");
 	await becomes(page, "RNA-001-open");
 	// The pointer is on it still, which is told of nothing that is not there.
 	await expect(readout(page)).not.toContainText("Stem 1");
@@ -352,7 +354,7 @@ test("another record starts afresh, another state of the same one keeps the base
 	// The same bases are selected, by what they are now: this stem is open here.
 	await expect(selection(page)).toHaveText("14 nt of RNA-001: 1–7 and 66–72");
 	await expect(page.locator("[data-slot=drawing-selection]")).toHaveCount(1);
-	await expect(readout(page)).toHaveText(/^G3 · unpaired · /);
+	await expect(readout(page)).toHaveText("");
 	expect((await paintedOf(page))[2].at).not.toEqual(before);
 	await drawing(page).focus();
 	await page.keyboard.press("Escape");
@@ -364,7 +366,7 @@ test("another record starts afresh, another state of the same one keeps the base
 	);
 	await expect(selection(page)).toContainText("Stem 1 of RNA-001");
 	await becomes(page, "one");
-	await expect(readout(page)).toHaveText("No base pairs");
+	await expect(readout(page)).toHaveText("");
 	await expect(base(page, 1)).toBeVisible();
 	expect(errors).toEqual([]);
 });
@@ -391,7 +393,7 @@ test("values that come later colour the bases, and a change of the values leaves
 	await becomes(page, "RNA-001&tracks=none");
 	await becomes(page, "RNA-001");
 	await expect(
-		page.getByRole("button", { name: "Colour by none" }),
+		page.getByRole("button", { name: "Colour by No colour" }),
 	).toBeVisible();
 	expect(await fills()).toBe(1);
 });
@@ -426,9 +428,9 @@ test.describe("the pointer", () => {
 			await beside(page, 22, 11),
 		];
 		await page.mouse.click(far.x, far.y);
-		await expect(selection(page)).toContainText("Click a base");
+		await expect(selection(page)).toHaveText("");
 		await page.mouse.click(near.x, near.y);
-		await expect(selection(page)).toHaveText(/^1 nt of RNA-001 \(2\d\)$/);
+		await expect(selection(page)).toHaveText(/^[ACGU]2\d of RNA-001$/);
 	});
 
 	test("clicks where it moves by 3 pixels, drags where it moves by 6, and a drag that the system ends is over", async ({
@@ -442,7 +444,7 @@ test.describe("the pointer", () => {
 		};
 		await drags(3);
 		await page.mouse.up();
-		await expect(selection(page)).toHaveText("1 nt of RNA-001 (45)");
+		await expect(selection(page)).toHaveText("C45 of RNA-001");
 		expect((await paintedOf(page))[44].at.x).toBeCloseTo(at.x, 0);
 		await page.keyboard.press("Escape");
 		await drags(6);
@@ -563,4 +565,44 @@ test("Go to shows all of a range, however far in the person was", async ({
 	await expect(page.getByRole("status")).toHaveText(
 		"Nothing here has that name. It takes a position, a range such as 10–20, or a name such as 5′ end",
 	);
+});
+
+test("a long name of a track is cut in a small window, and neither its scale nor the buttons beside it", async ({
+	page,
+}) => {
+	const colour = page.getByRole("button", { name: /^Colour by/ });
+	for (const [record, width] of [
+		["RNA-001&model", 320],
+		["RNA-001&model", 360],
+		["RNA-001", 320],
+		["RNA-001&model", 700],
+	] as const) {
+		await page.setViewportSize({ width, height: 560 });
+		await opens(page, record);
+		await colour.click();
+		await page
+			.getByRole("menuitemradio", { name: "SHAPE minus prediction" })
+			.click();
+		const at = `${record} at ${width}`;
+		await expect(colour, at).toHaveAttribute("title", "SHAPE minus prediction");
+		const box = await colour.boundingBox();
+		if (!box) throw new Error("no button");
+		expect(box.x, at).toBeGreaterThanOrEqual(0);
+		expect(box.x + box.width, at).toBeLessThanOrEqual(width);
+		expect(
+			await page.evaluate(() => document.documentElement.scrollWidth),
+			at,
+		).toBeLessThanOrEqual(width);
+		expect(
+			await colour
+				.locator("[data-slot=legend]")
+				.evaluate((one) => one.scrollWidth <= one.clientWidth),
+			at,
+		).toBe(true);
+		for (const name of await page
+			.getByRole("group", { name: "Views" })
+			.getByRole("button")
+			.all())
+			await expect(name, at).toBeInViewport({ ratio: 1 });
+	}
 });

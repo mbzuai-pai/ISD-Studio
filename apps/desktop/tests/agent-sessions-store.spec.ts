@@ -635,29 +635,28 @@ test("a closed one is told as closed until something was said in it, and again w
 	const [{ live }] = sessions.get().opened.filter(({ live }) => live.id);
 	live.open();
 	const turn = (n: number) => ({ n, parts: [] }) as unknown as Turn;
-	const draws = (what: Partial<AgentSession>) =>
-		sessions.draws(
-			"session-1",
-			drawn({ approvals: [], folder: "/p", ...what }),
-		);
+	const draws = (...turns: Turn[]) =>
+		sessions.draws("session-1", drawn({ approvals: [], folder: "/p", turns }));
 	const is = () => !!sessions.closedAs("session-1");
-	const one = { turns: [turn(1)] };
-	const two = { turns: [turn(1), turn(2)] };
 	await until(() => live.get().link, "following");
-	draws(one);
+	draws(turn(1));
 	expect(await sessions.close("session-1")).toBeUndefined();
 	expect(is()).toBe(true);
 	await until(live.isClosed, true);
-	draws(one);
-	// A message begins to open it again, and comes back.
-	draws({ ...two, busy: true });
-	expect(is()).toBe(false);
-	draws(one);
 	expect(is()).toBe(true);
-	// It arrived, and somebody has ended the session before the window saw it open.
-	draws(two);
+	// A message begins to open it again, and comes back.
+	draws(turn(1), turn(2));
 	expect(is()).toBe(false);
-	draws(one);
-	expect(is()).toBe(false);
+	draws(turn(1));
+	expect(is()).toBe(true);
+	// Somebody goes on with it and ends it, and this window reads it only then.
+	const { routes } = service.of("session-1");
+	await service.routes.resumeSession(1, "session-1", { request_id: "again" });
+	await routes.sendMessage("session-1", { message_id: "m2", text: "And?" });
+	service.of("session-1").end();
+	live.open();
+	await until(() => live.get().session.turns.length, 2);
+	draws(turn(1), turn(2));
+	await until(is, false);
 	live.close();
 });

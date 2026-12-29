@@ -19,6 +19,8 @@ export type SessionRow = {
 	value?: string;
 	/** It counts more than the end of its name: what became of the session, or when it was used, which tells apart what is called alike. */
 	stays?: boolean;
+	/** It is not when the session was used, but what became of it. */
+	isState?: boolean;
 	/** What the value stands for. */
 	description?: string;
 	/** What a menu says beside its name. */
@@ -77,7 +79,10 @@ function stateOf(
 	/** The list is as the service has it now. */
 	isRead: boolean,
 	closes: { isClosing: boolean; not?: NotKept },
-): Pick<SessionRow, "state" | "value" | "stays" | "told" | "description"> {
+): Pick<
+	SessionRow,
+	"state" | "value" | "stays" | "isState" | "told" | "description"
+> {
 	const waits = drawn
 		? drawn.requests.length > 0
 		: row?.state === "awaiting-approval";
@@ -87,12 +92,13 @@ function stateOf(
 		: row?.state === "running" || row?.state === "starting";
 	if (works) return { state: "working", told: "Working" };
 	if (closes.isClosing)
-		return { value: "closing…", stays: true, told: "Closing…" };
-	if (row && closes.not)
+		return { value: "closing…", stays: true, isState: true, told: "Closing…" };
+	if (closes.not)
 		return {
-			value: "not closed",
+			value: closes.not.isUnsure ? "may be open" : "not closed",
 			stays: true,
-			told: "Not closed",
+			isState: true,
+			told: closes.not.isUnsure ? "May be open" : "Not closed",
 			description: closes.not.why,
 		};
 	if (unseen)
@@ -105,6 +111,7 @@ function stateOf(
 		return {
 			value: "ended",
 			stays: true,
+			isState: true,
 			told: "Ended",
 			description: `${drawn.runtime.name} does not have this conversation any more`,
 		};
@@ -120,6 +127,7 @@ function stateOf(
 			? {
 					value: "removed",
 					stays: true,
+					isState: true,
 					told: "Removed",
 					description: "It is not in this project any more",
 				}
@@ -129,6 +137,7 @@ function stateOf(
 		return {
 			value: "not sent",
 			stays: true,
+			isState: true,
 			told: "Not sent",
 			description: "Its first message was not sent",
 		};
@@ -136,6 +145,7 @@ function stateOf(
 		return {
 			value: "failed",
 			stays: true,
+			isState: true,
 			told: "Failed",
 			description: "The agent could not go on",
 		};

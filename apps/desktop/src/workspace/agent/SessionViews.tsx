@@ -375,6 +375,7 @@ export function SessionsList({ sessions }: { sessions: Sessions }) {
 					state: row.state,
 					value: row.value,
 					stays: row.stays,
+					isState: row.isState,
 					isDim: row.isClosed,
 					description: [
 						row.about && row.agent,

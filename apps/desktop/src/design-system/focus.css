@@ -37,6 +37,12 @@
 	.focus-inside {
 		outline-offset: calc(var(--focus-width) * -1);
 	}
+	/* A drawing or a model fills its pane and has a mark of its own where the person is: a ring round all of it would be the loudest
+	   thing on the screen, so it is a line. */
+	.focus-line {
+		--focus-width: 1px;
+		outline-offset: -1px;
+	}
 	/* A heading that Studio gives focus to heads a card (a request, the summary of a turn), and the card shows it on its edge: a box
 	   round the words would look like a field or a button, and the heading is neither. Of a card within a card (the summary of a turn,
 	   in its turn) only the inner one shows it. The keys that hide the ring hide this. */

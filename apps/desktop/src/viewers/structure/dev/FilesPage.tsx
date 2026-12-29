@@ -35,6 +35,8 @@ const CASES = [
 	"unpaired",
 	"named",
 	"values",
+	"short",
+	"apart",
 ] as const;
 
 const VALUES = [
@@ -48,6 +50,11 @@ const VALUES = [
 /** What the file calls the residues that are other bases, and those that fit in more than one way. */
 const OTHERS = ["102", "103"];
 const AMBIGUOUS = ["112", "113", "114"];
+const APART: [number, number][] = [
+	[1, 14],
+	[2, 7],
+	[8, 13],
+];
 /** Another molecule. */
 const TURNED: { [letter: string]: string | undefined } = {
 	A: "C",
@@ -102,6 +109,8 @@ export function FilesPage({ cases }: { cases: string }) {
 					matches: true,
 					notes: secondary.notes.slice(0, 1),
 					...(is("unpaired") && { pairs: [] }),
+					// Of another fold than the model: only the first pair is one of its own.
+					...(is("apart") && { pairs: APART }),
 				};
 			}
 			if (is("broken"))
@@ -121,6 +130,12 @@ export function FilesPage({ cases }: { cases: string }) {
 					),
 				});
 			}
+			// Both chains end before the record does.
+			if (is("short"))
+				for (const chain of model.chains)
+					chain.residues = chain.residues.filter(
+						({ position }) => !position || position < 13,
+					);
 			const isUnlike = is("nochains") || of !== RECORD.ref;
 			const [first, ...others] = model.map?.chains ?? [];
 			return {
