@@ -490,6 +490,24 @@ test("where the service does not answer for a while, that it was not closed is s
 	await expect(row(page, /^Fold rna-7/)).toContainText("not closed");
 });
 
+test("what is heard late and all at once does not leave it told as closed", async ({
+	page,
+}) => {
+	await begins(page);
+	await expect(turns(page)).toContainText("Done");
+	await does(page, (sessions) => sessions.of("session-1").tells(false));
+	await head(page).click();
+	await entry(page, "Close session").click();
+	await expect(line(page)).toHaveText(/^Closed · /);
+	await say(page, "Work");
+	await page.waitForTimeout(300);
+	await does(page, (sessions) => sessions.of("session-1").tells(true));
+	await expect(turns(page).last()).toContainText("Running");
+	await page.waitForTimeout(300);
+	await expect(turns(page)).toHaveCount(2);
+	expect(await line(page).textContent()).toBe("");
+});
+
 test("after closing the message box does not ask for the answer to a question any more", async ({
 	page,
 }) => {

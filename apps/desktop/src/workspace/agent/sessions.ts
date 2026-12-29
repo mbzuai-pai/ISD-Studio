@@ -443,6 +443,8 @@ export class Sessions {
 			return end === undefined && turns <= (was.turns ?? turns)
 				? was
 				: undefined;
+		// The end and what came after it were heard together.
+		if (end === undefined && turns > (was.turns ?? turns)) return;
 		// A message opens it again, which the panel shows as a turn already.
 		const shown = this.#drawn.get(one.key)?.turns.length ?? 0;
 		return end !== undefined && shown > turns ? undefined : was;
