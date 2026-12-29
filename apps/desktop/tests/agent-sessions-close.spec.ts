@@ -1,6 +1,7 @@
 // A session is closed by the person (docs/design/workspace-interaction.md, section 8): from its row in the sidebar, from the menu over the
 // panel and from the palette. The service is pretended (`src/workspace/dev/sessionsStandIn.ts`).
 import { expect, type Page, test } from "@playwright/test";
+import { hold } from "./clock";
 import { DEV } from "./components-page";
 import { answer, card, field, turns } from "./live-panel";
 import {
@@ -651,14 +652,20 @@ test("a turn that only begins is stopped too before it is closed", async ({
 test("where closing takes long the conversation says so, and there is nothing more to press", async ({
 	page,
 }) => {
+	// By the page's own clock: a slow machine can take longer for these steps than closing may take before it is told.
+	await page.clock.install();
 	await begins(page);
 	const { goesOn, isAsked } = await holds(page, "closeSession");
 	await head(page).click();
+	await expect(entry(page, "Close session")).toBeVisible();
+	await hold(page);
 	await entry(page, "Close session").click();
 	await isAsked();
-	await page.waitForTimeout(200);
+	await page.clock.runFor(400);
 	expect(await line(page).textContent()).toBe("");
+	await page.clock.runFor(200);
 	await expect(line(page)).toHaveText("Closing…");
+	await page.clock.resume();
 	await expect(row(page, /^Fold rna-7/)).toContainText("closing…");
 	await row(page, /^Fold rna-7/).hover();
 	await expect(
