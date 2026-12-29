@@ -77,10 +77,6 @@ test.describe("the words for the limits", () => {
 		const whole = table(
 			"| Label | Codex | Runs Claude Code | Runs Claude Code, on Windows |",
 		);
-		const forAll =
-			/two facts that hold with Codex whatever is chosen, each on a line of its own: "([^"]+)" and "([^"]+)"/
-				.exec(DESIGN)
-				?.slice(1) ?? ["?"];
 		expect([...short.keys()]).toEqual([
 			"Read only",
 			"Ask first",
@@ -93,14 +89,7 @@ test.describe("the words for the limits", () => {
 			const entry = page.getByRole("menuitemradio", {
 				name: new RegExp(`^${label}`),
 			});
-			// One of them is what a new session of the project starts with.
-			const mark =
-				label === "Work in this project" ? "New sessions start here" : "";
-			await expect(entry).toHaveText(`${label}${mark}${short.get(label)}`);
-			for (const fact of forAll)
-				await expect(
-					page.getByRole("menu").getByText(fact, { exact: true }),
-				).toBeVisible();
+			await expect(entry).toHaveText(`${label}${short.get(label)}`);
 			await entry.click();
 			await limits(page).click();
 			await page
@@ -116,7 +105,7 @@ test.describe("the words for the limits", () => {
 	test("the first message says them as sentences", async ({ page }) => {
 		await openShell(page, { ...WIDE, agent: "idle" });
 		await expect(slot(page, "first-message-notice")).toContainText(
-			"It changes files and runs commands in the project folder without asking. It asks before it writes elsewhere.",
+			"Without asking, it changes files and runs commands in this project, and reads files outside it too.",
 		);
 	});
 
@@ -350,9 +339,8 @@ test.describe("the record of a turn", () => {
 		await openShell(page, WIDE);
 		await settled(page);
 		const before = await groups(page).count();
-		await expect(slot(page, "live-line")).toHaveText(
-			"Waiting for your decision, 0:40 so far",
-		);
+		// The request says that it waits: no line beside it does.
+		await expect(slot(page, "live-line")).toHaveCount(0);
 		await allow(page);
 		await expect(groups(page)).toHaveCount(before + 1);
 		await expect(groups(page).last()).toContainText("Ran 1 command");
@@ -371,7 +359,8 @@ test.describe("the record of a turn", () => {
 		await expect(because).toBeVisible();
 		const [a, b] = [await title.boundingBox(), await because.boundingBox()];
 		expect(b?.y).toBeGreaterThanOrEqual((a?.y ?? 0) + (a?.height ?? 0));
-		await expect(summary(page).getByRole("button").first()).toHaveText("Retry");
+		// The title itself opens what else there is to know; of what can be done Retry is the first.
+		await expect(summary(page).getByRole("button").nth(1)).toHaveText("Retry");
 		await messageField(page).fill("and the loops");
 		const sent = slot(page, "person-message");
 		const before = await sent.count();
@@ -400,9 +389,16 @@ test.describe("the record of a turn", () => {
 		await expect(summary(page)).toContainText(
 			"1 min 52 s: worked 1 min 12 s, waited for you 40 s",
 		);
-		expect(await summary(page).locator("li").count()).toBeGreaterThan(3);
-		for (const line of await summary(page).locator("li").all())
-			await expect(line).toBeVisible();
+		const all = summary(page).locator("li");
+		expect(await all.count()).toBeGreaterThan(3);
+		// At rest there is only what the person has to know, and a press on the title brings the rest.
+		const time = all.filter({ hasText: "1 min 52 s" });
+		await expect(time).toBeHidden();
+		const title = summary(page).getByRole("heading").getByRole("button");
+		await expect(title).toHaveAttribute("aria-expanded", "false");
+		await title.click();
+		await expect(title).toHaveAttribute("aria-expanded", "true");
+		for (const line of await all.all()) await expect(line).toBeVisible();
 		await expect(
 			summary(page).getByRole("button", { name: /^Undo/ }),
 		).toHaveText("Undo…");
@@ -530,8 +526,14 @@ test.describe("the summary says what the turn did, however it ended", () => {
 			await expect(summary(page).getByRole("heading")).toHaveText(title, {
 				timeout: 12_000,
 			});
-			await expect(items(page).nth(0)).toHaveText(changed);
-			await expect(items(page).nth(1)).toHaveText(ran);
+			await expect
+				// In this order, whichever of them are told at once.
+				.poll(async () =>
+					(await items(page).allTextContents()).filter((one) =>
+						[changed, ran].includes(one),
+					),
+				)
+				.toEqual([changed, ran]);
 			await expect(items(page).filter({ hasText: "without this" })).toHaveText(
 				free ? [free] : [],
 			);
@@ -543,9 +545,9 @@ test.describe("the summary says what the turn did, however it ended", () => {
 	test("under No limits there are none to run without", async ({ page }) => {
 		await openShell(page, { ...WIDE, limits: "none" });
 		await button(page, "Stop").click();
-		await expect(items(page).nth(0)).toHaveText(
-			"No change seen in the project folder",
-		);
+		await expect(
+			items(page).getByText("No change seen in the project folder"),
+		).toHaveCount(1);
 		await expect(summary(page)).toContainText(
 			"3 commands ran without limits. Studio cannot tell what they read, wrote or reached.",
 		);
@@ -576,15 +578,11 @@ test.describe("the record of a request", () => {
 			(page) => button(page, "Deny and stop").click(),
 			/^You denied this and stopped the turn · \d/,
 		],
-		[
-			"Stop",
-			(page) => button(page, "Stop").click(),
-			/^Cancelled: you stopped the turn · \d/,
-		],
+		["Stop", (page) => button(page, "Stop").click(), /^Cancelled · \d/],
 		[
 			"a failure",
 			(page) => page.evaluate(() => window.shellDev?.end("failed")),
-			/^Closed: the turn ended before you answered · \d/,
+			/^Not answered · \d/,
 		],
 	];
 	for (const [how, go, said] of ways)
@@ -597,7 +595,7 @@ test.describe("the record of a request", () => {
 				.getByRole("group", { name: "Command" })
 				.textContent();
 			const reason = await slot(page, "request-card")
-				.getByRole("group", { name: "The agent says (not checked by Studio)" })
+				.getByRole("group", { name: "The agent says" })
 				.textContent();
 			await go(page);
 			await expect(record(page)).toContainText(said);
@@ -619,7 +617,6 @@ test.describe("the record of a request", () => {
 			).toBe(command);
 			await expect(record(page).locator("dt")).toHaveText([
 				"Needs",
-				"Runs in",
 				...(how === "Deny…" ? ["Your reason", "In your name"] : []),
 				// For how long, and for what: the button has gone by then.
 				...(how === "Allow for this session" ? ["Allowed"] : []),
@@ -627,16 +624,11 @@ test.describe("the record of a request", () => {
 			await expect(record(page).locator("dl")).toContainText(
 				"no limits for this one command. It can then change any file",
 			);
-			await expect(record(page).locator("dl")).toContainText(
-				"/data/riboswitch-study",
-			);
 			if (how === "Deny…")
 				await expect(record(page).locator("dl")).toContainText(
 					"not in the shared folder",
 				);
-			await expect(record(page)).toContainText(
-				"The agent says (not checked by Studio)",
-			);
+			await expect(record(page)).toContainText("The agent says");
 			await expect(record(page)).toContainText(reason ?? "?");
 		});
 

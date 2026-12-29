@@ -49,6 +49,7 @@ import {
 } from "../agent/telling";
 import {
 	ALSO_REVOKED,
+	ANSWER_FIRST,
 	answeredAs,
 	BY_APPROVAL,
 	CUT_OFF,
@@ -1324,7 +1325,7 @@ export function useAgentStandIn({
 		later(SHUTS_DOWN_AFTER * 1000, () => forced.current());
 	};
 	const answer = (request: Request, what: RequestAnswer, why?: string) => {
-		const words = answeredAs(what, request.about?.kind);
+		const words = answeredAs(what, request.about);
 		const denied = what === "deny" || what === "stop";
 		/** One that is in force for this command already is the approval: a second would outlive its Revoke. */
 		const there = now.current.approvals.find(
@@ -1829,7 +1830,9 @@ export function useAgentStandIn({
 				: undefined,
 		placeholder:
 			busy && last?.stopping === undefined
-				? "Sent when the agent is done"
+				? last?.state === "waiting"
+					? ANSWER_FIRST
+					: "Sent when the agent is done"
 				: "Ask about your data…",
 	};
 }

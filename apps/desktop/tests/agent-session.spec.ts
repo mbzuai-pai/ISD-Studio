@@ -161,16 +161,15 @@ test.describe("the limits and the model", () => {
 			}),
 		).toBeVisible();
 		await expect(coming).toHaveText("From the next turn: Read only");
-		// Under the words for what holds now, and before the exceptions.
-		const [now, next, exceptions] = await Promise.all(
+		// Under the words for what holds now. Of exceptions nothing is said while there are none.
+		const [now, next] = await Promise.all(
 			[
 				list.getByText(/^The agent reads, writes and runs commands/),
 				coming,
-				list.getByRole("heading", { name: "Exceptions of this session" }),
 			].map(async (at) => (await at.boundingBox())?.y ?? Number.NaN),
 		);
 		expect(now).toBeLessThan(next);
-		expect(next).toBeLessThan(exceptions);
+		await expect(list).not.toContainText("Exceptions");
 		await page.keyboard.press("Escape");
 		// The model is no permission.
 		await choose(page, "Work in this project");
@@ -239,59 +238,24 @@ test.describe("the limits and the model", () => {
 		await expect(page.locator('[data-slot="no-limits"]')).toHaveCount(0);
 	});
 
-	test("the menu says whose limits they are, and what has nothing behind it is a line and no entry", async ({
+	test("what has nothing behind it is a line in the menu and no entry", async ({
 		page,
 	}) => {
 		await openShell(page, WIDE);
 		await answer(page, "Allow for this session");
 		await limits(page).click();
 		const menu = page.getByRole("menu");
-		await expect(menu.getByText("Limits of this session")).toBeVisible();
-		await expect(menu).toContainText("Network: off, except 1 command");
-		await expect(menu).toContainText("A change applies from the next turn.");
+		await expect(menu).toContainText(
+			"Commands cannot use the network, except where you allowed it",
+		);
 		await expect(menu.getByRole("menuitemradio")).toHaveCount(4);
 		await expect(menu.getByRole("menuitem")).toHaveText([
 			"Permissions of this session…1 exception",
 		]);
 		// What only tells is not lost for a screen reader, which goes from entry to entry.
 		await expect(menu).toHaveAccessibleDescription(
-			/A change applies from the next turn\. The command that waits is yours to decide either way\. Network: off, except 1 command/,
+			/Commands cannot use the network, except where you allowed it/,
 		);
-	});
-
-	test("its four facts are one block, and no four rows in the rhythm of the entries", async ({
-		page,
-	}) => {
-		await openShell(page, WIDE);
-		await limits(page).click();
-		const facts = page.getByRole("menu").locator("[data-slot=menu-note]");
-		await expect(facts).toHaveText([
-			"Commands can read files outside the project.",
-			"Your own Codex settings can let the agent do more without asking.",
-			"A change applies from the next turn.",
-			"The command that waits is yours to decide either way.",
-			/^Network: off/,
-		]);
-		await settle(page);
-		const at = await facts.evaluateAll((all) =>
-			all.map((el) => {
-				const { top, bottom } = el.getBoundingClientRect();
-				const { fontSize, lineHeight } = getComputedStyle(el);
-				const block = el.parentElement?.getBoundingClientRect();
-				return {
-					top,
-					bottom,
-					type: `${fontSize}/${lineHeight}`,
-					block: [block?.top ?? 0, block?.bottom ?? 0],
-				};
-			}),
-		);
-		for (const { type } of at) expect(type).toBe("12px/16px");
-		for (const i of [1, 2, 3])
-			expect(at[i].top - at[i - 1].bottom).toBeCloseTo(4, 1);
-		expect(at[0].top - at[0].block[0]).toBeCloseTo(8, 1);
-		expect(at[3].block[1] - at[3].bottom).toBeCloseTo(8, 1);
-		expect(at[3].block).toEqual(at[0].block);
 	});
 });
 
@@ -344,7 +308,7 @@ test.describe("Permissions of this session", () => {
 		);
 		await expect(popover(page)).toContainText(/\d\d:\d\d/);
 		await expect(popover(page)).toContainText(
-			"An allowed command can do more than it says. Read it before you allow it.",
+			"An allowed command can do more than it says. Revoking does not undo what was done.",
 		);
 		await revoke.first().focus();
 		await page.keyboard.press("Enter");
@@ -408,10 +372,13 @@ test.describe("Permissions of this session", () => {
 test.describe("the limits, an approval and a change for the next turn", () => {
 	/** Whether an approval that was given under Work in this project counts, and what the network line of the menu says without one. */
 	const SESSIONS = {
-		"Read only": { counts: false, network: "Network: off" },
-		"Ask first": { counts: false, network: "Network: off" },
-		"Work in this project": { counts: true, network: "Network: off" },
-		"No limits": { counts: false, network: "Network: on" },
+		"Read only": { counts: false, network: "Commands cannot use the network" },
+		"Ask first": { counts: false, network: "Commands cannot use the network" },
+		"Work in this project": {
+			counts: true,
+			network: "Commands cannot use the network",
+		},
+		"No limits": { counts: false, network: "Commands can use the network" },
 	} as const;
 	const card = (page: Page) => slot(page, "request-card");
 	/** A session under these limits, in a turn that stands still. Where the limits let one ask, a request waits. */
@@ -482,13 +449,13 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 					await expect(chosen).toHaveCount(next ? 1 : 0);
 					if (next) await expect(chosen).toHaveText(new RegExp(`^${next}`));
 					await expect(
-						menu.getByText(`${network}${n ? ", except 1 command" : ""}`, {
-							exact: true,
-						}),
+						menu.getByText(
+							`${network}${n ? ", except where you allowed it" : ""}`,
+							{
+								exact: true,
+							},
+						),
 					).toBeVisible();
-					await expect(
-						menu.getByText("that waits is yours to decide either way."),
-					).toHaveCount(label === "Read only" ? 0 : 1);
 
 					// Permissions.
 					await menu
@@ -537,7 +504,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 					await expect(card(page)).toHaveCount(label === "Read only" ? 0 : 1);
 					if (label === "No limits") {
 						await expect(card(page).getByRole("heading")).toHaveText(
-							"Studio asks before Agent 1 replaces your v1 of Figure-2",
+							"Studio asks before Codex replaces your v1 of Figure-2",
 						);
 						await expect(card(page)).not.toContainText("without the limits");
 						await expect(card(page)).not.toContainText("use the network");
@@ -620,7 +587,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 		await page.keyboard.press("Escape");
 		const allowed = slot(page, "answer-record").first();
 		await allowed.getByRole("button").first().click();
-		await expect(allowed).toContainText("Runs in");
+		await expect(allowed).toContainText("Needs");
 		await expect(allowed.getByRole("button", { name: /^Revoke/ })).toHaveCount(
 			0,
 		);
@@ -628,7 +595,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 		await popover(page)
 			.getByRole("button", { name: /^Remove from the list/ })
 			.click();
-		await expect(popover(page)).toContainText("Nothing. What you allow");
+		await expect(popover(page)).not.toContainText("pip install");
 		await expect(slot(page, "answer-record")).toHaveCount(records);
 	});
 
@@ -1192,7 +1159,7 @@ test.describe("Latest", () => {
 	const scrolledUp = async (page: Page) => {
 		await openShell(page, { ...WIDE, agent: "finished" });
 		await turns(page).hover();
-		await page.mouse.wheel(0, -300);
+		await page.mouse.wheel(0, -120);
 		await expect(latest(page)).toBeVisible();
 	};
 
@@ -1413,7 +1380,7 @@ test.describe("what a session is called", () => {
 		await openShell(page, { ...WIDE, sessions: 1 });
 		const sidebar = region(page, "sidebar");
 		await expect(slot(page, "request-card").getByRole("heading")).toHaveText(
-			"Agent (Codex) asks to run a command",
+			"Codex asks to run a command",
 		);
 		await expect(
 			page.getByLabel("Write to Agent", { exact: true }),
@@ -1423,7 +1390,7 @@ test.describe("what a session is called", () => {
 
 		await pageMenu(page, "menuitemcheckbox", "Two sessions");
 		await expect(slot(page, "request-card").getByRole("heading")).toHaveText(
-			"Agent 1 (Codex) asks to run a command",
+			"Codex asks to run a command",
 		);
 		await expect(
 			page.getByLabel("Write to Agent 1", { exact: true }),
@@ -1863,7 +1830,7 @@ test.describe("a Stop that takes long", () => {
 			);
 			await expect(messageField(page)).toHaveValue("Then label the families");
 			const cancelled = slot(page, "answer-record").filter({
-				hasText: "Cancelled: you stopped the turn",
+				hasText: "Cancelled",
 			});
 			await expect(cancelled).toHaveCount(
 				asked === "by the answer that stops" ? 1 : 2,
@@ -2501,7 +2468,7 @@ test.describe("the record of an answer", () => {
 	test("whoever scrolls up while the last command runs is not taken to the end when the turn ends", async ({
 		page,
 	}) => {
-		await openShell(page, WIDE);
+		await openShell(page, { width: 1360, height: 640 });
 		await answer(page, "Allow once");
 		await expect(slot(page, "request-card")).toContainText("embed");
 		await button(page, "Allow once").focus();
@@ -2604,7 +2571,7 @@ test.describe("the record of an answer", () => {
 		const record = slot(page, "answer-record").last();
 		await record.getByRole("button").first().click();
 		// A press on its text, where the page's engine gives the record itself focus.
-		await record.getByText("the project folder").click();
+		await record.getByText("no limits for this one command").click();
 		await expect(record).toBeFocused();
 		// The turn before this one has a summary too.
 		await expect(slot(page, "turn-summary")).toHaveCount(2, {
@@ -2634,7 +2601,7 @@ test.describe("the record of an answer", () => {
 	});
 
 	test("what opens near the foot of the turns is in view", async ({ page }) => {
-		await openShell(page, { ...WIDE, agent: "stopped" });
+		await openShell(page, { width: 1360, height: 640, agent: "stopped" });
 		const record = slot(page, "answer-record");
 		const log = region(page, "agent").getByRole("log");
 		/** How far the end of the record is under the end of what is in view of the turns. */

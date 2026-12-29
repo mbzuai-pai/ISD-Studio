@@ -58,14 +58,12 @@ const FREE =
 test("a command that is to start says what it needs and where it runs", () => {
 	const plain = card(undefined);
 	expect(plain).toMatchObject({
-		title: "Agent 1 (Codex) asks to run a command",
+		title: "Codex asks to run a command",
 		subject: "make",
 	});
 	expect(takes(plain)).toEqual(ALL);
-	expect(facts(undefined)).toEqual([
-		`Needs ${FREE}`,
-		"Runs in the project folder",
-	]);
+	// Every command runs in the project folder: only another place is told.
+	expect(facts(undefined)).toEqual([`Needs ${FREE}`]);
 	expect(facts(command("start", { folder: "/project/data" }))[1]).toBe(
 		"Runs in data, in the project folder",
 	);
@@ -73,7 +71,10 @@ test("a command that is to start says what it needs and where it runs", () => {
 		"Runs in /other",
 	);
 	// Where nobody said the folder it is not said to be the project's.
-	expect(facts(command("start"))).toHaveLength(1);
+	for (const how of ["start", "rerun", "sub-command"] as const)
+		expect(facts(command(how)).at(-1), how).toBe(
+			"Runs in a folder that the runtime did not say",
+		);
 	// No limits leaves none to run without.
 	expect(facts(undefined, { under: "full" })[0]).toContain(
 		"none, under “No limits”. The runtime asks all the same.",
@@ -82,7 +83,7 @@ test("a command that is to start says what it needs and where it runs", () => {
 
 test("one that ran before says that, and what stopped it", () => {
 	const again = card(command("rerun", { host: "rfam.org" }));
-	expect(again.title).toBe("Agent 1 (Codex) asks to run a command again");
+	expect(again.title).toBe("Codex asks to run a command again");
 	expect(again.does?.once).toMatch(/^Runs this once more, without limits/);
 	expect(facts(command("rerun", { host: "rfam.org" }))[0]).toBe(
 		`Needs ${FREE} This session's limits kept it from rfam.org.`,
@@ -93,8 +94,10 @@ test("one that ran before says that, and what stopped it", () => {
 });
 
 test("what is asked of a command that runs names that command, or that nobody did", () => {
-	expect(card(command("sub-command", { within: "make all" }))).toMatchObject({
-		title: "Agent 1 (Codex) asks to run a part of a command",
+	expect(
+		card(command("sub-command", { within: "make all", folder: "/project" })),
+	).toMatchObject({
+		title: "Codex asks to run a part of a command",
 		facts: [
 			{ name: "Part of", value: "make all", mono: true },
 			{
@@ -104,9 +107,13 @@ test("what is asked of a command that runs names that command, or that nobody di
 			},
 		],
 	});
+	// Only the part is denied, and that is no end of the command.
+	expect(card(command("sub-command")).does?.deny).toBe(
+		"This part does not run. The command goes on without it, or fails.",
+	);
 	const input = card(command("input", { within: "conda install x" }));
 	expect(input).toMatchObject({
-		title: "Agent 1 (Codex) asks to type into a running command",
+		title: "Codex asks to type into a running command",
 		subjectName: "Input",
 		facts: [
 			{ name: "Into", value: "conda install x", mono: true },
@@ -123,11 +130,15 @@ test("what is asked of a command that runs names that command, or that nobody di
 		command("connection", { command: undefined, host: "rcsb.org" }),
 	);
 	expect(address).toMatchObject({
-		title: "Agent 1 (Codex) asks to reach an address",
+		title: "Codex asks to reach an address",
 		subject: "rcsb.org",
 		facts: [
 			{ name: "For", value: expect.stringContaining("not told which") },
-			{ name: "Blocked by", value: expect.stringContaining("off the network") },
+			{
+				name: "Needs",
+				lead: "the network for this one connection.",
+				value: "It can then send data there. Studio cannot see what.",
+			},
 		],
 	});
 	// One answer is for one connection, and says so.
@@ -149,7 +160,7 @@ const files = (
 
 test("files are named with what is done to them, and where they are", () => {
 	const title = (...changes: [string, string?, string?][]) =>
-		card(files(changes)).title.replace("Agent 1 (Codex) asks to ", "");
+		card(files(changes)).title.replace("Codex asks to ", "");
 	expect(title(["/project/a", "add"])).toBe("make a file");
 	expect(title(["/project/a", "add"], ["/project/b", "add"])).toBe(
 		"make 2 files",
@@ -183,16 +194,16 @@ test("files are named with what is done to them, and where they are", () => {
 	expect(title(["/project/../etc/hosts"])).toContain("outside");
 	// A yes to it lets more happen than is seen.
 	const wide = card(files([["/x/a", "add"]], "/x"));
-	expect(wide.facts.at(-1)?.value).toContain(
-		"write anywhere in /x from then on",
+	expect(facts(files([["/x/a", "add"]], "/x")).at(-1)).toBe(
+		"Also all of /x, until this session closes. The agent can then change and delete anything there without asking.",
 	);
-	// What stands under the answers speaks of the folder too, and not of this change only.
+	// What stands over the answers speaks of the folder too, and not of this change only.
 	expect(wide.does?.once).toBe(
-		"Makes this change. The agent may then write anywhere in that folder without asking.",
+		"Makes this change, and opens that folder to the agent until this session closes. You cannot take that back alone.",
 	);
 	expect(takes(wide)).not.toContain("session");
 	expect(wide.scope).toEqual([
-		"“Allow once”: this change, and from then on any in that folder, without asking.",
+		"Allowing opens that folder to the agent until this session closes. You cannot take that back alone.",
 	]);
 	// Without a name there is nothing to say yes to in the dark.
 	expect(card(files([])).subject).toBe("The runtime did not say which files.");
@@ -223,11 +234,21 @@ test("wider limits are told one by one, and nothing that is asked for is left ou
 	]);
 	expect(wider.labels).toEqual({ once: "Allow for this turn" });
 	expect(takes(wider)).toEqual(["once", "deny", "stop"]);
-	expect(wider.scope?.[0]).toContain("Deny it and say what you would allow");
 	expect(wider.facts[0]).toMatchObject({
 		lead: "all of this, for every command until this turn ends.",
-		value: "Writing includes changing and deleting what is there.",
+		value:
+			"Writing includes changing and deleting what is there. To allow only a part, deny it and say which.",
 	});
+	expect(
+		facts({
+			kind: "permissions",
+			asked: { network: { enabled: true }, fileSystem: { write: ["/x"] } },
+		})[0],
+	).toContain("Writing includes changing and deleting what is there. To allow");
+	// Of one thing there is no part.
+	expect(
+		facts({ kind: "permissions", asked: { network: { enabled: true } } }),
+	).toEqual(["Needs all of this, for every command until this turn ends."]);
 	// Nothing is said of writing where it does not ask for that.
 	expect(facts({ kind: "permissions", asked: NETWORK_ALONE })[0]).not.toContain(
 		"Writing",
@@ -297,7 +318,7 @@ test("what a tool is given is told in lines, and no value of it passes for anoth
 test("the buttons say in short what the lines under them say whole", () => {
 	expect(card(undefined).holds).toEqual({
 		once: "without limits",
-		session: "each time without limits",
+		session: "this command, no limits",
 	});
 	// Under No limits there is nothing to be without.
 	expect(card(undefined, { under: "full" }).holds).toEqual({
@@ -322,7 +343,16 @@ test("the buttons say in short what the lines under them say whole", () => {
 		"this change",
 		"these 2 changes",
 	]);
-	expect(card(files(1, "/x")).holds?.once).toBe("and any in that folder");
+	expect([0, 1, 2].map((n) => card(files(n)).holds?.session)).toEqual([
+		"any later change",
+		"this file, any change",
+		"these 2 files, any change",
+	]);
+	const folder = card(files(1, "/x"));
+	expect(folder.holds?.once).toBe("until this session closes");
+	// It is not for once, and is not called so.
+	expect(folder.labels?.once).toBe("Allow and open the folder");
+	expect(card(files(1)).labels?.once).toBeUndefined();
 	// What runs under such an approval can be another thing by then.
 	expect(card(undefined).scope?.[0]).toContain(
 		"even if a script that it runs has changed",
@@ -355,15 +385,13 @@ test("what this window does not know is shown as it came", () => {
 	);
 	expect(takes(other)).toEqual(["once", "deny"]);
 	const how = card(command("later" as "start"));
-	expect(how.title).toBe("Agent 1 (Codex) asks about a command");
+	expect(how.title).toBe("Codex asks about a command");
 	expect(takes(how)).toEqual(["once", "deny", "stop"]);
 });
 
 test("Studio's own question says who asks", () => {
 	const own = card({ kind: "workspace", facts: [] });
-	expect(own.title).toBe(
-		"Studio asks before Agent 1 changes something of yours",
-	);
+	expect(own.title).toBe("Studio asks before Codex changes something of yours");
 	expect(own.facts[0].value).toContain("under any limits");
 	expect(takes(own)).toEqual(["once", "deny", "stop"]);
 });
@@ -394,6 +422,11 @@ test("a hidden part in what is asked leaves only an answer for this once", () =>
 test("what is allowed for the session ends with tighter limits", () => {
 	const until = card(undefined, {}, { tighter: "Ask first" });
 	expect(until.scope?.[0]).toContain("until the next turn");
+	// In every form of it, however short.
+	for (const form of until.scope ?? [])
+		expect(form).toMatch(
+			/without limits, .*until the next turn(, as you chose Ask first for it| has Ask first)\.$/,
+		);
 	expect(card(undefined).scope?.[0]).toContain("until you close the session");
 	// A session that was not offered is not spoken of.
 	expect(card(undefined, { answers: ["once", "deny"] }).scope?.[0]).toBe(
@@ -504,7 +537,7 @@ test("what nobody said is not shown as if it were known", () => {
 	expect(
 		card(tool, { command: "ena: a tool that was not named" }),
 	).toMatchObject({
-		title: "Agent 1 (Codex) asks to use a tool",
+		title: "Codex asks to use a tool",
 		subject: "ena: a tool that was not named\nid: X1",
 		facts: [
 			{
@@ -552,7 +585,7 @@ test("each answer says how much it lets happen, and why there is no other", () =
 	);
 	expect(card(files([["/project/a"], ["/project/b"]]))).toMatchObject({
 		does: { once: "Makes these 2 changes and no other." },
-		holds: { once: "these 2 changes", session: "any later change" },
+		holds: { once: "these 2 changes", session: "these 2 files, any change" },
 	});
 	expect(card(files([])).does?.once).toBe("Makes these changes and no other.");
 	const why = (about: About) => card(about, { answers: ["once"] }).without;
@@ -566,9 +599,8 @@ test("each answer says how much it lets happen, and why there is no other", () =
 	expect(why(files([["/project/a", "delete"]])).session).toBe(
 		"Deleting can only be allowed once",
 	);
-	expect(why(files([["/x/a"]], "/x")).session).toBe(
-		"There is no other way to allow this",
-	);
+	// The one answer that allows it has the whole row, and nothing has to be said beside it.
+	expect(why(files([["/x/a"]], "/x")).session).toBeNull();
 	expect(
 		why({ kind: "workspace", before: "replaces your v1", facts: [] }).session,
 	).toBe("Replacing a version can only be allowed once");
@@ -580,12 +612,7 @@ test("a card names the limits that are there, and what they hold", () => {
 			["Limits", "Blocked by"].includes(name),
 		)?.value;
 	const address = command("connection", { command: "make", host: "x.org" });
-	expect(limit(address, "project")).toBe(
-		"this session's limits (“Work in this project”), which keep commands off the network.",
-	);
-	expect(limit(address)).toBe(
-		"this session's limits, which keep commands off the network.",
-	);
+	expect(limit(address, "project")).toBeUndefined();
 	expect(limit(address, "full")).toMatch(/^perhaps your own Codex settings/);
 	const tool: About = { kind: "tool", tool: "add" };
 	expect(limit(tool, "project")).toMatch(/^they hold commands, not tools\./);
@@ -597,7 +624,7 @@ test("a card names the limits that are there, and what they hold", () => {
 		"Studio was not told which ones this session has.",
 	);
 	expect(facts(change).at(-1)).toBe(
-		"Also asks to write anywhere in /x from then on, without asking. That includes changing and deleting what is there.",
+		"Also all of /x, until this session closes. The agent can then change and delete anything there without asking.",
 	);
 	// The command that an address is for is code, as everywhere.
 	expect(card(address).facts[0]).toEqual({
@@ -677,7 +704,6 @@ test("nothing that a command is given beside is left out", () => {
 		`Needs ${FREE}`,
 		"Also asks for this: write anywhere in /data; read /etc.",
 		"Reaches rfam.org",
-		"Runs in the project folder",
 		"Runs on remote-gpu-7",
 	]);
 	// So does what an approval for the session covers.
@@ -709,7 +735,6 @@ test("nothing that a command is given beside is left out", () => {
 				expect.arrayContaining([
 					"Also asks for this: write anywhere in /data; read /etc.",
 					"Over socks5",
-					"Runs in the project folder",
 					"Runs on remote-gpu-7",
 				]),
 			);
@@ -748,18 +773,6 @@ test("nothing that a command is given beside is left out", () => {
 	});
 	expect(own.facts.map(({ name }) => name)).toEqual(["Command", "Rule"]);
 	expect(own.without.session).toBe("This can only be allowed once");
-});
-
-test("where the agent says no reason the card says that, and where none is due it does not", () => {
-	const reason = (about: About | undefined, reason: string) =>
-		cardOf(
-			{ command: "make", under: "project", own: 0, about, reason },
-			BY,
-		).facts.some(({ name }) => name === "Reason");
-	expect(reason(undefined, "")).toBe(true);
-	expect(reason(undefined, "It is needed.")).toBe(false);
-	expect(reason(command("connection"), "")).toBe(true);
-	expect(reason({ kind: "question", asks: ["Which?"] }, "")).toBe(false);
 });
 
 const record = (
@@ -998,23 +1011,27 @@ test("an approval is listed as what it is, and only commands and addresses open 
 		);
 		return [network, beyond?.short, beyond?.says];
 	};
-	expect(said([])).toEqual(["Network: off", undefined, undefined]);
+	expect(said([])).toEqual([
+		"Commands cannot use the network",
+		undefined,
+		undefined,
+	]);
 	expect(said([tool])).toEqual([
-		"Network: off",
+		"Commands cannot use the network",
 		"+1",
 		"1 thing is allowed for this session.",
 	]);
 	expect(said([undefined, command("connection"), tool])).toEqual([
-		"Network: off, except 1 command and 1 address",
+		"Commands cannot use the network, except where you allowed it",
 		"+3",
 		"1 command may run without these limits; 1 address may be reached; 1 more thing is allowed.",
 	]);
 	expect(said([], ["Use the network"])[0]).toBe(
-		"Network: on until this turn ends",
+		"Commands can use the network until this turn ends",
 	);
 	// More room for writing opens no network.
 	expect(said([], ["Write in /x"])).toEqual([
-		"Network: off",
+		"Commands cannot use the network",
 		"+1",
 		"Every command has wider limits until this turn ends.",
 	]);

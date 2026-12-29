@@ -65,7 +65,7 @@ export type MenuEntry =
 	| { type: "separator"; id: string }
 	/** A heading that names what follows ("Run 7 · opened by Agent 1"). Not an item: it takes no focus. */
 	| { type: "heading"; id: string; label: string }
-	/** A line that only tells ("Network: off"). It cannot be chosen, so it is no item; it is part of the menu's description. */
+	/** A line that only tells ("Commands cannot use the network"). It cannot be chosen, so it is no item; it is part of the menu's description. */
 	| { type: "note"; id: string; label: string };
 
 export type MenuStatus = "ready" | "loading" | "empty" | "error";

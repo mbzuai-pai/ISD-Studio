@@ -98,7 +98,7 @@ export type Offer = {
 /** Something that is not in the message: why it is offered, in sight, and what can be done with it. */
 export type Offered = {
 	id: string;
-	/** "New selection", "Still selected", "Taken out". */
+	/** "New selection", "Still selected", "Taken out": in sight where there is more than one thing to do with it. */
 	why: string;
 	/** What it is: "RNA-001:12". */
 	what: string;
@@ -143,7 +143,10 @@ export function ContextTray({
 								data-slot="offered"
 								className="inline-flex max-w-full flex-wrap items-center gap-1"
 							>
-								<span className="text-sm text-quiet">{why}:</span>
+								{/* One thing with a plus before it says itself that it can be added. */}
+								{offers.length > 1 && (
+									<span className="text-sm text-quiet">{why}:</span>
+								)}
 								{offers.map(({ id, label, name, adds, onSelect }) => (
 									<button
 										key={id}

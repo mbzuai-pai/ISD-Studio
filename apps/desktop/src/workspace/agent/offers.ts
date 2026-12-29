@@ -81,11 +81,10 @@ const KNOWN: Record<string, Known> = {
 		through: "your Codex sign-in",
 		signIn: "codex login",
 		install: (version) => `npm install -g @openai/codex@${version}`,
-		needs: "It needs npm, which comes with Node.js.",
-		account:
-			"You sign in to it with your ChatGPT account, or with an API key from OpenAI.",
+		needs: "Installing it needs Node.js.",
+		account: "You sign in to it with ChatGPT or an API key.",
 		pages: [
-			{ label: "Get Node.js", href: "https://nodejs.org/en/download" },
+			{ label: "Node.js", href: "https://nodejs.org/en/download" },
 			{ label: "Codex on GitHub", href: "https://github.com/openai/codex" },
 		],
 		signedInAs: ({ method, plan }) => {
@@ -130,7 +129,7 @@ function isBefore(version: string, other: string) {
 
 /** Whoever has never used one is told which app that is. */
 const IN_TERMINAL =
-	"Open a terminal (on a Mac, the app that is called Terminal), paste this and press Enter:";
+	"Paste this into a terminal (on a Mac, the app Terminal) and press Enter:";
 /** What is missing for a session of it, if anything is. What only may be missing keeps nobody from trying: the runtime then says it. */
 function missingFrom(
 	offer: ProviderOffer,
@@ -157,9 +156,7 @@ function missingFrom(
 		return {
 			looked,
 			title: `${name} is not on this computer`,
-			...step(
-				`The agent is ${name}, which ${to} makes and you install yourself. ${account}`,
-			),
+			...step(`${name} is ${to}'s agent. ${account}`),
 			pages,
 			waits: `${name} is not installed`,
 		};

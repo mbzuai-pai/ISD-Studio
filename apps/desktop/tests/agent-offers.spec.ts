@@ -85,7 +85,7 @@ test.describe("what is missing", () => {
 
 	test("a runtime that is not there, with what installs the version that was tested", () => {
 		expect(missing("not-installed")?.says).toMatch(
-			/^The agent is Codex, which OpenAI makes and you install yourself\. You sign in to it with your ChatGPT account, or with an API key from OpenAI\./,
+			/^Codex is OpenAI's agent\. You sign in to it with ChatGPT or an API key\. Installing it needs Node\.js\./,
 		);
 		expect(missing("not-installed")).toMatchObject({
 			title: "Codex is not on this computer",

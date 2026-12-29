@@ -445,7 +445,7 @@ test.describe("F6 and Shift+F6", () => {
 			// The open tab of the lower panel.
 			dock: "History",
 			// What the agent waits for: the request's heading, and never one of its answers.
-			agent: "Agent 1 (Codex) asks to run a command",
+			agent: "Codex asks to run a command",
 		});
 	});
 
@@ -473,7 +473,7 @@ test.describe("F6 and Shift+F6", () => {
 		await page.keyboard.press("Shift+F6");
 		expect(await focusAt(page)).toEqual({
 			region: "agent",
-			name: "Agent 1 (Codex) asks to run a command",
+			name: "Codex asks to run a command",
 		});
 		// Enter there answers nothing.
 		await page.keyboard.press("Enter");

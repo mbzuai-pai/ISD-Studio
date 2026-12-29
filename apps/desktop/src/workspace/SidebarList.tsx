@@ -291,7 +291,7 @@ function SidebarRow({
 			: []),
 	];
 	const describedBy = useId();
-	const value = current === "in view" ? current : item.value;
+	const { value } = item;
 	const button = (
 		// The name is whole here where the row cuts it.
 		<Tooltip content={item.whole ?? name} side="right" when={isCut}>

@@ -1,11 +1,12 @@
 // A project's sessions in the window (`src/workspace/agent/sessions.ts`, `AgentSessions.tsx`, `SessionViews.tsx`): one begins with its
 // first message, several are open at once, and what is missing to begin one is said with the step that helps. The service is
 // pretended (`src/workspace/dev/sessionsStandIn.ts`).
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { DEV } from "./components-page";
 import { card, composer, field, hears, turns } from "./live-panel";
 import {
 	asked,
+	choose,
 	does,
 	first,
 	head,
@@ -280,6 +281,107 @@ test.describe("a session begins", () => {
 	});
 });
 
+test.describe("the limits of the next session", () => {
+	const button = (page: Page, label: string) =>
+		composer(page).getByRole("button", {
+			name: new RegExp(`^Limits: ${label}`),
+		});
+	const presets = async (page: Page) =>
+		(await asked(page, "startSession")).map(([, { preset }]) => preset);
+
+	test("are those of the one before where these are tighter, and never wider than usual", async ({
+		page,
+	}) => {
+		await open(page);
+		await choose(page, /^Read only/);
+		await say(page, "What is in this file?");
+		await expect(turns(page)).toHaveCount(1);
+		await newSession(page);
+		await expect(button(page, "Read only")).toBeVisible();
+		await expect(first(page)).toContainText("It changes nothing");
+		// What the person chooses for it counts.
+		await choose(page, /^Ask first/);
+		await say(page, "Fold rna-7");
+		await expect(rows(page)).toHaveCount(2);
+		// From the first one, which had the tightest.
+		await row(page, /^What is in this file/).click();
+		await expect(button(page, "Read only")).toBeVisible();
+		await newSession(page);
+		await expect(button(page, "Read only")).toBeVisible();
+		await newSession(page);
+		await expect(button(page, "Read only")).toBeVisible();
+		await say(page, "And this one?");
+		await expect(rows(page)).toHaveCount(3);
+		expect(await presets(page)).toEqual(["read-only", "ask", "read-only"]);
+	});
+
+	test("are the usual ones otherwise, and what was chosen for one that has not begun stays", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Fold rna-7");
+		await expect(turns(page)).toHaveCount(1);
+		await newSession(page);
+		await expect(button(page, "Work in this project")).toBeVisible();
+		await choose(page, /^Ask first/);
+		await field(page).fill("Later");
+		await row(page, /^Fold rna-7/).click();
+		await expect(button(page, "Work in this project")).toBeVisible();
+		await newSession(page);
+		await expect(field(page)).toHaveText("Later");
+		await expect(button(page, "Ask first")).toBeVisible();
+	});
+
+	test("stay those of the one before that where the person goes elsewhere before it begins", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Fold rna-7");
+		await expect(turns(page)).toHaveCount(1);
+		await newSession(page);
+		await choose(page, /^Read only/);
+		await say(page, "What is in this file?");
+		await expect(rows(page)).toHaveCount(2);
+		await newSession(page);
+		await field(page).fill("And this one?");
+		await row(page, /^Fold rna-7/).click();
+		await expect(button(page, "Work in this project")).toBeVisible();
+		await newSession(page);
+		await expect(field(page)).toHaveText("And this one?");
+		await expect(button(page, "Read only")).toBeVisible();
+		await field(page).press("Enter");
+		await expect(rows(page)).toHaveCount(3);
+		expect((await presets(page)).at(-1)).toBe("read-only");
+	});
+
+	test("are tightened for one that was being written, too, where the person comes to it from tighter ones", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Fold rna-7");
+		await expect(turns(page)).toHaveCount(1);
+		await newSession(page);
+		await field(page).fill("Later");
+		await expect(button(page, "Work in this project")).toBeVisible();
+		await row(page, /^Fold rna-7/).click();
+		await choose(page, /^Read only/);
+		await newSession(page);
+		await expect(field(page)).toHaveText("Later");
+		await expect(button(page, "Read only")).toBeVisible();
+	});
+
+	test("take over what was chosen in the one before for its next turn", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Fold rna-7");
+		await expect(turns(page)).toHaveCount(1);
+		await choose(page, /^Read only/);
+		await newSession(page);
+		await expect(button(page, "Read only")).toBeVisible();
+	});
+});
+
 test.describe("what is missing", () => {
 	test("is said with the step that helps, and Send waits for it", async ({
 		page,
@@ -361,21 +463,22 @@ test.describe("what is missing", () => {
 		await open(page, { offers: "not-installed" });
 		const notice = missing(page);
 		await expect(notice).toContainText(
-			"It needs npm, which comes with Node.js. Open a terminal (on a Mac, the app that is called Terminal)",
+			"Installing it needs Node.js. Paste this into a terminal (on a Mac, the app Terminal)",
 		);
-		for (const name of ["Get Node.js", "Codex on GitHub"])
+		for (const name of ["Node.js", "Codex on GitHub"])
 			await expect(notice.getByRole("button", { name })).toBeVisible();
 		// Whoever listens hears the command with the rest.
 		await expect(
 			notice.getByRole("status").filter({ hasText: "npm install -g" }),
 		).toHaveCount(1);
-		const looked = notice.getByRole("status").last();
-		await expect(looked).toHaveText(
-			/^Studio looked at 10:00:0\d, where Codex is usually installed and where your terminal finds it\.$/,
-		);
+		// When it looked is of interest to whoever has asked it to.
+		await expect(notice).not.toContainText("Studio looked at");
 		await page.clock.runFor(60_000);
 		await notice.getByRole("button", { name: "Look again" }).click();
-		await expect(looked).toHaveText(/^Studio looked at 10:01:0\d/);
+		const looked = notice.getByRole("status").last();
+		await expect(looked).toHaveText(
+			/^Studio looked at 10:01:0\d, where Codex is usually installed and where your terminal finds it\.$/,
+		);
 	});
 
 	test("is not known while Studio looks: what is written waits, and says for what", async ({

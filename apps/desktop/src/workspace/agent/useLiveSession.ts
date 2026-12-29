@@ -71,7 +71,14 @@ import {
 	UNCHECKED,
 	type Doubt as WhyNot,
 } from "./telling";
-import { ENDED, limitsOf, SERVICE_STOPPED, START, strictness } from "./words";
+import {
+	ANSWER_FIRST,
+	ENDED,
+	limitsOf,
+	SERVICE_STOPPED,
+	START,
+	strictness,
+} from "./words";
 
 /** The bridge's names of the answers, by the panel's. */
 const OPTIONS = Object.fromEntries(
@@ -210,6 +217,8 @@ export type LiveSessionProps = {
 	can?: Capabilities | null;
 	/** The project lets its sessions have No limits. */
 	fullAllowed: boolean;
+	/** The limits that it begins with, where none are chosen for it. */
+	start?: Choice["limits"];
 	/** There is no session yet: begins one, and answers with its ID. The same request begins only one, however often it is made. */
 	begin?: (request: string, what: Partial<Choice>) => Promise<string>;
 	/** The person gave this start up: whatever came of it is taken back, also where nobody knows what that was. */
@@ -233,6 +242,7 @@ export function useLiveSession({
 	runtime,
 	can,
 	fullAllowed,
+	start = START,
 	begin,
 	giveUp,
 	reopen,
@@ -396,7 +406,7 @@ export function useLiveSession({
 			(busy ? last?.limits : (later.limits ?? undefined)) ??
 			presetOf(session.applied) ??
 			// The service cannot say what a session goes on with: that is not taken for more than it may be.
-			(live.id ? "read-only" : cannot[START] ? "ask" : START),
+			(live.id ? "read-only" : cannot[start] ? "ask" : start),
 		model:
 			(busy ? lastTurn.runs.model : later.model) ??
 			session.applied.model ??
@@ -1983,7 +1993,12 @@ export function useLiveSession({
 		setDraft: (text, edit) =>
 			setWriting((before) => edited(before, text, edit)),
 		lines,
-		placeholder: !busy || stopping ? "Ask about your data…" : goesWhere,
+		placeholder:
+			!busy || stopping
+				? "Ask about your data…"
+				: last?.state === "waiting" && !goesInto
+					? ANSWER_FIRST
+					: goesWhere,
 		meaning: question
 			? "Send your answer. It ends this turn."
 			: busy

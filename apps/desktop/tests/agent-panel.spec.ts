@@ -267,10 +267,9 @@ test.describe("the tray", () => {
 		]);
 		await expect(chips(page)).toHaveCount(0);
 		await expect(slot(page, "offer")).toHaveText(["RNA-001 Stem 3"]);
-		// Why it is offered stands before it, for everybody.
-		await expect(slot(page, "offered")).toHaveText(
-			"Still selected:RNA-001 Stem 3",
-		);
+		// Its plus says that it can be added. Why it is offered is in its name.
+		await expect(slot(page, "offered")).toHaveText("RNA-001 Stem 3");
+		await expect(slot(page, "offered").locator("svg")).toHaveCount(1);
 		await expect(slot(page, "offered")).toHaveAccessibleName(
 			"Still selected: RNA-001 Stem 3",
 		);
@@ -492,7 +491,7 @@ test.describe("a request", () => {
 		// What the two that allow let happen stands on them.
 		await expect(all).toHaveText([
 			"Allow oncewithout limits",
-			"Allow for this sessioneach time without limits",
+			"Allow for this sessionthis command, no limits",
 			"Deny…",
 			"Deny and stop",
 		]);
@@ -535,7 +534,7 @@ test.describe("a request", () => {
 		await expect(field).toHaveValue("and by family");
 		await expect(field).toHaveAttribute(
 			"placeholder",
-			"Sent when the agent is done",
+			"Answer first, or write for later",
 		);
 		await page.keyboard.press("Enter");
 		const held = slot(page, "person-message").last();
@@ -561,7 +560,7 @@ test.describe("a request", () => {
 		const at = [once.x + once.width / 2, once.y + once.height / 2] as const;
 		await page.mouse.click(...at);
 		await expect(heading(page)).toHaveText(
-			"Next request: Agent 1 (Codex) asks to run a command",
+			"Next request: Codex asks to run a command",
 		);
 		await expect(heading(page)).toBeFocused();
 		const all = answers(page).getByRole("button");
@@ -624,7 +623,7 @@ test.describe("a request", () => {
 		);
 		// The same command once more: it says so, with what was said to it before.
 		await expect(heading(page)).toHaveText(
-			"Asked again: Agent 1 (Codex) asks to run a command",
+			"Asked again: Codex asks to run a command",
 		);
 		await expect(heading(page)).toBeFocused();
 		await expect(slot(page, "request-card")).toContainText(
@@ -748,7 +747,7 @@ test.describe("the panel's height", () => {
 				turns: one ? null : Math.round(q("[role=log]")?.clientHeight ?? 0),
 				noTurns: panel?.hasAttribute("data-away") ?? false,
 				composerLow: composer?.parentElement?.hasAttribute("data-low") ?? false,
-				underTheAnswers: q("[data-slot=under-the-answers]")?.clientHeight,
+				underTheAnswers: q("[data-slot=answers-say]")?.clientHeight,
 				reason: Math.round((reason?.clientHeight ?? 0) / 20),
 				command: command
 					? command.scrollHeight - command.clientHeight <= 1
@@ -1202,6 +1201,7 @@ test.describe("the turns", () => {
 				width: 1360,
 				height: heights[0],
 				agent: "finished",
+				says: "report",
 			});
 			// The first letter can change what stands under the message, and with it the height of the turns.
 			await messageField(page).fill("a");
@@ -1229,9 +1229,7 @@ test.describe("the turns", () => {
 		await expect(line(page, 1)).toHaveText(
 			"Read 2 items; ran 1 command, 1 failed · 1 s",
 		);
-		await expect(line(page, 1).locator("svg").first()).toHaveClass(
-			/triangle-alert/,
-		);
+		await expect(line(page, 1).locator("svg")).toHaveCount(1);
 		// What is asked is in the card, and the live line says that it waits: the group comes with the answer.
 		await expect(slot(page, "activity-group")).toHaveCount(2);
 		for (const n of [0, 1])
@@ -1307,9 +1305,8 @@ test.describe("the turns", () => {
 		}) => {
 			await openShell(page, { ...WIDE, theme, agent: "failed" });
 			await page.mouse.move(600, 500);
-			const inDanger = await slot(page, "activity-group")
-				.nth(2)
-				.evaluate((group) => {
+			const inDanger = (of: Locator) =>
+				of.evaluate((group) => {
 					const probe = document.createElement("i");
 					probe.style.color = "var(--danger)";
 					group.append(probe);
@@ -1326,7 +1323,16 @@ test.describe("the turns", () => {
 					}
 					return found;
 				});
-			expect(inDanger).toEqual(["glyph", "1 failed", "glyph", "failed"]);
+			// What failed on the way is counted in the line in quiet words, and marked in its row.
+			expect(await inDanger(slot(page, "activity-group").nth(2))).toEqual([
+				"glyph",
+				"failed",
+			]);
+			// What the eye is to find first is that the turn itself failed.
+			expect(await inDanger(slot(page, "turn-summary").last())).toEqual([
+				"glyph",
+			]);
+			expect(await inDanger(slot(page, "turn-summary").first())).toEqual([]);
 		});
 
 	test("a row that nobody was asked about names the limits of then only where the session has others now", async ({
@@ -1365,7 +1371,7 @@ test.describe("the first message", () => {
 		await expect(all).toHaveAttribute("aria-expanded", "false");
 		await all.click();
 		await expect(notice).toContainText("Its commands cannot use the network.");
-		await button(page, "Use an example question").click();
+		await button(page, "Which records have no Stem 3?").click();
 		await expect(messageField(page)).toBeFocused();
 		await expect(messageField(page)).toHaveValue(
 			"Which records have no Stem 3?",
@@ -1380,7 +1386,7 @@ test.describe("the first message", () => {
 		await openShell(page, { ...WIDE, agent: "idle", limits: "none" });
 		const notice = slot(page, "first-message-notice");
 		await expect(notice).toContainText(
-			"goes to OpenAI through your ChatGPT sign-in. Nothing is confined, and no command asks. Only Studio's own tools ask before they replace or remove your work.",
+			"goes to OpenAI through your ChatGPT sign-in. Nothing is confined, and no command asks.",
 		);
 		await expect(
 			notice.getByRole("button", { name: "All it can do without asking" }),
@@ -1398,7 +1404,7 @@ test.describe("the strip at the canvas's foot", () => {
 		page,
 	}) => {
 		await openShell(page, { width: 720, height: 900 });
-		await expect(strip(page)).toContainText("1 request waiting");
+		await expect(strip(page)).toContainText("Codex asks to run a command");
 		const count = strip(page).getByRole("button", {
 			name: "2 attached: Your view, RNA-001 Stem 3. Show them",
 			exact: true,
@@ -1496,6 +1502,8 @@ for (const theme of THEMES)
 						),
 					]
 						.filter((el) => el.checkVisibility())
+						// The end of a turn of which there is nothing to tell is a line, and no card.
+						.filter((el) => !el.matches("[data-slot=turn-summary][data-line]"))
 						.filter((el) => {
 							const s = getComputedStyle(el);
 							return (

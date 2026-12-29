@@ -14,7 +14,8 @@ export const forThisSession = (
 	/** What such a command runs can be another thing by then: the agent may change the files of the project. */
 	const changed = free ? "even if a script that it runs has changed, " : "";
 	const whole = `“For this session”: ${what}, ${free ? "each time without limits, " : ""}${changed}until`;
-	const short = `“For this session”: ${what}, ${free ? "without limits, " : ""}until`;
+	const covers = `“For this session”: ${what}, ${free ? "without limits, " : ""}`;
+	const short = `${covers}until`;
 	return chosen
 		? [
 				`${whole} the next turn, as you chose ${chosen} for it.`,
@@ -22,12 +23,13 @@ export const forThisSession = (
 			]
 		: [
 				`${whole} you close the session, quit Studio or revoke it in Permissions.`,
+				// That it has no limits stays in every form: in a low window the buttons have no room to say it.
+				`${covers}${changed}until you close the session, quit Studio or revoke it.`,
 				...(free
 					? [
-							// The button itself says that it has no limits.
-							`“For this session”: ${what}, ${changed}until the session closes or you revoke it.`,
+							`${covers}even if its script changes, until the session closes or you revoke it.`,
 						]
-					: [`${short} you close the session, quit Studio or revoke it.`]),
+					: []),
 				`${short} the session closes or you revoke it.`,
 				// The smallest window: that it ends with the session its name says too.
 				`${short} you revoke it.`,
@@ -51,30 +53,39 @@ export const LIMITS: readonly {
 	id: LimitsId;
 	label: string;
 	line: string;
+	/** What it does without asking, before the first message. That it reads elsewhere too is a part of it. */
+	first: string;
 	says: string;
 }[] = [
 	{
 		id: "read-only",
 		label: "Read only",
-		line: "Changes nothing and asks nothing: what it may not do is refused.",
+		line: "Runs commands and reads files. Changes none.",
+		first:
+			"Without asking, it runs commands and reads files, outside this project too. It changes nothing.",
 		says: "The agent reads files and runs commands, which cannot change files but can read files outside the project folder. It asks nothing: what it may not do is refused.",
 	},
 	{
 		id: "ask",
 		label: "Ask first",
-		line: "Runs commands that cannot change files. Asks before it changes one.",
+		line: "Runs commands. Asks before it changes a file.",
+		first:
+			"Without asking, it runs commands and reads files, outside this project too. It asks before it changes a file.",
 		says: "The agent reads files and runs commands without asking; its commands cannot change files, but can read files outside the project folder. It asks before changing a file, and before running a command without this session's limits.",
 	},
 	{
 		id: "project",
 		label: "Work in this project",
-		line: "Changes files and runs commands in the project folder without asking. Asks before it writes elsewhere.",
+		line: "Changes files here. Asks before it changes others.",
+		first:
+			"Without asking, it changes files and runs commands in this project, and reads files outside it too.",
 		says: "The agent reads, writes and runs commands inside the project folder without asking; its commands can also read files outside it and write to this session's temporary folder. It asks before writing anywhere else, and before running a command without this session's limits.",
 	},
 	{
 		id: "full",
 		label: "No limits",
-		line: "Nothing is confined, and no command asks. Only Studio's own tools ask before they replace or remove your work.",
+		line: "Nothing is confined, and no command asks.",
+		first: "Nothing is confined, and no command asks.",
 		says: "Nothing is confined: the agent's commands can do whatever your account can, and none of them asks. Studio's own tools still ask before they replace or remove something of yours, and before they write outside the project folder. A command can do all of that without asking.",
 	},
 ];
@@ -82,18 +93,14 @@ export const limitsOf = (id: LimitsId) =>
 	LIMITS.find((one) => one.id === id) as (typeof LIMITS)[number];
 export const strictness = (id: LimitsId) =>
 	LIMITS.findIndex((one) => one.id === id);
+/** In the message field while the turn waits for an answer, and what is written waits for the turn. */
+export const ANSWER_FIRST = "Answer first, or write for later";
 export const OWN_SETTINGS =
 	"Your own Codex settings can let the agent do more without asking.";
-/** What holds for all of them with Codex, under the list: two facts, and each has its own line. */
-export const FOR_ALL = [
-	"Commands can read files outside the project.",
-	OWN_SETTINGS,
-];
-/** The first of them before the first message, with where that goes: it is the other half of it. */
-export const readsElsewhere = (to: string) =>
-	`It can also read files outside this project without asking, and what it reads goes to ${to} too.`;
-/** What new sessions of this project start with. */
+/** What new sessions of this project start with, unless the one before had tighter ones. */
 export const START: LimitsId = "project";
+export const tighterOf = (one: LimitsId, other: LimitsId) =>
+	strictness(one) < strictness(other) ? one : other;
 export const nameOf = (chip: Chip) =>
 	chip.range ? `${chip.label}:${chip.range}` : chip.label;
 /** The same thing at the same version. */
@@ -134,17 +141,17 @@ export const becauseOf = ({
 export const ENDED = {
 	stopped: {
 		turn: "Stopped by you",
-		request: "Cancelled: you stopped the turn",
+		request: "Cancelled",
 		message: "Not sent: the turn was stopped",
 	},
 	failed: {
 		turn: "Failed",
-		request: "Closed: the turn ended before you answered",
+		request: "Not answered",
 		message: "Not sent: the turn failed",
 	},
 	interrupted: {
 		turn: "Interrupted",
-		request: "Closed: the turn ended before you answered",
+		request: "Not answered",
 		message: "Not sent: the turn was interrupted",
 	},
 } as const;
@@ -192,21 +199,29 @@ export const maybeGiven = (why: "service" | "unknown", about: About = STARTS) =>
 /** An answer to what is no single act is called something else. */
 export const answeredAs = (
 	answer: RequestAnswer,
-	kind?: About["kind"],
-): string =>
-	(kind === "question" &&
-		{
-			once: "You answered this",
-			deny: "You skipped this",
-			session: "",
-			// The answer may be the message that follows: the turn's own events do not tell.
-			stop: "You ended the turn at this question",
-		}[answer]) ||
-	(kind === "permissions" &&
-		answer === "once" &&
-		"You allowed this for the turn") ||
-	(kind === "other" && answer === "once" && "You allowed this") ||
-	ANSWERED[answer];
+	about?: Pick<About, "kind"> & { folder?: string },
+): string => {
+	const { kind, folder } = about ?? {};
+	return (
+		(kind === "question" &&
+			{
+				once: "You answered this",
+				deny: "You skipped this",
+				session: "",
+				// The answer may be the message that follows: the turn's own events do not tell.
+				stop: "You ended the turn at this question",
+			}[answer]) ||
+		(kind === "permissions" &&
+			answer === "once" &&
+			"You allowed this for the turn") ||
+		(kind === "other" && answer === "once" && "You allowed this") ||
+		(kind === "files" &&
+			folder &&
+			answer === "once" &&
+			"You allowed this and opened the folder") ||
+		ANSWERED[answer]
+	);
+};
 /** An answer of the person's that did not get there. */
 export const NOT_ARRIVED =
 	"Your answer did not reach the agent. Please answer again.";

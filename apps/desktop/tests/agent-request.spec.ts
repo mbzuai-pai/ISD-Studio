@@ -42,7 +42,7 @@ const ANSWERS = [
 	"Deny…",
 	"Deny and stop",
 ] as const;
-const AGENT_SAYS = "The agent says (not checked by Studio)";
+const AGENT_SAYS = "The agent says";
 const slot = (page: Page, name: string): Locator =>
 	region(page, "agent").locator(`[data-slot="${name}"]`);
 const card = (page: Page) => slot(page, "request-card");
@@ -54,7 +54,7 @@ const command = (page: Page) =>
 	card(page).getByRole("group", { name: "Command" });
 const reason = (page: Page) =>
 	card(page).getByRole("group", { name: AGENT_SAYS });
-const under = (page: Page) => slot(page, "under-the-answers");
+const under = (page: Page) => slot(page, "answers-say");
 const TOO_EARLY = "Too early: nothing was answered. Press again.";
 const ANOTHER = "This is another request. Press again to answer it.";
 /** A record names the command on its line, and opens to all that the card had said. */
@@ -1345,19 +1345,26 @@ test.describe("the command is shown", () => {
 		expect(await missing(110)).toBe(await missing(0));
 	});
 
-	test("Needs stands directly under the command and Runs in after it, with its full path", async ({
+	test("Needs stands directly under the command, and Runs in only where that is not the project folder, with its full path", async ({
 		page,
 	}) => {
 		await openShell(page, WIDE);
+		await expect(card(page).locator("dt")).toHaveText(["Needs"]);
+		await openShell(page, { ...WIDE, requests: "rerun" });
 		await expect(card(page).locator("dt")).toHaveText(["Needs", "Runs in"]);
 		const [is, needs] = [
 			await boxOf(command(page)),
 			await boxOf(card(page).locator("dt").first()),
 		];
 		expect(needs.y - (is.y + is.height)).toBe(10);
-		await card(page).getByText("the project folder").hover();
+		await card(page)
+			.locator("dd")
+			.nth(1)
+			.getByText(/^data, in the project folder/)
+			.first()
+			.hover();
 		await expect(page.locator("[data-slot=tooltip-content]")).toHaveText(
-			"/data/riboswitch-study",
+			"/data/riboswitch-study/data",
 		);
 	});
 });
@@ -1484,10 +1491,15 @@ test.describe("what the card shows stands whole", () => {
 	test("the folder's whole path lies on no other fact and on no answer", async ({
 		page,
 	}) => {
-		await openShell(page, WIDE);
-		await card(page).getByText("the project folder").hover();
+		await openShell(page, { ...WIDE, requests: "rerun" });
+		await card(page)
+			.locator("dd")
+			.nth(1)
+			.getByText(/^data, in the project folder/)
+			.first()
+			.hover();
 		const tip = page.locator("[data-slot=tooltip-content]");
-		await expect(tip).toHaveText("/data/riboswitch-study");
+		await expect(tip).toHaveText("/data/riboswitch-study/data");
 		await settle(page);
 		const t = await boxOf(tip);
 		for (const other of [
@@ -1520,7 +1532,7 @@ test.describe("what the card shows stands whole", () => {
 		// The title has a row of its own under it.
 		expect(all.height - line.height).toBeGreaterThanOrEqual(19);
 		await expect(card(page)).toHaveAccessibleName(
-			/^Next request ?: Agent 1 \(Codex\) asks to run a command$/,
+			/^Next request ?: Codex asks to run a command$/,
 		);
 	});
 
@@ -1892,7 +1904,7 @@ test.describe("under No limits no command asks, and Studio does before it replac
 	}) => {
 		await openShell(page, { ...WIDE, limits: "none" });
 		await expect(heading(page)).toHaveText(
-			"Studio asks before Agent 1 replaces your v1 of Figure-2",
+			"Studio asks before Codex replaces your v1 of Figure-2",
 		);
 		await expect(card(page).getByRole("group", { name: "Change" })).toHaveText(
 			"Replace Figure-2 v1 (made by you)",
@@ -1910,9 +1922,7 @@ test.describe("under No limits no command asks, and Studio does before it replac
 		await expect(card(page)).toContainText(
 			"Replacing a version can only be allowed once",
 		);
-		await expect(under(page)).toHaveText(
-			"“Allow once” applies to this change only.",
-		);
+		await expect(under(page)).toHaveText("", { useInnerText: true });
 		await live(page);
 		await answer(page, "Allow once").click();
 		await expect(records(page)).toHaveText(
@@ -2175,7 +2185,7 @@ test.describe("a card that scrolls names what lies below", () => {
 		[640, 480, "long"],
 		[720, 450, "long"],
 		[640, 440, "long"],
-		[700, 520, "long"],
+		[700, 480, "long"],
 		[640, 480, "hiding"],
 		[640, 440, "hiding"],
 		[640, 480, "key"],
@@ -2326,7 +2336,7 @@ test.describe("a reason that was written is never lost", () => {
 		await expect(messageField(page)).toBeFocused();
 		await expect(slot(page, "person-message")).toHaveCount(2);
 		const about = await said(records(page).first());
-		expect(Object.keys(about)).toEqual(["Needs", "Runs in"]);
+		expect(Object.keys(about)).toEqual(["Needs"]);
 	});
 
 	test("where something is written there already, the record keeps it and the message stays as it is", async ({
@@ -2427,8 +2437,7 @@ test.describe("a reason that was written is never lost", () => {
 	});
 });
 
-test.describe("under the answers there is one place for words, always there", () => {
-	const AT_REST = /^“For this session”: exactly this command, /;
+test.describe("over the answers there is one place for words, always there", () => {
 	const says = {
 		"Allow once":
 			"Runs this once without limits: it can change any file and use the network.",
@@ -2459,7 +2468,7 @@ test.describe("under the answers there is one place for words, always there", ()
 			const look = () => {
 				const all = [...document.querySelectorAll("[data-answer]")];
 				if (all.length === 4) places.answers.add(all.map(at).join(" "));
-				const words = document.querySelector("[data-slot=under-the-answers]");
+				const words = document.querySelector("[data-slot=answers-say]");
 				if (words) places.words.add(at(words));
 				requestAnimationFrame(look);
 			};
@@ -2542,15 +2551,15 @@ test.describe("under the answers there is one place for words, always there", ()
 			// Another request comes.
 			await page.evaluate(() => window.shellDev?.ask());
 			await expect(card(page)).toContainText("Request 1 of 2");
-			// The form in their place, with a reason of three lines, and back.
+			expect((await places(page)).words).toHaveLength(1);
+			// The form in their place, with a reason of three lines, and back. It is higher than they are, and the words go up with its edge.
 			await live(page);
 			await answer(page, "Deny…").click();
 			await why(page).fill("no network\ntoday, and\nnot on Monday");
 			await card(page).getByRole("button", { name: "Back" }).click();
 			await live(page);
-			const { answers, words } = await places(page);
+			const { answers } = await places(page);
 			expect(answers).toHaveLength(1);
-			expect(words).toHaveLength(1);
 			await expect(records(page)).toHaveCount(0);
 		});
 
@@ -2567,20 +2576,31 @@ test.describe("under the answers there is one place for words, always there", ()
 		test(`it is two rows high, and nothing that it says is longer, at ${options.width} × ${options.height}`, async ({
 			page,
 		}) => {
-			const fits = async () => {
+			const fits = async (least = 1) => {
 				const is = await rows(page);
 				const said = (await under(page).textContent()) ?? "";
 				expect(is.height, said).toBe(32);
 				expect(is.inIt, said).toBe(true);
 				expect(is.rows, said).toBeLessThanOrEqual(2);
-				expect(is.rows, said).toBeGreaterThan(0);
+				expect(is.rows, said).toBeGreaterThanOrEqual(least);
 			};
 			await show(page, { ...options, requests: "long" });
 			await drawn(page);
-			await expect(under(page)).toHaveText(AT_REST);
-			await fits();
+			// Nothing is said before anybody is at an answer, and it has its room all the same. Where the answers have no room to say
+			// what they hold, that is told here.
+			await page.mouse.move(10, 10);
+			const hold = slot(page, "answer-holds").last();
+			const isTold = await hold.isVisible();
+			await expect(under(page)).toHaveText(
+				isTold ? "" : /^“For this session”/,
+				{
+					useInnerText: true,
+				},
+			);
+			await fits(0);
 			for (const name of ANSWERS) {
 				await answer(page, name).focus();
+				await expect(under(page)).not.toHaveText("");
 				await drawn(page);
 				await fits();
 			}
@@ -2589,7 +2609,8 @@ test.describe("under the answers there is one place for words, always there", ()
 			await expect(under(page)).toHaveText(/^Not allowed yet: |^“For/);
 			await fits();
 			await answer(page, "Allow once").click();
-			await fits();
+			// Where the card had room for all of it that was the answer, and the next request has come.
+			await fits((await records(page).count()) > 0 ? 0 : 1);
 			await live(page);
 			await answer(page, "Deny…").click();
 			await expect(under(page)).toHaveText(
@@ -2608,15 +2629,15 @@ test.describe("under the answers there is one place for words, always there", ()
 			for (const by of ["pointer", "focus"]) {
 				await page.mouse.move(600, 400);
 				await heading(page).focus();
-				await expect(under(page)).toHaveText(AT_REST);
+				await expect(under(page)).toHaveText("", { useInnerText: true });
 				if (by === "pointer")
 					await page.mouse.move(...(await middle(answer(page, name))));
 				else await answer(page, name).focus();
 				await drawn(page);
-				// In two rows, and so in a shorter form where the whole has no room: its button says "without limits".
+				// In two rows, and so in a shorter form where the whole has no room. That it has no limits stays in it.
 				expect(await under(page).textContent(), by).toBe(
 					name === "Allow for this session"
-						? "“For this session”: exactly this command, even if a script that it runs has changed, until the session closes or you revoke it."
+						? "“For this session”: exactly this command, without limits, even if its script changes, until the session closes or you revoke it."
 						: says[name],
 				);
 			}
@@ -2904,7 +2925,6 @@ test.describe("why it is denied", () => {
 });
 
 test.describe("what is recorded is what was pressed", () => {
-	const WAITING = /^Waiting for your decision, \d+:\d\d so far$/;
 	const summary = (page: Page) => slot(page, "turn-summary").last();
 	for (const [name, words] of [
 		["Allow once", /^You allowed this once · \d\d:\d\d(.*)$/],
@@ -2991,7 +3011,7 @@ test.describe("what is recorded is what was pressed", () => {
 		await page.waitForTimeout(100);
 		await expect(records(page)).toHaveCount(0);
 		await expect(answer(page, "Deny…")).toBeVisible();
-		await expect(slot(page, "live-line")).toHaveText(WAITING);
+		await expect(slot(page, "live-line")).toHaveCount(0);
 	});
 
 	test("a command that is asked again waits like every other", async ({
@@ -3063,23 +3083,23 @@ test.describe("what is recorded is what was pressed", () => {
 				el.querySelector<HTMLElement>(`[data-answer=${name}]`)?.click();
 		});
 		await expect(records(page)).toHaveText([/^You allowed this once/]);
-		await expect(slot(page, "live-line")).toHaveText(WAITING);
+		await expect(slot(page, "live-line")).toHaveCount(0);
 	});
 
 	test("what the card says is there to be seen", async ({ page }) => {
 		await openShell(page, WIDE);
 		for (const text of [
-			"Agent 1 (Codex) asks to run a command",
+			"Codex asks to run a command",
 			"pip install umap-learn==0.5.7",
 			"Needs",
 			"no limits for this one command.",
-			"Runs in",
-			"the project folder",
 			AGENT_SAYS,
 			"UMAP is not installed.",
 			// In the form that has room: with wider letters it is a shorter one, which says the same.
-			/exactly this command, (each time )?(without limits, )?(even if a script that it runs has changed, )?until .*revoke it( in Permissions)?\.$/,
+			/exactly this command, (each time )?without limits, (even if (a script that it runs has changed|its script changes), )?until .*revoke it( in Permissions)?\.$/,
 		]) {
+			// What an answer covers is told to whoever is at it.
+			await answer(page, "Allow for this session").focus();
 			const at = card(page)
 				.locator(":not([hidden])")
 				.getByText(text, { exact: false })

@@ -29,15 +29,17 @@ export type CopyButtonProps = {
 	text: () => string;
 	/** The same with its form, for what can show it. */
 	html?: () => string;
+	/** Where its name stands. */
+	side?: "top" | "bottom";
 };
 
-export function CopyButton({ label, text, html }: CopyButtonProps) {
+export function CopyButton({ label, text, html, side }: CopyButtonProps) {
 	const [copied, copy] = useCopy();
 	const said =
 		copied && (copied === "failed" ? "Could not be copied" : "Copied");
 	return (
 		<>
-			<Tooltip content={said ?? label}>
+			<Tooltip content={said ?? label} side={side}>
 				<Button
 					variant="ghost"
 					size="icon-sm"

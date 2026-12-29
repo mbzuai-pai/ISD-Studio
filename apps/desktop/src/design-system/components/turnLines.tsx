@@ -60,9 +60,20 @@ export type TurnRecord = {
 	worked?: number;
 	/** Of these, how long it waited for the person, beside what it worked. */
 	waited?: number;
+	/** It did not end as done: it failed, was stopped or was interrupted. */
+	cutShort?: boolean;
 };
 
-export type TurnLine = { id: string; text: ReactNode };
+export type TurnLine = {
+	id: string;
+	text: ReactNode;
+	/** It says that the turn changed nothing: there is nothing to go over. */
+	isNothing?: boolean;
+	/** The turns above tell it already, or it is as one would expect: whoever wants it opens the summary. */
+	isQuiet?: boolean;
+	/** It is told at rest, in words as quiet as the rest of the row: it makes no card of it. */
+	isPlain?: boolean;
+};
 
 type What = TurnRecord["acts"][number]["what"];
 /** The same is said of each of them. */
@@ -96,6 +107,7 @@ export function turnLines({
 	to,
 	worked,
 	waited = 0,
+	cutShort = false,
 }: TurnRecord): TurnLine[] {
 	const count = (what: string, became: string) =>
 		acts.filter((act) => act.what === what && act.became === became).length;
@@ -143,11 +155,29 @@ export function turnLines({
 			}),
 		),
 	].filter(Boolean);
+	/** Nothing ran or was let go that could have changed something without a word of it here. */
+	const isNothing =
+		changed.length === 0 &&
+		!mayWrite &&
+		granted.length +
+			opened.length +
+			reached.length +
+			tools.length +
+			typed +
+			unknown +
+			free +
+			open.length +
+			count("command", "stopped") +
+			count("command", "left") +
+			count("command", "lost") ===
+			0;
 	return [
 		...(changed.length > 0
 			? [
 					...changed.map(({ name, from, to, did }) => ({
 						id: `changed-${name}`,
+						// What has versions has a card of its own in the turn.
+						isQuiet: to !== undefined,
 						text: (
 							<>
 								{did ?? (from ? "Changed" : "Created")}{" "}
@@ -171,28 +201,29 @@ export function turnLines({
 			: [
 					{
 						id: "none",
-						text:
-							mayWrite ||
-							granted.length +
-								opened.length +
-								reached.length +
-								tools.length +
-								typed +
-								unknown >
-								0 ||
-							free +
-								open.length +
-								count("command", "stopped") +
-								count("command", "left") +
-								count("command", "lost") >
-								0
-								? reportedOnly
-									? "No change to a file was reported"
-									: "No change seen in the project folder"
-								: "This turn changed nothing",
+						text: isNothing
+							? "This turn changed nothing"
+							: reportedOnly
+								? "No change to a file was reported"
+								: "No change seen in the project folder",
+						isNothing,
+						// Whoever sees that it was cut short asks this first; and where only the runtime could have told of a change, that is said.
+						isQuiet: !cutShort && (isNothing || !reportedOnly),
+						isPlain: !cutShort,
 					},
 				]),
-		...(counts.length > 0 ? [{ id: "ran", text: counts.join("; ") }] : []),
+		...(counts.length > 0
+			? [
+					{
+						id: "ran",
+						text: counts.join("; "),
+						// What may go on, or may have been done, is over for nobody.
+						isQuiet: !acts.some(({ became }) =>
+							["left", "lost", "unknown"].includes(became),
+						),
+					},
+				]
+			: []),
 		...(free > 0
 			? [
 					{
@@ -273,12 +304,13 @@ export function turnLines({
 					{
 						id: "read",
 						text: `Read ${several(read.length, "item")}: ${read.map(agentWords).join(", ")}. ${read.length === 1 ? "It" : "They"} went to ${to}.`,
+						isQuiet: true,
 					},
 				]
 			: []),
 		...(worked === undefined
 			? []
-			: [{ id: "time", text: turnTime(worked, waited) }]),
+			: [{ id: "time", text: turnTime(worked, waited), isQuiet: true }]),
 	];
 }
 

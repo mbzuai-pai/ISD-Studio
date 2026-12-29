@@ -8,11 +8,6 @@ export type LimitsId = "read-only" | "ask" | "project" | "full";
 
 const several = (n: number, one: string, more: string) =>
 	`${n} ${n === 1 ? one : more}`;
-const together = (parts: readonly string[], last: string) =>
-	parts.length > 1
-		? `${parts.slice(0, -1).join(", ")} ${last} ${parts.at(-1)}`
-		: (parts[0] ?? "");
-
 /** What the person has allowed beyond the limits, of what is in force. */
 export type Exceptions = {
 	/** Commands that may run without the limits, for the session. */
@@ -46,7 +41,7 @@ export function limitsInForce(
 	limits: LimitsId,
 	beyond: Exceptions = {},
 ): LimitsInForce {
-	if (limits === "full") return { network: "Network: on" };
+	if (limits === "full") return { network: "Commands can use the network" };
 	const {
 		commands = 0,
 		addresses = 0,
@@ -80,22 +75,8 @@ export function limitsInForce(
 					}
 				: undefined,
 		network: turn?.network
-			? "Network: on until this turn ends"
-			: `Network: off${
-					open > 0
-						? `, except ${together(
-								[
-									commands > 0
-										? several(commands, "command", "commands")
-										: undefined,
-									addresses > 0
-										? several(addresses, "address", "addresses")
-										: undefined,
-								].filter((one) => one !== undefined),
-								"and",
-							)}`
-						: ""
-				}`,
+			? "Commands can use the network until this turn ends"
+			: `Commands cannot use the network${open > 0 ? ", except where you allowed it" : ""}`,
 		says: turn?.network
 			? "Its commands can use the network until this turn ends."
 			: `Its commands cannot use the network${

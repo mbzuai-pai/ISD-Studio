@@ -60,28 +60,22 @@ import { summaryOf } from "./summary";
 import {
 	becauseOf,
 	clockOf,
-	FOR_ALL,
 	LIMITS,
 	limitsOf,
 	NOT_ARRIVED,
 	nameOf,
 	OWN_SETTINGS,
-	readsElsewhere,
-	START,
 } from "./words";
 
 /** A clock that goes on while a turn that the person started runs or waits. */
 function Live({
 	turn,
 	shutsDownAfter,
-	requestWaiting,
 	untold,
 	inTurn,
 }: {
 	turn: Turn;
 	shutsDownAfter: number;
-	/** A request of the session's waits, whatever the turn does. */
-	requestWaiting?: boolean;
 	/** Nothing is told of it at the moment: no clock goes on for what may be over. */
 	untold?: boolean;
 	inTurn?: boolean;
@@ -115,12 +109,11 @@ function Live({
 	}
 	return (
 		<LiveLine
-			state={turn.state === "waiting" ? "waiting" : "running"}
+			state="running"
 			starts={turn.starts}
 			action={turn.action}
 			doing={turn.now?.doing}
 			agentSigns={turn.now?.agentSigns}
-			requestWaiting={requestWaiting}
 			untold={untold}
 			inTurn={inTurn}
 			time={
@@ -169,40 +162,13 @@ const limitsMenu = (session: AgentSession): MenuEntry[] => [
 			id,
 			label,
 			description: line,
-			mark:
-				session.chosen.limits === id
-					? FROM_NEXT
-					: id === START
-						? "New sessions start here"
-						: undefined,
+			mark: session.chosen.limits === id ? FROM_NEXT : undefined,
 			checked: !session.reads && session.limits === id,
 			// What it has, it has: only what it does not have is out of reach.
 			unavailable: session.limits === id ? undefined : session.cannot[id],
 			onSelect: () => session.choose({ limits: id }),
 		}),
 	),
-	...FOR_ALL.map(
-		(label, i): MenuEntry => ({ type: "note", id: `limits-all-${i}`, label }),
-	),
-	...(session.busy
-		? ([
-				{
-					type: "note",
-					id: "limits-next",
-					label: "A change applies from the next turn.",
-				},
-			] as const)
-		: []),
-	...(session.requests.length > 0
-		? ([
-				{
-					type: "note",
-					id: "limits-waits",
-					label: `The ${session.requests.some(({ about }) => about) ? "request" : "command"} that waits is yours to decide either way.`,
-				},
-			] as const)
-		: []),
-	{ type: "separator", id: "s1" },
 	// The project's network setting comes with F03: until then this only tells.
 	{
 		type: "note",
@@ -455,14 +421,6 @@ const ONLY = { number: 1, started: 1 };
 const askedLast = ({ onItsWay, last }: AgentSession) =>
 	(onItsWay ?? last?.words)?.text.trim().split("\n")[0].slice(0, 200);
 
-/** The short line of the menu, where nothing before it says who: "It changes nothing and asks nothing: …". */
-const asSentences = (line: string) =>
-	line.replace(
-		/(^|\. )([A-Z])/g,
-		(_, before: string, letter: string) =>
-			`${before}It ${letter.toLowerCase()}`,
-	);
-
 /** All that goes with the message, by name. */
 const attachedTo = (session: AgentSession) => [
 	...(session.view ? ["Your view"] : []),
@@ -474,6 +432,15 @@ const answerOf = (turn: Turn) =>
 	turn.parts
 		.flatMap((part) => (part.kind === "prose" ? [part.text.trim()] : []))
 		.join("\n\n");
+async function copyAnswer(turn: Turn) {
+	const text = answerOf(turn);
+	try {
+		await copyWords(text, asHtml(markdown(text)));
+		toast("Answer copied");
+	} catch {
+		toast("The answer could not be copied");
+	}
+}
 async function copySummary(turn: Turn) {
 	const text = document.querySelector<HTMLElement>(
 		`[data-turn="${turn.n}"] [data-slot=turn-summary]`,
@@ -522,16 +489,16 @@ function Notice({
 	goesOnTo: React.RefObject<HTMLElement | null>;
 }) {
 	const { limits, noLimits, runtime, missing } = session;
-	const { line, says } = limitsOf(limits);
+	const { first, says } = limitsOf(limits);
 	const { says: network } = limitsInForce(limits);
 	if (missing) return <Missing missing={missing} goesOnTo={goesOnTo} />;
 	return (
 		<FirstMessageNotice
+			// Without limits all of it stands open, also where they were taken away here.
+			key={noLimits ? "none" : "some"}
 			where={runtime.where}
 			terms={runtime.terms}
-			may={
-				noLimits ? line : `${asSentences(line)} ${readsElsewhere(runtime.to)}`
-			}
+			may={first}
 			all={[[says, network].filter(Boolean).join(" "), OWN_SETTINGS]}
 			startsOpen={noLimits}
 		/>
@@ -628,8 +595,8 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 	const now = limitsOf(session.limits);
 	const inForce = inForceIn(session);
 	const viewNote = session.view
-		? `The names of the ${session.tabs.length} tabs you have open, and which one is in front. While the switch is on, the agent can also read what is open in these tabs and what you have selected. Its answer lists what it read.`
-		: "The agent cannot see your tabs or what you have selected. What is attached to this message stays in it.";
+		? `The agent can read what is open in your ${session.tabs.length === 1 ? "tab" : `${session.tabs.length} tabs`}, and what you have selected.`
+		: `The agent cannot see your tabs or what you have selected.${session.chips.length > 0 ? " What is attached goes with this message all the same." : ""}`;
 	const modelMenu = useMemo(
 		(): MenuEntry[] => [
 			...session.runtime.models.map(
@@ -754,8 +721,11 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 					<ArtifactCard
 						key={part.id}
 						name={part.name}
-						version={part.version}
+						version={
+							part.from ? `${part.from} → ${part.version}` : part.version
+						}
 						made={`Changed by ${session.name}`}
+						isOwn
 						thumbnail={part.thumbnail}
 						onOpen={() => session.opens.artifact?.(part.name)}
 					/>
@@ -865,7 +835,12 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 								: {
 										limits: {
 											label: now.label,
-											says: [now.says, inForce.says ?? []].flat(),
+											says: [
+												now.says,
+												inForce.says ?? [],
+												`What the agent reads goes to ${session.runtime.to}.`,
+												OWN_SETTINGS,
+											].flat(),
 											next:
 												session.chosen.limits &&
 												limitsOf(session.chosen.limits).label,
@@ -919,18 +894,16 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 					<Unread />
 				) : turns.length === 0 ? (
 					<EmptyConversation
-						onExample={
-							opens.example === undefined
-								? undefined
-								: () => {
-										session.setDraft(opens.example ?? "");
-										write();
-									}
-						}
+						example={opens.example}
+						onExample={() => {
+							session.setDraft(opens.example ?? "");
+							write();
+						}}
 					/>
 				) : (
 					turns.map((turn, i) => (
-						<div key={turn.n} data-turn={turn.n}>
+						// Closer to its own summary than the next question is.
+						<div key={turn.n} data-turn={turn.n} className="not-first:mt-4">
 							{changedLimits(turns[i - 1], turn) && (
 								<p
 									data-slot="turn-limits"
@@ -944,11 +917,11 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 							</PersonMessage>
 							<AgentTurn name={session.name} turn={turn.n}>
 								{turn.parts.map((part) => draw(part, turn))}
-								{(turn.state === "running" || turn.state === "waiting") && (
+								{/* What waits for the person is the card right below: no line says so again. */}
+								{turn.state === "running" && (
 									<Live
 										turn={turn}
 										shutsDownAfter={session.shutsDownAfter}
-										requestWaiting={requests.length > 0}
 										untold={session.untold}
 									/>
 								)}
@@ -958,6 +931,7 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 										because={becauseOf(turn)}
 										lines={summaryOf(turn, session.runtime.to, session)}
 										last={turn === last}
+										failed={turn.state === "failed"}
 										onReview={opens.review}
 										onRetry={
 											turn.state === "failed" && turn === last
@@ -979,6 +953,22 @@ export function AgentPanel({ session }: { session: AgentSession }) {
 										}
 										menu={[
 											...leadsTo("history", "Show in History", opens.history),
+											...leadsTo(
+												"undo",
+												"Undo…",
+												turn.parts.some(({ kind }) => kind === "artifact")
+													? opens.undo
+													: undefined,
+											),
+											...(answerOf(turn)
+												? [
+														{
+															id: "copy-answer",
+															label: "Copy the answer",
+															onSelect: () => copyAnswer(turn),
+														},
+													]
+												: []),
 											{
 												id: "copy",
 												label: "Copy the summary",
@@ -1095,7 +1085,7 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 						onItsWay && <p className="text-quiet">Sending…</p>
 					)
 				}
-				asked={askedLast(session)}
+				asked={requests.length > 0 ? undefined : askedLast(session)}
 				onShowTurn={
 					// Of one that stops the line has more to say, and there is nothing yet to go to.
 					session.stopping
@@ -1106,9 +1096,9 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 				stopping={session.stopping}
 				ended={ended}
 				waiting={
-					requests.length > 0
-						? `${requests.length} ${requests.length === 1 ? "request" : "requests"} waiting`
-						: undefined
+					requests.length > 1
+						? `${requests.length} requests waiting`
+						: requests[0] && wordsOf(requests[0], session).title
 				}
 				// The request is what "Show" is about: its heading has focus, and not the message.
 				onShow={() => openAgentAt("request")}

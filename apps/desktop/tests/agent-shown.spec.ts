@@ -540,7 +540,7 @@ test("a command that ran, and may not run again without limits, has run", () => 
 	);
 	expect(read(cancelled)).toEqual([
 		`Stopped 1 command after 3 s > curl x, stopped, ${UNDER}`,
-		"Cancelled: you stopped the turn: curl x",
+		"Cancelled: curl x",
 		"Stopped by you",
 	]);
 	expect(summary(cancelled).slice(0, 2)).toEqual([
@@ -663,7 +663,7 @@ test("a command that did not wait for its answer is shown", () => {
 		ends("failed", { error: "Overloaded" }),
 	);
 	expect(read(never)).toEqual([
-		"Closed: the turn ended before you answered: pip install",
+		"Not answered: pip install",
 		"Failed: Overloaded",
 	]);
 });
@@ -689,10 +689,7 @@ test("an answer that never left Studio lets the request wait again, and lets not
 	]);
 	expect(turnsOf(session, PLACE)[0].state).toBe("waiting");
 	const [turn] = turns(events(...told, over("p1", "stopped", "void"), stopped));
-	expect(read(turn)).toEqual([
-		"Cancelled: you stopped the turn: pip install",
-		"Stopped by you",
-	]);
+	expect(read(turn)).toEqual(["Cancelled: pip install", "Stopped by you"]);
 	// A Stop that came before the answer was handed over.
 	const quick = shown(
 		...begin,
@@ -701,7 +698,7 @@ test("an answer that never left Studio lets the request wait again, and lets not
 		over("p1", "stopped", "void"),
 		stopped,
 	);
-	expect(read(quick)[0]).toBe("Cancelled: you stopped the turn: pip install");
+	expect(read(quick)[0]).toBe("Cancelled: pip install");
 	expect(summary(quick)[1]).toBe("1 command cancelled");
 	// The person's own answer is asked for again.
 	const [own] = waitingOf(
@@ -1151,6 +1148,24 @@ test("a turn that may have changed something never says that it did not", () => 
 	);
 	expect(now({ tool: "get", server: "ena" })).toBe("Using ena: get");
 	expect(now({ command: "ls" }, "command")).toBe("Running: ls");
+});
+
+test("an allowed change that opened a folder is told as that, and a turn that was interrupted says at once what it changed", () => {
+	const change = {
+		grant_root: "/data",
+		changes: [{ path: "/data/a", kind: "add", diff: "+a\n" }],
+	};
+	const [turn] = turns(
+		events(...begin, wants("p1", "file-change", change), ...once("p1"), ends()),
+	);
+	expect(read(turn)[0]).toMatch(/^You allowed this and opened the folder: /);
+	const nothing = (how: string) =>
+		summaryOf(shown(...begin, ends(how)), "OpenAI", PLACE).find(
+			({ id }) => id === "none",
+		);
+	expect(nothing("completed")?.isQuiet).toBe(true);
+	for (const how of ["interrupted", "failed"])
+		expect(nothing(how)?.isQuiet, how).toBe(false);
 });
 
 test("words that are not whole say so", () => {
@@ -1734,7 +1749,7 @@ test("a denial that ended an approval says so, also where it did not arrive itse
 		stopped,
 	);
 	expect(read(turn)[0]).toBe(
-		"Cancelled: you stopped the turn: pip install | Your denial did not reach the agent before that, but it revoked your approval for the session.",
+		"Cancelled: pip install | Your denial did not reach the agent before that, but it revoked your approval for the session.",
 	);
 });
 

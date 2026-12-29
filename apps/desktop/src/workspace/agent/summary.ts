@@ -103,5 +103,6 @@ export function summaryOf(turn: Turn, to: string, by: Pick<Asker, "folder">) {
 		to,
 		worked: turn.worked,
 		waited: turn.waited,
+		cutShort: turn.state !== "done",
 	});
 }
