@@ -3,6 +3,7 @@ structures and hostile input. Every structure and sequence here is invented."""
 
 import random
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import pytest
@@ -381,8 +382,9 @@ def test_alternative_locations_of_the_higher_mean_occupancy_are_kept() -> None:
     assert not chain_of(both([R("A", 1, "G")])).residues[0].alternatives
 
 
-def test_of_equal_locations_the_first_is_kept() -> None:
-    residue = R("A", 1, "G", atoms=("P",), altlocs={"P": [("A", 0.5), ("B", 0.5)]})
+@pytest.mark.parametrize("marks", ["AB", "BA", ("", "A"), ("A", "")])
+def test_of_equal_locations_the_first_is_kept(marks: Sequence[str]) -> None:
+    residue = R("A", 1, "G", atoms=("P",), altlocs={"P": [(a, 0.5) for a in marks]})
     (kept,) = chain_of(both([residue])).residues
     assert [a.x for a in kept.atoms] == [1.25]
 
@@ -1129,10 +1131,28 @@ def test_one_location_is_chosen_for_a_whole_residue() -> None:
     assert kept.alternatives
 
 
-def test_an_atom_with_and_without_a_location_keeps_the_location() -> None:
-    residue = R("A", 1, "G", atoms=("P",), altlocs={"P": [("", 1.0), ("A", 0.5)]})
+@pytest.mark.parametrize(
+    ("altlocs", "expected"),
+    [
+        # Without a mark is a location too, and the highest occupancy is shown.
+        ({"P": [("", 0.9), ("B", 0.1)]}, [0.9, 1.0]),
+        ({"P": [("B", 0.1), ("", 0.9)]}, [0.9, 1.0]),
+        ({"P": [("", 0.3), ("A", 0.7)]}, [0.7, 1.0]),
+        # The first of equals.
+        ({"P": [("", 0.5), ("A", 0.5)]}, [0.5, 1.0]),
+        ({"P": [("A", 0.4), ("", 0.2), ("B", 0.3)]}, [0.4, 1.0]),
+        # An atom that only a marked location has stays, from the best of these.
+        ({"P": [("", 1.0), ("A", 0.5)], "C1'": [("A", 0.4)]}, [1.0, 0.4]),
+        ({"P": [("", 0.9), ("B", 0.1)], "C1'": [("A", 0.1), ("B", 0.3)]}, [0.9, 0.3]),
+        ({"P": [("", 0.3), ("A", 0.6)], "C1'": [("A", 0.4)]}, [0.6, 0.4]),
+    ],
+)
+def test_an_atom_with_and_without_a_location(
+    altlocs: dict[str, list[tuple[str, float]]], expected: list[float]
+) -> None:
+    residue = R("A", 1, "G", atoms=("P", "C1'"), altlocs=altlocs)
     (kept,) = chain_of(both([residue])).residues
-    assert [a.occupancy for a in kept.atoms] == [0.5] and kept.alternatives
+    assert [a.occupancy for a in kept.atoms] == expected and kept.alternatives
 
 
 @pytest.mark.parametrize("name", ["RA", "RC5", "RG3", "RU"])

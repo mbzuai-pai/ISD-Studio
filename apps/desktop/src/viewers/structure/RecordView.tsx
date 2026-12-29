@@ -3,6 +3,8 @@
 import { Check, ChevronDown, Ellipsis } from "lucide-react";
 import {
 	type FormEvent,
+	type ReactNode,
+	type RefObject,
 	useCallback,
 	useEffect,
 	useEffectEvent,
@@ -40,7 +42,12 @@ import {
 } from "../model/ModelDrawing";
 import type { Linked } from "../model/model";
 import { TOUCHING } from "../model/near";
-import { elementsOf, type Range, type SecondaryStructure } from "./elements";
+import {
+	elementsOf,
+	type Range,
+	type SecondaryStructure,
+	unknownOf,
+} from "./elements";
 import { Keys } from "./Keys";
 import { endsOf, gradientOf, type Track, useScale, valueAt } from "./paint";
 import { everything, pressed } from "./pickKeys";
@@ -96,6 +103,11 @@ const HOW = `Click a base or a loop · Shift extends · ${MOD} adds · double cl
 const HOW_ARCS = `Click a base, an arc or a loop, or drag along the line · Shift extends · ${MOD} adds`;
 const HOW_BOTH = `Click a base · Shift extends · ${MOD} adds · double click takes the stem or loop · drag moves the drawing and turns the model`;
 const HOW_SHORT = "Click a base · double click takes its stem or loop";
+/** Where no secondary structure is known there are no stems and loops to take. */
+const KEYS_BARE =
+	"Arrows move · Enter selects · Space adds · G goes to · ? shows every key";
+const HOW_BARE = `Click a base · Shift extends · ${MOD} adds · drag turns the model`;
+const HOW_BARE_SHORT = "Click a base · Shift extends";
 /** How long the button says that it has copied. */
 const COPIED = 2000;
 /** So many selections that are gone can be had back. */
@@ -114,6 +126,17 @@ const ADDS = [" ", "p", "P"];
 const VIEW =
 	"[data-slot=structure-drawing], [data-slot=model-drawing], [data-slot=model-table]";
 const PICTURE = "[data-slot=model-drawing]";
+/** What has the keys of a view, of those that are seen. A model that is shown as a table still has its picture, out of sight. */
+export const drawingsIn = (root: Element) =>
+	[...root.querySelectorAll<HTMLElement>(VIEW)].filter(
+		(one, _, those) =>
+			one.checkVisibility({ visibilityProperty: true }) &&
+			// Without motion it goes a moment later than the table has come.
+			!(
+				one.matches(PICTURE) &&
+				those.some((other) => other.matches("[data-slot=model-table]"))
+			),
+	);
 /** What was selected, and in which copy of the model that was. */
 type Step = Picked & {
 	chain?: string;
@@ -168,32 +191,54 @@ const ALREADY = "Already selected";
 const RESTORES = ({ ranges }: Picked) =>
 	`Select again brings back ${rangesText(ranges)}`;
 
-export type Record = SecondaryStructure & { name: string };
+export type Record = {
+	name: string;
+	sequence: string;
+	/** None where nobody has given its secondary structure, which is another thing than one without a pair. */
+	pairs?: SecondaryStructure["pairs"];
+};
 
 /** Beside each other each view has at least so much room, in pixels. */
 const ROOM = 320;
 const GAP = 8;
 const VIEWS = ["2D", "3D"] as const;
-type ViewName = (typeof VIEWS)[number];
+export type ViewName = (typeof VIEWS)[number];
+const VIEW_NAMES = { "2D": "Secondary structure", "3D": "3D model" };
+
+/** What there is to be told of a model's file, and how to go to the bases that a note tells of. */
+export type InFile = {
+	/** "Chains A and B are RNA-001. Chain P: protein, 6 residues" */
+	summary?: string;
+	/** What it lacks, and what it has beside the record. */
+	facts: readonly Note[];
+	/** What of the record could not be matched though it may be there. */
+	unlinked: readonly Note[];
+	/** With a key, whose second press then selects nothing. */
+	onLead: (those: NonNullable<Note["those"]>, byKey: boolean) => void;
+};
 
 type RecordViewProps = {
 	record: Record;
 	tracks?: readonly Track[];
 	/** Its 3D model, where there is one. */
 	linked?: Linked;
+	/** What stands in the place of a view that there is nothing to draw in yet: that a file is being read, or why it was not. */
+	instead?: Partial<{ [view in ViewName]: ReactNode }>;
+	/** Why it has no pairs, where that is known: "hairpin.dbn was not read". */
+	noPairs?: string;
+	/** Files that are still being read, "hairpin.pdb". */
+	coming?: string;
+	/** Beside the name: what the views are of. */
+	about?: (has: InFile) => ReactNode;
 };
 
 /**
- * Another record, and another state of the same one, has a view of its own: its positions are other bases, and neither a selection nor
- * a place in the drawing can be taken over by number.
+ * Another record has a view of its own: its positions are other bases, and neither a selection nor a place in the drawing can be taken
+ * over by number. Where only its pairs become known, or other ones, its bases are the same, and so is what is selected.
  */
 export function RecordView(props: RecordViewProps) {
-	const { name, sequence, pairs } = props.record;
-	const content = useMemo(
-		() => [name, sequence, pairs.join(" ")].join("\n"),
-		[name, sequence, pairs],
-	);
-	if (sequence) return <Recorded key={content} {...props} />;
+	const { name, sequence } = props.record;
+	if (sequence) return <Recorded key={`${name}\n${sequence}`} {...props} />;
 	return (
 		<section aria-label={name}>
 			<h2 className="text-base font-semibold">{name}</h2>
@@ -203,13 +248,42 @@ export function RecordView(props: RecordViewProps) {
 }
 
 const NONE: readonly Track[] = [];
+const NOTHING_ELSE = {};
 
-function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
-	const { name, sequence } = record;
-	const [bare] = useState(
-		(): Structured => ({ name, sequence, elements: elementsOf(record) }),
+function Recorded({
+	record,
+	tracks = NONE,
+	linked,
+	instead = NOTHING_ELSE,
+	noPairs,
+	coming,
+	about,
+}: RecordViewProps) {
+	const { name, sequence, pairs } = record;
+	const paired = pairs?.join(" ");
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `paired` has the pairs, which may be the same ones in another list
+	const elements = useMemo(
+		() => (pairs ? elementsOf({ sequence, pairs }) : unknownOf(sequence)),
+		[sequence, paired],
 	);
-	const file = useMemo(() => linked && fileOf(linked, bare), [linked, bare]);
+	const bare = useMemo(
+		(): Structured => ({ name, sequence, elements, noPairs, coming }),
+		[name, sequence, elements, noPairs, coming],
+	);
+	/** What a file is compared with. That another one is still being read changes nothing of it. */
+	const known = useMemo(
+		() => ({ name, sequence, elements }),
+		[name, sequence, elements],
+	);
+	const file = useMemo(() => linked && fileOf(linked, known), [linked, known]);
+	const isIn = useMemo(
+		() => ({
+			summary: file?.summary(),
+			facts: file?.facts() ?? [],
+			unlinked: file?.unlinkedNotes() ?? [],
+		}),
+		[file],
+	);
 	/** Parts of the file that the person has hidden. */
 	const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
 	const [modelForm, setModelForm] = useState<ModelForm>("ribbon");
@@ -233,12 +307,15 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 	const [seen, seenFile] = useMemo(() => {
 		if (!linked || !file || hidden.size === 0) return [linked, file];
 		const left = withoutThose(linked, gone);
-		const { hasChains, parts, isTouched } = file;
+		const { hasChains, parts, isTouched, opensOf } = file;
 		const isLessCopies = parts.some(
 			({ key, copy }) => copy !== undefined && hidden.has(key),
 		);
-		return [left, fileOf(left, bare, { hasChains, isLessCopies, isTouched })];
-	}, [linked, file, hidden, gone, bare]);
+		return [
+			left,
+			fileOf(left, known, { hasChains, isLessCopies, isTouched, opensOf }),
+		];
+	}, [linked, file, hidden, gone, known]);
 	const structured = useMemo(
 		(): Structured => ({
 			...bare,
@@ -252,9 +329,13 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 		}),
 		[bare, file, seenFile],
 	);
+	/** In a file as large as a ribosome it takes a while to tell. */
+	const contents = useMemo(() => seenFile?.contents(), [seenFile]);
 	const [form, setForm] = useState<Form>("drawing");
 	const facts = useMemo(() => factsOf(structured), [structured]);
 	const [picked, setPicked] = useState<Picked>(NOTHING);
+	/** What a pointer that is down would select: shown like the selection, which it is once it is let go. */
+	const [dragged, setDragged] = useState<Picked>();
 	/** Selections that are gone, the one that went last at the end. */
 	const [lost, setLost] = useState<readonly Step[]>([]);
 	const before = lost.at(-1);
@@ -282,14 +363,21 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 	const [isByKey, setByKey] = useState(false);
 	/** From its button, with the keyboard, or from a view. */
 	const [isGoing, setGoing] = useState<"button" | "view" | false>(false);
+	const goField = useRef<HTMLInputElement>(null);
+	/** Where the field is there already, whoever asks for it goes back to it. */
+	const asksWhere = () => {
+		if (!isGoing) return setGoing("view");
+		goField.current?.focus();
+		goField.current?.select();
+	};
 	const goButton = useRef<HTMLButtonElement>(null);
 	/** What was asked for the last time: from "Stem 20" it is not far to "Stem 21". */
 	const [asked, setAsked] = useState("");
 	const root = useRef<HTMLElement>(null);
-	const views = useRef<HTMLDivElement>(null);
+	const place = useRef<HTMLDivElement>(null);
 	const [hasRoom, setHasRoom] = useState(true);
 	useLayoutEffect(() => {
-		const at = views.current;
+		const at = place.current;
 		if (!at) return;
 		const measure = () => {
 			const hasBoth = at.clientWidth >= 2 * ROOM + GAP;
@@ -314,11 +402,23 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 	}, []);
 	/** What the person wants to see, the last one first: where there is room for one, it is that one. */
 	const [wanted, setWanted] = useState<readonly ViewName[]>(["2D", "3D"]);
-	const open: readonly ViewName[] = !linked
-		? ["2D"]
-		: hasRoom
-			? wanted
-			: wanted.slice(0, 1);
+	const drawn: readonly ViewName[] = VIEWS.filter((one) =>
+		one === "2D" ? pairs : linked,
+	);
+	const views = VIEWS.filter((one) => drawn.includes(one) || instead[one]);
+	// Where there is room for one, another one that comes later does not push it away.
+	const [had, setHad] = useState(views);
+	if (had.join() !== views.join()) {
+		setHad(views);
+		const first = wanted.find((one) => had.includes(one));
+		if (!hasRoom && first && first !== wanted[0])
+			setWanted([first, ...wanted.filter((one) => one !== first)]);
+	}
+	const isWanted = wanted.filter((one) => views.includes(one));
+	const open: readonly ViewName[] =
+		isWanted.length === 0
+			? views.slice(0, 1)
+			: isWanted.slice(0, hasRoom ? undefined : 1);
 	/** The atoms of the model have the colours of their elements. */
 	const withElements =
 		!track && isByElement && linked !== undefined && open.includes("3D");
@@ -326,18 +426,7 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 	const lastView = useRef<ViewName>("2D");
 	/** By one of these keys; with a press of the pointer by none. */
 	const goesToDrawing = (by: readonly string[] = ["Enter", " "]) => {
-		// A model that is shown as a table still has its picture, out of sight.
-		const all = [
-			...(root.current?.querySelectorAll<HTMLElement>(VIEW) ?? []),
-		].filter(
-			(one, _, those) =>
-				one.checkVisibility({ visibilityProperty: true }) &&
-				// Without motion it goes a moment later than the table has come.
-				!(
-					one.matches(PICTURE) &&
-					those.some((other) => other.matches("[data-slot=model-table]"))
-				),
-		);
+		const all = root.current ? drawingsIn(root.current) : [];
 		const isLast = (one: HTMLElement) =>
 			one.closest("[data-view]")?.getAttribute("data-view") ===
 			lastView.current;
@@ -416,6 +505,15 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 		setLost(inNone(lost));
 		setSteps({ back: inNone(steps.back), on: inNone(steps.on) });
 	}
+	// Other pairs of the same record make another drawing: what is selected stays, and what was told, pointed at or dragged over was so of the
+	// last one, whose parts may be none of this one.
+	const [told2D, setTold2D] = useState({ paired, noPairs });
+	if (told2D.paired !== paired || told2D.noPairs !== noPairs) {
+		setTold2D({ paired, noPairs });
+		setWhy(undefined);
+		setHovered({});
+		setDragged(undefined);
+	}
 	/** How the model was looked at when its view was closed. */
 	const looked = useRef<Look & { of: number }>(undefined);
 	/** What came with a change and is said with it. */
@@ -428,7 +526,8 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 		if (!wasIn.current) return;
 		// Where no model follows on this one they have gone on elsewhere, and stay there when one comes.
 		wasIn.current = false;
-		goesToDrawing([]);
+		// Whoever put something in its place leads them on.
+		if (linked || !instead["3D"]) goesToDrawing([]);
 	});
 	// biome-ignore lint/correctness/useExhaustiveDependencies: another model has a view of its own, and the person goes on in it
 	useLayoutEffect(() => goesOnThere(), [models.count]);
@@ -492,6 +591,8 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 	};
 	const pick = (now: Picked, by?: "key" | "pointer" | "double" | "name") => {
 		setWhy(undefined);
+		// Who clicks something has gone there: the bar tells what is selected then.
+		if (by === "pointer" || by === "double") setGoing(false);
 		setPicked(now);
 		setAside(undefined);
 		setOnSite(false);
@@ -499,7 +600,15 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 		if (now.ranges === picked.ranges)
 			// Only the cursor has moved: a run after that is a new one.
 			return setSteps((all) => (all.isRun ? { ...all, isRun: false } : all));
-		setSpots(NO_SPOTS);
+		// Of what was selected in a copy one is taken out: the others are meant there as before.
+		const left = spots.filter(({ position }) => has(now.ranges, position));
+		const isLess =
+			adds.current &&
+			by !== "name" &&
+			left.length < spots.length &&
+			file?.areThose(picked.ranges, spots) &&
+			isSame(joined([...now.ranges, ...picked.ranges]), picked.ranges);
+		setSpots(isLess && left.length > 0 ? left : NO_SPOTS);
 		const was = stepNow();
 		const stays =
 			by === undefined || (adds.current && by !== "name") ? site : undefined;
@@ -769,12 +878,13 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 			// A base that is selected beside it is measured to, which stands at the foot of the pane.
 			const far =
 				isBeside && isSome && !next.parts
-					? file.measureNotes(
+					? // As the pane shows it, where a copy may be hidden.
+						(seenFile?.measureNotes(
 							picked.ranges,
-							file.mainOf(picked.ranges, meant),
+							seenFile.mainOf(picked.ranges, meant),
 							next,
 							spots,
-						)
+						) ?? [])
 					: [];
 			setWhy(text);
 			speaksNow([text, ...far.map(({ text }) => text)].join(". "));
@@ -796,6 +906,8 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 	}: Target) => {
 		// What the pointer rests on is not what was asked for.
 		setHovered({});
+		// The bar tells what is selected now, and no longer asks where to go.
+		setGoing(false);
 		const isWithBases = other !== undefined && ranges.length > 0;
 		// A base that is asked for with a ligand is that of the copy that this touches.
 		const own =
@@ -839,6 +951,13 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 			isSame(ranges, picked.ranges) &&
 			site === undefined &&
 			(other !== undefined || (ends !== undefined && !isAsWas));
+		/** It is what is selected already: whoever asks for it again wants to see it, and has nothing to undo. */
+		const isAsIs =
+			other !== undefined &&
+			site !== undefined &&
+			isSameSite(site, other) &&
+			isSame(ranges, picked.ranges) &&
+			(meant === own || (meant === undefined && !asked));
 		setWent(now);
 		if (other) {
 			// "BNZ, 24": it is measured from the one to the other.
@@ -849,7 +968,8 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 			if (own !== undefined && countOf(ranges) === 1)
 				setSpots([{ chain: own, position: cursor[0] }]);
 			setSite(other);
-			if (isStepOwn)
+			if (isAsIs && !isBack) setSteps(steps);
+			else if (isStepOwn)
 				setSteps(({ back }) => ({ back: withStep(back, was), on: [] }));
 			if (isBack) {
 				begins.current.push(isBack);
@@ -881,8 +1001,6 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 			`${isBack} · ${cursorText({ ...structured, place: place || undefined }, cursor, told)}`,
 		);
 	};
-	/** What a pointer that is down would select: shown like the selection, which it is once it is let go. */
-	const [dragged, setDragged] = useState<Picked>();
 	const shown = dragged ?? picked;
 	const summary =
 		shown.ranges.length > 0
@@ -949,6 +1067,8 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 		(ranges: readonly Range[]) =>
 			(site &&
 				ranges.length > 0 &&
+				// Of a base in a copy that is hidden nothing is measured.
+				!seenFile?.isOutOfSight(ranges, spots) &&
 				seenFile?.measuredIn(
 					ranges,
 					seenFile.mainOf(ranges, meant),
@@ -1174,7 +1294,7 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 		if (result && "why" in result) says(result.why);
 		else if (result) pick(result.now);
 	};
-	const actions: MenuEntry[] = [
+	const ofPairs: MenuEntry[] = [
 		{
 			id: "part",
 			label: `Select ${part?.name ?? "the stem or loop"}`,
@@ -1199,6 +1319,9 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 			shortcut: "P",
 			onSelect: () => does("p"),
 		},
+	];
+	const actions: MenuEntry[] = [
+		...(pairs ? ofPairs : []),
 		{
 			id: "return",
 			label: "Go to what is selected",
@@ -1209,10 +1332,13 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 	/** One base or ligand is selected in the model: from there it is measured to a second one, which nobody would guess. */
 	const canMeasure =
 		open.includes("3D") &&
+		// Where the model is not there, or has nothing of the record, there is nothing to measure to.
+		seenFile !== undefined &&
+		seenFile.copies.length > 0 &&
 		(site ? !site.parts && !isSome : countOf(picked.ranges) === 1);
 	/** How it is asked for with the keyboard, as it could be typed: "BNZ 201, 24". It is one that leads to a distance, or none. */
 	const measurable = useMemo(() => {
-		if (!canMeasure || !seenFile) return undefined;
+		if (!canMeasure) return undefined;
 		const at = picked.ranges[0]?.[0] ?? picked.cursor[0];
 		const copy = site
 			? seenFile.besideIt(site).chain
@@ -1281,26 +1407,58 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 			label: "Table for a spreadsheet",
 			onSelect: copiesTable,
 		},
-		{
-			id: "dot-bracket",
-			label: "With its pairs, dot-bracket",
-			onSelect: () => {
-				const { text, cut } = dotBracketOf(structured, picked.ranges);
-				return copies(
-					text,
-					"Dot-bracket",
-					cut > 0
-						? `${cut} selected ${cut === 1 ? "base is" : "bases are"} paired outside the selection, and unpaired in the copy`
-						: "",
-				);
-			},
-		},
+		...(pairs
+			? [
+					{
+						id: "dot-bracket",
+						label: "With its pairs, dot-bracket",
+						onSelect: () => {
+							const { text, cut } = dotBracketOf(structured, picked.ranges);
+							return copies(
+								text,
+								"Dot-bracket",
+								cut > 0
+									? `${cut} selected ${cut === 1 ? "base is" : "bases are"} paired outside the selection, and unpaired in the copy`
+									: "",
+							);
+						},
+					},
+				]
+			: []),
 	];
 	const copying = [
 		...(site ? distances : []),
 		...(summary ? ofBases : []),
 		...(site ? [] : distances),
 	];
+	/** What stands where a view has nothing to draw. */
+	const standsIn = (one: ViewName) =>
+		open.includes(one) &&
+		!drawn.includes(one) && (
+			<section
+				data-view={one}
+				aria-label={VIEW_NAMES[one]}
+				// Who was on something in it stays here while that is gone.
+				tabIndex={-1}
+				className="flex min-h-0 min-w-0 flex-col rounded-2xl bg-ink [--ground:var(--ink)]"
+			>
+				<h3 className="flex min-h-11 items-center pl-4 text-base font-semibold">
+					{one}
+				</h3>
+				{instead[one]}
+			</section>
+		);
+	const how = isByKey
+		? pairs
+			? KEYS
+			: KEYS_BARE
+		: !pairs
+			? HOW_BARE
+			: open.includes("3D")
+				? HOW_BOTH
+				: form === "arcs"
+					? HOW_ARCS
+					: HOW;
 	return (
 		<section
 			ref={root}
@@ -1318,7 +1476,13 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 				const { nativeEvent } = event;
 				if (["Mod+C", "Mod+A"].some((key) => matchesShortcut(nativeEvent, key)))
 					return;
-				if ((event.target as Element).matches(VIEW)) setByKey(true);
+				if (!(event.target as Element).matches(VIEW)) return;
+				setByKey(true);
+				if (!isGoing || event.key !== "Escape") return;
+				// It closes what opened last, and not the selection behind it.
+				event.preventDefault();
+				event.stopPropagation();
+				setGoing(false);
 			}}
 			onKeyDown={(event) => {
 				// From wherever in the view the person is: a menu has just closed, or a button was pressed.
@@ -1335,7 +1499,7 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 				// Also from a button of the view.
 				if (matchesShortcut(event.nativeEvent, "G")) {
 					event.preventDefault();
-					setGoing("view");
+					asksWhere();
 				}
 				if (matchesShortcut(event.nativeEvent, "Mod+A")) {
 					event.preventDefault();
@@ -1368,7 +1532,7 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 								? `Nothing was copied: ${
 										!seenFile?.whereIs(site).length
 											? `${site.place} is hidden`
-											: seenFile.isWater(site)
+											: seenFile.isWaters(site)
 												? "water is measured one by one"
 												: `${site.place} is near to nothing that is shown`
 									}`
@@ -1400,17 +1564,39 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 				if (!currentTarget.contains(relatedTarget)) setByKey(false);
 			}}
 		>
-			<div className="flex min-h-8 items-center gap-3">
-				<h2 className="mr-auto min-w-0 truncate text-base font-semibold">
-					{name}{" "}
-					<span className="pl-1 font-normal text-quiet">
-						{sequence.length} nt
-					</span>
-				</h2>
-				{linked && (
+			{/* Where "Colour by" stands beside them the names have a line of their own in a small pane: how much there is to know of the files is never cut. */}
+			<div
+				className={cn(
+					"flex min-h-8 items-center justify-end gap-x-3",
+					about && tracks.length > 0 && "flex-wrap @3xl/record:flex-nowrap",
+				)}
+			>
+				<div
+					className={cn(
+						"flex min-h-8 min-w-0 flex-1 items-center gap-3",
+						about && tracks.length > 0 && "basis-full @3xl/record:basis-0",
+					)}
+				>
+					{/* The names of the files give way before that of the record does. */}
+					<h2 className="mr-auto min-w-24 truncate text-base font-semibold">
+						{name}{" "}
+						<span className="pl-1 font-normal text-quiet">
+							{sequence.length} nt
+						</span>
+					</h2>
+					{about?.({
+						...isIn,
+						onLead: ({ ranges, ...where }, byKey) => {
+							const [[first]] = ranges;
+							leadsTo({ cursor: [first, first], ranges, ...where });
+							goesToDrawing(byKey ? undefined : []);
+						},
+					})}
+				</div>
+				{views.length > 1 && (
 					<fieldset className="flex gap-1">
 						<legend className="sr-only">Views</legend>
-						{VIEWS.map((one) => (
+						{views.map((one) => (
 							<Button
 								key={one}
 								variant="ghost"
@@ -1488,15 +1674,18 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 				)}
 			</div>
 			<div
-				ref={views}
+				ref={place}
 				className={cn(
 					"grid min-h-40 flex-1 gap-2",
 					open.length > 1 && "grid-cols-2",
 				)}
 			>
-				{open.includes("2D") && (
+				{standsIn("2D")}
+				{pairs && open.includes("2D") && (
 					<div data-view="2D" className="grid min-h-0 min-w-0">
 						<StructureDrawing
+							// Other pairs are another drawing.
+							key={paired}
 							form={form}
 							onForm={setForm}
 							structured={structured}
@@ -1516,7 +1705,7 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 							}}
 							onSay={says}
 							onTell={tellsDone}
-							onGoTo={() => setGoing("view")}
+							onGoTo={asksWhere}
 							onReturn={returns}
 							onFormChosen={(byKey) => goesTo("2D", byKey)}
 							track={track}
@@ -1560,23 +1749,28 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 								setWhy(undefined);
 								// What was selected in a copy stays so when that is hidden, and is not silently taken for the same bases of
 								// another one. Once it is shown it is meant there again.
+								const copy =
+									meant ??
+									(site &&
+										seenFile.measuredCopy(picked.ranges, main, site, spots));
+								const own = file.copies.find(({ id }) => id === copy)?.at;
+								const all = positionsIn(picked.ranges);
+								// Of bases of which none could be matched there it is not said that they are in it, hidden or not.
+								const isIn = all.some((position) => own?.has(position));
 								const those =
-									meant === undefined || seenOf(meant, now) !== undefined
-										? spots
-										: positionsIn(picked.ranges).map((position) => ({
-												chain: meant,
-												position,
-											}));
+									copy !== undefined && isIn && seenOf(copy, now) === undefined
+										? all.map((position) => ({ chain: copy, position }))
+										: spots;
 								setSpots(those);
 								const [first, ...more] = those;
 								const isBack =
 									first !== undefined &&
 									seenOf(first.chain) === undefined &&
 									more.every(({ chain }) => chain === first.chain);
-								const own = isBack ? first.chain : undefined;
+								const back = isBack ? first.chain : undefined;
 								setOn(({ chain, meant }) => ({
 									chain: seenOf(chain, now),
-									meant: seenOf(meant ?? own, now),
+									meant: seenOf(meant ?? back, now),
 								}));
 							}}
 							notes={[
@@ -1605,9 +1799,10 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 							onChain={goesIn}
 							site={site}
 							spots={spots}
-							onSite={(one, isBeside, more) =>
-								picksSite(one, isBeside, { more })
-							}
+							onSite={(one, isBeside, more) => {
+								setGoing(false);
+								picksSite(one, isBeside, { more });
+							}}
 							onAside={setAside}
 							onHover={(now) => {
 								setHovered({ ...now, view: "3D" });
@@ -1615,7 +1810,7 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 							}}
 							onSay={says}
 							onTell={tellsDone}
-							onGoTo={() => setGoing("view")}
+							onGoTo={asksWhere}
 							onLead={leadsTo}
 							onLed={(now) => {
 								goesIn(now, "led");
@@ -1644,7 +1839,7 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 							withCursor={withCursor}
 							withRow={isByKey || isGoing !== false}
 							description={[
-								seenFile.contents(),
+								contents,
 								hidden.size > 0 &&
 									`Hidden: ${file.parts
 										.filter(({ key }) => hidden.has(key))
@@ -1663,9 +1858,15 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 						/>
 					</div>
 				)}
+				{standsIn("3D")}
 			</div>
 			{/* In a narrow pane each of the two has two lines, whatever is in them: the drawing keeps its height. */}
-			<div className="flex flex-wrap items-center gap-x-4 px-1 text-sm/7 @2xl/record:flex-nowrap">
+			<div
+				className={cn(
+					"flex flex-wrap items-center gap-x-4 px-1 text-sm/7 @2xl/record:flex-nowrap",
+					drawn.length === 0 && "invisible",
+				)}
+			>
 				<p
 					data-slot="readout"
 					// Where it is cut.
@@ -1687,11 +1888,15 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 			</div>
 			<div
 				data-slot="selection-bar"
-				className="flex flex-wrap items-center gap-x-2 px-1 text-sm/8 @xl/record:flex-nowrap"
+				className={cn(
+					"flex flex-wrap items-center gap-x-2 px-1 text-sm/8 @xl/record:flex-nowrap",
+					drawn.length === 0 && "invisible",
+				)}
 			>
 				{isGoing ? (
 					<GoTo
 						structured={structured}
+						field={goField}
 						was={asked}
 						onDone={(target, text) => {
 							if (!target && isGoing === "button") {
@@ -1700,7 +1905,7 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 								if (goButton.current) focusWithRing(goButton.current);
 								return;
 							}
-							setGoing(false);
+							if (!target) setGoing(false);
 							if (text) setAsked(text);
 							if (target) leadsTo(target);
 							goesToDrawing(["Enter"]);
@@ -1720,16 +1925,14 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 											) : (
 												<>
 													<span className="@3xl/record:hidden">
-														{isByKey ? KEYS_SHORT : HOW_SHORT}
+														{isByKey
+															? KEYS_SHORT
+															: pairs
+																? HOW_SHORT
+																: HOW_BARE_SHORT}
 													</span>
 													<span className="hidden @3xl/record:inline">
-														{isByKey
-															? KEYS
-															: open.includes("3D")
-																? HOW_BOTH
-																: form === "arcs"
-																	? HOW_ARCS
-																	: HOW}
+														{how}
 													</span>
 												</>
 											)}
@@ -1857,6 +2060,7 @@ function Recorded({ record, tracks = NONE, linked }: RecordViewProps) {
 							</Button>
 							<Keys
 								withModel={linked !== undefined}
+								withPairs={pairs !== undefined}
 								isOpen={showsKeys}
 								onOpenChange={setShowsKeys}
 								onClosed={() => {
@@ -1923,10 +2127,12 @@ function Legend({ track, length }: { track: Track; length: number }) {
 /** "Go to": a position, a range or a name is selected. */
 function GoTo({
 	structured,
+	field,
 	was,
 	onDone,
 }: {
 	structured: Structured;
+	field: RefObject<HTMLInputElement | null>;
 	was: string;
 	/** Left out where the person goes nowhere. */
 	onDone: (
@@ -1935,15 +2141,16 @@ function GoTo({
 	) => void;
 }) {
 	const [text, setText] = useState(was);
-	const [why, setWhy] = useState<string>();
+	const [refused, setRefused] = useState<{ why: string; of: Structured }>();
+	// What could not be gone to may be there by now: "hairpin.dbn is still being read".
+	const why = refused?.of === structured ? refused.why : undefined;
 	const says = useId();
-	const field = useRef<HTMLInputElement>(null);
-	useEffect(() => field.current?.select(), []);
+	useEffect(() => field.current?.select(), [field]);
 	const goes = (event: FormEvent) => {
 		event.preventDefault();
 		if (!text.trim()) return onDone();
 		const target = targetOf(text, structured);
-		if ("why" in target) setWhy(target.why);
+		if ("why" in target) setRefused({ why: target.why, of: structured });
 		else onDone(target, text);
 	};
 	const example = structured.elements.list.find(({ kind }) => kind === "stem");
@@ -1961,7 +2168,7 @@ function GoTo({
 					value={text}
 					onChange={(event) => {
 						setText(event.target.value);
-						setWhy(undefined);
+						setRefused(undefined);
 					}}
 					onKeyDown={(event) => {
 						if (event.key !== "Escape" || event.nativeEvent.isComposing) return;

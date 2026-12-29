@@ -8,7 +8,7 @@ import {
 } from "../src/viewers/model/camera";
 import { complexOf, modelOf } from "../src/viewers/model/dev/made";
 import { mean, residuesOf, type Vec } from "../src/viewers/model/model";
-import { middleOf } from "../src/viewers/model/shape";
+import { middleOf, stacksOf } from "../src/viewers/model/shape";
 import { RECORDS } from "../src/viewers/structure/dev/records";
 import { DEV } from "./components-page";
 
@@ -52,7 +52,8 @@ async function placeOf(page: Page, residue: number, kind = "") {
 	const box = await model(page).boundingBox();
 	if (!box) throw new Error("there is no model");
 	const radius = radiusOf(points, mean(points));
-	const camera = fitted(points, firstTurn(points), box, radius);
+	const turn = firstTurn(points, stacksOf(residues));
+	const camera = fitted(points, turn, box, radius);
 	const { x, y } = onPane(camera, box, radius, middleOf(residues[residue]));
 	return { x: box.x + x, y: box.y + y };
 }
@@ -1668,17 +1669,18 @@ test("tilted out of the pane, what is selected is brought back with all of the m
 test("what stands behind the rest is said to be there, and has no name on what hides it", async ({
 	page,
 }) => {
-	await opensRod(page, "1-2");
-	await expect(label(page, "G1")).toHaveCount(1);
+	await opensRod(page, "65-66");
+	const first = `${RECORDS.rod.sequence[64]}65`;
+	await expect(label(page, first)).toHaveCount(1);
 	for (let i = 0; i < 6; i++) await page.keyboard.press("Alt+ArrowLeft");
 	const goes = page.getByRole("button", { name: /^Selection is / });
 	await expect(goes).toHaveText("Selection is behind · Turn to it");
 	expect(await where(page)).toBe("behind");
 	await still(page);
-	await expect(label(page, "G1")).toHaveCount(0);
+	await expect(label(page, first)).toHaveCount(0);
 	await page.keyboard.press("t");
 	await expect(goes).toHaveCount(0);
-	await expect(label(page, "G1")).toHaveCount(1);
+	await expect(label(page, first)).toHaveCount(1);
 	// One of seven bases that is seen is too little.
 	await opensRod(page, "47-50, 53-55");
 	await expect(goes).toHaveCount(0);

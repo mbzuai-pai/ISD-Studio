@@ -24,6 +24,10 @@ export type Structured = {
 	name: string;
 	sequence: string;
 	elements: StructureElements;
+	/** Why its pairs are not known, where there is more to say of it than that nobody has given them: "hairpin.dbn was not read". */
+	noPairs?: string;
+	/** Files that are still being read, "hairpin.pdb": what they have cannot be asked for yet. */
+	coming?: string;
 	/** Where it has a 3D model. */
 	file?: FileNames;
 	/** Said in place of all that the model has for a base: which of its residues the person is on. */
@@ -79,14 +83,18 @@ export const partOf = (
 		: list.find((part) => isSame(joined(part.ranges), ranges));
 
 /** What the keys need to know of it. */
-export const factsOf = ({ sequence, elements }: Structured): RecordFacts => ({
-	sequence,
-	partnerOf: (position) => elements.at(position).partner ?? undefined,
-	partOf: (position) => {
-		const { ranges } = partAt(elements, position);
-		return ranges.length > 0 ? ranges : undefined;
-	},
-});
+export const factsOf = (of: Structured): RecordFacts => {
+	const { sequence, elements } = of;
+	return {
+		sequence,
+		whyUnknown: elements.isKnown ? undefined : unknownText(of),
+		partnerOf: (position) => elements.at(position).partner ?? undefined,
+		partOf: (position) => {
+			const { ranges } = partAt(elements, position);
+			return ranges.length > 0 ? ranges : undefined;
+		},
+	};
+};
 
 const STANDARD = ["AU", "CG"];
 /** What is special about a pair of these two letters; a letter that says nothing of its base makes nothing special. */
@@ -122,7 +130,7 @@ export function baseText(
 			? ["paired with", nameOf(partner), kind && `(${kind})`]
 					.filter(Boolean)
 					.join(" ")
-			: "unpaired",
+			: elements.isKnown && "unpaired",
 		pseudoknot?.name,
 		// A record without a pair is one part of that name.
 		element.kind !== "unpaired" && element.name,
@@ -206,16 +214,16 @@ export function tableOf(
 		[
 			"Position",
 			"Base",
-			"Paired with",
-			"Part",
+			...(elements.isKnown ? ["Paired with", "Part"] : []),
 			...tracks.map(({ name }) => name),
 			...columns.map(({ head }) => head),
 		],
 		...positionsIn(ranges).map((at) => [
 			`${at}`,
 			sequence[at - 1],
-			`${elements.at(at).partner ?? ""}`,
-			partAt(elements, at).name,
+			...(elements.isKnown
+				? [`${elements.at(at).partner ?? ""}`, partAt(elements, at).name]
+				: []),
 			// Twelve digits are more than any instrument has, and without the noise of a sum.
 			...tracks.map((track) => {
 				const value = valueAt(track, at);
@@ -291,15 +299,20 @@ export function stepText(of: Structured, was: Picked, now: Picked): string {
 		.join(". ");
 }
 
+/** Why nothing is said of pairs. */
+export const unknownText = ({ noPairs }: Structured) =>
+	noPairs ?? "No secondary structure is known";
 /** "21 base pairs in 3 stems and 1 pseudoknot" */
-export function pairsText({ elements }: Structured): string {
+export function pairsText(of: Structured): string {
+	const { elements } = of;
+	if (!elements.isKnown) return unknownText(of);
 	const count = (n: number, what: string) =>
 		`${n} ${what}${n === 1 ? "" : "s"}`;
 	const pairs = elements.nested.length + elements.crossing.length;
 	if (pairs === 0) return "No base pairs";
 	const helices = (["stem", "pseudoknot"] as const).flatMap((kind) => {
-		const of = elements.list.filter((element) => element.kind === kind);
-		return of.length > 0 ? [count(of.length, kind)] : [];
+		const all = elements.list.filter((element) => element.kind === kind);
+		return all.length > 0 ? [count(all.length, kind)] : [];
 	});
 	return `${count(pairs, "base pair")} in ${helices.join(" and ")}`;
 }
@@ -441,7 +454,7 @@ export function targetOf(
 	};
 }
 function oneTarget(text: string, of: Structured): Target | { why: string } {
-	const { sequence, elements, file } = of;
+	const { sequence, elements, file, coming } = of;
 	const inFile = file?.targetOf(text);
 	if (inFile) return inFile;
 	// "Stem 3 in chain B" is looked at there.
@@ -525,12 +538,20 @@ function oneTarget(text: string, of: Structured): Target | { why: string } {
 	}
 	const meant = found.length === 0 && file?.meantBy(text);
 	if (meant) return meant;
+	const names = [
+		...parts.slice(0, 1).map((part) => part.name),
+		...(file?.others ?? []),
+	];
+	if (coming && found.length === 0)
+		return {
+			why: `Nothing here has that name yet: ${coming} is still being read`,
+		};
 	return {
 		why:
 			found.length > 1
 				? `Which one? ${choiceOf(found.map((part) => part.name))}`
 				: // Whoever is told what is wrong has no need of a list of what there is.
 					(file?.hintFor(text) ??
-					`Nothing here has that name. It takes a position, a range such as ${rangeIn(sequence)}, or a name such as ${choiceOf([parts[0]?.name ?? "Stem 1", ...(file?.others ?? [])])}`),
+					`Nothing here has that name. It takes a position${names.length > 0 ? `, a range such as ${rangeIn(sequence)}, or a name such as ${choiceOf(names)}` : ` or a range such as ${rangeIn(sequence)}`}`),
 	};
 }

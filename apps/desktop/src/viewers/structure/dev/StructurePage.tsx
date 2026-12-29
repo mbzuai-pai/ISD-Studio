@@ -7,6 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { setThemePreference } from "@/design-system/theme";
 import { boundOf, complexOf, modelOf, threeOf } from "../../model/dev/made";
 import { RecordView } from "../RecordView";
+import { FilesPage } from "./FilesPage";
 import { RECORDS, type RecordName, tracksOf } from "./records";
 
 const theme = new URLSearchParams(location.search).get("theme");
@@ -30,6 +31,7 @@ export function StructurePage() {
 	const record = RECORDS[name] ?? RECORDS["RNA-001"];
 	const values = useMemo(() => tracksOf(record), [record]);
 	const model = query.get("model");
+	const files = query.get("files");
 	const tracks = query.get("tracks") === "none" ? undefined : values;
 	const linked = useMemo(
 		() => (model === null ? undefined : (MODELS[model] ?? modelOf)(record)),
@@ -48,7 +50,11 @@ export function StructurePage() {
 					height: sizeOf("height") ?? "100vh",
 				}}
 			>
-				<RecordView record={record} tracks={tracks} linked={linked} />
+				{files === null ? (
+					<RecordView record={record} tracks={tracks} linked={linked} />
+				) : (
+					<FilesPage cases={files} />
+				)}
 			</main>
 			<Toaster />
 		</TooltipProvider>

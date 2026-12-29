@@ -8,6 +8,7 @@ import {
 	ChevronDown,
 	Minus,
 	Plus,
+	TriangleAlert,
 } from "lucide-react";
 import {
 	type KeyboardEvent,
@@ -99,11 +100,13 @@ import {
 	type Way,
 } from "./labels";
 import { type Linked, length, less, mean, reachOf, type Vec } from "./model";
+import { TOUCHING } from "./near";
 import { ResidueTable } from "./ResidueTable";
 import {
 	atomSeen,
 	middleOf,
 	ribbon,
+	stacksOf,
 	sticks,
 	TINT_COLOURS,
 	trunkOf,
@@ -497,7 +500,10 @@ export function ModelDrawing({
 	}, []);
 
 	// ---- Where it is looked at from ----
-	const first = useMemo(() => firstTurn(points), [points]);
+	const first = useMemo(
+		() => firstTurn(points, stacksOf(residues)),
+		[points, residues],
+	);
 	/** As it is turned, and as large as the pane has room for, until the person has moved it or come closer. */
 	const [turn, setTurn] = useState(look?.turn ?? first);
 	const [own, setOwn] = useState(look?.own);
@@ -762,6 +768,17 @@ export function ModelDrawing({
 		close,
 		tones,
 	]);
+	/** What is to be seen of what is selected, in each copy that has something of it; what stands in the place of the bases is in one. */
+	const wantedIn = useMemo(() => {
+		if (ends) return [{ id: chain ?? "", own: ends }];
+		const instead = site && file.insteadIn(picked.ranges, site);
+		if (instead !== undefined) return [{ id: instead, own: others }];
+		const all = positionsIn(picked.ranges);
+		return copies.flatMap(({ id, at }) => {
+			const own = all.flatMap((position) => at.get(position) ?? []);
+			return own.length > 0 ? [{ id, own }] : [];
+		});
+	}, [ends, chain, site, file, picked.ranges, others, copies]);
 	const inModel = useMemo(
 		() =>
 			positionsIn(picked.ranges).flatMap((position) =>
@@ -818,11 +835,11 @@ export function ModelDrawing({
 	const [{ where, here, away, isAside }, setWhere] = useState(ALL_SEEN);
 	useEffect(() => {
 		if (state !== "ready" || !camera || isTable) return setWhere(ALL_SEEN);
-		if (inModel.length === 0 && (!own || copies.length < 2))
+		if (wantedIn.length === 0 && (!own || copies.length < 2))
 			return setWhere(ALL_SEEN);
 		// Not while it is being turned.
 		const timer = setTimeout(() => {
-			if (inModel.length === 0)
+			if (wantedIn.length === 0)
 				return setWhere({
 					...ALL_SEEN,
 					here: copies.flatMap(({ id, at }) =>
@@ -834,15 +851,11 @@ export function ModelDrawing({
 			const seen = stage.current?.seen(residues.length);
 			if (!seen) return;
 			const isInside = (i: number) => isOnPane(camera, middles[i]);
-			const all = positionsIn(picked.ranges);
-			const inPane = ends
-				? [{ id: chain ?? "", own: ends, is: ends.filter(isInside) }]
-				: copies.flatMap(({ id, at }) => {
-						const own = all.flatMap((position) => at.get(position) ?? []);
-						return own.length > 0
-							? [{ id, own, is: own.filter(isInside) }]
-							: [];
-					});
+			const inPane = wantedIn.map(({ id, own }) => ({
+				id,
+				own,
+				is: own.filter(isInside),
+			}));
 			// Of the copies that are in the pane: one that is out of it takes nothing from what is seen of another, and neither does one
 			// that is cut off at the edge.
 			const most = inPane.filter(({ own, is }) => is.length > own.length / 2);
@@ -882,10 +895,7 @@ export function ModelDrawing({
 		camera,
 		own,
 		isTable,
-		inModel,
-		picked.ranges,
-		ends,
-		chain,
+		wantedIn,
 		copies,
 		residues,
 		middles,
@@ -933,19 +943,11 @@ export function ModelDrawing({
 			!own &&
 			size !== undefined &&
 			fit !== undefined &&
-			(ends
-				? [ends]
-				: copies.map(({ at }) =>
-						positionsIn(picked.ranges).flatMap(
-							(position) => at.get(position) ?? [],
-						),
-					)
-			).some(
-				(there) =>
-					there.length > 0 &&
+			wantedIn.some(
+				({ own: there }) =>
 					closeUp(roomFor(there, size).room, fit) >= MORE * fit.scale,
 			),
-		[own, size, fit, ends, copies, picked.ranges, roomFor],
+		[own, size, fit, wantedIn, roomFor],
 	);
 	/**
 	 * Turned the least that shows these bases well, and brought closer where they could not be told apart, or where the person asks for
@@ -1025,8 +1027,13 @@ export function ModelDrawing({
 			isDone,
 		};
 	};
-	/** What is measured from a ligand is seen with it, in the copy where that is; and of two copies each has one end. */
+	/**
+	 * What is measured from a ligand is seen with it, in the copy where that is; and of two copies each has one end. What stands in the place
+	 * of the bases is seen in their place, and another copy that has them is not.
+	 */
 	const besideThose = (ranges: readonly Range[]) => {
+		const instead = site && file.insteadIn(ranges, site);
+		if (instead !== undefined) return { chain: instead, residues: others };
 		const measured = measures.find(({ from }) => {
 			const position = positions[from.residue];
 			return position !== undefined && has(ranges, position);
@@ -1061,7 +1068,10 @@ export function ModelDrawing({
 			)
 			.map(({ id }) => id);
 		const after = those[(those.indexOf(first?.chain ?? "") + 1) % those.length];
-		return first?.chain !== undefined && !first.isDone && after !== first.chain
+		return first?.chain !== undefined &&
+			!first.isDone &&
+			after !== undefined &&
+			after !== first.chain
 			? turnsTo({ ranges, chain: after, isAgain: true })
 			: first;
 	};
@@ -1078,9 +1088,7 @@ export function ModelDrawing({
 		const now = turnsOn(ranges, beside, isAgain, asked);
 		if (!now)
 			return onSay(
-				isBase
-					? `${what} is not in the model`
-					: "Nothing of the selection is in the model",
+				isBase ? file.noneText(cursor[0]) : file.nothingText(ranges),
 			);
 		onReturn();
 		const did = now.did ? `${now.did} ${what}` : `${begun(what)} is in view`;
@@ -1441,7 +1449,9 @@ export function ModelDrawing({
 	const onKeyDown = (event: KeyboardEvent<HTMLElement>, key = event.key) => {
 		const { altKey, ctrlKey, metaKey, shiftKey } = event;
 		if (event.nativeEvent.isComposing) return;
-		if (event.repeat && key === " ") return event.preventDefault();
+		// A key that is held down led here, or has selected what it can.
+		if (event.repeat && (key === " " || key === "Enter"))
+			return event.preventDefault();
 		if (altKey) {
 			if (!(key in TURN) || ctrlKey || metaKey) return;
 			event.preventDefault();
@@ -1679,8 +1689,12 @@ export function ModelDrawing({
 		undefined,
 		cornerBoxes,
 	).map((word) => boxOf(word, word.text));
+	/** What was asked for has the first choice: of what touches the readout tells the distances, too. */
+	const [asked, touching] = [true, false].map((isFar) =>
+		measures.filter(({ far }) => far > TOUCHING === isFar),
+	);
 	if (camera && size)
-		for (const measure of measures) {
+		for (const measure of [...asked, ...touching]) {
 			const { from, to, far } = measure;
 			const [a, b] = [from, to].map(({ at }) =>
 				onPane(camera, size, radius, at),
@@ -2252,7 +2266,8 @@ export function ModelDrawing({
 						{/* In the table what is missing has rows of its own. */}
 						{!isTable &&
 							notes.map((note) => {
-								const { text, isWell, ranges, chain, site: about } = note;
+								const { text, isWell, isDoubt, ranges, chain } = note;
+								const about = note.site;
 								if (about)
 									return (
 										<Button
@@ -2297,6 +2312,12 @@ export function ModelDrawing({
 											isWell && "text-quiet",
 										)}
 									>
+										{isDoubt && (
+											<TriangleAlert
+												aria-hidden
+												className="mr-1.5 mb-0.5 inline size-4 text-warning"
+											/>
+										)}
 										{text}
 									</p>
 								);

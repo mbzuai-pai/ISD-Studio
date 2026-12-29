@@ -88,29 +88,65 @@ export const radiusOf = (points: readonly Vec[], middle: Vec) =>
 			4,
 	);
 
-/** The direction in which these points reach farthest, across the ones that are taken. */
-function longest(points: readonly Vec[], taken: readonly Vec[]): Vec {
+/** How far some points reach in each direction: the sums of the products of their coordinates. */
+type Reach = readonly [Vec, Vec, Vec];
+const reachesOf = (points: readonly Vec[]): Reach => {
+	const sums = [
+		[0, 0, 0],
+		[0, 0, 0],
+		[0, 0, 0],
+	];
+	for (const point of points)
+		for (const [i, a] of point.entries())
+			for (const [j, b] of point.entries()) sums[i][j] += a * b;
+	return sums as unknown as Reach;
+};
+/** Along none of the axes of a file, and of two opposite directions it tells one. */
+const SOME: Vec = [0.6, 0.5, 0.62];
+/** The direction of the farthest reach, across the ones that are taken. */
+function longest(reach: Reach, taken: readonly Vec[]): Vec {
 	const free = (v: Vec) =>
 		taken.reduce((left, one) => less(left, times(one, dot(left, one))), v);
-	const inside = points.map(free);
-	let axis = unit(free([0.6, 0.5, 0.62]));
-	for (let turn = 0; turn < 40; turn++) {
-		let next: Vec = [0, 0, 0];
-		for (const point of inside)
-			next = add(next, times(point, dot(point, axis)));
+	let axis = unit(free(SOME));
+	for (let turn = 0; turn < 200; turn++) {
+		const next = free([
+			dot(reach[0], axis),
+			dot(reach[1], axis),
+			dot(reach[2], axis),
+		]);
 		if (length(next) < 1e-6) break;
-		axis = unit(free(next));
+		axis = unit(next);
 	}
 	return axis;
 }
+/** So much does it count that helices are seen from the side, beside how much of the pane the model fills. */
+const SIDEWAYS = 0.6;
 
-/** The model is as wide as it can be, and then as high. */
-export function firstTurn(points: readonly Vec[]): Turn {
+/**
+ * The model is as wide as it can be, and then as high; but a short helix, which is as thick as it is long, is not looked at along its
+ * axis, where its bases hide each other. For that it is told how the bases are stacked.
+ */
+export function firstTurn(
+	points: readonly Vec[],
+	stacks: readonly Vec[] = [],
+): Turn {
 	const middle = mean(points);
-	const from = points.map((one) => less(one, middle));
-	const right = longest(from, []);
-	const up = longest(from, [right]);
-	return [right, up, cross(right, up)];
+	const model = reachesOf(points.map((one) => less(one, middle)));
+	const bases = reachesOf(stacks);
+	const sizeOf = ([a, b, c]: Reach) => a[0] + b[1] + c[2];
+	const share = (SIDEWAYS * sizeOf(model)) / (sizeOf(bases) || 1);
+	const both = model.map((row, i) =>
+		add(row, times(bases[i], share)),
+	) as unknown as Reach;
+	// What is least of both is what it is looked at along; in the plane that is left the model alone counts.
+	const first = longest(both, []);
+	const towards = cross(first, longest(both, [first]));
+	const right = longest(model, [towards]);
+	const up = cross(towards, right);
+	// The same side is up however the bases are stacked: what is told of a file is found again in the next one like it.
+	return dot(up, SOME) < 0
+		? [right, times(up, -1), times(towards, -1)]
+		: [right, up, towards];
 }
 
 /** All of it is in the pane, seen from where it is seen now. */

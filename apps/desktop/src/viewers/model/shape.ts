@@ -270,15 +270,20 @@ function ringOf(residue: Residue) {
 		.filter((at) => at !== undefined);
 	return { points, isWhole: points.length === names.length };
 }
-/** A base as a flat plate a little larger than its rings. */
-function plate(to: Builder, points: readonly Vec[], owner: number) {
+/** Square to the ring that these make. */
+function normalOf(points: readonly Vec[]): Vec {
 	const middle = mean(points);
 	let normal: Vec = [0, 0, 0];
 	points.forEach((point, i) => {
 		const next = points[(i + 1) % points.length];
 		normal = add(normal, cross(less(point, middle), less(next, middle)));
 	});
-	normal = unit(normal);
+	return unit(normal);
+}
+/** A base as a flat plate a little larger than its rings. */
+function plate(to: Builder, points: readonly Vec[], owner: number) {
+	const middle = mean(points);
+	const normal = normalOf(points);
 	const rim = points.map((point, i) => {
 		const before = points[(i + points.length - 1) % points.length];
 		const next = points[(i + 1) % points.length];
@@ -508,6 +513,13 @@ export function baseOf(residue: Residue): Vec | undefined {
 	const { points } = ringOf(residue);
 	return points.length > 0 ? mean(points) : undefined;
 }
+/** Along which way each base of the model is stacked on the next: along the axis of its helix, for one that is in a helix. */
+export const stacksOf = (residues: readonly Residue[]): readonly Vec[] =>
+	residues.flatMap((residue) => {
+		if (residue.kind !== "nucleotide") return [];
+		const { points, isWhole } = ringOf(residue);
+		return isWhole ? [normalOf(points)] : [];
+	});
 /** Where a residue is, for its label and for the cursor: the middle of its base, or of all that there is of it. */
 export const middleOf = (residue: Residue): Vec =>
 	baseOf(residue) ?? mean(residue.atoms.map(placeOf));

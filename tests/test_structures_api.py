@@ -352,18 +352,42 @@ def test_residues_with_no_place_are_listed_apart(lab: Lab) -> None:
     assert any("listed apart" in note for note in answer.notes)
 
 
+def test_a_residue_of_a_chain_without_a_name_is_named_alone(lab: Lab) -> None:
+    strand = rna(chain="")
+    strand[3].altlocs = {"P": [("A", 0.6), ("B", 0.4)]}
+    assert any(
+        note.startswith("The file has more than one location or name for 4. ")
+        for note in lab.model("n.pdb", pdb(strand)).notes
+    )
+
+
 def test_a_model_says_what_else_must_be_known(lab: Lab) -> None:
     strand = rna()
     strand[0].altlocs = {"P": [("A", 0.6), ("B", 0.4)]}
     answer = lab.model("k.pdb", pdb(strand, models=3))
     assert answer.notes == [
         "The file has 3 models, and only the first is shown.",
-        "The file does not say which residues are missing.",
+        "The file has no list of the residues that are missing.",
         (
-            "The file has other locations or names for some residues, and one of each "
-            "is shown."
+            "The file has more than one location or name for A:1. "
+            "Of each, the one with the highest mean occupancy is shown, or the first "
+            "of equals."
         ),
     ]
+    for one in strand:
+        one.altlocs = {"P": [("A", 0.6), ("B", 0.4)]}
+    for some, named in (
+        (2, "A:1 and A:2"),
+        (3, "A:1, A:2 and A:3"),
+        (4, "A:1, A:2, A:3 and 1 more residue"),
+        (5, "A:1, A:2, A:3 and 2 more residues"),
+    ):
+        answer = lab.model(f"k{some}.pdb", pdb(strand[:some]))
+        assert (
+            f"The file has more than one location or name for {named}. "
+            "Of each, the one with the highest mean occupancy is shown, or the first "
+            "of equals."
+        ) in answer.notes
     unreadable = b"REMARK 465   M RES C SSSEQI\nREMARK 465 G A 5\n" + pdb(rna())
     (warning,) = lab.model("w.pdb", unreadable).notes
     assert warning.startswith("Line 2: ")

@@ -1,7 +1,9 @@
 // Records with a secondary structure for the development page and its tests: made up, or built by rule.
-import { pairsOf } from "../elements";
+import { pairsOf, type SecondaryStructure } from "../elements";
 import type { Track } from "../paint";
-import type { Record } from "../RecordView";
+
+/** Each of these has a secondary structure. */
+type Record = SecondaryStructure & { name: string };
 
 const record = (
 	name: string,

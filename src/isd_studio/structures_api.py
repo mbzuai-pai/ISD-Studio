@@ -51,6 +51,8 @@ hundreds of megabytes meanwhile."""
 _SECONDARY: Final = frozenset({".dbn", ".ct", ".bpseq"})
 _MODELS: Final = frozenset({".pdb", ".ent", ".cif", ".mmcif"})
 _MISSING: Final = "The file is missing or cannot be read."
+_NAMED: Final = 3
+"""So many residues are named in one note."""
 _KINDS: Final = {"rna": "nucleotide", "dna": "nucleotide", "protein": "amino"}
 # A shorter chain takes as long to align as one of this many residues.
 _SHORTEST: Final = 64
@@ -293,16 +295,28 @@ def _model(
         )
     notes += model.warnings
     if not model.missing_listed:
-        notes.append("The file does not say which residues are missing.")
+        notes.append("The file has no list of the residues that are missing.")
     if any(chain.unplaced for chain in model.chains):
         notes.append(
             "The file does not say where in their chains some missing residues are, "
             "so they are listed apart."
         )
-    if any(r.alternatives for chain in model.chains for r in chain.residues):
+    several = [
+        f"{chain.id}:{r.id}" if chain.id else r.id
+        for chain in model.chains
+        for r in chain.residues
+        if r.alternatives
+    ]
+    if several:
+        # A crystal structure can have hundreds: the first ones say where to look.
+        some, more = several[:_NAMED], len(several) - _NAMED
+        if more > 0:
+            some.append(f"{more:,} more {'residue' if more == 1 else 'residues'}")
+        named = " and ".join(filter(None, (", ".join(some[:-1]), some[-1])))
         notes.append(
-            "The file has other locations or names for some residues, and one of each "
-            "is shown."
+            f"The file has more than one location or name for {named}. "
+            "Of each, the one with the highest mean occupancy is shown, or the first "
+            "of equals."
         )
     positions: dict[tuple[str, str], int] = {}
     proposed = None

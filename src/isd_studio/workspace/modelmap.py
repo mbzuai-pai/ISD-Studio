@@ -510,7 +510,7 @@ def propose(chain: Chain, sequence: str) -> Proposal:
             if ambiguous:
                 notes.append(
                     "Part of the chain fits the record in more than one way, "
-                    "and that part is not proposed."
+                    "so that part is left without positions."
                 )
         if _contradicted(chain, indexes, jumps, pairs):
             notes.append(

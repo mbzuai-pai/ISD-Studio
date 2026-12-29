@@ -82,6 +82,17 @@ const SIGNS: readonly (readonly [string, string])[] = [
 	["Atoms in the model", "N blue, O red, P orange, S yellow, metals violet"],
 ];
 
+/** What goes by pairs, stems and loops, or moves the drawing of them. */
+const BY_PAIRS = [
+	"↑ ↓",
+	`N, ${k("Shift+N")}`,
+	`S, ${k("Shift+S")}`,
+	"P",
+	`${ALT} with an arrow`,
+];
+/** In the table it is these that lead to the partner. */
+const TO_PARTNER = "← →";
+
 const List = ({
 	title,
 	rows,
@@ -112,6 +123,7 @@ export function Keys({
 	onOpenChange,
 	onClosed,
 	withModel,
+	withPairs,
 }: {
 	isOpen: boolean;
 	onOpenChange: (isOpen: boolean) => void;
@@ -119,6 +131,8 @@ export function Keys({
 	onClosed: () => boolean;
 	/** The record has a 3D model too. */
 	withModel: boolean;
+	/** Its secondary structure is known, so there is a drawing of it. */
+	withPairs: boolean;
 }) {
 	return (
 		<Popover open={isOpen} onOpenChange={onOpenChange}>
@@ -146,13 +160,25 @@ export function Keys({
 			>
 				<div className="flex flex-col gap-x-8 gap-y-4 lg:flex-row">
 					<div className="grid content-start gap-4">
-						<List title="Keys" rows={KEYS} />
-						<List title="In the drawing" rows={SIGNS} isKeys={false} />
+						<List
+							title="Keys"
+							rows={KEYS.filter(
+								([key]) => withPairs || !BY_PAIRS.includes(key),
+							)}
+						/>
+						{withPairs && (
+							<List title="In the drawing" rows={SIGNS} isKeys={false} />
+						)}
 					</div>
 					<div className="grid content-start gap-4">
-						<List title="With the pointer" rows={POINTER} />
+						{withPairs && <List title="With the pointer" rows={POINTER} />}
 						{withModel && <List title="In the 3D model" rows={MODEL} />}
-						{withModel && <List title="In its table" rows={TABLE} />}
+						{withModel && (
+							<List
+								title="In its table"
+								rows={TABLE.filter(([key]) => withPairs || key !== TO_PARTNER)}
+							/>
+						)}
 					</div>
 				</div>
 				{/* What goes on below the edge fades there; at the end this lies over nothing. */}
