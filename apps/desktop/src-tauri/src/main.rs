@@ -2,6 +2,7 @@
 
 mod agent;
 mod prediction;
+mod reads;
 mod science;
 mod stream;
 
@@ -263,6 +264,7 @@ fn main() {
             report_package_check,
             open_notices,
             agent::agent_request,
+            reads::workspace_read,
             prediction::riboloop_status,
             prediction::predict_sequence,
             prediction::export_prediction,

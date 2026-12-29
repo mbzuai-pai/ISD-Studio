@@ -31,14 +31,19 @@ pub fn segment(id: Option<&str>, what: &str) -> Result<String, String> {
     if matches!(id, "" | "." | "..") || id.chars().any(|c| c == '/' || c.is_control()) {
         return Err(format!("That is not the ID of {what}"));
     }
+    Ok(percent_encoded(id))
+}
+
+/// Text with all but the unreserved characters percent-encoded, so that it can end neither a
+/// segment of a path nor a value of a query.
+pub fn percent_encoded(text: &str) -> String {
     let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte);
-    Ok(id
-        .bytes()
+    text.bytes()
         .map(|byte| match byte {
             byte if plain(byte) => char::from(byte).to_string(),
             byte => format!("%{byte:02X}"),
         })
-        .collect())
+        .collect()
 }
 
 /// The request that each operation is. `item_id` names the message, the request for approval
