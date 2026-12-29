@@ -1,8 +1,17 @@
 // A record with its secondary structure: the drawing, the readout line and the selection bar around one selection
 // (docs/design/workspace-interaction.md, sections 1 and 13). A 3D model joins the same selection; the tracks will.
-import { Check, ChevronDown, Ellipsis } from "lucide-react";
+import {
+	Check,
+	ChevronDown,
+	CornerDownLeft,
+	Ellipsis,
+	Palette,
+	TriangleAlert,
+	X,
+} from "lucide-react";
 import {
 	type FormEvent,
+	Fragment,
 	type ReactNode,
 	type RefObject,
 	useCallback,
@@ -62,7 +71,6 @@ import {
 	dotBracketOf,
 	factsOf,
 	meanText,
-	pairsText,
 	partAt,
 	partOf,
 	partText,
@@ -93,21 +101,8 @@ import {
 	positionsIn,
 	taken,
 } from "./selection";
-import { Tool } from "./Tool";
+import { SWITCH, Tool } from "./Tool";
 
-const KEYS =
-	"Arrows move · Enter selects · Space adds · S takes the stem or loop · G goes to · ? shows every key";
-const KEYS_SHORT = "Arrows move · Enter selects · ? shows every key";
-const MOD = detectPlatform() === "mac" ? "⌘" : "Ctrl";
-const HOW = `Click a base or a loop · Shift extends · ${MOD} adds · double click takes the stem or loop · drag moves the drawing`;
-const HOW_ARCS = `Click a base, an arc or a loop, or drag along the line · Shift extends · ${MOD} adds`;
-const HOW_BOTH = `Click a base · Shift extends · ${MOD} adds · double click takes the stem or loop · drag moves the drawing and turns the model`;
-const HOW_SHORT = "Click a base · double click takes its stem or loop";
-/** Where no secondary structure is known there are no stems and loops to take. */
-const KEYS_BARE =
-	"Arrows move · Enter selects · Space adds · G goes to · ? shows every key";
-const HOW_BARE = `Click a base · Shift extends · ${MOD} adds · drag turns the model`;
-const HOW_BARE_SHORT = "Click a base · Shift extends";
 /** How long the button says that it has copied. */
 const COPIED = 2000;
 /** So many selections that are gone can be had back. */
@@ -186,7 +181,6 @@ type On = { chain?: string; meant?: string };
 /** What is said once a view has gone somewhere. */
 const IN_VIEW = " is in view";
 
-const ALREADY = "Already selected";
 /** Not "Restore 7–8": beside a model that lacks these residues that would be to build them. */
 const RESTORES = ({ ranges }: Picked) =>
 	`Select again brings back ${rangesText(ranges)}`;
@@ -228,8 +222,10 @@ type RecordViewProps = {
 	noPairs?: string;
 	/** Files that are still being read, "hairpin.pdb". */
 	coming?: string;
-	/** Beside the name: what the views are of. */
-	about?: (has: InFile) => ReactNode;
+	/** Over each view: the file that it is of. */
+	title?: (view: ViewName, has: InFile) => ReactNode;
+	/** The views in whose file there is something to check: it is seen of those that are closed too. */
+	toCheck?: readonly ViewName[];
 };
 
 /**
@@ -257,7 +253,8 @@ function Recorded({
 	instead = NOTHING_ELSE,
 	noPairs,
 	coming,
-	about,
+	title,
+	toCheck = [],
 }: RecordViewProps) {
 	const { name, sequence, pairs } = record;
 	const paired = pairs?.join(" ");
@@ -454,7 +451,11 @@ function Recorded({
 		setByKey(byKey);
 	};
 	/** A colour was chosen: with the pointer the person goes on in the view, whose keys are of use then. */
-	const menu = useChosen(() => goesToDrawing([]));
+	const menu = useChosen(() => {
+		goesToDrawing([]);
+		// Until a key is pressed they are at no base.
+		setByKey(false);
+	});
 	/** The last thing that was used here is the keyboard, wherever in the view, also in its menus. */
 	const isKeyed = useRef(false);
 	const chooses = () => {
@@ -762,6 +763,18 @@ function Recorded({
 	};
 	/** What the model was asked to turn to. */
 	const [sought, setSought] = useState<Sought>();
+	/** What the model has turned to already, or need not: it was closed then, and is not opened for it. */
+	const answered = useRef<Sought>(undefined);
+	const isModelOpen = open.includes("3D");
+	/** What was selected when it was asked for. */
+	const soughtWith = useRef({ sought, ranges: picked.ranges });
+	useEffect(() => {
+		if (soughtWith.current.sought !== sought)
+			soughtWith.current = { sought, ranges: picked.ranges };
+		// Nor to what the person has left while it was still being read.
+		const isLeft = !linked && soughtWith.current.ranges !== picked.ranges;
+		if (!isModelOpen || isLeft) answered.current = sought;
+	}, [isModelOpen, sought, linked, picked.ranges]);
 	/** The drawing goes to what is selected, as if it had been asked for by name. */
 	const brings = () => {
 		// Without a selection to where the person is.
@@ -777,6 +790,7 @@ function Recorded({
 	};
 	/** Every view goes there. */
 	const returns = () => {
+		setWhy(undefined);
 		brings();
 		const [at] = picked.cursor;
 		const isBase = picked.ranges.length === 0;
@@ -839,7 +853,7 @@ function Recorded({
 	const picksSite = (
 		now: Site,
 		isBeside: boolean,
-		{ first = "", more = "", without = hidden } = {},
+		{ first = "", without = hidden } = {},
 	) => {
 		if (!file) return;
 		const all = site ? (site.parts ?? [site]) : [];
@@ -874,7 +888,7 @@ function Recorded({
 		setOnSite(next !== undefined);
 		if (isOut || !next) says(`${now.place} is not selected any more`);
 		else {
-			const text = `${first}${siteTextIn(next, without)}${more}`;
+			const text = `${first}${siteTextIn(next, without)}`;
 			// A base that is selected beside it is measured to, which stands at the foot of the pane.
 			const far =
 				isBeside && isSome && !next.parts
@@ -908,6 +922,9 @@ function Recorded({
 		setHovered({});
 		// The bar tells what is selected now, and no longer asks where to go.
 		setGoing(false);
+		// Only the model has what is asked for: in its view it is seen.
+		if ((other || ends) && linked && !open.includes("3D"))
+			setWanted((now) => ["3D", ...now.filter((one) => one !== "3D")]);
 		const isWithBases = other !== undefined && ranges.length > 0;
 		// A base that is asked for with a ligand is that of the copy that this touches.
 		const own =
@@ -1001,6 +1018,15 @@ function Recorded({
 			`${isBack} · ${cursorText({ ...structured, place: place || undefined }, cursor, told)}`,
 		);
 	};
+	/** From what tells of some bases to them. */
+	const leadsFrom = (
+		{ ranges, chain, site }: NonNullable<Note["those"]>,
+		byKey: boolean,
+	) => {
+		const [[first]] = ranges;
+		leadsTo({ cursor: [first, first], ranges, chain, site });
+		goesToDrawing(byKey ? undefined : []);
+	};
 	const shown = dragged ?? picked;
 	const summary =
 		shown.ranges.length > 0
@@ -1012,6 +1038,10 @@ function Recorded({
 	const beside = useMemo(
 		() => (site && seenFile ? seenFile.besideIt(site) : undefined),
 		[site, seenFile],
+	);
+	const touched = useMemo(
+		() => (site && beside ? positionsIn(beside.ranges) : []),
+		[site, beside],
 	);
 	/** What touches the bases that are selected, also what is hidden: of one base alone the readout tells what is shown. */
 	const besideNotes = useCallback(
@@ -1048,7 +1078,7 @@ function Recorded({
 			return [
 				...some,
 				...(rest > 0 ? [{ text: `${rest} more within ${TOUCHING} Å` }] : []),
-				...(free ? [{ text: free }] : []),
+				...(free ? [{ text: free, isDrawn: true }] : []),
 			];
 		},
 		[file, seenFile, gone, site, spots, meant],
@@ -1096,11 +1126,6 @@ function Recorded({
 	);
 	const where =
 		aside ?? (isOnSite || !isByKey ? siteIs : undefined) ?? cursorIs;
-	/** After a click on a stem or a chain nobody sees where in it the cursor is. */
-	const whole = isByKey
-		? undefined
-		: partOf(structured.elements, picked.ranges);
-	const isAll = !isByKey && countOf(picked.ranges) === sequence.length;
 	const readout =
 		why ??
 		(hovered.position && hovered.place !== undefined
@@ -1113,14 +1138,35 @@ function Recorded({
 			: hovered.position
 				? baseText(structured, hovered.position, told)
 				: hovered.part
-					? partText(hovered.part)
+					? // Of what is selected the same stands at the right already.
+						isSame(hovered.part.ranges, shown.ranges)
+						? ""
+						: partText(hovered.part)
 					: hovered.place
 						? hovered.place
-						: whole
-							? partText(whole)
-							: isThere && !isAll
-								? where
-								: pairsText(structured));
+						: // What is selected the bar names. With the keyboard it is told where in it the person is.
+							!isThere
+							? ""
+							: picked.cursor[0] !== picked.cursor[1] && !aside && !siteIs
+								? // Of a run it is only told how the file counts it.
+									(here.place ?? "")
+								: isByKey || aside || countOf(picked.ranges) < 2
+									? where
+									: "");
+
+	/** The line tells of the one thing that is selected already, and more than its name. */
+	const isToldThere = site
+		? // "MG 20" is another one than "MG 2".
+			readout === selected || readout.startsWith(`${selected} `)
+		: why === undefined &&
+			countOf(shown.ranges) === 1 &&
+			(hovered.position
+				? has(shown.ranges, hovered.position)
+				: !hovered.part &&
+					!hovered.place &&
+					readout !== "" &&
+					isSame(shown.ranges, [picked.cursor]) &&
+					aside === undefined);
 
 	// What a screen reader hears: the cursor when it moves, the selection when it changes.
 	const [said, setSaid] = useState("");
@@ -1264,8 +1310,10 @@ function Recorded({
 	const opens = (one: ViewName) => {
 		const others = wanted.filter((other) => other !== one);
 		if (!open.includes(one)) return setWanted([one, ...others]);
-		if (others.length === 0 || !hasRoom) return says("One view stays open");
-		setWanted(others);
+		// One of them stays.
+		if (others.length > 0 && hasRoom) return setWanted(others);
+		// The button stays as it is, which only who sees it can tell from one that does not work.
+		speaksNow("One view stays open");
 	};
 	/** Something was done: what the line said before is no longer so. */
 	const tellsDone = (text: string) => {
@@ -1294,75 +1342,44 @@ function Recorded({
 		if (result && "why" in result) says(result.why);
 		else if (result) pick(result.now);
 	};
+	const partners = positionsIn(picked.ranges).flatMap(
+		(position) => structured.elements?.at(position).partner ?? [],
+	);
+	/** Of bases that are all unpaired the entry says so once it is chosen. */
+	const hasPartners =
+		partners.length > 0 && partners.every((one) => has(picked.ranges, one));
+	const isPartIn =
+		part && isSame(joined([...picked.ranges, ...part.ranges]), picked.ranges);
+	// What is selected already is not offered.
 	const ofPairs: MenuEntry[] = [
-		{
+		!isPart && {
 			id: "part",
 			label: `Select ${part?.name ?? "the stem or loop"}`,
 			shortcut: "S",
-			unavailable: isPart ? ALREADY : undefined,
 			onSelect: () => does("s"),
 		},
-		{
+		!isPartIn && {
 			id: "add-part",
 			label: `Add ${part?.name ?? "the stem or loop"}`,
 			shortcut: "Shift+S",
-			unavailable:
-				part &&
-				isSame(joined([...picked.ranges, ...part.ranges]), picked.ranges)
-					? ALREADY
-					: undefined,
 			onSelect: () => does("s", true),
 		},
-		{
+		!hasPartners && {
 			id: "partners",
 			label: "Add the partners",
 			shortcut: "P",
 			onSelect: () => does("p"),
 		},
-	];
+	].filter((one) => one !== false);
 	const actions: MenuEntry[] = [
 		...(pairs ? ofPairs : []),
 		{
 			id: "return",
-			label: "Go to what is selected",
+			label: "Go to selection",
 			shortcut: "T",
 			onSelect: returns,
 		},
 	];
-	/** One base or ligand is selected in the model: from there it is measured to a second one, which nobody would guess. */
-	const canMeasure =
-		open.includes("3D") &&
-		// Where the model is not there, or has nothing of the record, there is nothing to measure to.
-		seenFile !== undefined &&
-		seenFile.copies.length > 0 &&
-		(site ? !site.parts && !isSome : countOf(picked.ranges) === 1);
-	/** How it is asked for with the keyboard, as it could be typed: "BNZ 201, 24". It is one that leads to a distance, or none. */
-	const measurable = useMemo(() => {
-		if (!canMeasure) return undefined;
-		const at = picked.ranges[0]?.[0] ?? picked.cursor[0];
-		const copy = site
-			? seenFile.besideIt(site).chain
-			: seenFile.mainOf(picked.ranges, meant);
-		// A copy that has the second base only leads nowhere.
-		const those = seenFile.copies.filter(
-			(one) =>
-				(copy === undefined || one.id === copy) && (site || one.at.has(at)),
-		);
-		const away = Math.ceil(sequence.length / 3);
-		const second = [...sequence]
-			.map((_, i) => ((at - 1 + away + i) % sequence.length) + 1)
-			.find((one) => one !== at && those.some(({ at }) => at.has(one)));
-		if (second === undefined) return undefined;
-		return (site ? seenFile.writtenAs(site) : [`${at}`])
-			.map((one) => `${one}, ${second}`)
-			.find((text) => {
-				const target = targetOf(text, structured);
-				if (!target || "why" in target) return false;
-				return site
-					? target.site !== undefined && isSameSite(target.site, site)
-					: countOf(target.ranges) === 2;
-			});
-	}, [canMeasure, seenFile, site, picked, meant, sequence, structured]);
 	/** What is measured in the model, as it is shown. */
 	const main = seenFile?.mainOf(picked.ranges, meant);
 	const isMeasured = useMemo(
@@ -1432,6 +1449,13 @@ function Recorded({
 		...(site ? [] : distances),
 	];
 	/** What stands where a view has nothing to draw. */
+	const hasSticks = withElements && modelForm === "sticks";
+	const hasDoubt = (one: ViewName) =>
+		toCheck.includes(one) ||
+		(one === "3D" &&
+			(isIn.unlinked.length > 0 || isIn.facts.some(({ isDoubt }) => isDoubt)));
+	const titles = (one: ViewName) =>
+		title?.(one, { ...isIn, onLead: leadsFrom });
 	const standsIn = (one: ViewName) =>
 		open.includes(one) &&
 		!drawn.includes(one) && (
@@ -1442,23 +1466,10 @@ function Recorded({
 				tabIndex={-1}
 				className="flex min-h-0 min-w-0 flex-col rounded-2xl bg-ink [--ground:var(--ink)]"
 			>
-				<h3 className="flex min-h-11 items-center pl-4 text-base font-semibold">
-					{one}
-				</h3>
+				<div className="flex min-h-11 items-center px-2">{titles(one)}</div>
 				{instead[one]}
 			</section>
 		);
-	const how = isByKey
-		? pairs
-			? KEYS
-			: KEYS_BARE
-		: !pairs
-			? HOW_BARE
-			: open.includes("3D")
-				? HOW_BOTH
-				: form === "arcs"
-					? HOW_ARCS
-					: HOW;
 	return (
 		<section
 			ref={root}
@@ -1564,114 +1575,127 @@ function Recorded({
 				if (!currentTarget.contains(relatedTarget)) setByKey(false);
 			}}
 		>
-			{/* Where "Colour by" stands beside them the names have a line of their own in a small pane: how much there is to know of the files is never cut. */}
-			<div
-				className={cn(
-					"flex min-h-8 items-center justify-end gap-x-3",
-					about && tracks.length > 0 && "flex-wrap @3xl/record:flex-nowrap",
-				)}
-			>
-				<div
-					className={cn(
-						"flex min-h-8 min-w-0 flex-1 items-center gap-3",
-						about && tracks.length > 0 && "basis-full @3xl/record:basis-0",
-					)}
-				>
-					{/* The names of the files give way before that of the record does. */}
-					<h2 className="mr-auto min-w-24 truncate text-base font-semibold">
-						{name}{" "}
-						<span className="pl-1 font-normal text-quiet">
-							{sequence.length} nt
-						</span>
-					</h2>
-					{about?.({
-						...isIn,
-						onLead: ({ ranges, ...where }, byKey) => {
-							const [[first]] = ranges;
-							leadsTo({ cursor: [first, first], ranges, ...where });
-							goesToDrawing(byKey ? undefined : []);
-						},
-					})}
-				</div>
-				{views.length > 1 && (
-					<fieldset className="flex gap-1">
-						<legend className="sr-only">Views</legend>
-						{views.map((one) => (
-							<Button
-								key={one}
-								variant="ghost"
-								size="sm"
-								aria-pressed={open.includes(one)}
-								className="aria-pressed:bg-select-wash aria-pressed:text-chalk aria-pressed:shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:aria-pressed:outline-1"
-								onClick={() => opens(one)}
-							>
-								{one}
-							</Button>
-						))}
-					</fieldset>
-				)}
-				{tracks.length > 0 && (
-					<DropdownMenu
-						label="Colour by"
-						align="end"
-						onCloseAutoFocus={menu.onCloseAutoFocus}
-						entries={[
-							...tracks.map(
-								(one): MenuEntry => ({
+			{/* Where the name would have next to no room the buttons go below it, all of them. */}
+			<div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1">
+				<h2 className="min-w-0 flex-[1_1_7rem] truncate text-base font-semibold">
+					{name}{" "}
+					<span className="pl-1 font-normal text-quiet">
+						{sequence.length} nt
+					</span>
+				</h2>
+				<div className="ml-auto flex min-w-0 max-w-full items-center gap-3">
+					{tracks.length > 0 && (
+						<DropdownMenu
+							label="Colour by"
+							align="end"
+							onCloseAutoFocus={menu.onCloseAutoFocus}
+							entries={[
+								...tracks.map(
+									(one): MenuEntry => ({
+										type: "radio",
+										id: one.name,
+										label: one.name,
+										checked: one === track,
+										onSelect: () => {
+											chooses();
+											setColouring(one.name);
+											leavesElements();
+										},
+									}),
+								),
+								...(linked
+									? [
+											{
+												type: "radio" as const,
+												id: "element",
+												label: "Atoms",
+												checked: withElements,
+												unavailable: open.includes("3D")
+													? seenFile?.noSticks
+													: "Only the 3D model shows atoms",
+												onSelect: () => {
+													chooses();
+													setColouring(null);
+													setByElement(true);
+													if (modelForm === "sticks") return;
+													wasForm.current = modelForm;
+													setModelForm("sticks");
+												},
+											},
+										]
+									: []),
+								{
 									type: "radio",
-									id: one.name,
-									label: one.name,
-									checked: one === track,
+									id: "none",
+									label: "No colour",
+									checked: !track && !withElements,
 									onSelect: () => {
 										chooses();
-										setColouring(one.name);
+										setColouring(null);
+										setByElement(false);
 										leavesElements();
 									},
-								}),
-							),
-							...(linked
-								? [
-										{
-											type: "radio" as const,
-											id: "element",
-											label: "Element",
-											description: "Each atom of the 3D model, as sticks",
-											checked: withElements,
-											unavailable: open.includes("3D")
-												? seenFile?.noSticks
-												: "Only the 3D model shows atoms",
-											onSelect: () => {
-												chooses();
-												setColouring(null);
-												setByElement(true);
-												if (modelForm === "sticks") return;
-												wasForm.current = modelForm;
-												setModelForm("sticks");
-											},
-										},
-									]
-								: []),
-							{
-								type: "radio",
-								id: "none",
-								label: "No colour",
-								checked: !track && !withElements,
-								onSelect: () => {
-									chooses();
-									setColouring(null);
-									setByElement(false);
-									leavesElements();
 								},
-							},
-						]}
-					>
-						<button type="button" className={growingButton({ size: "md" })}>
-							<span className="font-normal text-quiet">Colour by</span>
-							{track?.name ?? (withElements ? "Element" : "none")}
-							<ChevronDown aria-hidden className="size-3.5 text-quiet" />
-						</button>
-					</DropdownMenu>
-				)}
+							]}
+						>
+							<button
+								type="button"
+								// Where the name of the track is cut.
+								title={track?.name}
+								className={cn(growingButton({ size: "md" }), "min-w-0 shrink")}
+							>
+								<span className="sr-only">Colour by</span>
+								{track ? (
+									<Scale track={track} length={sequence.length} />
+								) : hasSticks ? (
+									<span
+										data-slot="legend"
+										aria-hidden
+										className="flex items-center gap-2.5 font-normal"
+									>
+										<Elements tints={seenFile?.tints ?? []} />
+									</span>
+								) : (
+									<Palette aria-hidden className="text-quiet" />
+								)}
+								<span className="truncate">
+									{track?.name ?? (withElements ? "Atoms" : "No colour")}
+								</span>
+								<ChevronDown aria-hidden className="size-3.5 text-quiet" />
+							</button>
+						</DropdownMenu>
+					)}
+					{/* Without a track there is nothing to choose, and the colours are named all the same. */}
+					{tracks.length === 0 && hasSticks && (
+						<p data-slot="legend" className="flex items-center gap-2.5 text-sm">
+							<Elements tints={seenFile?.tints ?? []} />
+						</p>
+					)}
+					{/* At the edge, where they stay whatever the colours need. */}
+					{views.length > 1 && (
+						<fieldset className="flex shrink-0 gap-1">
+							<legend className="sr-only">Views</legend>
+							{views.map((one) => (
+								<Button
+									key={one}
+									variant="ghost"
+									size="sm"
+									aria-pressed={open.includes(one)}
+									className={SWITCH}
+									onClick={() => opens(one)}
+								>
+									{one}
+									{!open.includes(one) && hasDoubt(one) && (
+										<TriangleAlert
+											aria-label="something to check"
+											className="text-warning"
+										/>
+									)}
+								</Button>
+							))}
+						</fieldset>
+					)}
+				</div>
 			</div>
 			<div
 				ref={place}
@@ -1680,6 +1704,11 @@ function Recorded({
 					open.length > 1 && "grid-cols-2",
 				)}
 			>
+				{views.length === 0 && (
+					<p className="grid place-content-center text-sm text-quiet">
+						No structure file
+					</p>
+				)}
 				{standsIn("2D")}
 				{pairs && open.includes("2D") && (
 					<div data-view="2D" className="grid min-h-0 min-w-0">
@@ -1711,9 +1740,12 @@ function Recorded({
 							track={track}
 							// Where the person is stays to be seen while they say where to go.
 							withCursor={withCursor}
+							marks={file?.marks}
+							touched={touched}
+							title={titles("2D")}
 							description={[
 								structureText(structured),
-								track && `Coloured by ${track.name}`,
+								track && `Coloured by ${track.name}${spanText(track)}`,
 								summary ? `Selected: ${summary}` : "Nothing is selected",
 								mean,
 								`The cursor is on ${where}`,
@@ -1773,6 +1805,7 @@ function Recorded({
 									meant: seenOf(meant ?? back, now),
 								}));
 							}}
+							title={titles("3D")}
 							notes={[
 								...seenFile.measureNotes(
 									shown.ranges,
@@ -1785,11 +1818,13 @@ function Recorded({
 									? notesOn(shown.ranges)
 									: site
 										? []
-										: seenFile.notesOnAll()),
+										: // How well its pairs are formed is told with the file.
+											seenFile.notesOnAll().filter(({ isDoubt }) => isDoubt)),
 							]}
 							picked={shown}
 							pointed={pointedFrom("2D")}
 							sought={sought}
+							answered={answered}
 							onPick={(now, by) => {
 								if (by === "key" && now.ranges !== picked.ranges) keysIn(now);
 								picksIn(now, by);
@@ -1799,9 +1834,9 @@ function Recorded({
 							onChain={goesIn}
 							site={site}
 							spots={spots}
-							onSite={(one, isBeside, more) => {
+							onSite={(one, isBeside) => {
 								setGoing(false);
-								picksSite(one, isBeside, { more });
+								picksSite(one, isBeside);
 							}}
 							onAside={setAside}
 							onHover={(now) => {
@@ -1847,6 +1882,7 @@ function Recorded({
 										.join(", ")}`,
 								selected ? `Selected: ${selected}` : "Nothing is selected",
 								copiesText && begun(copiesText),
+								track && `Coloured by ${track.name}${spanText(track)}`,
 								mean,
 								...besideNotes(shown.ranges).map(({ text }) => text),
 								...notesOn(shown.ranges).map(({ text }) => text),
@@ -1860,36 +1896,10 @@ function Recorded({
 				)}
 				{standsIn("3D")}
 			</div>
-			{/* In a narrow pane each of the two has two lines, whatever is in them: the drawing keeps its height. */}
-			<div
-				className={cn(
-					"flex flex-wrap items-center gap-x-4 px-1 text-sm/7 @2xl/record:flex-nowrap",
-					drawn.length === 0 && "invisible",
-				)}
-			>
-				<p
-					data-slot="readout"
-					// Where it is cut.
-					title={readout}
-					className="min-w-0 basis-full truncate @2xl/record:flex-1"
-				>
-					{readout}
-				</p>
-				{track && <Legend track={track} length={sequence.length} />}
-				{/* A record without tracks has these colours without having been asked: nobody looks for them there. */}
-				{withElements && modelForm === "ribbon" && tracks.length > 0 && (
-					<p className="text-quiet">Sticks show the elements</p>
-				)}
-				{withElements && modelForm === "sticks" && (
-					<p data-slot="legend" className="flex items-center gap-3 text-quiet">
-						<Elements tints={seenFile?.tints ?? []} />
-					</p>
-				)}
-			</div>
 			<div
 				data-slot="selection-bar"
 				className={cn(
-					"flex flex-wrap items-center gap-x-2 px-1 text-sm/8 @xl/record:flex-nowrap",
+					"flex min-h-16 flex-wrap content-start items-center gap-x-4 px-1 text-sm/8 @2xl/record:min-h-8 @2xl/record:flex-nowrap",
 					drawn.length === 0 && "invisible",
 				)}
 			>
@@ -1907,60 +1917,64 @@ function Recorded({
 							}
 							if (!target) setGoing(false);
 							if (text) setAsked(text);
-							if (target) leadsTo(target);
+							// It may open the view that has it, in the place of the one that is there: the keyboard goes there then.
+							if (target) flushSync(() => leadsTo(target));
+							// Only the model has it.
+							if (target?.site) lastView.current = "3D";
 							goesToDrawing(["Enter"]);
 							setByKey(true);
 						}}
 					/>
 				) : (
 					<>
-						<div className="flex min-w-0 basis-full items-center gap-1 @xl/record:flex-1">
-							{/* The mean goes to a second line, which is not seen, where it would cut off what is selected. */}
-							<div className="flex h-8 min-w-0 flex-1 flex-wrap overflow-hidden">
-								<p data-slot="selection" className="max-w-full truncate">
-									{selected || (
-										<span className="text-quiet">
-											{before ? (
-												"Cleared"
-											) : (
-												<>
-													<span className="@3xl/record:hidden">
-														{isByKey
-															? KEYS_SHORT
-															: pairs
-																? HOW_SHORT
-																: HOW_BARE_SHORT}
-													</span>
-													<span className="hidden @3xl/record:inline">
-														{how}
-													</span>
-												</>
-											)}
-										</span>
-									)}
+						<div className="flex min-w-0 basis-full items-center gap-x-4 @2xl/record:flex-1">
+							{/* What the person is on begins at the left, whatever is selected; what is selected stands before what can be done with it. */}
+							<p
+								data-slot="readout"
+								// Where it is cut.
+								title={readout}
+								className="min-w-0 flex-1 truncate"
+							>
+								{readout}
+							</p>
+							{/* What has no room goes to a second row, which is not seen: first the mean. */}
+							<div
+								className={cn(
+									"flex h-8 min-w-0 flex-wrap justify-end gap-x-3 overflow-hidden",
+									readout && "max-w-3/5",
+								)}
+							>
+								<p
+									data-slot="selection"
+									title={isToldThere ? undefined : selected}
+									className={isToldThere ? "sr-only" : "max-w-full truncate"}
+								>
+									{/* The name of the record stands over the views. */}
+									{selected?.split(` of ${name}`).map((text, i) => (
+										// biome-ignore lint/suspicious/noArrayIndexKey: these are the parts of one text
+										<Fragment key={i}>
+											{i > 0 && <span className="sr-only"> of {name}</span>}
+											{text}
+										</Fragment>
+									))}
 								</p>
 								{copiesText && (
 									<p
 										data-slot="copies"
-										className="shrink-0 pl-2 whitespace-nowrap text-quiet"
+										// The model shows where they are, unless that is hidden.
+										className={
+											seenFile?.isOutOfSight(shown.ranges, spots)
+												? "shrink-0 whitespace-nowrap text-quiet"
+												: "sr-only"
+										}
 									>
 										{copiesText}
 									</p>
 								)}
-								{canMeasure && (measurable || !isByKey) && (
-									<p
-										data-slot="hint"
-										className="order-last shrink-0 pl-2 whitespace-nowrap text-quiet"
-									>
-										{isByKey
-											? `To measure, for example: Go to ${measurable}`
-											: `${MOD} click another to measure`}
-									</p>
-								)}
-								{mean && (
+								{mean && !isToldThere && (
 									<p
 										data-slot="mean"
-										className="shrink-0 pl-2 whitespace-nowrap text-quiet"
+										className="shrink-0 whitespace-nowrap text-quiet"
 									>
 										{mean}
 									</p>
@@ -1972,7 +1986,7 @@ function Recorded({
 										size="sm"
 										variant="ghost"
 										className={cn(
-											"ml-auto max-w-48",
+											"max-w-48",
 											// The first click of a double click offers it, and the second takes that back.
 											!isBuilt(before) &&
 												"animate-in fade-in-0 fill-mode-backwards delay-300 duration-75",
@@ -2007,12 +2021,19 @@ function Recorded({
 											goesToDrawing(detail ? [] : undefined);
 										}}
 									>
-										{`Select ${beside.count} nt within ${TOUCHING} Å`}
+										{`Select ${beside.count} nt`}
+										<span className="@max-[26rem]/record:sr-only">
+											within {TOUCHING} Å
+										</span>
 									</Button>
 								)}
 							{copying.length > 0 && (
 								<DropdownMenu label="Copy" align="end" entries={copying}>
-									<Button size="sm" variant="ghost" className="min-w-21">
+									<Button
+										size="sm"
+										variant="ghost"
+										className="@min-[26rem]/record:min-w-21"
+									>
 										{copied ? "Copied" : "Copy"}
 										{copied ? (
 											<Check aria-hidden />
@@ -2043,7 +2064,8 @@ function Recorded({
 											goesToDrawing(detail ? [] : undefined);
 										}}
 									>
-										Clear
+										<X aria-hidden className="@min-[26rem]/record:hidden" />
+										<span className="@max-[26rem]/record:sr-only">Clear</span>
 									</Button>
 								</>
 							)}
@@ -2084,26 +2106,24 @@ function Recorded({
 	);
 }
 
-function Legend({ track, length }: { track: Track; length: number }) {
+/** ", from 0 to 2.4": the ends of the colours of a track, for who cannot see them. */
+const spanText = (track: Track) =>
+	`, from ${endsOf(track).map(valueText).join(" to ")}`;
+
+/** The colours of a track, from its least value to its most: it stands where they are chosen, before the name of the track. */
+function Scale({ track, length }: { track: Track; length: number }) {
 	const [from, to] = endsOf(track);
 	const values = Array.from({ length }, (_, i) => valueAt(track, i + 1));
-	const hasGaps = values.includes(undefined);
 	const is = (what: (value: number) => boolean) =>
 		values.some((value) => value !== undefined && what(value));
 	const bar = useRef<HTMLSpanElement>(null);
 	const scale = useScale(bar, track)?.scale;
 	return (
-		<p data-slot="legend" className="flex items-center gap-2 text-quiet">
-			{/* Beside the readout it has room in a wide view only, and what the dots mean is in the list of the keys too. */}
-			{hasGaps && (
-				<span className="mr-2 flex items-center gap-1.5 @2xl/record:hidden @3xl/record:flex">
-					<span
-						aria-hidden
-						className="size-3 rounded-full border border-outline border-dotted"
-					/>
-					not measured
-				</span>
-			)}
+		<span
+			data-slot="legend"
+			aria-hidden
+			className="flex shrink-0 items-center gap-1.5 font-normal text-quiet"
+		>
 			{/* What is beyond an end has the colour of that end. */}
 			<span className="tabular-nums">
 				{is((value) => value < from) && "≤ "}
@@ -2111,16 +2131,14 @@ function Legend({ track, length }: { track: Track; length: number }) {
 			</span>
 			<span
 				ref={bar}
-				aria-hidden
-				className="h-2 w-24 rounded-full border border-outline forced-color-adjust-none"
+				className="h-2 w-16 rounded-full border border-outline forced-color-adjust-none @max-[26rem]/record:w-8"
 				style={{ background: scale && gradientOf(scale) }}
 			/>
 			<span className="tabular-nums">
 				{is((value) => value > to) && "≥ "}
 				{valueText(to)}
 			</span>
-			<span className="text-chalk">{track.name}</span>
-		</p>
+		</span>
 	);
 }
 
@@ -2145,6 +2163,7 @@ function GoTo({
 	// What could not be gone to may be there by now: "hairpin.dbn is still being read".
 	const why = refused?.of === structured ? refused.why : undefined;
 	const says = useId();
+	const hint = useId();
 	useEffect(() => field.current?.select(), [field]);
 	const goes = (event: FormEvent) => {
 		event.preventDefault();
@@ -2159,7 +2178,8 @@ function GoTo({
 	return (
 		<form
 			onSubmit={goes}
-			className="flex min-w-0 basis-full flex-wrap items-center gap-x-2 @xl/record:flex-nowrap"
+			// The field opens where its button was.
+			className="flex min-w-0 basis-full flex-wrap items-center justify-end gap-x-2 @2xl/record:flex-nowrap"
 		>
 			<label className="flex items-center gap-2">
 				Go to
@@ -2179,7 +2199,7 @@ function GoTo({
 					autoComplete="off"
 					spellCheck={false}
 					aria-invalid={why ? true : undefined}
-					aria-describedby={says}
+					aria-describedby={why ? says : hint}
 					placeholder={
 						other
 							? `${range}, ${example ? `${example.name} ` : ""}or ${other}`
@@ -2189,18 +2209,18 @@ function GoTo({
 				/>
 			</label>
 			<Tool label="Go" type="submit">
-				<Check aria-hidden />
+				<CornerDownLeft aria-hidden />
 			</Tool>
+			{/* Two lines of it are no higher than the row, so that nothing moves. */}
 			<span
 				id={says}
 				role="status"
-				className={cn(
-					"min-w-0 basis-full truncate @xl/record:flex-1",
-					why ? "text-danger" : "text-quiet",
-				)}
+				className="-order-1 min-w-0 basis-full text-danger text-xs/4 @2xl/record:line-clamp-2 @2xl/record:flex-1 @2xl/record:text-right"
 			>
-				{why ??
-					`A position from 1 to ${structured.sequence.length}, a range, a name, or several with commas${structured.file?.example ? `; ${structured.file.example}` : ""}`}
+				{why}
+			</span>
+			<span id={hint} className="sr-only">
+				{`A position from 1 to ${structured.sequence.length}, a range, a name, or several with commas${structured.file?.example ? `; ${structured.file.example}` : ""}`}
 			</span>
 		</form>
 	);

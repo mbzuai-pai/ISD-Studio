@@ -659,7 +659,7 @@ test.describe("by hand", () => {
 			await word.dblclick();
 			await expect(selection(page)).toContainText(`${name} of `);
 			await page.keyboard.press("Escape");
-			await expect(selection(page)).toHaveText("Cleared");
+			await expect(selection(page)).toHaveText("");
 		}
 		const { pairs } = elementsOf(RECORDS.kissing).list.find(
 			({ kind }) => kind === "pseudoknot",
@@ -820,7 +820,7 @@ test.describe("by hand", () => {
 		const after = await placeOf(page, 30);
 		expect(after.x - before.x).toBeCloseTo(-80, 0);
 		expect(after.y - before.y).toBeCloseTo(-30, 0);
-		await expect(selection(page)).toContainText("Click a base, an arc");
+		await expect(selection(page)).toHaveText("");
 		// A name is on its way to nothing: what is dragged there is the drawing.
 		const name = await page
 			.getByText("Hairpin loop 1", { exact: true })
@@ -832,7 +832,7 @@ test.describe("by hand", () => {
 			{ x: name.x + 60, y: name.y + 8 },
 		);
 		expect((await placeOf(page, 30)).x - after.x).toBeCloseTo(40, 0);
-		await expect(selection(page)).toContainText("Click a base, an arc");
+		await expect(selection(page)).toHaveText("");
 	});
 
 	test("selected pairs of a pseudoknot stay dashed", async ({ page }) => {
@@ -954,14 +954,14 @@ test.describe("by hand", () => {
 		await page.keyboard.press("0");
 		await expect.poll(near).toBeLessThan(2);
 		await page.keyboard.press("Escape");
-		await expect(selection(page)).toHaveText("Cleared");
+		await expect(selection(page)).toHaveText("");
 		await page.keyboard.press(`${MOD}+z`);
 		await expect(selection(page)).toContainText("Hairpin loop 19 of ");
 		// It is only brought into sight, and all of it is: nothing comes nearer.
 		expect(await near()).toBeLessThan(2);
 		// Before it nothing was selected, and before that there is nothing.
 		await page.keyboard.press(`${MOD}+z`);
-		await expect(selection(page)).toHaveText("Cleared");
+		await expect(selection(page)).toHaveText("");
 		await page.keyboard.press(`${MOD}+z`);
 		await expect(readout(page)).toHaveText(
 			"There is no earlier selection to bring back",
@@ -1172,7 +1172,7 @@ test.describe("by hand", () => {
 			isMeanSeen: false,
 			isMeanCut: false,
 		});
-		await page.setViewportSize({ width: 900, height: 640 });
+		await page.setViewportSize({ width: 1280, height: 640 });
 		await expect
 			.poll(seen)
 			.toEqual({ isCut: false, isMeanSeen: true, isMeanCut: false });
@@ -1184,10 +1184,10 @@ test.describe("by hand", () => {
 		await button(page, "Drawn as: Drawing").click();
 		await page.getByRole("menuitemradio", { name: "Arc diagram" }).click();
 		await expect(drawing(page)).toBeFocused();
-		// With the pointer: neither a cursor nor the keys' hint, until a key is pressed.
+		// With the pointer: no cursor until a key is pressed.
 		const cursor = page.locator("[data-slot=drawing-cursor]");
 		expect(await cursor.count()).toBe(0);
-		await expect(selection(page)).toContainText("Click a base, an arc");
+		await expect(selection(page)).toHaveText("");
 		await page.keyboard.press("ArrowRight");
 		await expect(cursor).toHaveCount(1);
 		await expect(readout(page)).toContainText("G2");
@@ -1205,7 +1205,7 @@ test.describe("by hand", () => {
 		await expect(button(page, "Drawn as: Drawing")).toBeVisible();
 		await expect(drawing(page)).toBeFocused();
 		await expect(cursor).toHaveCount(1);
-		await expect(selection(page)).toContainText("Arrows move");
+		await expect(selection(page)).toHaveText("");
 	});
 
 	test("after a run the next Go to is shown, and Escape during one moves nothing", async ({
@@ -1241,10 +1241,10 @@ test.describe("by hand", () => {
 		await page.keyboard.press("s");
 		await expect(selection(page)).toContainText("(900–904)");
 		await page.keyboard.press("Escape");
-		await expect(selection(page)).toHaveText("1 nt of lncRNA-7 (900)");
+		await expect(selection(page)).toHaveText("C900 of lncRNA-7");
 		expect((await placeOf(page, 900)).x).toBeCloseTo(from.x, 0);
 		await page.mouse.up();
-		await expect(selection(page)).toHaveText("1 nt of lncRNA-7 (900)");
+		await expect(selection(page)).toHaveText("C900 of lncRNA-7");
 	});
 
 	test("a second finger does nothing while the first one selects", async ({
@@ -1284,7 +1284,7 @@ test.describe("by hand", () => {
 		await expect(selection(page)).toHaveText("13 nt of RNA-001 (14–26)");
 		await touches("pointerdown", 12, 50);
 		await touches("pointerup", 12, 50);
-		await expect(selection(page)).toHaveText("1 nt of RNA-001 (50)");
+		await expect(selection(page)).toHaveText("U50 of RNA-001");
 	});
 
 	test("on an arc it is that arc which is taken, whatever is drawn over it", async ({
@@ -1315,7 +1315,7 @@ test.describe("by hand", () => {
 		// At its foot there is the base.
 		const foot = await placeOf(page, 6);
 		await page.mouse.click(foot.x, foot.y - 9);
-		await expect(selection(page)).toContainText("1 nt of ");
+		await expect(selection(page)).toHaveText(/^[ACGU]\d+ of KISS-1$/);
 	});
 
 	test("in a pane that gets lower something is in sight whatever was looked at", async ({
@@ -1467,7 +1467,8 @@ test.describe("by hand", () => {
 		const unit = b.x - a.x;
 		expect(unit * 0.55).toBeLessThan(5);
 		await page.mouse.move(b.x - unit * 0.45, b.y);
-		await expect(outline(page)).toHaveAttribute("data-name", "Multiloop 1");
+		await expect(readout(page)).toContainText("8 · unpaired · Multiloop 1");
+		await expect(outline(page)).toHaveCount(0);
 	});
 
 	test("under forced colours what is selected is told apart by wider arcs", async ({

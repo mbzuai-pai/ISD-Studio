@@ -706,7 +706,8 @@ test("labels stand beside what they name, in the pane, and not on each other", (
 	const [right] = placedLabels([leads], pane);
 	expect(right).toMatchObject({ y: 80, way: { direction: 0, tick: 7 } });
 	expect(right.x).toBeGreaterThan(110);
-	expect(right.line?.[0]).toEqual({ x: 106, y: 80 });
+	// It begins on the thing itself, and not beside it, where something else can be.
+	expect(right.line?.[0]).toEqual({ x: 100, y: 80 });
 	const [left] = placedLabels([leads], pane, ({ x }) => (x > 80 ? 1 : 0));
 	expect(left.x).toBeLessThan(90);
 	expect(Math.abs(left.way?.direction ?? 0)).toBeGreaterThan(2);
@@ -723,6 +724,20 @@ test("labels stand beside what they name, in the pane, and not on each other", (
 	expect(there.y).toBeGreaterThan(130);
 	const [clear] = placedLabels([low], pane, undefined, [corner]);
 	expect(clear.y).toBeLessThanOrEqual(130 - 7);
+	// No word stands on the line of another one, which would seem to begin there: it goes another way.
+	const below = {
+		key: "b",
+		text: "3′",
+		at: { x: 104, y: 100 },
+		from: { x: 104, y: 120 },
+		away: 4,
+	};
+	const [up] = placedLabels([below], pane);
+	expect(up.way?.direction).toBe(0);
+	const [first, second] = placedLabels([leads, below], pane);
+	expect(first).toEqual(right);
+	expect(Math.abs(up.y - right.y)).toBeLessThan(7);
+	expect(second.way?.direction).not.toBe(0);
 	// What is out of sight has no label at the edge.
 	const [out] = placedLabels([{ ...wanted[0], at: { x: -90, y: 50 } }], pane);
 	expect(out).toBeUndefined();

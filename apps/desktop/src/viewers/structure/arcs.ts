@@ -10,7 +10,7 @@ import type {
 	StructureElements,
 } from "./elements";
 import type { ElementShape, Point } from "./layout";
-import { LARGEST_FITTED, type Size } from "./view";
+import type { Size } from "./view";
 
 /** Up to so many bases wide an arc is half a circle, however low the pane is: a hairpin stays a hairpin. */
 const ROUND = 8;
@@ -33,6 +33,8 @@ const longestOf = (list: readonly StructureElement[]) =>
 				: most,
 		0,
 	);
+/** Of a short RNA the line is no longer than it has to be: the arcs need the height. */
+const LARGEST_FITTED = 30;
 /** The least bend with which the arcs are no higher than the pane where they are as wide as it: 0 for half circles, at most 1. */
 export function bendFor(
 	{ length, list }: Pick<StructureElements, "length" | "list">,

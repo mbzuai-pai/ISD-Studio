@@ -40,7 +40,7 @@ export function coloursOf(
 		withElements = true,
 		selected,
 		isAlso,
-		hovered = [],
+		hovered,
 		beside,
 		close,
 	}: {
@@ -50,7 +50,8 @@ export function coloursOf(
 		selected: readonly Range[];
 		/** Whether this residue is of another copy than the one that the person is on. */
 		isAlso?: (residue: number) => boolean;
-		hovered?: readonly Range[];
+		/** What a click would take, by residue. */
+		hovered?: ReadonlySet<number>;
 		/** What is selected and is not the record, by residue. */
 		beside?: ReadonlySet<number>;
 		/** What is measured, by residue, where no value is told by a colour: there its elements are. */
@@ -59,13 +60,14 @@ export function coloursOf(
 ): Uint8Array {
 	const out = new Uint8Array(positions.length * 4);
 	for (const [i, position] of positions.entries()) {
-		// What is not the record stands back where no colour tells them apart.
+		// What is not the record stands back where no colour tells its atoms apart: beside values the red of an oxygen would be taken for one.
 		if (position === undefined) {
 			const marks =
 				OTHER |
-				(values || withElements ? ATOMS : 0) |
-				(beside?.has(i) ? SELECTED : 0);
-			out.set([...(values ? tones.plain : tones.edge), marks], i * 4);
+				(withElements && !values ? ATOMS : 0) |
+				(beside?.has(i) ? SELECTED : 0) |
+				(hovered?.has(i) ? HOVERED : 0);
+			out.set([...tones.edge, marks], i * 4);
 			continue;
 		}
 		const value = values?.[position - 1];
@@ -73,7 +75,7 @@ export function coloursOf(
 			(values ? (value ? 0 : UNMEASURED) : withElements ? ATOMS : 0) |
 			(close?.has(i) ? ATOMS : 0) |
 			(has(selected, position) ? (isAlso?.(i) ? ALSO : SELECTED) : 0) |
-			(has(hovered, position) ? HOVERED : 0);
+			(hovered?.has(i) ? HOVERED : 0);
 		// Without a track it has the tone of the words: that of a base in the drawing is too near to the ground without its edge.
 		out.set([...(value ?? tones.plain), marks], i * 4);
 	}
@@ -241,8 +243,8 @@ void main() {
 		}
 		if ((marked & ${HOVERED}) != 0 && !isOver && (marksAt(at + to * 1.2) & ${HOVERED}) != 0) thin = 1.0;
 	}
-	if (isOver) colour = mix(colour, words, 0.2);
-	if (thin > 0.0) colour = mix(colour, words, 0.6);
+	// Its colour is a value, and stays as it is.
+	if (thin > 0.0) colour = mix(colour, words, 0.8);
 	// As the line of what is selected, with its gap, but thin and with less light; what is pointed at has none of the gap.
 	if (beside > 0.0) colour = ground;
 	else if (also > 0.0) colour = mix(ground, words, 0.72);

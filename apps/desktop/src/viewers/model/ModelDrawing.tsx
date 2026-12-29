@@ -6,13 +6,17 @@ import {
 	ArrowRight,
 	ArrowUp,
 	ChevronDown,
+	Maximize,
 	Minus,
 	Plus,
+	Tag,
 	TriangleAlert,
 } from "lucide-react";
 import {
 	type KeyboardEvent,
 	type PointerEvent,
+	type ReactNode,
+	type RefObject,
 	useCallback,
 	useEffect,
 	useEffectEvent,
@@ -23,9 +27,15 @@ import {
 	useState,
 } from "react";
 import { Button } from "@/components/ui/button";
+import {
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+} from "@/components/ui/popover";
 import { Tooltip } from "@/components/ui/tooltip";
 import { parseColour, type Rgb } from "@/design-system/colour";
 import { DropdownMenu, type MenuEntry } from "@/design-system/components";
+import { focusWithRing } from "@/design-system/focus";
 import { detectPlatform } from "@/design-system/shortcuts";
 import { useTheme } from "@/design-system/theme";
 import { cn } from "@/lib/utils";
@@ -52,7 +62,7 @@ import {
 	taken,
 	toggled,
 } from "../structure/selection";
-import { Tool } from "../structure/Tool";
+import { SWITCH, Tool } from "../structure/Tool";
 import {
 	aimedAt,
 	between,
@@ -71,7 +81,6 @@ import {
 	turnTo,
 	zoomed,
 } from "./camera";
-import { Elements } from "./Elements";
 import {
 	type BaseIn,
 	chainsText,
@@ -86,11 +95,16 @@ import {
 } from "./file";
 import {
 	acrossOf,
+	BASE,
 	type Box,
+	boxAround,
 	boxOf,
 	boxOnLine,
 	isInCircle,
+	isOnLine,
 	isOnWord,
+	isOver,
+	isSameBox,
 	type Label,
 	labelsOf,
 	type Named,
@@ -100,7 +114,7 @@ import {
 	type Way,
 } from "./labels";
 import { type Linked, length, less, mean, reachOf, type Vec } from "./model";
-import { TOUCHING } from "./near";
+import { keyOf, type Near, TOUCHING } from "./near";
 import { ResidueTable } from "./ResidueTable";
 import {
 	atomSeen,
@@ -186,6 +200,8 @@ const GIVEN_BACK = 1000;
 /** Taken so many times within so many ms, there is no use in asking for another. */
 const TAKEN = { times: 3, within: 30_000 };
 
+/** In square pixels: in less there is no room for several lines beside the model. */
+const SMALL_PANE = 170_000;
 /** How a model is shown. */
 export type Form = "ribbon" | "sticks" | "table";
 const FORMS: Record<Form, string> = {
@@ -202,7 +218,7 @@ const closeUp = (room: number, fit: Camera, most = CLOSER) =>
 	Math.max(fit.scale, Math.min(Math.max(most, 2 * fit.scale), room));
 
 /** What is looked at, and what is not. */
-const CLOSE_TOGETHER = `From the centre of one base to that of the other. Up to ${PAIRED} Å they are taken for a pair here; hydrogen bonds are not checked.`;
+const CLOSE_TOGETHER = `They are pairs in the secondary structure. Here the centres of their bases are more than ${PAIRED} Å apart.`;
 
 /** How the model is looked at. */
 export type Look = {
@@ -218,8 +234,6 @@ const DID = {
 	closer: "Closer to",
 } as const;
 
-/** What can be done with what cannot be selected. */
-const CENTRES = " · double click brings it to the middle";
 /** So far from the middle of the pane, as a part of its size, what is selected stands at its edge. */
 const ASIDE = 0.35;
 /** So far from the middle of the pane, in pixels, something is looked for that a turn is about. */
@@ -273,6 +287,7 @@ export function ModelDrawing({
 	picked,
 	pointed,
 	sought,
+	answered,
 	onPick,
 	chain,
 	meant,
@@ -297,6 +312,7 @@ export function ModelDrawing({
 	withCursor,
 	withRow,
 	description,
+	title,
 }: {
 	structured: Structured;
 	/** What of the model is shown. */
@@ -315,6 +331,8 @@ export function ModelDrawing({
 	pointed?: Pointing;
 	/** What the person asked, from outside, to be taken to. */
 	sought?: Sought;
+	/** What it has turned to already: it is kept while this view is closed. */
+	answered: RefObject<Sought | undefined>;
 	/** The place is that of the one residue which the cursor is on now, where it is on one. */
 	onPick: (now: Picked, by?: "key" | "pointer" | "double") => void;
 	/** The copy of the record that the person is on, where they have chosen one. */
@@ -328,7 +346,7 @@ export function ModelDrawing({
 	/** Where the bases are that were selected one by one. */
 	spots: readonly BaseIn[];
 	/** That is selected: alone, or beside what is; with what else can be done with it here. */
-	onSite: (site: Site, isBeside: boolean, more?: string) => void;
+	onSite: (site: Site, isBeside: boolean) => void;
 	/** In the table the person is on a row that is no base of the record, or no longer. */
 	onAside: (what: string | undefined) => void;
 	onHover: (now: Pointing) => void;
@@ -358,6 +376,8 @@ export function ModelDrawing({
 	/** The same in the table, where also what is no base has a row that the person is on. */
 	withRow: boolean;
 	description: string;
+	/** The file that this is. */
+	title?: ReactNode;
 }) {
 	const { sequence, elements, name } = structured;
 	const { model, positions } = linked;
@@ -479,12 +499,6 @@ export function ModelDrawing({
 	const shape = useMemo(
 		() => (isDetailed ? sticks(model) : ribbon(model, file.gaps, close)),
 		[isDetailed, model, file, close],
-	);
-
-	/** With a track the record has the colours of its values, and a red atom beside it is no high one. */
-	const tints = useMemo(
-		() => (track ? file.otherTints(!isDetailed, close) : []),
-		[track, file, isDetailed, close],
 	);
 
 	const [size, setSize] = useState<Size>();
@@ -672,6 +686,11 @@ export function ModelDrawing({
 		looks(held(next));
 		return next.scale / (fit?.scale ?? 1);
 	};
+	/** It does not get any larger, or any smaller. */
+	const isAtEnd = (factor: number) =>
+		camera !== undefined &&
+		size !== undefined &&
+		zoomed(camera, size, factor, smallest).scale === camera.scale;
 	/** With a key or a button, which say what came of it. */
 	const zoomsBy = (factor: number) => {
 		const now = stops()?.camera;
@@ -718,13 +737,34 @@ export function ModelDrawing({
 	}, [theme]);
 	const painted = usePaint(pane, track, sequence.length);
 	const [under, setUnder] = useState<number>();
+	/** What the name that the pointer is on stands for. */
+	const [named, setNamed] = useState<Named>();
+	/** What a click would take: this base in every copy, or this molecule; and what the pointer is on in the drawing, but for one base. */
 	const hovered = useMemo(() => {
-		if (under === undefined) return pointed?.part?.ranges;
-		const position = positions[under];
-		return position === undefined
-			? undefined
-			: partAt(elements, position).ranges;
-	}, [under, pointed, positions, elements]);
+		const inCopies = (ranges: readonly Range[], chain?: string) =>
+			copies.flatMap(({ id, at }) =>
+				chain === undefined || id === chain
+					? positionsIn(ranges).flatMap((one) => at.get(one) ?? [])
+					: [],
+			);
+		if (named)
+			return new Set(
+				"other" in named
+					? Array.from({ length: named.count ?? 1 }, (_, i) => named.other + i)
+					: inCopies(named.ranges, named.chain),
+			);
+		if (under !== undefined) {
+			const position = positions[under];
+			return new Set(
+				position === undefined ? [under] : inCopies([[position, position]]),
+			);
+		}
+		return new Set(
+			pointed?.part && pointed.position === undefined
+				? inCopies(pointed.part.ranges)
+				: [],
+		);
+	}, [under, named, pointed, positions, copies]);
 	const plain = useMemo(
 		() => painted.map(({ fill }) => (fill ? parseColour(fill).rgb : undefined)),
 		[painted],
@@ -776,9 +816,14 @@ export function ModelDrawing({
 		const all = positionsIn(picked.ranges);
 		return copies.flatMap(({ id, at }) => {
 			const own = all.flatMap((position) => at.get(position) ?? []);
-			return own.length > 0 ? [{ id, own }] : [];
+			// Of the copy that is meant and lacks them it is the place where they would be.
+			const there =
+				own.length === 0 && id === meant
+					? file.aroundIn(id, picked.ranges)
+					: own;
+			return there.length > 0 ? [{ id, own: there }] : [];
 		});
-	}, [ends, chain, site, file, picked.ranges, others, copies]);
+	}, [ends, chain, site, file, picked.ranges, others, copies, meant]);
 	const inModel = useMemo(
 		() =>
 			positionsIn(picked.ranges).flatMap((position) =>
@@ -916,11 +961,12 @@ export function ModelDrawing({
 		isOnCopy ? [chain] : here,
 		isOnCopy ? [...here, ...away].filter((id) => id !== chain) : away,
 	);
-	/** Close up on a selection it is known from the button which copy this is; without one somebody has to say so. */
+	/** Close up somebody has to say which copy this is, where no name in the model does. */
 	const seenHere =
 		own &&
 		!ends &&
-		nextCopy === undefined &&
+		// The line below tells in which copy a molecule is.
+		!site &&
 		here.length > 0 &&
 		here.length < copies.length
 			? begun(chainsText(here))
@@ -964,10 +1010,12 @@ export function ModelDrawing({
 		const all = positionsIn(ranges);
 		const isFar = camera.scale < CLOSE;
 		const everywhere = copies.flatMap(({ id, at }) => {
-			const own =
+			const those =
 				wanted?.chain === id
 					? wanted.residues
 					: all.flatMap((position) => at.get(position) ?? []);
+			const own =
+				those.length === 0 && id === asked ? file.aroundIn(id, ranges) : those;
 			return own.length > 0 ? [{ id, own, ...roomFor(own, size) }] : [];
 		});
 		const inOwn = everywhere.filter(({ id }) => id === (asked ?? chain));
@@ -1008,7 +1056,9 @@ export function ModelDrawing({
 			goesToAll(turnFor([one]));
 			return { did: isDone && DID.turned, chain: asked, isDone };
 		}
-		const near = isWhole
+		// Only turned or moved it is as large as at first: one press leads all the way, as it does from there.
+		const isLed = isWhole || (isCloser && camera.scale <= 1.01 * fit.scale);
+		const near = isLed
 			? closeUp(room, fit, most)
 			: Math.max(fit.scale, Math.min(asLarge, room));
 		const next = heldTo(
@@ -1022,7 +1072,7 @@ export function ModelDrawing({
 			length(less(next.at, camera.at)) * camera.scale > 2;
 		if (isDone) goes({ camera: next });
 		return {
-			did: isDone && (isWhole ? DID.closer : DID.turned),
+			did: isDone && (isLed ? DID.closer : DID.turned),
 			chain: copies.length > 1 ? one.id : undefined,
 			isDone,
 		};
@@ -1085,7 +1135,19 @@ export function ModelDrawing({
 			? `${sequence[cursor[0] - 1]}${cursor[0]}`
 			: "the selection";
 		const beside = isBase ? undefined : besideThose(ranges);
-		const now = turnsOn(ranges, beside, isAgain, asked);
+		// What is meant in a copy that has none of it is the place where it would be, and not what another one has.
+		const lacks =
+			!isBase &&
+			copies.some(
+				({ id, at }) =>
+					id === meant && !positionsIn(ranges).some((one) => at.has(one)),
+			);
+		const now = turnsOn(
+			ranges,
+			beside,
+			isAgain,
+			asked ?? (lacks ? meant : undefined),
+		);
 		if (!now)
 			return onSay(
 				isBase ? file.noneText(cursor[0]) : file.nothingText(ranges),
@@ -1121,13 +1183,12 @@ export function ModelDrawing({
 		}
 	}, [isTable, withCursor]);
 	const follower = useRef(picked.cursor);
-	const answered = useRef(sought);
 	useEffect(() => {
 		if (follower.current === picked.cursor) return;
 		follower.current = picked.cursor;
 		// Where something was asked for the cursor goes there too, and is seen with it.
 		if (withCursor && answered.current === sought) follows();
-	}, [picked.cursor, withCursor, sought]);
+	}, [picked.cursor, withCursor, sought, answered]);
 	const turnsAgain = useEffectEvent((asked: Sought, isWithSite: unknown) =>
 		asked.isNext
 			? turnsOn(asked.ranges, besideThose(asked.ranges))
@@ -1135,8 +1196,10 @@ export function ModelDrawing({
 	);
 	const leadsInto = useEffectEvent((site: Site) => comesTo(site));
 	const leads = useEffectEvent(onLed);
+	const canTurn = camera !== undefined && size !== undefined;
 	useEffect(() => {
-		if (answered.current === sought) return;
+		// This view may have been opened for it, and has no size yet.
+		if (answered.current === sought || !canTurn) return;
 		answered.current = sought;
 		if (sought?.site && sought.ranges.length === 0)
 			return leadsInto(sought.site);
@@ -1144,7 +1207,7 @@ export function ModelDrawing({
 		// Close up it is one copy that is seen, whether it was asked for or not.
 		if (now?.chain !== undefined && now.chain !== sought?.chain)
 			leads(now.chain);
-	}, [sought]);
+	}, [sought, canTurn, answered]);
 
 	// ---- The pointer ----
 	const drag = useRef<{
@@ -1202,7 +1265,7 @@ export function ModelDrawing({
 	};
 	const presses = (names: Named, isBeside: boolean) => {
 		if ("other" in names)
-			return onSite(file.siteOf(names.other, names.count), isBeside, CENTRES);
+			return onSite(file.siteOf(names.other, names.count), isBeside);
 		const { ranges, chain, isChain } = names;
 		const cursor: Range = [ranges[0][0], ranges[0][0]];
 		if (isChain && !isBeside) return onLead({ cursor, ranges, chain });
@@ -1270,34 +1333,61 @@ export function ModelDrawing({
 	};
 	/** Where the pointer lies over the model. */
 	const rests = useRef<{ clientX: number; clientY: number }>(undefined);
+	/** The pointer is on none of it. */
+	const hoversNothing = () => {
+		setOver(undefined);
+		setNamed(undefined);
+		hovers(undefined);
+	};
+	/** What lies under the pointer: a number, a name or the model. */
+	const pointsAt = (event: { clientX: number; clientY: number }) => {
+		const point = pointOf(event);
+		// Of a number and of its line the whole of it: between which atoms, and in which copy.
+		const line =
+			lines.find(
+				({ box }) =>
+					box &&
+					point.x >= box.x &&
+					point.x <= box.x + box.width &&
+					point.y >= box.y &&
+					point.y <= box.y + box.height,
+			) ?? lines.find(({ a, b }) => isOnLine(point, a, b));
+		if (line) {
+			if (over === line.key) return;
+			hovers(undefined);
+			setNamed(undefined);
+			setOver(line.key);
+			isTold.current = true;
+			return onHover({ place: line.tells });
+		}
+		const word = wordUnder(event);
+		setOver(word?.key);
+		setNamed(word?.names);
+		// A name tells of what it names, and not of what it happens to lie on.
+		if (!word) return hoversAt(event);
+		const { names, tells } = word;
+		if (tells) {
+			if (over === word.key) return;
+			hovers(undefined);
+			isTold.current = true;
+			return onHover({ place: tells });
+		}
+		if ("other" in names) return hovers(names.other);
+		const at = copies.find(({ id }) => id === (names.chain ?? id))?.at;
+		return hovers(
+			word.position === undefined ? undefined : at?.get(word.position),
+		);
+	};
 	const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
 		const from = drag.current;
 		rests.current = { clientX: event.clientX, clientY: event.clientY };
-		if (!from) {
-			const word = wordUnder(event);
-			setOver(word?.key);
-			// A name tells of what it names, and not of what it happens to lie on.
-			if (!word) return hoversAt(event);
-			const { names, tells } = word;
-			if (tells) {
-				if (over === word.key) return;
-				hovers(undefined);
-				isTold.current = true;
-				return onHover({ place: tells });
-			}
-			if ("other" in names) return hovers(names.other);
-			const at = copies.find(({ id }) => id === (names.chain ?? id))?.at;
-			return hovers(
-				word.position === undefined ? undefined : at?.get(word.position),
-			);
-		}
+		if (!from) return pointsAt(event);
 		const right = event.clientX - from.x;
 		const down = event.clientY - from.y;
 		if (!from.isMoved && Math.hypot(right, down) < CLICK) return;
 		from.isMoved = true;
 		setDragged(true);
-		setOver(undefined);
-		hovers(undefined);
+		hoversNothing();
 		if (from.isShift) {
 			aim.current = "middle";
 			return looks(held(shifted(from.camera, right, down)));
@@ -1331,8 +1421,7 @@ export function ModelDrawing({
 		if (residue === undefined) return;
 		const position = positions[residue];
 		const isBeside = isMod(event) || event.shiftKey;
-		if (position === undefined)
-			return onSite(file.siteOf(residue), isBeside, CENTRES);
+		if (position === undefined) return onSite(file.siteOf(residue), isBeside);
 		// Of two bases in two copies this one is taken out, and the other stays where it is.
 		const other =
 			isMod(event) && ends?.includes(residue)
@@ -1393,7 +1482,7 @@ export function ModelDrawing({
 		if (!now || !size || all.length === 0) return;
 		// What comes to lie under the pointer then is not what the person has asked about.
 		rests.current = undefined;
-		hovers(undefined);
+		hoversNothing();
 		const { middle, room } = roomFor(all, size);
 		const turn = turnTo(now.camera, places, all);
 		aim.current = "other";
@@ -1516,7 +1605,7 @@ export function ModelDrawing({
 			(ring) => ring && isInCircle(box, ring, cursorAround(ring.scale)),
 		);
 	/** The base that the keyboard is on has its name, or nobody would know which of all it is. */
-	const named =
+	const atCursor =
 		withCursor && picked.cursor[0] === picked.cursor[1]
 			? picked.cursor[0]
 			: undefined;
@@ -1542,7 +1631,7 @@ export function ModelDrawing({
 			sequence,
 			picked.ranges,
 			withNames,
-			named === undefined ? undefined : { position: named, chain },
+			atCursor === undefined ? undefined : { position: atCursor, chain },
 			isNear,
 			main,
 			untold ? untold.split(" ").map(Number) : [],
@@ -1554,7 +1643,7 @@ export function ModelDrawing({
 		sequence,
 		picked.ranges,
 		withNames,
-		named,
+		atCursor,
 		chain,
 		isNear,
 		main,
@@ -1573,10 +1662,10 @@ export function ModelDrawing({
 	): Wanted & Pick<Label, "position" | "names" | "tells"> => {
 		if (
 			position !== undefined &&
-			position === named &&
+			position === atCursor &&
 			spot.residue !== undefined
 		) {
-			// Its name stands beside the ring.
+			// Its name stands beside it, and not on it: what is there is what the person has come to see.
 			const at = onPane(camera, size, radius, middles[spot.residue]);
 			const from = onPane(
 				camera,
@@ -1592,7 +1681,7 @@ export function ModelDrawing({
 				text,
 				at,
 				from,
-				away: cursorAround(at.scale) + 1,
+				away: BASE * at.scale,
 				isBeside: true,
 			};
 		}
@@ -1675,25 +1764,60 @@ export function ModelDrawing({
 					]
 				: [];
 		});
-	const cornerBoxes = size
-		? [
-				...corner.map((box) => ({ ...box, y: size.height + box.y })),
-				{ ...buttons, x: size.width - INSET - buttons.width, y: INSET },
-			]
-		: [];
+	/** Of boxes at the foot of the pane, and of the buttons at its head: where they stand in it. */
+	const inPane = (foot: readonly Box[]) =>
+		size
+			? [
+					...foot.map((box) => ({ ...box, y: size.height + box.y })),
+					{ ...buttons, x: size.width - INSET - buttons.width, y: INSET },
+				]
+			: [];
+	const cornerBoxes = inPane(corner);
+	/**
+	 * The most that the corner has filled since these distances are shown. A distance whose number can be read is not written there,
+	 * and what is written there changes the corner: were its number to avoid what stands there now, each would drive the other away and
+	 * call it back without end.
+	 */
+	const [filled, setFilled] = useState({ by: measures, foot: corner });
+	const foot =
+		filled.by === measures && filled.foot.length === corner.length
+			? corner.map((box, i) => boxAround(filled.foot[i], box))
+			: corner;
+	if (
+		filled.by !== measures ||
+		foot.length !== filled.foot.length ||
+		foot.some((box, i) => !isSameBox(box, filled.foot[i]))
+	)
+		setFilled({ by: measures, foot });
+	const cornerAtMost = inPane(foot);
 	/** Each distance as a line between its two atoms, with its length on it where there is room: not over the name of what is selected. */
-	const lines: { key: string; a: At; b: At; text: string; box?: Box }[] = [];
+	const lines: {
+		key: string;
+		a: At;
+		b: At;
+		text: string;
+		tells: string;
+		/** Where its number can be read, whatever the corner has in it. Without one it is written in the corner, and no part of it here. */
+		box?: Box;
+	}[] = [];
 	const names = placedLabels(
 		wordsOf(labels.filter(isOwn)),
 		size,
 		undefined,
-		cornerBoxes,
+		cornerAtMost,
 	).map((word) => boxOf(word, word.text));
 	/** What was asked for has the first choice: of what touches the readout tells the distances, too. */
 	const [asked, touching] = [true, false].map((isFar) =>
 		measures.filter(({ far }) => far > TOUCHING === isFar),
 	);
-	if (camera && size)
+	if (camera && size) {
+		/** What the person came closer to can be only a part of its line. */
+		const isClear = (box: Box) =>
+			box.x >= 0 &&
+			box.y >= 0 &&
+			box.x + box.width <= size.width &&
+			box.y + box.height <= size.height &&
+			!cornerAtMost.some((other) => isOver(other, box));
 		for (const measure of [...asked, ...touching]) {
 			const { from, to, far } = measure;
 			const [a, b] = [from, to].map(({ at }) =>
@@ -1705,11 +1829,115 @@ export function ModelDrawing({
 			const box =
 				far * camera.scale < TOLD
 					? undefined
-					: (boxOnLine(a, b, text, [...taken, ...names]) ??
-						boxOnLine(a, b, text, taken));
-			const key = [from, to].map(({ residue, atom }) => `${residue} ${atom}`);
-			lines.push({ key: key.join(" "), a, b, text, box });
+					: (boxOnLine(a, b, text, [...taken, ...names], isClear) ??
+						boxOnLine(a, b, text, taken, isClear));
+			lines.push({
+				key: keyOf(measure),
+				a,
+				b,
+				text,
+				tells: file.measureTold(measure),
+				box,
+			});
 		}
+	}
+	/** The number of this distance can be read now. */
+	const isReadable = (measured: Near) =>
+		lines.some(({ key, box }) => key === keyOf(measured) && box);
+	const isPickedWord = ({
+		position,
+		names,
+	}: Pick<Label, "position" | "names">) =>
+		position !== undefined &&
+		has(picked.ranges, position) &&
+		(main === undefined || ("ranges" in names && names.chain === main));
+	/** Of what is selected this copy lacks some: there the line that goes over the gap is bright. */
+	const isPickedGap = (from: number, [first, last]: Range) =>
+		picked.ranges.some(([a, b]) => a <= last && first <= b) &&
+		[undefined, file.copyOf(from)].includes(meant);
+	const pointing = usePointing();
+	/** For which of the distances a key was used here: what is written of them then stays, also when the pointer moves over the model. */
+	const [askedBy, setAskedBy] = useState<readonly Near[]>();
+	if (!pointing.isPointing && askedBy !== measures) setAskedBy(measures);
+	const isAsked = askedBy === measures;
+	/** What the model shows itself is only for who cannot see it. In the table what is missing has rows of its own. */
+	const isOnlyHeard = ({ isWell, isDrawn, measured, isDoubt }: Note) =>
+		isWell ||
+		isDrawn ||
+		// Between which atoms that is the pointer is told at the number; the keys have nothing to ask with.
+		(measured?.every((same) => same.some(isReadable)) && !isAsked && !isDoubt);
+	const [heard, seenNotes] = [true, false].map((isHeard) =>
+		isTable ? [] : notes.filter((note) => !!isOnlyHeard(note) === isHeard),
+	);
+	/** In a small pane they would lie over the model: there they wait behind one button. */
+	const isFolded =
+		size !== undefined &&
+		size.width * size.height < SMALL_PANE &&
+		seenNotes.length > 1;
+	const [showsNotes, setShowsNotes] = useState(false);
+	const led = useRef<{ lead: Target; isKey: boolean }>(undefined);
+	// With more room they stand over the model again, and whoever was in the list goes on there.
+	const unfolds = useEffectEvent(() => {
+		if (!showsNotes) return;
+		setShowsNotes(false);
+		onChosen(!pointing.isPointing);
+	});
+	useEffect(() => {
+		if (!isFolded) unfolds();
+	}, [isFolded]);
+	/** A fact, and where it is about something, the way to it. */
+	const noteOf = (note: Note) => {
+		const { text, isDoubt, ranges, chain, site: about } = note;
+		const sign = isDoubt && (
+			<TriangleAlert
+				aria-hidden
+				className="mr-1.5 mb-0.5 inline size-4 text-warning"
+			/>
+		);
+		// What is selected already is only told.
+		const lead: Target | undefined = about
+			? { cursor: [1, 1], ranges: [], site: about }
+			: ranges && !isSame(ranges, picked.ranges)
+				? { cursor: [ranges[0][0], ranges[0][0]], ranges, chain }
+				: undefined;
+		const line = lead ? (
+			<button
+				key={text}
+				type="button"
+				data-slot="note"
+				className="rounded-md bg-ink/85 px-2 py-0.5 text-left hover:bg-fill-hover forced-colors:bg-[Canvas]"
+				onClick={({ detail }) => leadsFrom(lead, detail === 0)}
+			>
+				{sign}
+				{text}
+			</button>
+		) : (
+			<p
+				key={text}
+				data-slot="note"
+				className="rounded-md bg-ink/85 px-2 py-0.5 forced-colors:bg-[Canvas]"
+			>
+				{sign}
+				{text}
+			</p>
+		);
+		return ranges ? (
+			<Tooltip key={text} content={CLOSE_TOGETHER}>
+				{line}
+			</Tooltip>
+		) : (
+			line
+		);
+	};
+	const leadsFrom = (lead: Target, isKey: boolean) => {
+		if (isFolded) {
+			// Once the list is closed: it gives the keyboard back first.
+			led.current = { lead, isKey };
+			return setShowsNotes(false);
+		}
+		onLead(lead);
+		onChosen(isKey);
+	};
 	const kept = [...lines.flatMap(({ box }) => box ?? []), ...cornerBoxes];
 	/** From where the model was seen when the words were placed last. */
 	const settledAt = useRef<Camera>(undefined);
@@ -1732,7 +1960,7 @@ export function ModelDrawing({
 				chosen.set(
 					key,
 					spots.find(isSeen) ??
-						(position !== undefined && position === named
+						(position !== undefined && position === atCursor
 							? spots[0]
 							: undefined),
 				);
@@ -1777,6 +2005,18 @@ export function ModelDrawing({
 		return () => clearTimeout(timer);
 	}, [state, camera, size, corner, labels, isTable, shape]);
 	const written = placedLabels(wordsOf(labels), size, undefined, kept);
+	/** The name of the copy stands in the model. */
+	const isNamedHere = written.some(
+		({ names, x, y }) =>
+			"ranges" in names &&
+			names.isChain &&
+			names.chain === here[0] &&
+			size !== undefined &&
+			x > 0 &&
+			y > 0 &&
+			x < size.width &&
+			y < size.height,
+	);
 	const stood = useRef<readonly PressedWord[]>(written);
 	useLayoutEffect(() => {
 		gone.current = { words: stood.current, at: performance.now() };
@@ -1797,19 +2037,23 @@ export function ModelDrawing({
 		had.current = linked;
 		bringsBack();
 	}, [linked]);
-	const pointing = usePointing();
 	/** The model has moved under a pointer that lies still; under one that the person has left for the keys there is nothing. */
 	const hoversAgain = useEffectEvent(() => {
 		if (!rests.current || drag.current) return;
-		if (pointing.isPointing) hoversAt(rests.current);
-		else hovers(undefined);
+		if (pointing.isPointing) pointsAt(rests.current);
+		else hoversNothing();
 	});
-	// biome-ignore lint/correctness/useExhaustiveDependencies: once it stands still, seen from elsewhere
+	/** Where the names and the numbers stand: they are placed anew a little after the model has come to rest. */
+	const laidOut = [
+		...written.map(({ key, x, y }) => [key, x, y]),
+		...lines.map(({ key, box }) => [key, box?.x, box?.y]),
+	].join();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once it stands still, seen from elsewhere, and once more when the names have found their places
 	useEffect(() => {
 		if (!pointing.isPointing) return hoversAgain();
 		const timer = setTimeout(() => hoversAgain(), 120);
 		return () => clearTimeout(timer);
-	}, [camera, shape, isDragged, pointing.isPointing]);
+	}, [camera, shape, isDragged, pointing.isPointing, laidOut]);
 	const menu = useChosen(() => onChosen(!pointing.isPointing));
 	return (
 		<section
@@ -1818,27 +2062,10 @@ export function ModelDrawing({
 			{...pointing.handlers}
 			className="group/pane @container/pane relative flex min-h-0 min-w-0 flex-col overflow-clip rounded-2xl bg-ink [--ground:var(--ink)] forced-colors:[--chalk:CanvasText] forced-colors:[--ground:Canvas] forced-colors:[--line-2:CanvasText] forced-colors:[--outline:CanvasText] forced-colors:[--quiet:CanvasText] forced-colors:[--ring:Highlight]"
 		>
-			<div
-				className={cn(
-					"flex min-h-11 items-center gap-0.5 py-1 pr-2 pl-4",
-					parts.length > 1 && "@max-[26rem]/pane:pl-1.5",
-				)}
-			>
-				<h3
-					className={cn(
-						"text-base font-semibold",
-						// Its two menus need the room, and say what this is.
-						parts.length > 1 && "@max-[26rem]/pane:sr-only",
-					)}
-				>
-					3D
-				</h3>
-				<div
-					className={cn(
-						"mr-auto flex min-w-0 flex-wrap",
-						parts.length > 1 && "@max-[26rem]/pane:[&_svg]:hidden",
-					)}
-				>
+			<div className="flex min-h-11 items-center gap-0.5 px-2 py-1 @max-[20rem]/pane:gap-0 @max-[20rem]/pane:px-1">
+				{title}
+				{/* What there is too little room for is taken from the name of the file. */}
+				<div className="mr-auto flex shrink-0 @max-[26rem]/pane:[&_svg]:hidden">
 					<DropdownMenu
 						label="Shown as"
 						onCloseAutoFocus={menu.onCloseAutoFocus}
@@ -1927,7 +2154,7 @@ export function ModelDrawing({
 							<Button variant="ghost" size="sm" className="text-quiet">
 								{hidden.size > 0 ? (
 									<span>
-										<span className="@max-[26rem]/pane:sr-only">Parts · </span>
+										<span className="@max-[28rem]/pane:sr-only">Parts · </span>
 										{hidden.size} hidden
 									</span>
 								) : (
@@ -1940,24 +2167,31 @@ export function ModelDrawing({
 				</div>
 				{!isTable && (
 					<>
-						<Tool label="Zoom out" onClick={() => zoomsBy(0.8)}>
+						<Tool
+							label="Zoom out"
+							aria-disabled={isAtEnd(0.8) || undefined}
+							onClick={() => zoomsBy(0.8)}
+						>
 							<Minus aria-hidden />
 						</Tool>
-						<Tool label="Zoom in" onClick={() => zoomsBy(1.25)}>
+						<Tool
+							label="Zoom in"
+							aria-disabled={isAtEnd(1.25) || undefined}
+							onClick={() => zoomsBy(1.25)}
+						>
 							<Plus aria-hidden />
 						</Tool>
-						<Button variant="ghost" size="sm" onClick={showsAll}>
-							Fit
-						</Button>
-						<Button
-							variant="ghost"
-							size="sm"
+						<Tool label="Fit" onClick={showsAll}>
+							<Maximize aria-hidden />
+						</Tool>
+						<Tool
+							label="Labels"
 							aria-pressed={withNames}
-							className="aria-pressed:bg-select-wash aria-pressed:text-chalk aria-pressed:shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:aria-pressed:outline-1"
+							className={SWITCH}
 							onClick={() => setWithNames((on) => !on)}
 						>
-							Labels
-						</Button>
+							<Tag aria-hidden />
+						</Tool>
 					</>
 				)}
 			</div>
@@ -1984,8 +2218,7 @@ export function ModelDrawing({
 					}}
 					onPointerLeave={() => {
 						rests.current = undefined;
-						setOver(undefined);
-						hovers(undefined);
+						hoversNothing();
 					}}
 					onContextMenu={(event) => event.preventDefault()}
 					onDoubleClick={(event) => {
@@ -2014,7 +2247,7 @@ export function ModelDrawing({
 					}}
 					onKeyDown={(event) => onKeyDown(event)}
 					className={cn(
-						"focus-inside absolute inset-0 size-full touch-none select-none rounded-xl",
+						"focus-line absolute inset-0 size-full touch-none select-none rounded-xl",
 						isTable && "invisible",
 						isDragged
 							? "cursor-grabbing"
@@ -2051,7 +2284,7 @@ export function ModelDrawing({
 						track={track}
 						withCursor={withRow}
 						told={notes
-							.filter(({ isFar }) => isFar)
+							.filter(({ measured }) => measured)
 							.map(({ text }) => text)
 							.join("; ")}
 						description={description}
@@ -2063,7 +2296,7 @@ export function ModelDrawing({
 						className="pointer-events-none absolute inset-0 size-full"
 					>
 						{size &&
-							file.gaps.map(({ from, to }) => {
+							file.gaps.map(({ from, to, range }) => {
 								const [a, b] = acrossOf(residues, from, to).map((place) =>
 									onPane(camera, size, radius, place),
 								);
@@ -2075,9 +2308,10 @@ export function ModelDrawing({
 										y1={a.y}
 										x2={b.x}
 										y2={b.y}
-										className="stroke-quiet"
-										strokeWidth="1.5"
-										strokeDasharray="2 4"
+										data-selected={isPickedGap(from, range) || undefined}
+										className="stroke-quiet data-selected:stroke-chalk"
+										strokeWidth={isPickedGap(from, range) ? 3 : 1.5}
+										strokeDasharray={isPickedGap(from, range) ? "2 5" : "2 4"}
 										strokeLinecap="round"
 									/>
 								);
@@ -2107,41 +2341,52 @@ export function ModelDrawing({
 								/>
 							</g>
 						))}
-						{written.map(({ key, text, x, y, line, ...word }) => {
-							const { position } = word;
-							const isPicked =
-								position !== undefined &&
-								has(picked.ranges, position) &&
-								(main === undefined ||
-									("ranges" in word.names && word.names.chain === main));
-							return (
-								<g key={key}>
-									{line && (
-										<path
-											d={`M${line[0].x} ${line[0].y}L${line[1].x} ${line[1].y}`}
-											className={isPicked ? "stroke-chalk" : "stroke-quiet"}
-										/>
-									)}
-									<text
-										data-label={position ?? text}
-										data-over={key === over || undefined}
-										x={x}
-										y={y + 4}
-										textAnchor="middle"
+						{/* All of them first: one that goes through a word would make another word of it. */}
+						{written.map(
+							({ key, line, ...word }) =>
+								line &&
+								// It begins on the model, whose colours can be those of the line.
+								[true, false].map((isUnder) => (
+									<path
+										key={`${key} ${isUnder}`}
+										data-line={
+											isUnder ? undefined : (word.position ?? word.text)
+										}
+										d={`M${line[0].x} ${line[0].y}L${line[1].x} ${line[1].y}`}
+										strokeWidth={isUnder ? 3 : 1}
+										strokeLinecap="round"
+										stroke={isUnder ? "var(--ground)" : undefined}
 										className={cn(
-											"text-xs tabular-nums",
-											isPicked || position === named || key === over
-												? "fill-chalk"
-												: "fill-quiet",
-											isPicked && "font-medium",
+											!isUnder &&
+												(isPickedWord(word) ? "stroke-chalk" : "stroke-quiet"),
 										)}
-										stroke="var(--ground)"
-										strokeWidth="4"
-										paintOrder="stroke"
-									>
-										{text}
-									</text>
-								</g>
+									/>
+								)),
+						)}
+						{written.map(({ key, text, x, y, ...word }) => {
+							const { position } = word;
+							const isPicked = isPickedWord(word);
+							return (
+								<text
+									key={key}
+									data-label={position ?? text}
+									data-over={key === over || undefined}
+									x={x}
+									y={y + 4}
+									textAnchor="middle"
+									className={cn(
+										"text-xs tabular-nums",
+										isPicked || position === atCursor || key === over
+											? "fill-chalk"
+											: "fill-quiet",
+										isPicked && "font-medium",
+									)}
+									stroke="var(--ground)"
+									strokeWidth="4"
+									paintOrder="stroke"
+								>
+									{text}
+								</text>
 							);
 						})}
 						{under === undefined &&
@@ -2201,24 +2446,9 @@ export function ModelDrawing({
 					{/* Beside the buttons and the words it is the model that is clicked. */}
 					<div
 						data-slot="corner"
-						className="*:pointer-events-auto flex min-h-7 max-w-full flex-wrap items-center gap-2 text-sm"
+						// What has no room in the first row goes above it: the button stays where it is.
+						className="*:pointer-events-auto flex min-h-7 max-w-full flex-wrap-reverse items-center gap-2 text-sm"
 					>
-						{where !== "seen" && !isTable && (
-							<Button
-								size="sm"
-								variant="secondary"
-								className="bg-ink-2 shadow-card"
-								onClick={({ detail }) => {
-									// Only turned to: whoever looks at all of the model goes on doing so.
-									turnsToSelected(where !== "behind");
-									onChosen(detail === 0);
-								}}
-							>
-								{where === "behind"
-									? "Selection is behind · Turn to it"
-									: "Selection is out of sight · Go to it"}
-							</Button>
-						)}
 						{where === "seen" && nextCopy !== undefined && !isTable && (
 							<Button
 								size="sm"
@@ -2229,10 +2459,10 @@ export function ModelDrawing({
 									onChosen(detail === 0);
 								}}
 							>
-								{`${begun(isOnCopy ? chainText(chain) : chainsText(here))} · Go to ${chainText(nextCopy)}`}
+								{`Go to ${chainText(nextCopy)}`}
 							</Button>
 						)}
-						{where === "seen" && (canCome || isAside) && !isTable && (
+						{(where !== "seen" || canCome || isAside) && !isTable && (
 							<Button
 								size="sm"
 								variant="secondary"
@@ -2242,12 +2472,10 @@ export function ModelDrawing({
 									onChosen(detail === 0);
 								}}
 							>
-								{isAside
-									? "Selection is at the edge · Go to it"
-									: "Zoom to selection"}
+								Go to selection
 							</Button>
 						)}
-						{seenHere && !isTable && (
+						{seenHere && !isNamedHere && !isTable && (
 							<p
 								data-slot="here"
 								className="rounded-md bg-ink/85 px-2 forced-colors:bg-[Canvas]"
@@ -2255,80 +2483,55 @@ export function ModelDrawing({
 								{seenHere}
 							</p>
 						)}
-						{tints.length > 0 && !isTable && (
-							<p
-								data-slot="other-atoms"
-								className="flex items-center gap-2.5 rounded-md bg-ink/85 px-2 text-quiet forced-colors:bg-[Canvas]"
-							>
-								Other atoms <Elements tints={tints} />
+						{heard.map(({ text }) => (
+							<p key={text} data-slot="note" className="sr-only">
+								{text}
 							</p>
-						)}
-						{/* In the table what is missing has rows of its own. */}
-						{!isTable &&
-							notes.map((note) => {
-								const { text, isWell, isDoubt, ranges, chain } = note;
-								const about = note.site;
-								if (about)
-									return (
-										<Button
-											key={text}
-											size="sm"
-											variant="secondary"
-											data-slot="note"
-											className="bg-ink-2 shadow-card"
-											onClick={({ detail }) => {
-												onLead({ cursor: [1, 1], ranges: [], site: about });
-												onChosen(detail === 0);
-											}}
-										>
-											{text}
-										</Button>
-									);
-								// What is selected already is only told.
-								if (ranges && !isSame(ranges, picked.ranges))
-									return (
-										<Tooltip key={text} content={CLOSE_TOGETHER}>
-											<Button
-												size="sm"
-												variant="secondary"
-												data-slot="note"
-												className="bg-ink-2 shadow-card"
-												onClick={({ detail }) => {
-													const [[first]] = ranges;
-													onLead({ cursor: [first, first], ranges, chain });
-													onChosen(detail === 0);
-												}}
-											>
-												{text}
-											</Button>
-										</Tooltip>
-									);
-								const line = (
-									<p
-										key={text}
-										data-slot="note"
-										className={cn(
-											"rounded-md bg-ink/85 px-2 forced-colors:bg-[Canvas]",
-											isWell && "text-quiet",
-										)}
+						))}
+						{isFolded ? (
+							<Popover open={showsNotes} onOpenChange={setShowsNotes}>
+								<PopoverTrigger asChild>
+									<Button
+										size="sm"
+										variant="secondary"
+										className="bg-ink-2 shadow-card"
 									>
-										{isDoubt && (
+										{seenNotes.some(({ isDoubt }) => isDoubt) && (
 											<TriangleAlert
-												aria-hidden
-												className="mr-1.5 mb-0.5 inline size-4 text-warning"
+												aria-label="something to check"
+												className="text-warning"
 											/>
 										)}
-										{text}
-									</p>
-								);
-								return isWell || ranges ? (
-									<Tooltip key={text} content={CLOSE_TOGETHER}>
-										{line}
-									</Tooltip>
-								) : (
-									line
-								);
-							})}
+										{`${seenNotes.length} notes`}
+										<ChevronDown aria-hidden />
+									</Button>
+								</PopoverTrigger>
+								<PopoverContent
+									side="top"
+									collisionPadding={8}
+									aria-label="Notes"
+									tabIndex={0}
+									// Not on the first of them: a second press of the key that opened this would lead away.
+									onOpenAutoFocus={(event) => {
+										event.preventDefault();
+										focusWithRing(event.currentTarget as HTMLElement);
+									}}
+									className="[:root:not([data-pointer])_&:focus]:outline-solid grid max-h-(--radix-popover-content-available-height) max-w-(--radix-popover-content-available-width) justify-items-start gap-1 overflow-y-auto p-2 text-sm"
+									onCloseAutoFocus={(event) => {
+										const to = led.current;
+										led.current = undefined;
+										if (!to) return;
+										event.preventDefault();
+										onLead(to.lead);
+										onChosen(to.isKey);
+									}}
+								>
+									{seenNotes.map(noteOf)}
+								</PopoverContent>
+							</Popover>
+						) : (
+							seenNotes.map(noteOf)
+						)}
 					</div>
 				</div>
 				{/* Above, where they keep their place: the words at the foot come and go. */}

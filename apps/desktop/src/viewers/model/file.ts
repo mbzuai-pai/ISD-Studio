@@ -1,5 +1,6 @@
 // What the file of a model has of a record, and what it calls it: its chains, its own numbers, what it lacks, and what else is in it.
 import type { Range, StructureElements } from "../structure/elements";
+import type { Marks } from "../structure/Marks";
 import {
 	begun,
 	type FileNames,
@@ -7,7 +8,13 @@ import {
 	rangeText,
 	type Target,
 } from "../structure/say";
-import { countOf, isSame, joined, positionsIn } from "../structure/selection";
+import {
+	countOf,
+	has,
+	isSame,
+	joined,
+	positionsIn,
+} from "../structure/selection";
 import { type Linked, length, less, type Residue, residuesOf } from "./model";
 import {
 	atomsTouching,
@@ -40,9 +47,11 @@ const MODIFIED_BASES: { [name: string]: readonly [string, string] } = {
 	OMG: ["Gm", "2′-O-methylguanosine"],
 	YYG: ["yW", "wybutosine"],
 };
-/** "Ψ (PSU)", or only the name that the file has for it. */
-export const signOf = (name: string) =>
-	MODIFIED_BASES[name] ? `${MODIFIED_BASES[name][0]} (${name})` : name;
+/** "m5C" for "m⁵C": nobody has these small figures on the keyboard. */
+const plainly = (text: string) => text.normalize("NFKC");
+/** "Ψ" for "PSU". */
+export const signOf = (name: string): string | undefined =>
+	MODIFIED_BASES[name]?.[0];
 
 /** A chain that is the record. A file can hold the same RNA more than once. */
 export type Copy = {
@@ -68,7 +77,7 @@ export type Gap = {
 	range: Range;
 	/** "17–19 missing" */
 	called: string;
-	/** "Not in chain A: 17–19 (117–119 in the file)" */
+	/** "Not in chain A: 17–19 (would be 117–119)" */
 	text: string;
 };
 /** Bases of the record that a copy has no residue for, though residues of its strand stand there that nobody could link. */
@@ -90,8 +99,10 @@ export type Note = {
 	isDoubt?: boolean;
 	/** It is about bases that the file has, and that nobody could match to the record. */
 	isUnlinked?: boolean;
-	/** It is a distance that the person has asked for. */
-	isFar?: boolean;
+	/** The distances that it tells and the person has asked for, each in the copies that have the same one. */
+	measured?: readonly (readonly Near[])[];
+	/** The model shows it itself: only who cannot see that is told. */
+	isDrawn?: boolean;
 	/** The bases that it is about, where one would want to go there, and their chain where it is not each. */
 	ranges?: readonly Range[];
 	chain?: string;
@@ -117,7 +128,13 @@ export type Site = {
 /** A base in one copy of the record. */
 export type BaseIn = { chain: string; position: number };
 /** What touches a residue, and where the two are nearest to each other. */
-type Touch = { text: string; far: number; near: Near };
+type Touch = {
+	text: string;
+	far: number;
+	near: Near;
+	/** It stands where the partner of this base would be, and may well be that: that the two are near is no news then. */
+	isExpected?: boolean;
+};
 
 /** Something in the file that can be shown or hidden: a chain, or all of one kind of small molecule. */
 export type Part = {
@@ -375,11 +392,11 @@ export function fileOf(
 			? base
 			: undefined;
 	};
-	/** What the file calls a residue, where that is not only its position: "PSU 108", "A 102 instead of G" */
+	/** What the file calls a residue, where that is not only its position: "PSU 108", "base A, not G (102)": a letter alone could be a chain. */
 	const calledAt = (residue: number) => {
 		const { name, number, isModified } = residues[residue];
 		const base = insteadOf(residue);
-		if (base) return `${name} ${number} instead of ${base}`;
+		if (base) return `base ${name}, not ${base} (${number})`;
 		if (isModified) {
 			const [, called] = MODIFIED_BASES[name] ?? [];
 			return `${name} ${number}${called ? ` (${called})` : ""}`;
@@ -430,7 +447,7 @@ export function fileOf(
 			return [
 				`${calledIn(residue)}${called(atom)}${hasChains ? ` in ${chainText(id)}` : ""}`,
 				(!touched || opened.has(residue)) && apartText([residue]),
-				touched && contactsText(touched),
+				touched && contactsText(touched, id),
 				near && `${beyondText(near.far)} from ${baseAt(near.from.residue)}`,
 			]
 				.filter(Boolean)
@@ -452,6 +469,22 @@ export function fileOf(
 	};
 	const partnerOf = (position: number) =>
 		elements?.at(position).partner ?? undefined;
+	/** From this base of the copy to the one that it is paired with in the record, as it is measured when both are selected. */
+	const toPartner = ({ at }: Copy, position: number) => {
+		const [a, b] = [position, partnerOf(position) ?? 0].map(
+			(one) => at.get(one) ?? -1,
+		);
+		return a < 0 || b < 0
+			? undefined
+			: nearest(atomsOf([a]), atomsOf([b]))?.far;
+	};
+	/** "41 Å", "14–21 Å" */
+	const spanText = (all: readonly number[]) => {
+		const [least, most] = [Math.min(...all), Math.max(...all)].map((one) =>
+			one.toFixed(all.length > 1 && one >= 20 ? 0 : 1),
+		);
+		return `${least === most ? least : `${least}–${most}`} Å`;
+	};
 	/** How far a base of this copy is from the one that it is paired with in the record, in ångströms, from the middle of one to that of the other; nothing where one of them is not there. */
 	const farIn = ({ at }: Copy, position: number) => {
 		const [one, other] = [position, partnerOf(position)].map((base) => {
@@ -464,18 +497,14 @@ export function fileOf(
 	};
 	const isApart = (copy: Copy, position: number) =>
 		(farIn(copy, position) ?? 0) > PAIRED;
-	/** "41 Å from C18 in the model", where that is too far for a pair: in one of these copies, or in several. */
+	/** "41.3 Å from C18 in the model", where that is too far for a pair: in one of these copies, or in several. */
 	const awayFrom = (of: readonly Copy[], position: number, where: string) => {
 		const far = of
 			.filter((copy) => isApart(copy, position))
-			.map((copy) => Math.round(farIn(copy, position) ?? 0));
+			.flatMap((copy) => toPartner(copy, position) ?? []);
 		if (far.length === 0) return "";
-		const [least, most] = [Math.min(...far), Math.max(...far)];
 		const partner = partnerOf(position) as number;
-		return [
-			`${least === most ? least : `${least}–${most}`} Å from ${sequence[partner - 1]}${partner}`,
-			where,
-		]
+		return [`${spanText(far)} from ${sequence[partner - 1]}${partner}`, where]
 			.filter(Boolean)
 			.join(" ");
 	};
@@ -615,9 +644,21 @@ export function fileOf(
 	const isTouchedOutOfSight = (site: Site) =>
 		touchedBy(site).length === 0 &&
 		site.residues.some((residue) => whole?.isTouched?.(residue));
-	/** Atoms are what is measured between, and which these are has to be known: a carbon beside an ion does not hold it. */
-	const nearestAtoms = (near: Near) =>
-		`between the nearest atoms, ${atomText(near.from)} and ${atomText(near.to)}${isTooNear(near) ? TOO_NEAR : ""}`;
+	/**
+	 * Atoms are what is measured between, and which these are has to be known: a carbon beside an ion does not hold it. Of the next base it
+	 * is not the bond to it, or every two would be as near as any others.
+	 */
+	const nearestAtoms = (near: Near) => {
+		const isBonded = areJoined(near) && !isNext(near);
+		const why = isTooNear(near)
+			? isBonded
+				? JOINED
+				: TOO_NEAR
+			: isNext(near)
+				? JOINED
+				: "";
+		return `between the nearest atoms${isNext(near) ? " of the bases" : ""}, ${atomText(near.from)} and ${atomText(near.to)}${why}`;
+	};
 	const isTooNear = ({ from, to, far }: Near) =>
 		far < BOND && !isIon(from.residue) && !isIon(to.residue);
 	/** By the copies of the record that these are in, the one that is nearest first: a crystal can have something between two of them. */
@@ -630,22 +671,37 @@ export function fileOf(
 			.filter(({ all }) => all.length > 0)
 			.sort((a, b) => a.all[0].far - b.all[0].far);
 	const inCopy = (id: string) => (isSeveral ? ` in ${chainText(id)}` : "");
+	/** "G1 (101)", "G2 (A 102)": a base with what the file has for it, where that is another one or counted otherwise. */
+	const baseInFile = (residue: number) => {
+		const { name, number } = residues[residue];
+		const position = positions[residue] as number;
+		const own = [
+			insteadOf(residue) && name,
+			number !== `${position}` && number,
+		].filter(Boolean);
+		return `${sequence[position - 1]}${position}${own.length > 0 ? ` (${own.join(" ")})` : ""}`;
+	};
 	/**
-	 * "within 4 Å in chain A: A21 3.3 Å (its C5 to BNZ C2) and C22 3.4 Å (its C4 to BNZ C6)": of one residue, each base that it touches,
-	 * and whose atom each is. There can be more atoms of the same two that touch: these are in what is copied.
+	 * "A21 (121) 3.3 Å, its C5 to BNZ C2 · C22 (122) 3.4 Å, its C4 to BNZ C6": of one residue, each base that it touches, and whose atom each
+	 * is. There can be more atoms of the same two that touch: these are in what is copied. The copy is told where it is another one than
+	 * the residue is in.
 	 */
-	const contactsText = (touched: readonly Near[]) => {
-		const those = byCopy(touched);
+	const contactsText = (touched: readonly Near[], own: string) => {
 		/** An ion is one atom, whose name says nothing more. */
 		const farOf = ({ far, from, to }: Near) =>
-			`${baseAt(from.residue, false)} ${farText(far)} (its ${atomText(from)}${isIon(to.residue) ? "" : ` to ${residues[to.residue].name} ${atomText(to)}`}${isTooNear({ from, to, far }) ? `, ${BOUND}` : ""})`;
-		const textIn = ({ id, all }: (typeof those)[number]) =>
-			`${inCopy(id)}: ${
-				all.length > EACH_NEAR
-					? `${all.length} nt, the nearest ${farOf(all[0])}`
-					: `${listed(all.map(farOf))}${numbersOf(all)}`
-			}`;
-		return `within ${TOUCHING} Å${those.map(textIn).join(";")}`;
+			`${baseInFile(from.residue)} ${farText(far)}, its ${atomText(from)}${isIon(to.residue) ? "" : ` to ${residues[to.residue].name} ${atomText(to)}`}${isTooNear({ from, to, far }) ? `, ${BOUND}` : ""}`;
+		const those = byCopy(touched);
+		return those
+			.map(
+				({ id, all }) =>
+					// After what is told of another chain its own has to be named, too.
+					`${(id !== own || those.length > 1) && isSeveral ? `in ${chainText(id)}: ` : ""}${
+						all.length > EACH_NEAR
+							? `${all.length} nt within ${TOUCHING} Å, the nearest ${farOf(all[0])}`
+							: all.map(farOf).join(" · ")
+					}`,
+			)
+			.join(" · ");
 	};
 	/** "LEU 4, ASP 7 and GLY 8 are within 4 Å of C40 and C41 in chain A, the nearest LEU 4 CD1 to C40 C5′, 2.9 Å": of several residues, which of them it is. */
 	const sidesText = (site: Site) => {
@@ -684,15 +740,7 @@ export function fileOf(
 			const near = nearestOf(site);
 			return `${called} · nothing of ${name} within ${TOUCHING} Å${near ? `: the nearest is ${baseAt(near.from.residue)}, ${beyondText(near.far)} away` : ""}`;
 		}
-		return `${called} · ${site.residues.length > 1 ? sidesText(site) : contactsText(touched)}`;
-	};
-	/** ", 121 and 122 in the file", where the file counts otherwise */
-	const numbersOf = (all: readonly Near[]) => {
-		const those = all.map(({ from }) => from.residue);
-		const isSame = those.every((i) => residues[i].number === `${positions[i]}`);
-		return isSame
-			? ""
-			: `, ${listed(those.map((i) => residues[i].number))} in the file`;
+		return `${called} · ${site.residues.length > 1 ? sidesText(site) : contactsText(touched, chainOf(own[0]).id)}`;
 	};
 	const rangesOf = (all: readonly Near[]) =>
 		joined(
@@ -956,16 +1004,20 @@ export function fileOf(
 			const those = new Set(thoseIn(ranges, main));
 			const isMany = countOf(ranges) > 1;
 			const isBase = ({ residue }: End) => positions[residue] !== undefined;
-			// Those in whose place it stands are none of the ones that it is the nearest of.
-			const own = site ? measurable(ranges, main, site) : ranges;
+			// Of several bases that are selected with it the nearest one is told.
+			const [first] = all.filter(({ from }) => those.has(from.residue));
+			const told = first && positions[first.from.residue];
+			// Those in whose place it stands are none of the ones that it is the nearest of, but for the one that it touches in another copy.
+			const own = joined([
+				...(site ? measurable(ranges, main, site) : ranges),
+				...(told === undefined ? [] : [[told, told] as const]),
+			]);
 			const ofWhich =
 				countOf(own) === countOf(ranges)
 					? nearestOfText()
 					: countOf(own) > 1
 						? nearestOfText(textOf(positionsIn(own)))
 						: "";
-			// Of several bases that are selected with it the nearest one is told.
-			const [first] = all.filter(({ from }) => those.has(from.residue));
 			const isTold = (one: Near) =>
 				isMany ? one === first : those.has(one.from.residue);
 			// It is one copy of several that is measured to: which one that is has to be known.
@@ -975,24 +1027,19 @@ export function fileOf(
 				.filter((one) => !site || isTold(one) || !isBase(one.from))
 				.map((one) => ({
 					text: `${nameOf(one.from)} to ${nameOf(one.to)}: ${farText(one.far)} ${nearestAtoms(one)}${site && isMany && one === first ? ofWhich : ""}${lackingText([one])}`,
-					isFar: true,
+					measured: [[one]],
+					isDoubt: lackingText([one]) !== "" || undefined,
 				}));
 		}
 		if (all.length === 0) return [];
 		const [first] = all;
-		/** Of the next base it is not the bond to it, or every two would be as near as any others. */
-		const atoms = (one: Near) =>
-			isNext(one)
-				? `between the nearest atoms of the bases, ${atomText(one.from)} and ${atomText(one.to)}${isTooNear(one) ? TOO_NEAR : JOINED}`
-				: areJoined(one) && isTooNear(one)
-					? `between the nearest atoms, ${atomText(one.from)} and ${atomText(one.to)}${JOINED}`
-					: nearestAtoms(one);
 		const isAlike = all.every(
 			(one) =>
-				farText(one.far) === farText(first.far) && atoms(one) === atoms(first),
+				farText(one.far) === farText(first.far) &&
+				nearestAtoms(one) === nearestAtoms(first),
 		);
 		const own = (one: Near) =>
-			`${farText(one.far)} in ${chainText(chainOf(one.from.residue).id)} ${atoms(one)}`;
+			`${farText(one.far)} in ${chainText(chainOf(one.from.residue).id)} ${nearestAtoms(one)}`;
 		const told = !isAlike
 			? all.map(own).join("; ")
 			: [
@@ -1000,16 +1047,23 @@ export function fileOf(
 					// Also where it is only one: whoever has the same RNA there twice does not know which.
 					isSeveral &&
 						` in ${chainsText(all.map((one) => chainOf(one.from.residue).id))}`,
-					` ${atoms(first)}`,
+					` ${nearestAtoms(first)}`,
 				]
 					.filter(Boolean)
 					.join("");
 		return [
 			{
 				text: `${baseAt(first.from.residue, false)} to ${baseAt(first.to.residue, false)}: ${told}${lackingText(all)}`,
-				isFar: true,
+				measured: isAlike ? [all] : all.map((one) => [one]),
+				isDoubt: lackingText(all) !== "" || undefined,
 			},
 		];
+	};
+	/** One line, for whoever points at its number: "G1 in chain A to BNZ 201: 3.4 Å between the nearest atoms, C2 and C4" */
+	const measureTold = (one: Near) => {
+		const nameOf = ({ residue }: End) =>
+			positions[residue] === undefined ? knownAs(residue) : baseAt(residue);
+		return `${nameOf(one.from)} to ${nameOf(one.to)}: ${farText(one.far)} ${nearestAtoms(one)}${lackingText([one])}`;
 	};
 	/** What is drawn atom by atom also in a ribbon: a line that ends nowhere tells nothing. */
 	const closeOf = (...asked: Measured): readonly number[] => {
@@ -1031,7 +1085,7 @@ export function fileOf(
 		];
 	};
 	/**
-	 * What touches these bases, each with where that is nearest: "BNZ 201 within 4 Å: 3.3 Å from A21 in chain A". Of protein it is the
+	 * What touches these bases, each with where that is nearest: "BNZ 201: 3.3 Å from A21 in chain A". Of protein it is the
 	 * whole chain that is told of. Where the person means one copy, what touches only the others is left out.
 	 */
 	const besideThem = (
@@ -1051,7 +1105,7 @@ export function fileOf(
 					)
 				: positionsIn(ranges);
 			for (const position of asked)
-				for (const { near } of allTouches().get(at.get(position) ?? -1) ?? []) {
+				for (const { near } of unexpected(at.get(position) ?? -1)) {
 					const { residue } = near.to;
 					const key = isPolymer(residues[residue])
 						? -1 - stretchOf(residue)[0]
@@ -1067,7 +1121,7 @@ export function fileOf(
 				return {
 					site,
 					copy: chainOf(from.residue).id,
-					text: `${begun(site.text)} within ${TOUCHING} Å: ${farText(far)} from ${baseAt(from.residue)}`,
+					text: `${begun(site.text)}: ${farText(far)} from ${baseAt(from.residue)}`,
 				};
 			});
 	};
@@ -1126,13 +1180,23 @@ export function fileOf(
 			(positions[from.residue] === undefined) ===
 			(positions[to.residue] === undefined);
 		if (isAlike) return farText(far);
-		const base = baseAt(from.residue, false);
-		return insteadOf(from.residue)
-			? `${base}, ${atomText(from)}: ${farText(far)}`
-			: `${base} (${atomText(from)}) ${farText(far)}`;
+		// Behind each base stands an atom, and never a base: that another one is there its own name tells.
+		const position = positions[from.residue] as number;
+		return `${sequence[position - 1]}${position} (${atomText(from)}) ${farText(far)}`;
 	};
 	/** Whether there is anything in the file that a base can touch. */
 	const hasOthers = residues.some((_, i) => isBeside(i));
+	const isInPartnersPlace = (base: number, other: number) => {
+		const partner = partnerOf(positions[base] as number);
+		return (
+			opened.has(other) &&
+			partner !== undefined &&
+			copies.some(
+				(copy) =>
+					copy.id === chainOf(base).id && isInPlace(copy, partner, [other]),
+			)
+		);
+	};
 	/** What touches each base, and which bases touch each of the others, the nearest first; water is left out. */
 	let touches: ReadonlyMap<number, readonly Touch[]> | undefined;
 	const allTouches = () => {
@@ -1144,7 +1208,12 @@ export function fileOf(
 			for (const near of touching(recordAtoms(), atomsOf(others))) {
 				if (!areApart(near)) continue;
 				const { from, to, far } = near;
-				adds(from.residue, { text: knownAs(to.residue), far, near });
+				adds(from.residue, {
+					text: knownAs(to.residue),
+					far,
+					near,
+					isExpected: isInPartnersPlace(from.residue, to.residue),
+				});
 				adds(to.residue, { text: baseAt(from.residue, false), far, near });
 			}
 			touches = found;
@@ -1172,9 +1241,13 @@ export function fileOf(
 		(hasOthers ? (allTouches().get(residue) ?? []) : [])
 			.map(({ text, far }) => `${text} (${far.toFixed(1)})`)
 			.join(", ");
+	const unexpected = (residue: number) =>
+		(hasOthers ? (allTouches().get(residue) ?? []) : []).filter(
+			({ isExpected }) => !isExpected,
+		);
 	/** "2.9 Å from LEU 4 and 3.1 Å from GLY 8": what touches this base */
 	const touchAt = (residue: number) => {
-		const all = (hasOthers && allTouches().get(residue)) || [];
+		const all = unexpected(residue);
 		const some = all.slice(0, all.length > NAMED ? NAMED - 1 : NAMED);
 		return listed([
 			...some.map(({ text, far }) => `${farText(far)} from ${text}`),
@@ -1258,6 +1331,18 @@ export function fileOf(
 		if (chain >= 0) return targetOf(`chain ${text}`);
 		const kind = kindAs(text);
 		if (kind) return kind;
+		// "Ψ11", as the model writes that base. With the name of a chain it is looked for there, as any other base.
+		const [, sign, at] = (!id && /^(.+?)(\d+)$/.exec(plainly(asked))) || [];
+		const signed = positions.findIndex(
+			(position, i) =>
+				sign !== undefined &&
+				position === Number(at) &&
+				plainly(signOf(residues[i].name) ?? "").toUpperCase() === sign,
+		);
+		if (signed >= 0) {
+			const those: Range = [Number(at), Number(at)];
+			return { cursor: those, ranges: [those] };
+		}
 		// "PSU": every one of them.
 		const modified = joined(
 			residues.flatMap(({ name, isModified }, i): Range[] => {
@@ -1374,7 +1459,7 @@ export function fileOf(
 		const here = byChain[chain];
 		if (here && !positionsIn([range]).some((position) => here.at.has(position)))
 			return {
-				why: `${rangesText([range])} (${ends.join("–")} in the file) is ${lackText(here, positionsIn([range]))} in ${chainText(ids[chain])}`,
+				why: `${rangesText([range])} (would be ${ends.join("–")}) is ${lackText(here, positionsIn([range]))} in ${chainText(ids[chain])}`,
 			};
 		return {
 			cursor: range,
@@ -1591,8 +1676,7 @@ export function fileOf(
 						),
 					] as const,
 			);
-			const told = copies.filter((copy) => farIn(copy, position) !== undefined);
-			const apart = told.filter((copy) => isApart(copy, position));
+			const apart = copies.filter((copy) => isApart(copy, position));
 			const touched = copies.flatMap(({ id, at }) => {
 				const text = touchAt(at.get(position) ?? -1);
 				return text
@@ -1620,7 +1704,8 @@ export function fileOf(
 				awayFrom(
 					apart,
 					position,
-					apart.length === told.length
+					// Where a copy has no such pair it is told in which one this is.
+					apart.length === copies.length && !whole?.isLessCopies
 						? "in the model"
 						: `in ${chainsText(apart.map(({ id }) => id))}`,
 				),
@@ -1666,7 +1751,8 @@ export function fileOf(
 					...(hasTouches()
 						? [
 								{
-									head: `Within ${TOUCHING} Å in ${where}${whole ? ", without what is hidden" : ""}`,
+									// "none" would else be read as no neighbour at all.
+									head: `Within ${TOUCHING} Å in ${where}, other bases left out${whole ? ", without what is hidden" : ""}`,
 									// Nothing stands where the copy lacks the base.
 									cellOf: (position: number) => {
 										const residue = at.get(position);
@@ -1747,13 +1833,13 @@ export function fileOf(
 
 	const textOf = (all: readonly number[]) =>
 		rangesText(joined(all.map((position): Range => [position, position])));
-	/** What someone would look for in another program, where the file counts otherwise. */
+	/** What someone would look for in another program, where the file counts otherwise: these are not in it. */
 	const inFile = (copy: Copy, all: readonly number[]) => {
 		const numbers = all.map((position) => numberFor(copy, position));
 		return numbers.some((number) => number === undefined) ||
 			numbers.every((number, i) => number === all[i])
 			? ""
-			: ` (${textOf(numbers as number[])} in the file)`;
+			: ` (would be ${textOf(numbers as number[])})`;
 	};
 	const whereIn = ({ id }: Copy) => (hasChains ? chainText(id) : "the model");
 	const notIn = (copy: Copy, all: readonly number[]) =>
@@ -1860,7 +1946,14 @@ export function fileOf(
 				: []),
 		];
 	};
-	/** What of these positions the model lacks, or one of its copies: "Not in chain A: 17–19 (117–119 in the file)" */
+	/** Whether there is a name in the model at each of these: "7–8 missing" */
+	const isGap = ({ id }: Copy, all: readonly number[]) =>
+		all.every((position) =>
+			gaps.some(
+				({ from, range }) => chainOf(from).id === id && has([range], position),
+			),
+		);
+	/** What of these positions the model lacks, or one of its copies: "Not in chain A: 17–19 (would be 117–119)" */
 	const missingIn = (ranges: readonly Range[]): readonly Note[] => {
 		const asked = positionsIn(ranges);
 		const without = copies.map((copy) =>
@@ -1873,6 +1966,7 @@ export function fileOf(
 			...(everywhere.length > 0
 				? [
 						{
+							isDrawn: copies.every((copy) => isGap(copy, everywhere)),
 							text: `Not in the model: ${textOf(everywhere)}${copies[0] && new Set(copies.map((copy) => inFile(copy, everywhere))).size === 1 ? inFile(copies[0], everywhere) : ""}`,
 							those: {
 								ranges: joined(everywhere.map((one): Range => [one, one])),
@@ -1883,7 +1977,13 @@ export function fileOf(
 			...without.flatMap((one, i) => {
 				const own = one.filter((position) => !isEverywhere.has(position));
 				return own.length > 0
-					? [{ text: notIn(copies[i], own), those: basesIn(copies[i], own) }]
+					? [
+							{
+								text: notIn(copies[i], own),
+								isDrawn: isGap(copies[i], own),
+								those: basesIn(copies[i], own),
+							},
+						]
 					: [];
 			}),
 			...copies.flatMap((copy) => unlinkedIn(copy, asked)),
@@ -1915,6 +2015,7 @@ export function fileOf(
 						![at, partnerOf(at) as number].some((one) => isMissing(copy, one)),
 				).length,
 				far: told.flatMap((at) => farIn(copy, at) ?? []),
+				apartBy: apart.flatMap((at) => toPartner(copy, at) ?? []),
 			};
 		});
 		const helicesOf = (positions: readonly number[]) => [
@@ -1928,7 +2029,7 @@ export function fileOf(
 		// Where not only one stem was asked for it is said which it is.
 		const isMany = helicesOf(pairs).length > 1;
 		const noteOf = (
-			{ id, apart, all, open, far }: (typeof found)[number],
+			{ id, apart, all, open, far, apartBy }: (typeof found)[number],
 			where: string,
 			chain?: string,
 		): Note[] => {
@@ -1971,7 +2072,8 @@ export function fileOf(
 						: `${apart.length} of ${all} pairs${which}`;
 			return [
 				{
-					text: `Far apart in ${where}: ${count}`,
+					text: `Far apart in ${where}: ${count}, ${spanText(apartBy)} between the nearest atoms`,
+					isDoubt: true,
 					chain: chain ?? (copies.length === 1 && hasChains ? id : undefined),
 					ranges: joined(
 						apart.flatMap((position): Range[] => {
@@ -1992,7 +2094,11 @@ export function fileOf(
 				.size === 1;
 		return isAlike && first
 			? noteOf(
-					{ ...first, far: found.flatMap(({ far }) => far) },
+					{
+						...first,
+						far: found.flatMap(({ far }) => far),
+						apartBy: found.flatMap(({ apartBy }) => apartBy),
+					},
 					found.length > 1
 						? chainsText(found.map(({ id }) => id))
 						: "the model",
@@ -2166,6 +2272,21 @@ export function fileOf(
 				? `${own.length} nt of ${whereIn(copy)} ${own.length === 1 ? "is" : "are"} not part of ${name} (${numbersText(own.map((i) => residues[i].number))})`
 				: [];
 		});
+	/** What a drawing of the record can show of the model: of several copies it is enough that one is unsure, and all have to lack a base. */
+	const marks = (): Marks => {
+		const all = Array.from({ length: sequence.length }, (_, i) => i + 1);
+		return {
+			toCheck: all.filter((position) =>
+				copies.some((copy) => {
+					const residue = copy.at.get(position);
+					return residue === undefined
+						? isUnlinked(copy, position)
+						: insteadOf(residue) !== undefined;
+				}),
+			),
+			missing: copies.length > 0 ? all.filter(isNowhere) : [],
+		};
+	};
 	/** What the file lacks of the record and has beside it, each with the bases that it tells of. What is not matched has to be checked, and stands with that. */
 	const facts = (): readonly Note[] =>
 		copies.length === 0
@@ -2321,14 +2442,10 @@ export function fileOf(
 		 * that has something there which could not be matched is not left for another copy.
 		 */
 		mainOf: (ranges: readonly Range[], chain?: string) =>
+			// Also where it has none of them: whoever was led to a gap in one copy does not ask how near these bases are in another.
+			ranges.length > 0 &&
 			copies.length > 1 &&
-			copies.some(
-				(copy) =>
-					copy.id === chain &&
-					positionsIn(ranges).some(
-						(position) => copy.at.has(position) || isUnlinked(copy, position),
-					),
-			)
+			copies.some(({ id }) => id === chain)
 				? chain
 				: undefined,
 		/** The base that this one is paired with in the record, and how far away it is in this chain, in ångströms: nothing where it is not there. */
@@ -2352,6 +2469,19 @@ export function fileOf(
 					!all.some((position) => copy.at.has(position)),
 			)?.id;
 		},
+		/** Where these bases would be in a copy that has none of them: between the last one before them and the next one. */
+		aroundIn: (chain: string, ranges: readonly Range[]) => {
+			const at = copies.find(({ id }) => id === chain)?.at;
+			const those = positionsIn(ranges);
+			if (!at || those.length === 0 || those.some((one) => at.has(one)))
+				return [];
+			const known = [...at.keys()].sort((a, b) => a - b);
+			const ends = [
+				known.filter((one) => one < those[0]).at(-1),
+				known.find((one) => one > those[those.length - 1]),
+			];
+			return ends.flatMap((one) => (one && at.get(one)) ?? []);
+		},
 		/** The copy of the record that a residue is of. */
 		copyOf: (residue: number) =>
 			copies.find(({ at }) => at.get(positions[residue] ?? 0) === residue)?.id,
@@ -2370,6 +2500,7 @@ export function fileOf(
 		/** Of several waters at once nothing is told but that they are none of it. */
 		isWaters,
 		insteadOf,
+		marks: marks(),
 		isUnlinked,
 		/** It is a base that nobody could match to the record, and not one that is known to be no part of it. */
 		isOpen: (residue: number) => opened.has(residue),
@@ -2410,6 +2541,7 @@ export function fileOf(
 		touchedBy,
 		measuresOf,
 		measureNotes,
+		measureTold,
 		measureText,
 		closeOf,
 		acrossOf,
@@ -2424,18 +2556,6 @@ export function fileOf(
 				? "This model has too many atoms to show each of them"
 				: undefined,
 		tints: tintsIn(model),
-		/** Of what is not the record, and in a ribbon only of what is drawn atom by atom there: the colours that no value has. */
-		otherTints: (isRibbon: boolean, close: ReadonlySet<number>) => {
-			const those = residues.filter(
-				(residue, i) =>
-					positions[i] === undefined &&
-					(!isRibbon || !isPolymer(residue) || close.has(i)),
-			);
-			const found = tintsIn({ name, chains: [{ id: "", residues: those }] });
-			return found.some(([called]) => called !== "C" && called !== "metal")
-				? found
-				: [];
-		},
 		parts: [...ofChains, ...ofSmall],
 		hasChains,
 		rows,

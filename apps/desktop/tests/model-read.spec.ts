@@ -69,7 +69,7 @@ test("the copies, what one of them lacks and what else is in the file are said",
 		["B", 14],
 	]);
 	expect(file.contents()).toBe(
-		"Chains A and B are HP-001. Chain P: protein, 6 residues. Also in the file: BNZ, water and MG. Not in chain A: 7–8 (107–108 in the file). All 5 pairs in chains A and B: base centres 5.9 Å apart · hydrogen bonds not checked",
+		"Chains A and B are HP-001. Chain P: protein, 6 residues. Also in the file: BNZ, water and MG. Not in chain A: 7–8 (would be 107–108). All 5 pairs in chains A and B: base centres 5.9 Å apart · hydrogen bonds not checked",
 	);
 });
 
@@ -78,10 +78,10 @@ test("the modified base, the ligand and the ion are named, with how near they ar
 		"PSU 111 (pseudouridine) in chains A and B",
 	);
 	expect(file.siteText(siteOf("BNZ"))).toBe(
-		"BNZ 201 in chain A · within 4 Å in chain A: G1 3.4 Å (its C2 to BNZ C4), 101 in the file",
+		"BNZ 201 in chain A · G1 (101) 3.4 Å, its C2 to BNZ C4",
 	);
 	expect(file.siteText(siteOf("MG"))).toBe(
-		"MG 202 in chain B · within 4 Å in chain B: G2 2.0 Å (its N7) and C3 3.4 Å (its C1′), 102 and 103 in the file",
+		"MG 202 in chain B · G2 (102) 2.0 Å, its N7 · C3 (103) 3.4 Å, its C1′",
 	);
 });
 
@@ -107,7 +107,7 @@ test("water is one part, under each of its names, and can be hidden", () => {
 	const [, second] = file.copies;
 	const first = second.at.get(1) as number;
 	expect(file.siteText(siteOf("SOL"))).toBe(
-		"SOL 302 in chain B · within 4 Å in chain B: G1 3.3 Å (its C6 to SOL OW), 101 in the file",
+		"SOL 302 in chain B · G1 (101) 3.3 Å, its C6 to SOL OW",
 	);
 	expect(file.touchesOf(first)).not.toContain("SOL");
 	const left = fileOf(withoutThose(linked, new Set(water?.residues)), record, {
@@ -394,11 +394,11 @@ test("what has to be checked of a file comes first, and who linked it is told la
 		}),
 	).toEqual([
 		[
-			"This is hairpin.pdb as it is now. The version that was asked for is gone.",
+			"This is hairpin.pdb as it is now: the version that this record had is no longer there.",
 			true,
 		],
 		[
-			"It is compared with HP-001 as it is now. The version that was asked for is gone.",
+			"It is compared with HP-001 as it is now: the version that the file was linked to is no longer there.",
 			true,
 		],
 		// What the file has there is not known: the count is told alone.

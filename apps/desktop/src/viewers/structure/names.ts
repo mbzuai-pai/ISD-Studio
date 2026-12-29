@@ -138,7 +138,13 @@ export function wordsAt(
 	const step = stepAt(unit);
 	const names = layout.parts
 		.map((part, index) => ({ ...part, index }))
-		.filter(({ element }) => element.ranges.length > 0)
+		.filter(
+			({ element }) =>
+				element.ranges.length > 0 &&
+				// 5′ and 3′ stand there already.
+				element.kind !== "fivePrimeEnd" &&
+				element.kind !== "threePrimeEnd",
+		)
 		.flatMap(({ element, label, stands, index }): Word<Key> | [] => {
 			if (layout.isLine && layout.lines?.[index].length)
 				return overArcs(layout, index, unit, ALONG) ?? [];

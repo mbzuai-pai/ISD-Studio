@@ -108,9 +108,9 @@ test("the drawing and the model have one selection", async ({ page }) => {
 		.boundingBox();
 	await page.mouse.move((base?.x ?? 0) + (base?.width ?? 0) + 22, base?.y ?? 0);
 	await expect(inModel(page).locator("[data-slot=pointed]")).toHaveCount(1);
-	await expect(drawing(page).locator("[data-slot=pointed]")).toHaveCount(0);
+	await expect(drawing(page).locator("[data-slot=pointed]")).toHaveCount(1);
 	await page.mouse.click(at.x, at.y);
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (20)");
+	await expect(selection(page)).toHaveText("A20 of RNA-001");
 	await expect(page.locator("[data-slot=drawing-selection]")).toHaveCount(1);
 	const next = await placeOf(page, 17);
 	await page.keyboard.down("Shift");
@@ -143,10 +143,19 @@ test("dragging turns it, with Shift or the right button it is moved, and nothing
 		return still(page);
 	};
 	const end = label(page, "5′");
-	const placeOfEnd = async () => {
-		const place = await end.boundingBox();
-		return { x: place?.x ?? 0, y: place?.y ?? 0 };
-	};
+	/** Its word can go to the other side of it, but not the line that leads there. */
+	const placeOfEnd = () =>
+		end.evaluate((word) => {
+			const line = document.querySelector<SVGPathElement>(
+				'path[data-line="5′"]',
+			);
+			const { x, y, width, height } = word.getBoundingClientRect();
+			if (!line) return { x: x + width / 2, y: y + height / 2 };
+			const at = line
+				.getPointAtLength(0)
+				.matrixTransform(line.getScreenCTM() ?? undefined);
+			return { x: at.x, y: at.y };
+		});
 	const first = await still(page);
 	const turned = await drags(90);
 	expect(differs(first, turned)).toBeGreaterThan(0.5);
@@ -160,7 +169,7 @@ test("dragging turns it, with Shift or the right button it is moved, and nothing
 	await drags(-90, { button: "right" });
 	const c = await placeOfEnd();
 	expect(c.x - b.x).toBeLessThan(-50);
-	await expect(selection(page)).toContainText("Click a base");
+	await expect(selection(page)).toHaveText("");
 	// All of it again, as it is turned now; and once more, as at first.
 	const fit = button(page, "Fit").last();
 	await fit.click();
@@ -212,9 +221,7 @@ test("with the keyboard: the same keys as in the drawing, and those that turn it
 	await expect(said(page)).toHaveText("The selection is in view");
 	await page.keyboard.press("?");
 	const keys = page.getByRole("dialog", { name: "Keys" });
-	await expect(keys).toContainText(
-		"Closer to what is selected; again: the next copy",
-	);
+	await expect(keys).toContainText("Go to selection; again: the next copy");
 	await page.keyboard.press("Escape");
 	// Back to where the person was, and not to the drawing.
 	await expect(model(page)).toBeFocused();
@@ -224,7 +231,7 @@ test("with the keyboard: the same keys as in the drawing, and those that turn it
 	await expect(selection(page)).toContainText("Hairpin loop 2 of RNA-001");
 	await expect(model(page)).toBeFocused();
 	await page.keyboard.press("Escape");
-	await expect(selection(page)).toHaveText("Cleared");
+	await expect(selection(page)).toHaveText("");
 });
 
 test("a selection that cannot be seen is said to be so, and one press leads to it", async ({
@@ -236,8 +243,12 @@ test("a selection that cannot be seen is said to be so, and one press leads to i
 	await page.keyboard.type("44-45");
 	await page.keyboard.press("Enter");
 	await expect(selection(page)).toHaveText("2 nt of RNA-001 (44–45)");
-	const goes = page.getByRole("button", { name: /^Selection is / });
-	await expect(goes).toHaveCount(0);
+	const goes = page.getByRole("button", {
+		name: "Go to selection",
+		exact: true,
+	});
+	// All of it is in view, and can be seen closer.
+	expect(await where(page)).toBe("seen");
 	for (let i = 0; i < 9; i++) await page.keyboard.press("+");
 	const box = await model(page).boundingBox();
 	if (!box) throw new Error("there is no model");
@@ -251,7 +262,7 @@ test("a selection that cannot be seen is said to be so, and one press leads to i
 		await page.mouse.up();
 	}
 	await page.keyboard.up("Shift");
-	await expect(goes).toHaveText("Selection is out of sight · Go to it");
+	await expect.poll(() => where(page)).toBe("outside");
 	await goes.focus();
 	await page.keyboard.press("Enter");
 	await expect(goes).toHaveCount(0);
@@ -266,7 +277,10 @@ test("every view goes to what is selected, whichever of them is asked", async ({
 	await opens(page);
 	await drawing(page).getByText("Hairpin loop 2", { exact: true }).click();
 	const before = await still(page);
-	const goes = page.getByRole("button", { name: /^Selection is / });
+	const goes = page.getByRole("button", {
+		name: "Go to selection",
+		exact: true,
+	});
 	/** Turned away from the loop, close up. */
 	const leaves = async () => {
 		await model(page).focus();
@@ -284,7 +298,7 @@ test("every view goes to what is selected, whichever of them is asked", async ({
 	// The menu, which names this key, does the same.
 	const again = await leaves();
 	await button(page, "More for the selection").click();
-	await page.getByRole("menuitem", { name: /^Go to what is selected/ }).click();
+	await page.getByRole("menuitem", { name: /^Go to selection/ }).click();
 	expect(differs(again, await still(page))).toBeGreaterThan(0.3);
 	await expect(goes).toHaveCount(0);
 	// With nothing selected they go to the base that the person is on.
@@ -337,14 +351,14 @@ test("what a file has besides the record is seen, named, and selected beside it"
 	);
 	await page.mouse.click(at.x, at.y);
 	await expect(readout(page)).toHaveText(
-		"MG 202 in chain L · nothing of RNA-001 within 4 Å: the nearest is A24 in chain A, 18.6 Å away · double click brings it to the middle",
+		"MG 202 in chain L · nothing of RNA-001 within 4 Å: the nearest is A24 in chain A, 18.6 Å away",
 	);
 	await expect(selection(page)).toHaveText("MG 202 in chain L");
 	// The RNA is there twice: both have the labels and the cursor, and what one of them lacks is said.
 	await drawing(page).getByText("Hairpin loop 1", { exact: true }).click();
 	await expect(label(page, "A16")).toHaveCount(2);
 	await expect(page.locator("[data-slot=note]")).toHaveText(
-		"Not in chain A: 17–19 (117–119 in the file)",
+		"Not in chain A: 17–19 (would be 117–119)",
 	);
 	await model(page).focus();
 	await page.keyboard.press("ArrowRight");
@@ -398,10 +412,10 @@ test("the table has a row for every residue, and the same selection and keys", a
 	await page.getByRole("menuitemradio", { name: "No colour" }).click();
 	await expect(heads).toHaveText(titles);
 	await expect(row(3).first().getByRole("gridcell")).toHaveCount(6);
-	await button(page, "Colour by none").click();
+	await button(page, "Colour by No colour").click();
 	await page.getByRole("menuitemradio", { name: "SHAPE", exact: true }).click();
 	await row(3).first().click();
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (3)");
+	await expect(selection(page)).toHaveText("G3 of RNA-001");
 	await expect(row(3).first()).toHaveAttribute("aria-selected", "true");
 	await row(5)
 		.first()
@@ -587,7 +601,7 @@ test("a residue is found by its chain and number, and said to be the one that it
 	await page.mouse.move(at.x, at.y);
 	await expect(readout(page)).toHaveText(/^A20 · .* · 120 in chain B$/);
 	await expect(model(page)).toHaveAccessibleDescription(
-		/^Chains A and B are RNA-001\. Chain P: protein, 10 residues\. Also in the file: BNZ and MG\. Not in chain A: 17–19 \(117–119 in the file\)\. All 21 pairs in chains A and B: base centres 4.3 Å apart · hydrogen bonds not checked\. /,
+		/^Chains A and B are RNA-001\. Chain P: protein, 10 residues\. Also in the file: BNZ and MG\. Not in chain A: 17–19 \(would be 117–119\)\. All 21 pairs in chains A and B: base centres 4.3 Å apart · hydrogen bonds not checked\. /,
 	);
 	await expect(label(page, "Chain A 5′")).toHaveCount(1);
 	await expect(label(page, "Chain P")).toHaveCount(1);
@@ -616,16 +630,14 @@ test("close up the copy that was asked for is shown and named, and one press lea
 	};
 	const next = inModel(page).getByRole("button", { name: /Go to chain/ });
 	const chainOf = (chain: string) =>
-		expect(readout(page)).toHaveText(
-			`RNA-001:5–8 · 4 nt · 105–108 in chain ${chain}`,
-		);
+		expect(readout(page)).toHaveText(`105–108 in chain ${chain}`);
 	for (let i = 0; i < 12; i++) await page.keyboard.press("+");
 	await goes("A:105-108");
 	await chainOf("A");
 	await goes("B:105-108");
 	await chainOf("B");
 	await still(page);
-	await expect(next).toHaveText("Chain B · Go to chain A");
+	await expect(next).toHaveText("Go to chain A");
 	const before = await still(page);
 	await next.click();
 	await expect(said(page)).toHaveText("Turned to the selection in chain A");
@@ -635,7 +647,7 @@ test("close up the copy that was asked for is shown and named, and one press lea
 	// With the key as with the button.
 	await goes("B:105-108");
 	await still(page);
-	await expect(next).toHaveText("Chain B · Go to chain A");
+	await expect(next).toHaveText("Go to chain A");
 	await page.keyboard.press("t");
 	await chainOf("A");
 	// With both in the pane there is nothing to choose.
@@ -723,15 +735,25 @@ test("what is hidden does not leave an empty pane, and comes back with a word", 
 	await expect(said(page)).toContainText("112 in chain A");
 });
 
-test("the button of the only view that is open says why it does nothing", async ({
+test("the only view that is open stays open, whatever is pressed", async ({
 	page,
 }) => {
 	await opens(page);
 	await button(page, "2D").click();
 	await expect(drawing(page)).toHaveCount(0);
 	await button(page, "3D").click();
-	await expect(readout(page)).toHaveText("One view stays open");
+	await page.waitForTimeout(200);
 	await expect(model(page)).toBeVisible();
+	await expect(drawing(page)).toHaveCount(0);
+	await expect(button(page, "3D")).toHaveAttribute("aria-pressed", "true");
+	// The other one comes back beside it, and then this one can go.
+	await button(page, "2D").click();
+	await expect(drawing(page)).toBeVisible();
+	await button(page, "3D").click();
+	await expect(model(page)).toHaveCount(0);
+	await button(page, "2D").click();
+	await page.waitForTimeout(200);
+	await expect(drawing(page)).toBeVisible();
 });
 
 test("each part of the file can be hidden and shown again, but for the last copy", async ({
@@ -826,30 +848,34 @@ test("a pair that the model does not make is said where it is selected", async (
 	const notes = page.locator("[data-slot=note]");
 	// Whoever only looks has to know it too.
 	await expect(notes).toHaveText(
-		"Far apart in the model: 4 of 10 pairs (Pseudoknot 1)",
+		"Far apart in the model: 4 of 10 pairs (Pseudoknot 1), 41–69 Å between the nearest atoms",
 	);
 	await model(page).focus();
 	await page.keyboard.press("g");
 	await page.keyboard.type("Pseudoknot 1");
 	await page.keyboard.press("Enter");
-	await expect(notes).toHaveText("Far apart in the model: all 4 pairs");
-	await expect(said(page)).toContainText("Far apart in the model: all 4 pairs");
-	await expect(readout(page)).toContainText(" · 81 Å from C18 in the model");
+	await expect(notes).toHaveText(
+		"Far apart in the model: all 4 pairs, 41–69 Å between the nearest atoms",
+	);
+	await expect(said(page)).toContainText(
+		"Far apart in the model: all 4 pairs, 41–69 Å between the nearest atoms",
+	);
+	await expect(readout(page)).toContainText(" · 68.7 Å from C18 in the model");
 	// Pressed it leads there, and then it is told only.
 	await page.keyboard.press("Escape");
 	await notes.click();
 	await expect(selection(page)).toHaveText(
 		"Pseudoknot 1 of PK-1: 2–5 and 15–18, 4 pairs",
 	);
-	await expect(readout(page)).toHaveText(
-		"Pseudoknot 1 · 2–5 and 15–18 · 4 pairs",
-	);
+	await expect(readout(page)).toHaveText("");
 	await expect(model(page)).toBeFocused();
-	await expect(notes).toHaveText("Far apart in the model: all 4 pairs");
+	await expect(notes).toHaveText(
+		"Far apart in the model: all 4 pairs, 41–69 Å between the nearest atoms",
+	);
 	expect(await notes.evaluate(({ tagName }) => tagName)).toBe("P");
 	await notes.hover();
 	await expect(page.getByRole("tooltip")).toContainText(
-		"Up to 12 Å they are taken for a pair here; hydrogen bonds are not checked.",
+		"Here the centres of their bases are more than 12 Å apart.",
 	);
 	// That all is well is told too, and is no button.
 	await page.keyboard.press("g");
@@ -904,7 +930,7 @@ test("a name in the model is pressed for what it names", async ({ page }) => {
 	await expect(page.locator("[data-slot=copies]")).toHaveText("in chain B");
 	// They are in the other copy, and named there.
 	await presses("A19");
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (19)");
+	await expect(selection(page)).toHaveText("A19 of RNA-001");
 	await expect(readout(page)).toHaveText(/^A19 · .* · 119 in chain B$/);
 	await presses("17–19 missing", ["ControlOrMeta"]);
 	await expect(selection(page)).toHaveText("3 nt of RNA-001 (17–19)");
@@ -914,7 +940,7 @@ test("a name in the model is pressed for what it names", async ({ page }) => {
 	);
 	await presses("Chain P");
 	await expect(readout(page)).toHaveText(
-		"Chain P · nothing of RNA-001 within 4 Å: the nearest is G2 in chain A, 27.2 Å away · double click brings it to the middle",
+		"Chain P · nothing of RNA-001 within 4 Å: the nearest is G2 in chain A, 27.2 Å away",
 	);
 	await expect(selection(page)).toHaveText("Chain P");
 	// What is missing is told also without names, and a drag that begins on a word turns the model.
@@ -1035,13 +1061,13 @@ test("whoever is on one copy is told so, and stays on it", async ({ page }) => {
 	await expect(rings).toHaveCount(1);
 	// What this chain lacks is no part of what it has.
 	await goes("A:115-122");
-	await expect(readout(page)).toHaveText(
-		"RNA-001:15–22 · 8 nt · 115–116 and 120–122 in chain A",
-	);
+	await expect(readout(page)).toHaveText("115–116 and 120–122 in chain A");
 	await expect(page.locator("[data-slot=copies]")).toHaveText(
 		"5 of 8 in chain A, also all in chain B",
 	);
-	await expect(said(page)).toContainText("Not in chain A: 17–19 (117–119 in");
+	await expect(said(page)).toContainText(
+		"Not in chain A: 17–19 (would be 117–119",
+	);
 	await expect(said(page)).toContainText(
 		/\. 5 of 8 in chain A, also all in chain B/,
 	);
@@ -1068,7 +1094,7 @@ test("whoever is on one copy is told so, and stays on it", async ({ page }) => {
 	await expect(readout(page)).toHaveText(new RegExp(` · 110 in chain ${one}$`));
 	await expect(
 		inModel(page).getByRole("button", { name: /Go to chain/ }),
-	).toHaveText(new RegExp(`^Chain ${one} · `));
+	).toHaveText(`Go to chain ${one === "A" ? "B" : "A"}`);
 	// Of a single base it is said at once where it is seen, and not first that it is in both.
 	await drawing(page).focus();
 	await page.keyboard.press("ArrowRight");
@@ -1165,7 +1191,7 @@ test("what was cleared last is what can be had back, but for a stray base", asyn
 	await goes("1-31");
 	await page.keyboard.press("Home");
 	await page.keyboard.press("Enter");
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (1)");
+	await expect(selection(page)).toHaveText("A1 of RNA-001");
 	await page.keyboard.press("Escape");
 	await expect(back).toHaveText("Select 1–31 again");
 	await page.keyboard.press(`${MOD}+a`);
@@ -1187,7 +1213,7 @@ test("a step on tells what is selected and where the keyboard is, not that this 
 	await expect(selection(page)).toHaveText("3 nt of RNA-001: 5, 10 and 51");
 	await page.keyboard.press(`${MOD}+z`);
 	await page.keyboard.press(`${MOD}+z`);
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (51)");
+	await expect(selection(page)).toHaveText("A51 of RNA-001");
 	await page.waitForTimeout(400);
 	await page.keyboard.press(`${MOD}+Shift+z`);
 	await expect(said(page)).toHaveText(
@@ -1271,13 +1297,14 @@ test("no name of a base lies under the ring of the keyboard", async ({
 	expect(under).toEqual([]);
 });
 
-test("after a click on a stem the line tells of the stem, and not of a base in it", async ({
+test("after a click on a stem the line tells of no base in it", async ({
 	page,
 }) => {
 	await opens(page);
 	await drawing(page).getByText("Stem 2", { exact: true }).click();
 	await page.mouse.move(5, 5);
-	await expect(readout(page)).toHaveText("Stem 2 · 10–15 and 26–31 · 6 pairs");
+	await expect(selection(page)).toContainText("Stem 2 of RNA-001");
+	await expect(readout(page)).toHaveText("");
 	// With the keyboard the cursor is seen, and told.
 	await page.keyboard.press("ArrowRight");
 	await expect(readout(page)).toHaveText(/^[ACGU]\d+ · /);
@@ -1285,7 +1312,7 @@ test("after a click on a stem the line tells of the stem, and not of a base in i
 	await page.mouse.click(400, 600);
 	await page.mouse.move(5, 5);
 	await expect(selection(page)).toHaveText("72 nt of RNA-001 (1–72)");
-	await expect(readout(page)).toHaveText("21 base pairs in 3 stems");
+	await expect(readout(page)).toHaveText("");
 });
 
 test("in the table a run stays in its chain, and a key on a row that is no base is for no other", async ({
@@ -1419,7 +1446,7 @@ test("a step back says what is selected now, and does not offer it again", async
 	await page.keyboard.press("Enter");
 	// On a slow machine the last step and this one are told together, and then the base is told as one that was gone to.
 	await expect(said(page)).toHaveText(
-		/^(1 nt of RNA-001 \(10\)|G10 · .* · selected)\. Select again brings back 1–10$/,
+		/^(G10 of RNA-001|G10 · .* · selected)\. Select again brings back 1–10$/,
 	);
 	await page.keyboard.press("Space");
 	await page.keyboard.press(`${MOD}+z`);
@@ -1430,7 +1457,7 @@ test("a step back says what is selected now, and does not offer it again", async
 	await expect(selection(page)).not.toContainText("nt of");
 	await page.keyboard.press(`${MOD}+Shift+z`);
 	await page.keyboard.press(`${MOD}+Shift+z`);
-	await expect(said(page)).toContainText("1 nt of RNA-001 (10)");
+	await expect(said(page)).toContainText("G10 of RNA-001");
 	await expect(said(page)).not.toContainText("Select again");
 });
 
@@ -1481,14 +1508,14 @@ test("in a large model what is gone to is brought closer", async ({ page }) => {
 	await page.keyboard.press("0");
 	await expect.poll(wide).toBeCloseTo(least, 1);
 	await page.keyboard.press("t");
-	await expect(said(page)).toHaveText("Turned to the selection");
+	await expect(said(page)).toHaveText("Closer to the selection");
 	await expect.poll(wide).toBeGreaterThan(least + 4);
 	// Without a selection it goes to the base that the person is on.
 	await page.keyboard.press("Escape");
 	await page.keyboard.press("0");
 	await expect.poll(wide).toBeCloseTo(least, 1);
 	await page.keyboard.press("t");
-	await expect(said(page)).toHaveText("Turned to A606");
+	await expect(said(page)).toHaveText("Closer to A606");
 	await expect.poll(wide).toBeGreaterThan(least + 4);
 });
 
@@ -1651,19 +1678,25 @@ test("a second press of Fit counts while the first is still under way, and a mov
 test("tilted out of the pane, what is selected is brought back with all of the model", async ({
 	page,
 }) => {
-	await page.setViewportSize({ width: 1400, height: 420 });
+	await page.setViewportSize({ width: 1400, height: 384 });
 	await opensRod(page, "1-2");
 	for (const key of ["Alt+ArrowLeft", "Alt+ArrowUp"])
 		for (let i = 0; i < 6; i++) await page.keyboard.press(key);
-	const goes = page.getByRole("button", { name: /^Selection is / });
-	await expect(goes).toHaveText("Selection is out of sight · Go to it");
+	const goes = page.getByRole("button", {
+		name: "Go to selection",
+		exact: true,
+	});
+	await expect.poll(() => where(page)).toBe("outside");
 	await goes.click();
+	await expect.poll(() => where(page)).toBe("seen");
+	await still(page);
+	// As long as there is more to be seen of it the button stays, and the next press leads all the way.
+	if (await goes.count()) await goes.click();
 	await expect(goes).toHaveCount(0);
 	await still(page);
 	expect(await where(page)).toBe("seen");
-	await expect(inModel(page).getByText("A2")).toHaveCount(0);
-	await page.keyboard.press("+");
-	await expect(said(page)).toHaveText("125 % of its size in full view");
+	for (const text of ["G1", "G2"])
+		await expect(label(page, text).first()).toBeAttached();
 });
 
 test("what stands behind the rest is said to be there, and has no name on what hides it", async ({
@@ -1673,9 +1706,12 @@ test("what stands behind the rest is said to be there, and has no name on what h
 	const first = `${RECORDS.rod.sequence[64]}65`;
 	await expect(label(page, first)).toHaveCount(1);
 	for (let i = 0; i < 6; i++) await page.keyboard.press("Alt+ArrowLeft");
-	const goes = page.getByRole("button", { name: /^Selection is / });
-	await expect(goes).toHaveText("Selection is behind · Turn to it");
-	expect(await where(page)).toBe("behind");
+	const goes = page.getByRole("button", {
+		name: "Go to selection",
+		exact: true,
+	});
+	await expect.poll(() => where(page)).toBe("behind");
+	await expect(goes).toBeVisible();
 	await still(page);
 	await expect(label(page, first)).toHaveCount(0);
 	await page.keyboard.press("t");
@@ -1683,14 +1719,14 @@ test("what stands behind the rest is said to be there, and has no name on what h
 	await expect(label(page, first)).toHaveCount(1);
 	// One of seven bases that is seen is too little.
 	await opensRod(page, "47-50, 53-55");
-	await expect(goes).toHaveCount(0);
+	expect(await where(page)).toBe("seen");
 	for (let i = 0; i < 6; i++) await page.keyboard.press("Alt+ArrowLeft");
-	await expect(goes).toHaveText("Selection is behind · Turn to it");
-	// It only turns, and all of it stays in view.
+	await expect.poll(() => where(page)).toBe("behind");
+	// The button does what the key does.
 	await goes.click();
 	await expect(goes).toHaveCount(0);
-	await page.keyboard.press("+");
-	await expect(said(page)).toHaveText("125 % of its size in full view");
+	await still(page);
+	expect(await where(page)).toBe("seen");
 });
 
 test("with less motion the model is there at once", async ({ browser }) => {
@@ -1802,7 +1838,7 @@ test("a hand that trembles still clicks, two fingers bring it closer, and ⌘ wi
 	await page.mouse.down();
 	await page.mouse.move(at.x + 2, at.y + 1);
 	await page.mouse.up();
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (20)");
+	await expect(selection(page)).toHaveText("A20 of RNA-001");
 	await drawing(page).getByText("Stem 3", { exact: true }).click();
 	await expect(selection(page)).toContainText("Stem 3 of RNA-001");
 	await page.keyboard.down(MOD);
@@ -2300,7 +2336,7 @@ test("all of the model in view, one press comes closer to what is selected, and 
 }) => {
 	await opens(page, "complex");
 	const pane = inModel(page);
-	const closer = pane.getByRole("button", { name: "Zoom to selection" });
+	const closer = pane.getByRole("button", { name: "Go to selection" });
 	await expect(closer).toHaveCount(0);
 	await model(page).focus();
 	await page.keyboard.press("g");
@@ -2312,13 +2348,21 @@ test("all of the model in view, one press comes closer to what is selected, and 
 	expect(differs(before, await still(page))).toBeGreaterThan(0.3);
 	await expect(closer).toHaveCount(0);
 	await expect(pane.getByRole("button", { name: /Go to chain/ })).toHaveText(
-		"Chain A · Go to chain B",
+		"Go to chain B",
 	);
 	await expect(model(page)).toBeFocused();
 	// Without a selection there is no such button, and the corner says it.
 	await page.keyboard.press("Escape");
 	for (let i = 0; i < 4; i++) await page.keyboard.press("+");
-	await expect(pane.locator("[data-slot=here]")).toHaveText("Chain A");
+	await still(page);
+	// Its name in the model says it, or else the corner.
+	await expect
+		.poll(
+			async () =>
+				(await label(page, /^Chain A/).count()) +
+				(await pane.locator("[data-slot=here]").count()),
+		)
+		.toBe(1);
 	await page.keyboard.press("0");
 	await expect(pane.locator("[data-slot=here]")).toHaveCount(0);
 	// T goes to the base that the person is on.
@@ -2338,7 +2382,7 @@ test("a word in the model tells what it is for while the pointer is on it", asyn
 	};
 	await points("17–19 missing");
 	await expect(readout(page)).toHaveText(
-		"Not in chain A: 17–19 (117–119 in the file)",
+		"Not in chain A: 17–19 (would be 117–119)",
 	);
 	await points("Chain A 5′");
 	await expect(readout(page)).toHaveText("Chain A · 69 of 72 nt of RNA-001");
@@ -2346,7 +2390,7 @@ test("a word in the model tells what it is for while the pointer is on it", asyn
 	await expect(readout(page)).toHaveText("Chain P is protein, 10 residues");
 	// And then what is under the pointer again.
 	await page.mouse.move(5, 5);
-	await expect(readout(page)).toHaveText("21 base pairs in 3 stems");
+	await expect(readout(page)).toHaveText("");
 });
 
 test("the table is as wide as its pane, whatever room that has", async ({
@@ -2389,9 +2433,7 @@ test("the table says what its distances are, and opens round the base that the p
 	expect(inside.y - all.y).toBeGreaterThan(3 * inside.height);
 	expect(all.y + all.height - inside.y).toBeGreaterThan(4 * inside.height);
 	const note = page.locator("[data-slot=table-note]");
-	await expect(note).toHaveText(
-		/^Partner: position in RNA-001, and Å between the base centres/,
-	);
+	await expect(note).toHaveText(/^Partner: Å between base centres/);
 	await page.setViewportSize({ width: 700, height: 560 });
 	await expect(
 		note.getByText("The line below tells the partner"),
@@ -2408,7 +2450,7 @@ test("no word is written over those in the corner, however the model is turned",
 	await page.keyboard.type("chain A");
 	await page.keyboard.press("Enter");
 	await expect(page.locator("[data-slot=corner]")).toContainText(
-		"Not in chain A: 17–19 (117–119 in the file)",
+		"Not in chain A: 17–19 (would be 117–119)",
 	);
 	const over: string[] = [];
 	for (let i = 0; i < 10; i++) {
@@ -2489,7 +2531,7 @@ test("what is added in the other copy leaves the first where it was: it is a sel
 		if (key) await page.keyboard.up(key);
 	};
 	await clicks(inB(21));
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (21)");
+	await expect(selection(page)).toHaveText("A21 of RNA-001");
 	await expect(copies(page)).toHaveText("in chain B, also in chain A");
 	await clicks(inB(45), MOD);
 	await expect(copies(page)).toHaveText("in chain B, also in chain A");
@@ -2568,9 +2610,9 @@ test("close up every selected base has its name, and what is selected at the edg
 	await page.keyboard.press("t");
 	for (const text of ["U42", "A44", "C45", "G46", "A47"])
 		await expect(label(page, text)).toHaveCount(1);
-	const pill = inModel(page).getByRole("button", { name: /^Chain B/ });
-	await expect(pill).toHaveText("Chain B · Go to chain A");
-	const edge = button(page, "Selection is at the edge · Go to it");
+	const pill = inModel(page).getByRole("button", { name: /^Go to chain / });
+	await expect(pill).toHaveText("Go to chain A");
+	const edge = button(page, "Go to selection");
 	await expect(edge).toHaveCount(0);
 	// The next copy is a press away from a selection that is in the middle, and one that is at the edge comes there first.
 	const box = await model(page).boundingBox();
@@ -2593,7 +2635,7 @@ test("close up every selected base has its name, and what is selected at the edg
 	await expect(pill).toBeVisible();
 	await edge.click();
 	await expect(edge).toHaveCount(0);
-	await expect(pill).toHaveText("Chain B · Go to chain A");
+	await expect(pill).toHaveText("Go to chain A");
 	await expect(said(page)).toHaveText("Turned to the selection in chain B");
 	// So does T, and only the next one leads on to the other copy.
 	await moves(0.42);
@@ -2676,7 +2718,9 @@ test("the name of the base that the keyboard is on is pressed like any other", a
 		// A second press is for the name too, wherever it stands by then, and not for what lies under it.
 		if (i % 2) await page.mouse.dblclick(x, y);
 		else await page.mouse.click(x, y);
-		await expect(selection(page)).toHaveText(`1 nt of RNA-001 (${position})`);
+		await expect(selection(page)).toHaveText(
+			`${RECORDS["RNA-001"].sequence[position - 1]}${position} of RNA-001`,
+		);
 	}
 });
 
@@ -2795,7 +2839,7 @@ test("on a finer screen the model is drawn again with more points", async ({
 
 /** What stands beside the selection, and what the button in the model says of the copy that is seen. */
 const pill = (page: Page) =>
-	inModel(page).getByRole("button", { name: /^Chain [AB] · Go to / });
+	inModel(page).getByRole("button", { name: /^Go to chain / });
 
 test("to look closer at one copy, or to walk to the other one, does not change what is selected", async ({
 	page,
@@ -2803,14 +2847,13 @@ test("to look closer at one copy, or to walk to the other one, does not change w
 	await opens(page, "complex");
 	await drawing(page).getByText("Stem 3", { exact: true }).click();
 	await expect(copies(page)).toHaveText("in chains A and B");
-	await button(page, "Zoom to selection").click();
-	const first = (await pill(page).textContent()) ?? "";
-	const [, here, next] =
-		/^(Chain [AB]) · Go to (chain [AB])$/.exec(first) ?? [];
+	await button(page, "Go to selection").click();
+	const [, next] =
+		/^Go to chain ([AB])$/.exec((await pill(page).textContent()) ?? "") ?? [];
 	await expect(copies(page)).toHaveText("in chains A and B");
 	await page.keyboard.press("t");
 	await expect(pill(page)).toHaveText(
-		`C${next.slice(1)} · Go to c${here.slice(1)}`,
+		`Go to chain ${next === "A" ? "B" : "A"}`,
 	);
 	await expect(copies(page)).toHaveText("in chains A and B");
 	// Neither is it changed by what follows: back to all of it, and a step back and on.
@@ -2821,7 +2864,7 @@ test("to look closer at one copy, or to walk to the other one, does not change w
 	// The button names the copy that one is on also while the other one is in the pane as well.
 	await goesTo(page, "A:110-112");
 	await page.keyboard.press("t");
-	await expect(pill(page)).toHaveText("Chain A · Go to chain B");
+	await expect(pill(page)).toHaveText("Go to chain B");
 	// To be led to the other one and back is no step: one step back is to what was selected before.
 	await pill(page).click();
 	await expect(copies(page)).toHaveText("in chain B, also in chain A");
@@ -2831,13 +2874,13 @@ test("to look closer at one copy, or to walk to the other one, does not change w
 	await page.keyboard.press(`${MOD}+Shift+z`);
 	await expect(selection(page)).toHaveText("3 nt of RNA-001 (10–12)");
 	await goesTo(page, "A:110-112");
-	await expect(pill(page)).toHaveText("Chain A · Go to chain B");
+	await expect(pill(page)).toHaveText("Go to chain B");
 	for (let i = 0; i < 5; i++) await page.keyboard.press("-");
 	await expect(label(page, "G10")).toHaveCount(2);
 	// What is in the pane is known a moment after the model stands still.
 	await still(page);
 	await page.waitForTimeout(400);
-	await expect(pill(page)).toHaveText("Chain A · Go to chain B");
+	await expect(pill(page)).toHaveText("Go to chain B");
 	await page.keyboard.press("0");
 	await expect(pill(page)).toHaveCount(0);
 	// One that is meant in one copy stays there while the cursor walks on in the drawing, and in the rows of the other copy.
@@ -2969,7 +3012,7 @@ test("close up the model turns about what the pointer came closer to, and what i
 	await page.keyboard.press("t");
 	await still(page);
 	await turns(60);
-	await expect(pill(page)).toHaveText("Chain B · Go to chain A");
+	await expect(pill(page)).toHaveText("Go to chain A");
 });
 
 test("a double click is one step, however long the system lets its two clicks be apart", async ({
@@ -2984,7 +3027,7 @@ test("a double click is one step, however long the system lets its two clicks be
 	const twice = async () => {
 		await page.mouse.move(at.x, at.y);
 		await presses(1);
-		await expect(selection(page)).toHaveText("1 nt of RNA-001 (45)");
+		await expect(selection(page)).toHaveText("C45 of RNA-001");
 		await page.waitForTimeout(800);
 		await presses(2);
 		await expect(selection(page)).toContainText("Hairpin loop 2");
@@ -2995,10 +3038,10 @@ test("a double click is one step, however long the system lets its two clicks be
 	// Two clicks that are none are two steps, also one soon after the other.
 	await page.mouse.move(at.x, at.y);
 	await presses(1);
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (45)");
+	await expect(selection(page)).toHaveText("C45 of RNA-001");
 	await drawing(page).getByText("Stem 3", { exact: true }).click();
 	await page.keyboard.press(`${MOD}+z`);
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (45)");
+	await expect(selection(page)).toHaveText("C45 of RNA-001");
 	await page.keyboard.press(`${MOD}+z`);
 	await expect(selection(page)).not.toContainText("nt of");
 	// It leads back to what was there before it, and not to what was before that.
@@ -3096,11 +3139,16 @@ test("what is hidden is no copy that a selection is meant in, and what else is h
 	await shows(page, "Table", "Ribbon");
 	await hides(/^Chain A/);
 	await expect(copies(page)).toHaveText("in chain A (hidden), also in chain B");
-	await expect(readout(page)).toContainText("in chain B");
+	const isInB = async () => {
+		await model(page).focus();
+		await page.keyboard.press("ArrowLeft");
+		await expect(readout(page)).toContainText("in chain B");
+	};
+	await isInB();
 	// Shown again it is the one that was meant.
 	await hides(/^Chain A/);
 	await expect(copies(page)).toHaveText("in chain A, also in chain B");
-	await expect(readout(page)).toContainText("in chain B");
+	await isInB();
 });
 
 test("a turn is about what one has gone to: with the keys, by moving the model, or with a double click", async ({

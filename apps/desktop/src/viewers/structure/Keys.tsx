@@ -20,7 +20,7 @@ const KEYS: readonly (readonly [string, string])[] = [
 	["Shift with one of these", "Select from here to there"],
 	[`N, ${k("Shift+N")}`, "The next stem or loop, the one before"],
 	["G", "Go to a position, a range, a name, or several with commas"],
-	["T", "Go to what is selected, or to the base that you are on"],
+	["T", "Go to selection, or to the base that you are on"],
 	["Enter", "Select this base alone"],
 	["Space", "Add this base, or take it out"],
 	["Space, then Shift", "Select from here to there, beside what is selected"],
@@ -58,7 +58,7 @@ const MODEL: readonly (readonly [string, string])[] = [
 		"The distance between the two, also from copy to copy",
 	],
 	[`${k("Mod+C")} on a ligand`, "Copy its distances as a table"],
-	["T", "Closer to what is selected; again: the next copy of it"],
+	["T", "Go to selection; again: the next copy of it"],
 	["G, then B:110", "Residue 110 of chain B, in the numbering of the file"],
 	["G, then MG 202, or chain P", "A ligand, an ion or protein"],
 	["G, then BNZ, 24, or A:133, B:165", "How far apart these two are"],
@@ -80,6 +80,11 @@ const SIGNS: readonly (readonly [string, string])[] = [
 	["Ring on a pair", "Another pair that is not a standard one"],
 	["Curved lines, dashed in an arc diagram", "The pairs of a pseudoknot"],
 	["Atoms in the model", "N blue, O red, P orange, S yellow, metals violet"],
+];
+/** What a drawing shows of the 3D model beside it. */
+const FROM_MODEL: readonly (readonly [string, string])[] = [
+	["Triangle on a base", "Another base in the model, or not matched there"],
+	["Faint base", "It is missing in the model"],
 ];
 
 /** What goes by pairs, stems and loops, or moves the drawing of them. */
@@ -167,7 +172,11 @@ export function Keys({
 							)}
 						/>
 						{withPairs && (
-							<List title="In the drawing" rows={SIGNS} isKeys={false} />
+							<List
+								title="In the drawing"
+								rows={withModel ? [...SIGNS, ...FROM_MODEL] : SIGNS}
+								isKeys={false}
+							/>
 						)}
 					</div>
 					<div className="grid content-start gap-4">

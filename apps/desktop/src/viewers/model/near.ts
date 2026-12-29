@@ -11,6 +11,9 @@ export type Near = {
 	far: number;
 };
 export type End = { residue: number; atom: string; at: Vec };
+/** Two measures between the same atoms are the same one. */
+export const keyOf = ({ from, to }: Near) =>
+	[from, to].map(({ residue, atom }) => `${residue} ${atom}`).join(" ");
 
 /** What comes this near to something touches it, in ångströms. */
 export const TOUCHING = 4;

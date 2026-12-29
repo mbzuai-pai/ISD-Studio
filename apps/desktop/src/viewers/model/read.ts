@@ -137,8 +137,8 @@ export type Told = {
 	text: string;
 	/** What is drawn may not be what they think it is, and they have to check it. */
 	isDoubt?: boolean;
-	/** It is another version than the one that was asked for: nobody should have to open the notes to learn that. */
-	isOther?: boolean;
+	/** What stands beside the name of the file, so that nobody has to open the notes to learn that it is not all of it, or another one: "1 of 20", "other version". */
+	part?: string;
 	/** It tells only that all is as it should be, or how it came about. */
 	isWell?: boolean;
 	/** The bases that it tells of, and their chain where it is not each. */
@@ -208,6 +208,13 @@ function dnaText({ chains }: ModelStructure, chain: string) {
 	];
 }
 
+/** "model 1 of 20", of "The file has 20 models, and only the first is shown." */
+function partText(text: string) {
+	const [, count, what] =
+		/ has ([\d,]+) (model|entrie)s, and only the first/.exec(text) ?? [];
+	return count && `${what === "model" ? what : "entry"} 1 of ${count}`;
+}
+
 /** Of an answer about the file with this name, against a record: first what to check, then what else there is. */
 export function toldOf(
 	answer: SecondaryAnswer | ModelStructure,
@@ -222,11 +229,11 @@ export function toldOf(
 	let how: string | undefined;
 	if (answer.state === "gone")
 		versions.push(
-			`This is ${file} as it is now. The version that was asked for is gone.`,
+			`This is ${file} as it is now: the version that this record had is no longer there.`,
 		);
 	if (answer.record_state === "gone")
 		versions.push(
-			`It is compared with ${record.name} as it is now. The version that was asked for is gone.`,
+			`It is compared with ${record.name} as it is now: the version that the file was linked to is no longer there.`,
 		);
 	if (answer.kind === "model") {
 		for (const { chain, note, differing } of answer.map?.chains ?? []) {
@@ -281,13 +288,16 @@ export function toldOf(
 	else if (answer.matches === false) others.pop();
 	const isDrawn = answer.kind === "model" || answer.matches !== false;
 	return [
-		...versions.map((text): Told => ({ text, isDoubt: true, isOther: true })),
+		...versions.map(
+			(text): Told => ({ text, isDoubt: true, part: "other version" }),
+		),
 		...doubts.map((one): Told => ({ ...one, isDoubt: true })),
 		...others.map(
 			(text): Told => ({
 				text: isDrawn
 					? text
 					: text.replace("only the first is shown", "only the first was read"),
+				part: partText(text),
 			}),
 		),
 		...(how ? [{ text: how, isWell: true }] : []),

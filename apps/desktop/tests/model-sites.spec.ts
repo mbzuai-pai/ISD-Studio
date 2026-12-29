@@ -38,10 +38,9 @@ const label = (page: Page, text: string) =>
 	inModel(page).locator("[data-label]", { hasText: text });
 
 const BNZ =
-	"BNZ 201 in chain L · within 4 Å in chain A: A21 3.3 Å (its C5 to BNZ C5) and C22 3.4 Å (its C4 to BNZ C2), 121 and 122 in the file";
+	"BNZ 201 in chain L · in chain A: A21 (121) 3.3 Å, its C5 to BNZ C5 · C22 (122) 3.4 Å, its C4 to BNZ C2";
 const MG =
-	"MG 202 in chain L · within 4 Å in chain A: A33 2.1 Å (its C1′) and A32 3.7 Å (its O3′), 133 and 132 in the file";
-const TWICE = " · double click brings it to the middle";
+	"MG 202 in chain L · in chain A: A33 (133) 2.1 Å, its C1′ · A32 (132) 3.7 Å, its O3′";
 
 /** Of a complex where a small molecule, an ion and a protein touch the first copy of the RNA. */
 async function opens(page: Page, kind = "bound") {
@@ -113,8 +112,8 @@ test("a small molecule is selected with a click, and says which bases it touches
 	await opens(page);
 	await expect(lines(page)).toHaveCount(0);
 	await presses(page, "BNZ");
-	await expect(readout(page)).toHaveText(BNZ + TWICE);
-	await expect(said(page)).toHaveText(BNZ + TWICE);
+	await expect(readout(page)).toHaveText(BNZ);
+	await expect(said(page)).toHaveText(BNZ);
 	await expect(selection(page)).toHaveText("BNZ 201 in chain L");
 	await expect(lines(page)).toHaveCount(2);
 	// What it touches has its name.
@@ -123,7 +122,7 @@ test("a small molecule is selected with a click, and says which bases it touches
 	// Another one is selected in its place.
 	await presses(page, "MG");
 	await expect(selection(page)).toHaveText("MG 202 in chain L");
-	await expect(readout(page)).toHaveText(MG + TWICE);
+	await expect(readout(page)).toHaveText(MG);
 	// A click on a base, too; and a step back leads to what was selected before.
 	await drawing(page).getByText("Stem 2", { exact: true }).click();
 	await expect(selection(page)).toContainText("Stem 2 of RNA-001");
@@ -149,11 +148,11 @@ test("with ⌘ it is selected beside the bases, and with a second press no more"
 }) => {
 	await opens(page);
 	await goesTo(page, "45");
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (45)");
+	await expect(selection(page)).toHaveText("C45 of RNA-001");
 	await page.keyboard.press("0");
 	await presses(page, "BNZ", ["ControlOrMeta"]);
 	await expect(selection(page)).toHaveText(
-		"BNZ 201 in chain L and 1 nt of RNA-001 (45)",
+		"BNZ 201 in chain L and C45 of RNA-001",
 	);
 	// To what it touches, and to the base that is selected.
 	await expect(lines(page)).toHaveCount(3);
@@ -161,7 +160,7 @@ test("with ⌘ it is selected beside the bases, and with a second press no more"
 		"C45 in chain A to BNZ 201: 76.0 Å between the nearest atoms, P and C5",
 	);
 	await presses(page, "BNZ", ["ControlOrMeta"]);
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (45)");
+	await expect(selection(page)).toHaveText("C45 of RNA-001");
 	await expect(said(page)).toHaveText(
 		"BNZ 201 in chain L is not selected any more",
 	);
@@ -176,7 +175,7 @@ test("with ⌘ it is selected beside the bases, and with a second press no more"
 		"BNZ 201 in chain L and 2 nt of RNA-001: 1 and 45",
 	);
 	await page.keyboard.press("Enter");
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (1)");
+	await expect(selection(page)).toHaveText("A1 of RNA-001");
 });
 
 test("the bases that it touches are one press away, in the copy where they are", async ({
@@ -185,7 +184,7 @@ test("the bases that it touches are one press away, in the copy where they are",
 	await opens(page);
 	await presses(page, "Chain P");
 	await expect(readout(page)).toHaveText(
-		`Chain P · LEU 4, ASP 7 and GLY 8 are within 4 Å of C40, C41 and U39 in chain A, the nearest LEU 4 O to C40 C5′, 2.9 Å${TWICE}`,
+		`Chain P · LEU 4, ASP 7 and GLY 8 are within 4 Å of C40, C41 and U39 in chain A, the nearest LEU 4 O to C40 C5′, 2.9 Å`,
 	);
 	await button(page, "Select 3 nt within 4 Å").click();
 	await expect(selection(page)).toHaveText(
@@ -195,9 +194,9 @@ test("the bases that it touches are one press away, in the copy where they are",
 	await expect(button(page, "Select 3 nt within 4 Å")).toHaveCount(0);
 	await expect(lines(page)).toHaveCount(3);
 	// To look at the other copy does not make them the bases of that one, which the protein does not touch.
-	await button(page, "Zoom to selection").click();
-	await button(page, "Chain A · Go to chain B").click();
-	await expect(button(page, "Chain B · Go to chain A")).toBeVisible();
+	await button(page, "Go to selection").click();
+	await button(page, "Go to chain B").click();
+	await expect(button(page, "Go to chain A")).toBeVisible();
 	await expect(copies(page)).toHaveText("measured in chain A");
 	// What touches nothing is measured to the nearest base, and there is nothing to select.
 	await opens(page, "complex");
@@ -322,7 +321,7 @@ test("from one ligand to another it is measured too", async ({ page }) => {
 	await presses(page, "MG", ["ControlOrMeta"]);
 	await expect(selection(page)).toHaveText("BNZ 201 and MG 202 in chain L");
 	await expect(readout(page)).toHaveText(
-		`BNZ 201 and MG 202 in chain L · 44.6 Å between the nearest atoms, C6 and MG${TWICE}`,
+		`BNZ 201 and MG 202 in chain L · 44.6 Å between the nearest atoms, C6 and MG`,
 	);
 	await expect(note(page)).toHaveText(
 		"BNZ 201 to MG 202: 44.6 Å between the nearest atoms, C6 and MG",
@@ -358,17 +357,17 @@ test("what is selected with a ligand is shown with it, in the copy where it is m
 		.click({ force: true });
 	await page.keyboard.up(MOD);
 	await expect(selection(page)).toHaveText(
-		"BNZ 201 in chain L and 1 nt of RNA-001 (32)",
+		"BNZ 201 in chain L and A32 of RNA-001",
 	);
-	await button(page, "Zoom to selection").click();
-	await expect(button(page, "Chain A · Go to chain B")).toBeVisible();
+	await button(page, "Go to selection").click();
+	await expect(button(page, "Go to chain B")).toBeVisible();
 	await page.waitForTimeout(300);
 	for (const text of ["BNZ", "A32"])
 		await expect(label(page, text)).toHaveCount(1);
 	await expect(lengths(page).filter({ hasText: /^A32 / })).toHaveCount(1);
 	// A base that was asked for by its name is selected alone, as after a click.
 	await goesTo(page, "50");
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (50)");
+	await expect(selection(page)).toHaveText("U50 of RNA-001");
 });
 
 test("the line tells of the ligand until the person goes on from a base", async ({
@@ -480,9 +479,9 @@ test("the atoms have the colours of their elements where the person asks for it"
 		await page.getByRole("menuitemradio", { name }).click();
 		await expect(page.getByRole("menu")).toHaveCount(0);
 	};
-	await expect(legend).toContainText("SHAPE");
-	await picks("Element");
-	await expect(colours).toHaveText(/Element/);
+	await expect(colours).toHaveText(/SHAPE$/);
+	await picks("Atoms");
+	await expect(colours).toHaveText(/Atoms/);
 	await expect(button(page, "Shown as: Sticks")).toBeVisible();
 	await expect(legend).toHaveText("CNOPmetal");
 	// No colour is none, also of the atoms.
@@ -507,7 +506,7 @@ test("the atoms have the colours of their elements where the person asks for it"
 	await expect.poll(colourful).toBeGreaterThan(4000);
 	const before = await colourful();
 	// It was a ribbon before, and is one again once another colour is chosen; but whoever has chosen sticks keeps them.
-	await picks("Element");
+	await picks("Atoms");
 	await picks("No colour");
 	await expect(button(page, "Shown as: Ribbon")).toBeVisible();
 	await shows(page, "Ribbon", "Sticks");
@@ -522,15 +521,14 @@ test("the atoms have the colours of their elements where the person asks for it"
 	await page.keyboard.press("Escape");
 	await page.keyboard.press("0");
 	expect(chosen).toBeLessThanOrEqual(without + 400);
-	await picks("Element");
+	await picks("Atoms");
 	await expect(legend).toHaveText("CNOPmetal");
 	await picks(/^SHAPE(?! minus)/);
 	await expect(button(page, "Shown as: Sticks")).toBeVisible();
-	await picks("Element");
-	// A ribbon has no atoms: where the colours are is said.
+	await picks("Atoms");
+	// A ribbon has no atoms.
 	await shows(page, "Sticks", "Ribbon");
 	await expect(legend).toHaveCount(0);
-	await expect(page.getByText("Sticks show the elements")).toBeVisible();
 	// With the pointer the person goes on in the model, whose keys are of use then; with the keys at the button.
 	await expect(model(page)).toBeFocused();
 	await colours.click();
@@ -542,18 +540,17 @@ test("the atoms have the colours of their elements where the person asks for it"
 	await page.keyboard.press("Enter");
 	await expect(colours).toBeFocused();
 	// Without the model there are no atoms to colour, and the menu says so.
-	await picks("Element");
+	await picks("Atoms");
 	await button(page, "3D").click();
-	await expect(colours).toHaveText(/none/);
+	await expect(colours).toHaveText(/No colour/);
 	await colours.click();
 	await expect(
-		page.getByRole("menuitemradio", { name: "Element" }),
+		page.getByRole("menuitemradio", { name: "Atoms" }),
 	).toContainText("Only the 3D model shows atoms");
 	// A record without tracks has them from the start, and nobody has asked for them.
 	await page.goto("/?structure=RNA-001&model=bound&tracks=none");
 	await expect(model(page)).toBeVisible();
 	await expect(button(page, "Shown as: Ribbon")).toBeVisible();
-	await expect(page.getByText("Sticks show the elements")).toHaveCount(0);
 	await shows(page, "Ribbon", "Sticks");
 	await expect(legend).toHaveText("CNOPmetal");
 });
@@ -631,7 +628,7 @@ test("in the table it is a row like any other, and what touches a base has a col
 	await page.keyboard.press("Home");
 	await page.keyboard.press("Space");
 	await expect(selection(page)).toHaveText(
-		"MG 202 in chain L and 1 nt of RNA-001 (1)",
+		"MG 202 in chain L and A1 of RNA-001",
 	);
 	await page.keyboard.press(`${MOD}+z`);
 	await page.keyboard.press("t");
@@ -724,7 +721,7 @@ test("a loop that is selected tells what touches it, and leads there, also where
 }) => {
 	await opens(page);
 	await goesTo(page, "Hairpin loop 1");
-	const beside = "BNZ 201 within 4 Å: 3.3 Å from A21 in chain A";
+	const beside = "BNZ 201: 3.3 Å from A21 in chain A";
 	await expect(button(page, beside)).toBeVisible();
 	await expect(said(page)).toContainText(beside);
 	await button(page, beside).click();
@@ -756,7 +753,7 @@ test("Go to takes a ligand and a base together, and a base beside a ligand is th
 	await opens(page);
 	await goesTo(page, "BNZ, 24");
 	await expect(selection(page)).toHaveText(
-		"BNZ 201 in chain L and 1 nt of RNA-001 (24)",
+		"BNZ 201 in chain L and A24 of RNA-001",
 	);
 	await expect(note(page)).toHaveText(
 		"A24 in chain A to BNZ 201: 15.5 Å between the nearest atoms, P and C1",
@@ -803,21 +800,16 @@ test("of two bases in two copies one is taken out, and a third is added", async 
 	};
 	const first = await placeOf(page, "A", 62);
 	await page.mouse.click(first.x, first.y);
-	await expect(page.locator("[data-slot=hint]")).toHaveText(
-		/ click another to measure$/,
-	);
 	await clicks("B", 62);
 	await expect(lines(page)).toHaveCount(1);
 	await expect(copies(page)).toHaveText("62 in chain A, 62 in chain B");
-	await expect(page.locator("[data-slot=hint]")).toHaveCount(1);
 	// The same base of the other copy stays.
 	await clicks("B", 62);
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (62)");
+	await expect(selection(page)).toHaveText("C62 of RNA-001");
 	await expect(copies(page)).toHaveText("in chain A, also in chain B");
 	await expect(lines(page)).toHaveCount(0);
 	await clicks("B", 45);
 	await expect(copies(page)).toHaveText("62 in chain A, 45 in chain B");
-	await expect(page.locator("[data-slot=hint]")).toHaveCount(0);
 	// What is selected in the other copy is not taken out here: it is one more, and three have no distance.
 	await clicks("B", 62);
 	await expect(selection(page)).toHaveText("2 nt of RNA-001: 45 and 62");
@@ -906,17 +898,13 @@ test("a ligand that takes the place of bases is told, also by a step back", asyn
 	await expect(said(page)).toContainText("5 nt of RNA-001");
 	await presses(page, "MG");
 	await page.waitForTimeout(600);
-	await expect(said(page)).toHaveText(MG + TWICE);
+	await expect(said(page)).toHaveText(MG);
 	await goesTo(page, "20-24");
 	await expect(said(page)).toContainText("5 nt of RNA-001");
 	await page.keyboard.press(`${MOD}+z`);
 	await expect(said(page)).toContainText("MG 202 in chain L, selected again");
 	await expect(said(page)).not.toContainText("cleared");
-	// Two bases tell how far apart they are; and of one the bar says how a second one is measured, with what is in the hand.
-	await goesTo(page, "20");
-	await expect(page.locator("[data-slot=hint]")).toHaveText(
-		"To measure, for example: Go to 20, 44",
-	);
+	// Two bases tell how far apart they are.
 	await goesTo(page, "20, 45");
 	await expect(said(page)).toContainText(
 		"A20 to C45: 62.1 Å in chains A and B between the nearest atoms",
@@ -1000,7 +988,7 @@ test("what is measured is shown so large that both ends can be told apart, and n
 	await button(page, "Select 2 nt within 4 Å").click();
 	await model(page).focus();
 	await page.keyboard.press("0");
-	await button(page, "Zoom to selection").click();
+	await button(page, "Go to selection").click();
 	await page.waitForTimeout(400);
 	const [near] = await lineLengths(page);
 	expect(near).toBeGreaterThan(35);
@@ -1030,7 +1018,7 @@ test("a base that a ligand touches keeps the colour of its value", async ({
 	expect(await blue()).toBe(0);
 	// Without values they are told by their elements.
 	await page.getByRole("button", { name: /^Colour by/ }).click();
-	await page.getByRole("menuitemradio", { name: "Element" }).click();
+	await page.getByRole("menuitemradio", { name: "Atoms" }).click();
 	await expect.poll(blue).toBeGreaterThan(100);
 });
 
@@ -1251,7 +1239,7 @@ test("of several bases in a copy that is hidden one is taken out: the others are
 	await expect(copies(page)).toHaveText(isHidden);
 	await model(page).focus();
 	await page.keyboard.press("Space");
-	await expect(selection(page)).toHaveText(/^1 nt of RNA-001 \((20|45)\)$/);
+	await expect(selection(page)).toHaveText(/^(A20|C45) of RNA-001$/);
 	await expect(copies(page)).toHaveText(isHidden);
 	// A click without a key is another selection, though the base was in the last one.
 	await page.keyboard.press(`${MOD}+z`);
@@ -1261,7 +1249,7 @@ test("of several bases in a copy that is hidden one is taken out: the others are
 		.boundingBox();
 	if (!at) throw new Error("no cursor");
 	await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
-	await expect(selection(page)).toHaveText(/^1 nt of RNA-001/);
+	await expect(selection(page)).toHaveText(/^[ACGU]\d+ of RNA-001$/);
 	await expect(copies(page)).toHaveText("in chain B");
 });
 
@@ -1338,14 +1326,12 @@ test("a base that is asked for beside a ligand is that of the copy that this tou
 	page,
 }) => {
 	await opens(page);
-	const hint = page.locator("[data-slot=hint]");
 	const far = note(page).filter({ hasText: " to BNZ 201" });
 	for (const keys of [[], ["Escape"]]) {
 		await goesTo(page, "B:120");
 		for (const key of keys) await page.keyboard.press(key);
 		await goesTo(page, "BNZ");
-		const text = ((await hint.textContent()) ?? "").replace(/^.*Go to /, "");
-		await goesTo(page, text);
+		await goesTo(page, "BNZ 201, 24");
 		await expect(far).toHaveCount(1);
 		await expect(far).toContainText(/^[ACGU]\d+ in chain A to BNZ 201: /);
 		await page.keyboard.press("Escape");
@@ -1367,7 +1353,6 @@ test("what is hidden beside a base changes nothing of the copy where it is meant
 	page,
 }) => {
 	await opens(page);
-	const hint = page.locator("[data-slot=hint]");
 	await goesTo(page, "24");
 	await goesTo(page, "BNZ, 24");
 	await presses(page, "BNZ", ["ControlOrMeta"]);
@@ -1391,15 +1376,6 @@ test("what is hidden beside a base changes nothing of the copy where it is meant
 	await hides(page, /^Chain A/);
 	await expect(copies(page)).toHaveText("in chain B");
 	await expect(touches).toHaveCount(0);
-	await hides(page, /^Chain A/);
-	// Position 17 is missing in chain A: with chain B hidden there is nothing to measure from.
-	await model(page).focus();
-	await goesTo(page, "B:117");
-	await expect(hint).toContainText("To measure, for example: Go to 17, ");
-	await hides(page, /^Chain B/);
-	await model(page).focus();
-	await page.keyboard.press("Shift");
-	await expect(hint).toHaveCount(0);
 });
 
 test("that a chain is shown again is said also where the next thing is asked for at once", async ({
@@ -1444,7 +1420,7 @@ test("of two bases in two copies each is told of in its own", async ({
 		await expect(selection(page)).toHaveText(`2 nt of RNA-001: ${text}`);
 		await expect(note(page)).toHaveText([
 			/^A21 in chain A to [CG]\d+ in chain B: /,
-			"BNZ 201 within 4 Å: 3.3 Å from A21 in chain A",
+			"BNZ 201: 3.3 Å from A21 in chain A",
 		]);
 	}
 });
@@ -1468,22 +1444,17 @@ test("of two ligands that are measured it is said which one is hidden", async ({
 	await expect(readout(page)).toContainText("44.6 Å");
 });
 
-test("what the bar says can be typed leads to a distance", async ({ page }) => {
+test("whatever is selected, with a base typed after it its distance is told", async ({
+	page,
+}) => {
 	await opens(page);
-	const hint = page.locator("[data-slot=hint]");
-	for (const [asked, begins, ...keys] of [
-		["24", "24, ", "ArrowRight", "ArrowRight", "ArrowRight"],
-		["A:165", "65, "],
-		["BNZ", "BNZ 201, "],
-		["P:3-7", "P:3-7, "],
-		["chain P", "chain P, "],
+	for (const text of [
+		"24, 48",
+		"65, 20",
+		"BNZ 201, 24",
+		"P:3-7, 24",
+		"chain P, 24",
 	]) {
-		await goesTo(page, asked);
-		for (const key of keys) await page.keyboard.press(key);
-		await expect(hint, asked).toContainText(
-			`To measure, for example: Go to ${begins}`,
-		);
-		const text = ((await hint.textContent()) ?? "").replace(/^.*Go to /, "");
 		await goesTo(page, text);
 		await expect(
 			note(page).filter({ hasText: /between the nearest atoms/ }),
@@ -1507,7 +1478,7 @@ test("what is said of two bases in two copies is what stands there, and asked fo
 	await goesTo(page, "A:145, B:120");
 	await expect(copies(page)).toHaveText(where);
 	await page.keyboard.press(`${MOD}+z`);
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (30)");
+	await expect(selection(page)).toHaveText("G30 of RNA-001");
 	// What is shown again has to be known before anything else.
 	await hides(page, /^Chain B/);
 	await model(page).focus();
@@ -1518,7 +1489,7 @@ test("what is said of two bases in two copies is what stands there, and asked fo
 	await model(page).focus();
 	await goesTo(page, "20-24");
 	await expect(note(page).filter({ hasText: "BNZ 201" })).toHaveText(
-		"BNZ 201 within 4 Å: 3.3 Å from A21 in chain A · chain A is hidden",
+		"BNZ 201: 3.3 Å from A21 in chain A · chain A is hidden",
 	);
 });
 
@@ -1536,7 +1507,7 @@ test("another model has none of what was selected in the last one", async ({
 	await becomes("complex");
 	// The ligand of this one touches nothing, and it is not the one that was asked for.
 	await expect(lines(page)).toHaveCount(0);
-	await expect(selection(page)).toContainText("Arrows move");
+	await expect(selection(page)).toHaveText("");
 	await expect(readout(page)).not.toContainText("BNZ");
 	await model(page).focus();
 	await goesTo(page, "145 in chain A, 120 in chain B");
@@ -1559,10 +1530,10 @@ test("what is measured anew is said, also where the bases stay the same", async 
 	);
 	// It was a step of its own: the ligand goes, and the base stays.
 	await page.keyboard.press(`${MOD}+z`);
-	await expect(selection(page)).toHaveText("1 nt of RNA-001 (24)");
+	await expect(selection(page)).toHaveText("A24 of RNA-001");
 	await page.keyboard.press(`${MOD}+Shift+z`);
 	await expect(selection(page)).toHaveText(
-		"BNZ 201 in chain L and 1 nt of RNA-001 (24)",
+		"BNZ 201 in chain L and A24 of RNA-001",
 	);
 	// The same base in the two copies.
 	await page.keyboard.press("Escape");
