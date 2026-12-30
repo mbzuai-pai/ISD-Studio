@@ -101,6 +101,14 @@ export {
 	unseenName,
 	unseenWord,
 } from "./marks";
+export {
+	isNameOf,
+	labelOf,
+	type Mention,
+	mentionsIn,
+	type Referable,
+	spokenOf,
+} from "./mentions";
 export type { MessageEdit } from "./messageEdit";
 export {
 	PeekCard,
@@ -121,6 +129,7 @@ export {
 } from "./portal";
 export {
 	pairText,
+	peekAt,
 	RefChip,
 	type RefChipProps,
 	RefChipTray,
@@ -182,3 +191,4 @@ export {
 	turnTime,
 } from "./turnLines";
 export { useDelayedFlag } from "./useDelayedFlag";
+export type { Found, Refers } from "./useReferring";

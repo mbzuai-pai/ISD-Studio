@@ -16,8 +16,9 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval } from "../focus";
 import { ActorGlyph, actorLabel, type ShownActor } from "./actors";
-import { KindIcon, type ShownKind } from "./kinds";
+import { KindIcon, kindWord, type ShownKind } from "./kinds";
 import { LoadingWord } from "./marks";
+import type { Referable } from "./mentions";
 import { PeekCard, type PeekContent, versionWord } from "./PeekCard";
 import { useDelayedFlag } from "./useDelayedFlag";
 
@@ -234,6 +235,19 @@ export function refLabel(
 		? `${label} ${pairText(range, bases)}`
 		: `${label}:${rangeText(range)}`;
 }
+
+/** What a chip shows of a thing of which no more is known than what it is and what it is in. */
+export const peekAt = ({
+	kind,
+	name,
+	range,
+	within,
+}: Pick<Referable, "kind" | "name" | "range" | "within">): PeekContent => ({
+	kind,
+	name: refLabel(name, range, kind),
+	facts: within ? [{ name: kindWord("dataset"), value: within }] : [],
+	note: "",
+});
 
 const small =
 	"inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-fill-hover hover:text-chalk";

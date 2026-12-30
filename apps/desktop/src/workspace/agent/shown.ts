@@ -33,6 +33,7 @@ import {
 	type ItemOf,
 	stateOf,
 } from "./follow";
+import { wordsOf } from "./references";
 import type { Approval, Part, Request, Row, Turn } from "./session";
 import {
 	ALSO_REVOKED,
@@ -359,7 +360,7 @@ function turnOf(
 				add({
 					id: item.id,
 					kind: "sent",
-					words: { text: item.data.text, chips: [] },
+					words: wordsOf(item.data),
 					at: clock(item.at),
 				});
 				break;
@@ -425,7 +426,7 @@ function turnOf(
 	return {
 		n,
 		at: clock(turn.at),
-		words: { text: turn.sent?.text ?? "", chips: [] },
+		words: turn.sent ? wordsOf(turn.sent) : { text: "", chips: [] },
 		parts: once(parts),
 		state: how ?? (waits.length > 0 ? "waiting" : "running"),
 		action: now?.text,

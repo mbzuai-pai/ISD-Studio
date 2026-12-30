@@ -52,15 +52,16 @@ export function PersonMessage({
 			data-slot="person-message"
 			data-state={state}
 			className={cn(
-				"mb-4.5 ml-auto w-fit max-w-[86%] rounded-[18px] bg-bubble px-[15px] py-[9px] text-base/[1.6] forced-colors:border",
-				held && "outline-1 outline-outline outline-dashed",
+				"mb-4.5 ml-auto w-fit max-w-[86%] rounded-[18px] px-[15px] py-[9px] text-base/[1.6] forced-colors:border",
+				// Not sent yet: a place for it, and no bubble. On the ground of one its buttons could not be seen.
+				held ? "outline-1 outline-outline outline-dashed" : "bg-bubble",
 			)}
 		>
 			<h3 id={id} className="sr-only">
 				{held ? "Your held message" : `You · ${time}`}
 			</h3>
 			{held && (
-				<p className="text-xs text-quiet">Held · sent when the agent is done</p>
+				<p className="mb-1 text-xs text-quiet">Sent when the agent is done</p>
 			)}
 			<div
 				className={cn(

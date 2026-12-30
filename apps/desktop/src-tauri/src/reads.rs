@@ -12,7 +12,7 @@ use tauri::{ipc::Response, AppHandle};
 
 /// Each read, which is also the last part of its path, and what its query may hold.
 const READS: [(&str, &[&str]); 4] = [
-    ("resolve", &["q"]),
+    ("resolve", &["q", "complete"]),
     ("resource", &["ref"]),
     (
         "resources",
@@ -179,6 +179,11 @@ mod tests {
     fn each_read_is_a_get_of_its_own_path() {
         let cases = [
             ("resolve", json!({"q": "x"}), "resolve?q=x"),
+            (
+                "resolve",
+                json!({"complete": 20, "q": "@RNA-0"}),
+                "resolve?q=%40RNA-0&complete=20",
+            ),
             ("resource", json!({"ref": "x"}), "resource?ref=x"),
             (
                 "resources",

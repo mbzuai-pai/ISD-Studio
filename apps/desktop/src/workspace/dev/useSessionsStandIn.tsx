@@ -6,6 +6,7 @@ import { useSessionEntries } from "../agent/SessionViews";
 import type { AgentSession } from "../agent/session";
 import { sessionRows } from "../agent/sessionRows";
 import { Sessions } from "../agent/sessions";
+import type { LiveSessionProps } from "../agent/useLiveSession";
 import type { PaletteEntry } from "../Palette";
 import type { AgentStatus } from "../TitleRow";
 import { PROJECT_FOLDER } from "./serviceStandIn";
@@ -26,6 +27,7 @@ const BEFORE = [
 export function useSessionsStandIn(
 	asked: { offers: string | null; has: number } | null,
 	say: (words: string) => void,
+	look?: LiveSessionProps["look"],
 ): {
 	service: SessionsStandIn;
 	sessions: Sessions | null;
@@ -82,6 +84,7 @@ export function useSessionsStandIn(
 				sessions={sessions}
 				folder={PROJECT_FOLDER}
 				fullAllowed={false}
+				look={look}
 				say={say}
 			/>
 		),

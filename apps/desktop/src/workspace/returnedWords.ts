@@ -24,6 +24,8 @@ export type Again = {
 	id: string;
 	/** All of its words. */
 	text: string;
+	/** What they refer to, as it was sent (`agent/references.ts`): the same words that refer to something else are another message. */
+	refers?: string;
 	/** That it counts once is certain while the service remembers what it did then (`live.ts`). Without this it never is. */
 	memory?: number;
 	/** Said in the place of the other one, while that is certain. */

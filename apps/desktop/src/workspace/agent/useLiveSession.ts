@@ -15,11 +15,15 @@ import type {
 	Capabilities,
 	RunSettings,
 	SessionView,
+	UserTurn,
 } from "@/agent-bridge/types";
 import {
 	approvalsEnded,
 	type ComposerLine,
+	type Mention,
+	type Refers,
 	type RequestAnswer,
+	spokenOf,
 	WRITE_FIRST,
 } from "@/design-system/components";
 import {
@@ -49,6 +53,7 @@ import {
 	TOLD_WITHIN,
 } from "./live";
 import { sentenceOf } from "./offers";
+import { attachmentsOf, refersTo, tooManyIn, wordsOf } from "./references";
 import type {
 	AgentSession,
 	Choice,
@@ -232,8 +237,10 @@ export type LiveSessionProps = {
 	 * be read, for the runtime does not have the conversation any more.
 	 */
 	reopen: (request: string) => Promise<{ id: string; isRead?: boolean }>;
-	/** Goes on in a new session with what is written here. */
-	startNew?: (words: string) => void;
+	/** Goes on in a new session with what is written here, and with what it refers to. */
+	startNew?: (words: string, mentions: readonly Mention[]) => void;
+	/** What "@" finds in the project. Left out, "@" is a letter like any other. */
+	look?: Refers["look"];
 	/** Tells assistive technology. */
 	say: (words: string) => void;
 };
@@ -261,6 +268,7 @@ export function useLiveSession({
 	giveUp,
 	reopen,
 	startNew,
+	look,
 	say,
 }: LiveSessionProps): AgentSession {
 	const {
@@ -308,6 +316,25 @@ export function useLiveSession({
 	useLayoutEffect(() => {
 		box.current = writing;
 	}, [writing]);
+	/** What was picked for what stands in it, the last one at the end: of the same words that one counts. */
+	const [picked, setPicked] = useState<readonly Mention[]>([]);
+	/** The box as it was drawn when words last came back into it: more of them can come before it is drawn again. */
+	const broughtTo = useRef<typeof writing>(undefined);
+	/** Words that come back bring what they refer to. What was written since is newer, and refers to what it did while it stands there. */
+	const bringBack = useCallback((mentions: readonly Mention[] = []) => {
+		const now = box.current;
+		const isFirst = broughtTo.current !== now;
+		broughtTo.current = now;
+		setPicked((since) => [
+			...mentions,
+			...(isFirst ? spokenOf(now.text, since) : since),
+		]);
+	}, []);
+	/** Nothing of it stands there any more: pasted later, its names are words alone. */
+	const empties = () => {
+		setWriting(gone);
+		setPicked([]);
+	};
 	/** A message that has gone out, until the service tells what became of it. `after`: it answers a question, and goes when its turn ends. */
 	const [going, setGoing] = useState<Going | null>(null);
 	/** The same as it is at this moment: a second press can come before that is drawn. */
@@ -318,7 +345,10 @@ export function useLiveSession({
 	}, []);
 	/** Messages whose words went back into the box before the service told what became of them, by their IDs. */
 	const gaveBack = useRef(
-		new Map<string, { text: string; said: SaidOfWords; isHeld?: true }>(),
+		new Map<
+			string,
+			{ text: string; refers?: string; said: SaidOfWords; isHeld?: true }
+		>(),
 	);
 	const [withdrawn, setWithdrawn] = useState<Words | null>(null);
 	/** Messages that were on their way when the person stopped the turn. They are not tried again: they would begin another one. */
@@ -788,7 +818,8 @@ export function useLiveSession({
 
 	// ---- The message ----
 	const back = useCallback(
-		(words: Words, said?: SaidOfWords) =>
+		(words: Words, said?: SaidOfWords) => {
+			bringBack(words.mentions);
 			setWriting((before) =>
 				putBefore(before, {
 					text: words.text,
@@ -797,8 +828,9 @@ export function useLiveSession({
 						...(said ? wholly(words.text, said) : []),
 					],
 				}),
-			),
-		[],
+			);
+		},
+		[bringBack],
 	);
 	/**
 	 * The start that was asked for last, until something has been said in its session: asked for again as the same it is one session,
@@ -1054,7 +1086,12 @@ export function useLiveSession({
 	const comesHome = (id: string, words: Words, said: SaidOfWords) => {
 		// Retry sends what stands in the box as well.
 		const was = gaveBack.current.get(id)?.said;
-		gaveBack.current.set(id, { text: words.text, said });
+		gaveBack.current.set(id, {
+			text: words.text,
+			refers: refersTo(words),
+			said,
+		});
+		bringBack(words.mentions);
 		setWriting((before) => {
 			return was && before.parts.some((part) => part.said === was)
 				? learned(before, was, said)
@@ -1076,7 +1113,12 @@ export function useLiveSession({
 			text: words.text,
 			parts: besides(words, [messageId]),
 		});
-		const body = { message_id: messageId, text: words.text };
+		const attachments = attachmentsOf(words.text, words.mentions);
+		const body = {
+			message_id: messageId,
+			text: words.text,
+			...(attachments.length > 0 && { attachments }),
+		};
 		const isTold = (now: Followed) => isToldOf(now, message);
 		/** Why nobody knows whether it is there: one of the tries may have brought it, whatever a later one says. */
 		let doubt: WhyNot | undefined;
@@ -1239,6 +1281,7 @@ export function useLiveSession({
 						: {
 								id: messageId,
 								text: words.text,
+								refers: refersTo(words),
 								memory: isCertain ? remembered : undefined,
 							},
 				),
@@ -1247,7 +1290,12 @@ export function useLiveSession({
 	};
 	/** The message that stands in the box, where it was sent before. Known to be there, whoever sends its words wants them done again. */
 	const wasSent = sameAgain(writing);
-	const same = wasSent && !goesOn(session, wasSent.id) ? wasSent : undefined;
+	const same =
+		wasSent &&
+		wasSent.refers === refersTo({ text: wasSent.text, mentions: picked }) &&
+		!goesOn(session, wasSent.id)
+			? wasSent
+			: undefined;
 	/** It is certain that it counts once, and that is said. */
 	const isOnce = same !== undefined && same.memory === memory;
 	/** The ID of a message with these words: a service that knows it already does not give it to the agent twice, whatever is certain here. */
@@ -1255,7 +1303,7 @@ export function useLiveSession({
 		words: Words,
 		answers?: string,
 	): Pick<Going, "id" | "again"> =>
-		same?.text === words.text
+		same?.text === words.text && same.refers === refersTo(words)
 			? {
 					id: same.id,
 					again: { at: Date.now(), memory: isOnce ? memory : undefined },
@@ -1290,6 +1338,9 @@ export function useLiveSession({
 	/** It takes what is written as its answer, and its turn goes on. Any other question is answered by a message, after its turn. */
 	const takesWords =
 		question?.about?.kind === "question" && question.about.takes !== undefined;
+	const tooMany = takesWords
+		? undefined
+		: tooManyIn({ text: draft, mentions: picked });
 	/** A message joins the turn that runs. */
 	const goesInto = steers && !question && tooLateFor !== lastTurn?.id;
 	/** What the person sees that the message is worked on with. */
@@ -1298,17 +1349,21 @@ export function useLiveSession({
 		next: settingsOf(next),
 	});
 	const send = () => {
-		const words: Words = { ...taken(writing), chips: [] };
+		const words: Words = {
+			...taken(writing),
+			chips: [],
+			mentions: spokenOf(draft, picked),
+		};
 		if (!words.text || out.current || !isKnown) return;
 		// One answer is on its way: what is written now stays.
 		if (question && answering.current.has(question.id)) return;
 		if (question && takesWords) {
-			setWriting(gone);
+			empties();
 			if (same) gaveBack.current.delete(same.id);
 			setSent((n) => n + 1);
-			return void answer(question, "once", undefined, words.text, true);
+			return void answer(question, "once", undefined, words.text, words);
 		}
-		setWriting(gone);
+		empties();
 		// From here on it is on its way again.
 		if (same) gaveBack.current.delete(same.id);
 		if (!busy || steers || question) setSent((n) => n + 1);
@@ -1342,7 +1397,12 @@ export function useLiveSession({
 			: "your answer did not end the turn";
 		const { id, words, after, again } = message;
 		const doubts = (not?: string) =>
-			inDoubt("unknown", not, { id, text: words.text, memory: again?.memory });
+			inDoubt("unknown", not, {
+				id,
+				text: words.text,
+				refers: refersTo(words),
+				memory: again?.memory,
+			});
 		const said = again ? doubts(why) : { line: `Not sent: ${why}` };
 		if (unsure && after)
 			maybeEnds.current = {
@@ -1391,8 +1451,7 @@ export function useLiveSession({
 		(): Words | null =>
 			heldMessage
 				? {
-						text: heldMessage.text,
-						chips: [],
+						...wordsOf(heldMessage),
 						parts: partsOf(heldMessage, known.current),
 					}
 				: null,
@@ -1414,7 +1473,7 @@ export function useLiveSession({
 	/** The message that is being taken back, by its ID: a second press would bring its words again. */
 	const comes = useRef<string>(undefined);
 	/** What the person wants done with the words of messages that they took back, where the service has not told yet that it did it. */
-	const wanted = useRef(new Map<string, (text: string) => void>());
+	const wanted = useRef(new Map<string, (was: UserTurn) => void>());
 	/** Takes the held message back, and does this with its words. */
 	const takeBack = async (
 		then: (words: Words, inBox: ReadonlySet<string>) => void,
@@ -1425,22 +1484,21 @@ export function useLiveSession({
 		comes.current = message_id;
 		setTrouble(undefined);
 		const isIt = (one: Message) => idsOf(one).includes(message_id);
-		const comesTo = (text: string) => {
+		// With what it referred to then: another window can have added to it, and nothing has told so yet.
+		const comesTo = (was: UserTurn) => {
 			wanted.current.delete(message_id);
 			// They can stand in the box as well, since they were in doubt.
 			const inBox = idsOf(heldMessage).filter((id) => {
 				const had = gaveBack.current.get(id);
 				return had && withoutWords(box.current, had) !== box.current;
 			});
-			then({ ...held, text }, new Set(inBox));
+			then({ ...held, ...wordsOf(was) }, new Set(inBox));
 		};
 		wanted.current.set(message_id, comesTo);
 		try {
-			const { text } = await surely(() =>
-				routes.withdrawMessage(id, message_id),
-			);
+			const was = await surely(() => routes.withdrawMessage(id, message_id));
 			// The event can have been quicker, and has brought it then.
-			if (wanted.current.has(message_id)) comesTo(text);
+			if (wanted.current.has(message_id)) comesTo(was);
 		} catch (error) {
 			const failure = error as Failed;
 			// It is not held any more, or that is not known. The session tells what became of it, however late.
@@ -1535,8 +1593,8 @@ export function useLiveSession({
 		why?: string,
 		/** What they chose, or wrote. */
 		said?: string,
-		/** It stood in the message box, and nowhere else: where it was not the answer, it is there again. */
-		written = false,
+		/** It stood in the message box, and nowhere else: where it was not the answer, it is there again, and refers to what it did. */
+		written?: Words,
 	) => {
 		isOnItsWay(request.id, true);
 		const it = {};
@@ -1561,7 +1619,6 @@ export function useLiveSession({
 			about.takes !== undefined
 				? Object.fromEntries(about.takes.map((id) => [id, said]))
 				: undefined;
-		const wrote = written ? said : undefined;
 		const isWaiting = (now: Followed) =>
 			waitingOf(now, place).some(({ id }) => id === request.id);
 		try {
@@ -1584,10 +1641,11 @@ export function useLiveSession({
 			);
 			const { session: now } = live.get();
 			const isOver = !isWaiting(now) && (failure.unsure || !isSending(now));
-			if (wrote) {
+			if (written) {
 				const said = { line: ANSWERED_BEFORE, answers: request.id };
-				back({ text: wrote, chips: [] }, said);
-				wroteBack.current.set(request.id, { text: wrote, said });
+				const { text, mentions } = written;
+				back({ text, chips: [], mentions }, said);
+				wroteBack.current.set(request.id, { text, said });
 				settleWritten(now);
 			}
 			// The person has answered it again since: what became of this one is no news.
@@ -1642,9 +1700,14 @@ export function useLiveSession({
 		const why = `you stopped it before ${runtime.name} had started`;
 		// It may have gone before that all the same, and the record can still tell so.
 		if (one.again) {
-			const { text } = one.words;
-			const again = { id: one.id, text, memory: undefined };
-			return comesHome(one.id, one.words, inDoubt("unknown", why, again));
+			const { id, words } = one;
+			const again = {
+				id,
+				text: words.text,
+				refers: refersTo(words),
+				memory: undefined,
+			};
+			return comesHome(id, words, inDoubt("unknown", why, again));
 		}
 		const line = `Not sent: ${why}`;
 		back(one.words, { line });
@@ -1716,9 +1779,11 @@ export function useLiveSession({
 			goes(null);
 			if (going.starts?.stopping) stop();
 		}
-		for (const one of now.returned.slice(was?.returned.length ?? 0))
-			comesBack(one, now, was === undefined);
-		for (const [id, { text, said }] of gaveBack.current) {
+		const returned = now.returned.slice(was?.returned.length ?? 0);
+		for (const one of returned) comesBack(one, now, was === undefined);
+		/** Others stand in the box as well by now. */
+		const hasMore = returned.length > 0 && broughtTo.current === box.current;
+		for (const [id, { text, refers, said }] of gaveBack.current) {
 			// Of a session that is gone nothing is told: that it is closed is what this window makes of it.
 			const it = { id, again: sentAgain.current.get(id) };
 			if (isGone || !isToldOf(now, it)) continue;
@@ -1735,13 +1800,17 @@ export function useLiveSession({
 						: { line: notSentAs(cameBack.reason) };
 			// The words in the box have what they were told the first time, whatever happens after that.
 			const knows = learns.line === said.line && !said.again ? said : learns;
+			/** The box has this message, and nothing else. The same words that refer to something else are another one. */
+			const isAll =
+				writing.text === text &&
+				refersTo({ text, mentions: picked }) === refers;
 			// What is held can still come back. Where the box has nothing else, it is cleared, and then its words come again.
-			if (isHeld && writing.text !== text)
-				gaveBack.current.set(id, { text, said: knows, isHeld });
+			if (isHeld && !isAll)
+				gaveBack.current.set(id, { text, refers, said: knows, isHeld });
 			else gaveBack.current.delete(id);
 			if (knows === said) continue;
 			// It stood in the box when Retry sent it, and has left it: that is no news.
-			const hasLeft = !cameBack && writing.text === text && going?.id === id;
+			const hasLeft = !cameBack && isAll && going?.id === id;
 			// What was promised of it does not hold any more: that is said with this, and not once more after it (`forgets`).
 			const isPromised =
 				said.again?.memory !== undefined &&
@@ -1754,11 +1823,8 @@ export function useLiveSession({
 				say(knows.line);
 				remembered.current = memory;
 			}
-			setWriting((before) =>
-				before.text === text && !cameBack
-					? gone(before)
-					: learned(before, said, knows),
-			);
+			if (isAll && !cameBack && !hasMore) empties();
+			else setWriting((before) => learned(before, said, knows));
 		}
 
 		const waited = new Set(
@@ -1809,7 +1875,7 @@ export function useLiveSession({
 		if (one.reason === "person")
 			return idsOf(one)
 				.map((id) => wanted.current.get(id))
-				.find((then) => then)?.(one.text);
+				.find((then) => then)?.(one);
 		if (one.record) return;
 		// Sent again since they went on, or what becomes of them is still to come: their words are no longer these.
 		const isOn = (id: string) =>
@@ -1859,7 +1925,10 @@ export function useLiveSession({
 		}
 		// The project can have the session again, and then it holds the message still.
 		if (isGone) for (const id of ids) gaveBack.current.set(id, { text, said });
-		back({ text, chips: [], parts: besides({ text, parts }, [], said) }, said);
+		back(
+			{ ...wordsOf(one), text, parts: besides({ text, parts }, [], said) },
+			said,
+		);
 		say(line);
 	};
 	const followed = useRef<Followed>(undefined);
@@ -2007,8 +2076,8 @@ export function useLiveSession({
 						action: startNew && {
 							label: GO_ON,
 							onSelect: () => {
-								setWriting(gone);
-								startNew(draft);
+								empties();
+								startNew(draft, spokenOf(draft, picked));
 							},
 						},
 					},
@@ -2143,11 +2212,12 @@ export function useLiveSession({
 							? "Your answer is on its way to the agent."
 							: stopping
 								? "The agent is stopping. You can send this in a moment."
-								: starting
-									? `${runtime.name} is starting. You can send this in a moment.`
-									: going
-										? "Your last message is on its way. You can send this in a moment."
-										: undefined,
+								: (tooMany ??
+									(starting
+										? `${runtime.name} is starting. You can send this in a moment.`
+										: going
+											? "Your last message is on its way. You can send this in a moment."
+											: undefined)),
 		send,
 		strays:
 			question &&
@@ -2162,6 +2232,11 @@ export function useLiveSession({
 		unread,
 		opening: turns.length === 0 && link === "opening",
 
+		refers: look && {
+			look,
+			picked,
+			onPick: (mention) => setPicked((before) => [...before, mention]),
+		},
 		attaches: false,
 		view: false,
 		setView: nothing,
@@ -2189,12 +2264,19 @@ export function useLiveSession({
 				// What stands in the box is theirs there, and is not put back a second time.
 				const text = leftOf(words.text, heldMessage, (id) => inBox.has(id));
 				if (text === undefined) return setWithdrawn(words);
-				if (text) setWithdrawn(inBox.size > 0 ? { text, chips: [] } : words);
+				if (text)
+					setWithdrawn(
+						inBox.size > 0
+							? { text, chips: [], mentions: words.mentions }
+							: words,
+					);
 			}),
 		withdrawn,
 		putBack: () => {
 			if (!withdrawn) return;
-			if (!(busy && !stopping && goOut(withdrawn))) back(withdrawn);
+			// What cannot go as one message is for the box, which says so.
+			const goes = busy && !stopping && !tooManyIn(withdrawn);
+			if (!(goes && goOut(withdrawn))) back(withdrawn);
 			setWithdrawn(null);
 		},
 		readBack,
@@ -2279,6 +2361,7 @@ function fromRecord(session: Followed): FromRecord | null {
 	if (!one?.record) return null;
 	const n = session.turns.findIndex(({ id }) => id === one.turn);
 	return {
+		// Nobody can say what its names referred to: they are words, and whoever sends them picks again.
 		words: { text: one.text, chips: [] },
 		after: n + 1,
 		sentSince: sentAfter(session, one),
