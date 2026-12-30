@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+	endsIn,
 	goesOnWith,
 	halfRange,
 	isGoingOn,
@@ -15,7 +16,6 @@ import {
 	reachOf,
 	restIn,
 	restOf,
-	spacedOf,
 	spokenOf,
 	stretchedAt,
 	stretchIn,
@@ -373,23 +373,42 @@ test("of a word that is mended the rest behind the caret belongs to it", () => {
 	expect(restIn("Is @5' so", 3, "Is @5'".length)).toBe("");
 	expect(wordEnd("@set/样本-3 so", 0)).toBe("@set/样本-3".length);
 	expect(wordEnd("@set/RNA-3的 so", 0)).toBe("@set/RNA-3".length);
-	expect(spacedOf("set/样本 3的结构")).toBe("set/样本 3");
+	expect(endsIn("set/样本 3的结构")).toEqual([
+		"set/样本 3",
+		"set/样本 3的结构",
+	]);
+	expect(endsIn("Sample 样本")).toEqual(["Sample 样本"]);
+	expect(endsIn("HEK293细胞-2:5的")).toEqual([
+		"HEK293",
+		"HEK293细胞-2:5",
+		"HEK293细胞-2:5的",
+	]);
 	const probe = "Is @Probe (1):29-68, so";
 	expect(restIn(probe, 3, probe.indexOf("9-68"))).toBe("9-68");
 	expect(restIn(probe, 3, probe.indexOf("-68"))).toBe("-68");
 	expect(restIn("@Probe (1):2..68", 0, "@Probe (1):2".length)).toBe("..68");
-	expect(isGoingOn("5", "'UTR:5 so")).toBe(true);
-	expect(isGoingOn("5", " (1) so")).toBe(true);
-	expect(isGoingOn("5", ", so")).toBe(false);
-	expect(isGoingOn("5", "), so")).toBe(false);
-	expect(isGoingOn("5", ",@RNA-001")).toBe(false);
-	expect(isGoingOn("5", "的样本")).toBe(false);
-	expect(isGoingOn("5", "'UTR:5的样本")).toBe(true);
-	expect(isGoingOn("5", "'的样本1")).toBe(false);
-	expect(isGoingOn("tRNA-Phe (E", ". coli) so")).toBe(true);
+	expect(isGoingOn("'UTR:5 so")).toBe(true);
+	expect(isGoingOn(" (1) so")).toBe(true);
+	expect(isGoingOn(", so")).toBe(false);
+	expect(isGoingOn("), so")).toBe(false);
+	expect(isGoingOn(",@RNA-001")).toBe(false);
+	expect(isGoingOn("'UTR:5的样本")).toBe(true);
+	expect(isGoingOn(". coli) so")).toBe(true);
 	// Behind the "@" itself, and in a word of that writing.
-	expect(isGoingOn("", "样本 1 so")).toBe(true);
-	expect(isGoingOn("样", "本 1 so")).toBe(true);
+	expect(isGoingOn("样本 1 so")).toBe(true);
+	expect(isGoingOn("本 1 so")).toBe(true);
+});
+
+test('a name is behind the "/" of a dataset, and not of a sentence', () => {
+	const [one] = picked("RNA-130");
+	const is = (typed: string) => wholeOf(typed, [one])?.name;
+	expect(is("Dataset-2/RNA-130")).toBe("RNA-130");
+	expect(is("RNA-13 like @set/RNA-130")).toBeUndefined();
+	expect(is("RNA-13/@set/RNA-130")).toBeUndefined();
+	expect(is("one in the folder plots/RNA-130")).toBeUndefined();
+	const text = "@RNA-13,@set/RNA-130 so";
+	expect(nameAt(text, 0, [one])).toBeUndefined();
+	expect(nameAt(text, 8, [one])?.words).toBe("@set/RNA-130");
 });
 
 test("a name with spaces is asked for with the stretch behind it", () => {

@@ -43,9 +43,14 @@ const TO_ANOTHER = /^(\.\.(?!\.)|(\.{3}|[—−…])\d)/;
 const IS_UNSPACED = new RegExp(`^[${UNSPACED}]`, "u");
 /** Behind these a word in such writing goes on, and does not begin: the name behind a dataset's "/" is one with it. */
 const GOES_WITH = new RegExp(`[\\s/${UNSPACED}]$`, "u");
-const NEXT_WORD = new RegExp(`(?<=[^\\s/${UNSPACED}])[${UNSPACED}].*$`, "u");
-/** Without what follows it in writing that has no spaces: "RNA-001" of "RNA-001的样本". */
-export const spacedOf = (words: string) => words.replace(NEXT_WORD, "");
+const NEXT_WORD = new RegExp(`(?<=[^\\s/${UNSPACED}])(?=[${UNSPACED}])`, "gu");
+/**
+ * All that can be a name in these words, the shortest first: "RNA-001" and "RNA-001的样本", since "HEK293细胞-27" is one as well.
+ */
+export const endsIn = (words: string) => [
+	...[...words.matchAll(NEXT_WORD)].map(({ index }) => words.slice(0, index)),
+	words,
+];
 /** Whether the word that begins with these words is over with them. "@RNA-001" is over before "的", and "@样本" is not before "一". */
 const isOver = (words: string, after: string) =>
 	(!GOES_ON.test(after) ||
@@ -112,11 +117,14 @@ const plain = (text: string) =>
 const folded = (text: string) => text.normalize("NFC").toLowerCase();
 /**
  * What was typed, and what stands behind each "/" in it. A dataset has more names than the one that is shown, "Dataset-2" among
- * them: whoever looks for the names knows which it is, and here only what stands behind it is compared.
+ * them: whoever looks for the names knows which it is, and here only what stands behind it is compared. Of these names none has a
+ * space: else "RNA-013 like @set/RNA-130" would be the "RNA-130", and so would "Figure one in the folder plots/RNA-130".
  */
 const namesIn = (typed: string) => [
 	typed,
-	...[...typed.matchAll(/\//g)].map(({ index }) => typed.slice(index + 1)),
+	...[...typed.matchAll(/(?<=^[^\s@]+)\//g)].map(({ index }) =>
+		typed.slice(index + 1),
+	),
 ];
 /**
  * What this is the whole name of, "RNA-001", "tRNA-controls/RNA-001", "RNA-001:35-52", where one thing alone has it. Whoever types
@@ -150,7 +158,7 @@ export function nameAt(
 	from: number,
 	found: readonly Referable[],
 ) {
-	const line = text.slice(from, from + LONGEST);
+	const line = `@${lineAt(text, { from })}`;
 	for (let end = line.length; end > 1; end--) {
 		const words = line.slice(0, end);
 		if (/\s$/.test(words) || !isOver(words, text.slice(from + end))) continue;
@@ -170,11 +178,8 @@ export function stretchedAt(
 	const line = lineAt(text, { from });
 	const word = wordEnd(text, from) - from - 1;
 	const isIts = (name: string) =>
-		namesIn(folded(name)).some(
-			(one) =>
-				// What a dataset is called has no spaces here: else "@RNA-012 or b/RNA-013:3-5" would be one name.
-				!/\s/.test(name.slice(0, -one.length)) &&
-				found.some((it) => folded(it.name) === one),
+		namesIn(folded(name)).some((one) =>
+			found.some((it) => folded(it.name) === one),
 		);
 	return [...line.matchAll(STRETCHES)]
 		.filter(
@@ -231,11 +236,10 @@ export function restIn(text: string, from: number, caret: number) {
 	return [...rest].some((sign) => IS_UNSPACED.test(sign)) ? "" : rest;
 }
 /** Whether something stands behind the caret that can belong to what was typed: the end of that word, or the next one of a name. */
-export function isGoingOn(typed: string, after: string) {
+export function isGoingOn(after: string) {
 	// A sign can end a word of a name: "E. coli", "Loop 5' end".
 	const [next] = /^[.'’)\]]* ?[^\s@]*/.exec(after) ?? [""];
-	const its = spacedOf((typed.slice(-1) || " ") + next).slice(1);
-	return /[\p{L}\p{N}]/u.test(its);
+	return /[\p{L}\p{N}]/u.test(next);
 }
 /** The end of the name that is picked where it stands behind the caret already: "一" of "样本一" behind "样本", "1)" of "Probe (1)". */
 export function endOf({ name }: Referable, typed: string, after: string) {

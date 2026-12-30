@@ -108,7 +108,7 @@ export function useReferring(
 	/** With words behind it that can belong to it, as in "@Clonf 7 of plate B", it is mended as well. */
 	const isMended =
 		rest !== "" ||
-		(isGoingOn(typed ?? "", behind) &&
+		(isGoingOn(behind) &&
 			begun.current !== at?.from &&
 			opened.current?.from !== at?.from);
 	/** The last pick, until the host has it. */

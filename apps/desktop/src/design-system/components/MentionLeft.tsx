@@ -6,6 +6,7 @@ import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { Kbd } from "@/components/ui/kbd";
 import { formatShortcut } from "../shortcuts";
 import {
+	endsIn,
 	halfRange,
 	isNameLike,
 	isNameOf,
@@ -17,7 +18,6 @@ import {
 	nameAt,
 	type Referable,
 	reachOf,
-	spacedOf,
 	stretchedAt,
 	stretchIn,
 } from "./mentions";
@@ -34,6 +34,8 @@ const HOLDS = 10_000;
 const MOST = 32;
 /** A name can have spaces: as many words of it are looked for where the first ones begin too many names. */
 const WORDS = 4;
+/** And in writing without spaces so many beginnings, for each is a question. */
+const NAMES = 8;
 
 const NOTHING: Told = { found: [] };
 type Told = Found & {
@@ -74,14 +76,15 @@ const ENDS = /[.,;:!?)\]}"'”’»，。、；：！？）」』】]+$/;
 const namesAt = (text: string, left: Left) => {
 	const words = lineAt(text, left).split(" ", WORDS);
 	const names = words
-		.map((_, n) =>
-			spacedOf(words.slice(0, n + 1).join(" "))
+		.flatMap((_, n) => endsIn(words.slice(0, n + 1).join(" ")))
+		.map((name) =>
+			name
 				.replace(ENDS, "")
 				// A stretch is looked for once it is known what it is of.
 				.replace(/:\d+(?:(?:[-–]|\.\.)\d*)?$/, ""),
 		)
 		.filter(({ length }) => length > left.name.length);
-	return [left.name, ...new Set(names)];
+	return [left.name, ...new Set(names)].slice(0, NAMES);
 };
 /** What can be picked, and not only where a stretch is missing its end. */
 export const canPick = ({ name, found }: Pick<LeftName, "name" | "found">) =>

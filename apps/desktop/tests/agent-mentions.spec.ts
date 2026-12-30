@@ -1163,6 +1163,63 @@ test("a name is known where the sentence goes on right behind it", async ({
 	await expect(left(page)).toHaveCount(0);
 });
 
+for (const [text, one] of [
+	["Is @RNA-13 like @riboswitch-set/RNA-130 so", "@riboswitch-set/RNA-130"],
+	["See @Figure one in the folder plots/Figure-2 so", undefined],
+	["Is @Clone 9 of set/RNA-130 so", undefined],
+] as const)
+	for (const how of ["written", "pasted"])
+		test(`what stands before a "/" is a dataset, and no sentence: ${text}, ${how}`, async ({
+			page,
+		}) => {
+			await open(page);
+			await (how === "written" ? write : paste)(page, text);
+			await expect(marks(page)).toHaveText(one ? [one] : []);
+			await page.waitForTimeout(500);
+			await expect(marks(page)).toHaveText(one ? [one] : []);
+		});
+
+test("of a sentence without spaces only so many beginnings are looked for", async ({
+	page,
+}) => {
+	await withNames(
+		page,
+		`(window.asked ??= []).push(typed);
+		return { found: [record(typed + "x")], more: true };`,
+	);
+	await open(page);
+	await paste(page, "看@A1细B2胞C3细D4胞E5细F6胞G7细H8胞I9细 so it goes on");
+	await expect.poll(async () => (await wasAsked(page)).length).toBe(8);
+	await page.waitForTimeout(400);
+	expect((await wasAsked(page)).length).toBe(8);
+});
+
+test("a name in two kinds of writing is one, also where many begin like it", async ({
+	page,
+}) => {
+	await withNames(
+		page,
+		asService('Array.from({ length: 30 }, (_, n) => "HEK293细胞-" + (n + 1))'),
+	);
+	await open(page);
+	await paste(page, "Is @HEK293细胞-27 so");
+	await expect(marks(page)).toHaveText(["@HEK293细胞-27"]);
+	// Mended in it, at its change of writing, and with a stretch before the next word.
+	for (const [before, at, after] of [
+		["Is @HExK293细胞-27 so", 6, "@HEK293细胞-27"],
+		["Is @HEK293x细胞-27 so", 10, "@HEK293细胞-27"],
+		["Is @tRNA/HEK293细胞-2x9:4-9的结构", 19, "@tRNA/HEK293细胞-29:4-9"],
+	] as const) {
+		await page.keyboard.press("ControlOrMeta+a");
+		await page.keyboard.type(before);
+		await select(page, at, at + 1);
+		await page.keyboard.press("Backspace");
+		await expect(marks(page)).toHaveText([after]);
+		await expect(list(page)).toHaveCount(0);
+		await expect(left(page)).toHaveCount(0);
+	}
+});
+
 test("of names that are pasted one after the other none has the reason of the last", async ({
 	page,
 }) => {

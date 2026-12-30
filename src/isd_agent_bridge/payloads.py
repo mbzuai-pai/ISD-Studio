@@ -430,6 +430,16 @@ class UsageData(BridgeModel):
     cost_usd: float | None = None  # where the runtime reports one (Claude)
 
 
+class TurnFile(BridgeModel):
+    """A file of the project folder that changed while a turn ran (ADR 0021)."""
+
+    path: str  # from the project folder, with "/"
+    ref: str  # as the revision that records the change has it
+    # Whether the folder lacked the path when the turn began. Left out where that cannot
+    # be told, and for a removed file.
+    new: bool | None = None
+
+
 class NoticeData(Held):
     """``code`` says which notice, and which of the other fields it has."""
 
@@ -473,6 +483,15 @@ class NoticeData(Held):
     mcp_loaded: Any = None
     withheld: Any = None
     model: str | None = None
+    # turn-files (ADR 0021), of the event's turn: whether Studio looked at the project
+    # folder for it ("part": changes may be missing; "none": it did not, which says
+    # nothing of what changed), and, where it looked, what changed while the turn ran
+    looked: Literal["all", "part", "none"] | None = None
+    # 100 at most: the deleted ones, then those not known to be new, then the new ones,
+    # each by path
+    files: list[TurnFile] | None = None
+    more_files: int | None = None
+    other_sessions: bool | None = None  # another session's turn ran meanwhile
 
 
 class ErrorData(BridgeModel):

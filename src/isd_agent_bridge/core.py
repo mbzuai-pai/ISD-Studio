@@ -6,7 +6,8 @@ session Studio's own ID and each event its number, adds the events that only it 
 (ADR 0007), and hands a session's stream to whoever listens, from any point of it.
 No event it publishes holds a value of the session's secrets (ADR 0002, section 4); a
 value that arrived split over two pieces of a live stream is only removed from what
-records them.
+records them. After a turn it says what changed in the project folder while it ran, in
+a ``turn-files`` notice, where the service looks at folders (``Folders``; ADR 0021).
 
     core = Core({"codex": adapter})
     info = await core.start("codex", spec, secrets, run_id=run_id)
@@ -244,6 +245,33 @@ class Listing(Protocol):
     async def settle(
         self, project: ResourceRef, held: Collection[str]
     ) -> Sequence[ListedSession]: ...
+
+
+class FolderTurn(Protocol):
+    """The service's look at a project's folder over one turn (ADR 0021). What it
+    found is the data of a ``turn-files`` notice without its code."""
+
+    def ended(self) -> Json | Awaitable[Json]:
+        """The turn has ended: what changed while it ran, at once where there is
+        nothing to wait for."""
+        ...
+
+    def so_far(self) -> Json:
+        """The same as far as it is known by now, where there is no time to wait."""
+        ...
+
+    def drop(self) -> None:
+        """No turn came of it."""
+        ...
+
+
+class Folders(Protocol):
+    """What looks at projects' folders (ADR 0021)."""
+
+    def turn(self, session: SessionInfo, folder: Path) -> FolderTurn:
+        """A turn of ``session`` begins now. ``folder`` is the one it works in. It
+        returns at once."""
+        ...
 
 
 _UNLISTED = (
@@ -548,6 +576,89 @@ class _Session:
         self.changes: dict[str, tuple[list[Json], list[Json] | None]] = {}
         self.cover: Callable[[Pending], Coroutine[Any, Any, None]] | None = None
         self.covering: set[asyncio.Task[None]] = set()
+        # the looks at the folder (``Folders``): of a message that is being handed
+        # over, of the turns that run, and of those that ended and are not told yet
+        self.folders: Folders | None = None
+        self.coming: FolderTurn | None = None
+        self.looking: dict[str, FolderTurn] = {}
+        self.telling: dict[asyncio.Future[Json], tuple[str, FolderTurn]] = {}
+        self.looks_ended = False  # the session takes no more events: none is begun
+
+    # ---- what changed in the folder -----------------------------------------------
+
+    def look_ahead(self) -> bool:
+        """A message that may begin a turn is about to be handed over: what changes
+        from now on may be the turn's. Whether a look was begun."""
+        if self.folders is None or self.turns or self.coming is not None:
+            return False
+        self.coming = self.folders.turn(self.info, self.folder)
+        return True
+
+    def look_on(self, turn_id: str) -> None:
+        """``turn_id`` runs: it has the look that was begun for its message, or one
+        that begins now. None begins once the looks have ended, as where a send returns
+        after its session closed: nothing would end it."""
+        if self.folders is None or self.looks_ended:
+            return
+        if turn_id in self.looking or turn_id in self.ended:
+            return
+        coming, self.coming = self.coming, None
+        self.looking[turn_id] = coming or self.folders.turn(self.info, self.folder)
+
+    def look_not(self) -> None:
+        """No turn came of the message that was to be handed over."""
+        if self.coming is not None:
+            self.coming.drop()
+            self.coming = None
+
+    def tell_files(self, turn_id: str) -> None:
+        """``turn_id`` has ended: say what changed in the folder while it ran, once
+        that is known. Nothing waits for it."""
+        if self.folders is None:
+            return
+        turn = self.looking.pop(turn_id, None)
+        if turn is None:  # it ended before the message that began it was answered
+            turn, self.coming = self.coming, None
+        if turn is None:
+            self.say_files(turn_id, {"looked": "none"})
+            return
+        found = turn.ended()
+        if isinstance(found, dict):
+            self.say_files(turn_id, found)
+            return
+        task = asyncio.ensure_future(found)
+        self.telling[task] = (turn_id, turn)
+        task.add_done_callback(self._files_found)
+
+    def _files_found(self, task: "asyncio.Future[Json]") -> None:
+        told = self.telling.pop(task, None)
+        if told is None or task.cancelled():
+            return  # said already, or the service shuts down
+        turn_id, turn = told
+        if (error := task.exception()) is not None:
+            _log.warning("a folder was not looked at: %s", type(error).__name__)
+        self.say_files(turn_id, turn.so_far() if error else task.result())
+
+    def say_files(self, turn_id: str, found: Json) -> None:
+        self.publish("notice", {"code": "turn-files", **found}, turn_id=turn_id)
+
+    def end_looks(self, *, say: bool) -> None:
+        """The session takes no more events: say what is known by now of the turns
+        that are still looked at."""
+        self.looks_ended = True
+        self.look_not()
+        telling, self.telling = self.telling, {}
+        for task, (turn_id, turn) in telling.items():
+            found = task.done() and not task.cancelled() and task.exception() is None
+            task.cancel()
+            if say:
+                self.say_files(turn_id, task.result() if found else turn.so_far())
+        looking, self.looking = self.looking, {}
+        for turn_id, turn in looking.items():
+            if say:
+                self.say_files(turn_id, turn.so_far())
+            else:
+                turn.drop()
 
     # ---- what goes out ----------------------------------------------------------
 
@@ -1181,7 +1292,9 @@ class _Session:
                 [_named_change(c) for c in data["changes"]],
                 _named_signs(data.get("agent_signs")),
             )
+        ends = False  # a turn's end, told for the first time
         if kind == "turn.started" and event.turn_id:
+            self.look_on(event.turn_id)
             self.turns.add(event.turn_id)
             self._forget_recorded()
             if self.change is not None and event.turn_id not in self.change[1]:
@@ -1194,6 +1307,7 @@ class _Session:
             # the adapter's own word for this turn
             self.runs.update(_settings_of(data))
         elif kind == "turn.ended" and event.turn_id:
+            ends = event.turn_id not in self.ended
             self.turns.discard(event.turn_id)
             self.ended.add(event.turn_id)
             if not self.turns:
@@ -1233,6 +1347,8 @@ class _Session:
             self.publish(extra_kind, extra, turn_id=event.turn_id)
         if kind == "turn.ended" and event.turn_id:
             self.turn_over(event.turn_id, data.get("status"), written)
+            if ends:
+                self.tell_files(event.turn_id)
         if kind == "approval.requested":
             self._asked(str(data.get("approval_id")), offered)
 
@@ -1360,6 +1476,9 @@ class _Session:
                     if turn_id in self.stopped:
                         data["stopped_by"] = "person"
                     self.publish("turn.ended", data, turn_id=turn_id)
+                    if self.folders is not None and turn_id not in self.looking:
+                        self.say_files(turn_id, {"looked": "none"})
+            self.end_looks(say=not cancelled)
             await self.log.check()  # what it finds it tells, which is an event too
             await self.settle()
             self.over = True
@@ -1619,6 +1738,8 @@ def _close_left_open(s: _Session) -> None:
     for turn_id in turns:
         if turn_id not in ended:
             s.publish("turn.ended", {"status": "interrupted"}, turn_id=turn_id)
+            if s.folders is not None:  # the service that ran it looks no more
+                s.say_files(turn_id, {"looked": "none"})
     s.ended.update(turns)
     for message_id, waiting in held.items():
         data = {
@@ -1767,6 +1888,7 @@ class Core:
         identify_timeout: float = IDENTIFY_TIMEOUT,
         listing: Listing | None = None,
         workspace: WorkspaceApprovals | None = None,
+        folders: Folders | None = None,
     ) -> None:
         """``own_secrets`` are the service's own: no session's events hold them.
 
@@ -1775,9 +1897,11 @@ class Core:
         (``BridgeHost.references``): asked before the message is taken, so that none is
         held that could not go out. ``render`` makes what an adapter is handed, when a
         message goes. ``logs(session_id, run_id, spec)`` opens a session's log,
-        ``listing`` is the projects' lists of their sessions, and ``workspace`` the
+        ``listing`` is the projects' lists of their sessions, ``workspace`` the
         service's handling of a ``workspace`` request
-        (``BridgeHost.workspace_approvals``)."""
+        (``BridgeHost.workspace_approvals``), and ``folders`` what looks at a project's
+        folder over each turn; without it no turn says what changed there."""
+        self._folders = folders
         self._listing = listing
         self._workspace = workspace
         self._own_secrets = tuple(own_secrets)
@@ -2009,6 +2133,7 @@ class Core:
             s.change = before.change if before else None  # chosen, and not used yet
             s.model_unchecked = before.model_unchecked if before else True
             s.listing, s.workspace = self._listing, self._workspace
+            s.folders = self._folders
             _follow_requests(s, before)
             # held here before, it says itself; else the list does, which has no effort
             s.runs = (
@@ -2382,10 +2507,19 @@ class Core:
         """Give a message to the runtime. ``close`` waits for what follows to be
         recorded."""
         s.writing = True
+        looks = s.look_ahead()
         try:
-            return await s.adapter.send(s.native_session, prepared)
+            turn_id = await s.adapter.send(s.native_session, prepared)
+        except BaseException:
+            if looks:
+                s.look_not()
+            raise
         finally:
             s.writing = False
+        if looks:
+            s.look_on(turn_id)
+            s.look_not()  # where the turn had a look already, or has ended
+        return turn_id
 
     async def _sent(
         self,
@@ -2845,6 +2979,7 @@ class Core:
         if info.title is not None:  # the runtime's name for it, which may quote one
             s.info = info.model_copy(update={"title": shown(info.title, s.clean)})
         s.workspace = self._workspace
+        s.folders = self._folders
         s.freed = partial(self._freed, s)
         s.now = partial(self._open_now, session_id)
         s.preset = spec.policy.preset

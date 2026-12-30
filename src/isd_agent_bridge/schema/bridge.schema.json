@@ -2257,6 +2257,20 @@
           ],
           "default": null
         },
+        "files": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/TurnFile"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "from_approval": {
           "anyOf": [
             {
@@ -2327,6 +2341,22 @@
           ],
           "default": null
         },
+        "looked": {
+          "anyOf": [
+            {
+              "enum": [
+                "all",
+                "part",
+                "none"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "may_have_arrived": {
           "anyOf": [
             {
@@ -2366,6 +2396,17 @@
           ],
           "default": null
         },
+        "more_files": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "native_id": {
           "anyOf": [
             {
@@ -2392,6 +2433,17 @@
           "default": null
         },
         "nothing_lost": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "other_sessions": {
           "anyOf": [
             {
               "type": "boolean"
@@ -4259,6 +4311,35 @@
         "status"
       ],
       "title": "TurnEndedData",
+      "type": "object"
+    },
+    "TurnFile": {
+      "additionalProperties": false,
+      "description": "A file of the project folder that changed while a turn ran (ADR 0021).",
+      "properties": {
+        "new": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "path": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "ref"
+      ],
+      "title": "TurnFile",
       "type": "object"
     },
     "TurnStartedData": {
