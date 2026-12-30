@@ -2,13 +2,13 @@
 
 import builtins
 import os
-import shutil
 import socket
 import stat
 import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -107,15 +107,45 @@ def test_folders_and_files_that_are_left_out(root: Path) -> None:
         ".DS_Store",
         "sub/.DS_Store",
         "env/pyvenv.cfg",
+        "env/bin/python",
         "env/lib/x.py",
+        "win/pyvenv.cfg",
+        "win/Scripts/python.exe",
         "keep.py",
     )
     assert listed(root) == {".ISD-is-not/kept.txt", "keep.py"}
 
 
 def test_a_project_folder_that_is_an_environment_itself_is_watched(root: Path) -> None:
-    make(root, "pyvenv.cfg", "a.py")
-    assert listed(root) == {"pyvenv.cfg", "a.py"}
+    make(root, "pyvenv.cfg", "bin/python", "a.py")
+    assert listed(root) == {"pyvenv.cfg", "bin/python", "a.py"}
+
+
+@pytest.mark.parametrize(
+    "copied",
+    [
+        ["studio.sqlite3"],
+        ["pyvenv.cfg"],
+        ["pyvenv.cfg", "bin"],  # a file of that name
+        ["studio.sqlite3", "project.json"],
+        ["studio.sqlite3", "lock"],
+        ["project.json", "lock"],
+    ],
+)
+def test_a_folder_with_some_of_what_marks_one_is_watched(
+    root: Path, copied: list[str]
+) -> None:
+    make(root, "results/fig.svg", *(f"results/{name}" for name in copied))
+    expected = {name for name in copied if name != "studio.sqlite3"}
+    assert listed(root) == {f"results/{name}" for name in ["fig.svg", *expected]}
+
+
+def test_the_files_of_a_database_are_left_out_wherever_they_are(root: Path) -> None:
+    names = ["studio.sqlite3", "studio.sqlite3-wal", "studio.sqlite3-shm"]
+    names.append("studio.sqlite3-journal")
+    make(root, *names, *(f"a/b/{name}" for name in names))
+    make(root, "a/studio.sqlite3.bak", "a/my-studio.sqlite3")
+    assert listed(root) == {"a/studio.sqlite3.bak", "a/my-studio.sqlite3"}
 
 
 @pytest.mark.parametrize(
@@ -497,18 +527,18 @@ def test_of_an_ignore_file_that_is_not_read_the_last_rules_are_kept(
     assert gone is not None and "private/patients.csv" in gone.files
 
 
-def test_an_environment_stays_one_while_its_folder_is_there(root: Path) -> None:
-    make(root, "env/pyvenv.cfg", "env/lib/a.py", "a.txt")
+def test_a_folder_is_left_out_only_for_as_long_as_it_is_an_environment(
+    root: Path,
+) -> None:
+    make(root, "env/pyvenv.cfg", "env/bin/python", "env/lib/a.py", "a.txt")
     first = look(root)
-    assert first is not None
-    (root / "env/pyvenv.cfg").unlink()  # its removal has begun
+    assert first is not None and set(first.files) == {"a.txt"}
+    assert first.ignored.path("env/lib/a.py")
+    (root / "env/pyvenv.cfg").unlink()
     second = look(root, first.ignored)
-    assert second is not None and set(second.files) == {"a.txt"}
-    shutil.rmtree(root / "env")
-    third = look(root, second.ignored)
-    assert third is not None
-    make(root, "env/lib/a.py")  # another folder of that name
-    assert set(listed(root, before=third.ignored)) == {"a.txt", "env/lib/a.py"}
+    assert second is not None
+    assert set(second.files) == {"a.txt", "env/bin/python", "env/lib/a.py"}
+    assert not second.ignored.path("env/lib/a.py")
 
 
 def test_of_the_lines_of_an_ignore_file_the_last_that_matches_decides() -> None:
@@ -593,16 +623,21 @@ def test_an_ignore_file_that_says_the_same_in_other_words_is_read_once(
     assert asked == [".gitignore"] * 2
 
 
-def test_a_folder_that_holds_a_store_is_not_looked_into(root: Path) -> None:
-    # A project's ``.isd`` under another name: its database changes with each revision.
-    make(root, "isd-old/studio.sqlite3", "isd-old/project.json", "a.txt")
+def test_a_folder_that_was_a_projects_isd_is_not_looked_into(root: Path) -> None:
+    make(root, "isd-old/studio.sqlite3", "isd-old/project.json", "isd-old/lock")
+    make(root, "isd-old/runs/a/record.json", "a.txt")
     make(root, "inner/.isd/studio.sqlite3", "inner/b.txt")
     first = look(root)
     assert first is not None and set(first.files) == {"a.txt", "inner/b.txt"}
-    (root / "isd-old/studio.sqlite3").unlink()  # its removal has begun
+    (root / "isd-old/lock").unlink()
     second = look(root, first.ignored)
-    assert second is not None and set(second.files) == set(first.files)
-    assert first.ignored.path("isd-old/lock")
+    assert second is not None
+    assert set(second.files) == {
+        "a.txt",
+        "inner/b.txt",
+        "isd-old/project.json",
+        "isd-old/runs/a/record.json",
+    }
 
 
 # The walk ----------------------------------------------------------------------------
@@ -660,6 +695,19 @@ def test_a_deep_tree_is_walked_with_few_descriptors(
         "d/d/other/x",
     }
     assert not held
+
+
+@posix
+def test_a_folder_that_was_not_reached_is_not_taken_for_the_one_before(
+    root: Path,
+) -> None:
+    make(root, "a/x/one", "a/z/two", "b/z/three")
+    with closing(scanning._Walk(root)) as walk:
+        walk.listing("a/x")
+        with pytest.raises(FileNotFoundError):
+            walk.listing("b/gone")  # it went away as the walk got to it
+        entries, _status = walk.listing("a/z")
+        assert [entry.name for entry in entries] == ["two"]
 
 
 @posix

@@ -3,10 +3,16 @@
 
 Each project has a helper of its own, so that one whose drive hangs holds up that project and
 no other, with no queue to manage. It is started when something is first to be read and ended
-when nothing was for a while. Each request has a time. Where no answer comes, because the time
-ran out and the helper was killed, or because it ended, the file is left for a later look, and
-the project waits longer each time before it starts another. A helper that does not die, stuck
-in its drive, is left behind, and no other is started for that folder while it is there.
+when nothing was for a while. A helper that says nothing for a while about a request is taken
+to hang, and killed; while it reads a long file it says that it goes on, so that a large file
+on a slow drive is not taken for that. Where no answer comes, because it was killed, ended or
+could not be started, the file is left for a later look, and the project waits longer each
+time before it starts another. A helper that does not die, stuck in its drive, is left
+behind, and no other is started for that folder while it is there.
+
+A file that got no answer is one to ask for last (:meth:`Reader.unheard`). After
+:data:`SILENT_AFTER` requests in a row got none, whatever the files, the folder is taken not
+to answer (:attr:`Reader.silent`) until one is answered.
 """
 
 import json
@@ -31,14 +37,16 @@ log = logging.getLogger(__name__)
 HASH_LIMIT: Final = 256 * 1024 * 1024
 """No larger file is read."""
 ANSWER_SECONDS: Final = 20.0
-BYTES_A_SECOND: Final = 4 * 1024 * 1024
-"""A request has :data:`ANSWER_SECONDS`, and a second more for each of this many bytes."""
+"""The longest that a helper may say nothing about a request."""
 WAIT_SECONDS: Final = 10.0
 """The wait before another helper after a request with no answer, doubled each time until
 one is answered."""
 LONGEST_WAIT_SECONDS: Final = 600.0
+SILENT_AFTER: Final = 3
+"""After this many requests in a row without an answer, the folder is taken not to answer."""
 GIVE_UP: Final = 3
-"""After this many requests for one file got no answer, it is taken as not to be read."""
+"""Each time one file has had this many requests without an answer, it is taken as not to be
+read."""
 IDLE_SECONDS: Final = 60.0
 """A helper that nothing was asked of for this long is ended."""
 _END_SECONDS: Final = 1.0
@@ -57,7 +65,8 @@ class NoAnswer(Exception):
 
 
 class NotNow(NoAnswer):
-    """No helper is asked: the folder waits after one that did not answer."""
+    """No helper is asked: the folder waits after one that did not answer, or none is to be
+    had."""
 
 
 class Stopped(Exception):
@@ -109,15 +118,17 @@ class _Helper:
         self.answers.put(b"")
 
     def ask(self, request: bytes, seconds: float) -> bytes:
-        """The answer, ``b""`` if the helper is gone. Raises :class:`~queue.Empty` after
-        ``seconds``."""
+        """The answer, ``b""`` if the helper is gone. Raises :class:`~queue.Empty` once it
+        has said nothing for ``seconds``."""
         assert self.process.stdin is not None
         try:
             self.process.stdin.write(request)
             self.process.stdin.flush()
         except (OSError, ValueError):  # ValueError: closed by another thread
             return b""
-        return self.answers.get(timeout=seconds)
+        while (line := self.answers.get(timeout=seconds)) == reading.GOING_ON:
+            pass
+        return line
 
     def end(self) -> bool:
         """Close its standard input, at which it ends, and kill it if that is not enough.
@@ -152,13 +163,28 @@ class Reader:
         self._used = 0.0
         self._unanswered = 0  # requests in a row
         self._not_before = 0.0
-        self._tries: dict[str, int] = {}  # by path, those without an answer
+        self._unheard: dict[str, int] = {}  # by path, requests without an answer
+        self.lost = 0.0  # seconds spent on requests that got none
+
+    @property
+    def silent(self) -> bool:
+        """Whether the folder is taken not to answer: requests in a row have not been."""
+        return self._unanswered >= SILENT_AFTER
+
+    @property
+    def ready(self) -> bool:
+        """Whether a request would be tried now, and not turned down for the wait."""
+        return self._clock() >= self._not_before
+
+    def unheard(self, path: str) -> bool:
+        """Whether a request for the file went without an answer, and none came since."""
+        return path in self._unheard
 
     def digest(self, path: str, stamp: tuple[int, int]) -> str | None:
         """``sha256:`` of the file at ``path`` with the size and modification time of
         ``stamp``, or None for one that is not read (see :func:`reading.answer`), for one
-        larger than :data:`HASH_LIMIT`, and for one that got no answer
-        :data:`GIVE_UP` times.
+        larger than :data:`HASH_LIMIT`, and for each time that it has had :data:`GIVE_UP`
+        requests without an answer.
 
         Raises :class:`OSError`, ``FileNotFoundError`` where it is gone, and
         :class:`NoAnswer` and :class:`Stopped`.
@@ -168,12 +194,11 @@ class Reader:
         except NotNow:
             raise
         except NoAnswer:
-            self._tries[path] = self._tries.get(path, 0) + 1
-            if self._tries[path] < GIVE_UP:
+            self._unheard[path] = self._unheard.get(path, 0) + 1
+            if self._unheard[path] % GIVE_UP:
                 raise
-            del self._tries[path]
             return None
-        self._tries.pop(path, None)
+        self._unheard.pop(path, None)
         sha256 = reply.get("sha256")
         return None if sha256 is None else str(sha256)
 
@@ -210,12 +235,11 @@ class Reader:
             "limit": limit,
             "stamp": stamp,
         }
-        size = limit if stamp is None else stamp[0]
         helper = self._running()
+        began = self._clock()
         try:
             line = helper.ask(
-                json.dumps(request).encode("ascii") + b"\n",
-                ANSWER_SECONDS + size / BYTES_A_SECOND,
+                json.dumps(request).encode("ascii") + b"\n", ANSWER_SECONDS
             )
         except Empty:
             line = b""
@@ -225,6 +249,7 @@ class Reader:
                     raise Stopped
                 self._helper = None
             self._end(helper)
+            self.lost += self._clock() - began
             self._wait_longer()
             raise NoAnswer(path)
         self._used, self._unanswered = self._clock(), 0
@@ -238,10 +263,11 @@ class Reader:
             if self._closed:
                 raise Stopped
             if self._helper is None:
+                if not self.ready:
+                    raise NotNow(self._root)
                 stuck = _STUCK.get(self._root)
-                if self._clock() < self._not_before or (
-                    stuck is not None and stuck.poll() is None
-                ):
+                if stuck is not None and stuck.poll() is None:
+                    self._wait_longer()  # none can be asked: no answer either
                     raise NotNow(self._root)
                 _STUCK.pop(self._root, None)
                 try:
@@ -249,7 +275,7 @@ class Reader:
                 except OSError as exc:
                     log.warning("%s: no process to read files: %s", self._root, exc)
                     self._wait_longer()
-                    raise NoAnswer(self._root) from exc
+                    raise NotNow(self._root) from exc  # not the file's doing
                 self._used = self._clock()
             return self._helper
 

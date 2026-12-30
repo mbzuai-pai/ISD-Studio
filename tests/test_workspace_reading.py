@@ -44,6 +44,19 @@ def answer(root, path, *rest):
 reading.answer = answer
 reading.main()
 """
+# The real process on a slow drive: a byte at a time, each after a while.
+SLOW = f"""
+import os, sys, time
+sys.path.insert(0, {SOURCE!r})
+from isd_studio.workspace import reading
+real = os.read
+def read(descriptor, size):
+    time.sleep(0.05)
+    return real(descriptor, size)
+os.read = read
+reading._BLOCK = 1
+reading.main()
+"""
 
 
 def make(root: Path, *paths: str, text: str = "x") -> None:
@@ -509,23 +522,58 @@ print(json.dumps({{"data": got}}), flush=True)
             os.close(end)
 
 
-def test_a_large_file_is_given_more_time(
+def test_it_says_that_it_goes_on_after_each_part(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make(root, "a", text="abcde")
+    monkeypatch.setattr(reading, "_BLOCK", 2)
+    said: list[None] = []
+    stamp = stamp_of(root / "a")
+    reply = reading.answer(str(root), "a", 10, stamp, lambda: said.append(None))
+    assert reply == {"sha256": sha(b"abcde")} and len(said) == 3
+
+
+def test_a_file_that_takes_long_to_read_is_not_taken_for_a_hang(
     root: Path, files: Reader, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    given: list[float] = []
-    real = reader._Helper.ask
+    command(monkeypatch, SLOW)
+    make(root, "a", text="x")
+    make(root, "large", text="y" * 30)
+    ask(files, root, "a")  # the process has started by now
+    monkeypatch.setattr(reader, "ANSWER_SECONDS", 1.0)
+    began = time.monotonic()
+    assert ask(files, root, "large") == sha(b"y" * 30)
+    assert time.monotonic() - began > 1.4
 
-    def noted(helper: Any, request: bytes, seconds: float) -> bytes:
-        given.append(seconds)
-        return real(helper, request, seconds)
 
-    monkeypatch.setattr(reader._Helper, "ask", noted)
-    make(root, "a")
-    with (root / "large").open("wb") as file:
-        file.truncate(40 * 1024 * 1024)
-    ask(files, root, "a")
-    ask(files, root, "large")
-    assert given == [pytest.approx(20), pytest.approx(30)]
+def test_the_process_is_an_isolated_interpreter_that_writes_no_bytecode() -> None:
+    *interpreter, script = reader._command()
+    assert script == reading.__file__
+    probe = "import sys; print(sys.flags.isolated, sys.flags.no_site, sys.dont_write_bytecode)"
+    done = subprocess.run(
+        [*interpreter, "-c", probe],
+        capture_output=True,
+        env=reader._environment(),
+        check=True,
+        timeout=60,
+    )
+    assert done.stdout.split() == [b"1", b"1", b"True"]
+
+
+def test_what_the_process_writes_to_stderr_goes_nowhere(
+    root: Path,
+    files: Reader,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    command(
+        monkeypatch,
+        "import json, sys; sys.stderr.write('ISD-NOT-SHOWN'); sys.stderr.flush();"
+        "sys.stdin.readline(); print(json.dumps({'data': ''}), flush=True)",
+    )
+    assert files.content("anything", 10) == b""
+    files.close()
+    assert "ISD-NOT-SHOWN" not in capfd.readouterr().err
 
 
 def test_the_process_gets_none_of_the_services_environment(
@@ -568,6 +616,7 @@ def test_the_packaged_applications_entry_reads(root: Path) -> None:
         assert process.stdin is not None and process.stdout is not None
         process.stdin.write(json.dumps(request).encode() + b"\n")
         process.stdin.flush()
+        assert process.stdout.readline() == reading.GOING_ON
         assert json.loads(process.stdout.readline()) == {"sha256": sha(b"x")}
         process.stdin.close()
         assert process.wait(30) == 0
@@ -600,7 +649,6 @@ def hangs(
         ask(files, root, "a")  # the process has started by now
         with monkeypatch.context() as patched:
             patched.setattr(reader, "ANSWER_SECONDS", 0.2)
-            patched.setattr(reader, "BYTES_A_SECOND", 1e12)
             with pytest.raises(NoAnswer):
                 ask(files, root, name)
 
@@ -638,7 +686,6 @@ def test_a_process_that_does_not_answer_is_killed_and_the_folder_waits_longer(
         clock.now += 1
         if wait == WAIT_SECONDS:  # it hangs again at once
             with pytest.MonkeyPatch.context() as patched:
-                patched.setattr(reader, "BYTES_A_SECOND", 1e12)
                 patched.setattr(reader, "ANSWER_SECONDS", 2.0)
                 with pytest.raises(NoAnswer):
                     ask(files, root, "hang")
@@ -654,14 +701,47 @@ def test_a_file_that_never_gets_an_answer_is_given_up(
     command(monkeypatch, HANGING)
     make(root, "hang")
     monkeypatch.setattr(reader, "ANSWER_SECONDS", 0.2)
-    monkeypatch.setattr(reader, "BYTES_A_SECOND", 1e12)
-    for _ in range(GIVE_UP - 1):
-        with pytest.raises(NoAnswer):
-            ask(files, root, "hang")
-        with pytest.raises(NotNow):  # which is no try
-            ask(files, root, "hang")
+    for text in ("x", "changed"):  # it gets as many tries again once it has changed
+        make(root, "hang", text=text)
+        for _ in range(GIVE_UP - 1):
+            with pytest.raises(NoAnswer):
+                ask(files, root, "hang")
+            with pytest.raises(NotNow):  # which is no try
+                ask(files, root, "hang")
+            clock.now += 1000
+        assert ask(files, root, "hang") is None and files.unheard("hang")
         clock.now += 1000
-    assert ask(files, root, "hang") is None
+
+
+def test_requests_in_a_row_without_an_answer_make_the_folder_silent(
+    root: Path, files: Reader, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make(root, "a", "b", "c", "d")
+    command(monkeypatch, "pass")  # it ends at once
+    for name in "abc":
+        assert not files.silent
+        clock.now += 1000
+        with pytest.raises(NoAnswer):
+            ask(files, root, name)
+    assert files.silent and not files.ready
+    assert files.unheard("a") and not files.unheard("d")
+    monkeypatch.undo()
+    clock.now += 1000
+    assert files.ready and ask(files, root, "d") == sha(b"x")
+    assert not files.silent and files.unheard("a")
+    assert ask(files, root, "a") and not files.unheard("a")
+
+
+def test_a_process_that_cannot_be_had_is_not_held_against_the_file(
+    root: Path, files: Reader, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make(root, "a")
+    monkeypatch.setattr(reader, "_command", lambda: [str(root / "no-such-program")])
+    for _ in range(3):
+        clock.now += 1000
+        with pytest.raises(NotNow):
+            ask(files, root, "a")
+    assert files.silent and not files.unheard("a")
 
 
 def test_an_answer_forgets_the_requests_that_had_none(
@@ -687,7 +767,6 @@ def test_no_other_process_is_started_beside_one_that_does_not_die(
     make(root, "a")
     command(monkeypatch, "import time; time.sleep(60)")  # it reads no input either
     monkeypatch.setattr(reader, "ANSWER_SECONDS", 0.1)
-    monkeypatch.setattr(reader, "BYTES_A_SECOND", 1e12)
     monkeypatch.setattr(reader, "_END_SECONDS", 0.05)
     stuck: list[Any] = []
     with monkeypatch.context() as patched:
@@ -701,8 +780,14 @@ def test_no_other_process_is_started_beside_one_that_does_not_die(
     for one in (files, other):
         with pytest.raises(NotNow):
             ask(one, root, "a")
+    assert not files.silent
+    clock.now += 1000
+    with pytest.raises(NotNow):  # each wait that ends with it still there counts
+        ask(files, root, "a")
+    assert files.silent and not files.unheard("b")
     process.kill()
     process.wait(10)
+    clock.now += 1000
     assert ask(files, root, "a") == sha(b"x")
 
 

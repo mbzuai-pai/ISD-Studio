@@ -10,7 +10,9 @@ that stops answering holds up the child alone, which the service ends
 This module is the child's side. It imports only the standard library, so that it starts fast
 and can be run as a file, and it writes nothing but its answers. It is given one request a
 line, in JSON, and gives one line back. It ends when its standard input closes, also in the
-middle of a read, so it does not outlive the service, however the service ended.
+middle of a read, so it does not outlive the service, however the service ended. While it
+reads a long file it says that it goes on (:data:`GOING_ON`), so that the service can tell
+that from a drive that has stopped answering.
 """
 
 import errno
@@ -21,13 +23,16 @@ import signal
 import stat
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from queue import SimpleQueue
 from typing import IO, Any, Final
 
-__all__ = ["answer", "is_link", "main", "serve"]
+__all__ = ["GOING_ON", "answer", "is_link", "main", "serve"]
 
+GOING_ON: Final = b"\n"
+"""The line that says, after each part of a file that was read, that the answer is coming."""
 _BLOCK: Final = 1 << 20
 _REPARSE_POINT: Final = 0x400  # Windows: a file attribute
 _NAME_SURROGATE: Final = 0x20000000  # of a reparse tag: another name for something else
@@ -55,7 +60,11 @@ def is_link(status: os.stat_result) -> bool:
 
 
 def answer(
-    root: str, path: str, limit: int, stamp: tuple[int, int] | None
+    root: str,
+    path: str,
+    limit: int,
+    stamp: tuple[int, int] | None,
+    going_on: Callable[[], object] = lambda: None,
 ) -> dict[str, Any]:
     """Read the file at ``path`` under ``root``, if it is one to read: a regular file with
     one name, no larger than ``limit``, on this disk, reached by no link.
@@ -63,14 +72,14 @@ def answer(
     With ``stamp``, the size and modification time that the file was found with, the answer
     is ``{"sha256": …}``; without, ``{"data": …}``, its bytes as latin-1. Otherwise
     ``{"refused": …}`` for a file that is not read or does not hold still, or
-    ``{"errno": …}``.
+    ``{"errno": …}``. ``going_on`` is called after each part of a file that is hashed.
     """
     try:
         with _opened(root, path, limit) as descriptor:
             if descriptor is None:
                 return {"refused": True}
             if stamp is not None:
-                return _digest(descriptor, stamp)
+                return _digest(descriptor, stamp, going_on)
             return {"data": _content(descriptor, limit).decode("latin-1")}
     except OSError as exc:
         return {"errno": exc.errno or errno.EIO}
@@ -84,7 +93,9 @@ def _content(descriptor: int, limit: int) -> bytes:
     return b"".join(blocks)
 
 
-def _digest(descriptor: int, stamp: tuple[int, int]) -> dict[str, Any]:
+def _digest(
+    descriptor: int, stamp: tuple[int, int], going_on: Callable[[], object]
+) -> dict[str, Any]:
     def as_found() -> bool:
         status = os.fstat(descriptor)
         return (status.st_size, status.st_mtime_ns) == stamp
@@ -99,6 +110,7 @@ def _digest(descriptor: int, stamp: tuple[int, int]) -> dict[str, Any]:
             return {"refused": True}
         sha256.update(block)
         left -= len(block)
+        going_on()
     if not as_found():
         return {"refused": True}
     return {"sha256": "sha256:" + sha256.hexdigest()}
@@ -170,6 +182,10 @@ def serve(requests: IO[bytes], answers: IO[bytes]) -> None:
             waiting.put(line)
         os._exit(0)  # the service has closed its end, or is gone
 
+    def say(line: bytes) -> None:
+        answers.write(line)
+        answers.flush()
+
     threading.Thread(target=listen, daemon=True).start()
     while True:
         asked = json.loads(waiting.get())
@@ -179,9 +195,8 @@ def serve(requests: IO[bytes], answers: IO[bytes]) -> None:
         )
         found = asked["stamp"]
         stamp = None if found is None else (found[0], found[1])
-        reply = answer(root, path, asked["limit"], stamp)
-        answers.write(json.dumps(reply).encode("ascii") + b"\n")
-        answers.flush()
+        reply = answer(root, path, asked["limit"], stamp, partial(say, GOING_ON))
+        say(json.dumps(reply).encode("ascii") + b"\n")
 
 
 def main() -> None:

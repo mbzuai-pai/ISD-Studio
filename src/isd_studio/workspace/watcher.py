@@ -12,6 +12,11 @@ no pin. Past :data:`~isd_studio.workspace.store.REVISION_REF_CAP` files are coun
 read. A content that the log already has for a path, from an earlier look or from an artifact
 registered there, is not recorded again.
 
+Where the folder does not answer at all (:attr:`~isd_studio.workspace.reader.Reader.silent`),
+what changed is listed at once without a pin, and listed again with one, in a later revision,
+once it answers. The first :data:`~isd_studio.workspace.store.REVISION_REF_CAP` such files are
+remembered for that, while the watcher runs.
+
 The watcher stops by itself, and says nothing, once its store is closed or may no longer be
 written.
 """
@@ -76,6 +81,8 @@ class Watcher:
         self._stopping = threading.Event()
         self._turn = threading.Lock()  # one look at a time, whoever asks for it
         self._reader = Reader(store.folder, clock=clock)
+        # Listed without a pin for want of an answer, to be pinned once one comes.
+        self._owed: dict[str, Stamp] = {}
         self._tracker = Tracker(
             partial(
                 scan,
@@ -123,9 +130,14 @@ class Watcher:
     def _run(self) -> None:
         pause = 0.0
         while not self._stopping.wait(pause):
-            began = self._clock()
-            self._look_once()
-            pause = pause_after(self._clock() - began)
+            pause = self._look_and_pace()
+
+    def _look_and_pace(self) -> float:
+        """One look, and the pause to make after it. It goes by what the look took, less
+        what was spent waiting for answers that never came, which is no work to spread."""
+        began, lost = self._clock(), self._reader.lost
+        self._look_once()
+        return pause_after(self._clock() - began - (self._reader.lost - lost))
 
     def _look_once(self) -> AbstractSet[str]:
         """One look, and one revision for what is due. Returns the paths still held."""
@@ -141,8 +153,14 @@ class Watcher:
                 # as a call there: a long one would count as a folder that does not.
                 folder_of(self._store.folder).refuse()
                 due = self._tracker.look()
-                if due:
-                    self._record(due)
+                self._owed = {  # less what is ignored since it was listed
+                    path: stamp
+                    for path, stamp in self._owed.items()
+                    if not self._tracker.ignores(path)
+                }
+                again = dict(self._owed) if self._reader.ready else {}
+                if due or again:
+                    self._record(due, again)
                     self._tracker.settle(due)
                 self._failing = False
             except StoreReadOnly:
@@ -158,25 +176,62 @@ class Watcher:
             self._reader.tidy()
             return self._tracker.held
 
-    def _record(self, due: dict[str, Stamp | None]) -> None:
-        """Append one revision for the changes. A file that went away since the look, came
-        back or could not be read in its time is taken out of ``due``, for a later look."""
+    def _record(self, due: dict[str, Stamp | None], again: dict[str, Stamp]) -> None:
+        """Append one revision for the changes that are ``due``, and for those listed before
+        without a pin (``again``) that can be pinned now. A file that went away since the
+        look, came back or got no answer is taken out of ``due``, for a later look; once
+        the folder does not answer at all, what changed is listed without a pin instead."""
+        owed = dict(self._owed)  # kept only once the revision is in
+        changes = self._changes(due, again, owed)
+        if changes:
+            self._append(changes)
+        self._owed = owed
+
+    def _changes(
+        self,
+        due: dict[str, Stamp | None],
+        again: dict[str, Stamp],
+        owed: dict[str, Stamp],
+    ) -> list[tuple[str, str | None, str]]:
+        """What the revision is to list: path, pin and reference. ``owed`` is brought up
+        to date."""
+        batch = {**again, **due}
         with self._store.read() as db:
-            recorded = self._recorded(db, due)
-        changes: list[tuple[str, str | None, str]] = []  # path, pin, reference
-        for path, stamp in sorted(due.items()):
+            recorded = self._recorded(db, batch)
+        changes: list[tuple[str, str | None, str]] = []
+        # What has just changed, by name; then what is only to be pinned, the newest
+        # first, as the likeliest to be the person's and to be answered.
+        order = sorted(due) + sorted(
+            again.keys() - due.keys(), key=lambda one: -again[one].mtime_ns
+        )
+        # And last what got no answer before, so that it holds up nothing else.
+        for path in sorted(order, key=self._reader.unheard):
+            stamp = batch[path]
             version = None if stamp is not None else _GONE
+            listed = stamp is not None and owed.get(path) == stamp  # without a pin
+            if stamp is None:
+                owed.pop(path, None)
             # Only what the revision lists is read.
-            if stamp is not None and len(changes) < REVISION_REF_CAP:
+            elif len(changes) < REVISION_REF_CAP:
                 try:
                     version = self._reader.digest(path, stamp)
-                except (FileNotFoundError, NotADirectoryError, NoAnswer):
-                    del due[path]
+                    owed.pop(path, None)
+                except NoAnswer:
+                    if not self._reader.silent:
+                        due.pop(path, None)
+                        continue
+                    if path in owed or len(owed) < REVISION_REF_CAP:
+                        owed[path] = stamp
+                except (FileNotFoundError, NotADirectoryError):
+                    owed.pop(path, None)
+                    due.pop(path, None)
                     continue
                 except OSError:
-                    version = None  # it cannot be read, and that it changed is known
+                    owed.pop(path, None)  # it cannot be read: that it changed is known
             uri = self._uri(path, version)
-            if uri is None or (version is not None and recorded.get(path) == version):
+            if uri is None or (version is None and listed):
+                continue
+            if version is not None and recorded.get(path) == version:
                 continue
             changes.append((path, version, uri))
         # Reading takes time, and a file that was gone may have been written since.
@@ -185,9 +240,9 @@ class Watcher:
         )
         for path in back:
             del due[path]
-        changes = [change for change in changes if change[0] not in back]
-        if not changes:
-            return
+        return [change for change in changes if change[0] not in back]
+
+    def _append(self, changes: list[tuple[str, str | None, str]]) -> None:
         try:
             with self._store.transaction({"kind": "studio"}, _OPERATION) as tx:
                 # A command may have recorded some of it while the files were read.

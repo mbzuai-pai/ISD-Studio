@@ -4,6 +4,7 @@ import asyncio
 import builtins
 import hashlib
 import io
+import json
 import logging
 import os
 import shutil
@@ -15,17 +16,28 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
+from queue import Empty, SimpleQueue
 from typing import Any
 
 import pytest
 
 from isd_studio.workspace import reader as reader_module
+from isd_studio.workspace import reading
 from isd_studio.workspace import watcher as watcher_module
 from isd_studio.workspace.answering import Folder, Unanswered
 from isd_studio.workspace.content import Content
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.projects import Project, Projects
-from isd_studio.workspace.reader import IDLE_SECONDS, NoAnswer, Reader
+from isd_studio.workspace.reader import (
+    ANSWER_SECONDS,
+    GIVE_UP,
+    IDLE_SECONDS,
+    LONGEST_WAIT_SECONDS,
+    SILENT_AFTER,
+    NoAnswer,
+    Reader,
+)
+from isd_studio.workspace.scanning import PAUSE_SECONDS
 from isd_studio.workspace.store import (
     REVISION_REF_CAP,
     ProjectStore,
@@ -1051,23 +1063,37 @@ def test_a_name_that_changes_its_case_alone_is_one_gone_and_one_there(
     assert said(revision)["a.txt"] == "absent"
 
 
-def test_what_is_left_out_stays_so_while_the_rule_for_it_is_taken_apart(
+def test_what_the_ignore_file_leaves_out_stays_so_while_it_is_not_read(
     project: Project, folder: Path, make: Make, tmp_path: Path
 ) -> None:
-    write(folder, "env/pyvenv.cfg")
-    write(folder, "env/lib/a.py")
     write(folder, ".gitignore", "private/\n")
     write(folder, "private/patients.csv", "1")
     watcher = make()
-    watcher.look()
-    (folder / "env/pyvenv.cfg").unlink()  # an environment that is being removed
-    watcher.look()
-    shutil.rmtree(folder / "env")
     watcher.look()
     os.link(folder / ".gitignore", tmp_path / "copy-of-the-ignore-file")
     write(folder, "private/patients.csv", "22")
     watcher.look()
     assert recorded(project) == []
+
+
+@pytest.mark.parametrize("name", ["studio.sqlite3", "pyvenv.cfg"])
+def test_a_folder_that_one_such_file_was_copied_into_stays_watched(
+    project: Project, folder: Path, make: Make, name: str
+) -> None:
+    write(folder, "results/fig.svg", "1")
+    watcher = make()
+    watcher.look()
+    write(folder, f"results/{name}", "copy")
+    watcher.look()
+    (folder / "results" / name).unlink()
+    watcher.look()
+    after = project.store.rev
+    changed = write(folder, "results/fig.svg", "changed later")
+    made = write(folder, "results/new.csv", "new")
+    watcher.look()
+    assert [said(r) for r in recorded(project, after)] == [
+        {"results/fig.svg": changed, "results/new.csv": made}
+    ]
 
 
 def test_a_folder_that_does_not_answer_is_not_looked_at(
@@ -1345,3 +1371,298 @@ def test_the_preview_service_watches_its_projects(
     assert project.watcher.stopped
     with closing(sqlite3.connect(project.folder / ".isd" / "studio.sqlite3")) as db:
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+# A drive or a process that does not answer --------------------------------------------
+
+
+class Drive:
+    """Stands for the reading processes of a test: they read in this one, and give no
+    answer about the paths that ``hangs`` says, which takes their time on the test's
+    clock."""
+
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+        self.hangs: Callable[[str], bool] = lambda path: path.startswith("hang")
+        self.starts = True  # whether a process can be had
+        self.dies = True  # whether one that hangs goes away when it is killed
+        self.asked: list[str] = []
+
+    def helper(self) -> "StandIn":
+        if not self.starts:
+            raise OSError("no process")
+        return StandIn(self)
+
+
+class StandIn:
+    def __init__(self, drive: Drive) -> None:
+        self.drive = drive
+        self.answers: SimpleQueue[bytes] = SimpleQueue()
+        self.process = self
+
+    def ask(self, request: bytes, seconds: float) -> bytes:
+        asked = json.loads(request)
+        root, path = (
+            os.fsdecode(asked[key].encode("latin-1")) for key in ("root", "path")
+        )
+        self.drive.asked.append(path)
+        if self.drive.hangs(path):
+            self.drive.clock.now += seconds
+            raise Empty
+        stamp = asked["stamp"] and tuple(asked["stamp"])
+        reply = reading.answer(root, path, asked["limit"], stamp)
+        return json.dumps(reply).encode("ascii")
+
+    def end(self) -> bool:
+        return self.drive.dies
+
+    def poll(self) -> int | None:
+        return 0 if self.drive.dies else None
+
+
+@pytest.fixture
+def drive(monkeypatch: pytest.MonkeyPatch, clock: Clock) -> Drive:
+    one = Drive(clock)
+    monkeypatch.setattr(reader_module, "_Helper", one.helper)
+    monkeypatch.setattr(reader_module, "_STUCK", {})
+    return one
+
+
+def latest(project: Project) -> dict[str, str | None]:
+    """Each path that the log lists, with the pin it was last listed with."""
+    return {p: pin for r in recorded(project) for p, pin in said(r).items()}
+
+
+def watched(
+    watcher: Watcher,
+    clock: Clock,
+    until: Callable[[], bool],
+    every: float | None = None,
+) -> float:
+    """Look as the watcher's thread does, on the test's clock, until ``until``, and return
+    how long that took. With ``every``, look so often instead."""
+    began = clock.now
+    for _ in range(1000):
+        if until():
+            return clock.now - began
+        pause = watcher._look_and_pace()
+        clock.now += pause if every is None else every
+    raise AssertionError("it never came")
+
+
+def test_a_wait_for_an_answer_that_never_came_does_not_make_the_watcher_rest(
+    project: Project, folder: Path, make: Make, clock: Clock, drive: Drive
+) -> None:
+    watcher = make()
+    watcher.look()
+    write(folder, "hang")
+    began = clock.now
+    pause = watcher._look_and_pace()
+    assert clock.now - began >= ANSWER_SECONDS and drive.asked == ["hang"]
+    assert pause == PAUSE_SECONDS
+
+
+def test_without_a_process_to_read_what_changed_is_listed_soon_and_pinned_later(
+    project: Project, folder: Path, make: Make, clock: Clock, drive: Drive
+) -> None:
+    write(folder, "gone.txt")
+    watcher = make()
+    watcher.look()
+    drive.starts = False
+    (folder / "gone.txt").unlink()
+    pins = {name: write(folder, name, name) for name in ("f0", "f1", "f2")}
+    assert watched(watcher, clock, lambda: pins.keys() <= latest(project).keys()) < 120
+    assert latest(project) == {"gone.txt": "absent"} | dict.fromkeys(pins)
+    pins["note.md"] = write(folder, "note.md", "n")
+    assert watched(watcher, clock, lambda: "note.md" in latest(project)) < 5
+    listed = len(recorded(project))
+    for _ in range(20):
+        step(watcher)
+        clock.now += LONGEST_WAIT_SECONDS
+    assert len(recorded(project)) == listed  # said once
+    drive.starts = True
+    watched(watcher, clock, lambda: latest(project).items() >= pins.items())
+    assert len(recorded(project)) == listed + 1
+    assert drive.asked and not watcher._owed
+
+
+def test_one_file_that_hangs_holds_the_others_back_only_briefly(
+    project: Project, folder: Path, make: Make, clock: Clock, drive: Drive
+) -> None:
+    watcher = make()
+    watcher.look()
+    pins = {name: write(folder, name, name) for name in ("a.txt", "hang", "z.txt")}
+    assert watched(watcher, clock, lambda: "z.txt" in latest(project)) < 60
+    watched(watcher, clock, lambda: "hang" in latest(project))
+    assert latest(project) == pins | {"hang": None}
+    pins["note.md"] = write(folder, "note.md", "n")
+    assert watched(watcher, clock, lambda: "note.md" in latest(project)) < 30
+    listed = len(recorded(project))
+    for _ in range(20):
+        step(watcher)
+        clock.now += LONGEST_WAIT_SECONDS
+    assert drive.asked.count("hang") == GIVE_UP and len(recorded(project)) == listed
+
+
+def test_ten_files_that_hang_do_not_hold_back_the_note_that_sorts_after_them(
+    project: Project, folder: Path, make: Make, clock: Clock, drive: Drive
+) -> None:
+    watcher = make()
+    watcher.look()
+    hung = [f"hang{number}" for number in range(10)]
+    for name in hung:
+        write(folder, name, name)
+    note = write(folder, "note.md", "n")
+    assert watched(watcher, clock, lambda: "note.md" in latest(project)) < 120
+    assert len(drive.asked) == SILENT_AFTER  # then all of it was listed
+    assert latest(project) == dict.fromkeys([*hung, "note.md"])
+    # The newest of what has no pin is tried first, and so it comes back.
+    assert watched(watcher, clock, lambda: latest(project)["note.md"] == note) < 120
+    watched(watcher, clock, lambda: not watcher._owed, every=LONGEST_WAIT_SECONDS)
+    assert latest(project) == dict.fromkeys(hung) | {"note.md": note}
+    listed = [path for r in recorded(project) for path in said(r)]
+    assert [listed.count(path) for path in hung] == [1] * 10  # said once each
+
+
+def test_a_process_that_hangs_and_does_not_die_holds_back_only_the_pins(
+    project: Project, folder: Path, make: Make, clock: Clock, drive: Drive
+) -> None:
+    watcher = make()
+    watcher.look()
+    drive.dies = False
+    write(folder, "hang")
+    note = write(folder, "note.md", "n")
+    assert watched(watcher, clock, lambda: "note.md" in latest(project)) < 120
+    write(folder, "later.txt")
+    assert watched(watcher, clock, lambda: "later.txt" in latest(project)) < 5
+    assert drive.asked == ["hang"]  # no other process is started beside it
+    drive.dies = True  # the drive comes back and it ends
+    watched(watcher, clock, lambda: latest(project)["note.md"] == note)
+
+
+def test_what_got_no_answer_is_asked_for_after_what_has_not_been_asked(
+    project: Project, folder: Path, make: Make, clock: Clock, drive: Drive
+) -> None:
+    watcher = make()
+    watcher.look()
+    write(folder, "hang")
+    write(folder, "z.txt")
+    watched(watcher, clock, lambda: len(drive.asked) == 3)
+    assert drive.asked == ["hang", "z.txt", "hang"]
+
+
+def test_what_was_listed_without_a_pin_and_has_changed_since_is_pinned_as_it_is(
+    project: Project, folder: Path, make: Make, clock: Clock, drive: Drive
+) -> None:
+    watcher = make()
+    watcher.look()
+    drive.starts = False
+    write(folder, "f0", "1")
+    write(folder, "f1", "1")
+    watched(watcher, clock, lambda: {"f0", "f1"} <= latest(project).keys())
+    (folder / "f0").unlink()
+    new = write(folder, "f1", "longer")
+    watched(watcher, clock, lambda: latest(project)["f0"] == "absent")
+    listed = len(recorded(project))
+    drive.starts = True
+    watched(watcher, clock, lambda: latest(project)["f1"] == new)
+    assert len(recorded(project)) == listed + 1
+    assert latest(project) == {"f0": "absent", "f1": new} and not watcher._owed
+
+
+def test_no_pin_is_owed_for_what_has_been_ignored_since(
+    project: Project, folder: Path, make: Make, clock: Clock, drive: Drive
+) -> None:
+    watcher = make()
+    watcher.look()
+    drive.starts = False
+    write(folder, "data/x.csv")
+    pin = write(folder, "a.txt")
+    watched(watcher, clock, lambda: "data/x.csv" in latest(project))
+    write(folder, ".gitignore", "data/\n")
+    drive.starts = True
+    watched(watcher, clock, lambda: latest(project)["a.txt"] == pin)
+    watched(watcher, clock, lambda: not watcher._owed)
+    assert latest(project)["data/x.csv"] is None
+
+
+def test_while_the_ignore_file_gets_no_answer_what_changes_is_still_listed(
+    project: Project, folder: Path, make: Make, clock: Clock, drive: Drive
+) -> None:
+    write(folder, ".gitignore", "data/\n")
+    watcher = make()
+    watcher.look()
+    drive.hangs = lambda path: path == ".gitignore"
+    write(folder, ".gitignore", "data/\nother/\n")
+    pin = write(folder, "a.txt")
+    write(folder, "data/x.csv")  # what was last read of it still holds
+    assert watched(watcher, clock, lambda: "a.txt" in latest(project)) < 120
+    assert latest(project)["a.txt"] is None and "data/x.csv" not in latest(project)
+    drive.hangs = lambda path: False
+    watched(watcher, clock, lambda: latest(project)["a.txt"] == pin)
+    assert "data/x.csv" not in latest(project)
+
+
+def test_a_file_that_was_away_and_is_back_is_listed_again(
+    project: Project,
+    folder: Path,
+    make: Make,
+    clock: Clock,
+    drive: Drive,
+    tmp_path: Path,
+) -> None:
+    watcher = make()
+    watcher.look()
+    drive.starts = False
+    write(folder, "f0")
+    watched(watcher, clock, lambda: "f0" in latest(project))
+    (folder / "f0").rename(tmp_path / "away")
+    watched(watcher, clock, lambda: latest(project)["f0"] == "absent")
+    (tmp_path / "away").rename(folder / "f0")  # with the size and time that it had
+    watched(watcher, clock, lambda: latest(project)["f0"] is None)
+
+
+def test_a_pin_is_still_owed_when_the_revision_could_not_be_written(
+    project: Project,
+    folder: Path,
+    make: Make,
+    clock: Clock,
+    drive: Drive,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    watcher = make()
+    watcher.look()
+    drive.starts = False
+    pin = write(folder, "a.txt")
+    watched(watcher, clock, lambda: "a.txt" in latest(project))
+    drive.starts = True
+    with monkeypatch.context() as patched:
+
+        def busy(*args: Any) -> None:
+            raise sqlite3.OperationalError("database is locked")
+
+        patched.setattr(project.store, "transaction", busy)
+        clock.now += LONGEST_WAIT_SECONDS
+        step(watcher)
+    assert latest(project) == {"a.txt": None}
+    watched(watcher, clock, lambda: latest(project)["a.txt"] == pin)
+
+
+def test_no_more_pins_are_owed_than_a_revision_lists(
+    project: Project,
+    folder: Path,
+    make: Make,
+    clock: Clock,
+    drive: Drive,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(watcher_module, "REVISION_REF_CAP", 3)
+    watcher = make()
+    watcher.look()
+    drive.starts = False
+    for number in range(5):
+        write(folder, f"f{number}")
+    watched(watcher, clock, lambda: len(latest(project)) == 5)
+    write(folder, "g")
+    watched(watcher, clock, lambda: "g" in latest(project))
+    assert len(watcher._owed) == 3

@@ -10,10 +10,11 @@ no link followed, and files are only asked about with ``lstat``. What has to be 
 by another process (:mod:`~isd_studio.workspace.reader`).
 
 **What is not looked at.** A folder named ``.isd``, ``.git``, ``node_modules`` or
-``__pycache__``; a folder below the top that holds ``pyvenv.cfg`` (a virtual environment) or
-``studio.sqlite3`` (a project's ``.isd`` under another name, whose database changes with each
-revision); ``.DS_Store``; the temporary files of editors and of Studio (:data:`TEMPORARY`);
-the folders the caller keeps out; and what the top ``.gitignore`` says. Of gitignore's
+``__pycache__``; a folder below the top that is a project's ``.isd`` under another name or a
+Python virtual environment (:func:`_apart` says how they are told); ``.DS_Store``; the files
+of a project's database, wherever they lie, since recording their change would change them;
+the temporary files of editors and of Studio (:data:`TEMPORARY`); the folders the caller
+keeps out; and what the top ``.gitignore`` says. Of gitignore's
 patterns these are read: a name, with ``*``, ``?`` and ``[…]``; a trailing ``/`` for a
 folder; a leading ``/`` for the top; and ``!``. Not read: a pattern with a ``/`` inside
 (``docs/*.log``), ``**``, a ``\\`` escape, a ``.gitignore`` below the top,
@@ -21,9 +22,7 @@ folder; a leading ``/`` for the top; and ``!``. Not read: a pattern with a ``/``
 nothing, so more is watched.
 
 Of an ignore file that is there and is not read (see :data:`IGNORE_LIMIT`, and
-:func:`~isd_studio.workspace.reading.answer`) the rules that were last read are kept. A
-folder left out for what it holds stays so while it is there, also with that file gone, as in
-the middle of its removal.
+:func:`~isd_studio.workspace.reading.answer`) the rules that were last read are kept.
 """
 
 import errno
@@ -42,6 +41,7 @@ from operator import itemgetter
 from pathlib import Path
 from typing import Final, NamedTuple
 
+from isd_studio.workspace.lock import LOCK_FILE
 from isd_studio.workspace.projectfile import ISD_FOLDER, is_link_or_junction
 from isd_studio.workspace.reader import NoAnswer, Stopped
 from isd_studio.workspace.store import STORE_FILE
@@ -105,10 +105,15 @@ _TEMPORARY: Final = re.compile("|".join(map(fnmatch.translate, TEMPORARY)))
 _FOLDERS_LEFT_OUT: Final = frozenset(
     {ISD_FOLDER, ".git", "node_modules", "__pycache__"}
 )
-_FILES_LEFT_OUT: Final = frozenset({".git", ".ds_store"})  # ``.git``: a worktree's
+_FILES_LEFT_OUT: Final = frozenset(
+    {".git", ".ds_store"}  # ``.git``: a worktree's
+    | {STORE_FILE + end for end in ("", "-wal", "-shm", "-journal")}
+)
 _WILDCARD: Final = re.compile(r"[*?\[]")
-_APART: Final = frozenset({"pyvenv.cfg", STORE_FILE})
-"""A folder below the top that holds one of these is not looked into."""
+_STUDIO_PUTS: Final = frozenset({STORE_FILE, "project.json", LOCK_FILE})
+"""What an ``.isd/`` that Studio made holds, all of it."""
+_PROGRAMS: Final = frozenset({"bin", "Scripts"})
+"""The folder of a virtual environment's programs, on POSIX and on Windows."""
 _WALKS: Final = {os.open, os.stat} <= os.supports_dir_fd and hasattr(os, "O_NOFOLLOW")
 _FOLDER_FLAGS: Final = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
 _OPEN_FOLDERS: Final = 32
@@ -239,9 +244,10 @@ def scan(
     nothing: the folder or its ``.isd/`` is not there, the folder cannot be listed, or it or
     a disk inside it went away while it was listed, as with a disk that is unplugged.
 
-    ``before`` is what the last look left out, which holds where the folder no longer says
-    it. ``read`` reads the ignore file. ``keep_out`` are folders that are not looked into
-    wherever they are met. Raises :class:`Stopped` once ``stop`` says so.
+    ``before`` is what the last look left out: its rules hold where the ignore file is
+    there and is not read. ``read`` reads the ignore file. ``keep_out`` are folders that
+    are not looked into wherever they are met. Raises :class:`Stopped` once ``stop`` says
+    so.
     """
     there = _there(root)
     if there is None:
@@ -264,12 +270,9 @@ def scan(
             if stop():
                 raise Stopped
             folder, device = pending.pop()
-            if folder in before.folders:  # still so, also without the file that said it
-                apart.add(folder)
-                continue
             try:
                 entries, status_of = walk.listing(folder)
-                if folder and any(entry.name in _APART for entry in entries):
+                if folder and _apart(entries):
                     apart.add(folder)
                     continue
                 for entry in entries:
@@ -320,6 +323,20 @@ def scan(
         frozenset(unreadable),
         frozenset(mounts),
         Ignored(ignored.rules, frozenset(apart), seen),
+    )
+
+
+def _apart(entries: Sequence[os.DirEntry[str]]) -> bool:
+    """Whether a folder with these entries is not looked into: an ``.isd/`` that was moved
+    or copied, or a virtual environment of Python. One file of either is not enough, since
+    anyone may copy one into a folder that they work in. It is asked at each look, so that
+    a folder that stops being one is watched again."""
+    names = {entry.name for entry in entries}
+    if _STUDIO_PUTS <= names:
+        return True
+    return "pyvenv.cfg" in names and any(
+        entry.name in _PROGRAMS and entry.is_dir(follow_symlinks=False)
+        for entry in entries
     )
 
 
@@ -385,6 +402,10 @@ class Tracker:
     def held(self) -> AbstractSet[str]:
         """The paths whose changes have been seen and are not settled."""
         return set(self._held)
+
+    def ignores(self, path: str) -> bool:
+        """Whether the last look that counted leaves the file at ``path`` out."""
+        return self._ignored.path(path)
 
     def look(self) -> dict[str, Stamp | None]:
         """Look, and return the changes that are due: each path with what its file is now,

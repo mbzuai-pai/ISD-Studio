@@ -10,15 +10,24 @@ A project is an ordinary folder, and editors, scripts and sync clients change fi
 
 The child is `reading.py`: the standard library only, run as a file, or as `isd-runtime read-files` in the packaged app. It gets a folder, a path and a limit, and answers with a hash, or the bytes of `.gitignore`, or why not. It follows no link, and opens only a regular file with one name, no larger than the limit and on this disk (a cloud placeholder is not downloaded). It writes nothing, runs at lower priority, inherits no descriptor and none of the service's environment but the temporary folder and what starting needs, and ends when its standard input closes, so also when the service is killed.
 
-Each project has its own, so that a drive that hangs holds up that project and no other, with no queue to manage. It starts when a file is first to be read and ends after 60 s without a request. A request has 20 s, and a second more for each 4 MB. Where no answer comes, the file is left for a later look and the project waits before the next child: 10 s, doubled each time, 600 s at most. After three requests without an answer a file is listed without a pin. A child that does not die when killed is left behind, and none other is started for that folder while it is there.
+Each project has its own, so that a drive that hangs holds up that project and no other, with no queue to manage. It starts when a file is first to be read and ends after 60 s without a request.
 
 Listing folders and `lstat` stay in the service: they open no regular file.
+
+## A drive or a child that does not answer
+
+A child that says nothing about a request for 20 s is taken to hang and is killed. While it reads a long file it says after each MB that it goes on, so a large file on a slow drive is not taken for that. Where no answer comes, the file is left for a later look and the project waits before the next request: 10 s, doubled each time, 600 s at most. A child that does not die when killed is left behind, and none other is started for that folder while it is there.
+
+- A file that got no answer is asked for after those that have not. Each time it has had three requests without one, it is listed without a pin and not asked for again until it changes.
+- After three requests in a row without an answer, whatever the files (no child to be had counts too), the folder is taken not to answer: **all that is due is listed at once without a pin**, until a request is answered. One file is still tried after each wait. What is saved is therefore in the log within about two minutes, also with many hung files or a child that does not die.
+- When it answers again, what was listed without a pin is listed once more with one, in a later revision: what has just changed first, then the newest.
+- **What stays without a pin:** more than the first 100 such files; what was listed before the project was closed (these are remembered in memory); and, while `.gitignore` itself gets no answer, everything, since it is asked for before the files.
 
 ## When it looks
 
 It polls, comparing each file's size and modification time with those of the last look, which needs no dependency and works on cloud-synced and network folders.
 
-- The pause between two looks is 2 s, at least 20 times what the last look took, and at most 60 s.
+- The pause between two looks is 2 s, at least 20 times what the last look took (not counting a wait for an answer that never came), and at most 60 s.
 - A change waits while its file is being written (it differs between two looks, or was modified less than 0.5 s ago), 10 s at most. What changes together is one revision.
 - A file time in whole seconds may be all the disk keeps (HFS+ one second, FAT two), and then a second write can leave size and time as they were. Such a file waits until it was modified 2.5 s ago, and one that had waited its 10 s before that is read again then. A time well ahead of the clock says nothing and holds nothing back.
 - A removal waits for a second look, since a save may move the old file aside first.
@@ -29,14 +38,15 @@ It polls, comparing each file's size and modification time with those of the las
 
 The actor is `studio`, with no command ID: who made a change stays unknown. A file made or changed is `isd://<project>/file/<path>?v=sha256:…`; one removed, `?v=absent`. A rename is both: the protocol has no way to say that they are one file, nor to tell "made" from "changed".
 
-A file that is not read is listed without a pin: one larger than 256 MB, one whose content is not on this disk, one with a second name, that cannot be opened, that is written to while it is read, or that got no answer. A revision lists 100 files and counts the others in `more`; those are not read.
+A file that is not read is listed without a pin: one larger than 256 MB, one whose content is not on this disk, one with a second name, that cannot be opened, that is written to while it is read, or that got no answer. A revision lists 100 files and counts the others in `more`; those are not read. A file may so be listed twice, without a pin and then with one.
 
 A content that the log already has for a path is not recorded again: from an earlier look, from an artifact registered there, or from the command that wrote it. A file that comes to rest before a command registers it is recorded by the watcher first. **Known:** where a command names a file in another letter case or Unicode form than the disk does, the watcher does not know them for one.
 
 ## What is not looked at
 
 - `.isd/`, `.git`, `node_modules`, `__pycache__`, `.DS_Store` and the Studio data directory.
-- A folder below the top with `pyvenv.cfg` (a virtual environment) or `studio.sqlite3` (a `.isd/` moved aside, whose database changes with each revision). It stays left out while the folder is there.
+- A database's own files, `studio.sqlite3` with `-wal`, `-shm` and `-journal`, wherever they are: recording that a moved database changed would change it again.
+- A folder below the top that is a Python virtual environment (`pyvenv.cfg` with its `bin` or `Scripts` beside it) or a `.isd/` that was moved or copied (`studio.sqlite3`, `project.json` and `lock` together). It is asked at each look, so one file of these copied into a folder leaves it watched. What is in a folder that stops being one is taken as already there; a look that falls into the removal of an environment can so record removals of files that it never listed.
 - The temporary files of editors and of Studio (`scanning.TEMPORARY`).
 - What the top `.gitignore` says in its common patterns: a name with `*`, `?` or `[…]`, `folder/`, a leading `/` and `!`. Patterns with a `/` inside or with `**`, escapes and other ignore files are not read, so what they name is watched.
 - Links, and whatever is not a regular file or a folder. No link is followed.
