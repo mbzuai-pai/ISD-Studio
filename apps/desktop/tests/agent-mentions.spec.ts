@@ -988,7 +988,7 @@ const asService = (names: string) => `
 		...(from && { range: from === to ? from : from + "–" + to }),
 	}));
 	return { found: found.slice(0, 20), more: found.length > 20 };`;
-const MANY = `[...Array.from({ length: 30 }, (_, n) => "Sample " + (n + 1)), "Sample 1 treated", ...Array.from({ length: 30 }, (_, n) => "5S-" + n), "5'UTR", "Probe (1)", "a/Probe (2)", "b/Probe (2)", "a/Clone 7 of plate B", "b/Clone 7 of plate B"]`;
+const MANY = `[...Array.from({ length: 30 }, (_, n) => "Sample " + (n + 1)), "Sample 1 treated", ...Array.from({ length: 30 }, (_, n) => "5S-" + n), "5'UTR", "Probe (1)", "a/Probe (2)", "b/Probe (2)", "a/Clone 7 of plate B", "b/Clone 7 of plate B", "a/Twin-1", "b/Twin-1", "chr1:12 loop", "样本 1", "Sample 样本", "tRNA-Phe (E. coli)"]`;
 
 for (const [text, words] of [
 	["Is @Dataset-2/Sample 1 treated:35-52, so", null],
@@ -1003,6 +1003,9 @@ for (const [text, words] of [
 	],
 	["Is @5'UTR:35-520, so", "“5'UTR” ends before 520"],
 	["Is @Sample 1:35-52, so", null],
+	["看@Sample 1 treated:35-52的结构", null],
+	["看@tRNA/样本 1:35-52的结构", null],
+	["看@Sample 27:35-520的结构", "“Sample 27” ends before 520"],
 	["Is @Sample 27:35-520, so", "“Sample 27” ends before 520"],
 	[
 		"Is @Dataset-2/Sample 1 treated:35-520, so",
@@ -1023,6 +1026,46 @@ for (const [text, words] of [
 		await expect(why(page)).toContainText(words);
 	});
 
+for (const isFast of [true, false])
+	test(`a stretch behind a name with a sign is mended whole, ${isFast ? "at once" : "slowly"}`, async ({
+		page,
+	}) => {
+		await withNames(page, asService(MANY));
+		await open(page);
+		for (const name of ["Probe (1)", "Sample 27", "5'UTR", "5S-7"]) {
+			const before = `Is @${name}:29-68 so`;
+			await messageField(page).fill(before);
+			await page.waitForTimeout(400);
+			await select(page, before.indexOf("9-68"), before.indexOf("-68"));
+			if (isFast) await held(page, true);
+			await page.keyboard.type("5");
+			if (isFast) {
+				await page.keyboard.press("Enter");
+				await held(page, false);
+				await expect(messageField(page)).toHaveValue("");
+				await expect(
+					page
+						.locator('[data-slot="person-message"]')
+						.last()
+						.locator('[data-slot="ref-chip"]')
+						.last(),
+				).toHaveText(`${name}:25–68`);
+			} else await expect(marks(page)).toHaveText([`@${name}:25-68`]);
+		}
+	});
+
+for (const between of [",", "和", " and "])
+	test(`of two names next to each other each is one: ${between}`, async ({
+		page,
+	}) => {
+		await withNames(page, asService(MANY));
+		await open(page);
+		const [one, two] = ["@a/Twin-1", "@b/Twin-1:35-52"];
+		await paste(page, `Is ${one}${between}${two} so`);
+		await expect(marks(page)).toHaveText([one, two]);
+		await expect(left(page)).toHaveCount(0);
+	});
+
 test("in a sentence with two names each has its own stretch", async ({
 	page,
 }) => {
@@ -1039,6 +1082,17 @@ for (const [before, at, picks, after] of [
 	["Is @Probx (1) so", 8, "Probe (1)", "Is @Probe (1) so"],
 	["Is @Probe (x2) so", 11, "Probe (2)", "Is @a/Probe (2) so"],
 	["Is (@Probe (x3)) so", 12, "Probe (1)", "Is (@Probe (1)) so"],
+	["Is (@Prxobe) so", 7, "Probe (1)", "Is (@Probe (1)) so"],
+	["Is @59'UTR:5 so", 5, null, "Is @5'UTR:5 so"],
+	["Is @Probe (2x):5-6 so", 12, "Probe (2)", "Is @a/Probe (2) so"],
+	["Is @Sample 20:1x3..13 so", 15, null, "Is @Sample 20:13..13 so"],
+	["Is @chr1:12 lxop so", 13, "chr1:12 loop", "Is @chr1:12 loop so"],
+	["看@Saxmple 26:20的结构", 4, null, "看@Sample 26:20的结构"],
+	["看@59'UTR:5的结构", 3, null, "看@5'UTR:5的结构"],
+	["Is @x样本 1 so", 4, null, "Is @样本 1 so"],
+	["Is @tRNA-Phe (Ex. coli) so", 15, null, "Is @tRNA-Phe (E. coli) so"],
+	["Is @样x本 1 so", 5, null, "Is @样本 1 so"],
+	["Is @tRxNA/样本 1:21-35的 so", 6, null, "Is @tRNA/样本 1:21-35的 so"],
 ] as const)
 	test(`a name with a sign in it is mended as one: ${before}`, async ({
 		page,
@@ -1056,6 +1110,58 @@ for (const [before, at, picks, after] of [
 		await expect(messageField(page)).toHaveValue(after);
 		await expect(list(page)).toHaveCount(0);
 	});
+
+for (const [before, at, after] of [
+	["Is @Sample 20:x13-520 so", 14, "Is @Sample 20:13-520 so"],
+	["Is @Sample 20:1x3-520 so", 15, "Is @Sample 20:13-520 so"],
+	["Is @Sample 20:13x-520 so", 16, "Is @Sample 20:13-520 so"],
+	["Is @5'UTR:13-5x20 so", 14, "Is @5'UTR:13-520 so"],
+	["Is @x5'UTR:13-520 so", 4, "Is @5'UTR:13-520 so"],
+	["Is @5'xUTR:13-520 so", 6, "Is @5'UTR:13-520 so"],
+	["Is @5S-x7:13-520 so", 7, "Is @5S-7:13-520 so"],
+	["Is @5S-7:13.x.520 so", 12, "Is @5S-7:13..520 so"],
+	["Is @Saxmple 20:13-520 so", 6, "Is @Sample 20:13-520 so"],
+] as const)
+	test(`a stretch that is too long is never made a shorter one: ${before}`, async ({
+		page,
+	}) => {
+		await withNames(page, asService(MANY));
+		await open(page);
+		await write(page, before);
+		await select(page, at, at + 1);
+		await page.keyboard.press("Backspace");
+		await page.waitForTimeout(400);
+		await expect(messageField(page)).toHaveValue(after);
+		await expect(page.getByRole("option")).toHaveCount(0);
+		await page.keyboard.press("Enter");
+		await expect(messageField(page)).toHaveValue("");
+		expect(await referred(page)).toEqual([]);
+	});
+
+test("of a name that two things have both are offered, also where a stretch stands behind it", async ({
+	page,
+}) => {
+	await withNames(page, asService(MANY));
+	await open(page);
+	await write(page, "Is @Twxin-1:35-52 so");
+	await select(page, 6, 7);
+	await page.keyboard.press("Backspace");
+	await expect(rows(page)).toHaveCount(2);
+});
+
+test("a name is known where the sentence goes on right behind it", async ({
+	page,
+}) => {
+	await withNames(page, asService(MANY));
+	await open(page);
+	await paste(page, "看@Sample 1 treated的结构和@Sample 27的，@Sample 样本 so");
+	await expect(marks(page)).toHaveText([
+		"@Sample 1 treated",
+		"@Sample 27",
+		"@Sample 样本",
+	]);
+	await expect(left(page)).toHaveCount(0);
+});
 
 test("of names that are pasted one after the other none has the reason of the last", async ({
 	page,

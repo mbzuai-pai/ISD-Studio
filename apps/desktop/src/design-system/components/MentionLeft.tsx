@@ -17,6 +17,7 @@ import {
 	nameAt,
 	type Referable,
 	reachOf,
+	spacedOf,
 	stretchedAt,
 	stretchIn,
 } from "./mentions";
@@ -72,19 +73,15 @@ const ENDS = /[.,;:!?)\]}"'”’»，。、；：！？）」』】]+$/;
 /** What stands there, with as many of the words behind it as a name can have. */
 const namesAt = (text: string, left: Left) => {
 	const words = lineAt(text, left).split(" ", WORDS);
-	return [
-		left.name,
-		...words
-			.map((_, n) =>
-				words
-					.slice(0, n + 1)
-					.join(" ")
-					.replace(ENDS, "")
-					// A stretch is looked for once it is known what it is of.
-					.replace(/:\d+(?:(?:[-–]|\.\.)\d*)?$/, ""),
-			)
-			.filter(({ length }) => length > left.name.length),
-	];
+	const names = words
+		.map((_, n) =>
+			spacedOf(words.slice(0, n + 1).join(" "))
+				.replace(ENDS, "")
+				// A stretch is looked for once it is known what it is of.
+				.replace(/:\d+(?:(?:[-–]|\.\.)\d*)?$/, ""),
+		)
+		.filter(({ length }) => length > left.name.length);
+	return [left.name, ...new Set(names)];
 };
 /** What can be picked, and not only where a stretch is missing its end. */
 export const canPick = ({ name, found }: Pick<LeftName, "name" | "found">) =>
@@ -98,6 +95,8 @@ export async function wholeAt(
 ) {
 	let first: Found | undefined;
 	let whole: Mention | undefined;
+	/** The name is right, and only the stretch behind it is none of it: "@RNA-012:35-520". */
+	let isNamed = false;
 	for (const name of namesAt(text, one)) {
 		if (isOver()) break;
 		const answer = await ask(name);
@@ -112,11 +111,21 @@ export async function wholeAt(
 			// Several can have the name.
 			const isThere = far.found.some((it) => isNameOf(`@${stretched}`, it));
 			first = isThere ? far : answer;
+			isNamed = !isThere;
 			break;
 		}
 		if (!answer.more) break;
 	}
-	return { first, whole };
+	const stretch = whole || isNamed ? undefined : stretchIn(one.name);
+	if (
+		stretch &&
+		!isOver() &&
+		!canPick({ name: one.name, found: first?.found ?? [] })
+	) {
+		const { found } = await ask(stretch.of);
+		isNamed = found.some((it) => isNameOf(`@${stretch.of}`, it));
+	}
+	return { first, whole, isNamed: isNamed && !whole };
 }
 
 /** What is left over in this text, and whatever turns out to be a name after all is made a reference. */

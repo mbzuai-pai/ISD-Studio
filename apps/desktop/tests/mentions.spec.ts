@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
 	goesOnWith,
 	halfRange,
+	isGoingOn,
 	isNameLike,
 	isNameOf,
 	isQuantity,
@@ -14,11 +15,13 @@ import {
 	reachOf,
 	restIn,
 	restOf,
+	spacedOf,
 	spokenOf,
 	stretchedAt,
 	stretchIn,
 	typedAt,
 	wholeOf,
+	wordEnd,
 	wordsFor,
 	wordsOf,
 } from "../src/design-system/components/mentions";
@@ -368,6 +371,25 @@ test("of a word that is mended the rest behind the caret belongs to it", () => {
 	// A sign that ends a word for whoever only reads it can be in the middle of a name.
 	expect(restIn("Is @5'UTR so", 3, "Is @5'U".length)).toBe("TR");
 	expect(restIn("Is @5' so", 3, "Is @5'".length)).toBe("");
+	expect(wordEnd("@set/样本-3 so", 0)).toBe("@set/样本-3".length);
+	expect(wordEnd("@set/RNA-3的 so", 0)).toBe("@set/RNA-3".length);
+	expect(spacedOf("set/样本 3的结构")).toBe("set/样本 3");
+	const probe = "Is @Probe (1):29-68, so";
+	expect(restIn(probe, 3, probe.indexOf("9-68"))).toBe("9-68");
+	expect(restIn(probe, 3, probe.indexOf("-68"))).toBe("-68");
+	expect(restIn("@Probe (1):2..68", 0, "@Probe (1):2".length)).toBe("..68");
+	expect(isGoingOn("5", "'UTR:5 so")).toBe(true);
+	expect(isGoingOn("5", " (1) so")).toBe(true);
+	expect(isGoingOn("5", ", so")).toBe(false);
+	expect(isGoingOn("5", "), so")).toBe(false);
+	expect(isGoingOn("5", ",@RNA-001")).toBe(false);
+	expect(isGoingOn("5", "的样本")).toBe(false);
+	expect(isGoingOn("5", "'UTR:5的样本")).toBe(true);
+	expect(isGoingOn("5", "'的样本1")).toBe(false);
+	expect(isGoingOn("tRNA-Phe (E", ". coli) so")).toBe(true);
+	// Behind the "@" itself, and in a word of that writing.
+	expect(isGoingOn("", "样本 1 so")).toBe(true);
+	expect(isGoingOn("样", "本 1 so")).toBe(true);
 });
 
 test("a name with spaces is asked for with the stretch behind it", () => {

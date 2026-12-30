@@ -41,11 +41,20 @@ const GOES_ON = /^([\p{L}\p{N}\p{M}_–-]|[.:/](?=[\p{L}\p{N}]))/u;
 /** Behind a position these lead to another one: "@RNA-001:35..52", or "…", which a keyboard can make of three points. */
 const TO_ANOTHER = /^(\.\.(?!\.)|(\.{3}|[—−…])\d)/;
 const IS_UNSPACED = new RegExp(`^[${UNSPACED}]`, "u");
+/** Behind these a word in such writing goes on, and does not begin: the name behind a dataset's "/" is one with it. */
+const GOES_WITH = new RegExp(`[\\s/${UNSPACED}]$`, "u");
+const NEXT_WORD = new RegExp(`(?<=[^\\s/${UNSPACED}])[${UNSPACED}].*$`, "u");
+/** Without what follows it in writing that has no spaces: "RNA-001" of "RNA-001的样本". */
+export const spacedOf = (words: string) => words.replace(NEXT_WORD, "");
 /** Whether the word that begins with these words is over with them. "@RNA-001" is over before "的", and "@样本" is not before "一". */
 const isOver = (words: string, after: string) =>
 	(!GOES_ON.test(after) ||
 		(IS_UNSPACED.test(after) && !IS_UNSPACED.test(words.slice(-1)))) &&
 	!(/:\d+$/.test(words) && TO_ANOTHER.test(after));
+
+/** The stretch behind a name: ":35", ":35-52", ":35..52". */
+const STRETCHES = /:\d+(?:(?:[-–]|\.\.)\d+)?/g;
+const STRETCH = new RegExp(`^${STRETCHES.source}`);
 
 /** No name that anyone types is longer. */
 const LONGEST = 100;
@@ -96,9 +105,9 @@ export const spokenOf = (text: string, picked: readonly Mention[] = []) => [
 	...new Set(mentionsIn(text, picked).map(({ mention }) => mention)),
 ];
 
-/** A stretch as a keyboard writes it. GenBank writes it "35..52". */
+/** A stretch as a keyboard writes it. GenBank writes it "35..52", and one position as "35..35". */
 const plain = (text: string) =>
-	text.replace(/:(\d+)(?:–|\.\.)(\d+)$/, ":$1-$2");
+	text.replace(/:(\d+)(?:–|\.\.)(\d+)$/, ":$1-$2").replace(/:(\d+)-\1$/, ":$1");
 /** Without capitals, and with each accent in its letter: a file may have it as a character of its own. */
 const folded = (text: string) => text.normalize("NFC").toLowerCase();
 /**
@@ -158,7 +167,7 @@ export function stretchedAt(
 	from: number,
 	found: readonly Referable[],
 ) {
-	const line = text.slice(from + 1, from + LONGEST);
+	const line = lineAt(text, { from });
 	const word = wordEnd(text, from) - from - 1;
 	const isIts = (name: string) =>
 		namesIn(folded(name)).some(
@@ -167,7 +176,7 @@ export function stretchedAt(
 				!/\s/.test(name.slice(0, -one.length)) &&
 				found.some((it) => folded(it.name) === one),
 		);
-	return [...line.matchAll(/:\d+(?:(?:[-–]|\.\.)\d+)?/g)]
+	return [...line.matchAll(STRETCHES)]
 		.filter(
 			({ 0: { length }, index }) =>
 				index + length > word && isIts(line.slice(0, index)),
@@ -191,15 +200,19 @@ export type Left = {
 const CODE = /```[\s\S]*?(?:```|$)|`[^`\n]+`/g;
 /** Where the word ends that stands behind the "@" at `from`. */
 export function wordEnd(text: string, from: number) {
-	let to = from + 1;
+	const begins = /^[\p{L}\p{N}]/u.exec(text.slice(from + 1));
+	return begins ? goOn(text, from, from + 1 + begins[0].length) : from + 1;
+}
+/** Where the word that begins behind `from` ends, of which all before `to` is known to belong to it. */
+function goOn(text: string, from: number, to: number) {
 	for (
-		let sign = /^[\p{L}\p{N}]/u.exec(text.slice(to));
+		let sign = GOES_ON.exec(text.slice(to));
 		sign;
 		sign = GOES_ON.exec(text.slice(to))
 	) {
 		const isNext = IS_UNSPACED.test(sign[0]) && to > from + 1;
 		// "@RNA-001的" is a name and a word.
-		if (isNext && !IS_UNSPACED.test(text.slice(to - 1, to))) break;
+		if (isNext && !GOES_WITH.test(text.slice(to - 1, to))) break;
 		to += sign[0].length;
 	}
 	if (/:\d+$/.test(text.slice(from, to)))
@@ -210,25 +223,41 @@ export function wordEnd(text: string, from: number) {
 export function restIn(text: string, from: number, caret: number) {
 	// Of a name with spaces it is one word of several.
 	const word = Math.max(from, text.lastIndexOf(" ", caret - 1));
-	// And in "5'UTR" the word ends before the sign, for whoever only reads it.
-	const to = Math.max(caret, wordEnd(text, word), wordEnd(text, caret - 1));
-	const rest = text.slice(caret, to);
+	// For whoever only reads it a word ends before the sign in "5'UTR" and in "Probe (1):29-68": from the caret it goes on.
+	const rest = text.slice(
+		caret,
+		Math.max(wordEnd(text, word), goOn(text, word, caret)),
+	);
 	return [...rest].some((sign) => IS_UNSPACED.test(sign)) ? "" : rest;
+}
+/** Whether something stands behind the caret that can belong to what was typed: the end of that word, or the next one of a name. */
+export function isGoingOn(typed: string, after: string) {
+	// A sign can end a word of a name: "E. coli", "Loop 5' end".
+	const [next] = /^[.'’)\]]* ?[^\s@]*/.exec(after) ?? [""];
+	const its = spacedOf((typed.slice(-1) || " ") + next).slice(1);
+	return /[\p{L}\p{N}]/u.test(its);
 }
 /** The end of the name that is picked where it stands behind the caret already: "一" of "样本一" behind "样本", "1)" of "Probe (1)". */
 export function endOf({ name }: Referable, typed: string, after: string) {
-	const end = name.slice(typed.length);
-	return end !== "" &&
-		(IS_UNSPACED.test(end) || isOver(end, after.slice(end.length))) &&
+	const its = name.slice(typed.length);
+	// With the stretch behind it, as every rest goes.
+	const end = its + (STRETCH.exec(after.slice(its.length))?.[0] ?? "");
+	return its !== "" &&
+		(IS_UNSPACED.test(its) || isOver(end, after.slice(end.length))) &&
 		folded(name).startsWith(folded(typed)) &&
 		after.startsWith(end)
 		? end
 		: "";
 }
-/** The signs that the picked name ends with, where they stand there: ")" behind the "2" of "@Probe (2)", for "Probe (1)". */
-export function signsOf({ name }: Referable, after: string) {
+/**
+ * The signs that the picked name ends with, where they stand there: ")" behind the "2" of "@Probe (2)", for "Probe (1)". In
+ * "(@Prob)" that one is of the sentence: what it closes was not opened in the name.
+ */
+export function signsOf({ name }: Referable, typed: string, after: string) {
 	const signs = /[^\p{L}\p{N}\s]*$/u.exec(name)?.[0] ?? "";
-	return after.startsWith(signs) ? signs : "";
+	const opens = { ")": "(", "]": "[", "}": "{" }[signs[0]] ?? signs[0];
+	const isIts = !/[)\]}"'’]/.test(signs[0]) || typed.includes(opens);
+	return isIts && after.startsWith(signs) ? signs : "";
 }
 /**
  * What stands behind the caret of the words that this name goes on with: " 7 of plate B" behind "Clon". One of them can have a slip, but

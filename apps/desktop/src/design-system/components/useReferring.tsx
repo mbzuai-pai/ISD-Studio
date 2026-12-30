@@ -29,6 +29,7 @@ import {
 	goesOnWith,
 	halfRange,
 	isApart,
+	isGoingOn,
 	type Mention,
 	mentionsIn,
 	type Referable,
@@ -107,7 +108,7 @@ export function useReferring(
 	/** With words behind it that can belong to it, as in "@Clonf 7 of plate B", it is mended as well. */
 	const isMended =
 		rest !== "" ||
-		(/^ [\p{L}\p{N}]/u.test(behind) &&
+		(isGoingOn(typed ?? "", behind) &&
 			begun.current !== at?.from &&
 			opened.current?.from !== at?.from);
 	/** The last pick, until the host has it. */
@@ -167,7 +168,11 @@ export function useReferring(
 					}),
 				);
 		};
-		const then = (answer: Found & { failed?: boolean }, word?: Mention) => {
+		const then = (
+			answer: Found & { failed?: boolean },
+			word?: Mention,
+			isNamed = false,
+		) => {
 			const { typed: now, add, isWritten } = latest.current;
 			const isNow = now === typed && latest.current.rest === rest;
 			// Mended, it is a name: there is nothing to pick, and an Enter was meant for the message.
@@ -189,11 +194,13 @@ export function useReferring(
 				mentionsIn(text, [{ ...one, words }]).length > 0;
 			// Behind the space after a whole name nothing is offered before the next letter: most sentences just go on.
 			const isBehind = isWritten(typed.trimEnd()) && typed.endsWith(" ");
-			const found = isBehind
-				? []
-				: goesOn
-					? answer.found.filter((one) => goesOnWith(typed, one))
-					: answer.found;
+			// Where the name is right there is no other to offer: what is wrong with the stretch is said where it stands.
+			const found =
+				isBehind || isNamed
+					? []
+					: goesOn
+						? answer.found.filter((one) => goesOnWith(typed, one))
+						: answer.found;
 			const rows = found.filter((one) => halfRange(typed, one) === undefined);
 			const whole = wholeOf(typed, found);
 			const isEmpty = rows.length === 0 && (!answer.failed || goesOn);
@@ -241,13 +248,13 @@ export function useReferring(
 			: undefined;
 		Promise.all([look(typed), there]).then(
 			([answer, there]) => {
-				const { whole } = there ?? {};
+				const { whole, isNamed } = there ?? {};
 				// "@Sample 1" with a sentence behind it can still be "@Sample 12".
 				const isIt =
 					rest ||
 					(whole && whole.words.length > typed.length + 1) ||
 					(answer.found.length === 1 && !answer.more);
-				then(answer, isIt ? whole : undefined);
+				then(answer, isIt ? whole : undefined, isNamed);
 			},
 			() => then({ found: [], failed: true }),
 		);
@@ -435,7 +442,7 @@ export function useReferring(
 				: [
 						rest +
 							(wordsOf(one, at.typed, after.slice(rest.length)) ||
-								signsOf(one, after.slice(rest.length))),
+								signsOf(one, at.typed, after.slice(rest.length))),
 						restOf(after, known()),
 						endOf(one, at.typed, after),
 					];
