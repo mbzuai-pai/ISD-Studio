@@ -7,6 +7,7 @@ import re
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,9 @@ from isd_agent_bridge import (
     References,
     RunLog,
     RunRecords,
+    SessionInfo,
     SessionTokens,
+    UserTurn,
     WorkspaceApprovals,
 )
 from isd_agent_bridge import host as host_module
@@ -131,8 +134,8 @@ class Refs:
     async def resolve(self, ref: ResourceRef) -> Json:
         return {"uri": ref.uri}
 
-    async def pin(self, ref: ResourceRef) -> ResourceRef:
-        return ResourceRef(uri=ref.uri + "?v=r1.k7m2q9xd", label=ref.label)
+    async def pin(self, session: SessionInfo, turn: UserTurn) -> UserTurn:
+        return turn.model_copy(update={"message_id": f"{session.session_id}-pinned"})
 
     async def freeze_selection(self, project: ResourceRef) -> ResourceRef:
         return ResourceRef(uri=project.uri + "selection/01JXXXXXXXXXXXXXXXXXXXXXXX")
@@ -216,8 +219,21 @@ def test_a_host_built_from_doubles_is_used_through_its_protocols(
         await host.tokens.renew("s1")
         await host.tokens.revoke("s1")
 
-        pinned = await host.references.pin(PROJECT)
-        assert pinned.uri.endswith("?v=r1.k7m2q9xd")
+        now = datetime.now(UTC)
+        session = SessionInfo(
+            session_id="s1",
+            run_id="r1",
+            provider="codex",
+            native_id="n1",
+            project=PROJECT,
+            title=None,
+            created_at=now,
+            updated_at=now,
+            state="idle",
+            resumable=True,
+        )
+        pinned = await host.references.pin(session, UserTurn(message_id="m1", text=""))
+        assert pinned.message_id == "s1-pinned"
         assert (await host.references.resolve(PROJECT)) == {"uri": PROJECT.uri}
         assert (await host.references.freeze_selection(PROJECT)).uri.startswith(
             PROJECT.uri
