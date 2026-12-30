@@ -76,7 +76,9 @@ export function limitsInForce(
 				: undefined,
 		network: turn?.network
 			? "Commands can use the network until this turn ends"
-			: `Commands cannot use the network${open > 0 ? ", except where you allowed it" : ""}`,
+			: open > 0
+				? "Commands reach the network only where you allowed it"
+				: "Commands cannot use the network",
 		says: turn?.network
 			? "Its commands can use the network until this turn ends."
 			: `Its commands cannot use the network${

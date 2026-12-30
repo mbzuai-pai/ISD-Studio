@@ -89,8 +89,8 @@ export type FollowedTurn = {
 	/** All that it changed so far, as one text. */
 	diff?: string;
 	end?: At<TurnEndedData>;
-	/** The session was closed or broke off after it, and with its runtime went what was opened in it until then. */
-	past?: true;
+	/** When the session was closed or broke off after it: with its runtime went what was opened in it until then. */
+	past?: string;
 };
 
 export type FollowedRequest = {
@@ -486,7 +486,7 @@ function noticed(now: Followed, event: BridgeEvent, data: NoticeData) {
 /** A turn when the session broke off or was closed: one that has no end by then gets none, and nothing tells the end of its commands. */
 const broken = (turn: FollowedTurn, at: string): FollowedTurn => ({
 	...turn,
-	past: true,
+	past: turn.past ?? at,
 	end: turn.end ?? { status: "interrupted", at },
 	items: turn.items.map((item) =>
 		item.kind === "command" && !item.end

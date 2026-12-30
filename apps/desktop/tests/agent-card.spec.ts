@@ -1154,7 +1154,7 @@ test("an approval is listed as what it is, and only commands and addresses open 
 		"1 thing is allowed for this session.",
 	]);
 	expect(said([undefined, command("connection"), tool])).toEqual([
-		"Commands cannot use the network, except where you allowed it",
+		"Commands reach the network only where you allowed it",
 		"+3",
 		"1 command may run without these limits; 1 address may be reached; 1 more thing is allowed.",
 	]);

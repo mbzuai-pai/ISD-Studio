@@ -61,7 +61,7 @@ import {
 import type { AgentSession, Part, Turn, Words } from "./session";
 import type { Closed } from "./sessions";
 import { clock, howOf } from "./shown";
-import { summaryOf } from "./summary";
+import { summaryOf, toldBefore } from "./summary";
 import {
 	becauseOf,
 	clockOf,
@@ -507,7 +507,9 @@ async function copySummary(turn: Turn) {
 	const lines = [
 		turn.ended,
 		...(because ? [because] : []),
-		...[...(text?.querySelectorAll("li") ?? [])].map((li) => li.textContent),
+		...[...(text?.querySelectorAll("li:not([data-hour])") ?? [])].map(
+			(li) => li.textContent,
+		),
 	];
 	try {
 		await copyWords(lines.join("\n"));
@@ -651,6 +653,7 @@ export function AgentPanel({
 	const write = useGoOn(session, panel, field);
 	const sending = useSend(session);
 	const { turns, requests, at, last, held, onItsWay, opens } = session;
+	const before = useMemo(() => toldBefore(turns), [turns]);
 	const attaches = session.attaches !== false;
 	/** Words are all that an answer takes. What is attached stays, and goes with the next message. */
 	const tellsMore = attaches && !takesWords(session);
@@ -698,15 +701,6 @@ export function AgentPanel({
 						},
 					] as const)
 				: []),
-			...(session.busy
-				? ([
-						{
-							type: "note",
-							id: "model-next",
-							label: "A change applies from the next turn.",
-						},
-					] as const)
-				: []),
 		],
 		[
 			session.runtime.models,
@@ -714,7 +708,6 @@ export function AgentPanel({
 			session.model,
 			session.chosen.model,
 			session.choose,
-			session.busy,
 		],
 	);
 	const draw = (part: Part, turn: Turn) => {
@@ -737,8 +730,9 @@ export function AgentPanel({
 						key={part.id}
 						label={part.label}
 						time={part.time}
-						rows={part.rows.map(({ preset, ran: _, read: __, ...row }) => ({
+						rows={part.rows.map(({ preset, ran, read: _, ...row }) => ({
 							...row,
+							isCommand: ran !== undefined,
 							how: howOf(row, preset, now.label),
 						}))}
 						endedTheTurn={
@@ -1019,7 +1013,12 @@ export function AgentPanel({
 									<TurnSummary
 										ended={turn.ended}
 										because={becauseOf(turn)}
-										lines={summaryOf(turn, session.runtime.to, session)}
+										lines={summaryOf(
+											turn,
+											session.runtime.to,
+											session,
+											before[i],
+										)}
 										last={turn === last}
 										failed={turn.state === "failed"}
 										onReview={opens.review}
@@ -1042,6 +1041,15 @@ export function AgentPanel({
 												: undefined
 										}
 										menu={[
+											...leadsTo(
+												"review",
+												"Review",
+												summaryOf(turn, session.runtime.to, session).some(
+													({ isNothing }) => isNothing,
+												)
+													? undefined
+													: opens.review,
+											),
 											...leadsTo("history", "Show in History", opens.history),
 											...leadsTo(
 												"undo",

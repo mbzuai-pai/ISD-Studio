@@ -174,5 +174,11 @@ export {
 	WithdrawnMessage,
 	withinLimits,
 } from "./Turns";
-export { type TurnRecord, turnLines, turnTime } from "./turnLines";
+export {
+	namedOf,
+	type ToldBefore,
+	type TurnRecord,
+	turnLines,
+	turnTime,
+} from "./turnLines";
 export { useDelayedFlag } from "./useDelayedFlag";
