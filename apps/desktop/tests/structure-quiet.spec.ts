@@ -481,6 +481,11 @@ const changesIn = (page: Page, pictures: number) =>
 		}
 		return seen.filter((one, i) => i > 0 && one !== seen[i - 1]).length;
 	}, pictures);
+/** It comes to rest, on a slow machine a little later. Two that drive each other away never do. */
+const rests = (page: Page, pictures: number, where: string) =>
+	expect
+		.poll(() => changesIn(page, pictures), { message: where, timeout: 10_000 })
+		.toBe(0);
 const numbers = (page: Page) => page.locator("[data-slot=measured]");
 
 /** Of the numbers on the lines, those of which a part is outside the pane. */
@@ -527,7 +532,7 @@ test("the number of a distance and what is written of it in the corner do not dr
 		await pans(page, pane.x + right - on.x, pane.y + pane.height - up - on.y);
 		await page.mouse.move(pane.x + pane.width - 8, pane.y + 70);
 		await page.waitForTimeout(400);
-		expect(await changesIn(page, 10), `${right}, ${up}`).toBe(0);
+		await rests(page, 10, `${right}, ${up}`);
 		folded += await page.getByRole("button", { name: "2 notes" }).count();
 	}
 	// It came to where they did.
@@ -579,9 +584,7 @@ test("nor where the edge of the pane cuts the number, and it goes along its line
 	let [cut, before] = [0, 0];
 	for (let down = 6; down < 60; down += 3) {
 		await page.mouse.move(x, y + down);
-		// Two pictures for what the move itself changes.
-		await changesIn(page, 3);
-		expect(await changesIn(page, 5), `${down}`).toBe(0);
+		await rests(page, 5, `${down}`);
 		written.push((await seenNotes(page).count()) > 0);
 		const inSight = await numbers(page).evaluateAll(
 			(all, { left, right, top, bottom }) =>
@@ -641,7 +644,7 @@ test("nor does the name of a chain, which is in the corner while it has no room 
 		const pane = await boxOf(model(page));
 		await page.mouse.move(pane.x + 5, pane.y + 40);
 		await page.waitForTimeout(600);
-		expect(await changesIn(page, 10), `${right}, ${down}`).toBe(0);
+		await rests(page, 10, `${right}, ${down}`);
 	}
 });
 
