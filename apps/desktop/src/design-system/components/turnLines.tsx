@@ -93,6 +93,8 @@ export type TurnLine = {
 	short?: string;
 	/** It says more than the short words, and opens with the rest where these stand. */
 	saysMore?: boolean;
+	/** Another line has the row to itself: there this one opens with the rest, and in a card it stands with the others. */
+	givesWay?: boolean;
 };
 
 type What = TurnRecord["acts"][number]["what"];
@@ -250,8 +252,8 @@ export function turnLines({
 	const others = changed.length > 0;
 	const unseen: TurnLine = {
 		id: "unseen",
-		// Beside "ran without limits" it says no more in a row than that somebody has to look.
-		isQuiet: knowsFree && changed.every(({ to }) => to !== undefined),
+		// "ran without limits" says as well that somebody has to look, and two such notes do not fit one row.
+		givesWay: knowsFree,
 		text: `${others ? "Other files" : "Files"} may have changed`,
 		short: `${others ? "other files" : "files"} may have changed`,
 	};

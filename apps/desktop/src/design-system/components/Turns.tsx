@@ -714,11 +714,17 @@ export function TurnSummary({
 	const isLine = told.every(({ short }) => short) && !because && !since;
 	/** What a press on the title opens. */
 	const quiet = drawn.filter(
-		({ isQuiet, saysMore }) => isQuiet || (isLine && saysMore),
+		({ isQuiet, saysMore, givesWay }) =>
+			isQuiet || (isLine && (saysMore || givesWay)),
 	);
 	const telling = isLine ? [] : told;
 	const [how, ...when] = ended.split(" · ");
-	const beside = isLine ? told.map(({ short }) => ` · ${short}`).join("") : "";
+	const beside = isLine
+		? told
+				.filter(({ givesWay }) => !givesWay)
+				.map(({ short }) => ` · ${short}`)
+				.join("")
+		: "";
 	const room =
 		ROOM[!beside ? "plain" : `${how}${beside}`.length > 32 ? "long" : "short"];
 	const title = (

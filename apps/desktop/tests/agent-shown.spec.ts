@@ -2727,9 +2727,8 @@ test("what Studio cannot tell of a command without limits or of a tool is told i
 			// To have no limits at all is something else.
 			turn(6, "full", runs("c6", "x"), ran("c6")),
 			turn(7, "full", runs("c7", "x"), ran("c7")),
-			// Beside one of these another may have changed files: that opens with the rest.
+			// Beside one of these another may have changed files. In a row that gives way.
 			turn(8, "project", ...free(8), runs("d8", "make"), ran("d8")),
-			// But not where files are named, for there it says that these are not all.
 			turn(9, "project", ...free(9), runs("d9", "make"), ran("d9"), [
 				"file.changed",
 				{
@@ -2747,7 +2746,7 @@ test("what Studio cannot tell of a command without limits or of a tool is told i
 		"tools, in full",
 		"limits, in full",
 		"ran without limits",
-		"ran partly without limits (unseen)",
+		"files may have changed ran partly without limits",
 		"changed-a, in full other files may have changed ran partly without limits",
 	]);
 	// One that ran though the person had denied it, or before they had answered, is told in full each time, and tells nothing of others.

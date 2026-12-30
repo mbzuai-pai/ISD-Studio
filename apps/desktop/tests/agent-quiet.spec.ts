@@ -1,6 +1,9 @@
 // What the agent panel leaves to its layout, and what it still says (docs/design/design-system.md, section 1, principle 6): words
 // went where the layout tells the same, and stay where a person decides or asks "was anything changed?".
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { TurnSummary } from "../src/design-system/components/Turns";
 import {
 	type TurnRecord,
 	turnLines,
@@ -602,6 +605,50 @@ test("that Studio cannot tell what a command without limits did is a card once, 
 	expect((await heard()).join("; ")).toContain(
 		"Done. 1 command ran without this session's limits",
 	);
+});
+
+test("that a command ran without limits has the row to itself, and in a card nothing gives way to it", () => {
+	const shown = (because?: string) => {
+		const lines = turnLines({
+			acts: [
+				{ what: "command", became: "done", unlimited: true },
+				{ what: "command", became: "done" },
+			],
+			changed: [],
+			mayWrite: true,
+			reportedOnly: true,
+			before: { unlimited: true },
+			read: [],
+			to: "OpenAI",
+		});
+		const html = renderToStaticMarkup(
+			createElement(TurnSummary, { ended: "Failed · 07:12", because, lines }),
+		);
+		const [, title] = /<h4.*?>(.*?)<[/]h4>/.exec(html) ?? [];
+		const [atRest, opened] = [...html.matchAll(/<ul.*?<[/]ul>/g)].map(
+			([list]) =>
+				[...list.matchAll(/<li(.*?)>(.*?)<[/]li>/g)].flatMap(([, is, text]) =>
+					is.includes("hidden") || is.includes("data-hour")
+						? []
+						: [text.replaceAll("&#x27;", "'")],
+				),
+		);
+		const lists = opened ? [atRest, opened] : [[], atRest];
+		return [title.replace(/<.*?>/g, ""), ...lists];
+	};
+	const files = "Files may have changed";
+	const free =
+		"1 command ran without this session's limits. Studio cannot tell what it read, wrote or reached.";
+	expect(shown()).toEqual([
+		"Failed · 07:12 · ran partly without limits",
+		[],
+		[files, "Ran 2 commands", free],
+	]);
+	expect(shown("The model is overloaded.")).toEqual([
+		"Failed · 07:12",
+		[files, free],
+		["Ran 2 commands"],
+	]);
 });
 
 test("where the words of a row take two lines, its sign stands behind the last of them", async ({
