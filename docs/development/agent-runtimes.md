@@ -353,7 +353,7 @@ The service's agent host and routes, in process, with the Codex adapter drove th
 | `head -3` of the paths in the block, called with `exec_command` under `read-only` and under `project` | Exit code 0 under both. Codex ran it in the project folder, and found both CSVs and the figure. |
 | A message whose block does not take every reference | In the session's log the `references-left-out` notice is the event right after `input.sent`. |
 
-Nothing was seen to leave the computer. The run without commands was under a sandbox that allows the loopback interface only, and the kernel's log of what it denied had nothing of Codex's. In that run and in the run with commands, which had no outer sandbox because Codex's own cannot start inside one, a proxy that refuses every request got none.
+Nothing was seen to leave the computer. The run without commands was under a sandbox that allows the loopback interface only, and a proxy that refuses every request got none. The run with commands had no outer sandbox, because Codex's own cannot start inside one: there only the proxy, which again got no request, speaks for it.
 
 Not tried: a model; a signed-in home or OpenAI's provider; a held or joined message, a fork or a compaction; the `ask` and `full` presets; the desktop panel; Linux, Windows or another Codex version.
 
