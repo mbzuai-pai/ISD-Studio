@@ -155,6 +155,9 @@ class Ignored:
     seen: tuple[int, ...] | None = field(default=None, compare=False)
     """What ``lstat`` said of the ignore file when the rules were taken from it: it is read
     again once that differs."""
+    known: bool = field(default=False, compare=False)
+    """Whether the ignore file has been read, or there is none, or it is one that is not
+    to be read: not so while no answer about it has ever come."""
 
     def name(self, name: str, *, folder: bool, top: bool) -> bool:
         """Whether an entry is left out for what it is called."""
@@ -257,7 +260,7 @@ def scan(
     for one in keep_out:
         with suppress(OSError):
             kept_out.add(_identity(os.stat(one)))
-    rules, seen = _ignore_file(root, before, read)
+    rules, seen, known = _ignore_file(root, before, read)
     ignored = Ignored(rules)
     databases: set[tuple[int, int]] | None = None
     files: dict[str, Stamp] = {}
@@ -322,7 +325,7 @@ def scan(
         files,
         frozenset(unreadable),
         frozenset(mounts),
-        Ignored(ignored.rules, frozenset(apart), seen),
+        Ignored(ignored.rules, frozenset(apart), seen, known),
     )
 
 
@@ -393,6 +396,8 @@ class Tracker:
         self._held: dict[str, tuple[Stamp | None, float]] = {}  # and since when
         self._settled: set[str] = set()  # what came out of the last look
         self._ignored = Ignored()
+        self._first: frozenset[str] = frozenset()  # what the baseline had
+        self._taken: set[str] = set()  # known only since they stopped being left out
         self._unseen: frozenset[str] = frozenset()  # never listed yet
         self._mounts: frozenset[str] = frozenset()
         self._away: frozenset[str] = frozenset()  # disks that went away
@@ -407,6 +412,17 @@ class Tracker:
         """Whether the last look that counted leaves the file at ``path`` out."""
         return self._ignored.path(path)
 
+    def taken_in(self, path: str) -> bool:
+        """Whether the file at ``path`` is known only because it stopped being left out,
+        as when a folder is no longer an environment: nothing was recorded of it since,
+        and the first look did not see it."""
+        return path in self._taken
+
+    @property
+    def knows_the_ignore_file(self) -> bool:
+        """Whether the last look that counted had the rules of the ignore file."""
+        return self._ignored.known
+
     def look(self) -> dict[str, Stamp | None]:
         """Look, and return the changes that are due: each path with what its file is now,
         None where it is gone. They stay due until :meth:`settle` is told of them."""
@@ -415,6 +431,7 @@ class Tracker:
             return {}
         if self._known is None:
             self._known = dict(listing.files)
+            self._first = frozenset(listing.files)
             self._ignored = listing.ignored
             self._unseen = listing.unreadable
             self._mounts = listing.mounts
@@ -471,6 +488,7 @@ class Tracker:
             else:
                 self._known[path] = stamp
             self._held.pop(path, None)
+            self._taken.discard(path)
             self._settled.add(path)
 
     def _take_in(self, listing: Listing, known: dict[str, Stamp]) -> None:
@@ -482,6 +500,8 @@ class Tracker:
             for path, stamp in listing.files.items():
                 if path not in known and self._ignored.path(path):
                     known[path] = stamp
+                    if path not in self._first:  # else it is known to have been there
+                        self._taken.add(path)
         # Also where it says the same: it carries what it was taken from.
         self._ignored = listing.ignored
         if self._unseen:  # in a folder that could not be listed, all was there already
@@ -552,16 +572,17 @@ def _files_of(folders: Sequence[Path]) -> set[tuple[int, int]]:
 
 def _ignore_file(
     root: Path, before: Ignored, read: Read
-) -> tuple[tuple[_Rules, ...], tuple[int, ...] | None]:
-    """The rules of the top ``.gitignore``, and what ``lstat`` said of the file that they
-    are from, or None where it is to be read again at the next look. None where there is no
-    such file, and those of ``before`` where there is one that is not read."""
+) -> tuple[tuple[_Rules, ...], tuple[int, ...] | None, bool]:
+    """The rules of the top ``.gitignore``; what ``lstat`` said of the file that they are
+    from, or None where it is to be read again at the next look; and whether they are
+    :attr:`Ignored.known`. No rules where there is no such file, and those of ``before``
+    where there is one that is not read."""
     try:
         status = os.lstat(root / ".gitignore")
     except FileNotFoundError:
-        return (), None
+        return (), None, True
     except OSError:
-        return before.rules, None
+        return before.rules, None, before.known
     seen: tuple[int, ...] | None = (
         status.st_dev,
         status.st_ino,
@@ -570,20 +591,23 @@ def _ignore_file(
         status.st_ctime_ns,
     )
     if seen == before.seen:  # nothing else changes what it says
-        return before.rules, seen
+        return before.rules, seen, True
     if _coarse(_stamp(status)) and _fresh(_stamp(status), time.time()):
         seen = None  # written again within the same second, it would look the same
     try:
         data = read(".gitignore", IGNORE_LIMIT)
     except FileNotFoundError:
-        return (), None
-    except (OSError, NoAnswer):
-        return before.rules, None
+        return (), None, True
+    except OSError:
+        return before.rules, None, True  # answered: it cannot be read
+    except NoAnswer:
+        return before.rules, None, before.known
     if data is None:
-        return before.rules, seen
+        return before.rules, seen, True
     text = data.decode("utf-8-sig", errors="replace")
     said = [line for line in text.splitlines() if line.strip()[:1] not in ("", "#")]
-    return (before.rules if len(said) > RULE_LIMIT else parse_rules(text)), seen
+    rules = before.rules if len(said) > RULE_LIMIT else parse_rules(text)
+    return rules, seen, True
 
 
 class _Walk:

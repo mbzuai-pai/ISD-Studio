@@ -22,13 +22,15 @@ A child that says nothing about a request for 20 s is taken to hang and is kille
 - After three requests in a row without an answer, whatever the files (no child to be had counts too), the folder is taken not to answer: **all that is due is listed at once without a pin**, until a request is answered. One file is still tried after each wait. What is saved is therefore in the log within about two minutes, also with many hung files or a child that does not die.
 - When it answers again, what was listed without a pin is listed once more with one, in a later revision: what has just changed first, then the newest.
 - **What stays without a pin:** more than the first 100 such files; what was listed before the project was closed (these are remembered in memory); and, while `.gitignore` itself gets no answer, everything, since it is asked for before the files.
+- Until an answer about `.gitignore` has come once, what changes is not listed, since it is not known what that file names. Once the folder is taken not to answer it is listed all the same, ignored or not.
 
 ## When it looks
 
 It polls, comparing each file's size and modification time with those of the last look, which needs no dependency and works on cloud-synced and network folders.
 
-- The pause between two looks is 2 s, at least 20 times what the last look took (not counting a wait for an answer that never came), and at most 60 s.
+- The pause between two looks is 2 s, at least 20 times what the last look took (not counting the reading of files), and at most 60 s.
 - A change waits while its file is being written (it differs between two looks, or was modified less than 0.5 s ago), 10 s at most. What changes together is one revision.
+- A look reads files for 5 s, though. It finishes the one that it is at and records what it has; the others follow in the next looks, so what changed together may be several revisions. Of the files that the revision will name it reads the smallest first: a note just saved does not wait behind large files. Closing the project records what had been read by then.
 - A file time in whole seconds may be all the disk keeps (HFS+ one second, FAT two), and then a second write can leave size and time as they were. Such a file waits until it was modified 2.5 s ago, and one that had waited its 10 s before that is read again then. A time well ahead of the clock says nothing and holds nothing back.
 - A removal waits for a second look, since a save may move the old file aside first.
 - `Watcher.look()` looks at once and returns when what had changed is recorded. It waits 10 s at most for what is being written, plus the time of looking and reading. Nothing calls it yet; the end of an agent's turn can.
@@ -40,19 +42,21 @@ The actor is `studio`, with no command ID: who made a change stays unknown. A fi
 
 A file that is not read is listed without a pin: one larger than 256 MB, one whose content is not on this disk, one with a second name, that cannot be opened, that is written to while it is read, or that got no answer. A revision lists 100 files and counts the others in `more`; those are not read. A file may so be listed twice, without a pin and then with one.
 
+A listing without a pin says nothing of who made the file's content: what the log had of that stays. So a file that a command wrote while the folder did not answer is listed once more, without a pin, and keeps its maker. It also means that a file found with exactly that content afterwards, pinned too late or changed and changed back, is not listed with its pin.
+
 A content that the log already has for a path is not recorded again: from an earlier look, from an artifact registered there, or from the command that wrote it. A file that comes to rest before a command registers it is recorded by the watcher first. **Known:** where a command names a file in another letter case or Unicode form than the disk does, the watcher does not know them for one.
 
 ## What is not looked at
 
 - `.isd/`, `.git`, `node_modules`, `__pycache__`, `.DS_Store` and the Studio data directory.
 - A database's own files, `studio.sqlite3` with `-wal`, `-shm` and `-journal`, wherever they are: recording that a moved database changed would change it again.
-- A folder below the top that is a Python virtual environment (`pyvenv.cfg` with its `bin` or `Scripts` beside it) or a `.isd/` that was moved or copied (`studio.sqlite3`, `project.json` and `lock` together). It is asked at each look, so one file of these copied into a folder leaves it watched. What is in a folder that stops being one is taken as already there; a look that falls into the removal of an environment can so record removals of files that it never listed.
+- A folder below the top that is a Python virtual environment (`pyvenv.cfg` with its `bin` or `Scripts` beside it) or a `.isd/` that was moved or copied (`studio.sqlite3`, `project.json` and `lock` together). It is asked at each look, so one file of these copied into a folder leaves it watched. What is in a folder that stops being one, or that the ignore file stops naming, is taken as already there. Its removal is recorded only where the first look had the file or the log has a content of it, so removing an environment, which stops being one half way, records nothing of it.
 - The temporary files of editors and of Studio (`scanning.TEMPORARY`).
 - What the top `.gitignore` says in its common patterns: a name with `*`, `?` or `[…]`, `folder/`, a leading `/` and `!`. Patterns with a `/` inside or with `**`, escapes and other ignore files are not read, so what they name is watched.
 - Links, and whatever is not a regular file or a folder. No link is followed.
 - A name that no reference can hold: with a backslash, a drive letter at the top or bytes that are not UTF-8.
 
-A `.gitignore` that is not read (over 64 KB or 1,000 rules, or one of the cases above) leaves the last rules in force. **Where none were ever read**, what it names is recorded like anything else.
+A `.gitignore` that is not read (over 64 KB or 1,000 rules, or one of the cases above) leaves the last rules in force. **Where none were ever read**, what it names is recorded like anything else. While no answer about it has come at all, changes wait ([above](#a-drive-or-a-child-that-does-not-answer)).
 
 ## What else it takes care of
 
@@ -63,4 +67,4 @@ It stops once the store is closed, replaced or read-only. Closing a project stop
 
 ## Not tried
 
-Windows (junctions, file attributes, listing and opening without `dir_fd`, where a link that takes a folder's place during a look could be followed, and a hard link to a database, which a listing there does not recognise), a run on Linux, a real cloud placeholder, a drive that truly hangs, real hardware being unplugged and a real network folder. Tests stand in for placeholders and hung drives; pulled disks were tried with disk images on macOS.
+Windows (junctions, file attributes, listing and opening without `dir_fd`, where a link that takes a folder's place during a look could be followed, and a hard link to a database, which a listing there does not recognise), a run on Linux, a real cloud placeholder, a drive that truly hangs, real hardware being unplugged and a real network folder. Tests stand in for placeholders and hung drives; pulled disks were tried with disk images on macOS. The signed app was not tried; a one-file PyInstaller build of the service was run on macOS, and it watched a project through a reading process of its own.

@@ -37,14 +37,14 @@ from isd_studio.workspace.reader import (
     NoAnswer,
     Reader,
 )
-from isd_studio.workspace.scanning import PAUSE_SECONDS
+from isd_studio.workspace.scanning import HOLD_SECONDS, PAUSE_SECONDS
 from isd_studio.workspace.store import (
     REVISION_REF_CAP,
     ProjectStore,
     StoredRevision,
     StoreReadOnly,
 )
-from isd_studio.workspace.watcher import Watcher
+from isd_studio.workspace.watcher import READ_SECONDS, Watcher
 from isd_workspace_protocol import Actor
 from isd_workspace_protocol.refs import parse_ref
 
@@ -1386,6 +1386,7 @@ class Drive:
         self.hangs: Callable[[str], bool] = lambda path: path.startswith("hang")
         self.starts = True  # whether a process can be had
         self.dies = True  # whether one that hangs goes away when it is killed
+        self.takes = 0.0  # seconds that an answer takes
         self.asked: list[str] = []
 
     def helper(self) -> "StandIn":
@@ -1409,6 +1410,7 @@ class StandIn:
         if self.drive.hangs(path):
             self.drive.clock.now += seconds
             raise Empty
+        self.drive.clock.now += self.drive.takes
         stamp = asked["stamp"] and tuple(asked["stamp"])
         reply = reading.answer(root, path, asked["limit"], stamp)
         return json.dumps(reply).encode("ascii")
@@ -1512,10 +1514,12 @@ def test_ten_files_that_hang_do_not_hold_back_the_note_that_sorts_after_them(
     hung = [f"hang{number}" for number in range(10)]
     for name in hung:
         write(folder, name, name)
-    note = write(folder, "note.md", "n")
+    note = write(folder, "note.md", "a longer note")  # it is asked for after them
     assert watched(watcher, clock, lambda: "note.md" in latest(project)) < 120
     assert len(drive.asked) == SILENT_AFTER  # then all of it was listed
     assert latest(project) == dict.fromkeys([*hung, "note.md"])
+    # In that very look: where nothing answers, no time for reading is up.
+    assert len(recorded(project)) == 1
     # The newest of what has no pin is tried first, and so it comes back.
     assert watched(watcher, clock, lambda: latest(project)["note.md"] == note) < 120
     watched(watcher, clock, lambda: not watcher._owed, every=LONGEST_WAIT_SECONDS)
@@ -1666,3 +1670,214 @@ def test_no_more_pins_are_owed_than_a_revision_lists(
     write(folder, "g")
     watched(watcher, clock, lambda: "g" in latest(project))
     assert len(watcher._owed) == 3
+
+
+# Folders that stop being left out ----------------------------------------------------
+
+
+def test_removing_an_environment_that_was_never_listed_records_nothing(
+    project: Project, folder: Path, make: Make
+) -> None:
+    for name in ("pyvenv.cfg", "bin/python", "lib/a.py", "lib/b.py"):
+        write(folder, f"env/{name}")
+    watcher = make()
+    watcher.look()
+    (folder / "env" / "pyvenv.cfg").unlink()  # the first that a removal takes
+    step(watcher)
+    (folder / "env" / "lib" / "a.py").unlink()
+    watcher.look()
+    shutil.rmtree(folder / "env")
+    watcher.look()
+    assert recorded(project) == []
+
+
+def test_removing_a_file_that_was_there_at_the_open_is_recorded_after_all(
+    project: Project, folder: Path, make: Make
+) -> None:
+    write(folder, "analysis/fit.py")
+    write(folder, "analysis/bin/tool")
+    watcher = make()
+    watcher.look()
+    write(folder, "analysis/pyvenv.cfg")  # now it is taken for an environment
+    watcher.look()
+    (folder / "analysis" / "pyvenv.cfg").unlink()
+    watcher.look()
+    (folder / "analysis" / "fit.py").unlink()
+    watcher.look()
+    assert latest(project) == {"analysis/fit.py": "absent"}
+
+
+def test_removing_a_file_that_the_log_has_is_recorded_after_it_was_left_out(
+    project: Project, folder: Path, watcher: Watcher
+) -> None:
+    pin = write(folder, "data/x.csv")
+    watcher.look()
+    assert latest(project) == {"data/x.csv": pin}
+    write(folder, ".gitignore", "data/\n")
+    watcher.look()
+    (folder / ".gitignore").unlink()
+    watcher.look()
+    (folder / "data" / "x.csv").unlink()
+    watcher.look()
+    assert latest(project)["data/x.csv"] == "absent"
+
+
+# What an unpinned listing says of who made what --------------------------------------
+
+
+def test_a_listing_without_a_pin_leaves_the_maker_that_the_log_has(
+    project: Project,
+    projects: Projects,
+    folder: Path,
+    make: Make,
+    clock: Clock,
+    drive: Drive,
+) -> None:
+    watcher = make()
+    watcher.look()
+    drive.starts = False
+    Content(projects).import_dataset(
+        project.project_id, actor=PERSON, filename="d.csv", text="id,sequence\na,ACGU\n"
+    )
+    csv = (folder / "data" / "1-d.csv").read_bytes()
+    pin = "sha256:" + hashlib.sha256(csv).hexdigest()
+    reference = f"isd://{project.uuid}/file/data%2F1-d.csv"
+
+    def made_by() -> object:
+        (maker,) = project.store.makers([(reference, "content", pin)])
+        assert maker is not None
+        return maker.actor["kind"]
+
+    watched(watcher, clock, lambda: "data/1-d.csv" in latest(project))
+    assert latest(project)["data/1-d.csv"] is None and made_by() == "person"
+    drive.starts = True
+    watched(watcher, clock, lambda: not watcher._owed, every=LONGEST_WAIT_SECONDS)
+    assert latest(project)["data/1-d.csv"] is None and made_by() == "person"
+
+
+def test_a_file_that_came_back_without_a_pin_is_said_to_be_gone_again(
+    project: Project, folder: Path, make: Make, clock: Clock, drive: Drive
+) -> None:
+    write(folder, "f0")
+    watcher = make()
+    watcher.look()
+    (folder / "f0").unlink()
+    watcher.look()
+    drive.starts = False
+    write(folder, "f0", "again")
+    watched(watcher, clock, lambda: latest(project)["f0"] is None)
+    (folder / "f0").unlink()
+    watched(watcher, clock, lambda: latest(project)["f0"] == "absent")
+
+
+# Reading for a limited time ----------------------------------------------------------
+
+
+def test_a_look_reads_for_a_limited_time_and_the_next_goes_on(
+    project: Project, folder: Path, make: Make, clock: Clock, drive: Drive
+) -> None:
+    watcher = make()
+    watcher.look()
+    drive.takes = READ_SECONDS / 2
+    pins = {f"big{n}": write(folder, f"big{n}", "x" * 100) for n in range(5)}
+    assert watcher._look_and_pace() == PAUSE_SECONDS  # reading is not rested from
+    assert latest(project) == {name: pins[name] for name in ("big0", "big1")}
+    pins["note.md"] = write(folder, "note.md", "n")
+    step(watcher)  # the smallest first
+    assert set(latest(project)) == {"big0", "big1", "note.md", "big2"}
+    step(watcher)
+    assert latest(project) == pins
+    assert [list(said(r)) for r in recorded(project)] == [
+        ["big0", "big1"],
+        ["big2", "note.md"],
+        ["big3", "big4"],
+    ]
+
+
+def test_reading_in_several_looks_reads_no_more_files_than_one_revision_lists(
+    project: Project,
+    folder: Path,
+    watcher: Watcher,
+    drive: Drive,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(watcher_module, "REVISION_REF_CAP", 3)
+    drive.takes = READ_SECONDS / 2
+    # the later the name, the smaller the file
+    pins = {f"f{n}": write(folder, f"f{n}", "x" * (9 - n)) for n in range(6)}
+    for _ in range(3):
+        step(watcher)
+    assert [said(r) for r in recorded(project)] == [
+        {"f2": pins["f2"], "f1": pins["f1"], "f3": None, "f4": None, "f5": None},
+        {"f0": pins["f0"]},
+    ]
+    assert drive.asked == ["f2", "f1", "f0"]  # which are read goes by the name
+
+
+def test_a_look_that_is_asked_for_waits_for_all_the_reading(
+    project: Project, folder: Path, watcher: Watcher, clock: Clock, drive: Drive
+) -> None:
+    drive.takes = HOLD_SECONDS  # one file takes as long as it waits for a writer
+    pins = {f"big{n}": write(folder, f"big{n}") for n in range(3)}
+    watcher.look()
+    assert latest(project) == pins
+
+
+def test_what_has_been_read_is_recorded_when_the_watcher_stops(
+    project: Project, folder: Path, make: Make, drive: Drive
+) -> None:
+    write(folder, "gone")
+    watcher = make()
+    watcher.look()
+    (folder / "gone").unlink()
+    pin = write(folder, "a", "1")
+    write(folder, "b", "22")
+    write(folder, "c", "333")
+
+    def stops_at_b(path: str) -> bool:
+        if path != "b":
+            return False
+        watcher._stopping.set()
+        watcher._reader.close()  # as stop() does while a file is being read
+        return True
+
+    drive.hangs = stops_at_b
+    step(watcher)
+    step(watcher)  # a removal is due at the second look that does not find it
+    assert latest(project) == {"a": pin, "gone": "absent"}
+    assert drive.asked == ["a", "b"]
+
+
+# The ignore file ---------------------------------------------------------------------
+
+
+def test_what_changes_waits_for_the_ignore_file_to_have_been_read(
+    project: Project, folder: Path, make: Make, clock: Clock, drive: Drive
+) -> None:
+    write(folder, ".gitignore", "private/\n")
+    write(folder, "private/patients.csv", "1")
+    write(folder, "private/old.csv", "1")
+    drive.hangs = lambda path: path == ".gitignore"
+    watcher = make()
+    watcher.look()
+    write(folder, "private/patients.csv", "22")
+    pin = write(folder, "a.txt")
+    (folder / "private" / "old.csv").unlink()  # which no reading would hold back
+    step(watcher)
+    step(watcher)
+    assert recorded(project) == []
+    drive.hangs = lambda path: False
+    watched(watcher, clock, lambda: "a.txt" in latest(project))
+    assert latest(project) == {"a.txt": pin}
+
+
+def test_once_the_folder_does_not_answer_nothing_waits_for_the_ignore_file(
+    project: Project, folder: Path, make: Make, clock: Clock, drive: Drive
+) -> None:
+    write(folder, ".gitignore", "private/\n")
+    drive.starts = False
+    watcher = make()
+    watcher.look()
+    write(folder, "a.txt")
+    assert watched(watcher, clock, lambda: "a.txt" in latest(project)) < 120
+    assert latest(project) == {"a.txt": None}

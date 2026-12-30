@@ -541,6 +541,29 @@ def test_a_folder_is_left_out_only_for_as_long_as_it_is_an_environment(
     assert not second.ignored.path("env/lib/a.py")
 
 
+def test_whether_the_ignore_file_has_been_read_is_told(root: Path) -> None:
+    def silent(path: str, limit: int) -> bytes | None:
+        raise NoAnswer(path)
+
+    def refused(path: str, limit: int) -> bytes | None:
+        raise PermissionError(path)
+
+    def known(before: Ignored | None = None, **options: Any) -> bool:
+        listing = look(root, before, **options)
+        assert listing is not None
+        return listing.ignored.known
+
+    assert known(read=silent)  # there is none
+    (root / ".gitignore").write_text("x\n")
+    assert not known(read=silent) and known(read=refused)
+    first = look(root)
+    assert first is not None and first.ignored.known
+    (root / ".gitignore").write_text("y\n\n")
+    assert known(first.ignored, read=silent)  # it was read once
+    too_long(root)
+    assert known()  # not one to be read
+
+
 def test_of_the_lines_of_an_ignore_file_the_last_that_matches_decides() -> None:
     rules = "*.log\n!a.log\nb.log\nc*\n!*.log\nd.log\n!/e\ne\n"
     ignored = Ignored(parse_rules(rules))
@@ -972,6 +995,26 @@ def test_a_change_of_what_is_left_out_makes_and_removes_nothing() -> None:
     del folder.files["data/x.csv"]
     assert folder.look() == {}
     assert folder.look() == {"data/x.csv": False}
+
+
+def test_what_stopped_being_left_out_is_told_apart_from_what_was_there_at_first() -> (
+    None
+):
+    folder = Pretend()
+    folder.write("a.txt", "data/seen.csv")
+    folder.look()
+    folder.ignored = Ignored(parse_rules("data/"), frozenset({"env"}))
+    del folder.files["data/seen.csv"]
+    folder.look()
+    folder.ignored = Ignored()
+    folder.write("data/seen.csv", "data/unseen.csv", "env/lib.py")
+    assert folder.look() == {}
+    taken = folder.tracker.taken_in
+    assert taken("env/lib.py") and taken("data/unseen.csv")
+    assert not taken("data/seen.csv") and not taken("a.txt")
+    folder.write("env/lib.py", size=2)  # it is seen to change
+    assert folder.look() == {"env/lib.py": True}
+    assert not taken("env/lib.py") and taken("data/unseen.csv")
 
 
 def test_a_file_saved_by_moving_the_old_one_aside_is_changed_and_not_removed() -> None:

@@ -164,7 +164,7 @@ class Reader:
         self._unanswered = 0  # requests in a row
         self._not_before = 0.0
         self._unheard: dict[str, int] = {}  # by path, requests without an answer
-        self.lost = 0.0  # seconds spent on requests that got none
+        self.spent = 0.0  # seconds spent on requests, answered or not
 
     @property
     def silent(self) -> bool:
@@ -249,10 +249,11 @@ class Reader:
                     raise Stopped
                 self._helper = None
             self._end(helper)
-            self.lost += self._clock() - began
+            self.spent += self._clock() - began
             self._wait_longer()
             raise NoAnswer(path)
         self._used, self._unanswered = self._clock(), 0
+        self.spent += self._used - began
         reply: dict[str, Any] = json.loads(line)
         if "errno" in reply:  # FileNotFoundError and the like, by its number
             raise OSError(reply["errno"], os.strerror(reply["errno"]), path)
