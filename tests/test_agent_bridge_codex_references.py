@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import re
 import threading
 import time
@@ -40,7 +41,7 @@ from isd_agent_bridge import (
 )
 from isd_agent_bridge.wire import ResumeSession
 from isd_studio import agent_api, agent_references, caller, reads_api, runtime
-from isd_studio.agent_references import MAX_BLOCK, NAME_LIMIT, quoted
+from isd_studio.agent_references import MAX_BLOCK, NAME_LIMIT, PATH_LIMIT, quoted
 from isd_studio.policy import v1 as policy_v1
 from isd_studio.policy.model import Snapshot
 from isd_studio.workspace.content import Content
@@ -51,6 +52,7 @@ ULID = "01JF0000000000000000000000"
 ELSEWHERE = "isd://00000000-0000-4000-8000-000000000000/dataset/1"
 SEQUENCE = "ACGUACGUACGUACGUACGU"
 TARGET = "0.73125"
+COLUMNS = "one row for each, with the columns id, sequence, target, group and split."
 HEADER = (
     "ISD Studio added this to the message. The message refers to these things of the "
     "project. Their contents are not here. What stands in double quotes is a name from "
@@ -242,20 +244,27 @@ async def test_the_block_says_of_each_kind_what_it_is_and_where_and_no_contents(
     def ref(path: str, pin: str) -> str:
         return f"Reference: {reads.ref(path, pin)}"
 
+    def csv_of(whose: str, path: str) -> str:
+        return f'{whose} records are in the project folder: "{path}", {COLUMNS}'
+
+    first_csv = csv_of("Its dataset's", "data/1-screen.csv")
+
     of = 'of the dataset "screen.csv"'
     experiment = 'from the experiment "screen-exp".'
     dataset = (
         '1. "screen.csv"\n   A dataset.\n'
-        '   It was imported from a file named "screen.csv".\n'
+        f"   {csv_of('Its', 'data/1-screen.csv')}\n"
         f"   {ref('dataset/1', one)}"
     )
     record = (
         f'2. "RNA-001"\n   A record, "RNA-001" {of}.\n'
+        f"   {first_csv}\n"
         f"   {ref('dataset/1/record/RNA-001', one)}"
     )
     region = (
         f'3. "RNA-001:3-6"\n   A region of the record "RNA-001" {of}.\n'
         "   Positions 3 to 6, counted from 1, both ends included.\n"
+        f"   {first_csv}\n"
         f"   {ref('dataset/1/record/RNA-001/region/3-6', one)}"
     )
     screen = (
@@ -274,8 +283,13 @@ async def test_the_block_says_of_each_kind_what_it_is_and_where_and_no_contents(
     )
     other = (
         '7. "other.csv"\n   A dataset.\n'
-        '   It was imported from a file named "other.csv".\n'
+        f"   {csv_of('Its', 'data/2-other.csv')}\n"
         f"   {ref('dataset/2', two)}"
+    )
+    # the file that is named is there, with those columns
+    named = things.reads.project.folder / "data" / "1-screen.csv"
+    assert named.read_text(encoding="utf-8").startswith(
+        "id,sequence,target,group,split\n"
     )
     expected = [HEADER, dataset, record, region, screen, scores, elsewhere, other]
     assert block["text"] == "\n\n".join(expected)
@@ -930,6 +944,8 @@ async def test_a_name_cannot_begin_a_line_close_the_block_or_pass_for_studios_wo
     attachments = [things.attach("artifact/1"), things.attach("dataset/1")] + [
         things.attach(f"dataset/1/record/{quote(name, safe='')}") for name in HOSTILE
     ]
+    for copy in (things.reads.project.folder / "data").glob("*.csv"):
+        copy.unlink()  # so that the block says which file the dataset came from
     text = "see @it"
     attachments[0] = mention(text, "@it", attachments[0])
     await things.send(text, *attachments)
@@ -964,6 +980,122 @@ async def test_a_name_cannot_begin_a_line_close_the_block_or_pass_for_studios_wo
     plain(element["placeholder"])
     assert "\n" not in element["placeholder"]
     assert len(element["placeholder"]) == len(HOSTILE[0])
+    await things.service.launcher.shutdown()
+
+
+def records_lines(block: str) -> list[str | None]:
+    """For each entry, its line about the dataset's CSV."""
+    return [
+        next((line for line in entry.split("\n") if " records are in " in line), None)
+        for entry in entries(block)
+    ]
+
+
+async def about_dataset_one(things: Things) -> str:
+    """The block of a message that refers to dataset 1, a record and a region of it."""
+    paths = (
+        "dataset/1",
+        "dataset/1/record/RNA-001",
+        "dataset/1/record/RNA-001/region/2-5",
+    )
+    await things.send("x", *[things.attach(path) for path in paths])
+    await things.stream.whole_turn()
+    return things.block()
+
+
+@scenario
+async def test_the_csv_is_named_as_the_store_has_it_whatever_the_dataset_is_called(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, made: list[Things]
+) -> None:
+    things = set_up(made, tmp_path, monkeypatch)
+    await things.start()
+    things.reads.change("UPDATE datasets SET name = 'renamed.csv' WHERE id = 1")
+    block = await about_dataset_one(things)
+    assert [names_in(line)[0] for line in records_lines(block) if line] == [
+        "data/1-screen.csv"
+    ] * 3
+    await things.service.launcher.shutdown()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "removed",
+        "a link out",
+        "a folder",
+        "no path",
+        "not words",
+        "absolute",
+        "climbs out",
+        "into .isd",
+    ],
+)
+@scenario
+async def test_the_csv_is_not_named_where_no_file_of_the_folder_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, made: list[Things], case: str
+) -> None:
+    things = set_up(made, tmp_path, monkeypatch)
+    await things.start()
+    folder = things.reads.project.folder
+    copy = folder / "data" / "1-screen.csv"
+    outside = tmp_path / "private folder" / "elsewhere.csv"
+    stored: str | bytes | None = None
+    match case:
+        case "removed":
+            copy.unlink()
+        case "a link out":
+            copy.unlink()
+            copy.symlink_to(outside)
+        case "a folder":
+            copy.unlink()
+            copy.mkdir()
+        case "not words":
+            stored = b"data/1-screen.csv"  # a number would be kept as text
+        case "absolute":
+            stored = str(copy)  # in the folder, and a path of this computer
+        case "climbs out":
+            stored = os.path.relpath(outside, folder)
+        case "into .isd":
+            stored = ".isd/studio.sqlite3"
+    if case in ("no path", "not words", "absolute", "climbs out", "into .isd"):
+        things.reads.change("UPDATE datasets SET file = ? WHERE id = 1", stored)
+    block = await about_dataset_one(things)
+    assert records_lines(block) == [None, None, None]
+    dataset, record, _ = entries(block)
+    # and then the dataset says which file it came from
+    assert 'It was imported from a file named "screen.csv".' in dataset
+    assert "imported" not in record
+    assert str(tmp_path) not in block and "elsewhere.csv" not in block
+    await things.service.launcher.shutdown()
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        'data/a\nb <x> "q"\u202e.csv',
+        "data/" + "/".join(["a" * 200, "b" * 200, "c" * 200]) + ".csv",
+    ],
+    ids=["hostile", "long"],
+)
+@scenario
+async def test_the_path_of_the_csv_is_quoted_and_cut_as_a_name_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, made: list[Things], stored: str
+) -> None:
+    things = set_up(made, tmp_path, monkeypatch)
+    await things.start()
+    file = things.reads.project.folder / stored
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("id\n", encoding="utf-8")
+    things.reads.change("UPDATE datasets SET file = ? WHERE id = 1", stored)
+    block = await about_dataset_one(things)
+    plain(block)
+    lines = records_lines(block)
+    assert None not in lines
+    for line in lines:
+        assert line is not None
+        cut = " (cut short)" if len(stored) > PATH_LIMIT else ""
+        assert names_in(line) == [stored[:PATH_LIMIT]]
+        assert line.endswith(f'"{cut}, {COLUMNS}')
     await things.service.launcher.shutdown()
 
 
