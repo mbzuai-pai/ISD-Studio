@@ -261,6 +261,10 @@ The name is the `viewer` of a tab and the one that `workspace.open` takes. It al
 | `jobs_cancel` | write | none; v1 MCP cannot cancel |
 | `permission_prompt` | none; Claude Code's permission prompt tool, used only through `--permission-prompt-tool` (ADR 0002) | |
 
+## What changed in the folder during a turn (C06; ADR 0021)
+
+A session's event stream and log carry it, not the workspace's routes: one `notice` with `code: "turn-files"` for each turn that ended, with `looked`, `files`, `more_files` and `other_sessions` ([ADR 0021](../adr/0021-a-turn-says-what-changed-in-the-folder.md)). Each reference in `files` is one that a `files.changed` revision of the watcher's has.
+
 ## Constraints carried into the issues
 
 - **B01 to B09 (the interface):** The context tray shows one chip per attachment and nothing that is not sent. While the session holds `workspace.view`, the view chip is attached and has no remove button, since the session's switch decides it, and the selection chip is attached by default to one message: what is still selected after the person presses Send is offered, not attached again. The view chip shows the person's tabs: those the person opened, and those another actor opened that have since been visited (ADR section 5). Reference states use the words of ADR section 1: current, stale, gone, missing, unresolved. Agent marks are drawn apart from the person's selection and can be dismissed. Highlights and marks badge a resource and never switch or scroll the visible tab. Background tabs show which session opened them. "Follow the agent" names one session and is off by default; a focus request from any other session appears only as a suggestion. A watcher revision's `observed_actor` reads "probably", never as certain. Restore, including of deleted files and archived artifacts, is offered only where `artifacts.restore` can succeed, and nothing is presented as undoing commands, jobs or network calls.

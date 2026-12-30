@@ -20,6 +20,9 @@ remembered for that, while the watcher runs.
 
 The watcher stops by itself, and says nothing, once its store is closed or may no longer be
 written.
+
+It also tells what changed over a stretch of time, such as an agent's turn
+(:meth:`Watcher.begin`; ADR 0021).
 """
 
 import logging
@@ -28,11 +31,13 @@ import threading
 import time
 from collections.abc import Callable, Collection
 from collections.abc import Set as AbstractSet
+from concurrent.futures import Future
 from functools import partial
 from pathlib import Path
 from typing import Final
 
 from isd_studio.workspace.answering import Unanswered, folder_of
+from isd_studio.workspace.periods import Changes, Period, Times, times_of
 from isd_studio.workspace.reader import NoAnswer, Reader, Stopped
 from isd_studio.workspace.scanning import (
     HOLD_SECONDS,
@@ -84,8 +89,17 @@ class Watcher:
         self._store = store
         self._project = project
         self._clock = clock
+        self._wall = wall
         self._stopping = threading.Event()
         self._turn = threading.Lock()  # one look at a time, whoever asks for it
+        # Of what follows, which an event loop reads and writes while a look runs.
+        self._lock = threading.Lock()
+        self._periods: set[Period] = set()
+        self._listed_once = False  # there is a baseline
+        self._left_out: frozenset[str] = frozenset()  # by the last listing
+        # The periods that wait to be looked at (``finish_later``), and who looks.
+        self._due: list[tuple[Period, Future[Changes]]] = []
+        self._finisher: threading.Thread | None = None
         self._reader = Reader(store.folder, clock=clock)
         # Listed without a pin for want of an answer, to be pinned once one comes.
         self._owed: dict[str, Stamp] = {}
@@ -120,22 +134,143 @@ class Watcher:
     def stopped(self) -> bool:
         return self._stopping.is_set()
 
-    def look(self) -> None:
+    def look(self) -> tuple[bool, AbstractSet[str]]:
         """Look now, and return once what had changed by now is recorded. What is still
         being written is waited for :data:`~isd_studio.workspace.scanning.HOLD_SECONDS`,
         to which the time of the looks and of reading what is recorded is added: large
-        files take seconds each. It is not for an event loop."""
+        files take seconds each. It is not for an event loop.
+
+        Returns whether the whole folder was listed now, and the paths whose changes
+        were seen and could not be recorded in this time."""
 
         def waited() -> float:  # for what is being written: reading is not counted
             return self._clock() - self._reader.spent
 
         until = waited() + HOLD_SECONDS
-        wanted = self._look_once()
+        wanted, whole = self._look_once()
         while wanted and not self._stopping.wait(REST_SECONDS):
             late = waited() >= until
-            wanted &= self._look_once()
+            held, listed = self._look_once()
+            wanted &= held
+            whole = whole and listed  # it may have been stopped, or see less, since
             if late:
                 break
+        return whole, wanted
+
+    # What changed over a stretch of time ----------------------------------------------
+    # All but ``finish`` return at once, for an event loop to call.
+
+    def begin(self) -> Period:
+        """Note what changes from now on, until :meth:`end`. Nothing is looked at: what
+        was changed before is told from what is changed now by the files' own times."""
+        with self._lock:
+            period = Period(
+                self._wall(),
+                missed=not self._listed_once,
+                looks=self._tracker.looks,
+                left_out=self._left_out,
+            )
+            self._periods.add(period)
+        return period
+
+    def end(self, period: Period) -> None:
+        period.end = self._wall()
+
+    def finish(self, period: Period) -> Changes:
+        """Look, and say what changed in a period that has ended. It takes as long as
+        :meth:`look`."""
+        return self._finished(period, *self.look())
+
+    def finish_later(self, period: Period) -> "Future[Changes]":
+        """:meth:`finish`, on a thread that the watcher starts for it, for one who may
+        not wait. A folder that does not answer then holds that one thread, and none that
+        the rest of the service needs; and periods that end while a look runs share the
+        next."""
+        found: Future[Changes] = Future()
+        with self._lock:
+            self._due.append((period, found))
+            if self._finisher is None:
+                self._finisher = threading.Thread(
+                    target=self._finish_due, name="isd-turn-look", daemon=True
+                )
+                self._finisher.start()
+        return found
+
+    def _finish_due(self) -> None:
+        while True:
+            with self._lock:
+                due, self._due = self._due, []
+                if not due:
+                    self._finisher = None
+                    return
+            try:
+                seen = self.look()
+            except Exception:  # a look catches its own; none may hang
+                log.warning("%s: the look failed", self._store.folder, exc_info=True)
+                seen = (False, set[str]())
+            for period, found in due:
+                if found.set_running_or_notify_cancel():  # else nobody waits any more
+                    found.set_result(self._finished(period, *seen))
+
+    def _finished(
+        self, period: Period, whole: bool, unsettled: AbstractSet[str]
+    ) -> Changes:
+        self.drop(period)  # from now on nothing is noted in it
+        # Without the lock: where the files are very many, both of these take long.
+        # A name that no reference can hold is in no revision.
+        unnamed = any(self._uri(path, None) is None for path in period.paths)
+        missed = not whole or not period.paths.isdisjoint(unsettled) or unnamed
+        return period.changes(missed=missed)
+
+    def so_far(self, period: Period) -> Changes:
+        """What is recorded of a period by now, without a look: part of it at most."""
+        self.drop(period)
+        return period.changes(missed=True)
+
+    def drop(self, period: Period) -> None:
+        """Forget a period that nobody will ask about."""
+        with self._lock:
+            self._periods.discard(period)
+
+    def _note_seen(self) -> None:
+        """Note what the last listing saw first in the periods that it belongs to."""
+        with self._lock:
+            self._listed_once = True
+            self._left_out = self._tracker.left_out
+            periods = list(self._periods)
+            for period in periods:
+                period.listed_again(
+                    self._left_out,
+                    self._tracker.went,
+                    self._tracker.observed.keys(),
+                    self._tracker.gone_untold,
+                )
+                if self._tracker.began >= period.start:
+                    period.looked = True
+        if not periods:
+            return
+        look = self._tracker.previous_look
+        for path, stamp in self._tracker.observed.items():
+            file = self._store.folder / path
+            times = times_of(file) if stamp is not None else self._removed_times(file)
+            low, high = self._tracker.seen_between(path)
+            had = self._tracker.had_before[path]
+            with self._lock:
+                for period in periods:
+                    if period not in self._periods:
+                        continue  # asked about or dropped: nothing is noted in it now
+                    period.first_sight(path, had, look, gone=stamp is None)
+                    held = period.holds(low, high, times, gone=stamp is None)
+                    period.note(path, held)
+
+    def _removed_times(self, file: Path) -> Times | None:
+        """What the nearest folder that is still there says of when ``file`` was
+        removed: it changed then, or later."""
+        for folder in file.parents:
+            times = times_of(folder)
+            if times is not None or folder == self._store.folder:
+                return times
+        return None
 
     def _run(self) -> None:
         pause = 0.0
@@ -156,20 +291,25 @@ class Watcher:
             min(answered, LONGEST_PAUSE_SECONDS),
         )
 
-    def _look_once(self) -> AbstractSet[str]:
-        """One look, and one revision for what is due. Returns the paths still held."""
+    def _look_once(self) -> tuple[AbstractSet[str], bool]:
+        """One look, and one revision for what is due. Returns the paths still held,
+        and whether the whole folder was listed."""
         with self._turn:
             if self._stopping.is_set():
-                return set()
+                return set(), False
+            whole = False
             try:
                 if self._store.closed or self._store.read_only_reason is not None:
                     self._stopping.set()
                     self._reader.close()
-                    return set()
+                    return set(), False
                 # Refused where the folder does not answer. The look itself is not noted
                 # as a call there: a long one would count as a folder that does not.
                 folder_of(self._store.folder).refuse()
                 due = self._tracker.look()
+                if self._tracker.listed:
+                    self._note_seen()
+                    whole = not self._tracker.blind
                 self._owed = {  # less what is ignored since it was listed
                     path: stamp
                     for path, stamp in self._owed.items()
@@ -194,7 +334,7 @@ class Watcher:
                 self._failing = True
                 log.log(level, "%s: the look failed", self._store.folder, exc_info=True)
             self._reader.tidy()
-            return self._tracker.held
+            return self._tracker.held, whole
 
     def _record(self, due: dict[str, Stamp | None], again: dict[str, Stamp]) -> None:
         """Append one revision for the changes that are ``due``, and for those listed before
@@ -314,7 +454,11 @@ class Watcher:
                     made = version is not None or recorded.get(path) == _GONE
                     tx.changed(uri, path, made=("content",) if made else ())
         except _NothingNew:
-            pass
+            return
+        with self._lock:
+            for period in self._periods:
+                for path, _, uri in new:
+                    period.record(path, uri)
 
     def _recorded(
         self, db: sqlite3.Connection, paths: Collection[str]

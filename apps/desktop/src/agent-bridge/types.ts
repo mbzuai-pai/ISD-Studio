@@ -432,20 +432,24 @@ export type NoticeData = {
 	commands?: number[] | null;
 	count?: number | null;
 	earlier_turn?: boolean | null;
+	files?: TurnFile[] | null;
 	from_approval?: string | null;
 	helpers?: number[] | null;
 	layers?: unknown[] | null;
 	left_out?: number | null;
 	left_out_at?: number | null;
 	left_out_events?: number | null;
+	looked?: "all" | "part" | "none" | null;
 	may_have_arrived?: boolean | null;
 	mcp_loaded?: unknown;
 	mcp_servers?: unknown;
 	message?: string | null;
 	model?: string | null;
+	more_files?: number | null;
 	native_id?: string | null;
 	not_ended?: number[] | null;
 	nothing_lost?: boolean | null;
+	other_sessions?: boolean | null;
 	output?: string | null;
 	partial?: boolean;
 	previous_native_id?: string | null;
@@ -767,6 +771,13 @@ export type TurnEndedData = {
 	forced_shutdown?: boolean | null;
 	status: "completed" | "interrupted" | "failed";
 	stopped_by?: "person" | null;
+};
+
+/** A file of the project folder that changed while a turn ran (ADR 0021). */
+export type TurnFile = {
+	new?: boolean | null;
+	path: string;
+	ref: string;
 };
 
 /** What the turn runs with. */
