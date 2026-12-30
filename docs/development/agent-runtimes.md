@@ -339,6 +339,24 @@ In 600 further Stops with ADR 0013, at the same load, no Stop looked again; a lo
 
 So at a normal load the fault did not show. It needs a look at the process table that is late, fails or misses the command, a record that is not written in time, or a command announced late. `tests/test_agent_bridge_codex_ended.py` forces each, and without ADR 0013 a running command is then told ended every time. Unforced it was seen once, on a heavily loaded machine.
 
+### What Codex 0.160.1 gives the model of a message with references (B08)
+
+The service's agent host and routes, in process, with the Codex adapter drove the real `codex app-server` 0.160.1 on macOS, signed out, with a `HOME` and a `CODEX_HOME` of its own and a stand-in provider on the loopback interface that answered with scripted replies. No model was called, so this says what reaches a model and nothing of what a model makes of it. The project had two datasets of one name, and the first message referred to a record of one, a region of a record of the other, and a figure.
+
+| Question | What was seen |
+| --- | --- |
+| What the model is sent | One `user` message of two `input_text` parts: the person's words, then the block. Both were as Studio handed them over, character for character: words with quotes, `<b>`, Chinese and a joined emoji, and blocks of 1,366 and of 63,788 characters. Codex cut and escaped nothing. |
+| The mentions | `text_elements` do not reach the model: no range and no placeholder was in any request. The model has the words and the block, and only the labels and the order link a mention to its entry. |
+| A later message | Its own block, once. Every request carries the whole conversation, so each earlier block is sent again with it, once, where it stood. Studio hands Codex only the new one. |
+| A message sent while a turn ran (`turn/steer`) | A `user` message of its own, after the reply that was under way, with its words and its block. |
+| After a close and a resume, in a new app-server | The earlier blocks once each, then the new one. |
+| `head -3` of the paths in the block, called with `exec_command` under `read-only` and under `project` | Exit code 0 under both. Codex ran it in the project folder, and found both CSVs and the figure. |
+| A message whose block does not take every reference | In the session's log the `references-left-out` notice is the event right after `input.sent`. |
+
+Nothing was seen to leave the computer. The run without commands was under a sandbox that allows the loopback interface only, and the kernel's log of what it denied had nothing of Codex's. In that run and in the run with commands, which had no outer sandbox because Codex's own cannot start inside one, a proxy that refuses every request got none.
+
+Not tried: a model; a signed-in home or OpenAI's provider; a held or joined message, a fork or a compaction; the `ask` and `full` presets; the desktop panel; Linux, Windows or another Codex version.
+
 ## Sources
 
 All retrieved on 2026-12-10, except prototype A02's findings.
