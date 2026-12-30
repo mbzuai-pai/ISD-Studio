@@ -8,7 +8,11 @@ provides the local interfaces that a wheel installs as console scripts:
   isd-runtime cli ARGS...   the ``isd-studio`` command line
   isd-runtime mcp ARGS...   the ``isd-studio-mcp`` server, when the build includes it
 
-Both connect to a running local service, such as the desktop's when it is started
+and the process that reads project files for the service, which starts it itself:
+
+  isd-runtime read-files    ``isd_studio.workspace.reading``
+
+The first two connect to a running local service, such as the desktop's when it is started
 with ``ISD_STUDIO_PORT`` set, or one started with ``isd-runtime cli serve``. The
 service itself expects the desktop shell to send its per-launch secret on stdin.
 """
@@ -23,6 +27,8 @@ def main() -> None:
     if command == ["cli"]:
         sys.argv = ["isd-studio", *arguments]
         import_module("isd_studio.cli").main()
+    elif command == ["read-files"]:
+        import_module("isd_studio.workspace.reading").main()
     elif command == ["mcp"]:
         try:
             server = import_module("isd_studio.mcp")
