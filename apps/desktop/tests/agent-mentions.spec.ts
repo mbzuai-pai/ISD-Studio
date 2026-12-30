@@ -973,6 +973,90 @@ for (const stretch of ["35-520", "35-", "52-35", "0-5"])
 		).toHaveCount(0);
 	});
 
+/** As the service looks: each has 72 positions, and a dataset has a second name. */
+const asService = (names: string) => `
+	const [, within, asked] = /^(?:([^/]+)\\/)?(.*)$/.exec(typed);
+	const [, name = asked, from, , to = from] = /^(.+?):(\\d+)([-–]|\\.\\.)?(\\d+)?$/.exec(asked) ?? [];
+	const all = ${names}.map((one) => one.split("/").reverse());
+	const its = all.filter(([one, set = "tRNA"]) =>
+		(!within || within === "Dataset-2" || within === set) &&
+		(from ? one.toLowerCase() === name.toLowerCase() && from > 0 && +to >= +from && to <= 72 : one.toLowerCase().startsWith(name.toLowerCase())));
+	const found = its.map(([one, set = "tRNA"]) => record(one, {
+		id: set + "/" + one,
+		within: set,
+		isShared: all.filter(([other]) => other === one).length > 1,
+		...(from && { range: from === to ? from : from + "–" + to }),
+	}));
+	return { found: found.slice(0, 20), more: found.length > 20 };`;
+const MANY = `[...Array.from({ length: 30 }, (_, n) => "Sample " + (n + 1)), "Sample 1 treated", ...Array.from({ length: 30 }, (_, n) => "5S-" + n), "5'UTR", "Probe (1)", "a/Probe (2)", "b/Probe (2)", "a/Clone 7 of plate B", "b/Clone 7 of plate B"]`;
+
+for (const [text, words] of [
+	["Is @Dataset-2/Sample 1 treated:35-52, so", null],
+	["Is @tRNA/sample 1 treated:35-52 so", null],
+	["Is @5'UTR:35-52. So", null],
+	["Is @Dataset-2/5'UTR:35-52 so", null],
+	["Is @Probe (1):35-52 so", null],
+	["Is @a/Clone 7 of plate B:35-52 so", null],
+	[
+		"Is @Clone 7 of plate B:35-52, so",
+		"2 things here are called “Clone 7 of plate B”",
+	],
+	["Is @5'UTR:35-520, so", "“5'UTR” ends before 520"],
+	["Is @Sample 1:35-52, so", null],
+	["Is @Sample 27:35-520, so", "“Sample 27” ends before 520"],
+	[
+		"Is @Dataset-2/Sample 1 treated:35-520, so",
+		"“Sample 1 treated” ends before 520",
+	],
+] as const)
+	test(`a stretch is of the whole name before it: ${text}`, async ({
+		page,
+	}) => {
+		await withNames(page, asService(MANY));
+		await open(page);
+		await paste(page, text);
+		const its = /@.*:[\d-]+/.exec(text)?.[0] ?? "";
+		await expect(words ? left(page) : marks(page)).toHaveText([its]);
+		await expect(words ? marks(page) : left(page)).toHaveCount(0);
+		if (!words) return;
+		await goTo(page, 0);
+		await expect(why(page)).toContainText(words);
+	});
+
+test("in a sentence with two names each has its own stretch", async ({
+	page,
+}) => {
+	await withNames(page, asService(MANY));
+	await open(page);
+	await paste(page, "Is @Sample 1 like tRNA/Sample 1:35-52 or not?");
+	await expect(marks(page)).toHaveText(["@Sample 1"]);
+});
+
+for (const [before, at, picks, after] of [
+	["Is @5'UxTR so", 7, null, "Is @5'UTR so"],
+	["Is @Probe (x1) so", 11, null, "Is @Probe (1) so"],
+	["Is @5'UxT so", 7, "5'UTR", "Is @5'UTR so"],
+	["Is @Probx (1) so", 8, "Probe (1)", "Is @Probe (1) so"],
+	["Is @Probe (x2) so", 11, "Probe (2)", "Is @a/Probe (2) so"],
+	["Is (@Probe (x3)) so", 12, "Probe (1)", "Is (@Probe (1)) so"],
+] as const)
+	test(`a name with a sign in it is mended as one: ${before}`, async ({
+		page,
+	}) => {
+		await withNames(page, asService(MANY));
+		await open(page);
+		await write(page, before);
+		await select(page, at, at + 1);
+		await page.keyboard.press("Backspace");
+		if (picks) {
+			await expect(chosen(page)).toContainText(picks);
+			await page.keyboard.press("Enter");
+		}
+		await expect(marks(page)).toHaveCount(1);
+		await expect(messageField(page)).toHaveValue(after);
+		await expect(list(page)).toHaveCount(0);
+	});
+
 test("of names that are pasted one after the other none has the reason of the last", async ({
 	page,
 }) => {

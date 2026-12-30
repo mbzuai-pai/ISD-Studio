@@ -34,6 +34,7 @@ import {
 	type Referable,
 	restIn,
 	restOf,
+	signsOf,
 	spokenOf,
 	typedAt,
 	wholeOf,
@@ -217,7 +218,8 @@ export function useReferring(
 						chosen.current
 							? keyOf(one) === chosen.current
 							: // Of a name that is mended the rest stands there.
-								isMended && wordsOf(one, typed, behind, 0),
+								isMended &&
+								(wordsOf(one, typed, behind, 0) || endOf(one, typed, behind)),
 					);
 					setActive(Math.max(at, 0));
 				}
@@ -431,7 +433,9 @@ export function useReferring(
 			: begun.current === at.from
 				? []
 				: [
-						rest + wordsOf(one, at.typed, after.slice(rest.length)),
+						rest +
+							(wordsOf(one, at.typed, after.slice(rest.length)) ||
+								signsOf(one, after.slice(rest.length))),
 						restOf(after, known()),
 						endOf(one, at.typed, after),
 					];

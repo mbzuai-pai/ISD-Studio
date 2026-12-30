@@ -150,8 +150,8 @@ export function nameAt(
 	}
 }
 /**
- * The name with spaces that stands there with a stretch behind it, "Clone 7 of plate B:35-52". Of a name that is one word the stretch
- * is looked for along with it.
+ * The name that stands there with a stretch behind it, "Clone 7 of plate B:35-52", where the stretch is not of the first word: that
+ * one is looked for along with it.
  */
 export function stretchedAt(
 	text: string,
@@ -159,15 +159,21 @@ export function stretchedAt(
 	found: readonly Referable[],
 ) {
 	const line = text.slice(from + 1, from + LONGEST);
-	const [longest] = found
-		.flatMap((one) => [one.name, named(one, true)])
+	const word = wordEnd(text, from) - from - 1;
+	const isIts = (name: string) =>
+		namesIn(folded(name)).some(
+			(one) =>
+				// What a dataset is called has no spaces here: else "@RNA-012 or b/RNA-013:3-5" would be one name.
+				!/\s/.test(name.slice(0, -one.length)) &&
+				found.some((it) => folded(it.name) === one),
+		);
+	return [...line.matchAll(/:\d+(?:(?:[-–]|\.\.)\d+)?/g)]
 		.filter(
-			(name) => / /.test(name) && folded(line).startsWith(folded(`${name}:`)),
+			({ 0: { length }, index }) =>
+				index + length > word && isIts(line.slice(0, index)),
 		)
-		.sort((a, b) => b.length - a.length);
-	if (!longest) return undefined;
-	const behind = /^:\d+(?:(?:[-–]|\.\.)\d+)?/.exec(line.slice(longest.length));
-	return behind ? line.slice(0, longest.length + behind[0].length) : undefined;
+		.map(({ 0: { length }, index }) => line.slice(0, index + length))
+		.at(-1);
 }
 /** All that a name can have there: "Clone 7 of plate B" and "Clone 7 of plate C" are two, and each begins with "Clone". */
 export const lineAt = (text: string, { from }: Pick<Left, "from">) =>
@@ -204,18 +210,25 @@ export function wordEnd(text: string, from: number) {
 export function restIn(text: string, from: number, caret: number) {
 	// Of a name with spaces it is one word of several.
 	const word = Math.max(from, text.lastIndexOf(" ", caret - 1));
-	const rest = text.slice(caret, Math.max(caret, wordEnd(text, word)));
+	// And in "5'UTR" the word ends before the sign, for whoever only reads it.
+	const to = Math.max(caret, wordEnd(text, word), wordEnd(text, caret - 1));
+	const rest = text.slice(caret, to);
 	return [...rest].some((sign) => IS_UNSPACED.test(sign)) ? "" : rest;
 }
-/** The end of the name that is picked where it stands behind the caret already: "一" of "样本一" behind "样本". */
+/** The end of the name that is picked where it stands behind the caret already: "一" of "样本一" behind "样本", "1)" of "Probe (1)". */
 export function endOf({ name }: Referable, typed: string, after: string) {
 	const end = name.slice(typed.length);
 	return end !== "" &&
-		IS_UNSPACED.test(end) &&
+		(IS_UNSPACED.test(end) || isOver(end, after.slice(end.length))) &&
 		folded(name).startsWith(folded(typed)) &&
 		after.startsWith(end)
 		? end
 		: "";
+}
+/** The signs that the picked name ends with, where they stand there: ")" behind the "2" of "@Probe (2)", for "Probe (1)". */
+export function signsOf({ name }: Referable, after: string) {
+	const signs = /[^\p{L}\p{N}\s]*$/u.exec(name)?.[0] ?? "";
+	return after.startsWith(signs) ? signs : "";
 }
 /**
  * What stands behind the caret of the words that this name goes on with: " 7 of plate B" behind "Clon". One of them can have a slip, but
@@ -287,7 +300,7 @@ export function reachOf(text: string, left: Left, found: readonly Referable[]) {
 		if (/:[\d.–-]*$/.test(text.slice(left.from, to))) break;
 		if (!found.some((one) => goesOnWith(name, one))) break;
 		// The stretch ends before the comma of the sentence.
-		const [stretched] = found.some((one) => halfRange(name, one) !== undefined)
+		const [stretched] = found.some((one) => stretchOf(name, one) !== undefined)
 			? (/^.+:\d+(?:(?:[-–]|\.\.)\d*)?/.exec(name) ?? [])
 			: [];
 		to = left.from + 1 + (stretched ?? name).length;
@@ -317,13 +330,13 @@ export function goesOnWith(typed: string, { name, within }: Referable) {
 		[text, ...behind].some((one) => one.startsWith(`${its}:`))
 	);
 }
+const stretchOf = (typed: string, { name }: Referable) =>
+	namesIn(folded(typed))
+		.find((one) => one.startsWith(`${folded(name)}:`))
+		?.slice(folded(name).length);
 /** What was typed of a stretch that is not whole yet: ":35-" of "RNA-001:35-", where the list shows the record alone. */
-export function halfRange(typed: string, { name, range }: Referable) {
-	const text = namesIn(folded(typed)).find((one) =>
-		one.startsWith(`${folded(name)}:`),
-	);
-	return range ? undefined : text?.slice(folded(name).length);
-}
+export const halfRange = (typed: string, one: Referable) =>
+	one.range ? undefined : stretchOf(typed, one);
 /**
  * The end of a reference that somebody changes in its middle, from the caret on: it goes with what is picked instead. Of what else
  * stands behind the caret nothing goes: it is the person's own.

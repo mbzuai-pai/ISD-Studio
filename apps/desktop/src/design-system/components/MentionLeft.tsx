@@ -70,10 +70,22 @@ function whyOf(name: string, { found, more, of, beyond }: Told) {
 /** What ends a sentence, or a part of one, and no name. */
 const ENDS = /[.,;:!?)\]}"'”’»，。、；：！？）」』】]+$/;
 /** What stands there, with as many of the words behind it as a name can have. */
-const wordsAt = (text: string, { name, to }: Left) => [
-	name,
-	...text.slice(to).split("\n", 1)[0].split(" ", WORDS).slice(1),
-];
+const namesAt = (text: string, left: Left) => {
+	const words = lineAt(text, left).split(" ", WORDS);
+	return [
+		left.name,
+		...words
+			.map((_, n) =>
+				words
+					.slice(0, n + 1)
+					.join(" ")
+					.replace(ENDS, "")
+					// A stretch is looked for once it is known what it is of.
+					.replace(/:\d+(?:(?:[-–]|\.\.)\d*)?$/, ""),
+			)
+			.filter(({ length }) => length > left.name.length),
+	];
+};
 /** What can be picked, and not only where a stretch is missing its end. */
 export const canPick = ({ name, found }: Pick<LeftName, "name" | "found">) =>
 	found.some((one) => halfRange(name, one) === undefined);
@@ -84,20 +96,22 @@ export async function wholeAt(
 	ask: (typed: string) => Promise<Found>,
 	isOver: () => boolean = () => false,
 ) {
-	const words = wordsAt(text, one);
 	let first: Found | undefined;
 	let whole: Mention | undefined;
-	for (let n = 1; n <= words.length && !isOver(); n++) {
-		const asks = words.slice(0, n).join(" ");
-		const answer = await ask(n > 1 ? asks.replace(ENDS, "") : asks);
+	for (const name of namesAt(text, one)) {
+		if (isOver()) break;
+		const answer = await ask(name);
 		// Of an answer that was cut the rest can have a longer one: "Sample 1 treated", and not "Sample 1".
 		whole = nameAt(text, one.from, answer.found) ?? whole;
 		first ??= answer;
 		const stretched = stretchedAt(text, one.from, answer.found);
 		if (stretched) {
 			// Without it a shorter name is not what stands there: in "@Sample 1 treated:35-520" no "Sample 1" does.
-			whole = nameAt(text, one.from, (await ask(stretched)).found);
-			first = answer;
+			const far = await ask(stretched);
+			whole = nameAt(text, one.from, far.found);
+			// Several can have the name.
+			const isThere = far.found.some((it) => isNameOf(`@${stretched}`, it));
+			first = isThere ? far : answer;
 			break;
 		}
 		if (!answer.more) break;

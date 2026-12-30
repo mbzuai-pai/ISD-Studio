@@ -365,6 +365,9 @@ test("of a word that is mended the rest behind the caret belongs to it", () => {
 	expect(restIn(text, 3, at("@Clone"))).toBe("");
 	expect(restIn(text, 3, at("@Clone "))).toBe("27x");
 	expect(restIn(text, 3, at("@Clone 2"))).toBe("7x");
+	// A sign that ends a word for whoever only reads it can be in the middle of a name.
+	expect(restIn("Is @5'UTR so", 3, "Is @5'U".length)).toBe("TR");
+	expect(restIn("Is @5' so", 3, "Is @5'".length)).toBe("");
 });
 
 test("a name with spaces is asked for with the stretch behind it", () => {
