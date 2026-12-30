@@ -9,14 +9,17 @@ Studio keeps no earlier version of any of these yet, so a pin that is not the la
 ``gone``, and ``stale`` is not answered.
 """
 
+import contextlib
 import json
 import os
 import re
 import sqlite3
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
-from typing import Final
+from typing import Any, Final, NamedTuple
 
 from isd_studio.workspace.operations import folded_label
 from isd_studio.workspace.projectfile import ISD_FOLDER
@@ -62,6 +65,7 @@ from isd_workspace_protocol.v1 import DatasetRecord
 
 __all__ = [
     "View",
+    "completed",
     "get",
     "listing",
     "located",
@@ -82,11 +86,43 @@ _POINTERS: Final = frozenset({"mark", "selection"})
 _NUMBERED: Final = re.compile(
     r"(dataset|experiment|artifact)-0*([0-9]{1,15})", re.IGNORECASE | re.ASCII
 )
-# ``@RNA-001:35-52``. A record ID may itself hold a colon, so both are tried.
-_WITH_REGION: Final = re.compile(r"(.+):([1-9][0-9]{0,14})-([1-9][0-9]{0,14})")
+# What parts the ends of a stretch as it is written: a hyphen, an en dash, with which a
+# range is shown, or two dots, as GenBank writes it.
+_MARKS: Final = ("-", "\u2013", "..")
+_TO: Final = f"(?:{'|'.join(map(re.escape, _MARKS))})"
+# ``@RNA-001:35-52``, and ``@RNA-001:35``, a stretch of one. A record ID may itself hold
+# a colon, so both are tried.
+_WITH_REGION: Final = re.compile(
+    rf"(.+):([1-9][0-9]{{0,14}})(?:{_TO}([1-9][0-9]{{0,14}}))?"
+)
 # No label is longer once composed, and composing takes time with the square of a run of
 # combining marks (see ``operations``).
 _LONGEST_LABEL_TYPED: Final = 400
+
+# ``@RNA-001:`` and ``@RNA-001:35-``: a region half typed, which is no stretch yet. One
+# point behind a position is not yet two, and may end a sentence.
+_HALF_A_REGION: Final = re.compile(
+    rf"(.+):(?:([1-9][0-9]{{0,14}}){_TO}([1-9][0-9]{{0,14}})?)?"
+)
+# What a word of a name or a record ID begins after. A class in a regular expression and in
+# a GLOB alike.
+_BEFORE_A_WORD: Final = "[-_./: ]"
+# What reads as a region, however it is written, in a record ID or a name, which may hold
+# line breaks.
+_AS_A_REGION: Final = re.compile(_WITH_REGION.pattern, re.DOTALL)
+# Characters of a name or a record ID that are folded, for the same reason as above.
+_LONGEST_FOLDED: Final = 2000
+# Record IDs that are not ASCII that one look through the IDs folds, in Python.
+_MOST_FOLDED: Final = 20_000
+# A later word is looked for in so many first characters of a record ID.
+_WORDS_WITHIN: Final = 200
+# From this many matches in one dataset, its records are walked in their order.
+_MANY: Final = 500
+# More records than a project holds, where all that match are wanted.
+_EVERY: Final = 2**31
+# What an ID that is looked at must be for a reference to hold it: SQLite ends a text at
+# a NUL, so one with a NUL is known by its bytes.
+_HELD: Final = "NOT instr(CAST(records.id AS BLOB), x'00') AND records.id <> ''"
 
 _Info = (
     DatasetInfo | RecordInfo | ExperimentInfo | ArtifactInfo | MarkInfo | SelectionInfo
@@ -178,10 +214,183 @@ def resolve(view: View, asked: ResourceRef) -> Resolved:
     )
 
 
+@cache
+def has_json() -> bool:
+    """Whether SQLite has its JSON functions, which completing a mention needs. They are
+    part of SQLite since 3.38; an older one may be built without them."""
+    with contextlib.closing(sqlite3.connect(":memory:")) as db:
+        try:
+            db.execute("SELECT json_group_array(value) FROM json_each('[]')")
+        except sqlite3.DatabaseError:
+            return False
+    return True
+
+
+def _rows(
+    db: sqlite3.Connection, columns: str, source: str, asked: tuple[str, ...] = ()
+) -> list[list[Any]]:
+    """The rows of ``SELECT <columns> <source>``, collected into one where SQLite can, as
+    :func:`_one_row` says. A mention that is no list asks no more of JSON than this, and
+    so is answered without it."""
+    if has_json():
+        each = f"SELECT json_group_array(json_array({columns})) {source}"
+        return _one_row(db, each, asked)
+    return [list(row) for row in db.execute(f"SELECT {columns} {source}", asked)]
+
+
+def _one_row(
+    db: sqlite3.Connection, sql: str, asked: tuple[str, ...] | dict[str, object] = ()
+) -> list[Any]:
+    """The JSON list into which ``sql`` collects its answer. Each step of a statement
+    gives up Python's global lock and, beside a busy thread, waits for it again, so a
+    look through many rows gives one."""
+    got: list[Any] = json.loads(db.execute(sql, asked).fetchone()[0])
+    return got
+
+
 def mentioned(view: View, text: str) -> list[Resolved]:
     """Everything that the mention ``@text`` names (the details, "Mention forms"), which
     may be nothing. The forms that need the view (``@Dataset``, ``@selection``), a file or
     a model are not read yet."""
+    matches = [_resolved(view, ref) for ref in _named(view, text)]
+    return [match for match in matches if match.state != "unresolved"]
+
+
+def completed(view: View, text: str, limit: int) -> tuple[list[Resolved], bool]:
+    """Up to ``limit`` of what the mention ``@text`` may become, as it is typed, best first,
+    and whether there is more than these (the details, "Completing a mention"). Each thing
+    comes once, at its best place. Only what :func:`resolve` finds for this actor is listed
+    or counted."""
+    folding = _Folding(view.db)
+    things = _things(view)
+    found: dict[ParsedRef, Resolved] = {}
+    records: dict[str, Resolved] = {}
+    for ref in _candidates(view, text, things, folding, limit + 1):
+        if ref in found:
+            continue
+        match = _listed(view, ref, records)
+        if match.state != "unresolved":
+            found[ref] = match
+        if len(found) > limit:  # one more says that there is more
+            break
+    listed = dict(list(found.items())[:limit])
+    more = len(found) > limit or folding.stopped
+    if not (text or more):  # nothing typed lists no record, but there may be one
+        one = f"SELECT EXISTS (SELECT 1 FROM records WHERE {_HELD})"
+        more = bool(view.db.execute(one).fetchone()[0])
+    return _told_apart(view, listed, things), more
+
+
+def _listed(view: View, ref: ParsedRef, records: dict[str, Resolved]) -> Resolved:
+    """:func:`resolve`, asked for one record of each dataset in ``records``, since it takes
+    several statements: the records of one are pinned alike and lie within the same, and
+    one that a look through the IDs gave is there."""
+    if len(ref.path) != 2:  # a region may reach past its record, and things differ
+        return _resolved(view, ref)
+    dataset, record = (segment.id for segment in ref.path)
+    alike = records.get(dataset)
+    if alike is None:
+        match = _resolved(view, ref)
+        if match.state != "unresolved":
+            records[dataset] = match
+        return match
+    pinned = ParsedRef(ref.project, ref.path, alike.ref.parsed().version)
+    return alike.model_copy(update={"ref": ResourceRef(uri=str(pinned), label=record)})
+
+
+def _told_apart(
+    view: View, listed: dict[ParsedRef, Resolved], things: list["_Thing"]
+) -> list[Resolved]:
+    """The matches, ``shared`` where the text that one is shown by does not say which is
+    meant: something else that the reader sees, listed or not, is shown by it too, or
+    another dataset has a record of the same ID. Only there must a list and a text say
+    more, such as a record's dataset. Names are compared as they are here, IDs as they are
+    written, and the records are asked once for all the matches."""
+    if not listed:
+        return []
+    # by its path in the project, what a thing is shown by, folded
+    shown = {f"{t.kind}/{t.id}": t.label or t.name for t in things}
+    if view.actor.kind == "person":  # a frozen selection is the person's alone
+        shown |= dict(
+            _one_row(
+                view.db,
+                "SELECT json_group_array(json_array(l.resource, l.folded)) "
+                "FROM selections s JOIN labels l ON l.resource = 'selection/' || s.id "
+                "WHERE l.folded IS NOT NULL",
+            )
+        )
+    alike = Counter(shown.values())
+    texts = [str(match.ref.label) for match in listed.values()]
+    # What a record or a thing is shown by that reads as a region, with that region.
+    regions = {
+        text: region
+        for ref, text in zip(listed, texts, strict=True)
+        if len(ref.path) < 3 and (region := _stretch(text, _AS_A_REGION))
+    }
+    bases = [record for record, _, _ in regions.values()]
+    records = [ref.path[1].id for ref in listed if len(ref.path) > 1]
+    # every text that each region among the matches can be written as
+    spelled = {
+        ref: _written(ref.path[1].id, ref.path[2].id)
+        for ref in listed
+        if len(ref.path) > 2
+    }
+    ids = (
+        texts
+        + records
+        + bases
+        + [each for all_of in spelled.values() for each in all_of]
+    )
+    # CROSS JOIN keeps the datasets outside, so that each is asked by its index of IDs.
+    # Of each ID: how many datasets have it, and the longest of the records that a text
+    # reads as a region of.
+    held = {
+        record: (datasets, longest)
+        for record, datasets, longest in _one_row(
+            view.db,
+            "SELECT json_group_array(json_array(id, datasets, longest)) FROM ("
+            "SELECT r.id AS id, COUNT(*) AS datasets, MAX(CASE WHEN r.id IN "
+            "(SELECT value FROM json_each(:bases)) THEN length(r.sequence) END) "
+            "AS longest FROM datasets d CROSS JOIN records r ON r.dataset_id = d.id "
+            "AND r.id IN (SELECT value FROM json_each(:ids)) GROUP BY r.id)",
+            {
+                "bases": json.dumps(bases, ensure_ascii=False),
+                "ids": json.dumps(ids, ensure_ascii=False),
+            },
+        )
+    }
+
+    def a_region(text: str) -> bool:
+        record, _, end = regions.get(text, ("", 0, 0))
+        return record in held and end <= held[record][1]
+
+    matches = []
+    for ref, match in listed.items():
+        text = str(match.ref.label)
+        if len(ref.path) > 2:  # a region, which may be written as an ID or a name reads
+            shared = held[ref.path[1].id][0] > 1 or any(
+                each in held or _folded(each) in alike for each in spelled[ref]
+            )
+        elif len(ref.path) > 1:  # a record, of one of those datasets
+            shared = held[ref.path[1].id][0] > 1 or _folded(text) in alike
+            shared = shared or a_region(text)
+        else:
+            own = shown.get(path_in_project(ref))
+            shared = text in held or a_region(text)
+            shared = shared or (own is not None and alike[own] > 1)
+        matches.append(match.model_copy(update={"shared": shared}))
+    return matches
+
+
+def _named(
+    view: View,
+    text: str,
+    things: list["_Thing"] | None = None,
+    *,
+    in_a_list: bool = False,
+) -> list[ParsedRef]:
+    """What ``text`` can name by the forms that are read, there or not. A record ID with a
+    space is chosen as a chip, so only a list names such a record."""
     refs: list[ParsedRef] = []
     numbered = _NUMBERED.fullmatch(text)
     if numbered is not None and int(numbered[2]) > 0:  # no label can take such a name
@@ -194,21 +403,414 @@ def mentioned(view: View, text: str) -> list[Resolved]:
     if labelled is not None:
         kind, _, number = str(labelled["resource"]).partition("/")
         refs.append(view.ref((kind, number)))
-    # A record ID with a space is picked from a list, never typed, and one with a NUL has
-    # no reference at all.
-    if " " not in text and "\0" not in text:
-        refs += [view.ref(("dataset", d), ("record", text)) for d in _with(view, text)]
-        region = _WITH_REGION.fullmatch(text)
-        if region is not None and int(region[2]) <= int(region[3]):
-            record, start, end = region[1], region[2], region[3]
-            refs += [
-                view.ref(
-                    ("dataset", d), ("record", record), ("region", f"{start}-{end}")
+    if "\0" not in text:  # a record ID with one has no reference at all
+        refs += _as_record(view, text, spaced=in_a_list)
+        behind = _behind_a_dataset(view, text, things)
+        for rest, datasets in reversed(behind.items()):
+            refs += _as_record(view, rest, datasets, spaced=in_a_list)
+    return refs
+
+
+def _as_record(
+    view: View, text: str, among: Collection[int] | None = None, *, spaced: bool
+) -> list[ParsedRef]:
+    """The records that ``text`` names as an ID, and then as a region of one, of the
+    datasets ``among`` where given; an ID with a space only where ``spaced``."""
+    refs = [
+        view.ref(("dataset", d), ("record", text))
+        for d in (_with(view, text, among) if spaced or " " not in text else [])
+    ]
+    stretch = _stretch(text)
+    if stretch is not None and (spaced or " " not in stretch[0]):
+        record, start, end = stretch
+        refs += [
+            view.ref(("dataset", d), ("record", record), ("region", f"{start}-{end}"))
+            for d in _with(view, record, among)
+        ]
+    return refs
+
+
+def _stretch(
+    text: str, reading: re.Pattern[str] = _WITH_REGION
+) -> tuple[str, int, int] | None:
+    """The record ID and the first and last position of the region that ``text`` reads
+    as, if it does."""
+    read = reading.fullmatch(text)
+    if read is None:
+        return None
+    start, end = int(read[2]), int(read[3] or read[2])
+    return (read[1], start, end) if start <= end else None
+
+
+def _written(record: str, region: str) -> list[str]:
+    """Every text that the region ``<from>-<to>`` of ``record`` can be written as."""
+    first, _, last = region.partition("-")
+    ends = [f"{first}{mark}{last}" for mark in _MARKS]
+    if first == last:  # one position is written by itself
+        ends.append(first)
+    return [f"{record}:{each}" for each in ends]
+
+
+def _half_typed(text: str) -> str | None:
+    """The record ID of which ``text`` is a region half typed."""
+    half = _HALF_A_REGION.fullmatch(text)
+    if half is None:
+        return None
+    record, start, end = half.groups()
+    # "35-5" is on the way to "35-52"
+    return record if end is None or int(end) < int(start) else None
+
+
+def _behind_a_dataset(
+    view: View, text: str, things: list["_Thing"] | None = None
+) -> dict[str, list[int]]:
+    """``text`` read as ``<dataset>/<record>``: what stands behind a "/", with the datasets,
+    newest first, that what stands before it names by label, name or ``Dataset-<number>``.
+
+    Names and record IDs may hold "/" themselves, so the separator may be any of them. Each
+    dataset tells which, by the "/" in its own name: the datasets are read once, and no
+    "/" is asked about by itself. ``things`` has them where they were read already."""
+    if "/" not in text:
+        return {}
+    if things is None:
+        things = _things(view, "dataset")
+    typed = folded_label(text)
+    head, _, tail = text.partition("/")
+    numbered = _NUMBERED.fullmatch(head)
+    datasets = [thing for thing in things if thing.kind == "dataset"]
+    behind: dict[str, list[int]] = {}
+    for dataset in sorted(datasets, key=lambda thing: thing.id, reverse=True):
+        rests = [  # folding neither adds nor takes away a "/"
+            text.split("/", form.count("/") + 1)[-1]
+            for form in (dataset.name, dataset.label)
+            if form is not None and typed.startswith(f"{form}/")
+        ]
+        number = ("dataset", dataset.id)
+        if numbered and (numbered[1].lower(), int(numbered[2])) == number:
+            rests.append(tail)
+        for rest in dict.fromkeys(rests):
+            behind.setdefault(rest, []).append(dataset.id)
+    return behind
+
+
+def _candidates(
+    view: View, text: str, things: list["_Thing"], folding: "_Folding", most: int
+) -> Iterator[ParsedRef]:
+    """What ``text`` may become, best first, some of it more than once. Nothing is asked
+    before it is wanted. A look through the records gives up to ``most``, which is enough
+    where ``most`` different things are wanted of everything together."""
+    if "\0" in text:  # nothing with a reference holds one, and SQLite ends a text there
+        return
+    # so that an exact name is first
+    yield from _named(view, text, things, in_a_list=True)
+    scoped = _behind_a_dataset(view, text, things)
+    newest = sorted((t.id for t in things if t.kind == "dataset"), reverse=True)
+    # A record is found for a region as it is without one: by its ID as written first, then
+    # by those that differ from it in capitals. By its ID alone or behind its dataset.
+    readings = ((text, None), *scoped.items())
+    for rest, among in readings:
+        stretch = _stretch(rest)
+        if stretch is not None:  # as written, ``_named`` has given it
+            record, start, end = stretch
+            for dataset, other in _in_any_capitals(
+                view, record, among or newest, folding
+            ):
+                region = ("region", f"{start}-{end}")
+                yield view.ref(("dataset", dataset), ("record", other), region)
+    for rest, among in readings:  # the record of a half typed region
+        half = _half_typed(rest)
+        if half is not None:
+            for number in reversed(_with(view, half, among)):
+                yield view.ref(("dataset", number), ("record", half))
+            for dataset, other in _in_any_capitals(
+                view, half, among or newest, folding
+            ):
+                yield view.ref(("dataset", dataset), ("record", other))
+    typed = folded_label(text)
+    begins = re.compile(re.escape(typed)).match
+    word_begins = re.compile(_BEFORE_A_WORD + re.escape(typed)).search
+    letters = _either_case(typed)
+    # ``@Experiment-004`` is Experiment-4, and ASCII only, as ``_NUMBERED`` says
+    numbered = re.sub("-0+", "-", text.lower())
+    # The ID that SQLite looks at; "+" keeps it from putting the records in ID order.
+    for fits, column, glob, within in (
+        (begins, "+id", f"{letters}*", _to_the_start_of(typed)),
+        (
+            word_begins,
+            f"substr(id, 1, {_WORDS_WITHIN})",
+            f"*{_BEFORE_A_WORD}{letters}*",
+            _WORDS_WITHIN,
+        ),
+    ):
+        for thing in things:
+            if thing.label is not None and fits(thing.label):
+                yield view.ref((thing.kind, thing.id))
+        for thing in things:
+            if fits(thing.name):
+                yield view.ref((thing.kind, thing.id))
+        if fits is begins:  # the names that Studio gives, such as ``Dataset-7``
+            for thing in things:
+                if f"{thing.kind}-{thing.id}".startswith(numbered):
+                    yield view.ref((thing.kind, thing.id))
+            # behind "<dataset>/" only beginnings
+            for rest, datasets in scoped.items():
+                behind = folded_label(rest)
+                yield from _records(
+                    view,
+                    datasets,
+                    column="+id",
+                    glob=f"{_either_case(behind)}*",
+                    folding=folding,
+                    within=_to_the_start_of(behind),
+                    fits=re.compile(re.escape(behind)).match,
+                    most=most,
                 )
-                for d in _with(view, record)
+        if typed:  # with nothing typed no record is listed: there are thousands
+            yield from _records(
+                view,
+                newest,
+                column=column,
+                glob=glob,
+                folding=folding,
+                within=within,
+                fits=fits,
+                most=most,
+            )
+
+
+def _in_any_capitals(
+    view: View, record: str, datasets: list[int], folding: "_Folding"
+) -> Iterator[tuple[str, str]]:
+    """The records of ``datasets``, as dataset and ID, whose ID is ``record`` but for
+    capitals, or for how an accent is written: all of them, in :func:`_records`'s
+    order."""
+    typed = folded_label(record)
+    for ref in _records(
+        view,
+        datasets,
+        column="+id",
+        glob=_either_case(typed),
+        folding=folding,
+        within=_to_the_start_of(typed),
+        fits=re.compile(re.escape(typed)).fullmatch,
+        most=_EVERY,
+    ):
+        dataset, found = (segment.id for segment in ref.path)
+        yield dataset, found
+
+
+def _to_the_start_of(typed: str) -> int:
+    """So many first characters of a record ID as to tell whether it begins with
+    ``typed``, which may be folded from several times as many."""
+    return max(_WORDS_WITHIN, min(4 * len(typed) + 32, _LONGEST_FOLDED))
+
+
+class _Thing(NamedTuple):
+    """A dataset, experiment or artifact, as what is typed is matched with it."""
+
+    kind: str
+    id: int
+    name: str
+    """Folded."""
+    label: str | None
+    """Folded."""
+
+
+# For each kind of thing, its table and its place among things of one time.
+_THINGS: Final = {
+    "dataset": ("datasets", 1),
+    "experiment": ("experiments", 2),
+    "artifact": ("artifacts", 3),
+}
+
+
+def _things(view: View, *kinds: str) -> list[_Thing]:
+    """Every thing of these kinds, of all where none is given, newest first; one that
+    version 1.0 made has no time and comes last. They are few beside the records, so they
+    are matched in Python."""
+    each = " UNION ALL ".join(
+        f"SELECT '{kind}' AS kind, {rank} AS rank, id, name, created FROM {table}"
+        for kind, (table, rank) in _THINGS.items()
+        if not kinds or kind in kinds
+    )
+    rows = _rows(
+        view.db,
+        "t.created, t.rank, t.id, t.kind, t.name, l.folded",
+        f"FROM ({each}) t LEFT JOIN labels l ON l.resource = t.kind || '/' || t.id",
+    )
+    rows.sort(key=lambda row: (row[0] or "", -row[1], row[2]), reverse=True)
+    return [
+        _Thing(kind, number, _folded(name), label)
+        for _, _, number, kind, name, label in rows
+    ]
+
+
+def _records(
+    view: View,
+    datasets: list[int],
+    *,
+    column: str,
+    glob: str,
+    folding: "_Folding",
+    within: int,
+    fits: Callable[[str], object],
+    most: int,
+) -> Iterator[ParsedRef]:
+    """The first ``most`` records of ``datasets``, a dataset after the other and each one's
+    in its order, whose ID fits as it is written, where SQLite looks for ``glob`` in
+    ``column``, or whose first ``within`` characters ``fits`` once folded."""
+    found: list[list[Any]] = []
+    # the first dataset often has enough by itself, which spares looking at the others
+    for some in (datasets[:1], datasets[1:]):
+        if some and len(found) < most:
+            written = f"{column} GLOB :glob AND {_HELD}"
+            found += _as_written(view.db, some, written, glob, most - len(found))
+    # one that fits only once folded matters where it comes before the last of these
+    last = (found[-1][0], found[-1][1]) if len(found) == most else None
+    rows = folding.rows(datasets, last, within, fits)
+    if rows:
+        more = _in_order(
+            view.db,
+            "SELECT value FROM json_each(:rows)",
+            {"rows": json.dumps(rows), "most": most},
+        )
+        each = {(row[0], row[1]): row for row in found + more}
+        found = sorted(each.values(), key=_place)[:most]
+    for dataset, _, record in found:
+        yield view.ref(("dataset", dataset), ("record", record))
+
+
+def _as_written(
+    db: sqlite3.Connection, datasets: list[int], fits: str, glob: str, most: int
+) -> list[list[Any]]:
+    """The first ``most`` of the records that :func:`_records` finds as they are written,
+    as dataset, position and ID.
+
+    The IDs are looked at in their index, which is small beside the records with their
+    sequences. Where few of a dataset's fit, those are fetched and put in order; where
+    ``_MANY`` do, the dataset is walked in its order until there are enough."""
+    asked: dict[str, object] = {
+        "datasets": json.dumps(datasets),
+        "glob": glob,
+        # never less than is wanted, so that a dataset that is walked has all of it
+        "many": max(_MANY, most),
+    }
+    probed = _one_row(
+        db,
+        "SELECT json_group_array(json_array(d.value, json(("
+        "SELECT CASE WHEN COUNT(*) < :many THEN json_group_array(rowid) END FROM ("
+        f"SELECT rowid FROM records WHERE dataset_id = d.value AND {fits} "
+        "LIMIT :many))))) FROM json_each(:datasets) AS d",
+        asked,
+    )
+    few: list[int] = []
+    walked = None
+    for dataset, rows in probed:
+        if rows is None:  # it has enough by itself, so what follows is not wanted
+            walked = dataset
+            break
+        few += rows
+        if len(few) >= most:
+            break
+    if not few and walked is None:
+        return []
+    return _in_order(
+        db,
+        "SELECT value FROM json_each(:rows) UNION ALL SELECT rowid FROM ("
+        f"SELECT rowid FROM records WHERE dataset_id = :walked AND {fits} "
+        "ORDER BY position LIMIT :most)",
+        {"rows": json.dumps(few), "walked": walked, "glob": glob, "most": most},
+    )
+
+
+def _place(row: list[Any]) -> tuple[int, int]:
+    """Where a record, as dataset, position and ID, stands among those found."""
+    return -row[0], row[1]
+
+
+def _in_order(
+    db: sqlite3.Connection, which: str, asked: dict[str, object]
+) -> list[list[Any]]:
+    """The first ``:most`` records of the rows that the query ``which`` gives, as dataset,
+    position and ID: the newest dataset's first and each one's in its order."""
+    found = _one_row(
+        db,
+        "SELECT json_group_array(json_array(dataset_id, position, id)) FROM ("
+        "SELECT dataset_id, position, id FROM records "
+        f"WHERE rowid IN ({which}) ORDER BY dataset_id DESC, position LIMIT :most)",
+        asked,
+    )
+    # an aggregate does not promise to keep the order of what it is given
+    return sorted(found, key=_place)
+
+
+class _Folding:
+    """The record IDs that SQLite cannot compare with what is typed: those that are not
+    ASCII, which also match it once both are folded. Python folds them, at most
+    ``_MOST_FOLDED`` in one look. Where there are more, ``stopped`` says that something may
+    be left out: such an ID then matches only as it is written."""
+
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self.stopped = False
+        self._db = db
+        self._looked: dict[object, list[tuple[int, str]]] = {}
+
+    def rows(
+        self,
+        datasets: list[int],
+        last: tuple[int, int] | None,
+        within: int,
+        fits: Callable[[str], object],
+    ) -> list[int]:
+        """The rows of those IDs of ``datasets`` of which ``fits`` gives something for the
+        first ``within`` characters, folded. With ``last``, a dataset and a position, only
+        of what comes before it: the newer datasets, and that one up to there."""
+        key = (tuple(datasets), last, within)
+        if key not in self._looked:
+            dataset, position = last or (None, None)
+            folds = f"length(records.id) < length(CAST(records.id AS BLOB)) AND {_HELD}"
+            ids = _one_row(
+                self._db,
+                "SELECT json_group_array(json_array(found, head)) FROM ("
+                "SELECT records.rowid AS found, substr(records.id, 1, :within) AS head "
+                "FROM json_each(:datasets) AS d "
+                "CROSS JOIN records ON records.dataset_id = d.value "
+                f"WHERE d.value IS NOT :last AND {folds} "
+                "UNION ALL "
+                "SELECT records.rowid, substr(records.id, 1, :within) FROM records "
+                "WHERE records.dataset_id = :last AND records.position <= :position "
+                f"AND {folds} LIMIT :most)",
+                {
+                    "datasets": json.dumps(
+                        [d for d in datasets if dataset is None or d >= dataset]
+                    ),
+                    "last": dataset,
+                    "position": position,
+                    "within": within,
+                    "most": _MOST_FOLDED + 1,
+                },
+            )
+            self.stopped = self.stopped or len(ids) > _MOST_FOLDED
+            self._looked[key] = [
+                (row, _folded(head)) for row, head in ids[:_MOST_FOLDED]
             ]
-    matches = [_resolved(view, ref) for ref in refs]
-    return [match for match in matches if match.state != "unresolved"]
+        return [row for row, folded in self._looked[key] if fits(folded) is not None]
+
+
+def _folded(name: str) -> str:
+    name = name[:_LONGEST_FOLDED]
+    # ASCII, as most names are, folds to its lower case, which is much the faster
+    return name.lower() if name.isascii() else folded_label(name)
+
+
+def _either_case(typed: str) -> str:
+    """A GLOB for ``typed``, which is folded: its ASCII letters in either case and all else
+    as written, ``*`` and ``?`` too. LIKE ignores case by itself, but cannot ask for one of
+    several characters before a word."""
+    return "".join(
+        f"[{c}{c.upper()}]" if "a" <= c <= "z" else f"[{c}]" if c in "*?[" else c
+        for c in typed
+    )
 
 
 def get(view: View, ref: ParsedRef) -> Resource | None:
@@ -417,15 +1019,18 @@ def _resolved(view: View, ref: ParsedRef) -> Resolved:
     return resolve(view, ResourceRef(uri=str(ref)))
 
 
-def _with(view: View, record: str) -> list[int]:
-    """The datasets that have a record of this ID."""
+def _with(view: View, record: str, among: Collection[int] | None = None) -> list[int]:
+    """The datasets that have a record of this ID, of those ``among`` where given."""
+    if not record:  # no reference holds an empty ID
+        return []
     # CROSS JOIN keeps the datasets outside, so that each is asked by its index of IDs
-    rows = view.db.execute(
-        "SELECT d.id FROM datasets d CROSS JOIN records r "
-        "ON r.dataset_id = d.id AND r.id = ? ORDER BY d.id",
+    found = _rows(
+        view.db,
+        "d.id",
+        "FROM datasets d CROSS JOIN records r ON r.dataset_id = d.id AND r.id = ?",
         (record,),
     )
-    return [int(row["id"]) for row in rows]
+    return sorted(d for (d,) in found if among is None or d in among)
 
 
 def _find(view: View, ref: ParsedRef) -> _Found | None:

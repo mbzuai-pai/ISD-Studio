@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+	completeMention,
 	type ListQuery,
 	listResources,
 	ReadRefusal,
@@ -64,6 +65,86 @@ test("each function asks the shell for its own read and gives the answer", async
 		call("resolve", { q: "@x" }),
 	]);
 	expect(got).toEqual(Array(5).fill(answer));
+});
+
+test("a mention that is typed is asked with its @ and how many to list", async () => {
+	const answer = { matches: [], more: false };
+	let got: unknown;
+	const calls = await asked(
+		() => Promise.resolve(answer),
+		async () => {
+			got = await completeMention(3, "RNA-0", 8);
+		},
+	);
+	expect(calls).toEqual([
+		[
+			"workspace_read",
+			{ read: "resolve", projectId: 3, query: { q: "@RNA-0", complete: 8 } },
+		],
+	]);
+	expect(got).toEqual(answer);
+});
+
+test("a record behind its dataset is asked as typed, and a shared ID is said", async () => {
+	const uri = "isd://p/dataset/1/record/RNA-001";
+	const answer = {
+		matches: [{ ref: { uri }, state: "current", shared: true }],
+		more: false,
+	};
+	let shared: boolean | undefined;
+	const calls = await asked(
+		() => Promise.resolve(answer),
+		async () => {
+			const got = await completeMention(3, "tRNA-controls/RNA-0", 8);
+			shared = got.matches[0].shared;
+		},
+	);
+	const query = { q: "@tRNA-controls/RNA-0", complete: 8 };
+	expect(calls).toEqual([
+		["workspace_read", { read: "resolve", projectId: 3, query }],
+	]);
+	expect(shared).toBe(true);
+});
+
+test("an answer that is no longer wanted does not arrive", async () => {
+	const outcome = async (
+		signal: AbortSignal,
+		answer: () => Promise<unknown>,
+	) => {
+		let caught: unknown;
+		const calls = await asked(answer, async () => {
+			caught = await completeMention(3, "a", 8, signal).then(
+				() => "answered",
+				(error) => (error as Error).name,
+			);
+		});
+		return [caught, calls.length];
+	};
+	const wanted = new AbortController();
+	expect(await outcome(wanted.signal, () => Promise.resolve({}))).toEqual([
+		"answered",
+		1,
+	]);
+	// given up before it was asked: nothing is asked
+	const before = new AbortController();
+	before.abort();
+	expect(await outcome(before.signal, () => Promise.resolve({}))).toEqual([
+		"AbortError",
+		0,
+	]);
+	// given up while the service was at it: neither an answer nor a refusal arrives
+	for (const answer of [
+		() => Promise.resolve({}),
+		() => Promise.reject({ status: 503, detail: "Later" }),
+	]) {
+		const during = new AbortController();
+		expect(
+			await outcome(during.signal, () => {
+				during.abort();
+				return answer();
+			}),
+		).toEqual(["AbortError", 1]);
+	}
 });
 
 // The type checker reads this one: an expected error that does not come fails `tsc`.

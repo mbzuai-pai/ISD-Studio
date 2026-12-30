@@ -1695,11 +1695,16 @@
           "type": "integer"
         },
         "matches": {
-          "description": "For a reference, one. For a mention, everything it names, which may be nothing: the\nperson picks among several.",
+          "description": "For a reference, one. For a mention, everything it names, which may be nothing: the\nperson picks among several. For a mention that is being typed (``complete``), what it\nmay become, best first, up to as many as were asked.",
           "items": {
             "$ref": "#/$defs/Resolved"
           },
           "type": "array"
+        },
+        "more": {
+          "default": false,
+          "description": "With ``complete``: there is more than what is listed, or there may be.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -1738,6 +1743,11 @@
           ],
           "default": null,
           "description": "For a record or a part of it, its dataset, with the name to show for it: the\ndatasets that hold one record ID tell them apart."
+        },
+        "shared": {
+          "default": false,
+          "description": "With ``complete``: the name it is shown by does not say which is meant, since\nsomething else that the reader sees has it too, so more has to be said, such as a\nrecord's dataset. False where it is left out.",
+          "type": "boolean"
         }
       },
       "required": [
