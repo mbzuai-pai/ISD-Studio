@@ -15,6 +15,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from typing import Any
@@ -27,6 +28,7 @@ from isd_studio.workspace import watcher as watcher_module
 from isd_studio.workspace.answering import Folder, Unanswered
 from isd_studio.workspace.content import Content
 from isd_studio.workspace.hazard import Hazard
+from isd_studio.workspace.periods import Changes, Period, Times, times_of
 from isd_studio.workspace.projects import Project, Projects
 from isd_studio.workspace.reader import (
     ANSWER_SECONDS,
@@ -198,7 +200,7 @@ def digests(
 
 def step(watcher: Watcher) -> set[str]:
     """One look, without the waiting that :meth:`Watcher.look` does."""
-    return set(watcher._look_once())
+    return set(watcher._look_once()[0])
 
 
 # Stopping: first, since what follows stops watchers without a limit on the wait -------
@@ -1960,3 +1962,1174 @@ def test_once_the_folder_does_not_answer_nothing_waits_for_the_ignore_file(
     write(folder, "a.txt")
     assert watched(watcher, clock, lambda: "a.txt" in latest(project)) < 120
     assert latest(project) == {"a.txt": None}
+
+
+# What changed over a stretch of time, such as an agent's turn (ADR 0021) --------------
+
+
+class Wall:
+    """A wall clock that a test moves, and what the files say of when they were changed:
+    a real file's change time cannot be set."""
+
+    def __init__(self) -> None:
+        self.now = 2_000_000_000.25  # far from the files' own times: all are at rest
+        self.said: dict[Path, float | Times | None] = {}
+
+    def __call__(self) -> float:
+        return self.now
+
+    def tick(self) -> float:
+        self.now += 100
+        return self.now
+
+    def times_of(self, path: Path) -> Times | None:
+        """What a test has not set was changed just now; one time stands for both."""
+        if not os.path.lexists(path):
+            return None
+        said = self.said.get(path, self.now)
+        return Times(said, said) if isinstance(said, float) else said
+
+
+@pytest.fixture
+def wall(monkeypatch: pytest.MonkeyPatch) -> Wall:
+    one = Wall()
+    monkeypatch.setattr(watcher_module, "times_of", one.times_of)
+    return one
+
+
+def put(wall: Wall, file: Path, data: str = "x") -> str:
+    """Write a file at the next moment of the wall clock, and return its pin."""
+    pin = write(file.parent, file.name, data)
+    wall.said[file] = wall.said[file.parent] = wall.tick()
+    return pin
+
+
+def remove(wall: Wall, file: Path) -> None:
+    file.unlink()
+    wall.said[file.parent] = wall.tick()
+
+
+def watching(make: Make, wall: Wall) -> Watcher:
+    watcher = make(wall=wall)
+    watcher.look()
+    wall.tick()
+    return watcher
+
+
+def ended(watcher: Watcher, wall: Wall) -> Callable[[], Changes]:
+    """A period that begins now; what is returned ends it and says what it came to."""
+    wall.tick()
+    period = watcher.begin()
+
+    def finish() -> Changes:
+        wall.tick()
+        watcher.end(period)
+        wall.tick()
+        return watcher.finish(period)
+
+    return finish
+
+
+def pinned(changes: Changes) -> dict[str, str | None]:
+    listed = {path: parse_ref(ref) for path, ref in changes.files}
+    assert [path for path, _ in changes.files] == sorted(listed)
+    assert [ref.path[0].id for ref in listed.values()] == list(listed)
+    return {path: ref.version for path, ref in listed.items()}
+
+
+def test_a_period_lists_what_was_made_written_and_removed_in_it(
+    make: Make, project: Project, folder: Path, wall: Wall
+) -> None:
+    for name in ("edited.txt", "gone.txt", "same.txt"):
+        put(wall, folder / name, "old")
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)
+    made = put(wall, folder / "results" / "new.csv", "new")
+    edited = put(wall, folder / "edited.txt", "edited")
+    remove(wall, folder / "gone.txt")
+    changes = finish()
+    assert changes.looked == "all"
+    assert pinned(changes) == {
+        "edited.txt": edited,
+        "gone.txt": "absent",
+        "results/new.csv": made,
+    }
+    refs = {ref["uri"] for r in recorded(project) for ref in r.refs}
+    assert {ref for _, ref in changes.files} == refs
+
+
+def test_what_was_changed_before_a_period_and_noticed_in_it_is_not_its(
+    make: Make, project: Project, folder: Path, wall: Wall
+) -> None:
+    put(wall, folder / "sub" / "gone.txt")
+    watcher = watching(make, wall)
+    put(wall, folder / "early.txt")
+    remove(wall, folder / "sub" / "gone.txt")
+    assert ended(watcher, wall)() == Changes("all", [])
+    assert latest(project).keys() == {"early.txt", "sub/gone.txt"}  # all the same
+
+
+def test_what_was_noticed_before_a_period_is_its_once_written_again(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    put(wall, folder / "both.txt", "before")
+    put(wall, folder / "once.txt", "before")
+    # seen by a look that records nothing of them yet
+    wall.said[folder] = wall.now
+    watcher._tracker.look()
+    finish = ended(watcher, wall)
+    again = put(wall, folder / "both.txt", "within it")
+    assert pinned(finish()) == {"both.txt": again}
+
+
+def test_a_folder_removed_before_a_period_is_told_by_the_one_above_it(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    put(wall, folder / "sub" / "deeper" / "gone.txt")
+    watcher = watching(make, wall)
+    shutil.rmtree(folder / "sub")
+    wall.said[folder] = wall.tick()
+    assert ended(watcher, wall)() == Changes("all", [])
+
+
+def test_where_nothing_says_when_a_change_was_it_is_listed(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    pin = put(wall, folder / "a.txt")
+    wall.said[folder / "a.txt"] = None  # gone again by the time it is asked
+    assert pinned(ended(watcher, wall)()) == {"a.txt": pin}
+
+
+def test_a_removal_whose_folder_changed_since_cannot_be_told_and_is_listed(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    put(wall, folder / "sub" / "gone.txt")
+    watcher = watching(make, wall)
+    remove(wall, folder / "sub" / "gone.txt")
+    finish = ended(watcher, wall)
+    made = put(wall, folder / "sub" / "new.txt")
+    assert pinned(finish()) == {"sub/gone.txt": "absent", "sub/new.txt": made}
+
+
+def test_what_is_changed_after_a_period_ended_is_not_its(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    period = watcher.begin()
+    within = put(wall, folder / "within.txt")
+    wall.tick()
+    watcher.end(period)
+    put(wall, folder / "after.txt")
+    assert pinned(watcher.finish(period)) == {"within.txt": within}
+
+
+def test_what_is_removed_after_a_look_that_followed_the_end_is_not_its(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    put(wall, folder / "kept.txt")
+    watcher = watching(make, wall)
+    period = watcher.begin()
+    wall.tick()
+    watcher.end(period)
+    wall.tick()
+    watcher.look()
+    remove(wall, folder / "kept.txt")
+    assert watcher.finish(period) == Changes("all", [])
+
+
+def test_a_removal_in_a_folder_that_changed_again_afterwards_is_listed(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    put(wall, folder / "sub" / "gone.txt")
+    watcher = watching(make, wall)
+    period = watcher.begin()
+    remove(wall, folder / "sub" / "gone.txt")
+    wall.tick()
+    watcher.end(period)
+    put(wall, folder / "sub" / "after.txt")
+    assert pinned(watcher.finish(period)) == {"sub/gone.txt": "absent"}
+
+
+def test_what_came_between_two_looks_of_a_period_is_its_whatever_its_time(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)
+    watcher.look()
+    wall.tick()
+    pin = put(wall, folder / "moved-here.txt")
+    wall.said[folder / "moved-here.txt"] = (
+        1.5  # a move can leave both times as they were
+    )
+    watcher.look()
+    assert pinned(finish()) == {"moved-here.txt": pin}
+
+
+@pytest.mark.parametrize(
+    ("time_of_start", "earlier", "listed"),
+    [(0.25, 0.05, True), (0.25, 0.5, False), (0.0, 1.0, True), (0.0, 4.0, False)],
+)
+def test_a_files_time_is_given_what_the_disk_and_its_clock_may_be_off(
+    make: Make,
+    folder: Path,
+    wall: Wall,
+    time_of_start: float,
+    earlier: float,
+    listed: bool,
+) -> None:
+    watcher = watching(make, wall)
+    wall.now = int(wall.now) + 100 + time_of_start
+    period = watcher.begin()
+    start = wall.now
+    put(wall, folder / "a.txt")
+    wall.said[folder / "a.txt"] = start - earlier  # in whole seconds where start is
+    wall.tick()
+    watcher.end(period)
+    assert bool(watcher.finish(period).files) == listed
+
+
+def test_what_was_first_recorded_after_it_was_written_again_is_listed_as_it_is(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    period = watcher.begin()
+    put(wall, folder / "notes.txt", "within")
+    os.utime(folder / "notes.txt", (wall.now, wall.now))  # it may still be written
+    assert step(watcher) == {"notes.txt"}  # seen, and not recorded
+    wall.tick()
+    watcher.end(period)
+    later = put(wall, folder / "notes.txt", "after it")
+    assert pinned(watcher.finish(period)) == {"notes.txt": later}
+
+
+@pytest.mark.parametrize("brought", [-3600.0, 4 * 3600.0])
+def test_a_file_that_came_with_times_of_its_own_is_listed(
+    make: Make, folder: Path, wall: Wall, brought: float
+) -> None:
+    """As one that was moved, unpacked or copied there: its times say nothing of when."""
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)
+    pin = put(wall, folder / "moved" / "a.csv")
+    wall.said[folder / "moved" / "a.csv"] = wall.now + brought
+    changes = finish()
+    assert changes.looked == "all" and pinned(changes) == {"moved/a.csv": pin}
+
+
+def test_a_file_written_after_the_end_and_perhaps_before_is_not_left_out_unsaid(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    period = watcher.begin()
+    wall.tick()
+    watcher.end(period)
+    put(wall, folder / "log.txt")
+    assert watcher.finish(period) == Changes("part", [])
+
+
+def test_what_the_next_period_writes_again_before_a_look_leaves_the_first_partly_told(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    first = watcher.begin()
+    put(wall, folder / "r.csv", "first")
+    wall.tick()
+    watcher.end(first)
+    wall.tick()
+    second = watcher.begin()
+    pin = put(wall, folder / "r.csv", "second")
+    wall.tick()
+    watcher.end(second)
+    assert watcher.finish(first) == Changes("part", [])
+    changes = watcher.finish(second)
+    assert changes.looked == "all" and pinned(changes) == {"r.csv": pin}
+
+
+def test_a_change_of_permissions_after_the_end_takes_nothing_from_a_period(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    period = watcher.begin()
+    pin = put(wall, folder / "r.csv")
+    written = wall.now
+    wall.tick()
+    watcher.end(period)
+    wall.tick()
+    wall.said[folder / "r.csv"] = Times(changed=wall.now, written=written)
+    changes = watcher.finish(period)
+    assert changes.looked == "all" and pinned(changes) == {"r.csv": pin}
+
+
+@pytest.mark.parametrize(
+    ("time_of_end", "later", "looked"),
+    [(0.25, 0.05, "all"), (0.25, 0.5, "part"), (0.0, 1.0, "all"), (0.0, 4.0, "part")],
+)
+def test_a_time_after_the_end_is_given_the_same_leeway(
+    make: Make,
+    folder: Path,
+    wall: Wall,
+    time_of_end: float,
+    later: float,
+    looked: str,
+) -> None:
+    watcher = watching(make, wall)
+    period = watcher.begin()
+    wall.now = int(wall.now) + 100 + time_of_end
+    watcher.end(period)
+    end = wall.now
+    put(wall, folder / "a.txt")
+    wall.said[folder / "a.txt"] = end + later  # in whole seconds where end is
+    changes = watcher.finish(period)
+    assert (changes.looked, bool(changes.files)) == (looked, looked == "all")
+
+
+def test_a_watcher_that_stops_between_two_looks_leaves_a_period_partly_told(
+    make: Make, folder: Path, wall: Wall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watcher = watching(make, wall)
+    period = watcher.begin()
+    put(wall, folder / "late.csv")
+    wall.tick()
+    watcher.end(period)
+    os.utime(folder / "late.csv", (wall.now, wall.now))  # it may still be written
+    once, looks = watcher._look_once, []
+
+    def stopped_after_one() -> Any:
+        looks.append(1)
+        if len(looks) == 2:
+            watcher.stop()
+        return once()
+
+    monkeypatch.setattr(watcher, "_look_once", stopped_after_one)
+    assert watcher.finish(period) == Changes("part", [])
+    assert len(looks) == 2
+
+
+def test_a_first_look_that_saw_less_is_not_made_good_by_the_next(
+    make: Make, folder: Path, wall: Wall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watcher = watching(make, wall)
+    period = watcher.begin()
+    put(wall, folder / "late.csv")
+    wall.tick()
+    watcher.end(period)
+    os.utime(folder / "late.csv", (wall.now, wall.now))  # it may still be written
+    once, looks = watcher._look_once, []
+
+    def saw_less_at_first() -> Any:
+        held, whole = once()
+        looks.append(1)
+        return held, whole and len(looks) > 1
+
+    monkeypatch.setattr(watcher, "_look_once", saw_less_at_first)
+    assert watcher.finish(period).looked == "part"
+    assert len(looks) > 1
+
+
+def test_a_period_that_is_answered_or_dropped_is_forgotten(
+    make: Make, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    answered, unlooked, dropped = (watcher.begin() for _ in range(3))
+    watcher.end(answered)
+    watcher.finish(answered)
+    assert watcher._periods == {unlooked, dropped}
+    watcher.so_far(unlooked)
+    assert watcher._periods == {dropped}
+    watcher.drop(dropped)
+    assert watcher._periods == set()
+
+
+def test_a_listing_under_way_when_a_period_begins_is_no_look_at_it(
+    make: Make, wall: Wall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watcher = watching(make, wall)
+    listing, begun = watcher._tracker._look, []
+
+    def under_way(ignored: Any) -> Any:
+        wall.tick()
+        begun.append(watcher.begin())
+        return listing(ignored)
+
+    monkeypatch.setattr(watcher._tracker, "_look", under_way)
+    step(watcher)
+    watcher.end(begun[0])
+    assert watcher.so_far(begun[0]) == Changes("none", [])
+
+
+def test_a_later_write_does_not_take_the_place_of_the_periods(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    period = watcher.begin()
+    within = put(wall, folder / "notes.txt", "within")
+    watcher.look()
+    watcher.end(period)
+    put(wall, folder / "notes.txt", "after it")
+    assert pinned(watcher.finish(period)) == {"notes.txt": within}
+
+
+def test_a_period_begins_while_the_last_is_still_to_be_looked_at(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    first = watcher.begin()
+    one = put(wall, folder / "one.txt")
+    wall.tick()
+    watcher.end(first)
+    wall.tick()
+    second = watcher.begin()
+    two = put(wall, folder / "two.txt")
+    assert pinned(watcher.finish(first)) == {"one.txt": one}
+    wall.tick()
+    watcher.end(second)
+    assert pinned(watcher.finish(second)) == {"two.txt": two}
+
+
+def test_what_a_command_of_studios_wrote_is_not_listed(
+    make: Make, projects: Projects, project: Project, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)
+    wall.tick()
+    Content(projects).import_dataset(
+        project.project_id, actor=PERSON, filename="d.csv", text="id,sequence\na,ACGU\n"
+    )
+    (made,) = project.folder.glob("data/*.csv")
+    wall.said[made] = wall.now  # written now, by the clock of this test
+    assert finish() == Changes("all", [])
+
+
+def test_a_period_that_begins_before_the_first_look_may_miss_changes(
+    make: Make, wall: Wall
+) -> None:
+    watcher = make(wall=wall)
+    period = watcher.begin()
+    wall.tick()
+    watcher.end(period)
+    assert watcher.finish(period) == Changes("part", [])
+
+
+def test_a_watcher_that_has_stopped_has_not_looked(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)
+    put(wall, folder / "a.txt")
+    watcher.stop()
+    assert finish() == Changes("none", [])
+
+
+def test_what_was_recorded_before_a_watcher_stopped_is_part_of_it(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)
+    pin = put(wall, folder / "a.txt")
+    watcher.look()
+    watcher.stop()
+    changes = finish()
+    assert changes.looked == "part" and pinned(changes) == {"a.txt": pin}
+
+
+def test_without_a_look_a_period_is_at_most_partly_told(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    period = watcher.begin()
+    assert watcher.so_far(period) == Changes("none", [])
+    period = watcher.begin()
+    put(wall, folder / "a.txt")
+    wall.tick()
+    watcher.look()
+    assert watcher.so_far(period).looked == "part"
+
+
+@posix
+def test_a_folder_that_cannot_be_listed_leaves_a_period_partly_told(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    (folder / "sub").mkdir()
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)
+    (folder / "sub").chmod(0)
+    try:
+        assert finish() == Changes("part", [])
+    finally:
+        (folder / "sub").chmod(0o755)
+
+
+@posix
+def test_a_name_that_no_reference_holds_leaves_a_period_partly_told(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)
+    put(wall, folder / "a\\b.txt")
+    assert finish() == Changes("part", [])
+
+
+def test_a_file_that_gets_no_answer_leaves_a_period_partly_told(
+    make: Make, folder: Path, wall: Wall, drive: "Drive"
+) -> None:
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)
+    pin = put(wall, folder / "read.txt")
+    put(wall, folder / "hang.txt", "read after the smaller one")
+    changes = finish()
+    assert changes.looked == "part" and pinned(changes) == {"read.txt": pin}
+
+
+def test_more_files_than_a_revision_lists_are_all_in_the_period(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)
+    for number in range(REVISION_REF_CAP + 5):
+        put(wall, folder / f"{number:03}.txt")
+    changes = finish()
+    assert (changes.looked, len(changes.files)) == ("all", REVISION_REF_CAP + 5)
+
+
+def test_periods_that_end_while_a_look_runs_share_the_next(
+    make: Make, folder: Path, wall: Wall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watcher = watching(make, wall)
+    looks, under_way, go_on = [], threading.Event(), threading.Event()
+    look = watcher.look
+
+    def held() -> Any:
+        looks.append(1)
+        under_way.set()
+        assert go_on.wait(5)
+        return look()
+
+    monkeypatch.setattr(watcher, "look", held)
+    periods = [watcher.begin() for _ in range(4)]
+    pin = put(wall, folder / "a.txt")
+    wall.tick()
+    for period in periods:
+        watcher.end(period)
+
+    def lookers() -> set[threading.Thread]:
+        return {t for t in threading.enumerate() if t.name == "isd-turn-look"}
+
+    others_looking = lookers()
+    first = watcher.finish_later(periods[0])
+    assert under_way.wait(5)
+    others = [watcher.finish_later(period) for period in periods[1:]]
+    assert len(lookers() - others_looking) == 1
+    others[0].cancel()  # nobody waits for it any more
+    go_on.set()
+    for found in (first, others[1], others[2]):
+        assert pinned(found.result(5)) == {"a.txt": pin}
+    assert len(looks) == 2
+    again = watcher.finish_later(watcher.begin())  # who looked has gone
+    assert again.result(5).looked == "all" and len(looks) == 3
+
+
+def test_a_look_that_fails_outright_answers_all_the_same(
+    make: Make, wall: Wall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watcher = watching(make, wall)
+
+    def fails() -> Any:
+        raise RuntimeError("a mistake of the watcher's")
+
+    monkeypatch.setattr(watcher, "look", fails)
+    period = watcher.begin()
+    watcher.end(period)
+    assert watcher.finish_later(period).result(5) == Changes("none", [])
+
+
+def test_a_copy_says_it_was_changed_now_whatever_time_it_brings(tmp_path: Path) -> None:
+    before = time.time() - 60
+    file = tmp_path / "unpacked.txt"
+    file.write_text("x")
+    os.utime(file, (0, 0))
+    said = times_of(file)
+    assert said is not None and said.changed >= before and said.written == 0
+    assert times_of(tmp_path / "gone.txt") is None
+
+
+# Which of what changed is new ----------------------------------------------------------
+
+
+def looked_after(watcher: Watcher, wall: Wall) -> Callable[[], Changes]:
+    """As :func:`ended`, with a look after the period has begun: of what comes after
+    that look it can be told whether it is new."""
+    finish = ended(watcher, wall)
+    wall.tick()
+    step(watcher)
+    return finish
+
+
+def test_a_file_that_was_not_there_is_new_and_one_written_over_is_not(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    put(wall, folder / "raw.csv", "raw")
+    put(wall, folder / "old.txt")
+    watcher = watching(make, wall)
+    finish = looked_after(watcher, wall)
+    put(wall, folder / "raw.csv", "written over")
+    put(wall, folder / "results" / "fold.csv")
+    remove(wall, folder / "old.txt")
+    changes = finish()
+    assert sorted(pinned(changes)) == ["old.txt", "raw.csv", "results/fold.csv"]
+    assert changes.new == {
+        "raw.csv": False,
+        "results/fold.csv": True,
+    }  # none of old.txt
+
+
+def test_what_comes_before_a_look_after_the_beginning_is_not_told_new(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    put(wall, folder / "raw.csv", "raw")
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)  # no look until it has ended
+    put(wall, folder / "raw.csv", "written over")
+    put(wall, folder / "fold.csv")
+    changes = finish()
+    assert sorted(pinned(changes)) == ["fold.csv", "raw.csv"]
+    assert changes.new == {"raw.csv": False}  # it was there, and is
+
+
+def test_a_file_saved_just_before_and_written_over_is_not_told_new(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    put(wall, folder / "raw.csv")  # no look between this and the beginning
+    finish = looked_after(watcher, wall)
+    put(wall, folder / "raw.csv", "written over")
+    changes = finish()
+    assert sorted(pinned(changes)) == ["raw.csv"]
+    assert changes.new == {}
+
+
+def test_a_renamed_file_is_new_under_its_new_name(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    put(wall, folder / "a.csv", "data")
+    watcher = watching(make, wall)
+    finish = looked_after(watcher, wall)
+    (folder / "a.csv").rename(folder / "b.csv")
+    wall.said[folder / "b.csv"] = wall.said[folder] = wall.tick()
+    changes = finish()
+    assert sorted(pinned(changes)) == ["a.csv", "b.csv"]
+    assert changes.new == {"b.csv": True}
+
+
+def test_the_files_of_a_folder_that_is_moved_in_are_new(
+    make: Make, folder: Path, tmp_path: Path, wall: Wall
+) -> None:
+    write(tmp_path / "away", "a.csv")
+    watcher = watching(make, wall)
+    finish = looked_after(watcher, wall)
+    (tmp_path / "away").rename(folder / "moved")
+    wall.said[folder / "moved" / "a.csv"] = wall.now - 3600  # it keeps its own times
+    assert finish().new == {"moved/a.csv": True}
+
+
+@pytest.mark.parametrize("old_one_moved_aside", [False, True])
+def test_a_file_that_is_replaced_by_rename_is_not_new(
+    make: Make, folder: Path, wall: Wall, old_one_moved_aside: bool
+) -> None:
+    """As editors and R save: the new content is written beside the file and renamed over
+    it. Some move the old one aside first, and a look can come between."""
+    put(wall, folder / "data.csv", "data")
+    watcher = watching(make, wall)
+    finish = looked_after(watcher, wall)
+    if old_one_moved_aside:
+        (folder / "data.csv").rename(folder / "data.csv~")
+        wall.tick()
+        step(watcher)
+    write(folder, "data.csv.new", "written over")
+    (folder / "data.csv.new").replace(folder / "data.csv")
+    wall.said[folder / "data.csv"] = wall.said[folder] = wall.tick()
+    changes = finish()
+    assert sorted(pinned(changes)) == ["data.csv"]
+    assert changes.new == {"data.csv": False}
+
+
+def test_a_rename_that_changes_only_the_case_makes_nothing_new(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    """On macOS and Windows both spellings are the same file, so the one that came is not
+    said to be new."""
+    put(wall, folder / "Data.csv", "data")
+    watcher = watching(make, wall)
+    finish = looked_after(watcher, wall)
+    (folder / "Data.csv").rename(folder / "data.csv")
+    wall.said[folder / "data.csv"] = wall.said[folder] = wall.tick()
+    changes = finish()
+    assert sorted(pinned(changes)) == ["Data.csv", "data.csv"]
+    assert changes.new == {}
+
+
+@pytest.mark.parametrize("seen_gone", [False, True])
+def test_a_file_that_is_taken_away_and_put_there_again_is_not_new(
+    make: Make, folder: Path, wall: Wall, seen_gone: bool
+) -> None:
+    put(wall, folder / "a.txt", "old")
+    watcher = watching(make, wall)
+    finish = looked_after(watcher, wall)
+    remove(wall, folder / "a.txt")
+    if seen_gone:
+        wall.tick()
+        step(watcher)
+    put(wall, folder / "a.txt", "new")
+    assert finish().new == {"a.txt": False}
+
+
+def test_a_file_that_went_and_came_around_the_beginning_is_told_neither(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    put(wall, folder / "a.txt", "old")
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)
+    remove(wall, folder / "a.txt")
+    wall.tick()
+    step(watcher)  # the first look after the beginning finds it gone
+    put(wall, folder / "a.txt", "new")
+    changes = finish()
+    assert sorted(pinned(changes)) == ["a.txt"]
+    assert changes.new == {}
+
+
+def test_a_file_that_was_there_under_an_ignored_name_is_not_told_new(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    put(wall, folder / ".gitignore", "raw.csv\n")
+    put(wall, folder / "raw.csv", "raw")
+    watcher = watching(make, wall)
+    finish = looked_after(watcher, wall)
+    put(wall, folder / ".gitignore", "\n")
+    wall.tick()
+    step(watcher)  # the first look that sees raw.csv
+    put(wall, folder / "raw.csv", "written over")
+    changes = finish()
+    assert sorted(pinned(changes)) == [".gitignore", "raw.csv"]
+    assert changes.new == {".gitignore": False}
+    finish = looked_after(watcher, wall)  # by now it is a file that was there
+    put(wall, folder / "raw.csv", "once more")
+    assert finish().new == {"raw.csv": False}
+
+
+@posix
+def test_what_no_look_had_seen_until_the_period_is_not_told_new(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    put(wall, folder / "locked" / "a.csv")
+    (folder / "locked").chmod(0)
+    try:
+        watcher = watching(make, wall)
+        finish = ended(watcher, wall)
+    finally:
+        (folder / "locked").chmod(0o755)
+    wall.tick()
+    step(watcher)  # the first look that sees in there
+    put(wall, folder / "locked" / "a.csv", "written over")
+    changes = finish()
+    assert sorted(pinned(changes)) == ["locked/a.csv"]
+    assert changes.new == {}
+
+
+@posix
+def test_what_the_look_before_could_not_see_is_not_told_new(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    (folder / "locked").mkdir()
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)
+    (folder / "locked").chmod(0)
+    try:
+        wall.tick()
+        step(watcher)  # after the beginning, but it does not see in there
+    finally:
+        (folder / "locked").chmod(0o755)
+    put(wall, folder / "locked" / "a.csv")
+    put(wall, folder / "b.csv")
+    changes = finish()
+    assert sorted(pinned(changes)) == ["b.csv", "locked/a.csv"]
+    assert changes.new == {"b.csv": True}
+
+
+def test_nothing_is_told_new_where_no_look_came_before_the_beginning(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = make(wall=wall)
+    period = watcher.begin()
+    wall.tick()
+    step(watcher)  # the first look there is
+    put(wall, folder / "a.txt")
+    wall.tick()
+    watcher.end(period)
+    wall.tick()
+    changes = watcher.finish(period)
+    assert sorted(pinned(changes)) == ["a.txt"]
+    assert changes.new == {}
+
+
+def test_names_are_checked_without_holding_the_lock(
+    make: Make, folder: Path, wall: Wall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With very many files that takes long, and would hold up whoever begins or ends a
+    period meanwhile."""
+    watcher = watching(make, wall)
+    finish = ended(watcher, wall)
+    put(wall, folder / "a.txt")
+    uri, finished, held = watcher._uri, watcher._finished, []
+
+    def asked(path: str, version: str | None) -> str | None:
+        held.append(watcher._lock.locked())
+        return uri(path, version)
+
+    def finishing(*args: Any) -> Changes:  # once the look is done
+        monkeypatch.setattr(watcher, "_uri", asked)
+        return finished(*args)
+
+    monkeypatch.setattr(watcher, "_finished", finishing)
+    assert finish().looked == "all"
+    assert held == [False]
+
+
+@posix
+def test_ordinary_results_are_told_new_beside_what_is_not_looked_at(
+    make: Make, folder: Path, tmp_path: Path, wall: Wall
+) -> None:
+    write(tmp_path, "store/big.bin")
+    (folder / "big.bin").symlink_to(tmp_path / "store" / "big.bin")
+    (folder / "linked").symlink_to(tmp_path / "store")
+    write(folder, ".gitignore", "*.log\nbuild/\n")
+    for name in ("run.log", "build/out.o", "node_modules/x.js", "env/pyvenv.cfg"):
+        write(folder, name)
+    write(folder, "env/bin/python")
+    put(wall, folder / "data" / "raw.csv", "the person's")
+    watcher = watching(make, wall)
+    # The first of them comes right after the first look of the turn.
+    finish = looked_after(watcher, wall)
+    made = ["fold.csv", "data/stats.csv", "results/1/a.csv", "results/2/a.csv"]
+    for name in made:
+        put(wall, folder / name)
+    put(wall, folder / "data" / "raw.csv", "written over")
+    changes = finish()
+    assert changes.new == {**dict.fromkeys(made, True), "data/raw.csv": False}
+
+
+@posix
+@pytest.mark.parametrize("linked", ["before the last look", "after it"])
+def test_a_link_that_gives_way_is_not_called_new(
+    make: Make, folder: Path, tmp_path: Path, wall: Wall, linked: str
+) -> None:
+    """As git-annex and DVC have data in a folder."""
+    write(tmp_path, "store/a.csv", "the person's")
+
+    def link() -> None:
+        (folder / "a.csv").symlink_to(tmp_path / "store" / "a.csv")
+        (folder / "data").symlink_to(tmp_path / "store")
+
+    if linked == "before the last look":
+        link()
+    watcher = watching(make, wall)
+    if linked == "after it":
+        link()
+    finish = looked_after(watcher, wall)
+    (folder / "a.csv").unlink()
+    put(wall, folder / "a.csv", "unlocked and changed")
+    (folder / "data").unlink()
+    put(wall, folder / "data" / "a.csv", "copied and changed")
+    changes = finish()
+    assert sorted(pinned(changes)) == ["a.csv", "data/a.csv"]
+    assert changes.new == {}
+
+
+@pytest.mark.parametrize("opened", ["before the first look of the turn", "after it"])
+@pytest.mark.parametrize(
+    "place", ["ignored folder", "ignored file", "unreadable folder", "environment"]
+)
+def test_what_is_made_again_where_no_look_had_been_is_not_called_new(
+    make: Make, folder: Path, wall: Wall, place: str, opened: str
+) -> None:
+    """The person's file is there all along, where no look sees it."""
+    if place == "unreadable folder" and sys.platform == "win32":
+        pytest.skip("POSIX permissions")
+    write(folder, "results/a.csv", "the person's")
+    rule = {"ignored folder": "results/\n", "ignored file": "a.csv\n"}.get(place)
+    if rule:
+        write(folder, ".gitignore", rule)
+    if place == "environment":
+        write(folder, "results/pyvenv.cfg")
+        write(folder, "results/bin/python")
+    if place == "unreadable folder":
+        (folder / "results").chmod(0)
+    try:
+        watcher = watching(make, wall)
+        finish = ended(watcher, wall)
+        if opened == "after it":
+            wall.tick()
+            step(watcher)
+    finally:
+        (folder / "results").chmod(0o755)
+    shutil.rmtree(folder / "results")
+    if rule:
+        write(folder, ".gitignore", "\n")
+    wall.tick()
+    step(watcher)  # a look passes: the place is looked at, and has nothing
+    put(wall, folder / "results" / "a.csv", "made again")
+    put(wall, folder / "other.csv")
+    changes = finish()
+    assert "results/a.csv" in pinned(changes)
+    assert changes.new.get("results/a.csv") is None
+    assert changes.new["other.csv"] is True
+
+
+def with_a_disk(
+    watcher: Watcher, monkeypatch: pytest.MonkeyPatch, *, mounted: bool
+) -> list[bool]:
+    """Make ``disk/`` of the folder a disk of its own while the one value in what is
+    returned is true."""
+    listing, there = watcher._tracker._look, [mounted]
+
+    def look(ignored: Any) -> Any:
+        found = listing(ignored)
+        assert found is not None
+        return replace(found, mounts=frozenset({"disk"})) if there[0] else found
+
+    monkeypatch.setattr(watcher._tracker, "_look", look)
+    return there
+
+
+def test_what_is_on_a_disk_that_was_away_is_not_called_new(
+    make: Make, folder: Path, wall: Wall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    put(wall, folder / "disk" / "a.csv")
+    watcher = make(wall=wall)
+    mounted = with_a_disk(watcher, monkeypatch, mounted=True)
+    watcher.look()
+    mounted[0] = False  # unplugged: the folder that it was mounted on is empty
+    remove(wall, folder / "disk" / "a.csv")
+    finish = looked_after(watcher, wall)
+    mounted[0] = True  # back, with what was made on it meanwhile
+    put(wall, folder / "disk" / "made-elsewhere.csv")
+    put(wall, folder / "here.csv")
+    changes = finish()
+    assert "disk/made-elsewhere.csv" in pinned(changes)
+    assert changes.new == {"here.csv": True}
+
+
+@pytest.mark.parametrize("then", ["written over", "renamed in case only"])
+def test_a_file_that_was_still_being_written_at_the_beginning_is_not_called_new(
+    make: Make, folder: Path, wall: Wall, then: str
+) -> None:
+    """It was seen before the turn and is not settled yet: nothing has it as known."""
+    watcher = watching(make, wall)
+
+    def writing(name: str, data: str) -> None:
+        write(folder, name, data)
+        os.utime(folder / name, (wall.now, wall.now))  # it may still be written
+
+    writing("Early.csv", "a person's")
+    step(watcher)  # seen, and held
+    period = watcher.begin()
+    step(watcher)  # the first look of the turn: as it was
+    if then == "written over":
+        writing("Early.csv", "written over by the agent")
+        expected = {"Early.csv": False}
+    else:
+        (folder / "Early.csv").rename(folder / "early.csv")
+        expected = {}
+    step(watcher)
+    wall.tick()
+    watcher.end(period)
+    wall.tick()
+    changes = watcher.finish(period)
+    assert changes.files
+    assert changes.new == expected
+
+
+@pytest.mark.parametrize("set_back", [2.0, 30.0])
+def test_a_clock_that_is_set_back_before_the_turn_makes_nothing_new(
+    make: Make, folder: Path, wall: Wall, set_back: float
+) -> None:
+    watcher = watching(make, wall)
+    write(folder, "early.csv", "a person's")  # no look between this and the turn
+    wall.now -= 100 + set_back  # to before the last look began
+    period = watcher.begin()
+    put(wall, folder / "early.csv", "written over")
+    wall.tick()
+    watcher.end(period)
+    wall.tick()
+    changes = watcher.finish(period)
+    assert sorted(pinned(changes)) == ["early.csv"]
+    assert changes.new == {}
+
+
+def test_a_listing_that_is_under_way_at_the_beginning_is_one_from_before_it(
+    make: Make, folder: Path, wall: Wall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watcher = watching(make, wall)
+    listing = watcher._tracker._look
+    begun: list[Period] = []
+
+    def under_way(ignored: Any) -> Any:
+        found = listing(ignored)  # the folder as it was
+        if not begun:
+            write(folder, "early.csv", "a person's")
+            begun.append(watcher.begin())
+        return found
+
+    monkeypatch.setattr(watcher._tracker, "_look", under_way)
+    step(watcher)
+    put(wall, folder / "early.csv", "written over")
+    wall.tick()
+    watcher.end(begun[0])
+    wall.tick()
+    changes = watcher.finish(begun[0])
+    assert sorted(pinned(changes)) == ["early.csv"]
+    assert changes.new == {}
+
+
+@pytest.mark.parametrize(
+    ("was", "comes"), [("Data.csv", "data.csv"), ("e\u0301.csv", "\u00e9.csv")]
+)
+def test_another_spelling_of_a_file_that_went_is_not_called_new(
+    make: Make, folder: Path, wall: Wall, was: str, comes: str
+) -> None:
+    """Also where it went in an earlier look than the one that brings the other."""
+    put(wall, folder / was, "data")
+    watcher = watching(make, wall)
+    finish = looked_after(watcher, wall)
+    remove(wall, folder / was)
+    wall.tick()
+    step(watcher)  # seen gone
+    step(watcher)
+    put(wall, folder / comes, "other data")
+    changes = finish()
+    assert comes in pinned(changes)
+    assert changes.new == {}
+
+
+def test_a_result_that_is_made_again_within_the_turn_stays_new(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    finish = looked_after(watcher, wall)
+    put(wall, folder / "fold.csv", "first")
+    wall.tick()
+    step(watcher)
+    remove(wall, folder / "fold.csv")
+    wall.tick()
+    step(watcher)
+    step(watcher)
+    put(wall, folder / "fold.csv", "again")
+    assert finish().new == {"fold.csv": True}
+
+
+def test_nothing_is_noted_in_a_period_once_it_is_asked_about(
+    make: Make, folder: Path, wall: Wall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """So that it can be read without the lock."""
+    watcher = watching(make, wall)
+    period = watcher.begin()
+    put(wall, folder / "a.txt")
+
+    def meanwhile(path: Path) -> Times | None:
+        watcher.drop(period)  # another thread, while a listing is being noted
+        return times_of(path)
+
+    monkeypatch.setattr(watcher_module, "times_of", meanwhile)
+    step(watcher)
+    assert (period.paths, period.new) == (set(), {})
+
+
+def test_what_is_on_a_disk_that_comes_during_a_turn_is_not_called_new(
+    make: Make, folder: Path, wall: Wall, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watcher = make(wall=wall)
+    mounted = with_a_disk(watcher, monkeypatch, mounted=False)
+    watcher.look()
+    finish = looked_after(watcher, wall)
+    mounted[0] = True  # plugged in for the first time, with what was on it
+    put(wall, folder / "disk" / "raw.csv", "the disk's own")
+    put(wall, folder / "here.csv")
+    changes = finish()
+    assert "disk/raw.csv" in pinned(changes)
+    assert changes.new == {"here.csv": True}
+
+
+def being_written(wall: Wall, file: Path, data: str) -> None:
+    """Write a file whose time says that it may still be written: a look holds it."""
+    write(file.parent, file.name, data)
+    os.utime(file, (wall.now, wall.now))
+
+
+@pytest.mark.parametrize("again", [True, False])
+def test_a_file_that_goes_before_it_was_recorded(
+    make: Make, folder: Path, wall: Wall, again: bool
+) -> None:
+    """Seen before the turn, and no revision has it: made again it is not new, and
+    else nothing tells that it went."""
+    watcher = watching(make, wall)
+    being_written(wall, folder / "raw.csv", "a person's")
+    step(watcher)  # seen, and held
+    finish = ended(watcher, wall)
+    (folder / "raw.csv").unlink()
+    step(watcher)
+    if again:
+        put(wall, folder / "raw.csv", "made again")
+    put(wall, folder / "fold.csv")
+    changes = finish()
+    assert changes.new == {"fold.csv": True}
+    assert changes.looked == ("all" if again else "part")
+
+
+def test_a_file_of_the_turn_that_goes_before_it_was_recorded_is_no_loss(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    watcher = watching(make, wall)
+    finish = looked_after(watcher, wall)
+    being_written(wall, folder / "scratch.csv", "of the turn")
+    step(watcher)
+    (folder / "scratch.csv").unlink()
+    step(watcher)
+    put(wall, folder / "fold.csv")
+    changes = finish()
+    assert (changes.looked, changes.new) == ("all", {"fold.csv": True})
+
+
+@pytest.mark.parametrize("again", [None, "results/a.csv", "results/A.csv"])
+def test_a_file_that_is_ignored_and_removed_between_two_looks_is_not_forgotten(
+    make: Make, folder: Path, wall: Wall, again: str | None
+) -> None:
+    write(folder, "results/a.csv", "a person's")
+    watcher = watching(make, wall)
+    finish = looked_after(watcher, wall)
+    write(folder, ".gitignore", "results/\n")
+    shutil.rmtree(folder / "results")
+    wall.tick()
+    step(watcher)  # one look sees both
+    write(folder, ".gitignore", "\n")
+    wall.tick()
+    step(watcher)
+    if again:
+        put(wall, folder / again, "made again")
+    changes = finish()
+    assert set(changes.new) <= {".gitignore"}
+    assert changes.looked == ("all" if again == "results/a.csv" else "part")
+
+
+def test_naming_what_is_still_there_in_the_ignore_file_leaves_a_turn_all(
+    make: Make, folder: Path, wall: Wall
+) -> None:
+    write(folder, "results/a.csv")
+    write(folder, "run.log")
+    watcher = watching(make, wall)
+    finish = looked_after(watcher, wall)
+    being_written(wall, folder / "train.log", "step")
+    step(watcher)  # held, and never recorded
+    write(folder, ".gitignore", "results/\n*.log\n")
+    wall.tick()
+    step(watcher)
+    assert finish().looked == "all"

@@ -19,6 +19,7 @@ from isd_agent_bridge.host import BridgeHost, SessionTokens
 from isd_agent_bridge.index import SessionIndex
 from isd_agent_bridge.interface import ApprovalReply, Json
 from isd_studio import safeguards
+from isd_studio.agent_folders import AgentFolders
 from isd_studio.agent_launcher import AgentLauncher
 from isd_studio.agent_records import AgentRunRecords
 from isd_studio.agent_references import MessageReferences
@@ -89,6 +90,7 @@ def agent_parts(
         workspace=host.workspace_approvals,
         pin=host.references.pin,
         render=references.render,
+        folders=AgentFolders(projects),
     )
     launcher = AgentLauncher(core, projects, settings, tokens, records)
     return AgentParts(launcher, runtime)

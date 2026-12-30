@@ -46,7 +46,13 @@ from agent_bridge_codex_support import (
 from agent_bridge_contract import secrets, spec
 from test_agent_bridge_host import Log, Runs
 
-from isd_agent_bridge import ApprovalReply, BridgeEvent, SessionSpec, UserTurn
+from isd_agent_bridge import (
+    ApprovalReply,
+    BridgeEvent,
+    SessionInfo,
+    SessionSpec,
+    UserTurn,
+)
 from isd_agent_bridge.codex import CodexAdapter
 from isd_agent_bridge.core import Core
 from isd_agent_bridge.eventlog import file_logs
@@ -280,6 +286,25 @@ def scenario(name: str, about: str) -> Callable[[Scenario], Scenario]:
     return add
 
 
+class Looked:
+    """Stands for the service's look at the project folder: after each turn it has at
+    once the next of what it was given."""
+
+    def __init__(self, *found: dict[str, Any]) -> None:
+        self.found = list(found)
+
+    def turn(self, session: SessionInfo, folder: Path) -> "Looked":
+        return self
+
+    def ended(self) -> dict[str, Any]:
+        return self.found.pop(0)
+
+    so_far = ended
+
+    def drop(self) -> None:
+        pass
+
+
 def command_line(window: Window) -> dict[str, Any]:
     """A step of the stand-in that asks whether a command may run."""
     return {
@@ -409,6 +434,53 @@ async def file_change(window: Window) -> None:
     await window.send("Start a file of notes.")
     await window.answer("allow-once")
     await window.idle()
+
+
+@scenario(
+    "turn-files",
+    "After each turn Studio says what changed in the project folder: files, then that "
+    "it may have missed some and another session ran, then that it did not look.",
+)
+async def turn_files(window: Window) -> None:
+    project = window.spec().project.uri
+    notes = {
+        "path": "notes.md",
+        "ref": f"{project}file/notes.md?v=sha256:{'a' * 64}",
+        "new": True,
+    }
+    gone = {"path": "out/old.csv", "ref": f"{project}file/out%2Fold.csv?v=absent"}
+    fold = {
+        "path": "results/fold.csv",
+        "ref": f"{project}file/results%2Ffold.csv?v=sha256:{'b' * 64}",
+        "new": False,
+    }
+    looked = Looked(
+        {
+            "looked": "all",
+            "files": [gone, fold, notes],  # the order the service names them in
+            "more_files": 0,
+            "other_sessions": False,
+        },
+        {"looked": "part", "files": [], "more_files": 0, "other_sessions": True},
+        {"looked": "none"},
+    )
+    window.core = Core({"codex": window.fake.adapter}, folders=looked)
+    await window.start()
+    change = {
+        "path": str(window.project / "notes.md"),
+        "kind": {"type": "add"},
+        "diff": "# Notes\n",
+    }
+    window.fake.play({"ask": "file-change", "changes": [change]}, {"say": "Written."})
+    await window.send("Start a file of notes.")
+    await window.answer("allow-once")
+    await window.idle()
+    window.fake.play({"say": "Tidied."})
+    await window.send("Tidy the folder.", 2)
+    await window.idle(2)
+    window.fake.play({"say": "Done."})
+    await window.send("And once more.", 3)
+    await window.idle(3)
 
 
 @scenario(
@@ -656,12 +728,16 @@ def _home(folder: Path) -> Iterator[None]:
                 os.environ[name] = value
 
 
+OWN_START = (service_restart, turn_files)
+"""The scenarios that start their session themselves, on a core of their own."""
+
+
 async def _record(name: str, folder: Path) -> str:
     about, play = SCENARIOS[name]
     window = Window(folder)
     try:
         try:
-            if play is not service_restart:  # it starts its session with a log on disk
+            if play not in OWN_START:
                 await window.start()
             await play(window)
             await asyncio.sleep(LAST)

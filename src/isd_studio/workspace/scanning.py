@@ -27,6 +27,7 @@ Of an ignore file that is there and is not read (see :data:`IGNORE_LIMIT`, and
 
 import errno
 import fnmatch
+import math
 import os
 import re
 import stat
@@ -65,6 +66,7 @@ __all__ = [
     "parse_rules",
     "pause_after",
     "scan",
+    "within",
 ]
 
 PAUSE_SECONDS: Final = 2.0
@@ -197,6 +199,9 @@ class Listing:
     mounts: frozenset[str] = frozenset()
     """Folders that are on another disk than the folder they are in."""
     ignored: Ignored = field(default_factory=Ignored)
+    left_out: frozenset[str] = frozenset()
+    """What is there and was not looked at: links, what is ignored, the folders that are
+    not looked into, and what could not be looked at."""
 
 
 def parse_rules(text: str) -> tuple[_Rules, ...]:
@@ -265,6 +270,7 @@ def scan(
     databases: set[tuple[int, int]] | None = None
     files: dict[str, Stamp] = {}
     unreadable: set[str] = set()
+    left_out: set[str] = set()
     mounts: dict[str, tuple[int, int]] = {}
     apart: set[str] = set()
     pending = [("", there[0][0])]  # each folder, and the disk it is on
@@ -285,18 +291,21 @@ def scan(
                     try:
                         if entry.is_dir(follow_symlinks=False):
                             if ignored.name(entry.name, folder=True, top=not folder):
+                                left_out.add(path)
                                 continue
                             status = status_of(entry.name)
                             if (
                                 is_link_or_junction(status)
                                 or _identity(status) in kept_out
                             ):
+                                left_out.add(path)
                                 continue
                             if status.st_dev != device:
                                 mounts[path] = _identity(status)
                             pending.append((path, status.st_dev))
                         elif entry.is_file(follow_symlinks=False):
                             if ignored.name(entry.name, folder=False, top=not folder):
+                                left_out.add(path)
                                 continue
                             status = entry.stat(follow_symlinks=False)
                             if status.st_nlink > 1:
@@ -307,8 +316,11 @@ def scan(
                                         (root / ISD_FOLDER, *keep_out)
                                     )
                                 if _identity(status) in databases:
+                                    left_out.add(path)
                                     continue
                             files[path] = _stamp(status)
+                        else:
+                            left_out.add(path)  # a link, or what is no file
                     except FileNotFoundError:
                         continue
                     except OSError:
@@ -326,6 +338,7 @@ def scan(
         frozenset(unreadable),
         frozenset(mounts),
         Ignored(ignored.rules, frozenset(apart), seen, known),
+        frozenset(left_out | apart | unreadable),
     )
 
 
@@ -401,6 +414,32 @@ class Tracker:
         self._mounts: frozenset[str] = frozenset()
         self._away: frozenset[str] = frozenset()  # disks that went away
         self._unsure: set[str] = set()  # due before their times could tell
+        self._when: dict[str, tuple[float, float]] = {}  # see seen_between()
+        self.listed = False
+        """Whether the last :meth:`look` got a listing of the folder."""
+        self.blind = False
+        """Whether it could not see everywhere: a folder or a file that could not be
+        looked at, or a disk that went away from the folder."""
+        self.began = -math.inf
+        """The wall time at which the last listing that was got began."""
+        self.observed: dict[str, Stamp | None] = {}
+        """The held paths whose state the last :meth:`look` saw first, with what their
+        files are now."""
+        self.had_before: dict[str, bool] = {}
+        """Of each path in :attr:`observed`, whether the listing before had it."""
+        self.went: set[str] = set()
+        """The paths that the listing before had and the last one did not."""
+        self.gone_untold: set[str] = set()
+        """Paths whose files the last listing found gone and no revision will say so
+        of: never recorded, or recorded and just named by the ignore file."""
+        self.left_out: frozenset[str] = frozenset()
+        """What the last listing that was got did not look at, or has stopped looking
+        at, with the disks that are away from the folder or have just come to it."""
+        self.looks = 0
+        """How many looks have begun, which is the number of the latest."""
+        self.previous_look = 0
+        """The number of the look that got the listing before the last one."""
+        self._counted = 0  # the number of the look that got the last listing
 
     @property
     def held(self) -> AbstractSet[str]:
@@ -421,6 +460,11 @@ class Tracker:
         """When the held change of ``path`` was first seen, on the tracker's clock."""
         return self._held[path][1]
 
+    def seen_between(self, path: str) -> tuple[float, float]:
+        """The wall times that the held state of ``path`` came about between: when the
+        listing before the first one that had it began, and when that one ended."""
+        return self._when[path]
+
     @property
     def knows_the_ignore_file(self) -> bool:
         """Whether the last look that counted had the rules of the ignore file."""
@@ -429,22 +473,36 @@ class Tracker:
     def look(self) -> dict[str, Stamp | None]:
         """Look, and return the changes that are due: each path with what its file is now,
         None where it is gone. They stay due until :meth:`settle` is told of them."""
+        self.looks += 1
+        number, began = self.looks, self._wall()
+        self.listed, self.observed, self.had_before = False, {}, {}
+        self.went, self.gone_untold = set(), set()
         listing = self._look(self._ignored)
         if listing is None:
             return {}
+        self.listed = True
+        before_that, self.began = self.began, began
+        self.previous_look, self._counted = self._counted, number
+        self.blind = bool(listing.unreadable)
         if self._known is None:
             self._known = dict(listing.files)
             self._had = set(listing.files)
             self._ignored = listing.ignored
             self._unseen = listing.unreadable
+            self.left_out = listing.left_out
             self._mounts = listing.mounts
             return {}
         known, files = self._known, listing.files
-        self._take_in(listing, known)
+        # On a disk that the last listing did not have, what is there came with it.
+        attached = listing.mounts - self._mounts
+        forgotten = self._take_in(listing, known)
+        self.blind = self.blind or bool(self._away)
         kept = listing.unreadable | self._away
+        unlisted = listing.left_out | self._away
+        self.left_out = unlisted | attached | forgotten
         differs = {path for path, stamp in files.items() if known.get(path) != stamp}
         differs |= {
-            path for path in known.keys() - files.keys() if not _within(path, kept)
+            path for path in known.keys() - files.keys() if not within(path, kept)
         }
         now, wall = self._clock(), self._wall()
         held: dict[str, tuple[Stamp | None, float]] = {}
@@ -453,6 +511,15 @@ class Tracker:
             stamp = files.get(path)
             before = self._held.get(path)
             held[path] = (stamp, now if before is None else before[1])
+            if before is None or before[0] != stamp:
+                self._when[path] = (before_that, wall)
+                # One that is only looked at once more, to be sure of it (see
+                # ``settle``), is as it was: nothing is observed.
+                same = stamp is not None and known.get(path) == stamp._replace(
+                    mtime_ns=-1
+                )
+                if not same:
+                    self.observed[path] = stamp
             if stamp is None:
                 # Gone at the last look too.
                 if before is not None and before[0] is None:
@@ -462,7 +529,26 @@ class Tracker:
             changing = path in self._settled if before is None else before[0] != stamp
             if not (changing or _fresh(stamp, wall)):
                 resting.add(path)
+
+        def was_there(path: str) -> bool:
+            # As it was held at the look before, or else as it was known.
+            stamp = self._held[path][0] if path in self._held else known.get(path)
+            return stamp is not None
+
+        self.had_before = {path: was_there(path) for path in self.observed}
+        self.went = {
+            path
+            for path in differs | self._held.keys()
+            if path not in files and was_there(path)
+        }
+        # Where nothing that was not looked into can hold it, such a file is gone.
+        self.gone_untold = {
+            path
+            for path in forgotten | (self.went - known.keys())
+            if not within(path, unlisted)
+        }
         self._held = held
+        self._when = {path: self._when[path] for path in held}
         self._settled = set()
         overdue = {
             path
@@ -494,34 +580,39 @@ class Tracker:
             self._held.pop(path, None)
             self._settled.add(path)
 
-    def _take_in(self, listing: Listing, known: dict[str, Stamp]) -> None:
-        """What differs between two looks for another reason than a change of a file."""
+    def _take_in(self, listing: Listing, known: dict[str, Stamp]) -> set[str]:
+        """What differs between two looks for another reason than a change of a file.
+        Returns the known paths that are forgotten because they are ignored now."""
+        forgotten: set[str] = set()
         if listing.ignored != self._ignored:
             # What is left out has changed: that makes and removes no file.
-            for path in [path for path in known if listing.ignored.path(path)]:
+            forgotten = {path for path in known if listing.ignored.path(path)}
+            for path in forgotten:
                 del known[path]
             for path, stamp in listing.files.items():
                 if path not in known and self._ignored.path(path):
                     known[path] = stamp
                     # What the ignore file named was a file of the folder all along.
-                    if not _within(path, self._ignored.folders):
+                    if not within(path, self._ignored.folders):
                         self._had.add(path)
         # Also where it says the same: it carries what it was taken from.
         self._ignored = listing.ignored
         if self._unseen:  # in a folder that could not be listed, all was there already
             for path, stamp in listing.files.items():
-                if path not in known and _within(path, self._unseen):
+                if path not in known and within(path, self._unseen):
                     known[path] = stamp
                     self._had.add(path)
             self._unseen &= listing.unreadable
         # A disk that was in the folder and is not: its files are not taken for deleted.
         self._away = (self._away | (self._mounts - listing.mounts)) - listing.mounts
         self._mounts = listing.mounts
+        return forgotten
 
 
-def _within(path: str, places: AbstractSet[str]) -> bool:
+def within(path: str, places: AbstractSet[str]) -> bool:
     """Whether ``path`` is one of ``places`` or lies in one."""
-    return any(path == place or path.startswith(place + "/") for place in places)
+    parts = path.split("/")
+    return any("/".join(parts[:depth]) in places for depth in range(1, len(parts) + 1))
 
 
 def _identity(status: os.stat_result) -> tuple[int, int]:

@@ -2,7 +2,7 @@
 
 A project is an ordinary folder, and editors, scripts and sync clients change files in it without asking Studio. The watcher notices and records it in the revision log as `files.changed`, so that the log says that a file is no longer what it was (ADR 0003, section 3). A preview of the workspace service runs one for each project that it holds as owner; the released app runs none.
 
-`workspace/scanning.py` looks at a folder and compares, `workspace/watcher.py` records what it finds, and `workspace/reader.py` and `reading.py` read the files.
+`workspace/scanning.py` looks at a folder and compares, `workspace/watcher.py` records what it finds, and `workspace/reader.py` and `reading.py` read the files. `workspace/periods.py` says what changed over a stretch of time, such as [an agent's turn](#what-changed-during-an-agents-turn).
 
 ## A process reads the files
 
@@ -33,7 +33,7 @@ It polls, comparing each file's size and modification time with those of the las
 - A look reads files for 3 s, though. It finishes the one that it is at, reads the file that has waited longest if it had not come to it (so that smaller files that keep changing leave no larger one unread), and records what it has; the others follow in the next looks, so what changed together may be several revisions. Of the files that the revision will name it reads the smallest first: a note just saved does not wait behind large files. Closing the project records what had been read by then.
 - A file time in whole seconds may be all the disk keeps (HFS+ one second, FAT two), and then a second write can leave size and time as they were. Such a file waits until it was modified 2.5 s ago, and one that had waited its 10 s before that is read again then. A time well ahead of the clock says nothing and holds nothing back.
 - A removal waits for a second look, since a save may move the old file aside first.
-- `Watcher.look()` looks at once and returns when what had changed is recorded. It waits 10 s at most for what is being written, plus the time of looking and reading. Nothing calls it yet; the end of an agent's turn can.
+- `Watcher.look()` looks at once and returns when what had changed is recorded, with whether the whole folder was listed and the paths that it could not record in that time. It waits 10 s at most for what is being written, plus the time of looking and reading. The end of an agent's turn calls it.
 - The first look at an opened project is the baseline and records nothing. **The baseline is in memory**: what changes while no watcher runs is not recorded, nor is what still waits when the project is closed.
 
 ## What a revision says
@@ -45,6 +45,36 @@ A file that is not read is listed without a pin: one larger than 256 MB, one who
 A listing without a pin says nothing of who made the file's content: what the log had of that stays. So a file that a command wrote while the folder did not answer is listed once more, without a pin, and keeps its maker. It also means that a file found with exactly that content afterwards, pinned too late or changed and changed back, is not listed with its pin.
 
 A content that the log already has for a path is not recorded again: from an earlier look, from an artifact registered there, or from the command that wrote it. A file that comes to rest before a command registers it is recorded by the watcher first. **Known:** where a command names a file in another letter case or Unicode form than the disk does, the watcher does not know them for one.
+
+## What changed during an agent's turn
+
+After each turn the session's log says what changed in the folder while it ran ([ADR 0021](../adr/0021-a-turn-says-what-changed-in-the-folder.md)). The bridge's core asks `isd_studio/agent_folders.py` for that, which asks the project's watcher:
+
+- `Watcher.begin()` when the message is handed to the runtime and `Watcher.end()` when the turn has ended. Neither looks at the folder.
+- `Watcher.finish_later()`: a `look()`, and then the files of that time with the references that the log has of them. It runs on a thread that the watcher starts for it, so a folder that does not answer holds no thread that the rest of the service needs, and periods that end while a look runs share the next. It is given up after 120 s, or when the session is closed, and what was recorded by then is told as `part`.
+
+A change is seen later than it is made, so a look's time says little. It is the turn's where the two listings that it came about between lie within the turn. Else the file's times decide, or for a removal those of the nearest folder above it that is still there:
+
+- A time that does not lie between the two listings says nothing of when the change was, as of a file that was moved or unpacked there, so the file is listed. So it is where there is no time to ask.
+- The turn's start is judged by the later of the modification time and the change time, which no program can set (on Windows it is when the file was made).
+- Its end is judged by the modification time alone, which a change of permissions leaves. A file written after the end that may have been written during the turn too is not listed, and the turn is `part`.
+- A time in whole seconds is given the 2.5 s that such a disk may round by, any other 0.1 s, since a system stamps files by a clock that lags a little.
+
+Whether a file is `new` is told by the listings alone, from what the one before the first that showed a change had:
+
+- Where that listing began after the turn did, it is what the folder had then. Listings are counted for this, since a clock may be set back.
+- One that began before says `false` for a file that it had and that is still there. Of a path that came or went between it and the next, nothing is said.
+- Nothing is said of a path that is, or lies in, something that a listing did not look at, from the last one before the turn on: a link, an ignored or unreadable place, a virtual environment, a disk that is away or has just come to the folder. It may have been there all along.
+- Nothing is said of a path whose file a listing found gone without having shown its removal, as with one that was still being written: it was there, and may be made again.
+- A file that came after the last look before the turn and went before the next one, and was made again, reads `true`: no look can know of it.
+- No path is called new where one that differs only in case, or in how its letters are composed, has left the folder during the turn, since some disks take both for one file.
+- Nothing is said where no listing came before the turn.
+
+The turn is `part` where a file that was there went with no revision to say so: it had not been recorded yet, or the ignore file came to name it and it was gone at once.
+
+The notice names 100 files at most and counts the rest. It names them by what matters most, and lists them in that order: the removed ones, then those not known to be new, then the new ones, each by path.
+
+A file written again with the content that the log already has for it is in no revision, so in no turn's list. And these can be wrong: a removal shortly before a turn is listed where something else came or went in that folder during it, as can a file that was moved in shortly before or just after it; one removed just after the turn can be listed; on a network drive the times are the drive's clock's; a clock set back just before or during a turn can leave out what is written next; and so are files in a folder that stopped being ignored during it. A person or a background process that changes a file during a turn is in its list like the agent.
 
 ## What is not looked at
 

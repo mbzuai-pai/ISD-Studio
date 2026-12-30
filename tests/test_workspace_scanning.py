@@ -283,6 +283,40 @@ def test_the_folders_kept_out_are_not_looked_into(root: Path) -> None:
 
 
 @posix
+def test_a_look_says_what_it_did_not_look_at(root: Path, tmp_path: Path) -> None:
+    make(tmp_path, "data/workspace.sqlite3", "store/a.csv")
+    make(root, ".gitignore", text="*.log\nbuild/\n")
+    make(root, "run.log", "build/out.o", "node_modules/x.js", "kept.txt")
+    make(root, "env/pyvenv.cfg", "env/bin/python", "studio-data/w", "closed/a.txt")
+    (root / "link.csv").symlink_to(tmp_path / "store" / "a.csv")
+    (root / "linked").symlink_to(tmp_path / "store")
+    os.mkfifo(root / "pipe")
+    os.link(tmp_path / "data" / "workspace.sqlite3", root / "registry.db")
+    (root / "closed").chmod(0)
+    try:
+        if os.access(root / "closed", os.R_OK):
+            pytest.skip("this account reads every folder")
+        listing = look(root, keep_out=(root / "studio-data", tmp_path / "data"))
+    finally:
+        (root / "closed").chmod(0o755)
+    assert listing is not None
+    assert set(listing.files) == {".gitignore", "kept.txt"}
+    assert listing.left_out == {
+        ".isd",
+        "build",
+        "closed",
+        "env",
+        "link.csv",
+        "linked",
+        "node_modules",
+        "pipe",
+        "registry.db",
+        "run.log",
+        "studio-data",
+    }
+
+
+@posix
 def test_a_folder_that_cannot_be_read_is_named(root: Path) -> None:
     make(root, "closed/a.txt", "b.txt")
     (root / "closed").chmod(0)
@@ -1086,8 +1120,49 @@ def test_a_coarse_time_that_could_not_tell_yet_is_looked_at_once_more() -> None:
     # Size and time stay as they are, as with a write in the second that the time says.
     assert folder.look(0) == {}
     assert folder.tracker.held == {"log"}
+    assert folder.tracker.observed == {}  # which is not a change seen anew
     assert folder.look(COARSE_REST_SECONDS) == {"log": True}
     assert folder.look() == {}
+
+
+def test_it_says_what_it_saw_first_and_between_which_listings() -> None:
+    folder = Pretend()
+    folder.look()
+    before = folder.wall()
+    folder.write("a", age=0)
+    folder.look()
+    seen = (before, folder.wall())
+    assert set(folder.tracker.observed) == {"a"}
+    assert folder.tracker.seen_between("a") == seen
+    assert (folder.tracker.listed, folder.tracker.blind) == (True, False)
+    folder.look(0.1)  # still held, and as it was
+    assert folder.tracker.observed == {}
+    assert folder.tracker.seen_between("a") == seen
+    before = folder.wall()
+    folder.write("a", size=2, age=0)
+    folder.look(0.1)
+    assert set(folder.tracker.observed) == {"a"}
+    assert folder.tracker.seen_between("a") == (before, folder.wall())
+    assert folder.tracker.began == folder.wall()
+
+
+def test_it_says_where_it_could_not_look_everywhere() -> None:
+    folder = Pretend()
+    folder.mounts = {"disk"}
+    folder.look()
+    folder.unreadable = {"sub"}
+    folder.look()
+    assert folder.tracker.blind
+    folder.unreadable = set()
+    folder.look()
+    assert not folder.tracker.blind
+    folder.mounts = set()  # the disk went away
+    folder.look()
+    assert folder.tracker.blind
+    began = folder.tracker.began
+    folder.there = False
+    folder.look()
+    assert (folder.tracker.listed, folder.tracker.began) == (False, began)
 
 
 @pytest.mark.parametrize("coarse", [True, False])
