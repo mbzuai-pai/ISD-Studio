@@ -21,6 +21,11 @@ import { flushSync } from "react-dom";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
+<<<<<<< origin/main
+=======
+	LooksUpContext,
+	looksUpWith,
+>>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 	type Mention,
 	type MenuEntry,
 	useAnnouncer,
@@ -41,6 +46,7 @@ import {
 	type AgentStandInSession as Session,
 	useAgentStandIn,
 } from "./agentStandIn";
+import { lookFor, lookUp } from "./names";
 import type { ServiceStandIn } from "./serviceStandIn";
 import { OFFERS, type SessionsStandIn } from "./sessionsStandIn";
 import {
@@ -116,7 +122,7 @@ const OPTIONS: Record<string, readonly string[] | null> = {
 	limits: ["none"],
 	stop: ["slow"],
 	became: BECAME,
-	says: ["report", "links", "steps"],
+	says: ["report", "links", "steps", "cites"],
 	notice: ["service"],
 	service: ["steer", "queue", "none", "sessions"],
 	offers: [...Object.keys(OFFERS), "unreachable"],
@@ -143,6 +149,8 @@ const ATTENTION: Partial<Record<AgentState, string>> = {
 	finished: "a turn has ended",
 	failed: "a turn has failed",
 };
+
+const LOOKS_UP = looksUpWith(lookUp);
 
 export function ShellPage() {
 	const query = useMemo(() => new URLSearchParams(location.search), []);
@@ -237,22 +245,29 @@ export function ShellPage() {
 	const { noLimits } = session;
 	dev.current = session;
 	const served = query.get("service");
+	// A pretended service takes references along only where it is asked to.
+	const looks = query.has("refers") ? lookFor : undefined;
 	const several = useSessionsStandIn(
 		served === "sessions"
 			? { offers: query.get("offers"), has: Number(query.get("has") ?? 0) }
 			: null,
 		say,
+		looks,
 	);
 	const takes = (served === "sessions" ? null : served) as Parameters<
 		typeof useServiceStandIn
 	>[0];
-	const followed = useServiceStandIn(takes, say);
+	const followed = useServiceStandIn(takes, say, looks);
 	serving.current = followed.service;
 	// What is no part of the panel stays as it is: how many sessions there are, and the trace of the canvas.
 	const shown = {
 		...session,
+<<<<<<< origin/main
 		// A pretended service takes no references along yet.
 		refers: served ? undefined : session.refers,
+=======
+		...(served && { refers: undefined }),
+>>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 		...(takes && followed.session),
 		...several.session,
 	};
@@ -335,67 +350,73 @@ export function ShellPage() {
 				value={{ agent, tabs, session: shown, sessions: several.sessions }}
 			>
 				{several.hosts}
-				<Shell
-					projectKey={project}
-					registry={registry}
-					project={{ name: `Stand-in ${project}`, menu: projectMenu }}
-					onNewSession={
-						several.sessions
-							? newSessionIn(several.sessions)
-							: leadsOut("New session", "a new session opens here")
-					}
-					onSettings={leadsOut("Settings", "Settings open here")}
-					palette={[
-						...several.entries,
-						...RESOURCES.map((item) => ({
-							id: item.id,
-							group: "Data",
-							label: item.name,
-							icon: item.icon,
-							value: item.value,
-							onSelect: () => tabs.open(item.id, item.name),
-						})),
-					]}
-					canvas={
-						query.get("canvas") === "start" ? (
-							<>
-								<CanvasTitleRow>{null}</CanvasTitleRow>
-								<p className="px-(--region-inset) py-3 text-base text-quiet">
-									Stand-in Start: no viewer
-								</p>
-							</>
-						) : (
-							<CanvasStandIn />
-						)
-					}
-					composerStrip={<AgentStrip session={shown} />}
-					agentStatus={
-						several.sessions ? several.status : agent === "idle" ? null : agent
-					}
-					onAgentStatus={() => {
-						const waits = several.sessions?.waitsElsewhere();
-						if (waits) flushSync(() => several.sessions?.showOpened(waits));
-					}}
-					noLimits={
-						noLimits
-							? { session: session.name, onOpen: trace("no limits") }
-							: null
-					}
-					runningJobs={jobs}
-					notice={
-						stopped
-							? {
-									text: "Studio's service stopped. You can read what is open; nothing can run or be saved.",
-									action: {
-										label: "Restart",
-										onSelect: () => setStopped(false),
-									},
-								}
-							: null
-					}
-					attention={attention ? { agent: attention } : undefined}
-					windowButtons={buttons}
-				/>
+				<LooksUpContext value={LOOKS_UP}>
+					<Shell
+						projectKey={project}
+						registry={registry}
+						project={{ name: `Stand-in ${project}`, menu: projectMenu }}
+						onNewSession={
+							several.sessions
+								? newSessionIn(several.sessions)
+								: leadsOut("New session", "a new session opens here")
+						}
+						onSettings={leadsOut("Settings", "Settings open here")}
+						palette={[
+							...several.entries,
+							...RESOURCES.map((item) => ({
+								id: item.id,
+								group: "Data",
+								label: item.name,
+								icon: item.icon,
+								value: item.value,
+								onSelect: () => tabs.open(item.id, item.name),
+							})),
+						]}
+						canvas={
+							query.get("canvas") === "start" ? (
+								<>
+									<CanvasTitleRow>{null}</CanvasTitleRow>
+									<p className="px-(--region-inset) py-3 text-base text-quiet">
+										Stand-in Start: no viewer
+									</p>
+								</>
+							) : (
+								<CanvasStandIn />
+							)
+						}
+						composerStrip={<AgentStrip session={shown} />}
+						agentStatus={
+							several.sessions
+								? several.status
+								: agent === "idle"
+									? null
+									: agent
+						}
+						onAgentStatus={() => {
+							const waits = several.sessions?.waitsElsewhere();
+							if (waits) flushSync(() => several.sessions?.showOpened(waits));
+						}}
+						noLimits={
+							noLimits
+								? { session: session.name, onOpen: trace("no limits") }
+								: null
+						}
+						runningJobs={jobs}
+						notice={
+							stopped
+								? {
+										text: "Studio's service stopped. You can read what is open; nothing can run or be saved.",
+										action: {
+											label: "Restart",
+											onSelect: () => setStopped(false),
+										},
+									}
+								: null
+						}
+						attention={attention ? { agent: attention } : undefined}
+						windowButtons={buttons}
+					/>
+				</LooksUpContext>
 				{buttons && <WindowButtons />}
 				{announcer}
 				{/* Under the title row, over the canvas: away from the composer and from the answers of a request. */}

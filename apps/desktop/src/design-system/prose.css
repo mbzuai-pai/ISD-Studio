@@ -229,7 +229,7 @@
 			max-width: 280px;
 			padding: 5px 12px 5px 0;
 			border-bottom: 1px solid var(--line);
-			vertical-align: top;
+			vertical-align: baseline;
 		}
 		:is(th, td):last-child {
 			padding-right: 2px;
@@ -270,6 +270,7 @@
 		.prose-link {
 			display: inline;
 			text-align: left;
+			white-space: normal;
 			overflow-wrap: anywhere;
 			text-decoration: underline;
 			text-decoration-color: var(--outline);
@@ -277,6 +278,21 @@
 			text-underline-offset: 3px;
 			border-radius: 3px;
 			user-select: text;
+		}
+		[data-slot="prose-beside"] {
+			white-space: nowrap;
+
+			/* What is right around a chip decides whether a line can end behind it. */
+			> :not([data-slot="prose-cite"]) {
+				white-space: normal;
+			}
+		}
+		[data-slot="ref-chip"] {
+			user-select: text;
+		}
+		/* A name is no number: with figures of one width its hyphens would stand apart. */
+		[data-slot="prose-cite"] {
+			font-variant-numeric: normal;
 		}
 		.prose-link:is(:hover, [data-state="open"]) {
 			text-decoration-color: currentcolor;

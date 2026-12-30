@@ -24,6 +24,13 @@ export {
 	type ShownSession,
 } from "./actors";
 export { SETTLES } from "./answerGuard";
+export { WITH_AFTER, WITH_BEFORE } from "./beside";
+export {
+	type LooksUp,
+	LooksUpContext,
+	looksUpWith,
+	Referred,
+} from "./Cited";
 export {
 	Composer,
 	type ComposerLine,
@@ -56,6 +63,7 @@ export {
 	type ViewChipProps,
 } from "./ContextTray";
 export { Conversation, type ConversationProps } from "./Conversation";
+export type { Cited } from "./citing";
 export {
 	KindIcon,
 	kindInfo,
@@ -102,6 +110,10 @@ export {
 	unseenWord,
 } from "./marks";
 export {
+<<<<<<< origin/main
+=======
+	isNameOf,
+>>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 	labelOf,
 	type Mention,
 	mentionsIn,
@@ -148,6 +160,7 @@ export {
 	type RequestCardProps,
 } from "./RequestCard";
 export { Switch, type SwitchProps } from "./Switch";
+export { allSaid, sourceSaid } from "./saying";
 export {
 	type TabCloseRequest,
 	type TabItem,

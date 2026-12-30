@@ -4,6 +4,7 @@
 import type * as client from "@/agent-bridge/client";
 import type { AgentFailure } from "@/agent-bridge/client";
 import type { ListedSession, ProviderOffer } from "@/agent-bridge/types";
+import type { Mention } from "@/design-system/components";
 import { agentName } from "@/design-system/components/actors";
 import type { NotKept } from "../NameField";
 import { openedIn } from "./card";
@@ -538,11 +539,12 @@ export class Sessions {
 	/** The name of the one that is shown is a field in the panel's header, or not any more. */
 	names = (isNaming: boolean) =>
 		this.#set({ naming: isNaming ? ++this.#nth : undefined });
-	/** More words for the message of the one that is shown, before what stands there already. */
-	write = (words: string) => {
+	/** More words for the message of the one that is shown, before what stands there already, with what they refer to. */
+	write = (words: string, mentions: readonly Mention[] = []) => {
 		const shown = this.#drawn.get(this.#now.shown);
-		if (words.trim())
-			shown?.setDraft([words, shown.draft].filter(Boolean).join("\n"));
+		if (!shown || !words.trim()) return;
+		for (const mention of mentions) shown.refers?.onPick(mention);
+		shown.setDraft([words, shown.draft].filter(Boolean).join("\n"));
 	};
 	/** One that is open here has begun, or goes on as another one. */
 	changed = () => {

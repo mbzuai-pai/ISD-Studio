@@ -7,6 +7,7 @@ import {
 	memo,
 	type ReactNode,
 	useCallback,
+	useContext,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -22,6 +23,8 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { type Block, type Inline, pieces } from "../markdown";
 import {
+	fileOf,
+	isOurs,
 	leadsTo,
 	type TableBlock,
 	tableAsCells,
@@ -29,7 +32,10 @@ import {
 	wordsOf,
 } from "../markdownCopy";
 import { AgentCommand, AgentText, agentWords } from "./AgentText";
+import { WITH_AFTER, WITH_BEFORE } from "./beside";
+import { Cite, LooksUpContext } from "./Cited";
 import { CopyButton, useCopy } from "./CopyButton";
+import { tableSaid } from "./saying";
 
 export type MarkdownProps = {
 	/** As the agent wrote it. */
@@ -151,11 +157,38 @@ function Box({ done }: { done: boolean }) {
 	);
 }
 
+/** A text in the signs that stand with the link before it, those with the link after it, and the rest. */
+function besideLinks(text: string, before?: Inline, after?: Inline) {
+	const closes = (before?.kind === "link" && WITH_BEFORE.exec(text)?.[0]) || "";
+	const rest = text.slice(closes.length);
+	const opens = (after?.kind === "link" && WITH_AFTER.exec(rest)?.[0]) || "";
+	return { closes, opens, rest: rest.slice(0, rest.length - opens.length) };
+}
+
 function Words({ children }: { children: readonly Inline[] }) {
-	return children.map((one, at) => (
+	const beside = children.map((one, at) =>
+		one.kind === "text"
+			? besideLinks(one.text, children[at - 1], children[at + 1])
+			: undefined,
+	);
+	return children.map((one, at) => {
+		// A line can end on each side of a button: "(" and a full stop would stand alone. The span is there also without them, since the
+		// rest may not have been written yet.
+		const drawn =
+			one.kind === "link" ? (
+				<span data-slot="prose-beside">
+					{beside[at - 1]?.opens}
+					{word(one)}
+					{beside[at + 1]?.closes}
+				</span>
+			) : (
+				word(
+					one.kind === "text" ? { ...one, text: beside[at]?.rest ?? "" } : one,
+				)
+			);
 		// biome-ignore lint/suspicious/noArrayIndexKey: see `Blocks`
-		<Fragment key={at}>{word(one)}</Fragment>
-	));
+		return <Fragment key={at}>{drawn}</Fragment>;
+	});
 }
 
 function word(one: Inline): ReactNode {
@@ -180,12 +213,20 @@ function word(one: Inline): ReactNode {
 		case "em":
 		case "del":
 			return createElement(one.kind, null, <Words>{one.of}</Words>);
-		case "link":
-			return (
+		case "link": {
+			const link = (
 				<Link to={one.to} picture={one.picture}>
 					{one.of}
 				</Link>
 			);
+			return isOurs(one.to) ? (
+				<Cite to={one.to} words={wordsOf(one.of)} link={link}>
+					<Words>{one.of}</Words>
+				</Cite>
+			) : (
+				link
+			);
+		}
 	}
 }
 
@@ -195,7 +236,7 @@ const SHORT = 160;
  * the address, whole, to be read and copied. Nothing opens by itself, and Studio does not open it (not built yet).
  */
 function Link({
-	to,
+	to: address,
 	picture = false,
 	className = "prose-link",
 	children,
@@ -206,10 +247,14 @@ function Link({
 	children: readonly Inline[];
 }) {
 	const [copied, copy] = useCopy();
+	const file = fileOf(address);
+	const to = file ?? address;
+	/** Its address says nothing to a person, nor can it be used anywhere else. */
+	const isUntold = !file && isOurs(address);
 	// "C:\\data" is a path: no address has one letter before its colon.
-	const web = /^[a-z][a-z\d+.-]+:/i.test(to);
-	const { host, says } = leadsTo(to, wordsOf(children));
-	const what = web ? "Address" : "File";
+	const web = !isOurs(address) && /^[a-z][a-z\d+.-]+:/i.test(to);
+	const { host, says } = leadsTo(address, wordsOf(children));
+	const what = isUntold ? "Link" : web ? "Address" : "File";
 	/** In the tip too: whoever reads it there need not press to be warned. */
 	const warning = says && (
 		<span data-slot="prose-link-says" className="mt-1.5 flex gap-1.5">
@@ -221,7 +266,9 @@ function Link({
 		</span>
 	);
 	/** Studio's own words come first: what the agent wrote after them is an address or a name, whatever it says. */
-	const leads = host ? (
+	const leads = isUntold ? (
+		"Studio cannot tell yet what this is."
+	) : host ? (
 		<>
 			Leads to <strong className="break-all text-chalk">{host}</strong>
 		</>
@@ -242,7 +289,7 @@ function Link({
 				content={
 					<span>
 						{leads}
-						{!(host && short === `https://${host}`) && (
+						{!isUntold && !(host && short === `https://${host}`) && (
 							<span className="block break-all text-quiet">
 								{agentWords(short)}
 							</span>
@@ -267,27 +314,34 @@ function Link({
 					{leads}
 					{picture && ". A picture: Studio does not load it."}
 				</p>
-				<p
-					data-slot="prose-link-to"
-					className="mt-0.5 max-h-40 overflow-y-auto break-all font-mono text-xs/[18px] text-chalk select-text"
-				>
-					<AgentText>{to}</AgentText>
-				</p>
+				{!isUntold && (
+					<p
+						data-slot="prose-link-to"
+						className="mt-0.5 max-h-40 overflow-y-auto break-all font-mono text-xs/[18px] text-chalk select-text"
+					>
+						<AgentText>{to}</AgentText>
+					</p>
+				)}
 				{warning && <p className="text-sm/[1.4] text-chalk">{warning}</p>}
-				<button
-					type="button"
-					onClick={() => copy(taken)}
-					className={cn(growingButton({ size: "sm" }), "mt-2")}
-				>
-					{copied === "copied"
-						? "Copied"
-						: copied === "failed"
-							? "Could not be copied"
-							: `Copy ${web ? "address" : "path"}`}
-				</button>
-				<span role="status" className="sr-only">
-					{copied && (copied === "failed" ? "Could not be copied" : "Copied")}
-				</span>
+				{!isUntold && (
+					<>
+						<button
+							type="button"
+							onClick={() => copy(taken)}
+							className={cn(growingButton({ size: "sm" }), "mt-2")}
+						>
+							{copied === "copied"
+								? "Copied"
+								: copied === "failed"
+									? "Could not be copied"
+									: `Copy ${web ? "address" : "path"}`}
+						</button>
+						<span role="status" className="sr-only">
+							{copied &&
+								(copied === "failed" ? "Could not be copied" : "Copied")}
+						</span>
+					</>
+				)}
 			</PopoverContent>
 		</Popover>
 	);
@@ -376,14 +430,16 @@ function Code({
 function Table({ table }: { table: TableBlock }) {
 	const { align, head, rows, open } = table;
 	const at = (i: number) => ({ textAlign: align[i] ?? "left" }) as const;
+	const looksUp = useContext(LooksUpContext);
+	const said = () => tableSaid(table, (uri) => looksUp?.known(uri));
 	return (
 		<div data-slot="prose-table" className="prose-table">
 			<Bar>
 				{!open && (
 					<CopyButton
 						label="Copy table"
-						text={() => tableAsCells(table)}
-						html={() => tableAsHtml(table)}
+						text={() => tableAsCells(said())}
+						html={() => tableAsHtml(said())}
 					/>
 				)}
 			</Bar>

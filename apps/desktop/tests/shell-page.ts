@@ -78,7 +78,7 @@ export type OpenOptions = {
 		| "unchecked"
 		| "unchecked-maybe-sent";
 	/** At the end it says what it found at length, with every kind of Markdown. While it works it is writing that. */
-	says?: "report" | "links" | "steps";
+	says?: "report" | "links" | "cites" | "steps";
 	/** The service has stopped: the line under the title row says so. */
 	notice?: "service";
 	/**
@@ -96,7 +96,11 @@ export type OpenOptions = {
 		| "slow"
 		| "unreachable";
 	/** What "@" finds comes after a second, or not at all. No option changes what is there before "@". */
+<<<<<<< origin/main
 	refers?: "slow" | "broken";
+=======
+	refers?: "ready" | "slow" | "broken";
+>>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 	/** The window has no buttons over the title row, as on Windows and Linux. */
 	buttons?: "none";
 	/** What the canvas holds: a viewer (the default) or Start, which has no viewer and so no inspector. */

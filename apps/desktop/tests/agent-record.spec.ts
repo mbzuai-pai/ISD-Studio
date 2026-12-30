@@ -683,18 +683,10 @@ test.describe("a chip of a selection", () => {
 		await chip.hover();
 		const peek = page.locator('[data-slot="peek-card"]');
 		await expect(peek).toBeVisible();
-		for (const [name, value] of [
-			["Positions", "38–42 and 58–62"],
-			["Length", "5 pairs, 10 nt"],
-			["Sequence", "GCGAU · AUCGC"],
-		]) {
-			await expect(
-				peek.getByRole("term").filter({ hasText: name }),
-			).toHaveCount(1);
-			await expect(
-				peek.getByRole("definition").filter({ hasText: value }),
-			).toHaveCount(1);
-		}
+		await expect(peek.locator("[data-slot=peek-facts]")).toHaveText(
+			"38–42 and 58–62 · 5 pairs, 10 nt",
+		);
+		await expect(peek).toContainText("GCGAU · AUCGC");
 	});
 
 	test('its pin is "Keep this selection", and pressing it changes no width', async ({

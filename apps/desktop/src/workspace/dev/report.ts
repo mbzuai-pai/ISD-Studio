@@ -1,5 +1,7 @@
 // What a stand-in agent says at length, in the Markdown that agents write: every kind of it once, and a line of code and a table
 // that are wider than the panel.
+import { PROJECT } from "./names";
+
 export const REPORT = `## Stem 3 in the 412 records
 
 **377 of 412 records** have Stem 3. The other 35 lie together at the left of the map, and all but four of them are *preQ1* riboswitches, which end before it.
@@ -53,3 +55,17 @@ export const STEPS = `1. The alignment of the family is in [Rfam](https://rfam.o
 2. The pairs of Stem 3 are read from its consensus, and a record has the stem where two of three pairs can form.
 
 3. The map is drawn again with the 35 others marked. Nothing else of it changes, and the report says which they are.`;
+
+/** Things of the project, named as an agent names them: rightly, in words of its own, wrongly, and such as Studio cannot tell yet. */
+export const CITES = `The stem that [Figure-2](${PROJECT}/artifact/2) marks is at [RNA-012:35-52](${PROJECT}/dataset/1/record/RNA-012/region/35-52), and [the same hairpin](${PROJECT}/dataset/1/record/RNA-014/region/30-37) stands in 47 records of [riboswitch-set](${PROJECT}/dataset/1).
+
+- [Figure 1](${PROJECT}/artifact/1?v=before) was drawn before the two duplicates were taken out.
+- [tRNA-controls/RNA-001](${PROJECT}/dataset/2/record/RNA-001) has no such stem, and neither has [RNA-002](${PROJECT}/dataset/1/record/RNA-003).
+- [Figure-9](${PROJECT}/artifact/9) shows the energies.
+
+| Record | Pairs |
+| --- | ---: |
+| [RNA-012](${PROJECT}/dataset/1/record/RNA-012) | 7 |
+| [NZ_CP009273.1](${PROJECT}/dataset/2/record/NZ_CP009273.1_Escherichia_coli_BW25113_chromosome_complete_genome_4631469-4640942) | 5 |
+
+The table is in [data/stems.csv](${PROJECT}/file/data/stems.csv), and the family is in [Rfam](https://rfam.org/family/RF00167).`;

@@ -276,9 +276,17 @@ export function useReferring(
 	};
 	/** The "@" that "Attach" wrote, with the space before it: it goes again where nothing is picked. */
 	const offered = useRef<{ from: number; text: string }>(undefined);
+<<<<<<< origin/main
 	const offer = () => {
 		const el = field.current;
 		if (!el || !refers) return;
+=======
+	const offer = (typed = "") => {
+		const el = field.current;
+		if (!el || !refers) return;
+		// The button that opened the list closes it.
+		if (isOpen || waits) return close();
+>>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 		el.focus();
 		// What is selected stays: it was not to be replaced.
 		const from = el.selectionEnd;
@@ -286,6 +294,10 @@ export function useReferring(
 		const text = /(^|\s)$/.test(el.value.slice(0, from)) ? "@" : " @";
 		offered.current = { from, text };
 		document.execCommand("insertText", false, text);
+<<<<<<< origin/main
+=======
+		if (typed) document.execCommand("insertText", false, typed);
+>>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 	};
 	const takeBack = () => {
 		const el = field.current;
@@ -331,7 +343,12 @@ export function useReferring(
 	useEffect(() => {
 		const el = field.current;
 		const before = (event: InputEvent) => heard.current.closesUp(event);
+<<<<<<< origin/main
 		const refer = () => heard.current.offer();
+=======
+		const refer = (event: Event) =>
+			heard.current.offer((event as CustomEvent<string>).detail ?? "");
+>>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 		el?.addEventListener("beforeinput", before);
 		el?.addEventListener(REFER, refer);
 		return () => {
@@ -381,6 +398,10 @@ export function useReferring(
 	return {
 		field: refers && {
 			"aria-autocomplete": "list" as const,
+<<<<<<< origin/main
+=======
+			"data-lists": isOpen ? "" : undefined,
+>>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 			"aria-controls": isOpen ? listId : undefined,
 			"aria-activedescendant":
 				isOpen && found.length > 0 ? optionId(active) : undefined,

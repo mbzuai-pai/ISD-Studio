@@ -81,7 +81,9 @@ const pageMenu = async (
 async function holdOne(page: Page, text = "Then label the families") {
 	await messageField(page).fill(text);
 	await messageField(page).press("Enter");
-	await expect(slot(page, "person-message").last()).toContainText("Held");
+	await expect(slot(page, "person-message").last()).toContainText(
+		"Sent when the agent is done",
+	);
 }
 
 test.describe("the limits and the model", () => {
@@ -874,7 +876,7 @@ test.describe("a message that was held", () => {
 			await expect(chips(page)).toHaveText(["RNA-001 Stem 3"]);
 			await expect(lines(page)).toHaveText(why);
 			await expect(slot(page, "person-message").last()).not.toContainText(
-				"Held",
+				"Sent when the agent is done",
 			);
 			// It goes when the draft goes.
 			await messageField(page).fill("");
@@ -914,7 +916,7 @@ test.describe("a message that was held", () => {
 		await openShell(page, WIDE);
 		await holdOne(page);
 		const held = slot(page, "person-message").last();
-		await expect(held).toContainText("Held · sent when the agent is done");
+		await expect(held).toContainText("Sent when the agent is done");
 		await button(page, "Withdraw").click();
 		await expect(messageField(page)).toBeFocused();
 		await expect(slot(page, "withdrawn-message")).toContainText(
@@ -1758,7 +1760,9 @@ test.describe("a Stop that takes long", () => {
 		await expect(live(page)).toContainText("Stopping…");
 		await button(page, "Put back").click();
 		await expect(messageField(page)).toHaveValue("Then label the families");
-		await expect(slot(page, "composer")).not.toContainText("Held");
+		await expect(slot(page, "composer")).not.toContainText(
+			"Sent when the agent is done",
+		);
 	});
 
 	test("it offers no second way to stop the turn", async ({ page }) => {
@@ -2309,7 +2313,9 @@ test.describe("what Studio does not know, it says", () => {
 		await putBack(page).click();
 		await expect(lines(page)).toHaveCount(1);
 		await messageField(page).press("Enter");
-		await expect(slot(page, "person-message").last()).toContainText("Held");
+		await expect(slot(page, "person-message").last()).toContainText(
+			"Sent when the agent is done",
+		);
 		await expect(back(page)).not.toContainText("since");
 		// While they wait to be sent there is nothing to put anywhere; taken back, there is.
 		await expect(putBack(page)).toHaveCount(0);

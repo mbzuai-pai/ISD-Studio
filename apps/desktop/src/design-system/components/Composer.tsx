@@ -28,6 +28,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { growingButton } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -631,11 +632,39 @@ export function Composer({
 		};
 		return { ...plain, onSelect };
 	}) as MenuEntry[];
+<<<<<<< origin/main
 	const onCloseAutoFocus = (event: Event) => {
 		if (toRefer.current) {
 			toRefer.current = false;
 			event.preventDefault();
 			field()?.dispatchEvent(new CustomEvent(REFER));
+=======
+	const refer = (typed?: string) =>
+		field()?.dispatchEvent(new CustomEvent(REFER, { detail: typed }));
+	/**
+	 * Where "+" opens the list itself, whoever presses it writes a name. In the menu that it opens in a small window those letters
+	 * would choose a model, or limits that let the agent do more: there they are a name too.
+	 */
+	const referTo = (typed: string) => {
+		wroteOn.current = true;
+		flushSync(() => setMenuOfPlus(undefined));
+		refer(typed === "@" ? "" : typed);
+	};
+	const wroteOn = useRef(false);
+	const canRefer = !attachOff && attach.some(({ refers }) => refers);
+	/** That is all there is to attach: a menu would only be one more press. */
+	const refersOnly =
+		plusHolds === "attach" && attach.length === 1 && attach[0].refers;
+	const onCloseAutoFocus = (event: Event) => {
+		if (wroteOn.current) {
+			wroteOn.current = false;
+			return event.preventDefault();
+		}
+		if (toRefer.current) {
+			toRefer.current = false;
+			event.preventDefault();
+			refer();
+>>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 			return;
 		}
 		if (!goingOn.current) return;
@@ -671,7 +700,14 @@ export function Composer({
 	const all: MenuEntry[] = [
 		...(attach.length > 0 && plusHolds === "all"
 			? ([
+<<<<<<< origin/main
 					{ type: "heading", id: "h-attach", label: "Attach" },
+=======
+					// One entry says by itself what it is.
+					...(attaches.length > 1
+						? [{ type: "heading" as const, id: "h-attach", label: "Attach" }]
+						: []),
+>>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 					...attaches,
 					{ type: "separator", id: "s-model" },
 				] satisfies MenuEntry[])
@@ -770,15 +806,30 @@ export function Composer({
 						entries={plusHolds === "attach" ? attaches : all}
 						open={menuOfPlus !== undefined}
 						// One that stands open already goes on: closed under the pointer, the press on it would be one on what lies below.
-						onOpenChange={(to) =>
-							setMenuOfPlus(to && !plusOff ? plusHolds : undefined)
-						}
+						onOpenChange={(to) => {
+							const opens = to && !plusOff;
+							if (opens && refersOnly) refer();
+							else setMenuOfPlus(opens ? plusHolds : undefined);
+						}}
 						label={plusHolds === "attach" ? "Attach" : ALL}
+						onType={canRefer ? referTo : undefined}
 						side="top"
 						onCloseAutoFocus={onCloseAutoFocus}
 						goesOnTo={field}
 					>
-						<Tooltip content={holdsAll ? ALL : "Attach"} side="top">
+						<Tooltip
+							content={
+								holdsAll
+									? ALL
+									: plusOff
+										? "An answer is words alone"
+										: refersOnly
+											? "From the project…"
+											: "Attach"
+							}
+							shortcut={refersOnly && !plusOff && <Kbd>@</Kbd>}
+							side="top"
+						>
 							<button
 								ref={plus}
 								type="button"
@@ -786,9 +837,13 @@ export function Composer({
 								// It keeps the focus that it has.
 								aria-disabled={plusOff || undefined}
 								aria-label={holdsAll ? ALL : "Attach"}
+								{...(refersOnly && { "aria-haspopup": "listbox" as const })}
 								className={cn(
 									round,
 									"text-quiet aria-expanded:bg-fill",
+									// It is what opened it, and closes it.
+									refersOnly &&
+										"group-has-[[data-lists]]/composer:bg-fill group-has-[[data-lists]]/composer:text-chalk",
 									plusOff
 										? "cursor-default opacity-40"
 										: "hover:bg-fill hover:text-chalk",

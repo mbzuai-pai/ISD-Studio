@@ -16,8 +16,9 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { focusAfterRemoval } from "../focus";
 import { ActorGlyph, actorLabel, type ShownActor } from "./actors";
-import { KindIcon, type ShownKind } from "./kinds";
+import { KindIcon, kindWord, type ShownKind } from "./kinds";
 import { LoadingWord } from "./marks";
+import type { Referable } from "./mentions";
 import { PeekCard, type PeekContent, versionWord } from "./PeekCard";
 import { useDelayedFlag } from "./useDelayedFlag";
 
@@ -34,6 +35,7 @@ export function refStateText(
 			return null;
 		case "stale":
 			// "Removed": the resource is gone from the project and the pinned version is still in History, so the agent can read it.
+			if (!version && !latest) return "older version";
 			return latest === "deleted"
 				? `removed · ${version ?? "that version"} kept`
 				: `older · ${version ?? "an earlier version"}, now ${latest ?? "newer"}`;
@@ -90,9 +92,11 @@ export function refName({
 			break;
 		case "stale":
 			parts.push(
-				latest === "deleted"
-					? `removed, ${versionWord(version)} kept`
-					: `older, ${version ? versionWord(version) : "an earlier version"}, now ${latest ? versionWord(latest) : "newer"}`,
+				!version && !latest
+					? "older version"
+					: latest === "deleted"
+						? `removed, ${versionWord(version)} kept`
+						: `older, ${version ? versionWord(version) : "an earlier version"}, now ${latest ? versionWord(latest) : "newer"}`,
 			);
 			break;
 		case "gone":
@@ -234,6 +238,28 @@ export function refLabel(
 		? `${label} ${pairText(range, bases)}`
 		: `${label}:${rangeText(range)}`;
 }
+
+/** What a small card shows of a thing: what it is in, and what else is known of it. */
+export const peekAt = ({
+	kind,
+	name,
+	range,
+	bases,
+	within,
+	facts = [],
+	path,
+}: Pick<Referable, "kind" | "name" | "range" | "within"> &
+	Pick<RefChipProps, "bases"> &
+	Pick<PeekContent, "facts" | "path">): PeekContent => ({
+	kind,
+	name: refLabel(name, range, kind, bases),
+	facts: [
+		...(within ? [{ name: kindWord("dataset"), value: within }] : []),
+		...facts,
+	],
+	path,
+	note: "",
+});
 
 const small =
 	"inline-flex size-(--target-min) shrink-0 items-center justify-center rounded-sm text-quiet hover:bg-fill-hover hover:text-chalk";

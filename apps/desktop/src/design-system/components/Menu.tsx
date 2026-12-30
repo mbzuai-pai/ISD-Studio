@@ -448,6 +448,8 @@ export type DropdownMenuProps = MenuStateProps & {
 	 * Where the person goes on after a choice, in the place of the button. Whoever closes the menu without one is on the button again.
 	 */
 	goesOnTo?: () => HTMLElement | null | undefined;
+	/** What is typed in the menu goes there, and leads to no entry that begins with it. */
+	onType?: (letter: string) => void;
 };
 
 /** A menu that opens from a button, with Enter, Space or the arrow keys, or a click. */
@@ -461,6 +463,7 @@ export function DropdownMenu({
 	align = "start",
 	onCloseAutoFocus,
 	goesOnTo,
+	onType,
 	...state
 }: DropdownMenuProps) {
 	const container = usePortalContainer();
@@ -488,6 +491,15 @@ export function DropdownMenu({
 					}}
 					onKeyDownCapture={(event) => {
 						const { key, target } = event;
+						const isLetter =
+							[...key].length === 1 &&
+							key !== " " &&
+							!(event.ctrlKey || event.metaKey || event.altKey);
+						if (onType && isLetter) {
+							event.preventDefault();
+							event.stopPropagation();
+							return onType(key);
+						}
 						isChoice.current =
 							chooseByKey(event) ||
 							(["Enter", " "].includes(key) && isItem(target));

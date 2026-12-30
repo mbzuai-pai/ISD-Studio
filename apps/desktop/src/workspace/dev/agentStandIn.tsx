@@ -88,7 +88,11 @@ import {
 } from "../returnedWords";
 import type { AgentStatus } from "../TitleRow";
 import { lookFor } from "./names";
+<<<<<<< origin/main
 import { LINKS, REPORT, STEPS } from "./report";
+=======
+import { CITES, LINKS, REPORT, STEPS } from "./report";
+>>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 
 export type AgentState = AgentStatus | "idle";
 
@@ -754,11 +758,12 @@ const fromRecord = (became?: Became): FromRecord | null => {
 		: null;
 };
 
-/** What it says at the end: a line, a report with every kind of Markdown, links of every kind, or steps with empty lines between. */
-export type Says = "report" | "links" | "steps";
+/** What it says at the end: a line, a report with every kind of Markdown, links of every kind, things of the project, or steps with empty lines between. */
+export type Says = "report" | "links" | "cites" | "steps";
 const SAID: Record<Says, string> = {
 	report: REPORT,
 	links: LINKS,
+	cites: CITES,
 	steps: STEPS,
 };
 const answeredWith = (says?: Says) =>
