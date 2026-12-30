@@ -105,7 +105,7 @@ def open_projects(port: int | None) -> Projects:
         data,
         projects,
     )
-    return Projects(data, port=port, own_run=RUN, vet=_vet)
+    return Projects(data, port=port, own_run=RUN, vet=_vet, watch=True)
 
 
 def _vet(folder: Path) -> None:
