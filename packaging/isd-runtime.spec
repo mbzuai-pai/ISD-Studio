@@ -47,6 +47,7 @@ BUILD_ONLY = [
 # server. It reaches them dynamically, so they are named here. The MCP server is
 # included once the build environment has it (the ``mcp`` extra).
 interfaces = ["isd_studio.runtime", "isd_studio.cli", "isd_studio.cli.app"]
+interfaces.append("isd_studio.workspace.reading")
 if find_spec("isd_studio.mcp") is not None and find_spec("mcp") is not None:
     interfaces += collect_submodules("isd_studio.mcp")
 

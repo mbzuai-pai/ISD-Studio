@@ -5,9 +5,11 @@ import type {
 	ActivityRowProps,
 	ComposerLine,
 	LimitsId,
+	Mention,
 	MessageEdit,
 	Offered,
 	RefChipProps,
+	Refers,
 	RequestAnswer,
 } from "@/design-system/components";
 import type { Part as KnownPart } from "../returnedWords";
@@ -19,6 +21,8 @@ export type Words = {
 	chips: Chip[];
 	/** What is known of them where they came back once already: it goes with them. */
 	parts?: readonly KnownPart[];
+	/** What "@" names in them. */
+	mentions?: readonly Mention[];
 };
 /** What a request is about: a command that the runtime asks for, or a change that Studio asks about before its own tool makes it. */
 export type Ask = {
@@ -321,6 +325,8 @@ export interface AgentSession {
 	/** A selection went into the message by itself, a moment ago. */
 	added: boolean;
 	peekOf: (chip: Chip) => RefChipProps["peek"];
+	/** What "@" finds in the message field. Left out, nothing is behind it and nothing speaks of it. */
+	refers?: Refers;
 
 	/** The answer to a question, while the turn that asked ends: it goes out by itself. */
 	onItsWay: Words | null;

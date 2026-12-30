@@ -75,6 +75,10 @@ class Resolved(ProtocolModel):
     within: ResourceRef | None = None
     """For a record or a part of it, its dataset, with the name to show for it: the
     datasets that hold one record ID tell them apart."""
+    shared: bool = False
+    """With ``complete``: the name it is shown by does not say which is meant, since
+    something else that the reader sees has it too, so more has to be said, such as a
+    record's dataset. False where it is left out."""
 
 
 class Resolution(ProtocolModel):
@@ -84,7 +88,10 @@ class Resolution(ProtocolModel):
     rev: int
     matches: list[Resolved]
     """For a reference, one. For a mention, everything it names, which may be nothing: the
-    person picks among several."""
+    person picks among several. For a mention that is being typed (``complete``), what it
+    may become, best first, up to as many as were asked."""
+    more: bool = False
+    """With ``complete``: there is more than what is listed, or there may be."""
 
 
 class DatasetInfo(ProtocolModel):

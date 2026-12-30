@@ -1,13 +1,18 @@
-"""``workspace.resolve``, ``.get`` and ``.list`` over HTTP (ADR 0003, sections 1 and 3)."""
+"""``workspace.resolve``, ``.get`` and ``.list`` over HTTP (ADR 0003, sections 1 and 3),
+and the completing of a mention."""
 
+import csv
 import hashlib
+import io
+import json
 import os
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import pytest
 from fastapi import FastAPI
@@ -999,3 +1004,1117 @@ def test_a_record_whose_id_no_reference_can_hold_does_not_stop_the_list(
     assert (page.total, page.next) == (3, None)
     alone = listed_page(lab, "kind=record&dataset=3&after=1&limit=1")
     assert (alone.items, alone.next) == ([], 2)
+
+
+# Completing a mention --------------------------------------------------------------
+
+
+def asked_to_complete(lab: Lab, q: str, complete: object, actor: Actor = PERSON) -> Any:
+    query = f"q={quote(q, safe='')}&complete={complete}"
+    with TestClient(application(lab.projects, actor)) as asked:
+        return asked.get(f"/workspace/projects/{lab.number}/resolve?{query}")
+
+
+def completion(
+    lab: Lab, typed: str, limit: int = 50, actor: Actor = PERSON
+) -> tuple[list[str], bool]:
+    """What ``@typed`` is completed to, each match by its path in the project, and whether
+    there is more."""
+    reply = asked_to_complete(lab, f"@{typed}", limit, actor)
+    assert reply.status_code == 200, reply.text
+    body = Resolution.model_validate(reply.json())
+    assert (body.lineage, body.rev) == (
+        lab.project.store.lineage,
+        lab.project.store.rev,
+    )
+    project = f"isd://{lab.uuid}/"
+    paths = [
+        unquote(match.ref.uri.removeprefix(project).split("?v=")[0])
+        for match in body.matches
+    ]
+    return paths, body.more
+
+
+def completed_to(lab: Lab, typed: str) -> list[str]:
+    paths, more = completion(lab, typed)
+    assert not more, typed
+    return paths
+
+
+def add_records(lab: Lab, *ids: str) -> int:
+    """A further dataset with these records, in this order."""
+    text = io.StringIO()
+    rows = csv.writer(text, lineterminator="\n")
+    rows.writerow(["id", "sequence"])
+    rows.writerows([each, "ACGU"] for each in ids)
+    made = lab.content.import_dataset(
+        lab.number, filename="+added.csv", text=text.getvalue(), actor=LOCAL
+    )
+    number = made["id"]
+    assert isinstance(number, int)
+    return number
+
+
+def add_experiment(lab: Lab, name: str, *artifacts: str) -> None:
+    lab.content.save_experiment(
+        lab.number,
+        1,
+        name,
+        [(each, "report", lab.scores) for each in artifacts],
+        actor=LOCAL,
+    )
+
+
+def made_on(lab: Lab, table: str, number: int, day: int | None) -> None:
+    created = None if day is None else f"2026-01-{day:02}T00:00:00.000+00:00"
+    lab.change(f"UPDATE {table} SET created = ? WHERE id = ?", created, number)
+
+
+def name_it(lab: Lab, path: str, label: str) -> None:
+    pin = lab.dataset(int(path[-1])) if path.startswith("dataset") else lab.after()
+    lab.label(lab.ref(path, pin), label)
+
+
+def records_of(paths: list[str]) -> list[str]:
+    return [path.split("/record/")[1] for path in paths if "/record/" in path]
+
+
+def test_nothing_typed_lists_labelled_things_and_then_things_newest_first(
+    lab: Lab,
+) -> None:
+    name_it(lab, "dataset/1", "Zeta")
+    lab.label(lab.ref("artifact/2", lab.after()), "Alpha")
+    for table, number, day in (
+        ("datasets", 1, 1),
+        ("datasets", 2, 3),
+        ("experiments", 1, 2),
+        ("artifacts", 1, 4),
+        ("artifacts", 2, None),  # made by version 1.0, which kept no time
+        ("artifacts", 3, 2),
+    ):
+        made_on(lab, table, number, day)
+    # no record is listed, and every ID begins with nothing
+    assert completion(lab, "")[0] == [
+        "dataset/1",
+        "artifact/2",
+        "artifact/1",
+        "dataset/2",
+        "experiment/1",
+        "artifact/3",
+    ]
+
+
+def test_a_bare_at_says_more_where_there_is_a_record_to_type(lab: Lab) -> None:
+    # no record is listed with nothing typed, which must not read as there being none
+    for actor in (PERSON, AGENT):
+        assert completion(lab, "", actor=actor)[1] is True
+    assert completion(lab, " ")[1] is True
+    lab.change("DELETE FROM records")
+    assert completion(lab, "")[0] and completion(lab, "")[1] is False
+    # one that no reference holds is none, as something else than Studio may write it
+    insert = (
+        "INSERT INTO records(dataset_id, position, id, sequence) VALUES (1, ?, ?, 'A')"
+    )
+    lab.change(insert, 1, "")
+    lab.change(insert, 2, "a\0b")
+    assert completion(lab, "")[1] is False
+    lab.change(insert, 3, "r")
+    assert completion(lab, "")[1] is True
+
+
+def test_things_made_at_one_time_come_in_one_order(lab: Lab) -> None:
+    for table, number in (
+        ("datasets", 1),
+        ("datasets", 2),
+        ("experiments", 1),
+        ("artifacts", 1),
+        ("artifacts", 2),
+        ("artifacts", 3),
+    ):
+        made_on(lab, table, number, 1)
+    assert completion(lab, "")[0] == [
+        "dataset/2",
+        "dataset/1",
+        "experiment/1",
+        "artifact/3",
+        "artifact/2",
+        "artifact/1",
+    ]
+
+
+def test_the_best_match_comes_first(lab: Lab) -> None:
+    add_experiment(lab, "raw.sc run", "Sc-label and name", "a sc")
+    add_records(lab, "x_sc", "scan", "sc")
+    lab.label(lab.ref("artifact/2", lab.after()), "my sc")
+    name_it(lab, "dataset/2", "Scatter")
+    for number, day in ((1, 1), (2, 1), (3, 1), (4, 2), (5, 2)):
+        made_on(lab, "artifacts", number, day)
+    made_on(lab, "experiments", 1, 1)
+    made_on(lab, "experiments", 2, 2)
+    made_on(lab, "datasets", 2, 1)
+    assert completed_to(lab, "sc") == [
+        "dataset/3/record/sc",  # named, so first
+        "dataset/2",  # its label begins with it
+        "artifact/4",  # names that begin with it, newest first
+        "experiment/1",
+        "artifact/3",
+        "artifact/1",
+        "dataset/3/record/scan",  # a record ID that begins with it
+        "artifact/2",  # a word of its label does
+        "experiment/2",  # a word of its name does
+        "artifact/5",
+        "dataset/3/record/x_sc",  # a word of a record ID does
+    ]
+
+
+def test_a_thing_comes_once_at_its_best_place(lab: Lab) -> None:
+    # the label and the name of one artifact both begin with it, and it is named exactly
+    lab.label(lab.ref("artifact/1", lab.after()), "scores")
+    assert completed_to(lab, "scores") == ["artifact/1", "artifact/3"]
+    assert completion(lab, "scores", 2) == (["artifact/1", "artifact/3"], False)
+
+
+def test_the_numbered_names(lab: Lab) -> None:
+    add_experiment(lab, "other", "dataset notes")
+    made_on(lab, "datasets", 1, 1)
+    made_on(lab, "datasets", 2, 2)
+    both = ["dataset/2", "dataset/1"]
+    # a name comes before a numbered name
+    for typed in ("data", "DATASET"):
+        assert completed_to(lab, typed)[:3] == ["artifact/4", *both], typed
+    assert completed_to(lab, "dataset-") == [
+        *both,
+        "dataset/1/record/Dataset-9",  # and a numbered name before a record ID
+    ]
+    assert completed_to(lab, "Dataset-2") == ["dataset/2"]
+    assert completed_to(lab, "dataset-1") == ["dataset/1"]
+    for typed in ("experiment-0", "experiment-00", "Experiment-002"):
+        assert completed_to(lab, typed)[0].startswith("experiment/"), typed
+    assert completed_to(lab, "experiment-002") == ["experiment/2"]
+    assert completed_to(lab, "artifact-3") == ["artifact/3"]
+    # there is no kind spelled so, though the letter folds to an s in a record ID
+    assert completed_to(lab, "data\u017fet-") == ["dataset/1/record/Dataset-9"]
+
+
+@pytest.mark.parametrize("separator", ["-", "_", ".", "/", ":", " "])
+def test_a_word_begins_after_a_separator(lab: Lab, separator: str) -> None:
+    add_records(lab, f"a{separator}kw1", f"é{separator}kw2", "bkw3", "ékw4")
+    add_experiment(lab, "none", f"c{separator}kw5", "dkw6")
+    assert completed_to(lab, "KW") == [
+        "artifact/4",
+        f"dataset/3/record/a{separator}kw1",
+        f"dataset/3/record/é{separator}kw2",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("written", "typed"),
+    [
+        ("RNA-7", "rna"),
+        ("rna-7", "RNA"),
+        ("Éclair-7", "éCL"),
+        ("éclair-7", "ÉCL"),
+        ("e\u0301clair-7", "Écl"),  # however the characters are composed
+        ("éclair-7", "E\u0301cl"),
+        ("Straße-7", "strass"),
+        ("Σ-ΔΕΙΓΜΑ", "σ-δ"),
+        ("x Σ-7", "σ"),
+        ("Σ-RNA", "rna"),
+        ("样本-7", "样本"),
+        ("עברית-7", "עבר"),
+        ("x-سلسلة", "سلس"),
+    ],
+)
+def test_letters_match_in_either_case(lab: Lab, written: str, typed: str) -> None:
+    add_records(lab, written)
+    assert completed_to(lab, typed) == [f"dataset/3/record/{written}"]
+
+
+@pytest.mark.parametrize(
+    ("written", "typed"), [("éclair", "ec"), ("eclair", "éc"), ("Éclair", "clair")]
+)
+def test_an_accent_and_the_middle_of_a_word_are_not_passed_over(
+    lab: Lab, written: str, typed: str
+) -> None:
+    add_records(lab, written)
+    assert completed_to(lab, typed) == []
+
+
+def test_names_and_labels_match_in_either_case(lab: Lab) -> None:
+    add_experiment(lab, "Étude", "x-Ωmega")
+    lab.label(lab.ref("artifact/1", lab.after()), "Figure-É")
+    assert completed_to(lab, "étu") == ["experiment/2"]
+    assert completed_to(lab, "ωM") == ["artifact/4"]
+    assert completed_to(lab, "fIGURE-é") == ["artifact/1"]
+
+
+def test_a_label_that_was_removed_completes_nothing(lab: Lab) -> None:
+    lab.label(lab.ref("artifact/1", lab.after()), "Gone")
+    lab.label(lab.ref("artifact/1", lab.after(1)), None)
+    assert completed_to(lab, "gon") == []
+    assert completion(lab, "")[0][0] != "artifact/1"
+
+
+@pytest.mark.parametrize("wildcard", ["%", "_", "\\", "*", "?", "[", "]"])
+def test_a_wildcard_is_a_plain_character(lab: Lab, wildcard: str) -> None:
+    # the last needs folding, which Python does
+    add_records(lab, f"a{wildcard}b", "axb", f"c-{wildcard}d", f"é{wildcard}b")
+    assert completed_to(lab, f"a{wildcard}") == [f"dataset/3/record/a{wildcard}b"]
+    assert completed_to(lab, f"É{wildcard}") == [f"dataset/3/record/é{wildcard}b"]
+    assert f"dataset/3/record/c-{wildcard}d" in completed_to(lab, f"{wildcard}d")
+    assert completed_to(lab, f"{wildcard}{wildcard}") == []
+
+
+def test_an_id_with_a_space_is_found(lab: Lab) -> None:
+    for typed in ("seq ", "seq with space", "with sp", "SPACE"):
+        assert completed_to(lab, typed) == ["dataset/2/record/seq with space"], typed
+
+
+@pytest.mark.parametrize("typed", ["r1:", "r1:3-", "r1:35-5", "r1:99-"])
+def test_a_region_half_typed_is_its_record(lab: Lab, typed: str) -> None:
+    assert completed_to(lab, typed) == ["dataset/1/record/r1"]
+
+
+def test_a_region_typed_in_full_is_the_region(lab: Lab) -> None:
+    assert completed_to(lab, "r1:3-6") == ["dataset/1/record/r1/region/3-6"]
+    assert completed_to(lab, "r1:3-3") == ["dataset/1/record/r1/region/3-3"]
+    for typed in ("r1:3-99", "r1:99", "r1:0", "r1:x", "r1:3-6-", "r1::"):
+        assert completed_to(lab, typed) == [], typed
+
+
+def test_a_half_typed_region_and_an_id_with_a_colon(lab: Lab) -> None:
+    # what is named comes before those whose IDs go on so
+    assert completed_to(lab, "chr1:") == [
+        "dataset/1/record/chr1",
+        "dataset/1/record/chr1:2-3",
+    ]
+    assert completed_to(lab, "chr1:2") == [
+        "dataset/1/record/chr1/region/2-2",
+        "dataset/1/record/chr1:2-3",
+    ]
+    assert completed_to(lab, "chr1:2-3:") == ["dataset/1/record/chr1:2-3"]
+    assert completed_to(lab, "shared:") == [
+        "dataset/2/record/shared",
+        "dataset/1/record/shared",
+    ]
+
+
+@pytest.mark.parametrize("many", [1, 3, 500])
+def test_records_come_newest_dataset_first_and_in_its_order(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, many: int
+) -> None:
+    # IDs in the reverse of the records' order, fetched or walked to: whatever is cut off
+    # in the wrong order shows
+    monkeypatch.setattr(reads, "_MANY", many)
+    add_records(lab, "q9", "q5", "zz", "q2")
+    add_records(lab, "q7", "q1")
+    assert records_of(completed_to(lab, "q")) == ["q7", "q1", "q9", "q5", "q2"]
+    # few enough that the newest dataset, or only the older one, is walked
+    for limit in (1, 2, 3, 4):
+        paths, more = completion(lab, "q", limit)
+        wanted = ["q7", "q1", "q9", "q5"][:limit]
+        assert (records_of(paths), more) == (wanted, True), limit
+    assert completion(lab, "q", 5)[1] is False
+
+
+@pytest.mark.parametrize("many", [1, 500])
+def test_each_older_dataset_is_looked_in_until_there_is_enough(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, many: int
+) -> None:
+    # fetched or walked to; the newest dataset, which is looked at by itself, has none
+    monkeypatch.setattr(reads, "_MANY", many)
+    add_records(lab, "q1")
+    add_records(lab, "q2", "q3")
+    add_records(lab, "zz")
+    assert records_of(completed_to(lab, "q")) == ["q2", "q3", "q1"]
+    paths, more = completion(lab, "q", 2)
+    assert (records_of(paths), more) == (["q2", "q3"], True)
+
+
+@pytest.mark.parametrize("many", [1, 500])
+def test_a_datasets_order_is_its_positions(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, many: int
+) -> None:
+    monkeypatch.setattr(reads, "_MANY", many)
+    add_records(lab, "q1", "q2", "q3")
+    # not the order in which the rows were written
+    lab.change("UPDATE records SET position = -position WHERE dataset_id = 3")
+    assert records_of(completed_to(lab, "q")) == ["q3", "q2", "q1"]
+
+
+def test_the_limit_and_whether_there_is_more(lab: Lab) -> None:
+    ids = [f"p{n:02}" for n in range(60)]
+    add_records(lab, *ids)
+    for limit in (1, 3, 50):
+        paths, more = completion(lab, "p", limit)
+        assert (records_of(paths), more) == (ids[:limit], True), limit
+    assert completion(lab, "p5", 10)[1] is False  # ten fit
+    assert completion(lab, "p5", 9)[1] is True
+    # what is named exactly is cut off like anything else
+    assert completion(lab, "shared", 1) == (["dataset/1/record/shared"], True)
+    assert completion(lab, "shared", 2)[1] is False
+
+
+def test_a_project_with_many_matches_in_each_dataset(lab: Lab) -> None:
+    first = [f"m{n:03}" for n in reversed(range(600))]
+    add_records(lab, *first)
+    add_records(lab, "n", "m1000")
+    paths, more = completion(lab, "m", 4)
+    assert (records_of(paths), more) == (["m1000", *first[:3]], True)
+
+
+def test_an_id_that_no_reference_can_hold_completes_nothing(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_records(lab, "bad\0id", "bad", "é\0bad", "x-bad\0")
+    assert completed_to(lab, "bad") == ["dataset/3/record/bad"]
+    assert completed_to(lab, "é") == []
+    monkeypatch.setattr(reads, "_MANY", 1)
+    assert completed_to(lab, "bad") == ["dataset/3/record/bad"]
+
+
+def test_folding_ids_stops_at_a_bound_and_says_so(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_records(lab, "É1", "É2", "É3", "é4", "é\0y")
+    all_four = [f"dataset/3/record/{each}" for each in ("É1", "É2", "É3", "é4")]
+    monkeypatch.setattr(reads, "_MOST_FOLDED", 4)
+    assert completed_to(lab, "é") == all_four
+    # one fewer than need folding: what is written as typed is still found
+    monkeypatch.setattr(reads, "_MOST_FOLDED", 2)
+    assert completion(lab, "é") == ([all_four[0], all_four[1], all_four[3]], True)
+    # nothing is left for an older dataset, whose IDs count as they are written
+    add_records(lab, "É5", "É6")
+    add_records(lab, "é7", "É8", "é\0x", "a9")
+    monkeypatch.setattr(reads, "_MOST_FOLDED", 1)
+    paths, more = completion(lab, "é")
+    assert (records_of(paths), more) == (["é7", "É8", "é4"], True)
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "r1\0",
+        "\0",
+        "\x01\x1f\x7f",
+        "r1\n",
+        "\u0301" * 1999,
+        "\u0345\u0316\u0301" * 666,
+        "\ufb03" * 1999,  # casefolds to three letters each
+        "a" * 1999,
+        "[" * 1999,
+        "\u202e1r",
+        "\U0001f9ec",
+    ],
+)
+def test_odd_input_is_answered_with_nothing(lab: Lab, typed: str) -> None:
+    assert completed_to(lab, typed) == []
+
+
+def test_a_lone_surrogate_arrives_as_a_replacement_character(lab: Lab) -> None:
+    with TestClient(application(lab.projects)) as asked:
+        reply = asked.get(
+            f"/workspace/projects/{lab.number}/resolve?q=%40%ED%A0%80&complete=9"
+        )
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["matches"] == []
+
+
+def test_a_match_has_what_a_list_shows(lab: Lab) -> None:
+    lab.label(lab.ref("dataset/2", lab.dataset(2)), "Second")
+    lab.label(lab.ref("artifact/1", lab.after()), "Shared figure")
+    reply = asked_to_complete(lab, "@shar", 9)
+    assert reply.json()["matches"] == [
+        {
+            "ref": {
+                "uri": lab.ref("artifact/1", lab.after(2)),
+                "label": "Shared figure",
+            },
+            "state": "current",
+            "within": None,
+            "shared": False,
+        },
+        {
+            "ref": {
+                "uri": lab.ref("dataset/2/record/shared", lab.dataset(2)),
+                "label": "shared",
+            },
+            "state": "current",
+            "within": {
+                "uri": lab.ref("dataset/2", lab.dataset(2)),
+                "label": "Second",
+            },
+            "shared": True,
+        },
+        {
+            "ref": {
+                "uri": lab.ref("dataset/1/record/shared", lab.dataset()),
+                "label": "shared",
+            },
+            "state": "current",
+            "within": {"uri": lab.ref("dataset/1", lab.dataset()), "label": "a.csv"},
+            "shared": True,
+        },
+    ]
+    # each as ``resolve`` answers for it, which does not look for namesakes
+    for match in reply.json()["matches"]:
+        unpinned = match["ref"]["uri"].split("?v=")[0]
+        resolved = ask(lab.projects, lab, "resolve", unpinned).json()["matches"]
+        assert resolved == [{**match, "shared": False}]
+
+
+def test_an_artifact_that_an_agent_cannot_read_is_listed_as_missing(lab: Lab) -> None:
+    reply = asked_to_complete(lab, "@elsew", 9, AGENT).json()
+    assert [match["state"] for match in reply["matches"]] == ["missing"]
+
+
+def test_a_frozen_selection_is_completed_for_the_person_alone(lab: Lab) -> None:
+    name = new_ulid()
+    selection: dict[str, object] = {
+        "id": name,
+        "source": {"uri": lab.ref("artifact/1")},
+        "items": [],
+        "shape": None,
+        "summary": "three points",
+    }
+    lab.change(
+        "INSERT INTO selections(id, selection, time) VALUES (?, ?, 'then')",
+        name,
+        json.dumps(selection),
+    )
+    # no operation labels a selection yet
+    lab.change(
+        "INSERT INTO labels(resource, label, folded, rev) "
+        "VALUES (?, 'scores', 'scores', 1)",
+        f"selection/{name}",
+    )
+    scores = ["artifact/3", "artifact/1"]
+    assert completion(lab, "scores", 3) == ([f"selection/{name}", *scores], False)
+    for actor in (LOCAL, AGENT):
+        # it is neither listed nor counted
+        assert completion(lab, "scores", 2, actor) == (scores, False), actor.kind
+
+
+def test_without_complete_a_mention_is_exact_as_before(lab: Lab) -> None:
+    for typed in ("@r", "@", "@r1:", "@seq with space", "@scor"):
+        body = ask(lab.projects, lab, "resolve", typed).json()
+        assert (body["matches"], body["more"]) == ([], False), typed
+    body = ask(lab.projects, lab, "resolve", "@shared").json()
+    assert (len(body["matches"]), body["more"]) == (2, False)
+    assert (
+        ask(lab.projects, lab, "resolve", lab.ref("dataset/1")).json()["more"] is False
+    )
+
+
+@pytest.mark.parametrize("limit", [0, 51, -1, "x", ""])
+def test_how_many_to_complete_has_limits(lab: Lab, limit: object) -> None:
+    assert asked_to_complete(lab, "@r", limit).status_code == 422
+
+
+def test_only_a_mention_is_completed(lab: Lab) -> None:
+    reply = asked_to_complete(lab, lab.ref("dataset/1"), 5)
+    assert reply.status_code == 422
+    assert reply.json() == {"detail": "Send 'complete' only with a mention."}
+
+
+def test_completing_writes_nothing(lab: Lab) -> None:
+    before = (lab.project.store.rev, lab.project.store.state_rev)
+    completion(lab, "s")
+    assert (lab.project.store.rev, lab.project.store.state_rev) == before
+
+
+# A record with its dataset
+
+
+def test_a_record_is_named_with_its_dataset(lab: Lab) -> None:
+    name_it(lab, "dataset/2", "tRNA-controls")
+    record = lab.ref("dataset/2/record/shared", lab.dataset(2))
+    region = lab.ref("dataset/2/record/shared/region/2-4", lab.dataset(2))
+    # by its name, its label in any case, and the name Studio gave it
+    for dataset in ("b.csv", "B.CSV", "trna-CONTROLS", "Dataset-2", "dataset-002"):
+        for actor in (PERSON, AGENT):
+            assert matches(lab, f"@{dataset}/shared", actor) == [(record, "current")]
+        assert matches(lab, f"@{dataset}/shared:2-4") == [(region, "current")]
+        assert completed_to(lab, f"{dataset}/shared") == ["dataset/2/record/shared"]
+        assert completed_to(lab, f"{dataset}/shared:2-4") == [
+            "dataset/2/record/shared/region/2-4"
+        ]
+    for typed in (
+        "@b.csv/shared:2-40",  # past the sequence's end
+        "@b.csv/shared:4-2",
+        "@b.csv/SHARED",  # an ID is matched as it is written
+        "@b.csv/r1",  # of the other dataset
+        "@b.cs/shared",  # the whole name, not its beginning
+        "@xb.csv/shared",  # and not its end either: it stands first
+        "@sv/shared",
+        "@Dataset-3/shared",
+        "@Experiment-2/shared",
+        "@b.csv/",
+    ):
+        assert matches(lab, typed) == [], typed
+
+
+def test_an_id_with_a_slash_stays_a_match_and_comes_first(lab: Lab) -> None:
+    add_records(lab, "b.csv/shared")
+    whole = "dataset/3/record/b.csv%2Fshared"
+    assert matches(lab, "@b.csv/shared") == [
+        (lab.ref(whole, lab.dataset(3)), "current"),
+        (lab.ref("dataset/2/record/shared", lab.dataset(2)), "current"),
+    ]
+    assert matches(lab, "@b.csv/shared:2-3") == [
+        (lab.ref(f"{whole}/region/2-3", lab.dataset(3)), "current"),
+        (lab.ref("dataset/2/record/shared/region/2-3", lab.dataset(2)), "current"),
+    ]
+    assert completed_to(lab, "b.csv/shared") == [
+        "dataset/3/record/b.csv/shared",
+        "dataset/2/record/shared",
+    ]
+
+
+def test_any_slash_may_end_the_name_of_a_dataset(lab: Lab) -> None:
+    further = add_records(lab, "one/r1", "rest")
+    name_it(lab, f"dataset/{further}", "plates")
+    name_it(lab, "dataset/1", "plates/one")
+    both = ["dataset/1/record/r1", f"dataset/{further}/record/one/r1"]
+    assert records_of(completed_to(lab, "plates/one/r1")) == ["r1", "one/r1"]
+    assert completed_to(lab, "plates/one/r1") == both
+    assert len(matches(lab, "@plates/one/r1")) == 2
+    # a name that holds "/" itself, as something else than Studio may have written it
+    lab.change("UPDATE datasets SET name = 'runs/7/a.csv' WHERE id = 1")
+    assert completed_to(lab, "runs/7/a.csv/r1") == ["dataset/1/record/r1"]
+    assert completed_to(lab, "runs/7/a.csv/chr1:2-3") == [
+        "dataset/1/record/chr1:2-3",
+        "dataset/1/record/chr1/region/2-3",
+    ]
+    assert matches(lab, "@runs/7/a.csv/r2") == [
+        (lab.ref("dataset/1/record/r2", lab.dataset()), "current")
+    ]
+    for typed in ("/" * 1999, "plates/" * 285, "a.csv//r1"):
+        assert matches(lab, f"@{typed}") == [], typed
+        assert completion(lab, typed) == ([], False), typed
+
+
+def test_every_dataset_that_goes_by_a_name_is_answered(lab: Lab) -> None:
+    first, second = add_records(lab, "x1"), add_records(lab, "x1", "x2")
+    oldest_first = [f"dataset/{d}/record/x1" for d in (first, second)]
+    assert [uri for uri, _ in matches(lab, "@+added.csv/x1")] == [
+        lab.ref(path, lab.dataset(int(path.split("/")[1]))) for path in oldest_first
+    ]
+    # in the list the newest dataset's come first
+    assert completed_to(lab, "+added.csv/x") == [
+        f"dataset/{second}/record/x1",
+        f"dataset/{second}/record/x2",
+        f"dataset/{first}/record/x1",
+    ]
+
+
+def test_a_dataset_and_a_slash_are_completed_to_its_records(lab: Lab) -> None:
+    ids = ("RNA-010", "RNA-001", "other-RNA-0", "RNA-002", "rna-03", "probe 1")
+    number = add_records(lab, *ids)
+    name_it(lab, f"dataset/{number}", "tRNA-controls")
+
+    def its(*records: str) -> list[str]:
+        return [f"dataset/{number}/record/{each}" for each in records]
+
+    assert completed_to(lab, "tRNA-controls/") == its(*ids)
+    assert completion(lab, "+added.csv/", 2) == (its("RNA-010", "RNA-001"), True)
+    # beginnings only: not the one in which a later word begins so
+    assert completed_to(lab, "trna-controls/rna-0") == its(
+        "RNA-010", "RNA-001", "RNA-002", "rna-03"
+    )
+    assert completed_to(lab, "tRNA-controls/probe 1") == its("probe 1")
+    assert completed_to(lab, "tRNA-controls/zzz") == []
+    for half in ("RNA-001:", "RNA-001:2-", "RNA-001:3-1", "probe 1:"):
+        assert completed_to(lab, f"tRNA-controls/{half}") == its(half.split(":")[0])
+    assert completed_to(lab, "tRNA-controls/probe 1:2") == its("probe 1/region/2-2")
+    for past in ("RNA-001:2-40", "probe 1:9"):
+        assert completed_to(lab, f"tRNA-controls/{past}") == [], past
+
+
+def test_behind_a_dataset_an_id_that_is_folded_must_begin_so_too(lab: Lab) -> None:
+    number = add_records(lab, "x-\u00c91", "\u00c92", "y \u00e93")
+    name_it(lab, f"dataset/{number}", "named")
+    begun = [f"dataset/{number}/record/\u00c92"]
+    assert completed_to(lab, "named/\u00e9") == begun
+    # without the dataset, a later word counts
+    assert records_of(completed_to(lab, "\u00e9")) == [
+        "\u00c92",
+        "x-\u00c91",
+        "y \u00e93",
+    ]
+
+
+def test_a_later_word_is_looked_for_in_the_first_200_characters(lab: Lab) -> None:
+    # "zed" and "\u00c9d" end at character 200, and begin past it
+    within = ["a" * 196 + "-zed", "b" * 197 + "-\u00c9d"]
+    past = ["c" * 199 + "-zed", "d" * 199 + "-\u00c9d"]
+    add_records(lab, *within, *past)
+    assert records_of(completed_to(lab, "zed")) == within[:1]
+    assert records_of(completed_to(lab, "\u00e9d")) == within[1:]
+    # the whole of a long one is found by how it begins, however long
+    for record in past:
+        assert records_of(completed_to(lab, record.lower())) == [record], record[:1]
+
+
+def test_an_accent_that_an_id_writes_apart_is_found_by_the_composed_letter(
+    lab: Lab,
+) -> None:
+    add_records(lab, "E\u0301on", "x-e\u0301on")
+    assert records_of(completed_to(lab, "\u00e9on")) == ["E\u0301on", "x-e\u0301on"]
+
+
+def test_an_empty_id_is_left_out(lab: Lab) -> None:
+    number = add_records(lab, "zz", "kept")
+    # as something else than Studio may have written it
+    lab.change("UPDATE records SET id = '' WHERE id = 'zz'")
+    assert completed_to(lab, "+added.csv/") == [f"dataset/{number}/record/kept"]
+    assert completion(lab, "")[0] and matches(lab, "@") == []
+    assert matches(lab, "@+added.csv/") == []
+
+
+def test_a_record_is_listed_as_resolve_finds_it(lab: Lab) -> None:
+    # ``resolve`` is asked for one record of a dataset, and the others follow it
+    first, second = add_records(lab, "q1", "q2"), add_records(lab, "q3", "q4")
+    name_it(lab, f"dataset/{second}", "set")
+    listed = asked_to_complete(lab, "@q", 50, PERSON).json()["matches"]
+    assert len(listed) == 4
+    assert {match["within"]["uri"].split("?")[0][-1] for match in listed} == {
+        str(first),
+        str(second),
+    }
+    for match in listed:
+        found = ask(lab.projects, lab, "resolve", match["ref"]["uri"]).json()
+        assert found["matches"] == [match | {"shared": False}]
+
+
+def test_a_key_asks_sqlite_no_more_where_there_is_more(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # beside a busy thread each statement and each row waits for Python's lock
+    seen: list[str] = []
+    read = ProjectStore.read
+
+    @contextmanager
+    def watched(store: ProjectStore) -> Iterator[sqlite3.Connection]:
+        with read(store) as db:
+
+            def row(cursor: sqlite3.Cursor, values: tuple[object, ...]) -> sqlite3.Row:
+                seen.append("row")
+                return sqlite3.Row(cursor, values)
+
+            db.row_factory = row
+            db.set_trace_callback(seen.append)
+            yield db
+
+    monkeypatch.setattr(ProjectStore, "read", watched)
+
+    def asked(typed: str) -> int:
+        seen.clear()
+        completed_to(lab, typed)
+        return len(seen)
+
+    before = [asked(typed) for typed in ("zq", "\u00e9q", "a.csv/zq")]
+    for n in range(6):
+        add_records(lab, f"\u00e9{n}", f"x{n}", f"y-{n}")
+    add_experiment(lab, "Fold", "one", "two", "three")
+    assert [asked(typed) for typed in ("zq", "\u00e9q", "a.csv/zq")] == before
+
+
+def test_a_datasets_records_come_before_ids_that_merely_begin_so(lab: Lab) -> None:
+    number = add_records(lab, "RNA-001", "RNA-002")
+    name_it(lab, f"dataset/{number}", "set")
+    other = add_records(lab, "set/RNA-001x", "set/RNA-001")
+    exact = f"dataset/{other}/record/set/RNA-001"
+    longer = f"dataset/{other}/record/set/RNA-001x"
+    first, second = (f"dataset/{number}/record/RNA-00{n}" for n in (1, 2))
+    assert completed_to(lab, "set/RNA-001") == [exact, first, longer]
+    assert completed_to(lab, "set/RNA-00") == [first, second, longer, exact]
+
+
+@pytest.mark.parametrize("many", [1, 500])
+def test_an_id_that_needs_folding_takes_its_place_among_those_written(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, many: int
+) -> None:
+    # "\u00c9" is found by folding, "\u00e9" as written; where the written ones are enough,
+    # the others are looked for no further than the last of them
+    monkeypatch.setattr(reads, "_MANY", many)
+    ids = ["\u00c91", "\u00e92", "\u00e93", "\u00e94", "\u00c95"]
+    older, newer = add_records(lab, *ids), add_records(lab, "\u00c96")
+    listed = [(newer, "\u00c96"), *((older, each) for each in ids)]
+    paths = [f"dataset/{d}/record/{each}" for d, each in listed]
+    assert completed_to(lab, "\u00e9") == paths
+    for limit in (1, 2, 3, 4, 5):
+        assert completion(lab, "\u00e9", limit) == (paths[:limit], True), limit
+
+
+def test_a_named_datasets_ids_are_folded_before_all_the_others(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    named = add_records(lab, "\u00c91")
+    name_it(lab, f"dataset/{named}", "named")
+    add_records(lab, "\u00e92", "\u00e93", "\u00e94")
+    monkeypatch.setattr(reads, "_MOST_FOLDED", 1)
+    paths, more = completion(lab, "named/\u00e9")
+    assert (records_of(paths), more) == (["\u00c91"], True)
+
+
+# Whether a record ID is shared
+
+
+def shared_in(
+    lab: Lab, typed: str, limit: int = 50, actor: Actor = PERSON
+) -> dict[str, bool]:
+    body = asked_to_complete(lab, f"@{typed}", limit, actor).json()
+    project = f"isd://{lab.uuid}/"
+    return {
+        unquote(m["ref"]["uri"].removeprefix(project).split("?v=")[0]): m["shared"]
+        for m in body["matches"]
+    }
+
+
+def test_an_id_that_another_dataset_has_is_said_to_be_shared(lab: Lab) -> None:
+    further = add_records(lab, "r2", "R1", "chr1x")
+    # the namesake is said also where it is not among the matches
+    assert shared_in(lab, "r", 1) == {f"dataset/{further}/record/r2": True}
+    assert shared_in(lab, "r") == {
+        f"dataset/{further}/record/r2": True,
+        f"dataset/{further}/record/R1": False,  # not as dataset 1 writes it
+        "dataset/1/record/r1": False,
+        "dataset/1/record/r2": True,
+    }
+    assert shared_in(lab, "r2:1-2") == {
+        "dataset/1/record/r2/region/1-2": True,
+        f"dataset/{further}/record/r2/region/1-2": True,
+    }
+    assert shared_in(lab, "Dataset-1/r1:1-2") == {
+        "dataset/1/record/r1/region/1-2": False
+    }
+    # half typed, and behind its dataset
+    assert shared_in(lab, "a.csv/r2:") == {"dataset/1/record/r2": True}
+    # nothing here is shown by the name of another
+    things = shared_in(lab, "")
+    assert things and not any(things.values())
+    # without ``complete`` it is not looked for
+    body = ask(lab.projects, lab, "resolve", "@r2").json()
+    assert [match["shared"] for match in body["matches"]] == [False, False]
+
+
+def test_a_name_that_two_things_are_shown_by_is_shared(lab: Lab) -> None:
+    add_experiment(lab, "Fold", "fold", "Alone")  # experiment 2, artifacts 4 and 5
+    made = lab.rev()
+    add_experiment(lab, "other", "FOLD")  # experiment 3, artifact 6
+    assert shared_in(lab, "fold") == {
+        "experiment/2": True,
+        "artifact/6": True,
+        "artifact/4": True,
+    }
+    # the other one need not be listed
+    assert list(shared_in(lab, "fold", 1).values()) == [True]
+    assert shared_in(lab, "alone") == {"artifact/5": False}
+    # a label is what a thing is shown by, and hides its name
+    name_it(lab, "dataset/1", "alone")
+    assert shared_in(lab, "alone") == {"dataset/1": True, "artifact/5": True}
+    lab.label(lab.ref("artifact/4", made), "Zed")
+    assert shared_in(lab, "zed") == {"artifact/4": False}
+    assert shared_in(lab, "fold") == {
+        "experiment/2": True,
+        "artifact/6": True,
+        "artifact/4": False,
+    }
+
+
+def test_a_record_and_a_thing_by_one_name_are_told_apart(lab: Lab) -> None:
+    add_experiment(lab, "r1", "R2")  # experiment 2, artifact 4
+    assert shared_in(lab, "r1") == {
+        "experiment/2": True,
+        "dataset/1/record/r1": True,
+    }
+    # the record is, in whatever case the thing has the name, so one of the two is told
+    # apart; a thing is compared with record IDs as they are written
+    assert shared_in(lab, "r2") == {
+        "artifact/4": False,
+        "dataset/1/record/r2": True,
+    }
+    # a region goes by its own name
+    assert shared_in(lab, "r1:2") == {"dataset/1/record/r1/region/2-2": False}
+    name_it(lab, "dataset/2", "r1:2-2")
+    assert shared_in(lab, "r1:2")["dataset/1/record/r1/region/2-2"] is True
+
+
+def test_a_region_and_an_id_that_reads_so_are_both_shared(lab: Lab) -> None:
+    # the records that these add have four nucleotides
+    base = add_records(lab, "seq7")
+    other = add_records(lab, "seq7:2-3", "seq7:9-12", "seq7:3-2", "seq7:02-03")
+    record = f"dataset/{other}/record/seq7:2-3"
+    region = f"dataset/{base}/record/seq7/region/2-3"
+    assert shared_in(lab, "seq7:2-3") == {record: True, region: True}
+    # whether or not the other is listed
+    assert shared_in(lab, "seq7:2-3", 1) == {record: True}
+    assert shared_in(lab, "+added.csv/seq7:2-3") == {record: True, region: True}
+    # a region that no record is long enough for, or that is never written so, is none
+    begun = shared_in(lab, "seq7:")
+    assert begun[record] is True
+    for name in ("seq7:9-12", "seq7:3-2", "seq7:02-03"):
+        assert begun[f"dataset/{other}/record/{name}"] is False, name
+    # one position is written with both its ends, or by itself
+    single = f"dataset/{base}/record/seq7/region/3-3"
+    assert shared_in(lab, "seq7:3")[single] is False
+    last = add_records(lab, "seq7:3-3")
+    both = {f"dataset/{last}/record/seq7:3-3": True, single: True}
+    assert shared_in(lab, "seq7:3-3") == both
+    fixtures = shared_in(lab, "chr1:2-3")
+    assert fixtures == {
+        "dataset/1/record/chr1:2-3": True,
+        "dataset/1/record/chr1/region/2-3": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("written", "region"),
+    [
+        ("r9:2", "2-2"),
+        ("r9:2-2", "2-2"),
+        ("r9:2..2", "2-2"),
+        ("r9:2\u20132", "2-2"),
+        ("r9:1-3", "1-3"),
+        ("r9:1..3", "1-3"),
+        ("r9:1\u20133", "1-3"),
+    ],
+)
+def test_however_a_region_is_written_what_reads_so_is_shared(
+    lab: Lab, written: str, region: str
+) -> None:
+    base = add_records(lab, "r9")
+    other = add_records(lab, written)
+    record = f"dataset/{other}/record/{written}"
+    stretch = f"dataset/{base}/record/r9/region/{region}"
+    assert shared_in(lab, written) == {record: True, stretch: True}
+    # whether or not the other is listed, and however the region is typed
+    assert shared_in(lab, written, 1) == {record: True}
+    assert shared_in(lab, f"r9:{region}")[stretch] is True
+    name_it(lab, "dataset/1", written)
+    assert shared_in(lab, written)["dataset/1"] is True
+
+
+@pytest.mark.parametrize("name", ["r1:3-6", "r1:3..6", "r1:3\u20136"])
+def test_a_thing_named_as_a_region_is_written_is_shared(lab: Lab, name: str) -> None:
+    name_it(lab, "dataset/1", name)
+    name_it(lab, "dataset/2", "r1:3-40")
+    region = "dataset/1/record/r1/region/3-6"
+    assert shared_in(lab, name)["dataset/1"] is True
+    assert shared_in(lab, "r1:3-6")[region] is True
+    assert shared_in(lab, "r1:3-40") == {"dataset/2": False}
+
+
+def test_a_thing_named_as_one_position_is_shared(lab: Lab) -> None:
+    name_it(lab, "dataset/1", "r1:4")
+    region = "dataset/1/record/r1/region/4-4"
+    assert shared_in(lab, "r1:4") == {region: True, "dataset/1": True}
+    assert shared_in(lab, "r1:4-4") == {region: True}
+
+
+def test_a_stretch_finds_its_record_whatever_its_capitals(lab: Lab) -> None:
+    older = add_records(lab, "Rna7", "RNA7", "rna70")
+    newer = add_records(lab, "rNa7")
+    # the ID as written first, then every other that differs in capitals alone, the
+    # newest dataset's first; "rna70" is another record
+    listed = [(older, "RNA7"), (newer, "rNa7"), (older, "Rna7")]
+    records = [f"dataset/{n}/record/{each}" for n, each in listed]
+    for typed, end in (
+        ("RNA7:2", "/region/2-2"),
+        ("RNA7:1-3", "/region/1-3"),
+        ("RNA7:1\u20133", "/region/1-3"),
+        ("RNA7:1..3", "/region/1-3"),
+        ("RNA7:", ""),
+        ("RNA7:2-", ""),
+        ("RNA7:3-1", ""),
+    ):
+        assert completed_to(lab, typed) == [record + end for record in records], typed
+    # none written so: all of them still
+    assert records_of(completed_to(lab, "rna7:")) == ["rNa7", "Rna7", "RNA7"]
+    behind = [f"dataset/{older}/record/{each}/region/2-2" for each in ("Rna7", "RNA7")]
+    assert completed_to(lab, f"Dataset-{older}/rna7:2") == behind
+    assert completed_to(lab, "rna7:9") == []
+    # without ``complete`` an ID is compared as it is written, as before
+    assert matches(lab, "@rna7:2") == []
+    assert len(matches(lab, "@RNA7:2")) == 1
+
+
+def test_an_accent_counts_however_it_is_written_and_so_in_a_stretch(lab: Lab) -> None:
+    number = add_records(lab, "Ge\u0300n7", "Gen7")
+    record = f"dataset/{number}/record/Ge\u0300n7"
+    for typed in ("g\u00e8n7", "G\u00c8N7", "ge\u0300n7"):
+        assert completed_to(lab, f"{typed}:2") == [f"{record}/region/2-2"], typed
+        assert completed_to(lab, f"{typed}:") == [record], typed
+
+
+def test_a_record_too_short_for_a_stretch_takes_no_others_place(lab: Lab) -> None:
+    add_records(lab, "Q7")
+    newer, newest = add_records(lab, "q7"), add_records(lab, "q7")
+    lab.change("UPDATE records SET sequence = 'A' WHERE dataset_id = ?", newest)
+    first = f"dataset/{newer}/record/q7/region/2-3"
+    assert completion(lab, "q7:2-3", 1) == ([first], True)
+    assert records_of(completed_to(lab, "q7:2-3")) == ["q7/region/2-3", "Q7/region/2-3"]
+
+
+def test_a_selections_name_counts_for_the_person_alone(lab: Lab) -> None:
+    name = new_ulid()
+    selection: dict[str, object] = {
+        "id": name,
+        "source": {"uri": lab.ref("artifact/1")},
+        "items": [],
+        "shape": None,
+        "summary": "three points",
+    }
+    lab.change(
+        "INSERT INTO selections(id, selection, time) VALUES (?, ?, 'then')",
+        name,
+        json.dumps(selection),
+    )
+    lab.change(  # no operation labels a selection yet
+        "INSERT INTO labels(resource, label, folded, rev) "
+        "VALUES (?, 'Elsewhere', 'elsewhere', 1)",
+        f"selection/{name}",
+    )
+    # a selection is listed where its whole label is typed
+    both = {f"selection/{name}": True, "artifact/2": True}
+    assert shared_in(lab, "elsewhere") == both
+    for actor in (LOCAL, AGENT):
+        assert shared_in(lab, "elsewhere", actor=actor) == {"artifact/2": False}
+
+
+@pytest.mark.parametrize("to", ["-", "..", "\u2013"])
+def test_the_ends_of_a_stretch_are_parted_in_three_ways(lab: Lab, to: str) -> None:
+    # as typed: the reference has one spelling
+    region = lab.ref("dataset/1/record/r1/region/3-6", lab.dataset())
+    for typed in (f"r1:3{to}6", f"a.csv/r1:3{to}6"):
+        assert matches(lab, f"@{typed}") == [(region, "current")], typed
+        assert completed_to(lab, typed) == ["dataset/1/record/r1/region/3-6"], typed
+    # half typed it is the record's, in a list alone
+    for typed in (f"r1:3{to}", f"a.csv/r1:3{to}", f"r1:6{to}3"):
+        assert completed_to(lab, typed) == ["dataset/1/record/r1"], typed
+        assert matches(lab, f"@{typed}") == [], typed
+    # one point may end a sentence, "is it @r1:3.", so the list does not stay on it
+    nothing = (f"r1:3{to}40", "r1:3.", "a.csv/r1:3.", "r1:3...", "r1:3...6", "r1:3.6")
+    for typed in nothing:
+        assert completed_to(lab, typed) == [], typed
+        assert matches(lab, f"@{typed}") == [], typed
+    # two points and a digit are on the way
+    assert completed_to(lab, "r1:3..2") == ["dataset/1/record/r1"]
+
+
+@pytest.fixture
+def without_json(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[], None]]:
+    """Call it, and Studio runs beside an SQLite without its JSON functions: an
+    authorizer refuses them, where Studio looks for them and in every read."""
+
+    def refuse(action: int, first: str | None, second: str | None, *_: object) -> int:
+        a_function = action == sqlite3.SQLITE_FUNCTION and str(second)[:4] == "json"
+        a_table = str(first).startswith("json_")
+        return sqlite3.SQLITE_DENY if a_function or a_table else sqlite3.SQLITE_OK
+
+    def take_them_away() -> None:
+        connect, read = sqlite3.connect, ProjectStore.read
+
+        def lacking(database: str) -> sqlite3.Connection:
+            db = connect(database)
+            db.set_authorizer(refuse)
+            return db
+
+        @contextmanager
+        def refused(store: ProjectStore) -> Iterator[sqlite3.Connection]:
+            with read(store) as db:
+                db.set_authorizer(refuse)
+                try:
+                    yield db
+                finally:
+                    db.set_authorizer(None)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(sqlite3, "connect", lacking)
+            reads.has_json.cache_clear()
+            assert not reads.has_json()
+        monkeypatch.setattr(ProjectStore, "read", refused)
+
+    yield take_them_away
+    reads.has_json.cache_clear()
+
+
+def test_without_sqlites_json_a_mention_is_read_and_a_list_says_why_not(
+    lab: Lab, without_json: Callable[[], None]
+) -> None:
+    typed = ["@r1", "@r1:2-3", "@a.csv/r1", "@Dataset-1", "@nothing"]
+    before = [matches(lab, each) for each in typed]
+    assert all(before[:4])
+    assert reads.has_json()
+    without_json()
+    assert [matches(lab, each) for each in typed] == before
+    reply = asked_to_complete(lab, "@r", 20)
+    assert reply.status_code == 501
+    assert "no JSON functions" in reply.json()["detail"]
+
+
+def test_an_id_with_two_dots_is_found_as_it_is(lab: Lab) -> None:
+    number = add_records(lab, "x..y", "r1:3..6")
+    dotted = f"dataset/{number}/record/x..y"
+    assert completed_to(lab, "x..y") == completed_to(lab, "x..") == [dotted]
+    assert matches(lab, "@x..y") == [(lab.ref(dotted, lab.dataset(number)), "current")]
+    assert completed_to(lab, "x..y:1..2") == [f"{dotted}/region/1-2"]
+    # an ID that reads as a stretch so comes first, and the two are written alike
+    whole = f"dataset/{number}/record/r1:3..6"
+    region = "dataset/1/record/r1/region/3-6"
+    assert completed_to(lab, "r1:3..6") == [whole, region]
+    assert len(matches(lab, "@r1:3..6")) == 2
+    assert shared_in(lab, "r1:3..6") == {whole: True, region: True}
+
+
+def test_one_position_is_a_stretch_of_one(lab: Lab) -> None:
+    region = lab.ref("dataset/1/record/r1/region/3-3", lab.dataset())
+    assert matches(lab, "@r1:3") == [(region, "current")]
+    assert matches(lab, "@a.csv/r1:3") == [(region, "current")]
+    assert completed_to(lab, "r1:3") == ["dataset/1/record/r1/region/3-3"]
+    assert completed_to(lab, "r1:10") == ["dataset/1/record/r1/region/10-10"]
+    for typed in ("r1:11", "r1:0", "r1:03"):
+        assert matches(lab, f"@{typed}") == [], typed
+        assert completed_to(lab, typed) == [], typed
+    # an ID that reads so matches too, and comes first
+    add_records(lab, "r1:3")
+    whole = lab.ref("dataset/3/record/r1%3A3", lab.dataset(3))
+    assert matches(lab, "@r1:3") == [(whole, "current"), (region, "current")]
+
+
+def test_an_id_with_spaces_is_named_in_a_list_alone(lab: Lab) -> None:
+    ids = ("Clone 7 of plate B2", "Clone 7 of plate B", "RNA-9")
+    number = add_records(lab, *ids)
+    name_it(lab, f"dataset/{number}", "tRNA controls")
+    named = f"dataset/{number}/record/Clone 7 of plate B"
+    # no form names it without ``complete``: with a stretch or behind its dataset neither
+    for typed in (
+        "Clone 7 of plate B",
+        "Clone 7 of plate B:2-4",
+        "Clone 7 of plate B:2",
+        "+added.csv/Clone 7 of plate B",
+        "+added.csv/Clone 7 of plate B:2-4",
+        "tRNA controls/Clone 7 of plate B",
+        f"Dataset-{number}/Clone 7 of plate B:2",
+    ):
+        assert matches(lab, f"@{typed}") == [], typed
+    # a space in the dataset's name is not one in the record's ID
+    short = lab.ref(f"dataset/{number}/record/RNA-9", lab.dataset(number))
+    assert matches(lab, "@tRNA controls/RNA-9") == [(short, "current")]
+    # in a list every form does: the exact name, and so first
+    assert completed_to(lab, "Clone 7 of plate B") == [named, f"{named}2"]
+    assert completed_to(lab, "tRNA controls/Clone 7 of plate B") == [named, f"{named}2"]
+    for half in ("Clone 7 of plate B:", "tRNA controls/Clone 7 of plate B:4-1"):
+        assert completed_to(lab, half) == [named], half
+    for whole in ("Clone 7 of plate B:2-4", "+added.csv/Clone 7 of plate B:2-4"):
+        assert completed_to(lab, whole) == [f"{named}/region/2-4"], whole
+
+
+def test_a_space_at_the_end_counts_for_nothing(lab: Lab) -> None:
+    for typed in ("r1", "r1:3-6", "r1:", "shared", "b.csv/shared", "Dataset-1", ""):
+        assert matches(lab, f"@{typed}  ") == matches(lab, f"@{typed}"), typed
+        assert completion(lab, f"{typed}  ") == completion(lab, typed), typed
+    # only at the end
+    assert matches(lab, "@ r1") == []
+    assert completion(lab, " r1") == ([], False)

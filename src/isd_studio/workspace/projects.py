@@ -129,6 +129,7 @@ from isd_studio.workspace.store import (
     new_lineage,
     peek,
 )
+from isd_studio.workspace.watcher import Watcher
 from isd_studio.workspace.words import WHY_NOT_ADDED, Notice, Said, say, who
 
 __all__ = [
@@ -590,6 +591,9 @@ class Project:
         """What to tell the person: hazard warnings that were new at this open, and why the
         project is open for reading only when that is because nothing could be locked."""
         self._reason = reason
+        self.watcher: Watcher | None = None
+        """What records the changes in the folder outside Studio's commands, when a
+        service that watches holds the project."""
 
     @property
     def folder(self) -> Path:
@@ -644,9 +648,17 @@ class Project:
             code = {"newer": "newer_used_here"}.get(reason, reason)
         return Notice(code, name=self.entry.name, folder=self.folder)
 
+    def watch(self, data_dir: Path) -> None:
+        """Start the watcher of a project this process owns. It leaves the Studio data
+        directory alone, wherever that is."""
+        self.watcher = Watcher(self.store, self.uuid, keep_out=(data_dir,))
+        self.watcher.start()
+
     def close(self) -> None:
-        """Checkpoint the store, then give the project up."""
+        """Stop the watcher, checkpoint the store, then give the project up."""
         try:
+            if self.watcher is not None:
+                self.watcher.stop()  # it reads and writes the store
             self.store.close()
         finally:
             self._release()
@@ -699,9 +711,12 @@ class Projects:
         detector: Callable[[Path], list[Hazard]] = detect,
         own_run: str | None = None,
         vet: Callable[[Path], None] | None = None,
+        watch: bool = False,
     ) -> None:
         """``vet`` is asked of every folder that is about to be opened or made a project
-        in, and raises to refuse it: what a preview keeps off the account's own."""
+        in, and raises to refuse it: what a preview keeps off the account's own. With
+        ``watch``, as a service has it, each project that is held records what changes in
+        its folder outside Studio's commands."""
         self.data_dir = data_dir
         self.registry = Registry(data_dir)
         self.installation = installation_id(data_dir)
@@ -709,6 +724,7 @@ class Projects:
         self._detect = detector
         self._own_run = own_run  # what this service's record says of this run, if any
         self._vet = vet
+        self._watch = watch
         # Over what follows it, down to ``_migrator``. Nothing is taken, looked at or
         # waited for under it, but for what is put here.
         self._table = threading.Condition()
@@ -1404,6 +1420,8 @@ class Projects:
     def _publish(self, project: Project, noted: int, port: int | None) -> None:
         """Hold the project that was opened, unless the service has begun to stop or the
         project was forgotten since the open began (``noted``): then it is closed."""
+        if self._watch:  # only a project that holds the owner lock gets this far
+            project.watch(self.data_dir)  # before it can be closed, which stops it
         with self._table:
             stopped = self._shut_down
             forgotten = self._forgotten.get(project.project_id, 0) > noted
