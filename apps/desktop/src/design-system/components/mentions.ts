@@ -33,6 +33,9 @@ const BEFORE = new RegExp(
 	`(^|[\\s([{"'“‘«,;:/，。、；：！？（「『【${UNSPACED}])$`,
 	"u",
 );
+/** Whether a name can begin there. Of a long text only what stands right before it is read. */
+const canBegin = (text: string, at: number) =>
+	BEFORE.test(text.slice(Math.max(0, at - 2), at));
 /** A letter, a digit, or a sign that goes on: "@RNA-0012", "@Figure-2.svg" and "@RNA-001:35–" are something else than what is before that. */
 const GOES_ON = /^([\p{L}\p{N}\p{M}_–-]|[.:/](?=[\p{L}\p{N}]))/u;
 /** Behind a position these lead to another one: "@RNA-001:35..52", or "…", which a keyboard can make of three points. */
@@ -57,8 +60,7 @@ export function typedAt(
 	picked?: readonly Mention[],
 ) {
 	const from = text.lastIndexOf("@", caret - 1);
-	if (caret < 1 || from < 0 || !BEFORE.test(text.slice(0, from)))
-		return undefined;
+	if (caret < 1 || from < 0 || !canBegin(text, from)) return undefined;
 	const typed = text.slice(from + 1, caret);
 	if (typed.length > LONGEST || /^\s|\n/.test(typed)) return undefined;
 	const isThere = mentionsIn(text.slice(0, caret), picked).some(
@@ -80,7 +82,7 @@ export function mentionsIn(text: string, picked: readonly Mention[] = []) {
 		const mention = longest.find(
 			({ words }) =>
 				text.startsWith(words, at) &&
-				BEFORE.test(text.slice(0, at)) &&
+				canBegin(text, at) &&
 				isOver(words, text.slice(at + words.length)),
 		);
 		if (mention)
@@ -130,6 +132,181 @@ export function wholeOf(typed: string, found: readonly Referable[]) {
 			if (all.length > 0) return all.length === 1 ? all[0] : undefined;
 		}
 }
+/**
+ * The name that stands behind the "@" at `from`, however it came there, where one thing alone has it: the longest that can be read
+ * there, with its spaces.
+ */
+export function nameAt(
+	text: string,
+	from: number,
+	found: readonly Referable[],
+) {
+	const line = text.slice(from, from + LONGEST);
+	for (let end = line.length; end > 1; end--) {
+		const words = line.slice(0, end);
+		if (/\s$/.test(words) || !isOver(words, text.slice(from + end))) continue;
+		const one = wholeOf(words.slice(1), found);
+		if (one) return { ...one, words };
+	}
+}
+/**
+ * The name with spaces that stands there with a stretch behind it, "Clone 7 of plate B:35-52". Of a name that is one word the stretch
+ * is looked for along with it.
+ */
+export function stretchedAt(
+	text: string,
+	from: number,
+	found: readonly Referable[],
+) {
+	const line = text.slice(from + 1, from + LONGEST);
+	const [longest] = found
+		.flatMap((one) => [one.name, named(one, true)])
+		.filter(
+			(name) => / /.test(name) && folded(line).startsWith(folded(`${name}:`)),
+		)
+		.sort((a, b) => b.length - a.length);
+	if (!longest) return undefined;
+	const behind = /^:\d+(?:(?:[-–]|\.\.)\d+)?/.exec(line.slice(longest.length));
+	return behind ? line.slice(0, longest.length + behind[0].length) : undefined;
+}
+/** All that a name can have there: "Clone 7 of plate B" and "Clone 7 of plate C" are two, and each begins with "Clone". */
+export const lineAt = (text: string, { from }: Pick<Left, "from">) =>
+	text.slice(from + 1, from + LONGEST).split(/[\n@]/, 1)[0];
+/** What stands behind an "@" and is no reference: a slip, half a name, or one that several things have. */
+export type Left = {
+	from: number;
+	to: number;
+	/** Without the "@". */
+	name: string;
+	/** In writing without spaces nothing tells where a name ends, so nothing can be said of it. */
+	isVague: boolean;
+};
+/** In code an "@" is the code's own. */
+const CODE = /```[\s\S]*?(?:```|$)|`[^`\n]+`/g;
+/** Where the word ends that stands behind the "@" at `from`. */
+export function wordEnd(text: string, from: number) {
+	let to = from + 1;
+	for (
+		let sign = /^[\p{L}\p{N}]/u.exec(text.slice(to));
+		sign;
+		sign = GOES_ON.exec(text.slice(to))
+	) {
+		const isNext = IS_UNSPACED.test(sign[0]) && to > from + 1;
+		// "@RNA-001的" is a name and a word.
+		if (isNext && !IS_UNSPACED.test(text.slice(to - 1, to))) break;
+		to += sign[0].length;
+	}
+	if (/:\d+$/.test(text.slice(from, to)))
+		to += /^\.\.\d+/.exec(text.slice(to))?.[0].length ?? 0;
+	return to;
+}
+/** What stands behind the caret of a word that is mended from its middle. In writing without spaces nobody knows where it ends. */
+export function restIn(text: string, from: number, caret: number) {
+	// Of a name with spaces it is one word of several.
+	const word = Math.max(from, text.lastIndexOf(" ", caret - 1));
+	const rest = text.slice(caret, Math.max(caret, wordEnd(text, word)));
+	return [...rest].some((sign) => IS_UNSPACED.test(sign)) ? "" : rest;
+}
+/** The end of the name that is picked where it stands behind the caret already: "一" of "样本一" behind "样本". */
+export function endOf({ name }: Referable, typed: string, after: string) {
+	const end = name.slice(typed.length);
+	return end !== "" &&
+		IS_UNSPACED.test(end) &&
+		folded(name).startsWith(folded(typed)) &&
+		after.startsWith(end)
+		? end
+		: "";
+}
+/**
+ * What stands behind the caret of the words that this name goes on with: " 7 of plate B" behind "Clon". One of them can have a slip, but
+ * then two more have to be its own: in "@Sampl we treated" nothing goes for "Sample 1 treated".
+ */
+export function wordsOf(
+	{ name }: Referable,
+	typed: string,
+	after: string,
+	others = 1,
+) {
+	const its = name.split(" ").slice(typed.split(" ").length);
+	const there = new RegExp(`^(?: \\S+){${its.length}}`).exec(after)?.[0];
+	if (its.length === 0 || !there) return "";
+	// The last can have the full stop of the sentence behind it.
+	const before = there.slice(0, there.lastIndexOf(" ") + 1);
+	const end = before + after.slice(before.length).slice(0, its.at(-1)?.length);
+	const stand = end.slice(1).split(" ");
+	const [mine, theirs] = [its, stand].map((all) => all.map(folded));
+	const same = mine.filter((one, n) => one === theirs[n]);
+	// "plaxte" is "plate" with a slip, and "well" is no "dark". Of two numbers, and of two letters, either can be meant.
+	const isLike = mine.every(
+		(one, n) =>
+			one[0] === theirs[n][0] ||
+			one.at(-1) === theirs[n].at(-1) ||
+			(/^\d/.test(one) && /^\d/.test(theirs[n])) ||
+			(one.length === 1 && theirs[n].length === 1),
+	);
+	const isIts =
+		same.length === mine.length ||
+		(isLike && mine.length - same.length <= others && same.length > 1);
+	return isIts && isOver(end, after.slice(end.length)) ? end : "";
+}
+/** The word that begins there. */
+export function wordAt(text: string, from: number): Left {
+	const to = wordEnd(text, from);
+	const name = text.slice(from + 1, to);
+	return { from, to, name, isVague: IS_UNSPACED.test(name) };
+}
+/** The first word behind each "@" that is no reference by now. */
+export function leftIn(text: string, picked?: readonly Mention[]): Left[] {
+	const code = [...text.matchAll(CODE)].map(({ 0: { length }, index }) => [
+		index,
+		index + length,
+	]);
+	const there = new Set(mentionsIn(text, picked).map(({ from }) => from));
+	return [...text.matchAll(/@(?=[\p{L}\p{N}])/gu)].flatMap(
+		({ index: from }) => {
+			if (
+				there.has(from) ||
+				!canBegin(text, from) ||
+				code.some(([begins, ends]) => begins < from && from < ends)
+			)
+				return [];
+			const word = wordAt(text, from);
+			// No name is so long, and the service would refuse it.
+			return word.name.length > LONGEST ? [] : word;
+		},
+	);
+}
+/** How far it goes on: "@Clone 7 of" is the beginning of one name, and in "@RNA-00 is" only the first word is. */
+export function reachOf(text: string, left: Left, found: readonly Referable[]) {
+	const line = text.slice(left.from + 1, left.from + LONGEST).split("\n")[0];
+	let { to } = left;
+	for (const { index } of line.matchAll(/\S(?=\s|$)/g)) {
+		const name = line.slice(0, index + 1);
+		if (name.length <= left.name.length) continue;
+		// Behind a stretch no name goes on.
+		if (/:[\d.–-]*$/.test(text.slice(left.from, to))) break;
+		if (!found.some((one) => goesOnWith(name, one))) break;
+		// The stretch ends before the comma of the sentence.
+		const [stretched] = found.some((one) => halfRange(name, one) !== undefined)
+			? (/^.+:\d+(?:(?:[-–]|\.\.)\d*)?/.exec(name) ?? [])
+			: [];
+		to = left.from + 1 + (stretched ?? name).length;
+	}
+	return to;
+}
+/** What this names without the stretch behind it, and that stretch. "RNA-001:35-" has no end yet, and "RNA-001:35" is one position. */
+export function stretchIn(name: string) {
+	const [, of, from, , to] = /^(.+):(\d+)([-–]|\.\.)?(\d+)?$/.exec(name) ?? [];
+	if (!of) return undefined;
+	const isOpen = !to && !/\d$/.test(name);
+	return { of, from: Number(from), to: Number(to ?? from), isOpen };
+}
+/** "37C", "10nM", "5x", and the "4" of "@4 °C": how a bench writes "at", and no name. */
+const QUANTITY = /^\d+([.,]\d+)?([CFKxX]|[a-zµμ]\p{L}{0,2})?$/u;
+export const isQuantity = (name: string) => QUANTITY.test(name);
+/** Whether this can only be meant for a name, "RNA-13" and "riboswich-set". Of "@RT" and "@Jonas" nobody knows. */
+export const isNameLike = (name: string) => /\d|[_/:-][\p{L}\p{N}]/u.test(name);
+
 /** Whether a name goes on with what was typed after a space. "Figure-2 " is the figure and a space, and no name goes on so. */
 export function goesOnWith(typed: string, { name, within }: Referable) {
 	const [text, ...behind] = namesIn(folded(typed));

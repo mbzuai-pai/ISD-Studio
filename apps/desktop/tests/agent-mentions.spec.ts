@@ -15,6 +15,24 @@ const chosen = (page: Page) =>
 	page.locator('[role="option"][aria-selected="true"]');
 /** The references in the text, as they are drawn under the letters. */
 const marks = (page: Page) => page.locator('[data-slot="mention"]');
+/** What looks like one and refers to nothing, and why. */
+const left = (page: Page) => page.locator('[data-slot="mention-left"]:visible');
+const why = (page: Page) => page.getByRole("tooltip");
+const KEY = process.platform === "darwin" ? "⌥↓" : "Alt+↓";
+/** The pointer goes to the beginning of a word that can go on in the next line. */
+const goTo = async (page: Page, n: number) => {
+	const { x, y } = await left(page)
+		.nth(n)
+		.evaluate((one) => one.getClientRects()[0].toJSON());
+	await page.mouse.move(x + 20, y + 8);
+	return { x: x + 20, y: y + 8 };
+};
+const paste = async (page: Page, text: string) => {
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await page.evaluate((text) => navigator.clipboard.writeText(text), text);
+	await messageField(page).focus();
+	await page.keyboard.press("ControlOrMeta+v");
+};
 const write = async (page: Page, text: string) => {
 	await messageField(page).focus();
 	await page.keyboard.type(text);
@@ -476,16 +494,1172 @@ test("Escape leaves what is typed as text, and closes nothing else", async ({
 	).toContainText("Is @figu @fig");
 });
 
-test("what is pasted opens nothing and is no reference", async ({ page }) => {
+test("a name that is pasted is a reference like one that is typed, and opens nothing", async ({
+	page,
+}) => {
+	await open(page);
+	const text =
+		"Is @Figure-2 of @Clone 7 of plate B, or @RNA-003:35-52?\n比较@RNA-004的结构 by me@site.org";
+	await paste(page, text);
+	await expect(messageField(page)).toHaveValue(text);
+	await expect(marks(page)).toHaveText([
+		"@Figure-2",
+		"@Clone 7 of plate B",
+		"@RNA-003:35-52",
+		"@RNA-004",
+	]);
+	await expect(list(page)).toHaveCount(0);
+	await expect(left(page)).toHaveCount(0);
+	await page.keyboard.press("Enter");
+	await expect(
+		page
+			.locator('[data-slot="person-message"]')
+			.last()
+			.locator('[data-slot="ref-chip"]'),
+	).toHaveText([
+		// The selection, over the words.
+		"RNA-001 Stem 3",
+		"Figure-2",
+		"Clone 7 of plate B",
+		"RNA-003:35–52",
+		"RNA-004",
+	]);
+});
+
+test("a name that nothing has gets its sign as soon as nothing can make it one", async ({
+	page,
+}) => {
+	await open(page);
+	await write(page, "Is @Fig");
+	await expect(rows(page)).toHaveCount(2);
+	await expect(left(page)).toHaveCount(0);
+	// "@Figre" could be anything, and with a number behind it is a name.
+	await page.keyboard.type("re");
+	await expect(list(page)).toHaveCount(0);
+	await expect(left(page)).toHaveCount(0);
+	await page.keyboard.type("-2");
+	await expect(left(page)).toHaveText(["@Figre-2"]);
+	// Whoever writes is told nothing beside it, and whoever listens hears it.
+	const said = "“Figre-2” refers to nothing here";
+	await expect(why(page)).toHaveCount(0);
+	await expect(page.getByText(said, { exact: true })).toHaveAttribute(
+		"aria-live",
+		"polite",
+	);
+	await page.keyboard.type(" the newest?");
+	await expect(left(page)).toHaveText(["@Figre-2"]);
+	await expect(marks(page)).toHaveCount(0);
+	// The caret comes to it, and goes on.
+	for (let n = 0; n < 11; n++) await page.keyboard.press("ArrowLeft");
+	await page.waitForTimeout(150);
+	await expect(why(page)).toHaveCount(0);
+	for (let n = 0; n < 4; n++) await page.keyboard.press("ArrowLeft");
+	await expect(why(page)).toHaveText(said);
+	await page.keyboard.press("Escape");
+	await expect(why(page)).toHaveCount(0);
+	await expect(messageField(page)).toBeFocused();
+	// Mended, it is a reference, and the sign is gone.
+	await page.keyboard.press("ArrowLeft");
+	await page.keyboard.type("u");
+	await expect(messageField(page)).toHaveValue("Is @Figure-2 the newest?");
+	await expect(marks(page)).toHaveText(["@Figure-2"]);
+	await expect(list(page)).toHaveCount(0);
+	await expect(left(page)).toHaveCount(0);
+});
+
+test("the sign says why where the pointer rests on it, and stops no message", async ({
+	page,
+}) => {
+	await open(page);
+	await write(
+		page,
+		"@RNA-001 or @RNA-012:60-90 or @RNA-012:80 or @RNA-01 or @RNA-012:35- or @Clone 7 of it or @RNA-012:52-35 or @RNA-012:0 or @Figure-2:7",
+	);
+	await expect(left(page)).toHaveText([
+		"@RNA-001",
+		"@RNA-012:60-90",
+		"@RNA-012:80",
+		"@RNA-01",
+		"@RNA-012:35-",
+		"@Clone 7 of",
+		"@RNA-012:52-35",
+		"@RNA-012:0",
+		"@Figure-2:7",
+	]);
+	for (const [n, words] of [
+		`2 things here are called “RNA-001”${KEY}`,
+		"“RNA-012” ends before 90",
+		"“RNA-012” ends before 80",
+		`“RNA-01” refers to nothing here${KEY}`,
+		"“RNA-012:35-” has no end yet",
+		`“Clone 7 of” refers to nothing here${KEY}`,
+		"“RNA-012:52-35” ends before it begins",
+		"“RNA-012” begins at 1",
+		"“Figure-2” has no positions",
+	].entries()) {
+		await goTo(page, n);
+		await expect(why(page)).toHaveText(words);
+	}
+	// Whoever writes on is not kept from what they write.
+	await goTo(page, 0);
+	await expect(why(page)).toContainText("RNA-001");
+	await page.keyboard.type(" or");
+	await expect(why(page)).toHaveCount(0);
+	await goTo(page, 1);
+	await expect(why(page)).toHaveCount(1);
+	await page.mouse.move(10, 10);
+	await expect(why(page)).toHaveCount(0);
+	await page.keyboard.press("Enter");
+	const sent = page.locator('[data-slot="person-message"]').last();
+	await expect(sent).toContainText("@RNA-001 or @RNA-012:60-90 or");
+	await expect(messageField(page)).toHaveValue("");
+	await expect(left(page)).toHaveCount(0);
+});
+
+test("in a box that scrolls the sign lies under its word, however the text came there", async ({
+	page,
+}) => {
+	await open(page);
+	const field = messageField(page);
+	await field.focus();
+	const off = () =>
+		field.evaluate((el) => {
+			const copy = el.parentElement?.querySelector("[aria-hidden]");
+			return [el.scrollTop > 0, (copy?.scrollTop ?? -1) - el.scrollTop];
+		});
+	for (let n = 0; n < 9; n++) {
+		await page.keyboard.type(`line ${n}`);
+		await page.keyboard.press("Shift+Enter");
+	}
+	await page.keyboard.type("see @RNA-0451 ok");
+	await expect(left(page)).toHaveCount(1);
+	await page.waitForTimeout(200);
+	expect(await off()).toEqual([true, 0]);
+	await page.keyboard.press("ControlOrMeta+a");
+	await paste(page, `${"a line\n".repeat(20)}see @RNA-0452 and @RNA-013`);
+	await expect(left(page)).toHaveText(["@RNA-0452"]);
+	await page.waitForTimeout(200);
+	expect(await off()).toEqual([true, 0]);
+	const [sign, box] = await Promise.all([
+		left(page).boundingBox(),
+		field.boundingBox(),
+	]);
+	const end = (one: typeof box) => (one?.y ?? 0) + (one?.height ?? 0);
+	expect(end(sign)).toBeLessThanOrEqual(end(box) - 1);
+});
+
+test("whoever listens hears of each sign once, and never that a wrong stretch is right", async ({
+	page,
+}) => {
+	await open(page);
+	const heard = await spoken(page).evaluateHandle((region) => {
+		const heard: string[] = [];
+		new MutationObserver(() => {
+			const said = region.textContent ?? "";
+			if (said !== heard.at(-1)) heard.push(said);
+		}).observe(region, { childList: true, characterData: true, subtree: true });
+		return heard;
+	});
+	const all = async () =>
+		(await heard.jsonValue()).filter(
+			(one) => one && !/pick from|Looking/.test(one),
+		);
+	await write(page, "Is @RNA-012:35-520 like");
+	const end = "“RNA-012” ends before 520";
+	await expect(spoken(page)).toHaveText(end);
+	expect(await all()).not.toContain("@RNA-012");
+	// One that goes on after a slip hears of it too, and not of every letter.
+	await page.keyboard.type(" @RNA-04567 or @Figure-1 or");
+	const slip = "“RNA-04567” refers to nothing here";
+	await expect
+		.poll(async () => (await all()).slice(-2).sort())
+		.toEqual(["@Figure-1", slip]);
+	// The caret comes to one, and goes again.
+	await messageField(page).evaluate((el: HTMLTextAreaElement) =>
+		el.setSelectionRange(1, 1),
+	);
+	for (let n = 0; n < 5; n++) await page.keyboard.press("ArrowRight");
+	await expect(spoken(page)).toHaveText(end);
+	const until = (await all()).length;
+	await page.keyboard.press("End");
+	await page.waitForTimeout(200);
+	expect(await all()).toHaveLength(until);
+	// And comes once more: that is news again.
+	await select(page, 5);
+	await page.keyboard.press("ArrowRight");
+	await expect.poll(async () => (await all()).length).toBe(until + 1);
+	expect((await all()).at(-1)).toBe(end);
+	await page.keyboard.press("ControlOrMeta+a");
+	await paste(page, "@RNA-001, @RNA-500, @RNA-501, @RNA-502 and @RNA-503");
+	await expect(spoken(page)).toHaveText(
+		/^2 things here are called “RNA-001”\. \S+ .*Arrow to choose\. .*“RNA-501” refers to nothing here\. And 2 more$/,
+	);
+});
+
+test("of a name that is still written whoever listens hears when the writing pauses", async ({
+	page,
+}) => {
+	await page.clock.install();
+	await open(page);
+	await write(page, "Is @RNA-04");
+	await expect(rows(page).first()).toBeVisible();
+	await page.clock.pauseAt(new Date(Date.now() + 60_000));
+	const goesBy = (ms: number) => page.clock.runFor(ms);
+	for (const letter of "517") {
+		await page.keyboard.type(letter);
+		await goesBy(400);
+	}
+	await expect(left(page)).toHaveText(["@RNA-04517"]);
+	await expect(spoken(page)).toHaveText("");
+	await goesBy(400);
+	await expect(spoken(page)).toHaveText("“RNA-04517” refers to nothing here");
+});
+
+/** The caret, or a selection, in the box. */
+const select = (page: Page, from: number, to = from) =>
+	messageField(page).evaluate(
+		(el: HTMLTextAreaElement, [from, to]) => el.setSelectionRange(from, to),
+		[from, to],
+	);
+
+for (const [how, before, [from, to], keys, after, refers] of [
+	[
+		"a slip",
+		"Is @Figrue-1 new?",
+		[4, 10],
+		"Figure",
+		"Is @Figure-1 new?",
+		"@Figure-1",
+	],
+	[
+		"a letter too many",
+		"Fold @RNAA-212 so",
+		[10, 10],
+		"Backspace",
+		"Fold @RNA-212 so",
+		"@RNA-212",
+	],
+	[
+		"the letter before a stretch",
+		"Fold @RNA-01x:35-52 so",
+		[12, 13],
+		"2",
+		"Fold @RNA-012:35-52 so",
+		"@RNA-012:35-52",
+	],
+	[
+		"a dataset",
+		"Fold @tRNA-contrls/RNA-001 so",
+		[16, 16],
+		"o",
+		"Fold @tRNA-controls/RNA-001 so",
+		"@tRNA-controls/RNA-001",
+	],
+	[
+		"a name with spaces",
+		"Fold @Clonf 7 of plate B so",
+		[10, 11],
+		"e",
+		"Fold @Clone 7 of plate B so",
+		"@Clone 7 of plate B",
+	],
+] as const)
+	test(`${how} that is mended from its middle makes the name, and Enter sends it`, async ({
+		page,
+	}) => {
+		await open(page);
+		await write(page, before);
+		await expect(marks(page)).toHaveCount(0);
+		for (const isFast of [true, false]) {
+			await select(page, from, to);
+			if (keys === "Backspace") await page.keyboard.press(keys);
+			else await page.keyboard.type(keys);
+			if (isFast) {
+				// Before anything was looked up.
+				await page.keyboard.press("Enter");
+				await expect(messageField(page)).toHaveValue("");
+				const sent = page.locator('[data-slot="person-message"]').last();
+				await expect(sent).toContainText(
+					after.replace("@", "").replace("35-", "35–"),
+				);
+				await expect(sent.locator('[data-slot="ref-chip"]')).toHaveCount(2);
+				await write(page, before);
+				continue;
+			}
+			await expect(marks(page)).toHaveText([refers]);
+			await expect(list(page)).toHaveCount(0);
+			await expect(spoken(page)).toHaveText(refers);
+			await expect(messageField(page)).toHaveValue(after);
+		}
+	});
+
+test("where a mended word is no name yet, a pick takes the place of the whole of it", async ({
+	page,
+}) => {
+	await open(page);
+	const field = messageField(page);
+	await write(page, "Is @Figrue-7 new?");
+	await select(page, 4, 10);
+	await page.keyboard.type("Fig");
+	await listed(page, "Figure-2", "Figure-1");
+	await page.keyboard.press("ArrowDown");
+	await page.keyboard.press("Enter");
+	await expect(field).toHaveValue("Is @Figure-1 new?");
+	// An "@" that is put before a word begins a name of its own.
+	await select(page, 0, 17);
+	await page.keyboard.type("Is loop so?");
+	await select(page, 3);
+	await page.keyboard.type("@Fig");
+	await listed(page, "Figure-2", "Figure-1");
+	await page.keyboard.press("Enter");
+	await expect(field).toHaveValue("Is @Figure-2 loop so?");
+});
+
+test("an Enter behind the last letter of a mend is not for the row that was seen before it", async ({
+	page,
+}) => {
+	await withNames(page);
+	await open(page);
+	await write(page, "Is @Figrue-1 new?");
+	await select(page, 4, 10);
+	await page.keyboard.type("Figur");
+	await listed(page, "Figure-2", "Figure-1");
+	await held(page, true);
+	await page.keyboard.type("e");
+	await page.keyboard.press("Enter");
+	await expect(messageField(page)).toHaveValue("Is @Figure-1 new?");
+	await held(page, false);
+	await expect(messageField(page)).toHaveValue("");
+	const sent = page.locator('[data-slot="person-message"]').last();
+	await expect(sent).toContainText("Is Figure-1 new?");
+});
+
+/** Samples and clones enough for an answer to be cut, and one name that goes on where another ends. */
+const series = () =>
+	among(
+		`[...Array.from({ length: 30 }, (_, n) => \`Clone \${n + 1} of plate B\`), ...Array.from({ length: 30 }, (_, n) => \`Sample \${n + 1}\`), "Sample 1 treated"]`,
+	);
+
+for (const [before, at, key, after] of [
+	["Is @Samplx 1 treated so", 9, "e", "@Sample 1 treated"],
+	["Is @Clonf 27 of plate B so", 8, "e", "@Clone 27 of plate B"],
+	["Is @Sample 27x so", 13, "", "@Sample 27"],
+	["Is @Clone 27 of plaxte B so", 19, "", "@Clone 27 of plate B"],
+] as const)
+	test(`of a name with spaces that is mended the whole counts: ${before}`, async ({
+		page,
+	}) => {
+		await withNames(page, series());
+		await open(page);
+		const field = messageField(page);
+		for (const isFast of [true, false]) {
+			await field.fill(before);
+			await page.waitForTimeout(400);
+			await select(page, at, at + 1);
+			if (isFast) await held(page, true);
+			if (key) await page.keyboard.type(key);
+			else await page.keyboard.press("Backspace");
+			if (isFast) {
+				await page.keyboard.press("Enter");
+				await held(page, false);
+				await expect(field).toHaveValue("");
+				const sent = page.locator('[data-slot="person-message"]').last();
+				await expect(sent).toContainText(`Is ${after.slice(1)} so`);
+				await expect(sent.locator('[data-slot="ref-chip"]').last()).toHaveText(
+					after.slice(1),
+				);
+				continue;
+			}
+			await expect(marks(page)).toHaveText([after]);
+			await expect(field).toHaveValue(`Is ${after} so`);
+			await expect(list(page)).toHaveCount(0);
+		}
+	});
+
+for (const [before, at, key, after] of [
+	["Is @Clone 7 of plate B:35-52 so", 23, "2", "@Clone 7 of plate B:25-52"],
+	["Is @Clonf 7 of plate B:35-52 so", 8, "e", "@Clone 7 of plate B:35-52"],
+] as const)
+	test(`a name with spaces is whole with its stretch: ${before}`, async ({
+		page,
+	}) => {
+		await withNames(page);
+		await open(page);
+		const field = messageField(page);
+		for (const isFast of [true, false]) {
+			await field.fill(before);
+			await page.waitForTimeout(400);
+			await select(page, at, at + 1);
+			if (isFast) await held(page, true);
+			await page.keyboard.type(key);
+			if (isFast) {
+				await page.keyboard.press("Enter");
+				await held(page, false);
+				await expect(field).toHaveValue("");
+				const sent = page.locator('[data-slot="person-message"]').last();
+				await expect(sent).toContainText(
+					`Is ${after.slice(1).replace("-", "–")} so`,
+				);
+				continue;
+			}
+			await expect(marks(page)).toHaveText([after]);
+			await expect(field).toHaveValue(`Is ${after} so`);
+			await expect(list(page)).toHaveCount(0);
+		}
+	});
+
+test("names that begin with the same words are told apart, in any order", async ({
+	page,
+}) => {
+	await withNames(
+		page,
+		among(`["Clone 7 of plate B", "Clone 7 of plate C", "Clone 8 of plate B"]`),
+	);
+	await open(page);
+	await paste(
+		page,
+		"Is @Clone 7 of plate D, @Clone 7 of plate C or @Clone 7 of plate B",
+	);
+	await expect(marks(page)).toHaveText([
+		"@Clone 7 of plate C",
+		"@Clone 7 of plate B",
+	]);
+	await page.waitForTimeout(200);
+	await expect(left(page)).toHaveText(["@Clone 7 of plate"]);
+	// And the sign stays under the last one while more is written behind it.
+	await messageField(page).fill(
+		"Is @Clone 7 of plate B like @Clone 7 of plate D",
+	);
+	await expect(left(page)).toHaveText(["@Clone 7 of plate"]);
+	await held(page, true);
+	await page.keyboard.type(" so");
+	await page.waitForTimeout(400);
+	await expect(left(page)).toHaveText(["@Clone 7 of plate"]);
+});
+
+for (const stretch of ["35-520", "35-", "52-35", "0-5"])
+	test(`a wrong stretch refers to no shorter name: ${stretch}`, async ({
+		page,
+	}) => {
+		await withNames(
+			page,
+			`const [, name, from, to] = /^(.+?):(\\d*)-?(\\d*)$/.exec(typed) ?? [, typed];
+			const all = [...Array.from({ length: 30 }, (_, n) => "Sample " + (n + 1)), "Sample 1 treated"]
+				.filter((one) => (from ? one.startsWith(name) && name.length >= one.length : one.startsWith(typed)));
+			const goes = !from || (Number(from) > 0 && Number(to || from) >= Number(from) && Number(to || from) <= 72);
+			const found = goes ? all.map((one) => record(one, from && to && { range: from + "–" + to })) : [];
+			return { found: found.slice(0, 20), more: found.length > 20 };`,
+		);
+		await open(page);
+		const field = messageField(page);
+		const text = `Is @Sample 1 treated:${stretch}, so`;
+		await paste(page, text);
+		await expect(left(page)).toHaveText([`@Sample 1 treated:${stretch}`]);
+		await expect(marks(page)).toHaveCount(0);
+		await goTo(page, 0);
+		await expect(why(page)).toHaveText(/“Sample 1 treated/);
+		// And also where a word of it is mended, and sent at once.
+		await field.fill(text.replace("Sample", "Sampxe"));
+		await page.waitForTimeout(400);
+		await select(page, 8, 9);
+		await held(page, true);
+		await page.keyboard.type("l");
+		await page.keyboard.press("Enter");
+		await held(page, false);
+		await page.waitForTimeout(200);
+		await expect(marks(page)).toHaveCount(0);
+		await expect(
+			page.locator('[data-slot="ref-chip"]').filter({ hasText: "Sample" }),
+		).toHaveCount(0);
+	});
+
+test("of names that are pasted one after the other none has the reason of the last", async ({
+	page,
+}) => {
+	await withNames(page, series());
+	await open(page);
+	await paste(page, "Is @Clone 77 so");
+	await expect(left(page)).toHaveCount(1);
+	await held(page, true);
+	await page.keyboard.press("ControlOrMeta+a");
+	await paste(page, "Is @Clone 7 of plate B so");
+	await page.waitForTimeout(300);
+	await expect(left(page)).toHaveCount(0);
+	await held(page, false);
+	await expect(marks(page)).toHaveText(["@Clone 7 of plate B"]);
+});
+
+test("the key and Enter at once take the one thing that is offered", async ({
+	page,
+}) => {
+	await withNames(page);
+	await open(page);
+	await write(page, "Fold @Clone 7 of it");
+	await expect(left(page)).toHaveCount(1);
+	await select(page, "Fold @Clo".length);
+	await held(page, true);
+	await page.keyboard.press("Alt+ArrowDown");
+	await page.keyboard.press("Enter");
+	await held(page, false);
+	await expect(messageField(page)).toHaveValue("Fold @Clone 7 of plate B it");
+});
+
+test("of two names that begin with the same word each has its own reason", async ({
+	page,
+}) => {
+	await withNames(
+		page,
+		`const [, name, from, to] = /^(.+):(\\d+)(?:-(\\d+))?$/.exec(typed) ?? [, typed];
+		const all = ["Clone 7 of plate B", "Clone 7 of plate C"].filter((one) => (from ? one === name : one.startsWith(name)));
+		return { found: all.filter(() => (to ?? from ?? 1) <= 72).map((one) => record(one, from && { range: from + "–" + (to ?? from) })) };`,
+	);
+	await open(page);
+	await paste(
+		page,
+		"Is @Clone 7 of plate B:35-520 like @Clone 7 of plate C:80-90",
+	);
+	await expect(left(page)).toHaveCount(2);
+	for (const [n, reason] of [
+		`“Clone 7 of plate B” ends before 520${KEY}`,
+		`“Clone 7 of plate C” ends before 80${KEY}`,
+	].entries()) {
+		await goTo(page, n);
+		await expect(why(page)).toHaveText(reason);
+	}
+	// And another stretch of it does not have that one's until it is known.
+	await held(page, true);
+	await page.keyboard.press("ControlOrMeta+a");
+	await paste(page, "Is @Clone 7 of plate C:81-90 so");
+	await page.waitForTimeout(300);
+	await expect(left(page)).toHaveCount(0);
+	await held(page, false);
+	await expect(left(page)).toHaveCount(1);
+});
+
+test("a wrong stretch is told also where many names begin like that one", async ({
+	page,
+}) => {
+	await withNames(page, series());
+	await open(page);
+	await paste(page, "Is @Clone 7 of plate B:35-520 so");
+	await expect(left(page)).toHaveText(["@Clone 7 of plate B:35-520"]);
+	await goTo(page, 0);
+	await expect(why(page)).toHaveText(
+		`“Clone 7 of plate B” ends before 35${KEY}`,
+	);
+});
+
+test("of a name with spaces the sign says what is wrong with its stretch", async ({
+	page,
+}) => {
+	await open(page);
+	await paste(
+		page,
+		"Is @Clone 7 of plate B:35-52 like @Clone 7 of plate B:35-520 so",
+	);
+	await expect(marks(page)).toHaveText(["@Clone 7 of plate B:35-52"]);
+	await expect(left(page)).toHaveText(["@Clone 7 of plate B:35-520"]);
+	await goTo(page, 0);
+	await expect(why(page)).toHaveText("“Clone 7 of plate B” ends before 520");
+});
+
+test("a pick for a word that is mended takes the rest of it, and the words with a slip behind it", async ({
+	page,
+}) => {
+	await withNames(page, series());
+	await open(page);
+	const field = messageField(page);
+	await field.fill("Is @Clonxe 7 of plaxte B so");
+	await page.waitForTimeout(400);
+	await select(page, 9);
+	await page.keyboard.press("Backspace");
+	await expect(rows(page)).not.toHaveCount(0);
+	for (let n = 0; n < 6; n++) await page.keyboard.press("ArrowDown");
+	await expect(chosen(page)).toHaveText("Clone 7 of plate B");
+	await page.keyboard.press("Enter");
+	await expect(field).toHaveValue("Is @Clone 7 of plate B so");
+	// What is a whole name can still be the beginning of another.
+	await field.fill("Is @Sample x so");
+	await page.waitForTimeout(400);
+	await select(page, 11, 12);
+	await page.keyboard.type("2");
+	await expect(rows(page)).toHaveText([
+		"Sample 2",
+		...Array.from({ length: 10 }, (_, n) => `Sample ${20 + n}`),
+	]);
+	// An "@" that is only now written before words does not take them.
+	await field.fill(" 9 of plate B so");
+	await select(page, 0);
+	await page.keyboard.type("@Clone");
+	await expect(rows(page)).toHaveCount(20);
+	await expect(marks(page)).toHaveCount(0);
+});
+
+test("what is taken away behind the caret is looked up as well", async ({
+	page,
+}) => {
+	await withNames(page);
+	await open(page);
+	const field = messageField(page);
+	const mends = async () => {
+		await field.fill("Fold @RNAxA-212 so");
+		await page.waitForTimeout(400);
+		await select(page, 10);
+		await page.keyboard.press("Backspace");
+		await expect(rows(page).first()).toHaveText(/^RNA-001/);
+	};
+	await mends();
+	await page.keyboard.press("Delete");
+	await expect(marks(page)).toHaveText(["@RNA-212"]);
+	await expect(list(page)).toHaveCount(0);
+	// And an Enter waits for that.
+	await mends();
+	await held(page, true);
+	await page.keyboard.press("Delete");
+	await page.keyboard.press("Enter");
+	await held(page, false);
+	await expect(field).toHaveValue("");
+	const sent = page.locator('[data-slot="person-message"]').last();
+	await expect(sent).toContainText("Fold RNA-212 so");
+	await expect(sent.locator('[data-slot="ref-chip"]')).toHaveCount(2);
+});
+
+test("nothing more is asked for a text that is gone", async ({ page }) => {
+	await withNames(page, among(`["Figure-1"]`));
 	await open(page);
 	await messageField(page).focus();
-	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-	await page.evaluate(() => navigator.clipboard.writeText("Is @Figure-2"));
-	await page.keyboard.press("ControlOrMeta+v");
-	await expect(messageField(page)).toHaveValue("Is @Figure-2");
+	await held(page, true);
+	await paste(
+		page,
+		Array.from({ length: 20 }, (_, n) => `@Slip-${n + 1}`).join(" and "),
+	);
+	await page.waitForTimeout(300);
+	await page.keyboard.press("ControlOrMeta+a");
+	await page.keyboard.press("Backspace");
+	await held(page, false);
+	await page.waitForTimeout(400);
+	expect(await wasAsked(page)).toHaveLength(1);
+});
+
+test("a pick in a name with spaces takes the place of the words that are its own", async ({
+	page,
+}) => {
+	await withNames(page, series());
+	await open(page);
+	const field = messageField(page);
+	const goes = async (before: string, at: number, row: string) => {
+		await field.fill(before);
+		await page.waitForTimeout(400);
+		await select(page, at, at + 1);
+		await page.keyboard.press("Backspace");
+		await expect(rows(page).filter({ hasText: row }).first()).toBeVisible();
+	};
+	// What stands there is chosen.
+	await goes("Is @Clonf 7 of plate B. So", 8, "Clone 7 of plate B");
+	await expect(chosen(page)).toHaveText("Clone 7 of plate B");
+	await page.keyboard.press("Enter");
+	await expect(field).toHaveValue("Is @Clone 7 of plate B. So");
+	// Another one takes its place.
+	await goes("Is @Clonf 9 of plate B so", 8, "Clone 2 of plate B");
+	for (let n = 0; n < 7; n++) await page.keyboard.press("ArrowUp");
+	await expect(chosen(page)).toHaveText("Clone 2 of plate B");
+	await page.keyboard.press("Enter");
+	await expect(field).toHaveValue("Is @Clone 2 of plate B so");
+	// Of the sentence nothing goes.
+	await goes("Is @Samplx we treated so", 9, "Sample 1");
+	await page.keyboard.press("Enter");
+	await expect(field).toHaveValue("Is @Sample 1 we treated so");
+	// Whoever is as quick as that has not seen what is chosen.
+	await goes("Is @Clonf 77 of plate B so", 8, "Clone 1 of plate B");
+	await held(page, true);
+	await page.keyboard.type("e");
+	await page.keyboard.press("Enter");
+	await held(page, false);
+	await expect(rows(page).first()).toHaveText("Clone 1 of plate B");
+	await expect(field).toHaveValue("Is @Clone 77 of plate B so");
+});
+
+test("the one thing that is found is not taken for a name that says another", async ({
+	page,
+}) => {
+	await withNames(page, among(`["Clone 7 of plate B", "Stem 3 left"]`));
+	await open(page);
+	const field = messageField(page);
+	await write(page, "Is @Clonf 8 of plate B so");
+	await select(page, 8, 9);
+	await held(page, true);
+	await page.keyboard.type("e");
+	await page.keyboard.press("Enter");
+	await held(page, false);
+	await listed(page, "Clone 7 of plate B");
+	await expect(field).toHaveValue("Is @Clone 8 of plate B so");
+	await page.keyboard.press("Enter");
+	await expect(field).toHaveValue("Is @Clone 7 of plate B so");
+	// "left" is a word of the sentence here.
+	await field.fill("Is @Stxm we left so");
+	await select(page, 6, 7);
+	await page.keyboard.type("e");
+	await listed(page, "Stem 3 left");
+	await page.keyboard.press("Enter");
+	await expect(field).toHaveValue("Is @Stem 3 left we left so");
+});
+
+test("where the whole of a mended word cannot be looked up, nothing is picked for it", async ({
+	page,
+}) => {
+	await withNames(
+		page,
+		`if (typed === "RNA-212" && window.fails) throw new Error("no answer");
+		return theirs(typed);`,
+	);
+	await open(page);
+	await write(page, "Is @RNAA-212 so");
+	await page.evaluate(() => Object.assign(window, { fails: true }));
+	await select(page, 8);
+	await page.keyboard.press("Backspace");
+	await expect(list(page)).toContainText("could not look");
+	await page.keyboard.press("Enter");
+	await expect(messageField(page)).toHaveValue("Is @RNA-212 so");
+});
+
+test("in writing without spaces a pick takes no more than the end of its name", async ({
+	page,
+}) => {
+	await withNames(
+		page,
+		`return { found: ["样本一", "样本二"].filter((one) => one.startsWith(typed)).map((one) => record(one)) };`,
+	);
+	await open(page);
+	const field = messageField(page);
+	for (const [n, whole] of [
+		"比较@样本一的结构很好，再说",
+		"比较@样本二一的结构很好，再说",
+	].entries()) {
+		await field.fill("比较@样品一的结构很好，再说");
+		await select(page, 4, 5);
+		await page.keyboard.insertText("本");
+		await listed(page, "样本一", "样本二");
+		for (let k = 0; k < n; k++) await page.keyboard.press("ArrowDown");
+		await page.keyboard.press("Enter");
+		await expect(field).toHaveValue(whole);
+	}
+});
+
+test("what was written comes back with an undo, and is looked up then", async ({
+	page,
+}) => {
+	await withNames(page);
+	await open(page);
+	await held(page, true);
+	await write(page, "Is @Figure-2 so");
+	await page.keyboard.press("ControlOrMeta+a");
+	await page.keyboard.press("Backspace");
+	await expect(messageField(page)).toHaveValue("");
+	await held(page, false);
+	await page.waitForTimeout(300);
+	await expect(marks(page)).toHaveCount(0);
+	await page.keyboard.press("ControlOrMeta+z");
+	await expect(messageField(page)).toHaveValue("Is @Figure-2 so");
+	await expect(marks(page)).toHaveText(["@Figure-2"]);
+});
+
+/** Studio finds in the names that are given, of which an answer has twenty at most. */
+const among = (names: string) => `
+	const names = ${names};
+	const its = names.filter((one) => one.toLowerCase().startsWith(typed.toLowerCase()));
+	const all = [...its.filter((one) => one === typed), ...its.filter((one) => one !== typed)];
+	(window.asked ??= []).push(typed);
+	return { found: all.slice(0, 20).map((one) => record(one)), more: all.length > 20 };`;
+const wasAsked = (page: Page) =>
+	page.evaluate(() => (window as unknown as { asked?: string[] }).asked ?? []);
+
+test("of names that begin alike a pasted one is the longest that stands there, before any sign", async ({
+	page,
+}) => {
+	await withNames(
+		page,
+		among(
+			'[...Array.from({ length: 30 }, (_, n) => "Sample " + (n + 1)), "Sample 1 treated"]',
+		),
+	);
+	await open(page);
+	await paste(
+		page,
+		"Is @Sample 1 treated like @Sample 27, @Sample 1 or (@Sample 3)?",
+	);
+	await expect(marks(page)).toHaveText([
+		"@Sample 1 treated",
+		"@Sample 27",
+		"@Sample 1",
+		"@Sample 3",
+	]);
+	await expect(left(page)).toHaveCount(0);
+});
+
+test("nothing is said of a name that Studio cannot be sure of, and what it knows is said as it is", async ({
+	page,
+}) => {
+	await withNames(
+		page,
+		`const dataset = { id: "d", kind: "dataset", name: "tRNA-controls" };
+		const fold = record("Fold-1", { within: "one", isShared: true });
+		if (typed === "Dataset-2") return { found: [dataset] };
+		if (typed === "Fold-1") return { found: [fold] };
+		if (typed === "Many-1") return { found: [], more: true };
+		if (typed === "Twin-1") return { found: [record("Twin-1"), record("Twin-1", { id: "2" })], more: true };
+		return { found: [] };`,
+	);
+	await open(page);
+	await paste(page, "Is @Dataset-2 or @Fold-1 or @Many-1 or @Twin-1 or @No-1?");
+	await expect(left(page)).toHaveText([
+		"@Dataset-2",
+		"@Fold-1",
+		"@Twin-1",
+		"@No-1",
+	]);
+	for (const [n, says] of [
+		`“Dataset-2” refers to nothing here${KEY}`,
+		`Several things here are called “Fold-1”${KEY}`,
+		`Several things here are called “Twin-1”${KEY}`,
+		"“No-1” refers to nothing here",
+	].entries()) {
+		await goTo(page, n);
+		await expect(why(page)).toHaveText(says);
+	}
+});
+
+test("Studio is asked for each name once, for 32 at most, and only one more while it cannot look", async ({
+	page,
+}) => {
+	await withNames(
+		page,
+		`${among("[]").replace("return {", 'if (window.broken) throw new Error("nothing answers"); return {')}`,
+	);
+	await open(page);
+	const breaks = (isBroken: boolean) =>
+		page.evaluate((isBroken) => {
+			Object.assign(window, { broken: isBroken, asked: [] });
+		}, isBroken);
+	const slips = Array.from({ length: 40 }, (_, n) => `@Slip-${n + 1}`).join(
+		" ",
+	);
+	await breaks(true);
+	await paste(page, slips);
+	await expect.poll(async () => (await wasAsked(page)).length).toBe(1);
+	await page.waitForTimeout(400);
+	expect(await wasAsked(page)).toHaveLength(1);
+	await expect(left(page)).toHaveCount(0);
+	// It can look again: whoever writes on has the signs.
+	await breaks(false);
+	await page.keyboard.type(" @Slip-1 and");
+	await expect(left(page)).toHaveCount(33);
+	await page.keyboard.type(" so on");
+	await page.waitForTimeout(500);
+	const asked = (await wasAsked(page)).filter((one) => /^Slip-\d+$/.test(one));
+	expect(asked).toHaveLength(new Set(asked).size);
+	expect(asked).toHaveLength(32);
+});
+
+test("a press leaves the caret where it is, and the pick takes the place of the whole name", async ({
+	page,
+}) => {
+	await open(page);
+	await write(page, "Fold @Clone 7 of it and @RNA-01 so");
+	await expect(left(page)).toHaveText(["@Clone 7 of", "@RNA-01"]);
+	const field = messageField(page);
+	const caret = () =>
+		field.evaluate((el: HTMLTextAreaElement) => el.selectionStart);
+	const { x, y } = await goTo(page, 0);
+	await page.mouse.click(x, y);
+	await listed(page, "Clone 7 of plate B");
+	const at = await caret();
+	expect(at).toBeGreaterThan("Fold @".length);
+	expect(at).toBeLessThan("Fold @Clone".length);
+	await page.keyboard.press("ArrowRight");
+	await listed(page, "Clone 7 of plate B");
+	await page.keyboard.press("Enter");
+	const picked = "Fold @Clone 7 of plate B it and";
+	await expect(field).toHaveValue(`${picked} @RNA-01 so`);
+	// Whoever leaves the name has left the list.
+	const other = await goTo(page, 0);
+	await page.mouse.click(other.x, other.y);
+	await expect(rows(page).first()).toHaveText("RNA-010");
+	await page.keyboard.press("End");
+	await expect(list(page)).toHaveCount(0);
+	// Escape is for the list that is there, and not for the next one.
+	await page.mouse.click(other.x, other.y);
+	await page.keyboard.press("Escape");
+	await expect(list(page)).toHaveCount(0);
+	await page.mouse.click(other.x, other.y);
+	await select(page, `${picked} @RNA-01`.length);
+	await page.keyboard.type("3x");
+	await page.keyboard.press("Backspace");
+	await page.keyboard.press("Backspace");
+	await expect(rows(page).first()).toHaveText("RNA-010");
+	await page.keyboard.press("Escape");
+	// And whoever writes in it looks for what stands there then.
+	await page.mouse.click(other.x, other.y);
+	await field.evaluate((el: HTMLTextAreaElement, at) => {
+		el.setSelectionRange(at, at);
+	}, `${picked} @RNA-0`.length);
+	await page.keyboard.type("5");
+	await expect(marks(page)).toHaveText(["@Clone 7 of plate B", "@RNA-051"]);
+	await expect(list(page)).toHaveCount(0);
+	await expect(field).toHaveValue(`${picked} @RNA-051 so`);
+	// A selection that ends in a name is a selection.
+	await page.keyboard.press("End");
+	await page.keyboard.type(" @RNA-01 so");
+	await expect(left(page)).toHaveCount(1);
+	const last = await goTo(page, 0);
+	await page.keyboard.press("Home");
+	await page.keyboard.down("Shift");
+	await page.mouse.click(last.x, last.y);
+	await page.keyboard.up("Shift");
 	await page.waitForTimeout(200);
 	await expect(list(page)).toHaveCount(0);
-	await expect(marks(page)).toHaveCount(0);
+});
+
+test("the reason goes when the person writes, scrolls or leaves the box, and is true when it is read", async ({
+	page,
+}) => {
+	await page.clock.install();
+	await open(page);
+	await paste(page, `Is @Figure-3 so?${"\nand on".repeat(12)}`);
+	await page.clock.runFor(800);
+	const field = messageField(page);
+	await field.evaluate((el: HTMLTextAreaElement) => {
+		const end = el.value.indexOf("\n");
+		el.setSelectionRange(end, end);
+		el.scrollTo(0, 0);
+	});
+	await expect(left(page)).toHaveText(["@Figure-3"]);
+	const says = "“Figure-3” refers to nothing here";
+	// The box can still tell of a scroll that is over.
+	const reads = () =>
+		expect(async () => {
+			const { x, y } = await goTo(page, 0);
+			await page.mouse.move(x + 2, y);
+			await page.waitForTimeout(100);
+			await page.clock.runFor(400);
+			await expect(why(page)).toHaveText(says, { timeout: 1000 });
+		}).toPass();
+	await reads();
+	await page.keyboard.type("O");
+	await expect(why(page)).toHaveCount(0);
+	await page.keyboard.press("Backspace");
+	await reads();
+	await page.mouse.wheel(0, 40);
+	await expect(why(page)).toHaveCount(0);
+	// Where the caret is in it, it goes with the name out of sight.
+	await field.evaluate((el: HTMLTextAreaElement) => {
+		el.scrollTo(0, 0);
+		el.setSelectionRange(5, 5);
+	});
+	await page.keyboard.press("ArrowRight");
+	await expect(why(page)).toHaveText(says);
+	// It goes with its name.
+	const y = (await why(page).boundingBox())?.y ?? 0;
+	await field.evaluate((el) => el.scrollTo(0, 6));
+	await expect
+		.poll(async () => Math.round(y - ((await why(page).boundingBox())?.y ?? 0)))
+		.toBe(6);
+	await field.evaluate((el) => el.scrollTo(0, 200));
+	await expect(why(page)).toHaveCount(0);
+	await field.evaluate((el) => el.scrollTo(0, 0));
+	await page.keyboard.press("ArrowRight");
+	await expect(why(page)).toHaveText(says);
+	await field.blur();
+	await expect(why(page)).toHaveCount(0);
+	// The agent has drawn it since.
+	await page.evaluate(() => window.shellDev?.draws("Figure-3"));
+	await page.clock.runFor(11_000);
+	await expect(left(page)).toHaveCount(1);
+	await goTo(page, 0);
+	await page.clock.runFor(800);
+	await expect(marks(page)).toHaveText(["@Figure-3"]);
+	await expect(left(page)).toHaveCount(0);
+	await expect(why(page)).toHaveCount(0);
+});
+
+test("what a bench writes behind an @ is left alone", async ({ page }) => {
+	await open(page);
+	await write(
+		page,
+		"Kept @37 °C, @37C or @4°C, then @RT with @Jonas and @property, not @Jonas-2",
+	);
+	await expect(left(page)).toHaveText(["@Jonas-2"]);
+	await expect(spoken(page)).toHaveText("“Jonas-2” refers to nothing here");
+});
+
+test("a press on the sign, or Alt and the down key, leads to what there is to pick", async ({
+	page,
+}) => {
+	await open(page);
+	await write(page, "Fold @RNA-001 like @Clone 7 of it and @Figre-2");
+	await expect(left(page)).toHaveCount(3);
+	const field = messageField(page);
+	const { x, y } = await goTo(page, 0);
+	await expect(field).toHaveCSS("cursor", "pointer");
+	await page.mouse.click(x, y);
+	await expect(rows(page)).toHaveCount(2);
+	await expect(why(page)).toHaveCount(0);
+	// While there is something to pick for it, it is no slip.
+	await expect(left(page)).toHaveCount(2);
+	await page.keyboard.press("ArrowDown");
+	await page.keyboard.press("Enter");
+	const first = "Fold @tRNA-controls/RNA-001 like @Clone 7 of";
+	await expect(field).toHaveValue(`${first} it and @Figre-2`);
+	await expect(marks(page)).toHaveText(["@tRNA-controls/RNA-001"]);
+	// The whole of what it goes under gives way.
+	for (let n = 0; n < first.length - 28; n++)
+		await page.keyboard.press("ArrowRight");
+	await page.keyboard.press("Alt+ArrowDown");
+	await listed(page, "Clone 7 of plate B");
+	await page.keyboard.press("Enter");
+	await expect(field).toHaveValue(
+		"Fold @tRNA-controls/RNA-001 like @Clone 7 of plate B it and @Figre-2",
+	);
+	await expect(marks(page)).toHaveCount(2);
+	// For a slip there is nothing to pick: the press is a press.
+	const slip = await goTo(page, 0);
+	await expect(field).not.toHaveCSS("cursor", "pointer");
+	await page.mouse.click(slip.x, slip.y);
+	await expect(why(page)).toHaveText("“Figre-2” refers to nothing here");
+	await expect(list(page)).toHaveCount(0);
+});
+
+test("a pick for a sign takes nothing of what stands behind it", async ({
+	page,
+}) => {
+	await open(page);
+	// " B" is also the end of the other name.
+	await paste(page, "@Clone 7 of plate B and @RNA-001 B");
+	await expect(marks(page)).toHaveCount(1);
+	const { x, y } = await goTo(page, 0);
+	await page.mouse.click(x, y);
+	await expect(rows(page)).toHaveCount(2);
+	await page.keyboard.press("Enter");
+	await expect(messageField(page)).toHaveValue(
+		"@Clone 7 of plate B and @riboswitch-set/RNA-001 B",
+	);
+});
+
+test("the sign stays while the caret goes, and a name is looked for once while it is typed", async ({
+	page,
+}) => {
+	await withNames(page);
+	await open(page);
+	await write(page, "Is @Figre-2");
+	await expect(left(page)).toHaveText(["@Figre-2"]);
+	await held(page, true);
+	await page.keyboard.press("ArrowLeft");
+	await page.waitForTimeout(400);
+	await expect(left(page)).toHaveText(["@Figre-2"]);
+	await held(page, false);
+	await page.keyboard.press("ControlOrMeta+a");
+	await page.keyboard.type("@RNA-00");
+	await expect(rows(page)).not.toHaveCount(0);
+	await page.evaluate(() =>
+		Object.assign(window, { names: { waiting: [], isHeld: true } }),
+	);
+	await page.keyboard.type("2");
+	await page.waitForTimeout(500);
+	const asked = await page.evaluate(
+		() => (window as unknown as { names: Names }).names.waiting.length,
+	);
+	expect(asked).toBe(1);
+});
+
+test("a pasted name is looked for at once, and by the box that is seen alone", async ({
+	page,
+}) => {
+	await page.clock.install();
+	await withNames(page);
+	await open(page, { width: 640, height: 512 });
+	await page
+		.getByRole("group", { name: "Canvas or agent" })
+		.getByRole("button", { name: /^Agent/ })
+		.click();
+	await page.clock.runFor(500);
+	await expect(page.locator('[data-slot="message-field"]')).toHaveCount(2);
+	await held(page, true);
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await page.evaluate(() => navigator.clipboard.writeText("Is @Figure-2"));
+	await page.locator('[data-slot="message-field"]:visible').focus();
+	await page.keyboard.press("ControlOrMeta+v");
+	const asked = () =>
+		page.evaluate(
+			() => (window as unknown as { names: Names }).names.waiting.length,
+		);
+	await page.clock.runFor(30);
+	expect(await asked()).toBe(1);
+	await page.clock.runFor(600);
+	expect(await asked()).toBe(1);
+});
+
+test("a pasted name with spaces is found where its first word begins too many", async ({
+	page,
+}) => {
+	await withNames(
+		page,
+		`const all = Array.from({ length: 30 }, (_, n) => record("Clone " + (n + 1) + " of plate B"));
+		const found = all.filter(({ name }) => name.startsWith(typed));
+		return { found: found.slice(0, 20), more: found.length > 20 };`,
+	);
+	await open(page);
+	await paste(
+		page,
+		"Is @Clone 27 of plate B shorter than @Clone 41 of plate B?",
+	);
+	await expect(marks(page)).toHaveText(["@Clone 27 of plate B"]);
+	await expect(left(page)).toHaveText(["@Clone"]);
+	await goTo(page, 0);
+	await expect(why(page)).toHaveText(`“Clone” refers to nothing here${KEY}`);
+});
+
+test("where Studio cannot look nothing is said of a name, and code is code", async ({
+	page,
+}) => {
+	await open(page, { refers: "broken" });
+	await write(page, "Is @Figre-2 there?");
+	await page.waitForTimeout(600);
+	await expect(left(page)).toHaveCount(0);
+	await open(page);
+	await paste(
+		page,
+		"`@property` and\n```\n@dataclass\n```\nand @样本一的 or @Figre-2",
+	);
+	await expect(left(page)).toHaveText(["@Figre-2"]);
+	// A picture of a name behind an explanation takes no press from the names under it.
+	await write(
+		page,
+		" @RNA-001 is in the first line of this message, and @Figre-2",
+	);
+	await expect(left(page)).toHaveCount(3);
+	await goTo(page, 2);
+	await expect(why(page)).toBeVisible();
+	const under = await why(page).evaluate((tip) => {
+		const { x, y } = tip.getBoundingClientRect();
+		return document.elementFromPoint(x + 8, y + 8)?.contains(tip);
+	});
+	expect(under).not.toBe(true);
+});
+
+test("what was not there is looked for again when the person comes back", async ({
+	page,
+}) => {
+	await page.clock.install();
+	await open(page);
+	await write(page, "Is @Figure-3 there?");
+	await page.clock.runFor(400);
+	await expect(left(page)).toHaveText(["@Figure-3"]);
+	await page.evaluate(() => window.shellDev?.draws("Figure-3"));
+	await page.clock.runFor(11_000);
+	await page.locator("body").click({ position: { x: 5, y: 400 } });
+	await messageField(page).focus();
+	await page.clock.runFor(400);
+	await expect(marks(page)).toHaveText(["@Figure-3"]);
+	await expect(left(page)).toHaveCount(0);
 });
 
 test("Enter waits for what the list will say, and never sends half a sentence", async ({
@@ -1005,6 +2179,7 @@ test("whoever listens hears how many there are and what became a reference", asy
 test("a message takes along what stands in it, and the next one begins with nothing", async ({
 	page,
 }) => {
+	await withNames(page);
 	await open(page, { agent: "working" });
 	await write(page, "Is @fig");
 	await expect(rows(page)).toHaveCount(2);
@@ -1019,17 +2194,16 @@ test("a message takes along what stands in it, and the next one begins with noth
 	await page.keyboard.type("And @Experiment-004?");
 	await expect(marks(page)).toHaveCount(1);
 	await page.keyboard.press("Enter");
-	const held = page.locator('[data-slot="person-message"]').last();
-	await expect(held.locator('[data-slot="ref-chip"]')).toHaveText([
+	const waits = page.locator('[data-slot="person-message"]').last();
+	await expect(waits.locator('[data-slot="ref-chip"]')).toHaveText([
 		"RNA-001 Stem 3",
 		"Figure-2",
 		"Figure-1",
 		"Experiment-004",
 	]);
-	// What was picked for that one is no reference in this one.
-	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-	await page.evaluate(() => navigator.clipboard.writeText("Is @Figure-2"));
-	await page.keyboard.press("ControlOrMeta+v");
+	// What was picked for that one is no reference in this one, before it is looked for.
+	await held(page, true);
+	await paste(page, "Is @Figure-2");
 	await expect(messageField(page)).toHaveValue("Is @Figure-2");
 	await page.waitForTimeout(200);
 	await expect(marks(page)).toHaveCount(0);
@@ -1103,15 +2277,14 @@ test("a name whose answer comes after its message went is none of the next one",
 }) => {
 	await withNames(page);
 	await open(page);
-	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-	await page.evaluate(() => navigator.clipboard.writeText("Is @Figure-2"));
 	await held(page, true);
 	await write(page, "Is @Figure-2");
 	await page.keyboard.press("ControlOrMeta+Enter");
 	await expect(messageField(page)).toHaveValue("");
 	await held(page, false);
 	await page.waitForTimeout(300);
-	await page.keyboard.press("ControlOrMeta+v");
+	await held(page, true);
+	await paste(page, "Is @Figure-2");
 	await expect(messageField(page)).toHaveValue("Is @Figure-2");
 	await page.waitForTimeout(200);
 	await expect(marks(page)).toHaveCount(0);

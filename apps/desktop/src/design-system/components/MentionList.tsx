@@ -1,6 +1,6 @@
 // The list behind "@" in the message field (docs/design/workspace-interaction.md, section 2, "@"). It stands on the message box and
 // the caret stays in the text: what is typed goes on narrowing it, the arrows go through it, Enter and Tab pick, Escape leaves what
-// is typed as text. A name that nothing has closes it without a word: most of what begins with "@" then is just text.
+// is typed as text. A name that nothing has closes it, and the text shows it (`MentionLeft.tsx`).
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { type RefObject, useLayoutEffect, useRef } from "react";
 import { cn } from "@/lib/utils";

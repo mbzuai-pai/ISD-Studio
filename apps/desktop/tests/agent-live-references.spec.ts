@@ -27,6 +27,38 @@ const write = async (page: Page, text: string, refers: number) => {
 	await field(page).pressSequentially(text);
 	await expect(marks(page)).toHaveCount(refers);
 };
+/** Nothing is found any more from `mute` on, until it is let go: what is asked for waits. */
+const canMute = async (page: Page) => {
+	await page.route("**/workspace/dev/names.ts*", async (route) => {
+		const response = await route.fetch();
+		const own = await response.text();
+		const as = "export async function lookFor(";
+		expect(own).toContain(as);
+		await route.fulfill({
+			response,
+			body: `${own.replace(as, "async function theirs(")}
+				let waiting = [];
+				window.mute = (isMute, fails) => {
+					window.isMute = isMute;
+					for (const go of waiting.splice(0)) go(fails);
+				};
+				export async function lookFor(typed) {
+					if (window.isMute && await new Promise((go) => waiting.push(go))) throw new Error("nothing answers");
+					return theirs(typed);
+				}`,
+		});
+	});
+	return (isMute: boolean, fails = false) =>
+		page.evaluate(
+			([isMute, fails]) =>
+				(
+					window as unknown as {
+						mute: (isMute: boolean, fails: boolean) => void;
+					}
+				).mute(isMute, fails),
+			[isMute, fails],
+		);
+};
 /** What the messages took along, by what each stands for. */
 const took = async (page: Page) =>
 	(await asked(page))
@@ -54,6 +86,7 @@ const took = async (page: Page) =>
 test("what a message refers to goes with it, and stands in it afterwards", async ({
 	page,
 }) => {
+	const mute = await canMute(page);
 	await open(page, "steer", "ready");
 	await write(page, "看 @fig", 0);
 	await page.getByRole("option", { name: "Figure-2" }).click();
@@ -74,12 +107,13 @@ test("what a message refers to goes with it, and stands in it afterwards", async
 		/^RNA-012:35–52riboswitch-set · 18 nt[ACGU]{18}$/,
 	);
 	await page.keyboard.press("Escape");
-	// The next one begins with nothing, and words alone are words alone.
+	// The next one begins with nothing: where nothing is found, words are words.
+	await mute(true);
 	await field(page).fill("Is @Figure-2 right?");
 	await expect(field(page)).toHaveText("Is @Figure-2 right?");
-	await page.waitForTimeout(200);
+	await page.waitForTimeout(400);
 	await expect(marks(page)).toHaveCount(0);
-	await field(page).press("Enter");
+	await field(page).press("ControlOrMeta+Enter");
 	await expect(turns(page).last()).toContainText("You wrote: Is @Figure-2");
 	await expect(chips(page)).toHaveCount(2);
 	expect((await took(page)).at(-1)?.refers).toEqual([]);
@@ -753,6 +787,7 @@ test("two that come back at once both have what they refer to", async ({
 test("a box that is emptied keeps no names, also when another message is taken back in the same moment", async ({
 	page,
 }) => {
+	const changes = await versions(page);
 	await open(page, "none", "ready");
 	await does(page, (service) => {
 		service.tells(false);
@@ -770,10 +805,79 @@ test("a box that is emptied keeps no names, also when another message is taken b
 		service.tells(true);
 	});
 	await expect(field(page)).toHaveValue("");
+	// It is looked for again, and is what has this name by now.
+	await changes();
 	await field(page).fill("Then @Figure-2 again");
+	await expect(marks(page)).toHaveText(["@Figure-2"]);
+	await field(page).press("Enter");
+	await expect(field(page)).toHaveValue("");
+	expect(await versionsIn(page)).toEqual(["b"]);
+});
+
+test("in a message that came back a sign goes when the thing is there, and no reference comes", async ({
+	page,
+}) => {
+	await page.clock.install();
+	await open(page, "steer", "ready");
+	await does(page, (service) =>
+		service.breaks("sendMessage", {
+			status: 409,
+			code: null,
+			detail: "The project is locked.",
+			record: null,
+		}),
+	);
+	const sign = panel(page).locator('[data-slot="mention-left"]:visible');
+	await write(page, "Is @Figure-3 so?", 0);
+	await expect(sign).toHaveText(["@Figure-3"]);
+	await field(page).press("ControlOrMeta+Enter");
+	await expect(composer(page)).toContainText("The project is locked.");
+	await expect(field(page)).toHaveValue("Is @Figure-3 so?");
+	await expect(sign).toHaveText(["@Figure-3"]);
+	await page.evaluate(() => window.shellDev?.draws("Figure-3"));
+	await page.clock.fastForward(11_000);
+	await field(page).blur();
+	await field(page).focus();
+	await expect(sign).toHaveCount(0);
 	await page.waitForTimeout(300);
 	await expect(marks(page)).toHaveCount(0);
 });
+
+for (const [how, fails] of [
+	["comes when the message is back", false],
+	["never comes", true],
+] as const)
+	test(`a message comes back as the same one where the answer to its name ${how}`, async ({
+		page,
+	}) => {
+		const mute = await canMute(page);
+		await open(page, "steer", "ready");
+		await does(page, (service) => {
+			service.tells(false);
+			for (let n = 0; n < 3; n++)
+				service.breaks("sendMessage", undefined, true);
+		});
+		await mute(true);
+		const text = "Is @Figure-2";
+		await field(page).pressSequentially(text);
+		// By the button the box loses the keyboard meanwhile.
+		if (fails) await field(page).press("ControlOrMeta+Enter");
+		else await composer(page).locator('[data-slot="send"]').click();
+		await expect(composer(page)).toContainText("the agent gets it once");
+		await expect(field(page)).toHaveValue(text);
+		await mute(false, fails);
+		await page.waitForTimeout(600);
+		await expect(marks(page)).toHaveCount(0);
+		await expect(page.getByRole("listbox")).toHaveCount(0);
+		const first = (await took(page)).at(-1);
+		expect(first?.refers).toEqual([]);
+		const before = (await took(page)).length;
+		await field(page).press("ControlOrMeta+Enter");
+		await expect
+			.poll(async () => (await took(page)).length)
+			.toBeGreaterThan(before);
+		expect((await took(page)).at(-1)).toEqual(first);
+	});
 
 test("a name that was taken away again changes nothing in the message that comes back", async ({
 	page,
@@ -807,6 +911,7 @@ test("a name that was taken away again changes nothing in the message that comes
 test("Retry sends what its turn referred to as another message than the same words in the box", async ({
 	page,
 }) => {
+	const mute = await canMute(page);
 	await open(page, "steer", "ready");
 	await write(page, "Fail @Figure-2 now", 1);
 	await field(page).press("Enter");
@@ -815,8 +920,9 @@ test("Retry sends what its turn referred to as another message than the same wor
 		service.tells(false);
 		for (let n = 0; n < 3; n++) service.breaks("sendMessage", undefined, true);
 	});
+	await mute(true);
 	await field(page).fill("Fail @Figure-2 now");
-	await field(page).press("Enter");
+	await field(page).press("ControlOrMeta+Enter");
 	await expect(composer(page)).toContainText("the agent gets it once");
 	const before = await took(page);
 	expect(before.at(-1)?.refers).toEqual([]);
@@ -896,6 +1002,10 @@ test("the same words that refer to something else are another message", async ({
 	await expect(composer(page)).toContainText("the agent gets it once");
 	const again = await took(page);
 	expect(again.at(-1)?.message_id).toBe(before[0].message_id);
+	// Also after a while: a reference more would make another message of it, and the agent would do the work twice.
+	await page.waitForTimeout(600);
+	await expect(marks(page)).toHaveCount(0);
+	await expect(composer(page)).toContainText("the agent gets it once");
 	// Now the name is a reference.
 	await field(page).press("End");
 	for (let n = 0; n < 7; n++) await field(page).press("ArrowLeft");

@@ -43,7 +43,7 @@ import {
 	type AgentStandInSession as Session,
 	useAgentStandIn,
 } from "./agentStandIn";
-import { lookFor, lookUp } from "./names";
+import { draws, lookFor, lookUp } from "./names";
 import type { ServiceStandIn } from "./serviceStandIn";
 import { OFFERS, type SessionsStandIn } from "./sessionsStandIn";
 import {
@@ -74,6 +74,8 @@ declare global {
 			withdraw: () => void;
 			/** What the last message refers to: the one that is held, or the last that was sent. */
 			referred: () => readonly Mention[] | undefined;
+			/** The project has another figure by now. */
+			draws: (name: string) => void;
 			/** The pretended service that feeds the panel, with `service=…`. */
 			service: ServiceStandIn;
 			/** The one with several sessions, with `service=sessions`. */
@@ -212,6 +214,7 @@ export function ShellPage() {
 			withdraw: () => dev.current?.withdrawFirst(),
 			referred: () =>
 				(dev.current?.held ?? dev.current?.turns.at(-1)?.words)?.mentions,
+			draws,
 			get service() {
 				return serving.current as ServiceStandIn;
 			},
