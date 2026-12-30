@@ -803,14 +803,13 @@ test("a stretch can be written as GenBank writes it", async ({ page }) => {
 	await open(page);
 	await write(
 		page,
-		"Is @RNA-012:10..25 so? @RNA-012:10.. And @RNA-012:10. Or @RNA-012:11... No",
+		"Is @RNA-012:10..25 so? @RNA-012:10.. And @RNA-012:10. Or @RNA-012:11",
 	);
 	// Never the first position alone where a stretch is meant.
-	await expect(marks(page)).toHaveText([
-		"@RNA-012:10..25",
-		"@RNA-012:10",
-		"@RNA-012:11",
-	]);
+	const all = ["@RNA-012:10..25", "@RNA-012:10", "@RNA-012:11"];
+	await expect(marks(page)).toHaveText(all);
+	await page.keyboard.type("... No");
+	await expect(marks(page)).toHaveText(all);
 	await page.keyboard.press("Enter");
 	const sent = page.locator('[data-slot="person-message"]').last();
 	await expect(sent.locator('[data-slot="ref-chip"]')).toHaveText([

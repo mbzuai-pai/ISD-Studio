@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
 	goesOnWith,
 	halfRange,
+	isNameOf,
 	labelOf,
 	type Mention,
 	mentionsIn,
@@ -138,6 +139,15 @@ test("a whole name is told from a half one, and a stretch from its beginning", (
 		expect(goesOnWith(typed, clone), typed).toBe(false);
 	// A name of its own that has the sign.
 	expect(halfRange("chr1:1", { ...one, name: "chr1:100-200" })).toBeUndefined();
+	// An accent may be a character of its own in a file, and nobody types it so.
+	const gene = { ...one, name: "Ge\u0300ne-7" };
+	expect(halfRange("g\u00e8ne-7:3-", gene)).toBe(":3-");
+	expect(wholeOf("set-a/g\u00e8ne-7", [gene])).toBe(gene);
+	expect(goesOnWith("G\u00e8ne-7:", gene)).toBe(true);
+	expect(isNameOf("@g\u00e8ne-7", gene)).toBe(true);
+	expect(labelOf({ ...gene, words: "@set-a/g\u00e8ne-7" })).toBe(
+		"set-a/Ge\u0300ne-7",
+	);
 });
 
 test("only the end of a reference goes with it, and nothing else that stands behind the caret", () => {

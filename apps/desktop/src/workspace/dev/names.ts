@@ -1,10 +1,10 @@
 // What "@" finds in the pretended project: as the service answers it (docs/design/workspace-protocol-details.md, "Mention forms").
 // Two datasets have records of the same name, one name has a space, and one is longer than its row.
-import type { Referable } from "@/design-system/components";
+import type { Cited, Referable } from "@/design-system/components";
 
 const numbered = (n: number) => `RNA-${String(n).padStart(3, "0")}`;
-const uri = (path: string) =>
-	`isd://3f2a9c1e-7b64-4d08-9e15-c2a7d5f0b816/${path}`;
+export const PROJECT = "isd://3f2a9c1e-7b64-4d08-9e15-c2a7d5f0b816";
+const uri = (path: string) => `${PROJECT}/${path}`;
 const record = (within: string, name: string): Referable => ({
 	id: uri(
 		`dataset/${within === "riboswitch-set" ? 1 : 2}/record/${encodeURIComponent(name)}`,
@@ -85,6 +85,64 @@ function find(typed: string) {
 			(name, n) => name.startsWith(text) && (n === 0 || text.includes("/")),
 		);
 	return [...new Set([...exact, ...all.filter(begins), ...all.filter(has)])];
+}
+
+/** A sequence that this record has every time. */
+function sequenceOf(name: string) {
+	let at = [...name].reduce((sum, one) => sum * 31 + one.charCodeAt(0), 7);
+	return Array.from({ length: LENGTH }, () => {
+		at = (at * 1103515245 + 12345) % 2 ** 31;
+		return "ACGU"[(at >> 16) % 4];
+	}).join("");
+}
+function factsOf({ kind, name }: Referable): Cited["facts"] {
+	if (kind === "record") return [{ name: "Length", value: `${LENGTH} nt` }];
+	if (kind !== "dataset") return [];
+	const { length } = RECORDS.filter(({ within }) => within === name);
+	return [{ value: `${length} records` }];
+}
+
+/** What the agent names. Of a file nothing can be told yet, "?v=before" is a version that is not the newest, and the rest is not there. */
+export async function lookUp(address: string): Promise<Cited | undefined> {
+	const how = new URLSearchParams(window.location.search).get("refers");
+	await new Promise((go) => setTimeout(go, how === "slow" ? 1000 : 20));
+	if (how === "broken") throw new Error("nothing answers");
+	const [id, version] = address.split("?v=");
+	if (!id.startsWith(PROJECT) || id.includes("/file/")) return undefined;
+	const [whole, from, to] =
+		/^(.+)\/region\/(\d+)-(\d+)$/.exec(id)?.slice(1) ?? [];
+	const it = [...THINGS, ...RECORDS].find((one) => one.id === (whole ?? id));
+	const state = version === "before" ? "stale" : "current";
+	if (it && !whole)
+		return {
+			...it,
+			state,
+			facts: factsOf(it),
+			path: it.kind === "artifact" ? `figures/${it.name}.svg` : undefined,
+		};
+	if (it && Number(to) <= LENGTH) {
+		const part = sequenceOf(it.name).slice(Number(from) - 1, Number(to));
+		return {
+			...it,
+			kind: "region",
+			range: `${from}–${to}`,
+			state,
+			facts: [
+				{ name: "Length", value: `${part.length} nt` },
+				{ name: "Sequence", value: part, mono: true },
+			],
+		};
+	}
+	const [, kind, name] =
+		/\/(record|artifact|experiment)\/([^/]+)/.exec(id) ?? [];
+	// A run, say.
+	if (!kind) return undefined;
+	return {
+		kind: kind as Cited["kind"],
+		name: kind === "record" ? decodeURIComponent(name) : undefined,
+		range: whole && `${from}–${to}`,
+		state: "unresolved",
+	};
 }
 
 /** `?refers=slow`: it takes a second. `?refers=broken`: it does not work. */

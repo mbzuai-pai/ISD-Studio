@@ -21,7 +21,6 @@
 import { Slot } from "@radix-ui/react-slot";
 import type { LucideIcon } from "lucide-react";
 import {
-	Fragment,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -34,6 +33,7 @@ import { createPortal } from "react-dom";
 import { growingButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { movedByKey, watchNavigationKeys } from "../navigation-key";
+import { AgentText, agentWords } from "./AgentText";
 import { ActorLabel, actorInLine, agentName, type ShownActor } from "./actors";
 import { KindIcon, kindWord, type ShownKind } from "./kinds";
 import { ErrorLine, LoadingWord } from "./marks";
@@ -55,10 +55,10 @@ export type PeekContent = {
 	/** The last change and who made it. */
 	lastChange?: { when: string; actor: ShownActor };
 	/**
-	 * What tells this one from others of its kind, for a part of a record: its positions, its length, its sequence. A sequence is
-	 * set in monospace.
+	 * What tells this one from others of its kind: its dataset, how long it is, its sequence, which is set in monospace. Each value
+	 * says what it is, "72 nt"; `name` is for assistive technology, which has no layout to go by.
 	 */
-	facts?: readonly { name: string; value: string; mono?: boolean }[];
+	facts?: readonly { name?: string; value: string; mono?: boolean }[];
 	/** A rendering: a thumbnail, a few rows. */
 	preview?: ReactNode;
 	/** Or its first lines, as text. */
@@ -83,6 +83,10 @@ export type PeekContent = {
 	/** What failed, in the service's words. */
 	error?: string;
 };
+
+/** Where it lives, unless its name says so or nothing is known of it. */
+export const pathOf = ({ path, name, unmatched }: PeekContent) =>
+	unmatched || path === name ? undefined : path;
 
 /** "v2" as a sentence has it: "version 2". */
 export const versionWord = (version?: string) =>
@@ -118,18 +122,20 @@ export function peekDescription(content: PeekContent): string {
 		sentences.push(`${facts.join(", ")}.`);
 		// Letter by letter a sequence would take the rest of the sentence with it.
 		for (const { name, value, mono } of content.facts ?? [])
-			if (!mono) sentences.push(`${name} ${value}.`);
+			if (!mono) sentences.push(`${name ? `${name} ` : ""}${value}.`);
 		if (content.lastChange)
 			sentences.push(
 				`Last changed ${changedBy(content.lastChange.actor)}, ${content.lastChange.when}.`,
 			);
+		// A path is long to hear: only where nothing else is told.
+		else if (pathOf(content)) sentences.push(`Path ${content.path}.`);
 	}
 	if (content.consequence) sentences.push(content.consequence);
 	if (content.status === "loading") sentences.push("Loading the preview.");
 	if (content.status === "error")
 		sentences.push("The preview could not be loaded.");
 	if (content.status === "empty") sentences.push("There is no preview.");
-	return sentences.join(" ");
+	return agentWords(sentences.join(" "));
 }
 
 /** The card's contents. `onRetry` draws a Retry button, which only a card that can take a click can use. */
@@ -145,6 +151,12 @@ export function PeekCardBody({
 	const { status = "ready" } = content;
 	const skeleton = useDelayedFlag(status === "loading");
 	const hasPreview = Boolean(content.preview || content.firstLines?.length);
+	const facts = content.unmatched ? [] : (content.facts ?? []);
+	const told = facts.filter(({ mono }) => !mono).map(({ value }) => value);
+	const path = pathOf(content);
+	const sequence = facts.find(({ mono }) => mono)?.value;
+	const hasRows =
+		!content.unmatched && Boolean(content.version || content.lastChange);
 	return (
 		<div
 			data-slot="peek-card-body"
@@ -217,47 +229,48 @@ export function PeekCardBody({
 						))}
 				</div>
 			)}
-			{/* Not a heading: a peek is a tooltip, and a heading inside it would take a place in the page's outline. */}
-			<div
-				data-slot="peek-title"
-				className="flex items-center gap-1.5 text-base font-semibold"
-			>
-				{content.icon ? (
-					<content.icon aria-hidden className="size-4 shrink-0 text-quiet" />
-				) : (
-					<KindIcon kind={content.kind} className="text-quiet" />
+			<div className="grid text-quiet">
+				{/* Not a heading: a peek is a tooltip, and a heading inside it would take a place in the page's outline. */}
+				<div
+					data-slot="peek-title"
+					className="flex gap-1.5 text-base font-semibold"
+				>
+					{/* On the first line of a long name. */}
+					<span className="flex h-lh shrink-0 items-center">
+						{content.icon ? (
+							<content.icon aria-hidden className="size-4" />
+						) : (
+							<KindIcon kind={content.kind} />
+						)}
+					</span>
+					<span className="min-w-0 text-chalk wrap-anywhere">
+						<AgentText prose>{content.name}</AgentText>
+					</span>
+				</div>
+				{/* Under the name, and not under its icon: what tells it from others needs no word before it. */}
+				{told.length > 0 && (
+					<p data-slot="peek-facts" className="pl-5.5 wrap-anywhere">
+						<AgentText prose>{told.join(" · ")}</AgentText>
+					</p>
 				)}
-				<span className="min-w-0 break-words">{content.name}</span>
+				{sequence && (
+					<p className="mt-1 pl-5.5 break-all font-mono text-xs/5 text-chalk">
+						<AgentText>{sequence}</AgentText>
+					</p>
+				)}
+				{path && (
+					<p className="pl-5.5 break-all font-mono text-xs/5">
+						<AgentText>{path}</AgentText>
+					</p>
+				)}
 			</div>
-			{!content.unmatched && (
+			{hasRows && (
+				// What kind of thing it is its icon and its name say.
 				<dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-					<dt className="text-quiet">Kind</dt>
-					<dd>{kindWord(content.kind)}</dd>
 					{content.version && (
 						<>
 							<dt className="text-quiet">Version</dt>
 							<dd className="tabular-nums">{content.version}</dd>
-						</>
-					)}
-					{content.facts?.map(({ name, value, mono }) => (
-						<Fragment key={name}>
-							<dt className="text-quiet">{name}</dt>
-							<dd
-								className={cn(
-									"min-w-0 break-words tabular-nums",
-									mono && "break-all font-mono text-xs/5",
-								)}
-							>
-								{value}
-							</dd>
-						</Fragment>
-					))}
-					{content.path && (
-						<>
-							<dt className="text-quiet">Path</dt>
-							<dd className="break-all font-mono text-xs text-quiet">
-								{content.path}
-							</dd>
 						</>
 					)}
 					{content.lastChange && (
@@ -352,6 +365,8 @@ export type PeekCardProps = {
 	 * anchor then has `aria-expanded`, and `aria-controls` the card while it is open.
 	 */
 	openOnActivate?: boolean;
+	/** Over the anchor where it has room: under a word of a text it would lie on what is read next. */
+	above?: boolean;
 	/** Extra classes for the card. */
 	className?: string;
 };
@@ -368,6 +383,7 @@ export function PeekCard({
 	children,
 	content,
 	openOnActivate = false,
+	above = false,
 	className,
 }: PeekCardProps) {
 	const id = useId();
@@ -514,8 +530,9 @@ export function PeekCard({
 		const height = box.offsetHeight;
 		const gap = 6;
 		const below = window.innerHeight - at.bottom;
+		const fitsAbove = at.top >= height + gap + 8;
 		const top =
-			below >= height + gap + 8 || below >= at.top
+			!(above && fitsAbove) && (below >= height + gap + 8 || below >= at.top)
 				? at.bottom + gap
 				: at.top - gap - height;
 		const to = {
@@ -556,7 +573,7 @@ export function PeekCard({
 		box.style.left = `${to.left + (to.left - placed.left)}px`;
 		box.style.top = `${to.top + (to.top - placed.top)}px`;
 		box.style.visibility = "visible";
-	}, []);
+	}, [above]);
 	// When it opens and whenever what it shows changes, and when its size changes for any other reason.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `content` is what changes the card's size, `open` is when it exists
 	useLayoutEffect(() => {

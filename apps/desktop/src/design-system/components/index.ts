@@ -24,6 +24,13 @@ export {
 	type ShownSession,
 } from "./actors";
 export { SETTLES } from "./answerGuard";
+export { WITH_AFTER, WITH_BEFORE } from "./beside";
+export {
+	type LooksUp,
+	LooksUpContext,
+	looksUpWith,
+	Referred,
+} from "./Cited";
 export {
 	Composer,
 	type ComposerLine,
@@ -56,6 +63,7 @@ export {
 	type ViewChipProps,
 } from "./ContextTray";
 export { Conversation, type ConversationProps } from "./Conversation";
+export type { Cited } from "./citing";
 export {
 	KindIcon,
 	kindInfo,
@@ -129,7 +137,6 @@ export {
 } from "./portal";
 export {
 	pairText,
-	peekAt,
 	RefChip,
 	type RefChipProps,
 	RefChipTray,
@@ -150,6 +157,7 @@ export {
 	type RequestCardProps,
 } from "./RequestCard";
 export { Switch, type SwitchProps } from "./Switch";
+export { allSaid, sourceSaid } from "./saying";
 export {
 	type TabCloseRequest,
 	type TabItem,

@@ -602,7 +602,7 @@ test.describe("that it counts once is not said", () => {
 		await open(page);
 		await inDoubt(page, "Blue");
 		await does(page, (service) => {
-			service.stopsFor = 1500;
+			service.stopsLate = true;
 			void service.routes.sendMessage("session-1", {
 				message_id: "elsewhere",
 				text: "Whisper which colour",
@@ -619,7 +619,8 @@ test.describe("that it counts once is not said", () => {
 		// Nobody has been told that, so nobody can have wanted it.
 		await isTwice(page);
 		await expect(field(page)).toHaveText("Blue");
-		await page.waitForTimeout(1500);
+		await does(page, (service) => service.stops());
+		await page.waitForTimeout(500);
 		expect(await got(page)).toEqual(["Whisper which colour"]);
 		expect((await asked(page)).map(({ route }) => route)).not.toContain(
 			"resumeSession",
@@ -981,7 +982,7 @@ test("a message that waits for the turn to end is not sent once more where the t
 	});
 	await expect(card(page)).toBeVisible();
 	await does(page, (service) => {
-		service.stopsFor = 1500;
+		service.stopsLate = true;
 	});
 	await page.waitForTimeout(1100);
 	// It was written before the question was there.
@@ -997,6 +998,7 @@ test("a message that waits for the turn to end is not sent once more where the t
 			text: "Blue",
 		});
 	}, id);
+	await does(page, (service) => service.stops());
 	await expect(turns(page).last()).toContainText("Stopped by you", {
 		timeout: 9000,
 	});

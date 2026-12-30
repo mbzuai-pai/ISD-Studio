@@ -69,9 +69,9 @@ test("what a message refers to goes with it, and stands in it afterwards", async
 	]);
 	// A press shows what it is, for as long as it leads nowhere.
 	await expect(turns(page)).toContainText("You wrote:");
-	await chips(page).last().getByRole("button").click();
-	await expect(page.locator("[data-slot=peek-card-body]")).toContainText(
-		"RNA-012:35–52KindRegion",
+	await chips(page).last().click();
+	await expect(page.locator("[data-slot=peek-card-body]")).toHaveText(
+		/^RNA-012:35–52riboswitch-set · 18 nt[ACGU]{18}$/,
 	);
 	await page.keyboard.press("Escape");
 	// The next one begins with nothing, and words alone are words alone.
@@ -83,6 +83,71 @@ test("what a message refers to goes with it, and stands in it afterwards", async
 	await expect(turns(page).last()).toContainText("You wrote: Is @Figure-2");
 	await expect(chips(page)).toHaveCount(2);
 	expect((await took(page)).at(-1)?.refers).toEqual([]);
+});
+
+test("what has no more to say than its name is no button", async ({ page }) => {
+	await open(page, "steer", "ready");
+	await write(page, "Is “@Experiment-004” like (@Figure-2)?", 2);
+	await field(page).press("Enter");
+	await expect(turns(page)).toContainText("You wrote:");
+	const [experiment, figure] = [chips(page).first(), chips(page).last()];
+	await expect(figure.locator("xpath=ancestor::div[1]")).toHaveText(
+		"Is “Experiment-004” like (Figure-2)?",
+	);
+	await expect(experiment).toHaveText("Experiment-004");
+	await experiment.hover();
+	await page.waitForTimeout(500);
+	await expect(page.locator("[data-slot=peek-card]")).toHaveCount(0);
+	await figure.hover();
+	await expect(page.locator("[data-slot=peek-card-body]")).toHaveText(
+		"Figure-2figures/Figure-2.svg",
+	);
+	await expect(figure).toHaveRole("button");
+	await expect(experiment).not.toHaveRole("button");
+	// A line does not end between a chip and the signs around it.
+	for (let width = 90; width < 260; width += 2)
+		expect(
+			await experiment.evaluate((el, width) => {
+				const words = el.closest("article") as HTMLElement;
+				words.style.width = `${width}px`;
+				const beside = el.parentElement as HTMLElement;
+				const it = el.getBoundingClientRect();
+				return [beside.firstChild, beside.lastChild].map((sign) => {
+					const range = document.createRange();
+					range.selectNode(sign as Node);
+					const { top, bottom } = range.getBoundingClientRect();
+					return bottom > it.top && top < it.bottom;
+				});
+			}, width),
+			`at ${width} px`,
+		).toEqual([true, true]);
+});
+
+test("a long name in a message keeps both of its ends, and its card has all of it", async ({
+	page,
+}) => {
+	await open(page, "steer", "ready");
+	await write(page, "Is @NZ", 0);
+	await page.getByRole("option").first().click();
+	await expect(marks(page)).toHaveCount(1);
+	const name = (await marks(page).textContent())?.slice(1) ?? "";
+	expect(name.length).toBeGreaterThan(36);
+	await field(page).press("Enter");
+	await expect(turns(page)).toContainText("You wrote:");
+	await expect(chips(page)).toHaveText(
+		`${name.slice(0, 20)}…${name.slice(-14)}`,
+	);
+	await chips(page).click();
+	await expect(page.locator("[data-slot=peek-title]")).toHaveText(name);
+});
+
+test("a sign between two links stands there once", async ({ page }) => {
+	await open(page, "steer", "ready");
+	await say(
+		page,
+		'[A](https://rfam.org/a)"[B](https://rfam.org/b), "[C](https://rfam.org/c)".',
+	);
+	await expect(turns(page)).toContainText('You wrote: A"B, "C".');
 });
 
 test("Attach opens the list, where nothing else can go along", async ({
@@ -231,6 +296,76 @@ test("letters after + are a name in a small window too, and never other limits",
 	).toBeFocused();
 	await page.keyboard.press("Escape");
 	await expect(field(page)).toHaveValue("");
+});
+
+for (const [state, says, more] of [
+	["gone", "Figure-2 (that version not kept)", "This version was not kept."],
+	[
+		"missing",
+		"Figure-2 (file not found)",
+		"It may have been moved or renamed outside Studio.",
+	],
+	[
+		"unresolved",
+		"Figure-2 (not found in this project)",
+		"It is not in this project any more.",
+	],
+] as const)
+	test(`a message says what became of what it refers to: ${state}`, async ({
+		page,
+	}) => {
+		await page.route("**/workspace/dev/names.ts*", async (route) => {
+			const response = await route.fetch();
+			const as = "export async function lookUp(";
+			const own = await response.text();
+			expect(own).toContain(as);
+			await route.fulfill({
+				response,
+				body: `${own.replace(as, "async function theirs(")}
+					export const lookUp = async (address) => ({
+						...(await theirs(address)),
+						...(address.endsWith("/artifact/2") && { state: "${state}" }),
+					});`,
+			});
+		});
+		await open(page, "steer", "ready");
+		await write(page, "Is @Figure-2 or @Figure-1 right?", 2);
+		await field(page).press("Enter");
+		await expect(chips(page)).toHaveText([says, "Figure-1"]);
+		// What still comes in scrolls, and that closes a peek.
+		await expect(turns(page)).toContainText("You wrote: Is @Figure-2");
+		await chips(page).first().click();
+		await expect(page.locator("[data-slot=peek-card-body]")).toContainText(
+			more,
+		);
+	});
+
+test("what Studio knows of a thing is said at once where it is named again", async ({
+	page,
+}) => {
+	await page.route("**/workspace/dev/names.ts*", async (route) => {
+		const response = await route.fetch();
+		const as = "export async function lookUp(";
+		const own = await response.text();
+		expect(own).toContain(as);
+		// It is told once, and after that no answer comes.
+		await route.fulfill({
+			response,
+			body: `${own.replace(as, "async function theirs(")}
+				let asked = 0;
+				export async function lookUp(address) {
+					if (asked++ > 0) await new Promise(() => {});
+					return { ...(await theirs(address)), state: "stale" };
+				}`,
+		});
+	});
+	await open(page, "steer", "ready");
+	for (const n of [1, 2]) {
+		await write(page, "Is @Figure-2 right?", 1);
+		await field(page).press("Enter");
+		await expect(chips(page)).toHaveCount(n);
+		await expect(chips(page).last()).toHaveText("Figure-2 (older version)");
+	}
 });
 
 for (const how of ["edits", "takes back"] as const)

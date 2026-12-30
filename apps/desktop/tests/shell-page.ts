@@ -78,7 +78,7 @@ export type OpenOptions = {
 		| "unchecked"
 		| "unchecked-maybe-sent";
 	/** At the end it says what it found at length, with every kind of Markdown. While it works it is writing that. */
-	says?: "report" | "links" | "steps";
+	says?: "report" | "links" | "cites" | "steps";
 	/** The service has stopped: the line under the title row says so. */
 	notice?: "service";
 	/**

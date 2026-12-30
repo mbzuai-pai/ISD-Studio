@@ -534,7 +534,7 @@ const UNSPACED =
  * "(address "title")" after a "]": an address in angles can have spaces, and any other has its brackets in pairs. Nobody writes
  * more than a few spaces there, and room for any number of them in three places would be tried in every way.
  */
-const TARGET =
+export const TARGET =
 	/\([ \t\n]{0,8}(?:<([^<>\n]*)>|((?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*))(?:[ \t\n]{1,8}(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'))?[ \t\n]{0,8}\)/y;
 
 export function inlineOf(source: string, live = false): Inline[] {

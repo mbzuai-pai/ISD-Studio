@@ -1851,24 +1851,22 @@ for (const { name } of themes) {
 				/^Chip peek, version not kept/,
 			]) {
 				const figure = card(label);
-				expect(figure.text, String(label)).toContain("Artifact");
+				expect(figure.text, String(label)).toContain("Figure-2");
 				expect(figure.text, String(label)).not.toContain("row 1");
-				expect(figure.text, String(label)).not.toContain("Path");
 			}
-			// A file that is not there is a file, at its own path, and not a figure.
+			// A file whose name is its path says it once, and is not a figure.
 			const missing = card(/^Chip peek, file not found/);
-			expect(missing.text).toMatch(/KindFilePathnotes\.md/);
+			expect(missing.text).toMatch(/^notes\.md(?!notes)/);
 			expect(missing.text).not.toContain("Figure-2");
 			// A range that matches nothing has no kind, version, path or last change: nothing could make them true of it.
 			const nothing = card(/^Chip peek, not found in this project/);
 			expect(nothing.text).toContain("RNA-009:1–20 is not in this project");
-			for (const word of ["Kind", "Version", "Path", "Last change", "Artifact"])
+			for (const word of ["Version", "Last change", "Artifact"])
 				expect(nothing.text, word).not.toContain(word);
 			// The card with a preview is a record that has one; the one without is a file of a format Studio does not draw.
 			expect(card(/^Ready, first lines/).preview).toBe(true);
 			const plain = card(/^No preview/);
 			expect(plain.preview).toBe(false);
-			expect(plain.text).toMatch(/KindFile/);
 			expect(plain.text).toContain("plate-reader-export.xlsx");
 			expect(plain.text).not.toContain("row 1");
 		});

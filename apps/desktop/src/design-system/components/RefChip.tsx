@@ -35,6 +35,7 @@ export function refStateText(
 			return null;
 		case "stale":
 			// "Removed": the resource is gone from the project and the pinned version is still in History, so the agent can read it.
+			if (!version && !latest) return "older version";
 			return latest === "deleted"
 				? `removed · ${version ?? "that version"} kept`
 				: `older · ${version ?? "an earlier version"}, now ${latest ?? "newer"}`;
@@ -91,9 +92,11 @@ export function refName({
 			break;
 		case "stale":
 			parts.push(
-				latest === "deleted"
-					? `removed, ${versionWord(version)} kept`
-					: `older, ${version ? versionWord(version) : "an earlier version"}, now ${latest ? versionWord(latest) : "newer"}`,
+				!version && !latest
+					? "older version"
+					: latest === "deleted"
+						? `removed, ${versionWord(version)} kept`
+						: `older, ${version ? versionWord(version) : "an earlier version"}, now ${latest ? versionWord(latest) : "newer"}`,
 			);
 			break;
 		case "gone":
@@ -236,16 +239,25 @@ export function refLabel(
 		: `${label}:${rangeText(range)}`;
 }
 
-/** What a chip shows of a thing of which no more is known than what it is and what it is in. */
+/** What a small card shows of a thing: what it is in, and what else is known of it. */
 export const peekAt = ({
 	kind,
 	name,
 	range,
+	bases,
 	within,
-}: Pick<Referable, "kind" | "name" | "range" | "within">): PeekContent => ({
+	facts = [],
+	path,
+}: Pick<Referable, "kind" | "name" | "range" | "within"> &
+	Pick<RefChipProps, "bases"> &
+	Pick<PeekContent, "facts" | "path">): PeekContent => ({
 	kind,
-	name: refLabel(name, range, kind),
-	facts: within ? [{ name: kindWord("dataset"), value: within }] : [],
+	name: refLabel(name, range, kind, bases),
+	facts: [
+		...(within ? [{ name: kindWord("dataset"), value: within }] : []),
+		...facts,
+	],
+	path,
 	note: "",
 });
 

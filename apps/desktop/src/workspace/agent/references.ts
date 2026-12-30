@@ -2,16 +2,24 @@
 // where it stands in the text (ADR 0002, section 5). The record keeps the second, so a message that comes back has its references.
 import type { MessageRequest } from "@/agent-bridge/types";
 import {
+	type Cited,
 	isNameOf,
+	type LooksUp,
+	looksUpWith,
 	type Mention,
 	mentionsIn,
 	type Referable,
 	type Refers,
 	shownKind,
 } from "@/design-system/components";
-import { completeMention } from "@/workspace-protocol/client";
+import {
+	completeMention,
+	ReadRefusal,
+	readResource,
+	resolveReference,
+} from "@/workspace-protocol/client";
 import { readRef } from "@/workspace-protocol/refs";
-import type { Resolved } from "@/workspace-protocol/types";
+import type { Resolved, Resource } from "@/workspace-protocol/types";
 import type { Words } from "./session";
 
 type Attachments = NonNullable<MessageRequest["attachments"]>;
@@ -27,15 +35,21 @@ const GOES: ReadonlySet<string> = new Set([
 	"artifact",
 ]);
 
+/** What the service can say of a reference by itself; it finds none of the others yet, whether they are there or not. */
+const KNOWN: ReadonlySet<string> = new Set([...GOES, "pair"]);
+
 /** A thing of the project as the list and a chip show it; undefined for a reference that this Studio cannot read. */
 function referableOf({
 	ref: { uri, label },
 	within,
 	shared,
-}: Pick<Resolved, "ref" | "within" | "shared">): Referable | undefined {
+}: Pick<Resolved, "ref"> & Partial<Pick<Resolved, "within" | "shared">>):
+	| Referable
+	| undefined {
 	const [last, whole] = pathOf(uri);
 	if (!last) return undefined;
-	const [from, to] = last.kind === "region" ? last.id.split("-") : [];
+	const [from, to] =
+		last.kind === "region" || last.kind === "pair" ? last.id.split("-") : [];
 	const record = [last, whole].find((one) => one?.kind === "record");
 	return {
 		id: uri,
@@ -72,6 +86,109 @@ export const lookIn =
 			more,
 		};
 	};
+
+/** So many are asked at a time: an answer can name hundreds, and the service has others to answer. */
+const AT_ONCE = 4;
+/** More of a sequence than a small card has lines for says no more. */
+const LETTERS = 120;
+/** What tells it from others of its kind. */
+function factsOf({
+	info,
+	state,
+	ref,
+}: Resource): Pick<Cited, "within" | "bases" | "facts" | "path"> {
+	const count = (n: number) => n.toLocaleString("en");
+	switch (info.kind) {
+		case "dataset":
+			return state === "gone"
+				? {}
+				: {
+						facts: [
+							{
+								value: `${count(info.record_count)} record${info.record_count === 1 ? "" : "s"}`,
+							},
+						],
+					};
+		case "record": {
+			const { dataset, part, record } = info;
+			const within = dataset.label ?? undefined;
+			// What the service tells is what is there now, and a version that was not kept was another.
+			if (state === "gone") return { within };
+			// The two bases of a pair are no stretch, and its name has them.
+			if (pathOf(ref.uri)[0]?.kind === "pair")
+				return {
+					within,
+					bases: part?.length === 2 ? [part[0], part[1]] : undefined,
+				};
+			const letters = part ?? record.sequence;
+			const shown =
+				letters.length > LETTERS ? `${letters.slice(0, LETTERS)}…` : letters;
+			return {
+				within,
+				facts: [
+					{ name: "Length", value: `${count(letters.length)} nt` },
+					...(part
+						? [
+								{
+									name: part.length > 1 ? "Sequence" : "Base",
+									value: shown,
+									mono: true,
+								},
+							]
+						: []),
+				],
+			};
+		}
+		case "artifact":
+			return { path: info.path ?? undefined };
+		default:
+			return {};
+	}
+}
+
+/** What the references in this project are, each asked for once at a time however often it stands there. */
+export function lookUpIn(project: number): LooksUp {
+	const asked = new Map<string, Promise<Cited | undefined>>();
+	const waits: (() => void)[] = [];
+	let free = AT_ONCE;
+	const ask = async (uri: string): Promise<Cited | undefined> => {
+		if (free === 0) await new Promise<void>((go) => waits.push(go));
+		else free--;
+		try {
+			const there = await readResource(project, uri).catch((refusal) => {
+				// It is not there, or its file is not: which of them is told by the other question.
+				if (refusal instanceof ReadRefusal && refusal.status === 404)
+					return undefined;
+				throw refusal;
+			});
+			const match =
+				there ?? (await resolveReference(project, uri)).matches.at(0);
+			const it = match && referableOf(match);
+			if (!it) return undefined;
+			const { kind, name, range, within } = it;
+			return {
+				kind,
+				range,
+				within,
+				// "9" names nothing to anyone.
+				name: match.ref.label || uri.includes("/record/") ? name : undefined,
+				state: match.state,
+				...(there && factsOf(there)),
+			};
+		} finally {
+			asked.delete(uri);
+			const next = waits.shift();
+			if (next) next();
+			else free++;
+		}
+	};
+	return looksUpWith(async (uri) => {
+		if (!KNOWN.has(pathOf(uri)[0]?.kind ?? "")) return undefined;
+		const answer = asked.get(uri) ?? ask(uri);
+		asked.set(uri, answer);
+		return answer;
+	});
+}
 
 const bytesOf = (text: string) => new TextEncoder().encode(text);
 

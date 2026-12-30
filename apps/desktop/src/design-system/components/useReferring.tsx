@@ -424,7 +424,7 @@ export function useReferring(
 					onPick={pick}
 					onClose={close}
 				/>
-				<span aria-live="polite" className="sr-only">
+				<span aria-live="polite" className="sr-only select-none">
 					{!isOpen
 						? said
 						: found.length > 0

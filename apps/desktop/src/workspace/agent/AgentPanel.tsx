@@ -3,6 +3,7 @@
 import {
 	Fragment,
 	useCallback,
+	useContext,
 	useEffect,
 	useEffectEvent,
 	useLayoutEffect,
@@ -18,6 +19,7 @@ import {
 	AnswerRecord,
 	ArtifactCard,
 	agentWords,
+	allSaid,
 	Composer,
 	type ComposerLine,
 	ComposerStrip,
@@ -27,6 +29,8 @@ import {
 	FirstMessageNotice,
 	inOneParagraph,
 	LiveLine,
+	type LooksUp,
+	LooksUpContext,
 	labelOf,
 	lastWrong,
 	limitsInForce,
@@ -37,12 +41,15 @@ import {
 	mentionsIn,
 	PersonMessage,
 	Prose,
-	peekAt,
 	RefChip,
+	Referred,
 	RequestCard,
 	SETTLES,
+	sourceSaid,
 	TurnNote,
 	TurnSummary,
+	WITH_AFTER,
+	WITH_BEFORE,
 	WithdrawnMessage,
 } from "@/design-system/components";
 import { agentName } from "@/design-system/components/actors";
@@ -169,21 +176,23 @@ function Referring({
 	peekOf,
 }: Words & { peekOf: AgentSession["peekOf"] }) {
 	let done = 0;
-	const parts = mentionsIn(text, mentions).map(({ from, to, mention }) => {
+	const all = mentionsIn(text, mentions);
+	const parts = all.map(({ from, to, mention }, n) => {
 		const before = text.slice(done, from);
-		done = to;
+		const opens = WITH_AFTER.exec(before)?.[0] ?? "";
+		const closes =
+			WITH_BEFORE.exec(text.slice(to, all[n + 1]?.from))?.[0] ?? "";
+		done = to + closes.length;
 		const { id, kind, range } = mention;
 		const chip = { id, kind, range, label: labelOf(mention) };
 		return (
 			<Fragment key={from}>
-				{before}
-				<RefChip
-					{...chip}
-					inline
-					peek={peekOf(chip) ?? peekAt(mention)}
-					// Two lines with one each do not touch.
-					className="my-0.5"
-				/>
+				{before.slice(0, before.length - opens.length)}
+				<span className="whitespace-nowrap">
+					{opens}
+					<Referred mention={mention} peek={peekOf(chip)} />
+					{closes}
+				</span>
 			</Fragment>
 		);
 	});
@@ -533,10 +542,19 @@ const answerOf = (turn: Turn) =>
 	turn.parts
 		.flatMap((part) => (part.kind === "prose" ? [part.text.trim()] : []))
 		.join("\n\n");
-async function copyAnswer(turn: Turn) {
+/** The same as it is taken along: outside Studio an address of the project's leads nowhere, and what Studio knows of it is lost. */
+const answerSaid = (turn: Turn, looksUp?: LooksUp) => {
+	const known = (uri: string) => looksUp?.known(uri);
 	const text = answerOf(turn);
+	return {
+		text: () => sourceSaid(text, known),
+		html: () => asHtml(allSaid(markdown(text), known)),
+	};
+};
+async function copyAnswer(turn: Turn, looksUp?: LooksUp) {
+	const { text, html } = answerSaid(turn, looksUp);
 	try {
-		await copyWords(text, asHtml(markdown(text)));
+		await copyWords(text(), html());
 		toast("Answer copied");
 	} catch {
 		toast("The answer could not be copied");
@@ -855,6 +873,7 @@ export function AgentPanel({
 		}
 	};
 	useStopKey(session);
+	const looksUp = useContext(LooksUpContext);
 	return (
 		<div ref={panel} data-slot="agent-panel" className="h-full">
 			<Conversation
@@ -1089,12 +1108,7 @@ export function AgentPanel({
 												: undefined
 										}
 										answer={
-											answerOf(turn)
-												? {
-														text: () => answerOf(turn),
-														html: () => asHtml(markdown(answerOf(turn))),
-													}
-												: undefined
+											answerOf(turn) ? answerSaid(turn, looksUp) : undefined
 										}
 										menu={[
 											...leadsTo(
@@ -1119,7 +1133,7 @@ export function AgentPanel({
 														{
 															id: "copy-answer",
 															label: "Copy the answer",
-															onSelect: () => copyAnswer(turn),
+															onSelect: () => copyAnswer(turn, looksUp),
 														},
 													]
 												: []),

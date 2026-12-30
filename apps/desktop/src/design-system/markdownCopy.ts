@@ -58,6 +58,19 @@ const whoGets = (mail: string) => {
 		.filter((one) => one.trim());
 };
 
+/** A thing of the workspace: outside Studio its address leads nowhere, and says nothing to anyone. */
+export const isOurs = (to: string) => /^isd:/i.test(to);
+/** The file of the project that such an address names, as a person writes it: "data/stems.csv". */
+export function fileOf(to: string) {
+	const path = /^isd:(?:\/\/[^/]*\/)?file\/([^?#]+)/i.exec(to)?.[1];
+	try {
+		return path && decodeURIComponent(path);
+	} catch {
+		// "GC_50%.csv", as an agent may write it.
+		return path;
+	}
+}
+
 /** Where an address leads, and the place that its words name instead, if they do. */
 export function leadsTo(to: string, words: string) {
 	const url =
@@ -94,7 +107,7 @@ const namesAPlace = (name = "") => name.search(NAMES_A_PLACE) === 0;
  * Without the characters that nobody sees, some of which turn the letters after them round. The window marks each of them
  * (`AgentText`); a letter would not, and "rcsb.org" with one in it is no name of a place to a program.
  */
-const seen = (text: string) =>
+export const seen = (text: string) =>
 	text.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, (sign) =>
 		JOINS.test(sign) ? sign : "",
 	);
@@ -129,7 +142,7 @@ function part(one: Inline): string {
 			// Where it is pasted nothing warns of words that name another place, and a path leads nowhere: the words say it there.
 			return /^(?:https?|mailto):/i.test(one.to) && !says
 				? `<a href="${plain(one.to)}">${words}</a>`
-				: wordsOf(one.of) === one.to
+				: wordsOf(one.of) === one.to || isOurs(one.to)
 					? words
 					: `${words} (${plain(one.to)})`;
 		}

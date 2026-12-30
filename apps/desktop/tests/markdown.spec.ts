@@ -477,6 +477,10 @@ test("what is copied for a letter has the form of what is read, and nothing of t
 	expect(html("<img src=x onerror=a()>")).toBe(
 		"<p>&lt;img src=x onerror=a()&gt;</p>",
 	);
+	// Outside Studio nobody can follow the address of a thing of the project's.
+	expect(
+		html("In [RNA-1:2-9](isd://3f2a/dataset/1/record/RNA-1/region/2-9)."),
+	).toBe("<p>In RNA-1:2-9.</p>");
 	// Only to a place, and only where the words do not name another one: nothing warns of that in a letter.
 	expect(html('[Rfam](https://rfam.org/?a=1&b="2")')).toBe(
 		'<p><a href="https://rfam.org/?a=1&amp;b=&quot;2&quot;">Rfam</a></p>',
