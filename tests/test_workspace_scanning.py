@@ -2,11 +2,12 @@
 
 import hashlib
 import os
+import shutil
 import socket
 import stat
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -14,12 +15,16 @@ import pytest
 
 from isd_studio.workspace import scanning
 from isd_studio.workspace.scanning import (
+    COARSE_REST_SECONDS,
     HOLD_SECONDS,
+    IGNORE_LIMIT,
+    RULE_LIMIT,
     Ignored,
     Listing,
     Stamp,
     Stopped,
     Tracker,
+    back_again,
     digest,
     parse_rules,
     pause_after,
@@ -278,18 +283,58 @@ def test_a_folder_on_another_disk_is_marked(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     make(root, "disk/a.txt", "plain/b.txt")
-    real = os.lstat
-
-    def other_disk(path: Any, *args: Any, **options: Any) -> Any:
-        status = real(path, *args, **options)
-        if str(path).endswith("disk"):
-            return os.stat_result((*status[:2], status.st_dev + 1, *status[3:10]))
-        return status
-
-    monkeypatch.setattr(os, "lstat", other_disk)
+    on_another_disk(monkeypatch, "disk")
     listing = scan(root)
     assert listing is not None
     assert listing.mounts == {"disk"}
+
+
+def on_another_disk(monkeypatch: pytest.MonkeyPatch, *names: str) -> list[bool]:
+    """Make the folders of these names look mounted, until the returned list has an entry."""
+    unmounted: list[bool] = []
+
+    def elsewhere(real: Callable[..., os.stat_result]) -> Callable[..., os.stat_result]:
+        def asked(path: Any, *args: Any, **options: Any) -> os.stat_result:
+            status = real(path, *args, **options)
+            if not unmounted and Path(path).name in names:
+                return os.stat_result((*status[:2], status.st_dev + 1, *status[3:10]))
+            return status
+
+        return asked
+
+    monkeypatch.setattr(os, "stat", elsewhere(os.stat))
+    monkeypatch.setattr(os, "lstat", elsewhere(os.lstat))
+    return unmounted
+
+
+def test_what_is_below_a_disk_is_on_it_and_is_no_disk_of_its_own(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make(root, "disk/inner/a.txt")
+    on_another_disk(monkeypatch, "disk", "inner")
+    listing = scan(root)
+    assert listing is not None
+    assert listing.mounts == {"disk"}
+
+
+def test_a_disk_that_is_pulled_during_a_look_makes_the_look_count_for_nothing(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make(root, "disk/a.txt", "disk/b.txt")
+    unmounted = on_another_disk(monkeypatch, "disk")
+    real = os.scandir
+    listings: list[Any] = []
+
+    def pulled(folder: Any) -> Any:
+        listings.append(folder)
+        if len(listings) == 2:  # the disk's folder: it is empty by now
+            for file in (root / "disk").iterdir():
+                file.unlink()
+            unmounted.append(True)
+        return real(folder)
+
+    monkeypatch.setattr(os, "scandir", pulled)
+    assert scan(root) is None
 
 
 def test_a_file_that_goes_away_between_the_listing_and_its_stat(
@@ -562,6 +607,211 @@ def test_reading_can_be_stopped(root: Path) -> None:
         digest(root, "a", stamp_of(root / "a"), stop=lambda: True)
 
 
+@posix
+def test_a_folder_that_becomes_a_link_while_it_is_listed_gives_away_no_name(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make(tmp_path, "outside/payslip.pdf")
+    make(root, "z/in.txt")
+    real = os.open
+
+    def swapped(path: Any, *args: Any, **options: Any) -> int:
+        if path == "z" and not (root / "z").is_symlink():
+            (root / "z").rename(tmp_path / "aside")
+            (root / "z").symlink_to(tmp_path / "outside")
+        return real(path, *args, **options)
+
+    monkeypatch.setattr(os, "open", swapped)
+    listing = scan(root)
+    assert listing is not None
+    assert listing.files == {}
+    assert listing.unreadable == {"z"}  # what was known of it is kept
+
+
+@posix
+def test_a_folder_that_becomes_a_link_after_it_is_opened_is_still_the_one_listed(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make(tmp_path, "outside/payslip.pdf")
+    make(root, "z/in.txt")
+    real = os.scandir
+    listings: list[Any] = []
+
+    def swapped(folder: Any) -> Any:
+        listings.append(folder)
+        if len(listings) == 2:  # that of z, which is open by now
+            (root / "z").rename(tmp_path / "aside")
+            (root / "z").symlink_to(tmp_path / "outside")
+        return real(folder)
+
+    monkeypatch.setattr(os, "scandir", swapped)
+    listing = scan(root)
+    assert listing is not None
+    assert set(listing.files) == {"z/in.txt"}
+
+
+@posix
+def test_what_is_back_is_a_file_under_that_name_with_no_link_on_the_way(
+    root: Path, tmp_path: Path
+) -> None:
+    make(root, "a.txt", "data/b.txt", "folder/c")
+    make(tmp_path, "outside/d.txt")
+    (root / "linked").symlink_to(tmp_path / "outside")
+    asked = ["a.txt", "A.txt", "data/b.txt", "folder", "linked/d.txt", "gone", "no/x"]
+    assert back_again(root, asked) == {"a.txt", "data/b.txt"}
+
+
+# Databases ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name", ["a.sqlite3", "a.DB", "a-wal", "a.sqlite3-shm", "a.db-journal"]
+)
+def test_what_is_called_like_a_database_beside_a_store_is_not_read(
+    root: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    # A copy of a project's ``.isd``: this process has none of it open.
+    make(root, "aside/studio.sqlite3", f"aside/{name}", "aside/y.txt", f"other/{name}")
+    opened = watch_opens(monkeypatch)
+    assert digest(root, f"aside/{name}", stamp_of(root / "aside" / name)) is None
+    assert name not in opened
+    assert digest(root, "aside/y.txt", stamp_of(root / "aside/y.txt")) == sha(b"x")
+    assert digest(root, f"other/{name}", stamp_of(root / "other" / name)) == sha(b"x")
+
+
+@pytest.fixture
+def held(root: Path) -> Iterator[int]:
+    """A file in ``root`` that this process has open, as SQLite has a database."""
+    make(root, "kept/x.sqlite3")
+    descriptor = os.open(root / "kept/x.sqlite3", os.O_RDONLY)
+    yield descriptor
+    os.close(descriptor)
+
+
+@posix
+def test_a_file_that_the_process_has_open_is_not_opened_whatever_it_is_called(
+    root: Path, held: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (root / "kept/x.sqlite3").rename(root / "notes.txt")
+    opened = watch_opens(monkeypatch)
+    assert digest(root, "notes.txt", stamp_of(root / "notes.txt")) is None
+    assert "notes.txt" not in opened
+
+
+@posix
+def test_a_held_file_that_takes_anothers_place_after_the_look_at_it_stays_open(
+    root: Path, held: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make(root, "a")
+    stamp = stamp_of(root / "a")
+    os.utime(root / "kept/x.sqlite3", ns=(stamp.mtime_ns, stamp.mtime_ns))
+    real = os.open
+    opened: list[int] = []
+
+    def swapped(path: Any, *args: Any, **options: Any) -> int:
+        if path != "a":
+            return real(path, *args, **options)
+        os.replace(root / "kept/x.sqlite3", root / "a")
+        opened.append(real(path, *args, **options))
+        return opened[0]
+
+    monkeypatch.setattr(os, "open", swapped)
+    monkeypatch.setattr(os, "read", lambda *_: pytest.fail("it was read"))
+    assert digest(root, "a", stamp) is None
+    assert os.fstat(opened[0]).st_size == 1  # closing it would drop SQLite's locks
+    assert opened[0] not in scanning._READING
+
+
+@posix
+def test_where_it_cannot_be_asked_what_is_open_nothing_is_opened(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make(root, "secret/a", "b")
+    (root / ".gitignore").write_text("secret/\n")
+    first = scan(root)
+    assert first is not None
+    monkeypatch.setattr(scanning, "_DESCRIPTORS", str(root / "no-such-folder"))
+    opened = watch_opens(monkeypatch)
+    later = scan(root, first.ignored)
+    assert later is not None and "secret/a" not in later.files
+    assert digest(root, "b", stamp_of(root / "b")) is None
+    assert not {".gitignore", "b"} & set(opened)
+
+
+def test_a_file_that_is_read_is_closed_again(root: Path) -> None:
+    make(root, "a")
+    for _ in range(3):
+        assert digest(root, "a", stamp_of(root / "a")) == sha(b"x")
+    assert not scanning._READING
+
+
+@posix
+def test_what_another_watcher_is_reading_is_read_all_the_same(root: Path) -> None:
+    make(root, "a")
+    with scanning._opened(root, "a", 10) as first:
+        assert first is not None
+        assert digest(root, "a", stamp_of(root / "a")) == sha(b"x")
+
+
+# What a look leaves for the next one -------------------------------------------------
+
+
+def too_long(folder: Path) -> None:
+    (folder / ".gitignore").write_text("#" + "x" * IGNORE_LIMIT)
+
+
+def too_many(folder: Path) -> None:
+    (folder / ".gitignore").write_text("x\n" * (RULE_LIMIT + 1))
+
+
+def second_name(folder: Path) -> None:
+    os.link(folder / ".gitignore", folder.parent / "copy-of-the-ignore-file")
+
+
+@pytest.mark.parametrize("unread", [too_long, too_many, second_name])
+def test_of_an_ignore_file_that_is_not_read_the_last_rules_are_kept(
+    root: Path, unread: Callable[[Path], None]
+) -> None:
+    make(root, "private/patients.csv", "a.txt")
+    (root / ".gitignore").write_text("private/\n")
+    first = scan(root)
+    assert first is not None and "private/patients.csv" not in first.files
+    unread(root)
+    later = scan(root, first.ignored)
+    assert later is not None and "private/patients.csv" not in later.files
+    assert "private/patients.csv" in listed(root)  # where none were ever read
+    (root / ".gitignore").unlink()
+    gone = scan(root, first.ignored)
+    assert gone is not None and "private/patients.csv" in gone.files
+
+
+def test_an_environment_stays_one_while_its_folder_is_there(root: Path) -> None:
+    make(root, "env/pyvenv.cfg", "env/lib/a.py", "a.txt")
+    first = scan(root)
+    assert first is not None
+    (root / "env/pyvenv.cfg").unlink()  # its removal has begun
+    second = scan(root, first.ignored)
+    assert second is not None and set(second.files) == {"a.txt"}
+    shutil.rmtree(root / "env")
+    third = scan(root, second.ignored)
+    assert third is not None
+    make(root, "env/lib/a.py")  # another folder of that name
+    assert set(listed(root, before=third.ignored)) == {"a.txt", "env/lib/a.py"}
+
+
+def test_of_the_lines_of_an_ignore_file_the_last_that_matches_decides() -> None:
+    rules = "*.log\n!a.log\nb.log\nc*\n!*.log\nd.log\n!/e\ne\n"
+    ignored = Ignored(parse_rules(rules))
+
+    def left_out(name: str) -> bool:
+        return ignored.name(name, folder=False, top=True)
+
+    assert [
+        name for name in ("a.log", "b.log", "c.log", "d.log") if left_out(name)
+    ] == ["d.log"]
+    assert left_out("cat") and left_out("e") and not left_out("f")
+
+
 # What is due -------------------------------------------------------------------------
 
 
@@ -575,10 +825,10 @@ class Pretend:
         self.ignored = Ignored()
         self.there = True
         self.now = 100.0
-        self.written: dict[str, tuple[int, float]] = {}
+        self.written: dict[str, tuple[int, float, bool]] = {}
         self.tracker = Tracker(self.listing, clock=lambda: self.now, wall=self.wall)
 
-    def listing(self) -> Listing | None:
+    def listing(self, before: Ignored) -> Listing | None:
         if not self.there:
             return None
         return Listing(
@@ -591,16 +841,23 @@ class Pretend:
     def wall(self) -> float:
         return self.now + 5000.0
 
-    def write(self, *paths: str, size: int = 1, age: float = 60.0) -> None:
-        """Files that the next look finds modified ``age`` seconds before it."""
+    def write(
+        self, *paths: str, size: int = 1, age: float = 60.0, coarse: bool = False
+    ) -> None:
+        """Files that the next look finds modified ``age`` seconds before it. With
+        ``coarse``, on a disk that keeps times in whole seconds."""
         for path in paths:
-            self.written[path] = (size, age)
+            self.written[path] = (size, age, coarse)
 
     def look(self, later: float = 2.0, *, settle: bool = True) -> dict[str, bool]:
         """Each path that is due, and whether its file is still there."""
         self.now += later
-        for path, (size, age) in self.written.items():
-            self.files[path] = Stamp(size, int((self.wall() - age) * 1e9))
+        for path, (size, age, coarse) in self.written.items():
+            when = int((self.wall() - age) * 1e9)
+            second = 1_000_000_000
+            # Never whole seconds by chance, which would say something else.
+            when = when // second * second if coarse else when // 10 * 10 + 7
+            self.files[path] = Stamp(size, when)
         self.written.clear()
         due = self.tracker.look()
         if settle and due:
@@ -622,6 +879,7 @@ def test_what_is_made_changed_and_removed_is_due_once() -> None:
     folder.write("changed", size=2)
     folder.write("made")
     del folder.files["removed"]
+    assert folder.look() == {}  # gone at one look only: the others wait with it
     assert folder.look() == {"changed": True, "made": True, "removed": False}
     assert folder.look() == {}
 
@@ -737,9 +995,11 @@ def test_what_cannot_be_looked_at_is_not_taken_for_removed() -> None:
     before = dict(folder.files)
     folder.files = {}
     folder.unreadable = {"closed", "file"}
+    folder.look()
     assert folder.look() == {"closeder": False}  # "closed" does not hold it
     folder.unreadable = set()
     folder.files = {path: before[path] for path in ("closed/a", "file")}
+    folder.look()
     assert folder.look() == {"closed/b": False}
 
 
@@ -767,9 +1027,10 @@ def test_a_disk_that_goes_away_removes_nothing() -> None:
     folder.write("disk/written-meanwhile")
     assert folder.look() == {"disk/written-meanwhile": True}
     folder.files, folder.mounts = there, {"disk"}
-    assert folder.look() == {}  # it was written at the last look: held for one more
+    assert folder.look() == {}  # gone at one look only
     assert folder.look() == {"disk/written-meanwhile": False}
     del folder.files["disk/a"]
+    assert folder.look() == {}
     assert folder.look() == {"disk/a": False}
 
 
@@ -792,7 +1053,59 @@ def test_a_change_of_what_is_left_out_makes_and_removes_nothing() -> None:
     folder.write("data/x.csv", "a/old.log")
     assert folder.look() == {}
     del folder.files["data/x.csv"]
+    assert folder.look() == {}
     assert folder.look() == {"data/x.csv": False}
+
+
+def test_a_file_saved_by_moving_the_old_one_aside_is_changed_and_not_removed() -> None:
+    folder = Pretend()
+    folder.write("paper")
+    folder.look()
+    del folder.files["paper"]  # the look falls between the two steps of the save
+    assert folder.look() == {}
+    folder.write("paper", size=2)
+    assert folder.look() == {}
+    assert folder.look() == {"paper": True}
+
+
+def test_a_file_that_is_gone_is_not_said_to_be_so_after_one_look_however_long_held() -> (
+    None
+):
+    folder = Pretend()
+    folder.write("a")
+    folder.look()
+    folder.write("a", size=2, age=0)
+    assert folder.look(1) == {}
+    del folder.files["a"]
+    assert folder.look(HOLD_SECONDS) == {}
+    assert folder.look() == {"a": False}
+
+
+def test_a_file_whose_disk_keeps_whole_seconds_is_held_for_more_than_a_tick() -> None:
+    folder = Pretend()
+    folder.look()
+    folder.write("a", age=2.0, coarse=True)
+    assert folder.look() == {}  # it may be written again without the time changing
+    assert folder.look() == {"a": True}
+    folder.write("b", age=3.0, coarse=True)
+    assert folder.look() == {"b": True}
+
+
+def test_a_coarse_time_that_could_not_tell_yet_is_looked_at_once_more() -> None:
+    folder = Pretend()
+    folder.look()
+    size = 0
+    due: dict[str, bool] = {}
+    while not due:  # written all the time: at ten seconds it comes out anyway
+        size += 1
+        folder.write("log", size=size, age=0, coarse=True)
+        due = folder.look(2)
+    assert size == 6
+    # Size and time stay as they are, as with a write in the second that the time says.
+    assert folder.look(0) == {}
+    assert folder.tracker.held == {"log"}
+    assert folder.look(COARSE_REST_SECONDS) == {"log": True}
+    assert folder.look() == {}
 
 
 def test_a_look_at_a_quick_folder_is_every_two_seconds_and_a_slow_one_rarer() -> None:

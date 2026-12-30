@@ -32,6 +32,7 @@ from isd_studio.workspace.scanning import (
     Stamp,
     Stopped,
     Tracker,
+    back_again,
     digest,
     pause_after,
     scan,
@@ -105,9 +106,10 @@ class Watcher:
         return self._stopping.is_set()
 
     def look(self) -> None:
-        """Look now, and return once what had changed by now is recorded, after
-        :data:`~isd_studio.workspace.scanning.HOLD_SECONDS` at the latest. It reads files
-        and waits, so it is not for an event loop."""
+        """Look now, and return once what had changed by now is recorded. What is still
+        being written is waited for :data:`~isd_studio.workspace.scanning.HOLD_SECONDS`,
+        to which the time of the looks and of reading what is recorded is added: large
+        files take seconds each. It is not for an event loop."""
         until = self._clock() + HOLD_SECONDS
         wanted = self._look_once()
         while wanted and not self._stopping.wait(REST_SECONDS):
@@ -152,8 +154,8 @@ class Watcher:
             return self._tracker.held
 
     def _record(self, due: dict[str, Stamp | None]) -> None:
-        """Append one revision for the changes. A file that went away since the look is
-        taken out of ``due``, for the next look to see."""
+        """Append one revision for the changes. A file that went away since the look, or
+        came back, is taken out of ``due``, for the next look to see."""
         with self._store.read() as db:
             recorded = self._recorded(db, due)
         changes: list[tuple[str, str | None, str]] = []  # path, pin, reference
@@ -174,6 +176,13 @@ class Watcher:
             if uri is None or (version is not None and recorded.get(path) == version):
                 continue
             changes.append((path, version, uri))
+        # Reading takes time, and a file that was gone may have been written since.
+        back = back_again(
+            self._store.folder, [path for path, pin, _ in changes if pin == _GONE]
+        )
+        for path in back:
+            del due[path]
+        changes = [change for change in changes if change[0] not in back]
         if not changes:
             return
         try:
