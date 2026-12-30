@@ -21,8 +21,11 @@ from isd_agent_bridge import (
     DeliveryUnknownError,
     PreparedTurn,
     SessionClosedError,
+    SessionInfo,
+    UserTurn,
 )
 from isd_agent_bridge import core as core_module
+from isd_agent_bridge.core import Rendered
 from isd_agent_bridge.fake import Ask, FakeAdapter, Say
 
 WORDS = "my words"
@@ -327,6 +330,52 @@ async def test_an_end_told_later_has_the_time_at_which_it_came(
     await late.done()
 
 
+@pytest.mark.parametrize("then", ["opened before the answer", "opened after it"])
+@pytest.mark.parametrize("path", PATHS)
+@scenario
+async def test_what_the_person_is_to_be_told_of_a_message_goes_with_its_input_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, then: str
+) -> None:
+    late = Late(tmp_path, monkeypatch, path)
+    core = late.service.core
+    real = core._render
+
+    async def render(session: SessionInfo, turn: UserTurn) -> PreparedTurn:
+        prepared = await real(session, turn)
+        if turn.text != WORDS:
+            return prepared
+        return Rendered(**prepared.model_dump(), left_out="Not all of it.")
+
+    monkeypatch.setattr(core, "_render", render)
+    await late.hand_over()
+    await late.close()
+    if then == "opened before the answer":
+        await late.open_again()
+    await late.end("success")
+    if then == "opened after it":
+        await late.open_again()
+
+    def said() -> list[dict[str, Any]]:
+        """Each ``input.sent`` of the message and each notice of it, with what follows."""
+        return [
+            e
+            for e in recorded(late.lab, late.run_id)
+            if e["data"].get("code") == "references-left-out"
+            or (e["kind"] == "input.sent" and e["data"]["message_id"] == "m2")
+        ]
+
+    (sent, notice) = said()
+    assert (sent["kind"], notice["kind"]) == ("input.sent", "notice")
+    assert notice["data"]["message"] == "Not all of it."
+    assert (notice["seq"], notice["turn_id"]) == (sent["seq"] + 1, "turn-late")
+    if then == "opened after it":  # with the time at which it came, as the other has
+        assert notice["at"] == sent["at"]
+    await late.close()
+    await late.open_again()
+    assert said() == [sent, notice]  # once
+    await late.done()
+
+
 @scenario
 async def test_ends_are_told_in_the_order_in_which_they_came(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -566,11 +615,11 @@ async def test_a_message_that_was_waiting_is_not_taken_by_the_old_opening(
         await stream.until("approval.requested")
         real = core._pinned
 
-        async def pinned(turn: Any) -> Any:
+        async def pinned(session: Any, turn: Any) -> Any:
             if turn.text == WORDS:
                 reached.set()
                 await ready.wait()
-            return await real(turn)
+            return await real(session, turn)
 
         monkeypatch.setattr(core, "_pinned", pinned)
     elif waits == "behind another":

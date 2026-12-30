@@ -11,17 +11,18 @@ from typing import Final
 
 from isd_agent_bridge.redact import Redactor
 
-__all__ = ["MAX_NAME", "first_words", "shown"]
+__all__ = ["MAX_NAME", "SHOWS_NOTHING", "first_words", "shown"]
 
 MAX_NAME: Final = 80
 """The most characters of a name."""
 
-_KEPT: Final = frozenset(
+SHOWS_NOTHING: Final = frozenset(
     "\u200c\u200d\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u3164\uffa0"
     + "".join(map(chr, (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0))))
 )
 """Characters that show nothing and stay in a name: the two that say how letters join,
-and the marks that Unicode says to ignore, the variation selectors of emoji among them."""
+and the marks that Unicode says to ignore, the variation selectors of emoji among them.
+Words can be spelled in them unseen."""
 
 _TOKENS: Final = Redactor(shapes=True)
 
@@ -39,10 +40,10 @@ def shown(text: str, clean: Callable[[str], str] = str) -> str:
         return _TOKENS.text(clean(part))
 
     seen = "".join(
-        c for c in without(text) if c.isprintable() or c.isspace() or c in _KEPT
+        c for c in without(text) if c.isprintable() or c.isspace() or c in SHOWS_NOTHING
     )
     # cleaned again without those too: they stay only where that finds nothing
-    bare = "".join(c for c in seen if c not in _KEPT)
+    bare = "".join(c for c in seen if c not in SHOWS_NOTHING)
     if (cleaned := without(bare)) != bare:
         seen = cleaned
     kept = " ".join(seen.split())

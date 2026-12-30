@@ -50,7 +50,6 @@ from isd_agent_bridge.redact import REMOVED
 from isd_agent_bridge.wire import ConfigureSession, ResumeSession, StartSession
 from isd_studio import safeguards, service_end
 from isd_studio.agent_host import (
-    NO_ATTACHMENTS,
     agent_parts,
     child_environment,
     credential_values,
@@ -270,7 +269,10 @@ async def test_a_message_with_an_attachment_is_refused_and_not_held(
     for after_turn in (False, True):
         with pytest.raises(AdapterError) as refused:
             await service.core.send(info.session_id, attached, after_turn=after_turn)
-        assert str(refused.value) == NO_ATTACHMENTS
+        assert str(refused.value) == (
+            f'The project itself cannot go with a message yet. Take "{service.lab.ref.uri}" '
+            "off and send again."
+        )
     # the message has not taken its ID: it goes out without what was attached
     await service.core.send(
         info.session_id, UserTurn(message_id="m2", text="look"), after_turn=True
