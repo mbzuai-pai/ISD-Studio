@@ -95,6 +95,8 @@ export type OpenOptions = {
 		| "asks-first"
 		| "slow"
 		| "unreachable";
+	/** What "@" finds comes after a second, or not at all. No option changes what is there before "@". */
+	refers?: "slow" | "broken";
 	/** The window has no buttons over the title row, as on Windows and Linux. */
 	buttons?: "none";
 	/** What the canvas holds: a viewer (the default) or Start, which has no viewer and so no inspector. */
@@ -126,6 +128,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 		service,
 		has,
 		offers,
+		refers,
 		buttons,
 		holds,
 	} = options;
@@ -154,6 +157,7 @@ export async function openShell(page: Page, options: OpenOptions) {
 	if (service) query.set("service", service);
 	if (has) query.set("has", String(has));
 	if (offers) query.set("offers", offers);
+	if (refers) query.set("refers", refers);
 	if (buttons) query.set("buttons", buttons);
 	if (holds) query.set("canvas", holds);
 	await page.goto(`/?${query.toString().replace("shell=", "shell")}`);

@@ -6,7 +6,6 @@ import {
 	Atom,
 	Box,
 	CircleDot,
-	Crosshair,
 	Dna,
 	File,
 	FileQuestion,
@@ -77,7 +76,8 @@ export const kindInfo: Record<ShownKind, { word: string; icon: LucideIcon }> = {
 	experiment: { word: "Experiment", icon: FlaskConical },
 	job: { word: "Job", icon: ListChecks },
 	run: { word: "Run", icon: Play },
-	selection: { word: "Selection", icon: Crosshair },
+	// The crosshair is for the chip that follows the selection: what is kept of one is a stretch that was marked.
+	selection: { word: "Selection", icon: TextSelect },
 	mark: { word: "Agent mark", icon: Sparkles },
 	model: { word: "Model", icon: Box },
 	sae: { word: "Dictionary", icon: Library },

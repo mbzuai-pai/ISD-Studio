@@ -20,7 +20,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { type MenuEntry, useAnnouncer } from "@/design-system/components";
+import {
+	type Mention,
+	type MenuEntry,
+	useAnnouncer,
+} from "@/design-system/components";
 import { setThemePreference } from "@/design-system/theme";
 import { AgentStrip } from "../agent/AgentPanel";
 import { newSessionIn } from "../agent/SessionViews";
@@ -65,6 +69,8 @@ declare global {
 			end: (how: "failed" | "interrupted") => void;
 			/** The runtime takes back the request that is shown, and another one waits. */
 			withdraw: () => void;
+			/** What the last message refers to: the one that is held, or the last that was sent. */
+			referred: () => readonly Mention[] | undefined;
 			/** The pretended service that feeds the panel, with `service=…`. */
 			service: ServiceStandIn;
 			/** The one with several sessions, with `service=sessions`. */
@@ -173,9 +179,12 @@ export function ShellPage() {
 	});
 	const [announcer, say] = useAnnouncer();
 	const dev =
-		useRef<Pick<Session, "askMore" | "askInstead" | "end" | "withdrawFirst">>(
-			null,
-		);
+		useRef<
+			Pick<
+				Session,
+				"askMore" | "askInstead" | "end" | "withdrawFirst" | "turns" | "held"
+			>
+		>(null);
 	const serving = useRef<ServiceStandIn>(null);
 	const serves = useRef<SessionsStandIn>(null);
 	useEffect(() => {
@@ -196,6 +205,8 @@ export function ShellPage() {
 			askInstead: (as) => dev.current?.askInstead(as),
 			end: (how) => dev.current?.end(how),
 			withdraw: () => dev.current?.withdrawFirst(),
+			referred: () =>
+				(dev.current?.held ?? dev.current?.turns.at(-1)?.words)?.mentions,
 			get service() {
 				return serving.current as ServiceStandIn;
 			},
@@ -240,6 +251,8 @@ export function ShellPage() {
 	// What is no part of the panel stays as it is: how many sessions there are, and the trace of the canvas.
 	const shown = {
 		...session,
+		// A pretended service takes no references along yet.
+		refers: served ? undefined : session.refers,
 		...(takes && followed.session),
 		...several.session,
 	};
