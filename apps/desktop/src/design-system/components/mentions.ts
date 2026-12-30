@@ -97,8 +97,6 @@ export const spokenOf = (text: string, picked: readonly Mention[] = []) => [
 /** A stretch as a keyboard writes it. GenBank writes it "35..52". */
 const plain = (text: string) =>
 	text.replace(/:(\d+)(?:–|\.\.)(\d+)$/, ":$1-$2");
-<<<<<<< origin/main
-=======
 /** Without capitals, and with each accent in its letter: a file may have it as a character of its own. */
 const folded = (text: string) => text.normalize("NFC").toLowerCase();
 /**
@@ -109,41 +107,11 @@ const namesIn = (typed: string) => [
 	typed,
 	...[...typed.matchAll(/\//g)].map(({ index }) => typed.slice(index + 1)),
 ];
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 /**
  * What this is the whole name of, "RNA-001", "tRNA-controls/RNA-001", "RNA-001:35-52", where one thing alone has it. Whoever types
  * fast leaves out the capitals: they count only where two names differ in nothing else.
  */
 export function wholeOf(typed: string, found: readonly Referable[]) {
-<<<<<<< origin/main
-	const text = plain(typed);
-	const having = (as: (name: string) => string) =>
-		found.filter(({ name, range, within, isShared }) => {
-			const whole = plain(`${name}${range ? `:${range}` : ""}`);
-			return (
-				(as(whole) === as(text) && !isShared) ||
-				as(`${within}/${whole}`) === as(text)
-			);
-		});
-	const exact = having((name) => name);
-	const all = exact.length > 0 ? exact : having((name) => name.toLowerCase());
-	return all.length === 1 ? all[0] : undefined;
-}
-/** Whether a name goes on with what was typed after a space. "Figure-2 " is the figure and a space, and no name goes on so. */
-export function goesOnWith(typed: string, { name, within }: Referable) {
-	const text = typed.toLowerCase();
-	return [name, `${within}/${name}`]
-		.map((name) => name.toLowerCase())
-		.some((name) => name.includes(text) || text.startsWith(`${name}:`));
-}
-/** What was typed of a stretch that is not whole yet: ":35-" of "RNA-001:35-", where the list shows the record alone. */
-export function halfRange(typed: string, { name, range, within }: Referable) {
-	const text = typed.toLowerCase();
-	const before = [name, `${within}/${name}`].find((name) =>
-		text.startsWith(`${name.toLowerCase()}:`),
-	);
-	return before && !range ? typed.slice(before.length) : undefined;
-=======
 	type As = (name: string) => string;
 	const text = plain(typed);
 	const whole = ({ name, range }: Referable) =>
@@ -178,7 +146,6 @@ export function halfRange(typed: string, { name, range }: Referable) {
 		one.startsWith(`${folded(name)}:`),
 	);
 	return range ? undefined : text?.slice(folded(name).length);
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 }
 /**
  * The end of a reference that somebody changes in its middle, from the caret on: it goes with what is picked instead. Of what else
@@ -209,15 +176,6 @@ export const apartBy = ({ within, kind }: Referable) =>
 const named = (one: Referable, isApart?: boolean) =>
 	`${isApart ? `${apartBy(one)}/` : ""}${one.name}${one.range ? `:${one.range}` : ""}`;
 
-<<<<<<< origin/main
-/** What it is called, as its words have it, and not as somebody wrote it in haste: "RNA-002" for "@rna-002". */
-export function labelOf({ words, name, within, kind, range }: Mention) {
-	const written = plain(words.slice(1)).toLowerCase();
-	const stretch = range ? `:${range}` : "";
-	return (
-		[name, `${within}/${name}`, `${kindInfo[kind].word}/${name}`].find(
-			(label) => plain(`${label}${stretch}`).toLowerCase() === written,
-=======
 /** Whether these words are its name, "@RNA-001:35-52", or that behind what it is told apart by, and say nothing else. */
 export function isNameOf(words: string, { name, range }: Referable) {
 	const written = folded(plain(words.slice(1)));
@@ -235,7 +193,6 @@ export function labelOf({ words, name, within, kind, range }: Mention) {
 	return (
 		[name, `${within}/${name}`, `${kindInfo[kind].word}/${name}`].find(
 			(label) => folded(plain(`${label}${stretch}`)) === written,
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 		) ?? name
 	);
 }

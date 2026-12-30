@@ -632,13 +632,6 @@ export function Composer({
 		};
 		return { ...plain, onSelect };
 	}) as MenuEntry[];
-<<<<<<< origin/main
-	const onCloseAutoFocus = (event: Event) => {
-		if (toRefer.current) {
-			toRefer.current = false;
-			event.preventDefault();
-			field()?.dispatchEvent(new CustomEvent(REFER));
-=======
 	const refer = (typed?: string) =>
 		field()?.dispatchEvent(new CustomEvent(REFER, { detail: typed }));
 	/**
@@ -664,7 +657,6 @@ export function Composer({
 			toRefer.current = false;
 			event.preventDefault();
 			refer();
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 			return;
 		}
 		if (!goingOn.current) return;
@@ -700,14 +692,10 @@ export function Composer({
 	const all: MenuEntry[] = [
 		...(attach.length > 0 && plusHolds === "all"
 			? ([
-<<<<<<< origin/main
-					{ type: "heading", id: "h-attach", label: "Attach" },
-=======
 					// One entry says by itself what it is.
 					...(attaches.length > 1
 						? [{ type: "heading" as const, id: "h-attach", label: "Attach" }]
 						: []),
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 					...attaches,
 					{ type: "separator", id: "s-model" },
 				] satisfies MenuEntry[])

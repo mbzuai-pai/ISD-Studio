@@ -1,12 +1,5 @@
 // What "@" finds in the pretended project: as the service answers it (docs/design/workspace-protocol-details.md, "Mention forms").
 // Two datasets have records of the same name, one name has a space, and one is longer than its row.
-<<<<<<< origin/main
-import type { Referable } from "@/design-system/components";
-
-const numbered = (n: number) => `RNA-${String(n).padStart(3, "0")}`;
-const record = (within: string, name: string): Referable => ({
-	id: `${within}/${name}`,
-=======
 import type { Cited, Referable } from "@/design-system/components";
 
 const numbered = (n: number) => `RNA-${String(n).padStart(3, "0")}`;
@@ -16,20 +9,11 @@ const record = (within: string, name: string): Referable => ({
 	id: uri(
 		`dataset/${within === "riboswitch-set" ? 1 : 2}/record/${encodeURIComponent(name)}`,
 	),
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 	kind: "record",
 	name,
 	within,
 });
 const THINGS: readonly Referable[] = [
-<<<<<<< origin/main
-	{ id: "artifact/2", kind: "artifact", name: "Figure-2" },
-	{ id: "selection/1", kind: "selection", name: "Stem-3" },
-	{ id: "artifact/1", kind: "artifact", name: "Figure-1" },
-	{ id: "dataset/1", kind: "dataset", name: "riboswitch-set" },
-	{ id: "dataset/2", kind: "dataset", name: "tRNA-controls" },
-	{ id: "experiment/4", kind: "experiment", name: "Experiment-004" },
-=======
 	{ id: uri("artifact/2"), kind: "artifact", name: "Figure-2" },
 	{
 		id: uri("selection/01JGA0R9M4T6V8X0Z2B4D6F8H0"),
@@ -40,7 +24,6 @@ const THINGS: readonly Referable[] = [
 	{ id: uri("dataset/1"), kind: "dataset", name: "riboswitch-set" },
 	{ id: uri("dataset/2"), kind: "dataset", name: "tRNA-controls" },
 	{ id: uri("experiment/4"), kind: "experiment", name: "Experiment-004" },
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 ];
 const RECORDS: readonly Referable[] = [
 	...Array.from({ length: 412 }, (_, n) =>
@@ -90,10 +73,7 @@ function find(typed: string) {
 			.map(
 				(one): Referable => ({
 					...one,
-<<<<<<< origin/main
-=======
 					id: `${one.id}/region/${from}-${to}`,
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 					kind: "region",
 					range: from === to ? `${from}` : `${from}–${to}`,
 				}),
@@ -107,8 +87,6 @@ function find(typed: string) {
 	return [...new Set([...exact, ...all.filter(begins), ...all.filter(has)])];
 }
 
-<<<<<<< origin/main
-=======
 /** A sequence that this record has every time. */
 function sequenceOf(name: string) {
 	let at = [...name].reduce((sum, one) => sum * 31 + one.charCodeAt(0), 7);
@@ -167,7 +145,6 @@ export async function lookUp(address: string): Promise<Cited | undefined> {
 	};
 }
 
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 /** `?refers=slow`: it takes a second. `?refers=broken`: it does not work. */
 export async function lookFor(typed: string) {
 	const how = new URLSearchParams(window.location.search).get("refers");

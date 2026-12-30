@@ -21,11 +21,8 @@ import { flushSync } from "react-dom";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
-<<<<<<< origin/main
-=======
 	LooksUpContext,
 	looksUpWith,
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 	type Mention,
 	type MenuEntry,
 	useAnnouncer,
@@ -262,12 +259,7 @@ export function ShellPage() {
 	// What is no part of the panel stays as it is: how many sessions there are, and the trace of the canvas.
 	const shown = {
 		...session,
-<<<<<<< origin/main
-		// A pretended service takes no references along yet.
-		refers: served ? undefined : session.refers,
-=======
 		...(served && { refers: undefined }),
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 		...(takes && followed.session),
 		...several.session,
 	};

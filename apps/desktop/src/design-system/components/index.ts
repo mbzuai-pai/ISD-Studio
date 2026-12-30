@@ -110,10 +110,7 @@ export {
 	unseenWord,
 } from "./marks";
 export {
-<<<<<<< origin/main
-=======
 	isNameOf,
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 	labelOf,
 	type Mention,
 	mentionsIn,

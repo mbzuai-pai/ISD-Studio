@@ -29,11 +29,8 @@ import {
 	FirstMessageNotice,
 	inOneParagraph,
 	LiveLine,
-<<<<<<< origin/main
-=======
 	type LooksUp,
 	LooksUpContext,
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 	labelOf,
 	lastWrong,
 	limitsInForce,
@@ -179,11 +176,6 @@ function Referring({
 	peekOf,
 }: Words & { peekOf: AgentSession["peekOf"] }) {
 	let done = 0;
-<<<<<<< origin/main
-	const parts = mentionsIn(text, mentions).map(({ from, to, mention }) => {
-		const before = text.slice(done, from);
-		done = to;
-=======
 	const all = mentionsIn(text, mentions);
 	const parts = all.map(({ from, to, mention }, n) => {
 		const before = text.slice(done, from);
@@ -191,28 +183,16 @@ function Referring({
 		const closes =
 			WITH_BEFORE.exec(text.slice(to, all[n + 1]?.from))?.[0] ?? "";
 		done = to + closes.length;
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 		const { id, kind, range } = mention;
 		const chip = { id, kind, range, label: labelOf(mention) };
 		return (
 			<Fragment key={from}>
-<<<<<<< origin/main
-				{before}
-				<RefChip
-					{...chip}
-					inline
-					peek={peekOf(chip)}
-					// Two lines with one each do not touch.
-					className="my-0.5"
-				/>
-=======
 				{before.slice(0, before.length - opens.length)}
 				<span className="whitespace-nowrap">
 					{opens}
 					<Referred mention={mention} peek={peekOf(chip)} />
 					{closes}
 				</span>
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 			</Fragment>
 		);
 	});
@@ -968,17 +948,6 @@ export function AgentPanel({
 						attach={[
 							...(session.refers
 								? [
-<<<<<<< origin/main
-										...(session.refers
-											? [
-													{
-														id: "project",
-														label: "From the project…",
-														shortcut: "@",
-														refers: true as const,
-													},
-												]
-=======
 										{
 											id: "project",
 											label: "From the project…",
@@ -991,7 +960,6 @@ export function AgentPanel({
 								? [
 										...(session.refers
 											? []
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 											: leadsTo(
 													"project",
 													"From the project…",

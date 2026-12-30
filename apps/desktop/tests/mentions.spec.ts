@@ -1,12 +1,8 @@
 import { expect, test } from "@playwright/test";
 import {
-<<<<<<< origin/main
-	halfRange,
-=======
 	goesOnWith,
 	halfRange,
 	isNameOf,
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 	labelOf,
 	type Mention,
 	mentionsIn,
@@ -125,10 +121,6 @@ test("a whole name is told from a half one, and a stretch from its beginning", (
 	expect(halfRange("set-a/RNA-001:", one)).toBe(":");
 	expect(halfRange("RNA-001", one)).toBeUndefined();
 	expect(halfRange("RNA-001:35-52", stretch)).toBeUndefined();
-<<<<<<< origin/main
-	// A name of its own that has the sign.
-	expect(halfRange("chr1:1", { ...one, name: "chr1:100-200" })).toBeUndefined();
-=======
 	// A dataset has other names than the one that is shown, and what is looked for is told by whoever knows them.
 	expect(is("Dataset-2/rna-001", one)).toBe("1");
 	expect(is("Dataset-2/RNA-001:35..52", stretch)).toBe("1");
@@ -156,7 +148,6 @@ test("a whole name is told from a half one, and a stretch from its beginning", (
 	expect(labelOf({ ...gene, words: "@set-a/g\u00e8ne-7" })).toBe(
 		"set-a/Ge\u0300ne-7",
 	);
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 });
 
 test("only the end of a reference goes with it, and nothing else that stands behind the caret", () => {

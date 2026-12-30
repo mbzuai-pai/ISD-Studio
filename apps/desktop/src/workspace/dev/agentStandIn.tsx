@@ -88,11 +88,7 @@ import {
 } from "../returnedWords";
 import type { AgentStatus } from "../TitleRow";
 import { lookFor } from "./names";
-<<<<<<< origin/main
-import { LINKS, REPORT, STEPS } from "./report";
-=======
 import { CITES, LINKS, REPORT, STEPS } from "./report";
->>>>>>> 93b63ef216ccdb0a2df269357e820b505a03b378
 
 export type AgentState = AgentStatus | "idle";
 
