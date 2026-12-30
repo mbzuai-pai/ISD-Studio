@@ -443,9 +443,12 @@ export type Resolution = {
 	rev: number;
 	/**
 	 * For a reference, one. For a mention, everything it names, which may be nothing: the
-	 * person picks among several.
+	 * person picks among several. For a mention that is being typed (`complete`), what it
+	 * may become, best first, up to as many as were asked.
 	 */
 	matches: Resolved[];
+	/** With `complete`: there is more than what is listed, or there may be. */
+	more?: boolean;
 };
 
 /** One thing that a reference or a mention names. */
@@ -461,6 +464,12 @@ export type Resolved = {
 	 * datasets that hold one record ID tell them apart.
 	 */
 	within?: ResourceRef | null;
+	/**
+	 * With `complete`: the name it is shown by does not say which is meant, since
+	 * something else that the reader sees has it too, so more has to be said, such as a
+	 * record's dataset. False where it is left out.
+	 */
+	shared?: boolean;
 };
 
 /** `GET /workspace/projects/{project}/resource`. */

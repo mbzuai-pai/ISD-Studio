@@ -66,3 +66,24 @@ export const listResources = (projectId: number, query: ListQuery) =>
 
 export const resolveReference = (projectId: number, q: string) =>
 	ask<Resolution>("resolve", projectId, { q });
+
+/**
+ * What the mention `@text` may become while it is typed: up to `limit` matches, 50 at most,
+ * best first, and `more` where there is more. `text` is what stands after the `@`, such as
+ * `RNA-0` or `tRNA-controls/RNA-0`, a record behind its dataset. A match that is `shared`
+ * is shown by a name that something else has too: say more, such as a record's dataset. A
+ * `signal` that has aborted by the answer turns it into the signal's rejection, so that what
+ * was asked at an earlier key does not come late; the request itself is not cancelled.
+ */
+export const completeMention = async (
+	projectId: number,
+	text: string,
+	limit: number,
+	signal?: AbortSignal,
+) => {
+	signal?.throwIfAborted();
+	const query = { q: `@${text}`, complete: limit };
+	return ask<Resolution>("resolve", projectId, query).finally(() =>
+		signal?.throwIfAborted(),
+	);
+};
