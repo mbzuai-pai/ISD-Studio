@@ -17,6 +17,8 @@ export type SaidOfWords = {
 	maybe?: string;
 	/** The message that they were, while nobody has changed them. Sent again under its ID, a service that knows it does not count it twice. */
 	again?: Again;
+	/** The request that they were the answer to: they are not the answer to another one unasked. */
+	answers?: string;
 };
 export type Again = {
 	id: string;

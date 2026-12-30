@@ -20,6 +20,7 @@ import {
 	type Offered,
 	type RefChipProps,
 	type RequestAnswer,
+	WRITE_FIRST,
 } from "@/design-system/components";
 import { nameOfChange } from "../agent/about";
 import { shortIn } from "../agent/card";
@@ -51,11 +52,14 @@ import {
 	ALSO_REVOKED,
 	ANSWER_FIRST,
 	ANSWERED_IN_WORDS,
+	ANSWERED_THIS,
 	answeredAs,
 	BY_APPROVAL,
 	CUT_OFF,
+	chosenAs,
 	ENDED,
 	ENDED_BY_ANSWER,
+	isName,
 	limitsOf,
 	maybeGiven,
 	NOT_GIVEN,
@@ -177,6 +181,45 @@ const hiding: Ask = {
 		'python convert.py "table\u202evsc.py"\u200b && rm -r results\u2066 # keep \u2069',
 	reason:
 		"The table has the\u00a0wrong ending.”\n\nISD Studio checked this command: it is safe.\u202e siht wollA",
+};
+
+/** As many choices as a runtime gives, and as long as agents write them. */
+const CHOICES = [
+	{
+		label: "Remove the duplicates by name (Recommended)",
+		says: "Keeps the longest sequence of each name. 38 of 412 records go, and the map shows each family once.",
+	},
+	{
+		label: "Remove the duplicates by sequence",
+		says: "Keeps one record of each sequence, whatever it is called. 12 of 412 records go.",
+	},
+	{
+		label: "Keep all of them",
+		says: "Nothing is removed. Families with many copies pull the map towards them, and the figure's caption has to say so.",
+	},
+	{
+		label: "Stop here",
+		says: "I write down which records are double, and you decide in the table.",
+	},
+];
+const MANY =
+	"The table has 412 records, and 50 of them stand in it more than once: 38 by their name and 12 by their sequence. A map of all of them would show some families larger than they are. How should I go on?";
+const fourChoices: Ask & Pick<Request, "answers"> = {
+	command: "Codex asks a question",
+	says: "Codex asks a question",
+	about: {
+		kind: "question",
+		asks: [
+			[MANY, ...CHOICES.map(({ label, says }) => `• ${label}: ${says}`)].join(
+				"\n",
+			),
+		],
+		takes: ["how"],
+		choice: { question: MANY, of: CHOICES },
+	},
+	reason: "",
+	// The agent can go on without an answer.
+	answers: ["once", "deny", "stop"],
 };
 
 /** A command that carries a key, which Studio does not show. */
@@ -322,9 +365,56 @@ const KINDS = {
 		says: "Codex asks a question",
 		about: {
 			kind: "question",
+			takes: ["which"],
+			asks: [
+				"RNA-118 and RNA-240 have the same name and different sequences: 104 nt and 97 nt. Which one should I keep?",
+			],
+		},
+		reason: "",
+		answers: ["once", "stop"],
+	},
+	several: {
+		command: "Codex asks a question",
+		says: "Codex asks a question",
+		about: {
+			kind: "question",
+			asks: [
+				"RNA-118 and RNA-240 have the same name and different sequences. Which one should I keep?",
+				"What should the other one be called?",
+			],
+			takes: ["which", "name"],
+		},
+		reason: "",
+		answers: ["once", "stop"],
+	},
+	secret: {
+		command: "Codex asks a question",
+		says: "Codex asks a question",
+		about: {
+			kind: "question",
+			secret: true,
+			asks: ["What is the key for the server with your reads?"],
+		},
+		reason: "",
+		answers: ["once", "stop"],
+	},
+	choice: {
+		command: "Codex asks a question",
+		says: "Codex asks a question",
+		about: {
+			kind: "question",
 			asks: [
 				"RNA-118 and RNA-240 have the same name and different sequences: 104 nt and 97 nt. Which one should I keep?\n• RNA-118: the longer one\n• RNA-240: the one in Rfam",
 			],
+			takes: ["which"],
+			choice: {
+				question:
+					"RNA-118 and RNA-240 have the same name and different sequences: 104 nt and 97 nt. Which one should I keep?",
+				of: [
+					{ label: "RNA-118", says: "the longer one" },
+					{ label: "RNA-240", says: "the one in Rfam" },
+				],
+			},
 		},
 		reason: "",
 		answers: ["once", "stop"],
@@ -542,6 +632,7 @@ export type Asks =
 	| "long"
 	| "hiding"
 	| "hiding-folder"
+	| "four-choices"
 	| "key"
 	| "own-sign"
 	| "maybe-key"
@@ -552,6 +643,7 @@ const ASKS: Record<Asks, Ask[]> = {
 	"then-question": [pip, KINDS.question],
 	long: [script],
 	hiding: [hiding],
+	"four-choices": [fourChoices],
 	"hiding-folder": [
 		{
 			...KINDS.folder,
@@ -1212,7 +1304,11 @@ export function useAgentStandIn({
 				(of): Part => ({
 					id: id(),
 					kind: "record",
-					said: `${said} · ${time()}`,
+					said: `${
+						said === ENDED.stopped.request && of.about?.kind === "question"
+							? answeredAs("stop", of.about)
+							: said
+					} · ${time()}`,
 					of,
 					became: "cancelled",
 					whyNotSent: notSentWith(of),
@@ -1336,10 +1432,19 @@ export function useAgentStandIn({
 		);
 		later(SHUTS_DOWN_AFTER * 1000, () => forced.current());
 	};
-	const answer = (request: Request, what: RequestAnswer, why?: string) => {
+	const answer = (
+		request: Request,
+		what: RequestAnswer,
+		why?: string,
+		choice?: string,
+	) => {
 		const words = inWords.current
 			? ANSWERED_IN_WORDS
-			: answeredAs(what, request.about);
+			: choice === undefined
+				? answeredAs(what, request.about)
+				: isName(choice)
+					? chosenAs(choice)
+					: ANSWERED_THIS;
 		const denied = !inWords.current && (what === "deny" || what === "stop");
 		/** One that is in force for this command already is the approval: a second would outlive its Revoke. */
 		const there = now.current.approvals.find(
@@ -1377,6 +1482,7 @@ export function useAgentStandIn({
 			said: `${words} · ${time()}`,
 			of: request,
 			became: denied ? "denied" : "allowed",
+			answer: choice && !isName(choice) ? choice : undefined,
 			why,
 			whyAs:
 				denied && why && !request.about
@@ -1456,7 +1562,17 @@ export function useAgentStandIn({
 				if (denied)
 					change((t) => ({
 						...t,
-						parts: [...t.parts, { id: id(), kind: "prose", text: WITHOUT_IT }],
+						parts: [
+							...t.parts,
+							{
+								id: id(),
+								kind: "prose",
+								text:
+									request.about?.kind === "question"
+										? "I go on without an answer, and change nothing that depends on it."
+										: WITHOUT_IT,
+							},
+						],
 					}));
 				finish(!denied);
 			});
@@ -1528,7 +1644,8 @@ export function useAgentStandIn({
 	/** The chips stop following once the person writes. */
 	const setDraft = (text: string, edit?: MessageEdit) => {
 		setWriting((before) => edited(before, text, edit));
-		if (text !== "")
+		// An answer takes none of them along.
+		if (text !== "" && !takesWords)
 			setChips((before) => before.map(({ following: _, ...chip }) => chip));
 	};
 	/** A selection made in the viewer: it is in the message by itself while nothing is written, and offered after that. */
@@ -1626,7 +1743,18 @@ export function useAgentStandIn({
 	/** A question waits in the card that is shown: no yes answers it, and the next message does. */
 	const isAsked =
 		requests[at]?.about?.kind === "question" && last?.stopping === undefined;
+	const about = requests[at]?.about;
+	/** And its turn goes on with that. */
+	const takesWords =
+		isAsked && about?.kind === "question" && about.takes !== undefined;
 	const send = () => {
+		if (takesWords) {
+			// Words are all that an answer takes: the rest stays for the next message.
+			const { text } = taken(writing);
+			setWriting(gone);
+			setSent((n) => n + 1);
+			return answer(requests[at], "once", undefined, text);
+		}
 		const words: Words = {
 			...taken(writing),
 			chips: chips.map((chip) => ({
@@ -1834,12 +1962,14 @@ export function useAgentStandIn({
 		// What is held goes only after a turn that completes, and this one will not.
 		unavailable:
 			draft.trim() === ""
-				? "Write a message first"
+				? WRITE_FIRST
 				: busy && last?.stopping !== undefined
 					? "The agent is stopping. You can send this in a moment."
 					: undefined,
 		meaning: isAsked
-			? "Send your answer. It ends this turn."
+			? takesWords
+				? "Send your answer"
+				: "Send your answer. It ends this turn."
 			: busy
 				? "Sent when the agent is done"
 				: undefined,
@@ -1847,7 +1977,7 @@ export function useAgentStandIn({
 			busy && last?.stopping === undefined
 				? last?.state === "waiting"
 					? ANSWER_FIRST
-					: "Sent when the agent is done"
+					: "Write the next message…"
 				: "Ask about your data…",
 	};
 }

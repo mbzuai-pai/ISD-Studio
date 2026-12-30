@@ -29,6 +29,9 @@ export const KINDS = {
 	permissions: "asks for wider limits",
 	tool: "asks to use a tool",
 	question: "asks a question",
+	several: "asks 2 questions",
+	secret: "for the server with your reads?",
+	choice: "Which one should I keep?",
 	other: "asks for something that Studio does not know",
 };
 
@@ -48,6 +51,7 @@ export type OpenOptions = {
 		| "long"
 		| "hiding"
 		| "hiding-folder"
+		| "four-choices"
 		| "key"
 		| "own-sign"
 		| "maybe-key"
@@ -220,6 +224,7 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 					long: "python - <<",
 					hiding: "convert.py",
 					"hiding-folder": "for a whole folder",
+					"four-choices": "How should I go on?",
 					key: "curl -H",
 					"own-sign": "sort <secret>",
 					"maybe-key": "curl -H",

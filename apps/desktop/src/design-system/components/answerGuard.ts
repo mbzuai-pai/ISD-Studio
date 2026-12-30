@@ -62,28 +62,73 @@ export function visiblePart(el: Element): Rect {
 	return part;
 }
 
-/** Where the answers are, if every one of them is in view, whole, with nothing over it; otherwise null. */
+/** Whether an answer is in view, whole, with nothing over it. */
+function isInView(button: Element) {
+	const box = button.getBoundingClientRect();
+	if (box.width === 0 || box.height === 0) return false;
+	const part = visiblePart(button);
+	if (
+		part.left > box.left + 1 ||
+		part.top > box.top + 1 ||
+		part.right < box.right - 1 ||
+		part.bottom < box.bottom - 1
+	)
+		return false;
+	const on = document.elementFromPoint(
+		(box.left + box.right) / 2,
+		(box.top + box.bottom) / 2,
+	);
+	return button.contains(on);
+}
+
+/** Where the answers are, if every one of them is in view; otherwise null. */
 function placeOf(group: HTMLElement | null): Rect[] | null {
 	const all = [...(group?.querySelectorAll("button") ?? [])];
-	if (!all.length) return null;
-	for (const button of all) {
-		const box = button.getBoundingClientRect();
-		if (box.width === 0 || box.height === 0) return null;
-		const part = visiblePart(button);
-		if (
-			part.left > box.left + 1 ||
-			part.top > box.top + 1 ||
-			part.right < box.right - 1 ||
-			part.bottom < box.bottom - 1
-		)
-			return null;
-		const on = document.elementFromPoint(
-			(box.left + box.right) / 2,
-			(box.top + box.bottom) / 2,
-		);
-		if (!button.contains(on)) return null;
-	}
-	return all.map((button) => button.getBoundingClientRect());
+	return all.length > 0 && all.every(isInView)
+		? all.map((button) => button.getBoundingClientRect())
+		: null;
+}
+
+/** So much of an answer in a list, in px, is enough to be in view: with large letters one can be higher than what is seen of it. */
+const ENOUGH = 24;
+/** So long after a list was scrolled, in ms, a press can still have been meant for what stood there before. */
+const SCROLLED = 200;
+/** Whether enough of an answer is inside what is seen of its list. What lies over it is another matter. */
+function isInList(button: Element) {
+	const { left, top, right, bottom } = visiblePart(button);
+	return right > left && bottom - top >= ENOUGH;
+}
+/** Whether nothing lies over what is seen of an answer. */
+function isFree(button: Element) {
+	const { left, top, right, bottom } = visiblePart(button);
+	return button.contains(
+		document.elementFromPoint((left + right) / 2, (top + bottom) / 2),
+	);
+}
+
+/** What stands under such a list and is no answer of it, and ends the question too. */
+const underList = (list: HTMLElement | null) =>
+	[
+		...(list?.closest("[data-card]")?.querySelectorAll("[data-answer]") ?? []),
+	].filter((button) => !list?.contains(button));
+
+/**
+ * Where the answers are in a list that scrolls with what is asked, and what stands under it, if one of them is in view and nothing
+ * lies over any that is. Whoever scrolls the list has moved it themselves: the place of an answer is the one that it has in the list.
+ */
+function placeInList(list: HTMLElement | null): Rect[] | null {
+	const all = [...(list?.querySelectorAll("button") ?? [])];
+	const under = underList(list);
+	const seen = [...all.filter(isInList), ...under];
+	if (seen.length === 0 || !seen.every(isFree)) return null;
+	const by = list?.closest("[data-card-body]")?.scrollTop ?? 0;
+	return [
+		...all.map((button) => {
+			const { left, top, right, bottom } = button.getBoundingClientRect();
+			return { left, top: top + by, right, bottom: bottom + by };
+		}),
+		...under.map((button) => button.getBoundingClientRect()),
+	];
 }
 
 /** The answers themselves: a field over them that grows moves none of them. */
@@ -136,12 +181,16 @@ const presses = (event: KeyboardEvent) =>
  * The guard of the answers in `group`. `live` is whether they can be given now; `refuses()` is asked by the handler of a click and
  * says why the press that made it does not count, or null if it does; `again()` begins the second anew; `gave()` is told when an
  * answer is given, to which request, and which one; `ready()` looks now whether one can be; `held()` says whether the Enter or Space that is being dealt with was down before. `another` is whether this
- * request came after another one was answered. `onView` runs while the answers are in view: what else the person has in front of
+ * request came after another one was answered, and `scrolls` whether the answers are a list that scrolls. `onView` runs while the answers are in view: what else the person has in front of
  * them then.
  */
 export function useAnswerGuard(
 	group: RefObject<HTMLElement | null>,
-	{ another, onView }: { another: boolean; onView?: () => void },
+	{
+		another,
+		scrolls = false,
+		onView,
+	}: { another: boolean; scrolls?: boolean; onView?: () => void },
 ) {
 	const [live, setLive] = useState(false);
 	/** Where they stood when their time began, when that was, and when it is over. */
@@ -165,7 +214,7 @@ export function useAnswerGuard(
 	inView.current = onView;
 
 	const look = useCallback(() => {
-		const at = placeOf(group.current);
+		const at = (scrolls ? placeInList : placeOf)(group.current);
 		const now = performance.now();
 		if (!at) {
 			const was = from.current;
@@ -194,7 +243,7 @@ export function useAnswerGuard(
 		const is = from.current !== null && now >= from.current.until;
 		setLive(is);
 		return is;
-	}, [group]);
+	}, [group, scrolls]);
 	const again = useCallback(() => {
 		from.current = null;
 		lost.current = null;
@@ -222,13 +271,28 @@ export function useAnswerGuard(
 		};
 		const isOnOne = ({ target }: Event) => {
 			const button = target instanceof Element && target.closest("button");
-			return !!button && group.current?.contains(button) === true;
+			const list = group.current;
+			return (
+				!!button &&
+				!!list &&
+				(list.contains(button) || (scrolls && underList(list).includes(button)))
+			);
+		};
+		/** When the list was scrolled last: another answer has come under the pointer with that. */
+		let scrolled = Number.NEGATIVE_INFINITY;
+		const onScroll = ({ target }: Event) => {
+			if (target instanceof Element && target.contains(group.current))
+				scrolled = performance.now();
 		};
 		const begins = (event: Event, held = false) => {
 			window.clearTimeout(ending);
 			press.current = null;
 			if (!isOnOne(event)) return;
-			press.current = look() && !held ? "counts" : "early";
+			const slides =
+				scrolls &&
+				event.type === "pointerdown" &&
+				performance.now() - scrolled < SCROLLED;
+			press.current = look() && !held && !slides ? "counts" : "early";
 			// Not for a key that is held: it is the same press as before.
 			if (press.current === "early" && !held) wait();
 		};
@@ -287,6 +351,7 @@ export function useAnswerGuard(
 		const observer = new ResizeObserver(() => look());
 		const around = group.current?.parentElement;
 		if (around) observer.observe(around);
+		window.addEventListener("scroll", onScroll, true);
 		window.addEventListener("pointermove", onPointerMove, true);
 		window.addEventListener("pointerdown", onPointerDown, true);
 		window.addEventListener("pointerup", ends, true);
@@ -299,6 +364,7 @@ export function useAnswerGuard(
 			window.clearInterval(timer);
 			window.clearTimeout(ending);
 			observer.disconnect();
+			window.removeEventListener("scroll", onScroll, true);
 			window.removeEventListener("pointermove", onPointerMove, true);
 			window.removeEventListener("pointerdown", onPointerDown, true);
 			window.removeEventListener("pointerup", ends, true);
@@ -308,7 +374,7 @@ export function useAnswerGuard(
 			window.removeEventListener("blur", onBlur);
 			window.removeEventListener("focus", onFocus);
 		};
-	}, [group, look, again, wait]);
+	}, [group, scrolls, look, again, wait]);
 
 	const refuses = useCallback((): NoAnswer | null => {
 		const was = press.current;

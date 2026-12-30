@@ -16,6 +16,7 @@ import {
 	AgentTurn,
 	AnswerRecord,
 	ArtifactCard,
+	agentWords,
 	Composer,
 	type ComposerLine,
 	ComposerStrip,
@@ -23,6 +24,7 @@ import {
 	Conversation,
 	EmptyConversation,
 	FirstMessageNotice,
+	inOneParagraph,
 	LiveLine,
 	lastWrong,
 	limitsInForce,
@@ -345,8 +347,9 @@ function useGoOn(
 }
 
 /**
- * A question can come while the person writes a message about something else. Send would then answer it with that, and end the turn. So
- * the first Send of such a message only tells them, as does any within a second of the question, and the next one sends it.
+ * A question can come while the person writes a message about something else. Send would then answer it with that. So the first Send of
+ * such a message only tells them, as does any within a second of the question, and the next one sends it. So does the first Send of an
+ * answer that came back from another question. Whoever has written something else in its place since has seen the question.
  */
 function useSend(session: AgentSession) {
 	const { requests, at, last, draft, send, say } = session;
@@ -358,16 +361,22 @@ function useSend(session: AgentSession) {
 	const writes = draft.trim() !== "";
 	const [it, setIt] = useState<{
 		question?: string;
-		/** The message was begun before the question came. */
-		begun: boolean;
+		/** The message that had been begun before the question came. */
+		begun?: string;
 		told?: number;
-		/** The question that led them to the message box, or that they have answered there: they know what they write. */
+		/** The question that they have answered in the message box: they know what they write. */
 		knows?: string;
-	}>({ question, begun: writes });
+	}>({ question, begun: writes ? draft : undefined });
 	if (it.question !== question)
-		setIt({ question, begun: writes, knows: it.knows });
-	else if (!writes && (it.begun || it.told !== undefined))
-		setIt({ question, begun: false, knows: it.knows });
+		setIt({ question, begun: writes ? draft : undefined, knows: it.knows });
+	else if (
+		(it.begun !== undefined || it.told !== undefined) &&
+		!(writes && isStillIn(draft, it.begun))
+	)
+		setIt({ question, knows: it.knows });
+	// Changed bit by bit it is the one that they had begun, whatever is left of its first words.
+	else if (it.begun !== undefined && it.begun !== draft)
+		setIt({ ...it, begun: draft });
 	const came = useRef(0);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: it is the coming of a question that counts
 	useEffect(() => {
@@ -377,12 +386,19 @@ function useSend(session: AgentSession) {
 		it.told === undefined ? [] : [{ id: "question", text: ASKED_MEANWHILE }];
 	return {
 		lines: [...lines, ...session.lines],
-		answers: () => setIt({ question, begun: false, knows: question }),
 		send: () => {
 			const now = performance.now();
-			const early = now - Math.max(came.current, it.told ?? 0) < SETTLES;
-			const unasked = early || (it.begun && it.told === undefined);
-			if (question && it.knows !== question && unasked) {
+			const early =
+				now - came.current < SETTLES ||
+				(it.told !== undefined && now - it.told < AGAIN);
+			const unasked =
+				early ||
+				((it.begun !== undefined || session.strays) && it.told === undefined);
+			// Whoever has answered it before knows what they write, but not what has come back to stand there.
+			const knows = it.knows === question && !session.strays;
+			if (question && !knows && unasked) {
+				// Said once, it stands there: a press more does not begin the wait anew.
+				if (it.told !== undefined) return;
 				setIt({ ...it, told: now });
 				say(ASKED_MEANWHILE);
 			} else {
@@ -392,33 +408,72 @@ function useSend(session: AgentSession) {
 		},
 	};
 }
+/** Whether one change left anything of it: its beginning or its end. Where nothing was begun, all that is written stays as it is. */
+const isStillIn = (draft: string, begun?: string) =>
+	begun === undefined || begun[0] === draft[0] || begun.at(-1) === draft.at(-1);
+/** So long, in ms, a press can be the second of a double one, and not the answer to what was just said. */
+const AGAIN = 500;
 const ASKED_MEANWHILE =
-	"Not sent: the agent asks a question. Send again to answer it with this, which ends the turn.";
+	"Not sent: the agent asks a question. Send again to answer it with this.";
 
 const isStoppedBy = ({ state, stopping }: Turn) =>
 	state === "stopped" || stopping !== undefined;
-/** A question waits, or the person ended the turn at one: what they write next is the answer. */
-const toAnswer = ({ requests, at, last, onItsWay }: AgentSession) => {
-	if (onItsWay || last?.past) return false;
-	if (requests.length > 0)
-		return requests[at]?.about?.kind === "question" && !last?.stopping;
-	const record = last?.parts.filter(({ kind }) => kind === "record").at(-1);
+/** A question waits: what they write next is the answer. */
+const toAnswer = ({ requests, at, last, onItsWay }: AgentSession) =>
+	!onItsWay &&
+	!last?.past &&
+	!last?.stopping &&
+	requests[at]?.about?.kind === "question";
+/** For a moment after something is over. */
+function useJustEnded(is: boolean) {
+	const [was, setWas] = useState(is);
+	useEffect(() => {
+		const timer = window.setTimeout(() => setWas(is), is ? 0 : AGAIN);
+		return () => window.clearTimeout(timer);
+	}, [is]);
+	return was && !is;
+}
+/**
+ * The question itself, where the box takes the answer and the card is out of sight. What the card says of a secret has no room there: of
+ * that one only that it is asked. They are the agent's words in a place that has Studio's: whose they are comes first, and a quotation
+ * mark of its own does not end them.
+ */
+const askedIn = (session: AgentSession) => {
+	const { requests, at, runtime } = session;
+	const { subject } =
+		(takesWords(session) && cardOf(requests[at], session)) || {};
+	// Any width of a space is one here, as on the card.
+	const words =
+		subject &&
+		agentWords(inOneParagraph(subject).replace(/\p{Zs}+/gu, " ")).replace(
+			/[“”„"]/g,
+			"'",
+		);
+	// Send answers this one. That others wait is said before its words, which can be cut.
+	const which = requests.length > 1 ? `${at + 1} of ${requests.length} · ` : "";
+	return words && `${which}${runtime.name} asks: “${words}”`;
+};
+/** What is written now goes to the agent as the answer to its question, and its turn goes on. */
+const takesWords = (session: AgentSession) => {
+	const about = session.requests[session.at]?.about;
 	return (
-		last !== undefined &&
-		record?.kind === "record" &&
-		// Ended with the question's own button, or with the Stop of the turn.
-		(record.became === "denied" || record.became === "cancelled") &&
-		record.of.about?.kind === "question" &&
-		isStoppedBy(last)
+		toAnswer(session) && about?.kind === "question" && about.takes !== undefined
 	);
 };
 /** `alone`: the panel with the session's name is out of sight. Whose box it is says the box where there are several. */
-const placeholderOf = (session: AgentSession, alone = false) =>
-	toAnswer(session)
-		? "Write your answer to the question…"
+const placeholderOf = (session: AgentSession, alone = false) => {
+	const about = session.requests[session.at]?.about;
+	return toAnswer(session) && about?.kind === "question"
+		? // The choices are over the box.
+			about.choice && !alone
+			? "Or write another answer…"
+			: (about.takes?.length ?? 1) > 1
+				? "Write your answers to the questions…"
+				: "Write your answer to the question…"
 		: alone && !session.busy && session.name !== agentName(ONLY)
 			? `Ask ${session.name} about your data…`
 			: session.placeholder;
+};
 const ONLY = { number: 1, started: 1 };
 /** What was asked last, in one line. */
 const askedLast = ({ onItsWay, last }: AgentSession) =>
@@ -597,6 +652,10 @@ export function AgentPanel({
 	const sending = useSend(session);
 	const { turns, requests, at, last, held, onItsWay, opens } = session;
 	const attaches = session.attaches !== false;
+	/** Words are all that an answer takes. What is attached stays, and goes with the next message. */
+	const tellsMore = attaches && !takesWords(session);
+	/** With the last request the message box grows again, under a pointer that has just pressed: its second press is for nothing there. */
+	const isFresh = useJustEnded(requests.length > 0);
 	const request = requests[at];
 	const card = request && cardOf(request, session);
 	const count =
@@ -689,7 +748,11 @@ export function AgentPanel({
 					/>
 				);
 			case "record": {
-				const words = wordsOf(part.of, session);
+				const { choices, ...words } = wordsOf(part.of, session);
+				const { about } = part.of;
+				// What there was to choose from, with what the agent said of it: the answer alone does not tell why.
+				if (choices && about?.kind === "question")
+					words.subject = about.asks.join("\n\n");
 				const approval = session.approvals.find(
 					({ id }) => id === part.approval,
 				);
@@ -721,6 +784,7 @@ export function AgentPanel({
 								: words.facts,
 							reason: part.of.reason,
 						}}
+						answer={part.answer}
 						why={part.why}
 						whyAs={part.whyAs}
 						doubt={part.doubt}
@@ -782,18 +846,12 @@ export function AgentPanel({
 									? undefined
 									: request.earlier
 							}
-							onAnswer={(what, why) => session.answer(request, what, why)}
+							onAnswer={(what, why, choice) =>
+								session.answer(request, what, why, choice)
+							}
 							going={session.answering?.has(request.id)}
 							failed={session.notArrived?.[request.id]}
 							onReason={(why) => session.writeReason(request, why)}
-							onWrite={
-								request.about?.kind === "question"
-									? () => {
-											sending.answers();
-											write();
-										}
-									: undefined
-							}
 							reasonGoes={session.reasonComesBack ? "box" : "record"}
 						/>
 					)
@@ -807,43 +865,54 @@ export function AgentPanel({
 					<Composer
 						label={`Write to ${session.name}`}
 						tray={
-							attaches && (
-								<ContextTray
-									view={{
-										on: session.view,
-										onChange: session.setView,
-										tabs: session.tabs,
-										note: viewNote,
-									}}
-									chips={session.chips.map((chip) => ({
-										...chip,
-										peek: session.peekOf(chip),
-										onPinnedChange: chip.following
-											? (pinned: boolean) => session.pin(chip.id, pinned)
-											: undefined,
-									}))}
-									onRemove={session.remove}
-									offered={session.offered}
-									rows={requests.length > 0 ? 1 : 2}
-								/>
+							tellsMore && (
+								<div className={isFresh ? "pointer-events-none" : undefined}>
+									<ContextTray
+										view={{
+											on: session.view,
+											onChange: session.setView,
+											tabs: session.tabs,
+											note: viewNote,
+										}}
+										chips={session.chips.map((chip) => ({
+											...chip,
+											peek: session.peekOf(chip),
+											onPinnedChange: chip.following
+												? (pinned: boolean) => session.pin(chip.id, pinned)
+												: undefined,
+										}))}
+										onRemove={session.remove}
+										offered={session.offered}
+										rows={requests.length > 0 ? 1 : 2}
+									/>
+								</div>
 							)
 						}
-						attach={[
-							...leadsTo("project", "From the project…", opens.projectFiles),
-							...leadsTo(
-								"computer",
-								"From this computer…",
-								opens.computerFiles,
-							),
-							...(session.view
-								? []
-								: leadsTo(
-										"view",
-										"Your view, with this message only",
-										opens.viewOnce,
-									)),
-						]}
-						attached={attachedTo(session)}
+						attachOff={takesWords(session)}
+						attach={
+							attaches
+								? [
+										...leadsTo(
+											"project",
+											"From the project…",
+											opens.projectFiles,
+										),
+										...leadsTo(
+											"computer",
+											"From this computer…",
+											opens.computerFiles,
+										),
+										...(session.view
+											? []
+											: leadsTo(
+													"view",
+													"Your view, with this message only",
+													opens.viewOnce,
+												)),
+									]
+								: []
+						}
+						attached={tellsMore ? attachedTo(session) : []}
 						over={session.isRead || session.unread}
 						lines={sending.lines}
 						preset={{
@@ -1093,6 +1162,9 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 			: undefined;
 	useStopKey(session);
 	const sending = useSend(session);
+	/** The card would say it, and is out of sight. */
+	const failed =
+		requests[session.at] && session.notArrived?.[requests[session.at].id];
 	const field = useRef<HTMLTextAreaElement>(null);
 	// What has to be read before the first message comes with the person who goes to write one, and stays: until then the canvas has
 	// its room, and from then on nothing on it moves under the pointer.
@@ -1105,8 +1177,16 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 			<ComposerStrip
 				onFocus={() => setWrites(true)}
 				label={`Write to ${session.name}`}
-				attached={session.attaches === false ? undefined : attachedTo(session)}
-				lines={sending.lines}
+				attached={
+					session.attaches === false || takesWords(session)
+						? undefined
+						: attachedTo(session)
+				}
+				lines={
+					failed
+						? [{ id: "failed", text: failed, wrong: true }, ...sending.lines]
+						: sending.lines
+				}
 				added={session.added}
 				onAttached={() => setMain("agent")}
 				notice={
@@ -1138,9 +1218,10 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 				stopping={session.stopping}
 				ended={ended}
 				waiting={
-					requests.length > 1
+					askedIn(session) ??
+					(requests.length > 1
 						? `${requests.length} requests waiting`
-						: requests[0] && wordsOf(requests[0], session).title
+						: requests[0] && wordsOf(requests[0], session).title)
 				}
 				// The request is what "Show" is about: its heading has focus, and not the message.
 				onShow={() => openAgentAt("request")}

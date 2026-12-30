@@ -212,6 +212,13 @@ export const maybeGiven = (why: "service" | "unknown", about: About = STARTS) =>
 					? "The tool may have been used"
 					: "It may have gone on with it"
 	}: ask the agent to check.`;
+/** Of a question: a name, or a few words, stand in the line itself. */
+export const chosenAs = (answer: string) => `You answered “${answer}”`;
+export const isName = (answer: string) =>
+	answer.length <= 60 && !answer.includes("\n");
+export const ANSWERED_THIS = "You answered this";
+/** The way out of a question that need not be answered. "Skip" was taken for the answer that the agent recommends. */
+export const WITHOUT_ANSWER = "Go on without an answer";
 /** An answer to what is no single act is called something else. */
 export const answeredAs = (
 	answer: RequestAnswer,
@@ -221,11 +228,11 @@ export const answeredAs = (
 	return (
 		(kind === "question" &&
 			{
-				once: "You answered this",
-				deny: "You skipped this",
+				once: ANSWERED_THIS,
+				deny: "You gave no answer",
 				session: "",
 				// The answer may be the message that follows: the turn's own events do not tell.
-				stop: "You ended the turn at this question",
+				stop: "Not answered in this turn",
 			}[answer]) ||
 		(kind === "permissions" &&
 			answer === "once" &&

@@ -52,6 +52,8 @@ export type AnswerRecordProps = {
 		/** All of it in one line, where its first line would leave out what matters: "use the network; write in /data/shared". */
 		inLine?: string;
 	};
+	/** What they answered to a question, in their own words, where that is more than `said` has. */
+	answer?: string;
 	/** What the person gave as the reason for a denial. Its first line is in sight, for it tells two denials of one command apart. */
 	why?: string;
 	/** What the agent was told of it in the person's name, where that is more than the reason. Nothing is said for them unseen. */
@@ -90,6 +92,7 @@ export function AnswerRecord({
 		reason,
 		inLine,
 	},
+	answer,
 	why,
 	whyAs,
 	doubt,
@@ -165,12 +168,14 @@ export function AnswerRecord({
 								className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90"
 							/>
 						</span>
-						{why && (
+						{(answer || why) && (
 							<span
 								data-slot="answer-why"
 								className="w-full truncate group-data-[state=open]:hidden"
 							>
-								Your reason: {firstLine(why)}
+								{answer
+									? `“${firstLine(answer)}”`
+									: `Your reason: ${firstLine(why ?? "")}`}
 							</span>
 						)}
 					</CollapsibleTrigger>
@@ -210,6 +215,7 @@ export function AnswerRecord({
 										)}
 									</About>
 								))}
+								{answer && <About name="Your answer">{answer}</About>}
 								{why && <About name="Your reason">{why}</About>}
 								{whyAs && <About name="In your name">{whyAs}</About>}
 								{whyNotSent && (

@@ -20,6 +20,7 @@ import {
 	NOT_WITH_A_KEY,
 	ONCE_WITHOUT_LIMITS,
 	ONLY_ONCE,
+	WITHOUT_ANSWER,
 	WITHOUT_LIMITS_NOW,
 } from "./words";
 
@@ -35,6 +36,8 @@ type Words = Pick<
 	| "facts"
 	| "agentSigns"
 	| "prose"
+	| "choices"
+	| "question"
 	| "labels"
 	| "does"
 	| "allows"
@@ -174,33 +177,31 @@ export function wordsOf(request: Asked, by: Asker): Words {
 		}
 		case "question":
 			return {
-				title: `${asks} a question`,
-				subject: about.asks.join("\n\n") || request.says,
+				title:
+					(about.takes?.length ?? 1) > 1
+						? `${asks} ${about.takes?.length} questions`
+						: `${asks} a question`,
+				subject:
+					about.choice?.question || about.asks.join("\n\n") || request.says,
+				choices: about.choice?.of,
 				subjectName: "Question",
 				prose: true,
-				// That it is written in the message box one sees there, and Send says what it does to the turn.
+				// That it is written in the message box one sees there, with the Stop of the turn beside it.
 				facts: about.secret
 					? [
 							{
 								name: "Secret",
 								value:
-									"it asks for something that nobody else should know. What you write in the message box stays in this session's record.",
+									"it asks for something that nobody else should know. What you write in the message box stays in this session's record, and ends this turn.",
 							},
 						]
 					: [],
 				// A yes answers nothing, and the runtime would take it for an answer.
-				without: { once: null, session: null, deny: null },
-				...(request.answers?.includes("deny")
-					? undefined
-					: {
-							labels: { stop: "Stop the turn" },
-							does: {
-								stop: "Stops the agent without an answer. You can still write one afterwards.",
-							},
-						}),
-				rest: [
-					"What the agent did so far stays, also when your answer ends the turn.",
-				],
+				without: { once: null, session: null, deny: null, stop: null },
+				// Nobody denies a question: where the agent can go on without an answer, that is one press and needs no reason.
+				question: true,
+				labels: { deny: WITHOUT_ANSWER },
+				does: { deny: "" },
 			};
 		case "workspace":
 			return {
@@ -695,7 +696,10 @@ export function cardOf(
 	/** Beside what the runtime takes: a yes that answers nothing is no answer, and no approval is kept of what has a sign in it. */
 	const offered = (answer: RequestAnswer) =>
 		takes.includes(answer) &&
-		!(answer === "once" && without.once !== undefined) &&
+		!(
+			(answer === "once" || answer === "stop") &&
+			without[answer] !== undefined
+		) &&
 		!(answer === "session" && (!covers || signs.any));
 	const no = {
 		once: "Cannot be allowed here",

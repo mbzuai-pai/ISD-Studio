@@ -8,6 +8,7 @@ export {
 	firstLine,
 	hiddenIn,
 	inOneParagraph,
+	mayHideAPart,
 	signsOfRequest,
 } from "./AgentText";
 export { useAnnouncer } from "./Announcer";
@@ -38,6 +39,7 @@ export {
 	type MissingNoticeProps,
 	type SendKey,
 	sends,
+	WRITE_FIRST,
 } from "./Composer";
 export {
 	type ConfirmContent,

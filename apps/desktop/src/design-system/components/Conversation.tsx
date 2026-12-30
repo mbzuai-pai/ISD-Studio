@@ -103,7 +103,7 @@ function endOnALine(card: HTMLElement) {
 		);
 		const room = body.clientHeight - below(command) + command.offsetHeight;
 		const after = body.querySelector(
-			"[data-slot=hidden-parts], [data-slot=hidden-characters], dd",
+			"[data-slot=hidden-parts], [data-slot=hidden-characters], dd, [data-answer]",
 		);
 		if (whole > room - FOOT_ROW && (!after || below(after) > fold + 1)) {
 			const has = Math.min(room, whole - line);
@@ -117,7 +117,7 @@ function endOnALine(card: HTMLElement) {
 		if (body.scrollHeight <= body.clientHeight + 1) return 0;
 		const ends = [
 			...body.querySelectorAll(
-				"[data-card-heading], [data-lines], [data-slot=hidden-parts], [data-slot=hidden-characters], dd",
+				"[data-card-heading], [data-lines], [data-slot=hidden-parts], [data-slot=hidden-characters], dd, [data-answer]",
 			),
 		]
 			.map(below)
@@ -364,6 +364,10 @@ export function Conversation({
 		const least = card ? TURNS.withRequest : TURNS.alone;
 		const height = (el: Element | null | undefined) =>
 			el instanceof HTMLElement ? el.offsetHeight : 0;
+		/** What has to stand of a request: the answers, or where they are a list that scrolls a few lines of that. */
+		const mustStand = (card: HTMLElement | null) =>
+			height(card?.firstElementChild?.lastElementChild) +
+			(card?.querySelector("[data-card-body] [data-answer]") ? FEW_LINES : 0);
 		/** What the composer takes with the message at its least height: how much is written never moves the rest. */
 		const composerTakes = (low: boolean) => {
 			const field = write.querySelector('[data-slot="message-field"]');
@@ -403,9 +407,9 @@ export function Conversation({
 			const stands = was?.card === shown && was?.size === size;
 			let way = stands && was ? was.way : 0;
 			// Measured without a limit nothing in it scrolls, and what was scrolled would be at its beginning again.
-			const scrolled = [...card.querySelectorAll("[role=group]")].map(
-				(el) => [el, el.scrollTop] as const,
-			);
+			const scrolled = [
+				...card.querySelectorAll("[role=group], [data-card-body]"),
+			].map((el) => [el, el.scrollTop] as const);
 			if (!stands) card.style.maxHeight = "";
 			write.toggleAttribute("data-bare", false);
 			let room = take(WAYS[way]);
@@ -416,13 +420,14 @@ export function Conversation({
 				if (needs <= room || way === WAYS.length - 1) break;
 			}
 			if (shown) given.current = { card: shown, size, way };
+			const must = mustStand(card);
 			// The chips of a composer that is written in would push the answers out of a window this low.
-			if (WAYS[way].away && room < height(shown?.lastElementChild)) {
+			if (WAYS[way].away && room < must) {
 				write.toggleAttribute("data-bare", true);
 				room = take(WAYS[way]);
 			}
 			// And in the lowest of all the panel's own header gives way, for the frame around this.
-			if (WAYS[way].away && room < height(shown?.lastElementChild)) {
+			if (WAYS[way].away && room < must) {
 				panel.toggleAttribute("data-tiny", true);
 				room = take(WAYS[way]);
 			}
@@ -450,13 +455,26 @@ export function Conversation({
 		const tray = low
 			? write.querySelector('[data-slot="composer-tray"]')
 			: null;
+		// The answer to a question is written here: the turns give their room for that, and where the card has all of it, what scrolls
+		// in the card. It moves with that, and nobody presses there while they write.
+		const question = write.hasAttribute("data-bare")
+			? null
+			: card?.querySelector("[data-question]");
+		const gives =
+			question && given.current
+				? least +
+					(WAYS[given.current.way].away
+						? Math.max(0, height(card) - mustStand(card))
+						: 0)
+				: 0;
 		const room =
 			panel.clientHeight -
 			height(card) -
 			height(says.current) -
 			composerTakes(low) -
 			height(tray) -
-			least;
+			least +
+			gives;
 		// Where all scrolls as one the turns have no least height.
 		const lines = panel.hasAttribute("data-one")
 			? LINE.most

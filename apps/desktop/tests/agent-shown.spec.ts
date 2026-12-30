@@ -250,7 +250,7 @@ test("files, tools, permissions and questions are not called commands", () => {
 	const [question] = turns(recorded("question"));
 	// With what there was to choose from.
 	expect(read(question)[0]).toBe(
-		"You answered this: Which colour should the plot use?\n• Blue: As in the last figure\n• Grey: For print",
+		"You answered “Blue”: Which colour should the plot use?\n• Blue: As in the last figure\n• Grey: For print",
 	);
 	const [permissions] = turns(recorded("permissions"));
 	expect(read(permissions)[0]).toBe(
@@ -888,6 +888,58 @@ test("nothing that a request says is lost on the way to its card", () => {
 			"as a text",
 		],
 	});
+	// Its choices are answers of their own only where one of them answers all of it, and nothing in them needs a sign.
+	const BLUE = { label: "Blue", description: "As before" };
+	const choiceOf = (more: object, ...others: object[]) => {
+		const it = {
+			id: "it",
+			question: "Which?",
+			options: [BLUE, { label: "Red" }],
+		};
+		const { about } = of("user-input", {
+			questions: [{ ...it, ...more }, ...others],
+		});
+		return about?.kind === "question" ? about.choice : "no question";
+	};
+	expect(choiceOf({ header: "Colour", isOther: true })).toEqual({
+		question: "Which?",
+		of: [{ label: "Blue", says: "As before" }, { label: "Red" }],
+	});
+	// A space that keeps words together is no hidden character.
+	expect(choiceOf({ options: [BLUE, { label: "104\u00a0nt" }] })).toMatchObject(
+		{ of: [BLUE.label, "104\u00a0nt"].map((label) => ({ label })) },
+	);
+	// What Studio does not know of a choice stands in the text, for then nothing is pressed.
+	const { about: withMore } = of("user-input", {
+		questions: [
+			{
+				id: "it",
+				question: "Which?",
+				options: [BLUE, { label: "Red", preview: "a\nb" }],
+			},
+		],
+	});
+	expect(withMore).toMatchObject({
+		asks: ['Which?\n• Blue: As before\n• Red (preview: "a\\nb")'],
+	});
+	for (const [more, ...others] of [
+		[{ multiSelect: true }],
+		[{ isSecret: true }],
+		[{ id: undefined }],
+		[{ question: undefined }],
+		[{ question: "", header: "Colour" }],
+		[{ options: [] }],
+		[{ options: null }],
+		[{ options: [BLUE, BLUE] }],
+		[{ options: [BLUE, "Red"] }],
+		[{ options: [BLUE, { label: " " }] }],
+		[{ options: [BLUE, { label: "Red", preview: "a" }] }],
+		[{ options: [BLUE, { label: "Red", description: 1 }] }],
+		[{ options: [BLUE, { label: "R\u202eed" }] }],
+		[{ options: [BLUE, { label: "Red", description: "<secret>" }] }],
+		[{}, { id: "b", question: "And?" }],
+	] as [object, ...object[]][])
+		expect(choiceOf(more, ...others), JSON.stringify(more)).toBeUndefined();
 	// What its title says already is not said again, and anything else is.
 	const own = (title: string, command: unknown, targets: unknown[]) => {
 		const [name, data, ...at] = wants("p", "workspace", { command, targets });
@@ -1094,7 +1146,10 @@ test("a request of no turn has the session's limits, and its answer a record", (
 	const [turn] = turns(
 		events(...told, answers("p1", "deny"), over("p1", "answered")),
 	);
-	expect(read(turn)).toEqual(["You skipped this: mcp-elicitation", "running"]);
+	expect(read(turn)).toEqual([
+		"You gave no answer: mcp-elicitation",
+		"running",
+	]);
 	const [late] = turns(
 		events(...told.slice(0, 3), ends(), ...told.slice(3), ...denied("p1")),
 	);
@@ -1111,7 +1166,7 @@ test("a question that was not answered says what the person did", () => {
 		over("p1", "answered"),
 		stopped,
 	);
-	expect(read(turn)[0]).toBe("You ended the turn at this question: user-input");
+	expect(read(turn)[0]).toBe("Not answered in this turn: user-input");
 });
 
 test("a question that a message answers is told as answered, by the message on its way and by its ID for good", () => {
@@ -1150,10 +1205,10 @@ test("a question that a message answers is told as answered, by the message on i
 	// Any other message comes after a turn that was stopped.
 	for (const other of ["m2", idOfAnswer("p2")])
 		expect(read(next(other))).toEqual([
-			"You ended the turn at this question: user-input",
+			"Not answered in this turn: user-input",
 			"Stopped by you",
 		]);
-	// One that was skipped has no answer, whatever was said next.
+	// One that was left without has no answer, whatever was said next.
 	const skipped = all(
 		events(
 			...begin,
@@ -1256,6 +1311,25 @@ test("a turn that may have changed something never says that it did not", () => 
 	);
 	expect(now({ tool: "get", server: "ena" })).toBe("Using ena: get");
 	expect(now({ command: "ls" }, "command")).toBe("Running: ls");
+});
+
+test("a question that is asked again was not denied, however it was answered", () => {
+	const which = { questions: [{ id: "it", question: "Which?" }] };
+	const again = (kind: string, detail: object, option: string) =>
+		waitingOf(
+			events(
+				...begin,
+				wants("p1", kind, detail),
+				answers("p1", option),
+				over("p1", "answered"),
+				wants("p2", kind, detail),
+			).reduce(follow, NOTHING),
+			PLACE,
+		).map(({ after, earlier }) => [after, earlier !== undefined]);
+	for (const option of ["deny", "deny-and-stop"]) {
+		expect(again("user-input", which, option)).toEqual([["again", false]]);
+		expect(again("tool", { tool: "run" }, option)).toEqual([["again", true]]);
+	}
 });
 
 test("an allowed change that opened a folder is told as that, and a turn that was interrupted says at once what it changed", () => {

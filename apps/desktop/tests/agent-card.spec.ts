@@ -454,12 +454,28 @@ test("a question cannot be allowed", () => {
 		{ answers: ["once", "stop"] },
 	);
 	expect(question.subject).toBe("Which one?\n\nWhy?");
-	expect(takes(question)).toEqual(["stop"]);
-	expect(question.labels).toEqual({ stop: "Stop the turn" });
-	// One that can be refused can be: then "Deny and stop" is another thing than that.
+	// It is written in the message box, and the Stop of the turn is there too.
+	expect(takes(question)).toEqual([]);
+	// Where the agent can go on without an answer that is given at once and without a reason: nobody denies a question.
 	const form = card({ kind: "question", asks: ["Which one?"] });
-	expect(takes(form)).toEqual(["deny", "stop"]);
-	expect(form.labels).toBeUndefined();
+	expect(takes(form)).toEqual(["deny"]);
+	expect(form.labels?.deny).toBe("Go on without an answer");
+	expect(form.question).toBe(true);
+	// Its choices are the answers. The turn has its Stop at the message box, where another answer is written.
+	const of = [{ label: "A", says: "the long one" }, { label: "B" }];
+	const choice = card(
+		{
+			kind: "question",
+			asks: ["Which one?\n• A: the long one\n• B"],
+			takes: ["q"],
+			choice: { question: "Which one?", of },
+		},
+		{ answers: ["once", "stop"] },
+	);
+	expect(takes(choice)).toEqual([]);
+	expect(choice.choices).toEqual(of);
+	// They are not said twice.
+	expect(choice.subject).toBe("Which one?");
 });
 
 test("what this window does not know is shown as it came", () => {
