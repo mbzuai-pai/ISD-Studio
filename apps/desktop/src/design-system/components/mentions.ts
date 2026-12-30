@@ -33,13 +33,16 @@ const BEFORE = new RegExp(
 	`(^|[\\s([{"'“‘«,;:/，。、；：！？（「『【${UNSPACED}])$`,
 	"u",
 );
-/** A letter, a digit, or a sign that goes on: "@RNA-0012", "@Figure-2.svg", "@RNA-001:35–" are something else than what is before that. */
+/** A letter, a digit, or a sign that goes on: "@RNA-0012", "@Figure-2.svg" and "@RNA-001:35–" are something else than what is before that. */
 const GOES_ON = /^([\p{L}\p{N}\p{M}_–-]|[.:/](?=[\p{L}\p{N}]))/u;
+/** Behind a position these lead to another one: "@RNA-001:35..52", or "…", which a keyboard can make of three points. */
+const TO_ANOTHER = /^(\.\.(?!\.)|(\.{3}|[—−…])\d)/;
 const IS_UNSPACED = new RegExp(`^[${UNSPACED}]`, "u");
 /** Whether the word that begins with these words is over with them. "@RNA-001" is over before "的", and "@样本" is not before "一". */
 const isOver = (words: string, after: string) =>
-	!GOES_ON.test(after) ||
-	(IS_UNSPACED.test(after) && !IS_UNSPACED.test(words.slice(-1)));
+	(!GOES_ON.test(after) ||
+		(IS_UNSPACED.test(after) && !IS_UNSPACED.test(words.slice(-1)))) &&
+	!(/:\d+$/.test(words) && TO_ANOTHER.test(after));
 
 /** No name that anyone types is longer. */
 const LONGEST = 100;
@@ -91,8 +94,9 @@ export const spokenOf = (text: string, picked: readonly Mention[] = []) => [
 	...new Set(mentionsIn(text, picked).map(({ mention }) => mention)),
 ];
 
-/** A stretch as a keyboard writes it. */
-const plain = (text: string) => text.replace(/:(\d+)–(\d+)$/, ":$1-$2");
+/** A stretch as a keyboard writes it. GenBank writes it "35..52". */
+const plain = (text: string) =>
+	text.replace(/:(\d+)(?:–|\.\.)(\d+)$/, ":$1-$2");
 /**
  * What this is the whole name of, "RNA-001", "tRNA-controls/RNA-001", "RNA-001:35-52", where one thing alone has it. Whoever types
  * fast leaves out the capitals: they count only where two names differ in nothing else.

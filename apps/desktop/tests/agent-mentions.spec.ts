@@ -32,6 +32,8 @@ test("@ at the start of a word opens the list on the box, and what is typed narr
 	await expect(list(page)).toHaveCount(0);
 	await page.keyboard.type(" @");
 	await expect(rows(page)).toHaveCount(6);
+	// The sequences are too many to begin with, and nobody is to take these for all there is.
+	await expect(list(page)).toContainText("Type to find the others.");
 	const box = await page.locator('[data-slot="composer"]').boundingBox();
 	const at = await list(page).boundingBox();
 	expect(at?.width).toBeCloseTo(box?.width ?? 0, 0);
@@ -489,54 +491,69 @@ test("what is pasted opens nothing and is no reference", async ({ page }) => {
 test("Enter waits for what the list will say, and never sends half a sentence", async ({
 	page,
 }) => {
-	await open(page, { refers: "slow" });
+	await withNames(page);
+	await open(page);
+	await held(page, true);
 	await write(page, "Is @experiment");
 	await page.keyboard.press("Enter");
 	await expect(list(page)).toHaveText("Looking…");
 	// There is one: that was meant.
+	await held(page, false);
 	await expect(messageField(page)).toHaveValue("Is @Experiment-004 ");
+	await held(page, true);
 	await page.keyboard.press("ControlOrMeta+a");
 	await page.keyboard.type("Is @fig");
 	await page.keyboard.press("Enter");
 	await expect(list(page)).toHaveText("Looking…");
 	await expect(messageField(page)).toHaveValue("Is @fig");
+	await held(page, false);
 	await listed(page, "Figure-2", "Figure-1");
 	await page.keyboard.press("Enter");
 	await expect(messageField(page)).toHaveValue("Is @Figure-2 ");
-	// The row that is seen is still what is typed: no second press is needed.
+	// The row that is seen is still what is typed: it is taken before the answer.
 	await page.keyboard.type("or @fi");
 	await listed(page, "Figure-2", "Figure-1");
+	await held(page, true);
 	await page.keyboard.press("ArrowDown");
 	await page.keyboard.type("g");
 	await page.keyboard.press("Enter");
-	await expect(messageField(page)).toHaveValue("Is @Figure-2 or @Figure-1 ", {
-		timeout: 500,
-	});
+	await expect(messageField(page)).toHaveValue("Is @Figure-2 or @Figure-1 ");
+	await held(page, false);
 	// A row that is no longer what is typed is not taken.
 	await page.keyboard.type("or @f");
 	await listed(page, "Figure-2", "Figure-1");
+	await held(page, true);
 	await page.keyboard.press("Backspace");
 	await page.keyboard.type("s");
 	await page.keyboard.press("Enter");
+	await page.waitForTimeout(200);
+	await expect(messageField(page)).toHaveValue(/ or @s$/);
+	await held(page, false);
 	await listed(page, "Stem-3", "riboswitch-set");
 	await expect(messageField(page)).toHaveValue(/ or @s$/);
 	await page.keyboard.press("Enter");
 	await expect(messageField(page)).toHaveValue(/ or @Stem-3 $/);
 	// An Enter on what nothing begins with was meant for the message: it goes out as soon as that is known.
+	await held(page, true);
 	await page.keyboard.type("and @someone");
 	await page.keyboard.press("Enter");
+	await page.waitForTimeout(200);
 	await expect(messageField(page)).toHaveValue(/ and @someone$/);
+	await held(page, false);
 	await expect(messageField(page)).toHaveValue("");
 	await expect(
 		page.locator('[data-slot="person-message"]').last(),
 	).toContainText("@someone");
-	// What nothing begins with is not looked for again: there Enter sends at once.
+	// What nothing begins with is not looked for again: there Enter sends, and waits for no answer.
+	await held(page, true);
 	await page.keyboard.type("or @qq");
-	await expect(list(page)).toHaveCount(1);
-	await expect(list(page)).toHaveCount(0, { timeout: 4000 });
+	await expect(list(page)).toHaveText("Looking…");
+	await held(page, false);
+	await expect(list(page)).toHaveCount(0);
+	await held(page, true);
 	await page.keyboard.type("q");
 	await page.keyboard.press("Enter");
-	await expect(messageField(page)).toHaveValue("", { timeout: 500 });
+	await expect(messageField(page)).toHaveValue("");
 });
 
 test("where Studio cannot look, the list says so, and Enter tries again", async ({
@@ -570,11 +587,11 @@ test("more than the list holds is said under it, and the arrows go round", async
 	await open(page);
 	await write(page, "@rna");
 	await expect(rows(page)).toHaveCount(20);
-	await expect(list(page)).toContainText("Type on to find the others.");
+	await expect(list(page)).toContainText("Type to find the others.");
 	await page.keyboard.press("ArrowUp");
 	await expect(chosen(page)).toHaveText(/^RNA-020/);
 	await expect(chosen(page)).toBeInViewport({ ratio: 1 });
-	await expect(list(page).getByText("Type on to")).toBeInViewport({
+	await expect(list(page).getByText("Type to")).toBeInViewport({
 		ratio: 1,
 	});
 	await page.keyboard.press("ArrowDown");
@@ -630,16 +647,36 @@ test("a message that was held has its references when it comes back", async ({
 });
 
 /** Other names than those of the pretended project: `find` is the body of what looks for them. */
-const withNames = async (page: Page, find: string) => {
-	await page.route("**/workspace/dev/names.ts*", (route) =>
-		route.fulfill({
-			contentType: "text/javascript",
-			body: `const after = (ms, found) => new Promise((go) => setTimeout(() => go({ found }), ms));
-				const record = (name, more) => ({ id: name, kind: "record", name, ...more });
-				export async function lookFor(typed) { ${find} }`,
-		}),
-	);
+/** The names are looked up by `find`, or as ever. While `held`, no answer comes: how fast a machine types does not matter then. */
+const withNames = async (page: Page, find = "return theirs(typed);") => {
+	await page.route("**/workspace/dev/names.ts*", async (route) => {
+		const response = await route.fetch();
+		const own = await response.text();
+		const as = "export async function lookFor(";
+		expect(own).toContain(as);
+		await route.fulfill({
+			response,
+			body: `${own.replace(as, "async function theirs(")}
+				const looks = async (typed) => {
+					const after = (ms, found) => new Promise((go) => setTimeout(() => go({ found }), ms));
+					const record = (name, more) => ({ id: name, kind: "record", name, ...more });
+					${find}
+				};
+				window.names = { isHeld: false, waiting: [] };
+				export async function lookFor(typed) {
+					if (window.names.isHeld) await new Promise((go) => window.names.waiting.push(go));
+					return looks(typed);
+				}`,
+		});
+	});
 };
+type Names = { isHeld: boolean; waiting: (() => void)[] };
+const held = (page: Page, isHeld: boolean) =>
+	page.evaluate((isHeld) => {
+		const { names } = window as unknown as { names: Names };
+		names.isHeld = isHeld;
+		if (!isHeld) for (const go of names.waiting.splice(0)) go();
+	}, isHeld);
 const referred = (page: Page) =>
 	page.evaluate(() => window.shellDev?.referred()?.map(({ id }) => id));
 const spoken = (page: Page) =>
@@ -648,9 +685,10 @@ const spoken = (page: Page) =>
 test("an Enter that came before the answer is neither lost nor kept", async ({
 	page,
 }) => {
-	await withNames(page, "return after(600, []);");
+	await withNames(page, "return { found: [] };");
 	await open(page);
 	const field = messageField(page);
+	await held(page, true);
 	await write(page, "Is @q");
 	await page.evaluate(() => {
 		document.body.dataset.pressed = "0";
@@ -664,27 +702,50 @@ test("an Enter that came before the answer is neither lost nor kept", async ({
 			});
 	});
 	await page.keyboard.press("Enter");
+	await page.waitForTimeout(200);
 	await expect(field).toHaveValue("Is @q");
-	await expect(field).toHaveValue("", { timeout: 1500 });
+	await held(page, false);
+	await expect(field).toHaveValue("");
 	// The one that is sent on is let go again: else the next Enter would look like one that is held.
 	await expect(page.locator("body")).toHaveAttribute("data-pressed", "0");
 	// Whoever writes on has taken it back.
+	await held(page, true);
 	await page.keyboard.type("Is @someone");
 	await page.keyboard.press("Enter");
 	await page.keyboard.type("x");
 	await page.keyboard.press("Backspace");
-	await page.waitForTimeout(1500);
+	await held(page, false);
+	await page.waitForTimeout(300);
 	await expect(field).toHaveValue("Is @someone");
 	await page.keyboard.press("Enter");
 	await expect(field).toHaveValue("");
 	// And in the next message nothing is left of one that went out by another key meanwhile.
+	await held(page, true);
 	await page.keyboard.type("Is @other");
 	await page.keyboard.press("Enter");
 	await page.keyboard.press("ControlOrMeta+Enter");
-	await expect(field).toHaveValue("", { timeout: 300 });
+	await expect(field).toHaveValue("");
 	await page.keyboard.type("Is @other");
-	await page.waitForTimeout(1500);
+	await held(page, false);
+	await page.waitForTimeout(300);
 	await expect(field).toHaveValue("Is @other");
+});
+
+test("an Enter waits for the answer to all that was typed, and not to the beginning of it", async ({
+	page,
+}) => {
+	await withNames(page);
+	await open(page);
+	await held(page, true);
+	// One thing begins with "clo", and nothing with "clox".
+	await write(page, "Is @clox");
+	await page.keyboard.press("Enter");
+	await held(page, false);
+	await expect(messageField(page)).toHaveValue("");
+	await expect(
+		page.locator('[data-slot="person-message"]').last(),
+	).toContainText("Is @clox");
+	expect(await referred(page)).toEqual([]);
 });
 
 test("an Enter between an answer and its drawing is not lost", async ({
@@ -704,25 +765,87 @@ test("an Enter between an answer and its drawing is not lost", async ({
 	await open(page);
 	await messageField(page).focus();
 	await page.keyboard.insertText("Is @someone");
-	await expect(messageField(page)).toHaveValue("", { timeout: 1000 });
+	await expect(messageField(page)).toHaveValue("");
 });
 
 test("an Enter in haste behind a stretch sends the words as they are", async ({
 	page,
 }) => {
-	await open(page, { refers: "slow" });
+	await withNames(page);
+	await open(page);
 	const sent = page.locator('[data-slot="person-message"]');
 	// Beyond the end of the record, and without an end.
 	for (const [n, words] of ["@RNA-012:9000", "@RNA-012:35-"].entries()) {
-		await page.waitForTimeout(100);
+		await held(page, true);
 		await write(page, words);
 		await page.keyboard.press("Enter");
-		await expect(messageField(page)).toHaveValue("", { timeout: 3000 });
+		await held(page, false);
+		await expect(messageField(page)).toHaveValue("");
 		if (n === 0) await expect(sent.last()).toContainText(words);
 		await page.evaluate(() => window.shellDev?.end("failed"));
 	}
 	await expect(sent.last()).toContainText("@RNA-012:35-");
 	expect(await referred(page)).toEqual([]);
+});
+
+test("a stretch can be written as GenBank writes it", async ({ page }) => {
+	await open(page);
+	await write(
+		page,
+		"Is @RNA-012:10..25 so? @RNA-012:10.. And @RNA-012:10. Or @RNA-012:11... No",
+	);
+	// Never the first position alone where a stretch is meant.
+	await expect(marks(page)).toHaveText([
+		"@RNA-012:10..25",
+		"@RNA-012:10",
+		"@RNA-012:11",
+	]);
+	await page.keyboard.press("Enter");
+	const sent = page.locator('[data-slot="person-message"]').last();
+	await expect(sent.locator('[data-slot="ref-chip"]')).toHaveText([
+		"RNA-001 Stem 3",
+		"RNA-012:10–25",
+		"RNA-012:10",
+		"RNA-012:11",
+	]);
+	// While its end is missing the list shows that, and one point ends a sentence.
+	await write(page, "Is @RNA-012:10");
+	await listed(page, "RNA-012:10");
+	await page.keyboard.type(".");
+	await expect(list(page)).toHaveCount(0);
+	await page.keyboard.type(".");
+	await expect(list(page)).toContainText("RNA-012:10–…");
+	await page.keyboard.type("25");
+	await listed(page, "RNA-012:10–25");
+	// Only a sequence has positions.
+	await write(page, "Is @Figure-2:10-25");
+	await page.waitForTimeout(300);
+	await expect(marks(page)).toHaveCount(0);
+});
+
+test("what is picked has the same look in the list and in the message", async ({
+	page,
+}) => {
+	await open(page);
+	await write(page, "Is @");
+	const icon = (row: ReturnType<typeof rows>) =>
+		row.locator("svg").first().getAttribute("class");
+	for (const name of ["Figure-2", "Stem-3", "riboswitch-set"]) {
+		if (name !== "Figure-2") await write(page, "Is @");
+		const row = rows(page).filter({ hasText: name });
+		const inList = /lucide-[a-z-]+/.exec((await icon(row)) ?? "")?.[0];
+		await row.click();
+		await page.keyboard.press("Enter");
+		const chip = page
+			.locator('[data-slot="person-message"]')
+			.last()
+			.locator('[data-slot="ref-chip"]')
+			.filter({ hasText: name });
+		await expect(chip.locator("svg").first()).toHaveClass(
+			new RegExp(`${inList}\\b`),
+		);
+		await page.evaluate(() => window.shellDev?.end("failed"));
+	}
 });
 
 test("of two names of which one begins the other the longer one can be written", async ({
@@ -796,14 +919,17 @@ test("two things of one name have words of their own, and each is what was picke
 test("a late answer leaves the row chosen that the person went to", async ({
 	page,
 }) => {
-	await open(page, { refers: "slow" });
+	await withNames(page);
+	await open(page);
 	await write(page, "Is @fi");
 	await listed(page, "Figure-2", "Figure-1");
+	await held(page, true);
 	await page.keyboard.type("g");
 	await page.keyboard.press("ArrowDown");
 	await expect(chosen(page)).toHaveText("Figure-1");
-	// The answer to "fig" comes a second after it was typed.
-	await page.waitForTimeout(1300);
+	// Now the answer to "fig" comes.
+	await held(page, false);
+	await page.waitForTimeout(300);
 	await expect(chosen(page)).toHaveText("Figure-1");
 	await expect(messageField(page)).toHaveAttribute(
 		"aria-activedescendant",
@@ -907,7 +1033,8 @@ test("a message takes along what stands in it, and the next one begins with noth
 test("the list goes with the focus, and Escape closes nothing but the list", async ({
 	page,
 }) => {
-	await open(page, { refers: "slow" });
+	await withNames(page);
+	await open(page);
 	// The key goes no further than the list, also where that has not opened yet.
 	await page.evaluate(() => {
 		document.addEventListener("keydown", (event) => {
@@ -915,10 +1042,12 @@ test("the list goes with the focus, and Escape closes nothing but the list", asy
 				document.body.dataset.escaped = String(event.defaultPrevented);
 		});
 	});
+	await held(page, true);
 	await write(page, "Is @fi");
 	await page.keyboard.press("Escape");
 	await expect(page.locator("body")).toHaveAttribute("data-escaped", "true");
-	await page.waitForTimeout(1300);
+	await held(page, false);
+	await page.waitForTimeout(300);
 	await expect(list(page)).toHaveCount(0);
 	await page.keyboard.type(" @fi");
 	await expect(rows(page)).toHaveCount(2);
@@ -934,8 +1063,9 @@ test("the list goes with the focus, and Escape closes nothing but the list", asy
 	await messageField(page).focus();
 	await page.keyboard.press("End");
 	await page.keyboard.press("ArrowLeft");
-	await page.waitForTimeout(1300);
+	await page.waitForTimeout(300);
 	await expect(list(page)).toHaveCount(0);
+	await held(page, true);
 	// "Attach" takes its "@" along, also where the list had not come yet.
 	await page.keyboard.press("ControlOrMeta+a");
 	await page.keyboard.type("Is");
@@ -953,20 +1083,24 @@ test("the list goes with the focus, and Escape closes nothing but the list", asy
 	await page.keyboard.type(" @fi");
 	await page.keyboard.press("Shift+Tab");
 	await expect(messageField(page)).not.toBeFocused();
-	await page.waitForTimeout(1300);
+	await held(page, false);
+	await page.waitForTimeout(300);
 	await expect(list(page)).toHaveCount(0);
 });
 
 test("a name whose answer comes after its message went is none of the next one", async ({
 	page,
 }) => {
-	await open(page, { refers: "slow" });
+	await withNames(page);
+	await open(page);
 	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 	await page.evaluate(() => navigator.clipboard.writeText("Is @Figure-2"));
+	await held(page, true);
 	await write(page, "Is @Figure-2");
 	await page.keyboard.press("ControlOrMeta+Enter");
 	await expect(messageField(page)).toHaveValue("");
-	await page.waitForTimeout(1300);
+	await held(page, false);
+	await page.waitForTimeout(300);
 	await page.keyboard.press("ControlOrMeta+v");
 	await expect(messageField(page)).toHaveValue("Is @Figure-2");
 	await page.waitForTimeout(200);

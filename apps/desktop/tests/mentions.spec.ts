@@ -62,6 +62,13 @@ test("what was picked is a reference wherever its words stand, and nowhere else"
 	expect(found("@RNA-001:35 @RNA-001.txt @RNA-001/x", "RNA-001")).toEqual([]);
 	expect(found("@RNA-001:35–400 @RNA-001:35–", "RNA-001:35")).toEqual([]);
 	expect(found("@RNA-001: is it?", "RNA-001")).toEqual(["@RNA-001"]);
+	// Never the first position alone where another one follows, however it is written.
+	expect(
+		found("@A:10..25 @A:10.. @A:10...25 @A:10…25 @A:10—25 @A:10−25", "A:10"),
+	).toEqual([]);
+	expect(found("@A:10. @A:10... @A:10… @A:10— so", "A:10")).toHaveLength(4);
+	// Points behind a name are the sentence's.
+	expect(found("@Figure-2.. @Figure-2...", "Figure-2")).toHaveLength(2);
 	expect(found("name@RNA-001 @rna-001", "RNA-001")).toEqual([]);
 	expect(found("@RNA-001́", "RNA-001")).toEqual([]);
 	expect(found("@RNA-001:35–52", "RNA-001", "RNA-001:35–52")).toEqual([

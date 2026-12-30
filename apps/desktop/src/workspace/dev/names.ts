@@ -37,7 +37,8 @@ const MOST = 20;
 const LENGTH = 72;
 
 function find(typed: string) {
-	const [, name = typed, range] = /^(.+?):(\d*[-–]?\d*)$/.exec(typed) ?? [];
+	const [, name = typed, range] =
+		/^(.+?):(\d*(?:[-–]|\.\.)?\d*)$/.exec(typed) ?? [];
 	const text = name.trim().toLowerCase();
 	const namesOf = (one: Referable) =>
 		[one.name, ...(one.within ? [`${one.within}/${one.name}`] : [])].map((n) =>
@@ -48,9 +49,13 @@ function find(typed: string) {
 			one.name.toLowerCase().startsWith(text, index),
 		);
 	const all = text ? [...THINGS, ...RECORDS] : THINGS;
-	const exact = all.filter((one) => namesOf(one).includes(text));
+	const exact = all.filter(
+		(one) =>
+			namesOf(one).includes(text) &&
+			(range === undefined || one.kind === "record"),
+	);
 	if (range !== undefined) {
-		const [from, end] = range.split(/[-–]/).map(Number);
+		const [from, end] = range.split(/[-–]|\.\./).map(Number);
 		// One position is a stretch of one.
 		const to = /^\d+$/.test(range) ? from : end;
 		// Half of it, or an end that can still become one: the record alone.
@@ -65,8 +70,11 @@ function find(typed: string) {
 				}),
 			);
 	}
+	// By the dataset only behind its "/", as the service does.
 	const begins = (one: Referable) =>
-		namesOf(one).some((name) => name.startsWith(text));
+		namesOf(one).some(
+			(name, n) => name.startsWith(text) && (n === 0 || text.includes("/")),
+		);
 	return [...new Set([...exact, ...all.filter(begins), ...all.filter(has)])];
 }
 
@@ -76,5 +84,6 @@ export async function lookFor(typed: string) {
 	await new Promise((go) => setTimeout(go, how === "slow" ? 1000 : 20));
 	if (how === "broken") throw new Error("nothing answers");
 	const found = find(typed);
-	return { found: found.slice(0, MOST), more: found.length > MOST };
+	// With nothing typed no record is listed.
+	return { found: found.slice(0, MOST), more: found.length > MOST || !typed };
 }

@@ -12,7 +12,9 @@ import { usePortalContainer } from "./portal";
 /** "RNA-012:35–52", and while the end is still being typed "RNA-012:35–…". */
 export function nameIn(one: Referable, typed: string) {
 	if (one.range) return `${one.name}:${one.range}`;
-	const half = halfRange(typed, one)?.slice(1).replace("-", "–");
+	const half = halfRange(typed, one)
+		?.slice(1)
+		.replace(/-|\.\./, "–");
 	return half === undefined ? one.name : `${one.name}:${half}…`;
 }
 
@@ -122,7 +124,8 @@ export function MentionList({
 								/>
 								<span className="min-w-0 truncate">{nameIn(one, typed)}</span>
 								{one.isShared && (
-									<span className="ml-auto min-w-0 truncate pl-3 text-sm text-quiet">
+									// Beside its name: at the end of the row two readers took it for the heading of the rows below.
+									<span className="min-w-0 shrink-[4] truncate text-sm text-quiet">
 										{apartBy(one)}
 									</span>
 								)}
@@ -144,7 +147,7 @@ export function MentionList({
 					</div>
 					{more && (
 						<p className="px-2 py-1.5 text-sm text-quiet">
-							Type on to find the others.
+							Type to find the others.
 						</p>
 					)}
 					{failed && (
