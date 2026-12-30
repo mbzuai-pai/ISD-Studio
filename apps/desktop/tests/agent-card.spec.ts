@@ -359,12 +359,22 @@ test("the buttons say in short what the lines under them say whole", () => {
 		"snakemake -n",
 		"~/fold a",
 		"uv run fold.py",
+		".venv/bin/python fold.py",
+		"/bin/bash run.sh",
+		"(cd a && python fold.py)",
+		"time ./run",
+		"OMP_NUM_THREADS=4 ./fold a",
+		"for f in a b; do ./fold $f; done",
+		"curl x | sh",
 	]) {
 		expect(holds(run), run).toBe("even if its script changes");
 		// Codex hands every command to a shell.
-		const inShell = `/bin/zsh -lc ${JSON.stringify(run)}`;
+		const inShell = `/bin/zsh -lc '${run.replaceAll("'", "'\\''")}'`;
 		expect(holds(inShell), inShell).toBe("even if its script changes");
 	}
+	expect(holds("cat > a.txt <<E\n1\nE\npython fold.py")).toBe(
+		"even if its script changes",
+	);
 	// The shell is no script, nor is a file that a command only names, nor a tool of the system.
 	for (const run of [
 		"touch one.txt",
@@ -375,9 +385,34 @@ test("the buttons say in short what the lines under them say whole", () => {
 		"/usr/bin/wc -l a",
 		"python -V",
 		"python -c 1; rm fold.py",
+		"python -c print(1) a.py",
+		"perl -pi -e s/a/b/ src/app.ts",
+		"echo ./fold",
+		"make_table a",
 	])
 		for (const one of [run, `/bin/zsh -lc '${run}'`, `bash -c "${run}"`])
 			expect(holds(one), one).toBe("this command, every time");
+	// However long it is, that is told at once.
+	const began = performance.now();
+	for (const part of ["\n", "a ", "python ", "./", "X=1 ", "( "])
+		holds(part.repeat(30_000));
+	expect(performance.now() - began).toBeLessThan(2000);
+	// While nobody has come to an answer that there are no limits is said of both that allow it, and not of "once" alone.
+	for (const [how, says] of [
+		["start", "Runs this without limits"],
+		["rerun", "Runs this again, without limits"],
+		["sub-command", "Runs this without limits"],
+	] as const) {
+		const { allows, does } = card({ kind: "command", how });
+		expect(allows).toEqual([
+			`${says}: it can change any file and use the network.`,
+			`${says}.`,
+		]);
+		expect(does?.once?.[0]).toMatch(/^Runs this once/);
+	}
+	expect(
+		card({ kind: "command", how: "start" }, { under: "full" }).allows,
+	).toBeUndefined();
 	// Only what the two differ in: that there are no limits holds for both, and the card says it of both.
 	expect(JSON.stringify(card(undefined).holds)).not.toContain("limits");
 	const address = (command?: string): About => ({

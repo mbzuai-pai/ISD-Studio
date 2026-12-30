@@ -164,6 +164,8 @@ export type RequestCardProps = {
 	 * scrolled out of sight.
 	 */
 	does?: Partial<Record<RequestAnswer, string | readonly string[]>>;
+	/** What allowing it does, however long that lasts: said while nobody has come to an answer, of each that allows it. */
+	allows?: readonly string[];
 	/**
 	 * What an answer covers that lasts longer than this once, in three or four words on the button itself: "this command, every time",
 	 * "from any command". Whoever is in a hurry reads the title, the block and the buttons. `scope` says the same whole, for assistive
@@ -276,6 +278,7 @@ function Card({
 	earlier,
 	labels = {},
 	does: doesHere = {},
+	allows,
 	holds = {},
 	scope,
 	without = {},
@@ -465,10 +468,7 @@ function Card({
 	/** Before anybody comes to an answer. Where what matters most of it is out of sight, it is first what allowing it does. */
 	const once = "once" in without ? [] : doing("once");
 	/** The same of both answers that allow it: said of "once" alone, the other one would pass for what has the limits. */
-	const allowing =
-		"session" in without
-			? once
-			: once.map((one) => one.replace("Runs this once", "Runs this"));
+	const allowing = "session" in without ? once : (allows ?? once);
 	const atRest =
 		!unseen || once.length === 0
 			? scope

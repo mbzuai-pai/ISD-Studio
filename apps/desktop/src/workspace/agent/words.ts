@@ -46,6 +46,11 @@ export const ONCE_WITHOUT_LIMITS = [
 	"Runs this once without limits: it can change any file and use the network.",
 	"Runs this once without limits.",
 ] as const;
+/** And of every answer that lets it run. */
+export const WITHOUT_LIMITS_NOW = [
+	"Runs this without limits: it can change any file and use the network.",
+	"Runs this without limits.",
+] as const;
 
 /**
  * What a session may do without asking, from the strictest to none: the label, the short line of the menu, and the string that says

@@ -20,6 +20,7 @@ import {
 	NOT_WITH_A_KEY,
 	ONCE_WITHOUT_LIMITS,
 	ONLY_ONCE,
+	WITHOUT_LIMITS_NOW,
 } from "./words";
 
 /** What the card of a question says of how it is answered. Its record does not: that is over. */
@@ -36,6 +37,7 @@ type Words = Pick<
 	| "prose"
 	| "labels"
 	| "does"
+	| "allows"
 	| "holds"
 	| "without"
 > & {
@@ -237,12 +239,24 @@ const UNKNOWN = {
 	value: "Studio cannot say what allowing this does.",
 };
 
+/** Where a command begins, after what can stand before it in the same line: "OMP_NUM_THREADS=4", "time". */
+const BEGINS = String.raw`(?:^|[\n;&|(])[^\S\n]*(?:(?:\w{1,40}=\S{0,200}|then|do|else|time|nohup|sudo|exec|env)[^\S\n]+){0,8}`;
+/** What runs a script. With "-c" or "-e" it runs what stands in the command itself. */
+const RUNNERS = String.raw`(?:(?:python[\d.]*|(?:ba|z)?sh|uv run|source|sbatch|torchrun)\s(?!(?:-\S+\s+){0,3}-\w*c\b)|(?:Rscript|perl|ruby|node|julia)\s(?!(?:-\S+\s+){0,3}-\w*e\b))`;
+const SCRIPT = String.raw`[^\s"']\.(?:py|r|sh|bash|zsh|pl|rb|m?js|ts|jl)`;
 /**
- * A program by its path that is none of the system's, one that does what a file tells it, or a script behind what runs it: "./fold",
- * "make", "python fold.py". "rm old.py" only names one.
+ * A program by its path that is none of the system's, one that does what a file tells it, a script behind what runs it, or what is
+ * fetched into a shell: "./fold", "make", "python fold.py", "curl x | sh". "rm old.py" only names a script. Each count has an end, for
+ * a command can be very long.
  */
-const RUNS_A_FILE =
-	/(?:^|[\n;&|]\s*)(?:(?!\/(?:usr\/)?s?bin\/)(?:\.{0,2}|~)\/\S|(?:make|snakemake|nextflow|npm|npx)\b)|(?:^|[\s;&|])(?:python[\d.]*|Rscript|(?:ba|z)?sh|perl|ruby|node|julia|uv run|source)\s[^\n;&|]{0,200}[^\s"']\.(?:py|r|sh|bash|zsh|pl|rb|m?js|ts|jl)(?=$|[\s;&|"'])/i;
+const RUNS_A_FILE = new RegExp(
+	[
+		String.raw`${BEGINS}(?:(?!\/(?:usr\/)?s?bin\/)(?:\.{0,2}|~)\/\S|(?:make|snakemake|nextflow|npm|npx)\b)`,
+		String.raw`(?:^|[\s;&|(/])${RUNNERS}[^\n;&|]{0,200}${SCRIPT}(?=$|[\s;&|"')<>${"`"}])`,
+		String.raw`\|[^\S\n]*(?:sudo\s+)?(?:ba|z)?sh(?=$|[\s;&|"')])`,
+	].join("|"),
+	"i",
+);
 /** Codex hands every command to a shell, "/bin/zsh -lc 'touch a'": what that is given is what runs. */
 const IN_A_SHELL = /^\S*\b(?:ba|z)?sh\s+-l?c\s+["']?/;
 
@@ -334,6 +348,7 @@ function commandWords(
 				...it,
 				facts: [beyond(), ...unknown, ...besides, ...runsIn],
 				does: under === "full" ? undefined : { once: ONCE_WITHOUT_LIMITS },
+				allows: under === "full" ? undefined : WITHOUT_LIMITS_NOW,
 				holds: holds("command"),
 				covers: free("command"),
 				rest: NOT_WITH_A_KEY,
@@ -358,6 +373,10 @@ function commandWords(
 						"Runs this once more, without limits.",
 					],
 				},
+				allows: [
+					"Runs this again, without limits: it can change any file and use the network.",
+					"Runs this again, without limits.",
+				],
 				holds: holds("command"),
 				covers: free("command"),
 				rest: NOT_WITH_A_KEY,
@@ -378,6 +397,7 @@ function commandWords(
 					once: ONCE_WITHOUT_LIMITS,
 					deny: "This part does not run. The command goes on without it, or fails.",
 				},
+				allows: WITHOUT_LIMITS_NOW,
 				holds: holds("part"),
 				covers: free("part"),
 				rest: NOT_WITH_A_KEY,
