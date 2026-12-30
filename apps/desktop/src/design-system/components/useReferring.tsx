@@ -196,8 +196,8 @@ export function useReferring(
 		begun.current = undefined;
 		setAt(undefined);
 	};
-	/** The person has written, or taken something away, or gone with the caret to another place. */
-	const moved = (by?: "writing" | "deleting") => {
+	/** The person has written, or changed the text in another way, or, with nothing said, gone with the caret to another place. */
+	const moved = (by?: "writing" | "deleting" | "paste" | "other") => {
 		const el = field.current;
 		if (!el || !refers) return;
 		const now =
@@ -215,12 +215,19 @@ export function useReferring(
 		const was = closed.current;
 		if (was && was.from !== now?.from) closed.current = undefined;
 		else if (was && (was.typed ?? now?.typed) === now?.typed) return leave();
+		// What is pasted was not typed to look for something, unless it is put behind an "@" that looks already.
+		const goesOn =
+			by === "writing" ||
+			by === "deleting" ||
+			(by === "paste" && at !== undefined && at.from === now?.from);
 		if (!by && at?.typed !== now?.typed) takeBack();
+		// After an undo what stands in its place is something else.
+		if (by && !goesOn) offered.current = undefined;
 		// With the caret in a name that stands there nothing opens: whoever wants to change it writes.
 		if (!now) leave();
 		// So it is with a space that is taken away behind one.
 		else if (by === "deleting" && there?.to === el.selectionStart) leave();
-		else if (by) {
+		else if (goesOn) {
 			setAt(now);
 			if (now.typed !== "") offered.current = undefined;
 			else if (by === "writing") {
@@ -284,24 +291,41 @@ export function useReferring(
 		const el = field.current;
 		const written = offered.current;
 		offered.current = undefined;
-		if (!el || !written || typed !== "") return;
+		if (!el || !written) return;
 		const { from, text } = written;
 		const to = from + text.length;
 		if (at?.from !== to - 1 || !el.value.startsWith(text, from)) return;
-		if (document.activeElement === el) {
-			el.setSelectionRange(from, to);
-			document.execCommand("delete");
+		if (document.activeElement !== el) {
+			// The command would go to the field where the person is by now.
+			el.setRangeText("", from, to);
+			el.dispatchEvent(
+				new InputEvent("input", {
+					inputType: "deleteContentBackward",
+					bubbles: true,
+				}),
+			);
 			return;
 		}
-		// The command would go to the field where the person is by now.
-		el.setRangeText("", from, to, "end");
-		el.dispatchEvent(
-			new InputEvent("input", {
-				inputType: "deleteContentBackward",
-				bubbles: true,
-			}),
+		// The caret stays where the person has gone with it.
+		const { selectionStart, selectionEnd, selectionDirection } = el;
+		const stays = (n: number) =>
+			n <= from ? n : Math.max(from, n - text.length);
+		el.setSelectionRange(from, to);
+		document.execCommand("delete");
+		el.setSelectionRange(
+			stays(selectionStart),
+			stays(selectionEnd),
+			selectionDirection,
 		);
 	};
+	// The box takes something else now, the answer to a question: the list does not come back by itself after it.
+	const isReferring = refers !== undefined;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: only where that changes
+	useEffect(() => {
+		if (isReferring) return;
+		takeBack();
+		leave();
+	}, [isReferring]);
 	const heard = useRef({ closesUp, offer });
 	heard.current = { closesUp, offer };
 	useEffect(() => {

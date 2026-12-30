@@ -321,6 +321,110 @@ test("Attach leads to the same list", async ({ page }) => {
 	await expect(messageField(page)).toHaveValue("Is this @Figure-2 @");
 });
 
+test("the @ of Attach goes without a trace, and the caret stays where the person went", async ({
+	page,
+}) => {
+	await open(page);
+	const field = messageField(page);
+	const attach = async () => {
+		await region(page, "agent")
+			.getByRole("button", { name: "Attach", exact: true })
+			.click();
+		await page.getByRole("menuitem", { name: "From the project…" }).click();
+		await expect(rows(page)).toHaveCount(6);
+	};
+	await write(page, "Hello big world");
+	await attach();
+	await expect(field).toHaveValue("Hello big world @");
+	await page.keyboard.press("Home");
+	await page.keyboard.type("X");
+	await expect(field).toHaveValue("XHello big world");
+	await page.keyboard.press("End");
+	await attach();
+	await page.keyboard.press("Shift+ArrowLeft");
+	await expect(field).toHaveValue("XHello big world");
+	await attach();
+	await page.keyboard.press("ControlOrMeta+a");
+	await expect(field).toHaveValue("XHello big world");
+	await page.keyboard.type("New one");
+	await expect(field).toHaveValue("New one");
+	// Behind it everything moves up, and the caret with it.
+	for (let n = 0; n < 5; n++) await page.keyboard.press("ArrowLeft");
+	await attach();
+	await expect(field).toHaveValue("Ne @w one");
+	await page.keyboard.press("ArrowRight");
+	await page.keyboard.type("!");
+	await expect(field).toHaveValue("New! one");
+	// With a letter behind it, it is the person's.
+	await page.keyboard.press("End");
+	await attach();
+	await page.keyboard.type("fig");
+	await expect(rows(page)).toHaveCount(2);
+	await page.keyboard.press("Escape");
+	await expect(field).toHaveValue("New! one @fig");
+	// An undo has taken it back already: the sign that stands in its place then belongs to a reference.
+	await page.keyboard.press("ControlOrMeta+a");
+	await page.keyboard.type("@Figure-2");
+	await expect(marks(page)).toHaveCount(1);
+	await page.keyboard.press("Home");
+	await attach();
+	await expect(field).toHaveValue("@@Figure-2");
+	await page.keyboard.press("ControlOrMeta+z");
+	await expect(field).toHaveValue("@Figure-2");
+	await expect(marks(page)).toHaveCount(1);
+});
+
+test("a name that is pasted behind an @ that looks already is looked for", async ({
+	page,
+}) => {
+	await open(page);
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await page.evaluate(() => navigator.clipboard.writeText("RNA-002"));
+	await write(page, "Is @");
+	await expect(rows(page)).toHaveCount(6);
+	await page.keyboard.press("ControlOrMeta+v");
+	await listed(page, "RNA-002");
+	await page.keyboard.type(" ok");
+	await expect(messageField(page)).toHaveValue("Is @RNA-002 ok");
+	await expect(marks(page)).toHaveText(["@RNA-002"]);
+	// Beside it, a paste looks for nothing.
+	await page.keyboard.press("ControlOrMeta+v");
+	await page.waitForTimeout(200);
+	await expect(list(page)).toHaveCount(0);
+});
+
+test("a question that takes the box closes the list for good", async ({
+	page,
+}) => {
+	for (const [writes, stays] of [
+		["Hi @", "Hi @"],
+		["Hi @fig", "Hi @fig"],
+		[undefined, "Hi"],
+	] as const) {
+		await openShell(page, {
+			...WIDE,
+			agent: "needs-you",
+			requests: "then-question",
+		});
+		await write(page, writes ?? "Hi");
+		if (!writes) {
+			await region(page, "agent")
+				.getByRole("button", { name: "Attach", exact: true })
+				.click();
+			await page.getByRole("menuitem", { name: "From the project…" }).click();
+		}
+		await expect(list(page)).toBeVisible();
+		await page.evaluate(() => window.shellDev?.withdraw());
+		await expect(list(page)).toHaveCount(0);
+		await expect(messageField(page)).toHaveValue(stays);
+		await page.getByLabel("Stand-in editor").focus();
+		await page.evaluate(() => window.shellDev?.end("failed"));
+		await page.waitForTimeout(400);
+		await expect(list(page)).toHaveCount(0);
+		await expect(messageField(page)).toHaveValue(stays);
+	}
+});
+
 test("a reference is there as long as its words are, and an undo brings it back", async ({
 	page,
 }) => {

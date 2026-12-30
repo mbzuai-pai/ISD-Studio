@@ -298,8 +298,8 @@ export function MessageField({
 				onChange={(event) => {
 					const edit = editOf(event);
 					onChange(event.target.value, edit);
-					// What is pasted or taken back was not typed to look for something.
-					if (edit?.by !== "typing") referring.moved();
+					if (edit?.by !== "typing")
+						referring.moved(edit?.by === "paste" ? "paste" : "other");
 					else
 						referring.moved(
 							event.target.value.length < value.length ? "deleting" : "writing",
