@@ -19,8 +19,11 @@ const WIDE = { width: 1360, height: 860 };
 const slot = (page: Page, name: string) =>
 	region(page, "agent").locator(`[data-slot="${name}"]`);
 const card = (page: Page) => slot(page, "request-card");
-const open = (page: Page, kind: Kind, more: Partial<OpenOptions> = {}) =>
-	openShell(page, { ...WIDE, requests: kind, ...more });
+const open = (
+	page: Page,
+	requests: Kind | "four-choices",
+	more: Partial<OpenOptions> = {},
+) => openShell(page, { ...WIDE, requests, ...more });
 /** The answers can be given. */
 const live = (page: Page) =>
 	expect(card(page)).not.toHaveAttribute("data-settling", { timeout: 5000 });
@@ -37,7 +40,11 @@ const TAKES: Record<Kind, readonly string[]> = {
 	address: FOUR,
 	permissions: ["Allow for this turn", "Deny…", "Deny and stop"],
 	tool: FOUR,
-	question: ["Write an answer", "Stop the turn"],
+	// The message box answers them, with the Stop of the turn beside it.
+	question: [],
+	several: [],
+	secret: [],
+	choice: ["RNA-118 the longer one", "RNA-240 the one in Rfam"],
 	other: ["Allow", "Deny…", "Deny and stop"],
 };
 /** What an answer covers that lasts longer than this once, under its name. */
@@ -51,6 +58,9 @@ const HOLDS: Record<Kind, readonly string[]> = {
 	permissions: ["every command"],
 	tool: ["this tool, any input"],
 	question: [],
+	several: [],
+	secret: [],
+	choice: [],
 	other: [],
 };
 
@@ -68,7 +78,12 @@ for (const kind of Object.keys(KINDS) as Kind[])
 			// In a low window the answers have no room to say what they hold: there it is told at once, where the card does not say it.
 			// The card of a question has all its room there too.
 			const said = expect(slot(page, "answers-say"));
-			if (size.height > 600 || ["permissions", "question"].includes(kind))
+			if (
+				size.height > 600 ||
+				["permissions", "question", "several", "secret", "choice"].includes(
+					kind,
+				)
+			)
 				await said.toHaveText("", { useInnerText: true });
 			else await said.not.toHaveText("", { useInnerText: true });
 			await live(page);
@@ -82,7 +97,7 @@ for (const kind of Object.keys(KINDS) as Kind[])
 			const heights = await answers(page).evaluateAll((all) =>
 				all.map((el) => el.getBoundingClientRect().height),
 			);
-			expect(new Set(heights).size).toBe(1);
+			expect(new Set(heights).size).toBe(Math.min(1, TAKES[kind].length));
 			for (const button of await answers(page).all())
 				await expect(button).toBeInViewport({ ratio: 1 });
 			// No word on a button or over the answers is cut.
@@ -260,64 +275,37 @@ test("permissions: what every command may do until the turn ends is told while i
 	await expect(list).toContainText("Its commands cannot use the network.");
 });
 
-test("question: whoever stops the turn for it goes on in the message field, which says what for", async ({
+test("question: whoever stops the turn has not answered it, and the message box asks for no answer any more", async ({
 	page,
 }) => {
 	await open(page, "question");
-	await live(page);
-	await answers(page).last().click();
+	await region(page, "agent")
+		.getByRole("button", { name: "Stop", exact: true })
+		.click();
+	await expect(card(page)).toHaveCount(0);
 	const field = message(page);
-	await expect(field).toBeFocused();
-	await expect(field).toHaveAttribute(
-		"placeholder",
-		"Write your answer to the question…",
-	);
-	await page.keyboard.type("The longer one.");
-	await page.keyboard.press("Enter");
 	await expect(field).not.toHaveAttribute("placeholder", /your answer/);
-});
-
-test("question: an Enter too many on its button does not send what stands in the message box", async ({
-	page,
-}) => {
-	await open(page, "question");
-	await live(page);
-	const draft = "half a thought that is not";
-	await message(page).fill(draft);
-	const before = await slot(page, "person-message").count();
-	await answers(page).last().focus();
+	// It begins another turn: this one is over.
+	await field.fill("The longer one.");
 	await page.keyboard.press("Enter");
-	await expect(message(page)).toBeFocused();
-	for (let n = 0; n < 3; n++) {
-		await page.keyboard.press("Enter");
-		await page.waitForTimeout(120);
-	}
-	await expect(message(page)).toHaveValue(draft);
-	await expect(slot(page, "person-message")).toHaveCount(before);
-	// Whoever goes on writing sends at once.
-	await page.keyboard.type(" yet");
-	await page.keyboard.press("Enter");
-	await expect(slot(page, "person-message")).toHaveCount(before + 1);
 	await expect(slot(page, "person-message").last()).toContainText(
-		`${draft} yet`,
+		"The longer one.",
 	);
 });
 
-test("question: neither does one on the button that leads to the message box, pressed twice or held", async ({
-	page,
-}) => {
-	await open(page, "question");
-	await live(page);
-	const draft = "half a thought that is not";
-	await message(page).fill(draft);
-	const before = await slot(page, "person-message").count();
-	const leads = answers(page).first();
-	for (const again of [
-		async () => {
-			await page.waitForTimeout(120);
-			await page.keyboard.press("Enter");
+for (const [how, again] of [
+	[
+		"pressed twice",
+		async (page: Page) => {
+			for (let n = 0; n < 3; n++) {
+				await page.keyboard.press("Enter");
+				await page.waitForTimeout(120);
+			}
 		},
-		async () => {
+	],
+	[
+		"held",
+		async (page: Page) => {
 			// The first is the press itself, and the others come while it is held.
 			await page.keyboard.down("Enter");
 			for (let n = 0; n < 12; n++) {
@@ -326,20 +314,30 @@ test("question: neither does one on the button that leads to the message box, pr
 			}
 			await page.keyboard.up("Enter");
 		},
-	]) {
-		await leads.focus();
+	],
+] as const)
+	test(`an Enter on the button that leads to the message box does not send what stands there, ${how}`, async ({
+		page,
+	}) => {
+		await open(page, "files");
+		await live(page);
+		const draft = "half a thought that is not";
+		await message(page).fill(draft);
+		const before = await slot(page, "person-message").count();
+		await answers(page).last().focus();
 		await page.keyboard.press("Enter");
 		await expect(message(page)).toBeFocused();
-		await again();
+		await again(page);
 		await expect(message(page)).toHaveValue(draft);
 		await expect(slot(page, "person-message")).toHaveCount(before);
-		await expect(card(page)).toHaveCount(1);
-	}
-	// They know what they write: it goes out with the first Enter that is meant.
-	await page.waitForTimeout(700);
-	await page.keyboard.press("Enter");
-	await expect(slot(page, "person-message").last()).toContainText(draft);
-});
+		// Whoever goes on writing sends at once.
+		await page.keyboard.type(" yet");
+		await page.keyboard.press("Enter");
+		await expect(slot(page, "person-message")).toHaveCount(before + 1);
+		await expect(slot(page, "person-message").last()).toContainText(
+			`${draft} yet`,
+		);
+	});
 
 /**
  * A question that has just come into view, by a clock that stands: what is written counts from a second after that, and on a slow
@@ -360,7 +358,7 @@ test("question: a message that was begun before it came is not taken for its ans
 	await justCome(page);
 	const send = region(page, "agent").getByRole("button", { name: "Send" });
 	const told = slot(page, "composer-lines").getByText(
-		"Not sent: the agent asks a question. Send again to answer it with this, which ends the turn.",
+		"Not sent: the agent asks a question. Send again to answer it with this.",
 	);
 	const waits = async (draft: string) => {
 		await expect(message(page)).toHaveValue(draft);
@@ -384,11 +382,9 @@ test("question: a message that was begun before it came is not taken for its ans
 	await message(page).fill("RNA-118.");
 	await page.keyboard.press("Enter");
 	await page.clock.resume();
-	const record = slot(page, "answer-record");
 	await expect(
-		record.filter({ hasText: "You answered with your next message" }),
+		slot(page, "answer-record").filter({ hasText: "You answered “RNA-118.”" }),
 	).toHaveCount(1);
-	await expect(slot(page, "person-message").last()).toContainText("RNA-118.");
 });
 
 test("question: a message that waited in its box as the question came goes out only after they were told, however long that is ago", async ({
@@ -400,7 +396,8 @@ test("question: a message that waited in its box as the question came goes out o
 	await message(page).fill(draft);
 	await answers(page).first().click();
 	await expect(card(page)).toContainText("asks a question");
-	await live(page);
+	// Longer than any question needs to be seen.
+	await page.waitForTimeout(1100);
 	await message(page).press("Enter");
 	await expect(slot(page, "composer-lines")).toContainText("Not sent:");
 	await expect(message(page)).toHaveValue(draft);
@@ -410,7 +407,121 @@ test("question: a message that waited in its box as the question came goes out o
 	await page.waitForTimeout(1100);
 	await message(page).press("Enter");
 	await expect(slot(page, "answer-record").last()).toContainText(
-		"You answered with your next message",
+		`You answered “${draft}”`,
+	);
+});
+
+test("question: + leads nowhere for the time being, and keeps the focus that it has", async ({
+	page,
+}) => {
+	await openShell(page, { ...WIDE, requests: "then-question" });
+	await live(page);
+	const attach = region(page, "agent").getByRole("button", { name: /^Attach/ });
+	const menu = page.getByRole("menu");
+	await attach.focus();
+	// Another window answers, or the request goes by itself: nobody has pressed anything here.
+	await answers(page)
+		.first()
+		.evaluate((el: HTMLElement) => el.click());
+	await expect(card(page)).toContainText("asks a question");
+	await expect(attach).toBeFocused();
+	await expect(attach).toBeDisabled();
+	for (const key of ["Enter", "Space", "ArrowDown"]) await attach.press(key);
+	await attach.click({ force: true });
+	await page.waitForTimeout(200);
+	await expect(menu).toHaveCount(0);
+	// In a low window it holds more than what can be attached, and leads there. Made high again it has lost no focus.
+	await page.setViewportSize({ width: 1360, height: 330 });
+	const all = region(page, "agent").locator("[data-slot=attach]");
+	await expect(all).toBeEnabled();
+	await all.focus();
+	await page.setViewportSize({ width: 1360, height: 860 });
+	await expect(all).toBeDisabled();
+	await expect(all).toBeFocused();
+	// With the question gone it leads where it led, and no menu opens for what was pressed before.
+	await expect(menu).toHaveCount(0);
+	await read(page);
+	await message(page).fill("RNA-118");
+	await message(page).press("Enter");
+	await expect(card(page)).toHaveCount(0);
+	await expect(attach).toBeEnabled();
+	await expect(menu).toHaveCount(0);
+	await attach.press("Enter");
+	await expect(menu).toHaveCount(1);
+});
+
+test("a menu that stands open keeps what it holds when the message box changes its form", async ({
+	page,
+}) => {
+	await openShell(page, {
+		width: 1360,
+		height: 420,
+		requests: "then-question",
+	});
+	await live(page);
+	const menu = page.getByRole("menu");
+	await region(page, "agent").locator("[data-slot=attach]").click();
+	const items = () => menu.getByRole("menuitem").allInnerTexts();
+	const had = await items();
+	expect(had.join()).toContain("Permissions…");
+	await page.setViewportSize({ width: 1360, height: 860 });
+	await expect(slot(page, "preset")).toBeVisible();
+	await page.waitForTimeout(200);
+	expect(await items()).toEqual(had);
+	// The next time it holds what belongs to the form.
+	await page.keyboard.press("Escape");
+	await expect(menu).toHaveCount(0);
+	await region(page, "agent").locator("[data-slot=attach]").click();
+	await expect(menu).toHaveCount(1);
+	expect((await items()).join()).not.toContain("Permissions…");
+});
+
+test("question: whoever presses again and again after they were told is heard half a second later", async ({
+	page,
+}) => {
+	await justCome(page);
+	await message(page).fill("RNA-118.");
+	await page.clock.runFor(900);
+	await page.keyboard.press("Enter");
+	await expect(slot(page, "composer-lines")).toContainText("Not sent:");
+	await page.clock.runFor(300);
+	await page.keyboard.press("Enter");
+	await expect(card(page)).toHaveCount(1);
+	await page.clock.runFor(300);
+	await page.keyboard.press("Enter");
+	await page.clock.resume();
+	await expect(
+		slot(page, "answer-record").filter({ hasText: "You answered “RNA-118.”" }),
+	).toHaveCount(1);
+});
+
+test("choice: in the lowest window of all the line that says who asks is only heard", async ({
+	page,
+}) => {
+	await openIn(page, "four-choices", { width: 320, height: 256 });
+	const heading = card(page).getByRole("heading");
+	await expect(heading).toHaveText("Codex asks a question");
+	expect((await heading.boundingBox())?.height).toBeLessThan(3);
+	await openIn(page, "four-choices", { width: 640, height: 512 });
+	expect((await heading.boundingBox())?.height).toBeGreaterThan(12);
+});
+
+test("question: whoever writes something else in place of what they had begun answers at once", async ({
+	page,
+}) => {
+	await openShell(page, { ...WIDE, requests: "then-question" });
+	await live(page);
+	await message(page).fill("also make the labels larger");
+	await answers(page).first().click();
+	await expect(card(page)).toContainText("asks a question");
+	// That it is another request one sees: it looks like no other.
+	await expect(card(page)).not.toContainText("Next request");
+	await page.waitForTimeout(1100);
+	await message(page).selectText();
+	await page.keyboard.type("RNA-118.");
+	await page.keyboard.press("Enter");
+	await expect(slot(page, "answer-record").last()).toContainText(
+		"You answered “RNA-118.”",
 	);
 });
 
@@ -424,40 +535,336 @@ test("question: whoever sends it again after they were told answers with it", as
 	await page.clock.runFor(1100);
 	await page.keyboard.press("Enter");
 	await page.clock.resume();
-	const record = slot(page, "answer-record");
 	await expect(
-		record.filter({ hasText: "You answered with your next message" }),
+		slot(page, "answer-record").filter({ hasText: "You answered “RNA-118.”" }),
 	).toHaveCount(1);
 	await expect(slot(page, "composer-lines")).toHaveCount(0);
 });
 
-test("question: an Enter right after something was written sends it, however it was written", async ({
+test("an Enter right after something was written in the message box sends it, however it was written", async ({
 	page,
 }) => {
-	await open(page, "question");
+	await open(page, "files");
 	await live(page);
 	await answers(page).last().click();
 	await expect(message(page)).toBeFocused();
 	// No key is pressed for this.
-	await page.keyboard.insertText("RNA-118.");
+	await page.keyboard.insertText("Keep them.");
 	await page.keyboard.press("Enter");
-	await expect(slot(page, "person-message").last()).toContainText("RNA-118.");
+	await expect(slot(page, "person-message").last()).toContainText("Keep them.");
 });
 
-test("question: the Stop of the turn leaves the same place to answer it", async ({
+/** What stands on the canvas of a small window comes with a press. */
+const openIn = async (
+	page: Page,
+	requests: Kind | "four-choices",
+	size: { width: number; height: number },
+) => {
+	await open(page, requests, size);
+	// The window knows it from the last time.
+	const isAway = size.width < 868 && !(await card(page).isVisible());
+	const show = page.getByRole("button", { name: "Show", exact: true });
+	if (isAway) await show.click();
+};
+const WITHOUT = "Go on without an answer";
+const LABELS = [
+	"Remove the duplicates by name (Recommended)",
+	"Remove the duplicates by sequence",
+	"Keep all of them",
+	"Stop here",
+];
+
+test("choice: the answers stand right under what is asked, each with its words whole", async ({
 	page,
 }) => {
-	await open(page, "question");
+	await open(page, "four-choices");
+	await expect(answers(page)).toHaveCount(4);
+	const at = await card(page).evaluate((el) => {
+		const box = (one: Element | null) => {
+			const { top, bottom } = one?.getBoundingClientRect() ?? new DOMRect();
+			return { top, bottom };
+		};
+		return {
+			asked: box(el.querySelector("[data-slot=request-command]")),
+			all: [...el.querySelectorAll("[data-answer=choice]")].map(box),
+			cut: [...el.querySelectorAll("[data-answer=choice] *")].filter(
+				(one) => one.scrollWidth > one.clientWidth && one.clientWidth > 0,
+			).length,
+		};
+	});
+	expect(at.all[0].top - at.asked.bottom).toBeLessThan(16);
+	for (const [i, { top }] of at.all.slice(1).entries())
+		expect(top - at.all[i].bottom).toBeLessThan(10);
+	expect(at.cut).toBe(0);
+	// One line has its place under them for a press that did not count, and no more stands empty.
+	await open(page, "choice");
+	const empty = await card(page).evaluate((el) => {
+		const last = [...el.querySelectorAll("[data-answer=choice]")].at(-1);
+		return (
+			el.getBoundingClientRect().bottom -
+			(last?.getBoundingClientRect().bottom ?? 0)
+		);
+	});
+	expect(empty).toBeGreaterThan(20);
+	expect(empty).toBeLessThan(34);
+});
+
+for (const size of [
+	{ width: 640, height: 440 },
+	{ width: 320, height: 256 },
+])
+	test(`choice: with no room for all of them the last can be reached and pressed, at ${size.width} × ${size.height}`, async ({
+		page,
+	}) => {
+		await openIn(page, "four-choices", size);
+		// What is asked comes first, and what is further down is told by its name.
+		const further = card(page).getByRole("button", { name: /^Further down/ });
+		// By their number, and not by a name that would read as the answer itself.
+		await expect(further).toHaveAccessibleName(
+			size.height > 300 ? /: \d more answers?$/ : /Answers$/,
+		);
+		if (size.height > 300) {
+			// The button brings one of them under the pointer: a second click is no answer.
+			const at = await further.boundingBox();
+			if (!at) throw new Error("it is not drawn");
+			await live(page);
+			await page.mouse.click(at.x + 9, at.y + 9, { clickCount: 1 });
+			for (const pause of [120, 200, 300]) {
+				await page.waitForTimeout(pause);
+				await page.mouse.click(at.x + 9, at.y + 9);
+			}
+			await page.waitForTimeout(150);
+			await expect(answers(page)).toHaveCount(4);
+			await card(page)
+				.locator("[data-card-body]")
+				.evaluate((el) => el.scrollTo({ top: 0 }));
+			await page.mouse.move(9, 300);
+		}
+		// The wheel moves the list from every place on it.
+		const pill = await further.boundingBox();
+		if (!pill) throw new Error("it is not drawn");
+		const scrolled = () =>
+			card(page)
+				.locator("[data-card-body]")
+				.evaluate((el) => el.scrollTop);
+		await page.mouse.move(pill.x + 9, pill.y + 9);
+		await page.mouse.wheel(0, 30);
+		await expect.poll(scrolled).toBeGreaterThan(20);
+		// Whoever scrolls moves them, and need not wait for that. Where none was in view they come into it with that.
+		const isThere = size.height > 300;
+		const inView = () =>
+			card(page).evaluate((el) => {
+				const body = el.querySelector("[data-card-body]");
+				const { top = 0, bottom = 0 } = body?.getBoundingClientRect() ?? {};
+				const asked = el.querySelector("[data-slot=request-command]");
+				return {
+					// The row over the foot names what is further down.
+					choices: [...el.querySelectorAll("[data-answer=choice]")].filter(
+						(one) => one.getBoundingClientRect().bottom <= bottom - 24,
+					).length,
+					asked: asked?.hasAttribute("data-cut") ? "cut" : "whole",
+					room: bottom - top,
+				};
+			});
+		const { choices, asked, room } = await inView();
+		if (isThere) {
+			expect(asked).toBe("whole");
+			expect(choices).toBeGreaterThanOrEqual(2);
+		} else expect(room).toBeGreaterThan(90);
+		if (isThere) await live(page);
+		const last = answers(page).last();
+		await last.evaluate((el) =>
+			el.closest("[data-card-body]")?.scrollBy({ top: 9999 }),
+		);
+		await expect(further).toHaveCount(0);
+		if (!isThere) await live(page);
+		else await page.waitForTimeout(250);
+		await expect(card(page)).not.toHaveAttribute("data-settling", {
+			timeout: 1,
+		});
+		await last.click();
+		await expect(slot(page, "answer-record").last()).toContainText(
+			"You answered “Stop here”",
+		);
+	});
+
+test("choice: no press counts that began before the answers were there", async ({
+	page,
+}) => {
+	await open(page, "four-choices");
+	const at = await answers(page).first().boundingBox();
+	if (!at) throw new Error("it is not drawn");
+	await page.mouse.click(at.x + 20, at.y + 10);
+	await expect(slot(page, "answers-say")).toContainText("Too early");
+	await expect(answers(page)).toHaveCount(4);
+	// Nor on what stands under them, also when it is let go after that.
+	const skip = await card(page)
+		.getByRole("button", { name: WITHOUT })
+		.boundingBox();
+	if (!skip) throw new Error("it is not drawn");
+	await page.mouse.move(skip.x + 9, skip.y + 9);
+	await page.mouse.down();
+	await live(page);
+	await page.mouse.up();
+	await page.waitForTimeout(150);
+	await expect(answers(page)).toHaveCount(4);
+});
+
+test("choice: a press that puts something away that lay over the answers is none of them", async ({
+	page,
+}) => {
+	await open(page, "four-choices");
 	await live(page);
 	await region(page, "agent")
-		.getByRole("button", { name: "Stop" })
-		.last()
+		.getByRole("button", { name: /^Limits: / })
 		.click();
-	await expect(card(page)).toHaveCount(0);
-	await expect(message(page)).toHaveAttribute(
-		"placeholder",
-		"Write your answer to the question…",
+	await page.getByRole("menuitem", { name: /^Permissions/ }).click();
+	const popover = page.locator("[data-slot=permission-popover]");
+	await expect(popover).toBeVisible();
+	await page.waitForTimeout(1300);
+	// It lies over the others, and the first of them looks as if one could press it.
+	const first = await answers(page).first().boundingBox();
+	if (!first) throw new Error("it is not drawn");
+	await page.mouse.click(first.x + 9, first.y + 9);
+	await expect(popover).toHaveCount(0);
+	await page.waitForTimeout(200);
+	await expect(answers(page)).toHaveCount(4);
+});
+
+test("choice: the way on without an answer can be pressed where none of the answers is in view", async ({
+	page,
+}) => {
+	await openIn(page, "four-choices", { width: 320, height: 256 });
+	await live(page);
+	await card(page).getByRole("button", { name: WITHOUT }).click();
+	await expect(slot(page, "answer-record").last()).toContainText(
+		"You gave no answer",
 	);
+});
+
+test("choice: a press while the list still moves gives no answer, and one after that does", async ({
+	page,
+}) => {
+	await openIn(page, "four-choices", { width: 640, height: 440 });
+	await live(page);
+	const one = await answers(page).nth(1).boundingBox();
+	if (!one) throw new Error("it is not drawn");
+	await page.mouse.move(one.x + 40, one.y + 12);
+	await page.mouse.wheel(0, 40);
+	const body = card(page).locator("[data-card-body]");
+	await expect
+		.poll(() => body.evaluate((el) => el.scrollTop))
+		.toBeGreaterThan(9);
+	// As close to the wheel as a press can be: on a slow machine the moment would be over before one from here came.
+	await body.evaluate((el) => {
+		el.scrollBy({ top: 1 });
+		el.addEventListener(
+			"scroll",
+			() => {
+				const button = el.querySelector<HTMLElement>("[data-answer=choice]");
+				const of = { bubbles: true, pointerType: "mouse" };
+				button?.dispatchEvent(new PointerEvent("pointerdown", of));
+				button?.dispatchEvent(new PointerEvent("pointerup", of));
+				button?.click();
+			},
+			{ once: true },
+		);
+		el.scrollBy({ top: 1 });
+	});
+	await expect(slot(page, "answers-say")).toContainText("Too early");
+	await expect(answers(page)).toHaveCount(4);
+	await live(page);
+	await answers(page).nth(2).click();
+	await expect(slot(page, "answer-record").last()).toContainText(
+		"You answered “Keep all of them”",
+	);
+});
+
+test("choice: another size of the window leaves the list where the person had scrolled it", async ({
+	page,
+}) => {
+	await openIn(page, "four-choices", { width: 640, height: 440 });
+	const body = card(page).locator("[data-card-body]");
+	const at = () => body.evaluate((el) => el.scrollTop);
+	await body.evaluate((el) => el.scrollTo({ top: 60 }));
+	await expect.poll(at).toBe(60);
+	await page.setViewportSize({ width: 640, height: 430 });
+	await page.waitForTimeout(400);
+	expect(await at()).toBe(60);
+});
+
+test("choice: a question that need not be answered is left without one with one press, and nobody is asked why", async ({
+	page,
+}) => {
+	await open(page, "four-choices");
+	await live(page);
+	await page.waitForTimeout(1100);
+	const skip = card(page).getByRole("button", { name: WITHOUT });
+	// It is none of the answers, and does not look like one.
+	const NOTHING = /^(rgba\(0, 0, 0, 0\) 0px 0px 0px 0px(, )?)+$/;
+	await expect(skip).toHaveCSS("box-shadow", NOTHING);
+	await expect(answers(page).first()).not.toHaveCSS("box-shadow", NOTHING);
+	// Its name says what it does, and nothing says it again.
+	const say = slot(page, "answers-say");
+	await expect(say).toHaveText("", { useInnerText: true });
+	await skip.hover();
+	await page.waitForTimeout(150);
+	await expect(say).toHaveText("", { useInnerText: true });
+	await skip.click();
+	await expect(card(page)).toHaveCount(0);
+	await expect(slot(page, "answer-record").last()).toContainText(
+		"You gave no answer",
+	);
+	// The record keeps what there was to choose from, and what the agent said of it.
+	const record = slot(page, "answer-record").last();
+	await expect(record).not.toContainText("12 of 412 records go");
+	await record.getByRole("button").first().click();
+	await expect(record).toContainText("12 of 412 records go");
+	// One that has to be answered has no such button.
+	await open(page, "choice");
+	await expect(card(page).getByRole("button")).toHaveCount(2);
+});
+
+test("a card has the same form with reduced motion, and nothing of it is cut that has room", async ({
+	browser,
+}) => {
+	for (const kind of ["question", "rerun", "tool", "address"] as const) {
+		const forms = [];
+		for (const reducedMotion of ["no-preference", "reduce"] as const) {
+			// A window of its own, in which the card comes with the press on Show.
+			const page = await browser.newPage({ baseURL: DEV, reducedMotion });
+			await openIn(page, kind, { width: 640, height: 512 });
+			await live(page);
+			forms.push(
+				await card(page).evaluate((el) => ({
+					card: el.clientHeight,
+					cut: el.querySelectorAll("[data-cut]").length,
+					isLow: el.closest("[data-low]") !== null,
+				})),
+			);
+			await page.close();
+		}
+		expect(forms[1], kind).toEqual(forms[0]);
+		expect(forms[0].cut, kind).toBe(0);
+	}
+});
+
+test("choice: the keyboard goes from what is asked to each of them in turn", async ({
+	page,
+}) => {
+	await openIn(page, "four-choices", { width: 640, height: 512 });
+	await live(page);
+	await card(page).getByRole("heading").focus();
+	const seen: string[] = [];
+	for (let n = 0; n < 8 && seen.length < 5; n++) {
+		await page.keyboard.press("Tab");
+		const on = page.locator("[data-answer]:focus");
+		if (await on.count()) {
+			seen.push((await on.evaluate((el) => el.firstChild?.textContent)) ?? "");
+			await expect(on).toBeInViewport({ ratio: 1 });
+		}
+	}
+	expect(seen).toEqual([...LABELS, WITHOUT]);
 });
 
 test("folder: in the smallest window too its name is in sight before anybody allows it", async ({
@@ -512,19 +919,193 @@ test("folder: what a change opens for writing is told before, and stays in the p
 const message = (page: Page) =>
 	region(page, "agent").getByRole("textbox", { name: /^Message to/ });
 
-test("question: the message box answers it at once, and the answer is not held back until the agent is done", async ({
+const send = (page: Page) =>
+	region(page, "agent").getByRole("button", { name: "Send" });
+/** What is sent counts as an answer from a second after the question came into view, and nothing on the card tells when that is. */
+const read = async (page: Page) => {
+	await expect(card(page)).toBeVisible();
+	await page.waitForTimeout(1100);
+};
+
+test("question: what is written answers it, and the turn goes on", async ({
 	page,
 }) => {
 	await open(page, "question");
-	// It can be written at once: leading to the message box answers nothing.
-	await answers(page).first().click();
+	await read(page);
+	const before = await slot(page, "person-message").count();
+	// Nothing on it leads to the box right under it, and nothing stops the turn a second time.
+	await expect(card(page).getByRole("button")).toHaveCount(0);
 	const field = message(page);
-	await expect(field).toBeFocused();
 	await expect(field).toHaveAttribute("placeholder", /^Write your answer/);
-	await page.keyboard.type("RNA-118, the longer one.");
-	await expect(
-		region(page, "agent").getByRole("button", { name: "Send" }),
-	).toHaveAccessibleDescription("Send your answer. It ends this turn.");
+	await field.fill("RNA-118, the longer one.");
+	await expect(send(page)).toHaveAccessibleDescription("Send your answer");
+	await page.keyboard.press("Enter");
+	await expect(card(page)).toHaveCount(0);
+	await expect(slot(page, "answer-record")).toContainText(
+		"You answered “RNA-118, the longer one.”",
+	);
+	// It is no message, and ended nothing.
+	await expect(slot(page, "person-message")).toHaveCount(before);
+	await expect(slot(page, "live-line")).toContainText("Running");
+	await expect(region(page, "agent")).not.toContainText(
+		"Ended with your answer",
+	);
+	await expect(field).toHaveValue("");
+	await expect(field).toBeFocused();
+	await expect(field).not.toHaveAttribute("placeholder", /your answer/);
+});
+
+test("question: an answer of more than a few words has its first line under the record, and all of it inside", async ({
+	page,
+}) => {
+	await open(page, "question");
+	await read(page);
+	const lines = [
+		"Keep RNA-118, because the shorter one lacks the closing stem.",
+		"Name the other one RNA-118b, so that nobody looks for it in vain.",
+	];
+	await message(page).fill(lines.join("\n"));
+	await page.keyboard.press("Enter");
+	const record = slot(page, "answer-record");
+	await expect(record).toContainText("You answered this");
+	// With the sign that there is more of it.
+	await expect(slot(page, "answer-why")).toHaveText(`“${lines[0]} …”`);
+	await record.getByRole("button").first().click();
+	await expect(slot(page, "answer-why")).toBeHidden();
+	const own = record.getByRole("definition").filter({ hasText: lines[0] });
+	await expect(own).toContainText(lines[1]);
+});
+
+test("question: what is attached is out of sight while words are all that an answer takes, and there again after it", async ({
+	page,
+}) => {
+	const chip = region(page, "agent").getByText("RNA-001 Stem 3").last();
+	const attached = slot(page, "view-chip");
+	await open(page, "files");
+	await expect(attached).toHaveCount(1);
+	await expect(chip).toBeVisible();
+	await open(page, "question");
+	await expect(attached).toHaveCount(0);
+	// Nor can more be attached that nobody would see. "+" keeps its place: what stood beside it would come under the pointer.
+	const attach = region(page, "agent").getByRole("button", { name: /^Attach/ });
+	await expect(attach).toBeDisabled();
+	await read(page);
+	await message(page).fill("RNA-118");
+	await page.keyboard.press("Enter");
+	await expect(card(page)).toHaveCount(0);
+	await expect(attached).toHaveCount(1);
+	await expect(attach).toBeEnabled();
+	// A message after the turn takes it along.
+	await open(page, "secret");
+	await expect(attached).toHaveCount(1);
+	// Neither is it counted where the message box is one row.
+	const count = slot(page, "attached-count");
+	await openIn(page, "secret", { width: 640, height: 400 });
+	await expect(count).toHaveCount(1);
+	await openIn(page, "question", { width: 640, height: 400 });
+	await expect(message(page)).toBeVisible();
+	await expect(count).toHaveCount(0);
+});
+
+test("question: a second press on the last answer is none on what comes under the pointer after it", async ({
+	page,
+}) => {
+	await open(page, "four-choices");
+	await live(page);
+	const sees = region(page, "agent").getByRole("switch");
+	const out = await card(page)
+		.getByRole("button", { name: WITHOUT })
+		.boundingBox();
+	if (!out) throw new Error("it is not drawn");
+	await page.mouse.click(out.x + 20, out.y + out.height - 4);
+	await expect(card(page)).toHaveCount(0);
+	await expect(sees).toBeVisible();
+	const at = await sees.boundingBox();
+	if (!at) throw new Error("it is not drawn");
+	const was = await sees.getAttribute("aria-checked");
+	await page.mouse.click(at.x + 9, at.y + 9);
+	await expect(sees).toHaveAttribute("aria-checked", was ?? "");
+	// Half a second later a press is meant for it.
+	await page.waitForTimeout(700);
+	await page.mouse.click(at.x + 9, at.y + 9);
+	await expect(sees).not.toHaveAttribute("aria-checked", was ?? "");
+});
+
+test("choice: a long answer can be read while it is written, also where the choices have all the room", async ({
+	page,
+}) => {
+	await openIn(page, "four-choices", { width: 960, height: 640 });
+	await live(page);
+	const field = message(page);
+	const lines = () =>
+		field.evaluate((el) => Math.floor((el.clientHeight - 12) / 21));
+	expect(await lines()).toBe(1);
+	await field.fill(
+		"Remove those by sequence, but keep both of a pair where one of them has a structure. ".repeat(
+			4,
+		),
+	);
+	await expect.poll(lines).toBe(3);
+	// The question stays, and what it takes is above the box.
+	const [asked, box] = await Promise.all([
+		slot(page, "request-command").boundingBox(),
+		region(page, "agent").locator("[data-slot=composer]").boundingBox(),
+	]);
+	expect(asked?.height ?? 0).toBeGreaterThan(50);
+	expect((asked?.y ?? 0) + (asked?.height ?? 0)).toBeLessThan(box?.y ?? 0);
+	await field.fill("");
+	await expect.poll(lines).toBe(1);
+});
+
+test("several: what is written answers all of them, and the turn goes on", async ({
+	page,
+}) => {
+	await open(page, "several");
+	await read(page);
+	const field = message(page);
+	await expect(field).toHaveAttribute("placeholder", /^Write your answers/);
+	await field.fill("RNA-118. Call the other one RNA-118b.");
+	await expect(send(page)).toHaveAccessibleDescription("Send your answer");
+	await page.keyboard.press("Enter");
+	await expect(card(page)).toHaveCount(0);
+	const record = slot(page, "answer-record");
+	await expect(record).toContainText(
+		"You answered “RNA-118. Call the other one RNA-118b.”",
+	);
+	await expect(slot(page, "live-line")).toContainText("Running");
+	await record.getByRole("button").first().click();
+	await expect(record).toContainText("What should the other one be called?");
+});
+
+for (const requests of ["question", "choice", "several"] as const)
+	test(`${requests}: while the canvas is shown the question itself stands over the message box`, async ({
+		page,
+	}) => {
+		await open(page, requests, { width: 640, height: 512 });
+		const strip = page.getByText(
+			"Codex asks: “RNA-118 and RNA-240 have the same name",
+		);
+		await expect(strip).toBeVisible();
+		await expect(
+			page.getByText(/asks (a|\d) question/).filter({ visible: true }),
+		).toHaveCount(0);
+		// No choice is in sight to which there could be another one.
+		await expect(
+			page.getByRole("textbox", { name: /^Message to/ }),
+		).toHaveAttribute("placeholder", /^Write your/);
+	});
+
+test("secret: the message box answers it at once, and the answer is not held back until the agent is done", async ({
+	page,
+}) => {
+	await open(page, "secret");
+	await read(page);
+	const field = message(page);
+	await expect(field).toHaveAttribute("placeholder", /^Write your answer/);
+	await field.fill("RNA-118, the longer one.");
+	await expect(send(page)).toHaveAccessibleDescription(
+		"Send your answer. It ends this turn.",
+	);
 	await page.keyboard.press("Enter");
 	await expect(card(page)).toHaveCount(0);
 	const sent = slot(page, "person-message").last();
@@ -545,11 +1126,11 @@ test("question: the message box answers it at once, and the answer is not held b
 	await expect(field).not.toHaveAttribute("placeholder", /your answer/);
 });
 
-test("question: while the agent takes its time to stop, the answer stands there on its way, and goes out once", async ({
+test("secret: while the agent takes its time to stop, the answer stands there on its way, and goes out once", async ({
 	page,
 }) => {
-	await open(page, "question", { stop: "slow" });
-	await live(page);
+	await open(page, "secret", { stop: "slow" });
+	await read(page);
 	await message(page).fill("RNA-118.");
 	await page.keyboard.press("Enter");
 	const mine = slot(page, "person-message").filter({ hasText: "RNA-118." });
@@ -690,9 +1271,11 @@ test("question: it takes no yes, and stopping the turn for it is no denial", asy
 	await live(page);
 	// Neither is there an answer that has been left out without a word, nor a hint that has nothing to say.
 	await expect(card(page).locator("[id$='-no-session']")).toHaveCount(0);
-	await answers(page).last().click();
+	await region(page, "agent")
+		.getByRole("button", { name: "Stop", exact: true })
+		.click();
 	const record = slot(page, "answer-record");
-	await expect(record).toContainText("You ended the turn at this question");
+	await expect(record).toContainText("Not answered in this turn");
 	await expect(slot(page, "turn-summary").last()).toContainText(
 		"1 question not answered in this turn",
 	);

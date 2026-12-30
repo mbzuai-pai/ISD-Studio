@@ -159,7 +159,7 @@ export type RequestCardProps = {
 	 */
 	labels?: Partial<Record<RequestAnswer, string>>;
 	/**
-	 * What an answer does here, where there is more to say than of any request: "Runs this once without limits: it can change any file
+	 * What an answer does here, where there is more to say than of any request, or nothing (""): "Runs this once without limits: it can change any file
 	 * and use the network." It can have shorter forms. It stands over the answers while that one has the pointer or focus, and what the request needs may have
 	 * scrolled out of sight.
 	 */
@@ -179,10 +179,15 @@ export type RequestCardProps = {
 	 * of the others where it always is; with `null` it has no place either.
 	 */
 	without?: Partial<Record<RequestAnswer, string | null>>;
-	/** Leads to the message box, where the answer to this request is written. */
-	onWrite?: () => void;
-	/** `why` is the reason for a denial, if the person gave one. */
-	onAnswer: (answer: RequestAnswer, why?: string) => void;
+	/** The answers to a question, of which one is chosen: its name, and what the agent says of it. A press on one is the answer. */
+	choices?: readonly { label: string; says?: string }[];
+	/**
+	 * Nobody allows or denies it: it is answered, by one of its `choices` or in the message box under the card. What stands for a denial
+	 * leaves it unanswered, at once and without a reason.
+	 */
+	question?: boolean;
+	/** `why` is the reason for a denial, if the person gave one; `choice` is the name of what they chose. */
+	onAnswer: (answer: RequestAnswer, why?: string, choice?: string) => void;
 	/** An answer was given, and what it was given to has not said yet that it has it. */
 	going?: boolean;
 	/** What became of the last answer where it did not arrive. It stands where the hand is, for the card would move if it stood below. */
@@ -202,13 +207,14 @@ export function RequestCard(props: RequestCardProps) {
 	const way = useRef<Way | null>(null);
 	/** What was written as the reason for a denial, by request: Back and the way to another request leave it there. */
 	const written = useRef(new Map<string, string>());
-	const { id, subject, changes, facts } = props;
+	const { id, subject, changes, facts, choices } = props;
 	// What has been in view, and since when the answers count, is known of this and of nothing else.
 	const asked = JSON.stringify([
 		id,
 		subject,
 		changes,
 		facts.map(({ lead, value, full }) => [lead, value, full]),
+		choices,
 		// What it says of hidden parts is a part of what is decided on.
 		signsOfRequest(props).by,
 	]);
@@ -282,7 +288,8 @@ function Card({
 	holds = {},
 	scope,
 	without = {},
-	onWrite,
+	choices,
+	question = false,
 	onAnswer,
 	going = false,
 	failed,
@@ -338,6 +345,7 @@ function Card({
 	const [another] = useState(() => replaces || comesAfterAnAnswer(request));
 	const { live, ready, refuses, again, gave, held } = useAnswerGuard(group, {
 		another,
+		scrolls: choices !== undefined,
 		onView: () => {
 			command.current?.view();
 			// The person has scrolled to the end of it since.
@@ -373,25 +381,27 @@ function Card({
 	useLayoutEffect(refit, [denying, why, refit]);
 
 	/** One press gives one answer: until the host has taken the card away, the others wait again. */
-	const give = (what: RequestAnswer, reason?: string) => {
+	const give = (what: RequestAnswer, reason?: string, choice?: string) => {
 		given.current = true;
 		setRefused(null);
 		setRead(undefined);
 		gave(request, what);
-		onAnswer(what, reason);
+		onAnswer(what, reason, choice);
 	};
-	const answer = (what: RequestAnswer) => {
+	const answer = (what: RequestAnswer, choice?: string) => {
 		setRefused(null);
-		if (what === "deny") {
+		if (what === "deny" && !question) {
 			// The answers go, and with them what was on one.
 			by.current = { pointer: null, focus: null };
 			setOn(null);
 			return setDenying(true);
 		}
-		const lines = what === "stop" ? 0 : (command.current?.unseen() ?? 0);
+		// Only what lets something happen has to have been shown whole.
+		const allows = choice === undefined && what !== "stop" && what !== "deny";
+		const lines = allows ? (command.current?.unseen() ?? 0) : 0;
 		// Each line of a command can do harm. A difference can be thousands of lines long, and of that it is enough to be told once.
 		if (lines === 0 || (changes && refused?.why === "unseen"))
-			return give(what);
+			return give(what, undefined, choice);
 		// What was never shown is shown now, and nothing is allowed by this press. An open reason gives its room back first.
 		flushSync(() => setReasonOpen(false));
 		bringIn(
@@ -432,7 +442,10 @@ function Card({
 		"bg-transparent shadow-[inset_0_0_0_1px_var(--outline)] hover:bg-fill",
 		"aria-disabled:bg-transparent aria-disabled:shadow-[inset_0_0_0_1px_var(--line-2)]",
 	);
-	const waits = !live || slow || undefined;
+	const canGoOn = question && !("deny" in without);
+	/** A question that is answered in words alone has nothing to press. */
+	const waits =
+		(!live && (!question || !!choices || canGoOn)) || slow || undefined;
 	/** A press on an answer leaves focus where it is, and with it the form of the composer that the answers stand on. */
 	const press = {
 		"aria-disabled": waits,
@@ -539,12 +552,79 @@ function Card({
 			type="button"
 			data-parts-below
 			aria-label={`Further down: ${below}`}
-			onClick={toBelow}
+			onClick={() => {
+				toBelow();
+				// An answer can stand under the pointer now, and a second click is no answer.
+				if (choices) again();
+			}}
 			className={cn(small, "min-w-0 shrink")}
 		>
 			<span className="truncate">{below}</span>
 			<ArrowDown aria-hidden className="size-3 shrink-0" />
 		</button>
+	);
+	const answers = (
+		<>
+			{ANSWERS.map(({ answer: what, label }) => {
+				const no = without[what];
+				if (no === null) return null;
+				if (no === "") return <span key={what} aria-hidden />;
+				if (no)
+					return (
+						<p
+							key={what}
+							id={`${id}-no-${what}`}
+							className="flex items-center px-1 text-xs text-quiet"
+						>
+							{no}
+						</p>
+					);
+				return (
+					<button
+						key={what}
+						ref={what === "deny" ? denyButton : undefined}
+						type="button"
+						data-answer={what}
+						aria-describedby={describedBy(what)}
+						onClick={pressed(() => answer(what))}
+						// Not "enter": React does not tell that of an answer that comes under a pointer that rests.
+						onPointerOver={() => goes("pointer", what)}
+						onPointerOut={() => goes("pointer", null)}
+						// The words of an answer that did not arrive give way to whoever points at another one. Under a pointer that
+						// rests, or that is still on the one it pressed, nobody has read them yet.
+						onPointerMove={({ movementX, movementY }) => {
+							if (what === lastAnswerTo(request)) return;
+							if (movementX || movementY) setRead(failed);
+						}}
+						onFocus={() => goes("focus", what)}
+						onBlur={() => goes("focus", null)}
+						{...press}
+						className={cn(
+							button,
+							// Under a list of answers it is none of them.
+							question &&
+								"px-3 text-quiet shadow-none aria-disabled:shadow-none",
+						)}
+					>
+						{labels[what] ?? label}
+						{holds[what] && (
+							<span
+								aria-hidden
+								data-slot="answer-holds"
+								className="text-xs/4 font-normal text-quiet low:hidden low:@min-[40rem]/answers:inline"
+							>
+								{holds[what]}
+							</span>
+						)}
+					</button>
+				);
+			})}
+			{ANSWERS.map(({ answer: what }) => (
+				<span key={what} id={`${id}-${what}`} hidden>
+					{does(what)}
+				</span>
+			))}
+		</>
 	);
 	return (
 		<section
@@ -558,6 +638,7 @@ function Card({
 			aria-labelledby={`${id}-title`}
 			data-slot="request-card"
 			data-card
+			data-question={question || undefined}
 			data-settling={waits}
 			className={cn(
 				"group/card floating relative flex min-h-0 flex-col rounded-2xl shadow-card",
@@ -574,7 +655,12 @@ function Card({
 					further && !inRow && "scroll-pb-7",
 				)}
 			>
-				<div className="shrink-0 px-4 pt-3.5 pb-3 low:pt-2 low:pb-2">
+				<div
+					className={cn(
+						"shrink-0 px-4 pt-3.5 pb-3 low:pt-2 low:pb-2",
+						prose && "pb-1.5 low:pb-1",
+					)}
+				>
 					{place && place.of > 1 && (
 						<div className="flex min-h-7 items-center justify-between text-sm text-quiet">
 							Request {place.at} of {place.of}
@@ -634,9 +720,15 @@ function Card({
 							)
 								toStart();
 						}}
-						className="text-base/[19px] font-semibold"
+						className={cn(
+							"text-base/[19px] font-semibold",
+							// What it asks is what counts, and stands right under it.
+							prose && "text-sm/[18px] font-normal text-quiet",
+							// Where every line counts it is only heard.
+							prose && (place?.of ?? 1) < 2 && "in-data-tiny:sr-only",
+						)}
 					>
-						{after && (
+						{after && !(question && after === "next") && (
 							// Its own quiet line: beside the title it would push that onto a second one. The name keeps both.
 							<span className="block text-xs/4 font-normal text-quiet">
 								{after === "again" ? "Asked again" : "Next request"}
@@ -651,6 +743,7 @@ function Card({
 						<CommandText
 							id={`${id}-asked`}
 							name={subjectName}
+							plain={prose}
 							ref={command}
 							beside={inRow && further}
 						>
@@ -716,6 +809,39 @@ function Card({
 						</dl>
 					)}
 				</WhoseSigns>
+				{choices && (
+					// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
+					<div
+						ref={group}
+						role="group"
+						aria-label="Answers"
+						// Under what is asked, and it scrolls with that: a list to read, of which none lets anything happen. Each has the height
+						// of its own words.
+						className="mt-1.5 flex shrink-0 flex-col gap-2 px-4 pb-1 low:mt-0.5 low:gap-1.5"
+					>
+						{choices.map(({ label, says }) => (
+							<button
+								key={label}
+								type="button"
+								data-answer="choice"
+								data-part={label}
+								onClick={pressed(() => answer("once", label))}
+								{...press}
+								className={cn(
+									button,
+									"items-start px-3 py-1.5 text-left low:flex-col low:gap-0 low:py-[3px]",
+								)}
+							>
+								<AgentText prose>{label}</AgentText>{" "}
+								{says && (
+									<span className="text-xs/4 font-normal text-quiet">
+										<AgentText prose>{says}</AgentText>
+									</span>
+								)}
+							</button>
+						))}
+					</div>
+				)}
 				{reason && (
 					<ReasonText open={reasonOpen} onOpenChange={setReasonOpen}>
 						<AgentText prose>{inOneParagraph(reason)}</AgentText>
@@ -728,6 +854,8 @@ function Card({
 						data-slot="parts-below"
 						className="absolute inset-x-0 bottom-0 flex items-center justify-end bg-comp px-4"
 						style={{ height: FOOT_ROW }}
+						// It lies over the list, and is no part of it.
+						onWheel={({ deltaY }) => body.current?.scrollBy({ top: deltaY })}
 					>
 						{further}
 					</div>
@@ -737,8 +865,23 @@ function Card({
 				data-slot="request-answers"
 				data-goes-on={goesOn || undefined}
 				// A line that says that what stands above it goes on underneath.
-				className="@container/answers shrink-0 px-4 pt-3.5 pb-3 data-goes-on:shadow-[0_-1px_0_var(--line)] low:pt-2 low:pb-2 forced-colors:data-goes-on:border-t in-data-tiny:py-1.5"
+				className={cn(
+					"@container/answers shrink-0 px-4 pt-3.5 pb-3 data-goes-on:shadow-[0_-1px_0_var(--line)] low:pt-2 low:pb-2 forced-colors:data-goes-on:border-t in-data-tiny:py-1.5",
+					// One row under what is asked and its answers: what is no answer, and the words for a press.
+					question &&
+						"flex flex-wrap items-center gap-x-2 pt-1 pb-1.5 low:pt-0.5 low:pb-1 in-data-tiny:py-0",
+				)}
 			>
+				{question && canGoOn && (
+					// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
+					<div
+						ref={choices ? undefined : group}
+						role="group"
+						aria-label="Without an answer"
+					>
+						{answers}
+					</div>
+				)}
 				{earlier && !denying && (
 					<p className="mb-2 text-sm font-medium">
 						<AgentText prose>{earlier}</AgentText>
@@ -750,10 +893,20 @@ function Card({
 						// Nothing moves for what is said here: another answer would come under the pointer.
 						"mb-1.5 flex h-8 items-end text-xs/4 in-data-tiny:mb-1",
 						refusal ? "font-medium" : "text-quiet",
+						// Of the height of one line. An answer that failed can need two: the list moves then, and waits again.
+						question && "mb-0 h-auto flex-1 items-center in-data-tiny:mb-0",
+						choices && "min-h-4",
+						// With large letters it goes under the button: there is no room beside it.
+						question && refusal && "min-w-[140px]",
 					)}
 				>
 					{refusal ? (
-						<Refusal key={refusal}>{refusal}</Refusal>
+						<Refusal
+							key={refusal}
+							most={question ? "h-auto max-h-8" : undefined}
+						>
+							{refusal}
+						</Refusal>
 					) : (
 						<>
 							{(said ?? atRest) && (
@@ -829,7 +982,7 @@ function Card({
 							Back
 						</button>
 					</div>
-				) : (
+				) : question ? null : (
 					// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
 					<div
 						ref={group}
@@ -848,65 +1001,7 @@ function Card({
 						// More room between allowing and denying than between two that allow; and all of one height, so that none is more than another.
 						className="grid auto-rows-fr grid-cols-2 gap-x-2 gap-y-3.5 low:gap-y-2.5 in-data-tiny:auto-rows-auto in-data-tiny:gap-y-2"
 					>
-						{onWrite && (
-							// No answer by itself, and no press on it can be a mistake: it waits for nothing.
-							<button type="button" onClick={onWrite} className={button}>
-								Write an answer
-							</button>
-						)}
-						{ANSWERS.map(({ answer: what, label }) => {
-							const no = without[what];
-							if (no === null) return null;
-							if (no === "") return <span key={what} aria-hidden />;
-							if (no)
-								return (
-									<p
-										key={what}
-										id={`${id}-no-${what}`}
-										className="flex items-center px-1 text-xs text-quiet"
-									>
-										{no}
-									</p>
-								);
-							return (
-								<button
-									key={what}
-									ref={what === "deny" ? denyButton : undefined}
-									type="button"
-									data-answer={what}
-									aria-describedby={describedBy(what)}
-									onClick={pressed(() => answer(what))}
-									// Not "enter": React does not tell that of an answer that comes under a pointer that rests.
-									onPointerOver={() => goes("pointer", what)}
-									onPointerOut={() => goes("pointer", null)}
-									// The words of an answer that did not arrive give way to whoever points at another one. Under a pointer that
-									// rests, or that is still on the one it pressed, nobody has read them yet.
-									onPointerMove={({ movementX, movementY }) => {
-										if (what === lastAnswerTo(request)) return;
-										if (movementX || movementY) setRead(failed);
-									}}
-									onFocus={() => goes("focus", what)}
-									onBlur={() => goes("focus", null)}
-									{...press}
-								>
-									{labels[what] ?? label}
-									{holds[what] && (
-										<span
-											aria-hidden
-											data-slot="answer-holds"
-											className="text-xs/4 font-normal text-quiet low:hidden low:@min-[40rem]/answers:inline"
-										>
-											{holds[what]}
-										</span>
-									)}
-								</button>
-							);
-						})}
-						{ANSWERS.map(({ answer: what }) => (
-							<span key={what} id={`${id}-${what}`} hidden>
-								{does(what)}
-							</span>
-						))}
+						{answers}
 					</div>
 				)}
 				<p role="status" className="sr-only">
@@ -984,10 +1079,22 @@ function useBelow(part: RefObject<HTMLElement | null>) {
 			setGoesOn(goesOnBelow(el));
 			setInRow(inCommandsRow(el));
 			setUnseen(partsBelow(el, "[data-lead]").length > 0);
+			const parts = partsBelow(el);
+			const others = parts.filter((part) => !part.dataset.answer);
+			const answers = parts.length - others.length;
+			// By their number: with the name of an answer on it the way there would read as that answer.
+			const all = el.querySelectorAll("[data-answer]").length;
 			setBelow(
-				partsBelow(el)
-					.map(({ dataset }) => dataset.part)
-					.join(", "),
+				[
+					...others.map(({ dataset }) => dataset.part),
+					...(answers > 0
+						? [
+								answers === all
+									? "Answers"
+									: `${answers} more ${answers === 1 ? "answer" : "answers"}`,
+							]
+						: []),
+				].join(", "),
 			);
 		};
 		look();
@@ -1034,7 +1141,7 @@ function focusOnce(el: HTMLElement) {
 }
 
 /** Two rows of why an answer did not count. The reason can be as long as the service has it: then it scrolls, by the keyboard too. */
-function Refusal({ children }: { children: string }) {
+function Refusal({ most, children }: { most?: string; children: string }) {
 	const box = useRef<HTMLDivElement>(null);
 	const [long, setLong] = useState(false);
 	const [end, setEnd] = useState(false);
@@ -1060,6 +1167,7 @@ function Refusal({ children }: { children: string }) {
 			}
 			className={cn(
 				"h-full overflow-y-auto rounded-xs",
+				most,
 				// With focus its ring shows that there is more, and would fade too.
 				long && !end && "not-focus-visible:mask-b-from-50%",
 			)}
@@ -1247,7 +1355,7 @@ export function Subject({
 }: Pick<RequestCardProps, "prose" | "headed"> & { children: string }) {
 	return prose ? (
 		// In rows of the same height as code: the lines of the block are counted.
-		<span className="block font-sans text-sm/[18px]">
+		<span className="block font-sans">
 			<AgentText prose>{children}</AgentText>
 		</span>
 	) : (

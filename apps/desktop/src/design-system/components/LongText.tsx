@@ -197,6 +197,7 @@ function CommandBox({
 	name,
 	box,
 	beside,
+	plain = false,
 	className,
 	style,
 	children,
@@ -207,6 +208,8 @@ function CommandBox({
 	box: RefObject<HTMLDivElement | null>;
 	/** What else is told in the row of the lower button, at its left. */
 	beside?: ReactNode;
+	/** They are words to be read, and no code: they stand on the card itself, as large as its other words. */
+	plain?: boolean;
 	children: ReactNode;
 } & Omit<React.ComponentProps<"div">, "ref">) {
 	const id = useId();
@@ -223,7 +226,8 @@ function CommandBox({
 			box.current?.focus({ preventScroll: true });
 	});
 	const what = name.toLowerCase();
-	const row = "absolute inset-x-0 flex items-center justify-end bg-fill px-1.5";
+	const row =
+		"absolute inset-x-0 flex items-center justify-end bg-(--ground) px-1.5";
 	const stays = cut.any && Boolean(beside);
 	return (
 		<div
@@ -233,12 +237,15 @@ function CommandBox({
 			style={
 				{
 					"--line": `${COMMAND.line}px`,
-					"--ground": "var(--fill)",
+					"--ground": plain ? "var(--comp)" : "var(--fill)",
 					...style,
 				} as React.CSSProperties
 			}
 			className={cn(
-				"[--above:9px] [--under:9px] relative box-content h-(--whole) rounded-[10px] bg-fill font-mono text-xs/[18px] text-chalk forced-colors:border",
+				"relative box-content h-(--whole) text-chalk",
+				plain
+					? "[--above:0px] [--under:6px] text-base/[18px] font-medium"
+					: "[--above:9px] [--under:9px] rounded-[10px] bg-fill font-mono text-xs/[18px] forced-colors:border",
 				className,
 			)}
 			{...rest}
@@ -250,7 +257,10 @@ function CommandBox({
 				id={id}
 				aria-label={name}
 				dir="ltr"
-				className="whitespace-pre-wrap rounded-[10px] [&>[data-text]]:px-3"
+				className={cn(
+					"whitespace-pre-wrap",
+					!plain && "rounded-[10px] [&>[data-text]]:px-3",
+				)}
 			>
 				{children}
 			</Box>
@@ -334,12 +344,14 @@ export function CommandText({
 	name,
 	ref,
 	beside,
+	plain,
 	children,
 }: {
 	id?: string;
 	name: string;
 	ref: Ref<CommandHandle>;
 	beside?: ReactNode;
+	plain?: boolean;
 	children: ReactNode;
 }) {
 	const box = useRef<HTMLDivElement>(null);
@@ -451,8 +463,10 @@ export function CommandText({
 			data-part={name}
 			id={id}
 			beside={beside}
+			plain={plain}
 			className={cn(
-				"low:[--above:6px] low:[--under:6px] mx-4 shrink",
+				"mx-4 shrink",
+				!plain && "low:[--above:6px] low:[--under:6px]",
 				// `--more` is what the panel gives it so that nothing under it is cut (`Conversation`).
 				"min-h-[min(var(--whole),var(--least)+var(--more,0px))] group-has-data-open/card:shrink-[10000] least:h-(--least)",
 			)}

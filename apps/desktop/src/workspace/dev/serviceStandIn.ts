@@ -2,7 +2,8 @@
 // does, and tells the same events in the same order: `tests/fixtures/agent-events` has them as the real one recorded them.
 //
 // What the runtime does is in the message. "Run touch one.txt" asks for that command, and "Both a and b" for
-// two at once. "Ask which colour" asks the person.
+// two at once. "Ask which colour" asks the person, "Choose which colour" with two answers to choose from, and "Quiz which colour" two
+// questions at once, and "Whisper which colour" for a secret.
 // "Work" runs until `finish()` or a stop. "Fail" fails. Anything else is answered with a few words.
 import type { AgentFailure, AgentStreamEvent } from "@/agent-bridge/client";
 import type {
@@ -578,6 +579,13 @@ export class ServiceStandIn {
 		else if (first === "Both")
 			for (const one of rest.split(" and ")) this.#runs(one);
 		else if (first === "Ask") this.#asks(rest);
+		else if (first === "Quiz") this.#asks(rest, undefined, ["why"]);
+		else if (first === "Whisper") this.#asks(rest, undefined, [], true);
+		else if (first === "Choose")
+			this.#asks(rest, [
+				{ label: "Blue", description: "As in the last figure" },
+				{ label: "Grey", description: "For print" },
+			]);
 		else if (first === "Work") this.#starts("sleep 60");
 		else if (first === "Own") {
 			for (const one of rest.split(" and ")) this.#asksForItself(one);
@@ -638,7 +646,18 @@ export class ServiceStandIn {
 			this.#allowed(asks, with_);
 		}
 	}
-	#asks(question: string) {
+	/** It asks one more thing, whatever waits already. */
+	asks(question: string) {
+		this.#asks(question);
+	}
+	#asks(
+		question: string,
+		options?: object[],
+		more: string[] = [],
+		isSecret?: true,
+	) {
+		const asked = (words: string) =>
+			`${words[0]?.toUpperCase() ?? ""}${words.slice(1)}?`;
 		this.#item = `item-${++this.#count.item}`;
 		this.#requests({
 			kind: "user-input",
@@ -648,12 +667,11 @@ export class ServiceStandIn {
 					{
 						id: "it",
 						header: "It",
-						question: `${question[0]?.toUpperCase() ?? ""}${question.slice(1)}?`,
-						options: [
-							{ label: "Blue", description: "As in the last figure" },
-							{ label: "Grey", description: "For print" },
-						],
+						question: asked(question),
+						options,
+						isSecret,
 					},
+					...more.map((one) => ({ id: one, question: asked(one) })),
 				],
 				blocking: true,
 				agent_signs: [],
@@ -715,7 +733,7 @@ export class ServiceStandIn {
 		);
 	}
 
-	async #reply(id: string, { option, message }: ReplyRequest) {
+	async #reply(id: string, { option, message, answers }: ReplyRequest) {
 		const request = this.#waits.find(({ approval_id }) => approval_id === id);
 		if (!request)
 			throw refused(
@@ -723,7 +741,7 @@ export class ServiceStandIn {
 				"approval_refused",
 				"The request does not wait for an answer any more.",
 			);
-		const how = { option, source: "person" };
+		const how = { option, source: "person", ...(answers && { answers }) };
 		this.#answered(request, message ? { ...how, message } : how);
 		if (this.#takesNoAnswer !== undefined) {
 			const after = this.#takesNoAnswer;

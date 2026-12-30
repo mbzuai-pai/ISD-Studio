@@ -11,7 +11,11 @@ import type {
 	UserInputDetail,
 	WorkspaceDetail,
 } from "@/agent-bridge/types";
-import { inOneParagraph } from "@/design-system/components";
+import {
+	hiddenIn,
+	inOneParagraph,
+	mayHideAPart,
+} from "@/design-system/components";
 import type { FollowedRequest, FollowedTurn, Item, ItemOf } from "./follow";
 import { linesOf, textOf } from "./plain";
 
@@ -73,6 +77,10 @@ export type About =
 			asks: readonly string[];
 			/** One of the answers should be known to nobody else. */
 			secret?: boolean;
+			/** The IDs of what is asked, where words answer it and its turn goes on: of each question the same ones, for the agent reads them. */
+			takes?: readonly string[];
+			/** It is one question, and one of its choices answers it whole: the question as it is asked without them. */
+			choice?: { question: string; of: readonly Choice[] };
 	  }
 	/** Studio's own question, before one of its tools changes something of the person's. */
 	| {
@@ -235,6 +243,7 @@ export function aboutOf(
 			return {
 				kind: "question",
 				asks: questions.map(questionOf),
+				...takenAs(questions),
 				secret:
 					questions.some(
 						(one) => (one as { isSecret?: unknown } | null)?.isSecret === true,
@@ -270,6 +279,50 @@ function saysAll(title: string, one: unknown) {
 			does === name.replace(/^./, (first) => first.toUpperCase()))
 	);
 }
+/** What can be chosen, by its name, and what the agent says of it. */
+export type Choice = { label: string; says?: string };
+/** How the questions are answered. A secret has no place in the message box, and one without an ID of its own nowhere to go to. */
+function takenAs(questions: readonly unknown[]) {
+	const takes = questions.flatMap((one) => {
+		const { id, isSecret } = { ...(one as Record<string, unknown> | null) };
+		return typeof id === "string" && id !== "" && isSecret !== true ? [id] : [];
+	});
+	if (takes.length === 0 || new Set(takes).size !== questions.length) return;
+	return {
+		takes,
+		choice: questions.length === 1 ? choiceOf(questions[0]) : undefined,
+	};
+}
+/**
+ * The choices, where a press on one can answer: the question takes one of them, each has a name of its own, and nothing in any of them
+ * has to be shown with a sign. Else they stand as they came, and the answer is written.
+ */
+function choiceOf(one: unknown) {
+	const { question, options, multiSelect } = {
+		...(one as Record<string, unknown> | null),
+	};
+	if (typeof question !== "string" || !question.trim()) return;
+	if (multiSelect === true || !Array.isArray(options)) return;
+	const of = options.map((one): Choice | undefined => {
+		const { label, description, ...rest } = {
+			...(one as Record<string, unknown> | null),
+		};
+		return typeof label === "string" &&
+			label.trim() !== "" &&
+			(description == null || typeof description === "string") &&
+			Object.keys(rest).length === 0
+			? { label, says: description || undefined }
+			: undefined;
+	});
+	const texts = of.flatMap((one) => [one?.label ?? "", one?.says ?? ""]);
+	return of.length > 0 &&
+		of.every((one) => one !== undefined) &&
+		new Set(of.map(({ label }) => label)).size === of.length &&
+		!texts.some((text) => hiddenIn(text, true) > 0 || mayHideAPart(text))
+		? { question, of }
+		: undefined;
+}
+
 /** A question with its choices, a line for each. One that reads otherwise stands as it came: nothing that is asked is left out. */
 function questionOf(one: unknown): string {
 	const { question, header, options, multiSelect } = {
@@ -289,11 +342,13 @@ function questionOf(one: unknown): string {
 	].join("\n");
 }
 const choice = (one: unknown) => {
-	const { label, description } = {
+	const { label, description, ...more } = {
 		...(one as { label?: unknown; description?: unknown } | null),
 	};
 	const words = [label, description].filter(Boolean).map(textOf);
-	return `• ${inOneParagraph(words.length > 0 ? words.join(": ") : textOf(one))}`;
+	if (words.length === 0) return `• ${inOneParagraph(textOf(one))}`;
+	const rest = Object.keys(more).length > 0 ? ` (${linesOf(more)})` : "";
+	return `• ${inOneParagraph(words.join(": ") + rest)}`;
 };
 /** What can be chosen in a field of a form, in the words that it has for each. */
 function choicesOf(field: unknown): string | undefined {

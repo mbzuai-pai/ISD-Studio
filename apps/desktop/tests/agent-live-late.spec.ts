@@ -123,7 +123,7 @@ test.describe("an answer that the runtime does not take, where that is told late
 		page,
 	}) => {
 		await open(page);
-		await say(page, "Ask which colour");
+		await say(page, "Whisper which colour");
 		await expect(card(page)).toContainText("Which colour?");
 		await page.waitForTimeout(1100);
 		const heard = await hears(page);
@@ -133,7 +133,7 @@ test.describe("an answer that the runtime does not take, where that is told late
 		const line = "Not sent: your answer did not end the turn";
 		await expect(composer(page)).toContainText(line);
 		expect((await heard()).filter((words) => words === line)).toHaveLength(1);
-		expect(await got(page)).toEqual(["Ask which colour"]);
+		expect(await got(page)).toEqual(["Whisper which colour"]);
 	});
 });
 
@@ -141,7 +141,7 @@ test("a message whose answer did end the turn says so, once that is known", asyn
 	page,
 }) => {
 	await open(page);
-	await say(page, "Ask which colour");
+	await say(page, "Whisper which colour");
 	await expect(card(page)).toContainText("Which colour?");
 	await page.waitForTimeout(1100);
 	await does(page, (service) => {
@@ -173,28 +173,26 @@ test("a message whose answer did end the turn says so, once that is known", asyn
 test("nor is a message the answer where the person has ended the turn without one meanwhile", async ({
 	page,
 }) => {
-	for (const ends of ["Stop the turn", "Stop"]) {
-		await open(page);
-		await say(page, "Ask which colour");
-		await expect(card(page)).toContainText("Which colour?");
-		await page.waitForTimeout(1100);
-		await does(page, (service) => {
-			for (let i = 0; i < 3; i++) service.breaks("replyToRequest");
-		});
-		await say(page, "Blue");
-		await expect(composer(page)).toContainText(
-			"Not sent: Studio does not know whether your answer ended the turn",
-			{ timeout: 6000 },
-		);
-		await panel(page).getByRole("button", { name: ends, exact: true }).click();
-		const first = turns(page).first();
-		await expect(first).toContainText("Stopped by you");
-		await say(page, "Fold it");
-		await expect(turns(page)).toHaveCount(2);
-		await page.waitForTimeout(200);
-		await expect(first, ends).toContainText("Stopped by you");
-		await expect(first, ends).not.toContainText("You answered");
-	}
+	await open(page);
+	await say(page, "Whisper which colour");
+	await expect(card(page)).toContainText("Which colour?");
+	await page.waitForTimeout(1100);
+	await does(page, (service) => {
+		for (let i = 0; i < 3; i++) service.breaks("replyToRequest");
+	});
+	await say(page, "Blue");
+	await expect(composer(page)).toContainText(
+		"Not sent: Studio does not know whether your answer ended the turn",
+		{ timeout: 6000 },
+	);
+	await panel(page).getByRole("button", { name: "Stop", exact: true }).click();
+	const first = turns(page).first();
+	await expect(first).toContainText("Stopped by you");
+	await say(page, "Fold it");
+	await expect(turns(page)).toHaveCount(2);
+	await page.waitForTimeout(200);
+	await expect(first).toContainText("Stopped by you");
+	await expect(first).not.toContainText("You answered");
 });
 
 test.describe("an answer that fails", () => {

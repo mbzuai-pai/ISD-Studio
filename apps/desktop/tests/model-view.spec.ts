@@ -1,5 +1,5 @@
 // The 3D model of a record beside its drawing, by hand on the development page (docs/design/workspace-interaction.md, section 13).
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	firstTurn,
 	fitted,
@@ -70,6 +70,23 @@ const picture = (page: Page) =>
 		});
 const differs = (a: readonly number[], b: readonly number[]) =>
 	a.reduce((sum, one, i) => sum + Math.abs(one - b[i]), 0) / a.length;
+/** Where it stands once it has come to rest: the names are laid out again a moment after the selection has changed. */
+async function atRest(it: Locator) {
+	let last: Awaited<ReturnType<Locator["boundingBox"]>> = null;
+	await expect
+		.poll(
+			async () => {
+				const now = await it.boundingBox();
+				const rests = now !== null && now.x === last?.x && now.y === last.y;
+				last = now;
+				return rests;
+			},
+			{ intervals: [150] },
+		)
+		.toBe(true);
+	if (!last) throw new Error("it is not to be seen");
+	return last as { x: number; y: number };
+}
 /** Once it stands still. */
 async function still(page: Page) {
 	let last = await picture(page);
@@ -3050,8 +3067,7 @@ test("a double click is one step, however long the system lets its two clicks be
 	await page.keyboard.press(`${MOD}+z`);
 	await expect(selection(page)).toContainText("Stem 2");
 	// A name that was pressed at the same place before has nothing to do with it.
-	const name = await label(page, "Chain P").boundingBox();
-	if (!name) throw new Error("it has its name");
+	const name = await atRest(label(page, "Chain P"));
 	const there = { x: name.x + 4, y: name.y + 6 };
 	await page.mouse.click(there.x, there.y);
 	await expect(selection(page)).toHaveText("Chain P");

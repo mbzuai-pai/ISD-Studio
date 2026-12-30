@@ -84,6 +84,8 @@ export type Part =
 			became: "allowed" | "unknown" | "denied" | "cancelled" | "revoked";
 			/** It went on without the answer: its own row is what the summary counts. */
 			ranAnyway?: boolean;
+			/** What they answered to a question in their own words, where that is more than a name. */
+			answer?: string;
 			why?: string;
 			/** The words in which the agent was given it, in the person's name. */
 			whyAs?: string;
@@ -241,7 +243,13 @@ export interface AgentSession {
 	answering?: ReadonlySet<string>;
 	/** Those whose answers did not arrive, or may not have, by ID, and what is known of it. They can be answered again. */
 	notArrived?: Readonly<Record<string, string>>;
-	answer: (request: Request, what: RequestAnswer, why?: string) => void;
+	/** `answer`: the name of what they chose, or their own words, where the request is a question that takes them. */
+	answer: (
+		request: Request,
+		what: RequestAnswer,
+		why?: string,
+		answer?: string,
+	) => void;
 	/** The reason that is being written for this request. */
 	writeReason: (request: Request, why: string) => void;
 	/** Where such a reason goes if the turn cannot take it: to the message field, or else to the record of the request. */
@@ -280,6 +288,8 @@ export interface AgentSession {
 	/** Why Send does nothing now. */
 	unavailable?: string;
 	send: () => void;
+	/** What stands there has words in it that were the answer to another question than the one that is shown. */
+	strays?: boolean;
 	/** How many messages went out that a turn answers at once. */
 	sent: number;
 	/** The turns go to their end. */

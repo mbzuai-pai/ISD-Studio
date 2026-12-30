@@ -74,6 +74,9 @@ type Sending = {
 	sendKey?: SendKey;
 };
 
+/** Of an empty message box. Whoever looks sees that it is empty: it is only heard. */
+export const WRITE_FIRST = "Write a message first";
+
 /** Send as the button and as the key: where nothing can be sent, both say why, beside the field. */
 function useSending({ onSend, unavailable, sendKey = "Enter" }: Sending) {
 	const [told, setTold] = useState<string | null>(null);
@@ -483,6 +486,8 @@ export type ComposerProps = Sending & {
 	/** The message's field. */
 	children: ReactNode;
 	attach: MenuEntry[];
+	/** Nothing goes along with what is written now: "+" keeps its place, and leads nowhere. */
+	attachOff?: boolean;
 	preset: ComposerPreset;
 	/** The model, and the runtime's label, which stands at the head of the model's menu. */
 	model: { label: string; runtime: string; entries: MenuEntry[] };
@@ -508,6 +513,7 @@ export function Composer({
 	lines,
 	children,
 	attach,
+	attachOff = false,
 	preset,
 	model,
 	onStop,
@@ -531,6 +537,14 @@ export function Composer({
 	const oneRow = useLow(card, low);
 	/** The menu of "+" has what the row has no place for. */
 	const holdsAll = oneRow || alone;
+	const hasPlus = !over && (holdsAll || attach.length > 0);
+	/** It keeps its place, and leads nowhere. */
+	const plusOff = attachOff && !holdsAll;
+	/** The menu of "+" while it stands open, and what it held as it opened: that stays under the pointer when the card changes its form. */
+	const [menuOfPlus, setMenuOfPlus] = useState<"all" | "attach">();
+	// It has gone with its button. With the button there again it would open by itself, over what the person is at by then.
+	if (menuOfPlus && !hasPlus) setMenuOfPlus(undefined);
+	const plusHolds = menuOfPlus ?? (holdsAll ? "all" : "attach");
 	const [permissionsOpen, setPermissionsOpen] = useState(false);
 	/** The list opens when the menu that leads to it has gone, and has the focus that the menu would give its button. */
 	const goingOn = useRef(false);
@@ -566,7 +580,7 @@ export function Composer({
 		...model.entries,
 	];
 	const all: MenuEntry[] = [
-		...(attach.length > 0
+		...(attach.length > 0 && !attachOff
 			? ([
 					{ type: "heading", id: "h-attach", label: "Attach" },
 					...attach,
@@ -636,7 +650,7 @@ export function Composer({
 				className={cn(
 					// Empty it is still there for assistive technology, which has to know it before it says something.
 					"px-4 text-sm text-quiet empty:sr-only low:order-last low:basis-full",
-					told && "pb-1",
+					told && (told === WRITE_FIRST ? "sr-only" : "pb-1"),
 				)}
 			>
 				{told}
@@ -664,10 +678,15 @@ export function Composer({
 						className="hidden h-1 basis-full low:@max-[560px]/composer:block"
 					/>
 				)}
-				{!over && (holdsAll || attach.length > 0) && (
+				{hasPlus && (
 					<DropdownMenu
-						entries={holdsAll ? all : attach}
-						label={holdsAll ? ALL : "Attach"}
+						entries={plusHolds === "all" ? all : attach}
+						open={menuOfPlus !== undefined}
+						// One that stands open already goes on: closed under the pointer, the press on it would be one on what lies below.
+						onOpenChange={(to) =>
+							setMenuOfPlus(to && !plusOff ? plusHolds : undefined)
+						}
+						label={plusHolds === "all" ? ALL : "Attach"}
 						side="top"
 						onCloseAutoFocus={onCloseAutoFocus}
 						goesOnTo={field}
@@ -677,10 +696,15 @@ export function Composer({
 								ref={plus}
 								type="button"
 								data-slot="attach"
+								// It keeps the focus that it has.
+								aria-disabled={plusOff || undefined}
 								aria-label={holdsAll ? ALL : "Attach"}
 								className={cn(
 									round,
-									"text-quiet hover:bg-fill hover:text-chalk aria-expanded:bg-fill",
+									"text-quiet aria-expanded:bg-fill",
+									plusOff
+										? "cursor-default opacity-40"
+										: "hover:bg-fill hover:text-chalk",
 								)}
 							>
 								<Plus aria-hidden className="size-4" />

@@ -223,7 +223,9 @@
 		::after {
 			animation-duration: 0.01ms !important;
 			animation-iteration-count: 1 !important;
-			transition-duration: 0.01ms !important;
+			/* None at all. Every element is told to change "all" with a transition unless it says otherwise, so with the shortest one each
+			   would still have its old size when a script changes a form and measures it in the same frame. */
+			transition-duration: 0s !important;
 			scroll-behavior: auto !important;
 		}
 	}

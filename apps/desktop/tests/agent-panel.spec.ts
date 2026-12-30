@@ -140,9 +140,14 @@ test.describe("the composer", () => {
 		await expect(send).toHaveAccessibleDescription("Write a message first");
 		const said = slot(page, "composer").getByRole("status");
 		await expect(said).toBeEmpty();
+		const height = async () =>
+			(await slot(page, "composer").boundingBox())?.height;
+		const was = await height();
 		await messageField(page).focus();
 		await page.keyboard.press("Enter");
 		await expect(said).toHaveText("Write a message first");
+		// It is heard, and nothing moves for it: that the box is empty one sees.
+		expect(await height()).toBe(was);
 		await page.keyboard.type("x");
 		await expect(said).toBeEmpty();
 		await expect(send).not.toHaveAttribute("aria-disabled");

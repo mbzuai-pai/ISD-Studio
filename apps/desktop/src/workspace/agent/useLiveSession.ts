@@ -20,9 +20,11 @@ import {
 	approvalsEnded,
 	type ComposerLine,
 	type RequestAnswer,
+	WRITE_FIRST,
 } from "@/design-system/components";
 import {
 	asSame,
+	type Draft,
 	draftOf,
 	edited,
 	gone,
@@ -234,6 +236,16 @@ export type LiveSessionProps = {
 	/** Tells assistive technology. */
 	say: (words: string) => void;
 };
+
+/** Of an answer in words that came back, while another request is the one that is shown: a question or not. */
+const ANSWERED_BEFORE = "This was your answer to another request";
+/** The draft without what is said of an answer to this question: its card says that. */
+const withoutSaid = (draft: Draft, question?: Request): Draft => ({
+	...draft,
+	parts: draft.parts.filter(
+		({ said: { answers } }) => !question || answers !== question.id,
+	),
+});
 
 export function useLiveSession({
 	live,
@@ -1274,6 +1286,9 @@ export function useLiveSession({
 		requests[at]?.about?.kind === "question" && !stopping
 			? requests[at]
 			: undefined;
+	/** It takes what is written as its answer, and its turn goes on. Any other question is answered by a message, after its turn. */
+	const takesWords =
+		question?.about?.kind === "question" && question.about.takes !== undefined;
 	/** A message joins the turn that runs. */
 	const goesInto = steers && !question && tooLateFor !== lastTurn?.id;
 	/** What the person sees that the message is worked on with. */
@@ -1284,6 +1299,14 @@ export function useLiveSession({
 	const send = () => {
 		const words: Words = { ...taken(writing), chips: [] };
 		if (!words.text || out.current || !isKnown) return;
+		// One answer is on its way: what is written now stays.
+		if (question && answering.current.has(question.id)) return;
+		if (question && takesWords) {
+			setWriting(gone);
+			if (same) gaveBack.current.delete(same.id);
+			setSent((n) => n + 1);
+			return void answer(question, "once", undefined, words.text, true);
+		}
 		setWriting(gone);
 		// From here on it is on its way again.
 		if (same) gaveBack.current.delete(same.id);
@@ -1479,10 +1502,40 @@ export function useLiveSession({
 			return void reasons.current.delete(request);
 		keep(request, reasonComesBack);
 	};
+	/** Answers in words that came back into the message box, until it is known what became of their questions. */
+	const wroteBack = useRef(
+		new Map<string, { text: string; said: SaidOfWords }>(),
+	);
+	/**
+	 * One that had arrived after all is no draft any more, and what was written after it stays. Of any other nothing is said there
+	 * while the card says it; with the card gone, the box does.
+	 */
+	const settleWritten = (now: Followed) => {
+		for (const [request, had] of wroteBack.current) {
+			const { answered, over } = requestIn(now, request) ?? {};
+			if (!over) continue;
+			wroteBack.current.delete(request);
+			const isIt =
+				over.source !== "void" &&
+				Object.values(answered?.answers ?? {}).includes(had.text);
+			const line = "Not sent: the question was over already";
+			setWriting((before) =>
+				isIt
+					? withoutWords(before, had)
+					: learned(before, had.said, { line, answers: request }),
+			);
+		}
+	};
+	// biome-ignore lint/correctness/useExhaustiveDependencies: what the session tells is what this waits for
+	useEffect(() => settleWritten(session), [session]);
 	const answer = async (
 		request: Request,
 		what: RequestAnswer,
 		why?: string,
+		/** What they chose, or wrote. */
+		said?: string,
+		/** It stood in the message box, and nowhere else: where it was not the answer, it is there again. */
+		written = false,
 	) => {
 		isOnItsWay(request.id, true);
 		const it = {};
@@ -1500,11 +1553,19 @@ export function useLiveSession({
 		if (what === "stop" && lastTurn)
 			setStopAt({ turn: lastTurn.id, at: Date.now(), by: request.id });
 		const option = OPTIONS[what];
+		const { about } = request;
+		const answers =
+			said !== undefined &&
+			about?.kind === "question" &&
+			about.takes !== undefined
+				? Object.fromEntries(about.takes.map((id) => [id, said]))
+				: undefined;
+		const wrote = written ? said : undefined;
 		const isWaiting = (now: Followed) =>
 			waitingOf(now, place).some(({ id }) => id === request.id);
 		try {
 			await surely(() =>
-				routes.replyToRequest(id, request.id, { option, message }),
+				routes.replyToRequest(id, request.id, { option, message, answers }),
 			);
 			if (what === "deny") reasons.current.delete(request.id);
 			else keep(request.id, what === "stop" && reasonComesBack);
@@ -1520,11 +1581,17 @@ export function useLiveSession({
 				(now) => (failure.unsure ? !isWaiting(now) : !isSending(now)),
 				TOLD_WITHIN,
 			);
+			const { session: now } = live.get();
+			const isOver = !isWaiting(now) && (failure.unsure || !isSending(now));
+			if (wrote) {
+				const said = { line: ANSWERED_BEFORE, answers: request.id };
+				back({ text: wrote, chips: [] }, said);
+				wroteBack.current.set(request.id, { text: wrote, said });
+				settleWritten(now);
+			}
 			// The person has answered it again since: what became of this one is no news.
 			if (!isLast()) return;
 			isOnItsWay(request.id, false);
-			const { session: now } = live.get();
-			const isOver = !isWaiting(now) && (failure.unsure || !isSending(now));
 			const counted = isOver && answeredIn(now, request.id)?.option === option;
 			if (what === "stop" && !counted)
 				endsNothing(request.id, failure.unsure && !isOver);
@@ -1977,7 +2044,8 @@ export function useLiveSession({
 				]
 			: []),
 		...linesFor({
-			writing: isOnce ? asSame(writing, same) : writing,
+			// The card says it of the question that it shows.
+			writing: withoutSaid(isOnce ? asSame(writing, same) : writing, question),
 			chosen: named(chosen),
 			joins:
 				chosen.limits && goesInto && !stopping
@@ -2050,29 +2118,41 @@ export function useLiveSession({
 					? goesInto
 						? ANSWER_ABOVE
 						: ANSWER_FIRST
-					: goesWhere,
+					: goesInto
+						? "Write to the agent…"
+						: "Write the next message…",
 		meaning: question
-			? "Send your answer. It ends this turn."
+			? takesWords
+				? "Send your answer"
+				: "Send your answer. It ends this turn."
 			: busy
 				? goesWhere
 				: undefined,
 		unavailable:
 			draft.trim() === ""
-				? "Write a message first"
+				? WRITE_FIRST
 				: only
 					? `Nobody takes it here any more. “${GO_ON}” takes your words along.`
 					: !isKnown
 						? unread
 							? "Nothing can be sent before this session has been read."
 							: "Studio is reading this session. You can send this in a moment."
-						: stopping
-							? "The agent is stopping. You can send this in a moment."
-							: starting
-								? `${runtime.name} is starting. You can send this in a moment.`
-								: going
-									? "Your last message is on its way. You can send this in a moment."
-									: undefined,
+						: question && onTheirWay.has(question.id)
+							? "Your answer is on its way to the agent."
+							: stopping
+								? "The agent is stopping. You can send this in a moment."
+								: starting
+									? `${runtime.name} is starting. You can send this in a moment.`
+									: going
+										? "Your last message is on its way. You can send this in a moment."
+										: undefined,
 		send,
+		strays:
+			question &&
+			writing.parts.some(
+				({ said: { answers } }) =>
+					answers !== undefined && answers !== question.id,
+			),
 		sent,
 		toTheEnd: () => setSent((n) => n + 1),
 		say,

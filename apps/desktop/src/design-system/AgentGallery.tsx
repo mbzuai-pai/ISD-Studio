@@ -214,7 +214,7 @@ function Composers() {
 				<AtPanelWidth>
 					<Message
 						name="Session 3"
-						placeholder="Sent when the agent is done"
+						placeholder="Write the next message…"
 						running
 						preset={{
 							label: "No limits",
@@ -385,7 +385,7 @@ function Strips() {
 							value={second}
 							onChange={setSecond}
 							label="Message to Session 6"
-							placeholder="Sent when the agent is done"
+							placeholder="Write the next message…"
 						/>
 					</ComposerStrip>
 				</div>
@@ -848,19 +848,21 @@ function Requests() {
 				</AtPanelWidth>
 				<AtPanelWidth>
 					<RequestCard
-						id="question"
+						id="choice"
 						title="Codex asks a question"
 						subject="Two records have the same name and different sequences. Which one should I keep?"
 						subjectName="Question"
 						prose
 						facts={[]}
-						without={{ once: null, session: null, deny: null }}
-						labels={{ stop: "Stop the turn" }}
-						scope={[
-							"What the agent did so far stays, also when your answer ends the turn.",
+						choices={[
+							{ label: "RNA-118", says: "The longer one" },
+							{ label: "RNA-240", says: "The one in Rfam" },
 						]}
-						onWrite={() => setSaid("the way to the message box")}
-						onAnswer={(answer) => setSaid(answer)}
+						question
+						without={{ once: null, session: null, stop: null }}
+						labels={{ deny: "Go on without an answer" }}
+						does={{ deny: "" }}
+						onAnswer={(answer, _, choice) => setSaid(choice ?? answer)}
 					/>
 				</AtPanelWidth>
 			</Row>
@@ -911,7 +913,7 @@ function Conversations() {
 						composer={
 							<Message
 								name="Session 8"
-								placeholder="Sent when the agent is done"
+								placeholder="Write the next message…"
 								running
 							/>
 						}

@@ -1,7 +1,7 @@
 // The agent panel as a service feeds it (`src/workspace/agent/useLiveSession.ts`): a person writes, answers and stops, and what
 // they see is what the service told. The service is pretended (`src/workspace/dev/serviceStandIn.ts`); all that is drawn, and all
 // that follows it, is what the window has.
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { DEV } from "./components-page";
 import {
 	answer,
@@ -18,6 +18,7 @@ import {
 	say,
 	turns,
 } from "./live-panel";
+import { openShell } from "./shell-page";
 
 test.use({ baseURL: DEV });
 
@@ -388,7 +389,7 @@ test.describe("a request", () => {
 		page,
 	}) => {
 		await open(page);
-		await say(page, "Ask which colour");
+		await say(page, "Whisper which colour");
 		await expect(card(page)).toContainText("Which colour?");
 		await page.waitForTimeout(1100);
 		const heard = await hears(page);
@@ -408,14 +409,493 @@ test.describe("a request", () => {
 	});
 });
 
+test.describe("a question with choices", () => {
+	test("is answered by a press on one, and its turn goes on", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Choose which colour");
+		await expect(card(page)).toContainText("Which colour?");
+		// What can be chosen is said once.
+		await expect(card(page).getByText("As in the last figure")).toHaveCount(1);
+		await expect(field(page)).toHaveAttribute(
+			"placeholder",
+			"Or write another answer…",
+		);
+		const blue = card(page).getByRole("button", { name: /^Blue/ });
+		// Whoever types on as it comes presses nothing.
+		const at = await blue.boundingBox();
+		if (!at) throw new Error("it is not drawn");
+		await page.mouse.click(at.x + 20, at.y + 10);
+		await expect(card(page)).toContainText("Too early");
+		await page.waitForTimeout(1100);
+		await page.mouse.dblclick(at.x + 20, at.y + 10);
+		await expect(card(page)).toHaveCount(0);
+		await expect(turns(page)).toHaveCount(1);
+		await expect(turns(page)).toContainText("You answered “Blue”");
+		await expect(turns(page)).toContainText("Done.");
+		expect((await asked(page)).slice(1)).toEqual([
+			{
+				route: "replyToRequest",
+				rest: ["approval-1", { option: "allow-once", answers: { it: "Blue" } }],
+			},
+		]);
+	});
+
+	for (const [height, seen] of [
+		[560, [/^Blue/, /^Grey/]],
+		// So low that the card scrolls: what is asked leaves room for the first of them.
+		[380, [/^Blue/]],
+	] as const)
+		test(`is cut before its choices are, where it is long, in a window ${height} px high`, async ({
+			page,
+		}) => {
+			await open(page);
+			await page.setViewportSize({ width: 1280, height });
+			await say(page, `Choose ${"one of many long words ".repeat(90)}`);
+			await expect(card(page)).toContainText("one of many");
+			await page.waitForTimeout(300);
+			for (const name of seen)
+				await expect(card(page).getByRole("button", { name })).toBeInViewport({
+					ratio: 1,
+				});
+			await expect(card(page)).toContainText(/\d+ more lines/);
+		});
+
+	test("takes another answer in the message box, and its turn goes on", async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, "Choose which colour");
+		await expect(card(page)).toContainText("Which colour?");
+		await page.waitForTimeout(1100);
+		await say(page, "Green");
+		await expect(turns(page)).toContainText("You answered “Green”");
+		await expect(card(page)).toHaveCount(0);
+		await expect(turns(page)).toHaveCount(1);
+		await expect(turns(page)).not.toContainText("Ended with your answer");
+		expect(
+			(await asked(page))
+				.filter(({ route }) => route === "replyToRequest")
+				.map(({ rest }) => rest.at(-1)),
+		).toEqual([{ option: "allow-once", answers: { it: "Green" } }]);
+	});
+
+	test("keeps the choice where the answer did not arrive", async ({ page }) => {
+		await open(page);
+		await say(page, "Choose which colour");
+		await does(page, (service) =>
+			service.breaks("replyToRequest", {
+				status: 422,
+				code: "refused",
+				detail: "Not now.",
+				record: null,
+			}),
+		);
+		await page.waitForTimeout(1100);
+		await card(page).getByRole("button", { name: /^Grey/ }).click();
+		await expect(card(page)).toContainText("did not reach the agent");
+		await card(page).getByRole("button", { name: /^Grey/ }).click();
+		await expect(turns(page)).toContainText("You answered “Grey”");
+	});
+});
+
+for (const [asks, name] of [
+	["Choose which colour", /^Grey/],
+	["Ask which colour", undefined],
+] as const)
+	test(`while an answer is on its way another one waits in the message box: ${asks}`, async ({
+		page,
+	}) => {
+		await open(page);
+		await say(page, asks);
+		await expect(card(page)).toContainText("Which colour?");
+		await page.waitForTimeout(1100);
+		await does(page, (service) => service.waits(true));
+		if (name) await card(page).getByRole("button", { name }).click();
+		else await say(page, "Grey");
+		await field(page).fill("Green");
+		const send = panel(page).getByRole("button", { name: "Send" });
+		await expect(send).toHaveAccessibleDescription(
+			"Your answer is on its way to the agent.",
+		);
+		await field(page).press("Enter");
+		await page.waitForTimeout(200);
+		await expect(field(page)).toHaveValue("Green");
+		await does(page, (service) => service.waits(false));
+		await expect(turns(page)).toContainText("You answered “Grey”");
+		await expect(field(page)).toHaveValue("Green");
+		const replies = (await asked(page)).filter(
+			({ route }) => route === "replyToRequest",
+		);
+		expect(replies).toHaveLength(1);
+	});
+
+test("the menu of + that went with its button does not open by itself as the next request comes", async ({
+	page,
+}) => {
+	// So high that the box is one row while a request waits, and has all its rows without one.
+	await openShell(page, { width: 1280, height: 500, service: "steer" });
+	await expect(field(page)).toBeVisible();
+	const plus = composer(page).locator("[data-slot=attach]");
+	const menu = page.getByRole("menu");
+	await elsewhere(page, "Both touch one.txt and touch two.txt");
+	await expect(card(page)).toBeVisible();
+	await plus.click();
+	await expect(menu).toHaveCount(1);
+	// Another window answers.
+	await does(page, (service) => {
+		for (const id of ["approval-1", "approval-2"])
+			void service.routes.replyToRequest(service.id, id, { option: "deny" });
+	});
+	await expect(card(page)).toHaveCount(0);
+	await expect(plus).toHaveCount(0);
+	await expect(menu).toHaveCount(0);
+	await field(page).click();
+	await page.keyboard.type("Then ");
+	await elsewhere(page, "Run touch three.txt", "again");
+	await expect(card(page)).toBeVisible();
+	await expect(plus).toBeVisible();
+	await page.waitForTimeout(300);
+	await expect(menu).toHaveCount(0);
+	await expect(field(page)).toBeFocused();
+});
+
+/** Somebody else's message: nothing is written in the box of this window for it. */
+const elsewhere = (page: Page, text: string, id = "elsewhere") =>
+	page.evaluate(
+		([text, message_id]) =>
+			void window.shellDev?.service?.routes.sendMessage("session-1", {
+				message_id,
+				text,
+			}),
+		[text, id],
+	);
+const replies = async (page: Page) =>
+	(await asked(page))
+		.filter(({ route }) => route === "replyToRequest")
+		.map(({ rest }) => (rest.at(-1) as { answers?: { it?: string } }).answers);
+
+test("an answer that had arrived after all goes from the box also where more was written after it", async ({
+	page,
+}) => {
+	await open(page);
+	await elsewhere(page, "Ask which colour");
+	await expect(card(page)).toBeVisible();
+	await page.waitForTimeout(1200);
+	await does(page, (service) =>
+		service.breaks("replyToRequest", undefined, true),
+	);
+	await say(page, "Blue");
+	await field(page).pressSequentially("And larger letters");
+	await expect(turns(page)).toContainText("You answered “Blue”");
+	await page.waitForTimeout(2500);
+	await expect(field(page)).toHaveValue("And larger letters");
+	await expect(composer(page)).not.toContainText("Not sent");
+});
+
+test("an answer that comes back while another question is shown is not given to that one unasked", async ({
+	page,
+}) => {
+	await open(page);
+	await elsewhere(page, "Ask which colour");
+	await expect(card(page)).toBeVisible();
+	await page.waitForTimeout(1200);
+	await does(page, (service) => service.takesNoAnswer(1500));
+	await say(page, "Blue");
+	await page.waitForTimeout(100);
+	await does(page, (service) => service.asks("which shape"));
+	await expect(card(page)).toContainText("Which shape?");
+	await expect(field(page)).toHaveValue("Blue");
+	await expect(composer(page)).toContainText(
+		"This was your answer to another request",
+	);
+	await page.waitForTimeout(1200);
+	await field(page).press("Enter");
+	await expect(composer(page)).toContainText(
+		"Not sent: the agent asks a question.",
+	);
+	expect(await replies(page)).toEqual([{ it: "Blue" }]);
+	await expect(field(page)).toHaveValue("Blue");
+});
+
+test("two answers that both came back are given to neither question unasked", async ({
+	page,
+}) => {
+	await open(page);
+	await elsewhere(page, "Ask which colour");
+	await expect(card(page)).toBeVisible();
+	await page.waitForTimeout(1200);
+	await does(page, (service) => service.takesNoAnswer(3500));
+	await say(page, "Blue");
+	await page.waitForTimeout(100);
+	await does(page, (service) => service.asks("which shape"));
+	await expect(card(page)).toContainText("Which shape?");
+	await page.waitForTimeout(1200);
+	await does(page, (service) => service.takesNoAnswer(300));
+	await say(page, "A stem");
+	await expect(field(page)).toHaveValue("A stem");
+	await expect(field(page)).toHaveValue("Blue\nA stem");
+	await expect(card(page)).toContainText("Which shape?");
+	await field(page).press("Enter");
+	await expect(composer(page)).toContainText(
+		"Not sent: the agent asks a question.",
+	);
+	expect(await replies(page)).toEqual([{ it: "Blue" }, { it: "A stem" }]);
+	await expect(field(page)).toHaveValue("Blue\nA stem");
+});
+
+test("of an answer that is back at its own question only the card speaks", async ({
+	page,
+}) => {
+	await open(page);
+	await elsewhere(page, "Ask which colour");
+	await expect(card(page)).toBeVisible();
+	await page.waitForTimeout(1200);
+	await does(page, (service) => service.takesNoAnswer(300));
+	await say(page, "Blue");
+	await expect(field(page)).toHaveValue("Blue");
+	await expect(card(page)).toContainText("did not reach the agent");
+	await expect(composer(page)).not.toContainText("another request");
+});
+
+for (const [draft, keys, left] of [
+	// Without a space between its words.
+	["把图放大一点", ["End", "ArrowLeft", "ArrowLeft", "很"], "把图放大很一点"],
+	// Nothing at its two ends is as it was, and it is the same message all the same.
+	["enlarge", ["Home", "Delete", "E", "End", "!"], "Enlarge!"],
+] as const)
+	test(`a draft is the one that was begun before the question also where it was changed: ${draft}`, async ({
+		page,
+	}) => {
+		await open(page);
+		await field(page).fill(draft);
+		await elsewhere(page, "Ask which colour");
+		await expect(card(page)).toBeVisible();
+		await page.waitForTimeout(1200);
+		for (const key of keys)
+			if (key === "很") await field(page).pressSequentially(key);
+			else await field(page).press(key);
+		await expect(field(page)).toHaveValue(left);
+		await field(page).press("Enter");
+		await expect(composer(page)).toContainText("Not sent:");
+		expect(await replies(page)).toEqual([]);
+	});
+
+const strip = (page: Page) => page.locator("[data-slot=composer-one-row]");
+for (const [text, line] of [
+	// What its card says of a secret has no room there.
+	["Whisper your password", "Codex asks a question"],
+	[
+		"Ask which of the 104\u202fnt ones” Studio needs",
+		"Codex asks: “Which of the 104 nt ones' Studio needs?”",
+	],
+] as const)
+	test(`while the canvas is shown the line over the message box says whose words they are: ${line}`, async ({
+		page,
+	}) => {
+		await openShell(page, { width: 640, height: 512, service: "steer" });
+		await expect(strip(page)).toBeVisible();
+		await elsewhere(page, text);
+		await expect(strip(page)).toContainText(line);
+		await expect(strip(page)).not.toContainText("password");
+		if (text.startsWith("Whisper")) return;
+		// The card would say what became of an answer, and is out of sight.
+		await does(page, (service) =>
+			service.breaks("replyToRequest", {
+				status: 422,
+				code: "refused",
+				detail: "Not now.",
+				record: null,
+			}),
+		);
+		await page.waitForTimeout(1200);
+		const box = strip(page).getByRole("textbox");
+		await box.fill("Blue");
+		await box.press("Enter");
+		await expect(box).toHaveValue("Blue");
+		await expect(strip(page)).toContainText(
+			"Your answer did not reach the agent: Not now.",
+		);
+	});
+
+test("while the canvas is shown the line over the message box says first that another request waits", async ({
+	page,
+}) => {
+	await openShell(page, { width: 640, height: 512, service: "steer" });
+	await expect(strip(page)).toBeVisible();
+	await elsewhere(page, "Ask which colour");
+	await expect(strip(page)).toContainText("Codex asks: “Which colour?”");
+	await expect(strip(page)).not.toContainText("1 of");
+	await does(page, (service) => service.asks("which shape"));
+	await expect(strip(page)).toContainText(
+		"1 of 2 · Codex asks: “Which colour?”",
+	);
+});
+
+test("several questions at once are answered by the same words, each of them", async ({
+	page,
+}) => {
+	await open(page);
+	await say(page, "Quiz which colour");
+	await expect(card(page)).toContainText("Codex asks 2 questions");
+	await page.waitForTimeout(1100);
+	await say(page, "Blue, for it is calm");
+	await expect(turns(page)).toContainText(
+		"You answered “Blue, for it is calm”",
+	);
+	await expect(turns(page)).toHaveCount(1);
+	const said = "Blue, for it is calm";
+	expect(
+		(await asked(page))
+			.filter(({ route }) => route === "replyToRequest")
+			.map(({ rest }) => rest.at(-1)),
+	).toEqual([{ option: "allow-once", answers: { it: said, why: said } }]);
+});
+
+test.describe("an answer in words", () => {
+	const asks = async (page: Page) => {
+		await open(page);
+		await say(page, "Ask which colour");
+		await expect(card(page)).toContainText("Which colour?");
+		await page.waitForTimeout(1100);
+	};
+	test("is in the message box again where the agent did not take it, and goes as one from there", async ({
+		page,
+	}) => {
+		await asks(page);
+		await does(page, (service) =>
+			service.breaks("replyToRequest", {
+				status: 422,
+				code: "refused",
+				detail: "Not now.",
+				record: null,
+			}),
+		);
+		await say(page, "Blue, as before");
+		await expect(card(page)).toContainText("did not reach the agent");
+		await expect(field(page)).toHaveValue("Blue, as before");
+		// Said once, on the card.
+		await expect(composer(page)).not.toContainText("Not sent");
+		await field(page).press("Enter");
+		await expect(turns(page)).toContainText("You answered “Blue, as before”");
+		await expect(field(page)).toHaveValue("");
+		await expect(turns(page)).toHaveCount(1);
+	});
+
+	test("that arrived after all is no draft any more, and one that was changed is", async ({
+		page,
+	}) => {
+		for (const [more, left] of [
+			["", ""],
+			[" or grey", "Blue or grey"],
+		]) {
+			await asks(page);
+			// The agent has it, and nobody hears of that.
+			await does(page, (service) => {
+				service.tells(false);
+				for (let i = 0; i < 3; i++)
+					service.breaks("replyToRequest", undefined, true);
+			});
+			await say(page, "Blue");
+			await expect(field(page)).toHaveValue("Blue", { timeout: 15_000 });
+			await field(page).press("End");
+			await field(page).pressSequentially(more);
+			await does(page, (service) => service.tells(true));
+			await expect(turns(page)).toContainText("You answered “Blue”");
+			await expect(card(page)).toHaveCount(0);
+			await expect(field(page)).toHaveValue(left);
+			await expect(composer(page)).not.toContainText("Not sent");
+		}
+	});
+
+	test("that Studio lost on its way is back, though it was told as given", async ({
+		page,
+	}) => {
+		await asks(page);
+		await does(page, (service) => service.takesNoAnswer(1500));
+		await say(page, "Blue");
+		await expect(field(page)).toHaveValue("");
+		// The service stops with the answer in its hands. What waited is over, and nobody has the answer.
+		await does(page, (service) => service.restart());
+		await expect(field(page)).toHaveValue("Blue", { timeout: 15_000 });
+		await expect(composer(page)).toContainText(
+			"Not sent: the question was over already",
+		);
+	});
+
+	test("goes out once, however fast Enter is pressed again", async ({
+		page,
+	}) => {
+		await asks(page);
+		await field(page).fill("Grey");
+		await field(page).evaluate((el) => {
+			const enter = { key: "Enter", bubbles: true, cancelable: true };
+			for (let n = 0; n < 2; n++)
+				el.dispatchEvent(new KeyboardEvent("keydown", enter));
+		});
+		await expect(turns(page)).toContainText("You answered “Grey”");
+		await expect(field(page)).toHaveValue("");
+		await expect(composer(page)).not.toContainText("Not sent");
+		expect(
+			(await asked(page)).filter(({ route }) => route === "replyToRequest"),
+		).toHaveLength(1);
+	});
+
+	test("says on Send what it does to the turn, and in the record all that was written", async ({
+		page,
+	}) => {
+		const send = panel(page).getByRole("button", { name: "Send" });
+		await asks(page);
+		const words =
+			"Blue, as in the last figure, and grey for all that has no family.";
+		await field(page).fill(words);
+		await expect(send).toHaveAccessibleDescription("Send your answer");
+		await field(page).press("Enter");
+		const record = turns(page).first();
+		await expect(record).toContainText("You answered this");
+		await expect(record).toContainText(`“${words}”`);
+		// A secret has no place in what is written down of an answer.
+		await open(page);
+		await say(page, "Whisper which colour");
+		await expect(card(page)).toContainText("Which colour?");
+		await field(page).fill("Blue");
+		await expect(send).toHaveAccessibleDescription(
+			"Send your answer. It ends this turn.",
+		);
+	});
+
+	test("comes back with a word on it where the question was over already", async ({
+		page,
+	}) => {
+		await asks(page);
+		// Another window has answered, and this one has not heard of it yet.
+		await does(page, (service) => {
+			service.tells(false);
+			void service.routes.replyToRequest(service.id, "approval-1", {
+				option: "allow-once",
+				answers: { it: "Grey" },
+			});
+		});
+		await say(page, "Blue");
+		await expect(field(page)).toHaveValue("Blue");
+		await does(page, (service) => service.tells(true));
+		await expect(turns(page)).toContainText("You answered “Grey”");
+		await expect(field(page)).toHaveValue("Blue");
+		await expect(composer(page)).toContainText(
+			"Not sent: the question was over already",
+		);
+	});
+});
+
 test("an answer that could not be sent is told as one only once it is, and a turn that was stopped never", async ({
 	page,
 }) => {
 	const first = turns(page).first();
-	const STOPPED = "You ended the turn at this question";
+	const STOPPED = "Not answered in this turn";
 	const ANSWERED = "You answered with your next message";
 	await open(page);
-	await say(page, "Ask which colour");
+	await say(page, "Whisper which colour");
 	await expect(card(page)).toContainText("Which colour?");
 	await page.waitForTimeout(1100);
 	await does(page, (service) =>
@@ -438,10 +918,10 @@ test("an answer that could not be sent is told as one only once it is, and a tur
 	// Its record has the question, and nothing more.
 	await first.getByRole("button", { name: /Which colour/ }).click();
 	// What is said after that answers nothing.
-	await say(page, "Ask which shape");
+	await say(page, "Whisper which shape");
 	const third = turns(page).nth(2);
 	await expect(card(page)).toContainText("Which shape?");
-	await answer(page, "Stop the turn");
+	await panel(page).getByRole("button", { name: "Stop", exact: true }).click();
 	await expect(third).toContainText("Stopped by you");
 	await say(page, "Fold it");
 	await expect(turns(page)).toHaveCount(4);
@@ -473,7 +953,7 @@ test("of two requests it is the question on the screen that a message answers", 
 	// Studio's own question outlives the turn.
 	await panel(page).getByRole("button", { name: "Stop", exact: true }).click();
 	await expect(turns(page)).toContainText("Stopped by you");
-	await say(page, "Ask which colour");
+	await say(page, "Whisper which colour");
 	await expect(turns(page)).toHaveCount(2);
 	await panel(page).getByRole("button", { name: "Next request" }).click();
 	await expect(card(page)).toContainText("Which colour?");
@@ -490,7 +970,7 @@ test("while the answer is on its way the turn that asked is not told as stopped"
 	page,
 }) => {
 	await open(page);
-	await say(page, "Ask which colour");
+	await say(page, "Whisper which colour");
 	await expect(card(page)).toContainText("Which colour?");
 	await page.waitForTimeout(1100);
 	// Everything that is told of the first turn from here on.
@@ -521,7 +1001,7 @@ test("a message that answers a question is back where the answer did not arrive"
 	page,
 }) => {
 	await open(page);
-	await say(page, "Ask which colour");
+	await say(page, "Whisper which colour");
 	await expect(card(page)).toContainText("Which colour?");
 	await page.waitForTimeout(1100);
 	await does(page, (service) =>

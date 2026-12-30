@@ -182,7 +182,7 @@ test.describe("sent again unchanged, it counts once", () => {
 		await does(page, (service) => {
 			void service.routes.sendMessage("session-1", {
 				message_id: "elsewhere",
-				text: "Ask which colour",
+				text: "Whisper which colour",
 			});
 		});
 		await expect(card(page)).toContainText("Which colour?");
@@ -209,7 +209,7 @@ test.describe("sent again unchanged, it counts once", () => {
 		await field(page).press("Enter");
 		await expect(turns(page).last()).toContainText("You wrote: Blue");
 		await expect(field(page)).toHaveText("");
-		expect(await got(page)).toEqual(["Ask which colour", "Blue"]);
+		expect(await got(page)).toEqual(["Whisper which colour", "Blue"]);
 		expect((await ids(page)).filter((id) => id !== "elsewhere")).toHaveLength(
 			1,
 		);
@@ -224,7 +224,7 @@ test("the reason why it did not go is over once the answer turns out to have end
 	await does(page, (service) => {
 		void service.routes.sendMessage("session-1", {
 			message_id: "elsewhere",
-			text: "Ask which colour",
+			text: "Whisper which colour",
 		});
 	});
 	await expect(card(page)).toContainText("Which colour?");
@@ -247,7 +247,7 @@ test("the reason why it did not go is over once the answer turns out to have end
 	expect((await heard()).filter((line) => line === ONCE)).toHaveLength(1);
 	await field(page).press("Enter");
 	await expect(turns(page).last()).toContainText("You wrote: Blue");
-	expect(await got(page)).toEqual(["Ask which colour", "Blue"]);
+	expect(await got(page)).toEqual(["Whisper which colour", "Blue"]);
 });
 
 test.describe("that it counts once is not said", () => {
@@ -605,7 +605,7 @@ test.describe("that it counts once is not said", () => {
 			service.stopsFor = 1500;
 			void service.routes.sendMessage("session-1", {
 				message_id: "elsewhere",
-				text: "Ask which colour",
+				text: "Whisper which colour",
 			});
 		});
 		await expect(card(page)).toContainText("Which colour?");
@@ -620,7 +620,7 @@ test.describe("that it counts once is not said", () => {
 		await isTwice(page);
 		await expect(field(page)).toHaveText("Blue");
 		await page.waitForTimeout(1500);
-		expect(await got(page)).toEqual(["Ask which colour"]);
+		expect(await got(page)).toEqual(["Whisper which colour"]);
 		expect((await asked(page)).map(({ route }) => route)).not.toContain(
 			"resumeSession",
 		);
@@ -976,7 +976,7 @@ test("a message that waits for the turn to end is not sent once more where the t
 	await does(page, (service) => {
 		void service.routes.sendMessage("session-1", {
 			message_id: "another",
-			text: "Ask which colour",
+			text: "Whisper which colour",
 		});
 	});
 	await expect(card(page)).toBeVisible();

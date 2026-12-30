@@ -34,15 +34,18 @@ import {
 	ALSO_REVOKED,
 	ANSWERED,
 	ANSWERED_IN_WORDS,
+	ANSWERED_THIS,
 	ASKED_AT_ONCE,
 	answeredAs,
 	BLOCKED,
 	BREAKS_OFF,
 	BY_APPROVAL,
 	CUT_OFF,
+	chosenAs,
 	DENIED_AND_STOPPED,
 	ENDED,
 	ENDED_BY_ANSWER,
+	isName,
 	LIMITS,
 	LIMITS_UNKNOWN,
 	leftOut,
@@ -167,9 +170,10 @@ export function waitingOf(session: Followed, place: Place): Waiting[] {
 			.filter((other) => other.over && wholeOf(other, session) === what)
 			.at(-1);
 		const last = before.at(-1);
+		const record = recordOf(one, session, place);
 		return [
 			{
-				...recordOf(one, session, place),
+				...record,
 				id: one.asked.approval_id,
 				reason: reasonOf(one.asked) ?? "",
 				answers: one.asked.options.flatMap(({ id }) => ANSWERS[id] ?? []),
@@ -184,7 +188,10 @@ export function waitingOf(session: Followed, place: Place): Waiting[] {
 					? one.notGiven === "person"
 						? NOT_ARRIVED
 						: NOT_GIVEN
-					: denied && denialOf(denied),
+					: // Nobody denies a question: one that was skipped, or answered in words, was not refused.
+						record.about?.kind === "question"
+						? undefined
+						: denied && denialOf(denied),
 			},
 		];
 	});
@@ -528,7 +535,7 @@ function answerOf(one: FollowedRequest, item: Item, whole: Whole): Part[] {
 			{
 				id,
 				kind: "record",
-				said: `${closedAs(one)} · ${clock(over?.at ?? item.at)}`,
+				said: `${closedAs(one, of.about)} · ${clock(over?.at ?? item.at)}`,
 				of,
 				became: "cancelled",
 				note: revoked ? ONLY_REVOKED : undefined,
@@ -550,7 +557,14 @@ function answerOf(one: FollowedRequest, item: Item, whole: Whole): Part[] {
 			},
 		];
 	const turn = session.turns.find(({ id }) => id === asked.turn_id);
-	const says = answer && answeredAs(answer, of.about);
+	const own = saidIn(one, of.about);
+	const says =
+		answer &&
+		(own === undefined
+			? answeredAs(answer, of.about)
+			: isName(own)
+				? chosenAs(own)
+				: ANSWERED_THIS);
 	const why = answered.message ?? undefined;
 	const reasonIs = reasonDoubt(notices);
 	return [
@@ -570,6 +584,7 @@ function answerOf(one: FollowedRequest, item: Item, whole: Whole): Part[] {
 			} · ${clock(answered.at)}`,
 			of,
 			became: denied ? "denied" : lost ? "unknown" : "allowed",
+			answer: own !== undefined && !isName(own) ? own : undefined,
 			// A turn that it stops cannot take the reason along.
 			...(answer === "stop"
 				? { whyNotSent: why }
@@ -599,6 +614,16 @@ function answerOf(one: FollowedRequest, item: Item, whole: Whole): Part[] {
 		},
 	];
 }
+/** What the person chose or wrote: it says more than that there was an answer. */
+function saidIn({ answered }: FollowedRequest, about?: About) {
+	const takes = about?.kind === "question" ? about.takes : undefined;
+	const all = (takes ?? []).flatMap((id) => {
+		const one = answered?.answers?.[id];
+		return typeof one === "string" && one.trim() ? [one.trim()] : [];
+	});
+	// The same words answer all that was asked at once.
+	return [...new Set(all)].join("\n") || undefined;
+}
 /** What it asked about has a row that says what came of it. */
 const letRun = (one: FollowedRequest, { turns, requests }: Followed) => {
 	const turn = turns.find(({ id }) => id === one.asked.turn_id);
@@ -613,10 +638,13 @@ const optionOf = ({ asked, answered }: FollowedRequest) =>
 	asked.options.find(({ id }) => id === answered?.option)?.label ??
 	answered?.option;
 
-function closedAs({ over }: FollowedRequest) {
+function closedAs({ over }: FollowedRequest, about?: About) {
 	switch (over?.reason) {
 		case "stopped":
-			return ENDED.stopped.request;
+			// The turn waited for nothing else: whoever stopped it did so at the question.
+			return about?.kind === "question"
+				? answeredAs("stop", about)
+				: ENDED.stopped.request;
 		case "turn-ended":
 			return ENDED.failed.request;
 		case "service-restarted":
