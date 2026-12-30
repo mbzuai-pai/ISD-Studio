@@ -14,6 +14,7 @@ import {
 import {
 	type ChangeEvent,
 	createContext,
+	Fragment,
 	type KeyboardEvent,
 	type MouseEvent,
 	type ReactNode,
@@ -22,6 +23,7 @@ import {
 	useContext,
 	useEffect,
 	useId,
+	useImperativeHandle,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -35,8 +37,10 @@ import { CopyButton } from "./CopyButton";
 import type { BeyondLimits } from "./limitsInForce";
 import { PageLink } from "./Markdown";
 import { DropdownMenu, type MenuEntry, platformKeys } from "./Menu";
+import { type Mention, mentionsIn } from "./mentions";
 import { kindOfEdit, type MessageEdit } from "./messageEdit";
 import { type PermissionListProps, PermissionPopover } from "./Permissions";
+import { REFER, type Refers, useReferring } from "./useReferring";
 
 /** A press on Send or Stop leaves the caret in the field: the person goes on writing. */
 const keepCaret = (event: MouseEvent) => event.preventDefault();
@@ -219,6 +223,8 @@ export type MessageFieldProps = {
 	label: string;
 	/** What the field says while it is empty: "Ask about your data… (@ to refer)", "Sent when the agent is done". */
 	placeholder: string;
+	/** What "@" finds, and what was picked with it. Left out, "@" is a letter like any other. */
+	refers?: Refers;
 	ref?: Ref<HTMLTextAreaElement>;
 };
 
@@ -234,9 +240,14 @@ export function MessageField({
 	onChange,
 	label,
 	placeholder,
+	refers,
 	ref,
 }: MessageFieldProps) {
 	const frame = useRef<HTMLDivElement>(null);
+	const field = useRef<HTMLTextAreaElement>(null);
+	const copy = useRef<HTMLDivElement>(null);
+	const referring = useReferring(refers, field, value);
+	useImperativeHandle(ref, () => field.current as HTMLTextAreaElement, []);
 	const start = useRef<number | null>(null);
 	useEffect(() => {
 		// React's own event of this name does not come for what is deleted.
@@ -267,28 +278,53 @@ export function MessageField({
 			ref={frame}
 			className={cn("grid min-h-[58px] overflow-hidden low:min-h-8", lines)}
 		>
-			<div aria-hidden className={cn(text, lines, "invisible overflow-hidden")}>
+			<div
+				ref={copy}
+				aria-hidden
+				// Its own bar takes the room that the field's does, so that both break their lines at the same words.
+				className={cn(text, lines, "invisible overflow-y-auto")}
+			>
+				<Marked text={value} picked={refers?.picked} />
 				{/* The last line has its height before anything is written on it. */}
-				{`${value}​`}
+				{"\u200b"}
 			</div>
 			<textarea
-				ref={ref}
+				ref={field}
 				data-initial-focus
 				data-slot="message-field"
 				rows={1}
 				value={value}
-				onChange={(event) => onChange(event.target.value, editOf(event))}
+				{...referring.field}
+				onChange={(event) => {
+					const edit = editOf(event);
+					onChange(event.target.value, edit);
+					// What is pasted or taken back was not typed to look for something.
+					if (edit?.by !== "typing") referring.moved();
+					else
+						referring.moved(
+							event.target.value.length < value.length ? "deleting" : "writing",
+						);
+				}}
+				onScroll={({ currentTarget }) => {
+					if (copy.current) copy.current.scrollTop = currentTarget.scrollTop;
+				}}
 				aria-label={label}
 				aria-describedby={useContext(SaidOfIt)}
 				placeholder={placeholder}
 				className={cn(
 					text,
 					lines,
+					// Its letters have no ground of their own there: that would lie over the marks.
+					refers && [
+						"forced-colors:text-[CanvasText] forced-colors:placeholder:text-[GrayText] forced-colors:forced-color-adjust-none",
+						"forced-colors:selection:bg-[Highlight] forced-colors:selection:text-[HighlightText]",
+					],
 					// The card shows that the person is in it.
 					"h-full w-full resize-none overflow-y-auto bg-transparent text-chalk outline-none placeholder:text-quiet",
 					"low:placeholder:text-transparent low:placeholder-shown:overflow-hidden",
 				)}
 			/>
+			{referring.list}
 			{!value && placeholder && (
 				// In one row what an empty field says is one line that ends in an ellipsis. Browsers cut a text area's own hint through
 				// a letter, or through the middle of its second line.
@@ -301,6 +337,39 @@ export function MessageField({
 				</span>
 			)}
 		</div>
+	);
+}
+
+/** The text with what it refers to on a ground of its own. It lies under the field, whose letters stand over it. */
+function Marked({
+	text,
+	picked,
+}: {
+	text: string;
+	picked?: readonly Mention[];
+}) {
+	let done = 0;
+	const parts = mentionsIn(text, picked).map(({ from, to }) => {
+		const before = text.slice(done, from);
+		done = to;
+		return (
+			<Fragment key={from}>
+				{before}
+				{/* No `mark`: with forced colours a browser gives that a ground of its own, on which the letters cannot be read. */}
+				<span
+					data-slot="mention"
+					className="visible rounded-[5px] box-decoration-clone bg-line-2 text-transparent shadow-[0_0_0_2px_var(--line-2)] forced-colors:outline"
+				>
+					{text.slice(from, to)}
+				</span>
+			</Fragment>
+		);
+	});
+	return (
+		<>
+			{parts}
+			{text.slice(done)}
+		</>
 	);
 }
 
@@ -485,7 +554,8 @@ export type ComposerProps = Sending & {
 	lines?: readonly ComposerLine[];
 	/** The message's field. */
 	children: ReactNode;
-	attach: MenuEntry[];
+	/** One that `refers` opens the list of what there is to refer to, in the message's field. */
+	attach: (MenuEntry & { refers?: true })[];
 	/** Nothing goes along with what is written now: "+" keeps its place, and leads nowhere. */
 	attachOff?: boolean;
 	preset: ComposerPreset;
@@ -549,7 +619,25 @@ export function Composer({
 	const [permissionsOpen, setPermissionsOpen] = useState(false);
 	/** The list opens when the menu that leads to it has gone, and has the focus that the menu would give its button. */
 	const goingOn = useRef(false);
+	const field = () =>
+		card.current?.querySelector<HTMLElement>("[data-initial-focus]");
+	/** The entry was chosen that refers: the field takes over as soon as the menu has gone. */
+	const toRefer = useRef(false);
+	const attaches = attach.map((entry) => {
+		const { refers, ...plain } = entry;
+		if (!refers) return plain;
+		const onSelect = () => {
+			toRefer.current = true;
+		};
+		return { ...plain, onSelect };
+	}) as MenuEntry[];
 	const onCloseAutoFocus = (event: Event) => {
+		if (toRefer.current) {
+			toRefer.current = false;
+			event.preventDefault();
+			field()?.dispatchEvent(new CustomEvent(REFER));
+			return;
+		}
 		if (!goingOn.current) return;
 		goingOn.current = false;
 		event.preventDefault();
@@ -584,7 +672,7 @@ export function Composer({
 		...(attach.length > 0 && plusHolds === "all"
 			? ([
 					{ type: "heading", id: "h-attach", label: "Attach" },
-					...attach,
+					...attaches,
 					{ type: "separator", id: "s-model" },
 				] satisfies MenuEntry[])
 			: []),
@@ -594,8 +682,6 @@ export function Composer({
 		{ type: "heading", id: "h-limits", label: "Limits of this session" },
 		...limits,
 	];
-	const field = () =>
-		card.current?.querySelector<HTMLElement>("[data-initial-focus]");
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: a fieldset would head the group with a legend that nobody should see
 		<div
@@ -681,7 +767,7 @@ export function Composer({
 				)}
 				{hasPlus && (
 					<DropdownMenu
-						entries={plusHolds === "attach" ? attach : all}
+						entries={plusHolds === "attach" ? attaches : all}
 						open={menuOfPlus !== undefined}
 						// One that stands open already goes on: closed under the pointer, the press on it would be one on what lies below.
 						onOpenChange={(to) =>

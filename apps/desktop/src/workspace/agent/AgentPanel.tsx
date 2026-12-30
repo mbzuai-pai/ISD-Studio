@@ -1,6 +1,7 @@
 // The agent panel and the strip that stands for it at the canvas's foot. Both draw a session (`AgentSession`) and keep nothing of
 // it: what runs, asks and answers is behind that.
 import {
+	Fragment,
 	useCallback,
 	useEffect,
 	useEffectEvent,
@@ -26,12 +27,14 @@ import {
 	FirstMessageNotice,
 	inOneParagraph,
 	LiveLine,
+	labelOf,
 	lastWrong,
 	limitsInForce,
 	type MenuEntry,
 	MessageField,
 	MessageFromRecord,
 	MissingNotice,
+	mentionsIn,
 	PersonMessage,
 	Prose,
 	RefChip,
@@ -132,7 +135,7 @@ function Live({
 	);
 }
 
-/** Words as they were sent: the chips stand where the person put them, here in front. */
+/** A message as it was sent: what was attached stands over the words, for only what the person wrote is part of a sentence. */
 function Sent({
 	words,
 	peekOf,
@@ -142,12 +145,51 @@ function Sent({
 }) {
 	return (
 		<>
-			{words.chips.map((chip) => (
-				<span key={chip.id}>
-					<RefChip {...chip} inline peek={peekOf(chip)} />{" "}
-				</span>
-			))}
-			{words.text}
+			{words.chips.length > 0 && (
+				<div className="mt-0.5 mb-1 flex flex-wrap gap-1">
+					{words.chips.map((chip) => (
+						<RefChip key={chip.id} {...chip} inline peek={peekOf(chip)} />
+					))}
+				</div>
+			)}
+			<Referring {...words} peekOf={peekOf} />
+		</>
+	);
+}
+
+/** An answer is words alone. */
+const refersOf = (session: AgentSession) =>
+	takesWords(session) ? undefined : session.refers;
+
+/** The words of a message, with a chip for each thing that they refer to. */
+function Referring({
+	text,
+	mentions,
+	peekOf,
+}: Words & { peekOf: AgentSession["peekOf"] }) {
+	let done = 0;
+	const parts = mentionsIn(text, mentions).map(({ from, to, mention }) => {
+		const before = text.slice(done, from);
+		done = to;
+		const { id, kind, range } = mention;
+		const chip = { id, kind, range, label: labelOf(mention) };
+		return (
+			<Fragment key={from}>
+				{before}
+				<RefChip
+					{...chip}
+					inline
+					peek={peekOf(chip)}
+					// Two lines with one each do not touch.
+					className="my-0.5"
+				/>
+			</Fragment>
+		);
+	});
+	return (
+		<>
+			{parts}
+			{text.slice(done)}
 		</>
 	);
 }
@@ -886,11 +928,20 @@ export function AgentPanel({
 						attach={
 							attaches
 								? [
-										...leadsTo(
-											"project",
-											"From the project…",
-											opens.projectFiles,
-										),
+										...(session.refers
+											? [
+													{
+														id: "project",
+														label: "From the project…",
+														shortcut: "@",
+														refers: true as const,
+													},
+												]
+											: leadsTo(
+													"project",
+													"From the project…",
+													opens.projectFiles,
+												)),
 										...leadsTo(
 											"computer",
 											"From this computer…",
@@ -968,6 +1019,7 @@ export function AgentPanel({
 							onChange={session.setDraft}
 							label={`Message to ${session.name}`}
 							placeholder={placeholderOf(session)}
+							refers={refersOf(session)}
 						/>
 					</Composer>
 				}
@@ -1243,6 +1295,7 @@ export function AgentStrip({ session }: { session: AgentSession }) {
 					onChange={session.setDraft}
 					label={`Message to ${session.name}`}
 					placeholder={placeholderOf(session, true)}
+					refers={refersOf(session)}
 				/>
 			</ComposerStrip>
 		</div>

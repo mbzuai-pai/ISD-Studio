@@ -167,8 +167,12 @@ for (const theme of THEMES)
 			return (
 				[...document.querySelectorAll<HTMLElement>("[data-shell] *")]
 					.filter((el) => el.dataset.region !== undefined || scrolls(el))
-					// A field scrolls too, and is a control like any other.
-					.filter((el) => el.checkVisibility() && !el.matches("textarea"))
+					// A field scrolls too, and is a control like any other. What only takes room, the copy under it, has no focus.
+					.filter(
+						(el) =>
+							el.checkVisibility({ visibilityProperty: true }) &&
+							!el.matches("textarea"),
+					)
 					.map((el) => {
 						if (!el.hasAttribute("tabindex")) el.tabIndex = -1;
 						el.focus({ focusVisible: true } as FocusOptions);
