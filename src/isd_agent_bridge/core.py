@@ -120,6 +120,14 @@ Pin = Callable[[SessionInfo, UserTurn], Awaitable[UserTurn]]
 Render = Callable[[SessionInfo, UserTurn], Awaitable[PreparedTurn]]
 
 
+class Rendered(PreparedTurn):
+    """What ``render`` may give: a ``PreparedTurn``, which is as ADR 0002 has it, with
+    what the person is to be told of the message once the runtime has it."""
+
+    left_out: str | None = None
+    """The words of a ``references-left-out`` notice, for the session's record."""
+
+
 async def plain_turn(session: SessionInfo, turn: UserTurn) -> PreparedTurn:
     """The rendering of a message with nothing attached; the service gives its own."""
     if turn.attachments:
@@ -2319,7 +2327,7 @@ class Core:
                 unsure = _may_have_arrived(error)
                 s.back(turn, added, "send-failed", may_have_arrived=unsure)
                 return
-            await self._sent(s, turn, turn_id, set(), s.free_at, added)
+            await self._sent(s, turn, prepared, turn_id, set(), s.free_at, added)
 
     async def _give(
         self,
@@ -2354,7 +2362,7 @@ class Core:
             else:
                 s.never_arrived(turn)
             raise
-        await self._sent(s, turn, turn_id, running, before)
+        await self._sent(s, turn, prepared, turn_id, running, before)
         return turn_id
 
     async def _hand_over(self, s: _Session, prepared: PreparedTurn) -> str:
@@ -2370,6 +2378,7 @@ class Core:
         self,
         s: _Session,
         turn: UserTurn,
+        prepared: PreparedTurn,
         turn_id: str,
         running: set[str],
         before: set[object],
@@ -2386,6 +2395,9 @@ class Core:
             how = (await s.adapter.capabilities()).mid_turn_input
         data = {**s.message(turn, added), "how": how}
         s.tell("input.sent", data, turn_id=turn_id)
+        if isinstance(prepared, Rendered) and prepared.left_out:
+            notice = {"code": "references-left-out", "message": prepared.left_out}
+            s.publish("notice", notice, turn_id=turn_id)
         # not by a finished session: its runtime is gone, and the requests that it
         # would go through are the open session's
         if missed and not s.finished:
