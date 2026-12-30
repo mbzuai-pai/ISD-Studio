@@ -10,7 +10,8 @@ A revision lists a file by its path, pinned at the content it has now, ``sha256:
 ``absent`` for one that is gone. A file that is not read, such as one that is too large, has
 no pin. Past :data:`~isd_studio.workspace.store.REVISION_REF_CAP` files are counted and not
 read. A content that the log already has for a path, from an earlier look or from an artifact
-registered there, is not recorded again.
+registered there, is not recorded again. A look reads for :data:`READ_SECONDS`, so what changed
+together can be several revisions.
 
 Where the folder does not answer at all (:attr:`~isd_studio.workspace.reader.Reader.silent`),
 what changed is listed at once without a pin, and listed again with one, in a later revision,
@@ -35,6 +36,7 @@ from isd_studio.workspace.answering import Unanswered, folder_of
 from isd_studio.workspace.reader import NoAnswer, Reader, Stopped
 from isd_studio.workspace.scanning import (
     HOLD_SECONDS,
+    LONGEST_PAUSE_SECONDS,
     REST_SECONDS,
     Stamp,
     Tracker,
@@ -49,6 +51,10 @@ __all__ = ["Watcher"]
 
 log = logging.getLogger(__name__)
 
+READ_SECONDS: Final = 3.0
+"""A look reads files for this long, finishes the one that it is at, and reads the one that
+has waited longest if it had not come to it. The others are left for the next look, so that
+what has been read is soon in the log."""
 _OPERATION: Final = "files.changed"
 _GONE: Final = "absent"
 
@@ -119,10 +125,14 @@ class Watcher:
         being written is waited for :data:`~isd_studio.workspace.scanning.HOLD_SECONDS`,
         to which the time of the looks and of reading what is recorded is added: large
         files take seconds each. It is not for an event loop."""
-        until = self._clock() + HOLD_SECONDS
+
+        def waited() -> float:  # for what is being written: reading is not counted
+            return self._clock() - self._reader.spent
+
+        until = waited() + HOLD_SECONDS
         wanted = self._look_once()
         while wanted and not self._stopping.wait(REST_SECONDS):
-            late = self._clock() >= until
+            late = waited() >= until
             wanted &= self._look_once()
             if late:
                 break
@@ -133,11 +143,18 @@ class Watcher:
             pause = self._look_and_pace()
 
     def _look_and_pace(self) -> float:
-        """One look, and the pause to make after it. It goes by what the look took, less
-        what was spent waiting for answers that never came, which is no work to spread."""
-        began, lost = self._clock(), self._reader.lost
+        """One look, and the pause to make after it. It goes by what the look took without
+        the reading, which is no work of this process. And it is as long as the answered
+        reading, so that files which are written all the time do not keep a drive busy
+        for more than half of the time."""
+        began, spent, lost = self._clock(), self._reader.spent, self._reader.lost
         self._look_once()
-        return pause_after(self._clock() - began - (self._reader.lost - lost))
+        spent = self._reader.spent - spent
+        answered = spent - (self._reader.lost - lost)
+        return max(
+            pause_after(self._clock() - began - spent),
+            min(answered, LONGEST_PAUSE_SECONDS),
+        )
 
     def _look_once(self) -> AbstractSet[str]:
         """One look, and one revision for what is due. Returns the paths still held."""
@@ -159,7 +176,10 @@ class Watcher:
                     if not self._tracker.ignores(path)
                 }
                 again = dict(self._owed) if self._reader.ready else {}
-                if due or again:
+                # What the ignore file names cannot be told before it has been read:
+                # changes wait for that, until the folder counts as not answering.
+                told = self._tracker.knows_the_ignore_file or self._reader.silent
+                if told and (due or again):
                     self._record(due, again)
                     self._tracker.settle(due)
                 self._failing = False
@@ -179,8 +199,9 @@ class Watcher:
     def _record(self, due: dict[str, Stamp | None], again: dict[str, Stamp]) -> None:
         """Append one revision for the changes that are ``due``, and for those listed before
         without a pin (``again``) that can be pinned now. A file that went away since the
-        look, came back or got no answer is taken out of ``due``, for a later look; once
-        the folder does not answer at all, what changed is listed without a pin instead."""
+        look, came back, got no answer or was not reached in the time for reading is taken
+        out of ``due``, for a later look; once the folder does not answer at all, what
+        changed is listed without a pin instead."""
         owed = dict(self._owed)  # kept only once the revision is in
         changes = self._changes(due, again, owed)
         if changes:
@@ -199,11 +220,28 @@ class Watcher:
         with self._store.read() as db:
             recorded = self._recorded(db, batch)
         changes: list[tuple[str, str | None, str]] = []
+
+        def size(path: str) -> tuple[int, str]:
+            stamp = due[path]
+            return 0 if stamp is None else stamp.size, path
+
         # What has just changed, by name; then what is only to be pinned, the newest
-        # first, as the likeliest to be the person's and to be answered.
-        order = sorted(due) + sorted(
-            again.keys() - due.keys(), key=lambda one: -again[one].mtime_ns
+        # first, as the likeliest to be the person's and to be answered. Of those that
+        # the revision will name, the smallest is read first: a note does not wait
+        # behind large files.
+        named = sorted(due)
+        order = sorted(named[:REVISION_REF_CAP], key=size)
+        order += named[REVISION_REF_CAP:]
+        # Read even when the time for reading is up: or smaller files that keep changing
+        # could leave a larger one unread for ever.
+        longest = min(
+            named[:REVISION_REF_CAP],
+            key=lambda one: (self._tracker.since(one), size(one)),
+            default=None,
         )
+        order += sorted(again.keys() - due.keys(), key=lambda one: -again[one].mtime_ns)
+        spent = self._reader.spent
+        left = 0  # for a later look, since this one has read for long enough
         # And last what got no answer before, so that it holds up nothing else.
         for path in sorted(order, key=self._reader.unheard):
             stamp = batch[path]
@@ -211,11 +249,25 @@ class Watcher:
             listed = stamp is not None and owed.get(path) == stamp  # without a pin
             if stamp is None:
                 owed.pop(path, None)
-            # Only what the revision lists is read.
-            elif len(changes) < REVISION_REF_CAP:
+                # Nothing says that it was there, so nothing says that it is gone.
+                if not self._tracker.had(path) and path not in recorded:
+                    continue
+            # Only what the revision lists is read, or what a later one will.
+            elif len(changes) + left < REVISION_REF_CAP:
+                # Where nothing answers, all is listed at once, so no time is up.
+                if (
+                    self._reader.spent - spent >= READ_SECONDS
+                    and path != longest
+                    and not self._reader.silent
+                ):
+                    left += 1
+                    due.pop(path, None)
+                    continue
                 try:
                     version = self._reader.digest(path, stamp)
                     owed.pop(path, None)
+                except Stopped:
+                    break  # what has been read is still recorded
                 except NoAnswer:
                     if not self._reader.silent:
                         due.pop(path, None)
@@ -240,23 +292,27 @@ class Watcher:
         )
         for path in back:
             del due[path]
-        return [change for change in changes if change[0] not in back]
+        kept = [change for change in changes if change[0] not in back]
+        # Listed by name; past the cap stay those that were not read.
+        return sorted(kept[:REVISION_REF_CAP]) + kept[REVISION_REF_CAP:]
 
     def _append(self, changes: list[tuple[str, str | None, str]]) -> None:
         try:
             with self._store.transaction({"kind": "studio"}, _OPERATION) as tx:
                 # A command may have recorded some of it while the files were read.
-                pinned = [path for path, version, _ in changes if version is not None]
-                recorded = self._recorded(tx.db, pinned)
+                recorded = self._recorded(tx.db, [path for path, _, _ in changes])
                 new = [
-                    (path, uri)
+                    (path, version, uri)
                     for path, version, uri in changes
                     if version is None or recorded.get(path) != version
                 ]
                 if not new:
                     raise _NothingNew
-                for path, uri in new:
-                    tx.changed(uri, path, made=("content",))
+                for path, version, uri in new:
+                    # Without a pin nothing is said to be made: who made the content that
+                    # the log has stays. But a file that was gone is there again.
+                    made = version is not None or recorded.get(path) == _GONE
+                    tx.changed(uri, path, made=("content",) if made else ())
         except _NothingNew:
             pass
 
