@@ -1009,12 +1009,34 @@ def test_what_stopped_being_left_out_is_told_apart_from_what_was_there_at_first(
     folder.ignored = Ignored()
     folder.write("data/seen.csv", "data/unseen.csv", "env/lib.py")
     assert folder.look() == {}
-    taken = folder.tracker.taken_in
-    assert taken("env/lib.py") and taken("data/unseen.csv")
-    assert not taken("data/seen.csv") and not taken("a.txt")
+    had = folder.tracker.had
+    assert not had("env/lib.py")
+    # what the rules named was a file of the folder, seen or not
+    assert had("data/unseen.csv") and had("data/seen.csv") and had("a.txt")
     folder.write("env/lib.py", size=2)  # it is seen to change
     assert folder.look() == {"env/lib.py": True}
-    assert not taken("env/lib.py") and taken("data/unseen.csv")
+    assert had("env/lib.py")
+    folder.ignored = Ignored((), frozenset({"env"}))  # one again
+    del folder.files["env/lib.py"]
+    folder.look()
+    folder.ignored = Ignored()
+    folder.write("env/lib.py", size=2)
+    folder.look()
+    assert had("env/lib.py")  # it was listed in between
+    del folder.files["env/lib.py"]
+    folder.look()
+    assert folder.look() == {"env/lib.py": False}
+    assert not had("env/lib.py")
+
+
+def test_a_file_of_a_folder_that_could_not_be_listed_at_first_counts_as_had() -> None:
+    folder = Pretend()
+    folder.unreadable = {"locked"}
+    folder.look()
+    folder.unreadable = set()
+    folder.write("locked/a")
+    assert folder.look() == {}  # it was there all along
+    assert folder.tracker.had("locked/a")
 
 
 def test_a_file_saved_by_moving_the_old_one_aside_is_changed_and_not_removed() -> None:

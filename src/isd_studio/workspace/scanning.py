@@ -396,8 +396,7 @@ class Tracker:
         self._held: dict[str, tuple[Stamp | None, float]] = {}  # and since when
         self._settled: set[str] = set()  # what came out of the last look
         self._ignored = Ignored()
-        self._first: frozenset[str] = frozenset()  # what the baseline had
-        self._taken: set[str] = set()  # known only since they stopped being left out
+        self._had: set[str] = set()  # see had()
         self._unseen: frozenset[str] = frozenset()  # never listed yet
         self._mounts: frozenset[str] = frozenset()
         self._away: frozenset[str] = frozenset()  # disks that went away
@@ -412,11 +411,15 @@ class Tracker:
         """Whether the last look that counted leaves the file at ``path`` out."""
         return self._ignored.path(path)
 
-    def taken_in(self, path: str) -> bool:
-        """Whether the file at ``path`` is known only because it stopped being left out,
-        as when a folder is no longer an environment: nothing was recorded of it since,
-        and the first look did not see it."""
-        return path in self._taken
+    def had(self, path: str) -> bool:
+        """Whether the file at ``path`` counts as one that the folder had, so that its
+        removal is one. Not so where it is known only since a folder that it lies in
+        stopped being a left-out one, such as an environment, and was not listed since."""
+        return path in self._had
+
+    def since(self, path: str) -> float:
+        """When the held change of ``path`` was first seen, on the tracker's clock."""
+        return self._held[path][1]
 
     @property
     def knows_the_ignore_file(self) -> bool:
@@ -431,7 +434,7 @@ class Tracker:
             return {}
         if self._known is None:
             self._known = dict(listing.files)
-            self._first = frozenset(listing.files)
+            self._had = set(listing.files)
             self._ignored = listing.ignored
             self._unseen = listing.unreadable
             self._mounts = listing.mounts
@@ -481,14 +484,14 @@ class Tracker:
         for path, stamp in changes.items():
             if stamp is None:
                 self._known.pop(path, None)
-            elif path in self._unsure:
-                # It may be written again within the second that its time says: it is
-                # looked at once more, and read again when it rests.
-                self._known[path] = stamp._replace(mtime_ns=-1)
+                self._had.discard(path)
             else:
-                self._known[path] = stamp
+                self._had.add(path)
+                # Where it may be written again within the second that its time says, it
+                # is looked at once more, and read again when it rests.
+                unsure = path in self._unsure
+                self._known[path] = stamp._replace(mtime_ns=-1) if unsure else stamp
             self._held.pop(path, None)
-            self._taken.discard(path)
             self._settled.add(path)
 
     def _take_in(self, listing: Listing, known: dict[str, Stamp]) -> None:
@@ -500,14 +503,16 @@ class Tracker:
             for path, stamp in listing.files.items():
                 if path not in known and self._ignored.path(path):
                     known[path] = stamp
-                    if path not in self._first:  # else it is known to have been there
-                        self._taken.add(path)
+                    # What the ignore file named was a file of the folder all along.
+                    if not _within(path, self._ignored.folders):
+                        self._had.add(path)
         # Also where it says the same: it carries what it was taken from.
         self._ignored = listing.ignored
         if self._unseen:  # in a folder that could not be listed, all was there already
             for path, stamp in listing.files.items():
                 if path not in known and _within(path, self._unseen):
                     known[path] = stamp
+                    self._had.add(path)
             self._unseen &= listing.unreadable
         # A disk that was in the folder and is not: its files are not taken for deleted.
         self._away = (self._away | (self._mounts - listing.mounts)) - listing.mounts

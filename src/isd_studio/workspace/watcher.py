@@ -36,6 +36,7 @@ from isd_studio.workspace.answering import Unanswered, folder_of
 from isd_studio.workspace.reader import NoAnswer, Reader, Stopped
 from isd_studio.workspace.scanning import (
     HOLD_SECONDS,
+    LONGEST_PAUSE_SECONDS,
     REST_SECONDS,
     Stamp,
     Tracker,
@@ -50,9 +51,10 @@ __all__ = ["Watcher"]
 
 log = logging.getLogger(__name__)
 
-READ_SECONDS: Final = 5.0
-"""A look reads files for this long, and finishes the one that it is at. The others are left
-for the next look, so that what has been read is soon in the log."""
+READ_SECONDS: Final = 3.0
+"""A look reads files for this long, finishes the one that it is at, and reads the one that
+has waited longest if it had not come to it. The others are left for the next look, so that
+what has been read is soon in the log."""
 _OPERATION: Final = "files.changed"
 _GONE: Final = "absent"
 
@@ -141,12 +143,18 @@ class Watcher:
             pause = self._look_and_pace()
 
     def _look_and_pace(self) -> float:
-        """One look, and the pause to make after it. It goes by what the look took, less
-        the reading: that is the reading process's work, or a wait for a drive, and
-        :data:`READ_SECONDS` bounds it."""
-        began, spent = self._clock(), self._reader.spent
+        """One look, and the pause to make after it. It goes by what the look took without
+        the reading, which is no work of this process. And it is as long as the answered
+        reading, so that files which are written all the time do not keep a drive busy
+        for more than half of the time."""
+        began, spent, lost = self._clock(), self._reader.spent, self._reader.lost
         self._look_once()
-        return pause_after(self._clock() - began - (self._reader.spent - spent))
+        spent = self._reader.spent - spent
+        answered = spent - (self._reader.lost - lost)
+        return max(
+            pause_after(self._clock() - began - spent),
+            min(answered, LONGEST_PAUSE_SECONDS),
+        )
 
     def _look_once(self) -> AbstractSet[str]:
         """One look, and one revision for what is due. Returns the paths still held."""
@@ -224,6 +232,13 @@ class Watcher:
         named = sorted(due)
         order = sorted(named[:REVISION_REF_CAP], key=size)
         order += named[REVISION_REF_CAP:]
+        # Read even when the time for reading is up: or smaller files that keep changing
+        # could leave a larger one unread for ever.
+        longest = min(
+            named[:REVISION_REF_CAP],
+            key=lambda one: (self._tracker.since(one), size(one)),
+            default=None,
+        )
         order += sorted(again.keys() - due.keys(), key=lambda one: -again[one].mtime_ns)
         spent = self._reader.spent
         left = 0  # for a later look, since this one has read for long enough
@@ -235,13 +250,14 @@ class Watcher:
             if stamp is None:
                 owed.pop(path, None)
                 # Nothing says that it was there, so nothing says that it is gone.
-                if self._tracker.taken_in(path) and path not in recorded:
+                if not self._tracker.had(path) and path not in recorded:
                     continue
             # Only what the revision lists is read, or what a later one will.
             elif len(changes) + left < REVISION_REF_CAP:
                 # Where nothing answers, all is listed at once, so no time is up.
                 if (
                     self._reader.spent - spent >= READ_SECONDS
+                    and path != longest
                     and not self._reader.silent
                 ):
                     left += 1

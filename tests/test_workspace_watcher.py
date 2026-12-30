@@ -37,7 +37,11 @@ from isd_studio.workspace.reader import (
     NoAnswer,
     Reader,
 )
-from isd_studio.workspace.scanning import HOLD_SECONDS, PAUSE_SECONDS
+from isd_studio.workspace.scanning import (
+    HOLD_SECONDS,
+    LONGEST_PAUSE_SECONDS,
+    PAUSE_SECONDS,
+)
 from isd_studio.workspace.store import (
     REVISION_REF_CAP,
     ProjectStore,
@@ -1707,19 +1711,60 @@ def test_removing_a_file_that_was_there_at_the_open_is_recorded_after_all(
     assert latest(project) == {"analysis/fit.py": "absent"}
 
 
-def test_removing_a_file_that_the_log_has_is_recorded_after_it_was_left_out(
-    project: Project, folder: Path, watcher: Watcher
+def test_removing_a_file_that_the_log_has_is_recorded_though_an_environment_held_it(
+    project: Project, folder: Path, make: Make
 ) -> None:
-    pin = write(folder, "data/x.csv")
+    earlier = make()
+    earlier.look()
+    write(folder, "tool/x.csv")
+    earlier.look()
+    write(folder, "tool/bin/python")
+    write(folder, "tool/pyvenv.cfg")  # taken for an environment from now on
+    earlier.stop()
+    watcher = make()
+    watcher.look()  # which has never listed the file
+    (folder / "tool" / "pyvenv.cfg").unlink()
     watcher.look()
-    assert latest(project) == {"data/x.csv": pin}
+    (folder / "tool" / "x.csv").unlink()
+    watcher.look()
+    assert latest(project)["tool/x.csv"] == "absent"
+
+
+@pytest.mark.parametrize("there_at_the_open", [True, False])
+def test_removing_what_the_ignore_file_no_longer_names_is_recorded(
+    project: Project, folder: Path, make: Make, there_at_the_open: bool
+) -> None:
     write(folder, ".gitignore", "data/\n")
+    if there_at_the_open:
+        write(folder, "data/x.csv")
+    watcher = make()
     watcher.look()
-    (folder / ".gitignore").unlink()
+    write(folder, "data/x.csv")
+    write(folder, "data/y.csv")
+    write(folder, ".gitignore", "")
     watcher.look()
     (folder / "data" / "x.csv").unlink()
     watcher.look()
+    shutil.rmtree(folder / "data")
+    watcher.look()
     assert latest(project)["data/x.csv"] == "absent"
+    assert latest(project)["data/y.csv"] == "absent"
+
+
+def test_removing_a_large_file_is_recorded_after_its_folder_was_ignored_for_a_while(
+    project: Project, folder: Path, watcher: Watcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(reader_module, "HASH_LIMIT", 4)
+    write(folder, "data/n.bam", "too large to be read")
+    watcher.look()
+    assert latest(project) == {"data/n.bam": None}
+    write(folder, ".gitignore", "data/\n")
+    watcher.look()
+    write(folder, ".gitignore", "")
+    watcher.look()
+    (folder / "data" / "n.bam").unlink()
+    watcher.look()
+    assert latest(project)["data/n.bam"] == "absent"
 
 
 # What an unpinned listing says of who made what --------------------------------------
@@ -1780,7 +1825,8 @@ def test_a_look_reads_for_a_limited_time_and_the_next_goes_on(
     watcher.look()
     drive.takes = READ_SECONDS / 2
     pins = {f"big{n}": write(folder, f"big{n}", "x" * 100) for n in range(5)}
-    assert watcher._look_and_pace() == PAUSE_SECONDS  # reading is not rested from
+    pause = watcher._look_and_pace()
+    assert pause == pytest.approx(READ_SECONDS, abs=0.1)  # as long as it read
     assert latest(project) == {name: pins[name] for name in ("big0", "big1")}
     pins["note.md"] = write(folder, "note.md", "n")
     step(watcher)  # the smallest first
@@ -1812,6 +1858,39 @@ def test_reading_in_several_looks_reads_no_more_files_than_one_revision_lists(
         {"f0": pins["f0"]},
     ]
     assert drive.asked == ["f2", "f1", "f0"]  # which are read goes by the name
+
+
+def test_a_larger_file_is_read_though_smaller_ones_take_all_the_time_in_every_look(
+    project: Project, folder: Path, watcher: Watcher, clock: Clock, drive: Drive
+) -> None:
+    drive.takes = READ_SECONDS / 2  # two files fill the time of a look
+    pin = write(folder, "big", "x" * 100)
+    for number in range(4):
+        write(folder, f"a{number}")
+        write(folder, f"b{number}")
+        clock.now += watcher._look_and_pace()
+        if number == 0:
+            assert "big" not in latest(project)  # it waits for the smaller ones
+    assert latest(project)["big"] == pin
+    assert drive.asked.index("big") == 4  # at the next look, after that look's two
+    assert len(latest(project)) == 9
+
+
+@pytest.mark.parametrize(
+    "takes, pause",
+    [(1.0, PAUSE_SECONDS), (20.0, 20.0), (90.0, LONGEST_PAUSE_SECONDS)],
+)
+def test_the_pause_is_as_long_as_the_reading(
+    project: Project,
+    folder: Path,
+    watcher: Watcher,
+    drive: Drive,
+    takes: float,
+    pause: float,
+) -> None:
+    drive.takes = takes
+    write(folder, "a")
+    assert watcher._look_and_pace() == pytest.approx(pause, abs=0.1)
 
 
 def test_a_look_that_is_asked_for_waits_for_all_the_reading(
