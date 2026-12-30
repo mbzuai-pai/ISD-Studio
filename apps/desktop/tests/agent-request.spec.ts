@@ -417,6 +417,60 @@ test.describe("an answer counts from a second after the answers came into view, 
 			}
 		});
 
+	for (const [requests, width, height] of [
+		["address", 1360, 480],
+		["long", 1360, 440],
+		["long", 320, 256],
+		["tool", 320, 256],
+		["rerun", 640, 480],
+	] as const)
+		test(`${requests}: before anybody comes to an answer it is told what the one for the session covers, at ${width} × ${height}`, async ({
+			page,
+		}) => {
+			await openLow(page, { width, height, requests });
+			const show = page.getByRole("button", { name: "Show", exact: true });
+			if (await show.count()) await show.click();
+			await page.mouse.move(5, 5);
+			await drawn(page);
+			const holds = answer(page, "Allow for this session").locator(
+				"[data-slot=answer-holds]",
+			);
+			if (await holds.isVisible()) return;
+			await expect(under(page)).toHaveText(/“For this session”: \S+/, {
+				useInnerText: true,
+			});
+			await expect(under(page)).toHaveText(
+				requests === "address"
+					? /from any command/
+					: requests === "tool"
+						? /this tool/
+						: /without limits/,
+				{ useInnerText: true },
+			);
+		});
+
+	for (const [requests, says] of [
+		[
+			"long",
+			/^Runs this without limits: it can change any file and use the network\.$/,
+		],
+		["other", /^Allows it\. Studio cannot say what that does\.$/],
+	] as const)
+		test(`${requests}: where what matters most of it is out of sight, what allowing it does stands over the answers`, async ({
+			page,
+		}) => {
+			const show = await openLow(page, { width: 720, height: 450, requests });
+			await show.click();
+			await page.mouse.move(5, 5);
+			const body = card(page).locator("[data-lead]").first();
+			await expect(body).not.toBeInViewport();
+			await expect(under(page)).toHaveText(says, { useInnerText: true });
+			await expect(under(page)).toBeInViewport({ ratio: 1 });
+			// Once it has been scrolled to it is not said twice.
+			await body.evaluate((el) => el.scrollIntoView({ block: "center" }));
+			await expect(under(page)).not.toHaveText(says, { useInnerText: true });
+		});
+
 	test("the first request of a turn waits like every other", async ({
 		page,
 	}) => {
@@ -1765,6 +1819,7 @@ test.describe("what the card shows stands whole", () => {
 			{ path: "b.txt", difference: "+ <secret>" },
 		];
 		for (const more of [
+			{ facts: [{ lead: "all of /data/<secret>.", value: "" }] },
 			{ facts: [{ value: "/tmp/<secret>" }] },
 			{ facts: [{ value: "the project folder", full: "/tmp/<secret>" }] },
 			{ facts: [{ value: "/tmp/<secret>", full: "" }] },
@@ -1797,6 +1852,17 @@ test.describe("what the card shows stands whole", () => {
 		}
 		// It stands in quotes for whoever reads it, and not for the shell that is given the quoted text.
 		expect(signsSay(signs())).not.toMatch(/quotes/i);
+	});
+
+	test("a step that is done says how long it took, and else what became of it", () => {
+		const end = (state: "done" | "failed" | "running", time?: string) =>
+			renderToStaticMarkup(
+				createElement(ActivityRow, { text: "", state, time }),
+			).replace(/<svg.*?<\/svg>|<[^>]*>/g, "");
+		expect(end("done", "0.2 s")).toBe("0.2 s");
+		expect(end("done")).toBe("done");
+		expect(end("failed", "0.5 s")).toBe("failed · 0.5 s");
+		expect(end("running")).toBe("running");
 	});
 
 	test("the record and the row go by the text that they show, not by what the card said", () => {
@@ -1866,6 +1932,23 @@ test.describe("what the card shows stands whole", () => {
 		await expect(card(page)).not.toContainText("Only once");
 	});
 
+	test("a folder whose name has one is shown with it in its frame, and is not named over the answers", async ({
+		page,
+	}) => {
+		await openShell(page, { ...WIDE, requests: "hiding-folder" });
+		await expect(slot(page, "hidden-characters")).toContainText(
+			"Contains 1 hidden character, shown in a frame.",
+		);
+		const lead = card(page).locator("[data-lead]");
+		await expect(lead).toHaveText(/^all of \/data\/.*U\+202E.*erahs\./);
+		await live(page);
+		await page.getByRole("button", { name: /^Allow the whole/ }).hover();
+		await expect(under(page)).toHaveText(
+			"Until this session closes the agent can change and delete anything in that folder. There is no Revoke.",
+			{ useInnerText: true },
+		);
+	});
+
 	test("Studio says under a command how many of its characters are hidden, and of no other command anything", async ({
 		page,
 	}) => {
@@ -1919,9 +2002,6 @@ test.describe("under No limits no command asks, and Studio does before it replac
 			"a new version, v2, coloured by Stem 3. v1 is kept.",
 		);
 		await expect(answer(page, "Allow for this session")).toHaveCount(0);
-		await expect(card(page)).toContainText(
-			"Replacing a version can only be allowed once",
-		);
 		await expect(under(page)).toHaveText("", { useInnerText: true });
 		await live(page);
 		await answer(page, "Allow once").click();
@@ -2587,15 +2667,24 @@ test.describe("over the answers there is one place for words, always there", () 
 			await show(page, { ...options, requests: "long" });
 			await drawn(page);
 			// Nothing is said before anybody is at an answer, and it has its room all the same. Where the answers have no room to say
-			// what they hold, that is told here.
+			// what they hold, that is told here; and before it what the request needs, where that is below the fold.
 			await page.mouse.move(10, 10);
 			const hold = slot(page, "answer-holds").last();
 			const isTold = await hold.isVisible();
+			const isSeen = await card(page)
+				.locator("[data-lead]")
+				.first()
+				.evaluate((el) => {
+					const { left, bottom } = el.getBoundingClientRect();
+					return el.contains(document.elementFromPoint(left + 2, bottom - 3));
+				});
 			await expect(under(page)).toHaveText(
-				isTold ? "" : /^“For this session”/,
-				{
-					useInnerText: true,
-				},
+				!isSeen
+					? /^Runs this without limits[.:]/
+					: isTold
+						? ""
+						: /^“For this session”/,
+				{ useInnerText: true },
 			);
 			await fits(0);
 			for (const name of ANSWERS) {
@@ -2932,7 +3021,7 @@ test.describe("what is recorded is what was pressed", () => {
 			"Allow for this session",
 			/^You allowed this for the session · \d\d:\d\d(.*)$/,
 		],
-		["Deny and stop", /^You denied this and stopped the turn · \d\d:\d\d(.*)$/],
+		["Deny and stop", /^You denied this · \d\d:\d\d(.*)$/],
 	] as const)
 		for (const by of ["a press", "Enter", "Space"])
 			test(`${name}, by ${by}`, async ({ page }) => {
@@ -3092,7 +3181,7 @@ test.describe("what is recorded is what was pressed", () => {
 			"Codex asks to run a command",
 			"pip install umap-learn==0.5.7",
 			"Needs",
-			"no limits for this one command.",
+			"to run without this session's limits.",
 			AGENT_SAYS,
 			"UMAP is not installed.",
 			// In the form that has room: with wider letters it is a shorter one, which says the same.

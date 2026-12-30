@@ -87,6 +87,7 @@ const OPTIONS: Record<string, readonly string[] | null> = {
 		"2",
 		"long",
 		"hiding",
+		"hiding-folder",
 		"key",
 		"own-sign",
 		"maybe-key",

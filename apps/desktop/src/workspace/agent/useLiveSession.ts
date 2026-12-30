@@ -72,6 +72,7 @@ import {
 	type Doubt as WhyNot,
 } from "./telling";
 import {
+	ANSWER_ABOVE,
 	ANSWER_FIRST,
 	ENDED,
 	limitsOf,
@@ -2045,8 +2046,10 @@ export function useLiveSession({
 		placeholder:
 			!busy || stopping
 				? "Ask about your data…"
-				: last?.state === "waiting" && !goesInto
-					? ANSWER_FIRST
+				: last?.state === "waiting"
+					? goesInto
+						? ANSWER_ABOVE
+						: ANSWER_FIRST
 					: goesWhere,
 		meaning: question
 			? "Send your answer. It ends this turn."

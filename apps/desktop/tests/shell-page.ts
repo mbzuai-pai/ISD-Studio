@@ -21,7 +21,7 @@ export const THEMES = ["dark", "light"] as const;
 /** The kinds of request that are no command to start, each with the heading of its card. */
 export const KINDS = {
 	files: "asks to change 2 files",
-	folder: "asks to change a file outside the project folder",
+	folder: "asks to change a file and for a whole folder",
 	rerun: "asks to run a command again",
 	part: "asks to run a part of a command",
 	input: "asks to type into a running command",
@@ -47,6 +47,7 @@ export type OpenOptions = {
 		| "then-question"
 		| "long"
 		| "hiding"
+		| "hiding-folder"
 		| "key"
 		| "own-sign"
 		| "maybe-key"
@@ -218,6 +219,7 @@ async function expectOptionsTookEffect(page: Page, options: OpenOptions) {
 					"then-question": "Request 1 of 2",
 					long: "python - <<",
 					hiding: "convert.py",
+					"hiding-folder": "for a whole folder",
 					key: "curl -H",
 					"own-sign": "sort <secret>",
 					"maybe-key": "curl -H",

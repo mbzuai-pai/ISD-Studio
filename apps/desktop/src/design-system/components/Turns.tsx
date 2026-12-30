@@ -269,10 +269,10 @@ const activityWord: Record<ActivityState, string> = {
 const wentWrong = (state: ActivityState) =>
 	state === "failed" || state === "denied";
 
-/** The rule that let something run without a question. The limits are named only where the session has others by now. */
+/** The rule that let something run without a question, where the session has others by now. Else it is what the limits are for. */
 export const withinLimits = (then: string, now: string) =>
 	then === now
-		? "Not asked: within this session's limits"
+		? undefined
 		: `Not asked: within the limits this session had then (${then})`;
 
 export type ActivityRowProps = {
@@ -287,7 +287,7 @@ export type ActivityRowProps = {
 	time?: string;
 	/** What came of it, in one line. */
 	note?: ReactNode;
-	/** How it came to run: "You allowed this once", "Not asked: within this session's limits" (`withinLimits`). */
+	/** How it came to run, where nothing else says so: "Ran without your answer" (`withinLimits`). An answer has its own record. */
 	how?: string;
 	/** Its output; the row opens to it. */
 	output?: string;
@@ -328,11 +328,16 @@ export function ActivityRow({
 				</WhoseSigns>
 			</span>
 			<span className="text-quiet">
-				{/* The word that says it is in the tone, and what it speaks of keeps its ink. */}
-				<span className={bad ? "text-danger" : undefined}>
-					{activityWord[state]}
-				</span>
-				{time && ` · ${time}`}
+				{/* The word that says it is in the tone, and what it speaks of keeps its ink. How long it took says that it is done. */}
+				{!(state === "done" && time) && (
+					<>
+						<span className={bad ? "text-danger" : undefined}>
+							{activityWord[state]}
+						</span>
+						{time && " · "}
+					</>
+				)}
+				{time}
 			</span>
 			{note && <span className="col-span-2 text-xs text-quiet">{note}</span>}
 			{how && <span className="col-span-2 text-xs text-quiet">{how}</span>}

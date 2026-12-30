@@ -29,9 +29,9 @@ test.describe("a session begins", () => {
 	test("with its first message, and not before", async ({ page }) => {
 		await open(page);
 		await expect(rows(page)).toHaveCount(0);
-		await expect(
-			page.getByText("Nothing was asked in this project yet."),
-		).toBeVisible();
+		// Nothing is in a menu that would only make what is there already.
+		await expect(head(page)).toHaveText("New session");
+		await expect(head(page)).not.toHaveRole("button");
 		await newSession(page);
 		await expect(field(page)).toBeFocused();
 		expect(await asked(page, "startSession")).toEqual([]);
@@ -71,7 +71,7 @@ test.describe("a session begins", () => {
 		await expect(said(page)).toHaveText(/Fold rna-7/);
 		await expect(turns(page)).toContainText("Starting Codex…");
 		await expect(first(page)).toHaveCount(0);
-		await expect(head(page)).toContainText("Agent 2 · Fold rna-7");
+		await expect(head(page)).toContainText("Fold rna-7");
 		// What is written meanwhile waits.
 		await field(page).fill("And rna-8");
 		await expect(send(page)).toHaveAccessibleDescription(
@@ -110,7 +110,7 @@ test.describe("a session begins", () => {
 		await expect(turns(page)).toContainText("You wrote: Fold rna-7");
 		// The one in which nothing was said is not in the list, and has taken no number.
 		await expect(rows(page)).toHaveCount(1);
-		await expect(head(page)).toHaveText("Agent · Fold rna-7");
+		await expect(head(page)).toHaveText("Fold rna-7");
 		const [one, two] = await asked(page, "startSession");
 		expect(one[1].request_id).not.toBe(two[1].request_id);
 		expect(await heard(page, "session-1")).toEqual(["Fold rna-7"]);
@@ -663,6 +663,25 @@ test.describe("several sessions", () => {
 		expect(await asked(page, "startSession")).toEqual([]);
 	});
 
+	test("two that begin with the same words are told apart by their numbers in the menu", async ({
+		page,
+	}) => {
+		await open(page, { has: 1 });
+		for (const _ of [1, 2]) {
+			await newSession(page);
+			await say(page, "Hello there");
+			await expect(turns(page)).toContainText("Hello there");
+		}
+		await expect(head(page)).toHaveText("Hello there");
+		await expect(head(page)).toHaveAccessibleDescription("Agent 3");
+		await head(page).click();
+		await expect(page.getByRole("menuitemradio")).toHaveText([
+			/^Agent 3 · Hello there/,
+			/^Agent 2 · Hello there/,
+			/^Is this stem conserved\?/,
+		]);
+	});
+
 	test("are listed with the most recent first, in the sidebar and under the name of the one that is shown", async ({
 		page,
 	}) => {
@@ -679,7 +698,7 @@ test.describe("several sessions", () => {
 		const items = page.getByRole("menuitemradio");
 		await expect(items).toHaveCount(3);
 		await items.nth(1).click();
-		await expect(head(page)).toContainText("Agent 2 · Fold rna-7");
+		await expect(head(page)).toContainText("Fold rna-7");
 		await expect(turns(page)).toContainText("Fold rna-7");
 		await expect(row(page, /Fold rna-7/)).toHaveAttribute("aria-current", /.+/);
 	});
@@ -703,7 +722,17 @@ test.describe("several sessions", () => {
 			});
 		});
 		const line = page.locator("[data-slot=other-session-waits]");
-		await expect(line).toContainText("Agent 2 needs a decision");
+		await expect(line).toHaveText(/^Work on it\s*Needs you\s*Show$/);
+		// A long name is cut, and never what follows it.
+		expect(
+			await line.evaluate((el) =>
+				[...el.children].map(
+					(one) =>
+						getComputedStyle(one).textOverflow === "ellipsis" ||
+						getComputedStyle(one).flexShrink === "0",
+				),
+			),
+		).toEqual([true, true, true]);
 		await expect(row(page, /Work on it.*needs you/i)).toBeVisible();
 		await expect(card(page)).toHaveCount(0);
 		await line.getByRole("button", { name: "Show" }).click();
@@ -712,6 +741,22 @@ test.describe("several sessions", () => {
 		await expect(
 			card(page).locator('[data-agent-spot~="request"]'),
 		).toBeFocused();
+	});
+
+	test("where several wait the line over another says how many, and leads to the one that has waited longest", async ({
+		page,
+	}) => {
+		await open(page);
+		for (const n of ["one", "two"]) {
+			await newSession(page);
+			await say(page, `Run touch ${n}.txt`);
+			await expect(card(page)).toBeVisible();
+		}
+		await newSession(page);
+		const line = page.locator("[data-slot=other-session-waits]");
+		await expect(line).toHaveText(/^2 sessions\s*Need you\s*Show$/);
+		await line.getByRole("button", { name: "Show" }).click();
+		await expect(card(page)).toContainText("touch one.txt");
 	});
 
 	test("one that waits leads to the request also from the list", async ({
@@ -785,7 +830,7 @@ test.describe("several sessions", () => {
 		await search.fill("agent 2");
 		await expect(page.getByRole("option")).toHaveText([/Fold rna-7/]);
 		await page.keyboard.press("Enter");
-		await expect(head(page)).toContainText("Agent 2 · Fold rna-7");
+		await expect(head(page)).toContainText("Fold rna-7");
 		await page.keyboard.press("ControlOrMeta+k");
 		await search.fill("new ses");
 		await page.keyboard.press("Enter");
@@ -821,7 +866,7 @@ test.describe("several sessions", () => {
 		await row(page, /Is this stem/).click();
 		await expect(turns(page)).toHaveCount(1);
 		await page.reload();
-		await expect(head(page)).toContainText("Agent 1 · Is this stem conserved?");
+		await expect(head(page)).toContainText("Is this stem conserved?");
 		await expect(turns(page)).toContainText("Is this stem conserved?");
 		await expect(first(page)).toHaveCount(0);
 	});

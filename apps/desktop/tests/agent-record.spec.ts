@@ -92,9 +92,7 @@ test.describe("the words for the limits", () => {
 			await expect(entry).toHaveText(`${label}${short.get(label)}`);
 			await entry.click();
 			await limits(page).click();
-			await page
-				.getByRole("menuitem", { name: "Permissions of this session…" })
-				.click();
+			await page.getByRole("menuitem", { name: "Permissions…" }).click();
 			await expect(
 				page.locator('[data-slot="permission-popover"]'),
 			).toContainText(whole.get(label) ?? "?");
@@ -141,9 +139,7 @@ test.describe("the words for the limits", () => {
 			expect(await words(), JSON.stringify(state)).toEqual([]);
 			await limits(page).click();
 			expect(await words(), "the menu").toEqual([]);
-			await page
-				.getByRole("menuitem", { name: "Permissions of this session…" })
-				.click();
+			await page.getByRole("menuitem", { name: "Permissions…" }).click();
 			expect(await words(), "Permissions").toEqual([]);
 			await page.keyboard.press("Escape");
 		}
@@ -279,9 +275,7 @@ test.describe("the record of a turn", () => {
 		await inRecord.scrollIntoViewIfNeeded();
 		await goThrough(inRecord);
 		await limits(page).click();
-		await page
-			.getByRole("menuitem", { name: "Permissions of this session…" })
-			.click();
+		await page.getByRole("menuitem", { name: "Permissions…" }).click();
 		await goThrough(page.locator("[data-slot=permission-popover] li").first());
 	});
 
@@ -576,7 +570,7 @@ test.describe("the record of a request", () => {
 		[
 			"Deny and stop",
 			(page) => button(page, "Deny and stop").click(),
-			/^You denied this and stopped the turn · \d/,
+			/^You denied this · \d/,
 		],
 		["Stop", (page) => button(page, "Stop").click(), /^Cancelled · \d/],
 		[
@@ -622,7 +616,7 @@ test.describe("the record of a request", () => {
 				...(how === "Allow for this session" ? ["Allowed"] : []),
 			]);
 			await expect(record(page).locator("dl")).toContainText(
-				"no limits for this one command. It can then change any file",
+				"to run without this session's limits. It can then change any file",
 			);
 			if (how === "Deny…")
 				await expect(record(page).locator("dl")).toContainText(

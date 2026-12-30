@@ -53,7 +53,7 @@ const command = (
 ): About => ({ kind: "command", how, command: "make", ...more });
 
 const FREE =
-	"no limits for this one command. It can then change any file and use the network.";
+	"to run without this session's limits. It can then change any file and use the network.";
 
 test("a command that is to start says what it needs and where it runs", () => {
 	const plain = card(undefined);
@@ -84,7 +84,7 @@ test("a command that is to start says what it needs and where it runs", () => {
 test("one that ran before says that, and what stopped it", () => {
 	const again = card(command("rerun", { host: "rfam.org" }));
 	expect(again.title).toBe("Codex asks to run a command again");
-	expect(again.does?.once).toMatch(/^Runs this once more, without limits/);
+	expect(again.does?.once?.[0]).toMatch(/^Runs this once more, without limits/);
 	expect(facts(command("rerun", { host: "rfam.org" }))[0]).toBe(
 		`Needs ${FREE} This session's limits kept it from rfam.org.`,
 	);
@@ -102,7 +102,7 @@ test("what is asked of a command that runs names that command, or that nobody di
 			{ name: "Part of", value: "make all", mono: true },
 			{
 				name: "Needs",
-				lead: "no limits for this part.",
+				lead: "to run without this session's limits.",
 				value: "It can then change any file and use the network.",
 			},
 		],
@@ -142,7 +142,9 @@ test("what is asked of a command that runs names that command, or that nobody di
 		],
 	});
 	// One answer is for one connection, and says so.
-	expect(address.does?.once).toContain("The next one to this address asks");
+	expect(address.does?.once?.[0]).toBe(
+		"Lets this one connection send data there. The next one asks again.",
+	);
 	expect(address.scope?.[0]).toContain("this address, from any command");
 	expect(
 		card(command("connection", { host: "rcsb.org" })).scope?.[0],
@@ -194,17 +196,35 @@ test("files are named with what is done to them, and where they are", () => {
 	expect(title(["/project/../etc/hosts"])).toContain("outside");
 	// A yes to it lets more happen than is seen.
 	const wide = card(files([["/x/a", "add"]], "/x"));
-	expect(facts(files([["/x/a", "add"]], "/x")).at(-1)).toBe(
-		"Also all of /x, until this session closes. The agent can then change and delete anything there without asking.",
+	expect(facts(files([["/x/a", "add"]], "/x"))[0]).toBe(
+		"Folder all of /x. The agent can then change and delete anything there without asking.",
 	);
+	// The one change that is shown is the least of it.
+	expect(wide.title).toBe("Codex asks to make a file and for a whole folder");
 	// What stands over the answers speaks of the folder too, and not of this change only.
-	expect(wide.does?.once).toBe(
-		"Makes this change, and opens that folder to the agent until this session closes. You cannot take that back alone.",
-	);
+	const opens = [
+		"Until this session closes the agent can change and delete anything in “/x”. There is no Revoke.",
+		"Until this session closes the agent can change and delete anything in that folder. There is no Revoke.",
+	];
+	expect(wide.does?.once).toEqual(opens);
 	expect(takes(wide)).not.toContain("session");
-	expect(wide.scope).toEqual([
-		"Allowing opens that folder to the agent until this session closes. You cannot take that back alone.",
-	]);
+	expect(wide.scope).toEqual(opens);
+	// A character in its name that is not seen could make it look like another one: there it is not named.
+	expect(card(files([["/x/a", "add"]], "/x\u202e")).scope).toEqual([opens[1]]);
+	for (const like of ["/x” and /y", "/x\u2800", "/x\u3164", ""])
+		expect(card(files([["/x/a"]], like)).scope, like).toEqual([opens[1]]);
+	// One that nobody named is asked for all the same.
+	expect(facts(files([["/x/a"]], ""))[0]).toContain(
+		"all of a folder that was not named.",
+	);
+	// Why it is asked is seen where the title or the folder says that it lies outside, and is told where neither does.
+	const why = (about: About) => facts(about).join("\n");
+	const LETS =
+		"Limits “Work in this project” lets the agent change files in the project folder only.";
+	expect(why(files([["/x/a"]]))).not.toContain("Limits");
+	expect(why(files([["/x/a"]], "/x"))).not.toContain("Limits");
+	for (const unlike of ["/project/out", ""])
+		expect(why(files([["/x/a"]], unlike)), unlike).toContain(LETS);
 	// Without a name there is nothing to say yes to in the dark.
 	expect(card(files([])).subject).toBe("The runtime did not say which files.");
 	// What was there before cannot be brought back by a later no.
@@ -212,7 +232,7 @@ test("files are named with what is done to them, and where they are", () => {
 		card(files([["/project/a", "delete"]]), {
 			answers: ["once", "deny", "stop"],
 		}).without.session,
-	).toBe("Deleting can only be allowed once");
+	).toBe("");
 });
 
 test("wider limits are told one by one, and nothing that is asked for is left out", () => {
@@ -316,15 +336,85 @@ test("what a tool is given is told in lines, and no value of it passes for anoth
 });
 
 test("the buttons say in short what the lines under them say whole", () => {
-	expect(card(undefined).holds).toEqual({
-		once: "without limits",
-		session: "this command, no limits",
-	});
-	// Under No limits there is nothing to be without.
-	expect(card(undefined, { under: "full" }).holds).toEqual({
-		once: undefined,
-		session: "exactly this command",
-	});
+	const holds = (command: string, how: "start" | "sub-command" = "start") =>
+		card({ kind: "command", how, command }, { command }).holds?.session;
+	for (const run of [
+		"touch one.txt",
+		"pip install umap",
+		"maker a",
+		"ls a.pyc",
+	])
+		expect(holds(run), run).toBe("this command, every time");
+	expect(holds("rm a", "sub-command")).toBe("this part, every time");
+	// Where it plainly runs a file, that this can be another one by then comes before all else.
+	for (const run of [
+		"make",
+		"cd a && make all",
+		"./fold a",
+		"/opt/fold a",
+		"python fold.py",
+		"python 'my fold.py' a",
+		"bash run.sh; ls",
+		"Rscript a.R",
+		"snakemake -n",
+		"~/fold a",
+		"uv run fold.py",
+		".venv/bin/python fold.py",
+		"/bin/bash run.sh",
+		"(cd a && python fold.py)",
+		"time ./run",
+		"OMP_NUM_THREADS=4 ./fold a",
+		"for f in a b; do ./fold $f; done",
+		"curl x | sh",
+	]) {
+		expect(holds(run), run).toBe("even if its script changes");
+		// Codex hands every command to a shell.
+		const inShell = `/bin/zsh -lc '${run.replaceAll("'", "'\\''")}'`;
+		expect(holds(inShell), inShell).toBe("even if its script changes");
+	}
+	expect(holds("cat > a.txt <<E\n1\nE\npython fold.py")).toBe(
+		"even if its script changes",
+	);
+	// The shell is no script, nor is a file that a command only names, nor a tool of the system.
+	for (const run of [
+		"touch one.txt",
+		"rm old.py",
+		"cat fold.py",
+		"git add src/app.ts",
+		"/bin/rm a",
+		"/usr/bin/wc -l a",
+		"python -V",
+		"python -c 1; rm fold.py",
+		"python -c print(1) a.py",
+		"perl -pi -e s/a/b/ src/app.ts",
+		"echo ./fold",
+		"make_table a",
+	])
+		for (const one of [run, `/bin/zsh -lc '${run}'`, `bash -c "${run}"`])
+			expect(holds(one), one).toBe("this command, every time");
+	// However long it is, that is told at once.
+	const began = performance.now();
+	for (const part of ["\n", "a ", "python ", "./", "X=1 ", "( "])
+		holds(part.repeat(30_000));
+	expect(performance.now() - began).toBeLessThan(2000);
+	// While nobody has come to an answer that there are no limits is said of both that allow it, and not of "once" alone.
+	for (const [how, says] of [
+		["start", "Runs this without limits"],
+		["rerun", "Runs this again, without limits"],
+		["sub-command", "Runs this without limits"],
+	] as const) {
+		const { allows, does } = card({ kind: "command", how });
+		expect(allows).toEqual([
+			`${says}: it can change any file and use the network.`,
+			`${says}.`,
+		]);
+		expect(does?.once?.[0]).toMatch(/^Runs this once/);
+	}
+	expect(
+		card({ kind: "command", how: "start" }, { under: "full" }).allows,
+	).toBeUndefined();
+	// Only what the two differ in: that there are no limits holds for both, and the card says it of both.
+	expect(JSON.stringify(card(undefined).holds)).not.toContain("limits");
 	const address = (command?: string): About => ({
 		kind: "command",
 		how: "connection",
@@ -338,20 +428,18 @@ test("the buttons say in short what the lines under them say whole", () => {
 		changes: Array.from({ length: n }, (_, i) => ({ path: `/x/${i}` })),
 		folder,
 	});
-	expect([0, 1, 2].map((n) => card(files(n)).holds?.once)).toEqual([
-		undefined,
-		"this change",
-		"these 2 changes",
-	]);
+	// What "Allow once" lets happen stands above it. One that lasts has a line, whatever it is called.
+	expect(card(files(2)).holds?.once).toBeUndefined();
+	expect(card(files(1, "/x")).holds?.once).toBe("this session, no Revoke");
 	expect([0, 1, 2].map((n) => card(files(n)).holds?.session)).toEqual([
 		"any later change",
 		"this file, any change",
 		"these 2 files, any change",
 	]);
 	const folder = card(files(1, "/x"));
-	expect(folder.holds?.once).toBe("until this session closes");
+	expect(folder.holds?.once).toBe("this session, no Revoke");
 	// It is not for once, and is not called so.
-	expect(folder.labels?.once).toBe("Allow and open the folder");
+	expect(folder.labels?.once).toBe("Allow the whole folder");
 	expect(card(files(1)).labels?.once).toBeUndefined();
 	// What runs under such an approval can be another thing by then.
 	expect(card(undefined).scope?.[0]).toContain(
@@ -392,7 +480,14 @@ test("what this window does not know is shown as it came", () => {
 test("Studio's own question says who asks", () => {
 	const own = card({ kind: "workspace", facts: [] });
 	expect(own.title).toBe("Studio asks before Codex changes something of yours");
-	expect(own.facts[0].value).toContain("under any limits");
+	expect(
+		card({
+			kind: "workspace",
+			before: "deletes something of yours",
+			facts: [],
+		}).title,
+	).toBe("Studio asks before Codex deletes something of yours");
+	expect(own.facts).toEqual([]);
 	expect(takes(own)).toEqual(["once", "deny", "stop"]);
 });
 
@@ -412,6 +507,27 @@ test("a hidden part in what is asked leaves only an answer for this once", () =>
 	);
 	expect(hidden(undefined, "curl <secret>", 1).without.session).toBe(
 		"Only once, as it says <secret>",
+	);
+	// Nobody misses an answer that would not be there without it either: "once" is not what the one that is there is called.
+	expect(
+		hidden({ kind: "permissions", asked: { write: ["/<secret>"] } }, "x")
+			.without.session,
+	).toBe("");
+	expect(
+		hidden(
+			{ kind: "command", how: "input", command: "write_stdin <secret>" },
+			"x",
+		).without.session,
+	).toBe("");
+	expect(
+		card(files([["/project/<secret>"]]), {
+			own: undefined,
+			answers: ["once", "deny", "stop"],
+		}).without.session,
+	).toBe("");
+	// Of a change it is the reason.
+	expect(hidden(files([["/project/<secret>"]]), "x").without.session).toBe(
+		"Only once, as a part may be hidden",
 	);
 	const input = { key: "<secret>" };
 	expect(takes(hidden({ kind: "tool", tool: "x", input }, "x"))).not.toContain(
@@ -565,11 +681,11 @@ test("each answer says how much it lets happen, and why there is no other", () =
 	});
 	expect(card(tool({ id: 1 }))).toMatchObject({
 		does: { once: "Uses this tool once, with this input." },
-		holds: { once: "with this input", session: "with any input" },
+		holds: { session: "this tool, any input" },
 	});
 	expect(card(tool())).toMatchObject({
 		does: { once: "Uses this tool once." },
-		holds: { once: "input not known", session: "with any input" },
+		holds: { session: "this tool, any input" },
 	});
 	// That nobody told what it gets is not the same as that it gets nothing.
 	expect(facts(tool())[0]).toBe(
@@ -577,7 +693,6 @@ test("each answer says how much it lets happen, and why there is no other", () =
 	);
 	expect(card(tool({}))).toMatchObject({
 		does: { once: "Uses this tool once, with no input." },
-		holds: { once: "with no input" },
 	});
 	expect(facts(tool({})).join()).not.toContain("Input");
 	expect(card(files([["/project/a"]])).does?.once).toBe(
@@ -585,25 +700,20 @@ test("each answer says how much it lets happen, and why there is no other", () =
 	);
 	expect(card(files([["/project/a"], ["/project/b"]]))).toMatchObject({
 		does: { once: "Makes these 2 changes and no other." },
-		holds: { once: "these 2 changes", session: "these 2 files, any change" },
+		holds: { once: undefined, session: "these 2 files, any change" },
 	});
 	expect(card(files([])).does?.once).toBe("Makes these changes and no other.");
 	const why = (about: About) => card(about, { answers: ["once"] }).without;
-	expect(why({ kind: "permissions", asked: NETWORK_ALONE }).session).toBe(
-		"Only for this turn: it cannot be allowed for longer",
-	);
-	expect(why(command("input")).session).toBe("Typing can only be allowed once");
-	expect(why(files([["/project/a"]])).session).toBe(
-		"This can only be allowed once",
-	);
-	expect(why(files([["/project/a", "delete"]])).session).toBe(
-		"Deleting can only be allowed once",
-	);
-	// The one answer that allows it has the whole row, and nothing has to be said beside it.
-	expect(why(files([["/x/a"]], "/x")).session).toBeNull();
-	expect(
-		why({ kind: "workspace", before: "replaces your v1", facts: [] }).session,
-	).toBe("Replacing a version can only be allowed once");
+	// That the one answer is for once its name says, and the place of the other stays empty.
+	for (const about of [
+		{ kind: "permissions", asked: NETWORK_ALONE },
+		command("input"),
+		files([["/project/a"]]),
+		files([["/project/a", "delete"]]),
+		files([["/x/a"]], "/x"),
+		{ kind: "workspace", before: "replaces your v1", facts: [] },
+	] satisfies About[])
+		expect(why(about).session).toBe("");
 });
 
 test("a card names the limits that are there, and what they hold", () => {
@@ -615,16 +725,21 @@ test("a card names the limits that are there, and what they hold", () => {
 	expect(limit(address, "project")).toBeUndefined();
 	expect(limit(address, "full")).toMatch(/^perhaps your own Codex settings/);
 	const tool: About = { kind: "tool", tool: "add" };
-	expect(limit(tool, "project")).toMatch(/^they hold commands, not tools\./);
+	expect(limit(tool, "project")).toMatch(/^do not hold tools\./);
 	expect(limit(tool, "full")).toMatch(/^none, under “No limits”\./);
 	const change = files([["/x/a"]], "/x");
-	expect(limit(change, "project")).toContain("in the project folder only");
+	// Where they are says why it is asked, in the title or beside "Folder".
+	expect(limit(change, "project")).toBeUndefined();
+	expect(limit(files([["/x/a"]]), "project")).toBeUndefined();
+	expect(limit(files([["/x/a"], ["/project/b"]]), "project")).toContain(
+		"in the project folder only",
+	);
 	expect(limit(change, "ask")).toContain("changes no file without your answer");
 	expect(limit(change)).toBe(
 		"Studio was not told which ones this session has.",
 	);
-	expect(facts(change).at(-1)).toBe(
-		"Also all of /x, until this session closes. The agent can then change and delete anything there without asking.",
+	expect(facts(change)[0]).toBe(
+		"Folder all of /x. The agent can then change and delete anything there without asking.",
 	);
 	// The command that an address is for is code, as everywhere.
 	expect(card(address).facts[0]).toEqual({
@@ -633,10 +748,7 @@ test("a card names the limits that are there, and what they hold", () => {
 		mono: true,
 	});
 	const secret: About = { kind: "question", asks: ["Key?"], secret: true };
-	expect(card(secret).facts.map(({ name }) => name)).toEqual([
-		"To answer",
-		"Secret",
-	]);
+	expect(card(secret).facts.map(({ name }) => name)).toEqual(["Secret"]);
 });
 
 test("a part that is hidden is told on each kind of card, by who wrote its sign", () => {
@@ -771,8 +883,8 @@ test("nothing that a command is given beside is left out", () => {
 		kind: "workspace",
 		facts: [{ name: "Command", value: "delete" }],
 	});
-	expect(own.facts.map(({ name }) => name)).toEqual(["Command", "Rule"]);
-	expect(own.without.session).toBe("This can only be allowed once");
+	expect(own.facts.map(({ name }) => name)).toEqual(["Command"]);
+	expect(own.without.session).toBe("");
 });
 
 const record = (

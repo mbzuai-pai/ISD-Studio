@@ -38,7 +38,6 @@ import {
 	TurnNote,
 	TurnSummary,
 	WithdrawnMessage,
-	withinLimits,
 } from "@/design-system/components";
 import { agentName } from "@/design-system/components/actors";
 import { useDelayedFlag } from "@/design-system/components/useDelayedFlag";
@@ -55,12 +54,11 @@ import {
 	exceptionsOf,
 	grantedIn,
 	openedIn,
-	TO_ANSWER,
 	wordsOf,
 } from "./card";
 import type { AgentSession, Part, Turn, Words } from "./session";
 import type { Closed } from "./sessions";
-import { clock } from "./shown";
+import { clock, howOf } from "./shown";
 import { summaryOf } from "./summary";
 import {
 	becauseOf,
@@ -682,7 +680,7 @@ export function AgentPanel({
 						time={part.time}
 						rows={part.rows.map(({ preset, ran: _, read: __, ...row }) => ({
 							...row,
-							how: preset ? withinLimits(preset, now.label) : row.how,
+							how: howOf(row, preset, now.label),
 						}))}
 						endedTheTurn={
 							turn.state === "failed" &&
@@ -692,7 +690,6 @@ export function AgentPanel({
 				);
 			case "record": {
 				const words = wordsOf(part.of, session);
-				const facts = words.facts.filter(({ name }) => name !== TO_ANSWER);
 				const approval = session.approvals.find(
 					({ id }) => id === part.approval,
 				);
@@ -708,7 +705,7 @@ export function AgentPanel({
 							...words,
 							facts: part.approval
 								? [
-										...facts,
+										...words.facts,
 										{
 											name: inForce ? "Allowed" : "Was allowed",
 											value: approvedAs(
@@ -721,7 +718,7 @@ export function AgentPanel({
 											).covers,
 										},
 									]
-								: facts,
+								: words.facts,
 							reason: part.of.reason,
 						}}
 						why={part.why}

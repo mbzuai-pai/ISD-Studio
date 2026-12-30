@@ -216,23 +216,17 @@ function onRowKey(
 export function SidebarList({
 	label,
 	items,
-	emptyText,
 }: {
 	/** The list's name for assistive technology: the section's. */
 	label: string;
 	items: readonly SidebarItem[];
-	/** One sentence, where there is nothing yet. */
-	emptyText?: string;
 }) {
 	const [used, setUsed] = useState<string | null>(null);
 	const stop =
 		items.find((item) => item.id === used) ??
 		items.find((item) => item.current) ??
 		items[0];
-	if (items.length === 0)
-		return emptyText ? (
-			<p className="px-2 py-1.5 text-sm text-quiet">{emptyText}</p>
-		) : null;
+	if (items.length === 0) return null;
 	return (
 		<ul aria-label={label}>
 			{items.map((item) => (

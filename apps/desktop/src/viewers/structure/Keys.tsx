@@ -1,5 +1,7 @@
-// Every key of a record's views, and what the pointer does there (docs/design/workspace-interaction.md, section 1): behind a button
-// beside "Go to", and behind `?`.
+// The keys of a record's views, and what the pointer does there (docs/design/workspace-interaction.md, section 1): behind a button
+// beside "Go to", and behind `?`. What everybody tries by themselves is not among them, or nobody would find the rest: that a drag
+// moves a drawing and turns a model, that a wheel or a pinch brings it closer, and what the arrows, Home, End, Esc and "select all" do
+// everywhere.
 import { Keyboard } from "lucide-react";
 import { Kbd } from "@/components/ui/kbd";
 import {
@@ -16,7 +18,6 @@ const KEYS: readonly (readonly [string, string])[] = [
 	["← →", "The base before, the base after"],
 	["↑ ↓", "To the base it is paired with, and back"],
 	["Page Up, Page Down", "Ten bases back or on"],
-	["Home, End", "The first and the last base"],
 	["Shift with one of these", "Select from here to there"],
 	[`N, ${k("Shift+N")}`, "The next stem or loop, the one before"],
 	["G", "Go to a position, a range, a name, or several with commas"],
@@ -26,10 +27,7 @@ const KEYS: readonly (readonly [string, string])[] = [
 	["Space, then Shift", "Select from here to there, beside what is selected"],
 	[`S, ${k("Shift+S")}`, "Select the stem or loop, or add it"],
 	["P", "Add the bases that the selected ones are paired with"],
-	[k("Mod+A"), "Select everything"],
-	["Esc", "Clear the selection"],
-	[k("Mod+Z"), "Back to the selection before this one"],
-	[k("Mod+Shift+Z"), "On again to the one after it"],
+	[`${k("Mod+Z")}, ${k("Mod+Shift+Z")}`, "The selection before, and on again"],
 	[k("Mod+C"), "Copy the selected sequence"],
 	["+  −  0", "Closer, further away, all of it"],
 	[`${ALT} with an arrow`, "Move the drawing that way"],
@@ -39,15 +37,12 @@ const POINTER: readonly (readonly [string, string])[] = [
 	["Double click", "Select the stem or loop"],
 	["Shift and click", "Select from the last base to this one"],
 	[`${MOD} and click`, "Add a base, or take it out"],
-	["Drag", "Move the drawing"],
 	["Drag along the line of an arc diagram", "Select from here to there"],
 	[`Pinch, or ${MOD} and the wheel`, "Closer, or further away"],
 ];
 /** What the hand and the keyboard do in the 3D model and nowhere else. */
 const MODEL: readonly (readonly [string, string])[] = [
-	["Drag", "Turn the model"],
 	["Shift and drag, or the right button", "Move it"],
-	["Wheel, or a pinch", "Closer, or further away"],
 	[
 		"Click on a ligand, an ion or protein",
 		"Select it, and measure to the bases within 4 Å",
@@ -62,16 +57,13 @@ const MODEL: readonly (readonly [string, string])[] = [
 	["G, then B:110", "Residue 110 of chain B, in the numbering of the file"],
 	["G, then MG 202, or chain P", "A ligand, an ion or protein"],
 	["G, then BNZ, 24, or A:133, B:165", "How far apart these two are"],
-	[`${ALT} with an arrow`, "Turn it that way"],
-	[`${ALT} and Shift with an arrow`, "Move it that way"],
+	[`${ALT} with an arrow`, "Turn it that way; with Shift too, move it"],
 	["0 again", "Back to how it was turned at first"],
 ];
-/** Where the 3D view is a table. Its rows go down, so the arrows change places. */
+/** Where the 3D view is a table. Its rows go down, so other arrows lead to the partner. */
 const TABLE: readonly (readonly [string, string])[] = [
 	["↑ ↓", "The row above, the row below"],
 	["← →", "To the base it is paired with, and back"],
-	["Page Up, Page Down", "Ten rows up or down"],
-	["Home, End", "The first and the last row"],
 	[k("Mod+C"), "Copy the selected bases as a table"],
 ];
 const SIGNS: readonly (readonly [string, string])[] = [

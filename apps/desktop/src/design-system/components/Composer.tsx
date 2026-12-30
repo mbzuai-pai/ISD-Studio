@@ -467,7 +467,7 @@ export type ComposerPreset = {
 	/** The session runs with no limits: the button has the warning glyph, as the title row has. */
 	noLimits?: boolean;
 	entries: MenuEntry[];
-	/** What "Permissions of this session…" shows, the menu's last entry. */
+	/** What "Permissions…" shows, the menu's last entry. */
 	permissions?: PermissionListProps;
 };
 
@@ -550,10 +550,8 @@ export function Composer({
 					{ type: "separator", id: "s-permissions" },
 					{
 						id: "permissions",
-						label: "Permissions of this session…",
-						name: ["Permissions of this session…", beyond?.words]
-							.filter(Boolean)
-							.join(", "),
+						label: "Permissions…",
+						name: ["Permissions…", beyond?.words].filter(Boolean).join(", "),
 						mark: beyond?.words,
 						onSelect: () => {
 							goingOn.current = true;

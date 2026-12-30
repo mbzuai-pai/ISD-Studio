@@ -488,10 +488,10 @@ test.describe("a request", () => {
 	}) => {
 		await openShell(page, WIDE);
 		const all = answers(page).getByRole("button");
-		// What the two that allow let happen stands on them.
+		// What the one covers that lasts stands on it. What "Allow once" lets happen the card says above.
 		await expect(all).toHaveText([
-			"Allow oncewithout limits",
-			"Allow for this sessionthis command, no limits",
+			"Allow once",
+			"Allow for this sessionthis command, every time",
 			"Deny…",
 			"Deny and stop",
 		]);
@@ -1339,19 +1339,19 @@ test.describe("the turns", () => {
 		page,
 	}) => {
 		for (const [limits, how] of [
-			[undefined, "Not asked: within this session's limits"],
+			[undefined, []],
 			[
 				"none",
-				"Not asked: within the limits this session had then (Work in this project)",
+				[
+					"Not asked: within the limits this session had then (Work in this project)",
+				],
 			],
 		] as const) {
 			await openShell(page, { ...WIDE, limits });
 			await line(page, 0).click();
-			await expect(
-				slot(page, "activity-row")
-					.first()
-					.getByText(/^Not asked/),
-			).toHaveText(how);
+			const row = slot(page, "activity-row").first();
+			await expect(row).toBeVisible();
+			await expect(row.getByText(/^Not asked/)).toHaveText([...how]);
 		}
 	});
 });

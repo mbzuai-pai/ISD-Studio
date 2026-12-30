@@ -435,9 +435,8 @@ test("an answer that could not be sent is told as one only once it is, and a tur
 	await expect(turns(page)).toHaveCount(2);
 	await expect(first).toContainText(ANSWERED);
 	await expect(first).toContainText("Ended with your answer");
-	// Its record has the question, and no longer how to answer it.
+	// Its record has the question, and nothing more.
 	await first.getByRole("button", { name: /Which colour/ }).click();
-	await expect(first).not.toContainText("write in the message box");
 	// What is said after that answers nothing.
 	await say(page, "Ask which shape");
 	const third = turns(page).nth(2);

@@ -3,6 +3,7 @@
 import {
 	type Exceptions,
 	firstLine,
+	hiddenIn,
 	inOneParagraph,
 	type LimitsId,
 	type RequestAnswer,
@@ -19,10 +20,10 @@ import {
 	NOT_WITH_A_KEY,
 	ONCE_WITHOUT_LIMITS,
 	ONLY_ONCE,
+	WITHOUT_LIMITS_NOW,
 } from "./words";
 
 /** What the card of a question says of how it is answered. Its record does not: that is over. */
-export const TO_ANSWER = "To answer";
 /** What a card and a record say of a request, beside who asks and when. */
 type Words = Pick<
 	RequestCardProps,
@@ -36,6 +37,7 @@ type Words = Pick<
 	| "prose"
 	| "labels"
 	| "does"
+	| "allows"
 	| "holds"
 	| "without"
 > & {
@@ -126,9 +128,6 @@ export function wordsOf(request: Asked, by: Asker): Words {
 					once: "Every command can do all of this without asking, until this turn ends.",
 				},
 				holds: { once: "every command" },
-				without: {
-					session: "Only for this turn: it cannot be allowed for longer",
-				},
 			};
 		}
 		case "tool": {
@@ -163,20 +162,13 @@ export function wordsOf(request: Asked, by: Asker): Words {
 							]),
 					{
 						name: "Limits",
-						value: `${under === "full" ? "none, under “No limits”" : "they hold commands, not tools"}. Studio cannot tell in advance what this tool does.`,
+						value: `${under === "full" ? "none, under “No limits”" : "do not hold tools"}. Studio cannot tell in advance what this tool does.`,
 					},
 				],
 				does: {
 					once: `Uses this tool once${input ? ", with this input" : told ? ", with no input" : ""}.`,
 				},
-				holds: {
-					once: input
-						? "with this input"
-						: told
-							? "with no input"
-							: "input not known",
-					session: "with any input",
-				},
+				holds: { session: "this tool, any input" },
 				covers: { what: "this tool, with any input" },
 			};
 		}
@@ -186,22 +178,16 @@ export function wordsOf(request: Asked, by: Asker): Words {
 				subject: about.asks.join("\n\n") || request.says,
 				subjectName: "Question",
 				prose: true,
-				facts: [
-					{
-						name: TO_ANSWER,
-						value:
-							"write in the message box. Sending it ends this turn, and the agent goes on with your answer.",
-					},
-					...(about.secret
-						? [
-								{
-									name: "Secret",
-									value:
-										"it asks for something that nobody else should know. What you write in the message box stays in this session's record.",
-								},
-							]
-						: []),
-				],
+				// That it is written in the message box one sees there, and Send says what it does to the turn.
+				facts: about.secret
+					? [
+							{
+								name: "Secret",
+								value:
+									"it asks for something that nobody else should know. What you write in the message box stays in this session's record.",
+							},
+						]
+					: [],
 				// A yes answers nothing, and the runtime would take it for an answer.
 				without: { once: null, session: null, deny: null },
 				...(request.answers?.includes("deny")
@@ -227,21 +213,7 @@ export function wordsOf(request: Asked, by: Asker): Words {
 						mono: one.value.includes("\n"),
 						...one,
 					})),
-					...(about.before
-						? []
-						: [
-								{
-									name: "Rule",
-									value:
-										"Studio's own tools ask before they replace or remove your work, under any limits.",
-								},
-							]),
 				],
-				without: {
-					session: about.before
-						? "Replacing a version can only be allowed once"
-						: "This can only be allowed once",
-				},
 				rest: FOR_THIS_CHANGE,
 			};
 		default:
@@ -255,7 +227,6 @@ export function wordsOf(request: Asked, by: Asker): Words {
 				facts: [UNKNOWN],
 				labels: { once: "Allow" },
 				does: { once: "Allows it. Studio cannot say what that does." },
-				holds: { once: "effect not known" },
 				rest: [
 					"If you deny it, the agent goes on without it. You can say why, or what to do instead.",
 				],
@@ -267,6 +238,27 @@ const UNKNOWN = {
 	lead: "not known.",
 	value: "Studio cannot say what allowing this does.",
 };
+
+/** Where a command begins, after what can stand before it in the same line: "OMP_NUM_THREADS=4", "time". */
+const BEGINS = String.raw`(?:^|[\n;&|(])[^\S\n]*(?:(?:\w{1,40}=\S{0,200}|then|do|else|time|nohup|sudo|exec|env)[^\S\n]+){0,8}`;
+/** What runs a script. With "-c" or "-e" it runs what stands in the command itself. */
+const RUNNERS = String.raw`(?:(?:python[\d.]*|(?:ba|z)?sh|uv run|source|sbatch|torchrun)\s(?!(?:-\S+\s+){0,3}-\w*c\b)|(?:Rscript|perl|ruby|node|julia)\s(?!(?:-\S+\s+){0,3}-\w*e\b))`;
+const SCRIPT = String.raw`[^\s"']\.(?:py|r|sh|bash|zsh|pl|rb|m?js|ts|jl)`;
+/**
+ * A program by its path that is none of the system's, one that does what a file tells it, a script behind what runs it, or what is
+ * fetched into a shell: "./fold", "make", "python fold.py", "curl x | sh". "rm old.py" only names a script. Each count has an end, for
+ * a command can be very long.
+ */
+const RUNS_A_FILE = new RegExp(
+	[
+		String.raw`${BEGINS}(?:(?!\/(?:usr\/)?s?bin\/)(?:\.{0,2}|~)\/\S|(?:make|snakemake|nextflow|npm|npx)\b)`,
+		String.raw`(?:^|[\s;&|(/])${RUNNERS}[^\n;&|]{0,200}${SCRIPT}(?=$|[\s;&|"')<>${"`"}])`,
+		String.raw`\|[^\S\n]*(?:sudo\s+)?(?:ba|z)?sh(?=$|[\s;&|"')])`,
+	].join("|"),
+	"i",
+);
+/** Codex hands every command to a shell, "/bin/zsh -lc 'touch a'": what that is given is what runs. */
+const IN_A_SHELL = /^\S*\b(?:ba|z)?sh\s+-l?c\s+["']?/;
 
 function commandWords(
 	about: Extract<About, { kind: "command" }>,
@@ -331,28 +323,32 @@ function commandWords(
 		where: placed || undefined,
 		free: true,
 	});
-	/** The one thing to know of it comes first, and stands out. */
-	const beyond = (what: string, kept = "") =>
+	/** The one thing to know of it comes first, and stands out. "Needs no limits" was read as that it needs nothing. */
+	const beyond = (kept = "") =>
 		under === "full"
 			? ASKS_ANYWAY
 			: {
 					name: "Needs",
-					lead: `no limits for this ${what}.`,
+					lead: "to run without this session's limits.",
 					value: `It can then change any file and use the network.${kept}`,
 				};
-	/** On the answers themselves: "without limits". */
+	/**
+	 * On the answer that lasts, and that is all it differs in: where only one of the two said "no limits", the other one was taken for
+	 * the one that has them. That what it runs may be another thing by then matters most where it plainly runs a file.
+	 */
 	const holds = (what: string) => ({
-		once: under === "full" ? undefined : "without limits",
-		session:
-			under === "full" ? `exactly this ${what}` : `this ${what}, no limits`,
+		session: RUNS_A_FILE.test(command.replace(IN_A_SHELL, ""))
+			? "even if its script changes"
+			: `this ${what}, every time`,
 	});
 	switch (how) {
 		case "start":
 			return {
 				title: `${asks} to run a command`,
 				...it,
-				facts: [beyond("one command"), ...unknown, ...besides, ...runsIn],
+				facts: [beyond(), ...unknown, ...besides, ...runsIn],
 				does: under === "full" ? undefined : { once: ONCE_WITHOUT_LIMITS },
+				allows: under === "full" ? undefined : WITHOUT_LIMITS_NOW,
 				holds: holds("command"),
 				covers: free("command"),
 				rest: NOT_WITH_A_KEY,
@@ -363,7 +359,6 @@ function commandWords(
 				...it,
 				facts: [
 					beyond(
-						"one command",
 						host
 							? ` This session's limits kept it from ${host}.`
 							: " This session's limits stopped it the first time.",
@@ -373,8 +368,15 @@ function commandWords(
 					...runsIn,
 				],
 				does: {
-					once: "Runs this once more, without limits: it can change any file and use the network.",
+					once: [
+						"Runs this once more, without limits: it can change any file and use the network.",
+						"Runs this once more, without limits.",
+					],
 				},
+				allows: [
+					"Runs this again, without limits: it can change any file and use the network.",
+					"Runs this again, without limits.",
+				],
 				holds: holds("command"),
 				covers: free("command"),
 				rest: NOT_WITH_A_KEY,
@@ -386,7 +388,7 @@ function commandWords(
 				inLine: within && `${it.subject} · part of ${within}`,
 				facts: [
 					...(within ? [{ name: "Part of", value: within, mono: true }] : []),
-					beyond("part"),
+					beyond(),
 					...unknown,
 					...besides,
 					...runsIn,
@@ -395,6 +397,7 @@ function commandWords(
 					once: ONCE_WITHOUT_LIMITS,
 					deny: "This part does not run. The command goes on without it, or fails.",
 				},
+				allows: WITHOUT_LIMITS_NOW,
 				holds: holds("part"),
 				covers: free("part"),
 				rest: NOT_WITH_A_KEY,
@@ -443,7 +446,6 @@ function commandWords(
 				does: {
 					once: "Types this, once. What happens next depends on that command.",
 				},
-				without: { session: "Typing can only be allowed once" },
 				rest: [
 					"What happens next depends on the command that gets it. To type something else, deny this and say what.",
 				],
@@ -474,10 +476,12 @@ function commandWords(
 					...runsIn,
 				],
 				does: {
-					once: "Allows this connection only. The next one to this address asks again.",
+					once: [
+						"Lets this one connection send data there. The next one asks again.",
+						"Lets this one connection send data there.",
+					],
 				},
 				holds: {
-					once: "this connection",
 					session: about.command ? "from this command" : "from any command",
 				},
 				covers: {
@@ -617,7 +621,9 @@ export const foldersOpened = (
 	...new Set(
 		turns.flatMap((turn) =>
 			allowedIn(turn, "files").flatMap(({ about }) =>
-				about.folder ? [placeOf(about.folder, shortIn(by.folder))] : [],
+				about.folder !== undefined
+					? [placeOf(about.folder, shortIn(by.folder))]
+					: [],
 			),
 		),
 	),
@@ -693,9 +699,11 @@ export function cardOf(
 		!(answer === "session" && (!covers || signs.any));
 	const no = {
 		once: "Cannot be allowed here",
-		session: signs.any
-			? ONLY_ONCE[signs.by ?? "unknown"]
-			: "This can only be allowed once",
+		// That it is allowed once the one answer says that allows it. Only where another would be there but for what is hidden is it said.
+		session:
+			signs.any && covers && takes.includes("session")
+				? ONLY_ONCE[signs.by ?? "unknown"]
+				: "",
 		deny: "Cannot be denied alone",
 		stop: "Use Stop to end the turn",
 		...without,
@@ -730,6 +738,19 @@ function doTo(changes: readonly Changed[]) {
 	} ${what}`;
 }
 
+/**
+ * Over the answers, where nothing is cut: in a low window the line with the folder's name may be out of sight. The first that fits is
+ * shown, so a long name does not push the end away; and one with a character that is not seen is not named here, but where that is shown.
+ */
+const opens = (folder: string) => {
+	const says = (what: string) =>
+		`Until this session closes the agent can change and delete anything in ${what}. There is no Revoke.`;
+	const that = says("that folder");
+	return folder === "" || hiddenIn(folder) > 0 || /[“”"]/.test(folder)
+		? ([that] as const)
+		: ([says(`“${folder}”`), that] as const);
+};
+
 function filesOf(
 	{ changes, folder }: Extract<About, { kind: "files" }>,
 	under: Under,
@@ -743,11 +764,10 @@ function filesOf(
 	).length;
 	const n = changes.length;
 	const all = outside > 0 && outside === n;
-	const removes = changes.some(({ kind }) => kind === "delete");
-	const wide = folder && placeOf(folder, short);
-	const these = n === 1 ? "this change" : "these changes";
+	const wide = folder !== undefined && placeOf(folder, short);
 	return {
-		title: `${asks} to ${doTo(changes)}${all ? " outside the project folder" : ""}`,
+		// The more that is asked for comes first to the eye: it is not the one change that is shown.
+		title: `${asks} to ${doTo(changes)}${wide ? " and for a whole folder" : all ? " outside the project folder" : ""}`,
 		...(n > 0
 			? {
 					changes: changes.map((one) => ({
@@ -762,6 +782,17 @@ function filesOf(
 				}),
 		agentSigns: { changes: own },
 		facts: [
+			// It reaches further than the change that is shown, and comes before anything that a low window cuts off.
+			...(wide
+				? [
+						{
+							name: "Folder",
+							lead: `all of ${wide}.`,
+							value:
+								"The agent can then change and delete anything there without asking.",
+						},
+					]
+				: []),
 			...(outside > 0 && !all
 				? [
 						{
@@ -770,56 +801,39 @@ function filesOf(
 						},
 					]
 				: []),
-			under === "full"
-				? ASKS_ANYWAY
-				: {
-						name: "Limits",
-						value:
-							under === undefined
-								? "Studio was not told which ones this session has."
-								: under === "project"
-									? `${quoted(under)} lets the agent change files in the project folder only.`
-									: `${quoted(under)} changes no file without your answer.`,
-					},
-			...(wide
-				? [
-						{
-							name: "Also",
-							lead: `all of ${wide}, until this session closes.`,
-							value:
-								"The agent can then change and delete anything there without asking.",
-						},
-					]
-				: []),
+			...(under === "full"
+				? [ASKS_ANYWAY]
+				: under === "project" &&
+						all &&
+						(folder === undefined ||
+							(folder !== "" && short(folder) === folder))
+					? // Where they are says why it is asked: the title does, or the folder.
+						[]
+					: [
+							{
+								name: "Limits",
+								value:
+									under === undefined
+										? "Studio was not told which ones this session has."
+										: under === "project"
+											? `${quoted(under)} lets the agent change files in the project folder only.`
+											: `${quoted(under)} changes no file without your answer.`,
+							},
+						]),
 		],
 		does: {
 			once: wide
-				? // The folder has its line above: a long one would push the end of this out of its two rows.
-					`Makes ${these}, and opens that folder to the agent until this session closes. You cannot take that back alone.`
+				? opens(folder)
 				: `Makes ${n === 1 ? "this change" : `these ${n || ""} changes`.replace("  ", " ")} and no other.`,
 		},
 		// It holds for longer than once, and says so before anything else.
-		labels: wide ? { once: "Allow and open the folder" } : undefined,
+		labels: wide ? { once: "Allow the whole folder" } : undefined,
 		holds: {
-			once: wide
-				? "until this session closes"
-				: n === 0
-					? undefined
-					: n === 1
-						? "this change"
-						: `these ${n} changes`,
+			once: wide ? "this session, no Revoke" : undefined,
 			session:
 				n === 0
 					? "any later change"
 					: `${n === 1 ? "this file" : `these ${n} files`}, any change`,
-		},
-		without: {
-			// The one answer that allows it has the room of both.
-			session: wide
-				? null
-				: removes
-					? "Deleting can only be allowed once"
-					: "This can only be allowed once",
 		},
 		// Nobody can tell what "for this session" would hold beside a folder that is open from then on.
 		covers: wide
@@ -827,11 +841,7 @@ function filesOf(
 			: {
 					what: `any later change to ${count(n, "this file", "files").replace(/^\d/, "these $&")}`,
 				},
-		rest: wide
-			? [
-					`Allowing opens that folder to the agent until this session closes. You cannot take that back alone.`,
-				]
-			: FOR_THIS_CHANGE,
+		rest: wide ? opens(folder) : FOR_THIS_CHANGE,
 	};
 }
 /** What it does to a file that is no change of what stands in it, and whose lines all come or all go. */

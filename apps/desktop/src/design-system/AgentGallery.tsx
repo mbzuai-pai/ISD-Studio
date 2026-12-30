@@ -96,7 +96,7 @@ const install: AnswerRecordProps["asked"] = {
 	facts: [
 		{
 			name: "Needs",
-			lead: "no limits for this one command.",
+			lead: "to run without this session's limits.",
 			value: "It can then change any file and use the network.",
 		},
 		{
@@ -444,7 +444,6 @@ const rows: (ActivityRowProps & { id: string })[] = [
 		mono: true,
 		state: "failed",
 		time: "0.6 s",
-		note: "Exit code 1",
 		how: withinLimits("Ask first", PROJECT),
 		output: "ModuleNotFoundError: No module named 'umap'",
 	},
@@ -687,10 +686,10 @@ function Turns() {
 
 const NEEDS = {
 	name: "Needs",
-	lead: "no limits for this one command.",
+	lead: "to run without this session's limits.",
 	value: "It can then change any file and use the network.",
 };
-const HOLDS = { once: "without limits", session: "this command, no limits" };
+const HOLDS = { session: "this command, every time" };
 const FOLDER = "/data/riboswitch-study";
 const REASON =
 	"The first run stopped after 200 of 412 records, because the temporary folder of this session was full. I will write the intermediate distances to a folder outside the project this time and remove them when the figure is done. The figure itself goes where you asked for it. If you would rather keep everything inside the project, deny this and I will work on half of the records at a time, which takes about three times as long.";
@@ -729,7 +728,6 @@ function Requests() {
 						after="again"
 						subject="pip install umap-learn==0.5.7"
 						facts={[NEEDS]}
-						holds={HOLDS}
 						earlier="You denied this at 22:58: no network today"
 						without={{
 							session: "Codex does not let this command be allowed for longer.",
@@ -779,7 +777,7 @@ function Requests() {
 							{
 								name: "Limits",
 								value:
-									"they hold commands, not tools. Studio cannot tell in advance what this tool does.",
+									"do not hold tools. Studio cannot tell in advance what this tool does.",
 							},
 						]}
 						reason="I will compare the family with this record."
@@ -787,7 +785,7 @@ function Requests() {
 							"“For this session”: this tool, with any input, until you close the session, quit Studio or revoke it in Permissions.",
 							"“For this session”: this tool, with any input, until you close the session, quit Studio or revoke it.",
 						]}
-						holds={{ once: "with this input", session: "with any input" }}
+						holds={{ session: "with any input" }}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
 				</AtPanelWidth>
@@ -843,7 +841,7 @@ function Requests() {
 									"“Work in this project” lets the agent change files in the project folder only.",
 							},
 						]}
-						without={{ session: "Deleting can only be allowed once" }}
+						without={{ session: "" }}
 						scope={["“Allow once” applies to this change only."]}
 						onAnswer={(answer) => setSaid(answer)}
 					/>
@@ -855,13 +853,7 @@ function Requests() {
 						subject="Two records have the same name and different sequences. Which one should I keep?"
 						subjectName="Question"
 						prose
-						facts={[
-							{
-								name: "To answer",
-								value:
-									"write in the message box. Sending it ends this turn, and the agent goes on with your answer.",
-							},
-						]}
+						facts={[]}
 						without={{ once: null, session: null, deny: null }}
 						labels={{ stop: "Stop the turn" }}
 						scope={[
@@ -946,7 +938,7 @@ function Conversations() {
 	);
 }
 
-/** What "Permissions of this session…" opens, as it stands in its popover. */
+/** What "Permissions…" opens, as it stands in its popover. */
 function Permissions() {
 	const [view, setView] = useState(true);
 	const [approved, setApproved] = useState([

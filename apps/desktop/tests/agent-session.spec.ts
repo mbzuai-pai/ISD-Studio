@@ -47,9 +47,7 @@ const answer = async (page: Page, name: string) => {
 };
 const openPermissions = async (page: Page) => {
 	await limits(page).click();
-	await page
-		.getByRole("menuitem", { name: "Permissions of this session…" })
-		.click();
+	await page.getByRole("menuitem", { name: "Permissions…" }).click();
 	await expect(popover(page)).toBeVisible();
 };
 /** What the limits' button says, in the form that is drawn, and whether a word of it is cut. */
@@ -142,9 +140,7 @@ test.describe("the limits and the model", () => {
 	}) => {
 		const openList = async () => {
 			await limits(page).click();
-			await page
-				.getByRole("menuitem", { name: "Permissions of this session…" })
-				.click();
+			await page.getByRole("menuitem", { name: "Permissions…" }).click();
 			return page.locator("[data-slot=permission-popover]");
 		};
 		await openShell(page, { ...WIDE, agent: "working" });
@@ -157,7 +153,7 @@ test.describe("the limits and the model", () => {
 		const list = await openList();
 		await expect(
 			list.getByRole("heading", {
-				name: "Limits: Work in this project",
+				name: "Work in this project",
 			}),
 		).toBeVisible();
 		await expect(coming).toHaveText("From the next turn: Read only");
@@ -250,7 +246,7 @@ test.describe("the limits and the model", () => {
 		);
 		await expect(menu.getByRole("menuitemradio")).toHaveCount(4);
 		await expect(menu.getByRole("menuitem")).toHaveText([
-			"Permissions of this session…1 exception",
+			"Permissions…1 exception",
 		]);
 		// What only tells is not lost for a screen reader, which goes from entry to entry.
 		await expect(menu).toHaveAccessibleDescription(
@@ -259,7 +255,7 @@ test.describe("the limits and the model", () => {
 	});
 });
 
-test.describe("Permissions of this session", () => {
+test.describe("Permissions", () => {
 	test("opens with focus on its heading, and says what is allowed without asking", async ({
 		page,
 	}) => {
@@ -271,11 +267,11 @@ test.describe("Permissions of this session", () => {
 		).toBeFocused();
 		await page.keyboard.press("End");
 		await expect(
-			page.getByRole("menuitem", { name: "Permissions of this session…" }),
+			page.getByRole("menuitem", { name: "Permissions…" }),
 		).toBeFocused();
 		await page.keyboard.press("Enter");
 		const heading = popover(page).getByRole("heading", {
-			name: "Permissions of this session",
+			name: "Permissions",
 		});
 		await expect(heading).toBeFocused();
 		await expect(popover(page)).toContainText(
@@ -458,13 +454,11 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 					).toBeVisible();
 
 					// Permissions.
-					await menu
-						.getByRole("menuitem", { name: "Permissions of this session…" })
-						.click();
+					await menu.getByRole("menuitem", { name: "Permissions…" }).click();
 					const list = popover(page);
 					await expect(
-						list.getByRole("heading", { name: /^Limits: / }),
-					).toHaveText(`Limits: ${label}`);
+						list.getByRole("heading", { level: 3 }).first(),
+					).toHaveText(label);
 					const says = {
 						on: list.getByText("cannot use the network, except the one below"),
 						off: list.getByText("Its commands cannot use the network."),
@@ -510,7 +504,7 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 						await expect(card(page)).not.toContainText("use the network");
 					} else if (label !== "Read only")
 						await expect(card(page)).toContainText(
-							"no limits for this one command. It can then change any file and use the network.",
+							"to run without this session's limits. It can then change any file and use the network.",
 						);
 				});
 
@@ -1256,9 +1250,7 @@ test.describe("the composer in one row", () => {
 				menu.getByText(words, { exact: false }).first(),
 			).toBeVisible();
 		await expect(menu.getByRole("menuitemradio")).toHaveCount(6);
-		await menu
-			.getByRole("menuitem", { name: "Permissions of this session…" })
-			.click();
+		await menu.getByRole("menuitem", { name: "Permissions…" }).click();
 		await expect(
 			popover(page).getByRole("heading", { level: 2 }),
 		).toBeFocused();
@@ -2571,7 +2563,7 @@ test.describe("the record of an answer", () => {
 		const record = slot(page, "answer-record").last();
 		await record.getByRole("button").first().click();
 		// A press on its text, where the page's engine gives the record itself focus.
-		await record.getByText("no limits for this one command").click();
+		await record.getByText("to run without this session's limits").click();
 		await expect(record).toBeFocused();
 		// The turn before this one has a summary too.
 		await expect(slot(page, "turn-summary")).toHaveCount(2, {

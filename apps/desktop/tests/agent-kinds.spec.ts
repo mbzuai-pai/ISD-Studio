@@ -30,7 +30,7 @@ const answers = (page: Page) =>
 const FOUR = ["Allow once", "Allow for this session", "Deny…", "Deny and stop"];
 const TAKES: Record<Kind, readonly string[]> = {
 	files: FOUR,
-	folder: ["Allow and open the folder", "Deny…", "Deny and stop"],
+	folder: ["Allow the whole folder", "Deny…", "Deny and stop"],
 	rerun: FOUR,
 	part: FOUR,
 	input: FOUR.filter((_, i) => i !== 1),
@@ -40,18 +40,18 @@ const TAKES: Record<Kind, readonly string[]> = {
 	question: ["Write an answer", "Stop the turn"],
 	other: ["Allow", "Deny…", "Deny and stop"],
 };
-/** What the answers that allow let happen, under their names. */
+/** What an answer covers that lasts longer than this once, under its name. */
 const HOLDS: Record<Kind, readonly string[]> = {
-	files: ["these 2 changes", "these 2 files, any change"],
-	folder: ["until this session closes"],
-	rerun: ["without limits", "this command, no limits"],
-	part: ["without limits", "this part, no limits"],
+	files: ["these 2 files, any change"],
+	folder: ["this session, no Revoke"],
+	rerun: ["this command, every time"],
+	part: ["this part, every time"],
 	input: [],
-	address: ["this connection", "from any command"],
+	address: ["from any command"],
 	permissions: ["every command"],
-	tool: ["with this input", "with any input"],
+	tool: ["this tool, any input"],
 	question: [],
-	other: ["effect not known"],
+	other: [],
 };
 
 for (const kind of Object.keys(KINDS) as Kind[])
@@ -66,8 +66,9 @@ for (const kind of Object.keys(KINDS) as Kind[])
 			// What stands for the session says so once the person is at its button, and nothing says it before.
 			await page.mouse.move(10, 10);
 			// In a low window the answers have no room to say what they hold: there it is told at once, where the card does not say it.
+			// The card of a question has all its room there too.
 			const said = expect(slot(page, "answers-say"));
-			if (size.height > 600 || kind === "permissions")
+			if (size.height > 600 || ["permissions", "question"].includes(kind))
 				await said.toHaveText("", { useInnerText: true });
 			else await said.not.toHaveText("", { useInnerText: true });
 			await live(page);
@@ -183,9 +184,7 @@ const after = async (page: Page, answer: string) => {
 		.getByRole("menu")
 		.getByText(/^Commands can/)
 		.textContent();
-	await page
-		.getByRole("menuitem", { name: "Permissions of this session…" })
-		.click();
+	await page.getByRole("menuitem", { name: "Permissions…" }).click();
 	const list = page.getByRole("dialog", { name: /^Permissions/ });
 	await expect(list).toBeVisible();
 	return { record, name, network, list };
@@ -461,6 +460,23 @@ test("question: the Stop of the turn leaves the same place to answer it", async 
 	);
 });
 
+test("folder: in the smallest window too its name is in sight before anybody allows it", async ({
+	page,
+}) => {
+	await open(page, "folder", { width: 640, height: 480 });
+	await page.getByRole("button", { name: "Show", exact: true }).click();
+	const says = slot(page, "answers-say");
+	await page.mouse.move(10, 10);
+	for (const at of ["at rest", "on the answer"]) {
+		if (at === "on the answer") await answers(page).first().hover();
+		await expect(says).toContainText(
+			"Until this session closes the agent can change and delete anything in “/data/shared”. There is no Revoke.",
+			{ useInnerText: true },
+		);
+		await expect(says).toBeInViewport({ ratio: 1 });
+	}
+});
+
 test("folder: what a change opens for writing is told before, and stays in the permissions", async ({
 	page,
 }) => {
@@ -468,28 +484,28 @@ test("folder: what a change opens for writing is told before, and stays in the p
 	await live(page);
 	// Before anybody is at an answer: among the facts, and in the words of the answer.
 	await expect(card(page)).toContainText(
-		"all of /data/shared, until this session closes. The agent can then change and delete anything there without asking.",
+		"all of /data/shared. The agent can then change and delete anything there without asking.",
 	);
 	await expect(slot(page, "answer-holds").first()).toHaveText(
-		"until this session closes",
+		"this session, no Revoke",
 	);
-	// The one answer that allows it is not called "once", and has the room of both.
+	// The one answer that allows it is not called "once", and is no larger than those that do not.
 	const allows = answers(page).first();
-	await expect(allows).toHaveAccessibleName(/^Allow and open the folder/);
+	await expect(allows).toHaveAccessibleName(/^Allow the whole folder/);
 	const [wide, half] = await Promise.all(
 		[allows, answers(page).last()].map((one) => one.boundingBox()),
 	);
-	expect(wide?.width).toBeGreaterThan(2 * (half?.width ?? 0));
+	expect(wide?.width).toBeCloseTo(half?.width ?? 0, 0);
 	await allows.click();
 	await expect(slot(page, "answer-record").last()).toContainText(
-		"You allowed this and opened the folder",
+		"You allowed this and any change in the folder",
 	);
 	await page.locator("[data-slot=preset]").click();
 	await page.getByRole("menuitem", { name: /1 exception$/ }).click();
 	const until = page.locator("[data-slot=until-closed]");
 	await expect(until).toContainText("Write anywhere in /data/shared");
 	await expect(until).toContainText(
-		"It cannot be taken back alone: it ends when the session closes.",
+		"There is no Revoke for it: it ends when the session closes.",
 	);
 });
 
@@ -613,6 +629,27 @@ test("whoever denies and stops goes on in the message box, with the reason that 
 	await expect(message(page)).toHaveValue("Keep them in the project");
 });
 
+test("where one of the four is not offered its place stays empty, and the others are where they always are", async ({
+	page,
+}) => {
+	const places = async (kind: Kind) => {
+		await open(page, kind, WIDE);
+		return Object.fromEntries(
+			await answers(page).evaluateAll((all) =>
+				all.map((one) => {
+					const { left, width } = one.getBoundingClientRect();
+					return [one.dataset.answer, [left, width].map(Math.round)];
+				}),
+			),
+		);
+	};
+	const { session, ...others } = await places("tool");
+	expect(session).toBeDefined();
+	expect(await places("input")).toEqual(others);
+	// Nor does anything there say what the answers show.
+	await expect(card(page)).not.toContainText("only be allowed");
+});
+
 test("the way to the permissions is in sight in a low window, with how many exceptions there are", async ({
 	page,
 }) => {
@@ -621,10 +658,8 @@ test("the way to the permissions is in sight in a low window, with how many exce
 	await live(page);
 	await answers(page).nth(1).click();
 	await page.locator("[data-slot=preset]").click();
-	const way = page.getByRole("menuitem", { name: /^Permissions of this/ });
-	await expect(way).toHaveAccessibleName(
-		"Permissions of this session…, 1 exception",
-	);
+	const way = page.getByRole("menuitem", { name: /^Permissions…/ });
+	await expect(way).toHaveAccessibleName("Permissions…, 1 exception");
 	await expect(way).toBeInViewport({ ratio: 1 });
 });
 

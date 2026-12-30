@@ -542,7 +542,7 @@ test("in the table the keys reach every row, also what is not in the record and 
 	await expect(said(page)).toHaveText("The row that you are on is in view");
 	await page.keyboard.press("?");
 	await expect(page.getByRole("dialog", { name: "Keys" })).toContainText(
-		"The row above, the row below",
+		"Copy the selected bases as a table",
 	);
 	await page.keyboard.press("Escape");
 	await expect(rows).toBeFocused();

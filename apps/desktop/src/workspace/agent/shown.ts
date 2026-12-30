@@ -5,6 +5,7 @@ import {
 	approvalsEnded,
 	type LimitsId,
 	type RequestAnswer,
+	withinLimits,
 } from "@/design-system/components";
 import {
 	type About,
@@ -39,6 +40,7 @@ import {
 	BREAKS_OFF,
 	BY_APPROVAL,
 	CUT_OFF,
+	DENIED_AND_STOPPED,
 	ENDED,
 	ENDED_BY_ANSWER,
 	LIMITS,
@@ -49,6 +51,7 @@ import {
 	maybeGiven,
 	NO_BEGINNING,
 	NOT_ARRIVED,
+	NOT_ASKED,
 	NOT_GIVEN,
 	ONLY_REVOKED,
 	PART_WITHOUT,
@@ -65,6 +68,16 @@ import {
 	WITHIN_WIDER,
 	WITHOUT_LIMITS,
 } from "./words";
+
+/**
+ * How a row's act came to run. The limits that it had, where the session has others now, say more than that nobody was asked. `now` is
+ * the name of those.
+ */
+export const howOf = (
+	{ how }: Pick<Row, "how">,
+	then: string | undefined,
+	now: string,
+) => (then && withinLimits(then, now)) || how;
 
 /** What the window knows beside the events. */
 export type Place = {
@@ -536,6 +549,8 @@ function answerOf(one: FollowedRequest, item: Item, whole: Whole): Part[] {
 				became: "allowed",
 			},
 		];
+	const turn = session.turns.find(({ id }) => id === asked.turn_id);
+	const says = answer && answeredAs(answer, of.about);
 	const why = answered.message ?? undefined;
 	const reasonIs = reasonDoubt(notices);
 	return [
@@ -545,9 +560,13 @@ function answerOf(one: FollowedRequest, item: Item, whole: Whole): Part[] {
 			said: `${
 				answered.source === "session-approval"
 					? BY_APPROVAL
-					: answer
-						? answeredAs(answer, of.about)
-						: `You answered “${optionOf(one)}”`
+					: says === ANSWERED.stop &&
+							answer === "stop" &&
+							turn?.end &&
+							answered.at <= turn.end.at &&
+							!["stopped", "done"].includes(howEnded(turn) ?? "")
+						? DENIED_AND_STOPPED
+						: (says ?? `You answered “${optionOf(one)}”`)
 			} · ${clock(answered.at)}`,
 			of,
 			became: denied ? "denied" : lost ? "unknown" : "allowed",
@@ -717,6 +736,32 @@ const widened = (act: Act, requests: readonly FollowedRequest[]) =>
 			one.answered.at <= act.at,
 	);
 
+/**
+ * It would pass for what the record above it speaks of: another tool or change that was allowed, or the same again of anything that was
+ * asked about, as if a denial had not counted. A command that was allowed says itself that it had no limits.
+ */
+const passesForAsked = (
+	act: Act,
+	requests: readonly FollowedRequest[],
+	turn: FollowedTurn,
+) =>
+	requests.some((one) => {
+		if (!one.answered || one.at > act.at) return false;
+		const about = aboutOf(one, turn);
+		if (act.kind === "command")
+			return about.kind === "command" && about.command === act.start?.command;
+		if (act.kind === "tool")
+			return (
+				about.kind === "tool" &&
+				(allows(one) || about.tool === (act.start ?? act.end)?.tool)
+			);
+		const paths = act.data.changes?.map(({ path }) => path) ?? [];
+		return (
+			about.kind === "files" &&
+			(allows(one) || about.changes.some(({ path }) => paths.includes(path)))
+		);
+	});
+
 function rowOf(
 	item: Act,
 	{
@@ -744,14 +789,16 @@ function rowOf(
 		const calls = callsOf(one, turn);
 		return calls.length > 1 && calls.includes(item);
 	});
+	const passes = !by && passesForAsked(item, requests, turn);
 	const state = stateIn(item, turn, reruns, askedAgain(item, requests, turn));
 	const row = {
 		id: item.id,
 		state,
 		how: answer
-			? answer.source === "session-approval"
+			? // An answer that was given has its record above. An approval that answers by itself leaves none.
+				answer.source === "session-approval"
 				? BY_APPROVAL
-				: ANSWERED[ANSWERS[answer.option]]
+				: undefined
 			: by
 				? UNASKED
 				: unclear
@@ -760,7 +807,9 @@ function rowOf(
 						? REFUSED
 						: wider
 							? WITHIN_WIDER
-							: undefined,
+							: passes
+								? NOT_ASKED
+								: undefined,
 		...(!by &&
 			!unclear &&
 			state !== "denied" &&
@@ -797,10 +846,15 @@ function rowOf(
 						: undefined,
 				note: notes(
 					state === "lost" && MAY_STILL_RUN,
-					!!end?.exit_code && `Exit code ${end.exit_code}`,
+					// 1 says no more than that it failed.
+					!!end?.exit_code &&
+						!(state === "failed" && end.exit_code === 1) &&
+						`Exit code ${end.exit_code}`,
 					reruns && state === "failed" && BLOCKED,
 					answer && WITHOUT_LIMITS,
-					by && !answer && LIMITS_UNKNOWN,
+					((by && !answer) ||
+						(!by && !limits && state !== "denied" && !unclear && !wider)) &&
+						LIMITS_UNKNOWN,
 					partly && PART_WITHOUT,
 					end?.left_out
 						? leftOut(end.left_out, "its output")

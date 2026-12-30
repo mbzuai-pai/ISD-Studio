@@ -1,4 +1,4 @@
-// "Permissions of this session…" (docs/design/workspace-interaction.md, section 4): what the agent may do without asking, each
+// "Permissions…" (docs/design/workspace-interaction.md, section 4): what the agent may do without asking, each
 // approval that lasts for the session with a way to take it back, and what the agent can reach in the workspace. It is a popover
 // with a heading and not a menu, so that every line in it can be read with the keyboard; focus begins at the heading.
 //
@@ -76,10 +76,10 @@ export function PermissionList({
 				data-card-heading
 				className="text-base font-semibold"
 			>
-				Permissions of this session
+				Permissions
 			</h2>
 			<div className="mt-2.5">
-				<h3 className={head}>Limits: {limits.label}</h3>
+				<h3 className={head}>{limits.label}</h3>
 				{limits.says.map((text) => (
 					<p key={text} className="mt-1 text-quiet">
 						{text}
@@ -108,15 +108,15 @@ export function PermissionList({
 			)}
 			{(approved.length > 0 || untilClosed.length > 0) && (
 				<div className={part}>
-					<h3 className={head}>Exceptions of this session</h3>
+					<h3 className={head}>Exceptions</h3>
 					{untilClosed.length > 0 && (
 						<div data-slot="until-closed" className="mt-1.5 mb-3">
 							<CommandAgain name="Permissions" lines={6}>
 								<AgentCommand>{untilClosed.join("\n")}</AgentCommand>
 							</CommandAgain>
 							<p className="mt-1 text-quiet">
-								You allowed this with a change to a file. It cannot be taken
-								back alone: it ends when the session closes.
+								You allowed this with a change to a file. There is no Revoke for
+								it: it ends when the session closes.
 							</p>
 						</div>
 					)}
