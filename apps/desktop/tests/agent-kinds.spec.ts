@@ -214,7 +214,7 @@ for (const [kind, network, shown, covers] of [
 	],
 	[
 		"address",
-		"Commands cannot use the network, except where you allowed it",
+		"Commands reach the network only where you allowed it",
 		"files.rcsb.org",
 		"This address, from any command, until you close the session or quit Studio.",
 	],
@@ -226,7 +226,7 @@ for (const [kind, network, shown, covers] of [
 	],
 	[
 		"rerun",
-		"Commands cannot use the network, except where you allowed it",
+		"Commands reach the network only where you allowed it",
 		"curl -O https://rfam.org/family/RF00167/alignment",
 		"Exactly this command, started in data, in the project folder, each time without this session's limits, until you close the session or quit Studio.",
 	],
@@ -474,6 +474,33 @@ test("a menu that stands open keeps what it holds when the message box changes i
 	await region(page, "agent").locator("[data-slot=attach]").click();
 	await expect(menu).toHaveCount(1);
 	expect((await items()).join()).not.toContain("Permissions…");
+});
+
+test("a menu that stands open keeps what it holds as a question goes", async ({
+	page,
+}) => {
+	// So low that "+" holds all of it, with a question and without one.
+	await openShell(page, { width: 1360, height: 330, requests: "question" });
+	await expect(card(page)).toContainText("asks a question");
+	// Under an open menu nothing else has a role: these are found past it.
+	const attach = page.locator("[data-slot=attach]");
+	const menu = page.getByRole("menu");
+	const items = () => menu.getByRole("menuitem").allInnerTexts();
+	await attach.click();
+	const had = await items();
+	expect(had.join()).toContain("Permissions…");
+	expect(had.join()).not.toContain("From the project…");
+	// The turn is stopped by its key, which needs no press under the menu.
+	await page
+		.locator("[data-slot=composer] [aria-label=Stop]")
+		.evaluate((el: HTMLElement) => el.click());
+	await expect(page.locator("[data-slot=request-card]")).toHaveCount(0);
+	await page.waitForTimeout(200);
+	expect(await items()).toEqual(had);
+	// The next time it holds what can be attached as well.
+	await page.keyboard.press("Escape");
+	await attach.click();
+	await expect(menu).toContainText("From the project…");
 });
 
 test("question: whoever presses again and again after they were told is heard half a second later", async ({

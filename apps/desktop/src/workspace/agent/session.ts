@@ -50,6 +50,8 @@ export type Row = ActivityRowProps & {
 	preset?: string;
 	/** It is a command, and the session's limits held it or did not. */
 	ran?: "within" | "without";
+	/** It ran without the person's answer, or against it. */
+	unasked?: boolean;
 	/** What was read, for the summary. */
 	read?: string;
 	/** The files that it changed, as the runtime reported them. */
@@ -154,6 +156,8 @@ export type Turn = {
 	because?: string;
 	/** What is known of its changes is what the runtime reported: Studio did not look at the folder. */
 	reportedOnly?: boolean;
+	/** Something may have changed a file, and nothing in the turn tells of it. */
+	unheard?: boolean;
 	/** Studio had to shut the runtime down to end it. */
 	forced?: boolean;
 	/** The person ended it by answering its question in the message box, which begins the next one. */

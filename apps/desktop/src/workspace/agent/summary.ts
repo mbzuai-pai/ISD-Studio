@@ -1,4 +1,9 @@
-import { type TurnRecord, turnLines } from "@/design-system/components";
+import {
+	namedOf,
+	type ToldBefore,
+	type TurnRecord,
+	turnLines,
+} from "@/design-system/components";
 import {
 	type Asker,
 	foldersOpened,
@@ -29,19 +34,59 @@ const whatOf = ({ about }: Pick<Request, "about">) => {
 	}
 };
 
+const rowsOf = (turn: Turn) =>
+	turn.parts.flatMap((part) => (part.kind === "group" ? part.rows : []));
+/** The tools that it used, whose doings nobody but they can tell. */
+const toolsOf = (turn: Turn) => [
+	...new Set(
+		rowsOf(turn).flatMap(({ doing, mayWrite, state, text }) =>
+			doing === "Using" && mayWrite && state !== "running" ? [text] : [],
+		),
+	),
+];
+
+/** For each turn, what those before it have told in full: the same card after every turn is read by nobody. */
+export function toldBefore(turns: readonly Turn[]): ToldBefore[] {
+	/** Whether they had any limits to run without. */
+	const free = new Set<boolean>();
+	const tools = new Set<string>();
+	return turns.map((turn) => {
+		const isNone = turn.limits === "full";
+		const before = { unlimited: free.has(isNone), tools: [...tools] };
+		if (turn.ended) {
+			// One that was denied, or that waits, did not run. What was told of one that nobody had let run is about that one.
+			if (
+				rowsOf(turn).some(
+					({ ran, unasked, state }) =>
+						ran === "without" &&
+						!unasked &&
+						["done", "failed", "stopped", "left", "lost"].includes(state),
+				)
+			)
+				free.add(isNone);
+			for (const one of namedOf(toolsOf(turn))) tools.add(one);
+		}
+		return before;
+	});
+}
+
 /** The turn's own record, whatever ended it: what the summary says is counted from the rows and records that stand above it. */
-export function summaryOf(turn: Turn, to: string, by: Pick<Asker, "folder">) {
-	const rows = turn.parts.flatMap((part) =>
-		part.kind === "group" ? part.rows : [],
-	);
+export function summaryOf(
+	turn: Turn,
+	to: string,
+	by: Pick<Asker, "folder"> & Partial<Pick<Asker, "runtime">>,
+	before?: ToldBefore,
+) {
+	const rows = rowsOf(turn);
 	const acts: TurnRecord["acts"][number][] = [
-		...rows.flatMap(({ ran, state }) =>
+		...rows.flatMap(({ ran, unasked, state }) =>
 			ran && state !== "running" && state !== "waiting" && state !== "cancelled"
 				? [
 						{
 							what: "command",
 							became: state,
 							unlimited: ran === "without",
+							unasked,
 						} as const,
 					]
 				: [],
@@ -63,6 +108,7 @@ export function summaryOf(turn: Turn, to: string, by: Pick<Asker, "folder">) {
 		),
 	];
 	const read = rows.flatMap((row) => row.read ?? []);
+	const granted = grantedIn(turn, by);
 	// One that was changed twice is told once, by what is left of it: a file that was made and then changed was made.
 	const done = new Map<string, NonNullable<Row["files"]>[number]["did"]>();
 	for (const { path, did } of rows.flatMap(({ files }) => files ?? []))
@@ -70,6 +116,7 @@ export function summaryOf(turn: Turn, to: string, by: Pick<Asker, "folder">) {
 	const files = [...done];
 	return turnLines({
 		acts,
+		groups: turn.parts.filter(({ kind }) => kind === "group").length,
 		noLimits: turn.limits === "full",
 		changed: [
 			...turn.parts.flatMap((part) =>
@@ -80,21 +127,25 @@ export function summaryOf(turn: Turn, to: string, by: Pick<Asker, "folder">) {
 			...files.slice(0, NAMED).map(([name, did]) => ({ name, did })),
 		],
 		more: Math.max(0, files.length - NAMED),
-		granted: grantedIn(turn, by).map((one) =>
+		granted: granted.map((one) =>
 			one.replace(/^[A-Z]/, (first) => first.toLowerCase()),
 		),
 		opened: foldersOpened([turn], by),
 		reached: reachedIn(turn),
 		typed: typedTimes(turn),
 		unknown: unknownTimes(turn),
-		tools: [
-			...new Set(
-				rows.flatMap(({ doing, mayWrite, state, text }) =>
-					doing === "Using" && mayWrite && state !== "running" ? [text] : [],
-				),
+		tools: toolsOf(turn),
+		before,
+		mayWrite:
+			turn.unheard ||
+			rows.some(
+				({ mayWrite, ran, doing }) =>
+					mayWrite &&
+					ran !== "without" &&
+					doing !== "Using" &&
+					!(ran && granted.length > 0),
 			),
-		],
-		mayWrite: rows.some(({ mayWrite }) => mayWrite),
+		runtime: by.runtime?.name,
 		reportedOnly: turn.reportedOnly,
 		// The view comes last: it has no name of its own.
 		read: read.sort(

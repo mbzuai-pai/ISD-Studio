@@ -282,6 +282,7 @@ export type ActivityRowProps = {
 	agentSigns?: number | null;
 	/** A command or a path is in monospace. */
 	mono?: boolean;
+	isCommand?: boolean;
 	state: ActivityState;
 	/** How long it took: "0.6 s". */
 	time?: string;
@@ -369,15 +370,21 @@ export function ActivityRow({
 }
 
 /** "1 failed", "1 failed, 2 denied"; nothing where all went well. */
-function whatWentWrong(rows: readonly { state: ActivityState }[]) {
-	return (["failed", "denied"] as const)
+function whatWentWrong(rows: ActivityGroupProps["rows"], label: string) {
+	const wrong = (["failed", "denied"] as const)
 		.map((state) => ({
 			state,
 			n: rows.filter((row) => row.state === state).length,
 		}))
-		.filter(({ n }) => n > 0)
-		.map(({ state, n }) => `${n} ${activityWord[state]}`)
-		.join(", ");
+		.filter(({ n }) => n > 0);
+	const one = rows.filter(({ state }) => wentWrong(state));
+	// "Ran 1 command, 1 failed" reads as if there had been two.
+	if (
+		one.length === 1 &&
+		(rows.length === 1 || (one[0].isCommand && /\b1 command$/.test(label)))
+	)
+		return one[0].state === "failed" ? "which failed" : "which was denied";
+	return wrong.map(({ state, n }) => `${n} ${activityWord[state]}`).join(", ");
 }
 
 /** The last group of a turn with something in it that failed or was denied: it stands open when the turn ended as Failed. */
@@ -402,13 +409,44 @@ export type ActivityGroupProps = {
  * The agent's actions between two pieces of its prose: one line that opens to them. An agent that tries something, fails and
  * goes on is ordinary work: the line says "1 failed" as quietly as the rest, and the group is folded like every other.
  */
+/**
+ * The words of a row that opens, and the sign for that behind the last of them, also where they wrap: beside two lines it would stand
+ * between them. `tail` stays in one piece: a number with its unit.
+ */
+function Opens({
+	children,
+	tail = children.slice(children.lastIndexOf(" ") + 1),
+	turns,
+}: {
+	children: string;
+	tail?: string;
+	turns: string;
+}) {
+	return (
+		<>
+			{children.slice(0, children.length - tail.length)}
+			<span className="whitespace-nowrap">
+				{tail}
+				<ChevronRight
+					aria-hidden
+					className={cn(
+						"relative -top-px ml-1.5 inline size-3 transition-transform",
+						turns,
+					)}
+				/>
+			</span>
+		</>
+	);
+}
+
 export function ActivityGroup({
 	label,
 	time,
 	rows,
 	endedTheTurn = false,
 }: ActivityGroupProps) {
-	const wrong = whatWentWrong(rows);
+	const wrong = whatWentWrong(rows, label);
+	const took = time && `· ${time}`;
 	/** What the person has made of it. */
 	const [open, setOpen] = useState<boolean | null>(null);
 	return (
@@ -419,20 +457,12 @@ export function ActivityGroup({
 		>
 			<CollapsibleTrigger className="group -ml-2 inline-flex min-h-[30px] max-w-full items-center gap-1.5 rounded-md px-2 text-left text-base/5 text-quiet hover:bg-fill hover:text-chalk">
 				<span>
-					{label}
-					{wrong && `, ${wrong}`}
-					{time && (
-						<>
-							{" "}
-							{/* A number stays with its unit. */}
-							<span className="whitespace-nowrap">· {time}</span>
-						</>
-					)}
+					<Opens tail={took} turns="group-data-[state=open]:rotate-90">
+						{[wrong ? `${label}, ${wrong}` : label, took]
+							.filter(Boolean)
+							.join(" ")}
+					</Opens>
 				</span>
-				<ChevronRight
-					aria-hidden
-					className="size-3 shrink-0 transition-transform group-data-[state=open]:rotate-90"
-				/>
 			</CollapsibleTrigger>
 			<CollapsibleContent>
 				<ul className="mt-0.5 mb-2 ml-0.5 border-line-2 border-l pl-3.5">
@@ -639,6 +669,24 @@ export type TurnSummaryProps = {
 	last?: boolean;
 };
 
+/**
+ * What a row has room for beside its words, by how long these are. What became of the files matters more than the hour, which opens with
+ * the rest where it has no room, and Copy is in the menu then.
+ */
+const ROOM = {
+	plain: { hour: "", copy: "@min-[19rem]/summary:contents", inside: "" },
+	short: {
+		hour: "@max-[22.9rem]/summary:hidden",
+		copy: "@min-[20.5rem]/summary:contents",
+		inside: "@min-[22.9rem]/summary:hidden",
+	},
+	long: {
+		hour: "@max-[30rem]/summary:hidden",
+		copy: "@min-[22.9rem]/summary:contents",
+		inside: "@min-[30rem]/summary:hidden",
+	},
+};
+
 export function TurnSummary({
 	ended,
 	because,
@@ -660,14 +708,47 @@ export function TurnSummary({
 	useEffect(() => {
 		if (isOpen) details.current?.scrollIntoView({ block: "nearest" });
 	}, [isOpen]);
-	const quiet = lines.filter(({ isQuiet }) => isQuiet);
-	const telling = lines.filter(({ isQuiet }) => !isQuiet);
-	/** It ended, and there is nothing else to tell: a line like those of what the agent did, and no card. */
-	const isLine = telling.every(({ isPlain }) => isPlain) && !because && !since;
+	const drawn = lines.filter(({ isLeftOut }) => !isLeftOut);
+	const told = drawn.filter(({ isQuiet }) => !isQuiet);
+	/** It ended, and what else there is to tell has room beside that: a line like those of what the agent did, and no card. */
+	const isLine = told.every(({ short }) => short) && !because && !since;
+	/** What a press on the title opens. */
+	const quiet = drawn.filter(
+		({ isQuiet, saysMore }) => isQuiet || (isLine && saysMore),
+	);
+	const telling = isLine ? [] : told;
+	const [how, ...when] = ended.split(" · ");
+	const beside = isLine ? told.map(({ short }) => ` · ${short}`).join("") : "";
+	const room =
+		ROOM[!beside ? "plain" : `${how}${beside}`.length > 32 ? "long" : "short"];
+	const title = (
+		<span>
+			{how}
+			{when.length > 0 && (
+				<span className={room.hour}>{` · ${when.join(" · ")}`}</span>
+			)}
+			{quiet.length > 0 ? (
+				<Opens turns="group-aria-expanded:rotate-90">{beside}</Opens>
+			) : (
+				beside
+			)}
+		</span>
+	);
+	const sign = failed && (
+		<TriangleAlert
+			aria-hidden
+			className="size-4 shrink-0 text-danger forced-colors:text-[color:CanvasText]"
+		/>
+	);
+	/** What stands beside the title or above the summary is not to be seen here, and is copied with the rest. */
 	const list = (some: readonly TurnLine[]) =>
-		some.map(({ id, text }) => (
-			<li key={id} className="break-words">
-				{text}
+		some.map((line) => (
+			<li
+				key={line.id}
+				className="break-words"
+				hidden={!telling.includes(line) && !quiet.includes(line)}
+			>
+				{line.text}
 			</li>
 		));
 	return (
@@ -683,22 +764,21 @@ export function TurnSummary({
 			)}
 			data-line={isLine || undefined}
 		>
-			<div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+			<div
+				className={cn(
+					"flex items-center gap-x-1.5 gap-y-1",
+					!isLine && "flex-wrap",
+				)}
+			>
 				<h4
 					tabIndex={-1}
 					data-agent-spot={last ? "answer" : undefined}
 					data-card-heading
 					className={cn(
-						"mr-auto flex items-center rounded-sm text-base",
+						"mr-auto flex min-w-0 items-center rounded-sm text-base",
 						!isLine && "font-medium text-chalk",
 					)}
 				>
-					{failed && (
-						<TriangleAlert
-							aria-hidden
-							className="mr-1.5 size-4 shrink-0 text-danger forced-colors:text-[color:CanvasText]"
-						/>
-					)}
 					{quiet.length > 0 ? (
 						<button
 							type="button"
@@ -707,14 +787,14 @@ export function TurnSummary({
 							onClick={() => setOpen((is) => !is)}
 							className="group -ml-2 inline-flex min-h-[30px] items-center gap-1.5 rounded-md px-2 text-left hover:bg-fill hover:text-chalk"
 						>
-							{ended}
-							<ChevronRight
-								aria-hidden
-								className="size-3 shrink-0 transition-transform group-aria-expanded:rotate-90"
-							/>
+							{sign}
+							{title}
 						</button>
 					) : (
-						ended
+						<span className="inline-flex min-h-[30px] items-center gap-1.5">
+							{sign}
+							{title}
+						</span>
 					)}
 				</h4>
 				<div className="flex items-center gap-1.5">
@@ -723,8 +803,17 @@ export function TurnSummary({
 							Retry
 						</button>
 					)}
-					{onReview && !lines.some(({ isNothing }) => isNothing) && (
-						<button type="button" onClick={onReview} className={smallButton}>
+					{/* A plain row stays one: there the menu has it. */}
+					{onReview && !isLine && !lines.some((one) => one.isNothing) && (
+						<button
+							type="button"
+							onClick={onReview}
+							className={cn(
+								smallButton,
+								// Beside Retry a narrow row has no room for it, and the menu has it.
+								menu && onRetry && "@max-[21rem]/summary:hidden",
+							)}
+						>
 							Review
 						</button>
 					)}
@@ -733,7 +822,13 @@ export function TurnSummary({
 						<button
 							type="button"
 							onClick={onUndo}
-							className={cn(smallButton, menu && "@max-[19rem]/summary:hidden")}
+							className={cn(
+								smallButton,
+								menu &&
+									(onRetry
+										? "@max-[27rem]/summary:hidden"
+										: "@max-[20rem]/summary:hidden"),
+							)}
 						>
 							Undo…
 						</button>
@@ -745,7 +840,7 @@ export function TurnSummary({
 					)}
 					{/* Their names stand below them: above the first row of the turns is the title row, whose toggles they would lie over. */}
 					{answer && (
-						<span className="hidden @min-[19rem]/summary:contents">
+						<span className={cn("hidden", room.copy)}>
 							<CopyButton label="Copy the answer" side="bottom" {...answer} />
 						</span>
 					)}
@@ -774,7 +869,9 @@ export function TurnSummary({
 			)}
 			{since && <p className="text-base font-medium text-chalk">{since}</p>}
 			{telling.length > 0 && (
-				<ul className="mb-1 grid gap-[3px]">{list(telling)}</ul>
+				<ul className={cn("mb-1 grid gap-[3px]", because && "mt-[3px]")}>
+					{list(telling)}
+				</ul>
 			)}
 			<ul
 				ref={details}
@@ -782,7 +879,12 @@ export function TurnSummary({
 				hidden={!isOpen}
 				className="mb-1 scroll-mb-2 space-y-[3px]"
 			>
-				{list(quiet)}
+				{list(lines.filter((line) => !telling.includes(line)))}
+				{beside && when.length > 0 && (
+					<li data-hour className={room.inside}>
+						Ended at {when.join(" · ")}
+					</li>
+				)}
 			</ul>
 		</section>
 	);

@@ -242,7 +242,7 @@ test.describe("the limits and the model", () => {
 		await limits(page).click();
 		const menu = page.getByRole("menu");
 		await expect(menu).toContainText(
-			"Commands cannot use the network, except where you allowed it",
+			"Commands reach the network only where you allowed it",
 		);
 		await expect(menu.getByRole("menuitemradio")).toHaveCount(4);
 		await expect(menu.getByRole("menuitem")).toHaveText([
@@ -250,7 +250,7 @@ test.describe("the limits and the model", () => {
 		]);
 		// What only tells is not lost for a screen reader, which goes from entry to entry.
 		await expect(menu).toHaveAccessibleDescription(
-			/Commands cannot use the network, except where you allowed it/,
+			/Commands reach the network only where you allowed it/,
 		);
 	});
 });
@@ -446,10 +446,10 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 					if (next) await expect(chosen).toHaveText(new RegExp(`^${next}`));
 					await expect(
 						menu.getByText(
-							`${network}${n ? ", except where you allowed it" : ""}`,
-							{
-								exact: true,
-							},
+							n
+								? "Commands reach the network only where you allowed it"
+								: network,
+							{ exact: true },
 						),
 					).toBeVisible();
 
@@ -549,9 +549,11 @@ test.describe("the limits, an approval and a change for the next turn", () => {
 		});
 		// Nothing asked, and what had been approved did not run.
 		await expect(slot(page, "request-card")).toHaveCount(0);
-		await expect(slot(page, "activity-group").last()).toContainText("1 failed");
+		await expect(slot(page, "activity-group").last()).toContainText(
+			"Ran 1 command, which failed",
+		);
 		await expect(slot(page, "turn-summary").last()).toContainText(
-			"This turn changed nothing",
+			"No change seen in the project folder",
 		);
 
 		await choose(page, "Work in this project");
@@ -1044,8 +1046,16 @@ test.describe("nothing that can be pressed does nothing", () => {
 			const panel = region(page, "agent");
 			const menu = page.getByRole("menu").first();
 			const idle: string[] = [];
+			/** Press this button, found by its name: another may have come before it since. */
+			const pressOn = async (name: string) => {
+				const one = (await controls(panel)).find((c) => c.name === name);
+				await panel
+					.locator(CONTROLS)
+					.nth(one?.at ?? -1)
+					.click({ timeout: 1000 });
+			};
 			/** Press it, and see whether anything has changed. */
-			const press = async (root: Locator, at: number, name: string) => {
+			const press = async (name: string) => {
 				// Focus stands on no control, so that a press that only moves it is seen; and the same toast counts again.
 				await page.evaluate(() => {
 					const at = document.activeElement;
@@ -1053,21 +1063,17 @@ test.describe("nothing that can be pressed does nothing", () => {
 					document.body.dataset.standInAction = "";
 				});
 				const before = await state(page);
-				await root.locator(CONTROLS).nth(at).click({ timeout: 5000 });
+				await expect(() => pressOn(name)).toPass({ timeout: 10_000 });
 				await expect
 					.poll(() => state(page), { timeout: 1500, intervals: [30, 100] })
 					.not.toBe(before)
 					.catch(() => idle.push(name));
 			};
-			/** Open the menu of this button. Another button may have come before it since: it is found by its name. */
+			/** Open the menu of this button. */
 			const openMenu = (name: string) =>
 				expect(async () => {
 					if (await menu.isVisible()) return;
-					const one = (await controls(panel)).find((c) => c.name === name);
-					await panel
-						.locator(CONTROLS)
-						.nth(one?.at ?? -1)
-						.click({ timeout: 1000 });
+					await pressOn(name);
 					await expect(menu).toBeVisible({ timeout: 1000 });
 				}).toPass({ timeout: 10_000 });
 			await open(page, agent);
@@ -1088,8 +1094,8 @@ test.describe("nothing that can be pressed does nothing", () => {
 						toPress.has(name),
 					);
 					if (!next) break;
-					const { at, name } = next;
-					if (!inMenus.has(name)) await press(panel, at, name);
+					const { name } = next;
+					if (!inMenus.has(name)) await press(name);
 					else await openMenu(name);
 					if (!(await menu.isVisible())) {
 						toPress.delete(name);

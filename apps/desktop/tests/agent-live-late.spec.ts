@@ -1012,7 +1012,9 @@ test("a connection that was lost comes back by itself, and until then nothing go
 	await expect(composer(page)).not.toContainText("out of date");
 	await expect
 		.poll(heard)
-		.toContain("Stopped by you. 1 command may still be running");
+		.toContain(
+			"Stopped by you. No change was reported. 1 command may still be running",
+		);
 	expect(
 		(await heard()).filter((words) => words.includes("out of date")),
 	).toHaveLength(1);

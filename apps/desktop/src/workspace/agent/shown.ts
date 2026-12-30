@@ -337,7 +337,14 @@ function turnOf(
 	};
 	const limits = limitsIn(turn, session);
 	const row = (act: Act, by?: FollowedRequest) =>
-		rowOf(act, { turn, limits, place, requests, by });
+		rowOf(act, {
+			turn,
+			limits,
+			place,
+			requests,
+			by,
+			isHeld: isHeld(act, turn, session),
+		});
 
 	for (const item of inOrder(turn.items, during))
 		switch (item.kind) {
@@ -420,7 +427,7 @@ function turnOf(
 		action: now?.text,
 		now,
 		limits,
-		past: turn.past,
+		past: turn.past !== undefined || undefined,
 		since: end ? undefined : began,
 		...(end && {
 			ended: `${byAnswer ? ENDED_BY_ANSWER : how && how !== "done" ? ENDED[how].turn : "Done"} · ${clock(end.at)}`,
@@ -428,6 +435,7 @@ function turnOf(
 			because: becauseOf(turn, session),
 			forced: end.forced_shutdown || undefined,
 			reportedOnly: true,
+			unheard: isUnheard(turn, during, requests) || undefined,
 			worked,
 			waited,
 		}),
@@ -630,6 +638,84 @@ const letRun = (one: FollowedRequest, { turns, requests }: Followed) => {
 	const act = turn && actOf(one, turn);
 	return !!turn && !!act && giverOf(act, requests, turn) === one;
 };
+/** What the runtime said there was lost: it can have been the start of a command. */
+const LOST = ["line-too-long", "unparseable-output", "adapter-stream-ended"];
+/**
+ * Something may have changed a file, and nothing in the turn tells of it: a change of Studio's own; anything that was allowed, or whose
+ * question the runtime took back, and of which nothing more was heard; what was lost of the runtime's output; or a text of changes that
+ * names no file.
+ */
+const isUnheard = (
+	turn: FollowedTurn,
+	/** What was told while it ran and belongs to no turn. */
+	during: readonly Item[],
+	requests: readonly FollowedRequest[],
+) =>
+	(!!turn.diff?.trim() && !turn.items.some(({ kind }) => kind === "files")) ||
+	[...turn.items, ...during].some(
+		(item) => item.kind === "error" && LOST.includes(item.data.code ?? ""),
+	) ||
+	requests.some((one) => {
+		const { answered, over } = one;
+		// A rule of its own may have allowed what the runtime does not ask about any more.
+		if (!allows(one) && (over?.reason !== "withdrawn" || isOwn(one)))
+			return false;
+		const about = aboutOf(one, turn);
+		// An answer changes nothing, and an address is reached by a command that has a row.
+		if (
+			about.kind === "question" ||
+			(about.kind === "command" && about.how === "connection")
+		)
+			return false;
+		// More for every command is nothing where none ran.
+		if (
+			about.kind === "permissions" &&
+			!turn.items.some(({ kind }) => kind === "command")
+		)
+			return false;
+		// What was allowed has its own line in the summary where the agent may not have the answer, or no row could tell of it.
+		if (
+			allows(one) &&
+			((over && !arrived(over)) ||
+				(answered?.source !== "session-approval" &&
+					(about.kind === "permissions" ||
+						about.kind === "other" ||
+						(about.kind === "command" && about.how === "input"))))
+		)
+			return false;
+		const acts = [actOf(one, turn) ?? callsOf(one, turn)].flat();
+		return (
+			acts.length === 0 ||
+			acts.some(
+				(act) =>
+					statusOf(act) !== "declined" &&
+					!standsAlone(act, requests, turn) &&
+					!giverOf(act, requests, turn),
+			)
+		);
+	});
+/**
+ * The limits of its turn let a command write nothing. That is so only where the turn told them, and told where the command began: one
+ * that has run since an earlier turn has what it was given there. A folder that was opened for writing is open until the session closes.
+ */
+const isHeld = (act: Act, turn: FollowedTurn, { turns, requests }: Followed) =>
+	(turn.runs.preset === "ask" || turn.runs.preset === "read-only") &&
+	act.kind === "command" &&
+	act.start !== undefined &&
+	!requests.some((one) => {
+		// Nearly every request is about something else, and this is asked for every command of a session.
+		if (one.asked.kind !== "file-change" || !one.answered || !allows(one))
+			return false;
+		const its = turns.find(({ id }) => id === one.asked.turn_id);
+		const about = aboutOf(one, its);
+		return (
+			about.kind === "files" &&
+			about.folder !== undefined &&
+			one.answered.at <= (turn.end?.at ?? one.answered.at) &&
+			// What was opened before the session closed is not open after it, also once it has closed again.
+			its?.past === turn.past
+		);
+	});
 /** Whoever asked has the answer. */
 const arrived = ({ reason }: NonNullable<FollowedRequest["over"]>) =>
 	reason === "answered" || reason === "covered";
@@ -798,6 +884,7 @@ function rowOf(
 		place,
 		requests,
 		by,
+		isHeld,
 	}: {
 		turn: FollowedTurn;
 		limits: LimitsId | undefined;
@@ -805,6 +892,8 @@ function rowOf(
 		requests: readonly FollowedRequest[];
 		/** The request that let it happen (`giverOf`). */
 		by?: FollowedRequest;
+		/** The limits of the turn let it write nothing. */
+		isHeld: boolean;
 	},
 ): Row {
 	// A yes that the runtime did not wait for is not what let it run.
@@ -819,6 +908,8 @@ function rowOf(
 	});
 	const passes = !by && passesForAsked(item, requests, turn);
 	const state = stateIn(item, turn, reruns, askedAgain(item, requests, turn));
+	// One that began in an earlier turn has the limits of that one, and here nothing tells which.
+	const under = item.kind === "command" && !item.start ? undefined : limits;
 	const row = {
 		id: item.id,
 		state,
@@ -842,7 +933,7 @@ function rowOf(
 			!unclear &&
 			state !== "denied" &&
 			!wider &&
-			limits && { preset: limitsOf(limits).label }),
+			under && { preset: limitsOf(under).label }),
 	};
 	const began = (answer ? answer.at : by?.over?.at) ?? item.at;
 	const notes = (...some: (string | false | undefined)[]) =>
@@ -851,7 +942,7 @@ function rowOf(
 		case "command": {
 			const { end } = item;
 			// Of one that did not wait for the answer nobody knows what held it.
-			const without = by !== undefined || limits === "full";
+			const without = by !== undefined || under === "full";
 			const partly =
 				!without &&
 				requests.some((one) => {
@@ -881,7 +972,7 @@ function rowOf(
 					reruns && state === "failed" && BLOCKED,
 					answer && WITHOUT_LIMITS,
 					((by && !answer) ||
-						(!by && !limits && state !== "denied" && !unclear && !wider)) &&
+						(!by && !under && state !== "denied" && !unclear && !wider)) &&
 						LIMITS_UNKNOWN,
 					partly && PART_WITHOUT,
 					end?.left_out
@@ -889,9 +980,8 @@ function rowOf(
 						: item.missing && NO_BEGINNING("its output"),
 				),
 				ran: without || partly ? "without" : "within",
-				mayWrite:
-					state !== "denied" &&
-					(without || partly || wider || limits === "project"),
+				unasked: (by && !answer) || undefined,
+				mayWrite: state !== "denied" && (without || partly || wider || !isHeld),
 				output: item.output || undefined,
 			};
 		}
@@ -915,17 +1005,27 @@ function rowOf(
 		}
 		case "tool": {
 			const told = item.start ?? item.end;
-			const query = item.start?.query;
+			const type = told?.item_type;
+			// The end of a search has what it searched for as its tool.
+			const query =
+				item.start?.query ||
+				(type === "webSearch" && item.end?.tool !== type && item.end?.tool);
+			const looks = type === "imageView" && told?.tool;
 			return {
 				...row,
-				doing: query ? "Searching for" : "Using",
+				doing: query ? "Searching for" : looks ? "Looking at" : "Using",
 				text: query
 					? `${state === "running" ? "" : "Searched for "}“${query}”`
-					: told?.server
-						? `${told.server}: ${told.tool}`
-						: (told?.tool ?? "A tool"),
-				// What a tool does to files, only the tool knows. A search does nothing to them.
-				mayWrite: !query && state !== "denied",
+					: looks
+						? `${state === "running" ? "" : "Looked at "}${nameOfChange({ path: looks }, short(place))}`
+						: told?.server
+							? `${told.server}: ${told.tool}`
+							: (told?.tool ?? "A tool"),
+				// What a tool does to files, only the tool knows. These do nothing to them.
+				mayWrite:
+					!query &&
+					!["webSearch", "imageView", "sleep"].includes(type ?? "") &&
+					state !== "denied",
 				time:
 					item.end && ended(item)
 						? took(item.end.duration_ms ?? between(began, item.end.at))

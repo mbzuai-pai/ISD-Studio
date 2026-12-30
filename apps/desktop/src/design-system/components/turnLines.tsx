@@ -3,6 +3,14 @@
 import type { ReactNode } from "react";
 import { agentWords } from "./AgentText";
 
+/** What earlier turns have told in full of what Studio cannot tell: this one says it in short, and in full where the person asks. */
+export type ToldBefore = {
+	/** That commands ran without the limits that the session has, or without any. */
+	unlimited?: boolean;
+	/** What each of these tools did. */
+	tools?: readonly string[];
+};
+
 export type TurnRecord = {
 	/**
 	 * Each command that the agent ran or asked to run, each change, or anything else, that it asked for and did not get, and each
@@ -24,7 +32,11 @@ export type TurnRecord = {
 			| "cancelled";
 		/** The session's limits did not hold it, whichever answer let it run. */
 		unlimited?: boolean;
+		/** It did not wait for an answer, or ran against one. */
+		unasked?: boolean;
 	}[];
+	/** How many groups of what it did stand in the turn. With one, that one says all that is to be counted. */
+	groups?: number;
 	/** The turn ran under No limits: there were none to run without. */
 	noLimits?: boolean;
 	changed: readonly {
@@ -49,10 +61,16 @@ export type TurnRecord = {
 	unknown?: number;
 	/** The tools that it used, whose doings nobody but they can tell. */
 	tools?: readonly string[];
-	/** Something ran that can change a file and need not tell: "nothing changed" would say more than anyone knows. */
+	/**
+	 * Something ran that can change a file and need not tell, beside what has a line of its own: the tools, the commands without limits,
+	 * and all commands where each of them was allowed more.
+	 */
 	mayWrite?: boolean;
 	/** Studio did not look at the project folder: what is known of changes is what the runtime reported. */
 	reportedOnly?: boolean;
+	/** What runs the agent, by its name: "Codex". */
+	runtime?: string;
+	before?: ToldBefore;
 	/** What it read, and where that went: "riboswitch-set.csv (412 records)", "OpenAI". */
 	read: readonly string[];
 	to: string;
@@ -67,12 +85,16 @@ export type TurnRecord = {
 export type TurnLine = {
 	id: string;
 	text: ReactNode;
-	/** It says that the turn changed nothing: there is nothing to go over. */
+	/** Nothing is known to have changed: there is nothing to go over. */
 	isNothing?: boolean;
-	/** The turns above tell it already, or it is as one would expect: whoever wants it opens the summary. */
+	/** It is as one would expect: whoever wants it opens the summary. */
 	isQuiet?: boolean;
-	/** It is told at rest, in words as quiet as the rest of the row: it makes no card of it. */
-	isPlain?: boolean;
+	/** The turn above tells it already, or it is too little to ask for: the summary has it only where it is copied. */
+	isLeftOut?: boolean;
+	/** The same in so few words that they stand beside how the turn ended. A turn with nothing else to tell needs no card. */
+	short?: string;
+	/** It says more than the short words, and opens with the rest where these stand. */
+	saysMore?: boolean;
 };
 
 type What = TurnRecord["acts"][number]["what"];
@@ -87,11 +109,16 @@ const several = (n: number, what: string) =>
 	`${n} ${what}${n === 1 ? "" : "s"}`;
 
 /**
- * "This turn changed nothing" is said only where no command was stopped halfway, and none ran without limits, or may have. What such a command wrote, and where, nobody has
- * seen but in the project folder, and that is all that is said of it.
+ * "This turn changed nothing" is said only where no command ran, and nothing else that could write. What a command wrote nobody has seen
+ * but in the project folder, and that is all that is said of it. Where Studio did not look there either the turn says that files may
+ * have changed, at once and however it ended: "no change was reported" was read as "nothing happened". That is right only of a command
+ * whose limits let it write nothing. It is no certainty there either, as the person's own settings of the runtime can let a command go
+ * past them without a word to Studio. What has a line of its own, a tool or a command without limits, is told by that one alone: it
+ * says nothing of the others.
  */
 export function turnLines({
 	acts,
+	groups,
 	noLimits = false,
 	changed,
 	more = 0,
@@ -103,6 +130,8 @@ export function turnLines({
 	tools = [],
 	mayWrite = false,
 	reportedOnly = false,
+	runtime = "agent",
+	before = {},
 	read,
 	to,
 	worked,
@@ -155,10 +184,21 @@ export function turnLines({
 			}),
 		),
 	].filter(Boolean);
+	/** What may go on, or may have been done, is over for nobody. */
+	const isOpen = acts.some(({ became }) =>
+		["left", "lost", "unknown"].includes(became),
+	);
+	/** All that is to be counted ran without the limits, and the line that tells of that says how many they were. */
+	const isCounted =
+		free > 0 && free === ran && failed === 0 && counts.length === 1;
+	const hasRun = ["done", "failed", "stopped", "left", "lost"].some(
+		(became) => count("command", became) > 0,
+	);
 	/** Nothing ran or was let go that could have changed something without a word of it here. */
 	const isNothing =
 		changed.length === 0 &&
 		!mayWrite &&
+		!hasRun &&
 		granted.length +
 			opened.length +
 			reached.length +
@@ -166,11 +206,55 @@ export function turnLines({
 			typed +
 			unknown +
 			free +
-			open.length +
-			count("command", "stopped") +
-			count("command", "left") +
-			count("command", "lost") ===
+			open.filter(({ what }) => what !== "question").length ===
 			0;
+	/** One of the lines below says that Studio cannot tell what was written. */
+	const isTold =
+		free +
+			maybeFree +
+			granted.length +
+			opened.length +
+			typed +
+			unknown +
+			tools.length >
+		0;
+	// One that ran though nobody had said yes is news each time.
+	const knowsFree =
+		before.unlimited === true && !acts.some(({ unasked }) => unasked);
+	const knowsTools =
+		tools.length > 0 && tools.every((one) => before.tools?.includes(one));
+	/** Something could have changed files, beside those that were reported, and nobody would have told of it. */
+	const isUnseen =
+		reportedOnly &&
+		(mayWrite ||
+			knowsTools ||
+			open.some(
+				({ what, unlimited }) =>
+					what !== "question" && !(what === "command" && unlimited),
+			));
+	/** Its commands ran, and its limits let them write nothing. */
+	const isHeld = reportedOnly && !isTold && !isUnseen && hasRun;
+	const [text, short] = isNothing
+		? ["This turn changed nothing", "changed nothing"]
+		: reportedOnly
+			? ["No change was reported", "no change reported"]
+			: ["No change seen in the project folder", "no change seen"];
+	const none: TurnLine = {
+		id: "none",
+		text,
+		short,
+		isNothing: true,
+		// Whoever sees that it was cut short asks this first.
+		isQuiet: !cutShort,
+		// Of a turn that did nothing it goes without saying.
+		isLeftOut: !cutShort && acts.length + read.length + (groups ?? 0) === 0,
+	};
+	const others = changed.length > 0;
+	const unseen: TurnLine = {
+		id: "unseen",
+		text: `${others ? "Other files" : "Files"} may have changed`,
+		short: `${others ? "other files" : "files"} may have changed`,
+	};
 	return [
 		...(changed.length > 0
 			? [
@@ -178,6 +262,7 @@ export function turnLines({
 						id: `changed-${name}`,
 						// What has versions has a card of its own in the turn.
 						isQuiet: to !== undefined,
+						isLeftOut: to !== undefined,
 						text: (
 							<>
 								{did ?? (from ? "Changed" : "Created")}{" "}
@@ -198,29 +283,17 @@ export function turnLines({
 							]
 						: []),
 				]
-			: [
-					{
-						id: "none",
-						text: isNothing
-							? "This turn changed nothing"
-							: reportedOnly
-								? "No change to a file was reported"
-								: "No change seen in the project folder",
-						isNothing,
-						// Whoever sees that it was cut short asks this first; and where only the runtime could have told of a change, that is said.
-						isQuiet: !cutShort && (isNothing || !reportedOnly),
-						isPlain: !cutShort,
-					},
-				]),
-		...(counts.length > 0
+			: isNothing || isHeld || !reportedOnly
+				? [none]
+				: []),
+		...(isUnseen ? [unseen] : []),
+		...(counts.length > 0 && !isCounted
 			? [
 					{
 						id: "ran",
 						text: counts.join("; "),
-						// What may go on, or may have been done, is over for nobody.
-						isQuiet: !acts.some(({ became }) =>
-							["left", "lost", "unknown"].includes(became),
-						),
+						isQuiet: !isOpen,
+						isLeftOut: !isOpen && groups !== undefined && groups < 2,
 					},
 				]
 			: []),
@@ -229,6 +302,8 @@ export function turnLines({
 					{
 						id: "limits",
 						text: `${several(free, "command")} ran ${without}. Studio cannot tell what ${free === 1 ? "it" : "they"} read, wrote or reached.`,
+						short: knowsFree ? "ran without limits" : undefined,
+						saysMore: true,
 					},
 				]
 			: []),
@@ -296,6 +371,19 @@ export function turnLines({
 					{
 						id: "tools",
 						text: `Used ${listOf(tools)}. Studio cannot tell what ${tools.length === 1 ? "that tool" : "those tools"} changed or sent.`,
+						isQuiet: knowsTools,
+					},
+				]
+			: []),
+		// For whoever asks why it says no more of the files, where no line above has said it.
+		...((isUnseen && !isTold) || isHeld
+			? [
+					{
+						id: "why",
+						text: isUnseen
+							? "Studio did not look for changed files"
+							: `The limits let no command write, unless your own ${runtime} settings allow it`,
+						isQuiet: true,
 					},
 				]
 			: []),
@@ -310,18 +398,29 @@ export function turnLines({
 			: []),
 		...(worked === undefined
 			? []
-			: [{ id: "time", text: turnTime(worked, waited), isQuiet: true }]),
+			: [
+					{
+						id: "time",
+						text: turnTime(worked, waited),
+						isQuiet: true,
+						isLeftOut: worked + waited < SHORT,
+					},
+				]),
 	];
 }
 
+/** So short, in seconds, a turn is that nobody asks how long it took. */
+const SHORT = 10;
+
+/** Those of so many that a line names. */
+export const namedOf = (all: readonly string[]) =>
+	all.length > 4 ? all.slice(0, 3) : all;
 /** "a, b and c", and of more than four "a, b, c and 3 more". */
 const listOf = (all: readonly string[]) => {
 	// Names that the agent chose: a character in them that is not seen is told.
-	const names = all.map(agentWords);
-	const some =
-		names.length > 4
-			? [...names.slice(0, 3), `${names.length - 3} more`]
-			: names;
+	const names = namedOf(all).map(agentWords);
+	const more = all.length - names.length;
+	const some = more > 0 ? [...names, `${more} more`] : names;
 	return some.length > 1
 		? `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`
 		: some[0];

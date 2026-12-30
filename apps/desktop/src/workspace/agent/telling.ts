@@ -7,6 +7,7 @@ import {
 	hiddenIn,
 	type LimitsId,
 	signsOfRequest,
+	type ToldBefore,
 } from "@/design-system/components";
 import { spokenShortcut } from "@/design-system/shortcuts";
 import { REQUEST_KEY } from "../keys";
@@ -18,6 +19,7 @@ import {
 } from "../returnedWords";
 import { type Asker, wordsOf } from "./card";
 import type { Ask, Choice, Turn } from "./session";
+import { summaryOf } from "./summary";
 import {
 	becauseOf,
 	ENDED,
@@ -116,23 +118,38 @@ export const cannotHave = (
 });
 
 /** How a turn ended, once. */
-export function endedAs(turn: Turn) {
-	if (turn.state === "done") return "Done";
+export function endedAs(turn: Turn, before?: ToldBefore) {
 	if (
+		turn.state !== "done" &&
 		turn.state !== "stopped" &&
 		turn.state !== "failed" &&
 		turn.state !== "interrupted"
 	)
 		return undefined;
-	const how = turn.byAnswer ? ENDED_BY_ANSWER : ENDED[turn.state].turn;
+	const how =
+		turn.state === "done"
+			? "Done"
+			: turn.byAnswer
+				? ENDED_BY_ANSWER
+				: ENDED[turn.state].turn;
 	const because = becauseOf(turn);
 	const lost = turn.parts
 		.flatMap((part) => (part.kind === "group" ? part.rows : []))
 		.filter(({ ran, state }) => ran && state === "lost").length;
+	const told = summaryOf(turn, "", { folder: "" }, before).filter(
+		({ isQuiet, isLeftOut }) => !isQuiet && !isLeftOut,
+	);
 	return [
 		because ? `${how}${turn.state === "stopped" ? ". " : ": "}${because}` : how,
+		// What stands beside that: whoever does not see the row is told it too, and not what the row leaves for whoever opens it.
+		...told.flatMap(({ text, short }) =>
+			short && typeof text === "string" ? [text.split(". ")[0]] : [],
+		),
 		lost > 0 &&
 			`${lost === 1 ? "1 command" : `${lost} commands`} may still be running`,
+		// Of what needs a card they are told that there is one.
+		told.some(({ id, short }) => !short && !(id === "ran" && lost > 0)) &&
+			"The summary says more",
 	]
 		.filter(Boolean)
 		.join(". ");

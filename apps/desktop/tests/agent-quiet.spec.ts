@@ -6,7 +6,15 @@ import {
 	turnLines,
 } from "../src/design-system/components/turnLines";
 import { LIMITS } from "../src/workspace/agent/words";
-import { field, limits, open as openLive, say } from "./live-panel";
+import {
+	answer,
+	card,
+	field,
+	hears,
+	limits,
+	open as openLive,
+	say,
+} from "./live-panel";
 import {
 	DEV,
 	layoutKey,
@@ -35,16 +43,27 @@ const pageMenu = async (page: Page, name: string) => {
 const summary = (page: Page) => slot(page, "turn-summary").last();
 const NOTHING = "This turn changed nothing";
 
-for (const agent of ["failed", "stopped"] as const)
-	test(`a turn that ${agent === "failed" ? "failed" : "was stopped"} says at once that nothing was changed, and offers no Review of nothing`, async ({
+for (const [agent, says] of [
+	["failed", "Failed · 07:12"],
+	// With nothing else to tell it is a row, and has it beside how it ended.
+	["stopped", "Stopped by you · 07:12 · no change seen"],
+] as const)
+	test(`a turn that ${agent === "failed" ? "failed" : "was stopped"} says at once whether a change was seen, and one that was done only when it is opened`, async ({
 		page,
 	}) => {
 		await openShell(page, { ...WIDE, agent });
-		await expect(summary(page).getByText(NOTHING)).toBeVisible();
-		await expect(button(page, "Review")).toHaveCount(0);
-		// One that came to its end keeps that for whoever opens it.
+		await expect(summary(page).getByRole("heading")).toHaveText(says);
+		const line = summary(page).getByText(
+			"No change seen in the project folder",
+		);
+		await expect(line).toBeVisible({ visible: agent === "failed" });
+		await expect(
+			summary(page).getByRole("button", { name: "Review" }),
+		).toHaveCount(0);
 		const done = slot(page, "turn-summary").first();
 		await expect(done).toHaveAccessibleName(/^Summary: Done/);
+		// Where nothing can have been changed there is nothing to go over.
+		await expect(done.getByRole("button", { name: "Review" })).toHaveCount(0);
 		await expect(done.getByText(NOTHING)).toBeHidden();
 		await done.getByRole("button", { name: /^Done/ }).click();
 		await expect(done.getByText(NOTHING)).toBeVisible();
@@ -76,7 +95,7 @@ test("in the narrowest panel a turn's row stays one row, and the menu copies the
 	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 	const at = (agentWidth: number) => ({
 		...WIDE,
-		agent: "failed" as const,
+		agent: "finished" as const,
 		stored: { [layoutKey("alpha")]: { version: 1, agentWidth } },
 	});
 	const copy = () =>
@@ -93,18 +112,99 @@ test("in the narrowest panel a turn's row stays one row, and the menu copies the
 							.map(({ y, height }) => Math.round(y + height / 2)),
 					).size,
 			);
-	await openShell(page, at(400));
+	/** It failed after it had changed something: no other end has so many buttons. */
+	const failsAt = async (agentWidth: number) => {
+		await openShell(page, at(agentWidth));
+		await page.evaluate(() => window.shellDev?.end("failed"));
+		await expect(summary(page)).toHaveAccessibleName(/^Summary: Failed/);
+	};
+	for (const width of [370, 440, 455, 470, 485, 500, 520, 640]) {
+		await failsAt(width);
+		expect(await rows(), `${width}`).toBe(1);
+	}
+	const undo = summary(page).getByRole("button", { name: "Undo…" });
+	await expect(undo).toBeVisible();
+	await failsAt(400);
+	await expect(undo).toBeHidden();
+	const review = summary(page).getByRole("button", { name: "Review" });
 	await expect(copy()).toBeVisible();
+	await expect(review).toBeVisible();
 	expect(await rows()).toBe(1);
-	await openShell(page, at(340));
+	await failsAt(340);
 	await expect(copy()).toBeHidden();
+	await expect(review).toBeHidden();
 	expect(await rows()).toBe(1);
 	await summary(page).getByRole("button", { name: "Turn menu" }).click();
+	await expect(page.getByRole("menuitem", { name: "Review" })).toBeVisible();
 	await page.getByRole("menuitem", { name: "Copy the answer" }).click();
 	await expect(page.getByText("Answer copied")).toBeVisible();
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
 		/^Stem 3 is in 377 of the 412 records\./,
 	);
+});
+
+test("the end of a turn is one row in a panel of any width, and says less of the hour where it has more to say", async ({
+	page,
+}) => {
+	const at = async (
+		agentWidth: number,
+		how: { agent: "finished" | "failed" | "stopped" },
+	) => {
+		await openShell(page, {
+			...WIDE,
+			...how,
+			stored: { [layoutKey("alpha")]: { version: 1, agentWidth } },
+		});
+		const end = summary(page);
+		await expect(end).toBeVisible();
+		const box = await end.locator("> div").first().boundingBox();
+		return Math.round(box?.height ?? 0);
+	};
+	const hour = summary(page).getByText(/^ · \d\d:\d\d$/);
+	for (const agentWidth of [356, 372, 380, 388, 400, 440]) {
+		for (const agent of ["finished", "failed", "stopped"] as const)
+			expect(await at(agentWidth, { agent }), `${agent}, ${agentWidth}`).toBe(
+				32,
+			);
+		// The last of them is the one that was stopped. A turn that has no more to say has its hour in any panel.
+		if (agentWidth < 400) await expect(hour).toBeHidden();
+		else await expect(hour).toBeVisible();
+		await expect(
+			slot(page, "turn-summary")
+				.first()
+				.getByText(/^ · \d\d:\d\d$/),
+		).toBeVisible();
+	}
+});
+
+test("a turn that has only to say what it changed is one row, and what it leads to is in its menu", async ({
+	page,
+}) => {
+	const end = summary(page);
+	const middle = async (name: string) => {
+		const box = await end.getByRole("button", { name }).boundingBox();
+		return (box?.y ?? 0) + (box?.height ?? 0) / 2;
+	};
+	for (const agentWidth of [420, 340]) {
+		await openShell(page, {
+			...WIDE,
+			agent: "stopped",
+			stored: { [layoutKey("alpha")]: { version: 1, agentWidth } },
+		});
+		await expect(end).toHaveAttribute("data-line", "true");
+		await expect(end.getByRole("button", { name: "Review" })).toHaveCount(0);
+		expect(
+			Math.abs((await middle("Stopped by you")) - (await middle("Turn menu"))),
+		).toBeLessThan(2);
+	}
+	// Where no change was seen the menu does not lead there either.
+	await end.getByRole("button", { name: "Turn menu" }).click();
+	await expect(page.getByRole("menuitem").first()).toBeVisible();
+	await expect(page.getByRole("menuitem", { name: "Review" })).toHaveCount(0);
+	await page.keyboard.press("Escape");
+	await openShell(page, { ...WIDE, agent: "finished" });
+	await end.getByRole("button", { name: "Turn menu" }).click();
+	await expect(page.getByRole("menuitem", { name: "Review" })).toBeVisible();
 });
 
 test("an empty session shows a question to try, and says nothing that the message box says", async ({
@@ -223,8 +323,81 @@ test("a turn's row tells at rest what may go on or was changed, and what it did 
 	);
 	// Only the runtime could have told of a change, and a command ran that could have made one.
 	const reported = { reportedOnly: true, mayWrite: true };
-	expect(atRest(reported)).toEqual(["none"]);
-	expect(atRest({ ...reported, mayWrite: false })).toEqual([]);
+	expect(atRest(reported)).toEqual(["unseen"]);
+	expect(atRest({ ...reported, cutShort: true })).toEqual(["unseen"]);
+	// Nor does a change that was reported say that it was the only one.
+	const changed = [{ name: "a.csv", did: "Changed" }] as const;
+	expect(atRest({ ...reported, changed })).toEqual(["changed-a.csv", "unseen"]);
+	expect(atRest({ reportedOnly: true, changed })).toEqual(["changed-a.csv"]);
+	expect(atRest({ mayWrite: true, changed })).toEqual(["changed-a.csv"]);
+	// It is no question of how the turn ended: limits that let no command write hold one that is stopped halfway too.
+	const stopped = [{ what: "command", became: "stopped" }] as const;
+	for (const cutShort of [false, true])
+		expect(
+			turnLines({
+				acts: stopped,
+				changed: [],
+				read: [],
+				to: "OpenAI",
+				reportedOnly: true,
+				cutShort,
+			})[0],
+		).toMatchObject({ isNothing: true, isQuiet: !cutShort });
+	// What is told of a tool or of a command without limits says nothing of the others; and by itself it is enough.
+	for (const told of [
+		{ granted: ["use the network"] },
+		{ acts: [{ what: "command", became: "done", unlimited: true }] },
+		{ acts: [{ what: "command", became: "unknown", unlimited: true }] },
+		{ opened: ["/data"] },
+		{ typed: 1 },
+		{ unknown: 1 },
+		{ tools: ["a tool"] },
+	] as const) {
+		const all = atRest({ ...reported, ...told, cutShort: true });
+		expect(all[0], JSON.stringify(told)).toBe("unseen");
+		expect(
+			atRest({ reportedOnly: true, ...told, cutShort: true }),
+			JSON.stringify(told),
+		).toEqual(all.slice(1));
+	}
+	// What ran is counted once: apart from what ran without the limits only where there is more to count.
+	const free = { what: "command", became: "done", unlimited: true } as const;
+	const held = { what: "command", became: "done" } as const;
+	const ids = (...acts: TurnRecord["acts"]) =>
+		turnLines({
+			acts,
+			changed: [],
+			read: [],
+			to: "OpenAI",
+			reportedOnly: true,
+		}).map(({ id }) => id);
+	expect(ids(free, free)).toEqual(["limits"]);
+	expect(ids(free, held)).toEqual(["ran", "limits"]);
+	expect(ids({ ...free, became: "failed" })).toEqual(["ran", "limits"]);
+	expect(ids(free, { what: "change", became: "denied" })).toEqual([
+		"ran",
+		"limits",
+	]);
+	// An address says nothing of files, nor does an answer; what the command that reached it did to them is told beside it.
+	expect(
+		atRest({ reportedOnly: true, reached: ["rfam.org"], cutShort: true }),
+	).toEqual(["none", "reached"]);
+	expect(
+		atRest({
+			reportedOnly: true,
+			acts: [{ what: "question", became: "unknown" }],
+		}),
+	).toEqual(["ran"]);
+	expect(
+		atRest({
+			reportedOnly: true,
+			acts: [{ what: "change", became: "unknown" }],
+		}),
+	).toEqual(["unseen", "ran"]);
+	expect(atRest({ mayWrite: true, typed: 1, cutShort: true })).toEqual([
+		"none",
+		"typed",
+	]);
 	await openShell(page, { ...WIDE, agent: "finished" });
 	// The one before it has nothing to tell, and is no card but a line.
 	await expect(slot(page, "turn-summary").first()).toHaveAttribute(
@@ -242,22 +415,43 @@ test("a turn's row tells at rest what may go on or was changed, and what it did 
 });
 
 test("a turn is said to have changed nothing only where nothing ran that could have", () => {
-	const isNothing = (record: Partial<TurnRecord>) =>
+	const linesOf = (record: Partial<TurnRecord>) =>
 		turnLines({
 			acts: [],
 			changed: [],
 			read: [],
 			to: "OpenAI",
 			...record,
-		}).some((line) => line.isNothing);
+		});
+	const isNothing = (record: Partial<TurnRecord>) =>
+		linesOf(record).some(({ text }) => text === NOTHING);
 	const command = { what: "command" } as const;
-	expect(isNothing({ acts: [{ ...command, became: "done" }] })).toBe(true);
+	expect(isNothing({})).toBe(true);
+	// An answer changes no file, whether or not it arrived.
+	expect(isNothing({ acts: [{ what: "question", became: "unknown" }] })).toBe(
+		true,
+	);
+	for (const became of ["denied", "cancelled"] as const)
+		expect(isNothing({ acts: [{ ...command, became }] }), became).toBe(true);
+	// Limits that let a command write nothing are no certainty. There is nothing to go over all the same.
+	for (const became of ["done", "failed", "stopped", "left", "lost"] as const) {
+		const ran = { acts: [{ ...command, became }] };
+		expect(isNothing(ran), became).toBe(false);
+		const told = (record: Partial<TurnRecord>) =>
+			linesOf({ ...ran, ...record }).find(({ id }) => id === "none");
+		expect(told({}), became).toMatchObject({
+			text: "No change seen in the project folder",
+			isNothing: true,
+		});
+		expect(told({ reportedOnly: true }), became).toMatchObject({
+			text: "No change was reported",
+			isNothing: true,
+		});
+	}
 	for (const record of [
 		{ mayWrite: true },
 		{ acts: [{ ...command, became: "done", unlimited: true } as const] },
-		...(["stopped", "left", "lost", "unknown"] as const).map((became) => ({
-			acts: [{ ...command, became }],
-		})),
+		{ acts: [{ ...command, became: "unknown" } as const] },
 		{ granted: ["use the network"] },
 		{ opened: ["/data"] },
 		{ reached: ["rfam.org"] },
@@ -323,23 +517,194 @@ test("with the pointer nothing stands over the answers until it is on one", asyn
 	await expect(says).toHaveText(/\S/, { useInnerText: true });
 });
 
-test("that no change was reported stands under a turn that could have made one, and makes no card of it", async ({
+test("that files may have changed stands beside how the turn ended, and makes no card of it", async ({
 	page,
 }) => {
 	await openLive(page);
+	const ended = slot(page, "turn-summary").last();
+	const works = async (ends: () => Promise<unknown>) => {
+		await say(page, "Work");
+		await expect(slot(page, "live-line")).toContainText("sleep 60");
+		await ends();
+		await expect(slot(page, "live-line")).toHaveCount(0);
+		await expect(ended).toHaveAttribute("data-line", "true");
+		return ended.getByRole("heading");
+	};
+	const finishes = () => page.evaluate(() => window.shellDev?.service.finish());
+	const stops = () => button(page, "Stop").click();
+	// Under these limits no command can, but for the person's own settings: that is told where the person asks.
+	await expect(await works(finishes)).toHaveText(/^Done · \d\d:\d\d$/);
+	await expect(await works(stops)).toHaveText(
+		/^Stopped by you · \d\d:\d\d · no change reported$/,
+	);
+	const held = ended.getByText(
+		"The limits let no command write, unless your own Codex settings allow it",
+	);
+	await expect(held).toBeHidden();
+	await ended.getByRole("button", { name: /^Stopped/ }).click();
+	await expect(held).toBeVisible();
+	await ended.getByRole("button", { name: "Turn menu" }).click();
+	await expect(page.getByRole("menuitem", { name: "Review" })).toHaveCount(0);
+	await page.keyboard.press("Escape");
+	await limits(page).click();
+	await page
+		.getByRole("menuitemradio", { name: /^Work in this project/ })
+		.click();
+	await expect(await works(finishes)).toHaveText(
+		/^Done · \d\d:\d\d · files may have changed$/,
+	);
+	await expect(await works(stops)).toHaveText(
+		/^Stopped by you · \d\d:\d\d · files may have changed$/,
+	);
+	// The longer words leave no room for the hour here: it opens with the rest. The row stays one row.
+	const hour = ended.getByText(/^ · \d\d:\d\d$/);
+	const inside = ended.getByText(/^Ended at \d\d:\d\d$/);
+	await expect(hour).toBeHidden();
+	await expect(inside).toBeHidden();
+	const row = await ended.locator("> div").first().boundingBox();
+	expect(Math.round(row?.height ?? 0)).toBe(32);
+	// Whoever asks why that is all there is to say is told when they open it.
+	const why = ended.getByText("Studio did not look for changed files");
+	await expect(why).toBeHidden();
+	await ended.getByRole("button", { name: /^Stopped/ }).click();
+	await expect(why).toBeVisible();
+	await expect(inside).toBeVisible();
+});
+
+test("that Studio cannot tell what a command without limits did is a card once, and after that opens with the row", async ({
+	page,
+}) => {
+	await openLive(page);
+	const ends = slot(page, "turn-summary");
+	const told = /^1 command ran without this session's limits\. Studio cannot/;
+	const runs = async (n: number) => {
+		// Where the pointer rests an answer that comes under it takes a second press.
+		await page.mouse.move(10, 10);
+		await say(page, `Run touch ${n}`);
+		await answer(page, "Allow once");
+		await expect(card(page)).toHaveCount(0);
+		await expect(ends).toHaveCount(n);
+	};
+	await runs(1);
+	await expect(ends.last()).not.toHaveAttribute("data-line");
+	await expect(ends.last().getByText(told)).toBeVisible();
+	const heard = await hears(page);
+	await runs(2);
+	await expect(ends.last()).toHaveAttribute("data-line", "true");
+	await expect(ends.last().getByRole("heading")).toHaveText(
+		/^Done · \d\d:\d\d · ran without limits$/,
+	);
+	await expect(ends.last().getByText(told)).toBeHidden();
+	await ends.last().getByRole("button", { name: /^Done/ }).click();
+	await expect(ends.last().getByText(told)).toBeVisible();
+	// The first one stays as it was.
+	await expect(ends.first().getByText(told)).toBeVisible();
+	expect((await heard()).join("; ")).toContain(
+		"Done. 1 command ran without this session's limits",
+	);
+});
+
+test("where the words of a row take two lines, its sign stands behind the last of them", async ({
+	page,
+}) => {
+	await openShell(page, {
+		...WIDE,
+		service: "steer",
+		stored: { [layoutKey("alpha")]: { version: 1, agentWidth: 340 } },
+	});
 	await limits(page).click();
 	await page
 		.getByRole("menuitemradio", { name: /^Work in this project/ })
 		.click();
 	await say(page, "Work");
 	await expect(slot(page, "live-line")).toContainText("sleep 60");
-	await page.evaluate(() => window.shellDev?.service.finish());
-	const done = slot(page, "turn-summary").last();
-	await expect(done).toContainText("Done");
-	await expect(
-		done.getByText("No change to a file was reported"),
-	).toBeVisible();
-	await expect(done).toHaveAttribute("data-line", "true");
+	await button(page, "Stop").click();
+	const row = slot(page, "turn-summary")
+		.last()
+		.getByRole("button", {
+			name: /^Stopped by you/,
+		});
+	await expect(row).toBeVisible();
+	expect((await row.boundingBox())?.height).toBeGreaterThan(36);
+	// Wherever the words break.
+	const apart = await row.evaluate((el) => {
+		const apart: string[] = [];
+		const sign = el.querySelector("svg");
+		const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+		const last = document.createRange();
+		while (text.nextNode())
+			if (text.currentNode.textContent)
+				last.selectNodeContents(text.currentNode);
+		for (let width = 120; width <= 360; width += 2) {
+			el.style.width = `${width}px`;
+			const word = last.getBoundingClientRect();
+			const at = sign?.getBoundingClientRect() ?? new DOMRect();
+			const gap = at.left - word.right;
+			const off = (at.top + at.bottom - word.top - word.bottom) / 2;
+			if (gap < 3 || gap > 9 || Math.abs(off) > 2)
+				apart.push(`${width}: ${gap} beside and ${off} below`);
+		}
+		return apart;
+	});
+	expect(apart).toEqual([]);
+});
+
+test("a turn's end leaves out what the turn above it tells, and what is copied has it", async ({
+	page,
+	context,
+}) => {
+	const inside = async (record: Partial<TurnRecord>) =>
+		turnLines({
+			acts: [{ what: "command", became: "done" }],
+			changed: [],
+			read: [],
+			to: "OpenAI",
+			...record,
+		}).flatMap(({ id, isLeftOut }) => (isLeftOut ? [] : [id]));
+	// One group says what ran, and two are added up.
+	expect(await inside({ groups: 1 })).toEqual(["none"]);
+	expect(await inside({ groups: 2 })).toEqual(["none", "ran"]);
+	expect(
+		await inside({ groups: 1, acts: [{ what: "command", became: "left" }] }),
+	).toEqual(["none", "ran"]);
+	// Nobody asks how long a short one took, with the waiting; nor what one changed that did nothing.
+	expect(await inside({ groups: 1, worked: 9 })).toEqual(["none"]);
+	expect(await inside({ groups: 1, worked: 9, waited: 1 })).toEqual([
+		"none",
+		"time",
+	]);
+	expect(await inside({ acts: [] })).toEqual([]);
+	expect(await inside({ acts: [], cutShort: true })).toEqual(["none"]);
+	await openShell(page, { ...WIDE, agent: "finished" });
+	const end = summary(page);
+	await end.getByRole("button", { name: /^Done/ }).click();
+	await expect(end.getByText(/^Read 2 items/)).toBeVisible();
+	// The figure has its card right above.
+	const figure = end.getByRole("listitem", { includeHidden: true }).filter({
+		hasText: "Changed Figure-2 v1 → v2",
+	});
+	await expect(figure).toHaveCount(1);
+	await expect(figure).toBeHidden();
+	// What was stopped has its hour in the row or among the rest, and once in what is copied.
+	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+	await openShell(page, { ...WIDE, agent: "stopped" });
+	await end.getByRole("button", { name: "Turn menu" }).click();
+	await page.getByRole("menuitem", { name: "Copy the summary" }).click();
+	const copied = await page.evaluate(() => navigator.clipboard.readText());
+	expect(copied).toMatch(/^Stopped by you · 07:12\n/);
+	expect(copied).toContain("\nNo change seen in the project folder\n");
+	expect(copied.match(/07:12/g)).toHaveLength(1);
+});
+
+test("of one that failed the turn does not say it as if there had been two", async ({
+	page,
+}) => {
+	await openShell(page, { ...WIDE, agent: "failed" });
+	const groups = slot(page, "activity-group");
+	await expect(groups.nth(1)).toContainText(
+		"Read 2 items; ran 1 command, which failed",
+	);
+	await expect(groups.nth(2)).toContainText("Ran 1 command, which failed");
 });
 
 test("the narrowest panel has Undo in the turn's menu, so that its buttons stay in one row", async ({

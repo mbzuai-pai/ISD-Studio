@@ -459,6 +459,7 @@ const readRows = (limits: LimitsId): Row[] => [
 		time: "0.6 s",
 		preset: limitsOf(limits).label,
 		ran: limits === "full" ? "without" : "within",
+		mayWrite: limits === "full" || limits === "project",
 		output:
 			"Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nModuleNotFoundError: No module named 'umap'",
 	},
@@ -558,6 +559,7 @@ function rowOf(id: string, asked: Ask, limits: LimitsId): Row {
 		state: "done",
 		time: "3 s",
 		ran: "without",
+		mayWrite: true,
 		...(limits === "full"
 			? { preset: limitsOf(limits).label }
 			: { note: WITHOUT_LIMITS }),

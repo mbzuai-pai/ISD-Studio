@@ -150,7 +150,7 @@ export function AnswerRecord({
 						aria-describedby={more && noteId}
 						className="group flex min-h-(--target-min) w-full flex-wrap items-baseline gap-x-2 rounded-md px-2 py-0.5 text-left hover:bg-fill hover:text-chalk"
 					>
-						<span>{said}</span>
+						<span className="text-base/5">{said}</span>
 						{/* As high with the words after the command as without: what is said later of an approval moves nothing under it. */}
 						<span className="flex min-h-[1lh] min-w-[min(100%,144px)] flex-1 items-center gap-1.5">
 							<span

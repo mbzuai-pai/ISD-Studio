@@ -14,11 +14,12 @@ import {
 } from "../src/workspace/agent/follow";
 import type { Part, Turn } from "../src/workspace/agent/session";
 import { howOf, took, turnsOf, waitingOf } from "../src/workspace/agent/shown";
-import { summaryOf } from "../src/workspace/agent/summary";
+import { summaryOf, toldBefore } from "../src/workspace/agent/summary";
 import { endedAs } from "../src/workspace/agent/telling";
 import { becauseOf } from "../src/workspace/agent/words";
 
 const PLACE = { folder: "/project", approvals: [] as SessionApproval[] };
+const CODEX = { ...PLACE, runtime: { name: "Codex" } };
 const all = (events: readonly BridgeEvent[]) => events.reduce(follow, NOTHING);
 const recorded = (name: string): BridgeEvent[] =>
 	JSON.parse(
@@ -64,7 +65,7 @@ const line = (part: Part): string => {
 	}
 };
 const summary = (turn: Turn) =>
-	summaryOf(turn, "OpenAI", PLACE).map(({ text }) =>
+	summaryOf(turn, "OpenAI", CODEX).map(({ text }) =>
 		renderToStaticMarkup(text)
 			.replace(/<[^>]*>/g, "")
 			.replaceAll("&#x27;", "'"),
@@ -72,6 +73,12 @@ const summary = (turn: Turn) =>
 const turns = (events: readonly BridgeEvent[], place = PLACE) =>
 	turnsOf(all(events), place);
 
+const UNCHANGED = "This turn changed nothing";
+const UNSEEN = "Files may have changed";
+/** Of a command whose limits let it write nothing. */
+const UNREPORTED = "No change was reported";
+const HELD =
+	"The limits let no command write, unless your own Codex settings allow it";
 const FREE =
 	"1 command ran without this session's limits. Studio cannot tell what it read, wrote or reached.";
 
@@ -87,8 +94,9 @@ test("a turn with words and a command", () => {
 	]);
 	// Its commands cannot change a file under these limits.
 	expect(summary(turn)).toEqual([
-		"This turn changed nothing",
+		UNREPORTED,
 		"Ran 1 command",
+		HELD,
 		"Worked 21 s",
 	]);
 });
@@ -101,9 +109,9 @@ test("a command that was allowed stands under the answer that let it run", () =>
 		"Done.",
 		"Done",
 	]);
+	// That nobody has reported a change is left out: it reads as if there were none, and the line after it says that nobody can tell.
+	// Nor is it counted twice.
 	expect(summary(once)).toEqual([
-		"No change to a file was reported",
-		"Ran 1 command",
 		FREE,
 		"14 s: worked 12 s, waited for you 2 s",
 	]);
@@ -127,10 +135,7 @@ test("what was denied never counts as run", () => {
 		"I did not make the file.",
 		"Done",
 	]);
-	expect(summary(denied).slice(0, 2)).toEqual([
-		"This turn changed nothing",
-		"1 command denied",
-	]);
+	expect(summary(denied).slice(0, 2)).toEqual([UNCHANGED, "1 command denied"]);
 	const [stopped] = turns(recorded("request-denied-and-stopped"));
 	expect(read(stopped)).toEqual([
 		"You denied this: touch one.txt",
@@ -246,7 +251,12 @@ test("files, tools, permissions and questions are not called commands", () => {
 		"Used 1 tool · 4 s > isd: workspace_command, done",
 	]);
 	// What a tool does to files, only the tool knows.
-	expect(summary(tool)[0]).toBe("No change to a file was reported");
+	expect(summary(tool)).toContainEqual(
+		expect.stringMatching(
+			/^Used .*Studio cannot tell what that tool changed or sent\.$/,
+		),
+	);
+	expect(summary(tool)).not.toContain(UNCHANGED);
 	const [question] = turns(recorded("question"));
 	// With what there was to choose from.
 	expect(read(question)[0]).toBe(
@@ -256,9 +266,9 @@ test("files, tools, permissions and questions are not called commands", () => {
 	expect(read(permissions)[0]).toBe(
 		"You allowed this for the turn: Grant extra permissions",
 	);
-	expect(summary(permissions)).toHaveLength(3);
+	expect(summary(permissions)).toHaveLength(2);
 	// What a grant let happen nobody has seen: the summary says that there was one.
-	expect(summary(permissions)[1]).toBe(
+	expect(summary(permissions)[0]).toBe(
 		"You let every command use the network and write anywhere in out, in the project folder. Studio cannot tell what they read, wrote or reached.",
 	);
 });
@@ -415,10 +425,7 @@ test("a command that outlives its turn is left running, and not stopped", () => 
 		"Done",
 	]);
 	// It may have changed files, and these limits let it.
-	expect(summary(turn).slice(0, 2)).toEqual([
-		"No change to a file was reported",
-		"1 command left running",
-	]);
+	expect(summary(turn).slice(0, 2)).toEqual([UNSEEN, "1 command left running"]);
 	// Its end comes later, and to its own turn.
 	const [ended] = turns(events(...told, ran("c1")));
 	expect(read(ended)[0]).toBe(
@@ -461,16 +468,13 @@ test("how an action ended is said as it was", () => {
 	expect(read(refused)[0]).toBe(
 		"Asked for 1 command > make, denied, Refused without asking you",
 	);
-	expect(summary(refused).slice(0, 2)).toEqual([
-		"This turn changed nothing",
-		"1 command denied",
-	]);
+	expect(summary(refused).slice(0, 2)).toEqual([UNCHANGED, "1 command denied"]);
 	// A part of its output is not there.
 	expect(
 		read(row("completed", { output: "a", left_out: 12_345 }))[0],
 	).toContain("12,345 characters of its output are left out");
 	// Under these limits nothing it does is held.
-	expect(summary(row("completed", {}, "full"))[2]).toBe(
+	expect(summary(row("completed", {}, "full"))[0]).toBe(
 		"1 command ran without limits. Studio cannot tell what it read, wrote or reached.",
 	);
 });
@@ -489,7 +493,7 @@ test("an answer that may not have arrived is no more than that", () => {
 		"You allowed this once: pip install | It is not known whether the agent got this answer: Studio's service stopped. The command may have run: ask the agent to check.",
 		"Interrupted: Studio's service stopped",
 	]);
-	expect(summary(turn)[1]).toBe("1 command may have run");
+	expect(summary(turn)[0]).toBe("1 command may have run");
 });
 
 test("a request that is asked again, or comes after another, says so on its card", () => {
@@ -551,7 +555,7 @@ test("a command that ran, and may not run again without limits, has run", () => 
 		"Stopped by you",
 	]);
 	expect(summary(cancelled).slice(0, 2)).toEqual([
-		"No change to a file was reported",
+		UNSEEN,
 		"1 command stopped; 1 request cancelled",
 	]);
 	const no = shown(
@@ -629,7 +633,7 @@ test("what is asked while a command runs says nothing of how it came to run", ()
 		`You denied this: ${type}`,
 		"Done",
 	]);
-	expect(summary(both)[2]).toBe(FREE);
+	expect(summary(both)[1]).toBe(FREE);
 	// A part of it that may run without limits is said to be a part.
 	const part = shown(
 		...begin,
@@ -642,7 +646,7 @@ test("what is asked while a command runs says nothing of how it came to run", ()
 	expect(read(part)[0]).toContain(
 		`make, done, ${UNDER}, A part of it ran without this session's limits`,
 	);
-	expect(summary(part)[2]).toBe(FREE);
+	expect(summary(part)[0]).toBe(FREE);
 });
 
 test("a command that did not wait for its answer is shown", () => {
@@ -659,7 +663,7 @@ test("a command that did not wait for its answer is shown", () => {
 		"Ran 1 command · 1 s > pip install, done, Ran without your answer, Which limits it had is not known",
 		"Done",
 	]);
-	expect(summary(turn)[2]).toBe(FREE);
+	expect(summary(turn)[0]).toBe(FREE);
 	// One that never ran is not.
 	const never = shown(
 		...begin,
@@ -1052,8 +1056,7 @@ test("an address that an approval for the session let it reach is told in the tu
 		ends(),
 	);
 	expect(turn.reached).toEqual(["rfam.org"]);
-	expect(summary(turn).slice(0, 2)).toEqual([
-		"No change to a file was reported",
+	expect(summary(turn).slice(0, 1)).toEqual([
 		"You let it reach rfam.org. Studio cannot tell what was sent there.",
 	]);
 });
@@ -1264,10 +1267,10 @@ test("a turn that may have changed something never says that it did not", () => 
 			),
 		)[0];
 	expect(change("completed")).toBe("Created a");
-	expect(change("completed", [])).toBe("No change to a file was reported");
-	expect(change("failed")).toBe("No change to a file was reported");
-	expect(change("in-progress")).toBe("No change to a file was reported");
-	expect(change("declined")).toBe("This turn changed nothing");
+	expect(change("completed", [])).toBe(UNSEEN);
+	expect(change("failed")).toBe(UNSEEN);
+	expect(change("in-progress")).toBe(UNSEEN);
+	expect(change("declined")).toBe(UNCHANGED);
 	// These limits let no command write, but the person widened them for this turn.
 	const wider = shown(
 		["turn.started", { preset: "ask" }],
@@ -1287,7 +1290,10 @@ test("a turn that may have changed something never says that it did not", () => 
 		"Ran 1 command · 1 s > touch out/a, done, Not asked: within the wider limits that you allowed for this turn",
 		"Done",
 	]);
-	expect(summary(wider)[0]).toBe("No change to a file was reported");
+	expect(summary(wider).slice(0, 2)).toEqual([
+		"Ran 2 commands",
+		"You let every command write anywhere in out, in the project folder. Studio cannot tell what they read, wrote or reached.",
+	]);
 	// A search does nothing to a file.
 	const search = shown(
 		["turn.started", { preset: "ask" }],
@@ -1295,7 +1301,7 @@ test("a turn that may have changed something never says that it did not", () => 
 		["tool.ended", { tool: "web_search" }, "u1"],
 		ends(),
 	);
-	expect(summary(search)[0]).toBe("This turn changed nothing");
+	expect(summary(search)[0]).toBe(UNCHANGED);
 	// While it is on its way the live line says what it does, and that it runs only of a command.
 	const now = (data: object, kind = "tool") => {
 		const [{ now }] = turns(
@@ -1468,7 +1474,7 @@ test("a session that breaks off leaves no turn running", () => {
 		"Interrupted",
 	]);
 	expect(summary(shown(...told)).slice(0, 2)).toEqual([
-		"No change to a file was reported",
+		UNSEEN,
 		"1 command may still be running",
 	]);
 	// The turn of a session that goes on again runs, and the one that broke off does not run again.
@@ -1535,11 +1541,7 @@ test("a command that Codex stopped asking about runs from then on, whatever come
 		`Ran 1 command · 1 s > sleep 9, failed, ${without}`,
 	);
 	const all4 = shown(...told, withdrawn, ran("c1", quiet), stopped);
-	expect(summary(all4).slice(0, 3)).toEqual([
-		"No change to a file was reported",
-		"1 command stopped",
-		FREE,
-	]);
+	expect(summary(all4).slice(0, 2)).toEqual(["1 command stopped", FREE]);
 	// The service says "declined" of what never ran.
 	const never = ran("c1", { status: "declined", exit_code: null });
 	expect(read(shown(...told, withdrawn, never, ends()))).toEqual([
@@ -1595,8 +1597,7 @@ test("a command that ran, and was then refused a second run, is never said not t
 		"You denied this: curl x",
 		"Done",
 	]);
-	expect(summary(allowed).slice(0, 2)).toEqual([
-		"No change to a file was reported",
+	expect(summary(allowed).slice(0, 1)).toEqual([
 		"Ran 1 command, which failed; 1 request denied",
 	]);
 	// The same where the runtime took its first question back.
@@ -1612,7 +1613,7 @@ test("a command that ran, and was then refused a second run, is never said not t
 		"Ran 1 command · 4 s > curl x, failed, Ran without your answer, Which limits it had is not known",
 	);
 	// It is counted by its row, and not by its question too.
-	expect(summary(withdrawn)[1]).toBe(
+	expect(summary(withdrawn)[0]).toBe(
 		"Ran 1 command, which failed; 1 request denied",
 	);
 	// What was taken back is the second question: the first run is all there was, and the limits held that one.
@@ -2086,7 +2087,7 @@ test("a no widens no limits, and lets no part of a command run without them", ()
 		ends(),
 	);
 	expect(read(part)[0]).toBe(`Ran 1 command · 4 s > make, done, ${UNDER}`);
-	expect(summary(part)).toHaveLength(3);
+	expect(summary(part)).toHaveLength(4);
 });
 
 test("a denial that ended an approval says so, also where it did not arrive itself", () => {
@@ -2124,8 +2125,7 @@ test("the summary counts what was denied by what it was, and says of what may ha
 		over("p3", "service-restarted", "service"),
 		ends("interrupted"),
 	);
-	expect(summary(turn).slice(0, 3)).toEqual([
-		"No change to a file was reported",
+	expect(summary(turn).slice(0, 2)).toEqual([
 		"1 command may have run; 1 change denied; 1 request denied",
 		"What may have run had none of this session's limits. Studio cannot tell what it did.",
 	]);
@@ -2157,7 +2157,7 @@ test("a question is left out of the count only where its command has a row and n
 			over("p1", "withdrawn"),
 			ran("c1"),
 		),
-	).toBe("Ran 1 command");
+	).toBe(FREE);
 	// One that was allowed to run again goes on after its turn as any other does.
 	expect(counted(again, ...once("p2"))).toBe("1 command left running");
 });
@@ -2308,15 +2308,536 @@ test("a command may have changed a file wherever something let it", () => {
 				ends(),
 			),
 		)[0];
-	expect(changed("ask")).toBe("This turn changed nothing");
-	expect(changed("project")).toBe("No change to a file was reported");
+	expect(changed("ask")).toBe(UNREPORTED);
+	expect(changed("project")).toBe(UNSEEN);
 	expect(
 		changed(
 			"ask",
 			asks("p1", "c1", { about: "sub-command", command: "curl x" }),
 			...once("p1"),
 		),
-	).toBe("No change to a file was reported");
+	).toBe(FREE);
+	// The agent has reported one, and its commands need not have.
+	const reported: Told = [
+		"file.changed",
+		{ status: "completed", changes: [{ path: "/project/a", kind: "add" }] },
+		"f1",
+	];
+	const both = (preset: string) =>
+		summary(
+			shown(
+				["turn.started", { preset }],
+				reported,
+				runs("c1", "make"),
+				ran("c1"),
+				ends(),
+			),
+		);
+	expect(both("project")).toEqual([
+		"Created a",
+		"Other files may have changed",
+		"Ran 1 command",
+		"Studio did not look for changed files",
+		expect.stringMatching(/^Worked /),
+	]);
+	expect(both("ask").slice(0, 3)).toEqual(["Created a", "Ran 1 command", HELD]);
+	// A tool, or a command without limits, has a line of its own, and that one says nothing of the others.
+	const beside = (...told: Told[]) => {
+		const said = summary(
+			shown(
+				["turn.started", { preset: "project" }],
+				runs("c1", "make"),
+				ran("c1"),
+				...told,
+				ends(),
+			),
+		);
+		// And that line says already what Studio cannot tell.
+		expect(said).not.toContain("Studio did not look for changed files");
+		return said;
+	};
+	expect(
+		beside(
+			["tool.started", { tool: "x", server: "y" }, "u1"],
+			["tool.ended", { tool: "x", server: "y" }, "u1"],
+		),
+	).toEqual(
+		expect.arrayContaining([
+			UNSEEN,
+			"Used y: x. Studio cannot tell what that tool changed or sent.",
+		]),
+	);
+	expect(
+		beside(runs("c2", "curl x"), asks("p1", "c2"), ...once("p1"), ran("c2")),
+	).toEqual(expect.arrayContaining([UNSEEN, FREE]));
+});
+
+test("that a turn changed nothing is said only where nothing in it leaves that open", () => {
+	/** What is said of the files, of the last turn. */
+	const files = (...told: Told[]) => {
+		const last = turns(events(...told)).at(-1);
+		if (!last) throw new Error("none");
+		return summaryOf(last, "OpenAI", CODEX).find(
+			({ id }) => id === "none" || id === "unseen",
+		)?.text;
+	};
+	const under = (preset?: string | null): Told => [
+		"turn.started",
+		preset === undefined ? {} : { preset },
+	];
+	const stop = ends("interrupted", { stopped_by: "person" });
+	const halfway: Told = ["command.ended", { status: "stopped" }, "c1"];
+
+	// Nothing ran, or what did not run was refused, or it does nothing to a file.
+	expect(files(under("project"), ends())).toBe(UNCHANGED);
+	expect(
+		files(
+			under("project"),
+			runs("c1", "make"),
+			["command.ended", { status: "declined" }, "c1"],
+			ends(),
+		),
+	).toBe(UNCHANGED);
+	const uses = (item_type: string, tool: string): Told[] => [
+		["tool.started", { tool, item_type }, "u1"],
+		["tool.ended", { tool, item_type }, "u1"],
+	];
+	expect(files(under("ask"), ...uses("sleep", "sleep"), ends())).toBe(
+		UNCHANGED,
+	);
+	expect(files(under("ask"), ...uses("imageView", "/project/a"), ends())).toBe(
+		UNCHANGED,
+	);
+	expect(files(under("ask"), ...uses("webSearch", "UMAP"), ends())).toBe(
+		UNCHANGED,
+	);
+
+	// Under the tighter limits a command writes nothing, but for the person's own settings: it is no certainty, however it ended.
+	for (const preset of ["ask", "read-only"]) {
+		const begun = [under(preset), runs("c1", "make")];
+		expect(files(...begun, ran("c1"), ends()), preset).toBe(UNREPORTED);
+		expect(files(...begun, halfway, stop), preset).toBe(UNREPORTED);
+		expect(files(...begun, ends()), preset).toBe(UNREPORTED);
+		expect(files(...begun, stop), preset).toBe(UNREPORTED);
+	}
+	// Where nobody told the limits, or the window does not know them, it can have written.
+	for (const preset of ["project", "gentle", null, undefined]) {
+		const begun = [under(preset), runs("c1", "make")];
+		expect(files(...begun, ran("c1"), ends()), `${preset}`).toBe(UNSEEN);
+		expect(files(...begun, halfway, stop), `${preset}`).toBe(UNSEEN);
+	}
+	// What the session has now is not what the turn had.
+	expect(
+		files(runs("c1", "make"), ran("c1"), ends(), [
+			"session.configured",
+			{ status: "applied", preset: "read-only" },
+			null,
+			null,
+		]),
+	).toBe(UNSEEN);
+
+	// A command that has run since an earlier turn has the limits that it was given there.
+	const typed: Told[] = [
+		under("ask"),
+		["command.output", { text: "x = 1\n", terminal: true }, "c0"],
+		ends(),
+	];
+	expect(files(...typed)).toBe(UNSEEN);
+	expect(read(shown(...typed))[0]).toContain(
+		"A command, left, Which limits it had is not known",
+	);
+	// So has one that writes in a folder which an earlier turn has opened.
+	const second = (told: Told): Told => [
+		told[0],
+		told[1],
+		told[2] ?? null,
+		"t2",
+	];
+	const later = [under("ask"), runs("c2", "make"), ran("c2"), ends()].map(
+		second,
+	);
+	const opens = (changes: object[], detail: object): Told[] => [
+		under("ask"),
+		["file.changed", { status: "in-progress", changes }, "f1"],
+		wants("p1", "file-change", detail, "f1"),
+		...once("p1"),
+		["file.changed", { status: "completed", changes }, "f1"],
+		ends(),
+	];
+	const change = [{ path: "/data/a", kind: "add" }];
+	expect(files(...opens(change, { grant_root: "/data" }), ...later)).toBe(
+		UNSEEN,
+	);
+	expect(files(...opens(change, {}), ...later)).toBe(UNREPORTED);
+	// One that the person did not open is not open.
+	expect(
+		files(
+			under("ask"),
+			wants("p1", "file-change", { changes: change, grant_root: "/data" }),
+			...denied("p1"),
+			ends(),
+			...later,
+		),
+	).toBe(UNREPORTED);
+	// Not before it was opened, nor once the session has closed since then: also not where it closes a second time.
+	const closed: Told = ["session.state", { state: "closed" }, null, null];
+	const opened = opens(change, { grant_root: "/data" });
+	expect(files(...opened, closed, ...later)).toBe(UNREPORTED);
+	expect(files(...opened, closed, ...later, closed)).toBe(UNREPORTED);
+	expect(files(...opened, ...later, closed)).toBe(UNSEEN);
+	const before = turns(
+		events(
+			under("ask"),
+			runs("c2", "make"),
+			ran("c2"),
+			ends(),
+			...opened.map((told): Told => {
+				const [kind, data, item = null] = told;
+				return [
+					kind,
+					kind === "approval.requested" ? { ...data, turn_id: "t2" } : data,
+					item,
+					"t2",
+				];
+			}),
+		),
+	);
+	expect(before.map((turn) => summary(turn)[0])).toEqual([
+		UNREPORTED,
+		"Created /data/a",
+	]);
+
+	// They allowed it, and nothing in the turn tells what came of it.
+	expect(
+		files(
+			under("ask"),
+			wants("p1", "workspace", { command: { name: "artifacts.create" } }),
+			...once("p1"),
+			ends(),
+		),
+	).toBe(UNSEEN);
+	expect(
+		files(
+			under("ask"),
+			wants("p1", "file-change", { changes: change }, "f1"),
+			...once("p1"),
+			stop,
+		),
+	).toBe(UNSEEN);
+	expect(
+		files(
+			under("ask"),
+			["file.changed", { status: "in-progress", changes: change }, "f1"],
+			wants("p1", "file-change", { changes: change }, "f1"),
+			answers("p1", "allow-once"),
+			stop,
+		),
+	).toBe(UNSEEN);
+	// A change that has its row leaves no more open than that.
+	expect(files(...opens(change, {}))).toBeUndefined();
+	// The runtime took its question back: a rule of its own may have allowed it. What it declined after that did not happen.
+	const tool: Told = ["tool.started", { tool: "x", server: "y" }, "u1"];
+	const back = [
+		tool,
+		wants("p1", "tool", { tool: "x", server: "y" }, "u1"),
+		over("p1", "withdrawn", "runtime"),
+	];
+	expect(files(under("ask"), ...back, stop)).toBe(UNSEEN);
+	expect(
+		files(
+			under("ask"),
+			...back,
+			["tool.ended", { tool: "x", server: "y", status: "declined" }, "u1"],
+			stop,
+		),
+	).toBe(UNCHANGED);
+	// Nor does a change of Studio's own that was taken back, a question, or one that was denied.
+	for (const [kind, detail] of [
+		["workspace", { command: { name: "artifacts.create" } }],
+		["user-input", { questions: [{ id: "q", question: "Which?" }] }],
+	] as const)
+		expect(
+			files(
+				under("ask"),
+				wants("p1", kind, detail),
+				over("p1", "withdrawn", "runtime"),
+				stop,
+			),
+			kind,
+		).toBe(UNCHANGED);
+	expect(
+		files(
+			under("ask"),
+			tool,
+			wants("p1", "tool", { tool: "x", server: "y" }, "u1"),
+			...denied("p1"),
+			stop,
+		),
+	).toBe(UNCHANGED);
+	// An approval for the session that nobody saw at work has no record either.
+	expect(
+		files(
+			under("ask"),
+			wants("p1", "command", { about: "input", command: "y" }, "c0"),
+			answers("p1", "allow-once", { source: "session-approval" }),
+			over("p1", "covered", "session-approval"),
+			ends(),
+		),
+	).toBe(UNSEEN);
+	// What was lost of its output can have been the start of a command.
+	// It belongs to no turn where the bridge knows of none.
+	for (const code of [
+		"line-too-long",
+		"unparseable-output",
+		"adapter-stream-ended",
+	])
+		for (const turn of ["t1", null])
+			expect(
+				files(
+					under("ask"),
+					["error", { code, message: "Lost" }, null, turn],
+					stop,
+				),
+				code,
+			).toBe(UNSEEN);
+	expect(
+		files(under("ask"), ["error", { code: "x", message: "Slow" }], stop),
+	).toBe(UNCHANGED);
+	// What has a line of its own is told there, and once.
+	expect(
+		files(
+			under("ask"),
+			tool,
+			["tool.ended", { tool: "x", server: "y" }, "u1"],
+			stop,
+		),
+	).toBeUndefined();
+	const free = asks("p1", "c1", { about: "sub-command", command: "curl x" });
+	expect(
+		files(
+			under("ask"),
+			runs("c1", "make"),
+			free,
+			...once("p1"),
+			ran("c1"),
+			ends(),
+		),
+	).toBeUndefined();
+	expect(
+		files(
+			under("ask"),
+			runs("c1", "make"),
+			asks("p1", "c1"),
+			answers("p1", "allow-once"),
+			over("p1", "service-restarted", "bridge"),
+			ends("interrupted"),
+		),
+	).toBeUndefined();
+	expect(
+		files(under("ask"), wants("p1", "new-kind", {}), ...once("p1"), ends()),
+	).toBeUndefined();
+	expect(
+		files(
+			under("ask"),
+			runs("c1", "make"),
+			asks("p1", "c1"),
+			answers("p1", "allow-once", { source: "session-approval" }),
+			over("p1", "service-restarted", "session-approval"),
+			ends("interrupted"),
+		),
+	).toBeUndefined();
+	// Where every command was allowed more, that is told of the commands, and of nothing else.
+	const network = wants("p0", "permissions", {
+		permissions: { network: { enabled: true } },
+	});
+	const more = [under("ask"), network, ...once("p0")];
+	const command = [runs("c1", "make"), ran("c1")];
+	expect(files(...more, ...command, ends())).toBeUndefined();
+	const fails: Told = [
+		"file.changed",
+		{ status: "failed", changes: change },
+		"f1",
+	];
+	expect(files(...more, ...command, fails, ends())).toBe(UNSEEN);
+	// One that the runtime took back is nothing where no command ran.
+	const gone = [under("ask"), network, over("p0", "withdrawn", "runtime")];
+	expect(files(...gone, stop)).toBe(UNCHANGED);
+	expect(files(...gone, ...command, stop)).toBe(UNSEEN);
+	// The runtime has a text of what the turn changed, and named no file.
+	expect(
+		files(
+			under("ask"),
+			["file.changed", { diff: "--- a\n+++ b\n+x\n" }, null],
+			ends(),
+		),
+	).toBe(UNSEEN);
+	expect(
+		files(under("ask"), ["file.changed", { diff: "" }, null], ends()),
+	).toBe(UNCHANGED);
+});
+
+test("what Studio cannot tell of a command without limits or of a tool is told in full once, and after that in short", () => {
+	const turn = (n: number, preset: string, ...told: Told[]) =>
+		[["turn.started", { preset }] as Told, ...told, ends()].map(
+			([kind, data, item = null]): Told => [
+				kind,
+				kind === "approval.requested" ? { ...data, turn_id: `t${n}` } : data,
+				item,
+				`t${n}`,
+			],
+		);
+	const uses = (tool: string): Told[] => [
+		["tool.started", { tool, server: "ena" }, tool],
+		["tool.ended", { tool, server: "ena" }, tool],
+	];
+	const free = (n: number) => [
+		runs(`c${n}`, "curl x"),
+		asks(`p${n}`, `c${n}`),
+		...once(`p${n}`),
+		ran(`c${n}`),
+	];
+	/** What stands beside how each turn ended, or in its card, and what opens with it. */
+	const told = (...some: Told[][]) => {
+		const all = turns(events(...some.flat()));
+		const before = toldBefore(all);
+		return all.map((one, i) => {
+			const lines = summaryOf(one, "OpenAI", CODEX, before[i]).filter(
+				({ id, isLeftOut }) => !isLeftOut && id !== "ran" && id !== "time",
+			);
+			const at = lines.filter(({ isQuiet }) => !isQuiet);
+			const quiet = lines.filter(({ isQuiet }) => isQuiet);
+			return [
+				...at.map(({ id, short }) => short ?? `${id}, in full`),
+				...quiet.map(({ id }) => `(${id})`),
+			].join(" ");
+		});
+	};
+	expect(
+		told(
+			// One that was denied has told nothing.
+			turn(1, "full", runs("c1", "x"), [
+				"command.ended",
+				{ status: "declined" },
+				"c1",
+			]),
+			turn(2, "ask", ...free(2), ...uses("get")),
+			turn(3, "ask", ...free(3)),
+			turn(4, "ask", ...uses("get")),
+			turn(5, "ask", ...uses("get"), ...uses("put")),
+			// To have no limits at all is something else.
+			turn(6, "full", runs("c6", "x"), ran("c6")),
+			turn(7, "full", runs("c7", "x"), ran("c7")),
+			// Beside one of these another may have changed files, and that is no less to be known.
+			turn(8, "project", ...free(8), runs("d8", "make"), ran("d8")),
+		),
+	).toEqual([
+		"(none)",
+		"limits, in full tools, in full",
+		"ran without limits",
+		"files may have changed (tools)",
+		"tools, in full",
+		"limits, in full",
+		"ran without limits",
+		"files may have changed ran without limits",
+	]);
+	// One that ran though the person had denied it, or before they had answered, is told in full each time, and tells nothing of others.
+	const against = (n: number) => [
+		runs(`c${n}`, "curl x"),
+		asks(`p${n}`, `c${n}`),
+		...denied(`p${n}`),
+		ran(`c${n}`),
+	];
+	const early = (n: number) => [
+		runs(`c${n}`, "curl x"),
+		asks(`p${n}`, `c${n}`),
+		over(`p${n}`, "withdrawn", "provider"),
+		ran(`c${n}`),
+	];
+	expect(
+		told(
+			turn(1, "ask", ...against(1)),
+			turn(2, "ask", ...free(2)),
+			turn(3, "ask", ...against(3)),
+			turn(4, "ask", ...early(4)),
+			turn(5, "ask", ...free(5)),
+		),
+	).toEqual([
+		"limits, in full",
+		"limits, in full",
+		"limits, in full",
+		"limits, in full",
+		"ran without limits",
+	]);
+	// Of more tools than a card names the others were not told.
+	const six = ["a", "b", "c", "d", "e", "f"];
+	expect(
+		told(
+			turn(1, "ask", ...six.flatMap(uses)),
+			turn(2, "ask", ...uses("c")),
+			turn(3, "ask", ...uses("d")),
+		),
+	).toEqual([
+		"tools, in full",
+		"files may have changed (tools)",
+		"tools, in full",
+	]);
+	// Whoever does not see the row is told as much as it says.
+	const all = turns(
+		events(...turn(1, "ask", ...free(1)), ...turn(2, "ask", ...free(2))),
+	);
+	const before = toldBefore(all);
+	expect(all.map((one, i) => endedAs(one, before[i]))).toEqual([
+		"Done. The summary says more",
+		"Done. 1 command ran without this session's limits",
+	]);
+});
+
+test("how many commands ran is not said again under the one group that says it", () => {
+	const drawn = (...told: Told[]) =>
+		summaryOf(
+			shown(["turn.started", { preset: "project" }], ...told, ends()),
+			"OpenAI",
+			CODEX,
+		).flatMap(({ id, isLeftOut }) => (isLeftOut ? [] : [id]));
+	const one = [runs("c1", "make"), ran("c1")];
+	const words: Told = ["message.completed", { text: "Again." }, "m1"];
+	expect(drawn(...one)).not.toContain("ran");
+	expect(drawn(...one, words, runs("c2", "make"), ran("c2"))).toContain("ran");
+	// That it changed nothing goes without saying only of a turn that did nothing at all.
+	expect(drawn(words)).toEqual([]);
+	expect(
+		drawn(
+			["tool.started", { tool: "webSearch", query: "UMAP" }, "u1"],
+			["tool.ended", { tool: "UMAP" }, "u1"],
+		),
+	).toEqual(["none"]);
+});
+
+test("whoever does not see the end of a turn is told what stands beside it", () => {
+	const said = (preset: string, ...how: Told[]) =>
+		endedAs(shown(["turn.started", { preset }], ...how));
+	const make = [runs("c1", "make"), ran("c1")];
+	const stop = ends("interrupted", { stopped_by: "person" });
+	expect(said("project", ...make, ends())).toBe("Done. Files may have changed");
+	expect(said("project", ...make, stop)).toBe(
+		"Stopped by you. Files may have changed",
+	);
+	expect(said("ask", ...make, stop)).toBe(
+		"Stopped by you. No change was reported",
+	);
+	expect(said("ask", stop)).toBe("Stopped by you. This turn changed nothing");
+	expect(said("ask", ...make, ends())).toBe("Done");
+	// Of what needs a card they are told that there is one, and nothing twice.
+	const free = [runs("c1", "x"), asks("p1", "c1"), ...once("p1"), ran("c1")];
+	expect(said("ask", ...free, ends())).toBe("Done. The summary says more");
+	const lost = ends("interrupted");
+	expect(said("project", runs("c1", "make"), lost)).toBe(
+		"Interrupted. Files may have changed. 1 command may still be running",
+	);
+	expect(said("ask", ...free, runs("c2", "make"), lost)).toBe(
+		"Interrupted. 1 command may still be running. The summary says more",
+	);
+	expect(said("project")).toBeUndefined();
 });
 
 test("a command that had run, and whose question went away, may have run again", () => {
