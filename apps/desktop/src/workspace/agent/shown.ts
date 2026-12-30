@@ -16,6 +16,7 @@ import {
 	type Act,
 	aboutOf,
 	actOf,
+	asName,
 	callsOf,
 	changesOf,
 	nameOfChange,
@@ -394,6 +395,14 @@ function turnOf(
 	if (rows.length > 0) parts.push(groupOf(rows));
 
 	const { worked, waited } = timesOf(turn, requests);
+	/** It comes once Studio has looked. */
+	const looked = turn.items
+		.flatMap((item) =>
+			item.kind === "notice" && item.data.code === "turn-files"
+				? [item.data]
+				: [],
+		)
+		.at(-1);
 	const reached = requests.flatMap((one) => {
 		const about = aboutOf(one, turn);
 		return one.answered?.source === "session-approval" &&
@@ -439,7 +448,17 @@ function turnOf(
 			byAnswer: byAnswer || undefined,
 			because: becauseOf(turn, session),
 			forced: end.forced_shutdown || undefined,
-			reportedOnly: true,
+			reportedOnly: looked?.looked !== "all",
+			folder: looked && {
+				looked: looked.looked ?? "none",
+				files: (looked.files ?? []).map(({ path, ref, new: isNew }) => ({
+					path: asName(path),
+					isGone: ref.endsWith("?v=absent"),
+					isNew: isNew ?? undefined,
+				})),
+				more: looked.more_files ?? 0,
+				isShared: looked.other_sessions === true,
+			},
 			unheard: isUnheard(turn, during, requests) || undefined,
 			worked,
 			waited,
@@ -1090,6 +1109,7 @@ function stateIn(
 const didOf = (changes: readonly FileChange[], place: Place) =>
 	changesOf(changes).map(({ path, kind, to }) => ({
 		path: nameOfChange({ path: to ?? path }, short(place)),
+		was: to && nameOfChange({ path }, short(place)),
 		did: to
 			? ("Moved" as const)
 			: kind === "add"

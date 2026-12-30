@@ -61,6 +61,8 @@ export type Row = ActivityRowProps & {
 	/** The files that it changed, as the runtime reported them. */
 	files?: readonly {
 		path: string;
+		/** Of one that was moved: where it was. */
+		was?: string;
 		did: "Created" | "Changed" | "Deleted" | "Moved";
 	}[];
 	/** It can change a file and need not tell. */
@@ -158,8 +160,23 @@ export type Turn = {
 	ended?: string;
 	/** The runtime's error, in its own words. */
 	because?: string;
-	/** What is known of its changes is what the runtime reported: Studio did not look at the folder. */
+	/** What is known of its changes is what the runtime reported: Studio did not look at the folder, or not at all of it. */
 	reportedOnly?: boolean;
+	/** What Studio found when it looked at the project folder after it (ADR 0021). */
+	folder?: {
+		/** All of it, a part, or none, which is said as well: until it is told nobody knows. */
+		looked: "all" | "part" | "none";
+		files: readonly {
+			path: string;
+			isGone: boolean;
+			/** Whether the folder did not have it before, or it was written over. Left out where that is not known. */
+			isNew?: boolean;
+		}[];
+		/** So many are not named. */
+		more: number;
+		/** Another session's turn ran meanwhile: some of it can be its doing. */
+		isShared: boolean;
+	};
 	/** Something may have changed a file, and nothing in the turn tells of it. */
 	unheard?: boolean;
 	/** Studio had to shut the runtime down to end it. */

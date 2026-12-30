@@ -568,8 +568,8 @@ async function copySummary(turn: Turn) {
 	const lines = [
 		turn.ended,
 		...(because ? [because] : []),
-		...[...(text?.querySelectorAll("li:not([data-hour])") ?? [])].map(
-			(li) => li.textContent,
+		...[...(text?.querySelectorAll<HTMLElement>("[data-said]") ?? [])].map(
+			(line) => `${line.dataset.said}${line.textContent}`,
 		),
 	];
 	try {
