@@ -197,6 +197,15 @@ def entries(block: str) -> list[str]:
     return [re.sub(r"\A[0-9]+\. ", "", entry) for entry in rest]
 
 
+def kind_lines(entry: str) -> list[str]:
+    """The lines of an entry that a short one goes without."""
+    return [
+        line
+        for line in entry.split("\n")
+        if line.startswith(("   A ", "   Positions "))
+    ]
+
+
 def records_lines(block: str) -> list[str]:
     """What the block says of where datasets' records are: a paragraph before the
     entries, one line for each dataset."""
@@ -204,10 +213,10 @@ def records_lines(block: str) -> list[str]:
     return second.split("\n") if second.startswith("The records of the ") else []
 
 
-def records_at(name: str, path: str) -> str:
+def records_at(name: str, path: str, number: int = 1) -> str:
     return (
-        f'The records of the dataset "{name}" are in the project folder: "{path}", '
-        f"{COLUMNS}"
+        f'The records of the dataset "{name}" (dataset/{number} in the references '
+        f'below) are in the project folder: "{path}", {COLUMNS}'
     )
 
 
@@ -271,7 +280,7 @@ async def test_the_block_says_of_each_kind_what_it_is_and_where_and_no_contents(
     files = "\n".join(
         [
             records_at("screen.csv", "data/1-screen.csv"),
-            records_at("other.csv", "data/2-other.csv"),
+            records_at("other.csv", "data/2-other.csv", 2),
         ]
     )
     dataset = f'1. "screen.csv"\n   A dataset.\n   {ref("dataset/1", one)}'
@@ -285,7 +294,7 @@ async def test_the_block_says_of_each_kind_what_it_is_and_where_and_no_contents(
         f"   {ref('dataset/1/record/RNA-001/region/3-6', one)}"
     )
     screen = (
-        '4. "screen-exp"\n   An experiment on the dataset "screen.csv".\n'
+        '4. "screen-exp"\n   An experiment on the dataset "screen.csv" (dataset/1).\n'
         f"   {ref('experiment/1', at)}"
     )
     scores = (
@@ -1003,7 +1012,7 @@ async def test_a_name_cannot_begin_a_line_close_the_block_or_pass_for_studios_wo
         # the reference of the longest one is too long to write
         assert len(rest) == 1
         assert rest[0].startswith(
-            "   Its reference is longer than 2000 characters"
+            "   Its reference, of dataset/1, is longer than 2000 characters"
             if len(name) > 1000
             else "   Reference: isd://"
         )
@@ -1206,6 +1215,19 @@ def untold(count: int) -> str:
     )
 
 
+def in_part(count: int) -> str:
+    return (
+        f"Of the references in your message, {count} could only be passed to the agent "
+        "in part, being too long, so it may not know exactly what you mean."
+    )
+
+
+def notices(things: Things) -> list[BridgeEvent]:
+    return [
+        e for e in things.recorded("notice") if e.data["code"] == "references-left-out"
+    ]
+
+
 @pytest.mark.parametrize("held", [False, True], ids=["sent", "held"])
 @scenario
 async def test_the_block_has_a_longest_length_and_the_person_is_told_what_is_left_out(
@@ -1236,11 +1258,8 @@ async def test_the_block_has_a_longest_length_and_the_person_is_told_what_is_lef
     ]
     # entries are whole: each ends with its reference
     assert all("\n   Reference: isd://" in entry for entry in kept)
-    (notice,) = [
-        e
-        for e in await things.told("notice")
-        if e.data["code"] == "references-left-out"
-    ]
+    await things.told("notice")
+    (notice,) = notices(things)
     assert notice.data["message"] == untold(left)
     # after the message, in its turn
     sent = things.recorded("input.sent")[-1]
@@ -1444,7 +1463,7 @@ async def test_what_cannot_be_read_of_one_thing_takes_nothing_from_the_others(
     could_not = "Studio could not look it up as this message went."
     assert could_not in artifact and "An artifact.\n" in artifact
     assert could_not not in dataset + experiment
-    assert 'An experiment on the dataset "screen.csv".' in experiment
+    assert 'An experiment on the dataset "screen.csv" (dataset/1).' in experiment
     assert len(records_lines(things.block())) == 1
     await things.service.launcher.shutdown()
 
@@ -1499,6 +1518,104 @@ def test_every_character_that_words_can_be_hidden_in_is_written_out() -> None:
     # what is seen stays as it is, spaces of any width among it
     seen = "a\u00a0b\u3000c é 中 👩 \u2800"
     assert quoted(seen) == f'"{seen}"'
+
+
+# Which dataset, and which thing --------------------------------------------------------
+
+
+@pytest.mark.parametrize("short", [False, True], ids=["full", "short"])
+@scenario
+async def test_of_two_datasets_of_one_name_each_reference_leads_to_its_own_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, made: list[Things], short: bool
+) -> None:
+    things = set_up(made, tmp_path, monkeypatch)
+    await things.start()
+    # corrected, and imported again under the file's name
+    things.reads.content.import_dataset(
+        things.reads.number,
+        filename="screen.csv",
+        text="id,sequence\nRNA-001,UUUUUUUU\n",
+        target_column=None,
+        actor=LOCAL,
+    )
+    refs = [things.attach(f"dataset/{n}/record/RNA-001") for n in (1, 3)]
+    if short:  # room for where the records are, and for no more of any
+        await things.send("x", *refs, message_id="m0")
+        await things.stream.whole_turn()
+        full = things.block()
+        said = sum(len(line) + 1 for e in entries(full) for line in kind_lines(e))
+        monkeypatch.setattr(agent_references, "MAX_BLOCK", len(full) - said)
+    await things.send("compare the two", *refs)
+    await things.stream.whole_turn()
+    block = things.block()
+    where = {}
+    for line in records_lines(block):
+        number = re.search(r"\(dataset/([0-9]+) in the references below\)", line)
+        assert number is not None
+        name, path = names_in(line)
+        assert name == "screen.csv"
+        where[number[1]] = things.reads.project.folder / path
+    assert sorted(where) == ["1", "3"]
+    for entry, sequence in zip(entries(block), (SEQUENCE, "UUUUUUUU"), strict=True):
+        assert (kind_lines(entry) == []) is short
+        of = re.search(r"Reference: isd://[^/]+/dataset/([0-9]+)/record/", entry)
+        assert of is not None
+        assert f"RNA-001,{sequence}" in where[of[1]].read_text(encoding="utf-8")
+    await things.service.launcher.shutdown()
+
+
+@scenario
+async def test_an_experiment_says_which_dataset_of_that_name_it_is_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, made: list[Things]
+) -> None:
+    things = set_up(made, tmp_path, monkeypatch)
+    await things.start()
+    lab = things.reads
+    lab.content.import_dataset(
+        lab.number,
+        filename="screen.csv",
+        text="id,sequence\nRNA-001,UUUUUUUU\n",
+        target_column=None,
+        actor=LOCAL,
+    )
+    lab.content.save_experiment(lab.number, 3, "again", [], actor=LOCAL)
+    await things.send("x", things.attach("experiment/2"), things.attach("dataset/1"))
+    await things.stream.whole_turn()
+    experiment, _ = entries(things.block())
+    assert 'An experiment on the dataset "screen.csv" (dataset/3).' in experiment
+    await things.service.launcher.shutdown()
+
+
+@pytest.mark.parametrize("room", ["for both", "for one"])
+@scenario
+async def test_the_person_is_told_of_references_too_long_to_be_passed_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, made: list[Things], room: str
+) -> None:
+    # two that the agent cannot tell apart by what is written of them
+    names = ["样" * 230 + str(number) for number in range(2)]
+    records = "id,sequence\n" + "".join(f"{name},ACGU\n" for name in names)
+    things = set_up(made, tmp_path, monkeypatch, records=records)
+    await things.start()
+    attachments = [
+        things.attach(f"dataset/1/record/{quote(name, safe='')}") for name in names
+    ]
+    if room == "for one":
+        monkeypatch.setattr(agent_references, "MAX_BLOCK", 800)
+    await things.send("x", *attachments)
+    await things.stream.whole_turn()
+    said = [e for e in entries(things.block()) if not e.startswith("References left")]
+    assert len(said) == (2 if room == "for both" else 1)
+    for entry in said:
+        assert entry.endswith(
+            "\n   Its reference, of dataset/1, is longer than 2000 characters and is "
+            "left out."
+        )
+    await things.told("notice")
+    (notice,) = notices(things)
+    # one that is not in the block at all is not counted a second time
+    expected = in_part(2) if room == "for both" else f"{untold(1)} {in_part(1)}"
+    assert notice.data["message"] == expected
+    await things.service.launcher.shutdown()
 
 
 # Through the routes ------------------------------------------------------------------

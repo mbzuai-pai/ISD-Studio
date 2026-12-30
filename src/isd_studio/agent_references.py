@@ -126,11 +126,16 @@ _UNTOLD: Final = (
     "The agent was not told of {count} of the references in your message: there was not "
     "room for them all."
 )
+_IN_PART: Final = (
+    "Of the references in your message, {count} could only be passed to the agent in "
+    "part, being too long, so it may not know exactly what you mean."
+)
 # Of a dataset's CSV. It does not say that the file holds what the store does: the store
 # is what counts, and somebody can have changed the file.
 _RECORDS: Final = (
-    "The records of the dataset {name} are in the project folder: {path}, one row for "
-    f"each, with the columns {', '.join(COLUMNS[:-1])} and {COLUMNS[-1]}."
+    "The records of the dataset {name} (dataset/{number} in the references below) are "
+    "in the project folder: {path}, one row for each, with the columns "
+    f"{', '.join(COLUMNS[:-1])} and {COLUMNS[-1]}."
 )
 
 
@@ -162,7 +167,7 @@ class MessageReferences:
         different: dict[str, ResourceRef] = {}
         for each in standing:
             different.setdefault(each.ref.uri, each.ref)
-        context, left_out = "", 0
+        context, left_out = "", None
         if different:
             context, left_out = await asyncio.to_thread(
                 _context, self.projects, session, list(different.values())
@@ -178,7 +183,7 @@ class MessageReferences:
             context=context,
             files=[],
             images=[],
-            left_out=_UNTOLD.format(count=left_out) if left_out else None,
+            left_out=left_out,
         )
 
 
@@ -311,8 +316,9 @@ class _Entry(NamedTuple):
 
 def _context(
     projects: Projects, session: SessionInfo, refs: Sequence[ResourceRef]
-) -> tuple[str, int]:
-    """The block, and how many references it leaves out."""
+) -> tuple[str, str | None]:
+    """The block, and what the person is to be told where it does not have their
+    references whole."""
     agent = Actor(kind="agent", session=session.session_id)
     names: dict[str, str] = {}
     try:
@@ -321,7 +327,14 @@ def _context(
     except Exception as error:  # noqa: BLE001 - whatever reading raises, it goes
         _log.warning("references could not be looked up: %s", type(error).__name__)
         entries = [_entry(None, names, ref) for ref in refs]
-    return _block(entries)
+    block, left_out = _block(entries)
+    in_part = sum(map(_too_long, refs[: len(refs) - left_out]))
+    told = [
+        sentence.format(count=count)
+        for sentence, count in ((_UNTOLD, left_out), (_IN_PART, in_part))
+        if count
+    ]
+    return block, " ".join(told) or None
 
 
 def _block(entries: Sequence[_Entry]) -> tuple[str, int]:
@@ -383,13 +396,19 @@ def _entry(view: View | None, names: dict[str, str], ref: ResourceRef) -> _Entry
         about.append("Studio could not look it up as this message went.")
     elif _newer(parsed.version, found):
         newer = [_NEWER]
-    if len(ref.uri) > LONGEST_QUERY:  # Studio's own reads take no longer one
+    if _too_long(ref):  # it still says which thing of the project it is of
+        of = f"{parsed.path[0].kind}/{parsed.path[0].id}"
         reference = (
-            f"Its reference is longer than {LONGEST_QUERY} characters and is left out."
+            f"Its reference, of {of}, is longer than {LONGEST_QUERY} characters and "
+            "is left out."
         )
     else:
         reference = f"Reference: {ref.uri}"
     return _Entry(quoted(ref.label or ""), about, newer, reference, records)
+
+
+def _too_long(ref: ResourceRef) -> bool:
+    return len(ref.uri) > LONGEST_QUERY  # Studio's own reads take no longer one
 
 
 def _newer(named: str | None, found: Resource) -> bool:
@@ -436,7 +455,8 @@ def _facts(
             if view is None or not isinstance(info, ExperimentInfo):
                 return ["An experiment."], None
             of = _name(view, names, info.dataset)
-            return [f"An experiment on the dataset {of}."], None
+            number = info.dataset.parsed().path[0].id  # names are not unique
+            return [f"An experiment on the dataset {of} (dataset/{number})."], None
         case _:  # an artifact: nothing else goes
             if view is None or not isinstance(info, ArtifactInfo):
                 return ["An artifact."], None
@@ -459,7 +479,10 @@ def _records(view: View, parsed: ParsedRef, name: str) -> tuple[str, str] | None
     path = None if row is None else _in_folder(view, row["file"])
     if path is None:
         return None
-    return number, _RECORDS.format(name=quoted(name), path=quoted(path, PATH_LIMIT))
+    line = _RECORDS.format(
+        name=quoted(name), number=number, path=quoted(path, PATH_LIMIT)
+    )
+    return number, line
 
 
 def _in_folder(view: View, stored: object) -> str | None:

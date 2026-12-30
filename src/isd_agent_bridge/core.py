@@ -531,7 +531,10 @@ class _Session:
         # runtime, and the ends of messages that came where no session was open to tell
         # them, as they came and when, by the message's ID
         self.underway: set[str] = set()
-        self.untold: dict[str, tuple[EventKind, Json, str | None, datetime]] = {}
+        # by message ID: the kind, data, turn and time of it, and its notice
+        self.untold: dict[
+            str, tuple[EventKind, Json, str | None, datetime, Json | None]
+        ] = {}
         # the session that is open under this one's ID, if one is
         self.now: Callable[[], _Session | None] = lambda: None
         self.workspace: WorkspaceApprovals | None = None
@@ -707,18 +710,24 @@ class _Session:
         data: Json,
         *,
         turn_id: str | None = None,
+        notice: Json | None = None,
     ) -> None:
         """Say what became of a message. It is the one thing that a finished session
         still has said: by the session that is open then, among whose events it is
-        numbered, and where none is open by the next opening (``_tell_untold``)."""
+        numbered, and where none is open by the next opening (``_tell_untold``).
+        ``notice`` is the data of one that belongs to it, and is said right after it."""
         message_id = str(data["message_id"])
         self.underway.discard(message_id)
         if not self.finished:
             self.publish(kind, data, turn_id=turn_id)
+            if notice is not None:
+                self.publish("notice", notice, turn_id=turn_id)
             return
         now = self.now()
         if now is None:
-            self.untold[message_id] = kind, self.redact(data), turn_id, self.clock()
+            after = None if notice is None else self.redact(notice)
+            kept = kind, self.redact(data), turn_id, self.clock(), after
+            self.untold[message_id] = kept
             return
         ids = (message_id, *data.get("added", ()))
         if kind == "input.sent":
@@ -727,6 +736,8 @@ class _Session:
             for one in ids:
                 now.gone.pop(one, None)
         now.publish(kind, self.redact(data), turn_id=turn_id)
+        if notice is not None:
+            now.publish("notice", self.redact(notice), turn_id=turn_id)
 
     # ---- its held message ---------------------------------------------------------
 
@@ -1631,8 +1642,10 @@ def _close_left_open(s: _Session) -> None:
 def _tell_untold(s: _Session) -> None:
     """Write, as they came and in that order, the ends of messages that came while no
     session was open to tell them, each with the time at which it came."""
-    for kind, data, turn_id, at in s.untold.values():
+    for kind, data, turn_id, at, notice in s.untold.values():
         s.publish(kind, data, turn_id=turn_id, at=at)
+        if notice is not None:
+            s.publish("notice", notice, turn_id=turn_id, at=at)
     s.untold.clear()
 
 
@@ -2394,10 +2407,10 @@ class Core:
         if turn_id in running:
             how = (await s.adapter.capabilities()).mid_turn_input
         data = {**s.message(turn, added), "how": how}
-        s.tell("input.sent", data, turn_id=turn_id)
+        notice = None
         if isinstance(prepared, Rendered) and prepared.left_out:
             notice = {"code": "references-left-out", "message": prepared.left_out}
-            s.publish("notice", notice, turn_id=turn_id)
+        s.tell("input.sent", data, turn_id=turn_id, notice=notice)
         # not by a finished session: its runtime is gone, and the requests that it
         # would go through are the open session's
         if missed and not s.finished:
