@@ -576,6 +576,61 @@ const replies = async (page: Page) =>
 		.filter(({ route }) => route === "replyToRequest")
 		.map(({ rest }) => (rest.at(-1) as { answers?: { it?: string } }).answers);
 
+test("the entries of an open menu stay where they are while a turn begins or ends, and while another window allows more", async ({
+	page,
+}) => {
+	await open(page);
+	const menu = page.getByRole("menu");
+	const places = () =>
+		menu
+			.locator("[role^=menuitem]")
+			.evaluateAll((all) =>
+				all.map((one) => Math.round(one.getBoundingClientRect().top)),
+			);
+	/** Under an open menu nothing else has a role. */
+	const live = page.locator("[data-slot=live-line]");
+	const rests = async (had: number[]) => {
+		// What is drawn after this has been told is drawn by now.
+		await page.waitForTimeout(200);
+		expect(await places()).toEqual(had);
+	};
+
+	for (const [name, button] of [
+		["model", panel(page).getByRole("button", { name: /^Model: / })],
+		["limits", limits(page)],
+	] as const) {
+		await button.click();
+		const had = await places();
+		expect(had.length).toBeGreaterThan(1);
+		await elsewhere(page, "Work", name);
+		await expect(live).toContainText("sleep 60");
+		await rests(had);
+		await does(page, (service) => void service.finish());
+		await expect(live).toHaveCount(0);
+		await rests(had);
+		await page.keyboard.press("Escape");
+	}
+
+	await say(page, "Run touch one.txt");
+	await expect(card(page)).toBeVisible();
+	await limits(page).click();
+	const note = menu.getByText(/network/);
+	await expect(note).toHaveText("Commands cannot use the network");
+	const had = await places();
+	await does(page, (service) => {
+		void service.routes.replyToRequest("session-1", "approval-1", {
+			option: "allow-session",
+		});
+	});
+	await expect(card(page)).toHaveCount(0);
+	await expect(menu).toContainText("1 exception");
+	// It says what holds now, and in no more room.
+	await expect(note).toHaveText(
+		"Commands reach the network only where you allowed it",
+	);
+	await rests(had);
+});
+
 test("an answer that had arrived after all goes from the box also where more was written after it", async ({
 	page,
 }) => {

@@ -902,11 +902,17 @@ test("nothing goes to a session before it is known what it runs with", async ({
 	await field(page).press("Enter");
 	await expect(field(page)).toHaveText("Go on");
 	await limits(page).click();
-	await expect(page.getByRole("menuitemradio", { checked: true })).toHaveCount(
-		0,
-	);
-	await page.keyboard.press("Escape");
+	const has = page.getByRole("menuitemradio", { checked: true });
+	const reading = page
+		.getByRole("menu")
+		.getByText("Studio is reading what this session has.");
+	await expect(has).toHaveCount(0);
+	await expect(reading).toBeVisible();
+	// The menu that waits for it stands open, and has it as soon as it has come.
 	await reads.goesOn();
+	await expect(has).toHaveAccessibleName(/^Read only/);
+	await expect(reading).toHaveCount(0);
+	await page.keyboard.press("Escape");
 	await shows(page, "Read only");
 	await field(page).press("Enter");
 	await expect(turns(page)).toHaveCount(2);

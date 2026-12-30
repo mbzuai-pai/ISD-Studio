@@ -58,6 +58,7 @@ import type {
 	Words,
 } from "./session";
 import { ANSWERS, approvedIn, clock, turnsOf, waitingOf } from "./shown";
+import { toldBefore } from "./summary";
 import {
 	ALREADY_SENT,
 	askedIn,
@@ -1792,8 +1793,9 @@ export function useLiveSession({
 		const before = was.turns.at(-1);
 		const after = now.turns.at(-1);
 		if (after?.end && !(before?.id === after.id && before.end)) {
-			const how = turnsOf(now, place, out.current?.id).at(-1);
-			const ended = how && endedAs(how);
+			const all = turnsOf(now, place, out.current?.id);
+			const how = all.at(-1);
+			const ended = how && endedAs(how, toldBefore(all).at(-1));
 			if (ended) say(ended);
 		}
 		if (now.held.length > was.held.length) say("Message held");

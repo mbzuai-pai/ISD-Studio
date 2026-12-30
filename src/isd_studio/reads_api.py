@@ -2,7 +2,9 @@
 sections 1 and 3): ``workspace.resolve``, ``workspace.get`` and ``workspace.list``.
 
 ``GET /workspace/projects/{project}/resolve?q=<reference or mention>`` answers with what
-``q`` names and in what state: one match for a reference, any number for a mention.
+``q`` names and in what state: one match for a reference, any number for a mention. With
+``complete=<n>`` a mention is one that is being typed: the answer is up to ``n`` of what it
+may become, best first, and ``more`` says that there is more.
 
 ``GET /workspace/projects/{project}/resource?ref=<reference>`` answers with the dataset,
 record, experiment or artifact itself.
@@ -24,7 +26,15 @@ from pydantic import ValidationError
 
 from isd_studio.changes_api import Reader, open_to_read, readable
 from isd_studio.workspace.projects import Projects
-from isd_studio.workspace.reads import View, get, listing, mentioned, resolve
+from isd_studio.workspace.reads import (
+    View,
+    completed,
+    get,
+    has_json,
+    listing,
+    mentioned,
+    resolve,
+)
 from isd_studio.workspace.store import head
 from isd_studio.workspace.words import say
 from isd_workspace_protocol.reads import (
@@ -38,6 +48,7 @@ from isd_workspace_protocol.refs import ResourceRef
 __all__ = [
     "LONGEST_PAGE",
     "LONGEST_QUERY",
+    "MOST_COMPLETIONS",
     "PAGE",
     "asked_for",
     "reads_router",
@@ -49,11 +60,14 @@ LONGEST_QUERY = 2000
 PAGE = 100
 """Items of a page that no ``limit`` was asked of."""
 LONGEST_PAGE = 1000
+MOST_COMPLETIONS = 50
+"""Matches that ``complete`` can ask for."""
 
 _LAST = 2**63 - 1  # SQLite's largest number
 _Id = Annotated[int | None, Query(ge=1, le=_LAST)]
 
 _Query = Annotated[str, Query(min_length=1, max_length=LONGEST_QUERY)]
+_Complete = Annotated[int | None, Query(ge=1, le=MOST_COMPLETIONS)]
 
 
 def reads_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter:
@@ -63,14 +77,31 @@ def reads_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter
     Reading = Annotated[Reader, Depends(reader)]
 
     @router.get("/resolve")
-    def resolution(project: str, reading: Reading, q: _Query) -> Resolution:
+    def resolution(
+        project: str, reading: Reading, q: _Query, complete: _Complete = None
+    ) -> Resolution:
         mention = q.startswith("@")
-        asked = None if mention else asked_for(q)
-        with view_of(projects, project, reading) as view:
-            matches = (
-                mentioned(view, q[1:]) if asked is None else [resolve(view, asked)]
+        if complete is not None and not mention:
+            raise HTTPException(422, "Send 'complete' only with a mention.")
+        if complete is not None and not has_json():
+            raise HTTPException(
+                501,
+                "Studio cannot complete a mention here: the SQLite of this Python has "
+                "no JSON functions. A whole mention is still read.",
             )
-            return Resolution(lineage=view.lineage, rev=view.rev, matches=matches)
+        asked = None if mention else asked_for(q)
+        typed = q[1:].rstrip(" ")  # a space at the end of a mention counts for nothing
+        with view_of(projects, project, reading) as view:
+            more = False
+            if asked is not None:
+                matches = [resolve(view, asked)]
+            elif complete is None:
+                matches = mentioned(view, typed)
+            else:
+                matches, more = completed(view, typed, complete)
+            return Resolution(
+                lineage=view.lineage, rev=view.rev, matches=matches, more=more
+            )
 
     @router.get("/resource")
     def resource(project: str, reading: Reading, ref: _Query) -> Resource:

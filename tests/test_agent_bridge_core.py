@@ -117,11 +117,11 @@ def holding(message_id: str) -> tuple[Any, asyncio.Event, asyncio.Event]:
     """A rendering that holds the message ``message_id`` until it is let go."""
     reached, release = asyncio.Event(), asyncio.Event()
 
-    async def render(turn: UserTurn) -> PreparedTurn:
+    async def render(session: SessionInfo, turn: UserTurn) -> PreparedTurn:
         if turn.message_id == message_id:
             reached.set()
             await release.wait()
-        return await plain_turn(turn)
+        return await plain_turn(session, turn)
 
     return render, reached, release
 
@@ -441,10 +441,12 @@ async def test_a_stop_while_a_message_is_on_its_way_stops_its_turn(
 
     for slow in ("the rendering", "the runtime"):
 
-        async def render(turn: UserTurn, slow: str = slow) -> PreparedTurn:
+        async def render(
+            session: SessionInfo, turn: UserTurn, slow: str = slow
+        ) -> PreparedTurn:
             if slow == "the rendering":
                 await held()
-            return await plain_turn(turn)
+            return await plain_turn(session, turn)
 
         core, fake, info, stream = await opened(tmp_path, render=render)
         if slow == "the runtime":

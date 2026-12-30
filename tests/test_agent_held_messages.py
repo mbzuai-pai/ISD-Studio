@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import uuid
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +38,7 @@ from isd_agent_bridge import (
     WorkspaceViewAttachment,
 )
 from isd_agent_bridge.codex.rpc import RpcClosed, RpcNotSent
-from isd_agent_bridge.core import Core, plain_turn
+from isd_agent_bridge.core import Core, Pin, plain_turn
 from isd_agent_bridge.errors import ApprovalRefusedError, MessageNotHeldError
 from isd_agent_bridge.fake import (
     Ask,
@@ -78,9 +79,24 @@ async def finish(core: Core, info: SessionInfo, stream: Listening) -> None:
     await core.reply(info.session_id, reply, actor=PERSON)
 
 
-async def bare(turn: UserTurn) -> PreparedTurn:
+async def bare(session: SessionInfo, turn: UserTurn) -> PreparedTurn:
     """A rendering that takes attachments, and places none."""
-    return await plain_turn(turn.model_copy(update={"attachments": []}))
+    return await plain_turn(session, turn.model_copy(update={"attachments": []}))
+
+
+def pinning(pin: Callable[[ResourceRef], Awaitable[ResourceRef]]) -> Pin:
+    """A core's ``pin`` that pins each reference of a message with ``pin``."""
+
+    async def pinned(session: SessionInfo, turn: UserTurn) -> UserTurn:
+        attachments = [
+            a.model_copy(update={"ref": await pin(a.ref)})
+            if isinstance(a, ReferenceAttachment)
+            else a
+            for a in turn.attachments
+        ]
+        return turn.model_copy(update={"attachments": attachments})
+
+    return pinned
 
 
 def texts(fake: FakeAdapter) -> list[str]:
@@ -150,7 +166,7 @@ def test_after_any_other_ending_it_comes_back_whole(
         steps = {"failed": Fail("it broke"), "stop-that-completes": Say("done")}
         then = steps.get(ending, Hang())
         core, fake, info, stream, turn_id = await busy(
-            tmp_path, then, pin=pin, render=bare
+            tmp_path, then, pin=pinning(pin), render=bare
         )
         ref = ReferenceAttachment(ref=ResourceRef(uri=f"isd://{PROJECT}/sequence/s1"))
         held = UserTurn(message_id="m2", text="then this", attachments=[ref])
@@ -308,7 +324,9 @@ def test_what_comes_while_a_message_is_written_decides_it(
             await release.wait()
             return ref
 
-        core, fake, info, stream, turn_id = await busy(tmp_path, pin=pin, render=bare)
+        core, fake, info, stream, turn_id = await busy(
+            tmp_path, pin=pinning(pin), render=bare
+        )
         ref = ReferenceAttachment(ref=ResourceRef(uri=f"isd://{PROJECT}/sequence/s1"))
         held = UserTurn(message_id="m2", text="then this", attachments=[ref])
         sending = asyncio.create_task(core.send(info.session_id, held))
@@ -378,7 +396,7 @@ async def test_what_is_sent_while_a_message_is_held_is_added_to_it(
     async def pin(ref: ResourceRef) -> ResourceRef:
         return ref
 
-    core, _, info, stream, _ = await busy(tmp_path, pin=pin, render=bare)
+    core, _, info, stream, _ = await busy(tmp_path, pin=pinning(pin), render=bare)
     first = UserTurn(
         message_id="m2",
         text="d\u00e9j\u00e0 @one",
@@ -507,10 +525,10 @@ def test_what_is_known_of_a_message_that_was_not_given_is_said(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Any, unknown: bool
 ) -> None:
     async def run() -> None:
-        async def render(turn: UserTurn) -> PreparedTurn:
+        async def render(session: SessionInfo, turn: UserTurn) -> PreparedTurn:
             if error is None and turn.message_id == "m2":
                 raise ValueError("this cannot be rendered")
-            return await plain_turn(turn)
+            return await plain_turn(session, turn)
 
         core, fake, info, stream, _ = await busy(tmp_path, render=render)
         await core.send(info.session_id, message("then this", "m2"))

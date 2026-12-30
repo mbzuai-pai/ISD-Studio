@@ -407,10 +407,10 @@ test("a turn that the session broke off under has its end there, and keeps it wh
 	const lost = (session: Followed) =>
 		session.turns.map(({ items }) => "lost" in items[0]);
 	expect(lost(all(events))).toEqual([true, true, false]);
-	// What was opened until then ended with the runtime.
+	// What was opened until then ended with the runtime, when it broke off and not when it was closed after that.
 	expect(all(events).turns.map(({ past }) => past)).toEqual([
-		true,
-		true,
+		events[5].at,
+		events[5].at,
 		undefined,
 	]);
 	// What the runtime says of an end after all is the end.

@@ -392,7 +392,12 @@ test.describe("the record of a turn", () => {
 		await expect(title).toHaveAttribute("aria-expanded", "false");
 		await title.click();
 		await expect(title).toHaveAttribute("aria-expanded", "true");
-		for (const line of await all.all()) await expect(line).toBeVisible();
+		// The figure has its card right above.
+		const figure = all.filter({ hasText: "Changed Figure-2" });
+		await expect(figure).toBeHidden();
+		await expect(all.filter({ visible: true })).toHaveCount(
+			(await all.count()) - 1,
+		);
 		await expect(
 			summary(page).getByRole("button", { name: /^Undo/ }),
 		).toHaveText("Undo…");
@@ -466,7 +471,10 @@ test.describe("the summary says what the turn did, however it ended", () => {
 			"stopped while the first request waited",
 			async (page) => button(page, "Stop").click(),
 			/^Stopped by you · /,
-			["This turn changed nothing", "Ran 1 command, which failed; 1 cancelled"],
+			[
+				"No change seen in the project folder",
+				"Ran 1 command, which failed; 1 cancelled",
+			],
 		],
 		[
 			"failed after one that was allowed",
@@ -501,7 +509,10 @@ test.describe("the summary says what the turn did, however it ended", () => {
 				await deny(page);
 			},
 			/^Done · /,
-			["This turn changed nothing", "Ran 1 command, which failed; 2 denied"],
+			[
+				"No change seen in the project folder",
+				"Ran 1 command, which failed; 2 denied",
+			],
 		],
 		[
 			"done, with both allowed",
@@ -849,9 +860,13 @@ test.describe("the look", () => {
 });
 
 test("the summary says no more than is known of an answer that may not have arrived", () => {
-	const of = (acts: Parameters<typeof turnLines>[0]["acts"]) => {
+	const of = (
+		acts: Parameters<typeof turnLines>[0]["acts"],
+		mayWrite = false,
+	) => {
 		const lines = turnLines({
 			acts,
+			mayWrite,
 			changed: [],
 			read: [],
 			to: "OpenAI",
@@ -900,7 +915,10 @@ test("the summary says no more than is known of an answer that may not have arri
 	expect(renderToStaticMarkup(two?.text)).toContain(
 		"1 of the 2 commands that may have run had none of this session",
 	);
-	// What a command wrote that was stopped halfway is not known either.
+	// What a command wrote is not known either, whatever its limits: the person's own settings of the runtime can let it go past them.
+	expect(of([{ what: "command", became: "stopped" }], true).changed).toBe(
+		"No change seen in the project folder",
+	);
 	expect(of([{ what: "command", became: "stopped" }]).changed).toBe(
 		"No change seen in the project folder",
 	);

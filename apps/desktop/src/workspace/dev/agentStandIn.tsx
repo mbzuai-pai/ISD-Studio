@@ -15,11 +15,13 @@ import {
 	approvalsEnded,
 	firstLine,
 	type LimitsId,
+	type Mention,
 	type MessageEdit,
 	type Offer,
 	type Offered,
 	type RefChipProps,
 	type RequestAnswer,
+	spokenOf,
 	WRITE_FIRST,
 } from "@/design-system/components";
 import { nameOfChange } from "../agent/about";
@@ -85,6 +87,7 @@ import {
 	wholly,
 } from "../returnedWords";
 import type { AgentStatus } from "../TitleRow";
+import { lookFor } from "./names";
 import { LINKS, REPORT, STEPS } from "./report";
 
 export type AgentState = AgentStatus | "idle";
@@ -459,6 +462,7 @@ const readRows = (limits: LimitsId): Row[] => [
 		time: "0.6 s",
 		preset: limitsOf(limits).label,
 		ran: limits === "full" ? "without" : "within",
+		mayWrite: limits === "full" || limits === "project",
 		output:
 			"Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nModuleNotFoundError: No module named 'umap'",
 	},
@@ -558,6 +562,7 @@ function rowOf(id: string, asked: Ask, limits: LimitsId): Row {
 		state: "done",
 		time: "3 s",
 		ran: "without",
+		mayWrite: true,
 		...(limits === "full"
 			? { preset: limitsOf(limits).label }
 			: { note: WITHOUT_LIMITS }),
@@ -931,6 +936,8 @@ export function useAgentStandIn({
 			: draftOf(),
 	);
 	const draft = writing.text;
+	/** What was picked for the message that is written, and for one that came back. */
+	const [picked, setPicked] = useState<readonly Mention[]>([]);
 	const [chips, setChips] = useState<Chip[]>([
 		{ ...SELECTIONS[0], following: true },
 	]);
@@ -1757,6 +1764,7 @@ export function useAgentStandIn({
 		}
 		const words: Words = {
 			...taken(writing),
+			mentions: spokenOf(writing.text, picked),
 			chips: chips.map((chip) => ({
 				...chip,
 				id: id(),
@@ -1765,6 +1773,7 @@ export function useAgentStandIn({
 			})),
 		};
 		setWriting(gone);
+		setPicked([]);
 		setChips([]);
 		setTakenOut(null);
 		setOffer({ why: "Still selected", chip: SELECTIONS[selected] });
@@ -1784,6 +1793,7 @@ export function useAgentStandIn({
 			held
 				? {
 						...joined(held, words),
+						mentions: [...(held.mentions ?? []), ...(words.mentions ?? [])],
 						chips: [
 							...held.chips,
 							...words.chips.filter(
@@ -1804,6 +1814,7 @@ export function useAgentStandIn({
 		const following = chips.find((chip) => chip.following && !chip.pinned);
 		if (following) setOffer({ why: "Still selected", chip: following });
 		setWriting((before) => putBefore(before, words));
+		setPicked((before) => [...(words.mentions ?? []), ...before]);
 		setChips((before) => [
 			...words.chips,
 			...before.filter(
@@ -1886,6 +1897,11 @@ export function useAgentStandIn({
 		send,
 		draft,
 		setDraft,
+		refers: {
+			look: lookFor,
+			picked,
+			onPick: (one: Mention) => setPicked((before) => [...before, one]),
+		},
 		chips,
 		pin: (gone: string, pinned: boolean) =>
 			setChips((before) =>

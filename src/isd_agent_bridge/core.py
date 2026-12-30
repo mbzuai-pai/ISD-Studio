@@ -116,10 +116,19 @@ MAX_PIECES = 20_000
 MAX_BEHIND = 10_000
 """Events a listener may leave unread before its stream ends; it then comes back."""
 
-Render = Callable[[UserTurn], Awaitable[PreparedTurn]]
+Pin = Callable[[SessionInfo, UserTurn], Awaitable[UserTurn]]
+Render = Callable[[SessionInfo, UserTurn], Awaitable[PreparedTurn]]
 
 
-async def plain_turn(turn: UserTurn) -> PreparedTurn:
+class Rendered(PreparedTurn):
+    """What ``render`` may give: a ``PreparedTurn``, which is as ADR 0002 has it, with
+    what the person is to be told of the message once the runtime has it."""
+
+    left_out: str | None = None
+    """The words of a ``references-left-out`` notice, for the session's record."""
+
+
+async def plain_turn(session: SessionInfo, turn: UserTurn) -> PreparedTurn:
     """The rendering of a message with nothing attached; the service gives its own."""
     if turn.attachments:
         raise ValueError("no renderer for attachments was given to the core")
@@ -522,7 +531,10 @@ class _Session:
         # runtime, and the ends of messages that came where no session was open to tell
         # them, as they came and when, by the message's ID
         self.underway: set[str] = set()
-        self.untold: dict[str, tuple[EventKind, Json, str | None, datetime]] = {}
+        # by message ID: the kind, data, turn and time of it, and its notice
+        self.untold: dict[
+            str, tuple[EventKind, Json, str | None, datetime, Json | None]
+        ] = {}
         # the session that is open under this one's ID, if one is
         self.now: Callable[[], _Session | None] = lambda: None
         self.workspace: WorkspaceApprovals | None = None
@@ -698,18 +710,24 @@ class _Session:
         data: Json,
         *,
         turn_id: str | None = None,
+        notice: Json | None = None,
     ) -> None:
         """Say what became of a message. It is the one thing that a finished session
         still has said: by the session that is open then, among whose events it is
-        numbered, and where none is open by the next opening (``_tell_untold``)."""
+        numbered, and where none is open by the next opening (``_tell_untold``).
+        ``notice`` is the data of one that belongs to it, and is said right after it."""
         message_id = str(data["message_id"])
         self.underway.discard(message_id)
         if not self.finished:
             self.publish(kind, data, turn_id=turn_id)
+            if notice is not None:
+                self.publish("notice", notice, turn_id=turn_id)
             return
         now = self.now()
         if now is None:
-            self.untold[message_id] = kind, self.redact(data), turn_id, self.clock()
+            after = None if notice is None else self.redact(notice)
+            kept = kind, self.redact(data), turn_id, self.clock(), after
+            self.untold[message_id] = kept
             return
         ids = (message_id, *data.get("added", ()))
         if kind == "input.sent":
@@ -718,6 +736,8 @@ class _Session:
             for one in ids:
                 now.gone.pop(one, None)
         now.publish(kind, self.redact(data), turn_id=turn_id)
+        if notice is not None:
+            now.publish("notice", self.redact(notice), turn_id=turn_id)
 
     # ---- its held message ---------------------------------------------------------
 
@@ -1622,8 +1642,10 @@ def _close_left_open(s: _Session) -> None:
 def _tell_untold(s: _Session) -> None:
     """Write, as they came and in that order, the ends of messages that came while no
     session was open to tell them, each with the time at which it came."""
-    for kind, data, turn_id, at in s.untold.values():
+    for kind, data, turn_id, at, notice in s.untold.values():
         s.publish(kind, data, turn_id=turn_id, at=at)
+        if notice is not None:
+            s.publish("notice", notice, turn_id=turn_id, at=at)
     s.untold.clear()
 
 
@@ -1737,7 +1759,7 @@ class Core:
         adapters: Mapping[str, AgentAdapter],
         *,
         render: Render = plain_turn,
-        pin: Callable[[ResourceRef], Awaitable[ResourceRef]] | None = None,
+        pin: Pin | None = None,
         logs: Callable[[str, str, SessionSpec], Awaitable[EventLog]] = memory_log,
         clock: Callable[[], datetime] | None = None,
         item_cap: int = ITEM_CAP,
@@ -1745,16 +1767,17 @@ class Core:
         identify_timeout: float = IDENTIFY_TIMEOUT,
         listing: Listing | None = None,
         workspace: WorkspaceApprovals | None = None,
-        check: Callable[[UserTurn], None] | None = None,
     ) -> None:
         """``own_secrets`` are the service's own: no session's events hold them.
 
-        ``pin`` pins a reference that a message carries (``BridgeHost.references``),
-        ``logs(session_id, run_id, spec)`` opens a session's log, ``listing`` is the
-        projects' lists of their sessions, and ``workspace`` the service's handling of
-        a ``workspace`` request (``BridgeHost.workspace_approvals``). ``check`` raises
-        what a person reads for a message that cannot be sent: asked before the message
-        is taken, so that none is held that could not go out."""
+        ``pin`` gives a message that carries attachments as it is sent and recorded,
+        its references pinned, or raises what a person reads for one that cannot go
+        (``BridgeHost.references``): asked before the message is taken, so that none is
+        held that could not go out. ``render`` makes what an adapter is handed, when a
+        message goes. ``logs(session_id, run_id, spec)`` opens a session's log,
+        ``listing`` is the projects' lists of their sessions, and ``workspace`` the
+        service's handling of a ``workspace`` request
+        (``BridgeHost.workspace_approvals``)."""
         self._listing = listing
         self._workspace = workspace
         self._own_secrets = tuple(own_secrets)
@@ -1763,7 +1786,6 @@ class Core:
         self._offers = Offers(self._adapters)
         self._render = render
         self._pin = pin
-        self._check = check
         self._logs = logs
         self._clock = clock or (lambda: datetime.now(UTC))
         self._cap = item_cap
@@ -2235,10 +2257,8 @@ class Core:
                 if (turn_id := s.gone[one]) is None:
                     raise DeliveryUnknownError(_UNSURE)
                 return turn_id
-            if self._check is not None:
-                self._check(turn)
             s.said[one] = digest
-            turn = await self._pinned(turn)
+            turn = await self._pinned(s, turn)
             takes = (await s.adapter.capabilities()).mid_turn_input
             if s.held is not None or (s.turns and (after_turn or takes == "none")):
                 self._still(s)  # nothing is held by a session that is closing
@@ -2248,7 +2268,7 @@ class Core:
                 else:
                     s.hold(_joined(s.held, turn), [*s.added, turn.message_id])
                 return None
-            prepared = await self._render(turn)
+            prepared = await self._render(s.info, turn)
             if runs_with is not None and s.turns:
                 # A turn that the adapter has ended is not joined: what it has told is
                 # taken in before this looks
@@ -2286,7 +2306,7 @@ class Core:
             if turn is None:
                 return
             try:
-                prepared = await self._render(turn)
+                prepared = await self._render(s.info, turn)
             except Exception as error:  # noqa: BLE001 - whatever renders it
                 _log.warning("a held message was not sent: %s", type(error).__name__)
                 if s.held is turn:
@@ -2320,7 +2340,7 @@ class Core:
                 unsure = _may_have_arrived(error)
                 s.back(turn, added, "send-failed", may_have_arrived=unsure)
                 return
-            await self._sent(s, turn, turn_id, set(), s.free_at, added)
+            await self._sent(s, turn, prepared, turn_id, set(), s.free_at, added)
 
     async def _give(
         self,
@@ -2355,7 +2375,7 @@ class Core:
             else:
                 s.never_arrived(turn)
             raise
-        await self._sent(s, turn, turn_id, running, before)
+        await self._sent(s, turn, prepared, turn_id, running, before)
         return turn_id
 
     async def _hand_over(self, s: _Session, prepared: PreparedTurn) -> str:
@@ -2371,6 +2391,7 @@ class Core:
         self,
         s: _Session,
         turn: UserTurn,
+        prepared: PreparedTurn,
         turn_id: str,
         running: set[str],
         before: set[object],
@@ -2386,7 +2407,10 @@ class Core:
         if turn_id in running:
             how = (await s.adapter.capabilities()).mid_turn_input
         data = {**s.message(turn, added), "how": how}
-        s.tell("input.sent", data, turn_id=turn_id)
+        notice = None
+        if isinstance(prepared, Rendered) and prepared.left_out:
+            notice = {"code": "references-left-out", "message": prepared.left_out}
+        s.tell("input.sent", data, turn_id=turn_id, notice=notice)
         # not by a finished session: its runtime is gone, and the requests that it
         # would go through are the open session's
         if missed and not s.finished:
@@ -2738,18 +2762,11 @@ class Core:
                 await adapter.close(native_session)
             raise
 
-    async def _pinned(self, turn: UserTurn) -> UserTurn:
-        """``turn`` with its references pinned, as they are sent and recorded (section
-        5)."""
+    async def _pinned(self, s: _Session, turn: UserTurn) -> UserTurn:
+        """``turn`` as it is sent and recorded, its references pinned (section 5)."""
         if self._pin is None or not turn.attachments:
             return turn
-        attachments = [
-            a.model_copy(update={"ref": await self._pin(a.ref)})
-            if isinstance(a, ReferenceAttachment)
-            else a
-            for a in turn.attachments
-        ]
-        return turn.model_copy(update={"attachments": attachments})
+        return await self._pin(s.info, turn)
 
     def _adapter(self, provider: str) -> AgentAdapter:
         try:

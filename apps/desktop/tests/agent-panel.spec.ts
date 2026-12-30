@@ -1232,7 +1232,7 @@ test.describe("the turns", () => {
 		await expect(line(page, 0)).toHaveText("Read 1 file · 0.2 s");
 		await expect(line(page, 0).locator("svg")).toHaveCount(1);
 		await expect(line(page, 1)).toHaveText(
-			"Read 2 items; ran 1 command, 1 failed · 1 s",
+			"Read 2 items; ran 1 command, which failed · 1 s",
 		);
 		await expect(line(page, 1).locator("svg")).toHaveCount(1);
 		// What is asked is in the card, and the live line says that it waits: the group comes with the answer.
@@ -1296,9 +1296,9 @@ test.describe("the turns", () => {
 		).toHaveText("Failed · 07:12");
 		// The turn before; one with a failure after which it went on; and the last thing that it did.
 		await expect(line(page, 0)).toHaveAttribute("aria-expanded", "false");
-		await expect(line(page, 1)).toContainText("1 failed");
+		await expect(line(page, 1)).toContainText("which failed");
 		await expect(line(page, 1)).toHaveAttribute("aria-expanded", "false");
-		await expect(line(page, 2)).toContainText("1 failed");
+		await expect(line(page, 2)).toContainText("which failed");
 		await expect(line(page, 2)).toHaveAttribute("aria-expanded", "true");
 		await line(page, 2).click();
 		await expect(line(page, 2)).toHaveAttribute("aria-expanded", "false");

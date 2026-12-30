@@ -101,6 +101,13 @@ export {
 	unseenName,
 	unseenWord,
 } from "./marks";
+export {
+	labelOf,
+	type Mention,
+	mentionsIn,
+	type Referable,
+	spokenOf,
+} from "./mentions";
 export type { MessageEdit } from "./messageEdit";
 export {
 	PeekCard,
@@ -174,5 +181,12 @@ export {
 	WithdrawnMessage,
 	withinLimits,
 } from "./Turns";
-export { type TurnRecord, turnLines, turnTime } from "./turnLines";
+export {
+	namedOf,
+	type ToldBefore,
+	type TurnRecord,
+	turnLines,
+	turnTime,
+} from "./turnLines";
 export { useDelayedFlag } from "./useDelayedFlag";
+export type { Found, Refers } from "./useReferring";

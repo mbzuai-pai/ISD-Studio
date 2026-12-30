@@ -26,6 +26,7 @@ from isd_agent_bridge import (
     LogStamp,
     ReferenceAttachment,
     RunLog,
+    SessionInfo,
     SessionSpec,
     UserTurn,
     eventlog,
@@ -236,15 +237,21 @@ async def test_half_a_surrogate_pair_does_not_stop_the_record(
 async def test_the_reference_a_message_carries_is_pinned_as_it_is_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def pin(ref: ResourceRef) -> ResourceRef:
-        return ResourceRef(uri=ref.uri + "?v=r1.k7m2q9xd")
+    async def pin(session: SessionInfo, turn: UserTurn) -> UserTurn:
+        (attachment,) = turn.attachments
+        assert isinstance(attachment, ReferenceAttachment)
+        pinned = ResourceRef(uri=attachment.ref.uri + "?v=r1.k7m2q9xd")
+        return turn.model_copy(
+            update={"attachments": [attachment.model_copy(update={"ref": pinned})]}
+        )
 
     fake = FakeAdapter()
 
-    async def rendered(turn: UserTurn) -> Any:
+    async def rendered(session: SessionInfo, turn: UserTurn) -> Any:
         from isd_agent_bridge.core import plain_turn
 
-        return await plain_turn(turn.model_copy(update={"attachments": []}))
+        bare = turn.model_copy(update={"attachments": []})
+        return await plain_turn(session, bare)
 
     core = Core({"fake": fake}, pin=pin, render=rendered)
     info = await core.start("fake", spec(tmp_path), secrets())
