@@ -116,10 +116,11 @@ MAX_PIECES = 20_000
 MAX_BEHIND = 10_000
 """Events a listener may leave unread before its stream ends; it then comes back."""
 
-Render = Callable[[UserTurn], Awaitable[PreparedTurn]]
+Pin = Callable[[SessionInfo, UserTurn], Awaitable[UserTurn]]
+Render = Callable[[SessionInfo, UserTurn], Awaitable[PreparedTurn]]
 
 
-async def plain_turn(turn: UserTurn) -> PreparedTurn:
+async def plain_turn(session: SessionInfo, turn: UserTurn) -> PreparedTurn:
     """The rendering of a message with nothing attached; the service gives its own."""
     if turn.attachments:
         raise ValueError("no renderer for attachments was given to the core")
@@ -1737,7 +1738,7 @@ class Core:
         adapters: Mapping[str, AgentAdapter],
         *,
         render: Render = plain_turn,
-        pin: Callable[[ResourceRef], Awaitable[ResourceRef]] | None = None,
+        pin: Pin | None = None,
         logs: Callable[[str, str, SessionSpec], Awaitable[EventLog]] = memory_log,
         clock: Callable[[], datetime] | None = None,
         item_cap: int = ITEM_CAP,
@@ -1745,16 +1746,17 @@ class Core:
         identify_timeout: float = IDENTIFY_TIMEOUT,
         listing: Listing | None = None,
         workspace: WorkspaceApprovals | None = None,
-        check: Callable[[UserTurn], None] | None = None,
     ) -> None:
         """``own_secrets`` are the service's own: no session's events hold them.
 
-        ``pin`` pins a reference that a message carries (``BridgeHost.references``),
-        ``logs(session_id, run_id, spec)`` opens a session's log, ``listing`` is the
-        projects' lists of their sessions, and ``workspace`` the service's handling of
-        a ``workspace`` request (``BridgeHost.workspace_approvals``). ``check`` raises
-        what a person reads for a message that cannot be sent: asked before the message
-        is taken, so that none is held that could not go out."""
+        ``pin`` gives a message that carries attachments as it is sent and recorded,
+        its references pinned, or raises what a person reads for one that cannot go
+        (``BridgeHost.references``): asked before the message is taken, so that none is
+        held that could not go out. ``render`` makes what an adapter is handed, when a
+        message goes. ``logs(session_id, run_id, spec)`` opens a session's log,
+        ``listing`` is the projects' lists of their sessions, and ``workspace`` the
+        service's handling of a ``workspace`` request
+        (``BridgeHost.workspace_approvals``)."""
         self._listing = listing
         self._workspace = workspace
         self._own_secrets = tuple(own_secrets)
@@ -1763,7 +1765,6 @@ class Core:
         self._offers = Offers(self._adapters)
         self._render = render
         self._pin = pin
-        self._check = check
         self._logs = logs
         self._clock = clock or (lambda: datetime.now(UTC))
         self._cap = item_cap
@@ -2235,10 +2236,8 @@ class Core:
                 if (turn_id := s.gone[one]) is None:
                     raise DeliveryUnknownError(_UNSURE)
                 return turn_id
-            if self._check is not None:
-                self._check(turn)
             s.said[one] = digest
-            turn = await self._pinned(turn)
+            turn = await self._pinned(s, turn)
             takes = (await s.adapter.capabilities()).mid_turn_input
             if s.held is not None or (s.turns and (after_turn or takes == "none")):
                 self._still(s)  # nothing is held by a session that is closing
@@ -2248,7 +2247,7 @@ class Core:
                 else:
                     s.hold(_joined(s.held, turn), [*s.added, turn.message_id])
                 return None
-            prepared = await self._render(turn)
+            prepared = await self._render(s.info, turn)
             if runs_with is not None and s.turns:
                 # A turn that the adapter has ended is not joined: what it has told is
                 # taken in before this looks
@@ -2286,7 +2285,7 @@ class Core:
             if turn is None:
                 return
             try:
-                prepared = await self._render(turn)
+                prepared = await self._render(s.info, turn)
             except Exception as error:  # noqa: BLE001 - whatever renders it
                 _log.warning("a held message was not sent: %s", type(error).__name__)
                 if s.held is turn:
@@ -2738,18 +2737,11 @@ class Core:
                 await adapter.close(native_session)
             raise
 
-    async def _pinned(self, turn: UserTurn) -> UserTurn:
-        """``turn`` with its references pinned, as they are sent and recorded (section
-        5)."""
+    async def _pinned(self, s: _Session, turn: UserTurn) -> UserTurn:
+        """``turn`` as it is sent and recorded, its references pinned (section 5)."""
         if self._pin is None or not turn.attachments:
             return turn
-        attachments = [
-            a.model_copy(update={"ref": await self._pin(a.ref)})
-            if isinstance(a, ReferenceAttachment)
-            else a
-            for a in turn.attachments
-        ]
-        return turn.model_copy(update={"attachments": attachments})
+        return await self._pin(s.info, turn)
 
     def _adapter(self, provider: str) -> AgentAdapter:
         try:

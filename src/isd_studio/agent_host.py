@@ -1,8 +1,9 @@
 """The service's side of the agent sessions: what it hands the bridge (ADR 0002, section
 1), and the bridge's core and the launcher built on that.
 
-Nothing mounts it yet. A session has none of ISD's tools and its messages carry no
-attachment; both are refused in words until the service can do them.
+Nothing mounts it yet. A session has none of ISD's tools, which is refused in words until
+the service can do it. A message may carry references to things of the project
+(``agent_references``).
 """
 
 import re
@@ -16,20 +17,17 @@ from isd_agent_bridge.errors import AdapterError
 from isd_agent_bridge.eventlog import file_logs
 from isd_agent_bridge.host import BridgeHost, SessionTokens
 from isd_agent_bridge.index import SessionIndex
-from isd_agent_bridge.interface import ApprovalReply, Json, UserTurn
+from isd_agent_bridge.interface import ApprovalReply, Json
 from isd_studio import safeguards
 from isd_studio.agent_launcher import AgentLauncher
 from isd_studio.agent_records import AgentRunRecords
+from isd_studio.agent_references import MessageReferences
 from isd_studio.external import external_env
 from isd_studio.paths import data_directory
 from isd_studio.policy.state import SettingsStore
 from isd_studio.workspace.projects import Projects
-from isd_workspace_protocol import Actor, Command, ResourceRef
+from isd_workspace_protocol import Actor, Command
 
-NO_ATTACHMENTS = (
-    "A message to an agent cannot carry an attachment yet. Take it off and send the "
-    "words alone."
-)
 NO_TOOLS = "An agent session cannot use ISD's own tools yet."
 
 # A variable that says by its name that it holds a credential: these endings, and the
@@ -71,12 +69,13 @@ def agent_parts(
     hidden = [*secrets, *credential_values(inherited())]
     safeguards.SECRETS.add(*hidden)
     records = AgentRunRecords(projects)
+    references = MessageReferences(projects)
     host = BridgeHost(
         data_dir=data_directory(),
         tokens=tokens,
         authorize=_no_tools,
         workspace_approvals=_NoWorkspaceApprovals(),
-        references=_NoReferences(),
+        references=references,
         runs=records,
         mcp_command=(),  # no session has ISD's server yet
         child_environment=inherited,
@@ -88,7 +87,8 @@ def agent_parts(
         listing=SessionIndex(records),
         own_secrets=hidden,
         workspace=host.workspace_approvals,
-        check=_words_only,
+        pin=host.references.pin,
+        render=references.render,
     )
     launcher = AgentLauncher(core, projects, settings, tokens, records)
     return AgentParts(launcher, runtime)
@@ -112,11 +112,6 @@ def credential_values(environment: Mapping[str, str]) -> list[str]:
     ]
 
 
-def _words_only(turn: UserTurn) -> None:
-    if turn.attachments:
-        raise AdapterError(NO_ATTACHMENTS)
-
-
 async def _no_tools(command: Command, actor: Actor, targets: Sequence[Json]) -> Json:
     raise AdapterError(NO_TOOLS)
 
@@ -127,14 +122,3 @@ class _NoWorkspaceApprovals:
 
     async def expire(self, approval_id: str) -> None:
         """No request of the workspace is made, so none is left to expire."""
-
-
-class _NoReferences:
-    async def resolve(self, ref: ResourceRef) -> Json:
-        raise AdapterError(NO_ATTACHMENTS)
-
-    async def pin(self, ref: ResourceRef) -> ResourceRef:
-        raise AdapterError(NO_ATTACHMENTS)
-
-    async def freeze_selection(self, project: ResourceRef) -> ResourceRef:
-        raise AdapterError(NO_ATTACHMENTS)

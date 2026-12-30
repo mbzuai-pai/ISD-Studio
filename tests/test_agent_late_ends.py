@@ -566,11 +566,11 @@ async def test_a_message_that_was_waiting_is_not_taken_by_the_old_opening(
         await stream.until("approval.requested")
         real = core._pinned
 
-        async def pinned(turn: Any) -> Any:
+        async def pinned(session: Any, turn: Any) -> Any:
             if turn.text == WORDS:
                 reached.set()
                 await ready.wait()
-            return await real(turn)
+            return await real(session, turn)
 
         monkeypatch.setattr(core, "_pinned", pinned)
     elif waits == "behind another":
