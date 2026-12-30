@@ -1,19 +1,21 @@
-"""Looking at a folder by polling: what is listed, what is read, and what is due."""
+"""Looking at a folder by polling: what is listed, and what is due."""
 
-import hashlib
+import builtins
 import os
 import shutil
 import socket
 import stat
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from isd_studio.workspace import scanning
+from isd_studio.workspace import reading, scanning
+from isd_studio.workspace.reader import NoAnswer
 from isd_studio.workspace.scanning import (
     COARSE_REST_SECONDS,
     HOLD_SECONDS,
@@ -25,7 +27,6 @@ from isd_studio.workspace.scanning import (
     Stopped,
     Tracker,
     back_again,
-    digest,
     parse_rules,
     pause_after,
     scan,
@@ -48,8 +49,28 @@ def root(tmp_path: Path) -> Path:
     return folder
 
 
+def read_here(root: Path, asked: list[str] | None = None) -> scanning.Read:
+    """What the reading process answers, asked in this one."""
+
+    def read(path: str, limit: int) -> bytes | None:
+        if asked is not None:
+            asked.append(path)
+        reply = reading.answer(str(root), path, limit, None)
+        if "errno" in reply:
+            raise OSError(reply["errno"], path)
+        data = reply.get("data")
+        return None if data is None else data.encode("latin-1")
+
+    return read
+
+
+def look(root: Path, before: Ignored | None = None, **options: Any) -> Listing | None:
+    options.setdefault("read", read_here(root))
+    return scan(root, before, **options)
+
+
 def listed(root: Path, **options: Any) -> set[str]:
-    listing = scan(root, **options)
+    listing = look(root, **options)
     assert listing is not None
     return set(listing.files)
 
@@ -59,16 +80,12 @@ def stamp_of(file: Path) -> Stamp:
     return Stamp(status.st_size, status.st_mtime_ns)
 
 
-def sha(data: bytes) -> str:
-    return "sha256:" + hashlib.sha256(data).hexdigest()
-
-
 # What is listed ----------------------------------------------------------------------
 
 
 def test_files_are_listed_with_their_size_and_time(root: Path) -> None:
     make(root, "a.csv", "deep/down/b.txt", text="abc")
-    listing = scan(root)
+    listing = look(root)
     assert listing is not None
     assert listing.files == {
         "a.csv": stamp_of(root / "a.csv"),
@@ -242,7 +259,7 @@ def test_a_folder_that_cannot_be_read_is_named(root: Path) -> None:
     try:
         if os.access(root / "closed", os.R_OK):
             pytest.skip("this account reads every folder")
-        listing = scan(root)
+        listing = look(root)
     finally:
         (root / "closed").chmod(0o755)
     assert listing is not None
@@ -254,11 +271,11 @@ def test_the_look_counts_for_nothing_without_the_folder_or_its_isd(
     root: Path, tmp_path: Path
 ) -> None:
     make(root, "a.txt")
-    assert scan(tmp_path / "not-there") is None
+    assert look(tmp_path / "not-there") is None
     (root / ".isd").rename(root / "isd-away")
-    assert scan(root) is None
+    assert look(root) is None
     make(root, ".isd")  # a file of that name
-    assert scan(root) is None
+    assert look(root) is None
 
 
 def test_a_folder_that_goes_away_while_it_is_listed_counts_for_nothing(
@@ -275,7 +292,7 @@ def test_a_folder_that_goes_away_while_it_is_listed_counts_for_nothing(
         return real(path)
 
     monkeypatch.setattr(os, "scandir", unplugged)
-    assert scan(root) is None
+    assert look(root) is None
 
 
 @posix
@@ -284,7 +301,7 @@ def test_a_folder_on_another_disk_is_marked(
 ) -> None:
     make(root, "disk/a.txt", "plain/b.txt")
     on_another_disk(monkeypatch, "disk")
-    listing = scan(root)
+    listing = look(root)
     assert listing is not None
     assert listing.mounts == {"disk"}
 
@@ -312,7 +329,7 @@ def test_what_is_below_a_disk_is_on_it_and_is_no_disk_of_its_own(
 ) -> None:
     make(root, "disk/inner/a.txt")
     on_another_disk(monkeypatch, "disk", "inner")
-    listing = scan(root)
+    listing = look(root)
     assert listing is not None
     assert listing.mounts == {"disk"}
 
@@ -334,7 +351,7 @@ def test_a_disk_that_is_pulled_during_a_look_makes_the_look_count_for_nothing(
         return real(folder)
 
     monkeypatch.setattr(os, "scandir", pulled)
-    assert scan(root) is None
+    assert look(root) is None
 
 
 def test_a_file_that_goes_away_between_the_listing_and_its_stat(
@@ -370,7 +387,7 @@ def test_a_file_that_goes_away_between_the_listing_and_its_stat(
             pass
 
     monkeypatch.setattr(os, "scandir", Listed)
-    listing = scan(root)
+    listing = look(root)
     assert listing is not None
     assert listing.files == {}
     assert listing.unreadable == {"b.txt"}  # it is there, and what was known is kept
@@ -379,7 +396,7 @@ def test_a_file_that_goes_away_between_the_listing_and_its_stat(
 def test_a_look_can_be_stopped(root: Path) -> None:
     make(root, "a.txt")
     with pytest.raises(Stopped):
-        scan(root, stop=lambda: True)
+        look(root, stop=lambda: True)
 
 
 def test_a_look_is_stopped_in_the_middle_of_a_large_folder(root: Path) -> None:
@@ -391,220 +408,7 @@ def test_a_look_is_stopped_in_the_middle_of_a_large_folder(root: Path) -> None:
         return len(asked) > 2
 
     with pytest.raises(Stopped):
-        scan(root, stop=after_two)
-
-
-# What is read ------------------------------------------------------------------------
-
-
-def test_the_digest_is_of_the_files_bytes(root: Path) -> None:
-    data = os.urandom(3 * (1 << 20) + 5)
-    make(root, "a/b.bin")
-    (root / "a/b.bin").write_bytes(data)
-    assert digest(root, "a/b.bin", stamp_of(root / "a/b.bin")) == sha(data)
-    make(root, "empty", text="")
-    assert digest(root, "empty", stamp_of(root / "empty")) == sha(b"")
-
-
-def test_a_file_that_is_too_large_is_not_read(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    make(root, "a", text="12345")
-    monkeypatch.setattr(scanning, "HASH_LIMIT", 4)
-    opened = watch_opens(monkeypatch)
-    assert digest(root, "a", stamp_of(root / "a")) is None
-    assert "a" not in opened
-
-
-def watch_opens(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The names that :mod:`scanning` opens from here on."""
-    opened: list[str] = []
-    real = os.open
-
-    def noted(path: Any, *args: Any, **options: Any) -> int:
-        opened.append(Path(path).name)
-        return real(path, *args, **options)
-
-    monkeypatch.setattr(os, "open", noted)
-    return opened
-
-
-class Flagged:
-    """What ``stat`` says of a file, with a flag more."""
-
-    def __init__(self, status: os.stat_result, flags: dict[str, int]) -> None:
-        self.status = status
-        self.__dict__.update(flags)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.status, name)
-
-
-@pytest.mark.parametrize(
-    "flags",
-    [
-        {"st_flags": 0x40000000},  # macOS, dataless
-        {"st_file_attributes": 0x1000},  # Windows, offline
-        {"st_file_attributes": 0x40000},  # recall on open
-        {"st_file_attributes": 0x400000},  # recall on data access
-    ],
-)
-def test_a_file_that_is_not_on_this_disk_is_listed_and_never_opened(
-    root: Path, monkeypatch: pytest.MonkeyPatch, flags: dict[str, int]
-) -> None:
-    make(root, "cloud.csv")
-    stamp = stamp_of(root / "cloud.csv")
-    real = os.stat
-
-    def placeholder(path: Any, *args: Any, **options: Any) -> Any:
-        status = real(path, *args, **options)
-        return Flagged(status, flags) if Path(path).name == "cloud.csv" else status
-
-    monkeypatch.setattr(os, "stat", placeholder)
-    opened = watch_opens(monkeypatch)
-    assert "cloud.csv" in listed(root)
-    assert digest(root, "cloud.csv", stamp) is None
-    assert "cloud.csv" not in opened
-
-
-@posix
-def test_a_file_with_another_name_is_not_opened(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    make(root, "a.db")
-    os.link(root / "a.db", root / "b.db")
-    opened = watch_opens(monkeypatch)
-    assert digest(root, "a.db", stamp_of(root / "a.db")) is None
-    assert "a.db" not in opened
-
-
-@posix
-def test_digest_follows_no_link(root: Path, tmp_path: Path) -> None:
-    make(tmp_path, "outside/a.txt")
-    (root / "file").symlink_to(tmp_path / "outside/a.txt")
-    (root / "folder").symlink_to(tmp_path / "outside")
-    stamp = stamp_of(tmp_path / "outside/a.txt")
-    assert digest(root, "file", stamp) is None
-    with pytest.raises(OSError):
-        digest(root, "folder/a.txt", stamp)
-
-
-@posix
-def test_a_link_put_in_place_after_the_look_is_not_followed(
-    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    make(root, "a.txt")
-    make(tmp_path, "outside.txt")
-    stamp = stamp_of(root / "a.txt")
-    real = os.open
-
-    def swapped(path: Any, flags: int, *args: Any, **options: Any) -> int:
-        if Path(path).name == "a.txt":
-            (root / "a.txt").unlink()
-            (root / "a.txt").symlink_to(tmp_path / "outside.txt")
-        return real(path, flags, *args, **options)
-
-    monkeypatch.setattr(os, "open", swapped)
-    with pytest.raises(OSError):
-        digest(root, "a.txt", stamp)
-
-
-@posix
-def test_a_fifo_is_neither_opened_nor_waited_for(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    os.mkfifo(root / "pipe")
-    opened = watch_opens(monkeypatch)
-    assert digest(root, "pipe", Stamp(0, 0)) is None
-    assert "pipe" not in opened
-
-
-@posix
-def test_a_fifo_that_takes_a_files_place_after_the_look_at_it(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    make(root, "a", text="")
-    stamp = stamp_of(root / "a")
-    real = os.open
-
-    def swapped(path: Any, flags: int, *args: Any, **options: Any) -> int:
-        if Path(path).name == "a":
-            (root / "a").unlink()
-            os.mkfifo(root / "a")
-            # Its size and time are those of the file, so that only its type tells.
-            os.utime(root / "a", ns=(stamp.mtime_ns, stamp.mtime_ns))
-            assert flags & os.O_NONBLOCK, "the open would wait for a writer"
-        return real(path, flags, *args, **options)
-
-    monkeypatch.setattr(os, "open", swapped)
-    assert digest(root, "a", stamp) is None
-
-
-@posix
-def test_a_file_that_gets_a_second_name_while_it_is_opened_stays_open(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    make(root, ".isd/studio.sqlite3", "a")
-    stamp = stamp_of(root / "a")
-    real = os.open
-    descriptors: list[int] = []
-
-    def swapped(path: Any, flags: int, *args: Any, **options: Any) -> int:
-        if Path(path).name != "a":
-            return real(path, flags, *args, **options)
-        (root / "a").unlink()
-        os.link(root / ".isd/studio.sqlite3", root / "a")
-        descriptors.append(real(path, flags, *args, **options))
-        return descriptors[-1]
-
-    monkeypatch.setattr(os, "open", swapped)
-    assert digest(root, "a", stamp) is None
-    (held,) = descriptors
-    os.fstat(held)  # not closed
-    scanning._NEVER_CLOSED.remove(held)
-    os.close(held)
-
-
-def test_a_file_that_is_not_as_the_look_found_it_is_not_read(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    make(root, "a", text="one")
-    stamp = stamp_of(root / "a")
-    (root / "a").write_text("three")
-    monkeypatch.setattr(os, "read", lambda *_: pytest.fail("it was read"))
-    assert digest(root, "a", stamp) is None
-
-
-@pytest.mark.parametrize("change", [b"more", None])
-def test_a_file_that_changes_while_it_is_read_has_no_digest(
-    root: Path, monkeypatch: pytest.MonkeyPatch, change: bytes | None
-) -> None:
-    make(root, "a", text="abc")
-    stamp = stamp_of(root / "a")
-    real = os.read
-
-    def written_meanwhile(descriptor: int, count: int) -> bytes:
-        if change is None:  # cut short
-            (root / "a").write_bytes(b"")
-        block = real(descriptor, count)
-        if change is not None:
-            with (root / "a").open("ab") as file:
-                file.write(change)
-        return block
-
-    monkeypatch.setattr(os, "read", written_meanwhile)
-    assert digest(root, "a", stamp) is None
-
-
-def test_a_file_that_is_gone(root: Path) -> None:
-    with pytest.raises(FileNotFoundError):
-        digest(root, "gone", Stamp(0, 0))
-
-
-def test_reading_can_be_stopped(root: Path) -> None:
-    make(root, "a")
-    with pytest.raises(Stopped):
-        digest(root, "a", stamp_of(root / "a"), stop=lambda: True)
+        look(root, stop=after_two)
 
 
 @posix
@@ -622,7 +426,7 @@ def test_a_folder_that_becomes_a_link_while_it_is_listed_gives_away_no_name(
         return real(path, *args, **options)
 
     monkeypatch.setattr(os, "open", swapped)
-    listing = scan(root)
+    listing = look(root)
     assert listing is not None
     assert listing.files == {}
     assert listing.unreadable == {"z"}  # what was known of it is kept
@@ -645,7 +449,7 @@ def test_a_folder_that_becomes_a_link_after_it_is_opened_is_still_the_one_listed
         return real(folder)
 
     monkeypatch.setattr(os, "scandir", swapped)
-    listing = scan(root)
+    listing = look(root)
     assert listing is not None
     assert set(listing.files) == {"z/in.txt"}
 
@@ -659,98 +463,6 @@ def test_what_is_back_is_a_file_under_that_name_with_no_link_on_the_way(
     (root / "linked").symlink_to(tmp_path / "outside")
     asked = ["a.txt", "A.txt", "data/b.txt", "folder", "linked/d.txt", "gone", "no/x"]
     assert back_again(root, asked) == {"a.txt", "data/b.txt"}
-
-
-# Databases ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "name", ["a.sqlite3", "a.DB", "a-wal", "a.sqlite3-shm", "a.db-journal"]
-)
-def test_what_is_called_like_a_database_beside_a_store_is_not_read(
-    root: Path, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    # A copy of a project's ``.isd``: this process has none of it open.
-    make(root, "aside/studio.sqlite3", f"aside/{name}", "aside/y.txt", f"other/{name}")
-    opened = watch_opens(monkeypatch)
-    assert digest(root, f"aside/{name}", stamp_of(root / "aside" / name)) is None
-    assert name not in opened
-    assert digest(root, "aside/y.txt", stamp_of(root / "aside/y.txt")) == sha(b"x")
-    assert digest(root, f"other/{name}", stamp_of(root / "other" / name)) == sha(b"x")
-
-
-@pytest.fixture
-def held(root: Path) -> Iterator[int]:
-    """A file in ``root`` that this process has open, as SQLite has a database."""
-    make(root, "kept/x.sqlite3")
-    descriptor = os.open(root / "kept/x.sqlite3", os.O_RDONLY)
-    yield descriptor
-    os.close(descriptor)
-
-
-@posix
-def test_a_file_that_the_process_has_open_is_not_opened_whatever_it_is_called(
-    root: Path, held: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (root / "kept/x.sqlite3").rename(root / "notes.txt")
-    opened = watch_opens(monkeypatch)
-    assert digest(root, "notes.txt", stamp_of(root / "notes.txt")) is None
-    assert "notes.txt" not in opened
-
-
-@posix
-def test_a_held_file_that_takes_anothers_place_after_the_look_at_it_stays_open(
-    root: Path, held: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    make(root, "a")
-    stamp = stamp_of(root / "a")
-    os.utime(root / "kept/x.sqlite3", ns=(stamp.mtime_ns, stamp.mtime_ns))
-    real = os.open
-    opened: list[int] = []
-
-    def swapped(path: Any, *args: Any, **options: Any) -> int:
-        if path != "a":
-            return real(path, *args, **options)
-        os.replace(root / "kept/x.sqlite3", root / "a")
-        opened.append(real(path, *args, **options))
-        return opened[0]
-
-    monkeypatch.setattr(os, "open", swapped)
-    monkeypatch.setattr(os, "read", lambda *_: pytest.fail("it was read"))
-    assert digest(root, "a", stamp) is None
-    assert os.fstat(opened[0]).st_size == 1  # closing it would drop SQLite's locks
-    assert opened[0] not in scanning._READING
-
-
-@posix
-def test_where_it_cannot_be_asked_what_is_open_nothing_is_opened(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    make(root, "secret/a", "b")
-    (root / ".gitignore").write_text("secret/\n")
-    first = scan(root)
-    assert first is not None
-    monkeypatch.setattr(scanning, "_DESCRIPTORS", str(root / "no-such-folder"))
-    opened = watch_opens(monkeypatch)
-    later = scan(root, first.ignored)
-    assert later is not None and "secret/a" not in later.files
-    assert digest(root, "b", stamp_of(root / "b")) is None
-    assert not {".gitignore", "b"} & set(opened)
-
-
-def test_a_file_that_is_read_is_closed_again(root: Path) -> None:
-    make(root, "a")
-    for _ in range(3):
-        assert digest(root, "a", stamp_of(root / "a")) == sha(b"x")
-    assert not scanning._READING
-
-
-@posix
-def test_what_another_watcher_is_reading_is_read_all_the_same(root: Path) -> None:
-    make(root, "a")
-    with scanning._opened(root, "a", 10) as first:
-        assert first is not None
-        assert digest(root, "a", stamp_of(root / "a")) == sha(b"x")
 
 
 # What a look leaves for the next one -------------------------------------------------
@@ -774,26 +486,26 @@ def test_of_an_ignore_file_that_is_not_read_the_last_rules_are_kept(
 ) -> None:
     make(root, "private/patients.csv", "a.txt")
     (root / ".gitignore").write_text("private/\n")
-    first = scan(root)
+    first = look(root)
     assert first is not None and "private/patients.csv" not in first.files
     unread(root)
-    later = scan(root, first.ignored)
+    later = look(root, first.ignored)
     assert later is not None and "private/patients.csv" not in later.files
     assert "private/patients.csv" in listed(root)  # where none were ever read
     (root / ".gitignore").unlink()
-    gone = scan(root, first.ignored)
+    gone = look(root, first.ignored)
     assert gone is not None and "private/patients.csv" in gone.files
 
 
 def test_an_environment_stays_one_while_its_folder_is_there(root: Path) -> None:
     make(root, "env/pyvenv.cfg", "env/lib/a.py", "a.txt")
-    first = scan(root)
+    first = look(root)
     assert first is not None
     (root / "env/pyvenv.cfg").unlink()  # its removal has begun
-    second = scan(root, first.ignored)
+    second = look(root, first.ignored)
     assert second is not None and set(second.files) == {"a.txt"}
     shutil.rmtree(root / "env")
-    third = scan(root, second.ignored)
+    third = look(root, second.ignored)
     assert third is not None
     make(root, "env/lib/a.py")  # another folder of that name
     assert set(listed(root, before=third.ignored)) == {"a.txt", "env/lib/a.py"}
@@ -810,6 +522,163 @@ def test_of_the_lines_of_an_ignore_file_the_last_that_matches_decides() -> None:
         name for name in ("a.log", "b.log", "c.log", "d.log") if left_out(name)
     ] == ["d.log"]
     assert left_out("cat") and left_out("e") and not left_out("f")
+
+
+def test_the_ignore_file_is_read_again_only_once_it_differs(root: Path) -> None:
+    make(root, "a.log", "b.txt")
+    (root / ".gitignore").write_text("*.log\n")
+    asked: list[str] = []
+    read = read_here(root, asked)
+    first = scan(root, read=read)
+    assert first is not None and set(first.files) == {".gitignore", "b.txt"}
+    second = scan(root, first.ignored, read=read)
+    assert second is not None and asked == [".gitignore"]
+    assert second.files == first.files and second.ignored == first.ignored
+    (root / ".gitignore").write_text("*.txt\n")  # the same size
+    third = scan(root, second.ignored, read=read)
+    assert third is not None and set(third.files) == {".gitignore", "a.log"}
+    assert asked == [".gitignore"] * 2
+
+
+def test_an_ignore_file_with_a_coarse_time_just_past_is_read_at_every_look(
+    root: Path,
+) -> None:
+    (root / ".gitignore").write_text("x\n")
+    second = int(time.time())
+    asked: list[str] = []
+    before = Ignored()
+    for when, reads in ((second, 2), (second - 60, 1)):
+        os.utime(root / ".gitignore", (when, when))
+        asked.clear()
+        for _ in range(2):
+            listing = scan(root, before, read=read_here(root, asked))
+            assert listing is not None
+            before = listing.ignored
+        assert len(asked) == reads
+
+
+@pytest.mark.parametrize("failure", [NoAnswer, PermissionError])
+def test_an_ignore_file_that_got_no_answer_is_asked_for_again(
+    root: Path, failure: type[Exception]
+) -> None:
+    make(root, "private/p", "a")
+    (root / ".gitignore").write_text("private/\n")
+    first = look(root)
+    assert first is not None
+    (root / ".gitignore").write_text("private/\n# more\n")
+
+    def silent(path: str, limit: int) -> bytes | None:
+        raise failure(path)
+
+    second = scan(root, first.ignored, read=silent)
+    assert second is not None and "private/p" not in second.files
+    assert second.ignored.seen is None
+
+
+def test_an_ignore_file_that_says_the_same_in_other_words_is_read_once(
+    root: Path,
+) -> None:
+    (root / ".gitignore").write_text("*.log\n")
+    asked: list[str] = []
+    read = read_here(root, asked)
+    tracker = Tracker(
+        lambda before: scan(root, before, read=read),
+        clock=time.monotonic,
+        wall=time.time,
+    )
+    tracker.look()
+    (root / ".gitignore").write_text("# the same rules\n*.log\n")
+    for _ in range(4):
+        tracker.settle(tracker.look())
+    assert asked == [".gitignore"] * 2
+
+
+def test_a_folder_that_holds_a_store_is_not_looked_into(root: Path) -> None:
+    # A project's ``.isd`` under another name: its database changes with each revision.
+    make(root, "isd-old/studio.sqlite3", "isd-old/project.json", "a.txt")
+    make(root, "inner/.isd/studio.sqlite3", "inner/b.txt")
+    first = look(root)
+    assert first is not None and set(first.files) == {"a.txt", "inner/b.txt"}
+    (root / "isd-old/studio.sqlite3").unlink()  # its removal has begun
+    second = look(root, first.ignored)
+    assert second is not None and set(second.files) == set(first.files)
+    assert first.ignored.path("isd-old/lock")
+
+
+# The walk ----------------------------------------------------------------------------
+
+
+def opened_folders(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    opened: list[str] = []
+    real = os.open
+
+    def noted(path: Any, *args: Any, **options: Any) -> int:
+        opened.append(Path(path).name)
+        return real(path, *args, **options)
+
+    monkeypatch.setattr(os, "open", noted)
+    return opened
+
+
+@posix
+def test_each_folder_is_opened_once_from_the_one_above(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make(root, "a/b/c/x", "a/b/d/x", "a/e/x", "f/x")
+    opened = opened_folders(monkeypatch)
+    assert listed(root) == {"a/b/c/x", "a/b/d/x", "a/e/x", "f/x"}
+    assert sorted(opened) == sorted([root.name, "a", "b", "c", "d", "e", "f"])
+
+
+@posix
+def test_a_deep_tree_is_walked_with_few_descriptors(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deep = "/".join(["d"] * (3 * scanning._OPEN_FOLDERS))
+    make(root, f"{deep}/x", f"{deep}/y/x", "d/d/other/x")
+    real_open, real_close = os.open, os.close
+    held: set[int] = set()
+    most: list[int] = []
+
+    def noted(*args: Any, **options: Any) -> int:
+        descriptor = real_open(*args, **options)
+        held.add(descriptor)
+        most.append(len(held))
+        return descriptor
+
+    def closed(descriptor: int) -> None:
+        held.discard(descriptor)
+        real_close(descriptor)
+
+    monkeypatch.setattr(os, "open", noted)
+    monkeypatch.setattr(os, "close", closed)
+    assert listed(root) == {f"{deep}/x", f"{deep}/y/x", "d/d/other/x"}
+    assert max(most) <= scanning._OPEN_FOLDERS + 1
+    assert not held
+    assert back_again(root, [f"{deep}/x", "d/d/other/x", f"{deep}/z"]) == {
+        f"{deep}/x",
+        "d/d/other/x",
+    }
+    assert not held
+
+
+@posix
+def test_no_regular_file_is_opened_by_a_look(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make(root, "a", "b/c", ".isd/studio.sqlite3")
+    os.link(root / ".isd/studio.sqlite3", root / "twin")
+    real = os.open
+
+    def only_folders(path: Any, flags: int, *args: Any, **options: Any) -> int:
+        assert flags & os.O_DIRECTORY, path
+        return real(path, flags, *args, **options)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "open", only_folders)
+        patched.setattr(builtins, "open", lambda *a, **k: pytest.fail("a file"))
+        assert listed(root, read=lambda path, limit: None) == {"a", "b/c"}
+        assert back_again(root, ["a", "b/c"]) == {"a", "b/c"}
 
 
 # What is due -------------------------------------------------------------------------
@@ -1106,6 +975,42 @@ def test_a_coarse_time_that_could_not_tell_yet_is_looked_at_once_more() -> None:
     assert folder.tracker.held == {"log"}
     assert folder.look(COARSE_REST_SECONDS) == {"log": True}
     assert folder.look() == {}
+
+
+@pytest.mark.parametrize("coarse", [True, False])
+def test_a_time_well_ahead_of_the_clock_holds_nothing_back(coarse: bool) -> None:
+    folder = Pretend()
+    folder.look()
+    folder.write("a", age=-7200, coarse=coarse)
+    assert folder.look() == {"a": True}
+    for _ in range(20):
+        assert folder.look() == {}
+    assert folder.tracker.held == set()
+
+
+def test_a_file_ahead_of_the_clock_that_is_still_written_is_not_due_for_ever() -> None:
+    folder = Pretend()
+    folder.look()
+    for size in range(1, 12):  # written all the time
+        folder.write("log", size=size, age=-7200, coarse=True)
+        folder.look(2)
+    assert folder.look(2) == {"log": True}  # written no more, it rests
+    assert [folder.look() for _ in range(5)] == [{}] * 5
+    assert folder.tracker.held == set()
+
+
+def test_a_file_with_an_old_time_that_comes_due_while_written_is_due_once() -> None:
+    folder = Pretend()
+    folder.look()
+    folder.write("log", age=3600, coarse=True)
+    assert folder.look() == {"log": True}  # a new file with an old time
+    for size in range(2, 20):
+        folder.write("log", size=size, age=3600, coarse=True)
+        if folder.look():
+            break
+    assert 5 < size < 19, "due after ten seconds, still being written"
+    assert [folder.look() for _ in range(5)] == [{}] * 5
+    assert folder.tracker.held == set()
 
 
 def test_a_look_at_a_quick_folder_is_every_two_seconds_and_a_slow_one_rarer() -> None:

@@ -1,7 +1,9 @@
 """The watcher of an owned project: what it records of the folder, and what it leaves alone."""
 
 import asyncio
+import builtins
 import hashlib
+import io
 import logging
 import os
 import shutil
@@ -17,13 +19,13 @@ from typing import Any
 
 import pytest
 
-from isd_studio.workspace import scanning
+from isd_studio.workspace import reader as reader_module
 from isd_studio.workspace import watcher as watcher_module
 from isd_studio.workspace.answering import Folder, Unanswered
 from isd_studio.workspace.content import Content
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.projects import Project, Projects
-from isd_studio.workspace.scanning import digest
+from isd_studio.workspace.reader import IDLE_SECONDS, NoAnswer, Reader
 from isd_studio.workspace.store import (
     REVISION_REF_CAP,
     ProjectStore,
@@ -57,6 +59,22 @@ class Clock:
 
 def no_hazard(folder: Path) -> list[Hazard]:
     return []
+
+
+@pytest.fixture(autouse=True)
+def started() -> Iterator[list["subprocess.Popen[bytes]"]]:
+    """The reading processes that a test started, none of which it may leave."""
+    processes: list[subprocess.Popen[bytes]] = []
+    real = reader_module._Helper.__init__
+
+    def noted(helper: Any) -> None:
+        real(helper)
+        processes.append(helper.process)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(reader_module._Helper, "__init__", noted)
+        yield processes  # set up first, so torn down after the watchers
+    assert [p.pid for p in processes if p.poll() is None] == []
 
 
 @pytest.fixture(autouse=True)
@@ -145,14 +163,21 @@ def later(file: Path, seconds: int = 5) -> None:
     os.utime(file, ns=(status.st_atime_ns, status.st_mtime_ns + seconds * 10**9))
 
 
-def digests(monkeypatch: pytest.MonkeyPatch, before: Callable[[str], None]) -> None:
-    """Call ``before`` with each path that is about to be read."""
+def digests(
+    monkeypatch: pytest.MonkeyPatch, before: Callable[[str], None]
+) -> dict[str, str | None]:
+    """Call ``before`` with each path that is about to be read, and return what each read
+    answers with."""
+    real = Reader.digest
+    answered: dict[str, str | None] = {}
 
-    def noted(root: Path, path: str, *args: Any, **options: Any) -> str | None:
+    def noted(files: Reader, path: str, stamp: tuple[int, int]) -> str | None:
         before(path)
-        return digest(root, path, *args, **options)
+        answered[path] = real(files, path, stamp)
+        return answered[path]
 
-    monkeypatch.setattr(watcher_module, "digest", noted)
+    monkeypatch.setattr(Reader, "digest", noted)
+    return answered
 
 
 def step(watcher: Watcher) -> set[str]:
@@ -367,7 +392,7 @@ def test_a_name_that_no_reference_can_hold_is_left_out(
 def test_a_file_that_is_too_large_is_listed_without_a_pin(
     project: Project, folder: Path, watcher: Watcher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("isd_studio.workspace.scanning.HASH_LIMIT", 4)
+    monkeypatch.setattr(reader_module, "HASH_LIMIT", 4)
     write(folder, "big.bin", "12345")
     watcher.look()
     write(folder, "big.bin", "123456")
@@ -569,12 +594,18 @@ def test_a_look_waits_until_what_was_there_is_recorded(
     assert [list(said(r)) for r in recorded(project)] == [["a.txt"]]
 
 
+def just_written(folder: Path, path: str) -> None:
+    """Write a file whose time is a moment before 1 second past 1970."""
+    write(folder, path)
+    os.utime(folder / path, ns=(10**9 - 7, 10**9 - 7))
+
+
 def test_a_look_waits_ten_seconds_at_most(
     project: Project, folder: Path, make: Make, clock: Clock
 ) -> None:
-    watcher = make(wall=lambda: 0.0)  # nothing ever rests
+    watcher = make(wall=lambda: 1.0)
     watcher.look()
-    write(folder, "a.txt")
+    just_written(folder, "a.txt")  # for this wall clock, for ever
     waiting = threading.Thread(target=watcher.look, daemon=True)
     waiting.start()
     waiting.join(0.05)
@@ -588,9 +619,9 @@ def test_a_look_waits_ten_seconds_at_most(
 def test_a_look_at_a_folder_that_went_away_ends(
     project: Project, folder: Path, make: Make, clock: Clock, tmp_path: Path
 ) -> None:
-    watcher = make(wall=lambda: 0.0)
+    watcher = make(wall=lambda: 1.0)
     watcher.look()
-    write(folder, "a.txt")
+    just_written(folder, "a.txt")
     assert step(watcher) == {"a.txt"}
     folder.rename(tmp_path / "away")
     waiting = threading.Thread(target=watcher.look, daemon=True)
@@ -687,35 +718,89 @@ def test_the_watcher_drops_none_of_sqlites_locks(
     assert listed == ["b.txt"]
 
 
+STORE_FILES = ["studio.sqlite3", "studio.sqlite3-wal", "studio.sqlite3-shm"]
+# The bytes that SQLite locks in them; it locks none of the log's.
+LOCKED = {"studio.sqlite3": (0x40000002, 510), "studio.sqlite3-shm": (128, 1)}
+
+
 @posix
-def test_a_linked_gitignore_that_is_the_database_is_not_opened(
-    project: Project, folder: Path, watcher: Watcher
+@pytest.mark.parametrize("name", STORE_FILES)
+def test_the_projects_own_store_file_read_under_another_name_keeps_its_locks(
+    project: Project, folder: Path, watcher: Watcher, name: str
 ) -> None:
-    write(folder, "a.txt")
-    watcher.look()
-    os.link(project.store.path, folder / ".gitignore")
-    write(folder, "b.txt")
-    watcher.look()
+    # Without it the store cannot be used, so the watcher is not the one to ask.
+    moved = folder / "moved.bin"
+    (folder / ".isd" / name).rename(moved)
+    try:
+        status = moved.stat()
+        stamp = (status.st_size, status.st_mtime_ns)
+        assert watcher._reader.digest("moved.bin", stamp) is not None
+        step(watcher)
+        if name in LOCKED:
+            assert lock_holder(moved, *LOCKED[name]) == os.getpid()
+    finally:
+        moved.rename(folder / ".isd" / name)
     assert locks_are_held(project.store) == (True, True)
 
 
 @posix
-def test_the_database_log_and_index_of_every_open_store_count_as_held(
+@pytest.mark.parametrize("name", STORE_FILES)
+@pytest.mark.parametrize("to", ["moved.bin", ".gitignore"])
+def test_a_file_of_another_store_moved_in_is_read_and_keeps_its_locks(
+    projects: Projects,
     project: Project,
+    watcher: Watcher,
+    folder: Path,
+    tmp_path: Path,
+    name: str,
+    to: str,
 ) -> None:
-    names = [f"{project.store.path}{suffix}" for suffix in ("", "-wal", "-shm")]
-    reader = ProjectStore.open_reader(project.folder)
+    # Nothing tells it from any other file: it is read, and by another process.
+    (tmp_path / "second").mkdir()
+    other = projects.create("Other", tmp_path / "second")
+    watcher.look()
+    moved = folder / to
+    (other.folder / ".isd" / name).rename(moved)
     try:
-        with reader.read() as db:
-            db.execute("SELECT 1 FROM revisions").fetchall()
-        for name in names:
-            assert scanning._open_elsewhere(os.stat(name)), name
+        watcher.look()
+        assert said(recorded(project)[-1])[to] is not None
+        if name in LOCKED:
+            assert lock_holder(moved, *LOCKED[name]) == os.getpid()
     finally:
-        reader.close()
+        moved.rename(other.folder / ".isd" / name)
 
 
 @posix
-def test_the_store_of_a_project_inside_is_not_opened_when_its_folder_is_renamed(
+@pytest.mark.parametrize("to", ["moved.bin", ".gitignore", "deep/er/cache.pyc"])
+def test_another_database_of_the_service_moved_in_keeps_its_locks(
+    project: Project,
+    folder: Path,
+    watcher: Watcher,
+    data_dir: Path,
+    to: str,
+) -> None:
+    watcher.look()
+    db = sqlite3.connect(data_dir / "other.sqlite3", isolation_level=None)
+    try:
+        db.execute("CREATE TABLE t (x)")
+        db.execute("BEGIN")
+        db.execute("SELECT * FROM t").fetchall()  # holds SQLite's SHARED lock
+        moved = folder / to
+        moved.parent.mkdir(parents=True, exist_ok=True)
+        (data_dir / "other.sqlite3").rename(moved)
+        content = "sha256:" + hashlib.sha256(moved.read_bytes()).hexdigest()
+        db.execute("COMMIT")  # reading it here has just dropped the lock
+        db.execute("BEGIN")
+        db.execute("SELECT * FROM t").fetchall()
+        watcher.look()
+        assert lock_holder(moved, 0x40000002, 510) == os.getpid()
+    finally:
+        db.close()
+    assert [said(r) for r in recorded(project)] == [{to: content}]
+
+
+@posix
+def test_the_store_of_a_project_inside_is_left_alone_when_its_folder_is_renamed(
     projects: Projects, project: Project, folder: Path, watcher: Watcher
 ) -> None:
     inner = projects.create("Inner", folder)
@@ -724,47 +809,181 @@ def test_the_store_of_a_project_inside_is_not_opened_when_its_folder_is_renamed(
     moved = inner.folder / "isd-old" / "studio.sqlite3"
     before = project.store.rev
     watcher.look()
+    write(inner.folder, "isd-old/more.txt")  # not the person's files either
+    watcher.look()
     assert lock_holder(moved, 0x40000002, 510) == os.getpid()
     assert lock_holder(Path(f"{moved}-shm"), 128, 1) == os.getpid()
-    listed = said(recorded(project, before)[0])
-    assert listed["Inner/isd-old/studio.sqlite3"] is None  # that it is there is said
+    assert recorded(project, before) == []
     (inner.folder / "isd-old").rename(inner.folder / ".isd")
 
 
+# The reading process ------------------------------------------------------------------
+
+
 @posix
-@pytest.mark.parametrize("name", ["studio.sqlite3", "studio.sqlite3-shm"])
-def test_a_file_of_the_store_moved_out_under_another_name_is_not_opened(
-    project: Project, folder: Path, watcher: Watcher, name: str
+def test_the_service_opens_no_file_of_the_project(
+    folder: Path, watcher: Watcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pins = {name: write(folder, name, name) for name in ("a.txt", "deep/down/b")}
+    write(folder, ".gitignore", "*.log\n")
+    opened: list[str] = []
+
+    def noted(real: Callable[..., Any]) -> Callable[..., Any]:
+        def one(path: Any, *args: Any, **options: Any) -> Any:
+            if not isinstance(path, int) and path != os.devnull:
+                folder_only = args and isinstance(args[0], int)
+                if not (folder_only and args[0] & os.O_DIRECTORY):
+                    opened.append(os.fsdecode(path))
+            return real(path, *args, **options)
+
+        return one
+
+    with monkeypatch.context() as patched:
+        for module, name in ((os, "open"), (io, "open"), (builtins, "open")):
+            patched.setattr(module, name, noted(getattr(module, name)))
+        answered = digests(patched, lambda _: None)
+        watcher.look()
+    assert {name: answered[name] for name in pins} == pins
+    assert opened == []
+
+
+def test_a_file_that_got_no_answer_is_left_for_a_later_look(
+    project: Project, folder: Path, watcher: Watcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = Reader.digest
+    silent = ["a.txt"]
+
+    def once(files: Reader, path: str, stamp: tuple[int, int]) -> str | None:
+        if path in silent:
+            silent.remove(path)
+            raise NoAnswer(path)
+        return real(files, path, stamp)
+
+    monkeypatch.setattr(Reader, "digest", once)
+    pins = {name: write(folder, name, name) for name in ("a.txt", "b.txt")}
+    before = project.store.rev
+    step(watcher)
+    assert [said(r) for r in recorded(project, before)] == [{"b.txt": pins["b.txt"]}]
+    step(watcher)  # asked for again
+    assert said(recorded(project)[-1]) == {"a.txt": pins["a.txt"]}
+
+
+def test_an_idle_reading_process_is_ended_between_looks(
+    folder: Path,
+    watcher: Watcher,
+    clock: Clock,
+    started: list["subprocess.Popen[bytes]"],
 ) -> None:
     write(folder, "a.txt")
     watcher.look()
-    moved = folder / "moved.bin"  # neither its name nor its folder says what it is
-    (folder / ".isd" / name).rename(moved)
-    try:
-        watcher.look()
-        held = (0x40000002, 510) if name == "studio.sqlite3" else (128, 1)
-        assert lock_holder(moved, *held) == os.getpid()
-    finally:
-        moved.rename(folder / ".isd" / name)
+    (process,) = started
+    step(watcher)
+    assert process.poll() is None
+    clock.now += IDLE_SECONDS
+    step(watcher)
+    assert process.poll() == 0
 
 
-@posix
-def test_any_database_that_the_process_has_locks_on_keeps_them_when_moved_in(
-    project: Project, folder: Path, watcher: Watcher, data_dir: Path
+def test_stopping_the_watcher_ends_its_reading_process(
+    folder: Path, watcher: Watcher, started: list["subprocess.Popen[bytes]"]
 ) -> None:
+    write(folder, "a.txt")
     watcher.look()
-    db = sqlite3.connect(data_dir / "other.sqlite3", isolation_level=None)
+    (process,) = started
+    watcher.stop()
+    assert process.poll() == 0
+
+
+def test_a_watcher_that_stops_itself_ends_its_reading_process(
+    project: Project,
+    folder: Path,
+    watcher: Watcher,
+    started: list["subprocess.Popen[bytes]"],
+) -> None:
+    write(folder, "a.txt")
+    watcher.look()
+    (process,) = started
+    project.store.close()
+    step(watcher)
+    assert watcher.stopped and process.poll() == 0
+
+
+def hanging(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """A reading process that never gets back from a file whose name begins "hang", and an
+    event that is set once one has been asked for."""
+    source = str(Path(reader_module.__file__).parents[2])
+    code = f"""
+import sys, time
+sys.path.insert(0, {source!r})
+from isd_studio.workspace import reading
+real = reading.answer
+def answer(root, path, *rest):
+    if path.startswith("hang"):
+        time.sleep(60)
+    return real(root, path, *rest)
+reading.answer = answer
+reading.main()
+"""
+    monkeypatch.setattr(reader_module, "_command", lambda: [sys.executable, "-c", code])
+    asked = threading.Event()
+    real = reader_module._Helper.ask
+
+    def noted(helper: Any, request: bytes, seconds: float) -> bytes:
+        if b'"path": "hang' in request:
+            asked.set()
+        return real(helper, request, seconds)
+
+    monkeypatch.setattr(reader_module._Helper, "ask", noted)
+    return asked
+
+
+def test_stop_does_not_wait_for_a_drive_that_does_not_answer(
+    project: Project,
+    folder: Path,
+    watcher: Watcher,
+    monkeypatch: pytest.MonkeyPatch,
+    started: list["subprocess.Popen[bytes]"],
+) -> None:
+    asked = hanging(monkeypatch)
+    write(folder, "hang.bin")
+    looking = threading.Thread(target=watcher.look, daemon=True)
+    looking.start()
+    assert asked.wait(30)
+    before = time.monotonic()
+    watcher.stop()
+    assert time.monotonic() - before < 10  # its time is 20 seconds
+    looking.join(10)
+    assert not looking.is_alive()
+    assert recorded(project) == []
+    assert all(process.poll() is not None for process in started)
+
+
+def test_one_project_that_waits_for_its_drive_holds_up_no_other(
+    projects: Projects,
+    project: Project,
+    watcher: Watcher,
+    folder: Path,
+    clock: Clock,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "other-work").mkdir()
+    other = projects.create("Other", tmp_path / "other-work")
+    second = Watcher(other.store, other.uuid, clock=clock, wall=clock.wall)
+    second.look()
+    asked = hanging(monkeypatch)
+    write(other.folder, "hang.bin")
+    looking = threading.Thread(target=second.look, daemon=True)
+    looking.start()
     try:
-        db.execute("CREATE TABLE t (x)")
-        db.execute("BEGIN")
-        db.execute("SELECT * FROM t").fetchall()  # holds SQLite's SHARED lock
-        moved = folder / "moved.bin"
-        (data_dir / "other.sqlite3").rename(moved)
+        assert asked.wait(30)
+        write(folder, "a.txt")
         watcher.look()
-        assert lock_holder(moved, 0x40000002, 510) == os.getpid()
+        assert [list(said(r)) for r in recorded(project)] == [["a.txt"]]
+        assert looking.is_alive()
     finally:
-        db.close()
-    assert [said(r) for r in recorded(project)] == [{"moved.bin": None}]
+        second.stop()
+        looking.join(10)
 
 
 # What is being changed while it is looked at -----------------------------------------
@@ -880,7 +1099,11 @@ def test_a_closed_store_stops_the_watcher_quietly(
 
 
 def test_a_replaced_store_stops_the_watcher_quietly(
-    project: Project, folder: Path, watcher: Watcher, caplog: pytest.LogCaptureFixture
+    project: Project,
+    folder: Path,
+    watcher: Watcher,
+    caplog: pytest.LogCaptureFixture,
+    started: list["subprocess.Popen[bytes]"],
 ) -> None:
     database = folder / ".isd" / "studio.sqlite3"
     write(folder, "a.txt")
@@ -891,6 +1114,7 @@ def test_a_replaced_store_stops_the_watcher_quietly(
     watcher.look()
     assert watcher.stopped
     assert project.store.read_only_reason == "replaced"
+    assert started and all(process.poll() == 0 for process in started)
     assert not caplog.records
 
 

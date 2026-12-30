@@ -3,59 +3,51 @@
 Nothing here reads or writes a project store; :mod:`~isd_studio.workspace.watcher` records
 what this finds. Polling needs no dependency and works where the system sends no events, as on
 cloud-synced and network folders. :func:`scan` lists the files with their size and
-modification time, :class:`Tracker` compares one look with the next, and :func:`digest`
-reads one file.
+modification time, and :class:`Tracker` compares one look with the next.
+
+**No file is opened here.** Folders are opened to be listed, each from the one above it with
+no link followed, and files are only asked about with ``lstat``. What has to be read is read
+by another process (:mod:`~isd_studio.workspace.reader`).
 
 **What is not looked at.** A folder named ``.isd``, ``.git``, ``node_modules`` or
-``__pycache__``; a folder below the top that holds ``pyvenv.cfg`` (a virtual environment);
-``.DS_Store``; the temporary files of editors and of Studio (:data:`TEMPORARY`); the folders
-the caller keeps out; and what the top ``.gitignore`` says. Of gitignore's patterns these
-are read: a name, with ``*``, ``?`` and ``[…]``; a trailing ``/`` for a folder; a leading
-``/`` for the top; and ``!``. Not read: a pattern with a ``/`` inside (``docs/*.log``),
-``**``, a ``\\`` escape, a ``.gitignore`` below the top, ``.git/info/exclude`` and the
-account's own ignore file. A line that is not read ignores nothing, so more is watched.
+``__pycache__``; a folder below the top that holds ``pyvenv.cfg`` (a virtual environment) or
+``studio.sqlite3`` (a project's ``.isd`` under another name, whose database changes with each
+revision); ``.DS_Store``; the temporary files of editors and of Studio (:data:`TEMPORARY`);
+the folders the caller keeps out; and what the top ``.gitignore`` says. Of gitignore's
+patterns these are read: a name, with ``*``, ``?`` and ``[…]``; a trailing ``/`` for a
+folder; a leading ``/`` for the top; and ``!``. Not read: a pattern with a ``/`` inside
+(``docs/*.log``), ``**``, a ``\\`` escape, a ``.gitignore`` below the top,
+``.git/info/exclude`` and the account's own ignore file. A line that is not read ignores
+nothing, so more is watched.
 
-Of an ignore file that is there and is not read (see below, and :data:`IGNORE_LIMIT`) the
-rules that were last read are kept. A virtual environment stays one while its folder is
-there, also with its ``pyvenv.cfg`` gone, as in the middle of its removal.
-
-**What is never opened.** Only regular files are files here. No link is followed, neither to
-list a folder nor to read a file, and a FIFO, socket or device is never opened. A file whose
-content is not on this disk (a cloud placeholder) is not read, since reading it would
-download it.
-
-**Databases.** Closing any descriptor of a file drops every POSIX lock that the process holds
-on it, so what SQLite has open in this process must never be opened and closed here, under
-any name, since a folder with a database in it can be renamed. So the process is asked which
-files it has open (``/proc/self/fd`` or ``/dev/fd``), which opens none of them: one that
-another part of it has open is not opened, and that is every database, log and index that it
-holds, of any project and of the data directory. A file with a second name is not opened
-either, and what is called like a database and lies beside a project's store is not read,
-whoever made it. A name can be given to another file between the question and the open: what
-was opened is then asked about again, and where it is held, the descriptor is never closed.
+Of an ignore file that is there and is not read (see :data:`IGNORE_LIMIT`, and
+:func:`~isd_studio.workspace.reading.answer`) the rules that were last read are kept. A
+folder left out for what it holds stays so while it is there, also with that file gone, as in
+the middle of its removal.
 """
 
 import errno
 import fnmatch
-import hashlib
 import os
 import re
 import stat
+import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from contextlib import contextmanager, suppress
+from contextlib import closing, suppress
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import groupby
 from operator import itemgetter
 from pathlib import Path
 from typing import Final, NamedTuple
 
 from isd_studio.workspace.projectfile import ISD_FOLDER, is_link_or_junction
+from isd_studio.workspace.reader import NoAnswer, Stopped
 from isd_studio.workspace.store import STORE_FILE
 
 __all__ = [
     "COARSE_REST_SECONDS",
-    "HASH_LIMIT",
     "HOLD_SECONDS",
     "IGNORE_LIMIT",
     "LONGEST_PAUSE_SECONDS",
@@ -70,7 +62,6 @@ __all__ = [
     "Stopped",
     "Tracker",
     "back_again",
-    "digest",
     "parse_rules",
     "pause_after",
     "scan",
@@ -90,8 +81,6 @@ written again without its time changing for as long as one tick lasts, two secon
 coarsest (FAT)."""
 HOLD_SECONDS: Final = 10.0
 """The longest that a change is held back for its file to rest."""
-HASH_LIMIT: Final = 256 * 1024 * 1024
-"""No larger file is read."""
 IGNORE_LIMIT: Final = 64 * 1024
 """No larger ``.gitignore`` is read."""
 RULE_LIMIT: Final = 1000
@@ -118,34 +107,12 @@ _FOLDERS_LEFT_OUT: Final = frozenset(
 )
 _FILES_LEFT_OUT: Final = frozenset({".git", ".ds_store"})  # ``.git``: a worktree's
 _WILDCARD: Final = re.compile(r"[*?\[]")
-_DATABASE_NAME: Final = re.compile(
-    r".*(\.sqlite3|\.db|-wal|-shm|-journal)", re.IGNORECASE
-)
-_BLOCK: Final = 1 << 20
-_DESCRIPTORS: Final = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
-
-_SF_DATALESS: Final = 0x40000000  # macOS: the content is in the cloud
-_NOT_ON_DISK: Final = 0x1000 | 0x40000 | 0x400000
-"""Windows: ``OFFLINE``, ``RECALL_ON_OPEN`` and ``RECALL_ON_DATA_ACCESS``."""
+_APART: Final = frozenset({"pyvenv.cfg", STORE_FILE})
+"""A folder below the top that holds one of these is not looked into."""
 _WALKS: Final = {os.open, os.stat} <= os.supports_dir_fd and hasattr(os, "O_NOFOLLOW")
-_FILE_FLAGS: Final = (
-    os.O_RDONLY
-    | getattr(os, "O_NOFOLLOW", 0)
-    | getattr(os, "O_NONBLOCK", 0)  # a FIFO would hold the open until someone writes
-    | getattr(os, "O_NOCTTY", 0)
-    | getattr(os, "O_BINARY", 0)
-)
-
-_READING: set[int] = set()
-"""The descriptors that a watcher has open to read a file, and will close: two watchers, of
-a project and of one inside it, do not take each other's for a lock."""
-_NEVER_CLOSED: list[int] = []
-"""Descriptors that cannot be closed: between the look and the open, their files got a
-second name or turned out to be open elsewhere."""
-
-
-class Stopped(Exception):
-    """The caller asked to stop while a folder or a file was being read."""
+_FOLDER_FLAGS: Final = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+_OPEN_FOLDERS: Final = 32
+"""The most descriptors of folders that a walk keeps at a time."""
 
 
 class Stamp(NamedTuple):
@@ -178,7 +145,11 @@ class Ignored:
     """What a look leaves out, which it can also say of a path it did not list."""
 
     rules: tuple[_Rules, ...] = ()
-    environments: frozenset[str] = frozenset()
+    folders: frozenset[str] = frozenset()
+    """Those left out for what they hold."""
+    seen: tuple[int, ...] | None = field(default=None, compare=False)
+    """What ``lstat`` said of the ignore file when the rules were taken from it: it is read
+    again once that differs."""
 
     def name(self, name: str, *, folder: bool, top: bool) -> bool:
         """Whether an entry is left out for what it is called."""
@@ -203,7 +174,7 @@ class Ignored:
             folder = depth < len(parts)
             if self.name(name, folder=folder, top=depth == 1):
                 return True
-            if folder and "/".join(parts[:depth]) in self.environments:
+            if folder and "/".join(parts[:depth]) in self.folders:
                 return True
         return False
 
@@ -250,10 +221,17 @@ def _rules_of(says: tuple[bool, bool, bool], lines: Sequence[str]) -> _Rules:
     return _Rules(*says, frozenset(lines).difference(wild), patterns)
 
 
+_Status = Callable[[str], os.stat_result]
+Read = Callable[[str, int], bytes | None]
+"""The bytes of a file under the folder, no larger than a limit, or None for one that is not
+read: :meth:`~isd_studio.workspace.reader.Reader.content`."""
+
+
 def scan(
     root: Path,
     before: Ignored | None = None,
     *,
+    read: Read,
     keep_out: Sequence[Path] = (),
     stop: Callable[[], bool] = lambda: False,
 ) -> Listing | None:
@@ -262,8 +240,8 @@ def scan(
     a disk inside it went away while it was listed, as with a disk that is unplugged.
 
     ``before`` is what the last look left out, which holds where the folder no longer says
-    it. ``keep_out`` are folders that are not looked into wherever they are met. Raises
-    :class:`Stopped` once ``stop`` says so.
+    it. ``read`` reads the ignore file. ``keep_out`` are folders that are not looked into
+    wherever they are met. Raises :class:`Stopped` once ``stop`` says so.
     """
     there = _there(root)
     if there is None:
@@ -273,25 +251,26 @@ def scan(
     for one in keep_out:
         with suppress(OSError):
             kept_out.add(_identity(os.stat(one)))
-    rules = _rules(root)
-    ignored = Ignored(before.rules if rules is None else rules)
+    rules, seen = _ignore_file(root, before, read)
+    ignored = Ignored(rules)
     databases: set[tuple[int, int]] | None = None
     files: dict[str, Stamp] = {}
     unreadable: set[str] = set()
     mounts: dict[str, tuple[int, int]] = {}
-    environments: set[str] = set()
+    apart: set[str] = set()
     pending = [("", there[0][0])]  # each folder, and the disk it is on
-    while pending:
-        if stop():
-            raise Stopped
-        folder, device = pending.pop()
-        if folder in before.environments:  # still one, also without its pyvenv.cfg
-            environments.add(folder)
-            continue
-        try:
-            with _listed(root, folder) as (entries, status_of):
-                if folder and any(entry.name == "pyvenv.cfg" for entry in entries):
-                    environments.add(folder)
+    with closing(_Walk(root)) as walk:
+        while pending:
+            if stop():
+                raise Stopped
+            folder, device = pending.pop()
+            if folder in before.folders:  # still so, also without the file that said it
+                apart.add(folder)
+                continue
+            try:
+                entries, status_of = walk.listing(folder)
+                if folder and any(entry.name in _APART for entry in entries):
+                    apart.add(folder)
                     continue
                 for entry in entries:
                     if stop():  # here too: one folder can hold very many
@@ -328,19 +307,19 @@ def scan(
                         continue
                     except OSError:
                         unreadable.add(path)
-        except FileNotFoundError:
-            continue  # it went away since its folder was listed
-        except OSError:
-            if not folder:
-                return None
-            unreadable.add(folder)
+            except FileNotFoundError:
+                continue  # it went away since its folder was listed
+            except OSError:
+                if not folder:
+                    return None
+                unreadable.add(folder)
     if _there(root) != there or not _still_there(root, mounts):
         return None
     return Listing(
         files,
         frozenset(unreadable),
         frozenset(mounts),
-        Ignored(ignored.rules, frozenset(environments)),
+        Ignored(ignored.rules, frozenset(apart), seen),
     )
 
 
@@ -349,47 +328,20 @@ def back_again(root: Path, paths: Iterable[str]) -> set[str]:
     names. No link is followed."""
     names: dict[str, set[str]] = {}
     back = set()
-    for path in paths:
-        folder, _, name = path.rpartition("/")
-        if folder not in names:
-            try:
-                with _listed(root, folder) as (entries, _):
+    with closing(_Walk(root)) as walk:
+        for path in sorted(paths):
+            folder, _, name = path.rpartition("/")
+            if folder not in names:
+                try:
+                    entries, _status = walk.listing(folder)
                     names[folder] = {
                         e.name for e in entries if e.is_file(follow_symlinks=False)
                     }
-            except OSError:
-                names[folder] = set()
-        if name in names[folder]:
-            back.add(path)
+                except OSError:
+                    names[folder] = set()
+            if name in names[folder]:
+                back.add(path)
     return back
-
-
-def digest(
-    root: Path, path: str, stamp: Stamp, *, stop: Callable[[], bool] = lambda: False
-) -> str | None:
-    """``sha256:`` of the file at ``path`` as the look found it, or None for one that is not
-    read (see the module; also one larger than :data:`HASH_LIMIT`) or does not hold still.
-    Raises :class:`OSError`, ``FileNotFoundError`` where it is gone, and :class:`Stopped`.
-    """
-    with _opened(root, path, HASH_LIMIT) as found:
-        if found is None:
-            return None
-        descriptor, status = found
-        if _stamp(status) != stamp:
-            return None
-        sha256 = hashlib.sha256()
-        left = stamp.size
-        while left:
-            if stop():
-                raise Stopped
-            block = os.read(descriptor, min(left, _BLOCK))
-            if not block:
-                return None
-            sha256.update(block)
-            left -= len(block)
-        if _stamp(os.fstat(descriptor)) != stamp:
-            return None
-        return "sha256:" + sha256.hexdigest()
 
 
 def pause_after(took: float) -> float:
@@ -467,8 +419,7 @@ class Tracker:
                 continue
             # Written again since the last look, whether it was held then or came out.
             changing = path in self._settled if before is None else before[0] != stamp
-            rest = COARSE_REST_SECONDS if _coarse(stamp) else REST_SECONDS
-            if not (changing or wall - stamp.mtime_ns / 1e9 < rest):
+            if not (changing or _fresh(stamp, wall)):
                 resting.add(path)
         self._held = held
         self._settled = set()
@@ -479,7 +430,11 @@ class Tracker:
         }
         if len(resting) < len(held) and not overdue:
             return {}
-        self._unsure = {path for path in overdue - resting if _coarse(files.get(path))}
+        self._unsure = {
+            path
+            for path in overdue - resting
+            if _coarse(files.get(path)) and _fresh(files[path], wall)
+        }
         return {path: held[path][0] for path in resting | overdue}
 
     def settle(self, changes: dict[str, Stamp | None]) -> None:
@@ -506,7 +461,8 @@ class Tracker:
             for path, stamp in listing.files.items():
                 if path not in known and self._ignored.path(path):
                     known[path] = stamp
-            self._ignored = listing.ignored
+        # Also where it says the same: it carries what it was taken from.
+        self._ignored = listing.ignored
         if self._unseen:  # in a folder that could not be listed, all was there already
             for path, stamp in listing.files.items():
                 if path not in known and _within(path, self._unseen):
@@ -533,6 +489,13 @@ def _stamp(status: os.stat_result) -> Stamp:
 def _coarse(stamp: Stamp | None) -> bool:
     """Whether the time may be all the disk keeps of when: whole seconds."""
     return stamp is not None and stamp.mtime_ns % 1_000_000_000 == 0
+
+
+def _fresh(stamp: Stamp, wall: float) -> bool:
+    """Whether the file was modified so lately that it may still be being written. A time
+    well ahead of the clock, as a camera or another time zone gives, says nothing."""
+    rest = COARSE_REST_SECONDS if _coarse(stamp) else REST_SECONDS
+    return abs(wall - stamp.mtime_ns / 1e9) < rest
 
 
 def _there(root: Path) -> tuple[tuple[int, int], tuple[int, int]] | None:
@@ -566,150 +529,88 @@ def _files_of(folders: Sequence[Path]) -> set[tuple[int, int]]:
     return found
 
 
-def _rules(root: Path) -> tuple[_Rules, ...] | None:
-    """The rules of the top ``.gitignore``: none where there is no such file, and None where
-    there is one that is not read."""
+def _ignore_file(
+    root: Path, before: Ignored, read: Read
+) -> tuple[tuple[_Rules, ...], tuple[int, ...] | None]:
+    """The rules of the top ``.gitignore``, and what ``lstat`` said of the file that they
+    are from, or None where it is to be read again at the next look. None where there is no
+    such file, and those of ``before`` where there is one that is not read."""
     try:
-        with _opened(root, ".gitignore", IGNORE_LIMIT) as found:
-            if found is None:
-                return None
-            with open(found[0], "rb", closefd=False) as stream:
-                data = stream.read(IGNORE_LIMIT)
+        status = os.lstat(root / ".gitignore")
     except FileNotFoundError:
-        return ()
+        return (), None
     except OSError:
-        return None
+        return before.rules, None
+    seen: tuple[int, ...] | None = (
+        status.st_dev,
+        status.st_ino,
+        status.st_size,
+        status.st_mtime_ns,
+        status.st_ctime_ns,
+    )
+    if seen == before.seen:  # nothing else changes what it says
+        return before.rules, seen
+    if _coarse(_stamp(status)) and _fresh(_stamp(status), time.time()):
+        seen = None  # written again within the same second, it would look the same
+    try:
+        data = read(".gitignore", IGNORE_LIMIT)
+    except FileNotFoundError:
+        return (), None
+    except (OSError, NoAnswer):
+        return before.rules, None
+    if data is None:
+        return before.rules, seen
     text = data.decode("utf-8-sig", errors="replace")
     said = [line for line in text.splitlines() if line.strip()[:1] not in ("", "#")]
-    if len(said) > RULE_LIMIT:
-        return None
-    return parse_rules(text)
+    return (before.rules if len(said) > RULE_LIMIT else parse_rules(text)), seen
 
 
-def _readable(status: os.stat_result, limit: int) -> bool:
-    """Whether a file may be opened and read (the module says why not)."""
-    return (
-        stat.S_ISREG(status.st_mode)
-        and status.st_nlink <= 1
-        and status.st_size <= limit
-        and not getattr(status, "st_flags", 0) & _SF_DATALESS
-        and not getattr(status, "st_file_attributes", 0) & _NOT_ON_DISK
-    )
+class _Walk:
+    """The folders of one look. Each is opened from the one above it, so that no link is
+    followed and none is walked to from the root again."""
 
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._names: list[str] = []  # down to the folder that was last asked for
+        self._open: dict[int, int] = {}  # depth to descriptor
 
-@contextmanager
-def _place(root: Path, path: str) -> Iterator[tuple[int | None, str]]:
-    """Where the file at ``path`` is opened from so that no link is followed on the way: a
-    descriptor of its folder, and its name. Where the system cannot open from a descriptor
-    (Windows), each folder is looked at and the whole path is given."""
-    *folders, name = path.split("/")
-    if not _WALKS:
-        at = root
-        for part in folders:
-            at = at / part
-            if is_link_or_junction(os.lstat(at)):
-                raise OSError(errno.ELOOP, "A link is not followed", str(at))
-        yield None, str(at / name)
-        return
-    step = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    descriptor = os.open(root, step)  # the folder the person chose, a link or not
-    try:
-        for part in folders:
-            inner = os.open(part, step | os.O_NOFOLLOW, dir_fd=descriptor)
+    def listing(self, folder: str) -> tuple[list[os.DirEntry[str]], _Status]:
+        """The entries of ``folder``, and what ``lstat`` says of a name in it. Both hold
+        until the next one is asked for."""
+        if not _WALKS:  # Windows: what is above was looked at when it was listed
+            here = self._root / folder
+            if folder and is_link_or_junction(os.lstat(here)):
+                raise OSError(errno.ELOOP, "A link is not followed", str(here))
+            with os.scandir(here) as entries:
+                return list(entries), lambda name: os.lstat(here / name)
+        descriptor = self._reach(folder.split("/") if folder else [])
+        with os.scandir(descriptor) as entries:
+            found = list(entries)
+        return found, partial(os.stat, dir_fd=descriptor, follow_symlinks=False)
+
+    def close(self) -> None:
+        for descriptor in self._open.values():
             os.close(descriptor)
-            descriptor = inner
-        yield descriptor, name
-    finally:
-        os.close(descriptor)
+        self._open.clear()
 
-
-_Status = Callable[[str], os.stat_result]
-
-
-@contextmanager
-def _listed(
-    root: Path, folder: str
-) -> Iterator[tuple[list[os.DirEntry[str]], _Status]]:
-    """The entries of the folder at ``folder``, reached and listed with no link followed,
-    and what ``lstat`` says of a name in it, for as long as the block lasts."""
-    with _place(root, f"{folder}/." if folder else ".") as (descriptor, here):
-        with os.scandir(here if descriptor is None else descriptor) as listing:
-            entries = list(listing)
-
-        def status_of(name: str) -> os.stat_result:
-            at = name if descriptor is not None else os.path.join(here, name)
-            return os.stat(at, dir_fd=descriptor, follow_symlinks=False)
-
-        yield entries, status_of
-
-
-def _beside_a_store(folder: int | None, name: str) -> bool:
-    """Whether ``name``, as :func:`_place` gives it, is what a database is called and lies
-    beside a project's store."""
-    if not _DATABASE_NAME.fullmatch(os.path.basename(name)):
-        return False
-    here = "." if folder is not None else os.path.dirname(name)
-    try:
-        os.stat(os.path.join(here, STORE_FILE), dir_fd=folder, follow_symlinks=False)
-    except FileNotFoundError:
-        return False
-    return True
-
-
-def _open_elsewhere(status: os.stat_result) -> bool:
-    """Whether the process has the file open other than to read it here: it may then hold
-    locks on it. Asking opens nothing. Where it cannot be asked, every file counts as held.
-    Windows has no such locks."""
-    if os.name == "nt":
-        return False
-    wanted = _identity(status)
-    try:
-        descriptors = os.listdir(_DESCRIPTORS)
-    except OSError:
-        return True
-    for name in descriptors:
-        if int(name) not in _READING:
-            with suppress(OSError):  # closed since it was listed
-                if _identity(os.fstat(int(name))) == wanted:
-                    return True
-    return False
-
-
-@contextmanager
-def _opened(
-    root: Path, path: str, limit: int
-) -> Iterator[tuple[int, os.stat_result] | None]:
-    """A descriptor of the file at ``path`` and what ``fstat`` says of it, or None for a
-    file that is not read. It is looked at before it is opened and again after."""
-    descriptor = None
-    with _place(root, path) as (folder, name):
-        status = os.stat(name, dir_fd=folder, follow_symlinks=False)
-        if (
-            _readable(status, limit)
-            and not _open_elsewhere(status)
-            and not _beside_a_store(folder, name)
-        ):
-            descriptor = os.open(name, _FILE_FLAGS, dir_fd=folder)
-    if descriptor is None:
-        yield None
-        return
-    _READING.add(descriptor)
-    try:
-        status = os.fstat(descriptor)
-        readable = _readable(status, limit) and not _open_elsewhere(status)
-        yield (descriptor, status) if readable else None
-    finally:
-        _close(descriptor)
-
-
-def _close(descriptor: int) -> None:
-    """Close a descriptor that was opened to read, unless that could drop a lock: the name
-    may have been given to a database between the look at it and the open."""
-    status = os.fstat(descriptor)
-    second_name = stat.S_ISREG(status.st_mode) and status.st_nlink > 1
-    keep = second_name or _open_elsewhere(status)
-    _READING.discard(descriptor)
-    if keep:
-        _NEVER_CLOSED.append(descriptor)
-    else:
-        os.close(descriptor)
+    def _reach(self, names: list[str]) -> int:
+        same = 0
+        for kept, wanted in zip(self._names, names, strict=False):
+            if kept != wanted:
+                break
+            same += 1
+        for depth in [depth for depth in self._open if depth > same]:
+            os.close(self._open.pop(depth))
+        self._names = names[:same]
+        if not self._open:
+            self._open[0] = os.open(self._root, _FOLDER_FLAGS)  # a link or not
+        for depth in range(max(self._open) + 1, len(names) + 1):
+            self._open[depth] = os.open(
+                names[depth - 1],
+                _FOLDER_FLAGS | getattr(os, "O_NOFOLLOW", 0),
+                dir_fd=self._open[depth - 1],
+            )
+            if len(self._open) > _OPEN_FOLDERS:  # the one highest up goes
+                os.close(self._open.pop(min(d for d in self._open if d)))
+        self._names = names
+        return self._open[len(names)]

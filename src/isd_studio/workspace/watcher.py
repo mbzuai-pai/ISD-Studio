@@ -2,8 +2,9 @@
 ``files.changed`` revisions (ADR 0003, section 3; ``docs/development/file-watcher.md``).
 
 One :class:`Watcher` for one open store, with a thread of its own that looks at the folder
-(:mod:`~isd_studio.workspace.scanning`), reads the files that changed and then, holding the
-store's writer only for the insert, appends one revision for all of them.
+(:mod:`~isd_studio.workspace.scanning`), has the files that changed read by a process of its
+own (:mod:`~isd_studio.workspace.reader`) and then, holding the store's writer only for the
+insert, appends one revision for all of them.
 
 A revision lists a file by its path, pinned at the content it has now, ``sha256:…``, or
 ``absent`` for one that is gone. A file that is not read, such as one that is too large, has
@@ -26,14 +27,13 @@ from pathlib import Path
 from typing import Final
 
 from isd_studio.workspace.answering import Unanswered, folder_of
+from isd_studio.workspace.reader import NoAnswer, Reader, Stopped
 from isd_studio.workspace.scanning import (
     HOLD_SECONDS,
     REST_SECONDS,
     Stamp,
-    Stopped,
     Tracker,
     back_again,
-    digest,
     pause_after,
     scan,
 )
@@ -69,17 +69,18 @@ class Watcher:
         wall: Callable[[], float] = time.time,
     ) -> None:
         """``project`` is the project's UUID. ``keep_out`` are folders that are not watched
-        wherever they are, such as the Studio data directory, whose databases this process
-        has open."""
+        wherever they are, such as the Studio data directory."""
         self._store = store
         self._project = project
         self._clock = clock
         self._stopping = threading.Event()
         self._turn = threading.Lock()  # one look at a time, whoever asks for it
+        self._reader = Reader(store.folder, clock=clock)
         self._tracker = Tracker(
             partial(
                 scan,
                 store.folder,
+                read=self._reader.content,
                 keep_out=tuple(keep_out),
                 stop=self._stopping.is_set,
             ),
@@ -96,6 +97,7 @@ class Watcher:
     def stop(self) -> None:
         """Stop, and return once no look is under way: the store can then be closed."""
         self._stopping.set()
+        self._reader.close()  # nothing waits for a file that is being read
         if self._thread.ident is not None:
             self._thread.join()
         with self._turn:  # a caller's :meth:`look` that is under way ends
@@ -133,6 +135,7 @@ class Watcher:
             try:
                 if self._store.closed or self._store.read_only_reason is not None:
                     self._stopping.set()
+                    self._reader.close()
                     return set()
                 # Refused where the folder does not answer. The look itself is not noted
                 # as a call there: a long one would count as a folder that does not.
@@ -144,6 +147,7 @@ class Watcher:
                 self._failing = False
             except StoreReadOnly:
                 self._stopping.set()
+                self._reader.close()
             except (Stopped, Unanswered):
                 pass  # what is due stays due
             except Exception:
@@ -151,11 +155,12 @@ class Watcher:
                 level = logging.DEBUG if self._failing else logging.WARNING
                 self._failing = True
                 log.log(level, "%s: the look failed", self._store.folder, exc_info=True)
+            self._reader.tidy()
             return self._tracker.held
 
     def _record(self, due: dict[str, Stamp | None]) -> None:
-        """Append one revision for the changes. A file that went away since the look, or
-        came back, is taken out of ``due``, for the next look to see."""
+        """Append one revision for the changes. A file that went away since the look, came
+        back or could not be read in its time is taken out of ``due``, for a later look."""
         with self._store.read() as db:
             recorded = self._recorded(db, due)
         changes: list[tuple[str, str | None, str]] = []  # path, pin, reference
@@ -164,10 +169,8 @@ class Watcher:
             # Only what the revision lists is read.
             if stamp is not None and len(changes) < REVISION_REF_CAP:
                 try:
-                    version = digest(
-                        self._store.folder, path, stamp, stop=self._stopping.is_set
-                    )
-                except (FileNotFoundError, NotADirectoryError):
+                    version = self._reader.digest(path, stamp)
+                except (FileNotFoundError, NotADirectoryError, NoAnswer):
                     del due[path]
                     continue
                 except OSError:
