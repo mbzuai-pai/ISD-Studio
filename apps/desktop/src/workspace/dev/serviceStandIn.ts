@@ -161,8 +161,12 @@ export class ServiceStandIn {
 	// ---- What a test does to it ----
 	/** Nobody tells how a command ended whose turn was stopped. */
 	losesCommands = false;
-	/** The runtime takes this long to stop, in ms. Until then the turn that was stopped runs. */
-	stopsFor = 0;
+	/** The turn that was stopped runs until `stops()`, as with a runtime that takes its time. */
+	stopsLate = false;
+	#ends?: () => void;
+	stops() {
+		this.#ends?.();
+	}
 	/** The turn that the person has stopped. */
 	#stopped?: string;
 	/** The next time that this is asked for, it goes wrong. `done`: the service did it all the same, and only its answer is lost. */
@@ -858,9 +862,9 @@ export class ServiceStandIn {
 			if (this.#turn === turn)
 				this.#endTurn("interrupted", { stopped_by: "person" });
 		};
-		if (!this.stopsFor) return ends();
+		if (!this.stopsLate) return ends();
 		this.#stopped = turn;
-		setTimeout(ends, this.stopsFor);
+		this.#ends = ends;
 	}
 	#endTurn(
 		status: BridgeEventData["turn.ended"]["status"],

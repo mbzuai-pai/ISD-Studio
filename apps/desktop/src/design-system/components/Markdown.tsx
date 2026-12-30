@@ -253,7 +253,12 @@ function Link({
 	const isUntold = !file && isOurs(address);
 	// "C:\\data" is a path: no address has one letter before its colon.
 	const web = !isOurs(address) && /^[a-z][a-z\d+.-]+:/i.test(to);
-	const { host, says } = leadsTo(address, wordsOf(children));
+	const { host, says: named } = leadsTo(address, wordsOf(children));
+	// "Figure-1.ai" reads as a place, and is the file's own name.
+	const says =
+		named && file?.toLowerCase().includes(named.toLowerCase())
+			? undefined
+			: named;
 	const what = isUntold ? "Link" : web ? "Address" : "File";
 	/** In the tip too: whoever reads it there need not press to be warned. */
 	const warning = says && (

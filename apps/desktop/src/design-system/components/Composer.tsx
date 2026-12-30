@@ -283,7 +283,8 @@ export function MessageField({
 				ref={copy}
 				aria-hidden
 				// Its own bar takes the room that the field's does, so that both break their lines at the same words.
-				className={cn(text, lines, "invisible overflow-y-auto")}
+				// Nobody marks what is under the field: a name that is not sent yet would go along with the words around it.
+				className={cn(text, lines, "invisible select-none overflow-y-auto")}
 			>
 				<Marked text={value} picked={refers?.picked} />
 				{/* The last line has its height before anything is written on it. */}

@@ -1357,12 +1357,13 @@ test.describe("the service refuses a message that would run with something else"
 		await expect(composer(page)).toContainText("From the next turn: Read only");
 		await does(page, async (sessions) => {
 			const one = sessions.of("session-1");
-			one.stopsFor = 1500;
+			one.stopsLate = true;
 			await one.routes.interruptSession("session-1");
 		});
 		await say(page, "Do it another way");
 		await expect(composer(page)).toContainText("Not sent");
 		await expect(field(page)).toHaveText("Do it another way");
+		await does(page, (sessions) => sessions.of("session-1").stops());
 		await expect(turns(page)).toContainText("Stopped by you");
 		await field(page).press("Enter");
 		await expect(turns(page).last()).toContainText(

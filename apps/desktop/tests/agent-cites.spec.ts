@@ -267,7 +267,8 @@ for (const [state, note, more = "path: undefined,"] of [
 test("a path hides nothing, and says itself once", async ({ page }) => {
 	await holds(
 		page,
-		`return address.endsWith("/artifact/2") ? { ...found, path: "data/\\u202Evsc.exe" } :
+		`return address.includes("/record/RNA-012/") ? { kind: "artifact", name: "b.svg", path: "b.svg", state: "current" } :
+			address.endsWith("/artifact/2") ? { ...found, path: "data/\\u202Evsc.exe" } :
 			address.includes("/artifact/1") ? { ...found, name: "a.svg", path: "a.svg", state: "missing" } : found;`,
 	);
 	await open(page);
@@ -280,6 +281,11 @@ test("a path hides nothing, and says itself once", async ({ page }) => {
 	const note = "It may have been moved or renamed outside Studio.";
 	await expect(peek(page)).toHaveText(`a.svg${note}`);
 	await expect(missing).toHaveAccessibleDescription(`Artifact. ${note}`);
+	await page.keyboard.press("Escape");
+	// Where its name says all there is to say, there is nothing to press.
+	await expect(chips(page).filter({ hasText: "b.svg" })).not.toHaveRole(
+		"button",
+	);
 });
 
 test("what needs a second look has an edge, and a warning its sign", async ({
@@ -420,10 +426,13 @@ test("what Studio says of a link is true of it, in its tip and after a press", a
 		["page", "file/https%3A%2F%2Frcsb.org%2F1ehz", "https://rcsb.org/1ehz"],
 		["stretch", "file/chr1%3A100-200.bed", "chr1:100-200.bed"],
 		["half", "file/GC_50%.csv", "GC_50%.csv"],
+		// It reads as a place, and is the name of the file.
+		["Figure-1.ai", "file/figures/Figure-1.ai", "figures/Figure-1.ai"],
 	];
+	const elsewhere = "The text says rcsb.org, but this leads elsewhere.";
 	const others = [
 		["a run", "run/3", ""],
-		["rcsb.org", "run/4", "The text says rcsb.org, but this leads elsewhere."],
+		["rcsb.org", "run/4", elsewhere],
 	];
 	await agentSays(
 		page,
@@ -432,7 +441,7 @@ test("what Studio says of a link is true of it, in its tip and after a press", a
 			.join(" and "),
 	);
 	await open(page);
-	await expect(links(page)).toHaveCount(6);
+	await expect(links(page)).toHaveCount(7);
 	const isTold = async (
 		words: string,
 		tip: string,

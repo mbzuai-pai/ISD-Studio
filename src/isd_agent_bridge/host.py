@@ -20,7 +20,7 @@ from typing import NamedTuple, Protocol
 
 from pydantic import SecretStr
 
-from isd_agent_bridge.interface import ApprovalReply, Json
+from isd_agent_bridge.interface import ApprovalReply, Json, SessionInfo, UserTurn
 from isd_workspace_protocol import Actor, Command, ResourceRef
 
 
@@ -88,10 +88,14 @@ class References(Protocol):
     selection is frozen as ``selection/<ULID>`` (section 5; ADR 0003, section 5).
     ``resolve`` returns the resource as ADR 0003's ``get`` does, for the label and the
     small value the rendered context may carry.
+
+    ``pin`` is given the whole message, since whether a reference may go depends on the
+    session's project and on where it stands in the words. It returns the message as it
+    is sent and recorded, or raises what the person reads for one that cannot go.
     """
 
     async def resolve(self, ref: ResourceRef) -> Json: ...
-    async def pin(self, ref: ResourceRef) -> ResourceRef: ...
+    async def pin(self, session: SessionInfo, turn: UserTurn) -> UserTurn: ...
     async def freeze_selection(self, project: ResourceRef) -> ResourceRef: ...
 
 

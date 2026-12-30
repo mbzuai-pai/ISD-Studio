@@ -19,7 +19,7 @@ import { AgentText, agentWords } from "./AgentText";
 import { type Cited, citing, type Known, shortened } from "./citing";
 import { KindIcon, type ShownKind } from "./kinds";
 import { labelOf, type Mention } from "./mentions";
-import { PeekCard, type PeekContent } from "./PeekCard";
+import { PeekCard, type PeekContent, pathOf } from "./PeekCard";
 import {
 	peekAt,
 	type RefState,
@@ -110,8 +110,9 @@ function WordChip({
 	peek: PeekContent;
 }) {
 	const isBad = isOther || refUnreadable(state);
-	const { facts, note, path } = peek;
-	const tells = (facts?.length ?? 0) > 0 || note || path || peek.name !== label;
+	const { facts, note } = peek;
+	const tells =
+		(facts?.length ?? 0) > 0 || note || pathOf(peek) || peek.name !== label;
 	const className = cn(
 		// The letters beside it begin where it ends, and its ring would lie on them.
 		"focus-inside inline-block max-w-[calc(100%-0.75em)] in-[td]:max-w-full in-[th]:max-w-full cursor-default rounded-md border border-transparent bg-fill px-[5px] text-left text-sm/[18px] text-chalk whitespace-normal wrap-anywhere",

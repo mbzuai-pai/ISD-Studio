@@ -9,6 +9,7 @@ served from this API, in separate processes, against `main`.
 """
 
 import errno
+import hashlib
 import logging
 import os
 import re
@@ -565,8 +566,12 @@ def test_each_write_is_one_revision_that_a_failure_does_not_make(
     assert imported["id"] == 1 and key == 1 and ids == [1]
     with content.projects.get(1).store.read() as db:
         version = db.execute("SELECT version FROM datasets").fetchone()[0]
-    assert [r.uri.rpartition("?v=")[2] for r in log[1].refs] == [version]
-    assert parse_ref(log[1].refs[0].uri).kind == "dataset"
+    dataset, copy = (parse_ref(ref.uri) for ref in log[1].refs)
+    assert (dataset.kind, dataset.version) == ("dataset", version)
+    # Its copy under data/, pinned at what the file holds.
+    written = content.projects.get(1).folder / "data" / "1-a.csv"
+    assert (copy.kind, copy.path[0].id) == ("file", "data/1-a.csv")
+    assert copy.version == "sha256:" + hashlib.sha256(written.read_bytes()).hexdigest()
     assert log[2].refs[0].uri.endswith(f"?v=r3.{log[2].lineage}")  # pinned to itself
 
 
@@ -584,10 +589,12 @@ def test_each_write_records_who_made_what_it_made(
         dataset = db.execute("SELECT version FROM datasets").fetchone()[0]
         digest = db.execute("SELECT hash FROM artifacts").fetchone()[0]
     saved = project.store.version  # the revision of the experiment and its artifact
+    copy = datafiles.hash_file(project.folder / "data" / "1-a.csv")
     expected: list[tuple[str, Aspect, str | None, int]] = [
         (f"{base}/", "label", "Alpha", 1),
         (f"{base}/dataset/1", "content", dataset, 2),
         (f"{base}/dataset/1", "label", "a.csv", 2),
+        (f"{base}/file/data%2F1-a.csv", "content", copy, 2),
         (f"{base}/experiment/1", "details", saved, 3),
         (f"{base}/experiment/1", "label", "First", 3),
         (f"{base}/artifact/1", "details", saved, 3),
@@ -1040,7 +1047,8 @@ def test_artifacts_are_hashed_and_the_csv_is_written_before_the_write_transactio
     monkeypatch.setattr("isd_studio.workspace.content.stage_csv", staging)
     content.import_dataset(1, filename="a.csv", text=CSV, actor=LOCAL)
     content.save_experiment(1, 1, "E", [("out", "file", artifact)], actor=LOCAL)
-    assert seen == [("csv", True), ("hash", True)]
+    # The CSV and its hash for the import, then the hash of the artifact.
+    assert seen == [("csv", True), ("hash", True), ("hash", True)]
 
 
 @pytest.mark.parametrize("change", ["size", "modification time"])

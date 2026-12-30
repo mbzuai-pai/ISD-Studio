@@ -13,6 +13,7 @@ import {
 	useState,
 } from "react";
 import { type Focusable, ignoreActivationKeys } from "@/design-system/focus";
+import { copiesClean } from "@/design-system/markedCopy";
 import {
 	byPointer,
 	isModifierAlone,
@@ -421,6 +422,7 @@ export function Shell({
 
 	useOneThingPerDoubleClick();
 	useEffect(watchNavigationKeys, []);
+	useEffect(copiesClean, []);
 
 	/** The region is about to go: the person who is in it goes back to where they came from. Never to a toggle. */
 	const hiding = (region: string) => {

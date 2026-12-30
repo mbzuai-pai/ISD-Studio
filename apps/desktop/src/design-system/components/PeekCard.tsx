@@ -85,7 +85,7 @@ export type PeekContent = {
 };
 
 /** Where it lives, unless its name says so or nothing is known of it. */
-const pathOf = ({ path, name, unmatched }: PeekContent) =>
+export const pathOf = ({ path, name, unmatched }: PeekContent) =>
 	unmatched || path === name ? undefined : path;
 
 /** "v2" as a sentence has it: "version 2". */

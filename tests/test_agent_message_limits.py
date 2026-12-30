@@ -23,6 +23,7 @@ from isd_agent_bridge import (
     ApprovalReply,
     ExecutionPolicy,
     PreparedTurn,
+    SessionInfo,
     SettingsChangedError,
     UserTurn,
 )
@@ -44,9 +45,9 @@ def saw(preset: str, **more: Any) -> RunSettings:
     return RunSettings.model_validate({"preset": preset, "network": "off", **more})
 
 
-async def slowly(turn: UserTurn) -> PreparedTurn:
+async def slowly(session: SessionInfo, turn: UserTurn) -> PreparedTurn:
     await asyncio.sleep(0.05)
-    return await plain_turn(turn)
+    return await plain_turn(session, turn)
 
 
 @pytest.mark.parametrize(
@@ -194,12 +195,12 @@ def test_a_turn_that_the_runtime_has_ended_is_not_joined(tmp_path: Path) -> None
     async def body() -> None:
         fake = FakeCodex(tmp_path)
 
-        async def ends_the_turn(turn: UserTurn) -> PreparedTurn:
+        async def ends_the_turn(session: SessionInfo, turn: UserTurn) -> PreparedTurn:
             if turn.message_id == "m2":
-                session = fake.adapter._sessions[core._sessions[sid].native_session]
-                ended = {"id": session.turn_id, "status": "completed"}
-                session._turn_completes({"turn": ended}, {})
-            return await plain_turn(turn)
+                native = fake.adapter._sessions[core._sessions[sid].native_session]
+                ended = {"id": native.turn_id, "status": "completed"}
+                native._turn_completes({"turn": ended}, {})
+            return await plain_turn(session, turn)
 
         core = Core({"codex": fake.adapter}, render=ends_the_turn)
         info = await core.start("codex", spec(tmp_path), secrets())
