@@ -23,7 +23,8 @@ that from the request's credential (ADR 0003, section 3): ``person`` for the des
 * An artifact is ``project`` storage when its file is inside the project folder and
   ``external`` otherwise, with the hash of the file as it was registered. Version 1.0
   recorded the path only. The ``path`` this API returns is absolute, as it was.
-* A dataset also gets ``data/<id>-<name>.csv`` in the project folder (``datafiles.py``).
+* A dataset also gets ``data/<id>-<name>.csv`` in the project folder (``datafiles.py``),
+  which the revision of its import lists with the dataset, pinned at its content.
 """
 
 import errno
@@ -60,6 +61,7 @@ from isd_studio.workspace.v1 import (
     parse_records,
 )
 from isd_workspace_protocol import Actor
+from isd_workspace_protocol.refs import ParsedRef, Segment, format_ref
 
 __all__ = ["Content", "ProjectsFolderError"]
 
@@ -292,6 +294,7 @@ class Content:
         staged = stage_csv(project.folder / "data", records)
         published: Path | None = None
         try:
+            copy = hash_file(staged)  # read before the store is held
             with project.store.transaction(_written(actor), "datasets.import") as tx:
                 key = tx.db.execute(
                     "INSERT INTO datasets(name, source, version, file, created) "
@@ -326,6 +329,11 @@ class Content:
                     file.name,
                     made=("content", "label"),
                 )
+                # The copy is pinned too, as all that Studio stores is (ADR 0003), so
+                # that it is known to be what a command wrote.
+                written = (Segment("file", stored),)
+                pinned = format_ref(ParsedRef(project.uuid, written, copy))
+                tx.changed(pinned, stored, made=("content",))
         except BaseException:
             staged.unlink(missing_ok=True)
             if published is not None:
