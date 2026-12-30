@@ -450,6 +450,32 @@ test("question: + leads nowhere for the time being, and keeps the focus that it 
 	await expect(menu).toHaveCount(1);
 });
 
+test("a menu that stands open keeps what it holds when the message box changes its form", async ({
+	page,
+}) => {
+	await openShell(page, {
+		width: 1360,
+		height: 420,
+		requests: "then-question",
+	});
+	await live(page);
+	const menu = page.getByRole("menu");
+	await region(page, "agent").locator("[data-slot=attach]").click();
+	const items = () => menu.getByRole("menuitem").allInnerTexts();
+	const had = await items();
+	expect(had.join()).toContain("Permissions…");
+	await page.setViewportSize({ width: 1360, height: 860 });
+	await expect(slot(page, "preset")).toBeVisible();
+	await page.waitForTimeout(200);
+	expect(await items()).toEqual(had);
+	// The next time it holds what belongs to the form.
+	await page.keyboard.press("Escape");
+	await expect(menu).toHaveCount(0);
+	await region(page, "agent").locator("[data-slot=attach]").click();
+	await expect(menu).toHaveCount(1);
+	expect((await items()).join()).not.toContain("Permissions…");
+});
+
 test("question: whoever presses again and again after they were told is heard half a second later", async ({
 	page,
 }) => {

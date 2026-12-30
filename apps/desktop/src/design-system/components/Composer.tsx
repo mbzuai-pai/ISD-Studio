@@ -537,9 +537,14 @@ export function Composer({
 	const oneRow = useLow(card, low);
 	/** The menu of "+" has what the row has no place for. */
 	const holdsAll = oneRow || alone;
-	const [menuOfPlus, setMenuOfPlus] = useState(false);
+	const hasPlus = !over && (holdsAll || attach.length > 0);
 	/** It keeps its place, and leads nowhere. */
 	const plusOff = attachOff && !holdsAll;
+	/** The menu of "+" while it stands open, and what it held as it opened: that stays under the pointer when the card changes its form. */
+	const [menuOfPlus, setMenuOfPlus] = useState<"all" | "attach">();
+	// It has gone with its button. With the button there again it would open by itself, over what the person is at by then.
+	if (menuOfPlus && !hasPlus) setMenuOfPlus(undefined);
+	const plusHolds = menuOfPlus ?? (holdsAll ? "all" : "attach");
 	const [permissionsOpen, setPermissionsOpen] = useState(false);
 	/** The list opens when the menu that leads to it has gone, and has the focus that the menu would give its button. */
 	const goingOn = useRef(false);
@@ -673,13 +678,15 @@ export function Composer({
 						className="hidden h-1 basis-full low:@max-[560px]/composer:block"
 					/>
 				)}
-				{!over && (holdsAll || attach.length > 0) && (
+				{hasPlus && (
 					<DropdownMenu
-						entries={holdsAll ? all : attach}
-						open={menuOfPlus}
+						entries={plusHolds === "all" ? all : attach}
+						open={menuOfPlus !== undefined}
 						// One that stands open already goes on: closed under the pointer, the press on it would be one on what lies below.
-						onOpenChange={(to) => setMenuOfPlus(to && !plusOff)}
-						label={holdsAll ? ALL : "Attach"}
+						onOpenChange={(to) =>
+							setMenuOfPlus(to && !plusOff ? plusHolds : undefined)
+						}
+						label={plusHolds === "all" ? ALL : "Attach"}
 						side="top"
 						onCloseAutoFocus={onCloseAutoFocus}
 						goesOnTo={field}

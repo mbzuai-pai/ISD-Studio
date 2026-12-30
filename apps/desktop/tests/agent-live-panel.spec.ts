@@ -531,15 +531,45 @@ for (const [asks, name] of [
 		expect(replies).toHaveLength(1);
 	});
 
+test("the menu of + that went with its button does not open by itself as the next request comes", async ({
+	page,
+}) => {
+	// So high that the box is one row while a request waits, and has all its rows without one.
+	await openShell(page, { width: 1280, height: 500, service: "steer" });
+	await expect(field(page)).toBeVisible();
+	const plus = composer(page).locator("[data-slot=attach]");
+	const menu = page.getByRole("menu");
+	await elsewhere(page, "Both touch one.txt and touch two.txt");
+	await expect(card(page)).toBeVisible();
+	await plus.click();
+	await expect(menu).toHaveCount(1);
+	// Another window answers.
+	await does(page, (service) => {
+		for (const id of ["approval-1", "approval-2"])
+			void service.routes.replyToRequest(service.id, id, { option: "deny" });
+	});
+	await expect(card(page)).toHaveCount(0);
+	await expect(plus).toHaveCount(0);
+	await expect(menu).toHaveCount(0);
+	await field(page).click();
+	await page.keyboard.type("Then ");
+	await elsewhere(page, "Run touch three.txt", "again");
+	await expect(card(page)).toBeVisible();
+	await expect(plus).toBeVisible();
+	await page.waitForTimeout(300);
+	await expect(menu).toHaveCount(0);
+	await expect(field(page)).toBeFocused();
+});
+
 /** Somebody else's message: nothing is written in the box of this window for it. */
-const elsewhere = (page: Page, text: string) =>
+const elsewhere = (page: Page, text: string, id = "elsewhere") =>
 	page.evaluate(
-		(text) =>
+		([text, message_id]) =>
 			void window.shellDev?.service?.routes.sendMessage("session-1", {
-				message_id: "elsewhere",
+				message_id,
 				text,
 			}),
-		text,
+		[text, id],
 	);
 const replies = async (page: Page) =>
 	(await asked(page))
