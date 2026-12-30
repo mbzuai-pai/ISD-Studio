@@ -559,8 +559,12 @@ test("Enter waits for what the list will say, and never sends half a sentence", 
 test("where Studio cannot look, the list says so, and Enter tries again", async ({
 	page,
 }) => {
-	await open(page, { refers: "broken" });
+	await withNames(page, 'throw new Error("nothing answers");');
+	await open(page);
+	// Of all that is typed at once: said of a part of it, it would be of a try that is still on its way.
+	await held(page, true);
 	await write(page, "Is @fig");
+	await held(page, false);
 	const says = "Studio could not look for names. Enter tries again.";
 	await expect(list(page)).toHaveText(says);
 	// It was meant for the list: half a sentence does not go out.
@@ -606,7 +610,10 @@ test("the marks lie under their words, on every line and with a scrolled text", 
 		stored: { [layoutKey("alpha")]: { version: 1, agentWidth: 340 } },
 	});
 	for (let n = 0; n < 9; n++) {
-		await write(page, "Compare the two of them with @fig");
+		await messageField(page).focus();
+		// Typed key by key it would take a slow machine a minute.
+		await page.keyboard.insertText("Compare the two of them with ");
+		await page.keyboard.type("@fig");
 		await expect(rows(page)).toHaveCount(2);
 		await page.keyboard.press("Enter");
 	}
