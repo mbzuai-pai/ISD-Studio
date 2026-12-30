@@ -1,0 +1,936 @@
+"""The watcher of an owned project: what it records of the folder, and what it leaves alone."""
+
+import asyncio
+import hashlib
+import logging
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from isd_studio.workspace import watcher as watcher_module
+from isd_studio.workspace.content import Content
+from isd_studio.workspace.hazard import Hazard
+from isd_studio.workspace.projects import Project, Projects
+from isd_studio.workspace.scanning import digest
+from isd_studio.workspace.store import (
+    REVISION_REF_CAP,
+    ProjectStore,
+    StoredRevision,
+    StoreReadOnly,
+)
+from isd_studio.workspace.watcher import Watcher
+from isd_workspace_protocol import Actor
+from isd_workspace_protocol.refs import parse_ref
+
+STUDIO = {"kind": "studio"}
+PERSON = Actor(kind="person")
+posix = pytest.mark.skipif(sys.platform == "win32", reason="POSIX files and locks")
+
+
+class Clock:
+    """The time a test moves. It also ticks a little at every reading, so that a look that
+    waits for what never comes ends by itself and the test fails instead of hanging. Files
+    are written now, so for the wall clock, an hour ahead, every one of them is at rest."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        self.now += 0.01
+        return self.now
+
+    def wall(self) -> float:
+        return time.time() + 3600
+
+
+def no_hazard(folder: Path) -> list[Hazard]:
+    return []
+
+
+@pytest.fixture(autouse=True)
+def short_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(watcher_module, "REST_SECONDS", 0.01)
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+def data_dir(tmp_path: Path) -> Path:
+    return tmp_path / "data"
+
+
+@pytest.fixture
+def projects(data_dir: Path) -> Iterator[Projects]:
+    service = Projects(data_dir, detector=no_hazard)
+    yield service
+    service.close()
+
+
+@pytest.fixture
+def project(projects: Projects, tmp_path: Path) -> Project:
+    (tmp_path / "work").mkdir()
+    return projects.create("Lab", tmp_path / "work")
+
+
+@pytest.fixture
+def folder(project: Project) -> Path:
+    return project.folder
+
+
+Make = Callable[..., Watcher]
+
+
+@pytest.fixture
+def make(project: Project, clock: Clock, data_dir: Path) -> Iterator[Make]:
+    made: list[Watcher] = []
+
+    def one(**options: Any) -> Watcher:
+        options.setdefault("keep_out", (data_dir,))
+        options.setdefault("clock", clock)
+        options.setdefault("wall", clock.wall)
+        watcher = Watcher(project.store, project.uuid, **options)
+        made.append(watcher)
+        return watcher
+
+    yield one
+    for watcher in made:
+        watcher.stop()
+
+
+@pytest.fixture
+def watcher(make: Make) -> Watcher:
+    """One that has taken its baseline."""
+    watcher = make()
+    watcher.look()
+    return watcher
+
+
+def recorded(project: Project, after: int = 0) -> list[StoredRevision]:
+    return [r for r in project.store.revisions(after) if r.op == "files.changed"]
+
+
+def said(revision: StoredRevision) -> dict[str, str | None]:
+    """Each file a revision lists, with its pin."""
+    listed = [parse_ref(ref["uri"]) for ref in revision.refs]
+    return {ref.path[0].id: ref.version for ref in listed}
+
+
+def write(folder: Path, path: str, data: str | bytes = "x") -> str:
+    """Write a file and return the pin its content has."""
+    file = folder / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    content = data.encode() if isinstance(data, str) else data
+    file.write_bytes(content)
+    return "sha256:" + hashlib.sha256(content).hexdigest()
+
+
+def later(file: Path, seconds: int = 5) -> None:
+    """Give a file another modification time, with the same content."""
+    status = file.stat()
+    os.utime(file, ns=(status.st_atime_ns, status.st_mtime_ns + seconds * 10**9))
+
+
+def digests(monkeypatch: pytest.MonkeyPatch, before: Callable[[str], None]) -> None:
+    """Call ``before`` with each path that is about to be read."""
+
+    def noted(root: Path, path: str, *args: Any, **options: Any) -> str | None:
+        before(path)
+        return digest(root, path, *args, **options)
+
+    monkeypatch.setattr(watcher_module, "digest", noted)
+
+
+def step(watcher: Watcher) -> set[str]:
+    """One look, without the waiting that :meth:`Watcher.look` does."""
+    return set(watcher._look_once())
+
+
+# Stopping: first, since what follows stops watchers without a limit on the wait -------
+
+
+def test_stop_ends_the_watchers_thread(project: Project, data_dir: Path) -> None:
+    # Not with ``make``, which stops what it made and would wait for ever.
+    watcher = Watcher(project.store, project.uuid, keep_out=(data_dir,))
+    watcher.start()
+    stopper = threading.Thread(target=watcher.stop, daemon=True)
+    stopper.start()
+    stopper.join(10)
+    assert not stopper.is_alive()
+
+
+# What is recorded --------------------------------------------------------------------
+
+
+def test_the_first_look_records_nothing(
+    project: Project, folder: Path, make: Make
+) -> None:
+    write(folder, "a.csv")
+    before = project.store.rev
+    watcher = make()
+    watcher.look()
+    watcher.look()
+    assert project.store.rev == before
+
+
+def test_files_made_changed_and_removed_are_one_revision_by_studio(
+    project: Project, folder: Path, make: Make
+) -> None:
+    write(folder, "changed.txt", "old")
+    write(folder, "removed.txt")
+    watcher = make()
+    watcher.look()
+    changed = write(folder, "changed.txt", "newer")
+    made = write(folder, "results/made file.csv", "1,2\n")
+    (folder / "removed.txt").unlink()
+    before = project.store.rev
+    watcher.look()
+
+    (revision,) = recorded(project, before)
+    assert revision.actor == {"kind": "studio"}
+    assert revision.command is None
+    assert revision.observed_actor is None
+    assert revision.more == 0
+    assert said(revision) == {
+        "changed.txt": changed,
+        "removed.txt": "absent",
+        "results/made file.csv": made,
+    }
+    assert [ref["label"] for ref in revision.refs] == [
+        "changed.txt",
+        "removed.txt",
+        "results/made file.csv",
+    ]
+    assert revision.refs[2]["uri"] == (
+        f"isd://{project.uuid}/file/results%2Fmade%20file.csv?v={made}"
+    )
+    revision.as_protocol()  # a client's parser takes it
+
+
+def test_who_made_what_the_watcher_saw_is_not_known(
+    project: Project, folder: Path, watcher: Watcher
+) -> None:
+    pin = write(folder, "a.txt")
+    watcher.look()
+    reference = f"isd://{project.uuid}/file/a.txt"
+    (maker,) = project.store.makers([(reference, "content", pin)])
+    assert maker is not None
+    assert (maker.studio, maker.op) == ("watcher", "files.changed")
+
+
+def test_a_renamed_file_is_gone_under_one_name_and_there_under_the_other(
+    project: Project, folder: Path, make: Make
+) -> None:
+    pin = write(folder, "old.txt", "same")
+    watcher = make()
+    watcher.look()
+    before = project.store.rev
+    (folder / "old.txt").rename(folder / "new.txt")
+    watcher.look()
+    (revision,) = recorded(project, before)
+    assert said(revision) == {"new.txt": pin, "old.txt": "absent"}
+
+
+def test_a_time_that_changes_alone_is_not_recorded_twice(
+    project: Project, folder: Path, watcher: Watcher
+) -> None:
+    write(folder, "a.txt")
+    watcher.look()
+    before = project.store.rev
+    later(folder / "a.txt")
+    watcher.look()
+    assert project.store.rev == before
+
+
+def test_a_removal_is_recorded_once_and_a_return_again(
+    project: Project, folder: Path, watcher: Watcher
+) -> None:
+    pin = write(folder, "a.txt")
+    watcher.look()
+    (folder / "a.txt").unlink()
+    watcher.look()
+    write(folder, "a.txt")
+    watcher.look()
+    assert [said(r)["a.txt"] for r in recorded(project)] == [pin, "absent", pin]
+
+
+def registered(project: Project, projects: Projects, file: Path) -> None:
+    """Register ``file`` as an artifact of a new experiment, as a command does."""
+    content = Content(projects)
+    dataset = content.import_dataset(
+        project.project_id, actor=PERSON, filename="d.csv", text="id,sequence\na,ACGU\n"
+    )
+    content.save_experiment(
+        project.project_id,
+        int(str(dataset["id"])),
+        "E",
+        [("Figure", "plot", file)],
+        actor=PERSON,
+    )
+
+
+def test_what_a_command_recorded_is_not_recorded_again(
+    project: Project, projects: Projects, folder: Path, watcher: Watcher
+) -> None:
+    write(folder, "figure.svg", "<svg/>")
+    registered(project, projects, folder / "figure.svg")  # and imports a dataset
+    watcher.look()
+    assert (folder / "data" / "1-d.csv").is_file()  # which wrote this
+    assert not recorded(project)
+
+
+def test_a_return_to_a_registered_content_after_another_is_recorded(
+    project: Project, projects: Projects, folder: Path, watcher: Watcher
+) -> None:
+    first = write(folder, "figure.svg", "first")
+    registered(project, projects, folder / "figure.svg")
+    watcher.look()
+    second = write(folder, "figure.svg", "second")
+    watcher.look()
+    write(folder, "figure.svg", "first")
+    later(folder / "figure.svg")
+    watcher.look()
+    listed = [said(r).get("figure.svg") for r in recorded(project)]
+    assert [pin for pin in listed if pin] == [second, first]
+
+
+def test_a_registration_after_a_look_counts_over_what_the_look_said(
+    project: Project, projects: Projects, folder: Path, watcher: Watcher
+) -> None:
+    write(folder, "figure.svg", "first")
+    watcher.look()
+    write(folder, "figure.svg", "second")
+    registered(project, projects, folder / "figure.svg")
+    watcher.look()
+    listed = [said(r).get("figure.svg") for r in recorded(project)]
+    assert len([pin for pin in listed if pin]) == 1
+
+
+def test_a_command_that_records_a_file_while_it_is_read_is_not_repeated(
+    project: Project,
+    projects: Projects,
+    folder: Path,
+    watcher: Watcher,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write(folder, "figure.svg", "content")
+    done: list[str] = []
+
+    def command(path: str) -> None:
+        if not done:
+            done.append(path)
+            registered(project, projects, folder / "figure.svg")
+
+    digests(monkeypatch, command)
+    watcher.look()
+    assert done == ["figure.svg"]
+    assert not [r for r in recorded(project) if "figure.svg" in said(r)]
+
+
+def test_a_name_that_no_reference_can_hold_is_left_out(
+    project: Project, folder: Path, watcher: Watcher
+) -> None:
+    if sys.platform == "win32":
+        pytest.skip("Windows has no such names")
+    write(folder, "c:drive")
+    write(folder, "back\\slash")
+    watcher.look()
+    assert recorded(project) == []
+    write(folder, "fine")
+    watcher.look()
+    assert [list(said(r)) for r in recorded(project)] == [["fine"]]
+
+
+def test_a_file_that_is_too_large_is_listed_without_a_pin(
+    project: Project, folder: Path, watcher: Watcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("isd_studio.workspace.scanning.HASH_LIMIT", 4)
+    write(folder, "big.bin", "12345")
+    watcher.look()
+    write(folder, "big.bin", "123456")
+    watcher.look()
+    assert [said(r) for r in recorded(project)] == [
+        {"big.bin": None},
+        {"big.bin": None},
+    ]
+
+
+@posix
+def test_a_file_that_cannot_be_read_is_listed_without_a_pin(
+    project: Project, folder: Path, watcher: Watcher
+) -> None:
+    write(folder, "locked.txt")
+    (folder / "locked.txt").chmod(0)
+    if os.access(folder / "locked.txt", os.R_OK):
+        pytest.skip("this account reads every file")
+    watcher.look()
+    (revision,) = recorded(project)
+    assert said(revision) == {"locked.txt": None}
+
+
+def test_a_file_that_goes_away_between_the_listing_and_the_read(
+    project: Project,
+    folder: Path,
+    make: Make,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    write(folder, "old.txt")
+    watcher = make()
+    watcher.look()
+    write(folder, "old.txt", "changed")
+    write(folder, "new.txt")
+
+    def vanish(path: str) -> None:
+        (folder / path).unlink(missing_ok=True)
+
+    before = project.store.rev
+    with monkeypatch.context() as patched:
+        digests(patched, vanish)
+        step(watcher)
+    assert project.store.rev == before
+    watcher.look()
+    (revision,) = recorded(project, before)
+    assert said(revision) == {"old.txt": "absent"}
+    assert not caplog.records
+
+
+def test_past_the_cap_files_are_counted_and_not_read(
+    project: Project, folder: Path, watcher: Watcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number in range(REVISION_REF_CAP + 50):
+        write(folder, f"{number:03}.txt", str(number))
+    read: list[str] = []
+    digests(monkeypatch, read.append)
+    watcher.look()
+    (revision,) = recorded(project)
+    assert len(revision.refs) == len(read) == REVISION_REF_CAP
+    assert revision.more == 50
+    assert all(said(revision).values())
+
+
+def test_files_that_were_recorded_before_do_not_take_a_place_in_the_list(
+    project: Project, folder: Path, watcher: Watcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(watcher_module, "REVISION_REF_CAP", 2)
+    for name in ("a", "b"):
+        write(folder, name)
+    watcher.look()
+    for name in ("a", "b"):
+        later(folder / name)
+    pins = {name: write(folder, name, name) for name in ("c", "d")}
+    watcher.look()
+    assert said(recorded(project)[-1]) == pins
+
+
+def test_thousands_of_files_at_once_make_one_revision(
+    project: Project, folder: Path, watcher: Watcher
+) -> None:
+    (folder / "out").mkdir()
+    for number in range(5000):
+        (folder / "out" / f"{number}.txt").write_bytes(b"x")
+    gaps: list[float] = []
+
+    async def serve() -> None:
+        looking = asyncio.create_task(asyncio.to_thread(watcher.look))
+        last = time.monotonic()
+        while not looking.done():
+            await asyncio.sleep(0.01)
+            now = time.monotonic()
+            gaps.append(now - last)
+            last = now
+        await looking
+
+    before = project.store.rev
+    asyncio.run(serve())
+    (revision,) = recorded(project, before)
+    assert len(revision.refs) == REVISION_REF_CAP
+    assert revision.more == 5000 - REVISION_REF_CAP
+    assert max(gaps) < 1.0, "the event loop was held"
+
+
+def test_the_store_can_be_written_while_files_are_read(
+    project: Project, folder: Path, watcher: Watcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(folder, "a.txt")
+    wrote: list[bool] = []
+
+    def command(path: str) -> None:
+        def write_something() -> None:
+            with project.store.transaction(STUDIO, "workspace.label"):
+                pass
+
+        other = threading.Thread(target=write_something, daemon=True)
+        other.start()
+        other.join(10)
+        wrote.append(not other.is_alive())
+
+    digests(monkeypatch, command)
+    watcher.look()
+    assert wrote == [True]
+
+
+def test_files_are_read_on_the_watchers_own_thread(
+    project: Project, folder: Path, make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    readers: list[str] = []
+    looked = threading.Event()
+    watcher = make()
+    watcher.look()
+    digests(monkeypatch, lambda _: readers.append(threading.current_thread().name))
+    monkeypatch.setattr(watcher_module, "pause_after", lambda took: 0.01)
+    project.store.listen(looked.set)
+    write(folder, "a.txt")
+    watcher.start()
+    assert looked.wait(10)
+    watcher.stop()
+    assert readers == ["isd-watch"]
+
+
+def test_the_pause_follows_what_the_last_look_took(
+    make: Make, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watcher = make()
+    took: list[float] = []
+    twice = threading.Event()
+
+    def slow() -> set[str]:
+        clock.now += 3
+        return set()
+
+    def pause(seconds: float) -> float:
+        took.append(seconds)
+        if len(took) > 1:
+            twice.set()
+        return 0.01
+
+    monkeypatch.setattr(watcher, "_look_once", slow)
+    monkeypatch.setattr(watcher_module, "pause_after", pause)
+    watcher.start()
+    assert twice.wait(10)
+    watcher.stop()
+    assert took[:2] == pytest.approx([3, 3], abs=0.1)
+
+
+# Waiting for a look ------------------------------------------------------------------
+
+
+def fresh(file: Path, clock: Clock) -> None:
+    """Make a file one that was modified at this moment of the watcher's wall clock."""
+    now = int(clock.wall() * 1e9)
+    os.utime(file, ns=(now, now))
+
+
+def test_a_look_waits_until_what_was_there_is_recorded(
+    project: Project, folder: Path, make: Make, clock: Clock
+) -> None:
+    still = [time.time() + 3600]
+    watcher = make(wall=lambda: still[0])
+    watcher.look()
+    write(folder, "a.txt")
+    os.utime(folder / "a.txt", ns=(int(still[0] * 1e9),) * 2)  # written this moment
+    waiting = threading.Thread(target=watcher.look, daemon=True)
+    waiting.start()
+    waiting.join(0.05)
+    assert waiting.is_alive()
+    assert recorded(project) == []
+    still[0] += 1  # it rests
+    waiting.join(10)
+    assert not waiting.is_alive()
+    assert [list(said(r)) for r in recorded(project)] == [["a.txt"]]
+
+
+def test_a_look_waits_ten_seconds_at_most(
+    project: Project, folder: Path, make: Make, clock: Clock
+) -> None:
+    watcher = make(wall=lambda: 0.0)  # nothing ever rests
+    watcher.look()
+    write(folder, "a.txt")
+    waiting = threading.Thread(target=watcher.look, daemon=True)
+    waiting.start()
+    waiting.join(0.05)
+    assert waiting.is_alive()
+    clock.now += 11
+    waiting.join(10)
+    assert not waiting.is_alive()
+    assert [list(said(r)) for r in recorded(project)] == [["a.txt"]]
+
+
+def test_a_look_at_a_folder_that_went_away_ends(
+    project: Project, folder: Path, make: Make, clock: Clock, tmp_path: Path
+) -> None:
+    watcher = make(wall=lambda: 0.0)
+    watcher.look()
+    write(folder, "a.txt")
+    assert step(watcher) == {"a.txt"}
+    folder.rename(tmp_path / "away")
+    waiting = threading.Thread(target=watcher.look, daemon=True)
+    waiting.start()
+    clock.now += 11
+    waiting.join(10)
+    assert not waiting.is_alive()
+    (tmp_path / "away").rename(folder)
+
+
+# What is left alone ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("gone", ["folder", "isd"])
+def test_a_project_folder_that_is_not_there_is_not_emptied(
+    project: Project,
+    folder: Path,
+    make: Make,
+    tmp_path: Path,
+    gone: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    write(folder, "a.txt")
+    watcher = make()
+    watcher.look()
+    before = project.store.rev
+    what = folder if gone == "folder" else folder / ".isd"
+    what.rename(tmp_path / "away")
+    watcher.look()
+    watcher.look()
+    (tmp_path / "away").rename(what)
+    watcher.look()
+    assert project.store.rev == before
+    assert not caplog.records
+    assert not watcher.stopped
+
+
+_PROBE = """
+import fcntl, struct, sys
+start, length = int(sys.argv[2]), int(sys.argv[3])
+mac = sys.platform == "darwin"  # struct flock differs
+layout = "qqihh" if mac else "hhqqi0q"
+if mac:
+    asked = struct.pack(layout, start, length, 0, fcntl.F_WRLCK, 0)
+else:
+    asked = struct.pack(layout, fcntl.F_WRLCK, 0, start, length, 0)
+with open(sys.argv[1], "rb+") as file:
+    found = struct.unpack(layout, fcntl.fcntl(file, fcntl.F_GETLK, asked))
+kind, holder = (found[3], found[2]) if mac else (found[0], found[4])
+print(0 if kind == fcntl.F_UNLCK else holder)
+"""
+
+
+def lock_holder(path: Path, start: int, length: int) -> int:
+    """The process that holds a lock on these bytes, asked from another one with
+    ``F_GETLK``; 0 where nobody does."""
+    asked = subprocess.run(
+        [sys.executable, "-c", _PROBE, str(path), str(start), str(length)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return int(asked.stdout)
+
+
+def locks_are_held(store: ProjectStore) -> tuple[bool, bool]:
+    """SQLite's SHARED lock on the database, and its lock on the shared memory."""
+    return (
+        lock_holder(store.path, 0x40000002, 510) == os.getpid(),
+        lock_holder(Path(f"{store.path}-shm"), 128, 1) == os.getpid(),
+    )
+
+
+@posix
+def test_the_watcher_drops_none_of_sqlites_locks(
+    project: Project, folder: Path, watcher: Watcher
+) -> None:
+    write(folder, "a.txt")
+    watcher.look()
+    assert locks_are_held(project.store) == (True, True)
+    names = ["studio.sqlite3", "studio.sqlite3-wal", "studio.sqlite3-shm"]
+    (folder / "links").mkdir()
+    for name in names:
+        os.link(folder / ".isd" / name, folder / "links" / name)
+        (folder / "links" / f"to-{name}").symlink_to(folder / ".isd" / name)
+    (folder / "links" / "isd").symlink_to(folder / ".isd")
+    (folder / ".gitignore").symlink_to(folder / ".isd" / "studio.sqlite3")
+    before = project.store.rev
+    watcher.look()
+    write(folder, "b.txt")
+    watcher.look()
+    assert locks_are_held(project.store) == (True, True)
+    listed = [path for r in recorded(project, before) for path in said(r)]
+    assert listed == ["b.txt"]
+
+
+@posix
+def test_a_linked_gitignore_that_is_the_database_is_not_opened(
+    project: Project, folder: Path, watcher: Watcher
+) -> None:
+    write(folder, "a.txt")
+    watcher.look()
+    os.link(project.store.path, folder / ".gitignore")
+    write(folder, "b.txt")
+    watcher.look()
+    assert locks_are_held(project.store) == (True, True)
+
+
+def test_a_closed_store_stops_the_watcher_quietly(
+    project: Project, folder: Path, watcher: Watcher, caplog: pytest.LogCaptureFixture
+) -> None:
+    project.store.close()
+    write(folder, "a.txt")
+    watcher.look()
+    assert watcher.stopped
+    assert not caplog.records
+
+
+def test_a_replaced_store_stops_the_watcher_quietly(
+    project: Project, folder: Path, watcher: Watcher, caplog: pytest.LogCaptureFixture
+) -> None:
+    database = folder / ".isd" / "studio.sqlite3"
+    write(folder, "a.txt")
+    watcher.look()
+    before = database.read_bytes()
+    os.replace(write_beside(database, before), database)
+    write(folder, "b.txt")
+    watcher.look()
+    assert watcher.stopped
+    assert project.store.read_only_reason == "replaced"
+    assert not caplog.records
+
+
+def write_beside(database: Path, data: bytes) -> Path:
+    beside = database.with_name("restored")
+    beside.write_bytes(data)
+    return beside
+
+
+def test_a_store_that_is_closed_under_a_look_stops_the_watcher(
+    project: Project,
+    folder: Path,
+    watcher: Watcher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    write(folder, "a.txt")
+    digests(monkeypatch, lambda _: project.store.close())
+    watcher.look()
+    assert watcher.stopped
+    assert not caplog.records
+
+
+def test_a_look_that_fails_is_said_once_and_tried_again(
+    project: Project,
+    folder: Path,
+    watcher: Watcher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    write(folder, "a.txt")
+    real = project.store.transaction
+
+    def busy(*args: Any, **options: Any) -> Any:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(project.store, "transaction", busy)
+    caplog.set_level(logging.DEBUG, watcher_module.__name__)
+    step(watcher)
+    step(watcher)
+    assert [r.levelno for r in caplog.records] == [logging.WARNING, logging.DEBUG]
+    monkeypatch.setattr(project.store, "transaction", real)
+    watcher.look()
+    assert [list(said(r)) for r in recorded(project)] == [["a.txt"]]
+    assert not watcher.stopped
+
+
+def test_stop_returns_once_the_look_under_way_has_ended(
+    project: Project, folder: Path, watcher: Watcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(folder, "a.txt")
+    reading, go_on = threading.Event(), threading.Event()
+
+    def wait(path: str) -> None:
+        reading.set()
+        go_on.wait(10)
+
+    digests(monkeypatch, wait)
+    looking = threading.Thread(target=watcher.look, daemon=True)
+    looking.start()
+    assert reading.wait(10)
+    stopping = threading.Thread(target=watcher.stop, daemon=True)
+    stopping.start()
+    stopping.join(0.05)
+    assert stopping.is_alive()
+    go_on.set()
+    stopping.join(10)
+    assert not stopping.is_alive()
+    assert recorded(project) == []  # a read that is told to stop records nothing
+    watcher.look()  # and a stopped watcher looks no more
+    assert recorded(project) == []
+
+
+# In a service ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def service(data_dir: Path) -> Iterator[Projects]:
+    watching = Projects(data_dir, detector=no_hazard, watch=True)
+    yield watching
+    watching.close()
+
+
+@pytest.fixture
+def work(tmp_path: Path) -> Path:
+    path = tmp_path / "work"
+    path.mkdir()
+    return path
+
+
+def test_a_project_that_a_service_holds_has_a_watcher_until_it_is_closed(
+    service: Projects, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = service.create("Lab", work)
+    watcher = project.watcher
+    assert watcher is not None
+    assert watcher._thread.is_alive()
+    order: list[bool] = []
+    real = project.store.close
+
+    def close_store() -> None:
+        order.append(watcher._thread.is_alive())
+        real()
+
+    monkeypatch.setattr(project.store, "close", close_store)
+    service.close()
+    assert order == [False], "the watcher had not ended when the store closed"
+    again = service.get(project.project_id)
+    assert again.watcher is not watcher
+    assert again.watcher is not None and not again.watcher.stopped
+
+
+def test_the_watcher_of_a_service_records_what_changes(
+    service: Projects, work: Path
+) -> None:
+    project = service.create("Lab", work)
+    assert project.watcher is not None
+    project.watcher.look()
+    write(project.folder, "a.txt")
+    project.watcher.look()
+    assert [list(said(r)) for r in recorded(project)] == [["a.txt"]]
+    assert recorded(project)[0].actor == {"kind": "studio"}
+
+
+def test_a_service_does_not_watch_its_own_data_folder(tmp_path: Path) -> None:
+    # A person can open as a project a folder that holds Studio's data folder. What the
+    # service writes there when it records a revision must not make the next one.
+    (tmp_path / "outer").mkdir()
+    service = Projects(tmp_path / "outer" / "studio", detector=no_hazard, watch=True)
+    try:
+        project = service.open(tmp_path / "outer")
+        assert project.watcher is not None
+        project.watcher.look()
+        write(service.data_dir, "written.log")
+        write(project.folder, "a.txt")
+        project.watcher.look()
+        assert [list(said(r)) for r in recorded(project)] == [["a.txt"]]
+    finally:
+        service.close()
+
+
+def test_a_forgotten_project_is_not_watched(service: Projects, work: Path) -> None:
+    project = service.create("Lab", work)
+    watcher = project.watcher
+    assert watcher is not None
+    service.forget(project.project_id)
+    assert watcher.stopped
+
+
+def test_only_the_owner_watches(service: Projects, work: Path, tmp_path: Path) -> None:
+    project = service.create("Lab", work)
+    other = Projects(tmp_path / "data", detector=no_hazard, watch=True)
+    read = other.get(project.project_id)
+    assert not read.owner
+    assert read.watcher is None
+    other.close()
+
+
+def test_projects_that_no_service_holds_are_not_watched(project: Project) -> None:
+    assert project.watcher is None
+
+
+def test_an_opened_folder_is_watched_and_a_shut_down_leaves_no_watcher(
+    service: Projects, work: Path
+) -> None:
+    write(work, "old.txt")
+    shutil.copytree(work, work.with_name("copied"))
+    project = service.open(work)
+    assert project.watcher is not None
+    service.shutdown()
+    assert project.watcher.stopped
+    assert not project.watcher._thread.is_alive()
+
+
+def test_a_watcher_that_is_stopped_before_it_is_started_stays_stopped(
+    make: Make,
+) -> None:
+    watcher = make()
+    watcher.stop()
+    watcher.look()
+    watcher.start()
+    watcher._thread.join(10)
+    assert not watcher._thread.is_alive()
+
+
+def test_a_store_that_is_read_only_is_not_looked_at(
+    project: Project, folder: Path, make: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watcher = make()
+    monkeypatch.setattr(
+        type(project.store), "read_only_reason", property(lambda _: "modified")
+    )
+    write(folder, "a.txt")
+    watcher.look()
+    assert watcher.stopped
+
+
+def test_a_read_only_store_found_at_the_write_stops_quietly(
+    project: Project,
+    watcher: Watcher,
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    write(folder, "a.txt")
+
+    def refused(*args: Any, **options: Any) -> Any:
+        raise StoreReadOnly("modified", "changed_underneath", folder=folder)
+
+    monkeypatch.setattr(project.store, "transaction", refused)
+    watcher.look()
+    assert watcher.stopped
+    assert not caplog.records
+
+
+def test_the_preview_service_watches_its_projects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from isd_studio import preview
+
+    (tmp_path / "chosen").mkdir()
+    monkeypatch.setattr(preview, "check", lambda: (tmp_path / "pre", tmp_path))
+    monkeypatch.setattr(preview, "_vet", lambda folder: None)
+    served = preview.open_projects(None)
+    project = served.create("Lab", tmp_path / "chosen")
+    assert project.watcher is not None
+    served.shutdown()
+    assert project.watcher.stopped
+    with closing(sqlite3.connect(project.folder / ".isd" / "studio.sqlite3")) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
