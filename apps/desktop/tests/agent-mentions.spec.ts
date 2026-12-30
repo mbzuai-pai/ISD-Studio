@@ -629,7 +629,7 @@ test("the marks lie under their words, on every line and with a scrolled text", 
 				copy.scrollHeight - field.scrollHeight,
 			].map(Math.round);
 		});
-	expect(await off()).toEqual([0, 0, 0]);
+	await expect.poll(off).toEqual([0, 0, 0]);
 	expect(
 		await messageField(page).evaluate((el) => el.scrollTop),
 	).toBeGreaterThan(0);
@@ -685,7 +685,11 @@ const held = (page: Page, isHeld: boolean) =>
 		if (!isHeld) for (const go of names.waiting.splice(0)) go();
 	}, isHeld);
 const referred = (page: Page) =>
-	page.evaluate(() => window.shellDev?.referred()?.map(({ id }) => id));
+	page.evaluate(() =>
+		window.shellDev
+			?.referred()
+			?.map(({ id }) => id.replace(/^isd:\/\/[^/]*\//, "")),
+	);
 const spoken = (page: Page) =>
 	region(page, "agent").locator('[data-slot="composer"] [aria-live="polite"]');
 

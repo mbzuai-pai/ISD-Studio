@@ -3,19 +3,27 @@
 import type { Referable } from "@/design-system/components";
 
 const numbered = (n: number) => `RNA-${String(n).padStart(3, "0")}`;
+const uri = (path: string) =>
+	`isd://3f2a9c1e-7b64-4d08-9e15-c2a7d5f0b816/${path}`;
 const record = (within: string, name: string): Referable => ({
-	id: `${within}/${name}`,
+	id: uri(
+		`dataset/${within === "riboswitch-set" ? 1 : 2}/record/${encodeURIComponent(name)}`,
+	),
 	kind: "record",
 	name,
 	within,
 });
 const THINGS: readonly Referable[] = [
-	{ id: "artifact/2", kind: "artifact", name: "Figure-2" },
-	{ id: "selection/1", kind: "selection", name: "Stem-3" },
-	{ id: "artifact/1", kind: "artifact", name: "Figure-1" },
-	{ id: "dataset/1", kind: "dataset", name: "riboswitch-set" },
-	{ id: "dataset/2", kind: "dataset", name: "tRNA-controls" },
-	{ id: "experiment/4", kind: "experiment", name: "Experiment-004" },
+	{ id: uri("artifact/2"), kind: "artifact", name: "Figure-2" },
+	{
+		id: uri("selection/01JGA0R9M4T6V8X0Z2B4D6F8H0"),
+		kind: "selection",
+		name: "Stem-3",
+	},
+	{ id: uri("artifact/1"), kind: "artifact", name: "Figure-1" },
+	{ id: uri("dataset/1"), kind: "dataset", name: "riboswitch-set" },
+	{ id: uri("dataset/2"), kind: "dataset", name: "tRNA-controls" },
+	{ id: uri("experiment/4"), kind: "experiment", name: "Experiment-004" },
 ];
 const RECORDS: readonly Referable[] = [
 	...Array.from({ length: 412 }, (_, n) =>
@@ -65,6 +73,7 @@ function find(typed: string) {
 			.map(
 				(one): Referable => ({
 					...one,
+					id: `${one.id}/region/${from}-${to}`,
 					kind: "region",
 					range: from === to ? `${from}` : `${from}–${to}`,
 				}),

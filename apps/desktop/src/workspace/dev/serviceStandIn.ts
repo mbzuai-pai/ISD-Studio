@@ -50,7 +50,24 @@ const UNSURE = refused(
 /** What the service says of a session that it does not have at hand: it has started again since. */
 const UNKNOWN = refused(404, "unknown_session", "There is no such session.");
 
-type Said = Pick<UserTurn, "message_id" | "text"> & { added?: string[] };
+type Said = Pick<UserTurn, "message_id" | "text" | "attachments"> & {
+	added?: string[];
+};
+/** Where these stand once this text is before theirs, in bytes. */
+const movedBy = (
+	before: string,
+	attachments: NonNullable<UserTurn["attachments"]>,
+) => {
+	const by = new TextEncoder().encode(before).length;
+	return attachments.map((one) =>
+		one.type === "reference" && one.span
+			? {
+					...one,
+					span: [one.span[0] + by, one.span[1] + by] as typeof one.span,
+				}
+			: one,
+	);
+};
 type Fault = { route: keyof AgentRoutes; as: AgentFailure; done: boolean };
 
 export class ServiceStandIn {
@@ -216,15 +233,11 @@ export class ServiceStandIn {
 		if (this.#noted) this.#loses(this.#noted, "service-restarted");
 	}
 	/** Whether the runtime has this message nobody can say, and under its ID it does not go again. */
-	#loses(
-		{ message_id, text }: Said,
-		reason: BridgeEventData["input.withdrawn"]["reason"],
-	) {
+	#loses(message: Said, reason: BridgeEventData["input.withdrawn"]["reason"]) {
 		this.#noted = undefined;
-		this.#unsure.add(message_id);
+		this.#unsure.add(message.message_id);
 		this.#tell("input.withdrawn", {
-			message_id,
-			text,
+			...message,
 			reason,
 			may_have_arrived: true,
 		});
@@ -389,7 +402,11 @@ export class ServiceStandIn {
 				if (held?.message_id !== asked[1])
 					throw refused(409, "not_held", "The message is not held any more.");
 				this.#back("person");
-				return { message_id: held.message_id, text: held.text };
+				return {
+					message_id: held.message_id,
+					text: held.text,
+					attachments: held.attachments,
+				};
 			}),
 		interruptSession: (...asked) =>
 			this.#answers("interruptSession", asked, () => {
@@ -493,7 +510,14 @@ export class ServiceStandIn {
 			hear({ event: "agent", id: String(event.seq), data: event });
 	}
 
-	#send({ message_id, text, after_turn, runs_with }: MessageRequest) {
+	#send({
+		message_id,
+		text,
+		attachments = [],
+		after_turn,
+		runs_with,
+	}: MessageRequest) {
+		const message = { message_id, text, attachments };
 		this.#isOpen();
 		const before = this.#said.get(message_id);
 		if (this.#unsure.has(message_id)) throw UNSURE;
@@ -515,15 +539,15 @@ export class ServiceStandIn {
 					);
 		if (this.#diesSending) {
 			this.#diesSending = false;
-			this.#notes({ message_id, text });
+			this.#notes(message);
 			this.got.push(text);
 			this.restart();
 			throw NO_ANSWER;
 		}
 		if (this.#losesMessage) {
 			this.#losesMessage = false;
-			this.#notes({ message_id, text });
-			this.#loses({ message_id, text }, "send-failed");
+			this.#notes(message);
+			this.#loses(message, "send-failed");
 			throw UNSURE;
 		}
 		const takes = this.#capabilities.mid_turn_input;
@@ -534,25 +558,29 @@ export class ServiceStandIn {
 				? {
 						message_id: this.#held.message_id,
 						text: `${this.#held.text}\n\n${text}`,
+						attachments: [
+							...(this.#held.attachments ?? []),
+							...movedBy(`${this.#held.text}\n\n`, attachments),
+						],
 						added: [...(this.#held.added ?? []), message_id],
 					}
-				: { message_id, text };
+				: message;
 			this.#tell("input.held", this.#held);
 			return { turn_id: null };
 		}
-		this.#notes({ message_id, text });
+		this.#notes(message);
 		this.#noted = undefined;
 		this.got.push(text);
 		if (this.#turn) {
 			this.#said.set(message_id, this.#turn);
 			this.#tell(
 				"input.sent",
-				{ message_id, text, how: takes as "steer" | "queue" },
+				{ ...message, how: takes as "steer" | "queue" },
 				{ turn: this.#turn },
 			);
 			return { turn_id: this.#turn };
 		}
-		return { turn_id: this.#begin({ message_id, text }) };
+		return { turn_id: this.#begin(message) };
 	}
 
 	/** A message is noted before the runtime gets it. */

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import type { Capabilities } from "@/agent-bridge/types";
 import { LiveSession } from "../agent/live";
 import type { AgentSession } from "../agent/session";
-import { useLiveSession } from "../agent/useLiveSession";
+import { type LiveSessionProps, useLiveSession } from "../agent/useLiveSession";
 import { RUNTIME } from "./agentStandIn";
 import { PROJECT_FOLDER, SESSION, ServiceStandIn } from "./serviceStandIn";
 
@@ -12,6 +12,7 @@ import { PROJECT_FOLDER, SESSION, ServiceStandIn } from "./serviceStandIn";
 export function useServiceStandIn(
 	takes: Capabilities["mid_turn_input"] | null,
 	say: (words: string) => void,
+	look?: LiveSessionProps["look"],
 ): { service: ServiceStandIn; session: AgentSession } {
 	const { service, live } = useMemo(() => {
 		const service = new ServiceStandIn({ takes: takes ?? "steer" });
@@ -37,6 +38,7 @@ export function useServiceStandIn(
 		runtime: RUNTIME,
 		fullAllowed: false,
 		reopen,
+		look,
 		say,
 	});
 	return { service, session };

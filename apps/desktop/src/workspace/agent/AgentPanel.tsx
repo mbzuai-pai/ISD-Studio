@@ -37,6 +37,7 @@ import {
 	mentionsIn,
 	PersonMessage,
 	Prose,
+	peekAt,
 	RefChip,
 	RequestCard,
 	SETTLES,
@@ -179,7 +180,7 @@ function Referring({
 				<RefChip
 					{...chip}
 					inline
-					peek={peekOf(chip)}
+					peek={peekOf(chip) ?? peekAt(mention)}
 					// Two lines with one each do not touch.
 					className="my-0.5"
 				/>
@@ -925,18 +926,21 @@ export function AgentPanel({
 							)
 						}
 						attachOff={takesWords(session)}
-						attach={
-							attaches
+						attach={[
+							...(session.refers
+								? [
+										{
+											id: "project",
+											label: "From the project…",
+											shortcut: "@",
+											refers: true as const,
+										},
+									]
+								: []),
+							...(attaches
 								? [
 										...(session.refers
-											? [
-													{
-														id: "project",
-														label: "From the project…",
-														shortcut: "@",
-														refers: true as const,
-													},
-												]
+											? []
 											: leadsTo(
 													"project",
 													"From the project…",
@@ -955,8 +959,8 @@ export function AgentPanel({
 													opens.viewOnce,
 												)),
 									]
-								: []
-						}
+								: []),
+						]}
 						attached={tellsMore ? attachedTo(session) : []}
 						over={session.isRead || session.unread}
 						lines={sending.lines}

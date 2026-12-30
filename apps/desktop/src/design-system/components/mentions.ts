@@ -98,37 +98,52 @@ export const spokenOf = (text: string, picked: readonly Mention[] = []) => [
 const plain = (text: string) =>
 	text.replace(/:(\d+)(?:–|\.\.)(\d+)$/, ":$1-$2");
 /**
+ * What was typed, and what stands behind each "/" in it. A dataset has more names than the one that is shown, "Dataset-2" among
+ * them: whoever looks for the names knows which it is, and here only what stands behind it is compared.
+ */
+const namesIn = (typed: string) => [
+	typed,
+	...[...typed.matchAll(/\//g)].map(({ index }) => typed.slice(index + 1)),
+];
+/**
  * What this is the whole name of, "RNA-001", "tRNA-controls/RNA-001", "RNA-001:35-52", where one thing alone has it. Whoever types
  * fast leaves out the capitals: they count only where two names differ in nothing else.
  */
 export function wholeOf(typed: string, found: readonly Referable[]) {
+	type As = (name: string) => string;
 	const text = plain(typed);
-	const having = (as: (name: string) => string) =>
-		found.filter(({ name, range, within, isShared }) => {
-			const whole = plain(`${name}${range ? `:${range}` : ""}`);
-			return (
-				(as(whole) === as(text) && !isShared) ||
-				as(`${within}/${whole}`) === as(text)
-			);
-		});
-	const exact = having((name) => name);
-	const all = exact.length > 0 ? exact : having((name) => name.toLowerCase());
-	return all.length === 1 ? all[0] : undefined;
+	const whole = ({ name, range }: Referable) =>
+		plain(`${name}${range ? `:${range}` : ""}`);
+	const isNamed = (one: Referable, as: As) =>
+		(as(whole(one)) === as(text) && !one.isShared) ||
+		as(`${one.within}/${whole(one)}`) === as(text);
+	const isBehind = (one: Referable, as: As) =>
+		namesIn(as(text))
+			.slice(1)
+			.includes(as(whole(one)));
+	const ways: As[] = [(name) => name, (name) => name.toLowerCase()];
+	for (const is of [isNamed, isBehind])
+		for (const as of ways) {
+			const all = found.filter((one) => is(one, as));
+			if (all.length > 0) return all.length === 1 ? all[0] : undefined;
+		}
 }
 /** Whether a name goes on with what was typed after a space. "Figure-2 " is the figure and a space, and no name goes on so. */
 export function goesOnWith(typed: string, { name, within }: Referable) {
-	const text = typed.toLowerCase();
-	return [name, `${within}/${name}`]
-		.map((name) => name.toLowerCase())
-		.some((name) => name.includes(text) || text.startsWith(`${name}:`));
+	const [text, ...behind] = namesIn(typed.toLowerCase());
+	const its = name.toLowerCase();
+	return (
+		`${within}/${name}`.toLowerCase().includes(text) ||
+		behind.some((one) => its.startsWith(one)) ||
+		[text, ...behind].some((one) => one.startsWith(`${its}:`))
+	);
 }
 /** What was typed of a stretch that is not whole yet: ":35-" of "RNA-001:35-", where the list shows the record alone. */
-export function halfRange(typed: string, { name, range, within }: Referable) {
-	const text = typed.toLowerCase();
-	const before = [name, `${within}/${name}`].find((name) =>
-		text.startsWith(`${name.toLowerCase()}:`),
+export function halfRange(typed: string, { name, range }: Referable) {
+	const text = namesIn(typed).find((one) =>
+		one.toLowerCase().startsWith(`${name.toLowerCase()}:`),
 	);
-	return before && !range ? typed.slice(before.length) : undefined;
+	return range ? undefined : text?.slice(name.length);
 }
 /**
  * The end of a reference that somebody changes in its middle, from the caret on: it goes with what is picked instead. Of what else
@@ -158,6 +173,16 @@ export const apartBy = ({ within, kind }: Referable) =>
 	within ?? kindInfo[kind].word;
 const named = (one: Referable, isApart?: boolean) =>
 	`${isApart ? `${apartBy(one)}/` : ""}${one.name}${one.range ? `:${one.range}` : ""}`;
+
+/** Whether these words are its name, "@RNA-001:35-52", or that behind what it is told apart by, and say nothing else. */
+export function isNameOf(words: string, { name, range }: Referable) {
+	const written = plain(words.slice(1)).toLowerCase();
+	const whole = plain(`${name}${range ? `:${range}` : ""}`).toLowerCase();
+	return (
+		words.startsWith("@") &&
+		(written === whole || written.endsWith(`/${whole}`))
+	);
+}
 
 /** What it is called, as its words have it, and not as somebody wrote it in haste: "RNA-002" for "@rna-002". */
 export function labelOf({ words, name, within, kind, range }: Mention) {

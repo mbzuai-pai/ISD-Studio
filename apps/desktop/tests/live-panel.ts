@@ -15,8 +15,9 @@ export const card = (page: Page) => page.locator("[data-slot=request-card]");
 export async function open(
 	page: Page,
 	service: "steer" | "queue" | "none" = "steer",
+	refers?: "ready" | "slow" | "broken",
 ) {
-	await openShell(page, { width: 1280, height: 800, service });
+	await openShell(page, { width: 1280, height: 800, service, refers });
 	await expect(field(page)).toBeVisible();
 }
 export async function say(page: Page, text: string) {

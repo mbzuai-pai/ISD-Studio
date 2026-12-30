@@ -102,6 +102,7 @@ export {
 	unseenWord,
 } from "./marks";
 export {
+	isNameOf,
 	labelOf,
 	type Mention,
 	mentionsIn,
@@ -128,6 +129,7 @@ export {
 } from "./portal";
 export {
 	pairText,
+	peekAt,
 	RefChip,
 	type RefChipProps,
 	RefChipTray,

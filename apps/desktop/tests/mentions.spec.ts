@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+	goesOnWith,
 	halfRange,
 	labelOf,
 	type Mention,
@@ -119,6 +120,22 @@ test("a whole name is told from a half one, and a stretch from its beginning", (
 	expect(halfRange("set-a/RNA-001:", one)).toBe(":");
 	expect(halfRange("RNA-001", one)).toBeUndefined();
 	expect(halfRange("RNA-001:35-52", stretch)).toBeUndefined();
+	// A dataset has other names than the one that is shown, and what is looked for is told by whoever knows them.
+	expect(is("Dataset-2/rna-001", one)).toBe("1");
+	expect(is("Dataset-2/RNA-001:35..52", stretch)).toBe("1");
+	expect(is("Dataset-2/RNA-001", one, other)).toBeUndefined();
+	expect(is("Dataset-2/rna-001", one, small)).toBe("3");
+	expect(is("Dataset-2/RNA-00", one)).toBeUndefined();
+	expect(is("Dataset-2/RNA-001", { ...one, isShared: true })).toBe("1");
+	expect(halfRange("Dataset-2/RNA-001:35-", one)).toBe(":35-");
+	expect(halfRange("Dataset-2/RNA-001", one)).toBeUndefined();
+	const clone = { ...one, name: "Clone 7 of plate B" };
+	for (const typed of ["Clone 7", "7 of", "set-a/clone 7", "set-a/", "a/Cl"])
+		expect(goesOnWith(typed, clone), typed).toBe(true);
+	for (const typed of ["Dataset-2/clone 7 of", "D/Clone 7 of plate B:3-"])
+		expect(goesOnWith(typed, clone), typed).toBe(true);
+	for (const typed of ["Clone 8", "Dataset-2/7 of", "Clone 7 of plate B is"])
+		expect(goesOnWith(typed, clone), typed).toBe(false);
 	// A name of its own that has the sign.
 	expect(halfRange("chr1:1", { ...one, name: "chr1:100-200" })).toBeUndefined();
 });

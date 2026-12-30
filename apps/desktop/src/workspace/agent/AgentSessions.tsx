@@ -14,7 +14,7 @@ import { flushSync } from "react-dom";
 import { offerOf } from "./offers";
 import type { AgentSession, Missing } from "./session";
 import type { Opened, Sessions } from "./sessions";
-import { useLiveSession } from "./useLiveSession";
+import { type LiveSessionProps, useLiveSession } from "./useLiveSession";
 
 type Project = {
 	sessions: Sessions;
@@ -22,6 +22,8 @@ type Project = {
 	folder: string;
 	/** The project lets its sessions have No limits. */
 	fullAllowed: boolean;
+	/** What "@" finds in the project (`references.ts`), where its messages take references along. */
+	look?: LiveSessionProps["look"];
 	/** Tells assistive technology. */
 	say: (words: string) => void;
 };
@@ -29,7 +31,13 @@ type Project = {
 /** The runtime of new sessions, until there is another one to choose. */
 const FIRST = "codex";
 
-export function AgentSessions({ sessions, folder, fullAllowed, say }: Project) {
+export function AgentSessions({
+	sessions,
+	folder,
+	fullAllowed,
+	look,
+	say,
+}: Project) {
 	const { opened } = useSyncExternalStore(sessions.subscribe, sessions.get);
 	useEffect(() => {
 		void sessions.load();
@@ -59,6 +67,7 @@ export function AgentSessions({ sessions, folder, fullAllowed, say }: Project) {
 			sessions={sessions}
 			folder={folder}
 			fullAllowed={fullAllowed}
+			look={look}
 			say={say}
 		/>
 	));
@@ -69,6 +78,7 @@ const Host = memo(function Host({
 	sessions,
 	folder,
 	fullAllowed,
+	look,
 	say,
 }: Project & { one: Opened }) {
 	const { key, live } = one;
@@ -117,13 +127,14 @@ const Host = memo(function Host({
 			[sessions, live],
 		),
 		startNew: useCallback(
-			(words) => {
+			(words, mentions) => {
 				// It has to be drawn before it can be given the words.
 				flushSync(sessions.startNew);
-				sessions.write(words);
+				sessions.write(words, mentions);
 			},
 			[sessions],
 		),
+		look,
 		say: useCallback(
 			(words) => say(isShown() ? words : `${name}: ${words}`),
 			[say, isShown, name],

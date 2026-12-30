@@ -41,6 +41,7 @@ import {
 	type AgentStandInSession as Session,
 	useAgentStandIn,
 } from "./agentStandIn";
+import { lookFor } from "./names";
 import type { ServiceStandIn } from "./serviceStandIn";
 import { OFFERS, type SessionsStandIn } from "./sessionsStandIn";
 import {
@@ -237,22 +238,24 @@ export function ShellPage() {
 	const { noLimits } = session;
 	dev.current = session;
 	const served = query.get("service");
+	// A pretended service takes references along only where it is asked to.
+	const looks = query.has("refers") ? lookFor : undefined;
 	const several = useSessionsStandIn(
 		served === "sessions"
 			? { offers: query.get("offers"), has: Number(query.get("has") ?? 0) }
 			: null,
 		say,
+		looks,
 	);
 	const takes = (served === "sessions" ? null : served) as Parameters<
 		typeof useServiceStandIn
 	>[0];
-	const followed = useServiceStandIn(takes, say);
+	const followed = useServiceStandIn(takes, say, looks);
 	serving.current = followed.service;
 	// What is no part of the panel stays as it is: how many sessions there are, and the trace of the canvas.
 	const shown = {
 		...session,
-		// A pretended service takes no references along yet.
-		refers: served ? undefined : session.refers,
+		...(served && { refers: undefined }),
 		...(takes && followed.session),
 		...several.session,
 	};

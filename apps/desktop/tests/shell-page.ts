@@ -96,7 +96,7 @@ export type OpenOptions = {
 		| "slow"
 		| "unreachable";
 	/** What "@" finds comes after a second, or not at all. No option changes what is there before "@". */
-	refers?: "slow" | "broken";
+	refers?: "ready" | "slow" | "broken";
 	/** The window has no buttons over the title row, as on Windows and Linux. */
 	buttons?: "none";
 	/** What the canvas holds: a viewer (the default) or Start, which has no viewer and so no inspector. */
