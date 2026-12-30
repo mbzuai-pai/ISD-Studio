@@ -50,7 +50,7 @@ export type Row = ActivityRowProps & {
 	preset?: string;
 	/** It is a command, and the session's limits held it or did not. */
 	ran?: "within" | "without";
-	/** It ran without the person's answer, or against it. */
+	/** It asked, and ran without the person's answer or against it. */
 	unasked?: boolean;
 	/** What was read, for the summary. */
 	read?: string;

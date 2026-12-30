@@ -32,8 +32,6 @@ export type TurnRecord = {
 			| "cancelled";
 		/** The session's limits did not hold it, whichever answer let it run. */
 		unlimited?: boolean;
-		/** It did not wait for an answer, or ran against one. */
-		unasked?: boolean;
 	}[];
 	/** How many groups of what it did stand in the turn. With one, that one says all that is to be counted. */
 	groups?: number;
@@ -191,9 +189,11 @@ export function turnLines({
 	/** All that is to be counted ran without the limits, and the line that tells of that says how many they were. */
 	const isCounted =
 		free > 0 && free === ran && failed === 0 && counts.length === 1;
-	const hasRun = ["done", "failed", "stopped", "left", "lost"].some(
-		(became) => count("command", became) > 0,
+	const started = ["done", "failed", "stopped", "left", "lost"].reduce(
+		(n, became) => n + count("command", became),
+		0,
 	);
+	const hasRun = started > 0;
 	/** Nothing ran or was let go that could have changed something without a word of it here. */
 	const isNothing =
 		changed.length === 0 &&
@@ -218,9 +218,7 @@ export function turnLines({
 			unknown +
 			tools.length >
 		0;
-	// One that ran though nobody had said yes is news each time.
-	const knowsFree =
-		before.unlimited === true && !acts.some(({ unasked }) => unasked);
+	const knowsFree = before.unlimited === true && free > 0;
 	const knowsTools =
 		tools.length > 0 && tools.every((one) => before.tools?.includes(one));
 	/** Something could have changed files, beside those that were reported, and nobody would have told of it. */
@@ -252,6 +250,8 @@ export function turnLines({
 	const others = changed.length > 0;
 	const unseen: TurnLine = {
 		id: "unseen",
+		// Beside "ran without limits" it says no more in a row than that somebody has to look.
+		isQuiet: knowsFree && changed.every(({ to }) => to !== undefined),
 		text: `${others ? "Other files" : "Files"} may have changed`,
 		short: `${others ? "other files" : "files"} may have changed`,
 	};
@@ -302,7 +302,9 @@ export function turnLines({
 					{
 						id: "limits",
 						text: `${several(free, "command")} ran ${without}. Studio cannot tell what ${free === 1 ? "it" : "they"} read, wrote or reached.`,
-						short: knowsFree ? "ran without limits" : undefined,
+						short: knowsFree
+							? `ran ${free < started ? "partly " : ""}without limits`
+							: undefined,
 						saysMore: true,
 					},
 				]

@@ -1,6 +1,10 @@
 // The turns and requests that the panel draws, from a session as its events tell it (`follow.ts`). It is worked out anew from that
 // alone, so it is the same whenever the window was opened. What no event tells is left out or said to be unknown, never filled in.
-import type { FileChange, SessionApproval } from "@/agent-bridge/types";
+import type {
+	FileChange,
+	FileChangeDetail,
+	SessionApproval,
+} from "@/agent-bridge/types";
 import {
 	approvalsEnded,
 	type LimitsId,
@@ -704,7 +708,12 @@ const isHeld = (act: Act, turn: FollowedTurn, { turns, requests }: Followed) =>
 	act.start !== undefined &&
 	!requests.some((one) => {
 		// Nearly every request is about something else, and this is asked for every command of a session.
-		if (one.asked.kind !== "file-change" || !one.answered || !allows(one))
+		if (
+			one.asked.kind !== "file-change" ||
+			(one.asked.detail as FileChangeDetail).grant_root == null ||
+			!one.answered ||
+			!allows(one)
+		)
 			return false;
 		const its = turns.find(({ id }) => id === one.asked.turn_id);
 		const about = aboutOf(one, its);
@@ -913,6 +922,7 @@ function rowOf(
 	const row = {
 		id: item.id,
 		state,
+		unasked: (by && !answer) || undefined,
 		how: answer
 			? // An answer that was given has its record above. An approval that answers by itself leaves none.
 				answer.source === "session-approval"
@@ -980,7 +990,6 @@ function rowOf(
 						: item.missing && NO_BEGINNING("its output"),
 				),
 				ran: without || partly ? "without" : "within",
-				unasked: (by && !answer) || undefined,
 				mayWrite: state !== "denied" && (without || partly || wider || !isHeld),
 				output: item.output || undefined,
 			};

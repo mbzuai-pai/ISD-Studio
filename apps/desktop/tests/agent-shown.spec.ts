@@ -2727,8 +2727,17 @@ test("what Studio cannot tell of a command without limits or of a tool is told i
 			// To have no limits at all is something else.
 			turn(6, "full", runs("c6", "x"), ran("c6")),
 			turn(7, "full", runs("c7", "x"), ran("c7")),
-			// Beside one of these another may have changed files, and that is no less to be known.
+			// Beside one of these another may have changed files: that opens with the rest.
 			turn(8, "project", ...free(8), runs("d8", "make"), ran("d8")),
+			// But not where files are named, for there it says that these are not all.
+			turn(9, "project", ...free(9), runs("d9", "make"), ran("d9"), [
+				"file.changed",
+				{
+					status: "completed",
+					changes: [{ path: "/project/a", kind: "add" }],
+				},
+				"f9",
+			]),
 		),
 	).toEqual([
 		"(none)",
@@ -2738,7 +2747,8 @@ test("what Studio cannot tell of a command without limits or of a tool is told i
 		"tools, in full",
 		"limits, in full",
 		"ran without limits",
-		"files may have changed ran without limits",
+		"ran partly without limits (unseen)",
+		"changed-a, in full other files may have changed ran partly without limits",
 	]);
 	// One that ran though the person had denied it, or before they had answered, is told in full each time, and tells nothing of others.
 	const against = (n: number) => [
@@ -2753,6 +2763,30 @@ test("what Studio cannot tell of a command without limits or of a tool is told i
 		over(`p${n}`, "withdrawn", "provider"),
 		ran(`c${n}`),
 	];
+	/** The same of a tool, with a yes or without one. */
+	const asked = (n: number, tool: string, ...then: Told[]): Told[] => [
+		["tool.started", { tool, server: "ena" }, tool],
+		wants(`p${n}`, "tool", { tool, server: "ena" }, tool),
+		...then,
+		["tool.ended", { tool, server: "ena" }, tool],
+	];
+	expect(
+		told(
+			turn(1, "ask", ...asked(1, "put", ...once("p1"))),
+			turn(2, "ask", ...asked(2, "put", ...denied("p2"))),
+			turn(3, "ask", ...asked(3, "put", over("p3", "withdrawn", "provider"))),
+			turn(4, "ask", ...asked(4, "put", ...once("p4"))),
+			turn(5, "ask", ...asked(5, "new", ...denied("p5"))),
+			turn(6, "ask", ...asked(6, "new", ...once("p6"))),
+		),
+	).toEqual([
+		"tools, in full",
+		"tools, in full",
+		"tools, in full",
+		"files may have changed (tools)",
+		"tools, in full",
+		"tools, in full",
+	]);
 	expect(
 		told(
 			turn(1, "ask", ...against(1)),
@@ -2781,6 +2815,28 @@ test("what Studio cannot tell of a command without limits or of a tool is told i
 		"files may have changed (tools)",
 		"tools, in full",
 	]);
+	// The next card names them, and then all are told.
+	const often = turns(
+		events(...[1, 2, 3].flatMap((n) => turn(n, "ask", ...six.flatMap(uses)))),
+	);
+	const known = toldBefore(often);
+	expect(
+		often.map(
+			(one, i) =>
+				summaryOf(one, "OpenAI", CODEX, known[i]).find(
+					({ id }) => id === "tools",
+				)?.text,
+		),
+	).toEqual(
+		[
+			"Used ena: a, ena: b, ena: c and 3 more.",
+			"Used ena: d, ena: e, ena: f and 3 more.",
+			"Used ena: a, ena: b, ena: c and 3 more.",
+		].map(
+			(used) => `${used} Studio cannot tell what those tools changed or sent.`,
+		),
+	);
+	expect(known[2].tools).toHaveLength(6);
 	// Whoever does not see the row is told as much as it says.
 	const all = turns(
 		events(...turn(1, "ask", ...free(1)), ...turn(2, "ask", ...free(2))),

@@ -406,10 +406,6 @@ export type ActivityGroupProps = {
 };
 
 /**
- * The agent's actions between two pieces of its prose: one line that opens to them. An agent that tries something, fails and
- * goes on is ordinary work: the line says "1 failed" as quietly as the rest, and the group is folded like every other.
- */
-/**
  * The words of a row that opens, and the sign for that behind the last of them, also where they wrap: beside two lines it would stand
  * between them. `tail` stays in one piece: a number with its unit.
  */
@@ -439,6 +435,10 @@ function Opens({
 	);
 }
 
+/**
+ * The agent's actions between two pieces of its prose: one line that opens to them. An agent that tries something, fails and
+ * goes on is ordinary work: the line says "1 failed" as quietly as the rest, and the group is folded like every other.
+ */
 export function ActivityGroup({
 	label,
 	time,

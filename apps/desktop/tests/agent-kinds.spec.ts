@@ -197,7 +197,7 @@ const after = async (page: Page, answer: string) => {
 	await limits.click();
 	const network = await page
 		.getByRole("menu")
-		.getByText(/^Commands can/)
+		.getByText(/^Commands (can|reach)/)
 		.textContent();
 	await page.getByRole("menuitem", { name: "Permissions…" }).click();
 	const list = page.getByRole("dialog", { name: /^Permissions/ });

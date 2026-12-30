@@ -36,14 +36,29 @@ const whatOf = ({ about }: Pick<Request, "about">) => {
 
 const rowsOf = (turn: Turn) =>
 	turn.parts.flatMap((part) => (part.kind === "group" ? part.rows : []));
-/** The tools that it used, whose doings nobody but they can tell. */
-const toolsOf = (turn: Turn) => [
-	...new Set(
-		rowsOf(turn).flatMap(({ doing, mayWrite, state, text }) =>
-			doing === "Using" && mayWrite && state !== "running" ? [text] : [],
+/** It ran, and no limits held it. One that was denied, or that waits, did not run. */
+const ranFree = ({ ran, state }: Row) =>
+	ran === "without" &&
+	["done", "failed", "stopped", "left", "lost"].includes(state);
+/** What was told before of what is in this turn. That something ran though nobody had said yes is told in full each time. */
+const knownIn = (turn: Turn, before: ToldBefore): Required<ToldBefore> => {
+	const unasked = rowsOf(turn).filter((row) => row.unasked);
+	return {
+		unlimited: before.unlimited === true && !unasked.some(ranFree),
+		tools: (before.tools ?? []).filter(
+			(tool) => !unasked.some(({ text }) => text === tool),
 		),
-	),
-];
+	};
+};
+/** The tools that it used, whose doings nobody but they can tell: first those that no card has named, for a card names only some. */
+const toolsOf = (turn: Turn, known: readonly string[]) =>
+	[
+		...new Set(
+			rowsOf(turn).flatMap(({ doing, mayWrite, state, text }) =>
+				doing === "Using" && mayWrite && state !== "running" ? [text] : [],
+			),
+		),
+	].sort((a, b) => Number(known.includes(a)) - Number(known.includes(b)));
 
 /** For each turn, what those before it have told in full: the same card after every turn is read by nobody. */
 export function toldBefore(turns: readonly Turn[]): ToldBefore[] {
@@ -54,17 +69,12 @@ export function toldBefore(turns: readonly Turn[]): ToldBefore[] {
 		const isNone = turn.limits === "full";
 		const before = { unlimited: free.has(isNone), tools: [...tools] };
 		if (turn.ended) {
-			// One that was denied, or that waits, did not run. What was told of one that nobody had let run is about that one.
-			if (
-				rowsOf(turn).some(
-					({ ran, unasked, state }) =>
-						ran === "without" &&
-						!unasked &&
-						["done", "failed", "stopped", "left", "lost"].includes(state),
-				)
-			)
-				free.add(isNone);
-			for (const one of namedOf(toolsOf(turn))) tools.add(one);
+			// What was told of one that nobody had let run is about that one.
+			const rows = rowsOf(turn);
+			if (rows.some((row) => ranFree(row) && !row.unasked)) free.add(isNone);
+			for (const one of namedOf(toolsOf(turn, knownIn(turn, before).tools)))
+				if (!rows.some(({ text, unasked }) => unasked && text === one))
+					tools.add(one);
 		}
 		return before;
 	});
@@ -75,18 +85,18 @@ export function summaryOf(
 	turn: Turn,
 	to: string,
 	by: Pick<Asker, "folder"> & Partial<Pick<Asker, "runtime">>,
-	before?: ToldBefore,
+	before: ToldBefore = {},
 ) {
 	const rows = rowsOf(turn);
+	const known = knownIn(turn, before);
 	const acts: TurnRecord["acts"][number][] = [
-		...rows.flatMap(({ ran, unasked, state }) =>
+		...rows.flatMap(({ ran, state }) =>
 			ran && state !== "running" && state !== "waiting" && state !== "cancelled"
 				? [
 						{
 							what: "command",
 							became: state,
 							unlimited: ran === "without",
-							unasked,
 						} as const,
 					]
 				: [],
@@ -134,8 +144,8 @@ export function summaryOf(
 		reached: reachedIn(turn),
 		typed: typedTimes(turn),
 		unknown: unknownTimes(turn),
-		tools: toolsOf(turn),
-		before,
+		tools: toolsOf(turn, known.tools),
+		before: known,
 		mayWrite:
 			turn.unheard ||
 			rows.some(
