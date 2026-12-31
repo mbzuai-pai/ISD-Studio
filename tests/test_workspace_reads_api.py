@@ -6,11 +6,13 @@ import hashlib
 import io
 import json
 import os
+import random
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 from typing import Any
 from urllib.parse import quote, unquote
 
@@ -19,18 +21,18 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from isd_studio import runtime
+from isd_studio import reads_api, runtime
 from isd_studio.changes_api import Reader
 from isd_studio.commands_api import Caller, command_router
 from isd_studio.reads_api import LONGEST_PAGE, LONGEST_QUERY, PAGE, reads_router
-from isd_studio.workspace import reads
+from isd_studio.workspace import near, reads
 from isd_studio.workspace.commands import Allowed, Commands
 from isd_studio.workspace.content import Content
 from isd_studio.workspace.hazard import Hazard
 from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.operations import OPERATIONS
 from isd_studio.workspace.projects import Project, Projects
-from isd_studio.workspace.store import ProjectStore
+from isd_studio.workspace.store import ProjectStore, head
 from isd_studio.workspace.words import say
 from isd_workspace_protocol.reads import Listing, Resolution, Resource
 from isd_workspace_protocol.state import Actor
@@ -2118,3 +2120,745 @@ def test_a_space_at_the_end_counts_for_nothing(lab: Lab) -> None:
     # only at the end
     assert matches(lab, "@ r1") == []
     assert completion(lab, " r1") == ([], False)
+
+
+# What was meant, where nothing has the name that was typed
+
+
+def near_to(lab: Lab, typed: str, actor: Actor = PERSON) -> list[str]:
+    """What is offered as near ``@typed``, each by its path in the project."""
+    reply = asked_to_complete(lab, f"@{typed}", "20&near=1", actor)
+    assert reply.status_code == 200, reply.text
+    body = Resolution.model_validate(reply.json())
+    project = f"isd://{lab.uuid}/"
+    return [
+        unquote(match.ref.uri.removeprefix(project).split("?v=")[0])
+        for match in body.near
+    ]
+
+
+def test_zeros_that_lead_a_number_do_not_count(lab: Lab) -> None:
+    number = add_records(lab, "RNA-013", "RNA-451", "run1.5")
+    first, second = (f"dataset/{number}/record/{n}" for n in ("RNA-013", "RNA-451"))
+    for typed in ("RNA-13", "rna-0013"):
+        assert near_to(lab, typed) == [first], typed
+    assert near_to(lab, "RNA-0451") == [second]
+    # behind a decimal point they are another number
+    assert near_to(lab, "run1.05") == []
+    assert near_to(lab, "run01.5") == [f"dataset/{number}/record/run1.5"]
+    reply = asked_to_complete(lab, "@RNA-13", "20&near=1").json()
+    assert reply["matches"] == [] and reply["more"] is False
+    (only,) = reply["near"]
+    assert only["ref"]["label"] == "RNA-013" and only["state"] == "current"
+    assert only["within"]["label"] == "+added.csv" and only["shared"] is False
+
+
+def test_a_different_number_is_never_offered(lab: Lab) -> None:
+    number = add_records(lab, "RNA-012", "sample-2")
+    for typed in ("RNA-014", "RNA-120", "sample-3", "sample-22", "RNA-1"):
+        assert near_to(lab, typed) == [], typed
+    assert near_to(lab, "RNA-12x") == []
+    assert near_to(lab, "RAN-12") == [f"dataset/{number}/record/RNA-012"]
+
+
+@pytest.mark.parametrize(
+    "typed", ["Figre-1", "Figuure-1", "Figore-1", "Figrue-1", "Figure1", "FIGRUE-01"]
+)
+def test_one_slip_of_each_kind_is_forgiven(lab: Lab, typed: str) -> None:
+    name_it(lab, "dataset/1", "Figure-1")
+    assert near_to(lab, typed) == ["dataset/1"]
+
+
+def test_a_longer_name_is_forgiven_more_and_a_short_one_nothing(lab: Lab) -> None:
+    name_it(lab, "dataset/1", "tRNA-controls")
+    number = add_records(lab, "abc", "wxyz", "Figure-X")
+    for typed in ("tRNA-contrlos", "tRNA-cnotrls"):
+        assert near_to(lab, typed) == ["dataset/1"], typed
+    assert near_to(lab, "tRNA-cnotlrs") == []
+    # up to 3 characters nothing, up to 8 one slip, from 9 two
+    for typed in ("abd", "acb", "xbc"):
+        assert near_to(lab, typed) == [], typed
+    assert near_to(lab, "wxzy") == [f"dataset/{number}/record/wxyz"]
+    assert near_to(lab, "Fgiure-Y") == []
+    assert near_to(lab, "Fgiure-X") == [f"dataset/{number}/record/Figure-X"]
+
+
+@pytest.mark.parametrize(
+    ("stored", "typed"),
+    [
+        ("007-abcd", "7-abdc"),
+        ("abcd-00-efgh", "abcd-0-efhg"),
+        ("plate3_well012", "plate3_wlel12"),
+        ("v1.050-run", "v1.050-rnu"),
+        ("Clone 7 of plate B", "clone 7 of palte B"),
+        ("样本-007x", "样本7x"),
+        ("Gène_01", "Gene_1"),
+        ("Ge\u0300ne", "gene"),
+        ("sample/a*[?", "sapmle/a*[?"),
+        ("alphabetagamma", "alpahbetagmma"),
+        ("12", "012"),
+    ],
+)
+def test_a_record_is_found_under_the_name_that_was_meant(
+    lab: Lab, stored: str, typed: str
+) -> None:
+    number = add_records(lab, stored, "zzzz-99")
+    assert near_to(lab, typed) == [f"dataset/{number}/record/{stored}"]
+
+
+def test_sqlite_leaves_out_no_record_that_python_would_take(lab: Lab) -> None:
+    rng = random.Random(8)
+    atoms = [
+        "word", "lorem", "drive", "reporter", "library", "abc", "a", "B", "O", "l", "1", "2", "0", "-", " ", "_",
+        ".", "+", "é", "样", "二", "甲", "α", "１", "١", "²", "½", "ｂ", "\u0301",
+        "\u2013", "\u2019", "'",
+    ]  # fmt: skip
+    ids = list(
+        dict.fromkeys(
+            name
+            for _ in range(600)
+            if (name := "".join(rng.choices(atoms, k=rng.randint(1, 7))).strip())
+        )
+    )
+    number = add_records(lab, *ids)
+    taken = 0
+    with lab.project.store.read() as db:
+        view = reads.View(db, *head(db), lab.uuid, lab.project.folder, PERSON)
+        for _ in range(2000):
+            typed = list(rng.choice(ids))
+            for _ in range(rng.choice((0, 1, 1, 1, 2))):
+                # a letter or a sign left out, added, changed or swapped, and a digit
+                # typed as the letter that looks like it
+                at = rng.randrange(len(typed) + 1)
+                put = rng.choice("eiorw -_.é1+Ol'")
+                how = rng.randrange(5)
+                if how == 0:
+                    del typed[at : at + 1]
+                elif how == 1:
+                    typed.insert(at, put)
+                elif how == 2:
+                    typed[at : at + 1] = [put]
+                elif how == 3:
+                    typed[at : at + 2] = typed[at : at + 2][::-1]
+                else:
+                    typed = list("".join(typed).replace("0", "O").replace("1", "l"))
+            text = "".join(typed)
+            wanted = {
+                (slips, each)
+                for each in ids
+                if near.joined(near.bare(text))
+                and (slips := near.distance(text, each)) is not None
+            }
+            got = reads._near_records(view, text, [number], monotonic() + 600)
+            assert {(slips, each) for slips, _, _, each in got} == wanted, text
+            taken += sum(slips > 0 for slips, _ in wanted)
+    assert taken > 150  # enough of them had slips to find
+
+
+@pytest.mark.parametrize(
+    ("stored", "typed"),
+    [
+        # separators where SQLite looks for a stretch of letters
+        ("q-r-s-t-u-v-w-x", "qrstuvwx"),
+        ("qr_st_uv_wxyz", "qrstuvwxzy"),
+        # its bare name is longer than the ID has bytes
+        ("½½½", "1/21/21/2".replace("/", "\u2044")),
+        # an accent inside a number
+        ("sample-1\u03012", "sample-12"),
+        # the digit was typed as the letter that looks like it
+        ("sample-012", "sample-O12"),
+        ("sample-1012", "sample-lO12"),
+        ("sample-50", "sample-5O"),
+    ],
+)
+def test_sqlite_lets_through_what_it_cannot_read(
+    lab: Lab, stored: str, typed: str
+) -> None:
+    number = add_records(lab, stored, "zzzz-99")
+    found = near_to(lab, typed)
+    assert found == [f"dataset/{number}/record/{stored}"]
+
+
+@pytest.mark.parametrize("way", [1, -1], ids=["one way", "the other"])
+def test_a_neighbour_in_a_series_is_never_offered(lab: Lab, way: int) -> None:
+    pairs = [
+        ("tRNA-Ala-AGC-1-1", "tRNA-Ala-TGC-1-1"),
+        ("p.Gly12Asp", "p.Gly12Asn"),
+        ("KRAS-G12C", "NRAS-G12C"),
+        ("Bcl-xL", "Bcl-xS"),
+        ("HEK293T-WT", "HEK293T-KO"),
+        ("siRNA-1", "shRNA-1"),
+        ("spliced-RNA", "unspliced-RNA"),
+        ("2026-Jun-05", "2026-Jul-05"),
+        ("lr1e-5", "lr1e5"),
+        ("CD4 cells", "CD4- cells"),
+        ("plateB", "plateC"),
+        ("PolII", "PolIII"),
+        ("DMS-rep1", "DMSO-rep1"),
+        ("mRNA-7", "miRNA-7"),
+        ("snRNA", "snoRNA"),
+        ("MYC", "MYCN"),
+        ("trnM", "trnfM"),
+        ("ribozyme-1", "ribosome-1"),
+        ("hypomethylated", "hypermethylated"),
+        ("Dox", "-Dox"),
+        ("HeLa RT", "HeLa -RT"),
+        ("O2-low", "2-low"),
+    ]
+    stored, typed = zip(*(pair[::way] for pair in pairs), strict=True)
+    add_records(lab, *stored)
+    for name in typed:
+        assert near_to(lab, name) == [], name
+
+
+@pytest.mark.parametrize(
+    ("typed", "stored"),
+    [
+        ("RNA-13", "RNA-013"),
+        ("RAN-012", "RNA-012"),
+        ("RNA-O12", "RNA-012"),
+        ("riboswich-set", "riboswitch-set"),
+        ("sampel3", "sample3"),
+        ("Figure 1", "Figure-1"),
+        ("tRNA-contrls/RNA-001", "tRNA-controls/RNA-001"),
+    ],
+)
+def test_a_true_slip_is_offered_among_records(
+    lab: Lab, typed: str, stored: str
+) -> None:
+    dataset, _, record = stored.rpartition("/")
+    number = add_records(lab, record)
+    if dataset:
+        name_it(lab, f"dataset/{number}", dataset)
+    assert near_to(lab, typed) == [f"dataset/{number}/record/{record}"]
+
+
+def test_near_is_looked_for_only_where_it_is_asked_for(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_records(lab, "RNA-013")
+    assert near_to(lab, "RNA-13") != []
+
+    def not_asked(*args: object) -> None:
+        raise AssertionError("a list that is typed looks for nothing else")
+
+    monkeypatch.setattr(reads_api, "near_names", not_asked)
+    for complete in ("20", "20&near=0", "20&near=false"):
+        reply = asked_to_complete(lab, "@RNA-13", complete)
+        assert reply.status_code == 200 and reply.json()["near"] == [], complete
+    # it belongs to a completion
+    for q in ("@RNA-13", lab.ref("dataset/1")):
+        query = f"q={quote(q, safe='')}&near=1"
+        with TestClient(application(lab.projects)) as asked:
+            reply = asked.get(f"/workspace/projects/{lab.number}/resolve?{query}")
+        assert reply.status_code == 422, q
+
+
+def test_in_a_full_set_zeros_are_offered_beside_longer_names(lab: Lab) -> None:
+    number = add_records(lab, *(f"RNA-{n:03}" for n in range(1, 452)))
+    name_it(lab, f"dataset/{number}", "tRNA-controls")
+    lab.change(
+        "UPDATE records SET sequence = ? WHERE dataset_id = ?", "ACGU" * 15, number
+    )
+    record = f"dataset/{number}/record/RNA-013"
+    longer = [f"dataset/{number}/record/RNA-{n}" for n in range(130, 140)]
+    for typed in ("RNA-13", "tRNA-controls/RNA-13"):
+        assert completion(lab, typed, 20)[0] == longer, typed
+        assert near_to(lab, typed) == [record], typed
+    for typed in ("RNA-13:35-52", "tRNA-controls/RNA-13:35-52"):
+        assert completion(lab, typed)[0] == [], typed
+        assert near_to(lab, typed) == [f"{record}/region/35-52"], typed
+    for typed in ("RNA-013", "rna-013", "tRNA-controls/RNA-013", "RNA-013:35-52"):
+        assert near_to(lab, typed) == [], typed
+    # several that differ only in zeros, the newest dataset's first
+    other = add_records(lab, "RNA-0013")
+    second = f"dataset/{other}/record/RNA-0013"
+    assert near_to(lab, "RNA-13") == [second, record]
+    assert near_to(lab, "RNA-00013") == [second, record]
+    assert near_to(lab, "tRNA-controls/RNA-13") == [record]
+    # one of them as it is written, and nothing else is offered
+    assert near_to(lab, "RNA-0013") == []
+
+
+def test_a_slip_is_offered_only_where_nothing_is_listed(lab: Lab) -> None:
+    number = add_records(lab, "sample-1a", "Sample-001", "sampel-1", "sample-0001a")
+    zeros, slip = (f"dataset/{number}/record/{n}" for n in ("Sample-001", "sampel-1"))
+    assert records_of(completion(lab, "sample-1")[0]) == ["sample-1a"]
+    assert near_to(lab, "sample-1") == [zeros]
+    assert completion(lab, "sampe-1")[0] == []
+    assert near_to(lab, "sampe-1") == [zeros, slip]
+    # nothing stands in both
+    assert near_to(lab, "sample-1a") == []
+    assert completion(lab, "sample-1")[0][0] not in near_to(lab, "sample-1")
+
+
+def test_near_is_empty_where_something_listed_is_what_was_typed(lab: Lab) -> None:
+    name_it(lab, "dataset/1", "run-1")
+    # for each name below there is another that would be offered, were the one that is
+    # typed not there
+    number = add_records(
+        lab, "run-01", "scréen", "Dataset-01", "ABC-7", "abc-07", "x-1", "x-01", "r001"
+    )
+    for typed in (
+        "run-1",  # a label
+        "RUN-1",
+        "screen",  # a name
+        "Dataset-1",  # the number that Studio gives
+        "Dataset-001",
+        "abc-7",  # an ID but for its capitals
+        f"Dataset-{number}/x-1",  # behind its dataset
+        "r1:2-3",  # a stretch
+    ):
+        assert completion(lab, typed)[0] != [], typed
+        assert near_to(lab, typed) == [], typed
+    # not for a reference, nor for a mention that is not completed
+    for q in ("@Figrue-1", lab.ref("dataset/1")):
+        assert ask(lab.projects, lab, "resolve", q).json()["near"] == [], q
+
+
+def test_the_record_of_an_unfinished_stretch_is_not_what_was_typed(lab: Lab) -> None:
+    number = add_records(lab, "abcdef-7", "abcdef-007", "abxdef-7")
+    first, zeros, slip = (
+        f"dataset/{number}/record/{n}" for n in ("abcdef-7", "abcdef-007", "abxdef-7")
+    )
+    # what was typed may still have been meant for another, with slips too
+    for typed in ("abcdef-7:2-", f"Dataset-{number}/abcdef-7:2-"):
+        assert completion(lab, typed)[0] == [first], typed
+        assert near_to(lab, typed) == [zeros, slip], typed
+
+
+def test_the_dataset_before_a_slash_may_hold_the_slip(lab: Lab) -> None:
+    number = add_records(lab, "RNA-013", "a/b-cde")
+    add_records(lab, "RNA-013")
+    name_it(lab, f"dataset/{number}", "tRNA-controls")
+    record = f"dataset/{number}/record/RNA-013"
+    for typed in (
+        "tRNA-contorls/RNA-013",
+        "tRNA-contorls/RNA-13",
+        "tRNA-controls/RNA13",
+    ):
+        assert near_to(lab, typed) == [record], typed
+    assert near_to(lab, f"Datset-{number}/RNA-13") == [record]
+    assert near_to(lab, "tRNA-contorls/a/b-ced") == [f"dataset/{number}/record/a/b-cde"]
+    assert near_to(lab, "tRNA-contorls/RNA-14") == []
+    name_it(lab, f"dataset/{number}", "lab/plate-set")
+    assert near_to(lab, "lab/palte-set/RNA-13") == [record]
+
+
+def test_a_stretch_goes_along_where_the_record_has_its_positions(lab: Lab) -> None:
+    number = add_records(lab, "RNA-013")
+    name_it(lab, f"dataset/{number}", "tRNA-controls")
+    record = f"dataset/{number}/record/RNA-013"
+    for typed in ("RNA-13:2-3", "RNA-13:2..3", "tRNA-contorls/RNA-13:2-3"):
+        assert near_to(lab, typed) == [f"{record}/region/2-3"], typed
+    assert near_to(lab, "RNA-13:3") == [f"{record}/region/3-3"]
+    assert near_to(lab, "RNA-13:2-30") == []  # it has four nucleotides
+    assert near_to(lab, "RNA-013:2-30") == []
+    for typed in ("RNA-13:", "RNA-13:2-", "RNA-13:3-2"):
+        assert near_to(lab, typed) == [record], typed
+
+
+def test_things_are_offered_by_their_names_and_numbers(lab: Lab) -> None:
+    assert near_to(lab, "Dataset1") == ["dataset/1"]
+    assert near_to(lab, "Datset-2") == ["dataset/2"]
+    assert near_to(lab, "scren") == ["experiment/1"]
+    assert near_to(lab, "scroes") == ["artifact/1"]
+    assert near_to(lab, "Artifact1") == ["artifact/1"]
+    assert near_to(lab, "Dataset-7") == []
+
+
+def test_the_fewest_slips_come_first_and_at_most_five(lab: Lab) -> None:
+    name_it(lab, "artifact/1", "Sample-1")
+    name_it(lab, "dataset/1", "Sampels-1")
+    older = add_records(lab, "Samplex-1", "samples-001")
+    newer = add_records(lab, "Sample-01")
+    assert near_to(lab, "Samples-1") == [
+        f"dataset/{older}/record/samples-001",  # no slip
+        "artifact/1",  # one: labels before record IDs, the newer thing first
+        "dataset/1",
+        f"dataset/{newer}/record/Sample-01",  # the newest dataset first
+        f"dataset/{older}/record/Samplex-1",
+    ]
+    last = add_records(lab, "Sample-001")
+    assert near_to(lab, "Samples-1")[3] == f"dataset/{last}/record/Sample-001"
+    assert len(near_to(lab, "Samples-1")) == 5
+
+
+def test_records_alike_in_slips_keep_the_order_of_their_dataset(lab: Lab) -> None:
+    number = add_records(lab, "x-001", "x-0001", "x-01")
+    assert near_to(lab, "x-1") == [
+        f"dataset/{number}/record/{n}" for n in ("x-001", "x-0001", "x-01")
+    ]
+
+
+def test_slips_in_the_dataset_count_with_those_in_the_record(lab: Lab) -> None:
+    older = add_records(lab, "reporter")
+    name_it(lab, f"dataset/{older}", "tRNA-controls")
+    newer = add_records(lab, "reporter")
+    name_it(lab, f"dataset/{newer}", "tRNA-comtorlz")
+    # one slip before two, though the newer dataset's records come first where they tie
+    assert near_to(lab, "tRNA-contorls/reporter") == [
+        f"dataset/{n}/record/reporter" for n in (older, newer)
+    ]
+
+
+def test_a_dataset_named_as_it_is_is_the_only_one_looked_in(lab: Lab) -> None:
+    first = add_records(lab, "S-014", "batch-A/T-07", "S-13x")
+    name_it(lab, f"dataset/{first}", "batch-A")
+    second = add_records(lab, "S-13", "S-14", "batch-A/T-007")
+    name_it(lab, f"dataset/{second}", "batch-B")
+    there = f"dataset/{second}/record/S-13"
+    # the S-13 of the other batch is not what was meant
+    assert near_to(lab, "batch-A/S-13") == []
+    assert near_to(lab, f"Dataset-{first}/S-13") == []
+    assert near_to(lab, "batch-B/S13") == [there]
+    assert near_to(lab, "batch-A/S14") == [f"dataset/{first}/record/S-014"]
+    # an ID that holds the "/" itself, in the dataset that is named
+    assert near_to(lab, "batch-A/T-7") == [f"dataset/{first}/record/batch-A/T-07"]
+    # where the name has a slip, the dataset that is meant by it
+    assert near_to(lab, "bacth-B/S-13") == [there]
+    assert near_to(lab, "bacth-A/S-13") == []
+
+
+def test_a_dataset_is_meant_by_its_name_too_where_it_has_a_label(lab: Lab) -> None:
+    number = add_records(lab, "RNA-013")
+    name_it(lab, f"dataset/{number}", "tRNA-controls")
+    record = f"dataset/{number}/record/RNA-013"
+    assert near_to(lab, "+addded.csv/RNA-13") == [record]
+    assert near_to(lab, "+addded.csv") == [f"dataset/{number}"]
+
+
+def test_a_dataset_with_a_slip_is_looked_for_before_three_slashes(lab: Lab) -> None:
+    names = ["alpha", "alpha/betas", "alpha/betas/gamma", "alpha/betas/gamma/delta"]
+    numbers = []
+    for name in names:
+        numbers.append(add_records(lab, "RNA-013"))
+        name_it(lab, f"dataset/{numbers[-1]}", name)
+    found = near_to(lab, "aplha/betas/gamma/delta/RNA-13")
+    assert found == []  # behind the fourth "/"
+    found = near_to(lab, "aplha/betas/gamma/RNA-13")
+    assert found == [f"dataset/{numbers[2]}/record/RNA-013"]
+    # a "/" before which no dataset is found counts for none of the three
+    name_it(lab, f"dataset/{numbers[0]}", "p/q/r/s-set")
+    found = near_to(lab, "p/q/r/s-ste/RNA-13")
+    assert found == [f"dataset/{numbers[0]}/record/RNA-013"]
+
+
+@pytest.mark.parametrize(
+    ("stored", "typed"),
+    [
+        ("Clone 7 of plate B", "Clone-7-of-plate-B"),
+        ("S1", "S-1"),
+        ("S-1", "S1"),
+        ("样本-007", "样本7"),
+        ("RNA-013", "RNA_013"),
+        ("RNA-013", "RNA 13"),
+        ("my.sample name", "mysamplename"),
+        ("plate B", "plateB"),
+        ("abc - def", "abcdef"),
+        ("at-least", "atleast"),
+    ],
+)
+def test_separators_between_parts_cost_nothing(
+    lab: Lab, stored: str, typed: str
+) -> None:
+    number = add_records(lab, stored, "zzzz-99")
+    assert near_to(lab, typed) == [f"dataset/{number}/record/{stored}"]
+
+
+def test_separators_are_offered_beside_other_matches(lab: Lab) -> None:
+    number = add_records(lab, "S-1", "S10")
+    assert records_of(completion(lab, "S1")[0]) == ["S10"]
+    assert near_to(lab, "S1") == [f"dataset/{number}/record/S-1"]
+
+
+def test_digits_of_other_scripts_are_digits(lab: Lab) -> None:
+    number = add_records(lab, "plate-１３", "RNA-013", "x²-ctrl")
+    plate, rna, x = (
+        f"dataset/{number}/record/{n}" for n in ("plate-１３", "RNA-013", "x²-ctrl")
+    )
+    for typed in ("plate-１５", "plate-15", "plate-١٥"):
+        assert near_to(lab, typed) == [], typed
+    for typed in ("plate-13", "plate-١٣"):
+        assert near_to(lab, typed) == [plate], typed
+    for typed in ("RNA-０１３", "RNA-١٣", "ＲＮＡ-13"):
+        assert near_to(lab, typed) == [rna], typed
+    assert near_to(lab, "x2-ctrl") == [x]
+
+
+def test_a_library_whose_numbers_repeat_is_narrowed_by_their_order(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    designs = [f"design_{n:05}_v1" for n in range(1, 301)]
+    others = [f"{letter * 6}_00001_v1" for letter in "abcfhjklmopq"]
+    number = add_records(lab, *designs, *others)
+    # far fewer may be compared than hold a "1", or than hold two in this order
+    monkeypatch.setattr(reads, "_MOST_COMPARED", 10)
+    for typed in ("design_1_v1", "desgin_1_v1"):
+        found = near_to(lab, typed)
+        assert found == [f"dataset/{number}/record/design_00001_v1"], typed
+    # each number whole: "12" is no "2"
+    number = add_records(lab, "w_001_x_002", *(f"w_1_x_{n}2" for n in range(1, 30)))
+    assert near_to(lab, "w_1_x_2") == [f"dataset/{number}/record/w_001_x_002"]
+
+
+def test_an_accent_alone_names_nothing(lab: Lab) -> None:
+    name_it(lab, "dataset/1", "\u0302")
+    add_records(lab, "\u0303")
+    assert near_to(lab, "\u0301") == []
+    number = lab.value("SELECT MAX(id) FROM datasets")
+    assert near_to(lab, f"Dataset-{number}/\u0301") == []
+
+
+def test_an_id_far_longer_than_what_was_typed_is_not_compared(lab: Lab) -> None:
+    long, longer = "RNA-" + "0" * 70 + "13", "RNA-" + "0" * 100 + "13"
+    number = add_records(lab, long, longer)
+    assert near_to(lab, "RNA-13") == [f"dataset/{number}/record/{long}"]
+
+
+def test_labels_and_names_are_compared_with_their_capitals(lab: Lab) -> None:
+    """Capitals tell what the parts are: the "B" of a plate is one, as in a record's ID."""
+    number = add_records(lab, "RNA-013")
+    name_it(lab, f"dataset/{number}", "PlateB")
+    add_experiment(lab, "CloneB", "x")
+    experiment = f"experiment/{lab.value('SELECT MAX(id) FROM experiments')}"
+    for typed in ("platea", "platea/RNA-13", "clonea"):
+        assert near_to(lab, typed) == [], typed
+    assert near_to(lab, "PlaetB") == [f"dataset/{number}"]
+    assert near_to(lab, "PlaetB/RNA-13") == [f"dataset/{number}/record/RNA-013"]
+    assert near_to(lab, "CloenB") == [experiment]
+    name_it(lab, f"dataset/{number}", "PolIII-ChIP")
+    assert near_to(lab, "PolII-ChIP") == []
+
+
+def test_a_long_name_is_compared_by_its_start_alone(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name can be as long as a request, and to compare all of one can take seconds,
+    while the clock is looked at only between two of them."""
+    add_experiment(lab, "long" + "\u0301" * 3000, "x")
+    compared: list[str] = []
+    distance = near.distance
+
+    def seen(typed: str, name: str) -> int | None:
+        compared.append(name)
+        return distance(typed, name)
+
+    monkeypatch.setattr(near, "distance", seen)
+    near_to(lab, "lnog")
+    assert max(map(len, compared)) == reads._LONGEST_FOLDED
+
+
+def test_one_name_in_two_datasets_is_offered_as_shared(lab: Lab) -> None:
+    older, newer = add_records(lab, "RNA-013"), add_records(lab, "RNA-013")
+    body = asked_to_complete(lab, "@RNA-13", "1&near=1").json()
+    assert [each["shared"] for each in body["near"]] == [True, True]
+    assert near_to(lab, "RNA-13") == [
+        f"dataset/{n}/record/RNA-013" for n in (newer, older)
+    ]
+
+
+def test_a_selections_name_is_offered_to_the_person_alone(lab: Lab) -> None:
+    name = new_ulid()
+    selection: dict[str, object] = {
+        "id": name,
+        "source": {"uri": lab.ref("artifact/1")},
+        "items": [],
+        "shape": None,
+        "summary": "three points",
+    }
+    lab.change(
+        "INSERT INTO selections(id, selection, time) VALUES (?, ?, 'then')",
+        name,
+        json.dumps(selection),
+    )
+    lab.change(  # no operation labels a selection yet
+        "INSERT INTO labels(resource, label, folded, rev) "
+        "VALUES (?, 'Elsewhere', 'elsewhere', 1)",
+        f"selection/{name}",
+    )
+    # beside the artifact of that name, which everyone sees
+    assert near_to(lab, "Elsewhre") == [f"selection/{name}", "artifact/2"]
+    for actor in (LOCAL, AGENT):
+        assert near_to(lab, "Elsewhre", actor) == ["artifact/2"]
+    # compared with its capitals, as a record's ID is
+    lab.change("UPDATE labels SET label = 'PlateB', folded = 'plateb' WHERE rev = 1")
+    assert near_to(lab, "platea") == []
+    assert near_to(lab, "PlaetB") == [f"selection/{name}"]
+    # typed whole, it is there for the person, and nothing else is offered
+    number = add_records(lab, "chosén")
+    lab.change("UPDATE labels SET label = 'Chosen', folded = 'chosen' WHERE rev = 1")
+    assert near_to(lab, "chosen") == []
+    assert near_to(lab, "chosen", AGENT) == [f"dataset/{number}/record/chosén"]
+
+
+def test_beyond_its_bounds_near_is_left_empty(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name_it(lab, "dataset/1", "Figure-1")
+    add_records(lab, "RNA-013")
+    number = add_records(lab, "RNA-013")
+    records = lab.value("SELECT COUNT(*) FROM records")
+    assert len(near_to(lab, "RNA-13")) == 2
+    monkeypatch.setattr(reads, "_MOST_COMPARED", 1)
+    assert near_to(lab, "RNA-13") == []
+    monkeypatch.setattr(reads, "_MOST_COMPARED", 2)
+    monkeypatch.setattr(reads, "_MOST_SEARCHED", records)
+    assert len(near_to(lab, "RNA-13")) == 2
+    monkeypatch.setattr(reads, "_MOST_SEARCHED", records - 1)
+    assert near_to(lab, "RNA-13") == []
+    # things are few, and are still offered
+    assert near_to(lab, "Figrue-1") == ["dataset/1"]
+    monkeypatch.setattr(reads, "_MOST_SEARCHED", records)
+    lab.change("UPDATE records SET sequence = 'A' WHERE dataset_id = ?", number)
+    assert len(near_to(lab, "RNA-13:2-3")) == 1
+    monkeypatch.setattr(reads, "_MOST_TRIED", 1)  # the first one tried is too short
+    assert near_to(lab, "RNA-13:2-3") == []
+
+
+class Clock:
+    """In place of the one that the time for looking is told by."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now = 0.0
+        self.patch = monkeypatch
+        monkeypatch.setattr(reads, "monotonic", lambda: self.now)
+
+    def runs_out_at(self, name: str, call: int = 1) -> None:
+        """Let the time run out as ``reads.name`` answers for the ``call``-th time."""
+        original, calls = getattr(reads, name), [0]
+
+        def late(*args: Any) -> Any:
+            answer = original(*args)
+            calls[0] += 1
+            if calls[0] == call:
+                self.now += 60
+            return answer
+
+        self.patch.setattr(reads, name, late)
+
+
+@pytest.fixture
+def two_readings(lab: Lab) -> tuple[list[str], str]:
+    """What is offered for "bacth-B/RNA-13", in its order: a label, a record of a
+    dataset whose name has a slip, found by the second look, and a record whose ID is all
+    of that, found by the first."""
+    number = add_records(lab, "RNA-013", "batch-B/RNA-013")
+    name_it(lab, f"dataset/{number}", "batch-B")
+    name_it(lab, "dataset/1", "batch-B/RNA-0013")
+    found = [f"dataset/{number}/record/{n}" for n in ("RNA-013", "batch-B/RNA-013")]
+    return found, "bacth-B/RNA-13"
+
+
+def test_no_record_is_asked_for_past_its_time(lab: Lab) -> None:
+    number = add_records(lab, "RNA-013")
+    with lab.project.store.read() as db:
+        view = reads.View(db, *head(db), lab.uuid, lab.project.folder, PERSON)
+        # too short a statement for SQLite to ask the time in
+        with pytest.raises(reads._GivenUp):
+            reads._near_records(view, "zzz-9", [number], monotonic() - 1)
+
+
+@pytest.mark.parametrize("steps", [1, 10**9], ids=["in SQLite", "in Python"])
+@pytest.mark.parametrize("reading", [1, 2])
+def test_past_its_time_no_record_is_offered_and_things_still_are(
+    lab: Lab,
+    two_readings: tuple[list[str], str],
+    monkeypatch: pytest.MonkeyPatch,
+    steps: int,
+    reading: int,
+) -> None:
+    records, typed = two_readings
+    assert near_to(lab, typed) == ["dataset/1", *records]
+    monkeypatch.setattr(reads, "_NEAR_STEPS", steps)
+    Clock(monkeypatch).runs_out_at("_narrowed", reading)
+    # not those that were found before it ran out either
+    assert near_to(lab, typed) == ["dataset/1"]
+    # a statement that was stopped for its time is no fault of the project's database
+    name_it(lab, "dataset/2", "still-written")
+
+
+def test_where_a_later_reading_is_too_large_no_record_is_offered(
+    lab: Lab,
+    two_readings: tuple[list[str], str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    add_records(lab, "RNA-0013")
+    name_it(lab, f"dataset/{lab.value('SELECT MAX(id) FROM datasets')}", "batch-B.")
+    monkeypatch.setattr(reads, "_MOST_COMPARED", 1)
+    assert near_to(lab, two_readings[1]) == ["dataset/1"]
+
+
+def test_the_mention_is_compared_as_it_was_typed_with_its_capitals(lab: Lab) -> None:
+    number = add_records(lab, "proteome", "reporter")
+    name_it(lab, f"dataset/{number}", "lipidome")
+    record = f"dataset/{number}/record/"
+    # a slip where the last letter is small, and another part where it is a capital
+    assert near_to(lab, "proteomex") == [record + "proteome"]
+    assert near_to(lab, "proteomeX") == []
+    assert near_to(lab, "lipidomex") == [f"dataset/{number}"]
+    assert near_to(lab, "lipidomeX") == []
+    assert near_to(lab, "lipidomex/reporte") == [record + "reporter"]
+    assert near_to(lab, "lipidomeX/reporte") == []
+
+
+def test_past_its_time_no_further_slash_is_tried(
+    lab: Lab, two_readings: tuple[list[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock(monkeypatch)
+    heads: list[str] = []
+    compare = near.distance
+
+    def late(typed: str, name: str) -> int | None:
+        if typed in ("bacth-B", "bacth-B/x"):
+            heads.append(typed)
+            clock.now += 60
+        return compare(typed, name)
+
+    monkeypatch.setattr(near, "distance", late)
+    near_to(lab, "bacth-B/x/RNA-13")
+    assert set(heads) == {"bacth-B"}
+
+
+def test_past_its_time_while_the_things_are_compared_nothing_is_offered(
+    lab: Lab, two_readings: tuple[list[str], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Clock(monkeypatch).runs_out_at("_as_typed")
+    assert near_to(lab, two_readings[1]) == []
+
+
+def test_sqlite_itself_stops_a_statement_past_its_time(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    number = add_records(lab, "RNA-013")
+    monkeypatch.setattr(reads, "_NEAR_STEPS", 1)
+    Clock(monkeypatch).runs_out_at("_narrowed")
+    with lab.project.store.read() as db:
+        view = reads.View(db, *head(db), lab.uuid, lab.project.folder, PERSON)
+        # no record passes, so only the statement can tell that its time is past
+        with pytest.raises(reads._GivenUp):
+            reads._near_records(view, "zzz-9", [number], 1.0)
+        # and what follows on the connection is not stopped
+        assert db.execute("SELECT COUNT(*) FROM records").fetchone()[0] > 0
+
+
+def test_another_fault_of_sqlite_is_not_taken_for_its_time(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_records(lab, "RNA-013")
+    monkeypatch.setattr(reads, "_narrowed", lambda typed: ("no_such_column", {}))
+    reply = asked_to_complete(lab, "@RNA-13", "20&near=1")
+    assert reply.status_code == 503, reply.text
+
+
+def test_a_mention_of_more_than_100_characters_is_not_looked_for(lab: Lab) -> None:
+    number = add_records(lab, "g" * 101, "h" * 100)
+    assert near_to(lab, "h" * 99 + "i") == [f"dataset/{number}/record/{'h' * 100}"]
+    assert near_to(lab, "g" * 100 + "i") == []
+
+
+def test_a_nul_and_an_empty_id_are_never_offered(lab: Lab) -> None:
+    lab.change("UPDATE records SET id = '' WHERE id = 'r1'")
+    lab.change("UPDATE records SET id = 'abcd' || char(0) WHERE id = 'r2'")
+    assert near_to(lab, "abcd") == []
+    assert near_to(lab, "abcd\0") == []

@@ -209,10 +209,7 @@
 		cursor: pointer;
 	}
 	/* The box Radix positions a tooltip in would take the press that the tooltip lets through (components/ui/tooltip.tsx). */
-	[data-radix-popper-content-wrapper]:has(
-		> [data-slot="tooltip-content"],
-		> [data-slot="mention-left-tip"]
-	) {
+	[data-radix-popper-content-wrapper]:has(> [data-slot="tooltip-content"]) {
 		pointer-events: none;
 	}
 	* {

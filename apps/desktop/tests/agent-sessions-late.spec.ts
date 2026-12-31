@@ -347,6 +347,8 @@ for (const [what, words] of [
 		await open(page, { has: 1 });
 		await say(page, words);
 		await expect(turns(page)).toHaveCount(1);
+		// The message stands there before the service has begun the session.
+		await expect.poll(async () => (await states(page)).length).toBe(2);
 		const spoken = await hears(page);
 		await does(page, (sessions) => sessions.remove("session-2"));
 		await expect(composer(page)).toContainText(

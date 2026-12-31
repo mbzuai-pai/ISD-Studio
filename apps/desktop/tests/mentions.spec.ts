@@ -1,14 +1,21 @@
 import { expect, test } from "@playwright/test";
 import {
+	AT_THE_CARET,
+	anotherIn,
+	type Changed,
+	changedAt,
 	endsIn,
 	goesOnWith,
 	halfRange,
+	hasItsNumbers,
+	isAlmost,
 	isGoingOn,
 	isNameLike,
 	isNameOf,
 	isQuantity,
 	labelOf,
 	leftIn,
+	leftOf,
 	type Mention,
 	mentionsIn,
 	nameAt,
@@ -163,15 +170,245 @@ test("a whole name is told from a half one, and a stretch from its beginning", (
 	);
 });
 
-test("only the end of a reference goes with it, and nothing else that stands behind the caret", () => {
-	const all = picked("RNA-012:35-52", "Clone 7 of B");
-	expect(restOf("2:35-52 long?", all)).toBe("2:35-52");
-	expect(restOf(":35-52", all)).toBe(":35-52");
-	expect(restOf(" 7 of B, too", all)).toBe(" 7 of B");
-	expect(restOf("now and then", all)).toBe("");
-	expect(restOf(":35-521", all)).toBe("");
-	expect(restOf("", all)).toBe("");
-	expect(restOf("2:35-52", [])).toBe("");
+test("after an undo, or where something is dragged, nobody knows what stands behind the caret", () => {
+	const isThere = (type: string) => AT_THE_CARET.test(type);
+	expect(
+		[
+			"insertText",
+			"insertCompositionText",
+			"insertFromComposition",
+			"insertFromPaste",
+			"insertLineBreak",
+			"deleteContentBackward",
+			"deleteContentForward",
+			"deleteWordBackward",
+			"deleteSoftLineBackward",
+			"deleteByCut",
+			"deleteCompositionText",
+		].filter((type) => !isThere(type)),
+	).toEqual([]);
+	expect(
+		[
+			"historyUndo",
+			"historyRedo",
+			"insertFromDrop",
+			"deleteByDrag",
+			"insertReplacementText",
+			"insertTranspose",
+			"insertFromYank",
+			"",
+		].filter(isThere),
+	).toEqual([]);
+});
+
+/** One change after the other: what is written over stands between two "|", and what becomes of it is the next text, with its caret. */
+const changed = (...steps: [before: string, after: string][]) => {
+	const all = picked(
+		"Clone 7 of plate B",
+		"RNA-012",
+		"Figure-2",
+		"Sample 1 treated",
+	);
+	const placed = (text: string) => ({
+		text: text.replaceAll("|", ""),
+		start: text.indexOf("|"),
+		end: Math.max(text.lastIndexOf("|") - 1, text.indexOf("|")),
+	});
+	let was: Changed | undefined;
+	for (const [before, after] of steps) {
+		const { text, start, end } = placed(before);
+		was = changedAt(was, text, [start, end], all);
+		const then = placed(after);
+		was = leftOf(was, then.text, then.start);
+	}
+	return was;
+};
+/** What goes with a pick that is made where the caret is after the last change. */
+const goes = (...steps: [before: string, after: string][]) => {
+	const was = changed(...steps);
+	const now = steps.at(-1)?.[1] ?? "";
+	return was ? restOf(now.replace("|", ""), now.indexOf("|"), was) : "";
+};
+
+test("of a reference that is changed the end goes, for as long as they write in one place", () => {
+	const first: [string, string] = [
+		"Is @Clone| 7 of plate B B cells",
+		"Is @Clon| 7 of plate B B cells",
+	];
+	expect(changed(first)).toEqual({
+		from: 3,
+		rest: " 7 of plate B",
+		behind: " B cells",
+	});
+	expect(goes(first)).toBe(" 7 of plate B");
+	expect(
+		goes(
+			first,
+			["Is @Clon| 7 of plate B B cells", "Is @| 7 of plate B B cells"],
+			["Is @| 7 of plate B B cells", "Is @Fi| 7 of plate B B cells"],
+		),
+	).toBe(" 7 of plate B");
+	// Whole again for a moment.
+	expect(
+		goes(
+			first,
+			["Is @Clon| 7 of plate B B cells", "Is @Clone| 7 of plate B B cells"],
+			["Is @Clone| 7 of plate B B cells", "Is @Fi| 7 of plate B B cells"],
+		),
+	).toBe(" 7 of plate B");
+	// Written over, up to its end or not.
+	expect(goes(["Is @|Clone 7 of plate B| B cells", "Is @Fi| B cells"])).toBe(
+		"",
+	);
+	expect(goes(["Is @|Clone 7| of plate B so", "Is @Fi| of plate B so"])).toBe(
+		" of plate B",
+	);
+	// Others that stand before it or behind it change nothing.
+	expect(
+		goes(
+			[
+				"@RNA-012, @Clone| 7 of plate B, @Figure-2",
+				"@RNA-012, @Clon| 7 of plate B, @Figure-2",
+			],
+			[
+				"@RNA-012, @Clon| 7 of plate B, @Figure-2",
+				"@RNA-012, @Clo| 7 of plate B, @Figure-2",
+			],
+		),
+	).toBe(" 7 of plate B");
+	// Taken away behind the caret.
+	expect(goes(["Is @Clone| 7 of plate B so", "Is @Clone| of plate B so"])).toBe(
+		" of plate B",
+	);
+	// From its end on. Without its "B" it is whole again with that of the sentence.
+	expect(
+		goes(
+			["Is @Clone 7 of plate B| B cells", "Is @Clone 7 of plate | B cells"],
+			["Is @Clone 7 of plate | B cells", "Is @Clone 7 of plate| B cells"],
+			["Is @Clone 7 of plate| B cells", "Is @Fi| B cells"],
+		),
+	).toBe("");
+	// Another one that is written there is that from then on.
+	expect(
+		goes(
+			["@Clone| 7 of plate B", "@Figure-2| 7 of plate B"],
+			["@Figure-2| 7 of plate B", "@Fig| 7 of plate B"],
+		),
+	).toBe("");
+});
+
+test("what makes a name whole while it is written stays with the sentence", () => {
+	const whole = "Was @Sample 1| treated twice";
+	for (const steps of [
+		// On the way from "130", or from "19", to "120".
+		[
+			["Was @Sample 130| treated twice", "Was @Sample 13| treated twice"],
+			["Was @Sample 13| treated twice", whole],
+		],
+		[["Was @Sample 19| treated twice", whole]],
+		// Written there from the beginning, or put there at once.
+		[
+			["Was @RNA-99| treated twice", "Was @| treated twice"],
+			["Was @| treated twice", whole],
+		],
+		[["Was |it| treated twice", whole]],
+		[["Was |@RNA-012| treated twice", whole]],
+	] as [string, string][][])
+		expect(
+			goes(...steps, [whole, "Was @Sample 12| treated twice"]),
+			steps[0][0],
+		).toBe("");
+	// Whoever comes to it from elsewhere changes all of it, as it is drawn.
+	expect(
+		goes(["Was @Sample 1| treated twice", "Was @Sample 12| treated twice"]),
+	).toBe(" treated");
+});
+
+test("what stands behind a changed reference is the sentence's once they have written elsewhere", () => {
+	const first: [string, string] = [
+		"Is @Clone 7| of plate B so",
+		"Is @Figur| of plate B so",
+	];
+	const second = (before: string, after: string) =>
+		goes(first, [before, after]);
+	expect(first && goes(first)).toBe(" of plate B");
+	// Further on, further back, and with its "@".
+	expect(second("Is @Figur of| plate B so", "Is @St| plate B so")).toBe("");
+	expect(second("I|s @Figur of plate B so", "I|s")).toBe("");
+	expect(second("Is |@Figur| of plate B so", "Is @St| of plate B so")).toBe("");
+	expect(second("Is @Figur| of plate B so", "Is | of plate B so")).toBe("");
+	// More went than its end, or the page has written something behind it.
+	expect(second("Is @Figur| of plate B so", "Is @Figur|")).toBe("");
+	expect(
+		second("Is @Figur| of plate B so", "Is @Figur of plate B so @Stem-3| "),
+	).toBe("");
+	expect(
+		goes(
+			["Is @Clone 7| of plate B so good", "Is @Figur| of plate B so good"],
+			["Is @Figur| of plate B so good", "Is @Figur| good"],
+		),
+	).toBe("");
+	// It was the end of the one before.
+	expect(
+		second("Is @Figur| of plate B so", "Is @Figur or @St| of plate B so"),
+	).toBe("");
+	// Another name was whole there for a while.
+	expect(
+		goes(
+			["Is @|Clone 7| of plate B so", "Is @Figure-2 and| of plate B so"],
+			["Is @Figure-2 and| of plate B so", "Is @| of plate B so"],
+			["Is @| of plate B so", "Is @St| of plate B so"],
+		),
+	).toBe("");
+	// Another one has taken it for its own.
+	expect(
+		changed(
+			["Is @Clone| 7 of plate B so", "Is @Fi @Clone| 7 of plate B so"],
+			["Is @Fi @Clone| 7 of plate B so", "Is @Fi @Clon| 7 of plate B so"],
+		)?.from,
+	).toBe("Is @Fi ".length);
+	expect(
+		goes(
+			["Is @|Clone 7| of plate B so", "Is @Fi @Figure-2 and| of plate B so"],
+			["Is @|Fi @Figure-2 and| of plate B so", "Is @St| of plate B so"],
+		),
+	).toBe("");
+	expect(second("Is @Figur| of plate B so", "Is @Figur| in plate B so")).toBe(
+		"",
+	);
+	// What is written right before a reference is none of it.
+	expect(goes(["Is |@Clone 7 of plate B", "Is @Fi|@Clone 7 of plate B"])).toBe(
+		"",
+	);
+	// The same words written once more are not those that went.
+	expect(
+		goes(
+			["Is @Clone| 7 of plate B", "Is @Figur of plate B| 7 of plate B"],
+			["Is @Figur of plate B| 7 of plate B", "Is @Figur of plate B|"],
+			["Is @Figur| of plate B", "Is @Figure| of plate B"],
+		),
+	).toBe("");
+	expect(
+		goes(
+			["Is @Clone| 7 of plate B", "Is @Clon|"],
+			["Is @Clon|", "Is @Fi of plate B|"],
+		),
+	).toBe("");
+	const { text, was } = {
+		text: "Is @Figur of plate B so",
+		was: changed(first) as Changed,
+	};
+	expect(restOf(text, "Is @Figur of".length, was)).toBe("");
+	expect(changed(["I|s @Clone 7 of plate B", "I| @Clone 7 of plate B"])).toBe(
+		undefined,
+	);
+	// The other one is not changed.
+	expect(
+		changed(
+			["@RNA-012 or @Clone| 7 of plate B", "@RNA-012 or @Clon| 7 of plate B"],
+			["@RNA|-012 or @Clon 7 of plate B", "@RN|-012 or @Clon 7 of plate B"],
+		),
+	).toEqual({ from: 0, rest: "-012", behind: " or @Clon 7 of plate B" });
 });
 
 test("the words for a record that two datasets have say which is meant", () => {
@@ -290,7 +527,28 @@ test("a sign goes as far as a name could, and never into the sentence", () => {
 		const [one] = leftIn(text);
 		return text.slice(one.from, reachOf(text, one, things, one.name));
 	};
-	expect(under("Is @Clone 7 of the best")).toBe("@Clone 7 of");
+	expect(under("Is @Clone 7 of the best")).toBe("@Clone 7");
+	expect(under("Is @Clone 7 of plate C")).toBe("@Clone 7 of plate");
+	expect(under("Is @Clone 7 of pla")).toBe("@Clone 7");
+	expect(under("Is @Clone 7 of plate B")).toBe("@Clone 7 of plate B");
+	expect(under("Is @set-a/Clone 7 of plate so")).toBe(
+		"@set-a/Clone 7 of plate",
+	);
+	const only = (name: string, text: string) => {
+		const [one] = leftIn(text);
+		const thing: Referable = { id: "1", kind: "record", name };
+		return text.slice(one.from, reachOf(text, one, [thing], one.name));
+	};
+	for (const [name, text] of [
+		["Sample 1 input", "@Sample 1 in the gel"],
+		["Sample 1 total", "@Sample 1 to be used"],
+		["Sample 1 isolate", "@Sample 1 is folded"],
+		["Sample 1 wash", "@Sample 1 was ok"],
+		["Sample 1 area", "@Sample 1 are folded"],
+		["Sample 1 annealed", "@Sample 1 a good one"],
+	])
+		expect(only(name, text), text).toBe("@Sample 1");
+	expect(only("Sample treated", "@Sample treated so")).toBe("@Sample treated");
 	expect(under("Is @Clone seven")).toBe("@Clone");
 	expect(under("@RNA-00 is it")).toBe("@RNA-00");
 	expect(under("@RNA-002:35- b @RNA-002")).toBe("@RNA-002:35-");
@@ -346,21 +604,126 @@ test("a very long text with many names is read in no time", () => {
 	expect(performance.now() - began).toBeLessThan(1500);
 });
 
-test("of the words behind the caret only those go that the picked name has, and one with a slip", () => {
-	const [clone] = picked("Clone 7 of plate B");
-	const goes = (after: string, others?: number) =>
-		wordsOf(clone, "Clon", after, others);
-	expect(goes(" 7 of plate B so")).toBe(" 7 of plate B");
-	expect(goes(" 7 OF Plate b.")).toBe(" 7 OF Plate b");
-	expect(goes(" 7 of plaxte B so")).toBe(" 7 of plaxte B");
-	expect(goes(" 7 of plaxte B so", 0)).toBe("");
-	expect(goes(" 7 of late B so")).toBe(" 7 of late B");
-	expect(goes(" 7 of plate D so")).toBe(" 7 of plate D");
-	// Two are too many, another word is no slip, and the last one ends where its word does.
-	expect(goes(" 7 off plaxte B so")).toBe("");
-	expect(goes(" 7 of my B so")).toBe("");
-	expect(goes(" 7 of plate Bx so")).toBe("");
-	expect(goes(" 7 of plate")).toBe("");
+const goesWith = (
+	name: string,
+	typed: string,
+	after: string,
+	isWhole?: boolean,
+) => wordsOf({ id: "1", kind: "record", name }, typed, after, isWhole);
+const CLONE = "Clone 7 of plate B";
+test("of the words behind the caret those go that the picked name has, up to the first that is none", () => {
+	for (const [after, goes] of [
+		[" 7 of plate B so", " 7 of plate B"],
+		[" 7 OF Plate b.", " 7 OF Plate b"],
+		[" 7 of plate", " 7 of plate"],
+		[" 7 of plate D so", " 7 of plate"],
+		[" 7 of plate Bx so", " 7 of plate"],
+		[" 7 of my B so", " 7"],
+		[" 7 of mine", " 7"],
+		[" 7 of", " 7"],
+		[" 7, of plate B", " 7, of plate B"],
+		[" 7, of the best", " 7"],
+		[" 7 times", " 7"],
+		// Another one of a series stands there whole.
+		[" 9 of plate B so", " 9 of plate B"],
+		[" 9 of them", ""],
+		[" 9 of plate C", ""],
+		// One can have a slip.
+		[" 7 of plaxte B so", " 7 of plaxte B"],
+		[" 7 of plats B so", " 7 of plats B"],
+		[" 7 off plaxte B so", " 7"],
+		// One can be left out where the others are all there.
+		[" plate B ok", " plate B"],
+		// "of" alone, and what begins with another word, is of the sentence.
+		[" of mine", ""],
+		[" B cells", ""],
+		[" we treated", ""],
+		["", ""],
+	])
+		expect(goesWith(CLONE, "Clon", after), after).toBe(goes);
+	expect(goesWith("Clone of E. coli", "Clon", " of mine")).toBe("");
+	expect(goesWith("Sample 1 treated", "Sampl", " 1 today")).toBe(" 1");
+	expect(goesWith("Sample 1 treated", "Sampl", " 2 treated")).toBe("");
+	expect(goesWith("Sample 1 wash buffer", "Sampl", " 1 wash but")).toBe(" 1");
+	// All of them, as they are: that tells which row stands there.
+	expect(goesWith(CLONE, "Clon", " 7 of plate B so", true)).toBe(
+		" 7 of plate B",
+	);
+	expect(goesWith(CLONE, "Clon", " 7 of plaxte B so", true)).toBe("");
+	expect(goesWith(CLONE, "Clon", " 7 of plate", true)).toBe("");
+	expect(goesWith(CLONE, "Clon", " plate B so", true)).toBe("");
+});
+
+test("a word with a slip goes where two others are the name's own, before the caret or behind it", () => {
+	expect(goesWith(CLONE, "Clone 7 of plat", " B ok")).toBe(" B");
+	expect(goesWith(CLONE, "Clone 7 of", " plat B")).toBe(" plat B");
+	expect(goesWith(CLONE, "Clone 7 of", " plaet B, ok")).toBe(" plaet B");
+	expect(goesWith("Lot 4 precipitate 2", "Lot 4", " precipittae 2.")).toBe(
+		" precipittae 2",
+	);
+	expect(goesWith("Sample 1 treated", "Sampl", " 1 treatd")).toBe(" 1");
+	expect(goesWith("Gel 1 of 5S", "Gel 1", " fo 5S")).toBe("");
+	// With a stretch behind it the stretch stays.
+	expect(goesWith(CLONE, "Clone 7 of plat", " B:35-40 so")).toBe(" B");
+	expect(goesWith(CLONE, "Clone 7", " plate B, ok")).toBe(" plate B");
+	expect(goesWith(CLONE, "Clone 7", " plat B ok")).toBe("");
+	// Of a number there is no slip.
+	expect(goesWith("Batch 3 lane100", "Batch 3", " lane200 so")).toBe("");
+});
+
+test("no word of the sentence goes for one of the name that only looks a little like it", () => {
+	for (const [name, typed, after] of [
+		["Sample 1 treated", "Sample 1", " today I saw it"],
+		["Sample 1 treated", "Sample 1", " the day after so"],
+		["Sample 1 treated", "Sample 1", " treats it"],
+		["Sample 1 extract", "Sample 1", " extracted twice"],
+		["Sample 1 reacted", "Sample 1", " reached the end"],
+		["Sample 1 precipitate", "Sample 1", " precipitated twice"],
+		["Batch 3 day 7", "Batch 3", " May 7 or later"],
+		["Batch 3 day 7", "Batch 3", " dry 7 times"],
+		// Of the others only one is the name's own.
+		["Gel buffer 5", "Ge", " bufer 5 times"],
+		["Slide 2 mounted 3", "Slide 2", " counted 3 times"],
+		["Sample 2 wild", "Sample 2", " will be next"],
+		["Sample 2 whole", "Sample 2", " while it was"],
+		["Site 2 three", "Site 2", " there is"],
+		["Slide 2 mounted", "Slide 2", " counted twice"],
+		["Sample 3 wash", "Sample 3", " was ok"],
+		["Site 3 area", "Site 3", " are folded"],
+		["Dimer 2 form", "Dimer 2", " from the gel"],
+		["Mix 4 B", "Mix 4", " 37C or"],
+		["Mix 4 B", "Mix 4", " 5 times"],
+		[CLONE, "Clone 7 of plate", " 3 times"],
+		[CLONE, "Clone 7 of", " the B kind"],
+		[CLONE, "Clone 7 of plate", " a good one"],
+		[CLONE, "Clone 7 of plate", " I wonder"],
+		[CLONE, "Clone 7 of plate", " C so"],
+		["Batch 3 wild type", "Batch 3", " with type A or"],
+		["Batch 3 day 7", "Batch 3 day", " 5 we"],
+	])
+		expect(goesWith(name, typed, after), `${typed}|${after}`).toBe("");
+});
+
+test("another number or letter behind the words of a name makes another name of it", () => {
+	const other = (name: string, typed: string, after: string) =>
+		anotherIn({ id: "1", kind: "record", name }, typed, after);
+	expect(other(CLONE, "Clone 7 of plate", " C, or")).toBe(" C");
+	expect(other(CLONE, "Clone 7 of plate", " 2 so")).toBe(" 2");
+	expect(other(CLONE, "Clone 7 of", " plat C so")).toBe(" plat C");
+	expect(other(CLONE, "Clone 7", " plate C so")).toBe(" plate C");
+	expect(other(CLONE, "Clone", " 8 of plate B")).toBe(" 8 of plate B");
+	expect(other("Batch 3 day 7", "Batch 3 day", " 5: we")).toBe(" 5");
+	for (const after of [
+		" B so",
+		" b so",
+		" a good one",
+		" I wonder",
+		" 37C or",
+		"",
+		" so",
+	])
+		expect(other(CLONE, "Clone 7 of plate", after)).toBe("");
+	expect(other(CLONE, "Clone 7", " C so")).toBe("");
 });
 
 test("of a word that is mended the rest behind the caret belongs to it", () => {
@@ -445,6 +808,35 @@ test('a "/" is behind a dataset only as far as it was asked for', () => {
 	const text = "@RNA-13,@set/RNA-130 so";
 	expect(at(text, "RNA-13,@set/RNA-130 so")).toBeUndefined();
 	expect(nameAt(text, 8, [one], "set/RNA-130")?.words).toBe("@set/RNA-130");
+});
+
+test("a number behind a word is of the name, where it is a number", () => {
+	const name = (text: string) => wordAt(text, 0).name;
+	expect(name("@Figure 1 so")).toBe("Figure 1");
+	expect(name("@Figure 1b, so")).toBe("Figure 1b");
+	expect(name("@Figure 1. So")).toBe("Figure 1");
+	expect(name("@Figure 1,2")).toBe("Figure");
+	expect(name("@Figure 1.5 so")).toBe("Figure");
+	expect(name("@Figure 1-3 so")).toBe("Figure");
+	expect(name("@RNA 1,000 so")).toBe("RNA");
+	expect(name("@RNA 1st so")).toBe("RNA");
+	expect(name("@RNA 012:2-5, so")).toBe("RNA 012:2-5");
+	expect(name("@RNA 012:2-5的")).toBe("RNA 012:2-5");
+	expect(name("@Figure 1的")).toBe("Figure 1");
+});
+
+test("a name is almost another where only zeros and signs tell them apart", () => {
+	const one = { ...picked("RNA-013")[0], within: "Set-2" };
+	expect(isAlmost("RNA-13", one)).toBe(true);
+	expect(isAlmost("rna 13", one)).toBe(true);
+	expect(isAlmost("set-2/RNA-13", one)).toBe(true);
+	expect(isAlmost("Set-3/RNA-13", one)).toBe(false);
+	expect(isAlmost("RNA-130", one)).toBe(false);
+	const mix = picked("Mix 1.05")[0];
+	expect(isAlmost("Mix 1.05", mix)).toBe(true);
+	expect(isAlmost("Mix 1.5", mix)).toBe(false);
+	expect(hasItsNumbers("Set-3/RNA-13", one)).toBe(true);
+	expect(hasItsNumbers("RNA-12", one)).toBe(false);
 });
 
 test("a name with spaces is asked for with the stretch behind it", () => {

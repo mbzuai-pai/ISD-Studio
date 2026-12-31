@@ -33,6 +33,7 @@ from isd_studio.workspace.reads import (
     has_json,
     listing,
     mentioned,
+    near_names,
     resolve,
 )
 from isd_studio.workspace.store import head
@@ -41,6 +42,7 @@ from isd_workspace_protocol.reads import (
     ListedKind,
     Listing,
     Resolution,
+    Resolved,
     Resource,
 )
 from isd_workspace_protocol.refs import ResourceRef
@@ -78,11 +80,17 @@ def reads_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter
 
     @router.get("/resolve")
     def resolution(
-        project: str, reading: Reading, q: _Query, complete: _Complete = None
+        project: str,
+        reading: Reading,
+        q: _Query,
+        complete: _Complete = None,
+        near: bool = False,
     ) -> Resolution:
         mention = q.startswith("@")
         if complete is not None and not mention:
             raise HTTPException(422, "Send 'complete' only with a mention.")
+        if near and complete is None:
+            raise HTTPException(422, "Send 'near' only with 'complete'.")
         if complete is not None and not has_json():
             raise HTTPException(
                 501,
@@ -93,14 +101,21 @@ def reads_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter
         typed = q[1:].rstrip(" ")  # a space at the end of a mention counts for nothing
         with view_of(projects, project, reading) as view:
             more = False
+            meant: list[Resolved] = []
             if asked is not None:
                 matches = [resolve(view, asked)]
             elif complete is None:
                 matches = mentioned(view, typed)
             else:
                 matches, more = completed(view, typed, complete)
+                if near:  # not while somebody types: it takes time of its own
+                    meant = near_names(view, typed, matches)
             return Resolution(
-                lineage=view.lineage, rev=view.rev, matches=matches, more=more
+                lineage=view.lineage,
+                rev=view.rev,
+                matches=matches,
+                more=more,
+                near=meant,
             )
 
     @router.get("/resource")

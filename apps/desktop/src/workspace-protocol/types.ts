@@ -449,6 +449,15 @@ export type Resolution = {
 	matches: Resolved[];
 	/** With `complete`: there is more than what is listed, or there may be. */
 	more?: boolean;
+	/**
+	 * With `complete` and `near=1`, where nothing in `matches` is what was typed,
+	 * by name or by label: up to 5 other things that may have been meant, best first. Those
+	 * that differ only in accents, leading zeros or separators are offered beside other
+	 * matches, those with slips only where `matches` is empty or holds only the record of
+	 * an unfinished stretch. Else empty. Records are left out, all of them, where Studio did
+	 * not look through them, as among more than 1,000,000 or past about a second.
+	 */
+	near?: Resolved[];
 };
 
 /** One thing that a reference or a mention names. */

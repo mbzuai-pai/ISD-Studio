@@ -153,12 +153,77 @@ export async function lookUp(address: string): Promise<Cited | undefined> {
 	};
 }
 
+/** An "O" for a zero, and an "l" or "I" for a one, beside a digit and in no word. */
+const LOOKALIKE =
+	/(?<=\d)[OolI]+(?!\p{L})|(?<!\p{L})(?![Oo]\d(?!\d))[OolI]+(?=\d)/gu;
+/** As the service compares: "RNA-13" is "RNA-013", another number is another thing, and a letter may be wrong, or two in a long name. */
+function slipsIn(typed: string, name: string): number {
+	const read = typed.replace(LOOKALIKE, (letters) =>
+		letters.replace(/[Oo]/g, "0").replace(/[lI]/g, "1"),
+	);
+	const taken = [...read].filter((one, n) => one !== typed[n]).length;
+	const [bare, its] = [read, name].map((text) =>
+		text.toLowerCase().replace(/(?<!\d)0+(?=\d)/g, ""),
+	);
+	if (`${bare.match(/\d+/g)}` !== `${its.match(/\d+/g)}`) return Infinity;
+	// What stands between its parts counts for nothing, and a letter behind a number is of the number: "Figure 1b".
+	const [one, other] = [bare, its].map((text) => text.replace(/[ _.-]/g, ""));
+	const [lettered, itsOwn] = [one, other].map((text) =>
+		text.match(/\d\p{L}/gu),
+	);
+	if (`${lettered}` !== `${itsOwn}`) return Infinity;
+	const most = one.length < 4 ? 0 : one.length < 9 ? 1 : 2;
+	const rows = [Array.from({ length: other.length + 1 }, (_, n) => n)];
+	for (let i = 1; i <= one.length; i++) {
+		const row = [i];
+		for (let j = 1; j <= other.length; j++) {
+			const isSwapped =
+				i > 1 &&
+				j > 1 &&
+				one[i - 1] === other[j - 2] &&
+				one[i - 2] === other[j - 1];
+			row[j] = Math.min(
+				rows[i - 1][j] + 1,
+				row[j - 1] + 1,
+				rows[i - 1][j - 1] + (one[i - 1] === other[j - 1] ? 0 : 1),
+				isSwapped ? rows[i - 2][j - 2] + 1 : Infinity,
+			);
+		}
+		rows.push(row);
+	}
+	const slips = taken + rows[one.length][other.length];
+	return slips > most ? Infinity : slips;
+}
+function nearTo(typed: string, found: readonly Referable[]): Referable[] {
+	const [, name = typed, range] = /^(.+?):(\d+[-–]\d+)$/.exec(typed) ?? [];
+	const all = [...THINGS, ...RECORDS].flatMap((one) => {
+		const names = [
+			one.name,
+			...(one.within ? [`${one.within}/${one.name}`] : []),
+		];
+		const slips = Math.min(...names.map((its) => slipsIn(name, its)));
+		if (names.some((its) => its.toLowerCase() === name.toLowerCase()))
+			return [];
+		return slips > (found.length > 0 ? 0 : 2) ? [] : { one, slips };
+	});
+	return all
+		.sort((a, b) => a.slips - b.slips)
+		.slice(0, 5)
+		.flatMap(({ one }) =>
+			range ? find(`${one.within}/${one.name}:${range}`) : one,
+		);
+}
+
 /** `?refers=slow`: it takes a second. `?refers=broken`: it does not work. */
-export async function lookFor(typed: string) {
+export async function lookFor(typed: string, isMeant = false) {
 	const how = new URLSearchParams(window.location.search).get("refers");
 	await new Promise((go) => setTimeout(go, how === "slow" ? 1000 : 20));
 	if (how === "broken") throw new Error("nothing answers");
 	const found = find(typed);
 	// With nothing typed no record is listed.
-	return { found: found.slice(0, MOST), more: found.length > MOST || !typed };
+	return {
+		found: found.slice(0, MOST),
+		more: found.length > MOST || !typed,
+		near: isMeant ? nearTo(typed, found) : [],
+	};
 }

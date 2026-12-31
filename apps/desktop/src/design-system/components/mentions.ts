@@ -41,6 +41,13 @@ const GOES_ON = /^([\p{L}\p{N}\p{M}_–-]|[.:/](?=[\p{L}\p{N}]))/u;
 /** Behind a position these lead to another one: "@RNA-001:35..52", or "…", which a keyboard can make of three points. */
 const TO_ANOTHER = /^(\.\.(?!\.)|(\.{3}|[—−…])\d)/;
 const IS_UNSPACED = new RegExp(`^[${UNSPACED}]`, "u");
+/** A letter of writing that has spaces: behind "27" in "@Sample 27的" the name ends. */
+const LETTER = `(?![${UNSPACED}])\\p{L}`;
+/** " 1", " 1b" or " 012:2-5" behind the first word of a name, and none of " 1st", " 1,000", " 1.5" or " 1-3". */
+const NUMBER = new RegExp(
+	`^ \\d+(?:${LETTER})?(?::\\d+(?:(?:[-–]|\\.\\.)\\d+)?)?(?!${LETTER}|[.,–-]?\\p{N})`,
+	"u",
+);
 /** Behind these a word in such writing goes on, and does not begin: the name behind a dataset's "/" is one with it. */
 const GOES_WITH = new RegExp(`[\\s/${UNSPACED}]$`, "u");
 /** Where a name can be over within a word: before another writing, and before what parts a sentence. */
@@ -211,6 +218,8 @@ export type Left = {
 	name: string;
 	/** In writing without spaces nothing tells where a name ends, so nothing can be said of it. */
 	isVague: boolean;
+	/** "Figure" of "@Figure 1": the number is taken to be of the name, unless nothing is called so. */
+	first?: string;
 };
 /** In code an "@" is the code's own. */
 const CODE = /```[\s\S]*?(?:```|$)|`[^`\n]+`/g;
@@ -275,43 +284,191 @@ export function signsOf({ name }: Referable, typed: string, after: string) {
 	return isIts && after.startsWith(signs) ? signs : "";
 }
 /**
- * What stands behind the caret of the words that this name goes on with: " 7 of plate B" behind "Clon". One of them can have a slip, but
- * then two more have to be its own: in "@Sampl we treated" nothing goes for "Sample 1 treated".
+ * What stands behind the caret of the words that this name goes on with: " 7 of plate B" behind "Clon". It ends before the first word
+ * that is not the name's own: a word that stands there twice is seen, and one that is gone is lost. With `isWhole` all of them have to
+ * be there as they are.
  */
 export function wordsOf(
 	{ name }: Referable,
 	typed: string,
 	after: string,
-	others = 1,
+	isWhole = false,
 ) {
-	const its = name.split(" ").slice(typed.split(" ").length);
-	const there = new RegExp(`^(?: \\S+){${its.length}}`).exec(after)?.[0];
-	if (its.length === 0 || !there) return "";
-	// The last can have the full stop of the sentence behind it.
-	const before = there.slice(0, there.lastIndexOf(" ") + 1);
-	const end = before + after.slice(before.length).slice(0, its.at(-1)?.length);
-	const stand = end.slice(1).split(" ");
-	const [mine, theirs] = [its, stand].map((all) => all.map(folded));
-	const same = mine.filter((one, n) => one === theirs[n]);
-	// "plaxte" is "plate" with a slip, and "well" is no "dark". Of two numbers, and of two letters, either can be meant.
-	const isLike = mine.every(
-		(one, n) =>
-			one[0] === theirs[n][0] ||
-			one.at(-1) === theirs[n].at(-1) ||
-			(/^\d/.test(one) && /^\d/.test(theirs[n])) ||
-			(one.length === 1 && theirs[n].length === 1),
+	const all = name.split(" ");
+	const begun = typed.split(" ");
+	const its = all.slice(begun.length);
+	const said = begun.filter((one, n) => folded(one) === folded(all[n] ?? ""));
+	const whole = ownIn(its, after);
+	if (whole.isAll) return whole.words;
+	if (isWhole) return "";
+	// Another one of a series can stand there whole, "@Clone 9 of plate B", when "Clone 2 of plate B" is picked.
+	const there = after.slice(1).split(" ", its.length);
+	for (const [n, one] of its.slice(0, -1).entries()) {
+		if (its.length < 3 || !isCode(one) || !isCode(there[n] ?? "")) continue;
+		const other = its.map((own, i) => (i === n ? there[n] : own));
+		const { isAll, words } = ownIn(other, after);
+		if (isAll) return words;
+	}
+	// A word can be left out, "@Clone 7 plate B", where all of two or more behind it are there.
+	for (let n = 1; n < its.length - 1; n++) {
+		const { isAll, words } = ownIn(its.slice(n), after);
+		if (isAll) return words;
+	}
+	return ownIn(its, after, said.length).words;
+}
+const isCode = (word: string) => /^\p{L}$|\d/u.test(word);
+/**
+ * How many of these first words of a name are its own, where another word stands behind them. "of" alone is as soon of the sentence, in
+ * "@Clone of mine" and in "@Clone 7 of mine", and "of plate" is not.
+ */
+function ownOf(words: readonly string[]) {
+	const { length } = words;
+	const [before, last] = [words.at(-2), words.at(-1)];
+	const isAlone = before === undefined || isCode(before);
+	return last !== undefined && !isCode(last) && isAlone ? length - 1 : length;
+}
+function ownIn(
+	its: readonly string[],
+	after: string,
+	/** So many are its own before the caret. One word can have a slip then. */
+	said?: number,
+) {
+	const words: string[] = [];
+	/** Which one has a slip. */
+	let slip: number | undefined;
+	for (const [n, one] of its.entries()) {
+		const done = words.join("").length;
+		const word = /^ (\S+)/.exec(after.slice(done))?.[1];
+		if (!word) break;
+		// The last can have the full stop of the sentence behind it, or a stretch, which stays.
+		const own = ` ${word.slice(0, one.length)}`;
+		const behind = after.slice(done + own.length);
+		const isEnd = isOver(own, behind) || /^:\d/.test(behind);
+		if (isEnd && folded(own.slice(1)) === folded(one)) {
+			words.push(own);
+			continue;
+		}
+		if (said === undefined || slip !== undefined) break;
+		// Only where the next one is the name's own again: "extracted" is a word of the sentence, and no slip for "extract".
+		const bare = ` ${bareOf(word)}`;
+		const next = its.slice(n + 1, n + 2);
+		if (!isSlipOf(bare.slice(1), one)) break;
+		if (!ownIn(next, after.slice(done + bare.length)).words) break;
+		slip = n;
+		words.push(bare);
+	}
+	const isAll = words.length === its.length && slip === undefined;
+	if (said === undefined) return { isAll, words: words.join("") };
+	if (slip !== undefined && said + words.length < 3) words.splice(slip);
+	if (words.length < its.length)
+		words.splice(ownOf(words.map((one) => one.slice(1))));
+	return { isAll, words: words.join("") };
+}
+/** What ends a sentence, or a part of one, and no name. */
+export const ENDS = /[.,;:!?)\]}"'”’»，。、；：！？）」』】]+$/;
+const bareOf = (word: string) => word.replace(/:\d.*$/, "").replace(ENDS, "");
+/**
+ * Whether the word is the other one with a slip, or with two in a long one. A number has none: it is another number. A short word is
+ * another word: "was" is no "wash".
+ */
+function isSlipOf(word: string, other: string) {
+	const [one, its] = [folded(word), folded(other)];
+	const longest = Math.max(one.length, its.length);
+	return (
+		longest > 4 &&
+		one[0] === its[0] &&
+		!/\d/.test(one + its) &&
+		slipsBetween(one, its) <= (longest > 8 ? 2 : 1)
 	);
-	const isIts =
-		same.length === mine.length ||
-		(isLike && mine.length - same.length <= others && same.length > 1);
-	return isIts && isOver(end, after.slice(end.length)) ? end : "";
+}
+function slipsBetween(word: string, other: string) {
+	let [before, row]: number[][] = [[], [...other, ""].map((_, n) => n)];
+	for (let i = 1; i <= word.length; i++) {
+		const next = [i];
+		for (let j = 1; j <= other.length; j++) {
+			const isSwapped =
+				i > 1 &&
+				j > 1 &&
+				word[i - 1] === other[j - 2] &&
+				word[i - 2] === other[j - 1];
+			next[j] = Math.min(
+				row[j] + 1,
+				next[j - 1] + 1,
+				row[j - 1] + (word[i - 1] === other[j - 1] ? 0 : 1),
+				isSwapped ? before[j - 2] + 1 : Number.POSITIVE_INFINITY,
+			);
+		}
+		[before, row] = [row, next];
+	}
+	return row[other.length];
+}
+/**
+ * The words behind it that make another name of it, by a number or a letter: " C" behind "Clone 7 of plate" is no "plate B". "a" and
+ * "I" are words of the sentence, and "37C" is how a bench writes.
+ */
+export function anotherIn({ name }: Referable, typed: string, after: string) {
+	const its = name.split(" ").slice(typed.split(" ").length);
+	for (const [n] of its.entries()) {
+		const mine = its.slice(n);
+		// Where words are left out, one of the others has to be its own.
+		if (n > 0 && mine.length < 2) break;
+		const there = new RegExp(`^(?: \\S+){${mine.length}}`).exec(after)?.[0];
+		if (!there) continue;
+		const words = there.slice(1).split(" ").map(bareOf);
+		const isOther = (one: string, n: number) =>
+			isCode(one) &&
+			isCode(words[n]) &&
+			!/^[aI]$/.test(words[n]) &&
+			(/^\d+$/.test(words[n]) || !isQuantity(words[n])) &&
+			folded(one) !== folded(words[n]);
+		const isIts = (one: string, n: number) =>
+			folded(one) === folded(words[n]) || isSlipOf(words[n], one);
+		if (
+			mine.some(isOther) &&
+			mine.every((one, n) => isOther(one, n) || isIts(one, n))
+		)
+			return ` ${words.join(" ")}`;
+	}
+	return "";
 }
 /** The word that begins there. */
 export function wordAt(text: string, from: number): Left {
-	const to = wordEnd(text, from);
-	const name = text.slice(from + 1, to);
-	return { from, to, name, isVague: IS_UNSPACED.test(name) };
+	const end = wordEnd(text, from);
+	const first = text.slice(from + 1, end);
+	const number = /^\p{L}+$/u.test(first)
+		? NUMBER.exec(text.slice(end))?.[0]
+		: undefined;
+	const to = end + (number?.length ?? 0);
+	return {
+		from,
+		to,
+		name: text.slice(from + 1, to),
+		isVague: IS_UNSPACED.test(first),
+		...(number && { first }),
+	};
 }
+/**
+ * Whether they differ only in the zeros before a number and in what stands between the parts: "RNA-13", and the "RNA-013". A
+ * dataset before it is the one that it is in.
+ */
+export const isAlmost = (typed: string, { name, within = "" }: Referable) => {
+	const at = typed.indexOf("/");
+	const [one, its] = [typed.slice(at + 1), name].map((text) =>
+		folded(text)
+			.replace(/(?<![\d.,])0+(?=\d)/g, "")
+			.replace(/[ _.-]/g, ""),
+	);
+	return (
+		one === its && (at < 0 || folded(typed.slice(0, at)) === folded(within))
+	);
+};
+/** Whether both have the same numbers: "RNA-41" is no "RNA-412", and "tRNA-control" can be the "tRNA-controls". */
+export const hasItsNumbers = (typed: string, { name }: Referable) => {
+	const [one, its] = [typed.slice(typed.indexOf("/") + 1), name].map((text) =>
+		(text.match(/\d+/g) ?? []).map(Number).join(),
+	);
+	return one === its;
+};
 /** The first word behind each "@" that is no reference by now. */
 export function leftIn(text: string, picked?: readonly Mention[]): Left[] {
 	const code = [...text.matchAll(CODE)].map(({ 0: { length }, index }) => [
@@ -333,7 +490,7 @@ export function leftIn(text: string, picked?: readonly Mention[]): Left[] {
 		},
 	);
 }
-/** How far it goes on: "@Clone 7 of" is the beginning of one name, and in "@RNA-00 is" only the first word is. */
+/** How far it goes on: "@Clone 7 of plate" is the beginning of one name, and in "@Clone 7 of mine" only the first words are. */
 export function reachOf(
 	text: string,
 	left: Left,
@@ -342,21 +499,37 @@ export function reachOf(
 ) {
 	const line = text.slice(left.from + 1, left.from + LONGEST).split("\n")[0];
 	let { to } = left;
+	let isWhole = false;
 	for (const { index } of line.matchAll(/\S(?=\s|$)/g)) {
 		const name = line.slice(0, index + 1);
 		if (name.length <= left.name.length) continue;
 		// Behind a stretch no name goes on.
 		if (/:[\d.–-]*$/.test(text.slice(left.from, to))) break;
-		if (!found.some((one) => goesOnWith(name, one, asked))) break;
+		const its = found.filter((one) => goesOnWith(name, one, asked));
 		// The stretch ends before the comma of the sentence.
-		const [stretched] = found.some(
+		const [stretched] = its.some(
 			(one) => stretchOf(name, one, asked) !== undefined,
 		)
 			? (/^.+:\d+(?:(?:[-–]|\.\.)\d*)?/.exec(name) ?? [])
 			: [];
+		// "in" is no "input".
+		const words = folded(name);
+		const isIn = (one: Referable) =>
+			namesIn(words, folded(asked)).some((some) =>
+				`${folded(`${one.within}/${one.name}`)} `.includes(`${some} `),
+			);
+		if (!stretched && !its.some(isIn)) break;
+		isWhole =
+			stretched !== undefined ||
+			its.some((one) =>
+				namesIn(words, folded(asked)).includes(folded(one.name)),
+			);
 		to = left.from + 1 + (stretched ?? name).length;
 	}
-	return to;
+	if (isWhole || to === left.to) return to;
+	const behind = text.slice(left.to, to).split(" ").slice(1);
+	const own = behind.slice(0, ownOf(behind));
+	return left.to + own.map((one) => ` ${one}`).join("").length;
 }
 /** What this names without the stretch behind it, and that stretch. "RNA-001:35-" has no end yet, and "RNA-001:35" is one position. */
 export function stretchIn(name: string) {
@@ -385,6 +558,11 @@ export function goesOnWith(
 		[text, ...behind].some((one) => one.startsWith(`${its}:`))
 	);
 }
+/** Whether all of this is the beginning of it. Behind a stretch the sentence goes on: "RNA-012:35 is it". */
+export const isBegun = (typed: string, one: Referable) =>
+	goesOnWith(typed, one) &&
+	(!/:\d\S*\s/.test(typed) ||
+		folded(`${one.within}/${one.name}`).includes(folded(typed)));
 const stretchOf = (typed: string, { name }: Referable, asked = typed) =>
 	namesIn(folded(typed), folded(asked))
 		.find((one) => one.startsWith(`${folded(name)}:`))
@@ -393,23 +571,61 @@ const stretchOf = (typed: string, { name }: Referable, asked = typed) =>
 export const halfRange = (typed: string, one: Referable) =>
 	one.range ? undefined : stretchOf(typed, one);
 /**
- * The end of a reference that somebody changes in its middle, from the caret on: it goes with what is picked instead. Of what else
- * stands behind the caret nothing goes: it is the person's own.
+ * Where somebody writes a name: its "@", what stands behind the caret that is of the reference that they came to and change, and what
+ * stands behind that. The end is known for as long as they write where they have written last, for only then has nobody touched what
+ * stands behind the caret. Whoever has been elsewhere finds words there that can be of the sentence by now. And what becomes whole only
+ * while they write has no end: "@Sample 130 treated twice" is "@Sample 1 treated" for a moment, on its way to "@Sample 120".
  */
-export function restOf(after: string, picked: readonly Mention[]) {
-	const rests = picked.flatMap(({ words }) =>
-		[...words.slice(1)].map((_, n) => words.slice(n + 1)),
-	);
-	return rests
-		.filter(
-			(rest) =>
-				after.startsWith(rest) && isOver(rest, after.slice(rest.length)),
-		)
-		.reduce(
-			(longest, rest) => (rest.length > longest.length ? rest : longest),
-			"",
+export type Changed = { from: number; rest: string; behind: string };
+/** The changes at the caret, or of what is selected. An undo brings back other words anywhere, and what is dragged goes where nobody says. */
+export const AT_THE_CARET =
+	/^(insert(Text|CompositionText|FromComposition|FromPaste|LineBreak)|delete(?!ByDrag).*)$/;
+/** What is changed when the text is about to be written to between these two places. */
+export function changedAt(
+	was: Changed | undefined,
+	text: string,
+	[start, end]: readonly [number, number],
+	picked: readonly Mention[],
+): Changed | undefined {
+	const all = mentionsIn(text, picked);
+	if (was && was.from < start && text.slice(end) === was.rest + was.behind) {
+		const until = text.length - was.behind.length;
+		// Another name that is whole there has made the old end a part of the sentence: "@Figure-2 and of plate B". It can be whole again
+		// itself, also with a word of the sentence: "@Clone 7 of plate B cells", where another "B" was taken away.
+		const isIt = ({ from, to }: { from: number; to: number }) =>
+			from === was.from && to >= until;
+		const isAlone = all.every(
+			(one) => one.to <= was.from || one.from >= until || isIt(one),
 		);
+		return isAlone ? was : { ...was, rest: "", behind: text.slice(end) };
+	}
+	const one = all.find(({ from, to }) => from < start && end <= to);
+	return (
+		one && {
+			from: one.from,
+			rest: text.slice(end, one.to),
+			behind: text.slice(one.to),
+		}
+	);
 }
+/** What there is of it once that is done. "Delete" and its like take away what stands behind the caret, and others the "@" too. */
+export function leftOf(
+	was: Changed | undefined,
+	text: string,
+	caret: number,
+): Changed | undefined {
+	const from = text.slice(0, caret).lastIndexOf("@");
+	if (from < 0) return undefined;
+	const after = text.slice(caret);
+	const left = after.length - (was?.behind.length ?? 0);
+	const isLeft =
+		was?.from === from && left > 0 && (was.rest + was.behind).endsWith(after);
+	const rest = isLeft ? after.slice(0, left) : "";
+	return { from, rest, behind: after.slice(rest.length) };
+}
+/** Its end goes with what is picked where it was changed. Words that were written since are the person's own, and then the end stays too. */
+export const restOf = (text: string, at: number, { rest, behind }: Changed) =>
+	text.slice(at) === rest + behind ? rest : "";
 /** Whether what stands there needs no space before it. */
 export const isApart = (after: string) =>
 	/^[\s.,;:!?)\]}"'”’»，。、；：！？）」』】]/.test(after) ||
@@ -418,7 +634,7 @@ export const isApart = (after: string) =>
 /** What tells it from another thing of the same name: the dataset of a record, and the kind of what is in none. */
 export const apartBy = ({ within, kind }: Referable) =>
 	within ?? kindInfo[kind].word;
-const named = (one: Referable, isApart?: boolean) =>
+export const named = (one: Referable, isApart?: boolean) =>
 	`${isApart ? `${apartBy(one)}/` : ""}${one.name}${one.range ? `:${one.range}` : ""}`;
 
 /** Whether these words are its name, "@RNA-001:35-52", or that behind what it is told apart by, and say nothing else. */

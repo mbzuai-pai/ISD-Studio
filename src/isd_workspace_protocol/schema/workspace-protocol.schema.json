@@ -1705,6 +1705,13 @@
           "default": false,
           "description": "With ``complete``: there is more than what is listed, or there may be.",
           "type": "boolean"
+        },
+        "near": {
+          "description": "With ``complete`` and ``near=1``, where nothing in ``matches`` is what was typed,\nby name or by label: up to 5 other things that may have been meant, best first. Those\nthat differ only in accents, leading zeros or separators are offered beside other\nmatches, those with slips only where ``matches`` is empty or holds only the record of\nan unfinished stretch. Else empty. Records are left out, all of them, where Studio did\nnot look through them, as among more than 1,000,000 or past about a second.",
+          "items": {
+            "$ref": "#/$defs/Resolved"
+          },
+          "type": "array"
         }
       },
       "required": [

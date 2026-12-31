@@ -3,6 +3,7 @@ import {
 	completeMention,
 	type ListQuery,
 	listResources,
+	meantBy,
 	ReadRefusal,
 	readResource,
 	readStructure,
@@ -104,6 +105,23 @@ test("a record behind its dataset is asked as typed, and a shared ID is said", a
 		["workspace_read", { read: "resolve", projectId: 3, query }],
 	]);
 	expect(shared).toBe(true);
+});
+
+test("what was meant by a name that stands there is asked for by itself", async () => {
+	const ref = { uri: "isd://p/dataset/1/record/RNA-013" };
+	const answer = { matches: [], more: false, near: [{ ref }] };
+	let near: unknown;
+	const calls = await asked(
+		() => Promise.resolve(answer),
+		async () => {
+			near = (await meantBy(3, "RNA-13", 8)).near;
+		},
+	);
+	const query = { q: "@RNA-13", complete: 8, near: 1 };
+	expect(calls).toEqual([
+		["workspace_read", { read: "resolve", projectId: 3, query }],
+	]);
+	expect(near).toEqual([{ ref }]);
 });
 
 test("an answer that is no longer wanted does not arrive", async () => {

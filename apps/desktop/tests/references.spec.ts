@@ -159,13 +159,23 @@ test("the list has what a message can take along, each with what tells it apart"
 							},
 						],
 						more: true,
+						near: [
+							{ ref: { uri: figure, label: "Figure-2" }, state: "current" },
+							{ ref: { uri: figure, label: "Gone" }, state: "missing" },
+						],
 					};
 				},
 			},
 		},
 	});
 	try {
-		const { found, more } = await lookIn(3)("RNA-0");
+		const { found, more, near } = await lookIn(3)("RNA-0", true);
+		expect(near).toEqual([
+			expect.objectContaining({ id: figure, name: "Figure-2" }),
+		]);
+		expect(JSON.stringify(asked.pop())).toContain('"near":1');
+		await lookIn(3)("RNA-0");
+		expect(JSON.stringify(asked)).not.toContain("near");
 		expect(more).toBe(true);
 		expect(found).toEqual([
 			expect.objectContaining({
