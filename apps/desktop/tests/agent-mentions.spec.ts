@@ -651,6 +651,7 @@ test("in a box that scrolls the sign lies under its word, however the text came 
 test("whoever listens hears of each sign once, and never that a wrong stretch is right", async ({
 	page,
 }) => {
+	await withNames(page);
 	await open(page);
 	const heard = await spoken(page).evaluateHandle((region) => {
 		const heard: string[] = [];
@@ -660,10 +661,9 @@ test("whoever listens hears of each sign once, and never that a wrong stretch is
 		}).observe(region, { childList: true, characterData: true, subtree: true });
 		return heard;
 	});
+	// What the list says while it is there is not of the signs: "Looking…", "RNA-012:35–…".
 	const all = async () =>
-		(await heard.jsonValue()).filter(
-			(one) => one && !/pick from|Looking/.test(one),
-		);
+		(await heard.jsonValue()).filter((one) => one && !/pick from|…$/.test(one));
 	await write(page, "Is @RNA-012:35-520 like");
 	const end = "“RNA-012” ends before 520";
 	await expect(spoken(page)).toHaveText(end);
@@ -672,7 +672,10 @@ test("whoever listens hears of each sign once, and never that a wrong stretch is
 	const slip = "“RNA-04567” refers to nothing here";
 	await page.keyboard.type(" @RNA-04567 or");
 	await expect.poll(all).toEqual([end, slip]);
+	// A name is told where the answer comes after they have gone on: before that the list tells it.
+	await held(page, true);
 	await page.keyboard.type(" @Figure-1 or");
+	await held(page, false);
 	await expect.poll(all).toEqual([end, slip, "@Figure-1"]);
 	// The caret comes to one, and goes again.
 	await messageField(page).evaluate((el: HTMLTextAreaElement) =>
