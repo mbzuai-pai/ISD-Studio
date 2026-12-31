@@ -567,7 +567,12 @@ test("that files may have changed stands beside how the turn ended, and makes no
 	const row = await ended.locator("> div").first().boundingBox();
 	expect(Math.round(row?.height ?? 0)).toBe(32);
 	// Whoever asks why that is all there is to say is told when they open it.
-	const why = ended.getByText("Studio did not look for changed files");
+	const why = ended.getByText("Studio could not look for changed files");
+	await expect(why).toHaveCount(0);
+	await page.evaluate(() =>
+		window.shellDev?.service.found([], { looked: "none" }),
+	);
+	await expect(why).toHaveCount(1);
 	await expect(why).toBeHidden();
 	await ended.getByRole("button", { name: /^Stopped/ }).click();
 	await expect(why).toBeVisible();
@@ -630,7 +635,7 @@ test("that a command ran without limits has the row to itself, and in a card not
 				[...list.matchAll(/<li(.*?)>(.*?)<[/]li>/g)].flatMap(([, is, text]) =>
 					is.includes("hidden") || is.includes("data-hour")
 						? []
-						: [text.replaceAll("&#x27;", "'")],
+						: [text.replace(/<.*?>/g, "").replaceAll("&#x27;", "'")],
 				),
 		);
 		const lists = opened ? [atRest, opened] : [[], atRest];
@@ -666,11 +671,12 @@ test("where the words of a row take two lines, its sign stands behind the last o
 	await say(page, "Work");
 	await expect(slot(page, "live-line")).toContainText("sleep 60");
 	await button(page, "Stop").click();
-	const row = slot(page, "turn-summary")
-		.last()
-		.getByRole("button", {
-			name: /^Stopped by you/,
-		});
+	const title = slot(page, "turn-summary").last().getByRole("heading");
+	await expect(title).toHaveText(/files may have changed$/);
+	await page.evaluate(() =>
+		window.shellDev?.service.found([], { looked: "none" }),
+	);
+	const row = title.getByRole("button", { name: /^Stopped by you/ });
 	await expect(row).toBeVisible();
 	expect((await row.boundingBox())?.height).toBeGreaterThan(36);
 	// Wherever the words break.

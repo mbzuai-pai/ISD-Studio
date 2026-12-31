@@ -2,7 +2,15 @@
 // The person's message is a bubble at the right; what the agent says stands on the sheet without a box; what it does is a quiet
 // line that opens. These components draw what they are given: which turn there is and what is true of it now is the host's.
 import { ChevronRight, Ellipsis, TriangleAlert } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
+import { flushSync } from "react-dom";
 import { growingButton } from "@/components/ui/button";
 import {
 	Collapsible,
@@ -710,20 +718,25 @@ export function TurnSummary({
 	useEffect(() => {
 		if (isOpen) details.current?.scrollIntoView({ block: "nearest" });
 	}, [isOpen]);
-	const drawn = lines.filter(({ isLeftOut }) => !isLeftOut);
+	const [showsAll, setShowsAll] = useState(false);
+	const drawn = lines.filter(({ isLeftOut, within }) => !isLeftOut && !within);
 	const told = drawn.filter(({ isQuiet }) => !isQuiet);
-	/** It ended, and what else there is to tell has room beside that: a line like those of what the agent did, and no card. */
-	const isLine = told.every(({ short }) => short) && !because && !since;
+	/** It ended, and what else there is to tell has room beside or under that: a line like those of what the agent did, and no card. */
+	const isLine =
+		told.every(({ short, isBeneath }) => short || isBeneath) &&
+		!because &&
+		!since;
 	/** What a press on the title opens. */
 	const quiet = drawn.filter(
 		({ isQuiet, saysMore, givesWay }) =>
 			isQuiet || (isLine && (saysMore || givesWay)),
 	);
-	const telling = isLine ? [] : told;
+	const opens = quiet.length > 0;
+	const telling = isLine ? told.filter(({ isBeneath }) => isBeneath) : told;
 	const [how, ...when] = ended.split(" · ");
 	const beside = isLine
 		? told
-				.filter(({ givesWay }) => !givesWay)
+				.filter(({ givesWay, isBeneath }) => !givesWay && !isBeneath)
 				.map(({ short }) => ` · ${short}`)
 				.join("")
 		: "";
@@ -735,7 +748,7 @@ export function TurnSummary({
 			{when.length > 0 && (
 				<span className={room.hour}>{` · ${when.join(" · ")}`}</span>
 			)}
-			{quiet.length > 0 ? (
+			{opens ? (
 				<Opens turns="group-aria-expanded:rotate-90">{beside}</Opens>
 			) : (
 				beside
@@ -748,17 +761,54 @@ export function TurnSummary({
 			className="size-4 shrink-0 text-danger forced-colors:text-[color:CanvasText]"
 		/>
 	);
+	const heading = useRef<HTMLHeadingElement>(null);
+	const isIn = useRef(false);
+	// What Studio found comes once the turn has ended, and with it the title can be no button any more: whoever was on it is there still.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: another element takes its place then
+	useLayoutEffect(() => {
+		if (isIn.current && !heading.current?.contains(document.activeElement))
+			heading.current?.focus({ preventScroll: true });
+	}, [opens]);
 	/** What stands beside the title or above the summary is not to be seen here, and is copied with the rest. */
 	const list = (some: readonly TurnLine[]) =>
-		some.map((line) => (
-			<li
-				key={line.id}
-				className="break-words"
-				hidden={!telling.includes(line) && !quiet.includes(line)}
-			>
-				{line.text}
-			</li>
-		));
+		some.map((line) => {
+			const under = lines.filter(({ within }) => within === line.id);
+			return (
+				<li
+					key={line.id}
+					className="[overflow-wrap:anywhere]"
+					hidden={
+						line.within
+							? line.isMore && !showsAll
+							: !telling.includes(line) && !quiet.includes(line)
+					}
+				>
+					{line.opens ? (
+						<button
+							type="button"
+							aria-expanded={showsAll}
+							onClick={({ currentTarget: button }) => {
+								const next = button.closest("ul")?.querySelector("li[hidden]");
+								flushSync(() => setShowsAll((is) => !is));
+								// It stands behind them, and whoever pressed it is still on it: of very many the first come before that.
+								button.scrollIntoView({ block: "nearest" });
+								next?.scrollIntoView({ block: "nearest" });
+							}}
+							className="group -mx-1.5 rounded-md px-1.5 text-left hover:bg-fill hover:text-chalk"
+						>
+							<Opens turns="group-aria-expanded:-rotate-90">
+								{showsAll ? "Fewer" : `${line.text}`}
+							</Opens>
+						</button>
+					) : (
+						<span data-said={line.within ? "  " : ""}>{line.text}</span>
+					)}
+					{under.length > 0 && (
+						<ul className="mt-[3px] space-y-[3px] pl-3">{list(under)}</ul>
+					)}
+				</li>
+			);
+		});
 	return (
 		<section
 			aria-label={`Summary: ${ended}`}
@@ -779,7 +829,14 @@ export function TurnSummary({
 				)}
 			>
 				<h4
+					ref={heading}
 					tabIndex={-1}
+					onFocus={() => {
+						isIn.current = true;
+					}}
+					onBlur={() => {
+						isIn.current = false;
+					}}
 					data-agent-spot={last ? "answer" : undefined}
 					data-card-heading
 					className={cn(
@@ -787,7 +844,7 @@ export function TurnSummary({
 						!isLine && "font-medium text-chalk",
 					)}
 				>
-					{quiet.length > 0 ? (
+					{opens ? (
 						<button
 							type="button"
 							aria-expanded={isOpen}
@@ -877,7 +934,7 @@ export function TurnSummary({
 			)}
 			{since && <p className="text-base font-medium text-chalk">{since}</p>}
 			{telling.length > 0 && (
-				<ul className={cn("mb-1 grid gap-[3px]", because && "mt-[3px]")}>
+				<ul className={cn("mb-1 space-y-[3px]", because && "mt-[3px]")}>
 					{list(telling)}
 				</ul>
 			)}
@@ -887,7 +944,7 @@ export function TurnSummary({
 				hidden={!isOpen}
 				className="mb-1 scroll-mb-2 space-y-[3px]"
 			>
-				{list(lines.filter((line) => !telling.includes(line)))}
+				{list(lines.filter((line) => !line.within && !telling.includes(line)))}
 				{beside && when.length > 0 && (
 					<li data-hour className={room.inside}>
 						Ended at {when.join(" · ")}

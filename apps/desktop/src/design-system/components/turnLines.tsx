@@ -64,8 +64,18 @@ export type TurnRecord = {
 	 * and all commands where each of them was allowed more.
 	 */
 	mayWrite?: boolean;
-	/** Studio did not look at the project folder: what is known of changes is what the runtime reported. */
+	/** Studio did not look at the project folder, or not at all of it: what is known of changes is what the runtime reported. */
 	reportedOnly?: boolean;
+	/** What else Studio found changed in the folder when it looked after the turn. That the turn did it, only the time says. */
+	found?: {
+		looked: "all" | "part" | "none";
+		files: readonly { name: string; isGone?: boolean; isNew?: boolean }[];
+		more?: number;
+		/** Of those that have no name here some can be deleted too. */
+		isMoreGone?: boolean;
+		/** Another session's turn ran in the folder meanwhile. */
+		isShared?: boolean;
+	};
 	/** What runs the agent, by its name: "Codex". */
 	runtime?: string;
 	before?: ToldBefore;
@@ -95,7 +105,17 @@ export type TurnLine = {
 	saysMore?: boolean;
 	/** Another line has the row to itself: there this one opens with the rest, and in a card it stands with the others. */
 	givesWay?: boolean;
+	/** It stands under that row, and makes no card of it. */
+	isBeneath?: boolean;
+	/** The line that this one belongs to, by its id. */
+	within?: string;
+	/** What stands behind it: `all` of them are there once it is pressed. */
+	opens?: "all";
+	isMore?: boolean;
 };
+
+/** More files than this are named once somebody asks. One more has the place of the line that would count it. */
+const NAMED = 5;
 
 type What = TurnRecord["acts"][number]["what"];
 /** The same is said of each of them. */
@@ -107,6 +127,86 @@ const all = (said: string): Record<What, string> => ({
 });
 const several = (n: number, what: string) =>
 	`${n} ${what}${n === 1 ? "" : "s"}`;
+
+function foundLines(
+	{
+		looked,
+		files,
+		more = 0,
+		isMoreGone,
+		isShared,
+	}: NonNullable<TurnRecord["found"]>,
+	isBeside: boolean,
+): TurnLine[] {
+	const named = files.length === NAMED + 1 ? NAMED + 1 : NAMED;
+	const others = files.slice(named);
+	const gone = others.filter(({ isGone }) => isGone).length;
+	const isAllNew = !more && others.every(({ isNew }) => isNew);
+	const lineOf = ({
+		name,
+		isGone,
+		isNew,
+	}: (typeof files)[number]): TurnLine => {
+		const words = agentWords(name);
+		const at = words.lastIndexOf("/") + 1;
+		return {
+			id: `found:${name}`,
+			within: "found",
+			text: (
+				<>
+					{words.slice(0, at)}
+					<b className="font-medium text-chalk">{words.slice(at)}</b>
+					{isGone
+						? ", deleted"
+						: isNew === undefined
+							? ", new or changed"
+							: isNew
+								? ", new"
+								: ", changed"}
+				</>
+			),
+		};
+	};
+	const rest = `${files.length > 0 ? "and " : ""}${several(more, "more file")}`;
+	return [
+		{
+			id: "found",
+			isBeneath: true,
+			text: `${isBeside ? "Also in" : "In"} the folder while this ${isShared ? "and another session" : "turn"} ran`,
+		},
+		...files.slice(0, named).map(lineOf),
+		...others.map((one) => ({ ...lineOf(one), isMore: true })),
+		...(more > 0
+			? [
+					{
+						id: "found-rest",
+						within: "found",
+						isMore: others.length > 0,
+						text: rest,
+					},
+				]
+			: []),
+		...(others.length > 0
+			? [
+					{
+						id: "found-more",
+						within: "found",
+						opens: "all" as const,
+						text: `and ${several(others.length + more, isAllNew ? "more new file" : "more file")}${gone > 0 ? `, ${isMoreGone ? "at least " : ""}${gone} deleted` : ""}`,
+					},
+				]
+			: []),
+		...(looked === "part"
+			? [
+					{
+						id: "found-part",
+						isBeneath: true,
+						text: "There may be more: Studio could not look everywhere",
+					},
+				]
+			: []),
+	];
+}
 
 /**
  * "This turn changed nothing" is said only where no command ran, and nothing else that could write. What a command wrote nobody has seen
@@ -130,6 +230,7 @@ export function turnLines({
 	tools = [],
 	mayWrite = false,
 	reportedOnly = false,
+	found,
 	runtime = "agent",
 	before = {},
 	read,
@@ -196,6 +297,11 @@ export function turnLines({
 		0,
 	);
 	const hasRun = started > 0;
+	/** What was written in the folder is seen where Studio looked at all of it. */
+	const isSeen = found !== undefined && !reportedOnly;
+	const cannotTell = isSeen
+		? "read, reached or wrote elsewhere"
+		: "read, wrote or reached";
 	/** Nothing ran or was let go that could have changed something without a word of it here. */
 	const isNothing =
 		changed.length === 0 &&
@@ -210,6 +316,11 @@ export function turnLines({
 			free +
 			open.filter(({ what }) => what !== "question").length ===
 			0;
+	/** Of a turn that could have written nothing it is somebody else's, and is not said. */
+	const isFound =
+		!isNothing &&
+		found !== undefined &&
+		found.files.length + (found.more ?? 0) > 0;
 	/** One of the lines below says that Studio cannot tell what was written. */
 	const isTold =
 		free +
@@ -224,7 +335,7 @@ export function turnLines({
 	const knowsTools =
 		tools.length > 0 && tools.every((one) => before.tools?.includes(one));
 	/** Something could have changed files, beside those that were reported, and nobody would have told of it. */
-	const isUnseen =
+	const mayBeMore =
 		reportedOnly &&
 		(mayWrite ||
 			knowsTools ||
@@ -232,8 +343,10 @@ export function turnLines({
 				({ what, unlimited }) =>
 					what !== "question" && !(what === "command" && unlimited),
 			));
+	/** What was found says that itself. */
+	const isUnseen = mayBeMore && !isFound;
 	/** Its commands ran, and its limits let them write nothing. */
-	const isHeld = reportedOnly && !isTold && !isUnseen && hasRun;
+	const isHeld = reportedOnly && !isTold && !mayBeMore && hasRun;
 	const [text, short] = isNothing
 		? ["This turn changed nothing", "changed nothing"]
 		: reportedOnly
@@ -285,9 +398,10 @@ export function turnLines({
 							]
 						: []),
 				]
-			: isNothing || isHeld || !reportedOnly
+			: !isFound && (isNothing || isHeld || !reportedOnly)
 				? [none]
 				: []),
+		...(isFound ? foundLines(found, changed.length > 0) : []),
 		...(isUnseen ? [unseen] : []),
 		...(counts.length > 0 && !isCounted
 			? [
@@ -303,7 +417,7 @@ export function turnLines({
 			? [
 					{
 						id: "limits",
-						text: `${several(free, "command")} ran ${without}. Studio cannot tell what ${free === 1 ? "it" : "they"} read, wrote or reached.`,
+						text: `${several(free, "command")} ran ${without}. Studio cannot tell what ${free === 1 ? "it" : "they"} ${cannotTell}.`,
 						short: knowsFree
 							? `ran ${free < started ? "partly " : ""}without limits`
 							: undefined,
@@ -334,7 +448,7 @@ export function turnLines({
 			? [
 					{
 						id: "granted",
-						text: `You let every command ${listOf(granted)}. Studio cannot tell what they read, wrote or reached.`,
+						text: `You let every command ${listOf(granted)}. Studio cannot tell what they ${cannotTell}.`,
 					},
 				]
 			: []),
@@ -374,19 +488,21 @@ export function turnLines({
 			? [
 					{
 						id: "tools",
-						text: `Used ${listOf(tools)}. Studio cannot tell what ${tools.length === 1 ? "that tool" : "those tools"} changed or sent.`,
+						text: `Used ${listOf(tools)}. Studio cannot tell what ${tools.length === 1 ? "that tool" : "those tools"} changed ${isSeen ? "elsewhere " : ""}or sent.`,
 						isQuiet: knowsTools,
 					},
 				]
 			: []),
 		// For whoever asks why it says no more of the files, where no line above has said it.
-		...((isUnseen && !isTold) || isHeld
+		...((isUnseen && !isTold && found) || isHeld
 			? [
 					{
 						id: "why",
-						text: isUnseen
-							? "Studio did not look for changed files"
-							: `The limits let no command write, unless your own ${runtime} settings allow it`,
+						text: !isUnseen
+							? `The limits let no command write, unless your own ${runtime} settings allow it`
+							: found?.looked === "part"
+								? "Studio could not look at the whole project folder"
+								: "Studio could not look for changed files",
 						isQuiet: true,
 					},
 				]

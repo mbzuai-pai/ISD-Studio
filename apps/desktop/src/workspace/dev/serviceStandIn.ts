@@ -4,7 +4,7 @@
 // What the runtime does is in the message. "Run touch one.txt" asks for that command, and "Both a and b" for
 // two at once. "Ask which colour" asks the person, "Choose which colour" with two answers to choose from, and "Quiz which colour" two
 // questions at once, and "Whisper which colour" for a secret.
-// "Work" runs until `finish()` or a stop. "Fail" fails. Anything else is answered with a few words.
+// "Work" runs until `finish()` or a stop. "Use BLAST" uses a tool that it was given. "Fail" fails. Anything else is answered with a few words.
 import type { AgentFailure, AgentStreamEvent } from "@/agent-bridge/client";
 import type {
 	ApprovalRequest,
@@ -92,6 +92,7 @@ export class ServiceStandIn {
 	#seq = 0;
 	#count = { turn: 0, item: 0, approval: 0, given: 0 };
 	#turn?: string;
+	#last?: string;
 	#item?: string;
 	/** The command that began last has not ended. */
 	#isRunning = false;
@@ -284,6 +285,33 @@ export class ServiceStandIn {
 			may_have_arrived: true,
 			record: "unchecked",
 		});
+	}
+	/** Studio has looked at the project folder after the last turn (ADR 0021): "-" is gone, "+" is new, and of "?" that is not known. */
+	found(
+		files: readonly string[],
+		more: Partial<BridgeEventData["notice"]> = {},
+	) {
+		this.#tell(
+			"notice",
+			{
+				code: "turn-files",
+				looked: "all",
+				files: files.map((one) => {
+					const path = one.replace(/^[-+?]/, "");
+					const isGone = one.startsWith("-");
+					const pin = isGone ? "absent" : `sha256:${"a".repeat(64)}`;
+					return {
+						path,
+						ref: `isd://3f2a9c1e-7b64-4d08-9e15-c2a7d5f0b816/file/${encodeURIComponent(path)}?v=${pin}`,
+						...(!/^[-?]/.test(one) && { new: one !== path }),
+					};
+				}),
+				more_files: 0,
+				other_sessions: false,
+				...more,
+			},
+			{ turn: this.#last },
+		);
 	}
 	/** The shell holds back what the service tells, and passes it on later: the answers are here before the events. */
 	tells(on: boolean) {
@@ -619,7 +647,13 @@ export class ServiceStandIn {
 				{ label: "Grey", description: "For print" },
 			]);
 		else if (first === "Work") this.#starts("sleep 60");
-		else if (first === "Own") {
+		else if (first === "Use") {
+			const of = { turn, item: `item-${++this.#count.item}` };
+			const its = { tool: rest, server: "lab" };
+			this.#tell("tool.started", its, of);
+			this.#tell("tool.ended", { ...its, status: "completed" }, of);
+			this.#endTurn("completed");
+		} else if (first === "Own") {
 			for (const one of rest.split(" and ")) this.#asksForItself(one);
 			this.#starts("sleep 60");
 		} else if (first === "Fail")
@@ -875,6 +909,7 @@ export class ServiceStandIn {
 			{ status, error: null, forced_shutdown: false, ...more },
 			{ turn: this.#turn },
 		);
+		this.#last = this.#turn;
 		this.#turn = undefined;
 		if (status !== "completed")
 			this.#back(status === "failed" ? "turn-failed" : "turn-interrupted");
