@@ -4,6 +4,7 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { type RefObject, useLayoutEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
+import { KeepsPlace } from "./KeepsPlace";
 import { KindIcon, kindInfo } from "./kinds";
 import { ErrorLine } from "./marks";
 import { apartBy, halfRange, type Referable } from "./mentions";
@@ -95,6 +96,7 @@ export function MentionList({
 						"overflow-y-auto overscroll-contain rounded-xl p-1.5 text-base shadow-pop outline-none",
 					)}
 				>
+					<KeepsPlace />
 					<div ref={list} id={id} role="listbox" aria-label="Refer to">
 						{found.map((one, n) => (
 							// biome-ignore lint/a11y/useKeyWithClickEvents: the keys are the field's, which has the focus

@@ -293,7 +293,12 @@ export function MessageField({
 				// Nobody marks what is under the field: a name that is not sent yet would go along with the words around it.
 				className={cn(text, lines, "invisible select-none overflow-y-auto")}
 			>
-				<Marked text={value} picked={refers?.picked} left={referring.left} />
+				<Marked
+					text={value}
+					picked={refers?.picked}
+					left={referring.left}
+					on={referring.on}
+				/>
 				{/* The last line has its height before anything is written on it. */}
 				{"\u200b"}
 			</div>
@@ -355,11 +360,14 @@ function Marked({
 	text,
 	picked,
 	left,
+	on,
 }: {
 	text: string;
 	picked?: readonly Mention[];
 	/** What looks like a reference and is none. */
 	left: readonly { from: number; to: number }[];
+	/** The one of these that something is said of. */
+	on?: number;
 }) {
 	let done = 0;
 	const parts = [
@@ -377,10 +385,11 @@ function Marked({
 					<span
 						data-slot={isLeft ? "mention-left" : "mention"}
 						data-from={from}
+						data-on={(isLeft && from === on) || undefined}
 						className={cn(
 							"visible text-transparent",
 							isLeft
-								? "underline decoration-2 decoration-dashed decoration-warning underline-offset-3 forced-colors:decoration-[CanvasText]"
+								? "underline decoration-2 decoration-dashed decoration-warning underline-offset-3 data-on:rounded-[5px] data-on:bg-warning/20 forced-colors:decoration-[CanvasText] forced-colors:data-on:decoration-solid"
 								: "rounded-[5px] box-decoration-clone bg-line-2 shadow-[0_0_0_2px_var(--line-2)] forced-colors:outline",
 						)}
 					>

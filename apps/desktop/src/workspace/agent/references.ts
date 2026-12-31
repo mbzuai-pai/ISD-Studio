@@ -14,6 +14,7 @@ import {
 } from "@/design-system/components";
 import {
 	completeMention,
+	meantBy,
 	ReadRefusal,
 	readResource,
 	resolveReference,
@@ -69,22 +70,20 @@ function pathOf(uri: string) {
 	}
 }
 
+/** What can go with a message: one with something that is not there would be refused. */
+const goes = ({ ref, state }: Resolved) =>
+	(state === "current" || state === "stale") &&
+	GOES.has(pathOf(ref.uri)[0]?.kind ?? "");
 /** What "@" finds in this project. */
 export const lookIn =
 	(project: number): Refers["look"] =>
-	async (typed) => {
-		const { matches, more } = await completeMention(project, typed, MOST);
-		return {
-			// A message with something that is not there would be refused.
-			found: matches
-				.filter(
-					({ ref, state }) =>
-						(state === "current" || state === "stale") &&
-						GOES.has(pathOf(ref.uri)[0]?.kind ?? ""),
-				)
-				.flatMap((match) => referableOf(match) ?? []),
-			more,
-		};
+	async (typed, isMeant) => {
+		const ask = isMeant ? meantBy : completeMention;
+		const { matches, more, near } = await ask(project, typed, MOST);
+		const [found, meant] = [matches, near ?? []].map((all) =>
+			all.filter(goes).flatMap((match) => referableOf(match) ?? []),
+		);
+		return { found, more, near: meant };
 	};
 
 /** So many are asked at a time: an answer can name hundreds, and the service has others to answer. */

@@ -17,7 +17,10 @@ import { spokenShortcut } from "../shortcuts";
 import {
 	CHOOSE_KEY,
 	canPick,
+	endOfName,
+	farFrom,
 	isOver,
+	type LeftName,
 	LeftTip,
 	signOf,
 	useLeft,
@@ -25,11 +28,18 @@ import {
 } from "./MentionLeft";
 import { keyOf, MentionList, nameIn } from "./MentionList";
 import {
+	AT_THE_CARET,
+	type Changed,
+	changedAt,
+	ENDS,
 	endOf,
 	goesOnWith,
 	halfRange,
+	isAlmost,
 	isApart,
+	isBegun,
 	isGoingOn,
+	leftOf,
 	type Mention,
 	mentionsIn,
 	type Referable,
@@ -45,10 +55,19 @@ import {
 } from "./mentions";
 import { useDelayedFlag } from "./useDelayedFlag";
 
-export type Found = { found: readonly Referable[]; more?: boolean };
+export type Found = {
+	found: readonly Referable[];
+	more?: boolean;
+	/** What may have been meant by a name that nothing has, best first. */
+	near?: readonly Referable[];
+};
 export type Refers = {
 	/** What there is to pick for what was typed after "@", best first. */
-	look: (typed: string) => Promise<Found>;
+	look: (
+		typed: string,
+		/** The name stands there, and nobody is typing it: what may have been meant by it is looked for too. */
+		isMeant?: boolean,
+	) => Promise<Found>;
 	/** What was picked for this message so far (`mentions.ts`). */
 	picked: readonly Mention[];
 	onPick: (mention: Mention) => void;
@@ -58,8 +77,8 @@ const NOTHING: readonly Mention[] = [];
 /** Of a text that is pasted nobody wants to hear twenty. */
 const TOLD_AT_ONCE = 3;
 const GATHERED = 200;
-/** So long after a letter whoever writes a name has paused. */
-const PAUSED = 600;
+/** Whoever writes a name has paused already when it is looked for. So much longer, and they have stopped. */
+const PAUSED = 350;
 /** What "Attach" asks the field for: an "@", with its list. */
 export const REFER = "isd:refer";
 /** A sign that belongs to the word before it. */
@@ -73,7 +92,14 @@ export function useReferring(
 	const listId = useId();
 	const [at, setAt] = useState<{ from: number; typed: string }>();
 	const [answer, setAnswer] = useState<
-		(Found & { typed: string; rest: string; failed?: boolean }) | undefined
+		| (Found & {
+				typed: string;
+				rest: string;
+				failed?: boolean;
+				/** What the text goes on with behind the name that something was meant by. */
+				goesOn?: string;
+		  })
+		| undefined
 	>();
 	const [active, setActive] = useState(0);
 	/** What the person closed the list on. Without `typed` it is all that this "@" begins. */
@@ -82,6 +108,8 @@ export function useReferring(
 	const early = useRef<{ typed: string; key: string }>(undefined);
 	/** The row that the person went to: it stays chosen as long as it is listed. */
 	const chosen = useRef<string>(undefined);
+	/** How often the list was opened for a name that stands there: also where the same was typed last. */
+	const [opens, setOpens] = useState(0);
 	/** The last try on this, where Studio could not look. */
 	const [again, setAgain] = useState<string>();
 	/** Where the person began one, and did not change one that was there. */
@@ -168,6 +196,7 @@ export function useReferring(
 					}),
 				);
 		};
+		const isOpened = opened.current?.from === at.from;
 		const then = (
 			answer: Found & { failed?: boolean },
 			word?: Mention,
@@ -195,14 +224,29 @@ export function useReferring(
 			// Behind the space after a whole name nothing is offered before the next letter: most sentences just go on.
 			const isBehind = isWritten(typed.trimEnd()) && typed.endsWith(" ");
 			// Where the name is right there is no other to offer: what is wrong with the stretch is said where it stands.
-			const found =
+			const begins =
 				isBehind || isNamed
 					? []
 					: goesOn
 						? answer.found.filter((one) => goesOnWith(typed, one))
 						: answer.found;
+			// While it is typed nothing is guessed, but "RNA-13" is the "RNA-013" sooner than one of the "RNA-130".
+			const meant = (answer.near ?? []).filter(
+				(one) => isOpened || isMended || isAlmost(typed, one),
+			);
+			// Whoever wrote the dataset before it reads it there again: it can be the one with the slip.
+			const near = meant.map((one) =>
+				typed.includes("/") && one.within ? { ...one, isShared: true } : one,
+			);
+			const others = begins.filter(
+				(one) => !near.some((it) => keyOf(it) === keyOf(one)),
+			);
+			// Whoever writes the zeros goes on: "RNA-01" is the beginning of "RNA-012" before it is the "RNA-001".
+			const goesFirst = isOpened || !/(?<!\d)0\d*$/.test(typed);
+			const found = goesFirst ? [...near, ...others] : [...others, ...near];
 			const rows = found.filter((one) => halfRange(typed, one) === undefined);
-			const whole = wholeOf(typed, found);
+			// What was meant is offered, and never taken for what stands there.
+			const whole = wholeOf(typed, begins);
 			const isEmpty = rows.length === 0 && (!answer.failed || goesOn);
 			// Of a stretch the half finds what the whole of it does not, and the other way round. Behind it nothing does.
 			const isNothing =
@@ -221,14 +265,23 @@ export function useReferring(
 				if (isNothing && now?.startsWith(typed)) setNone(typed);
 				else if (isNow) {
 					setAnswer({ ...answer, found, typed, rest });
+					// Of a name that is mended the rest stands there, or a part of it: "@Sampl 2 today" was no "Sample 1 treated".
+					const goes = rows.map((one) =>
+						isMended ? wordsOf(one, typed, behind).length : 0,
+					);
+					const most = Math.max(...goes);
 					const at = rows.findIndex((one) =>
 						chosen.current
 							? keyOf(one) === chosen.current
-							: // Of a name that is mended the rest stands there.
-								isMended &&
-								(wordsOf(one, typed, behind, 0) || endOf(one, typed, behind)),
+							: isMended &&
+								(wordsOf(one, typed, behind, true) ||
+									endOf(one, typed, behind)),
 					);
-					setActive(Math.max(at, 0));
+					setActive(
+						at < 0 && !chosen.current && most > 0
+							? goes.indexOf(most)
+							: Math.max(at, 0),
+					);
 				}
 			});
 			if (!isNow && !(isNothing && now?.startsWith(typed))) return;
@@ -237,18 +290,34 @@ export function useReferring(
 			early.current = undefined;
 			// It was meant for the message.
 			if (isEmpty && pressed === "Enter") sends();
-			// One thing has this name: that was meant. Of several the person chooses, and also where more stands behind it.
-			if (pressed && rows.length === 1 && !answer.more && !isMended)
+			// One thing has this name: that was meant. Of several the person chooses, and also where more stands behind it. What is only
+			// guessed nobody has seen yet.
+			if (
+				pressed &&
+				rows.length === 1 &&
+				near.length === 0 &&
+				!answer.more &&
+				!isMended
+			)
 				latest.current.pick(rows[0]);
 		};
 		const { look } = latest.current;
 		if (!look) return;
-		const there = isMended
-			? wholeAt(value, wordAt(value, at.from), look)
-			: undefined;
-		Promise.all([look(typed), there]).then(
-			([answer, there]) => {
-				const { whole, isNamed } = there ?? {};
+		const word = wordAt(value, at.from);
+		const there = isMended ? wholeAt(value, word, look) : undefined;
+		// With a number at its end it can be a whole name.
+		const asksNear = isOpened || (!isMended && /\D\d+$/.test(typed));
+		Promise.all([look(typed, asksNear), there]).then(
+			([found, there]) => {
+				const { whole, first, isNamed } = there ?? {};
+				// What was meant by the whole word, and not by the half of it before the caret.
+				const meantTo = first ? endOfName(value, word, first) : 0;
+				// Behind that name the sentence is written.
+				const isIn = at.from + 1 + typed.length <= meantTo;
+				const answer =
+					first && isIn
+						? { ...found, near: first.near, goesOn: value.slice(meantTo) }
+						: found;
 				// "@Sample 1" with a sentence behind it can still be "@Sample 12".
 				const isIt =
 					rest ||
@@ -258,7 +327,7 @@ export function useReferring(
 			},
 			() => then({ found: [], failed: true }),
 		);
-	}, [isOn, typed, rest, isNone, again]);
+	}, [isOn, typed, rest, isNone, again, opens]);
 
 	const all = (!isNone && answer?.found) || [];
 	const isHalf = (one: Referable) => halfRange(typed ?? "", one) !== undefined;
@@ -276,11 +345,12 @@ export function useReferring(
 	// biome-ignore lint/correctness/useExhaustiveDependencies: only where the text is another one
 	useLayoutEffect(() => {
 		if (own.current?.text === value) return;
-		own.current = undefined;
+		own.current = stood.current = undefined;
 		leave();
 	}, [value]);
-	/** The one that the pointer is over, and where the caret has come to. Whoever writes is told nothing. */
+	/** The one that the pointer is over, that whose reason it has brought, and where the caret has come to. Whoever writes is told nothing. */
 	const [over, setOver] = useState<number>();
+	const [shown, setShown] = useState<number>();
 	const [inside, setInside] = useState<number>();
 	const left = useLeft({
 		look: refers?.look,
@@ -289,7 +359,8 @@ export function useReferring(
 		picked: picked ?? NOTHING,
 		own,
 		isTyped: isOn && !isNone && (waits || isOpen) ? at?.from : undefined,
-		isOpen,
+		// Under the list for a name that stands there the sign says which one that is.
+		isOpen: isOpen && opened.current?.from !== at?.from,
 		none: isNone && at && none ? { from: at.from, typed: none } : undefined,
 		isRead: over !== undefined || inside !== undefined,
 		onWhole: add,
@@ -297,26 +368,81 @@ export function useReferring(
 	const around = (caret: number) =>
 		left.find(({ from, to }) => from < caret && caret <= to);
 	const wroteTo = useRef<number>(undefined);
-	const isLong = useDelayedFlag(over !== undefined, 300);
+	/** The reason comes where the pointer rests, and stays while it goes there, over other names too. */
+	const goes = useRef<{ to?: number; wait?: ReturnType<typeof setTimeout> }>(
+		{},
+	);
+	const boxOf = () =>
+		document.getElementById(`${listId}-left`)?.getBoundingClientRect();
+	const rests = () => {
+		const { to, wait } = goes.current;
+		clearTimeout(wait);
+		goes.current.wait = setTimeout(
+			() => {
+				setShown(to);
+			},
+			to === undefined ? 500 : 300,
+		);
+	};
+	const points = (to?: number) => {
+		setOver(to);
+		if (goes.current.to === to) return;
+		goes.current.to = to;
+		rests();
+	};
+	// biome-ignore lint/correctness/useExhaustiveDependencies: what they read is of now
+	useEffect(() => {
+		if (shown === undefined) return;
+		let last = Number.POSITIVE_INFINITY;
+		const nears = (event: globalThis.PointerEvent) => {
+			const box = boxOf();
+			const far = box ? farFrom(box, event) : 0;
+			// Whoever comes nearer is on the way to it.
+			if (far < last && goes.current.to !== shown) rests();
+			last = far;
+		};
+		window.addEventListener("pointermove", nears);
+		return () => window.removeEventListener("pointermove", nears);
+	}, [shown]);
+	const goneFrom = () => {
+		clearTimeout(goes.current.wait);
+		goes.current = {};
+		setOver(undefined);
+		setShown(undefined);
+	};
+	useEffect(() => () => clearTimeout(goes.current.wait), []);
+	// Until it is known what may have been meant there is no reason yet.
+	const why = (one?: LeftName) => (one?.isEarly ? undefined : one);
 	const told = isOpen
 		? undefined
-		: (left.find(({ from }) => from === over && isLong) ??
-			(inside === undefined ? undefined : around(inside)));
-	const reasonOf = (one: (typeof left)[number]) =>
-		`${one.why}${canPick(one) ? `. ${spokenShortcut(CHOOSE_KEY)} to choose` : ""}`;
-	const reason = told && reasonOf(told);
+		: (why(left.find(({ from }) => from === shown)) ??
+			why(inside === undefined ? undefined : around(inside)));
+	const reasonOf = (some: typeof left, more = 0) => {
+		const whys = [
+			...some.map(({ why }) => why),
+			...(more > 0 ? [`And ${more} more`] : []),
+		]
+			.join(". ")
+			.replaceAll("?.", "?");
+		return some.some(canPick)
+			? `${whys}${whys.endsWith("?") ? "" : "."} ${spokenShortcut(CHOOSE_KEY)} to choose`
+			: whys;
+	};
+	const reason = told && reasonOf([told]);
 	useEffect(() => {
 		if (!reason) return;
-		setSaid(reason);
+		// It can have been told last when the sign came: only what is not the same is told again.
+		setSaid((said) => (said === reason ? `${reason}\u00a0` : reason));
 		// Else coming to it once more would be no news.
-		return () => setSaid((said) => (said === reason ? "" : said));
+		return () => setSaid((said) => (said.trim() === reason ? "" : said));
 	}, [reason]);
 	/**
 	 * Whoever listens hears of each sign once, when it comes: also where a text was pasted, or they have gone on. Of a name that is
 	 * still written they hear when they pause, and not of every letter.
 	 */
 	const signed = useRef<readonly string[]>([]);
-	const stand = left.map(({ name }) => name).join("\n");
+	const sure = left.filter(({ isEarly }) => !isEarly);
+	const stand = sure.map(({ name }) => name).join("\n");
 	// While the list is open it is the list that is heard.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: news is another name, or that they have gone on from one
 	useEffect(() => {
@@ -327,14 +453,9 @@ export function useReferring(
 		const tell = (come: typeof left) => {
 			signed.current = [...signed.current, ...come.map(({ name }) => name)];
 			const more = come.length - TOLD_AT_ONCE;
-			setSaid(
-				[
-					...come.slice(0, TOLD_AT_ONCE).map(reasonOf),
-					...(more > 0 ? [`And ${more} more`] : []),
-				].join(". "),
-			);
+			setSaid(reasonOf(come.slice(0, TOLD_AT_ONCE), more));
 		};
-		const come = left.filter(({ name }) => !signed.current.includes(name));
+		const come = sure.filter(({ name }) => !signed.current.includes(name));
 		const written = come.filter(({ from }) => from === at?.from);
 		const others = come.filter((one) => !written.includes(one));
 		const waits = [
@@ -351,11 +472,16 @@ export function useReferring(
 	/** The list for a name that stands there: what is picked takes its place. */
 	const choose = ({ from, to, name }: (typeof left)[number]) => {
 		field.current?.focus();
+		// What nothing begins with can have been meant for something.
+		setNone(undefined);
 		closed.current = undefined;
 		offered.current = undefined;
 		begun.current = undefined;
 		opened.current = { from, to };
-		setOver(undefined);
+		setOpens((n) => n + 1);
+		// What was found for what was typed is no answer to this: a key that is pressed now waits for one.
+		setAnswer(undefined);
+		goneFrom();
 		setInside(undefined);
 		setAt({ from, typed: name });
 	};
@@ -377,12 +503,15 @@ export function useReferring(
 	const moved = (by?: "writing" | "deleting" | "paste" | "other") => {
 		const el = field.current;
 		if (!el || !refers) return;
+		// An undo gives back what a pick took the place of, and marks it: the next letter would be written over it.
+		if (by === "other" && el.value[el.selectionStart] === "@")
+			el.setSelectionRange(el.selectionEnd, el.selectionEnd);
 		const caret = el.selectionStart;
 		if (by) {
 			wroteTo.current = caret;
 			own.current = { text: el.value, isPasted: by === "paste" };
 			opened.current = undefined;
-			setOver(undefined);
+			goneFrom();
 		}
 		const name = opened.current;
 		if (name && name.from < caret && caret <= name.to) return;
@@ -430,40 +559,110 @@ export function useReferring(
 			if (there) begun.current = undefined;
 		} else if (at?.typed !== now.typed) leave();
 	};
+	/** What was typed for this row. The answer can be of a moment ago, and the sentence behind the name written since. */
+	const typedFor = (one: Referable) => {
+		const { typed = "" } = at ?? {};
+		const shown = answer?.typed ?? typed;
+		if (typed === shown || isBegun(typed, one)) return typed;
+		// They can have taken letters back too, and what they wrote behind a space then is of the sentence.
+		const other = [...shown].findIndex((sign, n) => sign !== typed[n]);
+		const both = other < 0 ? shown : shown.slice(0, other);
+		const [rest] = typed.slice(both.length).split(/\s/, 1);
+		if (other >= 0 && both.endsWith(" ")) return both.trimEnd();
+		const word = both + rest.replace(ENDS, "");
+		// "Clone 7 o" has become "Clone 7 or not".
+		const before = word.slice(0, Math.max(word.lastIndexOf(" "), 0));
+		return rest && before && !isBegun(word, one) && isBegun(before, one)
+			? before
+			: word;
+	};
+	/** Where a name ends that stands there. Only as much of it is known as begins one: "Clone 7 of plat" of "Clone 7 of plat B". */
+	const endWith = (
+		one: Referable,
+		{ from, to }: { from: number; to: number },
+	) => {
+		const text = field.current?.value ?? "";
+		return to + wordsOf(one, text.slice(from + 1, to), text.slice(to)).length;
+	};
 	const pick = (one: Referable) => {
 		const el = field.current;
 		if (!el || !at) return;
-		const after = el.value.slice(el.selectionStart);
-		const { to } = opened.current ?? {};
-		// Behind an "@" that was only now written stands nothing that belongs to it.
-		const ends = to
-			? [el.value.slice(el.selectionStart, to)]
-			: begun.current === at.from
-				? []
+		// Where the name was typed to that the rows are for. The caret can have been put elsewhere since, without a word to the page.
+		const meant = typedFor(one);
+		const typedTo = at.from + 1 + meant.length;
+		const after = el.value.slice(typedTo);
+		const to = opened.current && endWith(one, opened.current);
+		// A stretch that it does not have stays, and is told next: "@RNA-O2:70-80" was meant for "RNA-012", which ends before that.
+		const bare = (some: string) =>
+			one.range ? some : some.replace(/:\d[\d.–-]*$/, "");
+		const word = bare(rest);
+		/** Words, or signs, that are its own. */
+		const ownIn = (some: string) =>
+			wordsOf(one, meant, some) || signsOf(one, meant, some);
+		// Behind an "@" that was only now written stands nothing that belongs to it, but what they have written since the row was offered.
+		const ends =
+			begun.current === at.from
+				? [ownIn(at.typed.slice(meant.length))]
 				: [
-						rest +
-							(wordsOf(one, at.typed, after.slice(rest.length)) ||
-								signsOf(one, at.typed, after.slice(rest.length))),
-						restOf(after, known()),
-						endOf(one, at.typed, after),
+						word + ownIn(after.slice(word.length)),
+						stood.current ? restOf(el.value, typedTo, stood.current) : "",
+						bare(endOf(one, meant, after)),
+						// What was meant by all that stands there takes the place of it: "Figure 1", with the caret behind "Figure".
+						// The answer can be of what stood there a moment ago, so what goes on is found again by its words.
+						answer?.goesOn !== undefined &&
+						after.endsWith(answer.goesOn) &&
+						answer.near?.some((it) => keyOf(it) === keyOf(one))
+							? after.slice(0, after.length - answer.goesOn.length)
+							: "",
 					];
 		const goes = Math.max(0, ...ends.map(({ length }) => length));
+		take(one, at.from, to ?? typedTo + goes);
+	};
+	/** Its words take the place of what stands there. */
+	const take = (one: Referable, from: number, end: number) => {
+		const el = field.current;
+		if (!el) return;
+		const caret = el.selectionStart;
 		const spoken = spokenOf(el.value, known());
 		const words = wordsFor(one, spoken);
 		add({ ...one, words });
 		setSaid(words);
 		offered.current = undefined;
-		const stays = after.slice(goes);
-		closed.current = { from: at.from, typed: words.slice(1) };
+		// What is left of an old one is no end of this one.
+		stood.current = undefined;
+		const stays = el.value.slice(end);
+		closed.current = { from, typed: words.slice(1) };
 		leave();
 		el.focus();
-		el.setSelectionRange(at.from, el.value.length - stays.length);
+		const { length } = el.value;
+		el.setSelectionRange(from, length - stays.length);
 		const space = isApart(stays) ? "" : " ";
 		// The browser's own way to write, so that an undo takes it back like anything that was typed.
 		document.execCommand("insertText", false, words + space);
-		spaced.current = space ? at.from + words.length : undefined;
+		spaced.current = space ? from + words.length : undefined;
+		// The list was opened from another place in the text, or they have gone on since: there the person writes on.
+		if (from < caret && caret <= end) return;
+		const back = caret > end ? el.value.length - (length - caret) : caret;
+		el.setSelectionRange(back, back);
 	};
 	now.pick = pick;
+	const stood = useRef<Changed>(undefined);
+	/** The text is about to change. */
+	const changes = ({ inputType }: InputEvent) => {
+		const el = field.current;
+		if (!el) return;
+		const { value, selectionStart, selectionEnd } = el;
+		stood.current = AT_THE_CARET.test(inputType)
+			? changedAt(stood.current, value, [selectionStart, selectionEnd], known())
+			: undefined;
+	};
+	/** It has changed. */
+	const hasChanged = () => {
+		const el = field.current;
+		if (!el) return;
+		// An undo gives back what was selected too, and the next letter goes in its place.
+		stood.current = leftOf(stood.current, el.value, el.selectionEnd);
+	};
 	/** The space that a pick wrote, while the caret is behind it: a sign that belongs to the word before takes its place. */
 	const spaced = useRef<number>(undefined);
 	const closesUp = (event: InputEvent) => {
@@ -533,17 +732,23 @@ export function useReferring(
 		takeBack();
 		leave();
 	}, [isReferring]);
-	const heard = useRef({ closesUp, offer });
-	heard.current = { closesUp, offer };
+	const heard = useRef({ closesUp, offer, changes, hasChanged });
+	heard.current = { closesUp, offer, changes, hasChanged };
 	useEffect(() => {
 		const el = field.current;
-		const before = (event: InputEvent) => heard.current.closesUp(event);
+		const before = (event: InputEvent) => {
+			heard.current.changes(event);
+			heard.current.closesUp(event);
+		};
+		const after = () => heard.current.hasChanged();
 		const refer = (event: Event) =>
 			heard.current.offer((event as CustomEvent<string>).detail ?? "");
 		el?.addEventListener("beforeinput", before);
+		el?.addEventListener("input", after);
 		el?.addEventListener(REFER, refer);
 		return () => {
 			el?.removeEventListener("beforeinput", before);
+			el?.removeEventListener("input", after);
 			el?.removeEventListener(REFER, refer);
 		};
 	}, [field]);
@@ -552,8 +757,17 @@ export function useReferring(
 		const { key, shiftKey, altKey, ctrlKey, metaKey } = event;
 		// The key that opens a list anywhere.
 		if (key === "ArrowDown" && altKey && !isOpen) {
-			const one = around(field.current?.selectionStart ?? 0);
-			if (one && canPick(one)) {
+			const caret = field.current?.selectionStart ?? 0;
+			// What was meant may still be on its way.
+			const canOpen = (one: LeftName) => canPick(one) || one.isEarly;
+			const some = left.filter(canOpen);
+			// That whose reason is shown, which names the key, or else the last before the caret.
+			const one =
+				(told && canOpen(told) ? told : undefined) ??
+				around(caret) ??
+				some.filter(({ from }) => from < caret).at(-1) ??
+				some[0];
+			if (one && canOpen(one)) {
 				event.preventDefault();
 				return choose(one);
 			}
@@ -597,9 +811,11 @@ export function useReferring(
 	const canChoose = left.some((one) => one.from === over && canPick(one));
 	return {
 		left,
+		/** That of them whose reason or list is there. */
+		on: told?.from ?? (isOpen ? opened.current?.from : undefined),
 		/** The pointer is over something else then, and what the caret is in can be out of sight. */
 		scrolled: () => {
-			setOver(undefined);
+			goneFrom();
 			const one = inside === undefined ? undefined : around(inside);
 			const sign = one && signOf(field.current, one.from);
 			const box = field.current?.getBoundingClientRect();
@@ -611,8 +827,8 @@ export function useReferring(
 			"aria-autocomplete": "list" as const,
 			style: canChoose ? { cursor: "pointer" } : undefined,
 			onPointerMove: (event: PointerEvent) =>
-				setOver(event.buttons ? undefined : under(event)?.from),
-			onPointerLeave: () => setOver(undefined),
+				event.buttons ? goneFrom() : points(under(event)?.from),
+			onPointerLeave: () => points(),
 			onClick: (event: MouseEvent) => {
 				const el = field.current;
 				const one = under(event);
@@ -664,8 +880,25 @@ export function useReferring(
 						id={`${listId}-left`}
 						field={field}
 						left={told}
+						onPointer={(isOn) => {
+							if (!isOn) return points();
+							clearTimeout(goes.current.wait);
+							goes.current = { to: told.from };
+						}}
+						onChoose={
+							canPick(told)
+								? () => {
+										if (!told.meant?.isOnly) return choose(told);
+										const { one } = told.meant;
+										setNone(undefined);
+										goneFrom();
+										setInside(undefined);
+										take(one, told.from, endWith(one, told));
+									}
+								: undefined
+						}
 						onClose={() => {
-							setOver(undefined);
+							goneFrom();
 							setInside(undefined);
 						}}
 					/>
@@ -674,7 +907,7 @@ export function useReferring(
 					{!isOpen
 						? said
 						: found.length > 0
-							? `${found.length}${answer?.more ? " or more" : ""} to pick from`
+							? `${opened.current ? `${value.slice(opened.current.from + 1, opened.current.to)}: ` : ""}${found.length}${answer?.more ? " or more" : ""} to pick from`
 							: halves.length > 0
 								? nameIn(halves[0], typed)
 								: answer?.failed

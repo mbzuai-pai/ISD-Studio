@@ -87,3 +87,14 @@ export const completeMention = async (
 		signal?.throwIfAborted(),
 	);
 };
+
+/**
+ * The same of a name that is written and stands there, with what may have been meant by it in `near`: `RNA-013` for `RNA-13`. That is
+ * looked for only where nothing in `matches` has the name, and takes time of its own, so it is not for every key.
+ */
+export const meantBy = (projectId: number, text: string, limit: number) =>
+	ask<Resolution>("resolve", projectId, {
+		q: `@${text}`,
+		complete: limit,
+		near: 1,
+	});

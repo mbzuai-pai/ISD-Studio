@@ -19,8 +19,10 @@ from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from time import monotonic
 from typing import Any, Final, NamedTuple
 
+from isd_studio.workspace import near
 from isd_studio.workspace.operations import folded_label
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.store import (
@@ -120,6 +122,29 @@ _WORDS_WITHIN: Final = 200
 _MANY: Final = 500
 # More records than a project holds, where all that match are wanted.
 _EVERY: Final = 2**31
+# What is looked for under a name that nothing has: so many are offered, and so many tried
+# where some turn out not to be there for this reader.
+_MOST_NEAR: Final = 5
+_MOST_TRIED: Final = 20
+# Beyond so many records none is looked for under another name, since each is looked at,
+# and where SQLite cannot narrow them to so many, Python does not compare them.
+_MOST_SEARCHED: Final = 1_000_000
+_MOST_COMPARED: Final = 10_000
+# A dataset's name with a slip is looked for before so many "/" at most, of those before
+# which one is found.
+_MOST_DATASETS_BEFORE: Final = 3
+# Records are looked for under other names for so many seconds at most, and SQLite looks at
+# the clock every so many of its steps.
+_NEAR_SECONDS: Final = 1.0
+_NEAR_STEPS: Final = 100_000
+# An ID as SQLite is asked about it: with something before and after every number, and
+# without what may stand between its parts.
+_PADDED: Final = "('#' || records.id || '#')"
+_PLAIN: Final = (
+    "replace(replace(replace(replace(records.id, ' ', ''), '_', ''), '.', ''), '-', '')"
+)
+# An ID that is not ASCII, which SQLite cannot compare without capitals and accents.
+_NOT_ASCII: Final = "length(records.id) < length(CAST(records.id AS BLOB))"
 # What an ID that is looked at must be for a reference to hold it: SQLite ends a text at
 # a NUL, so one with a NUL is known by its bytes.
 _HELD: Final = "NOT instr(CAST(records.id AS BLOB), x'00') AND records.id <> ''"
@@ -279,6 +304,282 @@ def completed(view: View, text: str, limit: int) -> tuple[list[Resolved], bool]:
         one = f"SELECT EXISTS (SELECT 1 FROM records WHERE {_HELD})"
         more = bool(view.db.execute(one).fetchone()[0])
     return _told_apart(view, listed, things), more
+
+
+class _GivenUp(Exception):
+    """Looking for what was meant took too long, or would have compared too many."""
+
+
+def _in_time(deadline: float) -> None:
+    if monotonic() > deadline:
+        raise _GivenUp
+
+
+@contextlib.contextmanager
+def _until(db: sqlite3.Connection, deadline: float) -> Iterator[None]:
+    """A statement of ``db``, which is one read's own, that runs past ``deadline`` is given
+    up."""
+    db.set_progress_handler(lambda: monotonic() > deadline, _NEAR_STEPS)
+    try:
+        yield
+    except sqlite3.OperationalError:
+        _in_time(deadline)  # given up for its time, or else another fault
+        raise
+    finally:
+        db.set_progress_handler(None, 0)
+
+
+def near_names(view: View, text: str, listed: list[Resolved]) -> list[Resolved]:
+    """Up to ``_MOST_NEAR`` of what the person may have meant by ``@text``, best first,
+    where nothing that :func:`completed` ``listed`` is what they typed (the details, "What
+    was meant"). None of them is one of ``listed``. Each is there for this actor, as what
+    is listed is."""
+    if "\0" in text or len(text) > near.LONGEST or not near.joined(near.bare(text)):
+        return []
+    deadline = monotonic() + _NEAR_SECONDS
+    paths = [match.ref.parsed().path for match in listed]
+    things = _things(view)
+    behind = _behind_a_dataset(view, text, things)
+    if _as_typed(text, behind, paths, things):
+        return []
+    unfinished = {
+        folded_label(half)
+        for rest in (text, *behind)
+        if (half := _half_typed(rest)) is not None
+    }
+    # Beside what else was found only what differs in zeros, accents or separators is
+    # offered: a name with slips is a worse guess than any that begins as typed.
+    beside = any(
+        len(path) != 2 or folded_label(path[1].id) not in unfinished for path in paths
+    )
+    # by the slips, then labels, names, numbered names and record IDs, then their order
+    ranked: list[tuple[int, int, tuple[int, int], ParsedRef]] = []
+    for order, thing in enumerate(things):
+        if monotonic() > deadline:  # they are few, so this is a project out of the way
+            return []
+        names = (*thing.written, f"{thing.kind}-{thing.id}")
+        for tier, name in enumerate(names):
+            if name is not None and (slips := near.distance(text, name)) is not None:
+                ref = view.ref((thing.kind, thing.id))
+                ranked.append((slips, tier, (order, 0), ref))
+    if view.actor.kind == "person":  # a frozen selection is the person's alone
+        for resource, label in _rows(
+            view.db,
+            "resource, label",
+            "FROM labels WHERE folded IS NOT NULL AND resource GLOB 'selection/*'",
+        ):
+            if (slips := near.distance(text, label)) is not None:
+                kind, _, number = resource.partition("/")
+                ref = view.ref((kind, number))
+                ranked.append((slips, 0, (len(things), 0), ref))
+    with contextlib.suppress(_GivenUp):  # all of the records that are meant, or none
+        ranked += _near_records_of(view, text, things, behind, deadline)
+    if beside:
+        ranked = [each for each in ranked if each[0] == 0]
+    ranked.sort(key=lambda found: found[:3])
+    records: dict[str, Resolved] = {}
+    found: dict[ParsedRef, Resolved] = {}
+    tried: set[ParsedRef] = set()
+    for *_, ref in ranked:
+        if len(found) == _MOST_NEAR or len(tried) == _MOST_TRIED:
+            break
+        if ref in tried or ref.path in paths:
+            continue
+        tried.add(ref)
+        match = _listed(view, ref, records)
+        if match.state != "unresolved":
+            found[ref] = match
+    return _told_apart(view, found, things)
+
+
+def _as_typed(
+    text: str,
+    behind: dict[str, list[int]],
+    paths: list[tuple[Segment, ...]],
+    things: list["_Thing"],
+) -> bool:
+    """Whether one of what was listed, given by its ``paths``, is what was typed, by ID,
+    name or label and without regard to capitals. ``behind`` is ``text`` read as
+    ``<dataset>/<record>``. The record of a half typed region is not."""
+    typed = folded_label(text)
+    written = {typed, *(folded_label(rest) for rest in behind)}
+    numbered = re.sub("-0+", "-", text.lower())  # as :func:`_candidates` reads it
+    names = {(t.kind, str(t.id)): (t.name, t.label, f"{t.kind}-{t.id}") for t in things}
+    for path in paths:
+        if len(path) == 3:  # only a region that was typed is listed
+            return True
+        if len(path) == 2:
+            if folded_label(path[1].id) in written:
+                return True
+        else:  # a selection is listed for its whole label alone
+            of = names.get((path[0].kind, path[0].id))
+            if of is None or typed in of[:2] or numbered == of[2]:
+                return True
+    return False
+
+
+def _near_records_of(
+    view: View,
+    text: str,
+    things: list["_Thing"],
+    behind: dict[str, list[int]],
+    deadline: float,
+) -> list[tuple[int, int, tuple[int, int], ParsedRef]]:
+    """The records and regions that ``text`` may have been meant for, ranked as
+    :func:`near_names` does. The ID, the dataset before it and both may hold slips, and a
+    stretch goes along with the record that is found. Where ``behind`` says that what
+    stands before a "/" names a dataset as it is, only that one is looked in."""
+    datasets = sorted((t.id for t in things if t.kind == "dataset"), reverse=True)
+    held = view.db.execute(  # the last position of a dataset is its length, or near it
+        "SELECT SUM((SELECT MAX(position) FROM records WHERE dataset_id = d.id)) "
+        "FROM datasets d"
+    ).fetchone()[0]
+    if (held or 0) > _MOST_SEARCHED:
+        return []
+    # what may be a record ID, in which datasets, and the slips it took to get there
+    if behind:
+        named = sorted({d for among in behind.values() for d in among}, reverse=True)
+        readings = [(text, named, 0)]
+        readings += [(rest, among, 0) for rest, among in behind.items()]
+    else:
+        readings = [(text, datasets, 0)]
+        before = 0
+        for at in (i for i, letter in enumerate(text) if letter == "/"):
+            _in_time(deadline)
+            head = text[:at]
+            meant: dict[int, list[int]] = {}
+            for thing in things:
+                if thing.kind != "dataset":
+                    continue
+                names = (*thing.written, f"dataset-{thing.id}")
+                apart = [near.distance(head, n) for n in names if n is not None]
+                least = min((each for each in apart if each is not None), default=None)
+                if least is not None:
+                    meant.setdefault(least, []).append(thing.id)
+            readings += [(text[at + 1 :], meant[cost], cost) for cost in sorted(meant)]
+            before += bool(meant)
+            if before == _MOST_DATASETS_BEFORE:
+                break
+    ranked: list[tuple[int, int, tuple[int, int], ParsedRef]] = []
+    for rest, among, cost in readings:
+        stretch = _stretch(rest)
+        half = _half_typed(rest)
+        sought: list[tuple[str, str | None]] = [(rest, None)]
+        if stretch is not None:
+            record, start, end = stretch
+            sought.append((record, f"{start}-{end}"))
+        elif half is not None:
+            sought.append((half, None))
+        for name, region in sought:
+            found = _near_records(view, name, among, deadline)
+            for slips, dataset, position, record in found:
+                steps: list[tuple[str, object]] = [
+                    ("dataset", dataset),
+                    ("record", record),
+                ]
+                if region is not None:
+                    steps.append(("region", region))
+                order = (-dataset, position)
+                ranked.append((cost + slips, 3, order, view.ref(*steps)))
+    return ranked
+
+
+def _near_records(
+    view: View, name: str, datasets: list[int], deadline: float
+) -> list[tuple[int, int, int, str]]:
+    """The records of ``datasets`` that ``name`` may have been meant for, as the slips and
+    the dataset, position and ID. Raises :class:`_GivenUp` past ``deadline``, and where
+    more would have to be compared than ``_MOST_COMPARED``: a part of them would not say
+    which is nearest."""
+    if not near.joined(near.bare(name)):
+        return []
+    _in_time(deadline)
+    found: dict[int, str] = {}
+    for reading, _ in near.readings(name):
+        narrow, asked = _narrowed(near.bare(reading))
+        with _until(view.db, deadline):
+            rows = _one_row(  # the row, not the position, not in the index of IDs
+                view.db,
+                "SELECT json_group_array(json_array(found, id)) FROM ("
+                "SELECT records.rowid AS found, records.id AS id "
+                "FROM json_each(:datasets) AS d "
+                "CROSS JOIN records ON records.dataset_id = d.value "
+                f"WHERE {narrow} AND {_HELD} LIMIT :rows)",
+                asked | {"datasets": json.dumps(datasets), "rows": _MOST_COMPARED + 1},
+            )
+        found.update(rows)
+    if len(found) > _MOST_COMPARED:
+        raise _GivenUp
+    meant: dict[str, int] = {}
+    for record in found.values():
+        _in_time(deadline)
+        if (slips := near.distance(name, record)) is not None:
+            meant[record] = slips
+    if not meant:
+        return []
+    placed = _in_order(
+        view.db,
+        "SELECT value FROM json_each(:rows)",
+        {
+            "rows": json.dumps(
+                [row for row, record in found.items() if record in meant]
+            ),
+            "most": _EVERY,
+        },
+    )
+    return [
+        (meant[record], dataset, position, record)
+        for dataset, position, record in placed
+    ]
+
+
+def _narrowed(typed: str) -> tuple[str, dict[str, object]]:
+    """What SQLite can ask of an ID that the bare name ``typed`` may have been meant for,
+    which leaves none of those out, and the values for it. Python compares the rest."""
+    letters = near.joined(typed)
+    most = near.allowed(letters)
+    asked: dict[str, object] = {
+        # a bare name is no longer than an ID of ASCII has bytes, and an ID that is meant
+        # has not many more bytes than the name has characters
+        "least": len(letters) - most,
+        "most": 4 * len(typed) + 64,
+    }
+    # the length first: it is quick, and spares a long ID all that follows
+    wanted = [
+        "length(CAST(records.id AS BLOB)) <= :most",
+        f"(length(CAST(records.id AS BLOB)) >= :least OR {_NOT_ASCII})",
+    ]
+    values = near.numbers(typed)
+    by_number = []  # then what leaves the fewest
+    for n, value in enumerate(dict.fromkeys(values)):
+        asked[f"n{n}"] = value
+        by_number.append(f"instr(records.id, :n{n}) > 0")
+    if values:  # the numbers whole but for zeros, in their order and as often
+        asked["ordered"] = "*[^1-9]" + "".join(f"{value}[^0-9]*" for value in values)
+        by_number.append(f"{_PADDED} GLOB :ordered")
+        for n, value in enumerate(list(dict.fromkeys(values))[1:]):
+            asked[f"w{n}"] = f"*[^1-9]{value}[^0-9]*"
+            by_number.append(f"{_PADDED} GLOB :w{n}")
+        asked["coarse"], asked["unusual"] = near.unusual_digits()
+        numbers = " AND ".join(by_number)
+        # an ID with numbers that Python alone can read is left to it
+        unusual = "records.id GLOB :coarse AND records.id GLOB :unusual"
+        wanted.append(f"({numbers} OR {_NOT_ASCII} AND {unusual})")
+    else:
+        wanted.append("records.id NOT GLOB '*[0-9]*'")
+    # of the longest stretch without a digit, one of the pieces that the slips leave whole
+    run = max(re.split("[0-9]+", re.sub("[ _.-]", "", typed)), key=len)
+    if len(run) > 2 * most:
+        cut = near.pieces(run, 2 * most + 1)
+        for n, piece in enumerate(cut):
+            asked[f"s{n}"] = f"*{'*'.join(map(_either_case, piece))}*"
+            asked[f"p{n}"] = f"*{_either_case(piece)}*"
+        # first whether its letters are there in order, which is quick and rules out
+        # most: only the rest have their separators taken out
+        for form, name in (("records.id", "s"), (_PLAIN, "p")):
+            one_of = " OR ".join(f"{form} GLOB :{name}{n}" for n in range(len(cut)))
+            wanted.append(f"({one_of} OR {_NOT_ASCII})")
+    return " AND ".join(wanted), asked
 
 
 def _listed(view: View, ref: ParsedRef, records: dict[str, Resolved]) -> Resolved:
@@ -614,6 +915,9 @@ class _Thing(NamedTuple):
     """Folded."""
     label: str | None
     """Folded."""
+    written: tuple[str | None, str]
+    """The label and the name with their capitals, which tell the parts of them; of the
+    name no more than is folded."""
 
 
 # For each kind of thing, its table and its place among things of one time.
@@ -635,13 +939,13 @@ def _things(view: View, *kinds: str) -> list[_Thing]:
     )
     rows = _rows(
         view.db,
-        "t.created, t.rank, t.id, t.kind, t.name, l.folded",
+        "t.created, t.rank, t.id, t.kind, t.name, l.folded, l.label",
         f"FROM ({each}) t LEFT JOIN labels l ON l.resource = t.kind || '/' || t.id",
     )
     rows.sort(key=lambda row: (row[0] or "", -row[1], row[2]), reverse=True)
     return [
-        _Thing(kind, number, _folded(name), label)
-        for _, _, number, kind, name, label in rows
+        _Thing(kind, number, _folded(name), folded, (label, name[:_LONGEST_FOLDED]))
+        for _, _, number, kind, name, folded, label in rows
     ]
 
 
@@ -768,7 +1072,7 @@ class _Folding:
         key = (tuple(datasets), last, within)
         if key not in self._looked:
             dataset, position = last or (None, None)
-            folds = f"length(records.id) < length(CAST(records.id AS BLOB)) AND {_HELD}"
+            folds = f"{_NOT_ASCII} AND {_HELD}"
             ids = _one_row(
                 self._db,
                 "SELECT json_group_array(json_array(found, head)) FROM ("
