@@ -2,10 +2,18 @@
 // several things have. It is underlined like a word that is misspelt, and says why where the pointer or the caret comes to it. It
 // stops nobody: most of what begins with "@" elsewhere is no name at all.
 import * as PopoverPrimitive from "@radix-ui/react-popover";
-import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type RefObject,
+	useContext,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import { formatShortcut } from "../shortcuts";
+import { LooksUpContext } from "./Cited";
 import { KeepsPlace } from "./KeepsPlace";
 import { KindIcon } from "./kinds";
 import { keyOf } from "./MentionList";
@@ -39,6 +47,8 @@ export const CHOOSE_KEY = "Alt+ArrowDown";
 const PAUSE = 250;
 /** And no longer than this where the person writes on without a pause. */
 const PAUSE_AT_MOST = 600;
+/** So long the sign waits for where a record ends. Later that is told to whoever reads why. */
+const END_AT_MOST = 300;
 /** So long an answer holds: what was not there can have come since. */
 const HOLDS = 10_000;
 /** A message can refer to so many things, and nobody writes more by hand. */
@@ -62,9 +72,9 @@ type Told = Answer & {
 	name?: string;
 	/** It is a name after all. */
 	isWhole?: boolean;
-	/** Of a name with a stretch: what it is a stretch of, and the first position that this does not have. */
+	/** Of a name with a stretch: what it is a stretch of, and the last position of that, where it is known. */
 	of?: Referable;
-	beyond?: number;
+	ends?: number;
 };
 export type LeftName = Left &
 	Pick<Told, "found" | "near" | "isEarly"> & {
@@ -78,7 +88,7 @@ export type LeftName = Left &
 /** Why this name refers to nothing, or undefined where that is not known. */
 function whyOf(
 	name: string,
-	{ found, more, near, of, beyond }: Told,
+	{ found, more, near, of, ends }: Told,
 ): string | Pick<LeftName, "why" | "brief" | "meant"> | undefined {
 	const all = found.filter((one) => isNameOf(`@${name}`, one));
 	const stretch = stretchIn(name);
@@ -87,10 +97,14 @@ function whyOf(
 	if (of && stretch) {
 		const whole = `\u201c${of.name}\u201d`;
 		if (of.kind !== "record") return `${whole} has no positions`;
-		if (stretch.from === 0) return `${whole} begins at 1`;
-		if (beyond !== undefined) return `${whole} ends before ${beyond}`;
-		if (stretch.isOpen) return `\u201c${name}\u201d has no end yet`;
-		return `\u201c${name}\u201d ends before it begins`;
+		const { from, to, isOpen } = stretch;
+		if (from === 0) return `${whole} begins at 1`;
+		if (ends !== undefined && Math.max(from, to) > ends)
+			return `${whole} ends at ${ends}`;
+		if (isOpen) return `\u201c${name}\u201d has no end yet`;
+		if (to < from) return `\u201c${name}\u201d ends before it begins`;
+		// As it is written: "035-052" is no stretch, though the record has these positions.
+		return `${whole} has no ${name.slice(stretch.of.length + 1)}`;
 	}
 	const [one, ...others] = found;
 	// What begins so and is the only one: "tRNA-control", and "Clone 7 of".
@@ -284,8 +298,9 @@ export function useLeft({
 	const asked = useRef(new Map<string, { at: number; it: Promise<Found> }>());
 	/** When it is looked for at the latest. */
 	const due = useRef(0);
-	const latest = useRef({ onWhole });
-	latest.current = { onWhole };
+	const looksUp = useContext(LooksUpContext);
+	const latest = useRef({ onWhole, looksUp });
+	latest.current = { onWhole, looksUp };
 	// biome-ignore lint/correctness/useExhaustiveDependencies: another project has other names
 	useEffect(() => {
 		asked.current = new Map();
@@ -334,18 +349,26 @@ export function useLeft({
 			const isThere =
 				stretch && found.some((it) => isNameOf(`@${stretch.of}`, it));
 			if (stretch && (isThere || !canPick({ name, found }))) {
-				const { from, to } = stretch;
-				const [all, start] = await Promise.all([
-					ask(stretch.of),
-					ask(`${stretch.of}:${from}`),
-				]);
-				const of = all.found.find((it) => isNameOf(`@${stretch.of}`, it));
-				let beyond: number | undefined;
-				if (of?.kind === "record" && from > 0) {
-					if (!start.found.some(({ range }) => range)) beyond = from;
-					else if (to > from && !stretch.isOpen) beyond = to;
+				const all = await ask(stretch.of);
+				if (isOver) return;
+				const its = all.found.filter((it) => isNameOf(`@${stretch.of}`, it));
+				const records = its.filter(({ kind }) => kind === "record");
+				const [of = its[0]] = records;
+				is = { ...is, of };
+				// Of two with one name each can end elsewhere, and the other can be in what was cut off.
+				const isOne =
+					records.length === 1 &&
+					!(all.more && of.isShared && !stretch.of.includes("/"));
+				if (isOne) {
+					const { looksUp } = latest.current;
+					const it =
+						looksUp?.known(of.id) ??
+						(await Promise.race([
+							looksUp?.look(of.id).catch(() => undefined),
+							new Promise<undefined>((go) => setTimeout(go, END_AT_MOST)),
+						]));
+					is.ends = it?.length;
 				}
-				is = { ...is, of, beyond };
 			}
 			if (!isOver) tells({ ...is, name });
 		};

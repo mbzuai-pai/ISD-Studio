@@ -1071,13 +1071,13 @@ test("the sign says why where the pointer rests on it, and stops no message", as
 	await open(page);
 	await write(
 		page,
-		"@RNA-001 or @RNA-012:60-90 or @RNA-012:80 or @RNA-01 or @RNA-012:35- or @Clone 7 of it or @RNA-012:52-35 or @RNA-012:0 or @Figure-2:7",
+		"@RNA-001 or @RNA-012:60-90 or @RNA-01 or @RNA-012:80 or @RNA-012:35- or @Clone 7 of it or @RNA-012:52-35 or @RNA-012:0 or @Figure-2:7",
 	);
 	await expect(left(page)).toHaveText([
 		"@RNA-001",
 		"@RNA-012:60-90",
-		"@RNA-012:80",
 		"@RNA-01",
+		"@RNA-012:80",
 		"@RNA-012:35-",
 		"@Clone 7",
 		"@RNA-012:52-35",
@@ -1086,9 +1086,9 @@ test("the sign says why where the pointer rests on it, and stops no message", as
 	]);
 	for (const [n, words] of [
 		`2 things here are called “RNA-001”${KEY}`,
-		"“RNA-012” ends before 90",
-		"“RNA-012” ends before 80",
+		"“RNA-012” ends at 72",
 		`RNA-001?${KEY}`,
+		"“RNA-012” ends at 72",
 		"“RNA-012:35-” has no end yet",
 		`Clone 7 of plate B?${KEY}`,
 		"“RNA-012:52-35” ends before it begins",
@@ -1163,7 +1163,7 @@ test("whoever listens hears of each sign once, and never that a wrong stretch is
 	const all = async () =>
 		(await heard.jsonValue()).filter((one) => one && !/pick from|…$/.test(one));
 	await write(page, "Is @RNA-012:35-520 like");
-	const end = "“RNA-012” ends before 520";
+	const end = "“RNA-012” ends at 72";
 	await expect(spoken(page)).toHaveText(end);
 	expect(await all()).not.toContain("@RNA-012");
 	// One that goes on after a slip hears of it too, and not of every letter.
@@ -1846,7 +1846,7 @@ test("a wrong name with a stretch that is too long is mended one after the other
 	await expect(left(page)).toHaveText(["@RNA-012:70-80"]);
 	await expect(marks(page)).toHaveCount(0);
 	await goTo(page, 0);
-	await expect(why(page)).toHaveText("“RNA-012” ends before 80");
+	await expect(why(page)).toHaveText("“RNA-012” ends at 72");
 	// With the stretch right the two go together.
 	await messageField(page).fill("");
 	await write(page, "Is @RNA-13:2-5 so");
@@ -2274,15 +2274,15 @@ for (const [text, words] of [
 		"Is @Clone 7 of plate B:35-52, so",
 		"2 things here are called “Clone 7 of plate B”",
 	],
-	["Is @5'UTR:35-520, so", "“5'UTR” ends before 520"],
+	["Is @5'UTR:35-520, so", "“5'UTR” has no 35-520"],
 	["Is @Sample 1:35-52, so", null],
 	["看@Sample 1 treated:35-52的结构", null],
 	["看@tRNA/样本 1:35-52的结构", null],
-	["看@Sample 27:35-520的结构", "“Sample 27” ends before 520"],
-	["Is @Sample 27:35-520, so", "“Sample 27” ends before 520"],
+	["看@Sample 27:35-520的结构", "“Sample 27” has no 35-520"],
+	["Is @Sample 27:35-520, so", "“Sample 27” has no 35-520"],
 	[
 		"Is @Dataset-2/Sample 1 treated:35-520, so",
-		"“Sample 1 treated” ends before 520",
+		"“Sample 1 treated” has no 35-520",
 	],
 ] as const)
 	test(`a stretch is of the whole name before it: ${text}`, async ({
@@ -2559,6 +2559,70 @@ test("the key and Enter at once take the one thing that is offered", async ({
 	);
 });
 
+test("where a record ends is said of one record, and not where several have the name", async ({
+	page,
+}) => {
+	await open(page);
+	await paste(
+		page,
+		"Are @riboswitch-set/RNA-001:70-72 @riboswitch-set/RNA-001:70-73 @RNA-001:60-90 @RNA-012:90- @RNA-001:90 @RNA-012:90-20 so",
+	);
+	await expect(marks(page)).toHaveText(["@riboswitch-set/RNA-001:70-72"]);
+	await expect(left(page)).toHaveCount(5);
+	for (const [n, words] of [
+		"“RNA-001” ends at 72",
+		"“RNA-001” has no 60-90",
+		"“RNA-012” ends at 72",
+		"“RNA-001” has no 90",
+		"“RNA-012” ends at 72",
+	].entries()) {
+		await goTo(page, n);
+		await expect(why(page)).toHaveText(words);
+	}
+});
+
+/** Two sets have a Seq-1, and the second is not in the answer to "@seq-1". Many begin like Long-1, and none is called so. One set is called as its record is. */
+const ENDS = `
+	const long = record("Long-1");
+	if (typed === "Seq-1" || typed === "seq-1") return { found: [record("Seq-1", { isShared: true, within: "new" })], more: true };
+	if (typed === "new/Seq-1") return { found: [record("Seq-1", { isShared: true, within: "new" })], more: true };
+	if (typed === "Phe") return { found: [{ id: "set", kind: "dataset", name: "Phe" }, record("Phe")] };
+	return { found: typed === "Long-1" ? [long] : [], more: typed === "Long-1" };`;
+const HAS = "return { kind: 'record', state: 'current', length: 1440 };";
+for (const [how, text, words, lookUp] of [
+	["as it can be written", "@Long-1:35-2000", "“Long-1” ends at 1440", HAS],
+	["of a record, not a set", "@Phe:35-2000", "“Phe” ends at 1440", HAS],
+	["of none of two", "@seq-1:35-2000", "“Seq-1” has no 35-2000", HAS],
+	["of the one in a set", "@new/Seq-1:2000", "“Seq-1” ends at 1440", HAS],
+	["not where it has these", "@Long-1:035-052", "“Long-1” has no 035-052", HAS],
+	[
+		"not where none is known",
+		"@Long-1:35-2000",
+		"“Long-1” has no 35-2000",
+		"throw new Error('nothing answers');",
+	],
+	[
+		"later where that takes long",
+		"@Long-1:35-2000",
+		"“Long-1” has no 35-2000",
+		`await new Promise((go) => { window.tells = go; }); ${HAS}`,
+	],
+] as const)
+	test(`where a record ends is told ${how}`, async ({ page }) => {
+		await withNames(page, ENDS, lookUp);
+		await open(page);
+		await paste(page, `Is ${text} so`);
+		await expect(left(page)).toHaveText([text], { timeout: 2000 });
+		await goTo(page, 0);
+		await expect(why(page)).toHaveText(words);
+		if (!lookUp.includes("tells")) return;
+		await page.evaluate(() => (window as unknown as { tells(): void }).tells());
+		await page.mouse.move(5, 5);
+		await expect(why(page)).toHaveCount(0);
+		await goTo(page, 0);
+		await expect(why(page)).toHaveText("“Long-1” ends at 1440");
+	});
+
 test("of two names that begin with the same word each has its own reason", async ({
 	page,
 }) => {
@@ -2575,8 +2639,8 @@ test("of two names that begin with the same word each has its own reason", async
 	);
 	await expect(left(page)).toHaveCount(2);
 	for (const [n, reason] of [
-		`“Clone 7 of plate B” ends before 520${KEY}`,
-		`“Clone 7 of plate C” ends before 80${KEY}`,
+		`“Clone 7 of plate B” has no 35-520${KEY}`,
+		`“Clone 7 of plate C” has no 80-90${KEY}`,
 	].entries()) {
 		await goTo(page, n);
 		await expect(why(page)).toHaveText(reason);
@@ -2599,7 +2663,7 @@ test("a wrong stretch is told also where many names begin like that one", async 
 	await paste(page, "Is @Clone 7 of plate B:35-520 so");
 	await expect(left(page)).toHaveText(["@Clone 7 of plate B:35-520"]);
 	await goTo(page, 0);
-	await expect(why(page)).toHaveText("“Clone 7 of plate B” ends before 35");
+	await expect(why(page)).toHaveText("“Clone 7 of plate B” has no 35-520");
 });
 
 test("of a name with spaces the sign says what is wrong with its stretch", async ({
@@ -2613,7 +2677,7 @@ test("of a name with spaces the sign says what is wrong with its stretch", async
 	await expect(marks(page)).toHaveText(["@Clone 7 of plate B:35-52"]);
 	await expect(left(page)).toHaveText(["@Clone 7 of plate B:35-520"]);
 	await goTo(page, 0);
-	await expect(why(page)).toHaveText("“Clone 7 of plate B” ends before 520");
+	await expect(why(page)).toHaveText("“Clone 7 of plate B” ends at 72");
 });
 
 test("a pick for a word that is mended takes the rest of it, and the words with a slip behind it", async ({
@@ -4001,15 +4065,22 @@ test("a message that was held has its references when it comes back", async ({
 const withNames = async (
 	page: Page,
 	find = "return theirs(typed, isMeant);",
+	/** What an address leads to. */
+	lookUp = "return theirsOf(address);",
 ) => {
 	await page.route("**/workspace/dev/names.ts*", async (route) => {
 		const response = await route.fetch();
 		const own = await response.text();
 		const as = "export async function lookFor(";
+		const of = "export async function lookUp(";
 		expect(own).toContain(as);
+		expect(own).toContain(of);
 		await route.fulfill({
 			response,
-			body: `${own.replace(as, "async function theirs(")}
+			body: `${own.replace(as, "async function theirs(").replace(of, "async function theirsOf(")}
+				export async function lookUp(address) {
+					${lookUp}
+				}
 				const looks = async (typed, isMeant) => {
 					const after = (ms, found) => new Promise((go) => setTimeout(() => go({ found }), ms));
 					const record = (name, more) => ({ id: name, kind: "record", name, ...more });

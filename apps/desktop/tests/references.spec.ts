@@ -335,17 +335,21 @@ test("what is named is looked up once at a time, and only where the service can 
 				})
 			)?.facts,
 		).toBeUndefined();
-		expect(
-			(await tells(`${region}/8-8`, { info: { ...record, part: "U" } }))?.facts,
-		).toEqual([
+		const base = await tells(`${region}/8-8`, {
+			info: { ...record, part: "U" },
+		});
+		expect(base?.facts).toEqual([
 			{ name: "Length", value: "1 nt" },
 			{ name: "Base", value: "U", mono: true },
 		]);
+		// That is where a record ends, and a part of it ends elsewhere.
+		expect(base?.length).toBeUndefined();
 		expect(
 			await tells(`${PROJECT}/dataset/2/record/RNA-004`, { info: record }),
 		).toEqual(
 			expect.objectContaining({
 				within: "tRNA-controls",
+				length: 1440,
 				facts: [{ name: "Length", value: "1,440 nt" }],
 			}),
 		);
