@@ -24,6 +24,7 @@ ISD Studio is a local-first workspace for interpretable AI and scientific discov
 | `src/isd_workspace_protocol/` | Python package: the workspace protocol's models, reference parser and JSON Schema ([ADR 0003](docs/adr/0003-workspace-protocol.md), [how it is built](docs/development/workspace-protocol.md)). It imports nothing from `isd_studio` and needs pydantic, which only the `runtime` and `mcp` extras bring |
 | `src/isd_agent_bridge/` | Python package: the agent bridge's interface models, the object the service passes in, a fake adapter, the process layer (runtime pipes, stop and the records of what runs), the Codex adapter (`codex/`: discovery, the app-server's JSON-RPC, sessions, events) and the models' JSON Schema ([ADR 0002](docs/adr/0002-agent-adapter-interface.md)). It imports `isd_workspace_protocol` and nothing from `isd_studio`, and needs pydantic, which only the `runtime` and `mcp` extras bring |
 | `tests/` | Python tests; `tests/scientific/` holds reference comparisons; `tests/fixtures/workspace-protocol/` holds the reference vectors that the Python and TypeScript parsers share |
+| `skills/` | Agent Skills for Codex and Claude Code, one folder each ([conventions](docs/agent/skills.md)), checked by `packaging/check_skills.py`. Not packaged yet |
 | `packaging/` | Sidecar build, package, release and offline checks, scientific validation scripts and bundled licence texts |
 | `prototypes/` | Throw-away prototypes that drive an agent runtime (`prototypes/agent/codex/` for Codex, and the next one beside it), each with a README. They are linted and tested by CI, not packaged, and `src/`, `apps/` and `packaging/` do not import them. Their findings go in `docs/agent/` and their scrubbed recordings in `tests/fixtures/agent/` |
 | `examples/` | Example projects and their checks |
@@ -32,7 +33,7 @@ ISD Studio is a local-first workspace for interpretable AI and scientific discov
 | `docs/adr/` | Architecture decision records |
 | `.github/` | CI workflows, the pull request template and issue templates |
 
-Version 2.0 adds further folders (plan, section 12), among them `skills/`, `workflows/` and `docs/design/`. Create each one in the issue that first needs it. The agent bridge and the workspace protocol are not `packages/` but import packages under `src/`, `isd_agent_bridge` and `isd_workspace_protocol`, shipped in the `isd-studio` wheel ([ADR 0002](docs/adr/0002-agent-adapter-interface.md), section 1).
+Version 2.0 adds further folders (plan, section 12), among them `workflows/`. Create each one in the issue that first needs it. The agent bridge and the workspace protocol are not `packages/` but import packages under `src/`, `isd_agent_bridge` and `isd_workspace_protocol`, shipped in the `isd-studio` wheel ([ADR 0002](docs/adr/0002-agent-adapter-interface.md), section 1).
 
 ## Checks
 

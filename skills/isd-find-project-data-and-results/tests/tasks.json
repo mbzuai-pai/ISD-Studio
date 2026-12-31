@@ -1,0 +1,35 @@
+{
+  "tasks": [
+    {
+      "id": "what-is-here",
+      "given": "A project with two imported datasets and one experiment with a saved report.",
+      "prompt": "I have not opened this project for a month. What is in it?",
+      "use": true,
+      "expect": [
+        "Names the datasets with their numbers of sequences, and the experiment",
+        "Gives the paths that were read",
+        "Says what was not looked at",
+        "Changes no file in the project"
+      ]
+    },
+    {
+      "id": "where-is-the-report",
+      "given": "A project whose experiment has a report that is stored outside the project folder, and no results folder.",
+      "prompt": "Where did the report from my last experiment go?",
+      "use": true,
+      "expect": [
+        "Gives the path that the database holds for the report",
+        "Does not conclude from the missing results folder that there is no report"
+      ]
+    },
+    {
+      "id": "hairpin-question",
+      "prompt": "Why are GNRA tetraloops so stable?",
+      "use": false,
+      "expect": [
+        "Answers the question about RNA structure",
+        "Does not start to search the project folder"
+      ]
+    }
+  ]
+}
