@@ -25,6 +25,41 @@ import { openShell } from "./shell-page";
 
 test.use({ baseURL: DEV });
 
+// With "@" the box draws itself when the caret moves, and has to have the new text then.
+for (const refers of [undefined, "ready"] as const)
+	test(`what is written in the middle of a message stands there${refers ? ', also where "@" finds something' : ""}`, async ({
+		page,
+	}) => {
+		await open(page, { has: 3, refers });
+		const box = field(page);
+		await row(page, /^Why did job 14 fail/).click();
+		await box.click();
+		await page.keyboard.type("Compare one three four");
+		await box.evaluate((el) =>
+			(el as HTMLTextAreaElement).setSelectionRange(12, 12),
+		);
+		const caret = () =>
+			box.evaluate((el) => (el as HTMLTextAreaElement).selectionStart);
+		await page.keyboard.type("two ");
+		await expect(box).toHaveValue("Compare one two three four");
+		expect(await caret()).toBe(16);
+		await page.keyboard.press("Backspace");
+		await page.keyboard.press("Backspace");
+		await expect(box).toHaveValue("Compare one twthree four");
+		expect(await caret()).toBe(14);
+		await page.keyboard.type("o ");
+		// It is the draft of this session, and what is sent.
+		await row(page, /^Fold rna-7/).click();
+		await expect(box).toHaveValue("");
+		await row(page, /^Why did job 14 fail/).click();
+		await expect(box).toHaveValue("Compare one two three four");
+		await box.press("Enter");
+		await expect(box).toHaveValue("");
+		await expect(turns(page).last()).toContainText(
+			"You wrote: Compare one two three four",
+		);
+	});
+
 test.describe("a session begins", () => {
 	test("with its first message, and not before", async ({ page }) => {
 		await open(page);

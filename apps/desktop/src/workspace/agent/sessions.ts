@@ -570,7 +570,16 @@ export class Sessions {
 	// ---- What the panel draws ----
 	drawn = (key: string) => this.#drawn.get(key);
 	draws = (key: string, session: AgentSession) => {
-		this.#drawn.set(key, session);
+		this.#drawn.set(key, {
+			...session,
+			// The box has what was written in the same draw. Were it drawn once more with the text before, the caret would go to its end.
+			setDraft: (draft, edit) => {
+				const now = this.#drawn.get(key);
+				if (now) this.#drawn.set(key, { ...now, draft });
+				session.setDraft(draft, edit);
+				this.#tell();
+			},
+		});
 		this.#sees(key, session);
 		if (session.requests.length === 0) this.#waits.delete(key);
 		else this.#waits.add(key);
