@@ -2,6 +2,7 @@
 // it: what runs, asks and answers is behind that.
 import {
 	Fragment,
+	memo,
 	useCallback,
 	useContext,
 	useEffect,
@@ -46,6 +47,7 @@ import {
 	RequestCard,
 	SETTLES,
 	sourceSaid,
+	type ToldBefore,
 	TurnNote,
 	TurnSummary,
 	WITH_AFTER,
@@ -69,7 +71,7 @@ import {
 	openedIn,
 	wordsOf,
 } from "./card";
-import type { AgentSession, Part, Turn, Words } from "./session";
+import type { AgentSession, FromRecord, Part, Turn, Words } from "./session";
 import type { Closed } from "./sessions";
 import { clock, howOf } from "./shown";
 import { summaryOf, toldBefore } from "./summary";
@@ -695,6 +697,283 @@ const closedAs = ({ at, hadAllowed, not }: Closed) =>
 		? `${not.isUnsure ? "May not have been closed" : "Not closed"}. ${not.why}`
 		: `Closed${hadAllowed ? " · what you allowed has ended" : ""} · ${clock(new Date(at).toISOString())}`;
 
+/** What a press in a turn does. */
+type Acts = {
+	retry: (words: Words) => void;
+	revoke: (approval: string) => void;
+	review: () => void;
+	history: () => void;
+	undo: () => void;
+	openArtifact: (name: string) => void;
+	putReadBack: () => void;
+};
+
+/**
+ * The same for as long as the panel is there, and each goes to the newest session: a turn that was drawn some letters ago still does
+ * what the session does now.
+ */
+function useActs(session: AgentSession, write: () => void): Acts {
+	const newest = useRef(session);
+	useLayoutEffect(() => {
+		newest.current = session;
+	});
+	return useMemo(
+		() => ({
+			retry: (words) => newest.current.retry(words),
+			revoke: (approval) => newest.current.revoke(approval),
+			review: () => newest.current.opens.review?.(),
+			history: () => newest.current.opens.history?.(),
+			undo: () => newest.current.opens.undo?.(),
+			openArtifact: (name) => newest.current.opens.artifact?.(name),
+			putReadBack: () => {
+				newest.current.putReadBack();
+				write();
+			},
+		}),
+		[write],
+	);
+}
+
+/**
+ * One turn with all that stands with it. A letter that somebody types draws none; an event of the session can still draw them all.
+ * It is given what it shows and never the session, which is another one with each letter.
+ */
+const OneTurn = memo(function OneTurn({
+	turn,
+	changedTo,
+	told,
+	isLast,
+	lastRecord,
+	name,
+	folder,
+	runtime,
+	to,
+	limits,
+	approvals,
+	shutsDownAfter,
+	untold,
+	peekOf,
+	readBack,
+	canPutBack,
+	canReview,
+	canHistory,
+	canUndo,
+	act,
+}: {
+	turn: Turn;
+	/** The name of its limits, where the turn before it had others. */
+	changedTo?: string;
+	/** What the turns before it have told in full. */
+	told: ToldBefore;
+	isLast: boolean;
+	/** The record of it that focus goes to. */
+	lastRecord?: string;
+	name: string;
+	folder: string;
+	/** The runtime's name, and whose servers answer. */
+	runtime: string;
+	to: string;
+	/** The name of the limits that the session has now. */
+	limits: string;
+	approvals: AgentSession["approvals"];
+	shutsDownAfter: number;
+	untold?: boolean;
+	peekOf: AgentSession["peekOf"];
+	/** Words that are read from the record and stand under it. */
+	readBack: FromRecord | null;
+	canPutBack: boolean;
+	canReview: boolean;
+	canHistory: boolean;
+	canUndo: boolean;
+	act: Acts;
+}) {
+	const looksUp = useContext(LooksUpContext);
+	const by = { name, folder, runtime: { name: runtime } };
+	const made = turn.parts.some(({ kind }) => kind === "artifact");
+	const draw = (part: Part) => {
+		switch (part.kind) {
+			case "prose":
+				return (
+					<Prose key={part.id} live={part.live}>
+						{part.text}
+					</Prose>
+				);
+			case "sent":
+				return (
+					<PersonMessage key={part.id} time={part.at}>
+						<Sent words={part.words} peekOf={peekOf} />
+					</PersonMessage>
+				);
+			case "group":
+				return (
+					<ActivityGroup
+						key={part.id}
+						label={part.label}
+						time={part.time}
+						rows={part.rows.map(({ preset, ran, read: _, ...row }) => ({
+							...row,
+							isCommand: ran !== undefined,
+							how: howOf(row, preset, limits),
+						}))}
+						endedTheTurn={
+							turn.state === "failed" &&
+							part === lastWrong(turn.parts.filter((p) => p.kind === "group"))
+						}
+					/>
+				);
+			case "record": {
+				const { choices, ...words } = wordsOf(part.of, by);
+				const { about } = part.of;
+				// What there was to choose from, with what the agent said of it: the answer alone does not tell why.
+				if (choices && about?.kind === "question")
+					words.subject = about.asks.join("\n\n");
+				const approval = approvals.find(({ id }) => id === part.approval);
+				const inForce = approval !== undefined && !approval.ended;
+				return (
+					<AnswerRecord
+						key={part.id}
+						said={part.said}
+						saidAfter={
+							part.approval && !inForce ? "no longer in force" : part.saidAfter
+						}
+						asked={{
+							...words,
+							facts: part.approval
+								? [
+										...words.facts,
+										{
+											name: inForce ? "Allowed" : "Was allowed",
+											value: approvedAs(
+												{
+													...part.of,
+													ended: !inForce,
+													mark: approval?.mark,
+												},
+												by,
+											).covers,
+										},
+									]
+								: words.facts,
+							reason: part.of.reason,
+						}}
+						answer={part.answer}
+						why={part.why}
+						whyAs={part.whyAs}
+						doubt={part.doubt}
+						note={part.note}
+						whyNotSent={part.whyNotSent}
+						onRevoke={
+							inForce ? () => act.revoke(part.approval as string) : undefined
+						}
+						last={part.id === lastRecord}
+					/>
+				);
+			}
+			case "note":
+				return <TurnNote key={part.id}>{part.text}</TurnNote>;
+			case "artifact":
+				return (
+					<ArtifactCard
+						key={part.id}
+						name={part.name}
+						version={
+							part.from ? `${part.from} → ${part.version}` : part.version
+						}
+						made={`Changed by ${name}`}
+						isOwn
+						thumbnail={part.thumbnail}
+						onOpen={() => act.openArtifact(part.name)}
+					/>
+				);
+		}
+	};
+	return (
+		// Closer to its own summary than the next question is.
+		<div data-turn={turn.n} className="not-first:mt-4">
+			{changedTo && (
+				<p
+					data-slot="turn-limits"
+					className="mb-2 text-center text-sm text-quiet"
+				>
+					From here on: {changedTo}
+				</p>
+			)}
+			<PersonMessage time={turn.at}>
+				<Sent words={turn.words} peekOf={peekOf} />
+			</PersonMessage>
+			<AgentTurn name={name} turn={turn.n}>
+				{turn.parts.map(draw)}
+				{/* What waits for the person is the card right below: no line says so again. */}
+				{turn.state === "running" && (
+					<Live turn={turn} shutsDownAfter={shutsDownAfter} untold={untold} />
+				)}
+				{turn.ended && (
+					<TurnSummary
+						ended={turn.ended}
+						because={becauseOf(turn)}
+						lines={summaryOf(turn, to, by, told)}
+						last={isLast}
+						failed={turn.state === "failed"}
+						onReview={canReview ? act.review : undefined}
+						onRetry={
+							turn.state === "failed" && isLast
+								? () => act.retry(turn.words)
+								: undefined
+						}
+						onUndo={canUndo && made ? act.undo : undefined}
+						answer={answerOf(turn) ? answerSaid(turn, looksUp) : undefined}
+						menu={[
+							...leadsTo(
+								"review",
+								"Review",
+								!canReview ||
+									summaryOf(turn, to, by).some(({ isNothing }) => isNothing)
+									? undefined
+									: act.review,
+							),
+							...leadsTo(
+								"history",
+								"Show in History",
+								canHistory ? act.history : undefined,
+							),
+							...leadsTo(
+								"undo",
+								"Undo…",
+								canUndo && made ? act.undo : undefined,
+							),
+							...(answerOf(turn)
+								? [
+										{
+											id: "copy-answer",
+											label: "Copy the answer",
+											onSelect: () => copyAnswer(turn, looksUp),
+										},
+									]
+								: []),
+							{
+								id: "copy",
+								label: "Copy the summary",
+								onSelect: () => copySummary(turn),
+							},
+						]}
+					/>
+				)}
+				{turn.after?.map(draw)}
+			</AgentTurn>
+			{readBack && (
+				<MessageFromRecord
+					mayHaveArrived={readBack.mayHaveArrived}
+					record={readBack.record}
+					sentSince={readBack.sentSince}
+					onPutBack={canPutBack ? act.putReadBack : undefined}
+					words={readBack.words.text}
+					attached={readBack.words.chips.map(nameOf)}
+				/>
+			)}
+		</div>
+	);
+});
+
 export function AgentPanel({
 	session,
 	closing = false,
@@ -713,6 +992,7 @@ export function AgentPanel({
 	const field = useRef<HTMLTextAreaElement>(null);
 	const write = useGoOn(session, panel, field);
 	const sending = useSend(session);
+	const act = useActs(session, write);
 	const { turns, requests, at, last, held, onItsWay, opens } = session;
 	const before = useMemo(() => toldBefore(turns), [turns]);
 	const attaches = session.attaches !== false;
@@ -771,109 +1051,7 @@ export function AgentPanel({
 			session.choose,
 		],
 	);
-	const draw = (part: Part, turn: Turn) => {
-		switch (part.kind) {
-			case "prose":
-				return (
-					<Prose key={part.id} live={part.live}>
-						{part.text}
-					</Prose>
-				);
-			case "sent":
-				return (
-					<PersonMessage key={part.id} time={part.at}>
-						<Sent words={part.words} peekOf={session.peekOf} />
-					</PersonMessage>
-				);
-			case "group":
-				return (
-					<ActivityGroup
-						key={part.id}
-						label={part.label}
-						time={part.time}
-						rows={part.rows.map(({ preset, ran, read: _, ...row }) => ({
-							...row,
-							isCommand: ran !== undefined,
-							how: howOf(row, preset, now.label),
-						}))}
-						endedTheTurn={
-							turn.state === "failed" &&
-							part === lastWrong(turn.parts.filter((p) => p.kind === "group"))
-						}
-					/>
-				);
-			case "record": {
-				const { choices, ...words } = wordsOf(part.of, session);
-				const { about } = part.of;
-				// What there was to choose from, with what the agent said of it: the answer alone does not tell why.
-				if (choices && about?.kind === "question")
-					words.subject = about.asks.join("\n\n");
-				const approval = session.approvals.find(
-					({ id }) => id === part.approval,
-				);
-				const inForce = approval !== undefined && !approval.ended;
-				return (
-					<AnswerRecord
-						key={part.id}
-						said={part.said}
-						saidAfter={
-							part.approval && !inForce ? "no longer in force" : part.saidAfter
-						}
-						asked={{
-							...words,
-							facts: part.approval
-								? [
-										...words.facts,
-										{
-											name: inForce ? "Allowed" : "Was allowed",
-											value: approvedAs(
-												{
-													...part.of,
-													ended: !inForce,
-													mark: approval?.mark,
-												},
-												session,
-											).covers,
-										},
-									]
-								: words.facts,
-							reason: part.of.reason,
-						}}
-						answer={part.answer}
-						why={part.why}
-						whyAs={part.whyAs}
-						doubt={part.doubt}
-						note={part.note}
-						whyNotSent={part.whyNotSent}
-						onRevoke={
-							inForce
-								? () => session.revoke(part.approval as string)
-								: undefined
-						}
-						last={turn === last && part.id === lastRecord}
-					/>
-				);
-			}
-			case "note":
-				return <TurnNote key={part.id}>{part.text}</TurnNote>;
-			case "artifact":
-				return (
-					<ArtifactCard
-						key={part.id}
-						name={part.name}
-						version={
-							part.from ? `${part.from} → ${part.version}` : part.version
-						}
-						made={`Changed by ${session.name}`}
-						isOwn
-						thumbnail={part.thumbnail}
-						onOpen={() => session.opens.artifact?.(part.name)}
-					/>
-				);
-		}
-	};
 	useStopKey(session);
-	const looksUp = useContext(LooksUpContext);
 	return (
 		<div ref={panel} data-slot="agent-panel" className="h-full">
 			<Conversation
@@ -1060,113 +1238,38 @@ export function AgentPanel({
 						}}
 					/>
 				) : (
-					turns.map((turn, i) => (
-						// Closer to its own summary than the next question is.
-						<div key={turn.n} data-turn={turn.n} className="not-first:mt-4">
-							{changedLimits(turns[i - 1], turn) && (
-								<p
-									data-slot="turn-limits"
-									className="mb-2 text-center text-sm text-quiet"
-								>
-									From here on: {changedLimits(turns[i - 1], turn)}
-								</p>
-							)}
-							<PersonMessage time={turn.at}>
-								<Sent words={turn.words} peekOf={session.peekOf} />
-							</PersonMessage>
-							<AgentTurn name={session.name} turn={turn.n}>
-								{turn.parts.map((part) => draw(part, turn))}
-								{/* What waits for the person is the card right below: no line says so again. */}
-								{turn.state === "running" && (
-									<Live
-										turn={turn}
-										shutsDownAfter={session.shutsDownAfter}
-										untold={session.untold}
-									/>
-								)}
-								{turn.ended && (
-									<TurnSummary
-										ended={turn.ended}
-										because={becauseOf(turn)}
-										lines={summaryOf(
-											turn,
-											session.runtime.to,
-											session,
-											before[i],
-										)}
-										last={turn === last}
-										failed={turn.state === "failed"}
-										onReview={opens.review}
-										onRetry={
-											turn.state === "failed" && turn === last
-												? () => session.retry(turn.words)
-												: undefined
-										}
-										onUndo={
-											turn.parts.some(({ kind }) => kind === "artifact")
-												? opens.undo
-												: undefined
-										}
-										answer={
-											answerOf(turn) ? answerSaid(turn, looksUp) : undefined
-										}
-										menu={[
-											...leadsTo(
-												"review",
-												"Review",
-												summaryOf(turn, session.runtime.to, session).some(
-													({ isNothing }) => isNothing,
-												)
-													? undefined
-													: opens.review,
-											),
-											...leadsTo("history", "Show in History", opens.history),
-											...leadsTo(
-												"undo",
-												"Undo…",
-												turn.parts.some(({ kind }) => kind === "artifact")
-													? opens.undo
-													: undefined,
-											),
-											...(answerOf(turn)
-												? [
-														{
-															id: "copy-answer",
-															label: "Copy the answer",
-															onSelect: () => copyAnswer(turn, looksUp),
-														},
-													]
-												: []),
-											{
-												id: "copy",
-												label: "Copy the summary",
-												onSelect: () => copySummary(turn),
-											},
-										]}
-									/>
-								)}
-								{turn.after?.map((part) => draw(part, turn))}
-							</AgentTurn>
-							{session.readBack?.after === turn.n && (
-								<MessageFromRecord
-									mayHaveArrived={session.readBack.mayHaveArrived}
-									record={session.readBack.record}
-									sentSince={session.readBack.sentSince}
-									onPutBack={
-										// They wait to be sent already.
-										held?.text.includes(session.readBack.words.text)
-											? undefined
-											: () => {
-													session.putReadBack();
-													write();
-												}
-									}
-									words={session.readBack.words.text}
-									attached={session.readBack.words.chips.map(nameOf)}
-								/>
-							)}
-						</div>
-					))
+					turns.map((turn, i) => {
+						const readBack =
+							session.readBack?.after === turn.n ? session.readBack : null;
+						return (
+							<OneTurn
+								key={turn.n}
+								turn={turn}
+								changedTo={changedLimits(turns[i - 1], turn)}
+								told={before[i]}
+								isLast={turn === last}
+								lastRecord={turn === last ? lastRecord : undefined}
+								name={session.name}
+								folder={session.folder}
+								runtime={session.runtime.name}
+								to={session.runtime.to}
+								limits={now.label}
+								approvals={session.approvals}
+								shutsDownAfter={session.shutsDownAfter}
+								untold={session.untold}
+								peekOf={session.peekOf}
+								readBack={readBack}
+								// Else they wait to be sent already.
+								canPutBack={
+									readBack !== null && !held?.text.includes(readBack.words.text)
+								}
+								canReview={opens.review !== undefined}
+								canHistory={opens.history !== undefined}
+								canUndo={opens.undo !== undefined}
+								act={act}
+							/>
+						);
+					})
 				)}
 				{/* It is there before it has something to say, so that a screen reader says what comes into it. */}
 				<div

@@ -296,6 +296,7 @@ export interface AgentSession {
 	/** The name of the limits that are chosen for the next turn, where they are tighter and end what is allowed until then. */
 	tighter: string;
 	choose: (what: Partial<Choice>) => void;
+	/** The same list for as long as it says the same: each turn is drawn again with a new one. */
 	approvals: readonly (Omit<Approval, "since"> & {
 		/** Why it does not count, or will not. */
 		mark?: string;
@@ -341,6 +342,7 @@ export interface AgentSession {
 	offered: Offered[];
 	/** A selection went into the message by itself, a moment ago. */
 	added: boolean;
+	/** A new one when what it gives has changed, and not else: the turns are drawn again for it. */
 	peekOf: (chip: Chip) => RefChipProps["peek"];
 	/** What "@" finds in the message field. Left out, nothing is behind it and nothing speaks of it. */
 	refers?: Refers;

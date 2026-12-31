@@ -574,7 +574,8 @@ export function PeekCard({
 		box.style.top = `${to.top + (to.top - placed.top)}px`;
 		box.style.visibility = "visible";
 	}, [above]);
-	// When it opens and whenever what it shows changes, and when its size changes for any other reason.
+	// When it opens and whenever what it shows changes, and when its size changes for any other reason, or that of something
+	// around its anchor: a line that comes above the panel, or a request that grows, moves the anchor without any scroll.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `content` is what changes the card's size, `open` is when it exists
 	useLayoutEffect(() => {
 		if (open) place();
@@ -584,6 +585,8 @@ export function PeekCard({
 		if (!open || !box || typeof ResizeObserver === "undefined") return;
 		const observer = new ResizeObserver(place);
 		observer.observe(box);
+		for (let el = anchor.current?.parentElement; el; el = el.parentElement)
+			observer.observe(el);
 		return () => observer.disconnect();
 	}, [open, place]);
 
