@@ -21,6 +21,7 @@ import {
 	stretchIn,
 	typedAt,
 	wholeOf,
+	wordAt,
 	wordEnd,
 	wordsFor,
 	wordsOf,
@@ -262,7 +263,8 @@ test("a name is read where it stands, with its spaces, and the longest counts", 
 	const things = ["Clone 7", "Clone 7 of plate B", "RNA-001", "RNA (copy)"].map(
 		(name): Referable => ({ id: name, kind: "record", name, within: "set-a" }),
 	);
-	const at = (text: string) => nameAt(text, text.indexOf("@"), things);
+	const at = (text: string) =>
+		nameAt(text, text.indexOf("@"), things, text.slice(text.indexOf("@") + 1));
 	expect(at("Is @Clone 7 of plate B, too")?.words).toBe("@Clone 7 of plate B");
 	expect(at("Is @clone 7 of plate C")).toMatchObject({
 		words: "@clone 7",
@@ -276,7 +278,7 @@ test("a name is read where it stands, with its spaces, and the longest counts", 
 	const both = [...things, { ...things[2], id: "x", within: "set-b" }].map(
 		(one) => ({ ...one, isShared: one.name === "RNA-001" }),
 	);
-	expect(nameAt("@RNA-001", 0, both)).toBeUndefined();
+	expect(nameAt("@RNA-001", 0, both, "RNA-001")).toBeUndefined();
 });
 
 test("a sign goes as far as a name could, and never into the sentence", () => {
@@ -286,7 +288,7 @@ test("a sign goes as far as a name could, and never into the sentence", () => {
 	];
 	const under = (text: string) => {
 		const [one] = leftIn(text);
-		return text.slice(one.from, reachOf(text, one, things));
+		return text.slice(one.from, reachOf(text, one, things, one.name));
 	};
 	expect(under("Is @Clone 7 of the best")).toBe("@Clone 7 of");
 	expect(under("Is @Clone seven")).toBe("@Clone");
@@ -404,28 +406,56 @@ test("of a word that is mended the rest behind the caret belongs to it", () => {
 	expect(isGoingOn("本 1 so")).toBe(true);
 });
 
-test('a name is behind the "/" of a dataset, and not of a sentence', () => {
+test('a "/" is behind a dataset only as far as it was asked for', () => {
 	const [one] = picked("RNA-130");
-	const is = (typed: string) => wholeOf(typed, [one])?.name;
-	expect(is("Dataset-2/RNA-130")).toBe("RNA-130");
-	expect(is("RNA-13 like @set/RNA-130")).toBeUndefined();
-	expect(is("RNA-13/@set/RNA-130")).toBeUndefined();
-	expect(is("one in the folder plots/RNA-130")).toBeUndefined();
-	expect(is("RNA-130和set/RNA-130")).toBeUndefined();
-	expect(is("set/RNA-130和set/RNA-130")).toBeUndefined();
-	expect(is("RNA-130,set/RNA-130")).toBeUndefined();
-	expect(is("样本集/RNA-130")).toBe("RNA-130");
-	expect(is("plots/old/RNA-130")).toBeUndefined();
-	expect(is("RNA-13:5/RNA-130")).toBeUndefined();
+	const at = (text: string, asked: string) =>
+		nameAt(text, 0, [one], asked)?.words;
+	// Of these the service found one, and so there is such a dataset, whatever it is called.
+	for (const set of [
+		"Dataset-2",
+		"样本集",
+		"RNA数据",
+		"counts(1).csv",
+		"a/b",
+		"a b",
+	])
+		expect(at(`@${set}/RNA-130:5 so`, `${set}/RNA-130`)).toBeUndefined();
+	for (const set of [
+		"Dataset-2",
+		"样本集",
+		"RNA数据",
+		"counts(1).csv",
+		"a/b",
+		"a b",
+	])
+		expect(at(`@${set}/rna-130 so`, `${set}/RNA`.toLowerCase())).toBe(
+			`@${set}/rna-130`,
+		);
+	// Of these only the first name was asked for.
+	expect(
+		at("@Figure one in the folder plots/RNA-130", "Figure"),
+	).toBeUndefined();
+	expect(at("@RNA-13和set/RNA-130", "RNA-13")).toBeUndefined();
+	expect(at("@RNA-130和set/RNA-130", "RNA-130")).toBe("@RNA-130");
+	expect(at("@set/RNA-130,set/RNA-130", "set/RNA-130")).toBe("@set/RNA-130");
+	const two = "@set/RNA-130和b/RNA-130:3-900 so";
+	const reach = (asked: string) =>
+		two.slice(0, reachOf(two, wordAt(two, 0), [one], asked));
+	expect(reach("set/RNA-130")).toBe("@set/RNA-130");
 	const text = "@RNA-13,@set/RNA-130 so";
-	expect(nameAt(text, 0, [one])).toBeUndefined();
-	expect(nameAt(text, 8, [one])?.words).toBe("@set/RNA-130");
+	expect(at(text, "RNA-13,@set/RNA-130 so")).toBeUndefined();
+	expect(nameAt(text, 8, [one], "set/RNA-130")?.words).toBe("@set/RNA-130");
 });
 
 test("a name with spaces is asked for with the stretch behind it", () => {
 	const clone = { ...picked("Clone 7 of plate B")[0], within: "set-a" };
 	const at = (text: string, ...found: Mention[]) =>
-		stretchedAt(text, text.indexOf("@"), [clone, ...found]);
+		stretchedAt(
+			text,
+			text.indexOf("@"),
+			[clone, ...found],
+			text.slice(text.indexOf("@") + 1),
+		);
 	expect(at("Is @clone 7 of plate B:35-52?")).toBe("clone 7 of plate B:35-52");
 	expect(at("@set-a/Clone 7 of plate B:3..5")).toBe(
 		"set-a/Clone 7 of plate B:3..5",

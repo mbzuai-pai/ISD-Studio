@@ -669,11 +669,11 @@ test("whoever listens hears of each sign once, and never that a wrong stretch is
 	await expect(spoken(page)).toHaveText(end);
 	expect(await all()).not.toContain("@RNA-012");
 	// One that goes on after a slip hears of it too, and not of every letter.
-	await page.keyboard.type(" @RNA-04567 or @Figure-1 or");
 	const slip = "“RNA-04567” refers to nothing here";
-	await expect
-		.poll(async () => (await all()).slice(-2).sort())
-		.toEqual(["@Figure-1", slip]);
+	await page.keyboard.type(" @RNA-04567 or");
+	await expect.poll(all).toEqual([end, slip]);
+	await page.keyboard.type(" @Figure-1 or");
+	await expect.poll(all).toEqual([end, slip, "@Figure-1"]);
 	// The caret comes to one, and goes again.
 	await messageField(page).evaluate((el: HTMLTextAreaElement) =>
 		el.setSelectionRange(1, 1),
@@ -694,6 +694,52 @@ test("whoever listens hears of each sign once, and never that a wrong stretch is
 	await expect(spoken(page)).toHaveText(
 		/^2 things here are called “RNA-001”\. \S+ .*Arrow to choose\. .*“RNA-501” refers to nothing here\. And 2 more$/,
 	);
+});
+
+/** What the pretended project finds, and each question kept. */
+const KEPT = "(window.asked ??= []).push(typed); return theirs(typed);";
+
+test("a sign stays while the sentence goes on behind it", async ({ page }) => {
+	await withNames(page, KEPT);
+	await open(page);
+	await write(page, "Is @RNA-012:35-520");
+	await expect(left(page)).toHaveText(["@RNA-012:35-520"]);
+	const asked = async () => (await wasAsked(page)).length;
+	await held(page, true);
+	await page.keyboard.type(" ");
+	await expect(left(page)).toHaveText(["@RNA-012:35-520"]);
+	await held(page, false);
+	await page.waitForTimeout(400);
+	const before = await asked();
+	await held(page, true);
+	await page.keyboard.type("like the others of it");
+	await expect(left(page)).toHaveText(["@RNA-012:35-520"]);
+	await held(page, false);
+	// Of the sentence nothing is looked for: the signs alone are, once the writing pauses.
+	await page.waitForTimeout(400);
+	expect((await asked()) - before).toBeLessThan(5);
+});
+
+test("of a pasted sentence only the first word is looked for, where that finds all", async ({
+	page,
+}) => {
+	await withNames(page, KEPT);
+	await open(page);
+	await paste(page, "Is @RNA-04567 and of the others, too");
+	await expect(left(page)).toHaveText(["@RNA-04567"]);
+	expect(await wasAsked(page)).toEqual(["RNA-04567"]);
+});
+
+test("under the open list of a name is no sign", async ({ page }) => {
+	await open(page);
+	await write(page, "Is @RNA-00 or @RNA-0456 so");
+	await expect(left(page)).toHaveCount(2);
+	await select(page, "Is @RNA-0".length);
+	await page.keyboard.press("Alt+ArrowDown");
+	await expect(list(page)).toBeVisible();
+	await expect(left(page)).toHaveText(["@RNA-0456"]);
+	await page.keyboard.press("Escape");
+	await expect(left(page)).toHaveCount(2);
 });
 
 test("of a name that is still written whoever listens hears when the writing pauses", async ({
@@ -974,10 +1020,12 @@ for (const stretch of ["35-520", "35-", "52-35", "0-5"])
 	});
 
 /** As the service looks: each has 72 positions, and a dataset has a second name. */
-const asService = (names: string) => `
-	const [, within, asked] = /^(?:([^/]+)\\/)?(.*)$/.exec(typed);
+/** With the datasets themselves, as the service lists them. */
+const ANY_SET = `["RNA数据", "counts(1).csv", "RNA", "RNA数据/Alpha 1", "RNA数据/Alpha 2", "counts(1).csv/Beta 1", "plates/one/Gamma 1", "my set/Delta"]`;
+const asService = (names: string, set = "([^/]+)") => `
+	const [, within, asked] = /^(?:${set}\\/)?(.*)$/.exec(typed);
 	const [, name = asked, from, , to = from] = /^(.+?):(\\d+)([-–]|\\.\\.)?(\\d+)?$/.exec(asked) ?? [];
-	const all = ${names}.map((one) => one.split("/").reverse());
+	const all = ${names}.map((one) => /^(?:(.*)\\/)?(.*)$/.exec(one).slice(1).reverse());
 	const its = all.filter(([one, set = "tRNA"]) =>
 		(!within || within === "Dataset-2" || within === set) &&
 		(from ? one.toLowerCase() === name.toLowerCase() && from > 0 && +to >= +from && to <= 72 : one.toLowerCase().startsWith(name.toLowerCase())));
@@ -1162,6 +1210,25 @@ test("a name is known where the sentence goes on right behind it", async ({
 	]);
 	await expect(left(page)).toHaveCount(0);
 });
+
+for (const [text, words] of [
+	["Is @RNA数据/Alpha 1:3-5 so", "@RNA数据/Alpha 1:3-5"],
+	["看@RNA数据/Alpha 2的结构", "@RNA数据/Alpha 2"],
+	["Is @counts(1).csv/Beta 1 so", "@counts(1).csv/Beta 1"],
+	["Is @plates/one/Gamma 1:3-5 so", "@plates/one/Gamma 1:3-5"],
+	["Is @my set/Delta so", "@my set/Delta"],
+	["Is @RNA:3-5 so", "@RNA:3-5"],
+] as const)
+	for (const how of ["written", "pasted"])
+		test(`a dataset can be called anything: ${text}, ${how}`, async ({
+			page,
+		}) => {
+			await withNames(page, asService(ANY_SET, "(.+)"));
+			await open(page);
+			await (how === "written" ? write : paste)(page, text);
+			await expect(marks(page)).toHaveText([words]);
+			await expect(left(page)).toHaveCount(0);
+		});
 
 for (const between of ["和", ",", "、", ";"])
 	test(`a second name without its "@" stays in the sentence: ${between}`, async ({

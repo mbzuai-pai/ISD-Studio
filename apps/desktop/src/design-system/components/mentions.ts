@@ -120,21 +120,26 @@ const plain = (text: string) =>
 /** Without capitals, and with each accent in its letter: a file may have it as a character of its own. */
 const folded = (text: string) => text.normalize("NFC").toLowerCase();
 /**
- * What was typed, and what stands behind the "/" of a dataset. A dataset has more names than the one that is shown, "Dataset-2"
- * among them: whoever looks for the names knows which it is, and here only what stands behind it is compared. Such a name is one
- * word: else "RNA-013 like @set/RNA-130" would be the "RNA-130", and so would "RNA-013和set/RNA-130".
+ * What was typed, and what stands behind each "/" in it. A dataset has more names than the one that is shown, "Dataset-2" among
+ * them: whoever looks for the names knows which it is, and here only what stands behind it is compared. So a "/" counts only as far
+ * as was asked: with an answer for "RNA-013", nobody has said that "RNA-013和set" of "RNA-013和set/RNA-130" is a dataset.
  */
-const namesIn = (typed: string) => {
-	const set = /^[^\s@/:]+(?=\/)/.exec(typed)?.[0];
-	return set && endsIn(set).length === 1
-		? [typed, typed.slice(set.length + 1)]
-		: [typed];
-};
+const namesIn = (typed: string, asked: string) => [
+	typed,
+	...[...typed.matchAll(/\//g)]
+		.map(({ index }) => index + 1)
+		.filter((to) => asked.startsWith(typed.slice(0, to)))
+		.map((to) => typed.slice(to)),
+];
 /**
  * What this is the whole name of, "RNA-001", "tRNA-controls/RNA-001", "RNA-001:35-52", where one thing alone has it. Whoever types
- * fast leaves out the capitals: they count only where two names differ in nothing else.
+ * fast leaves out the capitals: they count only where two names differ in nothing else. `asked` is what these were found for.
  */
-export function wholeOf(typed: string, found: readonly Referable[]) {
+export function wholeOf(
+	typed: string,
+	found: readonly Referable[],
+	asked = typed,
+) {
 	type As = (name: string) => string;
 	const text = plain(typed);
 	const whole = ({ name, range }: Referable) =>
@@ -143,7 +148,7 @@ export function wholeOf(typed: string, found: readonly Referable[]) {
 		(as(whole(one)) === as(text) && !one.isShared) ||
 		as(`${one.within}/${whole(one)}`) === as(text);
 	const isBehind = (one: Referable, as: As) =>
-		namesIn(as(text))
+		namesIn(as(text), as(asked))
 			.slice(1)
 			.includes(as(whole(one)));
 	const ways: As[] = [(name) => name, folded];
@@ -161,12 +166,13 @@ export function nameAt(
 	text: string,
 	from: number,
 	found: readonly Referable[],
+	asked: string,
 ) {
 	const line = `@${lineAt(text, { from })}`;
 	for (let end = line.length; end > 1; end--) {
 		const words = line.slice(0, end);
 		if (/\s$/.test(words) || !isOver(words, text.slice(from + end))) continue;
-		const one = wholeOf(words.slice(1), found);
+		const one = wholeOf(words.slice(1), found, asked);
 		if (one) return { ...one, words };
 	}
 }
@@ -178,11 +184,12 @@ export function stretchedAt(
 	text: string,
 	from: number,
 	found: readonly Referable[],
+	asked: string,
 ) {
 	const line = lineAt(text, { from });
 	const word = wordEnd(text, from) - from - 1;
 	const isIts = (name: string) =>
-		namesIn(folded(name)).some((one) =>
+		namesIn(folded(name), folded(asked)).some((one) =>
 			found.some((it) => folded(it.name) === one),
 		);
 	return [...line.matchAll(STRETCHES)]
@@ -327,7 +334,12 @@ export function leftIn(text: string, picked?: readonly Mention[]): Left[] {
 	);
 }
 /** How far it goes on: "@Clone 7 of" is the beginning of one name, and in "@RNA-00 is" only the first word is. */
-export function reachOf(text: string, left: Left, found: readonly Referable[]) {
+export function reachOf(
+	text: string,
+	left: Left,
+	found: readonly Referable[],
+	asked: string,
+) {
 	const line = text.slice(left.from + 1, left.from + LONGEST).split("\n")[0];
 	let { to } = left;
 	for (const { index } of line.matchAll(/\S(?=\s|$)/g)) {
@@ -335,9 +347,11 @@ export function reachOf(text: string, left: Left, found: readonly Referable[]) {
 		if (name.length <= left.name.length) continue;
 		// Behind a stretch no name goes on.
 		if (/:[\d.–-]*$/.test(text.slice(left.from, to))) break;
-		if (!found.some((one) => goesOnWith(name, one))) break;
+		if (!found.some((one) => goesOnWith(name, one, asked))) break;
 		// The stretch ends before the comma of the sentence.
-		const [stretched] = found.some((one) => stretchOf(name, one) !== undefined)
+		const [stretched] = found.some(
+			(one) => stretchOf(name, one, asked) !== undefined,
+		)
 			? (/^.+:\d+(?:(?:[-–]|\.\.)\d*)?/.exec(name) ?? [])
 			: [];
 		to = left.from + 1 + (stretched ?? name).length;
@@ -358,8 +372,12 @@ export const isQuantity = (name: string) => QUANTITY.test(name);
 export const isNameLike = (name: string) => /\d|[_/:-][\p{L}\p{N}]/u.test(name);
 
 /** Whether a name goes on with what was typed after a space. "Figure-2 " is the figure and a space, and no name goes on so. */
-export function goesOnWith(typed: string, { name, within }: Referable) {
-	const [text, ...behind] = namesIn(folded(typed));
+export function goesOnWith(
+	typed: string,
+	{ name, within }: Referable,
+	asked = typed,
+) {
+	const [text, ...behind] = namesIn(folded(typed), folded(asked));
 	const its = folded(name);
 	return (
 		folded(`${within}/${name}`).includes(text) ||
@@ -367,8 +385,8 @@ export function goesOnWith(typed: string, { name, within }: Referable) {
 		[text, ...behind].some((one) => one.startsWith(`${its}:`))
 	);
 }
-const stretchOf = (typed: string, { name }: Referable) =>
-	namesIn(folded(typed))
+const stretchOf = (typed: string, { name }: Referable, asked = typed) =>
+	namesIn(folded(typed), folded(asked))
 		.find((one) => one.startsWith(`${folded(name)}:`))
 		?.slice(folded(name).length);
 /** What was typed of a stretch that is not whole yet: ":35-" of "RNA-001:35-", where the list shows the record alone. */

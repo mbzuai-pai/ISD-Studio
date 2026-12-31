@@ -43,7 +43,14 @@ import {
 	withoutMessages,
 	withoutWords,
 } from "../returnedWords";
-import { closed, type Followed, idOfAnswer, stateOf, told } from "./follow";
+import {
+	closed,
+	type Followed,
+	type FollowedTurn,
+	idOfAnswer,
+	stateOf,
+	told,
+} from "./follow";
 import {
 	type AgentRoutes,
 	getsNext,
@@ -70,6 +77,7 @@ import {
 	cannotHave,
 	endedAs,
 	endingWith,
+	foundAs,
 	fromNextTurn,
 	HELD_ALREADY,
 	inDoubt,
@@ -247,6 +255,12 @@ export type LiveSessionProps = {
 
 /** Of an answer in words that came back, while another request is the one that is shown: a question or not. */
 const ANSWERED_BEFORE = "This was your answer to another request";
+/** How often Studio has told what it found in the folder after this turn. */
+const looksAt = (turn?: FollowedTurn) =>
+	turn?.items.filter(
+		(item) => item.kind === "notice" && item.data.code === "turn-files",
+	).length ?? 0;
+
 /** The draft without what is said of an answer to this question: its card says that. */
 const withoutSaid = (draft: Draft, question?: Request): Draft => ({
 	...draft,
@@ -1863,6 +1877,11 @@ export function useLiveSession({
 			const how = all.at(-1);
 			const ended = how && endedAs(how, toldBefore(all).at(-1));
 			if (ended) say(ended);
+		} else if (after?.end && looksAt(after) > looksAt(before)) {
+			const all = turnsOf(now, place, out.current?.id);
+			const how = all.at(-1);
+			const found = how && foundAs(how, toldBefore(all).at(-1));
+			if (found) say(found);
 		}
 		if (now.held.length > was.held.length) say("Message held");
 	});

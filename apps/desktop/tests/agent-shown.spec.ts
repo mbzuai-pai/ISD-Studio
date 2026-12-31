@@ -2,8 +2,13 @@
 // really sent (`packaging/record_agent_events.py`), and then of what no recording has.
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { BridgeEvent, SessionApproval } from "../src/agent-bridge/types";
+import type {
+	BridgeEvent,
+	NoticeData,
+	SessionApproval,
+} from "../src/agent-bridge/types";
 import { cardOf, foldersOpened } from "../src/workspace/agent/card";
 import {
 	answeredIn,
@@ -15,7 +20,7 @@ import {
 import type { Part, Turn } from "../src/workspace/agent/session";
 import { howOf, took, turnsOf, waitingOf } from "../src/workspace/agent/shown";
 import { summaryOf, toldBefore } from "../src/workspace/agent/summary";
-import { endedAs } from "../src/workspace/agent/telling";
+import { endedAs, foundAs } from "../src/workspace/agent/telling";
 import { becauseOf } from "../src/workspace/agent/words";
 
 const PLACE = { folder: "/project", approvals: [] as SessionApproval[] };
@@ -2087,7 +2092,7 @@ test("a no widens no limits, and lets no part of a command run without them", ()
 		ends(),
 	);
 	expect(read(part)[0]).toBe(`Ran 1 command · 4 s > make, done, ${UNDER}`);
-	expect(summary(part)).toHaveLength(4);
+	expect(summary(part)).toHaveLength(3);
 });
 
 test("a denial that ended an approval says so, also where it did not arrive itself", () => {
@@ -2337,7 +2342,6 @@ test("a command may have changed a file wherever something let it", () => {
 		"Created a",
 		"Other files may have changed",
 		"Ran 1 command",
-		"Studio did not look for changed files",
 		expect.stringMatching(/^Worked /),
 	]);
 	expect(both("ask").slice(0, 3)).toEqual(["Created a", "Ran 1 command", HELD]);
@@ -2353,7 +2357,7 @@ test("a command may have changed a file wherever something let it", () => {
 			),
 		);
 		// And that line says already what Studio cannot tell.
-		expect(said).not.toContain("Studio did not look for changed files");
+		expect(said).not.toContain("Studio could not look for changed files");
 		return said;
 	};
 	expect(
@@ -2844,6 +2848,344 @@ test("what Studio cannot tell of a command without limits or of a tool is told i
 	expect(all.map((one, i) => endedAs(one, before[i]))).toEqual([
 		"Done. The summary says more",
 		"Done. 1 command ran without this session's limits",
+	]);
+});
+
+test("each recorded turn has what the service found after it", () => {
+	const said = turns(recorded("turn-files")).map((turn) =>
+		summaryOf(turn, "OpenAI", PLACE)
+			.filter(({ isLeftOut }) => !isLeftOut)
+			.map(({ id }) => id),
+	);
+	expect(said).toEqual([
+		[
+			"changed-notes.md",
+			"found",
+			"found:out/old.csv",
+			"found:results/fold.csv",
+			"time",
+		],
+		[],
+		[],
+	]);
+});
+
+test("what Studio found in the folder after a turn stands in its summary, and never as the turn's own doing", () => {
+	const looked = (
+		looked: "all" | "part" | "none",
+		files: readonly string[] = [],
+		more: Partial<NoticeData> = {},
+	): Told => [
+		"notice",
+		{
+			code: "turn-files",
+			looked,
+			...(looked !== "none" && {
+				files: files.map((one) => ({
+					path: one.replace(/^[-+?]/, ""),
+					ref: `isd://p/file/${encodeURIComponent(one)}?v=${one.startsWith("-") ? "absent" : "sha256:a"}`,
+					...(!/^[-?]/.test(one) && { new: one.startsWith("+") }),
+				})),
+				more_files: 0,
+				other_sessions: false,
+			}),
+			...more,
+		},
+	];
+	const wrote = (path: string, kind = "add", move_to?: string): Told => [
+		"file.changed",
+		{ status: "completed", changes: [{ path, kind, move_to }] },
+		`f-${kind}`,
+	];
+	const make = [runs("c1", "make"), ran("c1")];
+	const said = (...told: Told[]) => {
+		const turn = shown(["turn.started", { preset: "project" }], ...told);
+		return [
+			...summaryOf(turn, "OpenAI", CODEX)
+				.filter(({ id }) => /^(changed|none|unseen|found|why)/.test(id))
+				.map(({ text, isMore }) => {
+					const html = renderToStaticMarkup(createElement("p", null, text));
+					const words = html.replace(/<[^>]+>/g, "").replaceAll("&quot;", '"');
+					// It is there once somebody asks.
+					return isMore ? `(${words})` : words;
+				}),
+			foundAs(turn),
+		].filter(Boolean);
+	};
+	const HEAD = "In the folder while this turn ran";
+	const PART = "There may be more: Studio could not look everywhere";
+	// Until it is told nobody knows whether Studio looks.
+	expect(said(...make, ends())).toEqual(["Files may have changed"]);
+	expect(said(...make, ends(), looked("none"))).toEqual([
+		"Files may have changed",
+		"Studio could not look for changed files",
+	]);
+	expect(said(...make, ends(), looked("all"))).toEqual([
+		"No change seen in the project folder",
+		"No change seen in the project folder",
+	]);
+	expect(said(...make, ends(), looked("part"))).toEqual([
+		"Files may have changed",
+		"Studio could not look at the whole project folder",
+	]);
+	expect(said(...make, ends(), looked("part", ["a.csv"]))).toEqual([
+		HEAD,
+		"a.csv, changed",
+		PART,
+		"1 file changed in the folder while it ran",
+	]);
+	// What is gone stands first, and one more than are named has the place of the line that would count it.
+	const six = ["a", "b", "c", "d", "e", "-f"];
+	expect(said(...make, ends(), looked("all", six))).toEqual([
+		HEAD,
+		"f, deleted",
+		...["a", "b", "c", "d", "e"].map((one) => `${one}, changed`),
+		"6 files changed in the folder while it ran, 1 deleted",
+	]);
+	expect(said(...make, ends(), looked("all", ["-a"]))).toEqual([
+		HEAD,
+		"a, deleted",
+		"1 file changed in the folder while it ran, deleted",
+	]);
+	// Then comes what was written over, and what is new last.
+	expect(said(...make, ends(), looked("all", ["+a", "b", "-c"]))).toEqual([
+		HEAD,
+		...["c, deleted", "b, changed", "a, new"],
+		"3 files changed in the folder while it ran, 1 deleted",
+	]);
+	// Whoever cannot tell says so: a wrong "new" would hide that something was lost.
+	expect(said(...make, ends(), looked("all", ["?a", "+b"]))).toEqual([
+		HEAD,
+		...["a, new or changed", "b, new"],
+		"2 files changed in the folder while it ran",
+	]);
+	const news = ["+1", "+2", "+3", "+4", "+5", "+6", "+7"];
+	expect(said(...make, ends(), looked("all", news))).toContain(
+		"and 2 more new files",
+	);
+	expect(said(...make, ends(), looked("all", [...news, "?8"]))).toContain(
+		"and 3 more new files",
+	);
+	expect(
+		said(...make, ends(), looked("all", news, { more_files: 1 })),
+	).toContain("and 3 more files");
+	const gone = ["-1", "-2", "-3", "-4", "-5", "-6"];
+	expect(
+		said(
+			...make,
+			ends(),
+			looked("all", ["a/b", ...gone], {
+				more_files: 100,
+				other_sessions: true,
+			}),
+		),
+	).toEqual([
+		"In the folder while this and another session ran",
+		...["1", "2", "3", "4", "5"].map((one) => `${one}, deleted`),
+		"(6, deleted)",
+		"(a/b, changed)",
+		"(and 100 more files)",
+		"and 102 more files, 1 deleted",
+		"107 files changed in the folder while it ran, 6 deleted",
+	]);
+	// What is gone is named before the rest: only where nothing else is can more of it be without a name.
+	expect(
+		said(
+			...make,
+			ends(),
+			looked("all", [...gone, "-7"], { more_files: 100 }),
+		).slice(-2),
+	).toEqual([
+		"and 102 more files, at least 2 deleted",
+		"107 files changed in the folder while it ran, at least 7 deleted",
+	]);
+	// A name that could pass for two has its quotes, there as in what the runtime tells.
+	expect(said(...make, ends(), looked("all", ["a\nb"]))).toContain(
+		'"a\\nb", changed',
+	);
+	expect(
+		said(wrote("/project/a\nb"), ends(), looked("all", ["+a\nb"])),
+	).toEqual(['Created "a\\nb"']);
+	expect(said(...make, ends(), looked("all", ["a\u202eb"]))).toContain(
+		"aU+202Eb, changed",
+	);
+	// Its reference says that it is gone, and not its name.
+	expect(said(...make, ends(), looked("all", ["absent.csv"]))).toContain(
+		"absent.csv, changed",
+	);
+	// The last look counts, and one that says nothing of itself is none.
+	expect(
+		said(...make, ends(), looked("all", ["a"]), looked("all", ["b"])),
+	).toEqual([HEAD, "b, changed", "1 file changed in the folder while it ran"]);
+	expect(said(...make, ends(), ["notice", { code: "turn-files" }])).toEqual([
+		"Files may have changed",
+		"Studio could not look for changed files",
+	]);
+	// Whoever did not hear that files may have changed hears nothing of it.
+	const words: Told = ["message.completed", { text: "Hello." }, "m1"];
+	expect(said(words, ends(), looked("all"))).toEqual([
+		"This turn changed nothing",
+	]);
+	// Of a tool that was told of before they hear only that files may have changed.
+	const uses: Told[] = [
+		["tool.started", { tool: "x", server: "y" }, "u1"],
+		["tool.ended", { tool: "x", server: "y" }, "u1"],
+	];
+	const again = shown(
+		["turn.started", { preset: "ask" }],
+		...uses,
+		ends(),
+		looked("all"),
+	);
+	const before = { tools: ["y: x"] };
+	expect(foundAs(again)).toBeUndefined();
+	expect(foundAs(again, before)).toBe("No change seen in the project folder");
+	// While the agent only talked, somebody else saved a file.
+	expect(said(ends(), looked("all", ["a.csv"]))).toEqual([
+		"This turn changed nothing",
+	]);
+	// What the runtime told is told by that, unless it is not so any more.
+	const notes = wrote("/project/notes.md");
+	expect(said(notes, ends(), looked("all", ["+notes.md"]))).toEqual([
+		"Created notes.md",
+	]);
+	// Whoever heard that other files may have changed hears that none has.
+	expect(said(notes, ...make, ends(), looked("all", ["+notes.md"]))).toEqual([
+		"Created notes.md",
+		"No other change seen in the project folder",
+	]);
+	// "Created" where there was one: it was written over.
+	const over = [
+		`Also ${HEAD.replace("In", "in")}`,
+		"notes.md, changed",
+		"1 file changed in the folder while it ran",
+	];
+	expect(said(notes, ends(), looked("all", ["notes.md"]))).toEqual([
+		"Created notes.md",
+		...over,
+	]);
+	expect(
+		said(
+			notes,
+			wrote("/project/notes.md", "update"),
+			ends(),
+			looked("all", ["notes.md"]),
+		),
+	).toContain("notes.md, changed");
+	expect(
+		said(
+			wrote("/project/a.md", "update", "/project/notes.md"),
+			ends(),
+			looked("all", ["-a.md", "notes.md"]),
+		),
+	).toEqual(["Moved notes.md", ...over]);
+	expect(
+		said(
+			wrote("/project/notes.md", "update"),
+			ends(),
+			looked("all", ["notes.md"]),
+		),
+	).toEqual(["Changed notes.md"]);
+	expect(
+		said(
+			wrote("/project/notes.md", "delete"),
+			notes,
+			ends(),
+			looked("all", ["notes.md"]),
+		),
+	).toContain("notes.md, changed");
+	// Where nobody can tell, nothing is said against it.
+	expect(said(notes, ends(), looked("all", ["?notes.md"]))).toEqual([
+		"Created notes.md",
+	]);
+	// A runtime writes the paths of its system.
+	expect(
+		said(wrote("sub\\a.md"), ends(), looked("all", ["+sub/a.md"])),
+	).toEqual([expect.stringMatching(/^Created /)]);
+	expect(
+		said(
+			wrote("sub\\a.md", "update", "sub\\b.md"),
+			ends(),
+			looked("all", ["-sub/a.md", "+sub/b.md"]),
+		),
+	).toEqual([expect.stringMatching(/^Moved /)]);
+	// It told of all that Studio names, and there are more.
+	expect(
+		said(notes, ends(), looked("all", ["+notes.md"], { more_files: 50 })),
+	).toEqual([
+		"Created notes.md",
+		over[0],
+		"50 more files",
+		"50 files changed in the folder while it ran",
+	]);
+	expect(said(notes, ends(), looked("all", ["-notes.md", "x"]))).toEqual([
+		"Created notes.md",
+		`Also ${HEAD.replace("In", "in")}`,
+		"notes.md, deleted",
+		"x, changed",
+		"2 files changed in the folder while it ran, 1 deleted",
+	]);
+	expect(
+		said(
+			wrote("/project/a.md", "update", "/project/b.md"),
+			ends(),
+			looked("all", ["-a.md", "+b.md"]),
+		),
+	).toEqual(["Moved b.md"]);
+	expect(
+		said(wrote("/project/a.md", "delete"), ends(), looked("all", ["-a.md"])),
+	).toEqual(["Deleted a.md"]);
+});
+
+test("what a command without limits wrote in the folder is known where Studio saw all of it", () => {
+	const said = (how: "all" | "part") =>
+		summaryOf(
+			shown(
+				...begin,
+				runs("c1", "make"),
+				asks("p1", "c1"),
+				...once("p1"),
+				ran("c1"),
+				ends(),
+				["notice", { code: "turn-files", looked: how, files: [] }],
+			),
+			"OpenAI",
+			CODEX,
+		)
+			.map(({ text }) => text)
+			.filter((text) => `${text}`.includes("cannot tell"));
+	const rest = (how: "all" | "part") => {
+		const turn = shown(
+			["turn.started", { preset: "ask" }],
+			wants("p1", "permissions", {
+				permissions: { fileSystem: { write: ["/project/out"] } },
+			}),
+			...once("p1"),
+			runs("c1", "touch out/a"),
+			ran("c1"),
+			["tool.started", { tool: "x", server: "y" }, "u1"],
+			["tool.ended", { tool: "x", server: "y" }, "u1"],
+			ends(),
+			["notice", { code: "turn-files", looked: how, files: [] }],
+		);
+		return summary(turn).flatMap((text) =>
+			`${text}`.split("cannot tell what ").slice(1),
+		);
+	};
+	expect(rest("all")).toEqual([
+		"they read, reached or wrote elsewhere.",
+		"that tool changed elsewhere or sent.",
+	]);
+	expect(rest("part")).toEqual([
+		"they read, wrote or reached.",
+		"that tool changed or sent.",
+	]);
+	const RAN = "1 command ran without this session's limits.";
+	expect(said("all")).toEqual([
+		`${RAN} Studio cannot tell what it read, reached or wrote elsewhere.`,
+	]);
+	expect(said("part")).toEqual([
+		`${RAN} Studio cannot tell what it read, wrote or reached.`,
 	]);
 });
 

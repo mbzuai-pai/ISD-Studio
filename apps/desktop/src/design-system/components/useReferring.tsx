@@ -204,9 +204,9 @@ export function useReferring(
 			const rows = found.filter((one) => halfRange(typed, one) === undefined);
 			const whole = wholeOf(typed, found);
 			const isEmpty = rows.length === 0 && (!answer.failed || goesOn);
-			// Of a stretch the half finds what the whole of it does not, and the other way round.
+			// Of a stretch the half finds what the whole of it does not, and the other way round. Behind it nothing does.
 			const isNothing =
-				isEmpty && !isBehind && typed !== "" && !typed.includes(":");
+				isEmpty && !isBehind && typed !== "" && !/:[\d.–-]*$/.test(typed);
 			// At once: a key that is pressed before it is drawn would find the list still on its way, and be lost.
 			flushSync(() => {
 				// Also where the person has gone on since: they wrote it, and it stands there. In "@RNA-0021" no "@RNA-002" does.
@@ -289,6 +289,7 @@ export function useReferring(
 		picked: picked ?? NOTHING,
 		own,
 		isTyped: isOn && !isNone && (waits || isOpen) ? at?.from : undefined,
+		isOpen,
 		none: isNone && at && none ? { from: at.from, typed: none } : undefined,
 		isRead: over !== undefined || inside !== undefined,
 		onWhole: add,

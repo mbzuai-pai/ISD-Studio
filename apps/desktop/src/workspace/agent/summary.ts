@@ -34,7 +34,7 @@ const whatOf = ({ about }: Pick<Request, "about">) => {
 	}
 };
 
-const rowsOf = (turn: Turn) =>
+export const rowsOf = (turn: Turn) =>
 	turn.parts.flatMap((part) => (part.kind === "group" ? part.rows : []));
 /** It ran, and no limits held it. One that was denied, or that waits, did not run. */
 const ranFree = ({ ran, state }: Row) =>
@@ -79,6 +79,42 @@ export function toldBefore(turns: readonly Turn[]): ToldBefore[] {
 		return before;
 	});
 }
+
+/**
+ * What Studio found changed in the folder and the runtime did not tell of, or told otherwise: what is gone is looked for first, then
+ * what was written over.
+ */
+export function foundBeside(turn: Turn) {
+	const places = ({ isGone, isNew }: { isGone: boolean; isNew?: boolean }) =>
+		isGone ? 0 : isNew ? 2 : 1;
+	/** Whether each was there or gone at the end, as the runtime told it, and whether its line says that it came with this turn. */
+	const told = new Map<string, { isGone: boolean; came: boolean }>();
+	// A runtime writes its system's own paths, and Studio "/".
+	const at = (path: string) => path.replaceAll("\\", "/");
+	for (const { path, was, did } of rowsOf(turn).flatMap(
+		({ files }) => files ?? [],
+	)) {
+		if (was) told.set(at(was), { isGone: true, came: false });
+		const came = did === "Created" || did === "Moved";
+		told.set(at(path), {
+			isGone: did === "Deleted",
+			came: did === "Changed" ? told.get(at(path))?.came === true : came,
+		});
+	}
+	return (turn.folder?.files ?? [])
+		.filter(({ path, isGone, isNew }) => {
+			const one = told.get(at(path));
+			// "Created" where there was one before: that one was written over.
+			return one?.isGone !== isGone || (one.came && !isGone && isNew === false);
+		})
+		.sort((a, b) => places(a) - places(b));
+}
+
+/** Studio names a hundred, what is gone before the rest: only where nothing else is among them can more be gone. */
+export const isMoreGone = ({ folder }: Turn) =>
+	folder !== undefined &&
+	folder.more > 0 &&
+	folder.files.every(({ isGone }) => isGone);
 
 /** The turn's own record, whatever ended it: what the summary says is counted from the rows and records that stand above it. */
 export function summaryOf(
@@ -137,6 +173,14 @@ export function summaryOf(
 			...files.slice(0, NAMED).map(([name, did]) => ({ name, did })),
 		],
 		more: Math.max(0, files.length - NAMED),
+		found: turn.folder && {
+			...turn.folder,
+			isMoreGone: isMoreGone(turn),
+			files: foundBeside(turn).map(({ path, ...is }) => ({
+				name: path,
+				...is,
+			})),
+		},
 		granted: granted.map((one) =>
 			one.replace(/^[A-Z]/, (first) => first.toLowerCase()),
 		),

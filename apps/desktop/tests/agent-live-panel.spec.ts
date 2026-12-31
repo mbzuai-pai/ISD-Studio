@@ -46,6 +46,237 @@ test("a message is answered, and nothing is offered that the session cannot do",
 	});
 });
 
+/** Runs a command in each of so many turns: only the first one's end is a card. */
+const runs = async (page: Page, n: number) => {
+	await say(page, `Run make ${n}`);
+	await expect(card(page)).toContainText(`make ${n}`);
+	await page.evaluate(
+		(id) =>
+			window.shellDev?.service?.routes.replyToRequest("session-1", id, {
+				option: "allow-once",
+			}),
+		`approval-${n}`,
+	);
+	await expect(turns(page).nth(n - 1)).toContainText("Done.");
+};
+const summary = (page: Page) =>
+	panel(page).locator('[data-slot="turn-summary"]').last();
+const says = (page: Page) => summary(page).locator("[data-said]:visible");
+
+test("what changed in the folder comes to the summary once Studio has looked, and is told once", async ({
+	page,
+}) => {
+	await open(page);
+	for (const n of [1, 2, 3]) await runs(page, n);
+	const heard = await hears(page);
+	const row = summary(page).getByRole("button", { name: /^Done/ });
+	await expect(row).toHaveText(/^Done · \d\d:\d\d · ran without limits/);
+	const before = await row.boundingBox();
+	await does(page, (service) =>
+		service.found(["+figures/arc.svg", "folds.csv", "-old.csv"], {
+			more_files: 7,
+		}),
+	);
+	await expect(says(page)).toHaveText([
+		"In the folder while this turn ran",
+		"old.csv, deleted",
+		"folds.csv, changed",
+		"figures/arc.svg, new",
+		"and 7 more files",
+	]);
+	// The row stays the row that it was, the files stand under it, and all of it is in sight.
+	await expect(summary(page)).toHaveAttribute("data-line");
+	await expect(row).toHaveText(/^Done · \d\d:\d\d · ran without limits$/);
+	expect((await row.boundingBox())?.x).toBe(before?.x);
+	await expect(says(page).last()).toBeInViewport();
+	await expect(summary(page).getByRole("list").first()).toMatchAriaSnapshot(`
+		- list:
+		  - listitem:
+		    - text: In the folder while this turn ran
+		    - list:
+		      - listitem: old.csv, deleted
+		      - listitem: folds.csv, changed
+		      - listitem: figures/arc.svg, new
+		      - listitem: and 7 more files
+	`);
+	const told = "10 files changed in the folder while it ran, 1 deleted";
+	await expect.poll(heard).toEqual([told]);
+	// That there may be more makes no card of it.
+	await runs(page, 4);
+	await does(page, (service) => service.found(["a.csv"], { looked: "part" }));
+	await expect(says(page).last()).toHaveText(
+		"There may be more: Studio could not look everywhere",
+	);
+	await expect(summary(page)).toHaveAttribute("data-line");
+	// Whoever heard that files may have changed hears as well that none has.
+	await limits(page).click();
+	await page
+		.getByRole("menuitemradio", { name: /^Work in this project/ })
+		.click();
+	await say(page, "Work");
+	await expect(
+		panel(page).getByRole("button", { name: "Stop", exact: true }),
+	).toBeVisible();
+	await does(page, (service) => service.finish());
+	await expect(summary(page)).toContainText("files may have changed");
+	await does(page, (service) => service.found([]));
+	await expect
+		.poll(async () => (await heard()).at(-1))
+		.toBe("No change seen in the project folder");
+	await expect(says(page)).toHaveCount(0);
+	await expect(summary(page)).not.toContainText("may have changed");
+	// So it is with a tool that an earlier turn told of.
+	for (const n of [6, 7]) {
+		await say(page, "Use BLAST");
+		await expect(turns(page).nth(n - 1)).toContainText(/Done[ .]/);
+	}
+	await expect(summary(page)).toContainText("files may have changed");
+	const nones = async () =>
+		(await heard()).filter((one) => one.startsWith("No change")).length;
+	expect(await nones()).toBe(1);
+	await does(page, (service) => service.found([]));
+	await expect.poll(nones).toBe(2);
+	// Whatever else comes, each is told once.
+	await does(page, (service) => service.end());
+	await page.waitForTimeout(400);
+	expect(await nones()).toBe(2);
+});
+
+test("of many files the first are named, and all of them once somebody asks", async ({
+	page,
+}) => {
+	await open(page);
+	await runs(page, 1);
+	await does(page, (service) =>
+		service.found(["a", "b", "c", "d", "e", "f", "g", "-h"], { more_files: 9 }),
+	);
+	const more = summary(page).getByRole("button", { name: "and 12 more files" });
+	const changed = (names: string) =>
+		[...names].map((name) => `${name}, changed`);
+	const first = ["h, deleted", ...changed("abcd")];
+	await expect(says(page).filter({ hasText: /^(h|[a-g],|and)/ })).toHaveText(
+		first,
+	);
+	await more.focus();
+	await page.keyboard.press("Enter");
+	const less = summary(page).getByRole("button", { name: "Fewer" });
+	await expect(less).toBeFocused();
+	await expect(less).toHaveAttribute("aria-expanded", "true");
+	await expect(says(page).filter({ hasText: /^(h|[a-g],|and)/ })).toHaveText([
+		...first,
+		...changed("efg"),
+		"and 9 more files",
+	]);
+	await page.keyboard.press("Enter");
+	await expect(more).toBeFocused();
+	// A copy has them all, whether they are shown or not.
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await summary(page).getByRole("button", { name: "Turn menu" }).click();
+	await page.getByRole("menuitem", { name: "Copy the summary" }).click();
+	await expect
+		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+		.toContain(
+			[
+				"\nIn the folder while this turn ran",
+				...[...first, ...changed("efg"), "and 9 more files\n"],
+			].join("\n  "),
+		);
+});
+
+test("whoever opens the other files with the keyboard in a small window sees them, and is still on the button", async ({
+	page,
+}) => {
+	await open(page);
+	await runs(page, 1);
+	await does(page, (service) =>
+		service.found(Array.from({ length: 12 }, (_, n) => `+fold-${n + 1}.csv`)),
+	);
+	await runs(page, 2);
+	await page.setViewportSize({ width: 640, height: 512 });
+	await page
+		.getByRole("group", { name: "Canvas or agent" })
+		.getByRole("button", { name: /^Agent/ })
+		.click();
+	const ended = panel(page).locator('[data-slot="turn-summary"]').first();
+	const more = ended.getByRole("button", { name: "and 7 more new files" });
+	await more.focus();
+	await more.evaluate((el) => el.scrollIntoView({ block: "end" }));
+	await page.keyboard.press("Enter");
+	const less = ended.getByRole("button", { name: "Fewer" });
+	await expect(less).toBeFocused();
+	await expect(less).toBeInViewport({ ratio: 1 });
+	await expect(ended.getByText("fold-12.csv")).toBeInViewport();
+	// It has the sign of all that opens, and that turns.
+	const turned = (el: SVGElement) => getComputedStyle(el).rotate;
+	await expect.poll(() => less.locator("svg").evaluate(turned)).toBe("-90deg");
+	await page.keyboard.press("Enter");
+	await expect.poll(() => more.locator("svg").evaluate(turned)).toBe("none");
+});
+
+test("of very many files the first are in sight once they are opened", async ({
+	page,
+}) => {
+	await open(page);
+	await runs(page, 1);
+	await does(page, (service) =>
+		service.found(Array.from({ length: 80 }, (_, n) => `+fold-${n + 1}.csv`)),
+	);
+	await summary(page)
+		.getByRole("button", { name: /^and 75 more/ })
+		.click();
+	const first = says(page).filter({ hasText: "fold-6.csv" });
+	await expect(first).toBeInViewport({ ratio: 1 });
+	await page.waitForTimeout(300);
+	await expect(first).toBeInViewport({ ratio: 1 });
+});
+
+test("a long name of a file stays in the panel to its end", async ({
+	page,
+}) => {
+	await open(page);
+	await runs(page, 1);
+	await does(page, (service) =>
+		service.found([
+			"analysis/riboswitch_SHAPE_reactivities_normalised_by_the_2_to_8_percent_rule_replicate_3.csv",
+		]),
+	);
+	await expect(says(page).nth(1)).toContainText("replicate_3.csv");
+	const over = await summary(page).evaluate((el) => {
+		const { right } = el.getBoundingClientRect();
+		const all = [...el.querySelectorAll("[data-said] *, [data-said]")];
+		return all.filter((one) => one.getBoundingClientRect().right > right)
+			.length;
+	});
+	expect(over).toBe(0);
+});
+
+test("whoever is on the end of the turn when the files come is on it still", async ({
+	page,
+}) => {
+	await open(page);
+	for (const n of [1, 2]) await runs(page, n);
+	await say(page, "Work");
+	await panel(page).getByRole("button", { name: "Stop", exact: true }).click();
+	const heading = summary(page).getByRole("heading", { name: /^Stopped/ });
+	await expect(heading).toBeVisible();
+	const row = heading.getByRole("button");
+	await row.focus();
+	// And whoever reads further up meanwhile is not taken down to it.
+	await page.setViewportSize({ width: 1280, height: 512 });
+	const all = panel(page).getByRole("log");
+	await expect(heading).toBeInViewport();
+	await page.waitForTimeout(100);
+	await all.evaluate((el) => el.scrollTo(0, 0));
+	await expect(heading).not.toBeInViewport();
+	await does(page, (service) => service.found(["a.csv"]));
+	await expect(says(page).nth(1)).toHaveText("a.csv, changed");
+	await page.waitForTimeout(200);
+	expect(await all.evaluate((el) => el.scrollTop)).toBe(0);
+	expect(
+		await heading.evaluate((el) => el.contains(document.activeElement)),
+	).toBe(true);
+});
+
 test.describe("a request", () => {
 	test("that is allowed runs, and is recorded once the service told it", async ({
 		page,

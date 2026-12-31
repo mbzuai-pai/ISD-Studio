@@ -38,7 +38,9 @@ const WORDS = 4;
 const NAMES = 8;
 
 const NOTHING: Told = { found: [] };
-type Told = Found & {
+/** What was found, and for what. */
+type Answer = Found & { asked?: string };
+type Told = Answer & {
 	/** Of what this is said: the words that stand there. */
 	name?: string;
 	/** It is a name after all. */
@@ -96,28 +98,38 @@ export async function wholeAt(
 	ask: (typed: string) => Promise<Found>,
 	isOver: () => boolean = () => false,
 ) {
-	let first: Found | undefined;
+	let first: Answer | undefined;
 	let whole: Mention | undefined;
+	let isCut = false;
 	/** The name is right, and only the stretch behind it is none of it: "@RNA-012:35-520". */
 	let isNamed = false;
+	let asked: string | undefined;
 	for (const name of namesAt(text, one)) {
 		if (isOver()) break;
-		const answer = await ask(name);
+		// All that begins with the last one was in its answer, but not what stands behind the "/" of a dataset.
+		if (
+			asked !== undefined &&
+			!isCut &&
+			!name.slice(asked.length).includes("/")
+		)
+			continue;
+		const answer = { ...(await ask(name)), asked: name };
+		asked = name;
+		isCut = answer.more === true;
 		// Of an answer that was cut the rest can have a longer one: "Sample 1 treated", and not "Sample 1".
-		whole = nameAt(text, one.from, answer.found) ?? whole;
+		whole = nameAt(text, one.from, answer.found, name) ?? whole;
 		first ??= answer;
-		const stretched = stretchedAt(text, one.from, answer.found);
+		const stretched = stretchedAt(text, one.from, answer.found, name);
 		if (stretched) {
 			// Without it a shorter name is not what stands there: in "@Sample 1 treated:35-520" no "Sample 1" does.
-			const far = await ask(stretched);
-			whole = nameAt(text, one.from, far.found);
+			const far = { ...(await ask(stretched)), asked: stretched };
+			whole = nameAt(text, one.from, far.found, stretched);
 			// Several can have the name.
 			const isThere = far.found.some((it) => isNameOf(`@${stretched}`, it));
 			first = isThere ? far : answer;
 			isNamed = !isThere;
 			break;
 		}
-		if (!answer.more) break;
 	}
 	const stretch = whole || isNamed ? undefined : stretchIn(one.name);
 	if (
@@ -139,6 +151,7 @@ export function useLeft({
 	picked,
 	own,
 	isTyped,
+	isOpen,
 	none,
 	isRead,
 	onWhole,
@@ -155,6 +168,8 @@ export function useLeft({
 	own: RefObject<{ text: string; isPasted?: boolean } | undefined>;
 	/** Where a name is being typed that can still become one. */
 	isTyped?: number;
+	/** The list is there for that one. */
+	isOpen: boolean;
 	/** Where one is being typed that nothing begins with, and what was typed of it when that was known. */
 	none?: { from: number; typed: string };
 	/** Somebody reads why: that is looked for once more, since it may be there by now. */
@@ -216,7 +231,10 @@ export function useLeft({
 			}
 			let is: Told = first ?? { found: [] };
 			const { found } = is;
-			const name = text.slice(one.from + 1, reachOf(text, one, found));
+			const name = text.slice(
+				one.from + 1,
+				reachOf(text, one, found, is.asked ?? one.name),
+			);
 			const stretch = stretchIn(name);
 			const isThere =
 				stretch && found.some((it) => isNameOf(`@${stretch.of}`, it));
@@ -274,8 +292,10 @@ export function useLeft({
 				? last
 				: undefined) ??
 			(one.name === slip ? NOTHING : undefined);
-		if (!is || is.isWhole || one.isVague || one.from === isTyped) return [];
-		const to = reachOf(text, one, is.found);
+		if (!is || is.isWhole || one.isVague) return [];
+		// What was said of it holds while somebody writes on behind it, unless the list opens again.
+		if (isOpen && one.from === isTyped) return [];
+		const to = reachOf(text, one, is.found, is.asked ?? one.name);
 		const name = text.slice(one.from + 1, to);
 		const { found } = is;
 		// "@37C" and "@Jonas" are no slips: a sign under what is right is soon under nothing that anybody reads.

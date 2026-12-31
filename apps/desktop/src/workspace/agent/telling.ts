@@ -19,7 +19,7 @@ import {
 } from "../returnedWords";
 import { type Asker, wordsOf } from "./card";
 import type { Ask, Choice, Turn } from "./session";
-import { summaryOf } from "./summary";
+import { foundBeside, isMoreGone, rowsOf, summaryOf } from "./summary";
 import {
 	becauseOf,
 	ENDED,
@@ -153,6 +153,29 @@ export function endedAs(turn: Turn, before?: ToldBefore) {
 	]
 		.filter(Boolean)
 		.join(". ");
+}
+
+/** What Studio found in the folder once the turn had been told of. */
+export function foundAs(turn: Turn, before?: ToldBefore) {
+	const has = (id: string, of = turn) =>
+		summaryOf(of, "", { folder: "" }, before).some((line) => line.id === id);
+	if (has("found")) {
+		const found = foundBeside(turn);
+		const n = found.length + (turn.folder?.more ?? 0);
+		const gone = found.filter(({ isGone }) => isGone).length;
+		const some =
+			gone === n ? "" : `${isMoreGone(turn) ? "at least " : ""}${gone} `;
+		return `${n} ${n === 1 ? "file" : "files"} changed in the folder while it ran${gone > 0 ? `, ${some}deleted` : ""}`;
+	}
+	// Whoever heard that files may have changed hears that none has.
+	const wasUnseen = has("unseen", {
+		...turn,
+		reportedOnly: true,
+		folder: undefined,
+	});
+	if (!wasUnseen || turn.folder?.looked !== "all") return undefined;
+	const other = rowsOf(turn).some(({ files }) => files?.length) ? "other " : "";
+	return `No ${other}change seen in the project folder`;
 }
 
 /** What is chosen for the turn after this one, in the composer and to assistive technology. Nothing where nothing is. */
