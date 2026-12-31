@@ -18,7 +18,11 @@ const marks = (page: Page) => page.locator('[data-slot="mention"]');
 /** What looks like one and refers to nothing, and why. */
 const left = (page: Page) => page.locator('[data-slot="mention-left"]:visible');
 const why = (page: Page) => page.getByRole("tooltip");
-const KEY = process.platform === "darwin" ? "⌥↓" : "Alt+↓";
+/** The key that opens the list, as it is shown and as it is said. */
+const [KEY, SPOKEN_KEY] =
+	process.platform === "darwin"
+		? ["⌥↓", "Option Down Arrow"]
+		: ["Alt+↓", "Alt Down Arrow"];
 /** The pointer goes to the beginning of a word that can go on in the next line. */
 const goTo = async (page: Page, n: number) => {
 	const { x, y } = await left(page)
@@ -1038,7 +1042,7 @@ test("a name that nothing has gets its sign as soon as nothing can make it one",
 	// Whoever writes is told nothing beside it, and whoever listens hears it.
 	const said = "Did you mean Figure-2?";
 	await expect(why(page)).toHaveCount(0);
-	await expect(spoken(page)).toHaveText(`${said} Option Down Arrow to choose`);
+	await expect(spoken(page)).toHaveText(`${said} ${SPOKEN_KEY} to choose`);
 	await expect(spoken(page)).toHaveAttribute("aria-live", "polite");
 	await page.keyboard.type(" the newest?");
 	await expect(left(page)).toHaveText(["@Figre-2"]);
