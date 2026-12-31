@@ -614,7 +614,8 @@ def test_what_is_not_a_file_is_not_read(tmp_path: Path) -> None:
     ("tasks", "expected"),
     [
         ("{", "is not JSON that can be read"),
-        ("[" * 100_000 + "]" * 100_000, "is not JSON that can be read"),
+        # Refused for its depth or for what it is: some Pythons can read it.
+        ("[" * 100_000 + "]" * 100_000, "tests/tasks.json: "),
         ("[]", "and nothing else"),
         ('{"tasks": [], "note": ""}', "and nothing else"),
         ('{"tasks": {}}', "and nothing else"),
