@@ -342,7 +342,7 @@ export interface AgentSession {
 	offered: Offered[];
 	/** A selection went into the message by itself, a moment ago. */
 	added: boolean;
-	/** A new one when what it gives has changed, and not else: a turn is drawn again only with a new one. */
+	/** A new one when what it gives has changed, and not else: the turns are drawn again for it. */
 	peekOf: (chip: Chip) => RefChipProps["peek"];
 	/** What "@" finds in the message field. Left out, nothing is behind it and nothing speaks of it. */
 	refers?: Refers;

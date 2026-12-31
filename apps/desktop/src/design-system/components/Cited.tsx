@@ -13,6 +13,7 @@ import {
 	useLayoutEffect,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import { cn } from "@/lib/utils";
 import { AgentText, agentWords } from "./AgentText";
@@ -34,20 +35,32 @@ export type LooksUp = {
 	look: (uri: string) => Promise<Cited | undefined>;
 	/** What it was when it was last looked up. */
 	known: Known;
+	/** Calls `tell` when something has been looked up, and answers with what ends that. */
+	hears: (tell: () => void) => () => void;
 };
 export function looksUpWith(look: LooksUp["look"]): LooksUp {
 	const all = new Map<string, Cited>();
+	const hearers = new Set<() => void>();
 	return {
 		look: async (uri) => {
 			const cited = await look(uri);
-			if (cited) all.set(uri, cited);
+			if (cited) {
+				all.set(uri, cited);
+				for (const tell of hearers) tell();
+			}
 			return cited;
 		},
 		known: (uri) => all.get(uri),
+		hears: (tell) => {
+			hearers.add(tell);
+			return () => void hearers.delete(tell);
+		},
 	};
 }
 /** Around whatever shows words that name things of the project. Without it every address is a link. */
 export const LooksUpContext = createContext<LooksUp | undefined>(undefined);
+
+const hearsNothing = () => () => {};
 
 /** `changes` is called just before what is known does. */
 function useLookedUp(uri: string, changes?: () => void) {
@@ -183,6 +196,11 @@ export function Referred({
 	peek?: PeekContent;
 }) {
 	const { id, kind, range } = mention;
+	const looksUp = useContext(LooksUpContext);
+	// Its own look-up can have failed, and that of another chip tell of it later.
+	useSyncExternalStore(looksUp?.hears ?? hearsNothing, () =>
+		looksUp?.known(id),
+	);
 	const now = useLookedUp(id);
 	const state = now?.state ?? "current";
 	const name = refLabel(labelOf(mention), range, kind);

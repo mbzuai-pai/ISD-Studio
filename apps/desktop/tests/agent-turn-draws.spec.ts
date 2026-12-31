@@ -1,6 +1,6 @@
-// A turn of the agent panel is drawn again only where something that it shows has changed (`OneTurn` in
-// `src/workspace/agent/AgentPanel.tsx`): not with a letter that somebody types, and yet with each thing that it shows.
-import { expect, type Page, test } from "@playwright/test";
+// A letter that somebody types draws no turn of the agent panel again (`OneTurn` in `src/workspace/agent/AgentPanel.tsx`), and yet
+// what a turn shows reaches it when it changes.
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { composer, field, limits, panel, say, turns } from "./live-panel";
 import { comesBack, does, holds, open, row } from "./sessions-page";
 import { DEV, type OpenOptions, openShell } from "./shell-page";
@@ -66,6 +66,15 @@ const drawn = (page: Page) =>
 const drawnOf = async (page: Page, ...numbers: number[]) => {
 	const all = await drawn(page);
 	return numbers.map((n) => all[n] ?? 0);
+};
+
+/** The clock of a turn that runs, however long it has run. */
+const RUNS = /Running: sleep 60· \d+:\d\d/;
+/** The seconds that it shows. */
+const seconds = async (line: Locator) => {
+	const [, minutes, of] =
+		/· (\d+):(\d\d)/.exec((await line.textContent()) ?? "") ?? [];
+	return Number(minutes) * 60 + Number(of);
 };
 
 const turn = (page: Page, n: number) => page.locator(`[data-turn="${n}"]`);
@@ -145,12 +154,15 @@ test.describe("no letter draws a turn again", () => {
 		await fourTurns(page);
 		await say(page, "Work");
 		const live = turn(page, 5).locator("[data-slot=live-line]");
-		await expect(live).toContainText(/Running: sleep 60· 0:0\d/);
+		await expect(live).toContainText(RUNS);
+		// While a turn runs the service is asked now and then whether it is there, and its answer draws every turn.
+		await holds(page, "readSession", "session-1");
 		const all = await typed(page);
 		expect(await drawnOf(page, 1, 2, 3, 4)).toEqual([0, 0, 0, 0]);
 		expect(all.composer).toBeGreaterThan(0);
 		// The clock is the turn's own, and goes on in one that is not drawn again.
-		await expect(live).toContainText(/· 0:0[3-9]/, { timeout: 10_000 });
+		const then = await seconds(live);
+		await expect.poll(() => seconds(live)).toBeGreaterThan(then);
 		// What becomes of it is still told there.
 		await does(page, (service) => service.of("session-1").finish());
 		await expect(summary(page, 5)).toContainText("Done");
@@ -164,9 +176,13 @@ test.describe("and yet what a turn shows reaches it", () => {
 		await fourTurns(page);
 		await say(page, "Work");
 		const live = turn(page, 5).locator("[data-slot=live-line]");
-		await expect(live).toContainText(/Running: sleep 60· 0:0\d/);
+		await expect(live).toContainText(RUNS);
 		await field(page).pressSequentially("and then");
-		await does(page, (service) => service.of("session-1").disconnect());
+		// And nobody is there when the shell tries again, however late the test looks.
+		await does(page, (service) => {
+			service.of("session-1").disconnect();
+			service.of("session-1").isThere(false);
+		});
 		await expect(live).toHaveText("Last known: Running: sleep 60");
 	});
 

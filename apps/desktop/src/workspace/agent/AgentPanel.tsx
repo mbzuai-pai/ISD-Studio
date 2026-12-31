@@ -735,9 +735,8 @@ function useActs(session: AgentSession, write: () => void): Acts {
 }
 
 /**
- * One turn with all that stands with it. It is drawn again only where something that it shows has changed, and not with each letter
- * that somebody types. So it is given what it shows and never the session, which is another one with each letter: each of these is a
- * plain value, or is the same object for as long as it says the same.
+ * One turn with all that stands with it. A letter that somebody types draws none; an event of the session can still draw them all.
+ * It is given what it shows and never the session, which is another one with each letter.
  */
 const OneTurn = memo(function OneTurn({
 	turn,
