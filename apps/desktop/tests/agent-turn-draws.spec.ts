@@ -1,15 +1,17 @@
-// A letter that somebody types draws no turn of the agent panel again (`OneTurn` in `src/workspace/agent/AgentPanel.tsx`), and yet
-// what a turn shows reaches it when it changes.
+// Neither a letter that somebody types nor an event of the turn that runs draws a turn of the agent panel again that shows the same
+// (`OneTurn` in `src/workspace/agent/AgentPanel.tsx`), and yet what a turn shows reaches it when it changes. Nor do they draw the
+// window round the panel: whoever makes the shell does not read the session (`useShownSession`).
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { composer, field, limits, panel, say, turns } from "./live-panel";
-import { comesBack, does, holds, open, row } from "./sessions-page";
+import { card, composer, field, limits, panel, say, turns } from "./live-panel";
+import { comesBack, does, holds, open, row, stop } from "./sessions-page";
 import { DEV, type OpenOptions, openShell } from "./shell-page";
 
 test.use({ baseURL: DEV });
 
 /**
- * Counts what React runs under each turn, by the turn's number, and under the message box. Nothing that a person can see tells
- * that, so React is asked as its own developer tools ask it. Nothing of this is in the app.
+ * Counts what React runs under each turn, by the turn's number, under the message box, and under the regions of the window round
+ * the panel, by their names. Nothing that a person can see tells that, so React is asked as its own developer tools ask it.
+ * Nothing of this is in the app.
  */
 const countsDraws = (page: Page) =>
 	page.addInitScript(() => {
@@ -23,16 +25,20 @@ const countsDraws = (page: Page) =>
 		};
 		/** A function component, with `memo` or `forwardRef` around it or not. */
 		const FUNCTIONS = [0, 11, 14, 15];
+		const REGIONS = ["titlerow", "sidebar", "canvas"];
 		const draws: Record<string, number> = {};
 		const walk = (fiber: Fiber, under?: string) => {
 			const host = fiber.tag === 5 ? fiber.memoizedProps : {};
+			// The strip stands within the canvas's region, and is counted by itself.
 			const at =
-				under ??
-				(host["data-turn"] !== undefined
-					? String(host["data-turn"])
-					: host["data-slot"] === "composer"
-						? "composer"
-						: undefined);
+				host["data-region"] === "strip"
+					? "strip"
+					: (under ??
+						(host["data-turn"] !== undefined
+							? String(host["data-turn"])
+							: host["data-slot"] === "composer"
+								? "composer"
+								: REGIONS.find((region) => region === host["data-region"])));
 			// The lowest flag says that React ran it this time.
 			const ran = !fiber.alternate || fiber.flags & 1;
 			if (at !== undefined && ran && FUNCTIONS.includes(fiber.tag))
@@ -62,10 +68,10 @@ const forget = (page: Page) =>
 	});
 const drawn = (page: Page) =>
 	page.evaluate(() => ({ ...(window as unknown as Counted).draws }));
-/** Those of the turns with these numbers. */
-const drawnOf = async (page: Page, ...numbers: number[]) => {
+/** Those of the turns with these numbers, or of the regions with these names. */
+const drawnOf = async (page: Page, ...of: (number | string)[]) => {
 	const all = await drawn(page);
-	return numbers.map((n) => all[n] ?? 0);
+	return of.map((one) => all[one] ?? 0);
 };
 
 /** The clock of a turn that runs, however long it has run. */
@@ -92,19 +98,27 @@ const answer = async (page: Page, name: string) => {
 	await button.click();
 };
 
-/** A session of the pretended service with four turns that are over, the last of which failed. */
-async function fourTurns(page: Page) {
+/** A session of the pretended service in which these were sent. */
+async function sent(page: Page, ...messages: string[]) {
 	await open(page);
-	await does(page, (service) =>
-		service.has("A long one", 60_000, [
-			"How many records have a pseudoknot?",
-			"Use lab-tool",
-			"Is it conserved?",
-			"Fail now",
-		]),
-	);
+	await page.evaluate(async (messages) => {
+		await window.shellDev?.sessions.has("A long one", 60_000, messages);
+	}, messages);
 	await comesBack(page);
 	await row(page, /A long one/).click();
+	// It has been read: until then nothing that is written is taken, and Enter can come before that.
+	await expect(turn(page, messages.length)).toBeVisible();
+}
+
+/** Four turns that are over, the last of which failed. */
+async function fourTurns(page: Page) {
+	await sent(
+		page,
+		"How many records have a pseudoknot?",
+		"Use lab-tool",
+		"Is it conserved?",
+		"Fail now",
+	);
 	await expect(summary(page, 4)).toContainText("Failed");
 }
 
@@ -145,7 +159,8 @@ test.describe("no letter draws a turn again", () => {
 			await field(page).click();
 			const all = await typed(page);
 			expect(all.composer).toBeGreaterThan(0);
-			expect(Object.keys(all)).toEqual(["composer"]);
+			// This page keeps its one session itself, and is drawn all over. Of the turns, which go by numbers, none is.
+			expect(Object.keys(all).filter(Number)).toEqual([]);
 		});
 
 	test("and while a turn runs, none but the one whose clock goes on", async ({
@@ -155,8 +170,6 @@ test.describe("no letter draws a turn again", () => {
 		await say(page, "Work");
 		const live = turn(page, 5).locator("[data-slot=live-line]");
 		await expect(live).toContainText(RUNS);
-		// While a turn runs the service is asked now and then whether it is there, and its answer draws every turn.
-		await holds(page, "readSession", "session-1");
 		const all = await typed(page);
 		expect(await drawnOf(page, 1, 2, 3, 4)).toEqual([0, 0, 0, 0]);
 		expect(all.composer).toBeGreaterThan(0);
@@ -169,7 +182,334 @@ test.describe("no letter draws a turn again", () => {
 	});
 });
 
+test.describe("nor does either draw the window round the panel", () => {
+	test.beforeEach(({ page }) => countsDraws(page));
+	/** The explorer and the list of sessions are in the sidebar, and the inspector is in the canvas. */
+	const ROUND = ["titlerow", "sidebar", "canvas"];
+	const NONE = ROUND.map(() => 0);
+
+	test("with several sessions", async ({ page }) => {
+		await fourTurns(page);
+		// What is counted is what happens: each was drawn when the page came.
+		for (const times of await drawnOf(page, ...ROUND))
+			expect(times).toBeGreaterThan(0);
+		await field(page).click();
+		expect((await typed(page)).composer).toBeGreaterThan(0);
+		expect(await drawnOf(page, ...ROUND)).toEqual(NONE);
+
+		await say(page, "Work");
+		await expect(turn(page, 5).locator("[data-slot=live-line]")).toContainText(
+			RUNS,
+		);
+		await forget(page);
+		await does(page, (service) =>
+			service
+				.of("session-1")
+				.emits(
+					"message.delta",
+					{ text: "Here it is." },
+					{ turn: "turn-5", item: "words" },
+				),
+		);
+		await expect(turn(page, 5)).toContainText("Here it is.");
+		expect((await drawn(page))[5]).toBeGreaterThan(0);
+		expect(await drawnOf(page, ...ROUND)).toEqual(NONE);
+	});
+
+	test("nor where the message is written in the strip under the canvas", async ({
+		page,
+	}) => {
+		await openShell(page, {
+			width: 820,
+			height: 700,
+			service: "sessions",
+			has: 1,
+		});
+		const strip = page.locator("[data-slot=composer-one-row]");
+		const box = strip.getByRole("textbox");
+		await box.fill("Work");
+		await box.press("Enter");
+		await expect(strip.locator("[data-slot=live-line]")).toContainText(
+			"Running: sleep 60",
+		);
+		await forget(page);
+		await box.pressSequentially("Compare them");
+		await expect(box).toHaveValue("Compare them");
+		expect((await drawn(page)).strip).toBeGreaterThan(0);
+		expect(await drawnOf(page, ...ROUND)).toEqual(NONE);
+
+		await forget(page);
+		await does(page, (service) =>
+			service
+				.of("session-2")
+				.emits(
+					"tool.started",
+					{ tool: "lab-tool", server: "lab" },
+					{ turn: "turn-1", item: "tool" },
+				),
+		);
+		await expect(strip.locator("[data-slot=live-line]")).toContainText(
+			"lab-tool",
+		);
+		expect((await drawn(page)).strip).toBeGreaterThan(0);
+		expect(await drawnOf(page, ...ROUND)).toEqual(NONE);
+
+		// Another session comes into the strip. It takes a moment to be drawn, and the box is not made anew meanwhile.
+		const was = await box.elementHandle();
+		await page.keyboard.press("ControlOrMeta+k");
+		await page.keyboard.type("New session");
+		await page.keyboard.press("Enter");
+		await expect(page.locator("[data-region=strip] textarea")).toHaveAttribute(
+			"aria-label",
+			"Message to Agent 3",
+		);
+		expect(await was?.evaluate((el) => el.isConnected)).toBe(true);
+	});
+});
+
+test.describe("nor does an event of the turn that runs", () => {
+	test.beforeEach(({ page }) => countsDraws(page));
+
+	/** The fifth turn runs a command. Under the fourth are words from the record, which are made anew with each event too. */
+	async function fifthRuns(page: Page) {
+		await fourTurns(page);
+		await does(page, (service) =>
+			service.of("session-1").findsUnchecked("Is it conserved?"),
+		);
+		await expect(
+			turn(page, 4).getByRole("button", { name: "Put in the message box" }),
+		).toBeVisible();
+		await say(page, "Work");
+		await expect(turn(page, 5).locator("[data-slot=live-line]")).toContainText(
+			RUNS,
+		);
+		await forget(page);
+	}
+	/** Of what was drawn since the last time, something is under the turn that runs and nothing under one that is over. */
+	async function onlyTheFifth(page: Page) {
+		expect(await drawnOf(page, 1, 2, 3, 4)).toEqual([0, 0, 0, 0]);
+		expect((await drawn(page))[5]).toBeGreaterThan(0);
+		await forget(page);
+	}
+
+	test("its words, a tool, a request and the answer to it, and its end", async ({
+		page,
+	}) => {
+		await fifthRuns(page);
+		const live = turn(page, 5).locator("[data-slot=live-line]");
+		await does(page, (service) => {
+			for (const text of ["One ", "piece ", "more"])
+				service
+					.of("session-1")
+					.emits("message.delta", { text }, { turn: "turn-5", item: "words" });
+		});
+		await expect(turn(page, 5)).toContainText("One piece more");
+		await onlyTheFifth(page);
+
+		await does(page, (service) =>
+			service
+				.of("session-1")
+				.emits(
+					"tool.started",
+					{ tool: "lab-tool", server: "lab" },
+					{ turn: "turn-5", item: "tool" },
+				),
+		);
+		await expect(live).toContainText("lab-tool");
+		await onlyTheFifth(page);
+		await does(page, (service) =>
+			service
+				.of("session-1")
+				.emits(
+					"tool.ended",
+					{ tool: "lab-tool", server: "lab", status: "completed" },
+					{ turn: "turn-5", item: "tool" },
+				),
+		);
+		await expect(live).not.toContainText("lab-tool");
+		await onlyTheFifth(page);
+
+		await does(page, (service) => service.of("session-1").asks("which one"));
+		await expect(card(page)).toContainText("Which one?");
+		await onlyTheFifth(page);
+		await does(page, (service) => {
+			void service
+				.of("session-1")
+				.routes.replyToRequest("session-1", "approval-1", {
+					option: "allow-once",
+				});
+		});
+		await expect(summary(page, 5)).toContainText("Done");
+		await onlyTheFifth(page);
+	});
+
+	test("nor the look that is taken now and then at whether the service is there", async ({
+		page,
+	}) => {
+		await page.clock.install();
+		await fifthRuns(page);
+		const look = await holds(page, "readSession", "session-1");
+		await page.clock.fastForward(10_000);
+		await look.isAsked();
+		await forget(page);
+		await look.goesOn();
+		// What it answers is taken in: the message box is drawn with it.
+		await expect
+			.poll(async () => (await drawn(page)).composer ?? 0)
+			.toBeGreaterThan(0);
+		expect(await drawnOf(page, 1, 2, 3, 4)).toEqual([0, 0, 0, 0]);
+	});
+});
+
 test.describe("and yet what a turn shows reaches it", () => {
+	test("a reason for a denial that went to nobody, at a turn that is over", async ({
+		page,
+	}) => {
+		// Studio's own request holds nobody up: its turn ends and another follows while it waits.
+		await sent(page, "Own a.txt");
+		await does(page, (service) => service.of("session-1").finish());
+		await say(page, "Hello");
+		await expect(summary(page, 2)).toContainText("Done");
+		await answer(page, "Deny…");
+		await page.getByRole("textbox", { name: /why/i }).fill("Keep it");
+		// Something is in the message box, so the reason cannot go back there.
+		await field(page).fill("a draft");
+		// Another window allows it.
+		await does(page, (service) => {
+			void service
+				.of("session-1")
+				.routes.replyToRequest("session-1", "approval-1", {
+					option: "allow-once",
+				});
+		});
+		const allowed = record(page, 1);
+		await expect(allowed).toContainText("You allowed this once");
+		await allowed.getByRole("button").first().click();
+		await expect(allowed).toContainText(/Your reason, not sent\s*Keep it/);
+	});
+
+	test("the end of a command that is told late", async ({ page }) => {
+		await sent(page, "Hello");
+		await page.evaluate(() => {
+			const service = window.shellDev?.sessions.of("session-1");
+			if (service) service.losesCommands = true;
+		});
+		await say(page, "Work");
+		await expect(turn(page, 2).locator("[data-slot=live-line]")).toContainText(
+			RUNS,
+		);
+		await stop(page).click();
+		await expect(summary(page, 2)).toContainText("Stopped by you");
+		await say(page, "Again");
+		await expect(summary(page, 3)).toContainText("Done");
+		await expect(turn(page, 2)).toContainText("1 command may still be running");
+		await does(page, (service) =>
+			service
+				.of("session-1")
+				.emits(
+					"command.ended",
+					{ status: "completed", exit_code: 0 } as never,
+					{ turn: "turn-2", item: "item-2" },
+				),
+		);
+		await expect(turn(page, 2)).toContainText("Ran 1 command");
+		await expect(turn(page, 2)).not.toContainText("may still be running");
+	});
+
+	test("a message that joins the turn before", async ({ page }) => {
+		await sent(page, "Hello", "And then?");
+		await expect(summary(page, 2)).toContainText("Done");
+		await expect(turn(page, 1)).not.toContainText("Count them too");
+		await does(page, (service) =>
+			service
+				.of("session-1")
+				.emits(
+					"input.sent",
+					{ message_id: "late", text: "Count them too", how: "steer" },
+					{ turn: "turn-1" },
+				),
+		);
+		await expect(turn(page, 1)).toContainText("Count them too");
+	});
+
+	test("what an earlier turn has told in full, when that changes", async ({
+		page,
+	}) => {
+		await sent(page, "Hello", "Use lab-tool");
+		const full = /Studio cannot tell what that tool changed or sent\./;
+		const inFull = (n: number) => summary(page, n).getByText(full);
+		await expect(inFull(2)).toBeVisible();
+		// The first turn turns out to have used the same tool: the second says it only where it is asked, from then on.
+		await does(page, (service) => {
+			const its = { tool: "lab-tool", server: "lab" };
+			const of = { turn: "turn-1", item: "late" };
+			service.of("session-1").emits("tool.started", its, of);
+			service
+				.of("session-1")
+				.emits("tool.ended", { ...its, status: "completed" }, of);
+		});
+		await expect(inFull(1)).toBeVisible();
+		await expect(inFull(2)).toBeHidden();
+	});
+
+	test("the summary of a turn that ends, its answer to take along, and Retry where it failed", async ({
+		page,
+	}) => {
+		await sent(page, "Hello");
+		const offered = async (n: number) => {
+			await summary(page, n).getByRole("button", { name: "Turn menu" }).click();
+			await expect(
+				page.getByRole("menuitem", { name: "Copy the answer" }),
+			).toBeVisible();
+			await expect(
+				page.getByRole("menuitem", { name: "Copy the summary" }),
+			).toBeVisible();
+			await page.keyboard.press("Escape");
+		};
+		/** Turn `n` runs a command and has said something. */
+		const says = async (n: number) => {
+			await say(page, "Work");
+			await expect(
+				turn(page, n).locator("[data-slot=live-line]"),
+			).toContainText(RUNS);
+			await page.evaluate((n) => {
+				window.shellDev?.sessions
+					.of("session-1")
+					.emits(
+						"message.delta",
+						{ text: "Here it is." },
+						{ turn: `turn-${n}`, item: `words-${n}` },
+					);
+			}, n);
+			await expect(turn(page, n)).toContainText("Here it is.");
+			await expect(summary(page, n)).toHaveCount(0);
+		};
+
+		await says(2);
+		await does(page, (service) => service.of("session-1").finish());
+		await expect(summary(page, 2)).toContainText("Done");
+		await offered(2);
+
+		await says(3);
+		const retry = turn(page, 3).getByRole("button", { name: "Retry" });
+		await expect(retry).toHaveCount(0);
+		await does(page, (service) =>
+			service.of("session-1").emits(
+				"turn.ended",
+				{
+					status: "failed",
+					error: "The model is overloaded.",
+					forced_shutdown: false,
+				},
+				{ turn: "turn-3" },
+			),
+		);
+		await expect(summary(page, 3)).toContainText("Failed");
+		await expect(summary(page, 3)).toContainText("The model is overloaded.");
+		await expect(retry).toBeVisible();
+		await offered(3);
+	});
+
 	test("that nothing is told of the session any more, where its clock stops", async ({
 		page,
 	}) => {

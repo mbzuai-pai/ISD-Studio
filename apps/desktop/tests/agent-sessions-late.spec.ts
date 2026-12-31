@@ -21,6 +21,7 @@ import {
 	head,
 	heard,
 	holds,
+	isClosedHere,
 	missing,
 	newSession,
 	open,
@@ -417,6 +418,7 @@ test("a closed session that somebody removes says so, and gives what is written 
 		sessions.of("session-1").end();
 		sessions.remove("session-1");
 	});
+	await isClosedHere(page, /Hello/);
 	// The window does not know that yet.
 	await say(page, "Go on");
 	await expect(composer(page)).toContainText(
@@ -618,6 +620,10 @@ test.describe("a closed session whose runtime is missing", () => {
 		await expect(missing(page)).toContainText(
 			/Studio asked Codex at \d\d:\d\d:\d\d whether you are signed in\./,
 		);
+		// And the answer is in: it is not to be that the person is signed in by the time it comes.
+		await expect(
+			missing(page).getByRole("button", { name: "Look again" }),
+		).toBeVisible();
 		await signsIn(page);
 		const said = await hears(page);
 		const look = missing(page).getByRole("button", { name: "Look again" });
