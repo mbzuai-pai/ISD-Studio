@@ -282,21 +282,23 @@ export function useLeft({
 				told.has(slip) ? told : new Map(told).set(slip, NOTHING),
 			);
 	}, [slip]);
+	const nameOf = (one: Left, { found, asked }: Told) =>
+		text.slice(one.from + 1, reachOf(text, one, found, asked ?? one.name));
 	return every.flatMap((one) => {
 		const line = lineAt(text, one);
 		const last = told.get(one.name);
 		const is =
 			told.get(line) ??
-			// "@Clone 41" has no reason yet where one is known of "@Clone 27", nor where only the first of the clones are.
-			(last && !last.more && line.startsWith(last.name ?? "")
+			// "@Clone 41" has no reason yet where one is known of "@Clone 27" or of "@Clone", nor where only the first of the clones are.
+			(last && !last.more && (!last.name || last.name === nameOf(one, last))
 				? last
 				: undefined) ??
 			(one.name === slip ? NOTHING : undefined);
 		if (!is || is.isWhole || one.isVague) return [];
 		// What was said of it holds while somebody writes on behind it, unless the list opens again.
 		if (isOpen && one.from === isTyped) return [];
-		const to = reachOf(text, one, is.found, is.asked ?? one.name);
-		const name = text.slice(one.from + 1, to);
+		const name = nameOf(one, is);
+		const to = one.from + 1 + name.length;
 		const { found } = is;
 		// "@37C" and "@Jonas" are no slips: a sign under what is right is soon under nothing that anybody reads.
 		if (isQuantity(name)) return [];

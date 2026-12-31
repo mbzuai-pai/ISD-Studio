@@ -723,6 +723,28 @@ test("a sign stays while the sentence goes on behind it", async ({ page }) => {
 	expect((await asked()) - before).toBeLessThan(5);
 });
 
+test("a name that is completed has no reason that was said of its beginning", async ({
+	page,
+}) => {
+	await withNames(page, asService('["Eps 1", "Eps 2"]'));
+	await open(page);
+	await write(page, "Is @Eps so");
+	await expect(left(page)).toHaveText(["@Eps"]);
+	await expect(spoken(page)).toContainText("“Eps” refers to nothing");
+	await select(page, "Is @Eps".length);
+	for (const sign of " 1:3-5") {
+		await held(page, true);
+		await page.keyboard.type(sign);
+		// A listener would hear it once the writing pauses.
+		await page.waitForTimeout(sign === "3" ? 900 : 60);
+		if (sign !== " ") await expect(left(page)).toHaveCount(0);
+		await expect(spoken(page)).not.toContainText("Eps 1");
+		await held(page, false);
+	}
+	await expect(marks(page)).toHaveText(["@Eps 1:3-5"]);
+	await expect(left(page)).toHaveCount(0);
+});
+
 test("of a pasted sentence only the first word is looked for, where that finds all", async ({
 	page,
 }) => {
