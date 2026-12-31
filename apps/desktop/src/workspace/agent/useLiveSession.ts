@@ -222,6 +222,8 @@ const ONLY_READ = (runtime: string) =>
 	`${runtime} does not have this conversation any more`;
 const NONE: AgentSession["chips"] = [];
 const nothing = () => {};
+/** No session of this kind has a card for what is attached yet. */
+const noPeek: AgentSession["peekOf"] = () => undefined;
 
 export type LiveSessionProps = {
 	live: LiveSession;
@@ -491,6 +493,17 @@ export function useLiveSession({
 		chosen.limits ?? runs.limits,
 		last?.limits,
 		anyInForce,
+	);
+	const mark = ending?.mark;
+	// The same list while it says the same: the turns are drawn again with a new one.
+	const shownApprovals = useMemo(
+		() =>
+			approved.map(({ since, ...one }) => ({
+				...one,
+				mark: since ? approvalsEnded(limitsOf(since).label).mark : mark,
+				ended: since !== undefined,
+			})),
+		[approved, mark],
 	);
 	const tighter =
 		chosen.limits !== undefined &&
@@ -2190,11 +2203,7 @@ export function useLiveSession({
 		chosen,
 		tighter: tighter && chosen.limits ? limitsOf(chosen.limits).label : "",
 		choose,
-		approvals: approved.map(({ since, ...one }) => ({
-			...one,
-			mark: since ? approvalsEnded(limitsOf(since).label).mark : ending?.mark,
-			ended: since !== undefined,
-		})),
+		approvals: shownApprovals,
 		revoke,
 
 		draft,
@@ -2265,7 +2274,7 @@ export function useLiveSession({
 		remove: nothing,
 		offered: [],
 		added: false,
-		peekOf: () => undefined,
+		peekOf: noPeek,
 
 		onItsWay: starting ? null : (going?.words ?? null),
 		held,
