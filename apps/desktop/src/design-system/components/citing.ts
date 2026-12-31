@@ -33,6 +33,8 @@ export type Cited = Pick<Referable, "kind" | "range" | "within"> & {
 	bases?: readonly [string, string];
 	/** What tells it from others of its kind, for its small card. */
 	facts?: PeekContent["facts"];
+	/** The last position of a record. */
+	length?: number;
 	/** Where its file is. */
 	path?: string;
 };

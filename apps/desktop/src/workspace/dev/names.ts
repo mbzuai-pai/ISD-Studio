@@ -126,6 +126,7 @@ export async function lookUp(address: string): Promise<Cited | undefined> {
 			...it,
 			state,
 			facts: factsOf(it),
+			length: it.kind === "record" ? LENGTH : undefined,
 			path: it.kind === "artifact" ? `figures/${it.name}.svg` : undefined,
 		};
 	if (it && Number(to) <= LENGTH) {

@@ -95,7 +95,7 @@ function factsOf({
 	info,
 	state,
 	ref,
-}: Resource): Pick<Cited, "within" | "bases" | "facts" | "path"> {
+}: Resource): Pick<Cited, "within" | "bases" | "facts" | "length" | "path"> {
 	const count = (n: number) => n.toLocaleString("en");
 	switch (info.kind) {
 		case "dataset":
@@ -124,6 +124,7 @@ function factsOf({
 				letters.length > LETTERS ? `${letters.slice(0, LETTERS)}…` : letters;
 			return {
 				within,
+				length: part ? undefined : letters.length,
 				facts: [
 					{ name: "Length", value: `${count(letters.length)} nt` },
 					...(part
