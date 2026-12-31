@@ -13,7 +13,7 @@ const record = (within: string, name: string): Referable => ({
 	name,
 	within,
 });
-const THINGS: readonly Referable[] = [
+const THINGS: Referable[] = [
 	{ id: uri("artifact/2"), kind: "artifact", name: "Figure-2" },
 	{
 		id: uri("selection/01JGA0R9M4T6V8X0Z2B4D6F8H0"),
@@ -25,6 +25,14 @@ const THINGS: readonly Referable[] = [
 	{ id: uri("dataset/2"), kind: "dataset", name: "tRNA-controls" },
 	{ id: uri("experiment/4"), kind: "experiment", name: "Experiment-004" },
 ];
+/** A figure that was not there. */
+export const draws = (name: string) => {
+	THINGS.push({
+		id: uri(`artifact/${name.replace(/\D/g, "")}`),
+		kind: "artifact",
+		name,
+	});
+};
 const RECORDS: readonly Referable[] = [
 	...Array.from({ length: 412 }, (_, n) =>
 		n === 0

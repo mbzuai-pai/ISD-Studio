@@ -247,6 +247,13 @@ export function MessageField({
 	const frame = useRef<HTMLDivElement>(null);
 	const field = useRef<HTMLTextAreaElement>(null);
 	const copy = useRef<HTMLDivElement>(null);
+	/** It lies where the field's own letters are, or the marks would be through them. */
+	const follow = () => {
+		if (copy.current && field.current)
+			copy.current.scrollTop = field.current.scrollTop;
+	};
+	// A browser can tell of a scroll before the line is there that it scrolled to.
+	useLayoutEffect(follow);
 	const referring = useReferring(refers, field, value);
 	useImperativeHandle(ref, () => field.current as HTMLTextAreaElement, []);
 	const start = useRef<number | null>(null);
@@ -286,7 +293,7 @@ export function MessageField({
 				// Nobody marks what is under the field: a name that is not sent yet would go along with the words around it.
 				className={cn(text, lines, "invisible select-none overflow-y-auto")}
 			>
-				<Marked text={value} picked={refers?.picked} />
+				<Marked text={value} picked={refers?.picked} left={referring.left} />
 				{/* The last line has its height before anything is written on it. */}
 				{"\u200b"}
 			</div>
@@ -307,8 +314,9 @@ export function MessageField({
 							event.target.value.length < value.length ? "deleting" : "writing",
 						);
 				}}
-				onScroll={({ currentTarget }) => {
-					if (copy.current) copy.current.scrollTop = currentTarget.scrollTop;
+				onScroll={() => {
+					follow();
+					referring.scrolled();
 				}}
 				aria-label={label}
 				aria-describedby={useContext(SaidOfIt)}
@@ -322,7 +330,7 @@ export function MessageField({
 						"forced-colors:selection:bg-[Highlight] forced-colors:selection:text-[HighlightText]",
 					],
 					// The card shows that the person is in it.
-					"h-full w-full resize-none overflow-y-auto bg-transparent text-chalk outline-none placeholder:text-quiet",
+					"h-full w-full resize-none scroll-py-2 overflow-y-auto bg-transparent text-chalk outline-none placeholder:text-quiet",
 					"low:placeholder:text-transparent low:placeholder-shown:overflow-hidden",
 				)}
 			/>
@@ -346,27 +354,41 @@ export function MessageField({
 function Marked({
 	text,
 	picked,
+	left,
 }: {
 	text: string;
 	picked?: readonly Mention[];
+	/** What looks like a reference and is none. */
+	left: readonly { from: number; to: number }[];
 }) {
 	let done = 0;
-	const parts = mentionsIn(text, picked).map(({ from, to }) => {
-		const before = text.slice(done, from);
-		done = to;
-		return (
-			<Fragment key={from}>
-				{before}
-				{/* No `mark`: with forced colours a browser gives that a ground of its own, on which the letters cannot be read. */}
-				<span
-					data-slot="mention"
-					className="visible rounded-[5px] box-decoration-clone bg-line-2 text-transparent shadow-[0_0_0_2px_var(--line-2)] forced-colors:outline"
-				>
-					{text.slice(from, to)}
-				</span>
-			</Fragment>
-		);
-	});
+	const parts = [
+		...mentionsIn(text, picked).map((one) => ({ ...one, isLeft: false })),
+		...left.map((one) => ({ ...one, isLeft: true })),
+	]
+		.sort((a, b) => a.from - b.from)
+		.map(({ from, to, isLeft }) => {
+			const before = text.slice(done, from);
+			done = to;
+			return (
+				<Fragment key={from}>
+					{before}
+					{/* No `mark`: with forced colours a browser gives that a ground of its own, on which the letters cannot be read. */}
+					<span
+						data-slot={isLeft ? "mention-left" : "mention"}
+						data-from={from}
+						className={cn(
+							"visible text-transparent",
+							isLeft
+								? "underline decoration-2 decoration-dashed decoration-warning underline-offset-3 forced-colors:decoration-[CanvasText]"
+								: "rounded-[5px] box-decoration-clone bg-line-2 shadow-[0_0_0_2px_var(--line-2)] forced-colors:outline",
+						)}
+					>
+						{text.slice(from, to)}
+					</span>
+				</Fragment>
+			);
+		});
 	return (
 		<>
 			{parts}

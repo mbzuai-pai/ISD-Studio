@@ -1,17 +1,30 @@
 import { expect, test } from "@playwright/test";
 import {
+	endsIn,
 	goesOnWith,
 	halfRange,
+	isGoingOn,
+	isNameLike,
 	isNameOf,
+	isQuantity,
 	labelOf,
+	leftIn,
 	type Mention,
 	mentionsIn,
+	nameAt,
 	type Referable,
+	reachOf,
+	restIn,
 	restOf,
 	spokenOf,
+	stretchedAt,
+	stretchIn,
 	typedAt,
 	wholeOf,
+	wordAt,
+	wordEnd,
 	wordsFor,
+	wordsOf,
 } from "../src/design-system/components/mentions";
 
 const typed = (text: string) => {
@@ -213,4 +226,246 @@ test("in writing without spaces a reference begins and ends beside its neighbour
 	expect(found("比较@RNA-001的结构", "RNA-001")).toEqual(["@RNA-001"]);
 	expect(found("@样本一", "样本")).toEqual([]);
 	expect(found("@样本 一", "样本")).toEqual(["@样本"]);
+});
+
+test("what stands behind an @ and is no reference is found, and code is left alone", () => {
+	const left = (text: string, ...names: string[]) =>
+		leftIn(text, picked(...names)).map(({ name }) => name);
+	expect(left("Is @Figre-2 the one?")).toEqual(["Figre-2"]);
+	expect(left("@RNA-001, @RNA-002.", "RNA-001")).toEqual(["RNA-002"]);
+	// No name is as long as that, and the service would refuse the question.
+	const long = "RNA-".repeat(25);
+	expect(left(`@${long}, @${long}1 and @x-1`)).toEqual([long, "x-1"]);
+	// The end of a sentence is none of the name, and a sign within it is.
+	expect(left("(@Fig.1) @set/RNA-1: @a_b?")).toEqual([
+		"Fig.1",
+		"set/RNA-1",
+		"a_b",
+	]);
+	expect(left("@RNA-1:35..52 @RNA-1:35-52, @RNA-1:35- @RNA-1:3...")).toEqual([
+		"RNA-1:35..52",
+		"RNA-1:35-52",
+		"RNA-1:35-",
+		"RNA-1:3",
+	]);
+	expect(left("me@site.org @ 5 pm @, @")).toEqual([]);
+	expect(left("`@property` and `x @y` or @z")).toEqual(["z"]);
+	expect(left("```py\n@dataclass\n``` @a\n```\n@b")).toEqual(["a"]);
+	expect(left("it's 5` long @a")).toEqual(["a"]);
+	// Where a name ends in writing without spaces nobody can tell.
+	expect(leftIn("比较@RNA-1的 @样本一的")).toMatchObject([
+		{ name: "RNA-1", isVague: false },
+		{ name: "样本一的", isVague: true },
+	]);
+});
+
+test("a name is read where it stands, with its spaces, and the longest counts", () => {
+	const things = ["Clone 7", "Clone 7 of plate B", "RNA-001", "RNA (copy)"].map(
+		(name): Referable => ({ id: name, kind: "record", name, within: "set-a" }),
+	);
+	const at = (text: string) =>
+		nameAt(text, text.indexOf("@"), things, text.slice(text.indexOf("@") + 1));
+	expect(at("Is @Clone 7 of plate B, too")?.words).toBe("@Clone 7 of plate B");
+	expect(at("Is @clone 7 of plate C")).toMatchObject({
+		words: "@clone 7",
+		name: "Clone 7",
+	});
+	expect(at("@set-a/RNA-001?")?.words).toBe("@set-a/RNA-001");
+	expect(at("@RNA (copy) is")?.words).toBe("@RNA (copy)");
+	expect(at("@RNA-0012")).toBeUndefined();
+	expect(at("@Clone\n7")).toBeUndefined();
+	// Two of one name: that is for the person to say.
+	const both = [...things, { ...things[2], id: "x", within: "set-b" }].map(
+		(one) => ({ ...one, isShared: one.name === "RNA-001" }),
+	);
+	expect(nameAt("@RNA-001", 0, both, "RNA-001")).toBeUndefined();
+});
+
+test("a sign goes as far as a name could, and never into the sentence", () => {
+	const things: Referable[] = [
+		{ id: "1", kind: "record", name: "Clone 7 of plate B", within: "set-a" },
+		{ id: "2", kind: "record", name: "RNA-002", within: "set-a" },
+	];
+	const under = (text: string) => {
+		const [one] = leftIn(text);
+		return text.slice(one.from, reachOf(text, one, things, one.name));
+	};
+	expect(under("Is @Clone 7 of the best")).toBe("@Clone 7 of");
+	expect(under("Is @Clone seven")).toBe("@Clone");
+	expect(under("@RNA-00 is it")).toBe("@RNA-00");
+	expect(under("@RNA-002:35- b @RNA-002")).toBe("@RNA-002:35-");
+	const stretches = [
+		["RNA-002:200-300", { from: 200, to: 300, isOpen: false }],
+		["RNA-002:200..300", { from: 200, to: 300, isOpen: false }],
+		["RNA-002:52–35", { from: 52, to: 35, isOpen: false }],
+		["RNA-002:80", { from: 80, to: 80, isOpen: false }],
+		["RNA-002:35-", { from: 35, to: 35, isOpen: true }],
+	] as const;
+	for (const [name, stretch] of stretches)
+		expect(stretchIn(name)).toEqual({ of: "RNA-002", ...stretch });
+	expect(stretchIn("RNA-002")).toBeUndefined();
+	expect(stretchIn("chr1:a")).toBeUndefined();
+});
+
+test("how a bench writes is told from a name that nobody has", () => {
+	for (const name of [
+		"37C",
+		"4C",
+		"37",
+		"10nM",
+		"5min",
+		"0.5x",
+		"2,5mM",
+		"RT",
+		"Jonas",
+		"Jonas-",
+		"property",
+	])
+		expect([name, isNameLike(name) && !isQuantity(name)]).toEqual([
+			name,
+			false,
+		]);
+	for (const name of [
+		"Figrue-1",
+		"RNA-13",
+		"riboswich-set",
+		"1EHZ",
+		"set/x",
+		"RNA_a",
+		"7SK2",
+		"RNA-1:9",
+	])
+		expect([name, isNameLike(name) && !isQuantity(name)]).toEqual([name, true]);
+});
+
+test("a very long text with many names is read in no time", () => {
+	const text = "Is @RNA-001 like @Figure-2, or 37 °C @ night? ".repeat(8000);
+	const began = performance.now();
+	expect(leftIn(text, picked("RNA-001"))).toHaveLength(8000);
+	expect(mentionsIn(text, picked("RNA-001"))).toHaveLength(8000);
+	expect(performance.now() - began).toBeLessThan(1500);
+});
+
+test("of the words behind the caret only those go that the picked name has, and one with a slip", () => {
+	const [clone] = picked("Clone 7 of plate B");
+	const goes = (after: string, others?: number) =>
+		wordsOf(clone, "Clon", after, others);
+	expect(goes(" 7 of plate B so")).toBe(" 7 of plate B");
+	expect(goes(" 7 OF Plate b.")).toBe(" 7 OF Plate b");
+	expect(goes(" 7 of plaxte B so")).toBe(" 7 of plaxte B");
+	expect(goes(" 7 of plaxte B so", 0)).toBe("");
+	expect(goes(" 7 of late B so")).toBe(" 7 of late B");
+	expect(goes(" 7 of plate D so")).toBe(" 7 of plate D");
+	// Two are too many, another word is no slip, and the last one ends where its word does.
+	expect(goes(" 7 off plaxte B so")).toBe("");
+	expect(goes(" 7 of my B so")).toBe("");
+	expect(goes(" 7 of plate Bx so")).toBe("");
+	expect(goes(" 7 of plate")).toBe("");
+});
+
+test("of a word that is mended the rest behind the caret belongs to it", () => {
+	const text = "Is @Clone 27x so";
+	const at = (words: string) => text.indexOf(words) + words.length;
+	expect(restIn(text, 3, at("@Clo"))).toBe("ne");
+	expect(restIn(text, 3, at("@Clone"))).toBe("");
+	expect(restIn(text, 3, at("@Clone "))).toBe("27x");
+	expect(restIn(text, 3, at("@Clone 2"))).toBe("7x");
+	// A sign that ends a word for whoever only reads it can be in the middle of a name.
+	expect(restIn("Is @5'UTR so", 3, "Is @5'U".length)).toBe("TR");
+	expect(restIn("Is @5' so", 3, "Is @5'".length)).toBe("");
+	expect(wordEnd("@set/样本-3 so", 0)).toBe("@set/样本-3".length);
+	expect(wordEnd("@set/RNA-3的 so", 0)).toBe("@set/RNA-3".length);
+	expect(endsIn("set/样本 3的结构")).toEqual([
+		"set/样本 3",
+		"set/样本 3的结构",
+	]);
+	expect(endsIn("Sample 样本")).toEqual(["Sample 样本"]);
+	expect(endsIn("RNA-1:3-5,set/RNA-2")).toEqual([
+		"RNA-1:3-5",
+		"RNA-1:3-5,set/RNA-2",
+	]);
+	expect(endsIn("Probe (2)")).toEqual(["Probe (2", "Probe (2)"]);
+	expect(endsIn("HEK293细胞-2:5的")).toEqual([
+		"HEK293",
+		"HEK293细胞-2:5",
+		"HEK293细胞-2:5的",
+	]);
+	const probe = "Is @Probe (1):29-68, so";
+	expect(restIn(probe, 3, probe.indexOf("9-68"))).toBe("9-68");
+	expect(restIn(probe, 3, probe.indexOf("-68"))).toBe("-68");
+	expect(restIn("@Probe (1):2..68", 0, "@Probe (1):2".length)).toBe("..68");
+	expect(isGoingOn("'UTR:5 so")).toBe(true);
+	expect(isGoingOn(" (1) so")).toBe(true);
+	expect(isGoingOn(", so")).toBe(false);
+	expect(isGoingOn("), so")).toBe(false);
+	expect(isGoingOn(",@RNA-001")).toBe(false);
+	expect(isGoingOn("'UTR:5的样本")).toBe(true);
+	expect(isGoingOn(". coli) so")).toBe(true);
+	// Behind the "@" itself, and in a word of that writing.
+	expect(isGoingOn("样本 1 so")).toBe(true);
+	expect(isGoingOn("本 1 so")).toBe(true);
+});
+
+test('a "/" is behind a dataset only as far as it was asked for', () => {
+	const [one] = picked("RNA-130");
+	const at = (text: string, asked: string) =>
+		nameAt(text, 0, [one], asked)?.words;
+	// Of these the service found one, and so there is such a dataset, whatever it is called.
+	for (const set of [
+		"Dataset-2",
+		"样本集",
+		"RNA数据",
+		"counts(1).csv",
+		"a/b",
+		"a b",
+	])
+		expect(at(`@${set}/RNA-130:5 so`, `${set}/RNA-130`)).toBeUndefined();
+	for (const set of [
+		"Dataset-2",
+		"样本集",
+		"RNA数据",
+		"counts(1).csv",
+		"a/b",
+		"a b",
+	])
+		expect(at(`@${set}/rna-130 so`, `${set}/RNA`.toLowerCase())).toBe(
+			`@${set}/rna-130`,
+		);
+	// Of these only the first name was asked for.
+	expect(
+		at("@Figure one in the folder plots/RNA-130", "Figure"),
+	).toBeUndefined();
+	expect(at("@RNA-13和set/RNA-130", "RNA-13")).toBeUndefined();
+	expect(at("@RNA-130和set/RNA-130", "RNA-130")).toBe("@RNA-130");
+	expect(at("@set/RNA-130,set/RNA-130", "set/RNA-130")).toBe("@set/RNA-130");
+	const two = "@set/RNA-130和b/RNA-130:3-900 so";
+	const reach = (asked: string) =>
+		two.slice(0, reachOf(two, wordAt(two, 0), [one], asked));
+	expect(reach("set/RNA-130")).toBe("@set/RNA-130");
+	const text = "@RNA-13,@set/RNA-130 so";
+	expect(at(text, "RNA-13,@set/RNA-130 so")).toBeUndefined();
+	expect(nameAt(text, 8, [one], "set/RNA-130")?.words).toBe("@set/RNA-130");
+});
+
+test("a name with spaces is asked for with the stretch behind it", () => {
+	const clone = { ...picked("Clone 7 of plate B")[0], within: "set-a" };
+	const at = (text: string, ...found: Mention[]) =>
+		stretchedAt(
+			text,
+			text.indexOf("@"),
+			[clone, ...found],
+			text.slice(text.indexOf("@") + 1),
+		);
+	expect(at("Is @clone 7 of plate B:35-52?")).toBe("clone 7 of plate B:35-52");
+	expect(at("@set-a/Clone 7 of plate B:3..5")).toBe(
+		"set-a/Clone 7 of plate B:3..5",
+	);
+	expect(at("@Clone 7 of plate B:7, so")).toBe("Clone 7 of plate B:7");
+	const longer = { ...clone, name: "Clone 7 of plate B:7 x" };
+	expect(at("@Clone 7 of plate B:7 x:2-3", longer)).toBe(
+		"Clone 7 of plate B:7 x:2-3",
+	);
+	expect(at("@Clone 7 of plate B: so")).toBeUndefined();
+	expect(at("@Clone 7 of plate B so")).toBeUndefined();
+	expect(at("@RNA-001:3-5", { ...clone, name: "RNA-001" })).toBeUndefined();
 });
