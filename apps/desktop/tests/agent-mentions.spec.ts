@@ -1163,6 +1163,18 @@ test("a name is known where the sentence goes on right behind it", async ({
 	await expect(left(page)).toHaveCount(0);
 });
 
+for (const between of ["和", ",", "、", ";"])
+	test(`a second name without its "@" stays in the sentence: ${between}`, async ({
+		page,
+	}) => {
+		await withNames(page, asService(MANY));
+		await open(page);
+		await paste(page, `看@a/Twin-1${between}b/Twin-1比较`);
+		await expect(marks(page)).toHaveText(["@a/Twin-1"]);
+		await page.waitForTimeout(400);
+		await expect(marks(page)).toHaveText(["@a/Twin-1"]);
+	});
+
 for (const [text, one] of [
 	["Is @RNA-13 like @riboswitch-set/RNA-130 so", "@riboswitch-set/RNA-130"],
 	["See @Figure one in the folder plots/Figure-2 so", undefined],
@@ -1209,6 +1221,8 @@ test("a name in two kinds of writing is one, also where many begin like it", asy
 		["Is @HExK293细胞-27 so", 6, "@HEK293细胞-27"],
 		["Is @HEK293x细胞-27 so", 10, "@HEK293细胞-27"],
 		["Is @tRNA/HEK293细胞-2x9:4-9的结构", 19, "@tRNA/HEK293细胞-29:4-9"],
+		["Is @HEK293细胞-2x9:4-9,tRNA/HEK293细胞-3", 14, "@HEK293细胞-29:4-9"],
+		["看@HExK293细胞-28、tRNA/HEK293细胞-3的", 4, "@HEK293细胞-28"],
 	] as const) {
 		await page.keyboard.press("ControlOrMeta+a");
 		await page.keyboard.type(before);

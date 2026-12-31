@@ -378,6 +378,11 @@ test("of a word that is mended the rest behind the caret belongs to it", () => {
 		"set/样本 3的结构",
 	]);
 	expect(endsIn("Sample 样本")).toEqual(["Sample 样本"]);
+	expect(endsIn("RNA-1:3-5,set/RNA-2")).toEqual([
+		"RNA-1:3-5",
+		"RNA-1:3-5,set/RNA-2",
+	]);
+	expect(endsIn("Probe (2)")).toEqual(["Probe (2", "Probe (2)"]);
 	expect(endsIn("HEK293细胞-2:5的")).toEqual([
 		"HEK293",
 		"HEK293细胞-2:5",
@@ -406,6 +411,12 @@ test('a name is behind the "/" of a dataset, and not of a sentence', () => {
 	expect(is("RNA-13 like @set/RNA-130")).toBeUndefined();
 	expect(is("RNA-13/@set/RNA-130")).toBeUndefined();
 	expect(is("one in the folder plots/RNA-130")).toBeUndefined();
+	expect(is("RNA-130和set/RNA-130")).toBeUndefined();
+	expect(is("set/RNA-130和set/RNA-130")).toBeUndefined();
+	expect(is("RNA-130,set/RNA-130")).toBeUndefined();
+	expect(is("样本集/RNA-130")).toBe("RNA-130");
+	expect(is("plots/old/RNA-130")).toBeUndefined();
+	expect(is("RNA-13:5/RNA-130")).toBeUndefined();
 	const text = "@RNA-13,@set/RNA-130 so";
 	expect(nameAt(text, 0, [one])).toBeUndefined();
 	expect(nameAt(text, 8, [one])?.words).toBe("@set/RNA-130");

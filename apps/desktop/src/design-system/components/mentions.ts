@@ -43,12 +43,16 @@ const TO_ANOTHER = /^(\.\.(?!\.)|(\.{3}|[—−…])\d)/;
 const IS_UNSPACED = new RegExp(`^[${UNSPACED}]`, "u");
 /** Behind these a word in such writing goes on, and does not begin: the name behind a dataset's "/" is one with it. */
 const GOES_WITH = new RegExp(`[\\s/${UNSPACED}]$`, "u");
-const NEXT_WORD = new RegExp(`(?<=[^\\s/${UNSPACED}])(?=[${UNSPACED}])`, "gu");
+/** Where a name can be over within a word: before another writing, and before what parts a sentence. */
+const CAN_END = new RegExp(
+	`(?<=[^\\s/${UNSPACED}])(?=[${UNSPACED}])|(?<=\\S)(?=[,;!?()，。、；：！？（）])`,
+	"gu",
+);
 /**
  * All that can be a name in these words, the shortest first: "RNA-001" and "RNA-001的样本", since "HEK293细胞-27" is one as well.
  */
 export const endsIn = (words: string) => [
-	...[...words.matchAll(NEXT_WORD)].map(({ index }) => words.slice(0, index)),
+	...[...words.matchAll(CAN_END)].map(({ index }) => words.slice(0, index)),
 	words,
 ];
 /** Whether the word that begins with these words is over with them. "@RNA-001" is over before "的", and "@样本" is not before "一". */
@@ -116,16 +120,16 @@ const plain = (text: string) =>
 /** Without capitals, and with each accent in its letter: a file may have it as a character of its own. */
 const folded = (text: string) => text.normalize("NFC").toLowerCase();
 /**
- * What was typed, and what stands behind each "/" in it. A dataset has more names than the one that is shown, "Dataset-2" among
- * them: whoever looks for the names knows which it is, and here only what stands behind it is compared. Of these names none has a
- * space: else "RNA-013 like @set/RNA-130" would be the "RNA-130", and so would "Figure one in the folder plots/RNA-130".
+ * What was typed, and what stands behind the "/" of a dataset. A dataset has more names than the one that is shown, "Dataset-2"
+ * among them: whoever looks for the names knows which it is, and here only what stands behind it is compared. Such a name is one
+ * word: else "RNA-013 like @set/RNA-130" would be the "RNA-130", and so would "RNA-013和set/RNA-130".
  */
-const namesIn = (typed: string) => [
-	typed,
-	...[...typed.matchAll(/(?<=^[^\s@]+)\//g)].map(({ index }) =>
-		typed.slice(index + 1),
-	),
-];
+const namesIn = (typed: string) => {
+	const set = /^[^\s@/:]+(?=\/)/.exec(typed)?.[0];
+	return set && endsIn(set).length === 1
+		? [typed, typed.slice(set.length + 1)]
+		: [typed];
+};
 /**
  * What this is the whole name of, "RNA-001", "tRNA-controls/RNA-001", "RNA-001:35-52", where one thing alone has it. Whoever types
  * fast leaves out the capitals: they count only where two names differ in nothing else.
