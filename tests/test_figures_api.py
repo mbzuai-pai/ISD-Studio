@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from xml.parsers import expat
 
 import pytest
 import test_structures_api
@@ -430,7 +431,7 @@ def test_the_root_of_an_svg_has_to_end_early(lab: Lab) -> None:
 
     assert shown(lab, "a.svg", long((1 << 20) - 100)).media_type == "image/svg+xml"
     assert refused(lab, "b.svg", long(1 << 20)) == (
-        "The SVG's first element does not end within the first 1 MiB of the file, "
+        "The SVG's opening tag does not end within the first 1 MiB of the file, "
         "which is as far as it is looked for."
     )
 
@@ -453,33 +454,76 @@ def uses(body: str) -> bytes:
     return f'<svg xmlns="{NS}" xmlns:xlink="{xlink}">{body}</svg>'.encode()
 
 
+TOO_OFTEN = "The SVG repeats its parts with <use> too often to be drawn: "
+
+
 def repeated(
-    levels: int, use: str = "use", link: str = "xlink:href", to: str = "#a{}"
+    levels: int,
+    use: str = "use",
+    link: str = "xlink:href",
+    to: str = "#a{}",
+    name: str = 'id="a{}"',
+    beside: str = "",
 ) -> bytes:
     """A group that ten uses draw again, then those ten times, and so on."""
-    body = '<g id="a0"><rect/></g>'
+    body = beside.format(0) + f"<g {name.format(0)}><rect/></g>"
     for level in range(1, levels + 1):
         one = f'<{use} {link}="{to.format(level - 1)}"/>'
-        body += f'<g id="a{level}">{one * 10}</g>'
+        body += beside.format(level) + f"<g {name.format(level)}>{one * 10}</g>"
     return uses(body)
+
+
+def test_an_svg_that_use_would_draw_without_measure(lab: Lab) -> None:
+    assert refused(lab, "f.svg", repeated(6)) == (
+        TOO_OFTEN + "more than 500,276 elements, from the 69 in the file."
+    )
 
 
 @pytest.mark.parametrize(
     "data",
     [
-        repeated(6),
         repeated(6, link="href"),
         repeated(6, use="s:use"),
+        # whatever stands before "href", and before the "#"
+        repeated(6, link="x:href"),
+        repeated(6, link='x:href="#none" xlink:href'),
+        repeated(6, to="about:blank#a{}"),
+        repeated(6, to="?#a{}"),
+        # blanks, tabs and line breaks
         repeated(6, to=" #a{}\n"),
+        repeated(6, to="#a&#10;{}"),
+        repeated(6, to="#a&#9;{}", name='id="a&#9;{}"'),
+        repeated(6, to="#a{} ", name='id="a{} "'),
+        # percent signs, as UTF-8 and as Latin-1
         repeated(6, to="#%61{}"),
+        repeated(6, to="#%C3%A9{}", name='id="\xe9{}"'),
+        repeated(6, to="#%E9{}", name='id="\xe9{}"'),
+        # ids: either name, and of all that a link may mean the largest
+        repeated(6, name='xml:id="a{}"'),
+        repeated(6, beside='<g xml:id="a{}"/>'),
+        repeated(6, beside='<g id="a{}"/>'),
+        repeated(6, to="#%61{}", beside='<g id="%61{}"/>'),
         repeated(6).decode().encode("utf-16"),
         repeated(6).decode().encode("utf-16-be"),
     ],
 )
-def test_an_svg_that_use_would_draw_without_measure(lab: Lab, data: bytes) -> None:
-    assert refused(lab, "f.svg", data) == (
-        "The SVG repeats its parts with <use> too often to be drawn: "
-        "more than 200,276 elements, from the 69 in the file."
+def test_a_use_counts_however_its_link_is_written(lab: Lab, data: bytes) -> None:
+    assert refused(lab, "f.svg", data).startswith(TOO_OFTEN)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '<use href="#n"><set attributeName="href" to="#a"/></use>',
+        '<use><set attributeName="xlink:href" to="#a"/></use>',
+        '<use><animate attributeName="href" values="#a;#b"/></use>',
+        '<use id="u"/><set href="#u" attributeName=" xlink:href " to="#a"/>',
+    ],
+)
+def test_a_link_that_animation_changes(lab: Lab, body: str) -> None:
+    assert refused(lab, "f.svg", uses(body)) == (
+        "The SVG changes a link by animation, so what its <use> draws cannot be "
+        "told: it is not shown."
     )
 
 
@@ -489,24 +533,40 @@ def test_an_svg_that_use_would_draw_without_measure(lab: Lab, data: bytes) -> No
         '<use id="a" href="#a"/>',
         '<g id="a"><use href="#a"/></g>',
         '<g id="a"><use href="#b"/></g><g id="b"><g><use href="#a"/></g></g>',
+        '<marker id="a" marker-end="url(#a)"/>',
+        '<mask id="a"><rect mask="url(#a)"/></mask>',
     ],
 )
-def test_a_use_that_leads_back_to_itself(lab: Lab, body: str) -> None:
+def test_what_leads_back_to_itself(lab: Lab, body: str) -> None:
     assert refused(lab, "f.svg", uses(body)) == (
-        "The SVG has a <use> that leads back to itself, so it is not drawn."
+        "The SVG has a <use>, a marker or a mask that leads back to itself, so it is "
+        "not drawn."
+    )
+
+
+def test_how_many_uses_may_lie_inside_one_another(lab: Lab) -> None:
+    def chain(length: int) -> bytes:
+        links = (
+            f'<g id="a{i}"><use href="#a{i - 1}"/></g>' for i in range(1, length + 1)
+        )
+        return uses('<g id="a0"/>' + "".join(links))
+
+    assert shown(lab, "a.svg", chain(20)).media_type == "image/svg+xml"
+    assert refused(lab, "b.svg", chain(21)) == (
+        "The SVG has more than 20 <use> inside one another, so it is not drawn."
     )
 
 
 def test_how_much_use_may_draw(lab: Lab) -> None:
-    # 127 elements, used n times: 128n + 128 drawn, of n + 128 in the file. For 1,616
-    # that is all that is allowed, 206,976.
+    # 127 elements, used n times, and 68 more: 128n + 196 drawn, of n + 196 in the file.
+    # For 4,037 that is all that is allowed, 516,932.
     def used(times: int) -> bytes:
-        group = '<g id="a">' + "<rect/>" * 126 + "</g>"
+        group = '<g id="a">' + "<rect/>" * 126 + "</g>" + "<rect/>" * 68
         return uses(group + '<use href="#a"/>' * times)
 
-    assert shown(lab, "a.svg", used(1_616)).media_type == "image/svg+xml"
-    assert refused(lab, "b.svg", used(1_617)).endswith(
-        "more than 206,980 elements, from the 1,745 in the file."
+    assert shown(lab, "a.svg", used(4_037)).media_type == "image/svg+xml"
+    assert refused(lab, "b.svg", used(4_038)).endswith(
+        "more than 516,936 elements, from the 4,234 in the file."
     )
 
 
@@ -516,9 +576,12 @@ def test_how_much_use_may_draw(lab: Lab) -> None:
         # a plot of many points, each one element, drawn once or twice over
         '<defs><path id="m"/></defs>' + '<use xlink:href="#m"/>' * 100_000,
         '<symbol id="m"><path/></symbol>' + '<use href="#m"/>' * 100_000,
-        # of two with one id, the first is meant
-        '<g id="b"/>' + '<use href="#b"/>' * 3_000 + f'<g id="b">{"<g/>" * 100}</g>',
+        # one link written twice is one
+        f'<g id="b">{"<g/>" * 100}</g>' + '<use href="#b" xlink:href="#b"/>' * 3_000,
         '<use href="#nowhere"/><use href="other.svg#a"/><use/>',
+        # animation of anything else, and of a link where nothing is used
+        '<use/><set attributeName="fill" to="red"/>',
+        '<marker/><image><set attributeName="href" to="a.png"/></image>',
         # what is long, but is not a start tag with very many attributes
         f'<use/><image href="{"A" * 300_000}=="/><path d="{"M0 0 " * 60_000}"/>',
         f"<use/><script>{'a = 1; ' * 40_000}</script><!--{'=' * 200_000}-->",
@@ -527,6 +590,141 @@ def test_how_much_use_may_draw(lab: Lab) -> None:
 )
 def test_the_uses_that_are_drawn(lab: Lab, body: str) -> None:
     assert shown(lab, "f.svg", uses(body)).media_type == "image/svg+xml"
+
+
+def marker(name: str, content: str) -> str:
+    return f'<marker id="{name}">{content}</marker>'
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        marker("a", '<path marker-end="url(#b)"/>') + marker("b", ""),
+        marker("b", "") + marker("a", "<path style=\"marker: url('#b')\"/>"),
+        marker("a", '<path style="ma\\72ker-mid: u\\72l(\\23 b)"/>') + marker("b", ""),
+        marker("a", '<g marker="url(#b)"><path/></g>') + marker("b", ""),
+        # through a use, and from what stands around the marker, which it inherits
+        marker("a", '<use href="#g"/>')
+        + '<path id="g" marker-start="url(#b)"/>'
+        + marker("b", ""),
+        '<g marker-mid="url(#b)"><g>'
+        + marker("a", "<path/>")
+        + "</g></g>"
+        + marker("b", ""),
+        # and with another name in between
+        '<g marker-mid="url(#b)"><g style="fill:url(#f)">'
+        + marker("a", "<path/>")
+        + "</g></g>"
+        + marker("b", ""),
+    ],
+)
+def test_a_marker_that_draws_markers(lab: Lab, body: str) -> None:
+    assert refused(lab, "f.svg", uses(body)) == (
+        "The SVG has a <marker> that draws markers of its own, so it is not drawn."
+    )
+
+
+def masks(number: int, refers: str = 'mask="url(#m{})"') -> bytes:
+    """So many masks inside one another, and a rectangle that has the outermost."""
+    body = '<mask id="m0"><rect/></mask>'
+    for i in range(1, number):
+        body += f'<mask id="m{i}"><rect {refers.format(i - 1)}/></mask>'
+    return uses(body + f"<rect {refers.format(number - 1)}/>")
+
+
+@pytest.mark.parametrize(
+    "refers",
+    [
+        'mask="url(#m{})"',
+        'style="mask:url(#m{})"',
+        'style="-webkit-mask-image:url(#m{})"',
+    ],
+)
+def test_how_many_masks_may_lie_inside_one_another(lab: Lab, refers: str) -> None:
+    assert shown(lab, "a.svg", masks(3, refers)).media_type == "image/svg+xml"
+    assert refused(lab, "b.svg", masks(4, refers)) == (
+        "The SVG has more than 3 masks inside one another, so it is not drawn."
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # arrowheads with a gradient, on paths and on a group of them
+        '<linearGradient id="f"/>'
+        + marker("a", '<path style="marker:none;fill:url(#f)"/>')
+        + '<g style="fill:url(#f)"><path marker-end="url(#a)"/></g>',
+        marker("a", "<path/>") + '<g marker-end="url(#a)"><path/></g>',
+        # a mask on a marker, and a marker in a mask
+        marker("a", '<path mask="url(#m)"/>') + '<mask id="m"><rect/></mask>',
+        '<mask id="m"><path marker-end="url(#a)"/></mask>' + marker("a", "<path/>"),
+        # a style names a gradient, whose id something else has too
+        '<linearGradient id="a"/><g id="a"><rect style="fill:url(#a)"/></g><mask/>',
+        # a gradient inside the third mask is no fourth one
+        (
+            '<linearGradient id="f"/><mask id="m0"><rect style="fill:url(#f)"/></mask>'
+            '<mask id="m1"><rect mask="url(#m0)"/></mask>'
+            '<mask id="m2"><rect mask="url(#m1)"/></mask><rect mask="url(#m2)"/>'
+        ),
+    ],
+)
+def test_the_markers_and_masks_that_are_drawn(lab: Lab, body: str) -> None:
+    assert shown(lab, "f.svg", uses(body)).media_type == "image/svg+xml"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'<use/><g id="{"a" * (1 << 20)}a"/>',
+        f'<use href="#{"a" * (1 << 20)}a"/>',
+        f'<mask/><g style="{"a" * (1 << 20)}a"/>',
+    ],
+)
+def test_the_longest_id_link_or_style(lab: Lab, body: str) -> None:
+    longest = f'<use/><g id="{"a" * (1 << 20)}"/>'
+    assert shown(lab, "a.svg", uses(longest)).media_type == "image/svg+xml"
+    assert refused(lab, "f.svg", uses(body)) == (
+        "The SVG has an id, a link or a style of more than 1,048,576 characters, "
+        "the most that are read."
+    )
+
+
+def test_the_most_names_that_links_may_give() -> None:
+    # Read as they are, since the files would be 10 MB each.
+    def linked(names: int) -> bytes:
+        return uses("".join(f'<use href="#{i}"/>' for i in range(names)))
+
+    figurefiles.read(linked(500_000), ".svg")
+    with pytest.raises(figurefiles.FigureError) as said:
+        figurefiles.read(linked(500_001), ".svg")
+    assert str(said.value) == (
+        "The SVG links to more than 500,000 different names, the most that are read."
+    )
+
+
+def test_a_long_svg_is_parsed_a_piece_at_a_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The parser holds the interpreter for as long as one piece takes it.
+    pieces: list[int] = []
+    create = expat.ParserCreate
+
+    class Noted:
+        def __init__(self) -> None:
+            vars(self)["parser"] = create()
+
+        def __setattr__(self, name: str, value: Any) -> None:
+            setattr(vars(self)["parser"], name, value)
+
+        def Parse(self, data: bytes, final: bool) -> None:
+            pieces.append(len(data))
+            vars(self)["parser"].Parse(data, final)
+
+    monkeypatch.setattr(expat, "ParserCreate", Noted)
+    data = uses(f"<use/><!--{'a' * 3_000_000}-->")
+    figurefiles.read(data, ".svg")
+    assert max(pieces) <= 1 << 20
+    assert sum(pieces) > len(data)
 
 
 def test_an_element_with_very_many_attributes_where_there_is_a_use(lab: Lab) -> None:
