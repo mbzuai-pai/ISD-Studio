@@ -20,6 +20,8 @@ const isTaken = (
 		),
 	);
 const spoken = (page: Page) => page.locator("[data-slot=announcer]");
+/** What is seen: the same words can be spoken at that time. On a slow machine it is also said that the file is being read. */
+const seen = (page: Page, text: string) => page.locator("main").getByText(text);
 const button = (page: Page, name: string) =>
 	page.getByRole("button", { name, exact: true });
 
@@ -1323,7 +1325,7 @@ test.describe("read from its file", () => {
 		page,
 	}) => {
 		await page.goto("/?figure&file=slow");
-		await expect(page.getByText("Reading volcano.png…")).toBeVisible({
+		await expect(seen(page, "Reading volcano.png…")).toBeVisible({
 			timeout: 30_000,
 		});
 		await expect(spoken(page)).toHaveText("volcano.png is being read");
@@ -1336,9 +1338,9 @@ test.describe("read from its file", () => {
 	}) => {
 		await page.goto("/?figure&file=refused");
 		await expect(
-			page.getByText("The file is missing or cannot be read."),
+			seen(page, "The file is missing or cannot be read."),
 		).toBeVisible({ timeout: 30_000 });
-		await expect(spoken(page)).toHaveText(
+		await expect(spoken(page)).toContainText(
 			"The file is missing or cannot be read.",
 		);
 		await button(page, "Read it again").click();
@@ -1355,7 +1357,7 @@ test.describe("read from its file", () => {
 		await expect(again).toBeVisible({ timeout: 30_000 });
 		await again.focus();
 		await page.keyboard.press("Enter");
-		await expect(page.getByText("Tried 2 times")).toBeVisible();
+		await expect(seen(page, "Tried 2 times")).toBeVisible();
 		await expect(again).toBeFocused();
 	});
 
@@ -1364,7 +1366,7 @@ test.describe("read from its file", () => {
 	}) => {
 		await page.goto("/?figure&file=broken");
 		await expect(
-			page.getByText("The file is damaged, or it is not a picture."),
+			seen(page, "The file is damaged, or it is not a picture."),
 		).toBeVisible({ timeout: 30_000 });
 		await expect(picture(page)).toHaveCount(0);
 	});
@@ -1374,15 +1376,14 @@ test.describe("read from its file", () => {
 	}) => {
 		await opens(page, "&file=changed");
 		const changed = "The file has changed since it was added to the project.";
-		await expect(page.locator("main").getByText(changed)).toBeVisible();
-		await expect(spoken(page)).toHaveText(changed);
+		await expect(seen(page, changed)).toBeVisible();
+		await expect(spoken(page)).toContainText(changed);
 		await opens(page, "&file=gone");
 		await expect(
-			page
-				.locator("main")
-				.getByText(
-					"The version you opened is gone: this is the file as it is now.",
-				),
+			seen(
+				page,
+				"The version you opened is gone: this is the file as it is now.",
+			),
 		).toBeVisible();
 	});
 
@@ -1547,7 +1548,7 @@ test.describe("read from its file", () => {
 		await expect(picture(page)).toHaveCount(0);
 		await expect.poll(live).toBe(0);
 		await page.goto("/?figure&file=broken");
-		await expect(page.getByText("The file is damaged")).toBeVisible({
+		await expect(seen(page, "The file is damaged")).toBeVisible({
 			timeout: 30_000,
 		});
 		await expect.poll(live).toBe(0);

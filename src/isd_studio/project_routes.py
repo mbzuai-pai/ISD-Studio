@@ -25,9 +25,11 @@ from isd_studio import caller
 from isd_studio.changes_api import changes_router
 from isd_studio.commands_api import command_router
 from isd_studio.figures_api import figures_router
+from isd_studio.job_commands import ProjectJobs
 from isd_studio.policy.state import VIEW, SettingsStore
 from isd_studio.reads_api import reads_router
 from isd_studio.structures_api import structures_router
+from isd_studio.tables_api import tables_router
 from isd_studio.workspace.commands import Commands
 from isd_studio.workspace.gate import policy_gate
 from isd_studio.workspace.operations import OPERATIONS
@@ -59,17 +61,21 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
         used=settings.used,
         holds=partial(_holds, projects),
     )
+    jobs = ProjectJobs(app.state.jobs, projects)
     # the gate, the view grant and the ended sessions are all read from ``settings``
     commands = Commands(
         policy_gate(settings.snapshot),
-        OPERATIONS,
+        {**OPERATIONS, **jobs.operations},
         view_operations(partial(_sees_view, settings), sessions.ended),
+        carried=jobs.carried,
     )
-    upkeep = _Upkeep(projects, settings, sessions, commands)
+    jobs.commands = commands
+    upkeep = _Upkeep(projects, settings, sessions, commands, jobs)
     routes = len(app.router.routes)
+    lifespan = app.router.lifespan_context  # which each router added wraps once more
     was = {
         name: getattr(app.state, name, None)
-        for name in ("sessions", "permissions", "sessions_changed")
+        for name in ("sessions", "permissions", "sessions_changed", "project_jobs")
     }
     sessions.tokens.sweep()  # the files of launches that have ended
     try:
@@ -78,9 +84,11 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
         app.include_router(reads_router(projects, caller.reader))
         app.include_router(structures_router(projects, caller.reader))
         app.include_router(figures_router(projects, caller.reader))
+        app.include_router(tables_router(projects, caller.reader))
         app.include_router(caller.session_router())
         app.state.sessions, app.state.permissions = sessions, settings
         app.state.sessions_changed = upkeep.look
+        app.state.project_jobs = jobs
         with upkeep:
             yield
     finally:
@@ -90,6 +98,7 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
             for name, value in was.items():
                 setattr(app.state, name, value)
             del app.router.routes[routes:]
+            app.router.lifespan_context = lifespan
             app.openapi_schema = None  # which an older FastAPI would keep
 
 
@@ -130,11 +139,13 @@ class _Upkeep:
         settings: SettingsStore,
         sessions: caller.Sessions,
         commands: Commands,
+        jobs: ProjectJobs,
     ) -> None:
         self._projects = projects
         self._settings = settings
         self._sessions = sessions
         self._commands = commands
+        self._jobs = jobs
         self._lock = threading.Lock()
         self._over = threading.Event()
         self._thread = threading.Thread(
@@ -220,9 +231,21 @@ class _Upkeep:
             self._failed.discard(project.uuid)
 
     def _keep(self, project: Project) -> None:
+        """Every step, whatever became of the ones before it."""
+        try:
+            self._end_follow(project)
+        finally:
+            try:
+                self._serve_externals(project)
+            finally:
+                self._jobs.keep(project)  # last: its folder and its queue can be slow
+
+    def _end_follow(self, project: Project) -> None:
         followed = project.store.snapshot().state.get("follow_agent")
         if followed and self._sessions.ended(project.uuid, followed):
             end_follow(project, followed)
+
+    def _serve_externals(self, project: Project) -> None:
         for session_id in self._settings.standing_externals(project.uuid):
             if not self._sessions.tokens.serves(session_id):
                 # under the lock of what ends the tokens of a project that was let go

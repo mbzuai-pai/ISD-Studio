@@ -1261,6 +1261,16 @@ class Transaction:
         self._command: tuple[str, str, str, dict[str, Any]] | None = None
         self.revision: StoredRevision | None = None
         """The revision this transaction made; set once it has committed."""
+        self._after: list[Callable[[], object]] = []
+        self._undo: list[Callable[[], object]] = []
+
+    def after(self, call: Callable[[], object]) -> None:
+        """Call ``call`` once this transaction has committed, outside the store's lock."""
+        self._after.append(call)
+
+    def undo(self, call: Callable[[], object]) -> None:
+        """Call ``call`` if this transaction is not committed."""
+        self._undo.append(call)
 
     def changed(
         self,
@@ -1342,6 +1352,14 @@ class Transaction:
         is written.
         """
         self._command = (command_id, digest, status, result)
+
+
+def _after_the_write(call: Callable[[], object]) -> None:
+    """What follows a write of this transaction's; what it does is not the write's."""
+    try:
+        call()
+    except Exception:
+        log.exception("What follows a write of the project's failed")
 
 
 def _insert_command(
@@ -2152,15 +2170,21 @@ class ProjectStore:
             yield db
 
     @contextmanager
-    def _writing(self) -> Iterator[sqlite3.Connection]:
+    def _writing(
+        self,
+        committed: Callable[[], None] | None = None,
+        *,
+        wait: float | None = None,
+    ) -> Iterator[sqlite3.Connection]:
         """The write connection inside ``BEGIN IMMEDIATE``, after the checks.
+        ``committed`` is called once the write is kept, whatever follows.
 
         The checks come after the write lock is taken, not before: inside it no other
         connection can commit, so ``data_version`` is exact, and a commit that landed
         between a check and the lock cannot be built upon.
         """
         self._answering.refuse()
-        with self._answering.waited(self._lock):
+        with self._answering.waited(self._lock, wait):
             db = self._the_writers_connection()
             with self._for_the_writer(), self._answering.call():
                 db.execute("BEGIN IMMEDIATE")
@@ -2170,6 +2194,8 @@ class ProjectStore:
                         raise self._refused(self._reason)
                     yield db
                     db.execute("COMMIT")
+                    if committed is not None:
+                        committed()
                 except BaseException:
                     # A COMMIT can fail and leave the transaction open: with a rollback
                     # journal it needs the file to itself, and a reader's lock makes it
@@ -2189,6 +2215,7 @@ class ProjectStore:
         *,
         command: str | None = None,
         observed_actor: dict[str, Any] | None = None,
+        wait: float | None = None,
     ) -> Iterator[Transaction]:
         """One write transaction that appends one revision when the block ends.
 
@@ -2200,6 +2227,10 @@ class ProjectStore:
         released: with two writing threads, the callbacks can arrive out of order. A
         subscriber keeps the highest revision it has seen (``Registry.note_revision`` never
         lowers) and does not assume an order.
+
+        ``wait`` is how long the writes before this one are waited for, after which
+        :class:`~isd_studio.workspace.answering.Unanswered` is raised; None waits for as
+        long as they go on answering.
         """
         actor = _caller(actor)
         if observed_actor is not None:
@@ -2209,53 +2240,68 @@ class ProjectStore:
         if op == JOBS_FINISH and actor["kind"] != "studio":
             raise ValueError(f"Only the service writes {JOBS_FINISH}")
         revision: StoredRevision
-        with self._writing() as db:
-            tx = Transaction(db)
-            yield tx
-            waiting = tx._command is not None and _is_waiting(db, *tx._command[:2])
-            listed = tx.refs[:REVISION_REF_CAP]
-            more = len(tx.refs) - len(listed)
-            now = timestamp()
-            cursor = db.execute(
-                "INSERT INTO revisions"
-                "(time, actor, command, op, refs, more, observed_actor) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
+        tx: Transaction | None = None
+        kept: list[bool] = []
+        try:
+            with self._writing(lambda: kept.append(True), wait=wait) as db:
+                tx = Transaction(db)
+                yield tx
+                waiting = tx._command is not None and _is_waiting(db, *tx._command[:2])
+                listed = tx.refs[:REVISION_REF_CAP]
+                more = len(tx.refs) - len(listed)
+                now = timestamp()
+                cursor = db.execute(
+                    "INSERT INTO revisions"
+                    "(time, actor, command, op, refs, more, observed_actor) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        now,
+                        _json(actor),
+                        command,
+                        op,
+                        _json(listed),
+                        more,
+                        None if observed_actor is None else _json(observed_actor),
+                    ),
+                )
+                rev = cursor.lastrowid
+                assert rev is not None
+                if tx._made:  # every one of them: the revision's own list is cut
+                    db.executemany(
+                        "INSERT INTO made(resource, aspect, version, rev) VALUES (?, ?, ?, ?) "
+                        "ON CONFLICT(resource, aspect) DO UPDATE SET "
+                        "version = excluded.version, rev = excluded.rev",
+                        ((*row, rev) for row in tx._made),
+                    )
+                if tx._command is not None:
+                    command_id, digest, status, result = tx._command
+                    if waiting:
+                        db.execute(
+                            "UPDATE commands SET status = ?, rev = ?, result = ? WHERE id = ?",
+                            (status, rev, _json(result), command_id),
+                        )
+                    else:
+                        db.execute(
+                            "INSERT INTO commands(id, digest, status, rev, result, time) "
+                            "VALUES (?, ?, ?, ?, ?, ?)",
+                            (command_id, digest, status, rev, _json(result), now),
+                        )
+                revision = StoredRevision(
+                    rev,
+                    _lineage(db),
                     now,
-                    _json(actor),
+                    actor,
                     command,
                     op,
-                    _json(listed),
+                    listed,
                     more,
-                    None if observed_actor is None else _json(observed_actor),
-                ),
-            )
-            rev = cursor.lastrowid
-            assert rev is not None
-            if tx._made:  # every one of them: the revision's own list is cut
-                db.executemany(
-                    "INSERT INTO made(resource, aspect, version, rev) VALUES (?, ?, ?, ?) "
-                    "ON CONFLICT(resource, aspect) DO UPDATE SET "
-                    "version = excluded.version, rev = excluded.rev",
-                    ((*row, rev) for row in tx._made),
+                    observed_actor,
                 )
-            if tx._command is not None:
-                command_id, digest, status, result = tx._command
-                if waiting:
-                    db.execute(
-                        "UPDATE commands SET status = ?, rev = ?, result = ? WHERE id = ?",
-                        (status, rev, _json(result), command_id),
-                    )
-                else:
-                    db.execute(
-                        "INSERT INTO commands(id, digest, status, rev, result, time) "
-                        "VALUES (?, ?, ?, ?, ?, ?)",
-                        (command_id, digest, status, rev, _json(result), now),
-                    )
-            revision = StoredRevision(
-                rev, _lineage(db), now, actor, command, op, listed, more, observed_actor
-            )
-            tx.revision = revision
+                tx.revision = revision
+        except Exception:
+            for call in () if tx is None else tx._after if kept else tx._undo:
+                _after_the_write(call)
+            raise
         if self._on_commit is not None:
             try:
                 self._on_commit(revision)
@@ -2264,6 +2310,8 @@ class ProjectStore:
                     "The commit of revision %s was not reported", revision.rev
                 )
         self._tell_listeners()
+        for call in tx._after:
+            _after_the_write(call)
 
     @contextmanager
     def change_state(self) -> Iterator[StateChange]:
@@ -2305,11 +2353,18 @@ class ProjectStore:
                 raise KeyError(command_id)
 
     def record_command(
-        self, command_id: str, digest: str, status: str, result: dict[str, Any]
+        self,
+        command_id: str,
+        digest: str,
+        status: str,
+        result: dict[str, Any],
+        *,
+        wait: float | None = None,
     ) -> None:
         """Store a result that made no revision: a rejection, or a command awaiting
-        approval. A known ID raises :class:`CommandExists`."""
-        with self._writing() as db:
+        approval. A known ID raises :class:`CommandExists`. ``wait`` is as in
+        :meth:`transaction`."""
+        with self._writing(wait=wait) as db:
             _insert_command(db, command_id, digest, status, result)
 
     def set_lineage(self, lineage: str) -> None:

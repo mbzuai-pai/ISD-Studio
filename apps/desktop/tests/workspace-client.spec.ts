@@ -8,6 +8,7 @@ import {
 	readFigure,
 	readResource,
 	readStructure,
+	readTable,
 	resolveReference,
 } from "../src/workspace-protocol/client";
 
@@ -166,6 +167,64 @@ test("an answer that is no longer wanted does not arrive", async () => {
 			}),
 		).toEqual(["AbortError", 1]);
 	}
+});
+
+test("a page of a table is asked as the route takes it, and dropped where given up", async () => {
+	const answer = { total: 0 };
+	const got: unknown[] = [];
+	const calls = await asked(
+		() => Promise.resolve(answer),
+		async () => {
+			got.push(
+				await readTable(3, { ref: "a" }),
+				await readTable(3, { ref: "a", down: false, whole: false }),
+				await readTable(3, { ref: "a", row: 7, whole: true }),
+				await readTable(3, {
+					ref: "a",
+					from: 400,
+					limit: 500,
+					sort: 0,
+					down: true,
+					find: "RNA-200",
+				}),
+				await readTable(3, { ref: "a", places: [17, 121, 64] }),
+			);
+		},
+	);
+	const call = (query: object) => [
+		"workspace_read",
+		{ read: "table", projectId: 3, query },
+	];
+	const all = { ref: "a", from: 400, limit: 500, sort: 0, find: "RNA-200" };
+	expect(calls).toEqual([
+		call({ ref: "a" }),
+		call({ ref: "a" }),
+		call({ ref: "a", row: 7, whole: 1 }), // the shell takes numbers, no booleans
+		call({ ...all, down: 1 }),
+		call({ ref: "a", places: "17,121,64" }),
+	]);
+	expect(got).toEqual(Array(5).fill(answer));
+	const given = new AbortController();
+	let caught: unknown;
+	const during = await asked(
+		() => {
+			given.abort();
+			return Promise.resolve(answer);
+		},
+		async () => {
+			caught = await readTable(3, { ref: "a" }, given.signal).catch(
+				(error) => (error as Error).name,
+			);
+		},
+	);
+	expect([caught, during.length]).toEqual(["AbortError", 1]);
+	const before = await asked(
+		() => Promise.resolve(answer),
+		async () => {
+			await expect(readTable(3, { ref: "a" }, given.signal)).rejects.toThrow();
+		},
+	);
+	expect(before).toHaveLength(0);
 });
 
 // The type checker reads this one: an expected error that does not come fails `tsc`.
