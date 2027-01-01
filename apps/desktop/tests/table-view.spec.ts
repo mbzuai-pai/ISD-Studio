@@ -648,17 +648,17 @@ test.describe("other files", () => {
 		await opens(page, "=letters");
 		const name = cells(page, 1).first();
 		await expect(name).toHaveText("контроль, 37 °C");
-		const { cell, words } = await name.evaluate((at) => {
-			const range = document.createRange();
-			range.selectNodeContents(at);
-			return {
-				cell: at.getBoundingClientRect().width,
-				words: range.getBoundingClientRect().width,
-			};
-		});
-		expect(cell - 20 - words).toBeGreaterThanOrEqual(0);
+		const spare = () =>
+			name.evaluate((at) => {
+				const range = document.createRange();
+				range.selectNodeContents(at);
+				const words = range.getBoundingClientRect().width;
+				return at.getBoundingClientRect().width - 20 - words;
+			});
+		// The letters of that alphabet can come later, and the column then follows them.
+		await expect.poll(spare).toBeGreaterThanOrEqual(0);
 		// The longest one in the file has one letter more than these.
-		expect(cell - 20 - words).toBeLessThan(12);
+		expect(await spare()).toBeLessThan(12);
 	});
 
 	test("a cell with lines of its own stands in one line, and is read and copied with all of them", async ({
@@ -775,7 +775,9 @@ test.describe("other files", () => {
 	test("a file that could not be read is read again", async ({ page }) => {
 		await page.goto("/?table&file=refused");
 		await expect(
-			page.getByText("The file is missing or cannot be read."),
+			page
+				.getByRole("main")
+				.getByText("The file is missing or cannot be read."),
 		).toBeVisible({ timeout: 30_000 });
 		await button(page, "Read it again").click();
 		await expect(cells(page, 1).first()).toHaveText("RNA-001");
@@ -2023,6 +2025,7 @@ test.describe("several blocks, and whole columns", () => {
 		await finds(page, "rna-47", "110 rows with rna-47");
 		await finds(page, "rna-4711", "1 row with rna-4711");
 		await finds(page, "baseMean", "1 column named baseMean");
+		await expect(table(page)).toHaveAttribute("aria-rowcount", "12481");
 		await expect(all).toBeVisible();
 		await finds(page, "rna-4711", "1 row with rna-4711");
 		await isSilent(page);
@@ -2032,6 +2035,7 @@ test.describe("several blocks, and whole columns", () => {
 		// And where all rows are there again nothing is left to be said.
 		await finds(page, "rna-47", "110 rows with rna-47");
 		await finds(page, "baseMean", "1 column named baseMean");
+		await expect(table(page)).toHaveAttribute("aria-rowcount", "12481");
 		await expect(all).toBeVisible();
 		for (const [row, size] of [
 			[2, "12,478 rows"],
@@ -2836,15 +2840,24 @@ test.describe("the cell that is read", () => {
 		await expect(words(page)).toHaveCount(0);
 		await expect(spoken(page)).toContainText("By stat, ascending");
 		await expect(table(page).locator(".opacity-50")).toHaveCount(0);
-		await field(page).fill("RNA-0");
-		// Quicker than what is looked for.
+		/** The keys stay where they are, and what is over the table too: so what is looked for comes after it, on any machine. */
+		const types = (words: string) =>
+			field(page).evaluate((field, words) => {
+				// React looks at the value that the page's own setter was given.
+				Object.getOwnPropertyDescriptor(
+					HTMLInputElement.prototype,
+					"value",
+				)?.set?.call(field, words);
+				field.dispatchEvent(new Event("input", { bubbles: true }));
+			}, words);
 		await page.mouse.dblclick(...(await middle(page, 7, 2)));
 		await expect(words(page)).toBeVisible();
+		await types("RNA-0");
 		await expect(words(page)).toHaveCount(0);
 		await expect(spoken(page)).toContainText("rows with RNA-0");
 		await expect(table(page).locator(".opacity-50")).toHaveCount(0);
-		await field(page).fill("RNA");
 		await drags(page, [1, 1], [2, 2]);
+		await types("RNA");
 		await expect(table(page).locator(".opacity-50")).toHaveCount(1);
 		await page.mouse.move(...(await middle(page, 3, 4)));
 		await page.waitForTimeout(100);
