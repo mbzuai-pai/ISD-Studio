@@ -755,14 +755,22 @@ export function TextView({
 		if (!found) return;
 		origin.current = undefined;
 		const line = isInSight ? here : top.line;
+		/** One line can have several, and somebody is on one of them. */
+		const on = held?.to.line === line ? held.to.at : -1;
+		const pick = hitsIn(textIn(line) ?? "", found.find).some(
+			([from]) => from === on,
+		)
+			? { after: on - 1 }
+			: "first";
 		if (only) {
 			setOnly(false);
-			return goesTo(numberOf(line), found.find);
+			return goesTo(numberOf(line), found.find, pick);
 		}
 		await nextFrom(found, line - 1, 1, (found, to) => {
 			setOnly(true);
 			// Behind the last of them that one is the nearest.
-			goesTo(to < line ? found.total - 1 : nthOf(found, to), found.find);
+			const nth = to < line ? found.total - 1 : nthOf(found, to);
+			goesTo(nth, found.find, to === line ? pick : "first");
 		});
 	};
 	/** Lines that have it somewhere behind what is here of them, and those that somebody wants to see whole. */

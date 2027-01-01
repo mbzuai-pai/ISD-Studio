@@ -985,6 +985,15 @@ test.describe("finding in it", () => {
 		await finds(page, "pa", `1/${sum(inLines)}`);
 		for (let i = 0; i < before; i++) await keys(page, "Enter");
 		await at(`${before + 1}/${sum(inLines)}`);
+		// Nobody is brought to another one of the line by seeing only these lines, or all of them again.
+		await keys(page, "Shift+Enter");
+		const isOnly = button(page, "Only lines that have it");
+		for (const pressed of ["true", "false"]) {
+			await isOnly.click();
+			await expect(isOnly).toHaveAttribute("aria-pressed", pressed);
+			await keys(page, "Shift+Enter", "Enter");
+			await at(`${before}/${sum(inLines)}`);
+		}
 	});
 
 	test("a whole line that somebody took among them is the one where they are in the file", async ({
