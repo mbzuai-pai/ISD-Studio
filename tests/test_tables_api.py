@@ -1093,7 +1093,9 @@ def test_the_answer_says_which_decimal_sign_the_file_has(
 def test_a_comma_makes_a_number_only_between_semicolons(lab: Lab) -> None:
     for part, kind in [(";", "number"), ("|", "text"), ("\t", "text")]:
         data = f"sep={part}\na{part}n\nx{part}1,5\n".encode()
-        assert kinds(table(lab, data)) == ["text", kind]
+        found = table(lab, data)
+        assert kinds(found) == ["text", kind]
+        assert found.decimal == ("," if part == ";" else ".")
 
 
 @pytest.mark.parametrize(("cell", "shown"), EXAMPLES["shown"])
