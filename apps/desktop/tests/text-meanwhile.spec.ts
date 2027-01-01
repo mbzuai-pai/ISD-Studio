@@ -633,6 +633,8 @@ test("the end of a line that goes on is not taken with what is shown of it", asy
 	await button(page, "Wrap long lines").click();
 	await text(page).hover();
 	await page.mouse.wheel(0, 300);
+	// The rest comes by itself to where somebody is, and here it does not.
+	await inTest(page, { fails: true });
 	await numbers(page).filter({ hasText: /^2$/ }).click();
 	const more = button(page, "Show all of line 2");
 	const row = text(page).locator("[data-slot=text-row]").filter({ has: more });

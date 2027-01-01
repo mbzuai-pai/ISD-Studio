@@ -191,6 +191,8 @@ export const readsOf = (
 		added: () => number;
 		/** No line is given longer than this, whatever is asked. */
 		most?: () => number | undefined;
+		/** It is written without a pause, and has always grown by the end of an answer. */
+		isBusy?: () => boolean | undefined;
 	},
 ): ReadText => {
 	const { count, line } = TEXTS[name] as Made;
@@ -252,7 +254,7 @@ export const readsOf = (
 			state: how.state,
 			notes: how.notes(),
 			read_as: how.readAs(),
-			...(shown < now && { more: true }),
+			...((shown < now || how.isBusy?.()) && { more: true }),
 			lines_in_file: total,
 			longest: Math.max(
 				0,

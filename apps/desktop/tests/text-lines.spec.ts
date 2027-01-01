@@ -521,6 +521,11 @@ test.describe("words in it", () => {
 			["a.log", "slurm-12.out", "logs/stderr", "x.py", "a.csv"].map(isLogged),
 		).toEqual([true, true, true, false, false]);
 	});
+	test("a double press takes a row of digits, however long it is", () => {
+		const long = `x = ${"01".repeat(1500)};`;
+		for (const at of [4, 1504, 3004])
+			expect(wordAt(long, at)).toEqual([4, 3004]);
+	});
 	test("a double press takes a word, and the keys go by words", () => {
 		const text = "loss = f(RNA_012), 5 µM";
 		const word = (at: number) => text.slice(...wordAt(text, at));

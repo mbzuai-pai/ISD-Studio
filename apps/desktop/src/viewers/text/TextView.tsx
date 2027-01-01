@@ -398,7 +398,7 @@ export function TextView({
 	};
 	const pressed = useRef<{ unit: Unit; began: Stretch }>(undefined);
 	/** A word that was taken in a line of which not all was here: it can go on behind that. */
-	const word = useRef<{ of: Stretch; spot: Spot }>(undefined);
+	const word = useRef<{ of: Stretch; spots: readonly Spot[] }>(undefined);
 	const pointer = useRef({ x: 0, y: 0 });
 	const presses = useRef({ count: 0, time: 0, x: 0, y: 0 });
 	const pointOf = (event: { clientX: number; clientY: number }) => {
@@ -428,9 +428,16 @@ export function TextView({
 			return settled({ line: row.line, at: END });
 		return spotIn(row.line, row.nth, x - gutter + left);
 	};
+	/** Something is in it, and it is no place alone. */
+	const isSome = ({ from, to }: Stretch) =>
+		from.line !== to.line || from.at !== to.at;
 	const stretches = () => {
 		if (!pressed.current) return;
-		const { unit, began } = pressed.current;
+		const { unit } = pressed.current;
+		let { began } = pressed.current;
+		// More of its line can have come since.
+		if (unit === "word" && isSome(began))
+			began = joined(began, unitAt(began.from, unit));
 		const spot = spotAt(pointer.current);
 		const now = unitAt(spot, unit);
 		const all = joined(began, now);
@@ -439,18 +446,21 @@ export function TextView({
 			now.from.line - began.from.line || now.from.at - began.from.at;
 		const next = isBack < 0 ? { from: all.to, to: all.from } : all;
 		takes(next);
+		// The one where it began can be such a word as well as the one under the pointer.
+		const spots = [spot, began.from].filter(
+			({ line }) => shown.itemAt(line)?.cut,
+		);
 		word.current =
-			unit === "word" && shown.itemAt(spot.line)?.cut
-				? { of: next, spot }
-				: undefined;
+			unit === "word" && spots.length > 0 ? { of: next, spots } : undefined;
 	};
 	/** All of the line is here now in which somebody is. */
 	const isHeldWhole =
 		held && [held.from.line, held.to.line].every((line) => shown.isAll(line));
 	const goesOnWith = useEffectEvent(() => {
-		const { of, spot } = word.current ?? {};
+		const { of, spots = [] } = word.current ?? {};
 		word.current = undefined;
-		if (of && spot && of === held) takes(joined(of, unitAt(spot, "word")));
+		if (of && of === held)
+			takes(spots.reduce((all, spot) => joined(all, unitAt(spot, "word")), of));
 	});
 	useEffect(() => {
 		if (isHeldWhole) goesOnWith();
@@ -525,7 +535,9 @@ export function TextView({
 	const copy = () => {
 		const { from, to } = sorted(copied);
 		if (isTooMuch) return onSay(`Not copied: ${TOO_MUCH}`);
-		const { of, spot } = word.current ?? {};
+		const { of, spots } = word.current ?? {};
+		const spot = spots?.find(({ line }) => line === to.line);
+		let size = sizeOf(copied);
 		const makes = async () => {
 			// Of the line behind the last end nothing is taken, and it can be too long to be read.
 			const isBehindEnd = to.at === 0 && to.line > from.line;
@@ -536,9 +548,11 @@ export function TextView({
 			if (isBehindEnd) texts.push("");
 			const end = texts.length - 1;
 			const until =
-				of === held && spot?.line === to.line
+				of === held && spot
 					? Math.max(wordAt(texts[end], spot.at, isWords(name))[1], to.at)
 					: to.at;
+			if (from.line === to.line)
+				size = sizeOf({ from, to: { ...to, at: until } }, texts[end].length);
 			texts[end] = texts[end].slice(0, until);
 			texts[0] = texts[0].slice(from.at);
 			const text = new Blob([texts.join("\n")], { type: "text/plain" });
@@ -546,18 +560,19 @@ export function TextView({
 			return { "text/plain": text };
 		};
 		copies(["text/plain"], makes).then(
-			(isCopied) => isCopied && tells(`${sizeOf(copied)} copied`),
+			(isCopied) => isCopied && tells(`${size} copied`),
 			(error: Error) => onSay(error.message),
 		);
 	};
-	const sizeOf = (stretch: Stretch) => {
+	/** `long`: how long its line is, where more of it has come than what is here. */
+	const sizeOf = (stretch: Stretch, long?: number) => {
 		const { from, to } = sorted(stretch);
 		const item = shown.itemAt(from.line);
 		const laid = item && layout?.of(item);
 		const isToEnd = to.at === END && (from.at === 0 || item?.cut !== false);
 		if (from.line !== to.line || !laid || (isToEnd && from.at === 0))
 			return linesText(linesOf(stretch));
-		const end = Math.min(to.at, item.text.length);
+		const end = Math.min(to.at, long ?? item.text.length);
 		const shownTo = Math.min(end, laid.line.text.length);
 		return count(
 			lettersIn(laid.line, from.at, shownTo) + end - shownTo,
@@ -716,14 +731,17 @@ export function TextView({
 		here !== undefined &&
 		isShown(here === held?.to.line ? held.to : { line: here, at: 0 });
 	/** In the view as it is by then, and not as it was when it was asked for. */
-	const comesTo = useEffectEvent((found: Found, line: number) =>
-		goesToFound(found, line),
-	);
+	/** Whoever has gone elsewhere, or has selected something, since they began to look is not taken from there. */
+	const hasLeft = () => origin.current === undefined;
+	const comesTo = useEffectEvent((found: Found, line: number) => {
+		if (!hasLeft()) goesToFound(found, line);
+	});
 	const landed = useEffectEvent((found: Found, near: number) => {
-		if (found.total > 0) return nextFrom(found, near - 1, 1, comesTo);
+		if (found.total > 0)
+			return hasLeft() ? undefined : nextFrom(found, near - 1, 1, comesTo);
 		showsAll();
 		const named = lineNamed(found.find, lines.total);
-		if (named !== undefined) return goesTo(named);
+		if (named !== undefined) return hasLeft() ? undefined : goesTo(named);
 		tells(`No line has ${found.find}`);
 	});
 	/** Where somebody is who begins to look for something. */
@@ -805,8 +823,7 @@ export function TextView({
 			return;
 		origin.current = undefined;
 		setWentOn(words);
-		if (aim && !aimed && typeof aim.pick === "object")
-			return void waiting.current.push(way);
+		if (aim && !aimed) return void waiting.current.push(way);
 		if (!held) return void goesOnTo(top.line - way, way);
 		goesOnFrom(held.to, way);
 	};
@@ -907,6 +924,14 @@ export function TextView({
 	useEffect(() => {
 		shown.wantsWhole(wanted ? wanted.split(" ").map(Number) : []);
 	}, [shown, wanted]);
+	// What somebody came to can stand in what did not come, and then there is nothing to see of it.
+	const missed = held && shown.missedOf(held.to.line);
+	const saysMissed = useEffectEvent((why: string) =>
+		onSay(`The rest of this line did not come. ${why}`),
+	);
+	useEffect(() => {
+		if (missed) saysMissed(missed);
+	}, [missed]);
 	/** Shows all of a line that is cut short. */
 	const opens = async (line: number) => {
 		// What comes is read from here on, also where the file ended here.
@@ -1026,7 +1051,7 @@ export function TextView({
 		if (way < 0 && at === 0)
 			return line > 0 ? settled({ line: line - 1, at: END }) : { line, at };
 		// All of it comes, and the next press goes on in it.
-		if (way > 0 && at >= long && laid?.isShort) {
+		if (way > 0 && at >= long && laid?.isShort && !shown.isAll(line)) {
 			void opens(line);
 			return { line, at };
 		}
@@ -1305,7 +1330,11 @@ export function TextView({
 										aria-pressed={isOnly}
 										className={cn(SWITCH, "size-6")}
 										onMouseDown={(event) => event.preventDefault()}
-										onClick={() => void switchesOnly()}
+										onClick={() =>
+											void switchesOnly().catch((error: Error) =>
+												onSay(error.message),
+											)
+										}
 									>
 										<ListFilter aria-hidden />
 									</Tool>
@@ -1316,7 +1345,10 @@ export function TextView({
 									? undefined
 									: {
 											label: `Go to line ${(offered + 1).toLocaleString("en-US")}`,
-											onPress: () => goesToLine(offered),
+											onPress: () => {
+												goesToLine(offered);
+												area.current?.focus({ preventScroll: true });
+											},
 										}
 							}
 							onStep={steps}

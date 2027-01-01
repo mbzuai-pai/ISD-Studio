@@ -32,9 +32,8 @@ export function useGrowing(
 		let isOver = false;
 		const waits = (ms: number, isAsked = false) => {
 			clearTimeout(timer);
-			/** What is there already is read on without a rest. */
 			const rests = () =>
-				isAsked || isMore() ? 0 : look.current.rests - performance.now();
+				isAsked ? 0 : look.current.rests - performance.now();
 			timer = setTimeout(
 				async () => {
 					// A look that was on when this was set can have ended since.
@@ -44,8 +43,8 @@ export function useGrowing(
 					const grew = !document.hidden && (await looks());
 					const now = performance.now();
 					look.current = { isOn: false, rests: now + (now - began) * SPARES };
-					if (!isOver)
-						waits(isMore() ? AT_ONCE : isLive || grew ? SOON : LATER);
+					// A file that is written without a pause has always grown by the end of a look.
+					if (!isOver) waits(isLive || grew || isMore() ? SOON : LATER);
 				},
 				Math.max(ms, rests()),
 			);

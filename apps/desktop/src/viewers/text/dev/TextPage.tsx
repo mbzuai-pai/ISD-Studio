@@ -25,6 +25,10 @@ declare global {
 			asked: Parameters<ReadText>[0][];
 			/** What is looked for only after a second and a half. */
 			late?: string;
+			/** It is written without a pause. */
+			busy?: boolean;
+			/** What is asked for as a whole is refused. */
+			keeps?: boolean;
 			/** The last lines of a file that was live. */
 			ends?: () => void;
 		};
@@ -62,12 +66,14 @@ const lines = readsOf(name, {
 	version: () => dev.version,
 	added: () => dev.added,
 	most: () => dev.most,
+	isBusy: () => dev.busy,
 });
 const read: ReadText = async (asked) => {
 	dev.asked.push(asked);
 	if (asked.find && asked.find === dev.late)
 		await new Promise((done) => setTimeout(done, 1500));
 	const page = await lines(asked);
+	if (dev.keeps && asked.whole) throw new Error("The disk is not there.");
 	if (dev.fails) {
 		dev.fails = !cases.includes("refused");
 		throw new Error("The file is missing or cannot be read.");

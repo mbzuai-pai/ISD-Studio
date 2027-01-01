@@ -235,8 +235,12 @@ export function wordAt(
 	isOfWords = false,
 ): [number, number] {
 	if (isOfWords) return nameAt(text, at) ?? signsAt(text, at);
-	const begin = Math.max(at - NEAR, 0);
-	const near = text.slice(begin, at + NEAR);
+	let [begin, end] = [Math.max(at - NEAR, 0), Math.min(at + NEAR, text.length)];
+	const isDigit = (i: number) => /\d/.test(text[i] ?? "");
+	// A row of digits goes on, however long it is.
+	while (isDigit(begin - 1)) begin--;
+	while (isDigit(end)) end++;
+	const near = text.slice(begin, end);
 	for (const { index, 0: one } of near.matchAll(NUMBER)) {
 		const from = begin + index;
 		const to = from + one.length;

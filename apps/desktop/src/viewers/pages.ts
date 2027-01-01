@@ -18,6 +18,8 @@ export class Pages<Item> {
 	/** Those in sight of which more is needed than what is here, and those that did not come. */
 	#parts: readonly number[] = [];
 	readonly #tried = new Set<number>();
+	/** Why the rest of some of them did not come. */
+	readonly #missed = new Map<number, string>();
 	#isReading = false;
 	#wanted: [number, number] = [0, 0];
 	#version = 0;
@@ -91,6 +93,12 @@ export class Pages<Item> {
 	/** Of these all is wanted, and not only a part: those that were asked for before and have not come are not needed any more. */
 	wantsWhole = (places: readonly number[]) => {
 		this.#parts = places;
+		// Whoever comes back to one that did not come wants it again.
+		for (const at of this.#missed.keys())
+			if (!places.includes(at)) {
+				this.#missed.delete(at);
+				this.#tried.delete(at);
+			}
 		void this.#asksWhole();
 	};
 	/** Somebody asks for all of it now, and is told where it does not come. */
@@ -99,6 +107,8 @@ export class Pages<Item> {
 		this.#tried.add(at);
 		this.tells();
 	};
+	/** Why there is no more of it here than there is, where more was asked for. */
+	missedOf = (at: number) => this.#missed.get(at);
 	/** All of it is here that can be had. */
 	isAll = (at: number) => {
 		const item = this.#items.get(at);
@@ -116,8 +126,9 @@ export class Pages<Item> {
 		this.#isReading = true;
 		try {
 			this.takes(await this.#page(at, to - at + 1, true));
-		} catch {
+		} catch (error) {
 			// What is here of it stays.
+			this.#missed.set(at, (error as Error).message);
 		}
 		// Also where it is still not all.
 		this.#tried.add(at);
@@ -137,6 +148,7 @@ export class Pages<Item> {
 			this.#items.set(from + i, item);
 			// The last line of a file that grows can be longer than when all of it was asked for.
 			this.#tried.delete(from + i);
+			this.#missed.delete(from + i);
 		});
 		void this.#asksWhole();
 		if (this.#items.size <= KEPT) return;
