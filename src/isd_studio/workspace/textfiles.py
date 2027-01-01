@@ -7,6 +7,10 @@ begins, the number of its first line and its checksum: some thousands of numbers
 largest file, however many lines it has. :func:`page` and :func:`search` read pieces
 again, and :func:`shown_lines` says what a piece shows.
 
+A search keeps how many lines of each piece have the word, and of the numbers of the
+lines no more than a few answers name: :func:`around` and :func:`page_found` find others
+by the counts, and read only pieces that have some.
+
 A file that is not read is refused with a :class:`TextError`, whose sentence says what to
 do about it. As for a table, the work is done in a thread, and nothing here holds Python's
 lock over the whole of a large file for long.
@@ -15,9 +19,10 @@ lock over the whole of a large file for long.
 import codecs
 import re
 from array import array
-from bisect import bisect_right
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from bisect import bisect_left, bisect_right
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
+from itertools import islice, pairwise
 from typing import Final, TypeAlias
 
 from isd_studio.workspace import remembered
@@ -29,8 +34,12 @@ __all__ = [
     "Found",
     "Index",
     "TextError",
+    "along",
+    "around",
+    "check_end",
     "index",
     "page",
+    "page_found",
     "search",
     "shown_lines",
     "too_large",
@@ -42,7 +51,7 @@ LONGEST_LINE: Final = 2_000
 MOST_TEXT: Final = 8 * 1024 * 1024
 """Bytes of text that end a page before its ``limit``, and one line by itself."""
 MOST_FOUND: Final = 10_000
-"""Lines that an answer names of those that have a word."""
+"""Lines that an answer names of those that have a word; around a line, where more do."""
 _PIECE: Final = 1 << 16
 _PART: Final = 1 << 16
 """Bytes of a long line that are dealt with in one step, where one step over all of it
@@ -66,8 +75,6 @@ _TO_THE_START: Final = (b"\x1b[G", b"\x1b[0G", b"\x1b[1G")
 """The sequences that go to the beginning of the line, which a spinner writes as others
 write a CR."""
 _VISIBLE: Final = re.compile(rb"[^ \t\r]")
-Found: TypeAlias = "tuple[array[int], int]"
-"""What :func:`search` gives."""
 _Data: TypeAlias = "bytes | bytearray"
 
 
@@ -191,6 +198,9 @@ class Index:
     firsts: "array[int]"
     """The number of the first line of each piece, and ``lines`` behind the last."""
     checks: "array[int]"
+    size: int
+    """The bytes of the text of all lines in UTF-8, as they are shown, without the ends
+    of the lines."""
 
 
 def index(data: _Data) -> Index:
@@ -204,11 +214,14 @@ def index(data: _Data) -> Index:
         raise TextError("This file is not text.")
     at = len(_BOM) if data.startswith(_BOM) else 0
     encoding, notes = encoding_of(data)
-    if encoding != "utf-8" and _cut_utf_8(data, at):
+    halves = encoding != "utf-8" and _cut_utf_8(data, at)
+    if halves:
         encoding, notes = "utf-8", []
+    # the lines are the text then: nothing of them is shown as other bytes
+    as_written = encoding == "utf-8" and not halves
     end = b"\n" if b"\n" in data else b"\r"
     starts, firsts, checks = array("I"), array("I"), array("I")
-    lines = longest = 0
+    lines = longest = size = 0
     sequences = written_over = False
     while at < len(data):
         stop = _end_of_piece(data, at, end)
@@ -219,6 +232,7 @@ def index(data: _Data) -> Index:
         checks.append(check_of(piece))
         lines += len(shown)
         longest = _longest(longest, shown, encoding)
+        size += sum(map(len, shown)) if as_written else _text_bytes(shown, encoding)
         sequences = sequences or coloured
         written_over = written_over or dropped
         at = stop
@@ -231,8 +245,30 @@ def index(data: _Data) -> Index:
             *notes,
             "Where a line was written over (CR), only its last state is shown.",
         ]
-    content = content_of(data)
-    return Index(content, encoding, notes, end, lines, longest, starts, firsts, checks)
+    return Index(
+        content_of(data),
+        encoding,
+        notes,
+        end,
+        lines,
+        longest,
+        starts,
+        firsts,
+        checks,
+        size,
+    )
+
+
+def _text_bytes(lines: list[_Data], encoding: str) -> int:
+    """The bytes of ``lines`` of a piece as text in UTF-8, where they are not that
+    already: of Windows-1252, and of half a letter, which is shown as another sign."""
+    # more than one line are no more than a piece together, and one can be the file
+    text = lines[0] if len(lines) == 1 else b"".join(lines)
+    decoder = codecs.getincrementaldecoder(encoding)("replace")
+    return sum(
+        len(decoder.decode(text[at : at + _PART], at + _PART >= len(text)).encode())
+        for at in range(0, len(text), _PART)
+    )
 
 
 def _cut_utf_8(data: _Data, at: int) -> bool:
@@ -315,18 +351,50 @@ def page(
     index: Index, read: Read, first: int, limit: int, whole: bool
 ) -> list[dict[str, object]]:
     """The lines from ``first`` on, ``limit`` of them or as many as a page holds."""
-    lines: list[dict[str, object]] = []
+    lines = (
+        (None, line)
+        for number, shown in _pieces(index, read, first)
+        for line in shown[max(first - number, 0) :]
+    )
+    return _answered(lines, index.encoding, limit, whole)
+
+
+def page_found(
+    index: Index,
+    read: Read,
+    found: "Found",
+    word: str,
+    first: int,
+    limit: int,
+    whole: bool,
+) -> list[dict[str, object]]:
+    """As :func:`page`, of the lines that have ``word`` alone, from the ``first`` of them
+    on, each with its number in the file, ``at``."""
+    lines = _with_word(index, read, found, word, first)
+    return _answered(lines, index.encoding, limit, whole)
+
+
+def _answered(
+    lines: Iterable[tuple[int | None, _Data]], encoding: str, limit: int, whole: bool
+) -> list[dict[str, object]]:
+    """As many of ``lines`` as a page holds, each behind its number where it has one to
+    say."""
+    answered: list[dict[str, object]] = []
     left = MOST_TEXT
-    for number, shown in _pieces(index, read, first):
-        for line in shown[max(first - number, 0) :]:
-            text, cut = _cut(line, index.encoding, whole)
-            left -= len(text.encode())
-            if lines and left < 0:  # never none, however long it is
-                return lines
-            lines.append({"text": text, "cut": True} if cut else {"text": text})
-            if len(lines) == limit:
-                return lines
-    return lines
+    for number, line in lines:
+        text, cut = _cut(line, encoding, whole)
+        left -= len(text.encode())
+        if answered and left < 0:  # never none, however long it is
+            break
+        one: dict[str, object] = {"text": text}
+        if cut:
+            one["cut"] = True
+        if number is not None:
+            one["at"] = number
+        answered.append(one)
+        if len(answered) == limit:
+            break  # before another piece is read for nothing
+    return answered
 
 
 def _cut(line: _Data, encoding: str, whole: bool) -> tuple[str, bool]:
@@ -341,16 +409,105 @@ def _cut(line: _Data, encoding: str, whole: bool) -> tuple[str, bool]:
     return text, len(encoded) > MOST_TEXT
 
 
+# What has a word -------------------------------------------------------------------
+
+
+@dataclass
+class Found:
+    """What is kept of a search: some tens of thousands of numbers at most, however many
+    lines have the word."""
+
+    before: "array[int]"
+    """Of each piece, how many lines before it have the word, and all behind the last."""
+    numbers: "array[int] | None"
+    """Of each line that has it, where an answer can name them all."""
+    named: "dict[int, array[int]]" = field(default_factory=dict)
+    """Where it cannot, what the last few answers named, by how many lines with the word
+    stand before: the one asked longest ago first."""
+
+    @property
+    def total(self) -> int:
+        return self.before[-1]
+
+
 def search(index: Index, read: Read, word: str) -> Found:
-    """The numbers of the lines that have ``word``, which is :func:`folded`: the first
-    :data:`MOST_FOUND` of them, and how many there are."""
-    found = array("I")
-    total = 0
+    """The lines that have ``word``, which is :func:`folded`."""
+    before, numbers = array("I", [0]), array("I")
     for number, lines in _pieces(index, read, 0):
         having = _having(lines, index.encoding, word)
-        total += len(having)
-        found.extend(number + at for at in having[: MOST_FOUND - len(found)])
-    return found, total
+        before.append(before[-1] + len(having))
+        # the first that an answer can name, which the pass has anyway
+        numbers.extend(number + at for at in having[: MOST_FOUND - len(numbers)])
+    if before[-1] <= MOST_FOUND:
+        return Found(before, numbers)
+    return Found(before, None, {0: numbers})
+
+
+def around(
+    index: Index, read: Read, found: Found, word: str, near: int
+) -> tuple[list[int], int]:
+    """The numbers of the lines with ``word`` that an answer names, and how many lines
+    with it stand before the first of them. Where not all can be named: as many before
+    line ``near`` as from it on, and more on one side where the other has fewer."""
+    if found.numbers is not None:
+        return found.numbers.tolist(), 0
+    first = _before(index, read, found, word, near) - MOST_FOUND // 2
+    first = max(min(first, found.total - MOST_FOUND), 0)
+    named = found.named.pop(first, None)
+    if named is None:
+        lines = islice(_with_word(index, read, found, word, first), MOST_FOUND)
+        named = array("I", (number for number, _ in lines))
+    found.named[first] = named  # the last asked now
+    if len(found.named) > remembered.KEPT:
+        del found.named[next(iter(found.named))]
+    return named.tolist(), first
+
+
+def _before(index: Index, read: Read, found: Found, word: str, near: int) -> int:
+    """How many lines before line ``near`` have ``word``."""
+    if near >= index.lines:
+        return found.total
+    piece = bisect_right(index.firsts, near) - 1
+    before = found.before[piece]
+    at = near - index.firsts[piece]
+    if at and before < found.before[piece + 1]:  # some of this piece do: which?
+        lines = shown_lines(_checked(index, read, piece), index.end)[0]
+        before += bisect_left(_having(lines, index.encoding, word), at)
+    return before
+
+
+def _with_word(
+    index: Index, read: Read, found: Found, word: str, first: int
+) -> Iterator[tuple[int, _Data]]:
+    """The lines that have ``word``, from the ``first`` of them on, each behind its
+    number in the file. No piece is read that has none."""
+    if first >= found.total:
+        return
+    # the piece that holds it is the last with no more than `first` before it
+    for piece in range(bisect_right(found.before, first) - 1, len(index.checks)):
+        if found.before[piece] == found.before[piece + 1]:
+            continue
+        lines = shown_lines(_checked(index, read, piece), index.end)[0]
+        skipped = max(first - found.before[piece], 0)
+        for at in _having(lines, index.encoding, word)[skipped:]:
+            yield index.firsts[piece] + at, lines[at]
+
+
+def along(index: Index, found: Found) -> list[tuple[int, int]] | None:
+    """Where in the file lines have the word, as far as the pieces tell: stretches of
+    line numbers ``[from, to)``, those that touch joined. None where an answer names
+    every such line."""
+    if found.numbers is not None:
+        return None
+    stretches: list[tuple[int, int]] = []
+    for piece, (first, behind) in enumerate(pairwise(index.firsts)):
+        if found.before[piece] == found.before[piece + 1]:
+            continue
+        if stretches and stretches[-1][1] == first:
+            stretches[-1] = stretches[-1][0], behind
+        else:
+            stretches.append((first, behind))
+    return stretches
 
 
 def _having(lines: list[_Data], encoding: str, word: str) -> list[int]:

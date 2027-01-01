@@ -27,7 +27,10 @@ const READS: [(&str, &[&str]); 7] = [
             "ref", "from", "limit", "sort", "down", "find", "row", "whole", "places",
         ],
     ),
-    ("text", &["ref", "from", "limit", "find", "whole"]),
+    (
+        "text",
+        &["ref", "from", "limit", "find", "near", "only", "whole"],
+    ),
 ];
 
 /// A structure's time, instead of the usual three minutes: the service reads two files at a
@@ -232,6 +235,11 @@ mod tests {
                 json!({"whole": 1, "find": "loss =", "limit": 10000, "from": 7, "ref": "x"}),
                 "text?ref=x&from=7&limit=10000&find=loss%20%3D&whole=1",
             ),
+            (
+                "text",
+                json!({"only": 1, "near": 2000000, "find": "loss", "ref": "x"}),
+                "text?ref=x&find=loss&near=2000000&only=1",
+            ),
             ("structure", json!({"ref": "x"}), "structure?ref=x"),
             (
                 "structure",
@@ -304,6 +312,8 @@ mod tests {
         }
         for query in [
             json!({"ref": "x", "whole": true}),
+            json!({"ref": "x", "only": true}),
+            json!({"ref": "x", "near": -1}),
             json!({"ref": "x", "sort": 0}), // a table's
         ] {
             assert!(asked("text", query.clone()).is_err(), "{query}");

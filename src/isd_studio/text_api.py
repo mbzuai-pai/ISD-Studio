@@ -1,12 +1,13 @@
 """Some lines of a text file (``docs/design/workspace-protocol-details.md``, "Text").
 
-``GET /workspace/projects/{project}/text?ref=<reference>&from=&limit=&find=&whole=``
+``GET /workspace/projects/{project}/text?ref=<reference>&from=&limit=&find=&near=&only=&whole=``
 answers with lines of the file of an artifact, whatever its name: a script, the log of a
 run, a report, or a sequence or structure file that no other viewer reads. It is a read
 like the table route (``tables_api``).
 
 The file is read whole once, for where its lines stand (``workspace.textfiles``), and
-piece by piece for a new search; a page reads the pieces that hold its lines. A file that
+piece by piece for a new search; a page reads the pieces that hold its lines, and what a
+search found is named by reading those that have some. A file that
 is still being written is answered as it was when it was opened.
 """
 
@@ -49,6 +50,10 @@ class _Page:
     first: int
     limit: int
     find: str
+    near: int
+    """The line around which the lines with ``find`` are named, where not all are."""
+    only: bool
+    """Only the lines with ``find``: ``first`` and ``limit`` count among those."""
     whole: bool
 
 
@@ -68,9 +73,11 @@ def text_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter:
         first: Annotated[int, Query(alias="from", ge=0)] = 0,
         limit: Annotated[int, Query(ge=1, le=LONGEST_PAGE)] = PAGE,
         find: Annotated[str, Query(max_length=LONGEST_FIND)] = "",
+        near: Annotated[int, Query(ge=0)] = 0,
+        only: bool = False,
         whole: bool = False,
     ) -> Response:
-        page = _Page(first, limit, find, whole)
+        page = _Page(first, limit, find, near, only, whole)
         answer = partial(_answer, projects, files, project, reading, ref, page)
         return await in_turn(turns, request, answer)
 
@@ -115,6 +122,7 @@ def _answer(
                 "notes": notes + index.notes,
                 "lines_in_file": index.lines,
                 "longest": index.longest,
+                "size": index.size,
                 "from": page.first,
                 **shown,
             }
@@ -146,7 +154,9 @@ def _read(
     ):
         read = partial(remembered.taken, stream)
 
-        found = total = None
+        word = folded(page.find)
+        search: textfiles.Found | None = None
+        found = before = total = stretches = None
         # two that ask for a file at once read it once
         with held.lock:
             if held.index is None:
@@ -157,17 +167,27 @@ def _read(
             if index.starts[-1] < status.st_size:
                 textfiles.check_end(index, read)
             if page.find:
-                word = folded(page.find)
-                numbers, total = held.keep(
-                    word, partial(textfiles.search, index, read, word)
-                )
-                found = numbers.tolist()
-        lines = textfiles.page(index, read, page.first, page.limit, page.whole)
+                search = held.keep(word, partial(textfiles.search, index, read, word))
+                found, before = textfiles.around(index, read, search, word, page.near)
+                total = search.total
+                stretches = textfiles.along(index, search)
+        if search is not None and page.only:
+            lines = textfiles.page_found(
+                index, read, search, word, page.first, page.limit, page.whole
+            )
+        else:
+            lines = textfiles.page(index, read, page.first, page.limit, page.whole)
         now = os.fstat(descriptor)
         # a file that has only grown still holds the version: its pieces were checked
         if now.st_size <= index.starts[-1] and remembered.identity(now) != opened:
             raise remembered.Changed
-    shown: dict[str, object] = {"lines": lines, "found": found, "found_total": total}
+    shown: dict[str, object] = {
+        "lines": lines,
+        "found": found,
+        "found_before": before,
+        "found_total": total,
+        "found_along": stretches,
+    }
     if now.st_size > index.starts[-1]:
         shown["more"] = True
     return index, shown
