@@ -1,7 +1,7 @@
 // Development-only page of the text viewer: `npm run dev`, then open /?text, or /?text=script for another of `TEXTS`, where a stand-in
 // answers as Studio does. `&file=` takes one or several of "slow", "refused" (the first time), "changed", "gone" and "live", with
 // commas. `&theme=dark` or `light` and `&width=…&height=…` set how it is shown. Not in the production bundle.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Toaster, toast } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAnnouncer } from "@/design-system/components";
@@ -18,6 +18,10 @@ declare global {
 			added: number;
 			fails: boolean;
 			asked: Parameters<ReadText>[0][];
+			/** What is looked for only after a second and a half. */
+			late?: string;
+			/** The last lines of a file that was live. */
+			ends?: () => void;
 		};
 	}
 }
@@ -36,10 +40,11 @@ const dev: NonNullable<Window["textDev"]> = {
 	asked: [],
 };
 window.textDev = dev;
-if (isLive)
-	setInterval(() => {
-		dev.added += 3;
-	}, 1000);
+const writes = isLive
+	? setInterval(() => {
+			dev.added += 3;
+		}, 1000)
+	: undefined;
 const lines = readsOf(name, {
 	wait: cases.includes("slow") ? 1200 : 30,
 	state: cases.includes("gone") ? "gone" : "current",
@@ -51,6 +56,8 @@ const lines = readsOf(name, {
 });
 const read: ReadText = async (asked) => {
 	dev.asked.push(asked);
+	if (asked.find && asked.find === dev.late)
+		await new Promise((done) => setTimeout(done, 1500));
 	const page = await lines(asked);
 	if (dev.fails) {
 		dev.fails = !cases.includes("refused");
@@ -62,6 +69,14 @@ const FILE = { ref: "isd://studio/text", name: TEXTS[name].name };
 
 export function TextPage() {
 	const [announcer, say] = useAnnouncer();
+	const [isWritten, setWritten] = useState(isLive);
+	useEffect(() => {
+		dev.ends = () => {
+			clearInterval(writes);
+			dev.added += 2;
+			setWritten(false);
+		};
+	}, []);
 	const [size] = useState(() => {
 		const sizeOf = (side: string) => Number(query.get(side)) || undefined;
 		return { width: sizeOf("width"), height: sizeOf("height") };
@@ -75,7 +90,7 @@ export function TextPage() {
 				<TextFile
 					file={FILE}
 					read={read}
-					isLive={isLive}
+					isLive={isWritten}
 					onTell={say}
 					onSay={toast}
 				/>

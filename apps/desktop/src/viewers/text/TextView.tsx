@@ -468,7 +468,7 @@ export function TextView({
 	const copy = () => {
 		const { from, to } = sorted(copied);
 		// What is known to be too much is not read first.
-		if (!taken && !only && lines.size > COPIED_AT_MOST)
+		if (!taken && !only && lines.size + lines.total > COPIED_AT_MOST)
 			return onSay(`Not copied: ${TOO_MUCH}`);
 		const makes = async () => {
 			const texts = await shown.textOf(from.line, to.line);

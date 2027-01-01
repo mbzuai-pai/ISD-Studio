@@ -9,7 +9,7 @@ export const HIDDEN =
 	/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800\ufffc]/u;
 /** Looks like the space between two words, and is none: of no break, of another width. */
 export const LIKE_A_SPACE = /(?! )\p{Zs}/u;
-export const PICTURE = /\p{Extended_Pictographic}$/u;
+export const PICTURE = /(?:\p{Extended_Pictographic}|[\d#*]\u20e3)$/u;
 /** What a tab and the end of a line do is seen. */
 export const SEEN = new Set(["\n", "\t"]);
 

@@ -316,6 +316,25 @@ test.describe("moving in it", () => {
 		expect(asked).toBeLessThan(40);
 	});
 
+	test("where lines go on to the side the last one stands over the bar for that", async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width: 480, height: 420 });
+		await opens(page, "=script");
+		await text(page).hover();
+		await page.mouse.wheel(0, 9999);
+		await expect(numbers(page).last()).toHaveText(`${SCRIPT.count}`);
+		const [area, last] = await Promise.all([
+			text(page).boundingBox(),
+			rows(page).last().boundingBox(),
+		]);
+		const foot = (area?.y ?? 0) + (area?.height ?? 0);
+		const under = foot - (last?.y ?? 0) - (last?.height ?? 0);
+		// The bar, and the room that is under the last line anyway.
+		expect(under).toBeGreaterThanOrEqual(21);
+		expect(under).toBeLessThan(24);
+	});
+
 	test("a long line is moved to the side, and its number stays", async ({
 		page,
 	}) => {
@@ -381,6 +400,8 @@ test.describe("moving in it", () => {
 		await keys(page, "ArrowDown");
 		await expect(caret(page)).toBeVisible();
 		await begins(page, 21);
+		// The first key only shows where that is.
+		await expect(spoken(page)).toContainText("Line 21: ");
 		await keys(page, mac ? "Meta+ArrowDown" : "Control+End");
 		await expect(numbers(page).last()).toHaveText(`${SCRIPT.count}`);
 		await keys(page, mac ? "Meta+ArrowUp" : "Control+Home");
@@ -388,6 +409,31 @@ test.describe("moving in it", () => {
 		// And out of it: no key is caught.
 		await keys(page, "Shift+Tab");
 		await expect(text(page)).not.toBeFocused();
+	});
+});
+
+test.describe("what is not here yet", () => {
+	test("a line is told once it is there, and not as an empty one", async ({
+		page,
+	}) => {
+		await opens(page, "&file=slow");
+		await text(page).focus();
+		const mac = process.platform === "darwin";
+		await keys(page, mac ? "Meta+ArrowDown" : "Control+End");
+		await expect(spoken(page)).toContainText("Line 4,207: ");
+		await expect(spoken(page)).not.toContainText("empty");
+	});
+
+	test("the keys go on in a line that is cut, and not over its end", async ({
+		page,
+	}) => {
+		await opens(page, "=long");
+		await text(page).focus();
+		await keys(page, "ArrowDown", "End", "ArrowRight");
+		const more = button(page, "Show all of line 2");
+		await expect(more).toHaveCount(0);
+		await keys(page, "Shift+ArrowRight");
+		expect(await copies(page)).toBe(TEXTS.long.line(1)[2000]);
 	});
 });
 
@@ -414,13 +460,48 @@ test.describe("taking from it", () => {
 		expect(await copies(page)).toBe("csv\nimport math\nfrom");
 		await page.mouse.click(...(await before(page, 9, 3)));
 		await expect(taken(page)).toHaveCount(0);
+		// Who points at a place knows where it is.
+		await expect(caret(page)).toHaveCount(1);
+		await expect(caret(page)).toBeHidden();
 		await page.keyboard.down("Shift");
 		await page.mouse.click(...(await before(page, 9, 10)));
 		await page.keyboard.up("Shift");
 		expect(await copies(page)).toBe(line(9).slice(3, 10));
 		await expect(button(page, "Copy 7 characters")).toBeVisible();
+		// With nothing to let go Escape is for what the file is shown in.
+		await page.evaluate(() => {
+			window.name = "";
+			window.addEventListener("keydown", ({ key }) => {
+				window.name += key;
+			});
+		});
 		await keys(page, "Escape");
 		await expect(taken(page)).toHaveCount(0);
+		await keys(page, "Escape");
+		expect(await page.evaluate(() => window.name)).toBe("Escape");
+	});
+
+	test("the end of a line is taken too, and is seen to be where the line has nothing else", async ({
+		page,
+	}) => {
+		await opens(page, "=script");
+		const all = Array.from({ length: SCRIPT.count }, (_, i) => line(i + 1));
+		const empty = all.indexOf("") + 1;
+		expect(all[empty - 2].length).toBeGreaterThan(5);
+		await page.mouse.move(...(await before(page, empty - 1, 4)));
+		await page.mouse.down();
+		await page.mouse.move(...(await before(page, empty + 1, 0)), { steps: 4 });
+		await page.mouse.up();
+		await expect(taken(page)).toHaveCount(2);
+		const wide = await taken(page).evaluateAll((all) =>
+			all.map((one) => one.getBoundingClientRect().width),
+		);
+		const [from, to] = [
+			await before(page, empty - 1, 4),
+			await before(page, empty - 1, all[empty - 2].length),
+		];
+		expect(wide[1]).toBeGreaterThan(4);
+		expect(wide[0]).toBeCloseTo(to[0] - from[0] + wide[1], 0);
 	});
 
 	test("a second press takes the word, a third the line, and a number its line", async ({
@@ -441,6 +522,15 @@ test.describe("taking from it", () => {
 		await page.mouse.up();
 		await page.mouse.down({ clickCount: 2 });
 		await page.mouse.move(...(await before(page, 4, 17)), { steps: 3 });
+		await page.mouse.up({ clickCount: 2 });
+		expect(await copies(page)).toBe("pathlib import");
+		// Back from there the word that it began with stays whole.
+		await page.mouse.move(...(await before(page, 4, 17)));
+		await page.waitForTimeout(600);
+		await page.mouse.down();
+		await page.mouse.up();
+		await page.mouse.down({ clickCount: 2 });
+		await page.mouse.move(x, y, { steps: 3 });
 		await page.mouse.up({ clickCount: 2 });
 		expect(await copies(page)).toBe("pathlib import");
 		const number = async (n: number) => {
@@ -497,11 +587,30 @@ test.describe("taking from it", () => {
 		await keys(page, "ControlOrMeta+a");
 		await expect(button(page, "Copy 6 lines")).toBeVisible();
 		await opens(page, "=huge");
+		await inTest(page, { asked: [] });
 		await button(page, "Copy all 2,400,000 lines").click();
 		await expect(toast(page)).toContainText(
 			"Not copied: that is more than the clipboard takes.",
-			{ timeout: 60_000 },
 		);
+		// At once, and not when most of it has been read.
+		expect(await page.evaluate(() => window.textDev?.asked)).toEqual([]);
+	});
+
+	test("just beyond the edge it goes on no slower than somebody can see", async ({
+		page,
+	}) => {
+		await opens(page);
+		await page.mouse.move(...(await before(page, 3, 0)));
+		await page.mouse.down();
+		const area = await text(page).boundingBox();
+		if (!area) throw new Error("it is not there");
+		await page.mouse.move(area.x + 200, area.y + area.height + 1, {
+			steps: 3,
+		});
+		await expect
+			.poll(async () => (await sight(page))[0], { timeout: 4000 })
+			.toBeGreaterThan(8);
+		await page.mouse.up();
 	});
 
 	test("with Shift the keys take it, and a letter is never parted", async ({
@@ -611,6 +720,8 @@ test.describe("finding in it", () => {
 		await finds(page, "RNA-777", "1/1");
 		await expect(hits(page)).toHaveCount(1);
 		await expect(hits(page)).toBeInViewport();
+		// Of a long line it is the place that is told.
+		await expect(spoken(page)).toContainText("RNA-777");
 		const box = await hits(page).boundingBox();
 		const [x, y] = [(box?.x ?? 0) + 3, (box?.y ?? 0) + 8];
 		await page.mouse.dblclick(x, y);
@@ -618,6 +729,34 @@ test.describe("finding in it", () => {
 		await button(page, "Wrap long lines").click();
 		await finds(page, "RNA-888", "1/1");
 		await expect(hits(page)).toBeInViewport();
+		// Also in a line that nobody was led to.
+		await inTest(page, { asked: [] });
+		await finds(page, "probe-7", "1/2");
+		await expect
+			.poll(() =>
+				page.evaluate(() =>
+					window.textDev?.asked.some(({ from, whole }) => whole && from === 4),
+				),
+			)
+			.toBe(true);
+	});
+
+	test("an answer that comes after the next one is not taken for it", async ({
+		page,
+	}) => {
+		await opens(page);
+		await inTest(page, { late: "WARN", asked: [] });
+		await field(page).fill("WARN");
+		await expect
+			.poll(() =>
+				page.evaluate(() =>
+					window.textDev?.asked.some(({ find }) => find === "WARN"),
+				),
+			)
+			.toBe(true);
+		await finds(page, "epoch 1 step 10/", "1/1");
+		await page.waitForTimeout(1700);
+		await expect(field(page).locator("..")).toContainText("1/1");
 	});
 
 	test("the steps go through all that a line has of it, and the one where somebody is stands out", async ({
@@ -638,6 +777,10 @@ test.describe("finding in it", () => {
 		const first = await spot();
 		await field(page).press("Enter");
 		await expect.poll(on).toEqual([1]);
+		const colours = await hits(page).evaluateAll((all) =>
+			all.map((hit) => getComputedStyle(hit).backgroundColor),
+		);
+		expect(colours.filter((one) => one === colours[1])).toHaveLength(1);
 		// Nine of them: RNA-001 to RNA-009, and round.
 		for (let i = 0; i < 7; i++) await field(page).press("Enter");
 		const ninth = await text(page).evaluate(
@@ -651,6 +794,8 @@ test.describe("finding in it", () => {
 		await expect.poll(on).not.toEqual([0]);
 		await expect(rows(page).nth(1)).toContainText("RNA-009");
 		// Once more after the lines are wrapped it is still in sight.
+		await button(page, "Wrap long lines").click();
+		await expect(text(page).locator("[data-on]")).toBeInViewport();
 		await button(page, "Wrap long lines").click();
 		await expect(text(page).locator("[data-on]")).toBeInViewport();
 	});
@@ -780,8 +925,27 @@ test.describe("finding in it", () => {
 		await keys(page, "ControlOrMeta+f", "x");
 		await expect(field(page)).toHaveValue("x");
 		await keys(page, "Escape");
+		await page.waitForTimeout(600);
+		await page.mouse.dblclick(...(await before(page, 12, 6)));
+		const isTaken = await text(page).evaluate((at, isMac) => {
+			const key = { key: "f", bubbles: true, cancelable: true };
+			at.dispatchEvent(
+				new KeyboardEvent("keydown", {
+					...key,
+					...(isMac ? { metaKey: true } : { ctrlKey: true }),
+				}),
+			);
+			const field = document.activeElement as HTMLInputElement;
+			return field.value.slice(
+				field.selectionStart ?? 0,
+				field.selectionEnd ?? 0,
+			);
+		}, process.platform === "darwin");
+		expect(isTaken).toBe("read_profile");
+		await keys(page, "Escape");
 		await expect(field(page)).toHaveValue("");
 		await expect(text(page)).toBeFocused();
+		await keys(page, "Escape", "Escape");
 		// A button takes the keys from nobody.
 		await button(page, `Copy all ${SCRIPT.count} lines`).click();
 		await keys(page, "ControlOrMeta+f");
@@ -905,6 +1069,12 @@ test.describe("a file that changes", () => {
 		page,
 	}) => {
 		await opens(page, "&file=live");
+		const all = async () =>
+			Number(
+				/[\d,]+/
+					.exec((await field(page).getAttribute("placeholder")) ?? "")?.[0]
+					.replaceAll(",", ""),
+			);
 		// Somebody who opens it wants to see what comes.
 		const last = async () => (await sight(page))[1];
 		const was = await last();
@@ -915,18 +1085,29 @@ test.describe("a file that changes", () => {
 		const now = await sight(page);
 		await page.mouse.click(...(await before(page, now[0] + 4, 5)));
 		const stays = await sight(page);
-		const all = async () =>
-			Number(
-				/[\d,]+/
-					.exec((await field(page).getAttribute("placeholder")) ?? "")?.[0]
-					.replaceAll(",", ""),
-			);
 		const many = await all();
 		await expect.poll(all, { timeout: 15_000 }).toBeGreaterThan(many + 3);
 		expect((await sight(page))[0]).toBe(stays[0]);
 		await text(page).hover();
 		await page.mouse.wheel(0, 9999);
 		await expect.poll(last).toBeGreaterThan(stays[1]);
+		// Nor does what the keys lead to, while there is room for it.
+		await text(page).focus();
+		const mac = process.platform === "darwin";
+		await keys(page, mac ? "Meta+ArrowDown" : "Control+End");
+		await expect(button(page, "To the end")).toHaveCount(0);
+		await keys(page, "ArrowUp", "ArrowUp", "ArrowUp");
+		await expect(button(page, "To the end")).toBeVisible();
+		const held = await sight(page);
+		const then = await all();
+		await expect.poll(all, { timeout: 15_000 }).toBeGreaterThan(then + 3);
+		expect((await sight(page))[0]).toBe(held[0]);
+		// What was written last is there as soon as nobody writes any more.
+		const ends = await page.evaluate(() => {
+			window.textDev?.ends?.();
+			return window.textDev?.added ?? 0;
+		});
+		await expect.poll(all, { timeout: 2500 }).toBe(LOG.count + ends);
 	});
 
 	test("where it has become another one it is shown as it is now, at the same place", async ({

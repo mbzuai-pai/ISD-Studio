@@ -15,7 +15,7 @@ import {
 	SHOWN,
 	xOf,
 } from "../src/viewers/text/lay";
-import { Lines } from "../src/viewers/text/lines";
+import { COPIED_AT_MOST, Lines, TOO_MUCH } from "../src/viewers/text/lines";
 import {
 	belowTop,
 	compared,
@@ -105,7 +105,7 @@ test.describe("one line", () => {
 		// Behind a letter that needs no such thing.
 		expect(shown("admin\u200d=1")).toEqual(["0 admin", "50 U+200D", "120 =1"]);
 		expect(shown("\u0007")).toEqual(["0 U+0007"]);
-		for (const text of ["👩🏽‍🔬", "⚠️", "क्षि", "e\u0301", "한국어"])
+		for (const text of ["👩🏽‍🔬", "⚠️", "©️", "1️⃣", "क्षि", "e\u0301", "한국어"])
 			expect(shown(text).map((one) => one.slice(2))).toEqual([text]);
 		// A space that is none breaks a script, and nothing else.
 		expect(shown("a\u00a0b")).toEqual(["0 a\u00a0b"]);
@@ -133,6 +133,19 @@ test.describe("in rows", () => {
 		]);
 	test("a line is parted after a word, and a word that is longer than a row where it must be", () => {
 		expect(rows("one two three", 80)).toEqual([
+			["one two ", 0],
+			["three", 0],
+		]);
+		// A word that has no room is not begun, and the blanks before it stay where they are.
+		expect(rows("one two   three", 105)).toEqual([
+			["one two   ", 0],
+			["three", 0],
+		]);
+		expect(rows("one two   three", 85)).toEqual([
+			["one two   ", 0],
+			["three", 0],
+		]);
+		expect(rows("one two three", 105)).toEqual([
 			["one two ", 0],
 			["three", 0],
 		]);
@@ -217,6 +230,8 @@ test.describe("where the view stands", () => {
 	test("at the end the last line is at the foot, and what has room is shown from the beginning", () => {
 		for (const room of [10, 18, 50, 100, 200])
 			expect(depth(endOf(10, room, heightOf))).toBe(long - room);
+		// Where its room ends between two lines it begins with a line, and not behind one.
+		expect(endOf(10, 18, heightOf)).toEqual({ line: 9, into: 0 });
 		expect(endOf(10, long, heightOf)).toEqual(START);
 		expect(endOf(10, 999, heightOf)).toEqual(START);
 		expect(endOf(0, 100, heightOf)).toEqual(START);
@@ -380,6 +395,7 @@ test.describe("words in it", () => {
 		for (const text of [
 			"epoch 3, the error is small, ErrorRate 0.2",
 			"wrote results/ERROR/log and a-WARN-b",
+			"wrote out/ERROR and my_ERROR",
 			"2026-07-04x and 10:22",
 			"",
 			`${"x".repeat(300)} ERROR`,
@@ -484,6 +500,18 @@ test.describe("the lines that are here", () => {
 		expect(asked).toEqual([]);
 	});
 
+	test("no more is copied than a clipboard takes", async () => {
+		const letters = COPIED_AT_MOST / 2;
+		const page: TextPage = {
+			...(await made({ from: 0, limit: 1 })),
+			lines: ["a", "b"].map((letter) => ({ text: letter.repeat(letters) })),
+			lines_in_file: 2,
+		};
+		const lines = new Lines(async () => page, page, nothing as never);
+		expect((await lines.textOf(0, 0))[0].length).toBe(letters);
+		await expect(lines.textOf(0, 1)).rejects.toThrow(TOO_MUCH);
+	});
+
 	test("it is read on in the version that is shown, and says when the file goes on", async () => {
 		const lines = await opens();
 		let heard = 0;
@@ -507,7 +535,14 @@ test.describe("the lines that are here", () => {
 		// The last one can have been written only in part before.
 		expect(asked.at(-1)).toMatchObject({ from: 5 });
 		expect(lines.itemAt(100)?.text).toContain("epoch");
-		expect((await lines.finds("epoch")).total).toBe(300);
+		const found = await lines.finds("epoch");
+		expect(found.total).toBe(300);
+		// Those that have it are more by then too, where only they are shown.
+		const only = lines.only(found);
+		dev.added = 310;
+		await lines.readsOn(nothing);
+		await lines.finds("epoch");
+		expect([only.total, lines.only(found) === only]).toEqual([310, true]);
 	});
 
 	test("another file is never read on, and says so once", async () => {

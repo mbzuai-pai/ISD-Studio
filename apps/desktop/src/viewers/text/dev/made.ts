@@ -146,7 +146,7 @@ export const TEXTS = {
 				`  "records": [${Array.from({ length: 900 }, (_, i) => `{"id": "RNA-${String(i + 1).padStart(3, "0")}", "mean": ${chance(i).toFixed(3)}}`).join(", ")}],`,
 				`  "sequence": "${sequence(30_000, 7)}",`,
 				'  "model": "probe-7",',
-				`  "everything": "${"0123456789".repeat(25_000)}"`,
+				`  "everything": "${"0123456789".repeat(25_000)} probe-7"`,
 				"}",
 			][at],
 	},
