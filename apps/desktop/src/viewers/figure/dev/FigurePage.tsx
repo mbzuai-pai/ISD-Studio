@@ -1,5 +1,5 @@
 // Development-only page of the figure viewer: `npm run dev`, then open /?figure, or /?figure=lines for another of `FIGURES`, where a
-// stand-in answers as Studio does. `&file=` takes one or several of "slow", "refused" (the first time), "broken", "changed" and
+// stand-in answers as Studio does. `&file=` takes one or several of "slow", "refused" (the first time), "never", "broken", "changed" and
 // "gone", with commas. `&theme=dark` or `light` and `&width=…&height=…` set how it is shown. Not in the production bundle.
 import { useState } from "react";
 import { Toaster, toast } from "@/components/ui/sonner";
@@ -26,7 +26,7 @@ let isAgain = false;
 async function read(): Promise<FigureAnswer> {
 	if (cases.includes("slow"))
 		await new Promise((done) => setTimeout(done, 1500));
-	if (cases.includes("refused") && !isAgain) {
+	if (cases.includes("never") || (cases.includes("refused") && !isAgain)) {
 		isAgain = true;
 		throw new Error("The file is missing or cannot be read.");
 	}
@@ -38,7 +38,7 @@ async function read(): Promise<FigureAnswer> {
 		data: cases.includes("broken") ? btoa("no picture") : await base64(blob),
 		state: cases.includes("gone") ? "gone" : "current",
 		notes: cases.includes("changed")
-			? ["The file has changed since it was registered."]
+			? ["The file has changed since it was added to the project."]
 			: [],
 	};
 }
