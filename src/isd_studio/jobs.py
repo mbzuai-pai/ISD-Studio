@@ -7,8 +7,10 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import CancelledError, ThreadPoolExecutor
+from concurrent.futures import thread as pool_threads
 from contextlib import (
     AbstractContextManager,
     closing,
@@ -191,6 +193,7 @@ class Jobs:
         self._contexts: dict[int, JobContext] = {}
         self._given_up: set[int] = set()  # these record nothing more of themselves
         self._over: set[int] = set()  # these have ended, and their row may not say so
+        self._forgets: Counter[str] = Counter()  # by project: the notes forgotten
         self._closing = threading.Event()
         # by job: what a held job is to run, until it is released to the worker
         self._held: dict[int, tuple[str, dict[str, JsonValue], JobContext]] = {}
@@ -592,7 +595,8 @@ class Jobs:
         return None if row is None else str(row[0])
 
     def forget_note(self, project: str, command: str) -> None:
-        with self._db() as db:
+        with self._turn(), self._db() as db:
+            self._forgets[project] += 1
             db.execute(
                 "DELETE FROM job_notes WHERE project=? AND command=?",
                 (project, command),
@@ -619,8 +623,8 @@ class Jobs:
     ) -> bool:
         """Write what becomes of a job, waiting for as long as the queue cannot be
         written, as on a full or busy one: the worker keeps the job, and what it
-        computed, until it can. False where the queue closes, or the service gives the
-        job up, first."""
+        computed, until it can. False where the queue closes, the service gives the job
+        up, or Python ends, first."""
         pause, said = 0.1, False
         while True:
             try:
@@ -638,7 +642,8 @@ class Jobs:
                         exc_info=True,
                     )
                     said = True
-                if self._closing.wait(pause):
+                # Python waits for this thread as it ends, closed queue or not
+                if pool_threads._shutdown or self._closing.wait(pause):
                     return False
                 pause = min(2 * pause, 5.0)
 
@@ -683,7 +688,17 @@ class Jobs:
                 self._over.add(job_id)  # a cancel from here on is too late
             written = False
             try:
-                written = self._written(job_id, end)
+                try:
+                    written = self._written(job_id, end)
+                except (ValueError, sqlite3.Error):
+                    # what no waiting mends, as an error text that is no valid text
+                    logging.getLogger(__name__).exception(
+                        "The end of job %d cannot be stored as it is", job_id
+                    )
+                    said = error or "Studio could not store what the job gave back"
+                    status, result = "failed", None
+                    error = said.encode("utf-8", "backslashreplace").decode("utf-8")
+                    written = self._written(job_id, end)
             finally:  # whatever the write raised, nothing holds the job now
                 with self._lock:
                     if job_id in self._given_up:
@@ -731,39 +746,46 @@ class Jobs:
         Returns what is kept under the command's ID, which for a command that is kept
         already is what was kept then; None where the project has it. Raises
         :class:`CommandReused` where the ID is another command's."""
-        with self._turn():
-            self.check_cancel(job_id)
-            live = self._live(job_id)
-            with self._db() as db:
-                of = (note.project, note.command)
-                kept = db.execute(
-                    "SELECT digest, note FROM job_notes WHERE project=? AND command=?",
-                    of,
-                ).fetchone()
-                job = db.execute(
-                    "SELECT 1 FROM job_commands WHERE project=? AND command=?", of
-                ).fetchone()
-                if job is not None or (kept and kept["digest"] != note.digest):
-                    raise CommandReused(note.command)
-                if kept is not None:
-                    return str(kept["note"])
-                # looked for after the note, which is forgotten only once it is stored
-                stored = note.stored()
-                if stored is not None:
-                    if stored != note.digest:
+        while True:
+            # The project is asked before the queue's lock is taken: a command holds its
+            # project while it waits for that lock, and a folder can stop answering.
+            forgot = self._forgets[note.project]
+            stored = note.stored()
+            with self._turn():
+                # a note that went meanwhile may have been this ID's: look again
+                if self._forgets[note.project] != forgot:
+                    continue
+                self.check_cancel(job_id)
+                live = self._live(job_id)
+                with self._db() as db:
+                    of = (note.project, note.command)
+                    kept = db.execute(
+                        "SELECT digest, note FROM job_notes "
+                        "WHERE project=? AND command=?",
+                        of,
+                    ).fetchone()
+                    job = db.execute(
+                        "SELECT 1 FROM job_commands WHERE project=? AND command=?", of
+                    ).fetchone()
+                    if job is not None or (kept and kept["digest"] != note.digest):
                         raise CommandReused(note.command)
-                    return None
-                text = note.text(live)
-                db.execute(
-                    "INSERT INTO job_notes(project, command, digest, note) "
-                    "VALUES (?,?,?,?)",
-                    (*of, note.digest, text),
-                )
+                    if kept is not None:
+                        return str(kept["note"])
+                    if stored is not None:
+                        if stored != note.digest:
+                            raise CommandReused(note.command)
+                        return None
+                    text = note.text(live)
+                    db.execute(
+                        "INSERT INTO job_notes(project, command, digest, note) "
+                        "VALUES (?,?,?,?)",
+                        (*of, note.digest, text),
+                    )
+                    if live:
+                        db.execute(_CANCEL, (job_id,))
                 if live:
-                    db.execute(_CANCEL, (job_id,))
-            if live:
-                self._contexts[job_id].cancel()
-        return text
+                    self._contexts[job_id].cancel()
+                return text
 
     def kill_processes(self) -> None:
         """Kill the programs that jobs are running, taking no lock and waiting for

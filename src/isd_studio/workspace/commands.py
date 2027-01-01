@@ -792,17 +792,31 @@ class Commands:
     def store_done(self, project: Project, done: Done) -> int | None:
         """Store a command that has been carried out, with its revision where it changed
         something, if the project can be had soon; and do nothing where it is stored
-        already. Returns the revision it has, if any."""
+        already. Returns the revision it has, if any.
+
+        Where another command has its ID by now, that one keeps the ID. What this one
+        did is done all the same, so its revision is still made, and its result is not
+        kept."""
         try:
             if done.changed:
                 with project.store.transaction(
                     done.actor, done.op, command=done.command, wait=_SOON
                 ) as tx:
-                    if project.store.command(done.command) is not None:
-                        raise CommandExists(done.command, "applied", True)
+                    found = project.store.command(done.command)
+                    if found is not None:
+                        if found.digest == done.digest or _revision_of(tx.db, done):
+                            raise CommandExists(done.command, "applied", True)
+                        log.warning(
+                            "Command %s did %s under an ID that another command has",
+                            done.command,
+                            done.op,
+                        )
                     for uri in done.changed:
                         tx.changed(uri)
-                    tx.save_command(done.command, done.digest, "applied", done.record)
+                    if found is None:
+                        tx.save_command(
+                            done.command, done.digest, "applied", done.record
+                        )
             else:
                 project.store.record_command(
                     done.command, done.digest, "applied", done.record, wait=_SOON
@@ -810,6 +824,9 @@ class Commands:
         except CommandExists:
             pass
         stored = project.store.command(done.command)
+        if stored is not None and stored.digest != done.digest:
+            with project.store.read() as db:
+                return _revision_of(db, done)
         return None if stored is None else stored.rev
 
     def _replay(
@@ -938,6 +955,18 @@ class Commands:
 
 def _who(actor: Actor) -> dict[str, str]:
     return actor.model_dump(exclude_none=True)
+
+
+def _revision_of(db: sqlite3.Connection, done: Done) -> int | None:
+    """The revision that lists, under its ID and operation, what ``done`` changed."""
+    rows = db.execute(
+        "SELECT rev, refs FROM revisions WHERE command = ? AND op = ?",
+        (done.command, done.op),
+    )
+    for rev, refs in rows:
+        if [ref["uri"] for ref in json.loads(refs)] == list(done.changed):
+            return int(rev)
+    return None
 
 
 def carried_out(command: Command, actor: Actor, *, changed: bool) -> Done:
