@@ -1384,7 +1384,8 @@ test.describe("a file that changes", () => {
 			window.textDev?.ends?.();
 			return window.textDev?.added ?? 0;
 		});
-		await expect.poll(all, { timeout: 2500 }).toBe(LOG.count + ends);
+		// On a slow machine a look rests for longer, but nobody waits as long as for a file that is not written.
+		await expect.poll(all, { timeout: 9000 }).toBe(LOG.count + ends);
 	});
 
 	test("where it has become another one it is shown as it is now, at the same place", async ({

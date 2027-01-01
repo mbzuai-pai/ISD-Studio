@@ -322,7 +322,7 @@ test("a picture of several signs is taken whole and told whole, and what is not 
 	await expect(spoken(page)).toHaveText(/U\+202E$/);
 });
 
-test("a turn of the wheel takes no longer where a long line has it many times", async ({
+test("a turn of the wheel does not look through a long line for each row that it is drawn in", async ({
 	page,
 }) => {
 	await opens(page, "=long");
@@ -334,8 +334,20 @@ test("a turn of the wheel takes no longer where a long line has it many times", 
 	await expect(button(page, /^Show all of line/)).toHaveCount(0);
 	await field(page).fill("789");
 	await expect.poll(() => hits(page).count()).toBeGreaterThan(50);
-	const took = await text(page).evaluate(async (area) => {
-		const began = performance.now();
+	const bar = page.locator("[data-slot=bar-thumb]").first();
+	const before = await bar.boundingBox();
+	// How long it takes depends on the machine, and how often all of the line is gone through does not.
+	const often = await text(page).evaluate(async (area) => {
+		const whole = String.prototype.toLowerCase;
+		let often = 0;
+		Object.defineProperty(String.prototype, "toLowerCase", {
+			configurable: true,
+			writable: true,
+			value(this: string) {
+				if (this.length > 100_000) often++;
+				return whole.call(this);
+			},
+		});
 		for (let i = 0; i < 20; i++) {
 			area.dispatchEvent(
 				new WheelEvent("wheel", {
@@ -346,9 +358,11 @@ test("a turn of the wheel takes no longer where a long line has it many times", 
 			);
 			await new Promise((done) => requestAnimationFrame(done));
 		}
-		return (performance.now() - began) / 20;
+		return often;
 	});
-	expect(took).toBeLessThan(50);
+	expect(await bar.boundingBox()).not.toEqual(before);
+	// Once for a turn or so, and not once for each of the rows that it is drawn in.
+	expect(often).toBeLessThan(60);
 });
 
 test("what was found at the end stays where it is while the file grows", async ({
