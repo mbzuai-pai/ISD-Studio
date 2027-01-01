@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 from isd_studio.workspace.answering import Unanswered, folder_of, looks
-from isd_studio.workspace.database_files import one_at_a_time
+from isd_studio.workspace.database_files import JOBS_FILE, one_at_a_time
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.store import STORE_FILE
 from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
@@ -66,7 +66,6 @@ __all__ = [
 ]
 
 DATABASE: Final = "workspace.sqlite3"
-_JOBS: Final = "jobs.sqlite3"  # which ``jobs.Jobs`` keeps beside it
 _BUSY_SECONDS: Final = 10  # how long the registry waits for whoever is in the database
 _BUSY: Final = frozenset({5, 6})  # SQLITE_BUSY and SQLITE_LOCKED: someone else is in it
 
@@ -84,7 +83,7 @@ def is_studio_database(path: Path, data_dir: Path) -> bool:
         name = path.name.casefold().removesuffix("-shm")
         if name == STORE_FILE:
             return path.parent.name.casefold() == ISD_FOLDER
-        return name in (DATABASE, _JOBS) and os.path.samefile(path.parent, data_dir)
+        return name in (DATABASE, JOBS_FILE) and os.path.samefile(path.parent, data_dir)
     except (
         OSError,
         RuntimeError,
