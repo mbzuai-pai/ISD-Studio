@@ -57,6 +57,12 @@ class Workspace:
     async def expire(self, approval_id: str) -> None:
         self.expired.append(approval_id)
 
+    def mark(self) -> int:
+        return 1
+
+    def stopped(self, session_id: str, since: int) -> None:
+        pass
+
 
 def asked(approval_id: str = "command-1") -> ApprovalRequest:
     return ApprovalRequest(

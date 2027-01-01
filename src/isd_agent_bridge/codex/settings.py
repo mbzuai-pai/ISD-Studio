@@ -136,6 +136,9 @@ def mcp_entries(
                 raise AdapterError(f"MCP server {server.name!r} has no URL")
             entry["url"] = server.url
         if server.origin == "studio":
+            # the person's own entry of the same name is merged with this one, and may
+            # have it off
+            entry["enabled"] = True
             entry["default_tools_approval_mode"] = "approve"
             entry["tool_timeout_sec"] = tool_timeout
         elif server.secret_env:

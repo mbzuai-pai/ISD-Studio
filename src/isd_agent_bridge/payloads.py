@@ -465,7 +465,9 @@ class NoticeData(Held):
     from_approval: str | None = None
     # approval-not-given, approval-unrecorded: the request it is about; approval-revoked,
     # where a refusal ended the approval: the refused request; reason-sent and
-    # reason-not-delivered: the request that was denied
+    # reason-not-delivered: the request that was denied; command-not-applied,
+    # nothing-to-cancel and stop-failed after "deny and stop": the request that was
+    # answered
     approval_id: str | None = None
     # reason-sent: the words Studio gives the agent in the person's name, as recorded
     text: str | None = None
