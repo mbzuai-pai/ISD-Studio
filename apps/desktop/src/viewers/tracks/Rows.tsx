@@ -138,9 +138,7 @@ export const Parts = memo(function Parts({
 										height={row.height - 2}
 										// Over the line, which would be seen through it.
 										className={
-											element === under
-												? "fill-outline"
-												: "fill-[color-mix(in_srgb,var(--outline)_45%,var(--ground))]"
+											element === under ? "fill-quiet" : "fill-outline"
 										}
 									/>
 								);
@@ -158,6 +156,7 @@ export const Parts = memo(function Parts({
 										rx={3}
 										className={cn(
 											element === under ? "fill-fill-hover" : "fill-fill",
+											"forced-colors:fill-[Canvas]",
 											isCrossing ? "stroke-quiet" : "stroke-outline",
 										)}
 										strokeDasharray={isCrossing ? "3 2" : undefined}
@@ -198,7 +197,8 @@ export const Values = memo(function Values({
 	row: Row;
 }) {
 	const [least, most] = endsOf(track);
-	const zero = Math.max(least, 0);
+	/** Of a scale that does not reach zero the end that is next to it. */
+	const zero = Math.min(Math.max(least, 0), most);
 	const bottom = row.top + row.height;
 	/** The line is a pixel high. */
 	const ground = Math.round(
@@ -248,7 +248,7 @@ export const Values = memo(function Values({
 			</g>
 			<g data-slot="lines">
 				{pathsBy(
-					all.flatMap(({ x, width, next, peak }) => {
+					all.flatMap(({ from, to, x, width, next, peak }) => {
 						const { y, height } = barOf(peak.value);
 						const line = { x, width, height: 1, fill: "var(--outline)" };
 						return [
@@ -256,8 +256,8 @@ export const Values = memo(function Values({
 							...(peak.isWhole
 								? [{ ...line, y: ground, width: next - x }]
 								: []),
-							// A low value is faint in most scales: how high it is can be seen all the same.
-							...(painted && width > 3 && height > 0
+							// A low value is faint in most scales, and so is what stands behind a mean: how high it is can be seen all the same.
+							...(height > 0 && (to > from || (painted && width > 3))
 								? [{ ...line, y: y > ground ? y + height : y - 1 }]
 								: []),
 							// It goes on beyond the end of the scale.
@@ -279,10 +279,18 @@ const LONG = 6;
 function shortText(value: number) {
 	const text = valueText(value);
 	if (text.length <= LONG) return text;
-	const short = valueText(Number(value.toPrecision(3)));
-	return short.length <= LONG
-		? short
-		: value.toExponential(0).replace(/-/g, "−").replace("+", "");
+	const ways = [
+		...[5, 4, 3, 2].map((digits) =>
+			valueText(Number(value.toPrecision(digits))),
+		),
+		// Of two that say the same it is the shorter one.
+		...[0, 1, 2].map((digits) =>
+			value.toExponential(digits).replace(/-/g, "−").replace("+", ""),
+		),
+	].filter((way) => way.length <= LONG);
+	const offBy = (way: string) =>
+		Math.abs(Number(way.replace(/−/g, "-")) - value);
+	return ways.reduce((best, way) => (offBy(way) < offBy(best) ? way : best));
 }
 /** Whether the row has all of it. */
 export const isShort = (value: number | undefined) =>
@@ -334,9 +342,10 @@ export function Name({
 					</>
 				) : (
 					<span
-						className={
-							style.height < TWO_LINES ? "line-clamp-1" : "line-clamp-2"
-						}
+						className={cn(
+							"wrap-anywhere",
+							style.height < TWO_LINES ? "line-clamp-1" : "line-clamp-2",
+						)}
 					>
 						{track.name}
 					</span>

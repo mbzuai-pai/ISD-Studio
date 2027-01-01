@@ -84,13 +84,18 @@ export function stretchedTo(now: Picked, position: number): Picked {
 	};
 }
 
-/** What a press with Shift goes on from: where the run that it changes was taken out, from what is still selected. */
-export const stillSelected = (now: Picked): Picked =>
-	now.anchor !== undefined &&
-	now.ranges.length > 0 &&
-	!has(now.ranges, now.anchor)
-		? { ...now, anchor: now.ranges[0][0] }
-		: now;
+/** What a press with Shift goes on from: where the run that it changes was taken out, from the nearest end of what is still selected. */
+export function stillSelected(now: Picked): Picked {
+	const { anchor, ranges } = now;
+	if (anchor === undefined || ranges.length === 0 || has(ranges, anchor))
+		return now;
+	const nearest = ranges
+		.flat()
+		.reduce((best, end) =>
+			Math.abs(end - anchor) < Math.abs(best - anchor) ? end : best,
+		);
+	return { ...now, anchor: nearest };
+}
 
 /** This base or run is added, or taken out where all of it was selected. */
 export function toggled(now: Picked, run: Range): Picked {

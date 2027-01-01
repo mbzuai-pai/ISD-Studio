@@ -55,8 +55,13 @@ export function Strip({
 		if (Math.abs(from) > Math.max(wide / 2, half) + END) return;
 		return from < 0 ? "from" : "to";
 	};
-	/** From where the window is moved, or the base at which its other end stays. */
-	const held = useRef<{ from: number } | { stays: number }>(undefined);
+	/**
+	 * From where the window is moved; or the base at which its other end stays, and how far beside the end that moves the pointer took
+	 * hold: a thin window is drawn wider than it is.
+	 */
+	const held = useRef<{ from: number } | { stays: number; beside: number }>(
+		undefined,
+	);
 	const was = useRef(view);
 	const [isHeld, setHeld] = useState(false);
 	/** What a press would take here. */
@@ -85,7 +90,7 @@ export function Strip({
 					room,
 				),
 			);
-		const at = Math.min(Math.max(x, 0), width) / unit;
+		const at = Math.min(Math.max(x - now.beside, 0), width) / unit;
 		const next = atSize(
 			{ cell: width / Math.max(Math.abs(at - now.stays), 1), before: 0 },
 			room,
@@ -115,9 +120,11 @@ export function Strip({
 				event.currentTarget.setPointerCapture(event.pointerId);
 				const x = placeOf(event);
 				const place = placeAt(x);
+				const ends = [view.before, view.before + width / view.cell];
 				if (place === "from")
-					return holds({ stays: view.before + width / view.cell });
-				if (place === "to") return holds({ stays: view.before });
+					return holds({ stays: ends[1], beside: x - ends[0] * unit });
+				if (place === "to")
+					return holds({ stays: ends[0], beside: x - ends[1] * unit });
 				holds({ from: place ? x - left : wide / 2 });
 				if (place) return;
 				setOn("window");

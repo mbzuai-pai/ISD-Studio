@@ -52,7 +52,12 @@ import {
 import type { Linked } from "../model/model";
 import { TOUCHING } from "../model/near";
 import { Divider } from "../tracks/Divider";
-import { firstHeight, naturalHeight, openedHeight } from "../tracks/heights";
+import {
+	firstHeight,
+	naturalHeight,
+	openedHeight,
+	rowsOf,
+} from "../tracks/heights";
 import { isShort } from "../tracks/Rows";
 import { type Kept, TracksView } from "../tracks/TracksView";
 import {
@@ -202,7 +207,6 @@ const GAP = 8;
 const VIEWS = ["2D", "3D"] as const;
 export type ViewName = (typeof VIEWS)[number];
 const VIEW_NAMES = { "2D": "Secondary structure", "3D": "3D model" };
-/** The sequence with its tracks is always there, over the views. */
 type Place = ViewName | "Tracks";
 /** So much height the tracks and the views under them have at least. Where it is less than both need, one of them is shown. */
 const TRACKS = 96;
@@ -256,9 +260,20 @@ export function RecordView(props: RecordViewProps) {
 const NONE: readonly Track[] = [];
 const NOTHING_ELSE = {};
 
+/** A track is known by its name, here and in the menu: of two with one name the second is "SHAPE (2)". */
+function namedApart(tracks: readonly Track[]): readonly Track[] {
+	const names = new Set<string>();
+	return tracks.map((track) => {
+		let name = track.name;
+		for (let i = 2; names.has(name); i++) name = `${track.name} (${i})`;
+		names.add(name);
+		return name === track.name ? track : { ...track, name };
+	});
+}
+
 function Recorded({
 	record,
-	tracks = NONE,
+	tracks: given = NONE,
 	linked,
 	instead = NOTHING_ELSE,
 	noPairs,
@@ -267,6 +282,7 @@ function Recorded({
 	toCheck = [],
 }: RecordViewProps) {
 	const { name, sequence, pairs } = record;
+	const tracks = useMemo(() => namedApart(given), [given]);
 	const paired = pairs?.join(" ");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `paired` has the pairs, which may be the same ones in another list
 	const elements = useMemo(
@@ -459,7 +475,8 @@ function Recorded({
 		open.length > 0 &&
 		!canGrow &&
 		tracksHigh !== undefined &&
-		atFirst < natural;
+		// Where all of them were there at first there is nothing to give back.
+		rowsOf(atFirst, tracks.length, paired !== undefined).many < tracks.length;
 	/** The atoms of the model have the colours of their elements. */
 	const withElements =
 		!track && isByElement && linked !== undefined && open.includes("3D");
@@ -1208,13 +1225,22 @@ function Recorded({
 									: "");
 
 	/** Where the line is cut the values stay: they are what is read there. */
-	const valuesAt = tracks
-		.map(({ name }) => readout.indexOf(` · ${name} `))
-		.filter((at) => at > 0)
-		.reduce((first, at) => Math.min(first, at), readout.length);
+	const values = toldIn(hovered.position ? hovered.track : row).flatMap(
+		({ name }): Range[] => {
+			// The last one: a track can have the name of a stem.
+			const from = readout.lastIndexOf(` · ${name} `);
+			const to = readout.indexOf(" · ", from + name.length + 4);
+			return from > 0 ? [[from, to < 0 ? readout.length : to]] : [];
+		},
+	);
+	const valuesAt = Math.min(...values.map(([from]) => from), readout.length);
+	/** What the file calls the base comes after them. */
+	const valuesEnd = Math.max(...values.map(([, to]) => to), valuesAt);
 	/** They stand beside the rows too, where one looks for them: here they are for who cannot see those. */
 	const isBesideRows =
 		withTracks &&
+		(open.length > 0 ? tracksAre : high) >=
+			firstHeight(tracks.length, paired !== undefined) &&
 		tracks.every((one) =>
 			isShort(valueAt(one, hovered.position ?? picked.cursor[0])),
 		);
@@ -2097,7 +2123,7 @@ function Recorded({
 								>
 									{readout.slice(0, valuesAt)}
 								</span>
-								{valuesAt < readout.length && (
+								{valuesAt < valuesEnd && (
 									<span
 										className={
 											isBesideRows
@@ -2105,7 +2131,12 @@ function Recorded({
 												: "min-w-0 overflow-hidden text-ellipsis whitespace-pre"
 										}
 									>
-										{readout.slice(valuesAt)}
+										{readout.slice(valuesAt, valuesEnd)}
+									</span>
+								)}
+								{valuesEnd < readout.length && (
+									<span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">
+										{readout.slice(valuesEnd)}
 									</span>
 								)}
 							</p>

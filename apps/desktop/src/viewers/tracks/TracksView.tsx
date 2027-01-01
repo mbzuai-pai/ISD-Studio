@@ -3,6 +3,7 @@
 import { ChevronDown, ChevronUp, Minus, Plus } from "lucide-react";
 import {
 	type KeyboardEvent,
+	type MouseEvent,
 	type PointerEvent,
 	type RefObject,
 	useEffect,
@@ -13,6 +14,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { cn } from "@/lib/utils";
 import type { Range, StructureElement } from "../structure/elements";
 import { PAN, STEP } from "../structure/Moves";
@@ -49,10 +51,12 @@ import {
 	goneTo,
 	hurried,
 	isPartly,
+	keptOf,
 	leftOf,
 	moved,
 	peakOf,
 	positionAt,
+	positionInPane,
 	type Room,
 	showing,
 	ticksOf,
@@ -79,6 +83,7 @@ const HELD = 60;
 /** Left of the first base the names of the tracks stand, and the buttons; a base at either end is not cut off by the edge. */
 const leftFor = (pane: number) => (pane >= 480 ? 156 : 124);
 const RIGHT = 14;
+const IN_STRIP: Row = { top: 0, height: STRIP - 3 };
 /** Each press of a button or a key. */
 const ZOOM = 1.5;
 /** A button that says how many tracks are not shown. */
@@ -199,6 +204,11 @@ export function TracksView({
 		if (many === 1) setScrolled(undefined);
 	}
 	const shownRows = shownOf(first, many, tracks.length, painter);
+	/** The same ones from one move of the pointer to the next: else every row would be drawn anew with each. */
+	const places = useMemo(
+		() => Array.from({ length: many }, (_, i) => rowAt(rows, i)),
+		[rows, many],
+	);
 	const { above, below } = hiddenBy(shownRows, tracks.length, painter);
 	useEffect(() => {
 		kept.current = { view: own, first: scrolled, picked };
@@ -209,14 +219,15 @@ export function TracksView({
 	const [isInStrip, setInStrip] = useState(false);
 	const isCut = isPartly(view, room) || isInStrip;
 
+	const goesTo = (next: Along) => setOwn(keptOf(next, room));
 	const change = (to: (view: Along) => Along) =>
-		setOwn((now) => to(now ? atSize(now, room) : begun(room)));
+		setOwn((now) => keptOf(to(now ? atSize(now, room) : begun(room)), room));
 	const isAll = view.cell === allOf(room).cell;
 	const isAtEnd = (factor: number) =>
 		zoomed(view, room, factor).cell === view.cell;
 	const tellsView = (now: Along) =>
 		onTell(
-			`${positionAt(now, room, 0)}–${positionAt(now, room, width - 1)} of ${length} are in view`,
+			`${positionInPane(now, room, 0)}–${positionInPane(now, room, width)} of ${length} are in view`,
 		);
 	const zoomsBy = (factor: number) => {
 		// Who sees the button sees that too.
@@ -243,11 +254,11 @@ export function TracksView({
 					? seen([ranges[0][0], ranges[ranges.length - 1][1]])
 					: undefined),
 		);
-		setOwn(next);
+		goesTo(next);
 		tellsView(next);
 	};
 	const fits = () => {
-		setOwn(allOf(room));
+		goesTo(allOf(room));
 		onTell("All of it is in view");
 	};
 
@@ -261,6 +272,9 @@ export function TracksView({
 		const was = shown.current;
 		shown.current = picked;
 		if (was === picked || picked === pointers.current) return;
+		// That nothing is selected any more leads nowhere.
+		const isCleared = picked.ranges.length === 0 && was.ranges.length > 0;
+		if (isCleared && picked !== keyed.current) return;
 		const isSelected =
 			picked !== keyed.current &&
 			(picked === went || picked.ranges !== was.ranges) &&
@@ -270,7 +284,7 @@ export function TracksView({
 			: picked.cursor;
 		const next =
 			picked === went ? goneTo(view, room, run) : showing(view, room, run);
-		if (next !== view) setOwn(next);
+		if (next !== view) setOwn(keptOf(next, room));
 	}, [picked, went, view, room, width]);
 	const picks = (by: "key" | "pointer" | "double") => (now: Picked) => {
 		(by === "key" ? keyed : pointers).current = now;
@@ -352,19 +366,17 @@ export function TracksView({
 		at: number;
 	}>(undefined);
 	const [isSelecting, setSelecting] = useState(false);
-	const selectsTo = useEffectEvent(() => {
+	/** `goesOn`: some time has passed. Only then it goes further beyond the edge, and not with each move of the pointer too. */
+	const selectsTo = useEffectEvent((goesOn: boolean) => {
 		const from = drag.current;
 		if (!from) return;
 		const { x } = placeOf({ clientX: from.at, clientY: 0 });
 		const over = x < 0 ? x : x > width ? x - width : 0;
 		from.isIn ||= over === 0;
-		const next = over && from.isIn ? moved(view, room, hurried(over)) : view;
-		if (next !== view) setOwn(next);
-		const position = positionAt(
-			next,
-			room,
-			Math.min(Math.max(x, 0), width - 1),
-		);
+		const isFurther = goesOn && over !== 0 && from.isIn;
+		const next = isFurther ? moved(view, room, hurried(over)) : view;
+		if (next !== view) goesTo(next);
+		const position = positionInPane(next, room, x);
 		if (from.now?.cursor[0] === position) return;
 		from.now = stretchedTo(from.run, position);
 		pointers.current = from.now;
@@ -373,7 +385,7 @@ export function TracksView({
 	});
 	useEffect(() => {
 		if (!isSelecting) return;
-		const timer = setInterval(() => selectsTo(), HELD);
+		const timer = setInterval(() => selectsTo(true), HELD);
 		return () => clearInterval(timer);
 	}, [isSelecting]);
 	const givesUp = () => {
@@ -389,11 +401,7 @@ export function TracksView({
 		const { x } = placeOf(event);
 		event.currentTarget.setPointerCapture(event.pointerId);
 		// From beside the line a drag begins at its end.
-		const position = positionAt(
-			view,
-			room,
-			Math.min(Math.max(x, 0), width - 1),
-		);
+		const position = positionInPane(view, room, x);
 		const at: Range = [position, position];
 		drag.current = {
 			pointer: event.pointerId,
@@ -423,7 +431,7 @@ export function TracksView({
 		from.at = event.clientX;
 		setUnder({});
 		setSelecting(true);
-		selectsTo();
+		selectsTo(false);
 	};
 	const onPointerUp = (event: PointerEvent<SVGSVGElement>) => {
 		const from = drag.current;
@@ -443,7 +451,8 @@ export function TracksView({
 			click(stretchedTo(stillSelected(picked), position));
 		else click(pickedAlone([position, position]));
 	};
-	useWheel(graphic, {
+	// Over the names and the strip too.
+	useWheel(stage, {
 		pans: (right, up) => {
 			const isAcross = Math.abs(right) > Math.abs(up);
 			if (last > 0 && !isAcross) {
@@ -456,8 +465,15 @@ export function TracksView({
 			change((now) => moved(now, room, isAcross ? right : up));
 			return true;
 		},
-		zooms: (factor, at) =>
-			change((now) => zoomed(now, room, factor, placeOf(at).x)),
+		zooms: (factor, at) => {
+			const { x, y } = placeOf(at);
+			// In the strip a place is another one than in the rows.
+			const place =
+				isCut && isOn(rows.strip, y)
+					? undefined
+					: Math.min(Math.max(x, 0), width);
+			change((now) => zoomed(now, room, factor, place));
+		},
 	});
 
 	// ---- The keys ----
@@ -474,9 +490,11 @@ export function TracksView({
 		if (!to) return onTell("Sequence");
 		if (!shownRows.includes(next))
 			setScrolled(broughtIn(first, many, tracks.length, painter, next));
-		const value = valueAt(to, picked.cursor[0]);
+		// As beside the row: of a run that the person went to it is the mean.
+		const { mean: value } = meanOf([picked.cursor], to);
+		const isMean = value !== undefined && countOf([picked.cursor]) > 1;
 		onTell(
-			`${to.name} ${value === undefined ? "not measured" : valueText(value)}`,
+			`${isMean ? "mean " : ""}${to.name} ${value === undefined ? "not measured" : valueText(value)}`,
 		);
 	};
 	const onKeyDown = (event: KeyboardEvent<SVGSVGElement>) => {
@@ -495,7 +513,7 @@ export function TracksView({
 			if (!by || ctrlKey || metaKey) return;
 			event.preventDefault();
 			const next = moved(view, room, by[0] * STEP);
-			setOwn(next);
+			goesTo(next);
 			return tellsView(next);
 		}
 		if (isMod(event) && !shiftKey && key.toLowerCase() === "a") {
@@ -544,6 +562,12 @@ export function TracksView({
 	const goesBack = () =>
 		// The one that is always there can have the place of one of them.
 		setScrolled(Math.max(0, first - Math.max(1, many - (painter < 0 ? 0 : 1))));
+	/** A button that has nothing more to lead to is gone: the keyboard goes on in the tracks then. */
+	const leads = (to: () => void) => (event: MouseEvent<HTMLButtonElement>) => {
+		const button = event.currentTarget;
+		flushSync(to);
+		if (!button.isConnected) graphic.current?.focus({ preventScroll: true });
+	};
 	const marked =
 		pointed?.position ??
 		(under.part || !pointing.isPointing ? undefined : under.position);
@@ -601,7 +625,6 @@ export function TracksView({
 		() => columnsOf({ cell: width / length, before: 0 }, room),
 		[width, length, room],
 	);
-	const inStrip = { top: 0, height: STRIP - 3 };
 	const profile = track ?? tracks[0];
 	/** Over the first track, beside the stems and loops: what there is to be said of the names and the values under it. */
 	const over = rows.parts ?? rows.sequence;
@@ -718,7 +741,7 @@ export function TracksView({
 										track={tracks[at]}
 										columns={columns}
 										painted={tracks[at] === track ? painted : undefined}
-										row={rowAt(rows, i)}
+										row={places[i]}
 									/>
 								))}
 							</svg>
@@ -805,7 +828,7 @@ export function TracksView({
 						height={STRIP}
 						selected={ranges}
 						pointed={away}
-						onView={setOwn}
+						onView={goesTo}
 						onHeld={setInStrip}
 						onPoint={(at) => {
 							const column = strip.find(
@@ -824,14 +847,14 @@ export function TracksView({
 								track={profile}
 								columns={strip}
 								painted={profile === track ? painted : undefined}
-								row={inStrip}
+								row={IN_STRIP}
 							/>
 						) : (
 							<Parts
 								list={elements.list}
 								view={{ cell: width / length, before: 0 }}
 								room={room}
-								row={inStrip}
+								row={IN_STRIP}
 								isSmall
 							/>
 						)}
@@ -842,7 +865,7 @@ export function TracksView({
 				<button
 					type="button"
 					aria-label={`${above} more ${above === 1 ? "track" : "tracks"} above`}
-					onClick={goesBack}
+					onClick={leads(goesBack)}
 					className={MORE}
 					style={{ top: over.top + over.height / 2 - 12 }}
 				>
@@ -858,7 +881,7 @@ export function TracksView({
 							? `${below.length} more ${below.length === 1 ? "track" : "tracks"} below`
 							: "Fewer tracks"
 					}
-					onClick={goesOn}
+					onClick={leads(goesOn)}
 					className={cn(MORE, "bottom-1.5")}
 				>
 					{below.length > 0 ? (

@@ -1,8 +1,13 @@
 // The sequence with its tracks, over a record's drawing and its model (docs/design/workspace-interaction.md, section 13).
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { RECORDS, tracksOf } from "../src/viewers/structure/dev/records";
+import {
+	RECORDS,
+	tracksOf,
+	unusualOf,
+} from "../src/viewers/structure/dev/records";
 import { valueAt } from "../src/viewers/structure/paint";
 import { meanOf, valueText } from "../src/viewers/structure/say";
+import { NOTHING, stillSelected } from "../src/viewers/structure/selection";
 import {
 	allOf,
 	atSize,
@@ -11,10 +16,12 @@ import {
 	goneTo,
 	hurried,
 	isPartly,
+	keptOf,
 	leftOf,
 	moved,
 	peakOf,
 	positionAt,
+	positionInPane,
 	showing,
 	ticksOf,
 	zoomed,
@@ -149,6 +156,72 @@ test.describe("along the line", () => {
 		expect(peakOf(track([null, Number.NaN, 1], 0), { from: 1, to: 2 })).toBe(
 			undefined,
 		);
+	});
+
+	test("below zero the lowest value is the one that is furthest from nothing", () => {
+		const track = { name: "T", values: [-1, -4, null, -2], least: -5, most: 0 };
+		expect(peakOf(track, { from: 1, to: 4 })?.value).toBe(-4);
+		expect(peakOf({ ...track, most: 1 }, { from: 1, to: 4 })?.value).toBe(-4);
+		expect(
+			peakOf(
+				{ ...track, values: [20, 29, 21], least: 20, most: 30 },
+				{
+					from: 1,
+					to: 3,
+				},
+			)?.value,
+		).toBe(29);
+	});
+
+	test("beyond an edge it is the base at that edge, also where many share a pixel", () => {
+		for (const length of [1190, 2982, 30_000]) {
+			const room = { length, width: 830 };
+			expect(positionInPane(allOf(room), room, 831)).toBe(length);
+			expect(positionInPane(allOf(room), room, 1e6)).toBe(length);
+			expect(positionInPane(allOf(room), room, -50)).toBe(1);
+			const view = atSize({ cell: 10, before: 100 }, room);
+			expect(positionInPane(view, room, 1e6)).toBe(183);
+			expect(positionInPane(view, room, -1)).toBe(101);
+			expect(positionInPane(view, room, 25)).toBe(103);
+		}
+	});
+
+	test("a view of all of it stays one, however wide its pane gets; another keeps its size", () => {
+		for (const room of [long, short]) {
+			const kept = keptOf(allOf(room), room);
+			for (const width of [200, 760, 1500])
+				expect(atSize(kept, { ...room, width })).toEqual(
+					allOf({ ...room, width }),
+				);
+		}
+		const view = atSize({ cell: 12, before: 30 }, long);
+		expect(keptOf(view, long)).toEqual(view);
+	});
+
+	test("where there is nowhere to go a view is the same one, and without any room it has no numbers", () => {
+		const all = allOf(short);
+		expect(showing(all, short, [1, 1])).toBe(all);
+		expect(showing(all, short, [72, 72])).toBe(all);
+		const begin = begun(long);
+		expect(showing(begin, long, [1, 1])).toBe(begin);
+		expect(showing(begin, long, [400, 400])).not.toBe(begin);
+		const none = { length: 72, width: 0 };
+		expect(ticksOf(allOf(none), none)).toEqual([]);
+	});
+
+	test("Shift goes on from the nearest end of what is still selected", () => {
+		const ranges = [
+			[10, 10],
+			[42, 43],
+			[45, 46],
+		] as const;
+		const now = { ...NOTHING, ranges, beside: ranges };
+		expect(stillSelected({ ...now, anchor: 44 }).anchor).toBe(43);
+		expect(stillSelected({ ...now, anchor: 50 }).anchor).toBe(46);
+		expect(stillSelected({ ...now, anchor: 14 }).anchor).toBe(10);
+		// Where it is selected it is that base itself.
+		expect(stillSelected({ ...now, anchor: 42 }).anchor).toBe(42);
+		expect(stillSelected({ ...NOTHING, anchor: 9 }).anchor).toBe(9);
 	});
 
 	test("a drag goes on beyond the edge, the faster the further away", () => {
@@ -404,6 +477,560 @@ test.describe("on the page", () => {
 			expect(Math.abs(height / 15.5 - Math.abs(value))).toBeLessThan(0.07);
 			expect(value < 0 ? y - 1 : y + height).toBeCloseTo(zero, 3);
 		});
+	});
+
+	type Box = { x: number; y: number; width: number; height: number };
+	/** The boxes of a path, on the page. */
+	const boxesIn = (at: Locator) =>
+		at.evaluateAll((all) =>
+			all.flatMap((one) => {
+				const to = (one as SVGPathElement).getScreenCTM();
+				if (!to) throw new Error("it is not drawn");
+				return [
+					...(one.getAttribute("d") ?? "").matchAll(
+						/M(-?[\d.]+) (-?[\d.]+)h([\d.]+)v([\d.]+)/g,
+					),
+				].map((found) => {
+					const [x, y, width, height] = found.slice(1).map(Number);
+					const fill = one.getAttribute("fill") ?? "";
+					return { x: x + to.e, y: y + to.f, width, height, fill };
+				});
+			}),
+		);
+	const middleOf = ({ x, width }: Pick<Box, "x" | "width">) => x + width / 2;
+	/** Nobody sees a pixel; the next base is ten away. */
+	const areSame = (a: number, b: number, what: string) =>
+		expect(Math.abs(a - b), what).toBeLessThan(1.6);
+
+	test("whatever stands over or under a base is that of this base", async ({
+		page,
+	}) => {
+		await opens(page);
+		const { sequence } = RECORDS["RNA-001"];
+		const all = await letters(page).all();
+		const at = (await Promise.all(all.map(boxOf))).map(middleOf);
+		expect(at).toHaveLength(72);
+		for (const one of await tracks(page).locator("g.tabular-nums text").all()) {
+			const position = Number(await one.textContent());
+			areSame(middleOf(await boxOf(one)), at[position - 1], `${position}`);
+		}
+		const cell = at[1] - at[0];
+		const isOver = (box: Box, [from, to]: number[], what: string) => {
+			areSame(box.x, at[from - 1] - cell / 2, `${what} begins`);
+			areSame(box.x + box.width, at[to - 1] + cell / 2, `${what} ends`);
+		};
+		const stem = tracks(page)
+			.locator("[data-slot=parts-row] g")
+			.filter({ hasText: "Stem 3" })
+			.locator("rect");
+		isOver(await boxOf(stem.first()), [34, 41], "Stem 3");
+		isOver(await boxOf(stem.last()), [53, 60], "its other strand");
+		// Each has its own colour: the one that the base has in the drawing.
+		const bars = await boxesIn(
+			row(page, "SHAPE").locator("[data-slot=bars] path"),
+		);
+		const colours = await page
+			.locator("circle[data-position]")
+			.evaluateAll((all) =>
+				all.map((one) => [
+					(one as SVGElement).dataset.position,
+					getComputedStyle(one).fill,
+				]),
+			);
+		const inDrawing = new Map(
+			colours.map(([position, fill]) => [Number(position), fill]),
+		);
+		const fills = await page.evaluate(
+			(all) =>
+				all.map((fill) => {
+					const one = document.createElementNS(
+						"http://www.w3.org/2000/svg",
+						"rect",
+					);
+					one.style.fill = fill;
+					document.querySelector("svg")?.append(one);
+					const is = getComputedStyle(one).fill;
+					one.remove();
+					return is;
+				}),
+			bars.map(({ fill }) => fill),
+		);
+		expect(new Set(fills).size).toBeGreaterThan(20);
+		const [shape] = tracksOf(RECORDS["RNA-001"]);
+		const measured = [...sequence].flatMap((_, i) =>
+			valueAt(shape, i + 1) === undefined ? [] : [i + 1],
+		);
+		expect(bars).toHaveLength(measured.length);
+		const wrong = measured.filter((position) => {
+			const i = bars.findIndex(
+				(bar) => Math.abs(middleOf(bar) - at[position - 1]) < 1.6,
+			);
+			return i < 0 || fills[i] !== inDrawing.get(position);
+		});
+		expect(wrong).toEqual([]);
+
+		await drag(page, await placeOf(page, 35), await placeOf(page, 52));
+		const outline = tracks(page).locator("[data-slot=tracks-selection] rect");
+		isOver(await boxOf(outline.last()), [35, 52], "the selection");
+		await tracks(page).focus();
+		await page.keyboard.press("ArrowLeft");
+		const cursor = tracks(page).locator("[data-slot=tracks-cursor] path");
+		areSame(middleOf(await boxOf(cursor.last())), at[50], "the keyboard");
+	});
+
+	test("the numbers and the strip stand at their bases wherever a long record is, and what is told of the view is what it shows", async ({
+		page,
+	}) => {
+		await opens(page, "large");
+		const { sequence } = RECORDS.large;
+		await drag(page, await placeOf(page, 20), await placeOf(page, 32));
+		const strip = pane(page).locator("[data-slot=tracks-strip]");
+		const whole = await boxOf(strip);
+		const mark = strip.locator('rect[height="2"]');
+		const wanted = whole.x + (26 / sequence.length) * whole.width;
+		expect(Math.abs(middleOf(await boxOf(mark)) - wanted)).toBeLessThan(2);
+		await tracks(page).focus();
+		for (let i = 0; i < 6; i++) await page.keyboard.press("Alt+ArrowRight");
+		await expect(said(page)).toHaveText(/^\d+–\d+ of 1190 are in view/);
+		const [, from, to] =
+			/^(\d+)–(\d+)/.exec((await said(page).textContent()) ?? "") ?? [];
+		expect(Number(from)).toBeGreaterThan(20);
+		const seen = await inView(page);
+		// One more may begin at the very edge.
+		expect(
+			Math.abs(seen.length - (Number(to) - Number(from) + 1)),
+		).toBeLessThan(2);
+		expect(seen.slice(0, 30).join("")).toBe(
+			sequence.slice(Number(from) - 1, Number(from) + 29),
+		);
+		const first = Number(from);
+		const places = await Promise.all((await letters(page).all()).map(boxOf));
+		const numbered = await tracks(page).locator("g.tabular-nums text").all();
+		expect(numbered.length).toBeGreaterThan(5);
+		for (const one of numbered) {
+			const position = Number(await one.textContent());
+			areSame(
+				middleOf(await boxOf(one)),
+				middleOf(places[position - first]),
+				`${position}`,
+			);
+		}
+	});
+
+	test("where several share a column the line is broken beside a base that was not measured, and a value beyond the scale has its mark", async ({
+		page,
+	}) => {
+		await opens(page, "large");
+		await pane(page).getByRole("button", { name: "Fit" }).click();
+		await expect(letters(page)).toHaveCount(0);
+		const [shape] = tracksOf(RECORDS.large);
+		const { length } = RECORDS.large.sequence;
+		const at = row(page, "SHAPE");
+		const lines = await boxesIn(at.locator("[data-slot=lines] path"));
+		const ground = Math.max(...lines.map(({ y }) => y));
+		const isThere = (position: number) =>
+			position > length || valueAt(shape, position) !== undefined;
+		const pairs = Array.from({ length: length / 2 }, (_, i) => 2 * i + 1);
+		const whole = pairs.filter((i) => isThere(i) && isThere(i + 1)).length;
+		expect(whole).toBeLessThan(pairs.length - 40);
+		expect(lines.filter(({ y }) => y === ground)).toHaveLength(whole);
+		// The value that stands behind a mean is faint: a line at its end is not, above zero and below.
+		for (const name of ["SHAPE", "SHAPE minus prediction"]) {
+			const of = (slot: string) =>
+				boxesIn(row(page, name).locator(`[data-slot=${slot}] path`));
+			const ends = new Set((await of("lines")).map(({ x, y }) => `${x} ${y}`));
+			const peaks = (await of("peaks")).filter(({ height }) => height > 0);
+			expect(peaks.length).toBeGreaterThan(400);
+			const bare = peaks.filter(
+				({ x, y, height }) =>
+					!ends.has(`${x} ${y - 1}`) && !ends.has(`${x} ${y + height}`),
+			);
+			expect(bare).toEqual([]);
+		}
+
+		await opens(page, "odd");
+		const odd = row(page, "Odd values");
+		const bars = await boxesIn(odd.locator("[data-slot=bars] path"));
+		const high = Math.min(...bars.map(({ y }) => y));
+		const marks = await boxesIn(odd.locator("[data-slot=lines] path"));
+		expect(marks.filter(({ y }) => y < high - 2)).toHaveLength(1);
+	});
+
+	test("a drag in a view of all of it comes to the end of the record", async ({
+		page,
+	}) => {
+		for (const name of ["large", "huge"] as const) {
+			await opens(page, name);
+			await pane(page).getByRole("button", { name: "Fit" }).click();
+			await expect(letters(page)).toHaveCount(0);
+			const { x, y, width } = await boxOf(tracks(page));
+			await drag(
+				page,
+				{ x: x + width - 200, y: y + 60 },
+				{ x: x + width + 5, y: y + 60 },
+			);
+			const { length } = RECORDS[name].sequence;
+			await expect(selection(page)).toContainText(`–${length})`);
+		}
+	});
+
+	test("a scale that does not begin at zero keeps to its row, and long numbers are as exact as there is room for", async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width: 1000, height: 1000 });
+		await opens(page, "RNA-001&tracks=unusual");
+		await page.getByRole("separator").focus();
+		await page.keyboard.press("End");
+		await expect(names(page)).toHaveCount(6);
+		const all = unusualOf(RECORDS["RNA-001"]);
+		for (const [i, name] of ["Stem", "Below"].entries()) {
+			const { least, most, values } = all[2 + i];
+			const label = await boxOf(numbers(page).nth(2 + i));
+			const bars = await boxesIn(
+				row(page, name).locator("[data-slot=bars] path"),
+			);
+			expect(bars).toHaveLength(72);
+			bars.sort((a, b) => a.x - b.x);
+			bars.forEach(({ y, height }, at) => {
+				expect(y).toBeGreaterThanOrEqual(label.y - 1);
+				expect(y + height).toBeLessThanOrEqual(label.y + label.height + 1);
+				const share = (most - (values[at] ?? 0)) / (most - least);
+				expect(Math.abs(height - share * label.height)).toBeLessThan(2);
+			});
+		}
+		const shown: string[] = [];
+		for (const position of [1, 2, 3, 4]) {
+			const { x, y } = await placeOf(page, position);
+			await page.mouse.move(x, y);
+			await expect(readout(page)).toContainText(`${position} · `);
+			shown.push((await numbers(page).nth(4).textContent()) ?? "");
+			// A row that has no room for all of it is not enough: the line at the foot tells the values too.
+			await expect(readout(page).locator(".sr-only")).toHaveCount(0);
+		}
+		expect(shown).toEqual(["1234.6", "1.5e6", "1.5e−4", "2e6"]);
+		// A track with the name of a stem is none, also where its own value is told.
+		await expect(readout(page).locator("span").first()).toContainText("Stem 1");
+		const first = await placeOf(page, 1);
+		const label = await boxOf(numbers(page).nth(2));
+		await page.mouse.move(first.x, label.y + label.height / 2);
+		await expect(readout(page)).toHaveText(
+			/^A1 · .* · Stem 1 · Stem −10 · SHAPE/,
+		);
+		await expect(readout(page).locator("span").first()).toHaveText(/Stem 1$/);
+		// A name without a single space is cut with a sign.
+		const long = names(page).nth(5).locator("span");
+		const { width } = await boxOf(numbers(page).nth(5));
+		expect(width).toBeGreaterThan(10);
+		expect(
+			await long.evaluate((one) => one.scrollHeight > one.clientHeight),
+		).toBe(true);
+		expect((await boxOf(long)).width).toBeLessThan(140);
+	});
+
+	test("two tracks with one name are two", async ({ page }) => {
+		const wrong: string[] = [];
+		page.on("console", (one) => {
+			if (one.type() === "error") wrong.push(one.text());
+		});
+		await opens(page, "RNA-001&tracks=unusual");
+		await expect(names(page).nth(1)).toHaveAccessibleName("SHAPE (2)");
+		await names(page).nth(1).click();
+		await expect(names(page).nth(1)).toHaveAttribute("aria-pressed", "true");
+		await expect(names(page).first()).toHaveAttribute("aria-pressed", "false");
+		await tracks(page).focus();
+		const told: string[] = [];
+		for (const { name, values } of unusualOf(RECORDS["RNA-001"])) {
+			await page.keyboard.press("ArrowDown");
+			const is = told.includes(name) ? `${name} (2)` : name;
+			await expect(said(page)).toContainText(
+				`${is} ${valueText(values[0] ?? NaN)}`,
+			);
+			told.push(name);
+		}
+		await page.keyboard.press("ArrowDown");
+		await expect(said(page)).toContainText("This is the last track");
+		// Another record takes their place, and none of them stays.
+		await page.evaluate(() => {
+			history.pushState(null, "", "/?structure=pseudoknot");
+			dispatchEvent(new PopStateEvent("popstate"));
+		});
+		await expect(names(page)).toHaveCount(2);
+		await expect(tracks(page).locator("[data-track]")).toHaveCount(2);
+		expect(wrong).toEqual([]);
+	});
+
+	test("where no row has the values the line at the foot has them, and what the file calls a base is always there", async ({
+		page,
+	}) => {
+		await opens(page, "tRNA-Phe&model=complex");
+		const { x, y } = await placeOf(page, 8);
+		await page.mouse.move(x, y);
+		const hidden = readout(page).locator(".sr-only");
+		await expect(hidden).toHaveText(/^ · SHAPE [\d.]+$/);
+		await expect(hidden).not.toContainText("chain");
+		await expect(readout(page)).toContainText("chain");
+		const line = page.getByRole("separator", { name: "Height of the tracks" });
+		await line.focus();
+		await page.keyboard.press("Home");
+		await expect(names(page)).toHaveCount(0);
+		const there = await placeOf(page, 9);
+		await page.mouse.move(there.x, there.y);
+		await expect(readout(page)).toContainText(/9 · .*SHAPE/);
+		await expect(hidden).toHaveCount(0);
+	});
+
+	test("the keyboard is never left without a place when a button has nothing more to lead to", async ({
+		page,
+	}) => {
+		// All of them are there at once: with more height there is nothing to give back.
+		await opens(page, "large&tracks=4");
+		await expect(names(page)).toHaveCount(6);
+		await page.getByRole("separator").focus();
+		await page.keyboard.press("End");
+		await expect(page.getByRole("separator")).toHaveAttribute(
+			"aria-valuetext",
+			"100 %",
+		);
+		await expect(names(page)).toHaveCount(6);
+		await expect(
+			pane(page).getByRole("button", { name: "Fewer tracks" }),
+		).toHaveCount(0);
+
+		await page.setViewportSize({ width: 1000, height: 560 });
+		await opens(page, "large&tracks=9");
+		const on = pane(page).getByRole("button", { name: /more tracks? below/ });
+		const back = pane(page).getByRole("button", { name: /more tracks? above/ });
+		await on.focus();
+		for (let i = 0; i < 12 && (await on.count()) > 0; i++)
+			await page.keyboard.press("Enter");
+		await expect(back).toBeVisible();
+		await expect(page.locator("body")).not.toBeFocused();
+		await back.focus();
+		for (let i = 0; i < 12 && (await back.count()) > 0; i++)
+			await page.keyboard.press("Enter");
+		await expect(back).toHaveCount(0);
+		await expect(tracks(page)).toBeFocused();
+	});
+
+	test("in forced colours a name stands on the ground of the page", async ({
+		page,
+	}) => {
+		await page.emulateMedia({ forcedColors: "active" });
+		await opens(page, "RNA-001&theme=dark");
+		const [fill, ground] = await tracks(page)
+			.locator("[data-slot=parts-row] g rect")
+			.first()
+			.evaluate((one) => {
+				const page = document.createElement("i");
+				page.style.backgroundColor = "Canvas";
+				document.body.append(page);
+				const is = getComputedStyle(page).backgroundColor;
+				page.remove();
+				return [getComputedStyle(one).fill, is];
+			});
+		expect(fill).toBe(ground);
+	});
+
+	test("what is heard of a row is what stands beside it, and nothing selected leads nowhere", async ({
+		page,
+	}) => {
+		await opens(page, "large");
+		await tracks(page).focus();
+		await page.keyboard.press("g");
+		await page.keyboard.type("1120-1130");
+		await page.keyboard.press("Enter");
+		await expect(tracks(page)).toBeFocused();
+		await expect(selection(page)).toContainText("1120–1130");
+		const [shape] = tracksOf(RECORDS.large);
+		const mean = valueText(meanOf([[1120, 1130]], shape).mean ?? NaN);
+		await page.keyboard.press("ArrowDown");
+		await expect(said(page)).toContainText(`mean SHAPE ${mean}`);
+		await expect(numbers(page).first()).toHaveText(mean);
+		await page.keyboard.press("ArrowRight");
+		await page.keyboard.press("ArrowUp");
+		await page.keyboard.press("ArrowDown");
+		const value = valueAt(shape, 1131);
+		await expect(said(page)).toContainText(
+			`SHAPE ${value === undefined ? "not measured" : valueText(value)}`,
+		);
+		await expect(said(page)).not.toContainText("mean");
+
+		const end = await boxOf(pane(page).locator("[data-slot=tracks-strip]"));
+		await page.mouse.click(end.x + end.width / 2, end.y + 8);
+		const there = (await inView(page)).join("");
+		expect(RECORDS.large.sequence.indexOf(there.slice(1, 40))).toBeGreaterThan(
+			400,
+		);
+		await page.getByRole("button", { name: "Clear" }).click();
+		await expect(selection(page)).toHaveText("");
+		expect((await inView(page)).join("")).toBe(there);
+	});
+
+	test("a view of all of it stays one when its pane gets narrower or wider", async ({
+		page,
+	}) => {
+		await opens(page);
+		await tracks(page).focus();
+		await page.keyboard.press("ArrowRight");
+		await page.setViewportSize({ width: 860, height: 800 });
+		await expect(letters(page)).toHaveCount(72);
+		const isWhole = async () => {
+			const last = await boxOf(letters(page).last());
+			const room = await boxOf(tracks(page));
+			return last.x + last.width < room.x + room.width;
+		};
+		await expect.poll(isWhole).toBe(true);
+		await opens(page, "large");
+		const fit = pane(page).getByRole("button", { name: "Fit" });
+		await fit.click();
+		for (const width of [1300, 700]) {
+			await page.setViewportSize({ width, height: 800 });
+			await expect(fit).toHaveAttribute("aria-disabled", "true");
+			await expect(pane(page).locator("[data-slot=tracks-strip]")).toHaveCount(
+				0,
+			);
+			const right = async () => {
+				const line = tracks(page).locator("[data-slot=parts-row] line");
+				const { x, width: wide } = await boxOf(line);
+				const room = await boxOf(tracks(page));
+				return Math.round(room.x + room.width - x - wide);
+			};
+			// As far from the edge as it is at any width.
+			await expect.poll(right).toBe(15);
+		}
+	});
+
+	test("held beyond the edge, a hand that shakes goes no faster than one that is still", async ({
+		page,
+	}) => {
+		await opens(page, "huge");
+		const { x, y, width } = await boxOf(tracks(page));
+		const goes = async (moves: number) => {
+			await page.mouse.move(x + width - 200, y + 60);
+			await page.mouse.down();
+			await page.mouse.move(x + width + 20, y + 60);
+			const from = Date.now();
+			for (let i = 0; i < moves; i++)
+				await page.mouse.move(x + width + 20 + (i % 2), y + 60);
+			const took = Date.now() - from;
+			await page.mouse.up();
+			const text = (await selection(page).textContent()) ?? "";
+			const many = Number(/^(\d+) nt/.exec(text)?.[1]);
+			return { many: many - 20, took };
+		};
+		const { many, took } = await goes(200);
+		// Twelve pixels a step and two for each pixel beyond: some eight bases in the time of a step.
+		expect(many).toBeLessThan((took / 60 + 4) * 9);
+	});
+
+	test("the wheel goes along over the names and the strip as well", async ({
+		page,
+	}) => {
+		await opens(page, "large");
+		const name = await boxOf(names(page).first());
+		const strip = await boxOf(pane(page).locator("[data-slot=tracks-strip]"));
+		for (const { x, y } of [
+			{ x: name.x + 4, y: name.y + 4 },
+			{ x: strip.x + strip.width / 2, y: strip.y + 8 },
+		]) {
+			const was = (await inView(page)).join("");
+			await page.mouse.move(x, y);
+			await page.mouse.wheel(0, 300);
+			await expect
+				.poll(async () => (await inView(page)).join(""))
+				.not.toBe(was);
+		}
+	});
+
+	test("a pixel at the end of a thin window is as much as a pixel of the strip", async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width: 480, height: 700 });
+		await opens(page, "huge");
+		for (let i = 0; i < 3; i++)
+			await pane(page).getByRole("button", { name: "Zoom in" }).click();
+		const was = (await inView(page)).length;
+		const at = await boxOf(pane(page).locator("[data-slot=tracks-window]"));
+		const strip = await boxOf(pane(page).locator("[data-slot=tracks-strip]"));
+		expect((was / 2982) * strip.width).toBeLessThan(3);
+		const y = at.y + at.height / 2;
+		const x = at.x + at.width + 4;
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		await page.mouse.move(x + 1, y);
+		const each = 2982 / strip.width;
+		await expect
+			.poll(async () => (await inView(page)).length)
+			.toBeGreaterThan(was + each - 3);
+		expect((await inView(page)).length).toBeLessThan(was + each + 3);
+		await page.mouse.up();
+	});
+
+	test("a drag that the system takes away is given up, a click moves nothing, and the rows are found again where they were", async ({
+		page,
+	}) => {
+		await opens(page, "large&tracks=9");
+		await drag(page, await placeOf(page, 20), await placeOf(page, 32));
+		const was = "13 nt of lncRNA-7 (20–32)";
+		await expect(selection(page)).toHaveText(was);
+		const { x, y } = await placeOf(page, 40);
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		await page.mouse.move(x + 100, y, { steps: 4 });
+		await expect(selection(page)).toContainText("(40–");
+		await tracks(page).dispatchEvent("pointercancel", { pointerId: 1 });
+		await expect(selection(page)).toHaveText(was);
+		await page.mouse.up();
+		await expect(selection(page)).toHaveText(was);
+
+		// The last one in sight: what comes next to it is not brought into sight for it.
+		const before = (await inView(page)).join("");
+		const last = await placeOf(page, before.length - 2);
+		await page.mouse.click(last.x, last.y);
+		await expect(selection(page)).toContainText(`${before.length - 2} of`);
+		expect((await inView(page)).join("")).toBe(before);
+
+		const room = await boxOf(pane(page));
+		await page.mouse.move(room.x + 400, room.y + room.height - 30);
+		await page.mouse.wheel(0, 200);
+		await expect(names(page).nth(1)).toHaveAccessibleName(/^Feature/);
+		const shown = await seenNames(page);
+		const toggle = views(page).getByRole("button", { name: "Tracks" });
+		await toggle.click();
+		await toggle.click();
+		expect(await seenNames(page)).toEqual(shown);
+	});
+
+	test("the row that the person is in is the bright one, of the pointer or else of the keys", async ({
+		page,
+	}) => {
+		await opens(page);
+		await tracks(page).focus();
+		for (let i = 0; i < 2; i++) await page.keyboard.press("ArrowDown");
+		const bright = numbers(page).locator("b.text-chalk");
+		await expect(bright).toHaveCount(1);
+		const rowOf = async (name: string) => {
+			const { y, height } = await boxOf(row(page, name));
+			const box = await boxOf(bright);
+			const middle = box.y + box.height / 2;
+			return middle > y - 8 && middle < y + height + 8;
+		};
+		expect(await rowOf("SHAPE minus prediction")).toBe(true);
+		const { x } = await placeOf(page, 45);
+		const { y, height } = await boxOf(row(page, "SHAPE"));
+		await page.mouse.move(x, y + height - 2);
+		await expect.poll(() => rowOf("SHAPE")).toBe(true);
+		// A key leads back to its own row, and in the row of the sequence it is none of them.
+		await page.keyboard.press("ArrowUp");
+		await page.keyboard.press("ArrowDown");
+		await expect.poll(() => rowOf("SHAPE minus prediction")).toBe(true);
+		const letter = await placeOf(page, 40);
+		await page.mouse.move(letter.x, letter.y);
+		await expect(bright).toHaveCount(0);
+		// With the pointer in the drawing, and the keys no longer in use, it is none of them.
+		await page.locator('circle[data-position="20"]').hover();
+		await expect(readout(page)).toContainText("A20");
+		await expect.poll(() => rowOf("SHAPE minus prediction")).toBe(true);
 	});
 
 	test("a drag selects along the sequence in every row, and is shown in the drawing while it goes on", async ({

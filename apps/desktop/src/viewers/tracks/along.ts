@@ -29,6 +29,12 @@ export const begun = (room: Room): Along => ({
 export const isPartly = ({ cell }: Along, { length, width }: Room) =>
 	cell * length > width + 0.5;
 
+/** All of it, whatever the pane comes to be: `atSize` makes it as large as that. */
+const WHOLE: Along = { cell: 0, before: 0 };
+/** What is kept of a view. One that shows all of the record goes on to do so when its pane gets wider or narrower. */
+export const keptOf = (view: Along, room: Room): Along =>
+	view.cell <= allOf(room).cell ? WHOLE : view;
+
 /** Neither smaller than all of it nor beyond its ends. */
 function held({ cell, before }: Along, room: Room): Along {
 	const least = allOf(room).cell;
@@ -62,6 +68,13 @@ export const positionAt = (
 	x: number,
 ) => within(Math.floor(x / cell + before) + 1, 1, length);
 
+/**
+ * Of a place beyond an edge of the pane the base at that edge. Where many share a pixel it is the last of them at the right one: else
+ * a drag would not come to the end of the record.
+ */
+export const positionInPane = (view: Along, room: Room, x: number) =>
+	positionAt(view, room, within(x, 0, room.width - 0.001));
+
 /** Moved as little as needed until this run is in sight, and what comes next to it; where it is too long for that, its beginning. What was far away comes to the middle. */
 export function showing(
 	view: Along,
@@ -74,9 +87,12 @@ export function showing(
 	const over = right - (room.width - margin);
 	if (left >= margin && over <= 0) return view;
 	const by = left < margin || isLong ? margin - left : -over;
-	return isLong || Math.abs(by) < room.width / 2
-		? moved(view, room, by)
-		: inMiddle(view, room, [from, to]);
+	const next =
+		isLong || Math.abs(by) < room.width / 2
+			? moved(view, room, by)
+			: inMiddle(view, room, [from, to]);
+	// At an end of it there is nowhere to go: then it is the same one.
+	return next.cell === view.cell && next.before === view.before ? view : next;
 }
 const inMiddle = (
 	view: Along,
@@ -108,6 +124,8 @@ const STEPS = [10, 20, 50];
 export const EDGE = 6;
 /** The positions that have a number: every ten of them, or as many as there is room for. */
 export function ticksOf(view: Along, room: Room): readonly number[] {
+	// Without any room no step would ever be wide enough.
+	if (!(view.cell > 0)) return [];
 	const isWide = (step: number) => step * view.cell >= 46;
 	let step = STEPS.find(isWide) ?? 100;
 	while (!isWide(step)) step *= `${step}`.startsWith("2") ? 2.5 : 2;
@@ -159,7 +177,9 @@ export function peakOf(
 ):
 	| { value: number; position: number; mean: number; isWhole: boolean }
 	| undefined {
-	const far = isSigned(track) ? Math.abs : (value: number) => value;
+	const isBelow = track.most <= 0 && track.least < 0;
+	const far = (value: number) =>
+		isSigned(track) ? Math.abs(value) : isBelow ? -value : value;
 	let peak: { value: number; position: number } | undefined;
 	let [sum, many] = [0, 0];
 	for (let position = from; position <= to; position++) {
