@@ -185,13 +185,18 @@ export class Sessions {
 	}
 
 	// ---- What the service has ----
-	/** The list as it is now. Comes back with it, or with nothing where it could not be read. */
-	load = async (): Promise<ListedSession[] | undefined> => {
+	/** The list as it is now. Comes back with it, or with nothing where it could not be read; where it was asked for again, with the later one. */
+	load = (): Promise<ListedSession[] | undefined> => {
+		this.#loading = this.#loads();
+		return this.#loading;
+	};
+	#loading?: Promise<ListedSession[] | undefined>;
+	#loads = async (): Promise<ListedSession[] | undefined> => {
 		const nth = ++this.#asked.list;
 		const isLast = () => nth === this.#asked.list;
 		try {
 			const listed = await this.routes.listSessions(this.#project);
-			if (!isLast()) return listed;
+			if (!isLast()) return this.#loading;
 			const has = listed
 				// One in which nothing was ever said is nothing to come back to.
 				.filter(({ unused, named }) => !unused || named)
@@ -218,7 +223,8 @@ export class Sessions {
 			this.#findsRemoved(new Set(listed.map((one) => one.session_id)));
 			return listed;
 		} catch (error) {
-			if (isLast()) this.#set({ failure: reasonOf(error as AgentFailure) });
+			if (!isLast()) return this.#loading;
+			this.#set({ failure: reasonOf(error as AgentFailure) });
 		}
 	};
 	/** What there is to start a session with. `fresh`: not what the service remembers, for the person has done something about it. */
@@ -349,7 +355,7 @@ export class Sessions {
 	resume = async (id: string, request: string) => {
 		const { session_id, state, resumable } = await this.routes
 			.resumeSession(this.#project, id, { request_id: request })
-			.catch(this.#looksForIt);
+			.catch(this.#looksFor(id));
 		return { id: session_id, isRead: state === "closed" && !resumable };
 	};
 	/** Gives it the person's own name, or with an empty one takes that back. Comes back with the reason where it was not kept. */
@@ -362,7 +368,11 @@ export class Sessions {
 		try {
 			const row = await this.routes
 				.renameSession(this.#project, id, name)
-				.catch(this.#looksForIt);
+				.catch(async (failure: AgentFailure): Promise<never> => {
+					// Only its row is missing, for all that this says: it can run without one.
+					if (isUnknown(failure)) await this.load();
+					throw failure;
+				});
 			if (!isOver())
 				this.#set({
 					listed: this.#now.listed?.map((one) =>
@@ -623,12 +633,19 @@ export class Sessions {
 	};
 	/** Has the service read a session from its record, once it has started again since. */
 	#reads = (id: string) =>
-		this.routes.openSession(this.#project, id).catch(this.#looksForIt);
-	/** Where the service does not know a session, the list says whether the project still has it. */
-	#looksForIt = async (failure: AgentFailure): Promise<never> => {
-		if (isUnknown(failure)) await this.load();
-		throw failure;
-	};
+		this.routes.openSession(this.#project, id).catch(this.#looksFor(id));
+	/**
+	 * Where the service does not know a session, the list says whether the project still has it. If not, it was removed, also where
+	 * this window has not heard yet that it is over.
+	 */
+	#looksFor =
+		(id: string) =>
+		async (failure: AgentFailure): Promise<never> => {
+			const listed = isUnknown(failure) ? await this.load() : undefined;
+			if (listed && !listed.some(({ session_id }) => session_id === id))
+				this.#now.opened.find(({ live }) => live.id === id)?.live.removed();
+			throw failure;
+		};
 	/**
 	 * What works or waits is followed, also where it was begun before this window was opened: it can need the person. So is one that
 	 * was closed and that somebody else has opened again.

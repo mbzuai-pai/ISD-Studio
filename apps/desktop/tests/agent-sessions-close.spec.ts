@@ -10,6 +10,7 @@ import {
 	does,
 	head,
 	holds,
+	isClosedHere,
 	newSession,
 	open,
 	row,
@@ -572,6 +573,7 @@ test("once it is open again nothing says that it is closed, also where the messa
 	await head(page).click();
 	await entry(page, "Close session").click();
 	await expect(line(page)).toHaveText(/^Closed · /);
+	await isClosedHere(page, /Fold rna-7/);
 	await does(page, (sessions) =>
 		sessions.of("session-1").breaks("sendMessage", {
 			status: 422,
@@ -587,6 +589,10 @@ test("once it is open again nothing says that it is closed, also where the messa
 	await expect(line(page)).toBeEmpty();
 	await goesOn();
 	await expect(field(page)).toHaveText("And at 25 °C?");
+	// The window has taken in that it is open.
+	await expect(row(page, /Fold rna-7/)).not.toHaveAccessibleDescription(
+		/Closed/,
+	);
 	await page.waitForTimeout(300);
 	await expect(turns(page)).toHaveCount(1);
 	expect(await line(page).textContent()).toBe("");
@@ -631,6 +637,7 @@ test("a turn that only begins is stopped too before it is closed", async ({
 	await head(page).click();
 	await entry(page, "Close session").click();
 	await expect(line(page)).toHaveText(/^Closed · /);
+	await isClosedHere(page, /Fold rna-7/);
 	const sends = await holds(page, "sendMessage", "session-1");
 	const stops = await holds(page, "interruptSession", "session-1");
 	await say(page, "Work");

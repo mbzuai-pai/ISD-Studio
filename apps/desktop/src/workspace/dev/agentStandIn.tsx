@@ -6,7 +6,6 @@ import {
 	useCallback,
 	useEffect,
 	useEffectEvent,
-	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -1861,17 +1860,6 @@ export function useAgentStandIn({
 	const tighter =
 		chosen.limits !== undefined &&
 		strictness(chosen.limits) < strictness(runs.limits);
-	const mark = ending?.mark;
-	const shownApprovals = useMemo(
-		() =>
-			approvals.map((one) => ({
-				...one,
-				/** Why it does not count, or will not. */
-				mark: one.since ? approvalsEnded(limitsOf(one.since).label).mark : mark,
-				ended: one.since !== undefined,
-			})),
-		[approvals, mark],
-	);
 	const lines = linesFor({
 		writing,
 		chosen,
@@ -1943,7 +1931,14 @@ export function useAgentStandIn({
 		tighter: tighter && chosen.limits ? limitsOf(chosen.limits).label : "",
 		model: runs.model,
 		choose,
-		approvals: shownApprovals,
+		approvals: approvals.map((one) => ({
+			...one,
+			/** Why it does not count, or will not. */
+			mark: one.since
+				? approvalsEnded(limitsOf(one.since).label).mark
+				: ending?.mark,
+			ended: one.since !== undefined,
+		})),
 		/** It counts no more at once, and leaves a line in the turns, as every answer does. */
 		revoke: (gone: string) => {
 			const one = approvals.find(({ id }) => id === gone);
