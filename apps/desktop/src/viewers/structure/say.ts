@@ -130,7 +130,8 @@ export function baseText(
 			? ["paired with", nameOf(partner), kind && `(${kind})`]
 					.filter(Boolean)
 					.join(" ")
-			: elements.isKnown && "unpaired",
+			: // In a loop it is that.
+				elements.isKnown && element.kind === "unpaired" && "unpaired",
 		pseudoknot?.name,
 		// A record without a pair is one part of that name.
 		element.kind !== "unpaired" && element.name,

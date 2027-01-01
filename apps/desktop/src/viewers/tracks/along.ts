@@ -107,8 +107,8 @@ export function ticksOf(view: Along, room: Room): readonly number[] {
 		const half = 3.5 * `${at}`.length;
 		if (middle > half - EDGE && middle < room.width - half + EDGE) out.push(at);
 	}
-	// The first base has its number too, where that does not touch the next one.
-	return first === 1 && (step - 1) * view.cell >= 24 ? [1, ...out] : out;
+	// The first base has its number too: the next one is far enough away.
+	return first === 1 ? [1, ...out] : out;
 }
 
 /** One base, or as many neighbours as share a pixel. */
@@ -139,17 +139,21 @@ export function columnsOf(view: Along, room: Room): readonly Column[] {
 	return out;
 }
 
-/** What a column shows of its bases: the value that is furthest from nothing, so that a narrow peak is not lost. None where none was measured. */
+/** What a column shows of its bases: the value that is furthest from nothing, so that a narrow peak is not lost. None where none was measured, and `isWhole` where each of them was. */
 export function peakOf(
 	track: Track,
 	{ from, to }: Pick<Column, "from" | "to">,
-): { value: number; position: number } | undefined {
+): { value: number; position: number; isWhole: boolean } | undefined {
 	const far = isSigned(track) ? Math.abs : (value: number) => value;
 	let peak: { value: number; position: number } | undefined;
+	let isWhole = true;
 	for (let position = from; position <= to; position++) {
 		const value = valueAt(track, position);
-		if (value === undefined) continue;
+		if (value === undefined) {
+			isWhole = false;
+			continue;
+		}
 		if (!peak || far(value) > far(peak.value)) peak = { value, position };
 	}
-	return peak;
+	return peak && { ...peak, isWhole };
 }

@@ -52,7 +52,12 @@ import {
 import type { Linked } from "../model/model";
 import { TOUCHING } from "../model/near";
 import { Divider } from "../tracks/Divider";
-import { naturalHeight, openedHeight, TracksView } from "../tracks/TracksView";
+import {
+	type Kept,
+	naturalHeight,
+	openedHeight,
+	TracksView,
+} from "../tracks/TracksView";
 import {
 	elementsOf,
 	type Range,
@@ -389,9 +394,11 @@ function Recorded({
 	/** How high the tracks and the views are together. */
 	const [high, setHigh] = useState(LOW);
 	const isLow = high < LOW;
-	/** What is shown where there is no height for more; and how high the person has made the tracks. */
+	/** What is shown where there is no height for more; whether the tracks are where there is, and how high the person has made them. */
 	const [alone, setAlone] = useState<Place>();
+	const [hasTracks, setHasTracks] = useState(true);
 	const [tracksHigh, setTracksHigh] = useState<number>();
+	const keptTracks = useRef<Kept>({});
 	useLayoutEffect(() => {
 		const at = place.current;
 		if (!at) return;
@@ -443,17 +450,18 @@ function Recorded({
 				0,
 				hasRoom ? undefined : 1,
 			);
-	const withTracks = !only || only === "Tracks";
+	const withTracks = only ? only === "Tracks" : hasTracks || open.length === 0;
 	const natural = naturalHeight(tracks.length, paired !== undefined);
 	const opened = openedHeight(tracks.length, paired !== undefined);
 	const mostHigh = high - GAP - UNDER;
 	const atFirst = Math.min(natural, high * 0.45);
 	const tracksAre = Math.min(Math.max(tracksHigh ?? atFirst, TRACKS), mostHigh);
-	/** All of them are shown that there is room for, and at first there were fewer. */
+	/** They can have more room, or have all that there is, and at first had less. */
+	const canGrow = open.length > 0 && tracksAre < Math.min(opened, mostHigh);
 	const isOpened =
 		open.length > 0 &&
+		!canGrow &&
 		tracksHigh !== undefined &&
-		tracksAre >= Math.min(opened, mostHigh) &&
 		atFirst < natural;
 	/** The atoms of the model have the colours of their elements. */
 	const withElements =
@@ -1202,6 +1210,11 @@ function Recorded({
 									? where
 									: "");
 
+	/** Where the line is cut the values stay: they are what is read there. */
+	const valuesAt = tracks
+		.map(({ name }) => readout.indexOf(` · ${name} `))
+		.filter((at) => at > 0)
+		.reduce((first, at) => Math.min(first, at), readout.length);
 	/** The line tells of the one thing that is selected already, and more than its name. */
 	const isToldThere = site
 		? // "MG 20" is another one than "MG 2".
@@ -1356,15 +1369,16 @@ function Recorded({
 		speaksNow(text);
 	};
 	const opens = (one: Place) => {
-		if (one === only)
+		const isOpen = one === "Tracks" ? withTracks : open.includes(one);
+		if (isOpen && open.length + (withTracks ? 1 : 0) === 1)
 			// The button stays as it is, which only who sees it can tell from one that does not work.
 			return speaksNow("One view stays open");
 		setAlone(one);
-		if (one === "Tracks") return;
+		if (one === "Tracks") return setHasTracks(only !== undefined || !isOpen);
 		const others = wanted.filter((other) => other !== one);
-		if (!open.includes(one)) return setWanted([one, ...others]);
-		// The tracks have its room then.
-		setWanted(hasRoom ? others : []);
+		if (!isOpen) return setWanted([one, ...others]);
+		// Where it was the last one the tracks have its room then.
+		setWanted(open.length > 1 ? others : []);
 	};
 	/** Something was done: what the line said before is no longer so. */
 	const tellsDone = (text: string) => {
@@ -1725,16 +1739,16 @@ function Recorded({
 						</p>
 					)}
 					{/* At the edge, where they stay whatever the colours need. */}
-					{(views.length > 1 || only) && (
+					{views.length > 0 && (
 						<fieldset className="flex shrink-0 gap-1">
 							<legend className="sr-only">Views</legend>
-							{(only ? (["Tracks", ...views] as const) : views).map((one) => (
+							{(["Tracks", ...views] as const).map((one) => (
 								<Button
 									key={one}
 									variant="ghost"
 									size="sm"
 									aria-pressed={
-										one === "Tracks" ? only === one : open.includes(one)
+										one === "Tracks" ? withTracks : open.includes(one)
 									}
 									className={SWITCH}
 									onClick={() => opens(one)}
@@ -1775,22 +1789,27 @@ function Recorded({
 							onDrag={setDragged}
 							onHover={(now) => {
 								setHovered({ ...now, view: "Tracks" });
-								if (now.part) setWhy(undefined);
+								if (now.position || now.part) setWhy(undefined);
 							}}
 							row={row}
 							onRow={(now) => setRow(now?.name)}
-							isMore={isOpened}
-							onMore={() => setTracksHigh(isOpened ? undefined : opened)}
+							onMore={canGrow ? () => setTracksHigh(opened) : undefined}
+							onFewer={isOpened ? () => setTracksHigh(undefined) : undefined}
+							kept={keptTracks}
+							onColour={(one) => {
+								setColouring(one.name);
+								leavesElements();
+							}}
 							onSay={says}
 							onTell={tellsDone}
 							onGoTo={asksWhere}
 							onReturn={returns}
 							withCursor={withCursor}
 							description={[
-								...tracks.map((one) => `${one.name}${spanText(one)}`),
 								summary ? `Selected: ${summary}` : "Nothing is selected",
 								mean,
 								`The cursor is on ${where}`,
+								...tracks.map((one) => `${one.name}${spanText(one)}`),
 								"The question mark shows every key",
 							]
 								.filter(Boolean)
@@ -2052,9 +2071,21 @@ function Recorded({
 								data-slot="readout"
 								// Where it is cut.
 								title={readout}
-								className="min-w-0 flex-1 truncate"
+								className="flex min-w-0 flex-1"
 							>
-								{readout}
+								<span
+									className={cn(
+										"shrink-[99] truncate",
+										valuesAt > 8 && "min-w-14",
+									)}
+								>
+									{readout.slice(0, valuesAt)}
+								</span>
+								{valuesAt < readout.length && (
+									<span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">
+										{readout.slice(valuesAt)}
+									</span>
+								)}
 							</p>
 							{/* What has no room goes to a second row, which is not seen: first the mean. */}
 							<div

@@ -113,7 +113,7 @@ test("the drawing and the model have one selection", async ({ page }) => {
 	// And the other way round: a base that stands out of a loop.
 	const at = await placeOf(page, 19);
 	await page.mouse.move(at.x, at.y);
-	await expect(readout(page)).toContainText("20 · unpaired · Hairpin loop 1");
+	await expect(readout(page)).toContainText("20 · Hairpin loop 1");
 	// What the pointer is on in one view is marked in the other.
 	const outline = page.locator("[data-slot=drawing-outline]");
 	await expect(outline).toHaveAttribute("data-name", "Hairpin loop 1");
@@ -590,7 +590,7 @@ test("a residue is found by its chain and number, and said to be the one that it
 	};
 	await goes("A:108");
 	await expect(readout(page)).toHaveText(
-		"U8 · unpaired · Multiloop 1 · SHAPE 0.793 · PSU 108 (pseudouridine) in chain A",
+		"U8 · Multiloop 1 · SHAPE 0.793 · PSU 108 (pseudouridine) in chain A",
 	);
 	await goes("118");
 	const why = page.locator("form [role=status]");
@@ -1785,16 +1785,16 @@ test("what the pointer lies on is told anew when the model moves under it, and n
 	await opens(page);
 	const at = await placeOf(page, 19);
 	await page.mouse.move(at.x, at.y);
-	await expect(readout(page)).toContainText("20 · unpaired · Hairpin loop 1");
+	await expect(readout(page)).toContainText("20 · Hairpin loop 1");
 	// The wheel brings closer what is under the pointer.
 	for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -60);
 	await still(page);
-	await expect(readout(page)).toContainText("20 · unpaired · Hairpin loop 1");
+	await expect(readout(page)).toContainText("20 · Hairpin loop 1");
 	const closer = await still(page);
 	for (let i = 0; i < 14; i++) await page.mouse.wheel(0, -60);
 	const near = await still(page);
 	expect(differs(closer, near)).toBeGreaterThan(1);
-	await expect(readout(page)).toContainText("20 · unpaired · Hairpin loop 1");
+	await expect(readout(page)).toContainText("20 · Hairpin loop 1");
 	// Under a pointer that lies still other bases come and go.
 	const { x, y } = at;
 	await page.mouse.wheel(0, 400);
@@ -1837,7 +1837,7 @@ test("what the pointer lies on is told anew when the model moves under it, and n
 	await still(page);
 	await page.mouse.move(at.x + 1, at.y);
 	await page.mouse.move(at.x, at.y);
-	await expect(readout(page)).toContainText("20 · unpaired · Hairpin loop 1");
+	await expect(readout(page)).toContainText("20 · Hairpin loop 1");
 	await page.keyboard.press("Alt+ArrowLeft");
 	await expect(page.locator("[data-slot=pointed]")).toHaveCount(0);
 	await expect(readout(page)).toContainText("A1 · paired with U72");

@@ -287,8 +287,8 @@ test("letters that a file can hold and values that are none are shown as they ar
 	// Next to nothing is not nothing, and what lies beyond an end is said as it is.
 	await says(1, "G1 · paired with C14 · Stem 1 · Odd values 0");
 	await says(2, "G2 · paired with R13 · Stem 1 · Odd values 0.0004");
-	await says(6, "G6 · unpaired · Hairpin loop 1 · Odd values −0.5");
-	await says(7, "A7 · unpaired · Hairpin loop 1 · Odd values 1.5");
+	await says(6, "G6 · Hairpin loop 1 · Odd values −0.5");
+	await says(7, "A7 · Hairpin loop 1 · Odd values 1.5");
 	await expect(page.locator("[data-slot=legend]")).toHaveText("≤ 0≥ 1");
 	const bases = await paintedOf(page);
 	expect(bases.flatMap(({ dotted }, i) => (dotted ? [i + 1] : []))).toEqual([
@@ -359,7 +359,7 @@ test("another record starts afresh, another state of the same one keeps the base
 	expect((await paintedOf(page))[2].at).not.toEqual(before);
 	await drawing(page).focus();
 	await page.keyboard.press("Escape");
-	await expect(readout(page)).toContainText("G3 · unpaired");
+	await expect(readout(page)).toContainText("G3 · 5′ end");
 	await becomes(page, "RNA-001");
 	await drawing(page).focus();
 	await page.keyboard.press(

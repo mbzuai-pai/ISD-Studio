@@ -4,6 +4,7 @@ import { type PointerEvent, type ReactNode, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { Range } from "../structure/elements";
 import { type Along, atSize, type Room } from "./along";
+import { useEscape } from "./held";
 
 /** So near to an end of the window it is that end which is taken, in pixels. */
 const END = 5;
@@ -16,6 +17,7 @@ export function Strip({
 	height,
 	selected,
 	onView,
+	onHeld,
 	children,
 }: {
 	view: Along;
@@ -23,6 +25,8 @@ export function Strip({
 	height: number;
 	selected: readonly Range[];
 	onView: (view: Along) => void;
+	/** The pointer has hold of it: it stays, also where all of the record is in sight meanwhile. */
+	onHeld: (isHeld: boolean) => void;
 	/** The record as it is drawn here, from end to end. */
 	children: ReactNode;
 }) {
@@ -42,7 +46,20 @@ export function Strip({
 				: undefined;
 	/** From where the window is moved, or the base at which its other end stays. */
 	const held = useRef<{ from: number } | { stays: number }>(undefined);
-	const [isAtEnd, setAtEnd] = useState(false);
+	const was = useRef(view);
+	const [isHeld, setHeld] = useState(false);
+	/** What a press would take here. */
+	const [on, setOn] = useState<"end" | "window">();
+	const holds = (now: typeof held.current) => {
+		held.current = now;
+		if (now) was.current = view;
+		setHeld(now !== undefined);
+		onHeld(now !== undefined);
+	};
+	useEscape(isHeld, () => {
+		onView(was.current);
+		holds(undefined);
+	});
 	const goes = (x: number) => {
 		const now = held.current;
 		if (!now) return;
@@ -70,7 +87,13 @@ export function Strip({
 			data-slot="tracks-strip"
 			className={cn(
 				"absolute inset-x-0 touch-none",
-				isAtEnd ? "cursor-ew-resize" : "cursor-default",
+				on === "end"
+					? "cursor-ew-resize"
+					: on === "window"
+						? isHeld
+							? "cursor-grabbing"
+							: "cursor-grab"
+						: "cursor-pointer",
 			)}
 			style={{ height }}
 			// The keys stay with whoever has them.
@@ -81,27 +104,24 @@ export function Strip({
 				const x = placeOf(event);
 				const end = endAt(x);
 				if (end)
-					held.current = {
+					return holds({
 						stays:
 							end === "from" ? view.before + width / view.cell : view.before,
-					};
-				else {
-					const isIn = x >= left && x <= left + wide;
-					held.current = { from: isIn ? x - left : wide / 2 };
-					if (!isIn) goes(x);
-				}
+					});
+				const isIn = x >= left && x <= left + wide;
+				holds({ from: isIn ? x - left : wide / 2 });
+				if (isIn) return;
+				setOn("window");
+				goes(x);
 			}}
 			onPointerMove={(event) => {
 				const x = placeOf(event);
 				if (held.current) goes(x);
-				else setAtEnd(endAt(x) !== undefined);
+				else if (endAt(x)) setOn("end");
+				else setOn(x >= left && x <= left + wide ? "window" : undefined);
 			}}
-			onPointerUp={() => {
-				held.current = undefined;
-			}}
-			onPointerCancel={() => {
-				held.current = undefined;
-			}}
+			onPointerUp={() => holds(undefined)}
+			onPointerCancel={() => holds(undefined)}
 		>
 			<svg aria-hidden className="absolute inset-0 size-full">
 				{children}

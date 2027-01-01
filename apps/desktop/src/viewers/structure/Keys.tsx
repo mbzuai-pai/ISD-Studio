@@ -16,7 +16,6 @@ const [MOD, ALT] = detectPlatform() === "mac" ? ["⌘", "⌥"] : ["Ctrl", "Alt"]
 const k = (text: string) => formatShortcut(text);
 const KEYS: readonly (readonly [string, string])[] = [
 	["← →", "The base before, the base after"],
-	["↑ ↓", "To the base it is paired with, and back"],
 	["Page Up, Page Down", "Ten bases back or on"],
 	["Shift with one of these", "Select from here to there"],
 	[`N, ${k("Shift+N")}`, "The next stem or loop, the one before"],
@@ -30,7 +29,6 @@ const KEYS: readonly (readonly [string, string])[] = [
 	[`${k("Mod+Z")}, ${k("Mod+Shift+Z")}`, "The selection before, and on again"],
 	[k("Mod+C"), "Copy the selected sequence"],
 	["+  −  0", "Closer, further away, all of it"],
-	[`${ALT} with an arrow`, "Move the drawing that way"],
 ];
 const CLICK = "Click";
 const TWICE = "Double click";
@@ -41,6 +39,10 @@ const POINTER: readonly (readonly [string, string])[] = [
 	[`${MOD} and click`, "Add a base, or take it out"],
 	["Drag along the tracks or an arc diagram", "Select from here to there"],
 	[`Pinch, or ${MOD} and the wheel`, "Closer, or further away"],
+];
+const DRAWING: readonly (readonly [string, string])[] = [
+	["↑ ↓", "To the base it is paired with, and back"],
+	[`${ALT} with an arrow`, "Move the drawing that way"],
 ];
 /** In the tracks there is another row below, and not the partner. */
 const TRACKS: readonly (readonly [string, string])[] = [
@@ -86,14 +88,8 @@ const FROM_MODEL: readonly (readonly [string, string])[] = [
 	["Faint base", "It is missing in the model"],
 ];
 
-/** What goes by pairs, stems and loops, or moves the drawing of them. */
-const BY_PAIRS = [
-	"↑ ↓",
-	`N, ${k("Shift+N")}`,
-	`S, ${k("Shift+S")}`,
-	"P",
-	`${ALT} with an arrow`,
-];
+/** What goes by pairs, stems and loops. */
+const BY_PAIRS = [`N, ${k("Shift+N")}`, `S, ${k("Shift+S")}`, "P"];
 /** In the table it is these that lead to the partner. */
 const TO_PARTNER = "← →";
 
@@ -192,6 +188,12 @@ export function Keys({
 							title="In the tracks"
 							rows={TRACKS.slice(withTracks ? 0 : 1)}
 						/>
+						{withPairs && (
+							<List
+								title={withModel ? "In 2D and 3D" : "In 2D"}
+								rows={DRAWING}
+							/>
+						)}
 						{withModel && <List title="In the 3D model" rows={MODEL} />}
 						{withModel && (
 							<List

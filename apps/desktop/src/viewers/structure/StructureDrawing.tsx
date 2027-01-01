@@ -49,6 +49,7 @@ import {
 	stretchedTo,
 	taken,
 	toggled,
+	toggledParts,
 } from "./selection";
 import { SWITCH, Tool } from "./Tool";
 import {
@@ -773,7 +774,7 @@ export function StructureDrawing({
 		namedAt(at) ??
 		(baseNear(point) ? undefined : lineNear(point)) ??
 		partNear(point);
-	/** A whole stem or loop, beside what is selected already where `Mod` or Shift is down. */
+	/** A whole stem or loop; beside what is selected already where Shift is down, and with `Mod` also out of it. */
 	const takes = (
 		index: number,
 		event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean },
@@ -784,11 +785,13 @@ export function StructureDrawing({
 		if (ranges.length === 0) return;
 		const cursor = from ?? ranges[0][0];
 		(isDouble ? doubleClick : click)(
-			taken(
-				picked,
-				isMod(event) || event.shiftKey ? [...picked.ranges, ...ranges] : ranges,
-				[cursor, cursor],
-			),
+			isMod(event)
+				? toggledParts(picked, ranges, [cursor, cursor])
+				: taken(
+						picked,
+						event.shiftKey ? [...picked.ranges, ...ranges] : ranges,
+						[cursor, cursor],
+					),
 		);
 	};
 	const drag = useRef<{

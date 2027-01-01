@@ -44,7 +44,10 @@ export const isSame = (a: readonly Range[], b: readonly Range[]) =>
 	a.length === b.length &&
 	a.every(([from, to], i) => from === b[i][0] && to === b[i][1]);
 
-const without = (ranges: readonly Range[], [first, last]: Range) =>
+const without = (
+	ranges: readonly Range[],
+	[first, last]: Range,
+): readonly Range[] =>
 	ranges.flatMap(([from, to]): Range[] =>
 		last < from || to < first
 			? [[from, to]]
@@ -102,6 +105,22 @@ export function taken(
 ): Picked {
 	const all = joined(ranges);
 	return { ranges: all, cursor, anchor: cursor[0], beside: all };
+}
+
+/** Whole parts are added, or taken out where all of them were selected. */
+export function toggledParts(
+	now: Picked,
+	ranges: readonly Range[],
+	cursor: Range,
+): Picked {
+	const isIn = ranges.every(([from, to]) =>
+		now.ranges.some(([a, b]) => a <= from && to <= b),
+	);
+	return taken(
+		now,
+		isIn ? ranges.reduce(without, now.ranges) : [...now.ranges, ...ranges],
+		cursor,
+	);
 }
 
 /**

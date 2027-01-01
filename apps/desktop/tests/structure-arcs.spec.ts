@@ -1467,7 +1467,7 @@ test.describe("by hand", () => {
 		const unit = b.x - a.x;
 		expect(unit * 0.55).toBeLessThan(5);
 		await page.mouse.move(b.x - unit * 0.45, b.y);
-		await expect(readout(page)).toContainText("8 · unpaired · Multiloop 1");
+		await expect(readout(page)).toContainText("8 · Multiloop 1");
 		await expect(outline(page)).toHaveCount(0);
 	});
 

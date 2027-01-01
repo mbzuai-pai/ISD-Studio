@@ -5,6 +5,7 @@ import {
 	type KeyboardEvent,
 	memo,
 	type PointerEvent,
+	type RefObject,
 	useEffect,
 	useEffectEvent,
 	useId,
@@ -32,6 +33,7 @@ import {
 	stretchedTo,
 	taken,
 	toggled,
+	toggledParts,
 } from "../structure/selection";
 import { Tool } from "../structure/Tool";
 import { useWheel } from "../wheel";
@@ -63,13 +65,15 @@ const CLICK = 4;
 const HELD = 60;
 
 /** Left of the first base the names of the tracks stand, and the buttons; a base at either end is not cut off by the edge. */
-const leftFor = (pane: number) => (pane >= 480 ? 124 : 106);
+const leftFor = (pane: number) => (pane >= 480 ? 156 : 124);
 const RIGHT = 14;
 /** Each press of a button or a key. */
 const ZOOM = 1.5;
 /** From the top, in pixels. */
-const TOP = 8;
-const STRIP = 14;
+const TOP = 6;
+const STRIP = 18;
+/** Under the last one. */
+const END = 8;
 const RULER = 18;
 const SEQUENCE = 18;
 const PARTS = 14;
@@ -77,9 +81,11 @@ const GAP = 6;
 /** How high a track is: as it opens, and where the person gives it less room or more. */
 const FIRST = 32;
 const LEAST = 24;
-const MOST = 72;
+const MOST = 240;
 /** For the button under them: how many more there are, or fewer again. */
 const MORE = 28;
+/** From here on a name has room for a second line. */
+const TWO_LINES = 32;
 
 type Row = { top: number; height: number };
 type Rows = {
@@ -98,7 +104,7 @@ function rowsOf(
 	height: number,
 	count: number,
 	withParts: boolean,
-	isMore = false,
+	withButton = false,
 ): Rows {
 	let top = TOP;
 	const next = (high: number, gap: number): Row => {
@@ -106,27 +112,34 @@ function rowsOf(
 		top += high + gap;
 		return row;
 	};
-	const strip = next(STRIP, 2);
+	const strip = next(STRIP, 0);
 	const ruler = next(RULER, 0);
 	const sequence = next(SEQUENCE, GAP);
 	const parts = withParts ? next(PARTS, GAP) : undefined;
-	const left = Math.max(0, height - top - (isMore ? MORE : 0));
-	const each = (left - TOP + GAP) / Math.max(count, 1) - GAP;
-	const high = Math.round(Math.min(Math.max(each, LEAST), MOST));
+	const left = Math.max(0, height - top - (withButton ? MORE : 0));
+	/** So high each of so many rows is that they fill a room. */
+	const filled = (room: number, many: number) =>
+		Math.floor(Math.min((room + GAP) / Math.max(many, 1) - GAP, MOST));
+	const isCut = count * (LEAST + GAP) - GAP + END > left;
+	// Where they do not all fit it is said below them, and not over the last one. No row is cut in two: that would show half a number.
+	const space = isCut && !withButton ? left - MORE : left - (isCut ? 0 : END);
+	const many = isCut
+		? Math.max(1, Math.floor((space + GAP) / (LEAST + GAP)))
+		: count;
+	const high = filled(space, many);
 	const values = Array.from({ length: count }, (_, i) => ({
 		top: i * (high + GAP),
 		height: high,
 	}));
-	const all = count > 0 ? count * (high + GAP) - GAP + TOP : 0;
-	// Where they do not all fit it is said below them, and not over the last one.
-	const isCut = all > left && !isMore;
-	const room = { top, height: Math.max(0, isCut ? left - MORE : left) };
+	const heightOf = (rows: number) => Math.max(0, rows * (high + GAP) - GAP);
+	const all = heightOf(count);
+	const room = { top, height: heightOf(many) };
 	return { strip, ruler, sequence, parts, room, values, all };
 }
 /** As high as it opens, where there is room for that. */
 export function naturalHeight(count: number, withParts: boolean) {
 	const { room } = rowsOf(0, count, withParts);
-	return room.top + count * (FIRST + GAP) + TOP - GAP;
+	return room.top + count * (FIRST + GAP) + END - GAP;
 }
 /** And with all tracks, where they did not fit at first. */
 export const openedHeight = (count: number, withParts: boolean) =>
@@ -262,7 +275,7 @@ const Parts = memo(function Parts({
 										rx={Math.min(3, width / 2)}
 										className={cn(
 											element === under ? "fill-fill-hover" : "fill-fill",
-											isCrossing && "stroke-quiet",
+											isCrossing ? "stroke-quiet" : "stroke-outline",
 										)}
 										strokeDasharray={isCrossing ? "3 2" : undefined}
 									/>
@@ -285,7 +298,7 @@ const Parts = memo(function Parts({
 	);
 });
 
-/** Bars that stand on zero. The line there is drawn under each base that was measured: where it is broken, there is no value. */
+/** Bars that stand on zero. The line there is drawn where every base was measured: where it is broken, a value is missing. */
 const Values = memo(function Values({
 	track,
 	columns,
@@ -314,13 +327,17 @@ const Values = memo(function Values({
 					const fill = painted?.[peak.position - 1]?.fill ?? "var(--quiet)";
 					const line = { x, width, height: 1 };
 					return [
-						{
-							...line,
-							y: Math.min(zero, row.top + row.height - 1),
-							// Without a gap where the next one has a value too.
-							width: next - x,
-							fill: "var(--outline)",
-						},
+						...(peak.isWhole
+							? [
+									{
+										...line,
+										y: Math.min(zero, row.top + row.height - 1),
+										// Without a gap where the next one has a value too.
+										width: next - x,
+										fill: "var(--outline)",
+									},
+								]
+							: []),
 						{
 							x,
 							width,
@@ -328,6 +345,16 @@ const Values = memo(function Values({
 							y: Math.min(y, zero),
 							height: Math.abs(zero - y),
 						},
+						// A low value is faint in most scales: how high it is can be seen all the same.
+						...(painted && width > 3 && Math.abs(zero - y) >= 2
+							? [
+									{
+										...line,
+										y: y > zero ? y : y - 1,
+										fill: "var(--outline)",
+									},
+								]
+							: []),
 						// It goes on beyond the end of the scale.
 						...(share > 1 ? [{ ...line, y: row.top - 3, fill }] : []),
 						...(share < 0
@@ -339,6 +366,71 @@ const Values = memo(function Values({
 		</g>
 	);
 });
+
+/** As much of a value as there is room for beside its row; the line at the foot has all of it. */
+function shortText(value: number) {
+	const text = valueText(value);
+	if (text.length <= 6) return text;
+	const short = valueText(Number(value.toPrecision(3)));
+	return short.length <= 6
+		? short
+		: value.toExponential(0).replace(/-/g, "−").replace("+", "");
+}
+/** Left of its bars: the name of a track, and the ends of its scale. Of the base that the person is on its value is there. */
+function Name({
+	track,
+	isColour,
+	position,
+	style,
+	onColour,
+}: {
+	track: Track;
+	isColour: boolean;
+	/** The base that the person is on. */
+	position?: number;
+	style: Row;
+	onColour: () => void;
+}) {
+	const [least, most] = endsOf(track);
+	const value = position && valueAt(track, position);
+	return (
+		<div className="absolute inset-x-0 flex items-center gap-2" style={style}>
+			<button
+				type="button"
+				// The keys have the menu of the colours.
+				tabIndex={-1}
+				aria-pressed={isColour}
+				title={track.name}
+				// They stay with whoever has them.
+				onMouseDown={(event) => event.preventDefault()}
+				onClick={onColour}
+				className="min-w-0 flex-1 text-left leading-4 hover:text-chalk aria-pressed:text-chalk"
+			>
+				<span
+					className={style.height < TWO_LINES ? "line-clamp-1" : "line-clamp-2"}
+				>
+					{track.name}
+				</span>
+			</button>
+			<p
+				data-slot="track-values"
+				aria-hidden
+				className="flex h-full min-w-11 shrink-0 flex-col items-end justify-between leading-none tabular-nums"
+			>
+				{position ? (
+					<b className="my-auto font-normal text-chalk">
+						{value === undefined ? "–" : shortText(value)}
+					</b>
+				) : (
+					<>
+						<span>{shortText(most)}</span>
+						<span>{shortText(least)}</span>
+					</>
+				)}
+			</p>
+		</div>
+	);
+}
 
 /** Four corners round the place where the keyboard is: a closed line is always a selection. */
 function Corners({
@@ -377,6 +469,9 @@ function Corners({
 	);
 }
 
+/** What a pane that was closed had been left at. */
+export type Kept = { view?: Along; down?: number; picked?: Picked };
+
 /** What is under the pointer: a base, in the row of a track; or a stem or loop. */
 export type Under = {
 	position?: number;
@@ -397,7 +492,9 @@ export function TracksView({
 	row,
 	onRow,
 	onMore,
-	isMore = false,
+	onFewer,
+	onColour,
+	kept,
 	onSay,
 	onTell,
 	onGoTo,
@@ -421,9 +518,12 @@ export function TracksView({
 	/** The track in whose row the keyboard is; none where it is in that of the sequence. */
 	row?: Track;
 	onRow: (track?: Track) => void;
-	/** The person wants to see the tracks that there is no room for, or has seen them. */
-	onMore: () => void;
-	isMore?: boolean;
+	/** More room for the tracks that there is none for, where they can have it; and less again, where the person has taken it. */
+	onMore?: () => void;
+	onFewer?: () => void;
+	onColour: (track: Track) => void;
+	/** Kept for when it is there again. */
+	kept: RefObject<Kept>;
 	/** Why a key did nothing. */
 	onSay: (why: string) => void;
 	/** What a key did that is seen, for who cannot see it. */
@@ -453,15 +553,16 @@ export function TracksView({
 	const left = leftFor(size?.width ?? 0);
 	const width = Math.max(0, (size?.width ?? 0) - left - RIGHT);
 	const room = useMemo((): Room => ({ length, width }), [length, width]);
-	const [own, setOwn] = useState<Along>();
+	const [own, setOwn] = useState(kept.current.view);
 	const view = useMemo(
 		() => (own ? atSize(own, room) : begun(room)),
 		[own, room],
 	);
 	const withParts = elements.list.some((element) => "pairs" in element);
+	const withFewer = onFewer !== undefined;
 	const rows = useMemo(
-		() => rowsOf(size?.height ?? 0, given.length, withParts, isMore),
-		[size?.height, given.length, withParts, isMore],
+		() => rowsOf(size?.height ?? 0, given.length, withParts, withFewer),
+		[size?.height, given.length, withParts, withFewer],
 	);
 	const hidden = Math.max(0, rows.all - rows.room.height);
 	/** What paints the bases is always in sight. */
@@ -472,7 +573,10 @@ export function TracksView({
 				: given,
 		[given, track, hidden],
 	);
-	const [scrolled, setScrolled] = useState(0);
+	const [scrolled, setScrolled] = useState(kept.current.down ?? 0);
+	useEffect(() => {
+		kept.current = { view: own, down: scrolled, picked };
+	}, [kept, own, scrolled, picked]);
 	const down = Math.min(scrolled, hidden);
 	/** Whoever scrolls down sees what comes next. */
 	const below = rows.values.filter(
@@ -481,15 +585,21 @@ export function TracksView({
 	const columns = useMemo(() => columnsOf(view, room), [view, room]);
 	const ticks = useMemo(() => ticksOf(view, room), [view, room]);
 	const painted = usePaint(stage, track, length);
-	const isCut = isPartly(view, room);
+	const [isInStrip, setInStrip] = useState(false);
+	const isCut = isPartly(view, room) || isInStrip;
 
 	const change = (to: (view: Along) => Along) =>
 		setOwn((now) => to(now ? atSize(now, room) : begun(room)));
 	const isAtEnd = (factor: number) =>
 		zoomed(view, room, factor).cell === view.cell;
+	const tellsView = (now: Along) =>
+		onTell(
+			`${positionAt(now, room, 0)}–${positionAt(now, room, width - 1)} of ${length} are in view`,
+		);
 	const zoomsBy = (factor: number) => {
+		// Who sees the button sees that too.
 		if (isAtEnd(factor))
-			return onSay(
+			return onTell(
 				factor > 1
 					? "It does not get any larger"
 					: "It does not get any smaller",
@@ -497,11 +607,9 @@ export function TracksView({
 		const { cursor } = picked;
 		const middle = leftOf(view, (cursor[0] + cursor[1]) / 2) + view.cell / 2;
 		const isSeen = middle > 0 && middle < width;
-		change((now) => zoomed(now, room, factor, isSeen ? middle : undefined));
-		const { cell } = zoomed(view, room, factor);
-		onTell(
-			`${Math.min(length, Math.round(width / cell))} of ${length} bases are in view`,
-		);
+		const next = zoomed(view, room, factor, isSeen ? middle : undefined);
+		setOwn(next);
+		tellsView(next);
 	};
 	const fits = () => {
 		setOwn(allOf(room));
@@ -509,16 +617,19 @@ export function TracksView({
 	};
 
 	// ---- What is brought into sight ----
-	const shown = useRef(picked);
-	const picker = useRef<"key" | "pointer">(undefined);
+	const shown = useRef(kept.current.picked ?? picked);
+	/** What was picked here with the pointer: it is where the person looks. */
+	const pointers = useRef<Picked>(undefined);
+	const keyed = useRef<Picked>(undefined);
 	useLayoutEffect(() => {
+		if (!width) return;
 		const was = shown.current;
 		shown.current = picked;
-		const by = picker.current;
-		picker.current = undefined;
-		if (was === picked || by === "pointer" || !width) return;
+		if (was === picked || picked === pointers.current) return;
 		const isSelected =
-			!by && picked.ranges !== was.ranges && picked.ranges.length > 0;
+			picked !== keyed.current &&
+			(picked === went || picked.ranges !== was.ranges) &&
+			picked.ranges.length > 0;
 		const run: Range = isSelected
 			? [picked.ranges[0][0], picked.ranges[picked.ranges.length - 1][1]]
 			: picked.cursor;
@@ -527,7 +638,7 @@ export function TracksView({
 		if (next !== view) setOwn(next);
 	}, [picked, went, view, room, width]);
 	const picks = (by: "key" | "pointer" | "double") => (now: Picked) => {
-		picker.current = by === "key" ? "key" : "pointer";
+		(by === "key" ? keyed : pointers).current = now;
 		onPick(now, by);
 	};
 	const press = picks("key");
@@ -543,9 +654,14 @@ export function TracksView({
 		};
 	};
 	const isOn = (row: Row | undefined, y: number) =>
-		row !== undefined && y >= row.top - 2 && y <= row.top + row.height + 2;
+		row !== undefined && y >= row.top - 3 && y <= row.top + row.height + 3;
 	const isBeyond = (x: number) =>
 		x < -EDGE || x > Math.min(width + EDGE, leftOf(view, length + 1));
+	const columnAt = (position: number): Pick<Column, "from" | "to"> =>
+		columns.find(({ from, to }) => position >= from && position <= to) ?? {
+			from: position,
+			to: position,
+		};
 	/** In the row of the stems and loops it is one of these that a click takes. */
 	const underAt = (event: { clientX: number; clientY: number }): Under => {
 		const { x, y } = placeOf(event);
@@ -556,7 +672,10 @@ export function TracksView({
 		const at = y - rows.room.top + down;
 		const row =
 			y > rows.room.top && rows.values.findIndex((one) => isOn(one, at));
-		return { position, track: tracks[Number(row)] };
+		const inRow = tracks[Number(row)];
+		// Where several share a column it is the one whose value is drawn there.
+		const peak = inRow && peakOf(inRow, columnAt(position));
+		return { position: peak?.position ?? position, track: inRow };
 	};
 	/** Where the pointer lies over them: they can move under it. */
 	const rests = useRef<{ clientX: number; clientY: number }>(undefined);
@@ -578,15 +697,22 @@ export function TracksView({
 		by: "pointer" | "double",
 	) => {
 		if (part.ranges.length === 0) return;
-		const all =
-			isMod(event) || event.shiftKey
-				? [...picked.ranges, ...part.ranges]
-				: part.ranges;
-		picks(by)(taken(picked, all, [from, from]));
+		const at: Range = [from, from];
+		if (isMod(event)) return picks(by)(toggledParts(picked, part.ranges, at));
+		if (!event.shiftKey) return picks(by)(taken(picked, part.ranges, at));
+		// As with the bases over it: from where the person was to the far end of this strand.
+		const [first, last] =
+			part.ranges.find(([a, b]) => a <= from && from <= b) ?? at;
+		const begins = picked.anchor ?? picked.cursor[0];
+		picks(by)(stretchedTo(picked, begins > last ? first : last));
 	};
 	const drag = useRef<{
 		pointer: number;
 		x: number;
+		y: number;
+		was: Picked;
+		/** The pointer has been over the line: beyond its ends it goes on then. */
+		isIn: boolean;
 		run: Picked;
 		now?: Picked;
 		at: number;
@@ -597,9 +723,12 @@ export function TracksView({
 		if (!from) return;
 		const { x } = placeOf({ clientX: from.at, clientY: 0 });
 		const over = x < 0 ? x : x > width ? x - width : 0;
-		const next = over
-			? moved(view, room, -Math.sign(over) * Math.max(view.cell, 12))
-			: view;
+		from.isIn ||= over === 0;
+		// The further away, the faster.
+		const next =
+			over && from.isIn
+				? moved(view, room, -Math.sign(over) * 12 - 2 * over)
+				: view;
 		if (next !== view) setOwn(next);
 		const position = positionAt(
 			next,
@@ -608,7 +737,7 @@ export function TracksView({
 		);
 		if (from.now?.cursor[0] === position) return;
 		from.now = stretchedTo(from.run, position);
-		picker.current = "pointer";
+		pointers.current = from.now;
 		onDrag(from.now);
 		onHover({ position });
 	});
@@ -620,7 +749,7 @@ export function TracksView({
 	const givesUp = () => {
 		setSelecting(false);
 		if (drag.current?.now) {
-			picker.current = "pointer";
+			pointers.current = drag.current.was;
 			onDrag();
 		}
 		drag.current = undefined;
@@ -628,14 +757,21 @@ export function TracksView({
 	const onPointerDown = (event: PointerEvent<SVGSVGElement>) => {
 		if (event.button !== 0 || drag.current) return;
 		const { x } = placeOf(event);
-		if (isBeyond(x)) return;
 		event.currentTarget.setPointerCapture(event.pointerId);
-		const position = positionAt(view, room, x);
+		// From beside the line a drag begins at its end.
+		const position = positionAt(
+			view,
+			room,
+			Math.min(Math.max(x, 0), width - 1),
+		);
 		const at: Range = [position, position];
 		drag.current = {
 			pointer: event.pointerId,
 			x: event.clientX,
+			y: event.clientY,
 			at: event.clientX,
+			isIn: !isBeyond(x),
+			was: picked,
 			run: event.shiftKey
 				? picked
 				: isMod(event)
@@ -666,10 +802,10 @@ export function TracksView({
 		setSelecting(false);
 		if (from.now) {
 			onDrag();
-			picker.current = "pointer";
-			return onPick(from.now, "pointer");
+			return click(from.now);
 		}
-		const { part, position } = underAt(event);
+		// A hand that shakes a little means what it was on.
+		const { part, position } = underAt({ clientX: from.x, clientY: from.y });
 		if (!position) return;
 		if (part) return takes(part, event, position, "pointer");
 		if (isMod(event)) click(toggled(picked, [position, position]));
@@ -696,18 +832,16 @@ export function TracksView({
 	const atRow = row ? tracks.indexOf(row) : -1;
 	const goesRow = (by: -1 | 1) => {
 		const next = atRow + by;
-		if (next < -1) return onSay("This is the first row");
+		if (next < -1) return onTell("This is the first row");
 		if (next >= tracks.length)
-			return onSay(
+			return onTell(
 				tracks.length > 0 ? "This is the last track" : "There is no track",
 			);
 		const to = tracks[next];
 		onRow(to);
 		if (!to) return onTell("Sequence");
 		const { top, height } = rows.values[next];
-		setScrolled(
-			Math.min(Math.max(down, top + height + TOP - rows.room.height), top),
-		);
+		setScrolled(Math.min(Math.max(down, top + height - rows.room.height), top));
 		const value = valueAt(to, picked.cursor[0]);
 		onTell(
 			`${to.name} ${value === undefined ? "not measured" : valueText(value)}`,
@@ -728,7 +862,9 @@ export function TracksView({
 			const by = PAN[key as keyof typeof PAN];
 			if (!by || ctrlKey || metaKey) return;
 			event.preventDefault();
-			return change((now) => moved(now, room, by[0] * STEP));
+			const next = moved(view, room, by[0] * STEP);
+			setOwn(next);
+			return tellsView(next);
 		}
 		if (isMod(event) && !shiftKey && key.toLowerCase() === "a") {
 			event.preventDefault();
@@ -761,14 +897,22 @@ export function TracksView({
 	};
 
 	const describedBy = useId();
+	/** The button under them goes on to the next ones, and from the last one back. */
+	const goesOn = () => {
+		if (below > 0 && onMore) return onMore();
+		if (below > 0)
+			return setScrolled(Math.min(down + rows.room.height + GAP, hidden));
+		setScrolled(0);
+		onFewer?.();
+	};
 	const marked =
 		pointed?.position ??
 		(under.part || !pointing.isPointing ? undefined : under.position);
+	const lit = marked === undefined ? undefined : columnAt(marked);
+	const on = marked ?? (withCursor ? picked.cursor[0] : undefined);
 	const top = rows.sequence.top - 3;
-	const bottom = Math.min(
-		rows.room.top + Math.max(rows.all - TOP, -GAP) + 3,
-		rows.room.top + rows.room.height + 4,
-	);
+	const bottom =
+		rows.room.top + (tracks.length > 0 ? rows.room.height : -GAP) + 3;
 	/** Of a base that is hardly wider than a line it is still a box. */
 	const boxOf = ([from, to]: Range, least = 0) => {
 		const wide = (to - from + 1) * view.cell + 2;
@@ -788,8 +932,27 @@ export function TracksView({
 			ref={stage}
 			aria-label="Sequence and tracks"
 			{...pointing.handlers}
-			className="relative min-h-0 min-w-0 overflow-clip rounded-2xl bg-ink [--ground:var(--ink)] forced-colors:[--chalk:CanvasText] forced-colors:[--ground:Canvas] forced-colors:[--outline:CanvasText] forced-colors:[--quiet:CanvasText]"
+			className="relative min-h-0 min-w-0 select-none overflow-clip rounded-2xl bg-ink [--ground:var(--ink)] forced-colors:[--chalk:CanvasText] forced-colors:[--ground:Canvas] forced-colors:[--outline:CanvasText] forced-colors:[--quiet:CanvasText]"
 		>
+			<div className="absolute z-10 top-1.5 left-1.5 flex">
+				<Tool
+					label="Zoom out"
+					aria-disabled={isAtEnd(1 / ZOOM) || undefined}
+					onClick={() => zoomsBy(1 / ZOOM)}
+				>
+					<Minus aria-hidden />
+				</Tool>
+				<Tool
+					label="Zoom in"
+					aria-disabled={isAtEnd(ZOOM) || undefined}
+					onClick={() => zoomsBy(ZOOM)}
+				>
+					<Plus aria-hidden />
+				</Tool>
+				<Tool label="Fit" onClick={fits}>
+					Fit
+				</Tool>
+			</div>
 			<svg
 				ref={graphic}
 				data-slot="tracks-view"
@@ -815,6 +978,11 @@ export function TracksView({
 						takes(partAt(elements, position), event, position, "double");
 				}}
 				onKeyDown={onKeyDown}
+				onFocus={({ currentTarget }) => {
+					// Who comes with the keyboard sees where they are.
+					if (currentTarget.matches(":focus-visible"))
+						change((now) => showing(now, room, picked.cursor));
+				}}
 				className="focus-line absolute inset-0 size-full cursor-text touch-none select-none rounded-2xl"
 			>
 				{width > 0 && (
@@ -826,13 +994,18 @@ export function TracksView({
 					>
 						<g transform={`translate(${EDGE} 0)`}>
 							<Ruler ticks={ticks} view={view} row={rows.ruler} />
-							{marked !== undefined && !isSelecting && (
+							{lit && !isSelecting && (
 								<rect
-									x={leftOf(view, marked)}
+									data-slot="tracks-pointed"
+									x={leftOf(view, lit.from)}
 									y={top}
-									width={Math.max(1, view.cell - 1)}
+									width={Math.max(1, (lit.to - lit.from + 1) * view.cell - 1)}
 									height={bottom - top}
-									className="pointer-events-none fill-chalk/12"
+									className={cn(
+										"pointer-events-none",
+										// As thin as a line it has to be one.
+										view.cell < 4 ? "fill-chalk/50" : "fill-chalk/12",
+									)}
 								/>
 							)}
 							<Letters
@@ -855,7 +1028,7 @@ export function TracksView({
 								x={-EDGE}
 								y={rows.room.top - 4}
 								width={width + 2 * EDGE}
-								height={rows.room.height + 4}
+								height={rows.room.height + 8}
 							>
 								<g transform={`translate(${EDGE} ${4 - down})`}>
 									{tracks.map((one, i) => (
@@ -911,46 +1084,25 @@ export function TracksView({
 					</svg>
 				)}
 			</svg>
-			<div className="absolute top-1.5 left-1.5 flex">
-				<Tool
-					label="Zoom out"
-					aria-disabled={isAtEnd(1 / ZOOM) || undefined}
-					onClick={() => zoomsBy(1 / ZOOM)}
-				>
-					<Minus aria-hidden />
-				</Tool>
-				<Tool
-					label="Zoom in"
-					aria-disabled={isAtEnd(ZOOM) || undefined}
-					onClick={() => zoomsBy(ZOOM)}
-				>
-					<Plus aria-hidden />
-				</Tool>
-				<Tool label="Fit" onClick={fits}>
-					Fit
-				</Tool>
-			</div>
-			<div
+			<fieldset
+				aria-label="Colour by"
 				className="absolute left-3 overflow-clip text-xs text-quiet"
 				style={{ ...rows.room, width: left - 20 }}
 			>
 				{tracks.map((one, i) => (
-					<p
+					<Name
 						key={one.name}
-						title={one.name}
-						className={cn(
-							"absolute inset-x-0 flex items-center",
-							one === track && "text-chalk",
-						)}
+						track={one}
+						isColour={one === track}
+						position={isSelecting ? undefined : on}
 						style={{
 							top: rows.values[i].top - down,
 							height: rows.values[i].height,
 						}}
-					>
-						<span className="line-clamp-2">{one.name}</span>
-					</p>
+						onColour={() => onColour(one)}
+					/>
 				))}
-			</div>
+			</fieldset>
 			{isCut && (
 				<div className="absolute" style={{ top: rows.strip.top, left, width }}>
 					<Strip
@@ -959,9 +1111,15 @@ export function TracksView({
 						height={STRIP}
 						selected={picked.ranges}
 						onView={setOwn}
+						onHeld={setInStrip}
 					>
 						{profile ? (
-							<Values track={profile} columns={strip} row={inStrip} />
+							<Values
+								track={profile}
+								columns={strip}
+								painted={profile === track ? painted : undefined}
+								row={inStrip}
+							/>
 						) : (
 							<Parts
 								list={elements.list}
@@ -974,19 +1132,26 @@ export function TracksView({
 					</Strip>
 				</div>
 			)}
-			{(below > 0 || isMore) && (
+			{(hidden > 0 || withFewer) && (
 				<button
 					type="button"
-					onClick={onMore}
+					aria-label={
+						below > 0
+							? `${below} more ${below === 1 ? "track" : "tracks"}`
+							: undefined
+					}
+					onClick={goesOn}
 					className="absolute bottom-1.5 left-1.5 flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-quiet hover:bg-fill hover:text-chalk"
 				>
-					{isMore
-						? "Fewer tracks"
-						: `${below} more ${below === 1 ? "track" : "tracks"}`}
-					{isMore ? (
-						<ChevronUp aria-hidden className="size-3.5" />
-					) : (
+					{below > 0
+						? `${below} more`
+						: withFewer
+							? "Fewer tracks"
+							: "Back to the top"}
+					{below > 0 ? (
 						<ChevronDown aria-hidden className="size-3.5" />
+					) : (
+						<ChevronUp aria-hidden className="size-3.5" />
 					)}
 				</button>
 			)}

@@ -486,7 +486,7 @@ test.describe("with the keyboard", () => {
 		await page.keyboard.press("Home");
 		for (let i = 0; i < 2; i++) await page.keyboard.press("PageDown");
 		await page.keyboard.press("ArrowRight");
-		await expect(readout(page)).toContainText("C22 · unpaired");
+		await expect(readout(page)).toContainText("C22 · Hairpin loop 1");
 	});
 
 	test("what is said is heard again where a second key comes to the same", async ({
@@ -663,7 +663,7 @@ test.describe("with the keyboard", () => {
 		await expect(said).toContainText("Stem 1 of RNA-001");
 		await page.keyboard.press("Home");
 		for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowRight");
-		await expect(said).toHaveText(/^U8 · unpaired · Multiloop 1 · SHAPE /);
+		await expect(said).toHaveText(/^U8 · Multiloop 1 · SHAPE /);
 		await page.keyboard.press("Space");
 		await expect(said).toHaveText(/^U8 added\. 15 nt of RNA-001: /);
 		await page.keyboard.press("Shift+ArrowRight");
