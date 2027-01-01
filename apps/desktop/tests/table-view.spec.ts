@@ -2516,6 +2516,30 @@ test.describe("finding", () => {
 		await expect(taken(page)).toHaveAttribute("aria-colindex", "601");
 	});
 
+	for (const theme of ["light", "dark"])
+		test(`what was found can be read, also in a name that is quiet: ${theme}`, async ({
+			page,
+		}) => {
+			await opens(page, `=wide&theme=${theme}`);
+			await field(page).fill("sample");
+			const mark = column(page, "sample_1").locator("mark");
+			await expect(mark).toHaveText("sample");
+			const wears = (name: string) =>
+				mark.evaluate((mark, name) => {
+					const probe = document.createElement("i");
+					probe.style.color = `var(${name})`;
+					mark.append(probe);
+					const { color } = getComputedStyle(probe);
+					probe.remove();
+					const own = getComputedStyle(mark);
+					return { color, of: [own.color, own.backgroundColor] };
+				}, name);
+			const ground = await wears("--found");
+			expect(ground.of[1]).toBe(ground.color);
+			const words = await wears("--chalk");
+			expect(words.of[0]).toBe(words.color);
+		});
+
 	test("where it is beyond what is given of a cell, the cell is read as a whole", async ({
 		page,
 	}) => {

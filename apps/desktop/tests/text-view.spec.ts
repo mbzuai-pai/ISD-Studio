@@ -730,6 +730,8 @@ test.describe("finding in it", () => {
 		await expect(hits(page)).toHaveCount(0);
 		expect(await sight(page)).toEqual(on);
 		await finds(page, "OutOfMemory", "1/1");
+		// That can still be the count of the word before.
+		await isInSight(page, 4207);
 		await keys(page, "Enter");
 		await button(page, "Clear").click();
 		await expect(field(page)).toHaveValue("");

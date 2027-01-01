@@ -122,6 +122,35 @@ test.describe("what somebody takes", () => {
 		await expect(hits(page)).toBeVisible({ timeout: 9000 });
 	});
 
+	test("is left by Enter, which takes them to what is found", async ({
+		page,
+	}) => {
+		await opens(page, "&file=slow");
+		const asks = async (word: string) => {
+			await field(page).fill(word);
+			await expect
+				.poll(() => page.evaluate(() => window.textDev?.asked.at(-1)?.find))
+				.toBe(word);
+		};
+		await asks("OutOfMemory");
+		await numbers(page).nth(3).click();
+		await field(page).press("Enter");
+		await expect(hits(page)).toBeVisible({ timeout: 9000 });
+		const there = await first(page);
+		expect(there).toBeGreaterThan(4000);
+		// They did not only look, and are not brought back.
+		await button(page, "Clear").click();
+		await expect(hits(page)).toHaveCount(0);
+		await page.waitForTimeout(300);
+		expect(await first(page)).toBe(there);
+		// Who goes elsewhere after that Enter stays there.
+		await asks("epoch 3 step 0/");
+		await field(page).press("Enter");
+		await numbers(page).nth(3).click();
+		await expect(count(page)).toHaveText("1", { timeout: 9000 });
+		expect(await first(page)).toBe(there);
+	});
+
 	test("goes where the lines are other ones by now", async ({ page }) => {
 		await opens(page);
 		await numbers(page).nth(3).click();
@@ -149,6 +178,25 @@ test.describe("what somebody takes", () => {
 });
 
 test.describe("steps from one place to the next", () => {
+	test("Enter goes there also before there is an answer, and the next word is only looked for", async ({
+		page,
+	}) => {
+		await opens(page, "&file=slow");
+		const isAsked = (word: string) =>
+			expect
+				.poll(() => page.evaluate(() => window.textDev?.asked.at(-1)?.find))
+				.toBe(word);
+		await field(page).fill("OutOfMemory");
+		await isAsked("OutOfMemory");
+		await field(page).press("Enter");
+		await expect(hits(page)).toBeVisible({ timeout: 9000 });
+		const there = await first(page);
+		expect(there).toBeGreaterThan(4000);
+		await field(page).fill("epoch 3 step 0/");
+		await expect.poll(() => first(page), { timeout: 9000 }).toBeLessThan(200);
+		await button(page, "Clear").click();
+		await expect.poll(() => first(page), { timeout: 9000 }).toBe(there);
+	});
 	test("are as many as were pressed, also where the lines come late", async ({
 		page,
 	}) => {

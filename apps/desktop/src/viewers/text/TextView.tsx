@@ -593,8 +593,11 @@ export function TextView({
 	const [aim, setAim] = useState<{ line: number; find: string; pick: Which }>();
 	/** Steps that were pressed before that line was here, where they go on from one place in it. */
 	const waiting = useRef<(1 | -1)[]>([]);
+	/** Enter was pressed before there was an answer: whoever did that wants to be there, and does not only look. */
+	const isMeant = useRef(false);
 	/** Somebody goes elsewhere before they were brought there. */
 	const leaves = () => {
+		isMeant.current = false;
 		waiting.current = [];
 		setAim(undefined);
 	};
@@ -732,9 +735,11 @@ export function TextView({
 		isShown(here === held?.to.line ? held.to : { line: here, at: 0 });
 	/** In the view as it is by then, and not as it was when it was asked for. */
 	/** Whoever has gone elsewhere, or has selected something, since they began to look is not taken from there. */
-	const hasLeft = () => origin.current === undefined;
+	const hasLeft = () => origin.current === undefined && !isMeant.current;
 	const comesTo = useEffectEvent((found: Found, line: number) => {
-		if (!hasLeft()) goesToFound(found, line);
+		if (hasLeft()) return;
+		goesToFound(found, line);
+		if (isMeant.current) origin.current = undefined;
 	});
 	const landed = useEffectEvent((found: Found, near: number) => {
 		if (found.total > 0)
@@ -757,6 +762,7 @@ export function TextView({
 	const looks = () => {
 		const find = words.trim() && !isNumber(words) ? words : undefined;
 		if (find && find === (asked ?? found?.find)) return false;
+		isMeant.current = false;
 		if (!find) {
 			isLast.current = undefined;
 			searches.current++;
@@ -819,8 +825,12 @@ export function TextView({
 			setWords("");
 			return area.current?.focus({ preventScroll: true });
 		}
-		if (isNumber(words) || looks() || asked !== undefined || !found?.total)
+		if (isNumber(words)) return;
+		if (looks() || asked !== undefined) {
+			isMeant.current = true;
 			return;
+		}
+		if (!found?.total) return;
 		origin.current = undefined;
 		setWentOn(words);
 		if (aim && !aimed) return void waiting.current.push(way);
@@ -1487,6 +1497,7 @@ export function TextView({
 								onClick={() => {
 									area.current?.focus({ preventScroll: true });
 									origin.current = undefined;
+									leaves();
 									takes(undefined);
 									setFollowing(true);
 									setTop("end");
