@@ -213,17 +213,15 @@ class JobReads:
         job: _Queued | None,
         record: Run | None,
     ) -> JobInfo:
-        error = result = None
         if job is not None:  # the queue knows how it stands now
             row = job.row
             operation, status = row["operation"], row["status"]
             progress, message = row["progress"], row["message"]
             parameters, device = row["parameters"], row["device"]
-            result = row["result"]
-            if status == "failed":
-                error = row["error"]
+            result, error = row["result"], row["error"]  # only a failed job has one
         else:
             assert record is not None
+            error = result = None
             operation, status = record.operation, record.status
             progress, message = record.progress, record.message
             parameters = record.config.get("parameters")

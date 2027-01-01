@@ -23,6 +23,8 @@ from test_workspace_preview import previews  # noqa: F401
 
 from isd_studio.client import StudioError
 from isd_studio.mcp.session import PAGE, VARIABLE, SessionClient, build_server
+from isd_studio.session_tokens import TOKEN_ID_HEADER
+from isd_studio.workspace.ids import new_ulid
 from isd_workspace_protocol.jobs import JOB_PARAMETERS
 
 # a stand-in for the scientific work, which waits to be cancelled where a record says so
@@ -145,7 +147,10 @@ def test_a_session_submits_follows_and_reads_its_jobs(outside: Outside) -> None:
         )
         async with Client(server) as client:
             agent = Agent(client)
-            assert {tool.name for tool in (await client.list_tools()).tools} == TOOLS
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            assert set(tools) == TOOLS
+            device = tools["jobs_submit"].input_schema["properties"]["device"]
+            assert device["default"] == "auto"  # Studio chooses, as the window's does
 
             there = await agent("workspace_describe")
             assert there["session"] == outside.session
@@ -191,12 +196,14 @@ def test_a_session_submits_follows_and_reads_its_jobs(outside: Outside) -> None:
             again = await agent("jobs_submit", **predict(), command_id=sent["command"])
             assert again["replayed"] and again["refs"] == sent["refs"]
             assert (await agent("jobs_list"))["total"] == 1
+            assert (await agent("jobs_list", after=1))["items"] == []
 
             held = await agent("jobs_submit", **predict("hold"))
             holding = held["refs"][0]["uri"]
             await agent.ended(holding, "running")
-            stopped = await agent("jobs_cancel", job_ref=holding)
-            assert stopped["status"] == "applied", stopped
+            own = new_ulid()
+            stopped = await agent("jobs_cancel", job_ref=holding, command_id=own)
+            assert (stopped["status"], stopped["command"]) == ("applied", own), stopped
             await agent.ended(holding, "cancelled")
 
             # without its grant, no job: the answer names what was not allowed
@@ -234,6 +241,8 @@ def test_a_session_submits_follows_and_reads_its_jobs(outside: Outside) -> None:
             listed = await agent("workspace_list", kind="dataset")
             dataset = listed["items"][0]["ref"]["uri"]
             number = int(dataset.split("/dataset/")[1].split("?")[0])
+            records = await agent("workspace_list", kind="record", dataset=number)
+            assert records["total"] > 0
             train = {
                 "operation": "models.train_probe",
                 "parameters": {"dataset_id": number, "task": "classification"},
@@ -351,3 +360,59 @@ def test_the_installed_command_serves_a_session_without_the_service_record(
 
     asyncio.run(run())
     assert not (empty / "run").exists()
+
+
+def token_file(file: Path, port: int, mark: str) -> str:
+    """Write a token file as the service does; the token, whose ID is ``mark``."""
+    token = f"ist1.{mark * 16}.{'b' * 64}"
+    said = {"url": f"http://127.0.0.1:{port}", "token": token}
+    file.write_text(f"1\n{json.dumps(said)}\n")
+    return token
+
+
+def test_the_token_file_is_read_again_for_every_request(tmp_path: Path) -> None:
+    file = tmp_path / "external-s.token"
+    token_file(file, 1111, "a")
+    client = SessionClient(file)
+    token = token_file(file, 2222, "c")  # another service serves the project now
+    sent, beside, _ = client._credential()
+    assert (client.port, sent, beside) == (2222, token, {TOKEN_ID_HEADER: "c" * 16})
+
+
+def test_why_a_command_was_not_taken_is_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token_file(tmp_path / "external-s.token", 1111, "a")
+    client = SessionClient(tmp_path / "external-s.token")
+    refusal = (403, "Forbidden", b'{"detail": "Not this one."}')
+    monkeypatch.setattr(client, "_exchange", lambda *sent: refusal)
+    with pytest.raises(StudioError, match="HTTP 403: Not this one"):
+        client.command("/commands", {})
+
+
+class Stub:
+    """The service's answers, made up: a job that failed, and no command gets through."""
+
+    def get(self, path: str, **query: object) -> dict[str, Any]:
+        if path == "/session":
+            return {"project": "p", "session": "s", "project_id": 1}
+        info = {"kind": "job", "status": "failed", "error": "Why it failed."}
+        return {"info": {**info, "result": None, "parameters": {}}}
+
+    def command(self, path: str, body: object) -> dict[str, Any]:
+        raise StudioError("Cannot reach Studio.")
+
+
+def test_a_failed_job_and_a_command_that_got_nowhere_say_what_to_know() -> None:
+    async def run() -> None:
+        async with Client(build_server(Stub(), "p", "s")) as client:  # type: ignore[arg-type]
+            agent = Agent(client)
+            said = await agent("jobs_result", job_ref="isd://p/job/1")
+            assert (said["status"], said["error"]) == ("failed", "Why it failed.")
+            own = new_ulid()
+            said_of_it = await agent.refused(
+                "jobs_cancel", job_ref="isd://p/job/1", command_id=own
+            )
+            assert f"command_id '{own}'" in said_of_it.replace("\\", "")
+
+    asyncio.run(run())

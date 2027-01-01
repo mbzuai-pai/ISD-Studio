@@ -6,10 +6,12 @@ The harness and the stand-in job are those of ``test_job_commands.py``.
 # ruff: noqa: F811 (the fixtures of that module are named again as parameters)
 
 import json
+import os
 import threading
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
+from uuid import uuid4
 
 import pytest
 from test_job_commands import (  # noqa: F401
@@ -24,10 +26,10 @@ from test_job_commands import (  # noqa: F401
 from test_project_routes import DESKTOP, desktop, looked_at_often, until  # noqa: F401
 from test_workspace_preview import own_folders, previews  # noqa: F401
 
-from isd_studio import runtime, safeguards, workspace
+from isd_studio import job_reads, runtime, safeguards, workspace
 from isd_studio.jobs import Commanded, JobContext, Jobs
 from isd_studio.paths import data_directory
-from isd_studio.workspace.runs import Run, Runs
+from isd_studio.workspace.runs import Run, RunError, Runs
 from isd_workspace_protocol import Actor
 
 TOKEN = "sk-" + "a1B2" * 8
@@ -49,6 +51,13 @@ def state_of(lab: Lab, ref: str, credential: str = DESKTOP) -> str:
     status, said = lab.window.ask(credential, "GET", path)
     assert status == 200, said
     return str(said["matches"][0]["state"])
+
+
+def label_of(lab: Lab, ref: str) -> str:
+    path = f"/workspace/projects/{lab.number}/resolve?q={quote(ref, safe='')}"
+    status, said = lab.window.ask(DESKTOP, "GET", path)
+    assert status == 200, said
+    return str(said["matches"][0]["ref"]["label"])
 
 
 def listed(lab: Lab, credential: str = DESKTOP, query: str = "") -> dict[str, Any]:
@@ -100,7 +109,7 @@ def test_a_running_job_tells_its_progress(lab: Lab, worker: Worker) -> None:
     said, go = threading.Event(), threading.Event()
 
     def halfway(parameters: dict[str, Any], context: JobContext) -> Any:
-        context.progress(0.5, "Half done")
+        context.progress(0.5, f"Half done, see {Path.home()}/notes/today.txt")
         said.set()
         go.wait(15)
         return {}
@@ -110,7 +119,7 @@ def test_a_running_job_tells_its_progress(lab: Lab, worker: Worker) -> None:
     assert said.wait(5)
     for ref in (job, run):
         now = info(lab, ref, lab.token)
-        assert (now["progress"], now["message"]) == (0.5, "Half done")
+        assert (now["progress"], now["message"]) == (0.5, "Half done, see today.txt")
     assert listed(lab)["items"][0]["status"] == "running"
     go.set()
     lab.finished(number)
@@ -332,11 +341,21 @@ def test_a_number_that_another_computer_used_is_not_joined(lab: Lab) -> None:
         newer.id
     )
     assert info(lab, f"isd://{lab.uuid}/run/{older.id}")["job"] is None
+    assert label_of(lab, f"isd://{lab.uuid}/run/{older.id}") == older.id
+    asked, own, number = started(lab)
+    until(lambda: queue.get(number)["status"] == "succeeded")
+    copied = runs.create(
+        "models.predict", actor=person, job=number, config={"parameters": PREDICT}
+    )
+    assert info(lab, f"isd://{lab.uuid}/run/{copied.id}")["job"] is None
+    assert info(lab, asked)["run"]["uri"] == own
     refs = [item["ref"]["uri"] for item in listed(lab)["items"]]
     assert refs == [
         f"isd://{lab.uuid}/run/{theirs.id}",
         f"isd://{lab.uuid}/run/{older.id}",
         f"isd://{lab.uuid}/job/{mine + 7}",
+        asked,
+        f"isd://{lab.uuid}/run/{copied.id}",
     ]
 
     # the run that migration makes of such a job says what the queue says: they are one
@@ -368,6 +387,7 @@ def test_a_run_file_that_something_else_wrote_is_not_trusted(
     record["config"] = {"parameters": ["no", "object"], "device": 7}
     record["operation"] = f"x {TOKEN}"
     record["status"] = "odd"
+    record["result"] = "gone.json"  # a result that is not there
     path.write_text(json.dumps(record))
 
     now = info(lab, run, lab.token)
@@ -378,3 +398,110 @@ def test_a_run_file_that_something_else_wrote_is_not_trusted(
     path.write_text("{")
     assert read(lab, run)[0] == 404
     assert listed(lab)["items"] == []
+
+
+def test_a_copied_run_says_the_error_that_it_kept(lab: Lab) -> None:
+    runs = Runs(lab.project)
+    record = runs.create("models.predict", actor=Actor(kind="person"))
+    runs.start(record.id)
+    kept = {"error": "The whole reason"}  # as a run that migration made keeps it
+    runs.finish(record.id, "failed", result=kept, message="In short")
+    now = info(lab, f"isd://{lab.uuid}/run/{record.id}")
+    assert (now["error"], now["message"], now["result"]) == (
+        "The whole reason",
+        "In short",
+        None,
+    )
+
+
+def test_a_list_tells_how_the_queue_says_that_a_job_stands(
+    lab: Lab, worker: Worker
+) -> None:
+    _, run, number = started(lab)
+    lab.finished(number)
+    path = lab.project.folder / ".isd" / "runs" / run.rsplit("/", 1)[1] / "run.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "status": "odd"}))
+    assert listed(lab)["items"][0]["status"] == "succeeded"
+
+
+def test_a_job_of_the_queue_is_read_without_listing_the_runs(
+    lab: Lab, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job, run, number = started(lab)
+    lab.finished(number)
+    alone = Runs(lab.project).create("models.predict", actor=Actor(kind="person"))
+
+    def unreadable(self: Runs) -> list[str]:
+        folder = self.project.folder
+        raise RunError(
+            "run_folder_not_a_folder", name="Lab", folder=folder, path=folder
+        )
+
+    monkeypatch.setattr(Runs, "ids", unreadable)
+    assert info(lab, job)["run"]["uri"] == run
+    # and where the runs cannot be listed, what needs no list is still answered
+    assert info(lab, f"isd://{lab.uuid}/run/{alone.id}")["job"] is None
+    assert listed(lab)["items"] == []
+
+
+def test_a_job_asked_for_by_another_folder_of_the_number_is_not_there(
+    lab: Lab, worker: Worker
+) -> None:
+    status, said = lab.person(submit())
+    assert status == 201, said
+    lab.finished(number_of(said["refs"][0]["uri"]))
+    queue: Jobs = runtime.app.state.jobs
+    record = Run(
+        id="0" * 26,
+        actor={"kind": "person"},
+        operation="models.predict",
+        status="queued",
+    )
+    theirs = Commanded(
+        str(uuid4()), said["command"], "digest", record.model_dump_json()
+    )
+    held = queue.hold("models.predict", PREDICT, "cpu", lab.number, commanded=theirs)
+    assert read(lab, f"isd://{lab.uuid}/job/{held}")[0] == 404
+    queue.drop(held)
+
+
+def test_a_result_has_no_place_or_secret_in_its_names(lab: Lab, worker: Worker) -> None:
+    folder = lab.project.folder
+
+    def answers(parameters: dict[str, Any], context: JobContext) -> Any:
+        return {f"{folder}/results/a.csv": [TOKEN], TOKEN: 1}
+
+    runtime.app.state.jobs.handlers["models.predict"] = answers
+    job, _, number = started(lab)
+    lab.finished(number)
+    result = info(lab, job)["result"]
+    assert TOKEN not in json.dumps(result) and str(folder) not in json.dumps(result)
+    assert "<project>/results/a.csv" in result
+
+
+def test_studios_folder_is_known_however_it_is_spelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, link = tmp_path / "real", tmp_path / "link"
+    real.mkdir()
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    monkeypatch.setattr(job_reads, "data_directory", lambda: link)
+    hide = job_reads._Hide(tmp_path / "project")
+    said = f"see {os.path.realpath(real)}{os.sep}a.csv or {link}{os.sep}b.csv now"
+    assert hide.text(said) == f"see <studio>{os.sep}a.csv or <studio>{os.sep}b.csv now"
+
+
+@pytest.mark.parametrize(
+    ("said", "told"),
+    [
+        ("type /help, or see https://example.org/a", None),  # no paths
+        ("/Volumes/Acme/Data/", "Data"),  # a folder keeps its name
+    ],
+)
+def test_what_is_and_is_not_taken_for_a_path(
+    said: str, told: str | None, tmp_path: Path
+) -> None:
+    assert job_reads._Hide(tmp_path).text(said) == (told or said)
