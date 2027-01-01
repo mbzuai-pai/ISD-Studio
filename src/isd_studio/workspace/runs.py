@@ -103,6 +103,7 @@ class Run(BaseModel):
     status: str
     progress: float = 0.0
     message: str = ""
+    queued: str | None = None
     started: str | None = None
     finished: str | None = None
     inputs: list[Pin] = []
@@ -141,6 +142,7 @@ class Runs:
             job=job,
             operation=operation,
             status="queued",
+            queued=_now(),
             inputs=_pinned(inputs),
             models=_pinned(models),
             code=_pinned(code),
@@ -293,7 +295,9 @@ class Runs:
         name = self._load(folder).result
         if name is None:
             return None
-        if name != Path(name).name or not _is_file(folder / name):
+        kept = _file(folder / name) if name == Path(name).name else None
+        # more than one hard link is another name for a file from elsewhere
+        if kept is None or kept.st_nlink > 1:
             raise self._damaged(run_id)
         try:
             return json.loads((folder / name).read_bytes())
@@ -302,17 +306,23 @@ class Runs:
 
     def ids(self) -> list[str]:
         """The runs the project holds, oldest first."""
+        return [run_id for run_id, _ in self.stamped()]
+
+    def stamped(self) -> list[tuple[str, tuple[int, ...]]]:
+        """The runs the project holds, oldest first, each with what changes when its
+        record does."""
         runs = self._here() / "runs"
         if not os.path.lexists(runs):
             return []
         self._require_folder(runs)
-        return sorted(
-            name
-            for name in os.listdir(runs)
-            if _RUN_ID.fullmatch(name)
-            and _is_folder(runs / name)
-            and _is_file(runs / name / "run.json")  # else a create that did not finish
-        )
+        found: list[tuple[str, tuple[int, ...]]] = []
+        for name in sorted(os.listdir(runs)):
+            if _RUN_ID.fullmatch(name) and _is_folder(runs / name):
+                status = _file(runs / name / "run.json")
+                if status is not None:  # else a create that did not finish
+                    changed = (status.st_mtime_ns, status.st_ctime_ns)
+                    found.append((name, (*changed, status.st_size, status.st_ino)))
+        return found
 
     # What both ask first ---------------------------------------------------------------
 
@@ -492,12 +502,19 @@ def _is_folder(path: Path) -> bool:
     return stat.S_ISDIR(status.st_mode) and not is_link_or_junction(status)
 
 
-def _is_file(path: Path) -> bool:
+def _file(path: Path) -> os.stat_result | None:
+    """What the file system says of a plain file, or None where there is none."""
     try:
         status = path.lstat()
     except OSError:
-        return False
-    return stat.S_ISREG(status.st_mode) and not is_link_or_junction(status)
+        return None
+    if not stat.S_ISREG(status.st_mode) or is_link_or_junction(status):
+        return None
+    return status
+
+
+def _is_file(path: Path) -> bool:
+    return _file(path) is not None
 
 
 def _pinned(pins: Sequence[_P]) -> list[_P]:

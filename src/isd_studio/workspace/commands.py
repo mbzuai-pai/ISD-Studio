@@ -1020,7 +1020,8 @@ def _targets(
             raise Refused("not_found", message)
         job = len(ref.path) == 1 and ref.kind == "job"
         if pinned and ref.version is None and not job:
-            raise Refused("invalid", say("target_unpinned"))
+            code = "target_run" if ref.kind == "run" else "target_unpinned"
+            raise Refused("invalid", say(code))
     return targets
 
 

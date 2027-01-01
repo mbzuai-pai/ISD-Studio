@@ -1663,3 +1663,107 @@ def test_a_queue_that_was_never_closed_does_not_keep_python_from_ending(
         timeout=30,
     )
     assert ran.returncode == 0, ran.stderr
+
+
+# A cancel that looks again, and what it leaves behind -------------------------------------
+
+
+def test_a_cancel_stops_looking_again_and_says_that_the_queue_is_busy(
+    lab: Lab, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker.go.clear()
+    ref = lab.person(submit())[1]["refs"][0]["uri"]
+    cancel_noted = Jobs.cancel_noted
+    looks: list[None] = []
+
+    def restless(self: Jobs, job_id: int, note: Note) -> str | None:
+        def stored() -> str | None:
+            looks.append(None)
+            if len(looks) < 50:  # a look that has no end must still fail the test
+                self.forget_note(note.project, new_ulid())
+            return note.stored()
+
+        return cancel_noted(self, job_id, replace(note, stored=stored))
+
+    monkeypatch.setattr(Jobs, "cancel_noted", restless)
+    status, said = lab.person(command("jobs.cancel", ref))
+    assert (status, said["error"]["message"]) == (503, say("job_cancel_busy"))
+    assert len(looks) == jobs._LOOKS
+    assert lab.job(number_of(ref))["message"] == ""  # it was never told
+
+
+def test_a_note_is_forgotten_under_the_queues_lock(tmp_path: Path) -> None:
+    queue = a_queue(tmp_path, Worker())
+    with ThreadPoolExecutor(1) as pool:
+        with queue._turn():
+            forgotten = pool.submit(queue.forget_note, "project", "command")
+            assert not wait([forgotten], timeout=0.5).done
+        forgotten.result(10)
+    queue.close()
+
+
+def test_a_stored_cancel_whose_note_stayed_makes_no_second_revision(
+    service: tuple[Projects, Project], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, project = service
+    worker = Worker()
+    bench, refs = two_jobs(service, tmp_path, worker)
+    with monkeypatch.context() as patched:  # stopped between the store and the forget
+        patched.setattr(job_commands.ProjectJobs, "_forget_note", lambda *args: None)
+        assert bench.send(project, command("jobs.cancel", refs[1])).result.rev
+    assert len(bench.queue.notes(project.uuid)) == 1
+    bench.jobs.keep(project)
+    assert _revisions(project).count("jobs.cancel") == 1
+    assert bench.queue.notes(project.uuid) == []
+    worker.go.set()
+    bench.close()
+
+
+@pytest.mark.parametrize(
+    "op, job", [("jobs.finish", 2), ("jobs.cancel", 1)], ids=["operation", "job"]
+)
+def test_another_revision_under_the_id_is_not_taken_for_the_cancels(
+    op: str,
+    job: int,
+    service: tuple[Projects, Project],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, project = service
+    worker = Worker()
+    bench, refs = two_jobs(service, tmp_path, worker)
+    sent = command("jobs.cancel", refs[1])
+    cancel_noted = Jobs.cancel_noted
+
+    def meanwhile(self: Jobs, job_id: int, note: Note) -> str | None:
+        def stored() -> str | None:
+            found = note.stored()  # nothing yet, and then the ID is another's
+            kind = {"kind": "studio"}
+            with project.store.transaction(kind, op, command=note.command) as tx:
+                tx.changed(refs[job - 1])
+                tx.save_command(note.command, "another", "applied", {})
+            return found
+
+        return cancel_noted(self, job_id, replace(note, stored=stored))
+
+    monkeypatch.setattr(Jobs, "cancel_noted", meanwhile)
+    result = bench.send(project, sent).result
+    with project.store.read() as db:
+        rows = db.execute(
+            "SELECT rev, op, refs FROM revisions WHERE command = ? ORDER BY rev",
+            (sent["id"],),
+        ).fetchall()
+    listed = [(row[1], [ref["uri"] for ref in json.loads(row[2])]) for row in rows]
+    assert listed == [(op, [refs[job - 1]]), ("jobs.cancel", [refs[1]])]
+    assert result.rev == rows[1][0]
+    worker.go.set()
+    bench.close()
+
+
+def test_an_end_written_at_the_second_try_is_told_at_once(tmp_path: Path) -> None:
+    queue = a_queue(tmp_path, Says("No such file: table\udcff.csv"))
+    told: list[int] = []
+    queue.ended = lambda job_id: told.append(job_id)  # no upkeep runs here
+    job = int(str(queue.submit("models.predict", PREDICT, "cpu")["id"]))
+    until(lambda: told == [job])
+    queue.close()

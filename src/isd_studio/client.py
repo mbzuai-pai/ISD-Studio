@@ -6,6 +6,8 @@ import json
 import socket
 import threading
 import time
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlencode, urlsplit
@@ -18,22 +20,27 @@ _HEALTH_LIMIT = 4096  # bytes of a /health answer a client reads
 _PROOF_DEADLINE = 10.0  # seconds for the whole proof exchange, however it arrives
 
 
-def _proves(raw: bytes, secret: str, challenge: str) -> bool:
+def _proves(raw: bytes, expected: str) -> bool:
     try:
         answer = json.loads(raw)["proof"]
     except (ValueError, KeyError, TypeError):
         return False
     if not isinstance(answer, str) or not answer.isascii():
         return False
-    return hmac.compare_digest(answer, service_secret.proof(secret, challenge))
+    return hmac.compare_digest(answer, expected)
 
 
 class StudioError(RuntimeError):
     """The local service could not complete the requested operation."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(
+        self, message: str, status: int | None = None, *, sent: bool = False
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.sent = sent
+        """Whether a request had gone out when it failed, so that it may have been
+        taken."""
 
 
 class StudioClient:
@@ -60,6 +67,15 @@ class StudioClient:
     def _unreachable(self, exc: Exception) -> StudioError:
         return StudioError(f"Cannot reach Studio at 127.0.0.1:{self.port}: {exc}")
 
+    def _credential(self) -> tuple[str, dict[str, str], Callable[[str], str]]:
+        """What authorizes a request, what is sent beside a challenge, and the proof
+        that a challenge has to be answered with."""
+        try:
+            secret = service_secret.read_secret(self.port)
+        except service_secret.RecordError as exc:
+            raise StudioError(str(exc)) from exc
+        return secret, {}, partial(service_secret.proof, secret)
+
     def _proven(self) -> tuple[http.client.HTTPConnection, str]:
         """A connection on which the program at the port has proved that it knows the
         secret recorded for that port, and the secret.
@@ -72,10 +88,7 @@ class StudioClient:
         closed connection or a timeout. The connection goes directly to 127.0.0.1,
         with no proxy, and redirects are never followed.
         """
-        try:
-            secret = service_secret.read_secret(self.port)
-        except service_secret.RecordError as exc:
-            raise StudioError(str(exc)) from exc
+        secret, beside, proof = self._credential()
         # One deadline covers the whole exchange: an answer dripped a byte at a time
         # cannot hold the client, because the socket is shut when the deadline passes.
         deadline = min(self.timeout, _PROOF_DEADLINE)
@@ -105,16 +118,15 @@ class StudioClient:
         try:
             conn.connect()
             conn.auto_open = 0  # never reconnect silently after this point
-            conn.request(
-                "GET", "/health", headers={service_secret.CHALLENGE_HEADER: challenge}
-            )
+            headers = {service_secret.CHALLENGE_HEADER: challenge, **beside}
+            conn.request("GET", "/health", headers=headers)
             reply = conn.getresponse()
             raw = reply.read(_HEALTH_LIMIT + 1)
             proven = (
                 reply.status == 200
                 and len(raw) <= _HEALTH_LIMIT
                 and not reply.will_close
-                and _proves(raw, secret, challenge)
+                and _proves(raw, proof(challenge))
             )
         except (OSError, http.client.HTTPException) as exc:
             timer.cancel()
@@ -149,7 +161,11 @@ class StudioClient:
         conn.close()
         return f"Bearer {secret}"
 
-    def _request(self, method: str, path: str, payload: object | None = None) -> bytes:
+    def _exchange(
+        self, method: str, path: str, payload: object | None = None
+    ) -> tuple[int, str, bytes]:
+        """One request on a proven connection, and the status, reason and body of the
+        answer, whatever the status."""
         data = (
             None if payload is None else json.dumps(payload, allow_nan=False).encode()
         )
@@ -161,9 +177,15 @@ class StudioClient:
             response = conn.getresponse()
             status, reason, raw = response.status, response.reason, response.read()
         except (OSError, http.client.HTTPException) as exc:
-            raise self._unreachable(exc) from exc
+            failed = self._unreachable(exc)
+            failed.sent = True
+            raise failed from exc
         finally:
             conn.close()
+        return status, reason, raw
+
+    def _request(self, method: str, path: str, payload: object | None = None) -> bytes:
+        status, reason, raw = self._exchange(method, path, payload)
         # Redirects are answers like any other: they are reported, never followed.
         if not 200 <= status < 300:
             try:

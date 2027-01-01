@@ -6,24 +6,26 @@ command's target takes. A project's own record of who made or labelled something
 as it is, and is null where the project has none.
 """
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field
 
 from isd_workspace_protocol.base import Lineage, ProtocolModel
 from isd_workspace_protocol.refs import ResourceRef
 from isd_workspace_protocol.state import Actor, Mark, SelectionShape
-from isd_workspace_protocol.v1 import DatasetRecord
+from isd_workspace_protocol.v1 import DatasetRecord, JobStatus
 
 __all__ = [
     "ArtifactInfo",
     "Attribution",
     "DatasetInfo",
     "ExperimentInfo",
+    "JobInfo",
     "Label",
     "ListedArtifact",
     "ListedDataset",
     "ListedExperiment",
+    "ListedJob",
     "ListedKind",
     "ListedRecord",
     "ListedSelection",
@@ -41,7 +43,7 @@ __all__ = [
 ReferenceState = Literal["current", "stale", "gone", "missing", "unresolved"]
 """The five states of a reference (ADR 0003, section 1)."""
 
-ListedKind = Literal["dataset", "record", "experiment", "artifact", "selection"]
+ListedKind = Literal["dataset", "record", "experiment", "artifact", "selection", "job"]
 
 
 class Attribution(ProtocolModel):
@@ -174,6 +176,43 @@ class SelectionInfo(ProtocolModel):
     summary: str
 
 
+class JobInfo(ProtocolModel):
+    """A job of the project, or its run, which are one computation (ADR 0003, section 6).
+    As far as Studio can tell them, places on a computer are cut to their last name and
+    what is shaped like a secret is left out; this is best effort."""
+
+    kind: Literal["job", "run"]
+    job: ResourceRef | None
+    """Null where no number of this project's jobs reads this run back."""
+    run: ResourceRef | None
+    """Null for a job that has no run record."""
+    operation: str
+    status: JobStatus | str
+    progress: float
+    message: str
+    error: str | None
+    """Why it failed."""
+    actor: Actor
+    """Who asked for it; of the kind ``unknown`` where that was not recorded."""
+    queued: str | None
+    """When it was asked for, and then when it started and ended. Null where it has not
+    happened or was not recorded."""
+    started: str | None
+    finished: str | None
+    device: str | None
+    inputs: list[ResourceRef]
+    """What it read of the project, as pinned when it was asked for."""
+    models: list[ResourceRef]
+    parameters: dict[str, Any]
+    outputs: list[ResourceRef]
+    """The experiments and artifacts that it made in the project."""
+    result: dict[str, Any] | None
+    """What it answered, whole; null where it has answered nothing."""
+    unrecorded: bool = False
+    """The job has ended and the project has not recorded the end yet, so ``outputs`` and
+    ``finished`` are not there yet: it does not say that the job made nothing."""
+
+
 class ResourceMark(Mark):
     """A mark as it is listed with the resource it is on."""
 
@@ -198,6 +237,7 @@ class Resource(ProtocolModel):
         | ArtifactInfo
         | MarkInfo
         | SelectionInfo
+        | JobInfo
     )
     marks: list[ResourceMark] = Field(default_factory=list)
     """The marks on the resource, or on the one the part is in, in the order they were
@@ -251,6 +291,19 @@ class ListedSelection(ProtocolModel):
     summary: str
 
 
+class ListedJob(ProtocolModel):
+    """A job without its parameters and result, which ``resource`` gives."""
+
+    kind: Literal["job"]
+    ref: ResourceRef
+    """The job's reference; its run's where no job reference reads the run back."""
+    run: ResourceRef
+    operation: str
+    status: JobStatus | str
+    actor: Actor
+    queued: str | None
+
+
 class Listing(ProtocolModel):
     """``GET /workspace/projects/{project}/resources``: one page of a list."""
 
@@ -264,6 +317,7 @@ class Listing(ProtocolModel):
         | ListedExperiment
         | ListedArtifact
         | ListedSelection
+        | ListedJob
     ]
     """Records in the order of their dataset, others in the order they were made."""
     next: int | None

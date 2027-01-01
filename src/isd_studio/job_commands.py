@@ -66,8 +66,9 @@ from isd_studio.workspace.store import (
     Maker,
     StoreError,
     Transaction,
+    timestamp,
 )
-from isd_studio.workspace.versions import details_revision
+from isd_studio.workspace.versions import details_revision, resource_version
 from isd_studio.workspace.words import say
 from isd_workspace_protocol import Actor
 from isd_workspace_protocol.base import RequestModel
@@ -304,6 +305,10 @@ class ProjectJobs:
             return None
         resource = f"{ref.kind}/{number}"
         version = None if pin[0] is None else str(pin[0])
+        if ref.kind == "artifact" and (ref.version or "").startswith("r"):
+            # as a list or a read pins it: the revision, whose file the row's hash names
+            lineage = parse_revision(tx.pending_version())[1]
+            version = resource_version(tx.db, lineage, "artifact", number)
         if ref.kind == "dataset":
             (maker,) = tx.makers([(resource, "content", version)])
         else:
@@ -362,7 +367,8 @@ class ProjectJobs:
             actor=sent.actor.model_dump(exclude_none=True),
             operation=args.operation,
             status="queued",
-            inputs=[Pin(uri=str(ref)) for ref in targets],
+            queued=timestamp(),
+            inputs=[Pin(uri=self._read_by(tx, ref)) for ref in targets],
             models=ready.models,
             config=config,
         )
@@ -390,6 +396,19 @@ class ProjectJobs:
         for uri in uris:
             tx.changed(uri)
         return [ResourceRef(uri=uri) for uri in uris]
+
+    def _read_by(self, tx: Transaction, ref: ParsedRef) -> str:
+        """How the run names what a target names: a probe by the hash that the job checks,
+        and a job by its run, which stays the same run on another computer."""
+        if ref.kind == "artifact":
+            pin = _pin(tx.db, "artifact", ref.path[0].id)
+            assert pin is not None
+            return str(ref.pinned(str(pin[0])))
+        if ref.kind == "job":
+            kept = self.queue.commanded(int(ref.path[0].id))
+            if kept is not None:
+                return _refs_of(kept)[1]
+        return str(ref)
 
     def _start(self, project: Project, kept: CommandedJob) -> None:
         """Once the command is stored: write the run, and let the worker have the job."""

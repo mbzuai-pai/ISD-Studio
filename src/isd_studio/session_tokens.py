@@ -37,13 +37,15 @@ from isd_studio.policy.model import Snapshot
 from isd_workspace_protocol import Actor, ResourceRef
 from isd_workspace_protocol.refs import read_ref
 
-__all__ = ["LIFETIME", "Holder", "TokenService", "holder_proof"]
+__all__ = ["LIFETIME", "TOKEN_ID_HEADER", "Holder", "TokenService", "holder_proof"]
 _LOG = logging.getLogger(__name__)
 
 LIFETIME = 15 * 60.0
 """Seconds that an internal session's token lives from when it was made or last renewed.
 An external session's token is not renewed and lives as long as its service serves it."""
 PROOF_CONTEXT = b"isd-studio token proof v1\x00"
+TOKEN_ID_HEADER = "X-ISD-Studio-Token-Id"
+"""On ``/health`` beside a challenge: the id of the token whose holder wants the proof."""
 _TOKEN = re.compile(r"ist1\.([0-9a-f]{16})\.([0-9a-f]{64})")
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,64}")  # it is part of a file's name
 _OF_A_LAUNCH = re.compile(r"([1-9][0-9]{0,9})-[0-9a-f]{16}\.token")
