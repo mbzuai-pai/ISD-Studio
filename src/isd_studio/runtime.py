@@ -234,6 +234,7 @@ app.state.credentials = Calls(credential_store.NoStore())  # until serve() opens
 app.state.changes = ChangeFeed()  # server() makes one for each run
 # Set where the routes of version 2's projects are included, which alone open to a token
 app.state.sessions = None
+app.state.project_jobs = None  # with them: the jobs of those projects
 # Set with the sessions, whose snapshot comes from it
 app.state.permissions = None
 app.state.sessions_changed = None  # with them: what a session's end calls for

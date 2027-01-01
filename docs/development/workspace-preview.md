@@ -37,7 +37,7 @@ The service's record in `run/` has no storage generation, so a service of versio
 While it runs, a preview also serves a project's routes of 2.0 (ADR 0003 and [ADR 0006](../adr/0006-credentials-permissions-and-session-tokens.md)), under `/workspace/projects/{project}`, where `{project}` is the number or the UUID:
 
 - **Reads:** `state`, `resolve`, `resource`, `resources`, `changes` and its stream `events`. A read copies nothing, so a project of version 1.0 has none of these until a route of version 1.0 or a command has used it.
-- **Commands:** `commands`, with the operations that set the view and with labels, and the person's `decision` on a command that waits. A command waits only where somebody can answer: from an external session, and from anybody to a service without the desktop's window, what would be asked is refused with 403. One whose permission cannot be checked just now gets 503 and is to be sent again.
+- **Commands:** `commands`, with the operations that set the view, with labels, and with `jobs.submit` and `jobs.cancel` (see [jobs](jobs.md)), and the person's `decision` on a command that waits. A command waits only where somebody can answer: from an external session, and from anybody to a service without the desktop's window, what would be asked is refused with 403. One whose permission cannot be checked just now gets 503 and is to be sent again.
 - **Session tokens:** an external session, made with the permission routes, has its token file in the data folder's `run/sessions/` while this service holds its project; the file says closed after a stop. A token opens the routes above of its own project, and `GET /session`.
 
 When a session ends, Follow of it goes off and what it asked can no longer be approved: at once where the end came through this service, within two seconds otherwise (its limits of time, or another service on the same data folder).
@@ -68,7 +68,7 @@ A drive that hangs has not been tried: the tests make the calls into a folder wa
 - A file that is read or written outside a project's database (a dataset's, an artifact's) is refused once the folder is known not to answer; one that is under way keeps its thread.
 - There are no agent routes: no session runs inside Studio, and only external sessions have tokens. The desktop's window does not use the routes of 2.0 yet.
 - A request that has to copy a project of version 1.0 waits for the copy, which for a large one can outlast a client's 30 seconds.
-- A service that does not own a project refuses a write to it. A job that such a service takes runs and then fails to record its result.
+- A service that does not own a project refuses a write to it, and a job for it.
 - A job's probes, reports and outputs stay in the data folder.
 - There is no choice of folder, no way to open a folder or to take a project off the list, and no way to point Studio at a project that was moved, though its 404 asks for it.
 - What a copied project has to tell (a folder left beside it, a missing file) is in the log and on no route.
