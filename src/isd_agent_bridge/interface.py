@@ -174,6 +174,8 @@ class SessionSpec(BridgeModel):
     # appended to the runtime's prompt, never replacing it
     instructions: str | None = None
     provider_options: Json = {}  # passed through untouched, e.g. {"serviceTier": "fast"}
+    # folders of skills for the runtime, one folder per skill in each; absolute paths
+    skill_folders: list[Path] = []
 
     @model_validator(mode="after")
     def project_is_a_project_uri(self) -> Self:

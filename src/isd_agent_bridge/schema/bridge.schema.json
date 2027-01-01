@@ -3738,6 +3738,14 @@
           ],
           "default": null
         },
+        "skill_folders": {
+          "default": [],
+          "items": {
+            "format": "path",
+            "type": "string"
+          },
+          "type": "array"
+        },
         "use_runtime_config": {
           "default": true,
           "type": "boolean"

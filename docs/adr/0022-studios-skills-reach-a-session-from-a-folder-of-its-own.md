@@ -1,6 +1,6 @@
 # ADR 0022: Studio's skills reach a session from a folder of its own
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2027-01-01
 - **Issue:** E01 (#132)
 - **Related:** [ADR 0006](0006-credentials-permissions-and-session-tokens.md), section 5 (the data directory); [Agent Skills in ISD Studio](../agent/skills.md)

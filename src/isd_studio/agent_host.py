@@ -6,6 +6,7 @@ the service can do it. A message may carry references to things of the project
 (``agent_references``).
 """
 
+import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -18,7 +19,7 @@ from isd_agent_bridge.eventlog import file_logs
 from isd_agent_bridge.host import BridgeHost, SessionTokens
 from isd_agent_bridge.index import SessionIndex
 from isd_agent_bridge.interface import ApprovalReply, Json
-from isd_studio import safeguards
+from isd_studio import agent_skills, safeguards
 from isd_studio.agent_folders import AgentFolders
 from isd_studio.agent_launcher import AgentLauncher
 from isd_studio.agent_records import AgentRunRecords
@@ -30,6 +31,7 @@ from isd_studio.workspace.projects import Projects
 from isd_workspace_protocol import Actor, Command
 
 NO_TOOLS = "An agent session cannot use ISD's own tools yet."
+_log = logging.getLogger(__name__)
 
 # A variable that says by its name that it holds a credential: these endings, and the
 # names that ADR 0006 or a much used program gives which have none of them
@@ -71,8 +73,10 @@ def agent_parts(
     safeguards.SECRETS.add(*hidden)
     records = AgentRunRecords(projects)
     references = MessageReferences(projects)
+    data = data_directory()
+    files = _studios_skills()
     host = BridgeHost(
-        data_dir=data_directory(),
+        data_dir=data,
         tokens=tokens,
         authorize=_no_tools,
         workspace_approvals=_NoWorkspaceApprovals(),
@@ -92,8 +96,27 @@ def agent_parts(
         render=references.render,
         folders=AgentFolders(projects),
     )
-    launcher = AgentLauncher(core, projects, settings, tokens, records)
+    launcher = AgentLauncher(
+        core,
+        projects,
+        settings,
+        tokens,
+        records,
+        skills=lambda: [agent_skills.prepare(data, files)],
+    )
     return AgentParts(launcher, runtime)
+
+
+def _studios_skills() -> dict[str, bytes]:
+    """Studio's skills, read once as the service starts, so that an installation that is
+    upgraded or cleaned up under a running service gives no session half a skill. Where
+    they cannot be read there are none, which ``prepare`` refuses for each session."""
+    try:
+        return agent_skills.shipped()
+    except Exception as error:  # noqa: BLE001 - the service does not need them
+        why = agent_skills.why(error)
+        _log.warning("Studio's skills could not be read: %s", why)
+        return {}
 
 
 def child_environment(inherited: Mapping[str, str]) -> dict[str, str]:
