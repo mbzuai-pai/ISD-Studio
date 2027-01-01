@@ -669,6 +669,7 @@ export type SessionSpec = {
 	project: ResourceRef;
 	provider_options?: { [key: string]: unknown };
 	reasoning_effort?: string | null;
+	skill_folders?: string[];
 	use_runtime_config?: boolean;
 	working_directory: string;
 };

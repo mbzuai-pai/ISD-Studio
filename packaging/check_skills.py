@@ -1,6 +1,6 @@
 """Check Agent Skills against the conventions in docs/agent/skills.md.
 
-    python packaging/check_skills.py               # the skills of this repository
+    python packaging/check_skills.py               # Studio's, src/isd_studio/skills/
     python packaging/check_skills.py FOLDER ...    # a skill, or a folder of skills
 
 It reads the files and runs none of them. It needs the standard library only, so the front
@@ -27,6 +27,7 @@ from typing import Any
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
+SKILLS = ROOT / "src" / "isd_studio" / "skills"  # Studio's own
 
 MAX_NAME = 64
 MAX_DESCRIPTION = 1024
@@ -38,6 +39,7 @@ NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
 KEYS = ("name", "description", "license", "compatibility", "metadata")
 FILES_AT_THE_TOP = ("SKILL.md", "LICENSE", "LICENSE.txt")
+LICENCES = ("license", "licence", "copying")  # a licence, whatever its suffix
 FOLDERS = ("references", "scripts", "assets", "tests")
 NAMED_FOLDERS = ("references", "scripts", "assets")  # SKILL.md names each file in these
 TASKS = "tests/tasks.json"
@@ -448,6 +450,12 @@ def check_skill(folder: Path) -> Report:
         return report
     report.files = list(_walk(folder, report))
     report.problems.extend(_twins(report.files))
+    if folder.resolve().parent == SKILLS.resolve():
+        report.problems.extend(  # collect_notices.py would count it as Studio's own
+            f"{path}: a skill of Studio's has no licence of its own yet; remove it"
+            for path in report.files
+            if PurePosixPath(path).stem.lower() in LICENCES
+        )
     texts: dict[str, str] = {}
     addresses: set[str] = set()
     for path in report.files:
@@ -533,7 +541,7 @@ def _shown(text: str) -> str:
 
 
 def main(arguments: list[str]) -> int:
-    folders = [Path(argument) for argument in arguments] or [ROOT / "skills"]
+    folders = [Path(argument) for argument in arguments] or [SKILLS]
     missing = [str(folder) for folder in folders if not folder.is_dir()]
     if missing:
         print(f"not a folder: {', '.join(missing)}", file=sys.stderr)
