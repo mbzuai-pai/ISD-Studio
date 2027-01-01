@@ -1,0 +1,149 @@
+"""Some lines of a text file (``docs/design/workspace-protocol-details.md``, "Text").
+
+``GET /workspace/projects/{project}/text?ref=<reference>&from=&limit=&find=&whole=``
+answers with lines of the file of an artifact, whatever its name: a script, the log of a
+run, a report, or a sequence or structure file that no other viewer reads. It is a read
+like the table route (``tables_api``).
+
+The file is read whole once, for where its lines stand (``workspace.textfiles``), and
+piece by piece for a new search; a page reads the pieces that hold its lines.
+"""
+
+import asyncio
+import os
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
+from typing import Annotated, Final
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+
+from isd_studio.changes_api import Reader
+from isd_studio.reads_api import LONGEST_QUERY, asked_for, view_of
+from isd_studio.structures_api import (
+    AT_ONCE,
+    MISSING,
+    answered,
+    as_content,
+    found_in,
+    in_turn,
+    read_unchanged,
+)
+from isd_studio.workspace import remembered, textfiles
+from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.tablefiles import folded
+from isd_workspace_protocol.text import TextFile
+
+__all__ = ["text_router"]
+
+PAGE: Final = 500
+"""Lines of a page that no ``limit`` was asked of."""
+LONGEST_PAGE: Final = 10_000
+LONGEST_FIND: Final = 200
+_Files = remembered.Files[textfiles.Index, textfiles.Found]
+
+
+@dataclass(frozen=True)
+class _Page:
+    first: int
+    limit: int
+    find: str
+    whole: bool
+
+
+def text_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter:
+    """The route, with ``reader`` as :func:`~isd_studio.reads_api.reads_router` takes it."""
+    router = APIRouter(prefix="/workspace/projects/{project}")
+    Reading = Annotated[Reader, Depends(reader)]
+    turns = asyncio.Semaphore(AT_ONCE)
+    files = _Files()
+
+    @router.get("/text", response_model=TextFile)
+    async def text(
+        request: Request,
+        project: str,
+        reading: Reading,
+        ref: Annotated[str, Query(min_length=1, max_length=LONGEST_QUERY)],
+        first: Annotated[int, Query(alias="from", ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=LONGEST_PAGE)] = PAGE,
+        find: Annotated[str, Query(max_length=LONGEST_FIND)] = "",
+        whole: bool = False,
+    ) -> Response:
+        page = _Page(first, limit, find, whole)
+        answer = partial(_answer, projects, files, project, reading, ref, page)
+        return await in_turn(turns, request, answer)
+
+    return router
+
+
+def _answer(
+    projects: Projects,
+    files: _Files,
+    project: str,
+    reading: Reader,
+    ref: str,
+    page: _Page,
+) -> Response:
+    asked = asked_for(ref)
+    with view_of(projects, project, reading) as view:
+        artifact = found_in(view, asked)
+    info = artifact.info
+    if info.kind != "artifact":
+        raise HTTPException(
+            422, "This is not a file, so there is no text to show. Open a file instead."
+        )
+    if info.path is None:  # outside the folder, and not this reader's to see
+        raise HTTPException(404, MISSING)
+    index, shown = read_unchanged(
+        view,
+        info.storage,
+        info.path,
+        textfiles.MAX_BYTES,
+        projects.data_dir,
+        textfiles.too_large,
+        partial(_read, files, page),
+        textfiles.TextError,
+    )
+    common, notes = as_content(asked, artifact, info.content, index.content)
+    return answered(
+        TextFile.model_validate(
+            {
+                **common,
+                "notes": notes + index.notes,
+                "lines_in_file": index.lines,
+                "longest": index.longest,
+                "from": page.first,
+                **shown,
+            }
+        ),
+        exclude_unset=True,  # a line that is not cut has no "cut"
+    )
+
+
+def _read(
+    files: _Files, page: _Page, descriptor: int, status: os.stat_result
+) -> tuple[textfiles.Index, dict[str, object]]:
+    """What the opened file holds, and what the answer says of the lines of the page."""
+    identity = remembered.identity(status)
+    with files.of(identity) as held, open(descriptor, "rb", closefd=False) as stream:
+
+        def read(at: int, size: int) -> bytes:
+            stream.seek(at)
+            return stream.read(size)
+
+        found = total = None
+        # two that ask for a file at once read it once
+        with held.lock:
+            if held.index is None:
+                held.index = textfiles.index(remembered.whole(descriptor, status))
+            index = held.index
+            if page.find:
+                word = folded(page.find)
+                numbers, total = held.keep(
+                    word, partial(textfiles.search, index, read, word)
+                )
+                found = numbers.tolist()
+        lines = textfiles.page(index, read, page.first, page.limit, page.whole)
+        if remembered.identity(os.fstat(descriptor)) != identity:
+            raise remembered.Changed
+    return index, {"lines": lines, "found": found, "found_total": total}

@@ -1,0 +1,994 @@
+"""``GET /workspace/projects/{project}/text``: some lines of a text file. Every file here
+is invented."""
+
+import os
+import random
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+import test_structures_api
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from test_session_access import DESKTOP, SERVICE, Studio, bearer
+from test_structures_api import (
+    AGENT,
+    CHANGED,
+    LOCAL,
+    MISSING,
+    PERSON,
+    Lab,
+    no_hazard,
+    sha256,
+)
+from test_workspace_changes_api import until
+
+from isd_studio import structures_api, text_api
+from isd_studio.changes_api import Reader
+from isd_studio.text_api import text_router
+from isd_studio.workspace import reads, remembered, textfiles
+from isd_studio.workspace.content import Content
+from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.registry import DATABASE
+from isd_studio.workspace.tablefiles import folded
+from isd_studio.workspace.words import say
+from isd_workspace_protocol.state import Actor
+from isd_workspace_protocol.text import TextFile
+
+lab = test_structures_api.lab  # the fixture: a project with records
+
+LOG = b"one\ntwo\n"
+CHANGING = "The file changes while it is read. Try again once it is written."
+CP1252 = (
+    "The file is not UTF-8, so it is read as Windows-1252: check that accented "
+    "letters and signs such as µ are right."
+)
+LEFT_OUT = "Colours and overwritten progress are left out."
+MICRO, MU = "\u00b5", "\u03bc"
+
+
+def client_of(lab: Lab, actor: Actor = PERSON) -> TestClient:
+    """One service: what it remembers of a file lasts as long as this."""
+    app = FastAPI()
+    app.include_router(text_router(lab.projects, lambda: Reader(actor)))
+    return TestClient(app)
+
+
+def ask(
+    lab: Lab,
+    ref: str,
+    actor: Actor = PERSON,
+    client: TestClient | None = None,
+    start: int | None = None,
+    **query: Any,
+) -> Any:
+    if start is not None:
+        query["from"] = start
+    path = f"/workspace/projects/{lab.number}/text"
+    reply = (client or client_of(lab, actor)).get(path, params={"ref": ref, **query})
+    assert str(lab.tmp.parent) not in reply.text, "a path of this computer"
+    return reply
+
+
+def answer(lab: Lab, ref: str, **query: Any) -> TextFile:
+    reply = ask(lab, ref, **query)
+    assert reply.status_code == 200, reply.text
+    return TextFile.model_validate(reply.json())
+
+
+def text(lab: Lab, data: bytes, name: str = "run.log", **query: Any) -> TextFile:
+    ref, _ = lab.add(name, data)
+    return answer(lab, ref, **query)
+
+
+def refused(lab: Lab, data: bytes, name: str = "run.log") -> str:
+    ref, _ = lab.add(name, data)
+    reply = ask(lab, ref)
+    assert reply.status_code == 422, reply.text
+    return str(reply.json()["detail"])
+
+
+def lines(found: TextFile) -> list[str]:
+    return [line.text for line in found.lines]
+
+
+def cut(found: TextFile) -> list[bool]:
+    return [line.cut for line in found.lines]
+
+
+def shown(data: bytes) -> tuple[list[str], bool]:
+    """The lines that a piece of whole lines shows, and whether anything was left out."""
+    found, left_out = textfiles.shown_lines(data, b"\n")
+    return [line.decode() for line in found], left_out
+
+
+# The answer ------------------------------------------------------------------------
+
+
+def test_the_whole_answer(lab: Lab) -> None:
+    ref, _ = lab.add("run.log", LOG)
+    reply = ask(lab, ref)
+    assert reply.status_code == 200, reply.text
+    assert reply.headers["cache-control"] == "no-store"
+    assert reply.json() == {
+        "lineage": lab.project.store.lineage,
+        "rev": lab.project.store.rev,
+        "ref": {"uri": f"{ref}?v={sha256(LOG)}", "label": "run.log"},
+        "state": "current",
+        "notes": [],
+        "lines_in_file": 2,
+        "longest": 3,
+        "from": 0,
+        "lines": [{"text": "one"}, {"text": "two"}],
+        "found": None,
+        "found_total": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "name", ["run.py", "report.md", "hp.fasta", "model.pdb", "table.csv", "notes", ".x"]
+)
+def test_the_name_says_nothing(lab: Lab, name: str) -> None:
+    assert lines(text(lab, LOG, name)) == ["one", "two"]
+
+
+def test_pins_and_a_file_that_changes(lab: Lab) -> None:
+    ref, file = lab.add("run.log", LOG)
+    revision = f"r{lab.project.store.rev}.{lab.project.store.lineage}"
+    client = client_of(lab)
+
+    def state(pin: str) -> str:
+        return str(ask(lab, f"{ref}?v={pin}", client=client).json()["state"])
+
+    assert [state(sha256(LOG)), state(revision)] == ["current", "current"]
+    assert state("sha256:" + "0" * 64) == "gone"
+    new = LOG + b"three\n"
+    file.write_bytes(new)
+    found = ask(lab, ref, client=client).json()
+    assert (found["notes"], found["lines_in_file"], found["state"]) == (
+        [CHANGED],
+        3,
+        "current",
+    )
+    assert found["ref"]["uri"] == f"{ref}?v={sha256(new)}"
+    assert [state(sha256(LOG)), state(sha256(new))] == ["gone", "current"]
+
+
+# What counts as text, and its letters ------------------------------------------------
+
+
+def test_utf_8_with_and_without_its_mark(lab: Lab) -> None:
+    words = "naïve café, 5 µM, \u03b1-helix, 𝔸\nend\n"
+    for data in (words.encode(), words.encode("utf-8-sig")):
+        found = text(lab, data)
+        assert lines(found) == ["naïve café, 5 µM, \u03b1-helix, 𝔸", "end"]
+        assert (found.notes, found.longest) == ([], 28)  # in letters
+
+
+def test_text_that_is_not_utf_8(lab: Lab) -> None:
+    # what cp1252 has no letter for is shown as a mark of that
+    found = text(lab, b"5 \xb5M caf\xe9 \x93x\x94 \x81\n")
+    assert lines(found) == [f"5 {MICRO}M café “x” \ufffd"]
+    assert (found.notes, found.longest) == ([CP1252], 15)
+
+
+def test_a_mark_before_text_that_is_not_utf_8(lab: Lab) -> None:
+    assert lines(text(lab, b"\xef\xbb\xbfcaf\xe9")) == ["café"]
+
+
+@pytest.mark.parametrize("coding", ["utf-16-le", "utf-16-be"])
+def test_utf_16(lab: Lab, coding: str) -> None:
+    mark = "\ufeff".encode(coding)
+    assert refused(lab, mark + "one\n".encode(coding)) == (
+        "The file is UTF-16 text, which is not read. Save it as UTF-8 and open it again."
+    )
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"\x00",
+        b"one\ntwo\x00\n",
+        "one\n".encode("utf-16-le"),
+        b"\x89PNG\r\n\x1a\n\x00\x00",
+    ],
+)
+def test_a_file_with_a_zero_byte_is_no_text(lab: Lab, data: bytes) -> None:
+    assert refused(lab, data) == "This file is not text."
+
+
+# Lines -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (b"", []),
+        (b"\xef\xbb\xbf", []),
+        (b"\n", [""]),
+        (b"a", ["a"]),
+        (b"a\n", ["a"]),
+        (b"a\n\n", ["a", ""]),
+        (b"a\nb", ["a", "b"]),
+        (b"a\r\nb\r\n", ["a", "b"]),
+        (b"a\r\nb\nc", ["a", "b", "c"]),
+        (b"\r\n\r\n", ["", ""]),
+        # a CR alone ends a line only where the file has no LF
+        (b"a\rb\rc\r", ["a", "b", "c"]),
+        (b"a\rb\r\rc", ["a", "b", "", "c"]),
+        (b"a\rb\n", ["b"]),
+        (b"a\x0bb\x0cc\xc2\x85d\xe2\x80\xa8e\n", ["a\x0bb\x0cc\x85d\u2028e"]),
+        (b"\ta  \n", ["\ta  "]),
+    ],
+)
+def test_line_ends(lab: Lab, data: bytes, expected: list[str]) -> None:
+    found = text(lab, data)
+    assert (lines(found), found.lines_in_file) == (expected, len(expected))
+
+
+# What a terminal overwrites, and its sequences -------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("line", "expected", "noted"),
+    [
+        (b"0%\r50%\r100%", "100%", True),
+        (b"\r 10%\r 20%", " 20%", True),
+        (b"0%\r100%\r", "100%", True),
+        (b"100%\r\x1b[K", "100%", True),
+        (b"100%\r\t \rdone  ", "done  ", True),
+        (b"a\r\r\rb", "b", True),
+        # nothing that showed was overwritten
+        (b"\r\r100%", "100%", False),
+        (b"100%\r", "100%", False),
+        (b"100%\r \r\r", "100%", False),
+        (b"100%\r      \r", "100%", False),
+        (b" \r \r", " ", False),
+        (b"\r", "", False),
+    ],
+)
+def test_what_a_progress_bar_overwrites(
+    line: bytes, expected: str, noted: bool
+) -> None:
+    assert shown(line + b"\n") == ([expected], noted)
+    assert shown(b"x\n" + line) == (["x", expected], noted)
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (b"\x1b[32mok\x1b[0m done", "ok done"),
+        (b"\x1b[1;38;2;255;128;0mwarm\x1b[m", "warm"),
+        (b"\x1b[38:5:208mwarm", "warm"),
+        (b"\x1b[?25l\x1b[2K\x1b[1Gspin\x1b[?25h", "spin"),
+        (b"\x1b[4 qbar", "bar"),
+        (b"\x1b[200~pasted\x1b[201~ \x1b[5@in\x1b[1`", "pasted in"),
+        (b"\x1b(B\x1b[mplain", "plain"),
+        (b"\x1b7\x1b8\x1b=\x1b>\x1bMkeys", "keys"),
+        (b"\x1b]0;a title\x07seen", "seen"),
+        (b"\x1b]8;;https://example.org/a\x1b\\link\x1b]8;;\x1b\\ here", "link here"),
+        # cut short: the end of a line ends them
+        (b"a \x1b[31;", "a "),
+        (b"a \x1b[", "a "),
+        (b"a \x1b", "a "),
+        (b"a\x1b\x1b[0mb", "ab"),
+        (b"a\x1b]0;no end", "a0;no end"),
+        # not sequences
+        (b"[31m] 5 [0m", "[31m] 5 [0m"),
+        (b"a\x07b\x08c", "a\x07b\x08c"),
+    ],
+)
+def test_terminal_sequences_are_left_out(line: bytes, expected: str) -> None:
+    assert shown(line + b"\nnext\n") == ([expected, "next"], line != expected.encode())
+
+
+def test_no_sequence_goes_over_the_end_of_a_line() -> None:
+    data = b"a\x1b]0;title\nb\x07\n\x1b[1\n2m\n"
+    assert shown(data) == (["a0;title", "b\x07", "", "2m"], True)
+
+
+def test_a_last_line_of_a_sequence_alone_is_a_line(lab: Lab) -> None:
+    found = text(lab, b"a\n\x1b[0m")
+    assert (lines(found), found.lines_in_file) == (["a", ""], 2)
+
+
+def test_a_file_without_lf_keeps_its_states_apart(lab: Lab) -> None:
+    found = text(lab, b"\x1b[31ma\x1b[0m\rb\r")
+    assert (lines(found), found.notes) == (["a", "b"], [LEFT_OUT])
+
+
+def test_the_note_is_of_the_file_and_said_once(lab: Lab) -> None:
+    data = b"plain\n" * 30_000 + b"\x1b[31mred\x1b[0m\nb\rc\n"
+    ref, _ = lab.add("run.log", data)
+    client = client_of(lab)
+    for start in (0, 30_000):
+        found = ask(lab, ref, client=client, start=start, limit=1).json()
+        assert found["notes"] == [LEFT_OUT]
+    assert text(lab, b"plain\r\n").notes == []
+
+
+def test_the_notes_of_letters_and_of_what_is_left_out(lab: Lab) -> None:
+    assert text(lab, b"\xe9\x1b[0m\n").notes == [CP1252, LEFT_OUT]
+
+
+def test_the_lines_of_a_crlf_file_are_not_taken_one_by_one(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(textfiles, "_last_state", None)  # a call would fail
+    found = text(lab, b"a\r\nb\r\n")
+    assert (lines(found), found.notes) == (["a", "b"], [])
+
+
+def test_a_sequence_that_the_end_of_a_part_cuts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = (
+        b"ab\x1b[1;32mcd\x1b]8;;http://x\x1b\\ef\x1b(Bg\x1b[0m\x1b[K\x1b]0;t\x07h"
+        b"\x1b\x1b[1mij\x1b[2"
+    )
+    for size in range(1, len(data) + 2):
+        monkeypatch.setattr(textfiles, "_PART", size)
+        assert textfiles._plain(data) == b"abcdefghij", size
+
+
+def test_a_long_line_is_cleared_of_sequences_in_parts(lab: Lab) -> None:
+    # every part of a megabyte ends inside a sequence
+    for before in range(8):
+        data = b"." * before + b"\x1b[38;5;1mx" * 200_000 + b"\n"
+        found = text(lab, data, whole=1)
+        assert lines(found) == ["." * before + "x" * 200_000], before
+
+
+def test_the_longest_sequence_is_as_long_as_said() -> None:
+    longest = b"\x1b]" + b"a" * 4096 + b"\x1b\\"
+    assert len(longest) == textfiles._LONGEST_SEQUENCE
+    assert textfiles._SEQUENCE.fullmatch(longest)
+    assert not textfiles._SEQUENCE.fullmatch(b"\x1b]" + b"a" * 4097 + b"\x1b\\")
+    for start in (b"\x1b[", b"\x1b]", b"\x1b"):
+        for filling in (b"1", b" ", b"a"):
+            found = textfiles._SEQUENCE.match(start + filling * 9000 + b"m")
+            assert found and found.end() <= len(longest), (start, filling)
+
+
+def test_a_long_line_is_taken_in_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # one pass over millions of sequences would hold Python's lock for seconds
+    real = textfiles._SEQUENCE
+    passed: list[int] = []
+
+    def sub(new: bytes, data: bytes) -> bytes:
+        passed.append(len(data))
+        return real.sub(new, data)
+
+    noted = SimpleNamespace(sub=sub, finditer=real.finditer)
+    monkeypatch.setattr(textfiles, "_SEQUENCE", noted)
+    data = b"x\x1b[0m" * 700_000
+    assert textfiles._plain(data) == b"x" * 700_000
+    assert len(passed) > 2
+    assert max(passed) <= textfiles._PART + textfiles._LONGEST_SEQUENCE
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"\x1b[" + b"1" * 4_000_000,
+        b"\x1b]" + b"a" * 4_000_000,
+        b"\x1b[" * 2_000_000,
+        b"\x1b]" * 2_000_000,
+        b"\x1b " * 2_000_000,
+        b"\r" * 4_000_000 + b"x",
+        b"x" + b"\r\x1b[K" * 1_000_000,
+        b"a\r" * 2_000_000,
+    ],
+    ids=["params", "title", "csi", "osc", "short", "returns", "cleared", "states"],
+)
+def test_a_line_made_to_hold_the_service_up(data: bytes) -> None:
+    began = time.monotonic()
+    textfiles.index(data + b"\n")
+    assert time.monotonic() - began < 5  # a pattern that goes back would take hours
+
+
+# Pieces ----------------------------------------------------------------------------
+
+
+def expected_of(data: bytes) -> list[str]:
+    """What a file of lines with LF, some with CRLF, shows, worked out the slow way."""
+    found = data.decode().replace("\r\n", "\n").split("\n")
+    return found[:-1] if data.endswith(b"\n") else found
+
+
+def invented() -> bytes:
+    pick = random.Random(1)
+    words = ["", "a", "bb", "µ" * 7, "x" * 30, "y" * 90, "z ", "Word"]
+    return "".join(
+        pick.choice(words) + pick.choice(["\n", "\r\n"]) for _ in range(300)
+    ).encode()
+
+
+@pytest.mark.parametrize("piece", [1, 2, 3, 5, 16, 31, 64, 91, 200, 100_000])
+def test_pieces_of_any_size_show_the_same_lines(
+    monkeypatch: pytest.MonkeyPatch, piece: int
+) -> None:
+    monkeypatch.setattr(textfiles, "_PIECE", piece)
+    data = invented()[:-1]  # the last line has no end
+    expected = expected_of(data)
+    index = textfiles.index(data)
+    assert (index.lines, index.longest) == (len(expected), 90)
+
+    def read(at: int, size: int) -> bytes:
+        return data[at : at + size]
+
+    for first in range(0, len(expected) + 2, 7):
+        for limit in (1, 13, 1000):
+            found = textfiles.page(index, read, first, limit, False)
+            assert [line["text"] for line in found] == expected[first : first + limit]
+    for word in ("a", "x", MU, "word", "z ", "nowhere"):
+        having = [n for n, line in enumerate(expected) if word in folded(line)]
+        numbers, total = textfiles.search(index, read, word)
+        assert (numbers.tolist(), total) == (having, len(having)), word
+    # a piece is whole lines, and no more than its size unless it is one line
+    assert list(index.firsts) == sorted(set(index.firsts))
+    for at in range(len(index.checks)):
+        held = data[index.starts[at] : index.starts[at + 1]]
+        assert len(held) <= piece or held.count(b"\n") <= 1
+
+
+def test_the_lines_of_a_large_file(lab: Lab) -> None:
+    data = "".join(f"line {n}\n" for n in range(60_000)).encode()
+    ref, _ = lab.add("run.log", data)
+    client = client_of(lab)
+    for start in (0, 9_000, 37_000, 59_998):
+        found = ask(lab, ref, client=client, start=start, limit=3).json()
+        assert [line["text"] for line in found["lines"]] == [
+            f"line {n}" for n in range(start, min(start + 3, 60_000))
+        ]
+    found = ask(lab, ref, client=client, find="line 59999").json()
+    assert (found["found"], found["found_total"], found["lines_in_file"]) == (
+        [59_999],
+        1,
+        60_000,
+    )
+
+
+# Pages and their bounds ------------------------------------------------------------
+
+
+def test_pages(lab: Lab) -> None:
+    ref, _ = lab.add("run.log", "".join(f"{n}\n" for n in range(20_000)).encode())
+    client = client_of(lab)
+
+    def page(**query: Any) -> tuple[int, int, str]:
+        found = ask(lab, ref, client=client, **query).json()
+        texts = [line["text"] for line in found["lines"]]
+        return found["from"], len(texts), ",".join(texts[:1] + texts[1:][-1:])
+
+    assert page() == (0, 500, "0,499")
+    assert page(limit=10_000) == (0, 10_000, "0,9999")
+    assert page(start=19_999) == (19_999, 1, "19999")
+    assert page(start=20_000) == (20_000, 0, "")
+    assert page(start=10**15) == (10**15, 0, "")
+    for query in ({"limit": 0}, {"limit": 10_001}, {"start": -1}):
+        reply = ask(lab, ref, PERSON, client, **query)
+        assert reply.status_code == 422, query
+
+
+def test_a_line_that_is_too_long_is_cut(lab: Lab) -> None:
+    data = "\n".join(
+        ["a" * 2000, "b" * 2001, MU * 2000, "𝔸" * 2001, "\x1b[0m" * 900 + "c" * 2000]
+    ).encode()
+    found = text(lab, data)
+    assert lines(found) == ["a" * 2000, "b" * 2000, MU * 2000, "𝔸" * 2000, "c" * 2000]
+    assert cut(found) == [False, True, False, True, False]
+    assert found.longest == 2000
+    reply = ask(lab, lab.add("run.log", b"x\n")[0]).json()
+    assert reply["lines"] == [{"text": "x"}]  # no "cut" where nothing is cut
+
+    whole = text(lab, data, whole=1)
+    assert lines(whole) == ["a" * 2000, "b" * 2001, MU * 2000, "𝔸" * 2001, "c" * 2000]
+    assert cut(whole) == [False] * 5
+
+
+def test_a_line_of_cp1252_that_is_too_long(lab: Lab) -> None:
+    found = text(lab, b"\xe9" * 2001 + b"\n" + b"\xe9" * 2000)
+    assert lines(found) == ["é" * 2000] * 2 and cut(found) == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("data", "longest"),
+    [
+        (b"ab\nabcd\nabc", 4),
+        (b"ab\n" + b"x" * 70_000 + b"\nabc", 2000),
+        (b"abc\n" + (MU * 5).encode(), 5),  # ten bytes
+        ((MU * 5).encode() + b"\n" + b"a" * 7, 7),  # fewer bytes, more letters
+        (b"abc\n" + (MU * 5).encode() + b"\n" + b"a" * 70_000 + b"\n", 2000),
+        (b"\xe9" * 5 + b"\n" + b"a" * 4, 5),
+        (b"\x1b[31mab\x1b[0m\n" + b"1000000%\r9%", 2),
+        (b"\ta", 2),
+        (b"", 0),
+        (b"\n\n", 0),
+    ],
+)
+def test_the_longest_line(lab: Lab, data: bytes, longest: int) -> None:
+    assert text(lab, data).longest == longest
+
+
+def test_the_longest_line_of_any_piece(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(textfiles, "_PIECE", 8)
+    data = "abcdefg\n" + MU * 9 + "\nx\n"
+    assert textfiles.index(data.encode()).longest == 9
+
+
+def test_a_page_of_much_text(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    ref, _ = lab.add("run.log", f"ab\n{MU}{MU}\nef\nghijklmnop\nq\n".encode())
+    monkeypatch.setattr(textfiles, "MOST_TEXT", 8)  # bytes: 2, 4 and 2
+    assert lines(answer(lab, ref)) == ["ab", MU + MU, "ef"]
+    monkeypatch.setattr(textfiles, "MOST_TEXT", 7)
+    assert lines(answer(lab, ref)) == ["ab", MU + MU]
+    # never none, however long the first line is
+    monkeypatch.setattr(textfiles, "MOST_TEXT", 1)
+    found = ask(lab, ref, start=3).json()
+    assert found["lines"] == [{"text": "ghijklmnop"}]
+
+
+def test_whole_cuts_nothing_but_a_line_of_more_than_an_answer(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(textfiles, "MOST_TEXT", 5000)
+    data = b"a" * 5000 + b"\n" + b"b" * 5001 + b"\n" + ("a" + MU * 2500).encode()
+    ref, _ = lab.add("run.log", data)
+    for start, expected, longer in (
+        (0, "a" * 5000, False),
+        (1, "b" * 5000, True),
+        (2, "a" + MU * 2499, True),  # not half a letter
+    ):
+        found = answer(lab, ref, start=start, limit=1, whole=1)
+        assert (lines(found), cut(found)) == ([expected], [longer]), start
+
+
+def test_the_text_of_a_line_of_cp1252_counts_as_it_is_sent(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(textfiles, "MOST_TEXT", 9)  # each é is two bytes in an answer
+    found = text(lab, b"\xe9" * 6, whole=1)
+    assert (lines(found), cut(found)) == (["é" * 4], [True])
+
+
+# Find ------------------------------------------------------------------------------
+
+
+def test_find(lab: Lab) -> None:
+    data = (
+        "Error at the start\n"
+        "no\n"
+        "an ERROR, an error and an erRor\n"
+        f"5 {MICRO}M and 7 {MU}M\n"
+        "ACGTACGU\n"
+        "the end: error"
+    ).encode()
+    ref, _ = lab.add("run.log", data)
+    client = client_of(lab)
+
+    def find(word: str) -> tuple[list[int] | None, int | None]:
+        found = ask(lab, ref, client=client, find=word).json()
+        assert len(found["lines"]) == 6  # nothing is left out
+        return found["found"], found["found_total"]
+
+    assert find("error") == ([0, 2, 5], 3)
+    assert find("ERROR") == ([0, 2, 5], 3)
+    assert find(f"{MICRO}m") == find(f"{MU}m") == ([3], 1)
+    assert find("acgt") == ([4], 1)
+    assert find("acgu") == ([4], 1)
+    assert find("ACGUACGU") == ([], 0)  # this is text: T is not U
+    assert find("the end: error") == ([5], 1)
+    assert find("e\nn") == ([], 0)
+    assert find("x" * 200) == ([], 0)
+    assert find("") == (None, None)
+    assert ask(lab, ref, client=client, find="x" * 201).status_code == 422
+
+
+def test_find_is_in_what_is_shown(lab: Lab) -> None:
+    data = b"er\x1b[0mror\nerror\rfine\n\x1b]0;error\x07ok\n" + b"." * 3000 + b"error\n"
+    found = text(lab, data, find="error")
+    assert (found.found, found.found_total) == ([0, 3], 2)
+    assert cut(found) == [False, False, False, True]  # found beyond the cut
+
+
+def test_find_in_a_file_of_cp1252(lab: Lab) -> None:
+    found = text(lab, b"CAF\xc9\n\xb5M\n", find="café")
+    assert found.found == [0]
+    assert text(lab, b"CAF\xc9\n\xb5M\n", find=f"{MU}m").found == [1]
+
+
+def test_no_more_than_ten_thousand_lines_are_named(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = b"x\ny\n" * 30_000
+    found = text(lab, data, find="x")
+    assert found.found is not None
+    assert (len(found.found), found.found[-1], found.found_total) == (
+        10_000,
+        19_998,
+        30_000,
+    )
+    monkeypatch.setattr(textfiles, "MOST_FOUND", 3)
+    monkeypatch.setattr(textfiles, "_PIECE", 5)
+    found = text(lab, data[:40], find="x")
+    assert (found.found, found.found_total) == ([0, 2, 4], 10)
+
+
+def test_find_in_a_line_longer_than_a_part(monkeypatch: pytest.MonkeyPatch) -> None:
+    line = f"ab{MU}cde𝔸fghij"
+    for part in range(1, len(line.encode()) + 2):
+        monkeypatch.setattr(textfiles, "_PART", part)
+        for at in range(len(line)):
+            for size in (1, 2, 5, len(line) - at):
+                word = line[at : at + size]
+                assert textfiles._has(line.encode(), "utf-8", word), (part, word)
+        assert not textfiles._has(line.encode(), "utf-8", "abc"), part
+    assert textfiles._has(b"CAF\xc9", "cp1252", "fé")
+
+
+def test_a_file_of_one_long_line(lab: Lab) -> None:
+    data = b"start " + "é".encode() * 1_500_000 + b" End"
+    found = text(lab, data, find="end")
+    assert (found.found, found.lines_in_file, cut(found)) == ([0], 1, [True])
+    assert found.ref.uri.endswith(sha256(data))
+    assert text(lab, data, find="é end").found == [0]
+
+
+# What is remembered, and a file that changes ---------------------------------------
+
+
+@pytest.fixture
+def passes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Each pass over a whole file: to index it and to search it."""
+    made: list[str] = []
+
+    def noted(owner: Any, name: str) -> None:
+        real = getattr(owner, name)
+
+        def call(*args: Any) -> Any:
+            made.append(name)
+            return real(*args)
+
+        monkeypatch.setattr(owner, name, call)
+
+    noted(remembered, "whole")
+    noted(textfiles, "index")
+    noted(textfiles, "search")
+    return made
+
+
+def test_a_file_is_read_whole_once(lab: Lab, passes: list[str]) -> None:
+    ref, _ = lab.add("run.log", b"a\n" * 1000)
+    client = client_of(lab)
+
+    def page(**query: Any) -> list[str]:
+        passes.clear()
+        assert ask(lab, ref, client=client, **query).status_code == 200
+        return list(passes)
+
+    assert page() == ["whole", "index"]
+    assert page(start=600) == []
+    assert page(find="a") == ["search"]
+    assert page(find="A", start=600) == []
+    assert page(find="b") == ["search"]
+    # only the last few searches
+    for find in "123":
+        page(find=find)
+    assert page(find="b") == []
+    assert page(find="a") == ["search"]
+
+
+def test_a_page_reads_its_own_lines_alone(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref, _ = lab.add("run.log", b"0123456789\n" * 100_000)
+    client = client_of(lab)
+    assert ask(lab, ref, client=client).status_code == 200
+    asked: list[int] = []
+    rewriting(monkeypatch, lab.tmp / "unused", [], asked)
+    assert ask(lab, ref, client=client, start=50_000).status_code == 200
+    assert len(asked) == 1 and asked[0] <= 1 << 16
+
+
+def test_only_the_last_few_files(lab: Lab, passes: list[str]) -> None:
+    refs = [lab.add("run.log", LOG)[0] for _ in range(remembered.FILES + 1)]
+    client = client_of(lab)
+
+    def page(ref: str) -> int:
+        passes.clear()
+        assert ask(lab, ref, client=client).status_code == 200
+        return passes.count("index")
+
+    assert [page(ref) for ref in refs[:-1]] == [1] * remembered.FILES
+    assert [page(ref) for ref in refs[:-1]] == [0] * remembered.FILES
+    assert page(refs[-1]) == 1 and page(refs[0]) == 1
+
+
+def test_a_refused_file_is_not_remembered(lab: Lab, passes: list[str]) -> None:
+    refs = [lab.add("run.log", LOG)[0] for _ in range(remembered.FILES)]
+    refused, _ = lab.add("run.log", b"\0")
+    client = client_of(lab)
+    for ref in refs[:-1]:
+        assert ask(lab, ref, client=client).status_code == 200
+    assert ask(lab, refused, client=client).status_code == 422
+    assert ask(lab, refs[-1], client=client).status_code == 200
+    passes.clear()
+    assert ask(lab, refs[0], client=client).status_code == 200
+    assert passes == []
+
+
+def rewriting(
+    monkeypatch: pytest.MonkeyPatch,
+    file: Path,
+    contents: list[bytes],
+    asked: list[int] | None = None,
+) -> None:
+    """The file is written anew while the service reads it, as often as there are
+    ``contents``. ``asked`` takes the size of each read."""
+
+    @contextmanager
+    def opened(*args: Any, **kwargs: Any) -> Iterator[Any]:
+        with open(*args, **kwargs) as stream:
+            read = stream.read
+
+            class Reading:
+                seek = stream.seek
+
+                def read(self, size: int = -1) -> bytes:
+                    if asked is not None:
+                        asked.append(size)
+                    data: bytes = read(size)
+                    if contents:
+                        file.write_bytes(contents.pop(0))
+                    return data
+
+            yield Reading()
+
+    for module in (text_api, remembered):  # the pieces, and the whole file
+        monkeypatch.setattr(module, "open", opened, raising=False)
+
+
+def test_a_file_that_changes_while_it_is_read(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, passes: list[str]
+) -> None:
+    ref, file = lab.add("run.log", b"1\n")
+    new = b"2\n3\n"
+    rewriting(monkeypatch, file, [new])
+    found = answer(lab, ref)
+    assert lines(found) == ["2", "3"] and found.ref.uri.endswith(sha256(new))
+    # what was read as it changed was never taken for a content
+    assert passes == ["whole", "whole", "index"]
+
+
+@pytest.mark.parametrize("query", [{}, {"find": "9"}])
+def test_a_file_that_changes_between_two_reads_or_during_one(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, query: dict[str, Any]
+) -> None:
+    ref, file = lab.add("run.log", b"1\n2\n")
+    client = client_of(lab)
+    assert ask(lab, ref, client=client).status_code == 200
+    new = b"1\n9\n"  # the first line still stands where it did
+    rewriting(monkeypatch, file, [new])
+    found = ask(lab, ref, client=client, limit=1, **query).json()
+    assert found["ref"]["uri"] == f"{ref}?v={sha256(new)}"
+    assert found["found"] == ([1] if query else None)
+
+
+@pytest.mark.parametrize("query", [{}, {"find": "4"}])
+def test_a_change_that_the_files_times_do_not_tell(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, query: dict[str, Any]
+) -> None:
+    # Some disks keep times to a second or two: the bytes themselves are looked at.
+    monkeypatch.setattr(remembered, "identity", lambda status: (status.st_ino,))
+    ref, file = lab.add("run.log", b"1\n2\n")
+    client = client_of(lab)
+    assert ask(lab, ref, client=client).status_code == 200
+    new = b"5\n4\n"
+    file.write_bytes(new)
+    found = ask(lab, ref, client=client, **query).json()
+    assert found["ref"]["uri"] == f"{ref}?v={sha256(new)}"
+    assert [line["text"] for line in found["lines"]] == ["5", "4"]
+
+
+def test_a_file_that_is_changed_all_the_time(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref, file = lab.add("run.log", b"1\n")
+    rewriting(monkeypatch, file, [b"1" * n for n in range(2, 12)])
+    reply = ask(lab, ref)
+    assert (reply.status_code, reply.json()) == (503, {"detail": CHANGING})
+
+
+def test_a_file_that_grows_past_the_limit_while_it_is_read(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref, file = lab.add("run.log", b"1\n")
+    monkeypatch.setattr(textfiles, "MAX_BYTES", 100)
+    rewriting(monkeypatch, file, [b"1" * 500])
+    reply = ask(lab, ref)
+    assert reply.status_code == 422
+    assert reply.json()["detail"].startswith("The file has 500 bytes, more than")
+
+
+def test_two_who_ask_for_a_new_file_at_once_have_it_read_once(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref, _ = lab.add("run.log", LOG)
+    go = threading.Event()
+    begun: list[None] = []
+    real = textfiles.index
+
+    def slow(*args: Any) -> Any:
+        begun.append(None)
+        assert go.wait(20)
+        return real(*args)
+
+    monkeypatch.setattr(textfiles, "index", slow)
+    replies: list[int] = []
+    with client_of(lab) as client:
+
+        def one() -> None:
+            replies.append(ask(lab, ref, client=client).status_code)
+
+        threads = [threading.Thread(target=one) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        try:
+            until(lambda: begun != [])
+            time.sleep(0.3)  # for the other to begin, if it could
+            assert len(begun) == 1
+        finally:
+            go.set()
+            for thread in threads:
+                thread.join(20)
+    assert replies == [200, 200] and len(begun) == 1
+
+
+# Limits, and who may read what -----------------------------------------------------
+
+
+def test_the_limit_of_bytes(lab: Lab) -> None:
+    ref, file = lab.add("run.log", LOG)
+    os.truncate(file, textfiles.MAX_BYTES + 1)
+    reply = ask(lab, ref)
+    file.unlink()  # pytest keeps what a test leaves
+    assert (reply.status_code, reply.json()) == (
+        422,
+        {
+            "detail": "The file has 134,217,729 bytes, more than the 134,217,728 "
+            "(128 MiB) that are read as text. Ask your agent for a smaller one: "
+            "only its end, say, or the file in parts."
+        },
+    )
+
+
+def test_a_file_that_cannot_be_read(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    ref, _ = lab.add("run.log", LOG)
+
+    def fails(*args: Any) -> bytes:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(remembered, "whole", fails)
+    reply = ask(lab, ref)
+    assert (reply.status_code, reply.json()) == (404, MISSING)
+
+
+def test_what_is_not_there_or_not_the_right_thing(lab: Lab) -> None:
+    ref, file = lab.add("run.log", LOG)
+    for asked, status in (
+        (f"isd://{lab.uuid}/artifact/99", 404),
+        (f"{ref}/row/1", 404),
+        ("isd://00000000-0000-4000-8000-000000000000/artifact/1", 404),
+        ("nonsense", 422),
+        (f"isd://{lab.uuid}/dataset/1", 422),
+        (lab.record("hp"), 422),
+    ):
+        reply = ask(lab, asked)
+        assert reply.status_code == status, (asked, reply.text)
+    assert ask(lab, lab.record("hp")).json() == {
+        "detail": "This is not a file, so there is no text to show. Open a file "
+        "instead."
+    }
+    assert ask(lab, f"isd://{lab.uuid}/artifact/99").json() == {
+        "detail": say("target_not_there")
+    }
+    file.unlink()
+    assert ask(lab, ref).json() == MISSING
+
+
+def test_a_file_outside_the_folder_is_read_for_the_person_and_local_only(
+    lab: Lab,
+) -> None:
+    ref, _ = lab.add("run.log", LOG, outside=True)
+    for actor in (PERSON, LOCAL):
+        assert ask(lab, ref, actor).status_code == 200
+    reply = ask(lab, ref, AGENT)
+    assert (reply.status_code, reply.json()) == (404, MISSING)
+
+
+def test_what_is_remembered_is_not_given_to_another_reader(lab: Lab) -> None:
+    ref, _ = lab.add("run.log", LOG, outside=True)
+    actors = [PERSON, AGENT]
+    app = FastAPI()
+    app.include_router(text_router(lab.projects, lambda: Reader(actors.pop(0))))
+    client = TestClient(app)
+    assert ask(lab, ref, client=client).status_code == 200
+    assert ask(lab, ref, client=client).json() == MISSING
+
+
+@pytest.mark.parametrize("when", ["before", "after the check"])
+def test_a_link_out_of_the_project_is_not_followed(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    ref, file = lab.add("run.log", LOG)
+    target = lab.tmp / "secret.txt"
+    target.write_bytes(b"secret\n")
+    checked = reads.located
+
+    def exchange() -> None:
+        file.unlink()
+        file.symlink_to(target)
+
+    def then_exchange(*args: Any) -> Path | None:
+        found = checked(*args)
+        exchange()
+        return found
+
+    if when == "before":
+        exchange()
+    else:
+        monkeypatch.setattr(structures_api, "located", then_exchange)
+    reply = ask(lab, ref)
+    assert (reply.status_code, reply.json()) == (404, MISSING)
+
+
+def test_a_hard_link_is_not_read(lab: Lab) -> None:
+    ref, file = lab.add("run.log", LOG)
+    os.link(file, lab.tmp / "another.log")
+    reply = ask(lab, ref)
+    assert reply.status_code == 422 and "hard link" in reply.json()["detail"]
+
+
+@pytest.mark.parametrize("name", [DATABASE, "jobs.sqlite3"])
+def test_studios_databases_are_never_opened(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    # Closing one would drop the locks that SQLite holds on it: refused by its path.
+    ref, file = lab.add("run.log", LOG, outside=True)
+    database = lab.projects.data_dir / name
+    database.touch()
+    file.unlink()
+    file.symlink_to(database)
+    opened: list[object] = []
+    monkeypatch.setattr(structures_api, "_opened", lambda *args: opened.append(args))
+    reply = ask(lab, ref)
+    assert (reply.status_code, reply.json(), opened) == (404, MISSING, [])
+
+
+def test_who_may_ask(private_data_directory: Path) -> None:
+    projects = Projects(private_data_directory, port=4100, detector=no_hazard)
+    try:
+        studio = Studio(projects)
+        file = projects.get(studio.number).folder / "run.log"
+        file.write_bytes(LOG)
+        _, (artifact,) = Content(projects).save_experiment(
+            studio.number, 1, "e", [("t", "report", file)], actor=LOCAL
+        )
+        client = TestClient(studio.app)
+        path = f"/workspace/projects/{studio.number}/text"
+        query = {"ref": f"isd://{studio.uuid}/artifact/{artifact}"}
+
+        def asked(credential: str) -> int:
+            reply = client.get(path, params=query, headers=bearer(credential))
+            return reply.status_code
+
+        assert [asked(SERVICE), asked(DESKTOP)] == [200, 200]
+        assert [asked(studio.token("s1")), asked(studio.token("s2"))] == [401, 401]
+    finally:
+        projects.close()
