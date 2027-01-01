@@ -328,9 +328,8 @@ def index(data: bytes | bytearray, suffix: str) -> Index:
     spans = ((start, end) for start, end in found if start != end)  # no empty lines
     first, second = next(spans, None), next(spans, None)
     spans = chain([] if second is None else [second], spans)
-    row = (
-        b"" if first is None else bytes(view[first[0] : first[1]])
-    )  # the last one read
+    # the last row that was read
+    row = b"" if first is None else bytes(view[first[0] : first[1]])
     head = [] if first is None else texts(row)
     rows: Iterable[tuple[int, int]] = spans
     names, titled = head, True

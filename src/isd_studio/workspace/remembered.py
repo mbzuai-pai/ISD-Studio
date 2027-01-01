@@ -59,11 +59,11 @@ def roomy(parts: "Iterable[bytes | bytearray | memoryview]", size: int) -> bytea
     """``parts``, which are ``size`` bytes together or little less, in a block of the
     next power of two.
 
-    macOS keeps blocks that were freed, up to 64 of them, for requests that fit in one.
-    A file that grows, asked for as large as it is, needed a little more at every read:
-    no block fitted, and each read left as much as the file's size behind in the
-    process. So its bytes, and any long copy of them, are put into a block of one of few
-    sizes, which the next read can have."""
+    macOS keeps large blocks that were freed, for requests that fit in one. A file that
+    grows, asked for as large as it is, needed a little more at every read: no block
+    fitted, and each read left as much as the file's size behind in the process. So its
+    bytes, and any long copy of them, are put into a block of one of few sizes, which
+    the next read can have."""
     block = bytearray(max(1 << (size - 1).bit_length(), _LEAST))
     at = 0
     # through a view: a bytearray makes a copy of what is put into it, of its size
