@@ -486,6 +486,20 @@ SENTENCES: Final[dict[str, str]] = {
     "probe_changed": "The file of the probe in artifact {artifact} is not the one that "
     "was saved. Nothing was run.",
     "probe_not_one": "The file in artifact {artifact} is not a saved probe.",
+    "probe_gone": "The file of the probe in artifact {artifact} is not there any more. "
+    "Nothing was run.",
+    "probe_unreadable": "Studio does not read the file of the probe in artifact "
+    "{artifact}. It has to be an ordinary file with one name, on this computer, and no "
+    "larger than 256 MiB. Nothing was run.",
+    "probe_no_answer": "Studio could not read the file of the probe in artifact "
+    "{artifact}. Nothing was run. Try again.",
+    "probe_outside": "The probe in artifact {artifact} is kept outside the project "
+    "folder. An agent may apply such a probe only where a run of this project made it, "
+    "in Studio's own folder of probes. The person can apply it.",
+    "job_too_many": "A command names at most {limit} jobs to compare, and as many "
+    "targets. Nothing was run.",
+    "job_queue_busy": "Studio's list of jobs could not be read or written. Nothing was "
+    "run. Try again.",
     "label_new": "Label {thing} '{label}'.",
     "label_change": "Change the label of {thing} from '{was}' to '{label}'.",
     "label_removal": "Remove the label '{was}' from {thing}.",

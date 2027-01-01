@@ -8,35 +8,44 @@ the job until the command is stored, so that a command that was not stored start
 the run record is then written from what the queue kept with it. The job's end is recorded
 in the run, and makes one revision, ``jobs.finish``.
 
+Nothing of a file that the project names is opened before the gate has decided. A cancel is
+carried out by the queue, and does not wait for the project's writes to be told of it.
+
 Version 1.0's ``POST /jobs`` and cancel, for a project in a folder, are sent the same way.
 """
 
 import hashlib
 import json
 import logging
-from collections.abc import Iterator, Mapping
+import sqlite3
+import time
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal
 
 from fastapi import HTTPException
-from pydantic import Field, JsonValue, PrivateAttr, ValidationError
+from pydantic import BaseModel, Field, JsonValue, PrivateAttr, ValidationError
 
 from isd_studio.atlas import library
 from isd_studio.job_inputs import parsed
-from isd_studio.jobs import Commanded, CommandedJob, CommandReused, Jobs
+from isd_studio.jobs import WAIT, Commanded, CommandedJob, CommandReused, Jobs
 from isd_studio.jobs_api import select_device
+from isd_studio.probe_files import Unread, probe_bytes
 from isd_studio.providers import resources, riboloop
 from isd_studio.workspace.commands import (
     Affected,
     Commands,
+    Done,
     Found,
     Operation,
     Plan,
     Refused,
     Sent,
+    carried_out,
 )
 from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.jobscope import CURRENT, JobScope
@@ -71,6 +80,12 @@ log = logging.getLogger(__name__)
 _STUDIO: Final = {"kind": "studio"}
 # set while a request of version 1.0's is sent, which carries no pins of its own
 _PINNED_BY_STUDIO: Final[ContextVar[bool]] = ContextVar("isd_v1_job", default=False)
+_SOON: Final = 2.0  # how long a command waits for the queue's database
+MOST: Final = 1000
+"""The most jobs that one command names."""
+# between tries to record an end that cannot be recorded: the first pause, and the longest
+_PAUSE: Final = 2.0
+_LONGEST_PAUSE: Final = 600.0
 
 
 @dataclass(frozen=True)
@@ -80,7 +95,8 @@ class _Ready:
     project: Project
     sent: Sent
     device: str
-    models: list[ModelPin]
+    request: BaseModel | None  # the parameters, as the operation takes them
+    models: list[ModelPin]  # a probe's are added once its file is read
 
 
 class _Submit(RequestModel):
@@ -98,6 +114,25 @@ class _Recorded(Exception):
     """The job's revision is there already; none is made."""
 
 
+class _Gone(RuntimeError):
+    """The project that a job was submitted in is forgotten, or its folder has another in
+    its place."""
+
+
+@contextmanager
+def _queue_at_hand() -> Iterator[None]:
+    """Round what a command asks of the queue: a short wait for its database, and one that
+    cannot be had is said so, and is no fault of the project's."""
+    token = WAIT.set(_SOON)
+    try:
+        yield
+    except (sqlite3.Error, OSError) as exc:
+        log.warning("The list of jobs could not be had", exc_info=True)
+        raise Refused("unavailable", say("job_queue_busy")) from exc
+    finally:
+        WAIT.reset(token)
+
+
 class ProjectJobs:
     """The jobs of the projects of one service, over its one queue."""
 
@@ -105,6 +140,9 @@ class ProjectJobs:
         self.queue = queue
         self.projects = projects
         self.commands: Commands  # set by whoever makes them, with these operations
+        self.clock = time.monotonic
+        # by job whose end could not be recorded: when to try again, the pause and why
+        self._late: dict[int, tuple[float, float, str]] = {}
         queue.running = self.running
         queue.ended = self.ended
         self.operations: Mapping[str, Operation] = {
@@ -115,13 +153,15 @@ class ProjectJobs:
                 self._submit,
                 creates=True,
                 prepare=self._prepare,
+                ask_first=lambda args: args.operation,
+                look=self._look,
             ),
             "jobs.cancel": Operation(
                 _Cancel,
                 self._find_job,
                 self._check_cancel,
                 self._cancel,
-                quiet=True,
+                at_once=self._cancel_at_once,
             ),
         }
 
@@ -141,15 +181,95 @@ class ProjectJobs:
                     message = say("job_not_for_agents", operation=operation)
                     raise Refused("invalid", message)
                 parsed(JOB_PARAMETERS[operation], operation, parameters)
+            request = _request(operation, parameters)
+            compared = request.job_ids if isinstance(request, CompareRequest) else []
+            if max(len(compared), len(targets)) > MOST:
+                raise Refused("invalid", say("job_too_many", limit=MOST))
             self.queue.check(operation, parameters, project.project_id)
             json.dumps(parameters, allow_nan=False)
             device = select_device(args.device)
-            models = _models(project, operation, parameters)
+            if sent.actor.kind == "agent" and isinstance(request, ApplyRequest):
+                self._refuse_outside(project, request.artifact_id)
+            models = _models(request)
         except ValueError as exc:
             raise Refused("invalid", str(exc)) from exc
         except (OSError, RuntimeError) as exc:
             raise Refused("unavailable", str(exc)) from exc
-        args._ready = _Ready(project, sent, device, models)
+        args._ready = _Ready(project, sent, device, request, models)
+
+    def _refuse_outside(self, project: Project, artifact_id: int) -> None:
+        """An agent applies a probe that lies outside the project folder only where it is
+        Studio's own: in the folder of the project's probes, and made by a run of this
+        project. Nothing of the file is opened."""
+        with project.store.read() as db:
+            row = db.execute(
+                "SELECT path, storage FROM artifacts WHERE id = ?", (artifact_id,)
+            ).fetchone()
+            if row is None or row["storage"] != "external":
+                return
+            made = db.execute(
+                "SELECT 1 FROM revisions "
+                "WHERE op = ? AND instr(refs, ?) > 0 AND instr(refs, ?) > 0",
+                (
+                    JOBS_FINISH,
+                    f'"isd://{project.uuid}/artifact/{artifact_id}?v=',
+                    f'"isd://{project.uuid}/run/',
+                ),
+            ).fetchone()
+        probes = self.projects.data_dir / "artifacts" / str(project.project_id)
+        if made is None or not Path(row["path"]).resolve().is_relative_to(
+            probes.resolve()
+        ):
+            raise Refused("invalid", say("probe_outside", artifact=artifact_id))
+
+    def _look(self, args: _Submit) -> Callable[[], None] | None:
+        """Where the command applies a probe, how its file is read, once the command is
+        allowed."""
+        ready = args._ready
+        assert ready is not None
+        request = ready.request
+        if not isinstance(request, ApplyRequest) or not _named(request):
+            return None
+
+        def read() -> None:
+            head = self._probe_head(ready.project, request.artifact_id)
+            if head is not None:
+                ready.models.append(
+                    _model(
+                        head["model"], head["model_revision"], head["runtime_revision"]
+                    )
+                )
+
+        return read
+
+    def _probe_head(self, project: Project, artifact_id: int) -> dict[str, Any] | None:
+        """The probe of an artifact, from the bytes that its hash names; None where the
+        project has no such artifact, or none with a hash."""
+        with project.store.read() as db:
+            row = db.execute(
+                "SELECT path, storage, hash FROM artifacts WHERE id = ?", (artifact_id,)
+            ).fetchone()
+        if row is None or row["hash"] is None:
+            return None
+        try:
+            data = probe_bytes(
+                project.folder,
+                self.projects.data_dir,
+                artifact_id,
+                row["storage"],
+                row["path"],
+            )
+        except Unread as exc:
+            raise Refused(exc.code, str(exc)) from exc
+        if "sha256:" + hashlib.sha256(data).hexdigest() != row["hash"]:
+            raise Refused("stale", say("probe_changed", artifact=artifact_id))
+        try:
+            head: dict[str, Any] = json.loads(data)
+            head["model"], head["model_revision"], head["runtime_revision"]
+        except (ValueError, TypeError, KeyError) as exc:
+            refusal = say("probe_not_one", artifact=artifact_id)
+            raise Refused("invalid", refusal) from exc
+        return head
 
     def _find_input(self, tx: Transaction, ref: ParsedRef) -> Found | None:
         if len(ref.path) != 1:
@@ -159,14 +279,11 @@ class ProjectJobs:
         if ref.kind not in ("dataset", "artifact"):
             raise Refused("invalid", say("job_inputs"))
         number = ref.path[0].id
-        column = "version" if ref.kind == "dataset" else "hash"
-        row = tx.db.execute(
-            f"SELECT {column} FROM {ref.kind}s WHERE id = ?", (number,)
-        ).fetchone()
-        if row is None:
+        pin = _pin(tx.db, ref.kind, number)
+        if pin is None:
             return None
         resource = f"{ref.kind}/{number}"
-        version = None if row[0] is None else str(row[0])
+        version = None if pin[0] is None else str(pin[0])
         if ref.kind == "dataset":
             (maker,) = tx.makers([(resource, "content", version)])
         else:
@@ -175,6 +292,7 @@ class ProjectJobs:
             (maker,) = tx.makers([(resource, "details", details)])
         return Found(version, maker)
 
+    @_queue_at_hand()
     def _check_submit(
         self,
         tx: Transaction,
@@ -186,18 +304,15 @@ class ProjectJobs:
         assert ready is not None
         uuid = ready.project.uuid
         needed = []
-        for kind, number in _named(args.operation, args.parameters):
+        for kind, number in _named(ready.request):
             if kind == "job":
                 if self._job_here(uuid, number) is not None:
                     needed.append((kind, str(number)))
                 continue
-            column = "version" if kind == "dataset" else "hash"
-            row = tx.db.execute(
-                f"SELECT {column} FROM {kind}s WHERE id = ?", (number,)
-            ).fetchone()
-            if row is None:
+            pin = _pin(tx.db, kind, number)
+            if pin is None:
                 continue  # the job says so, as in version 1.0
-            if row[0] is None:
+            if pin[0] is None:
                 raise Refused("invalid", say("probe_unhashed"))
             needed.append((kind, str(number)))
         pinned = [(ref.kind, ref.path[0].id) for ref in targets]
@@ -205,6 +320,7 @@ class ProjectJobs:
             raise Refused("invalid", say("job_inputs"))
         return Plan(_words(args, ready), {}, scope=args.operation)
 
+    @_queue_at_hand()
     def _submit(
         self,
         tx: Transaction,
@@ -267,6 +383,7 @@ class ProjectJobs:
 
     # jobs.cancel -----------------------------------------------------------------------
 
+    @_queue_at_hand()
     def _find_job(self, tx: Transaction, ref: ParsedRef) -> Found | None:
         if len(ref.path) != 1 or ref.kind != "job":
             raise Refused("invalid", say("job_inputs"))
@@ -280,6 +397,7 @@ class ProjectJobs:
         actor = who.model_dump(exclude_none=True)
         return Found(None, Maker(actor, 0, "jobs.submit", None))
 
+    @_queue_at_hand()
     def _check_cancel(
         self,
         tx: Transaction,
@@ -294,6 +412,7 @@ class ProjectJobs:
             return None
         return Plan(say("job_cancel", job=job_id), {})
 
+    @_queue_at_hand()
     def _cancel(
         self,
         tx: Transaction,
@@ -311,6 +430,34 @@ class ProjectJobs:
         uri = f"isd://{project.uuid}/job/{job_id}"
         tx.changed(uri)
         return [ResourceRef(uri=uri)]
+
+    @_queue_at_hand()
+    def _cancel_at_once(
+        self, project: Project, done: Done, targets: tuple[ParsedRef, ...]
+    ) -> Callable[[], None]:
+        """Cancel in the queue, which keeps what the project is to store until it is."""
+        job_id = int(targets[0].path[0].id)
+        note = (project.uuid, done.command, json.dumps(asdict(done)))
+        try:
+            self.queue.cancel(job_id, note=note)
+        except RuntimeError as exc:
+            raise Refused("conflict", str(exc)) from exc
+        return partial(self._forget_note, project.uuid, done.command)
+
+    def _forget_note(self, uuid: str, command: str) -> None:
+        try:
+            self.queue.forget_note(uuid, command)
+        except (
+            sqlite3.Error,
+            OSError,
+        ):  # found stored at the next look, then forgotten
+            log.warning("A command that is stored was not forgotten", exc_info=True)
+
+    def _store_done(self, project: Project) -> None:
+        """Store in a project what was carried out for it and is not stored there yet."""
+        for command, note in self.queue.notes(project.uuid):
+            self.commands.store_done(project, Done(**json.loads(note)))
+            self.queue.forget_note(project.uuid, command)
 
     def _job_here(self, uuid: str, job_id: int) -> dict[str, Any] | None:
         """A job of the project of ``uuid``, or None."""
@@ -336,7 +483,7 @@ class ProjectJobs:
             project = self.projects.get(entry.project_id)
             if project.uuid == uuid:
                 return project
-        raise RuntimeError(say("job_project_gone"))
+        raise _Gone(say("job_project_gone"))
 
     @contextmanager
     def running(self, job_id: int) -> Iterator[None]:
@@ -361,22 +508,38 @@ class ProjectJobs:
             CURRENT.reset(token)
 
     def ended(self, job_id: int) -> str | None:
-        """Record a job that is over in its run and in the history, once. The sentence to
-        keep with it where it cannot be recorded, and then it is tried again later."""
+        """Record a job that is over in its run and in the history, once. Where that
+        cannot be had now, it is tried again later, with a longer pause each time. The
+        sentence to keep with the job is returned only where its project is gone for good.
+        """
         kept = self.queue.commanded(job_id)
         if kept is None or kept.recorded:
             return None
+        late = self._late.get(job_id)
+        if late is not None and self.clock() < late[0]:
+            return None
         try:
             project = self._submitted_in(kept.project)
+            self._store_done(project)  # a cancel comes before the end that it made
             stored = project.store.command(kept.command)
             if stored is None or stored.status != "applied":
                 return None  # a job whose command was never stored: nothing to record
             self._record_end(project, kept, self.queue.get(job_id))
         except RunOver:  # another thread is recording it
             return None
-        except Exception as exc:
+        except _Gone as exc:
             log.warning("Job %d was not recorded in its project", job_id, exc_info=True)
             return say("job_not_recorded", why=str(exc))
+        except Exception as exc:
+            why = str(exc) or type(exc).__name__
+            pause = _PAUSE if late is None else min(2 * late[1], _LONGEST_PAUSE)
+            if late is None or late[2] != why:
+                log.warning(
+                    "Job %d was not recorded in its project", job_id, exc_info=True
+                )
+            self._late[job_id] = (self.clock() + pause, pause, why)
+            return None
+        self._late.pop(job_id, None)
         self.queue.set_recorded(job_id)
         return None
 
@@ -389,6 +552,7 @@ class ProjectJobs:
         job_ref, run_ref = _refs_of(kept)
         status = runs.read(record.id).status
         if status in ("queued", "running"):
+            made = _registered(project, run_ref)  # whatever became of the job since
             if job["status"] == "succeeded":
                 if status == "queued":
                     runs.start(record.id)
@@ -396,12 +560,15 @@ class ProjectJobs:
                     record.id,
                     "succeeded",
                     result=job["result"],
-                    outputs=_registered(project, run_ref),
+                    outputs=made,
                     message=job["message"],
                 )
             else:
                 runs.finish(
-                    record.id, job["status"], message=job["error"] or job["message"]
+                    record.id,
+                    job["status"],
+                    outputs=made,
+                    message=job["error"] or job["message"],
                 )
         try:
             with project.store.transaction(_STUDIO, JOBS_FINISH) as tx:
@@ -417,6 +584,7 @@ class ProjectJobs:
         if not project.owner:
             return
         self.queue.sweep()
+        self._store_done(project)
         for job_id in self.queue.unrecorded(project.uuid):
             self.queue.tell_end(job_id)
 
@@ -469,23 +637,28 @@ class ProjectJobs:
         return self.queue.get(int(parse_ref(refs[0].uri).path[0].id))
 
     def cancel_v1(self, actor: Actor, job_id: int) -> dict[str, Any] | None:
-        """Version 1.0's cancel of a job of a project that this service owns, sent as a
-        command. None for any other job."""
-        job = self.queue.get(job_id)
-        project_id = job["project_id"]
-        if not isinstance(project_id, int):
-            return None
+        """Version 1.0's cancel of a job that a command asked for. The queue cancels it,
+        whatever has become of its project, which is told later. None for any other job.
+        """
         try:
-            project = self._project(project_id)
-        except RuntimeError:  # a project that cannot be opened keeps no job running
-            return None
-        if project is None or not project.owner:
-            return None
-        if self._job_here(project.uuid, job_id) is None:
-            return None
-        uri = f"isd://{project.uuid}/job/{job_id}"
-        self._send(project, actor, "jobs.cancel", [uri], {})
-        return self.queue.get(job_id)
+            with _queue_at_hand():
+                kept = self.queue.commanded(job_id)
+                if kept is None:
+                    return None
+                if self.queue.get(job_id)["status"] in ("queued", "running"):
+                    uri = f"isd://{kept.project}/job/{job_id}"
+                    command = Command(
+                        protocol=1,
+                        id=new_ulid(),
+                        op="jobs.cancel",
+                        targets=[Target(uri=uri)],
+                    )
+                    done = carried_out(command, actor, changed=True)
+                    note = (kept.project, command.id, json.dumps(asdict(done)))
+                    self.queue.cancel(job_id, note=note)
+                return self.queue.get(job_id)
+        except Refused as exc:
+            raise HTTPException(503, detail=exc.message) from exc
 
     def _send(
         self,
@@ -511,31 +684,33 @@ class ProjectJobs:
         self, project: Project, operation: str, parameters: dict[str, Any]
     ) -> list[str]:
         uris = []
-        for kind, number in _named(operation, parameters):
+        for kind, number in _named(_request(operation, parameters))[: MOST + 1]:
             uri = f"isd://{project.uuid}/{kind}/{number}"
             if kind == "job":
                 if self._job_here(project.uuid, number) is not None:
                     uris.append(uri)
                 continue
-            column = "version" if kind == "dataset" else "hash"
             with project.store.read() as db:
-                row = db.execute(
-                    f"SELECT {column} FROM {kind}s WHERE id = ?", (number,)
-                ).fetchone()
-            if row is not None and row[0] is not None:
-                uris.append(f"{uri}?v={row[0]}")
+                pin = _pin(db, kind, number)
+            if pin is not None and pin[0] is not None:
+                uris.append(f"{uri}?v={pin[0]}")
         return uris
 
 
-def _named(operation: str, parameters: dict[str, Any]) -> list[tuple[str, int]]:
-    """What of the project the parameters name, each as its kind and number."""
+def _request(operation: str, parameters: dict[str, Any]) -> BaseModel | None:
+    """The parameters as the operation takes them; None where the job is to say what is
+    wrong with them, as in version 1.0."""
     model = JOB_PARAMETERS.get(operation)
     if model is None:
-        return []
+        return None
     try:
-        request = model.model_validate(parameters)
+        return model.model_validate(parameters)
     except ValidationError:
-        return []  # the job says why, as in version 1.0
+        return None
+
+
+def _named(request: BaseModel | None) -> list[tuple[str, int]]:
+    """What of the project the parameters name, each as its kind and number."""
     named: list[tuple[str, int]] = []
     if isinstance(request, TrainRequest):
         named = [("dataset", request.dataset_id)]
@@ -547,26 +722,23 @@ def _named(operation: str, parameters: dict[str, Any]) -> list[tuple[str, int]]:
     return [(kind, number) for kind, number in named if 0 < number < 10**15]
 
 
+def _pin(db: Any, kind: str, number: object) -> tuple[Any] | None:
+    """What a command pins a dataset or an artifact by, which can be None; None where
+    there is no such row."""
+    column = "version" if kind == "dataset" else "hash"
+    row = db.execute(f"SELECT {column} FROM {kind}s WHERE id = ?", (number,)).fetchone()
+    return None if row is None else (row[0],)
+
+
 def _model(name: str, revision: str, runtime: str | None = None) -> ModelPin:
     return ModelPin(uri=f"isd:model/{name}?v={revision}", runtime_revision=runtime)
 
 
-def _models(
-    project: Project, operation: str, parameters: dict[str, Any]
-) -> list[ModelPin]:
-    """The models and the dictionary that the job would run, as they are now. For a probe,
-    the file is read and is to be the one that the project has."""
-    try:
-        request = JOB_PARAMETERS[operation].model_validate(parameters)
-    except (KeyError, ValidationError):
+def _models(request: BaseModel | None) -> list[ModelPin]:
+    """The models and the dictionary that the job would run, as they are now. A probe's
+    are read from its file, once the command is allowed (:meth:`ProjectJobs._look`)."""
+    if request is None or isinstance(request, ApplyRequest):
         return []
-    if isinstance(request, ApplyRequest):
-        if not _named(operation, parameters):
-            return []
-        head = _probe_head(project, request.artifact_id)
-        if head is None:
-            return []
-        return [_model(head["model"], head["model_revision"], head["runtime_revision"])]
     if isinstance(request, InspectInput):
         spec = library.dictionary(request.sae)
         dictionary = ModelPin(uri=f"isd:sae/{request.sae}?v={spec.revision}")
@@ -578,41 +750,9 @@ def _models(
     return [_model(name, revision, riboloop.RUNTIME_REVISION)]
 
 
-def _probe_head(project: Project, artifact_id: int) -> dict[str, Any] | None:
-    """The probe of an artifact, from the bytes that its hash names; None where the
-    project has no such artifact, or none with a hash."""
-    with project.store.read() as db:
-        row = db.execute(
-            "SELECT path, storage, hash FROM artifacts WHERE id = ?", (artifact_id,)
-        ).fetchone()
-    if row is None or row["hash"] is None:
-        return None
-    path = Path(row["path"])
-    if row["storage"] == "project":
-        path = project.folder / path
-    changed = Refused("stale", say("probe_changed", artifact=artifact_id))
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
-        raise changed from exc
-    if "sha256:" + hashlib.sha256(data).hexdigest() != row["hash"]:
-        raise changed
-    try:
-        head: dict[str, Any] = json.loads(data)
-        head["model"], head["model_revision"], head["runtime_revision"]
-    except (ValueError, TypeError, KeyError) as exc:
-        raise Refused("invalid", say("probe_not_one", artifact=artifact_id)) from exc
-    return head
-
-
 def _words(args: _Submit, ready: _Ready) -> str:
     """What the person is asked, which names what would run and what it would read."""
-    request = None
-    if args.operation in JOB_PARAMETERS:
-        try:
-            request = JOB_PARAMETERS[args.operation].model_validate(args.parameters)
-        except ValidationError:
-            pass
+    request = ready.request
     model = ""
     if ready.models:  # the first is the model that computes
         name, _, revision = (
