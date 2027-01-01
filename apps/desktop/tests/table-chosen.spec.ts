@@ -123,9 +123,7 @@ test("a drag that is given up leaves everything as it was before the press", () 
 				chosen.presses(before, next, how),
 			);
 			// What was taken before is let go of by who takes something instead of it.
-			expect(drawn.before === undefined).toBe(
-				how === "only" || (how === "more" && next.of === "rows"),
-			);
+			expect(drawn.before === undefined).toBe(how === "only");
 			expect(chosen.gaveUp(drawn)).toBe(before);
 		}
 });
@@ -271,6 +269,33 @@ test("where other rows are shown, the rows that were taken are, and the rest of 
 		isBack: true,
 	});
 	expect(less.blocks).toEqual(rowsAt([7], 2));
+	// But cells from before that are more than one are there again: nobody has meant them.
+	const more9 = { ...found, before: [cell(1, 1), cell(2, 2), row(2)] };
+	const again = chosen.lands(chosen.toggles(more9, row(0)), {
+		...anew,
+		rows: rowsAt([7], 2),
+		isBack: true,
+	});
+	expect(again.blocks).toEqual([cell(1, 1), cell(2, 2), ...rowsAt([7], 2)]);
+	// Where only rows were taken they wait by their numbers alone.
+	const rows = { ...found, before: [row(2), row(3)] };
+	expect(chosen.toggles(chosen.adds(rows, row(1)), row(1)).before).toBe(
+		undefined,
+	);
+	// One cell alone does not count beside them, as where nobody has looked for anything; beside nothing it does.
+	const lone = { ...found, before: [cell(5, 1)] };
+	for (const [now, rows, blocks] of [
+		[chosen.adds(lone, row(1)), rowsAt([30], 2), rowsAt([30], 2)],
+		[lone, [], [cell(2, 1)]],
+	] as const)
+		expect(
+			chosen.lands(now, {
+				...anew,
+				rows,
+				back: { at: 2, column: 1 },
+				isBack: true,
+			}).blocks,
+		).toEqual(blocks);
 	// And whoever has taken something else has that.
 	const other = chosen.lands(chosen.at(found, { at: 1, column: 1 }), {
 		...anew,

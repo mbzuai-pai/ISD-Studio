@@ -1099,6 +1099,22 @@ test.describe("what nobody may take for something else", () => {
 		await expect(narrow).toHaveAccessibleName(/^\d.*\d$/);
 	});
 
+	test("a column by which the rows are put in order comes into sight as a whole", async ({
+		page,
+	}) => {
+		// The edge of the pane cuts it, and no number has room.
+		await opens(page, "&width=900&height=300");
+		const unseen = cells(page, 8).filter({ hasText: "…" });
+		await expect(unseen.first()).toBeVisible();
+		await column(page, "padj").click();
+		await expect(spoken(page)).toContainText("By padj, ascending");
+		await expect(cells(page, 8).first()).toHaveText(/^\d\.\d+e-\d+$/);
+		await expect(unseen).toHaveCount(0);
+		// And who presses again presses the same.
+		await column(page, "padj").click();
+		await expect(spoken(page)).toContainText("By padj, descending");
+	});
+
 	test("who listens hears a cell also where the edge leaves no room for its words", async ({
 		page,
 	}) => {
@@ -1782,6 +1798,42 @@ test.describe("several blocks, and whole columns", () => {
 		await expect(spoken(page)).toContainText("201 of 12,480 rows");
 		await field(page).fill("");
 		await expect(table(page).locator("mark")).toHaveCount(0);
+	});
+
+	test("rows that are added from a search come without the cell where somebody was, and leave a block that was taken", async ({
+		page,
+	}) => {
+		const adds = async () => {
+			await field(page).fill("rna-20");
+			await expect(table(page)).toHaveAttribute("aria-rowcount", "111");
+			await numbers(page)
+				.nth(2)
+				.click({ modifiers: ["ControlOrMeta"] });
+		};
+		const empties = async () => {
+			await field(page).fill("");
+			await expect(table(page)).toHaveAttribute("aria-rowcount", "12481");
+		};
+		await page.mouse.click(...(await middle(page, 2, 2)));
+		await adds();
+		await expect(button(page, "Copy 1 row")).toBeVisible();
+		await empties();
+		await expect(button(page, "Copy 1 row")).toBeVisible();
+		await keys(page, "ControlOrMeta+c");
+		await expect
+			.poll(async () => (await pasted(page)).split("\n").length)
+			.toBe(2);
+		// Who adds one and takes it back has changed nothing.
+		await table(page).focus();
+		await keys(page, "ControlOrMeta+ArrowUp");
+		await draws(page);
+		await adds();
+		await numbers(page)
+			.nth(2)
+			.click({ modifiers: ["ControlOrMeta"] });
+		await expect(button(page, "Copy 1 row")).toBeHidden();
+		await empties();
+		await expect(button(page, "Copy 9 cells")).toBeVisible();
 	});
 
 	test("one cell alone goes along to a column that is found, so that what is copied is what somebody is on", async ({

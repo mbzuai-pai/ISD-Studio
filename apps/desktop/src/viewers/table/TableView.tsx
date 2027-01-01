@@ -720,6 +720,8 @@ export function TableView({
 	};
 	const sorts = (column: number) => {
 		becomes(chosen.goes(latest.current, { at: -1, column }));
+		// Whoever puts rows in order by something wants to see it.
+		brings(column);
 		// What stands in the field counts, also where it could not be read before.
 		void asks(turned({ ...(asked ?? query), find: wanted }, column));
 	};

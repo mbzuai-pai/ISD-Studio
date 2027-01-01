@@ -146,12 +146,16 @@ export function takesColumn(
 		: adds(now, blockOf(from, to));
 }
 
-const letsGo = (now: Chosen, from: readonly Block[], hole: Block): Chosen => ({
-	...takes(now, without(from, spanOf(hole, now.extent), now.extent), hole.to),
-	before: undefined,
-	isShort: undefined,
-	anew: hole.of === "rows" ? "rows" : "cells",
-});
+const letsGo = (now: Chosen, from: readonly Block[], hole: Block): Chosen => {
+	// Cells from before are not among the rows that were found: nobody means them here. Rows are, and can wait by their numbers.
+	const cells = now.before?.filter(({ of }) => !of) ?? [];
+	return {
+		...takes(now, without(from, spanOf(hole, now.extent), now.extent), hole.to),
+		before: cells.length > 0 ? cells : undefined,
+		isShort: undefined,
+		anew: hole.of === "rows" ? "rows" : "cells",
+	};
+};
 /** All of it is in one of these. */
 const isIn = (next: Block, blocks: readonly Block[], extent: Extent) =>
 	blocks.some((one) => isWithin(spanOf(next, extent), spanOf(one, extent)));
@@ -267,10 +271,15 @@ export function lands(
 		...now.blocks.filter(({ of }) => of === "columns"),
 		...(extent.total > 0 ? rows : []),
 	];
-	// What was taken beside it meanwhile is taken too.
-	const blocks = isAsBefore
-		? [...before, ...kept.filter((one) => !isIn(one, before, extent))]
-		: kept;
+	// What was taken beside it meanwhile is taken too; and one cell alone does not count beside rows or columns.
+	const isLeft =
+		isAsBefore &&
+		kept.some(({ of }) => of) &&
+		isLone({ ...next, place, blocks: before });
+	const blocks =
+		isAsBefore && !isLeft
+			? [...before, ...kept.filter((one) => !isIn(one, before, extent))]
+			: kept;
 	const isOnNames = extent.total === 0 || (place.at < 0 && name === undefined);
 	const to = {
 		at: at ?? (isOnNames ? -1 : (back?.at ?? 0)),
