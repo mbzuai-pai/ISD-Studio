@@ -57,8 +57,8 @@ Not built yet. Studio writes nothing into `~/.codex`, `~/.claude` or the project
 how.
 
 - At each start, resume and fork of a session, Studio's service writes its skills, without
-  `tests/`, into a folder of its own in its data directory, and keeps it there while the
-  session is open. All of them are on; a switch that leaves a skill out comes later.
+  `tests/`, into a folder of its own in its data directory. All of them are on; a switch that
+  leaves a skill out comes later.
 - Codex: the app-server request `skills/extraRoots/set` names the folder. It lasts as long as
   the process. Studio does not call `skills/config/write`, which writes into the person's
   `config.toml`.
