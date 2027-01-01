@@ -44,25 +44,31 @@ export class Pages {
 		this.#asks();
 		this.#tells();
 	};
-	/** All rows of a stretch, also those that are not kept here. */
-	all = async (from: number, to: number) => {
+	/** All rows of a stretch with these columns whole, also those that are not kept here. */
+	all = async (from: number, to: number, columns: readonly number[]) => {
+		const isWhole = ({ cut }: TableRow) =>
+			!cut?.some((column) => columns.includes(column));
 		const rows: TableRow[] = [];
 		while (from + rows.length <= to) {
 			const at = from + rows.length;
 			const here = this.#rows.get(at);
-			if (here) {
+			if (here && isWhole(here)) {
 				rows.push(here);
 				continue;
 			}
-			const page = await this.#page(at);
-			if (page.rows.length === 0) break;
-			rows.push(...page.rows.slice(0, to - at + 1));
+			const page = await this.#page(at, true);
+			if (page.rows.length === 0)
+				throw new Error("The file has changed meanwhile.");
+			for (const row of page.rows.slice(0, to - at + 1)) {
+				if (!isWhole(row)) throw new Error("A cell in it is too long.");
+				rows.push(row);
+			}
 		}
 		return rows;
 	};
 
-	#page = async (from: number) => {
-		const page = await this.read({ from, limit: PAGE, ...this.query });
+	#page = async (from: number, whole?: boolean) => {
+		const page = await this.read({ from, limit: PAGE, ...this.query, whole });
 		if (page.ref.uri !== this.first.ref.uri) {
 			this.onOther();
 			throw new Error("The file has changed meanwhile.");

@@ -88,6 +88,14 @@ export const TABLES = {
 			["kept", "", "no"][row],
 		],
 	},
+	long: {
+		columns: [text("rna_id", 7), text("sequence", 5000), number("length")],
+		count: 40,
+		cells: (row: number) => {
+			const length = row % 2 ? 60 + row : 4000 + row;
+			return [idOf(row), sequence(row, length), String(length)];
+		},
+	},
 	empty: {
 		columns: [text("Sample"), number("Reads")],
 		count: 0,
@@ -95,6 +103,22 @@ export const TABLES = {
 	},
 } satisfies { [name: string]: Made };
 export type TableName = keyof typeof TABLES;
+
+/** So much of a cell is given, unless all of it is asked for. */
+const LONGEST = 2000;
+/** A number is found as it is shown too, which is rounded. */
+function isSameNumber(cell: string, find: string) {
+	if (!/^[-+]?\d*(?:\.\d*(?:e[-+]?\d+)?|e[-+]?\d+)$/.test(find)) return false;
+	const digits = find
+		.replace(/e.*/, "")
+		.replace(/[-+.]/g, "")
+		.replace(/^0+/, "").length;
+	return (
+		digits >= 3 &&
+		cell !== "" &&
+		Number(Number(cell).toPrecision(digits)) === Number(find)
+	);
+}
 
 const NOTHING = ["", "NA"];
 /** Numbers by value, words as a person puts them, and what is missing at the end, whichever way. */
@@ -138,21 +162,49 @@ export function readsOf(
 		let rows = Array.from({ length: made.count }, (_, i) => i);
 		if (find)
 			rows = rows.filter((row) =>
-				made.cells(row).some((cell) => cell.toLowerCase().includes(find)),
+				made
+					.cells(row)
+					.some(
+						(cell, column) =>
+							cell.toLowerCase().includes(find) ||
+							(made.columns[column].kind === "number" &&
+								isSameNumber(cell, find)),
+					),
 			);
 		if (sort !== undefined) rows = inOrder(rows, made, sort, down);
 		orders.set(key, rows);
 		return rows;
 	};
-	return async ({ from, limit, sort, down = false, find = "" }) => {
+	return async ({
+		from = 0,
+		row,
+		limit,
+		sort,
+		down = false,
+		find = "",
+		whole,
+	}) => {
 		if (wait) await new Promise((done) => setTimeout(done, wait));
 		const isPlain = sort === undefined && !find;
 		const order = isPlain ? undefined : orderOf(sort, down, find.toLowerCase());
 		const total = order?.length ?? made.count;
+		const place = row === undefined ? -1 : (order?.indexOf(row - 1) ?? row - 1);
+		const begin =
+			row === undefined ? from : Math.floor(Math.max(place, 0) / limit) * limit;
 		const rows: TableRow[] = [];
-		for (let at = from; at < Math.min(from + limit, total); at++) {
+		for (let at = begin; at < Math.min(begin + limit, total); at++) {
 			const row = order?.[at] ?? at;
-			rows.push({ row: row + 1, cells: made.cells(row) });
+			const cells = made.cells(row);
+			const cut = whole
+				? []
+				: cells.flatMap((cell, column) =>
+						cell.length > LONGEST ? [column] : [],
+					);
+			rows.push({
+				row: row + 1,
+				cells: cut.length ? cells.map((cell) => cell.slice(0, LONGEST)) : cells,
+				...(cut.length > 0 && { cut }),
+			});
 		}
 		return {
 			ref: { uri: `isd://studio/artifact/5?v=sha256:${version()}` },
@@ -161,7 +213,8 @@ export function readsOf(
 			columns: made.columns,
 			rows_in_file: made.count,
 			total,
-			from,
+			from: begin,
+			at: place < 0 ? null : place,
 			rows,
 		};
 	};

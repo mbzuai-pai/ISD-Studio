@@ -26,26 +26,111 @@ export type TablePage = {
 	/** Those that are left by `find`. */
 	total: number;
 	from: number;
+	/** Where the row stands that was asked for, or null. */
+	at: number | null;
 	rows: readonly TableRow[];
 };
 export type Query = { sort?: number; down?: boolean; find?: string };
 /** Asks Studio for rows. It rejects with an error whose message is a sentence for a person. */
 export type ReadTable = (
-	asked: { from: number; limit: number } & Query,
+	asked: {
+		from?: number;
+		/** In place of `from`: the page in which this row of the file stands. */
+		row?: number;
+		limit: number;
+		/** Cells as long as they are. */
+		whole?: boolean;
+	} & Query,
 ) => Promise<TablePage>;
 
 /** A cell, by its place in the order that is shown. -1 is the line of names. */
 export type Place = { at: number; column: number };
-/** From the cell where it was begun to the one where it ends, and all between. */
-export type Block = { from: Place; to: Place; isRows?: boolean };
+/** From the cell where it was begun to the one where it ends, and all between; or whole rows, or whole columns. */
+export type Block = { from: Place; to: Place; of?: "rows" | "columns" };
+export type Span = { top: number; foot: number; left: number; right: number };
 
-export const spanOf = ({ from, to, isRows }: Block, columns: number) => ({
-	top: Math.min(from.at, to.at),
-	foot: Math.max(from.at, to.at),
-	left: isRows ? 0 : Math.min(from.column, to.column),
-	right: isRows ? columns - 1 : Math.max(from.column, to.column),
+export const spanOf = (
+	{ from, to, of }: Block,
+	total: number,
+	columns: number,
+): Span => ({
+	top: of === "columns" ? 0 : Math.min(from.at, to.at),
+	foot: of === "columns" ? total - 1 : Math.max(from.at, to.at),
+	left: of === "rows" ? 0 : Math.min(from.column, to.column),
+	right: of === "rows" ? columns - 1 : Math.max(from.column, to.column),
 });
-export type Span = ReturnType<typeof spanOf>;
+
+/** Some rows that lie together, and the columns that are taken in each of them. */
+export type Part = { top: number; foot: number; columns: readonly number[] };
+/** All that was taken, each cell once: from the top down, and the columns from the left. */
+export type Taken = {
+	parts: readonly Part[];
+	columns: readonly number[];
+	rows: number;
+	cells: number;
+	/** Of what it is made: that is how it is counted, and rows and columns are copied with the names. */
+	of: "rows" | "columns" | "cells";
+};
+export function takenOf(
+	blocks: readonly Block[],
+	total: number,
+	columns: number,
+): Taken | undefined {
+	const spans = blocks.map((block) => spanOf(block, total, columns));
+	if (spans.length === 0) return undefined;
+	const cuts = [...new Set(spans.flatMap(({ top, foot }) => [top, foot + 1]))];
+	cuts.sort((a, b) => a - b);
+	const among = (spans: readonly Span[]) =>
+		Array.from({ length: columns }, (_, column) => column).filter((column) =>
+			spans.some(({ left, right }) => column >= left && column <= right),
+		);
+	const parts = cuts
+		.slice(0, -1)
+		.map((top, i) => ({
+			top,
+			foot: cuts[i + 1] - 1,
+			columns: among(
+				spans.filter((one) => one.top <= top && one.foot >= cuts[i + 1] - 1),
+			),
+		}))
+		.filter(({ columns }) => columns.length > 0);
+	const rows = parts.reduce((all, { top, foot }) => all + foot - top + 1, 0);
+	// Of a table with one column each cell is a row: then it is a cell that somebody has taken.
+	const isRows = ({ of }: Block, i: number) =>
+		of === "rows" ||
+		(columns > 1 && spans[i].left === 0 && spans[i].right === columns - 1);
+	return {
+		parts,
+		columns: among(spans),
+		rows,
+		cells: parts.reduce(
+			(all, { top, foot, columns }) => all + (foot - top + 1) * columns.length,
+			0,
+		),
+		of: blocks.every(isRows)
+			? "rows"
+			: blocks.every(({ of }) => of === "columns")
+				? "columns"
+				: "cells",
+	};
+}
+export const isIn = (
+	{ top, foot, left, right }: Span,
+	at: number,
+	column: number,
+) => at >= top && at <= foot && column >= left && column <= right;
+
+const count = (n: number, one: string) =>
+	`${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
+export const rowsText = (n: number) => count(n, "row");
+export const columnsText = (n: number) => count(n, "column");
+/** "3 rows", "2 columns", "24 cells". */
+export const sizeText = ({ of, rows, columns, cells }: Taken) =>
+	of === "rows"
+		? rowsText(rows)
+		: of === "columns"
+			? columnsText(columns.length)
+			: count(cells, "cell");
 
 /** So many digits of a number are shown. A script writes sixteen, and nobody reads a column of those. */
 const DIGITS = 6;
@@ -70,15 +155,6 @@ export function shortened(text: string) {
 		: value.toPrecision(kept);
 }
 
-const count = (n: number, one: string) =>
-	`${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
-export const rowsText = (n: number) => count(n, "row");
-/** "3 rows", "24 cells". */
-export function sizeText({ isRows }: Block, { top, foot, left, right }: Span) {
-	const rows = foot - top + 1;
-	return isRows ? rowsText(rows) : count(rows * (right - left + 1), "cell");
-}
-
 /** What comes next of the order with a press on a name: up, down, and as in the file. */
 export const turned = ({ sort, down, find }: Query, column: number): Query =>
 	sort !== column
@@ -86,6 +162,24 @@ export const turned = ({ sort, down, find }: Query, column: number): Query =>
 		: down
 			? { find }
 			: { sort: column, down: true, find };
+
+/** What a column is called where it has to be said. In the line of names one without a name has none, as in the file. */
+export const nameOf = (columns: readonly Column[], column: number) =>
+	columns[column].name || `Column ${column + 1}`;
+/** The columns with the word in their names. */
+export const namedSo = (columns: readonly Column[], find: string) =>
+	columns.flatMap(({ name }, column) =>
+		name.toLowerCase().includes(find.toLowerCase()) ? [column] : [],
+	);
+
+/** A text of which only so many letters have room: from a little before what was looked for, where that would not be seen. */
+export function nearTo(text: string, find: string | undefined, room: number) {
+	const at = find ? text.toLowerCase().indexOf(find.toLowerCase()) : -1;
+	const from = at - 4;
+	return from > 0 && at + (find?.length ?? 0) > room - 1
+		? `…${text.slice(from)}`
+		: text;
+}
 
 /** The pieces of a cell that are what was looked for, and those between. */
 export function pieces(text: string, find: string | undefined) {
@@ -120,17 +214,21 @@ const escaped = (text: string) =>
 		/[&<>"]/g,
 		(one) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[one] ?? "&quot;",
 	);
+/** A table with more cells than this is copied without the form of one: it would be a hundred times as large. */
+export const FORMED = 200_000;
 /** For a spreadsheet, and as a table for a letter. What a spreadsheet would work out is text there too. */
 export function copyOf(
 	names: readonly string[] | undefined,
 	rows: readonly (readonly string[])[],
-) {
+): { text: string; html?: string } {
 	const line = (cells: readonly string[]) =>
-		cells.map((cell) => noFormula(cell.replace(/\s+/g, " ").trim())).join("\t");
+		cells.map((cell) => noFormula(cell.replace(/[\t\r\n]+/g, " "))).join("\t");
 	const row = (tag: "th" | "td", cells: readonly string[]) =>
 		`<tr>${cells.map((cell) => `<${tag} style="padding:2px 12px 2px 0;text-align:left">${escaped(noFormula(cell))}</${tag}>`).join("")}</tr>`;
+	const text = [...(names ? [names] : []), ...rows].map(line).join("\n");
+	if (rows.length * (rows[0]?.length ?? 0) > FORMED) return { text };
 	return {
-		text: [...(names ? [names] : []), ...rows].map(line).join("\n"),
+		text,
 		html: `<table style="border-collapse:collapse">${names ? `<thead>${row("th", names)}</thead>` : ""}<tbody>${rows.map((one) => row("td", one)).join("")}</tbody></table>`,
 	};
 }
@@ -145,3 +243,8 @@ export function lastBefore(begins: readonly number[], at: number) {
 	}
 	return low;
 }
+
+/** A strand as letters, or its pairs as brackets: to be read letter by letter, in letters of one width. */
+const LETTERS = /^(?:[ACGTUN]{8,}|[().[\]{}<>]{8,})$/i;
+export const isSequence = (cells: readonly string[]) =>
+	cells.some(Boolean) && cells.every((cell) => !cell || LETTERS.test(cell));
