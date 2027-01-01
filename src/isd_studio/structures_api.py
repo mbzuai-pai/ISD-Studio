@@ -186,7 +186,8 @@ def as_content(
     if pin is not None and pin.startswith("sha256:"):
         state = "current" if pin == content else "gone"
     notes = []
-    if registered not in (None, content):
+    # Of a version that is gone, the window says itself that this is the file as it is now.
+    if state != "gone" and registered not in (None, content):
         notes.append("The file has changed since it was added to the project.")
     read = ResourceRef(
         uri=str(artifact.ref.parsed().pinned(content)), label=artifact.ref.label
@@ -269,7 +270,7 @@ def _refuse_hard_link(status: os.stat_result) -> None:
         raise HTTPException(
             422,
             "The file has another name on this disk (a hard link), so it is not read. "
-            "Make a copy of it and register that.",
+            "Make a copy of it and add that to the project.",
         )
 
 
