@@ -1235,7 +1235,8 @@ def listing(
         total = 0
         if view.computations is not None:
             jobs, total = view.computations.listed(view.db, after, limit)
-        on = after + len(jobs)
+        # places passed, not items given: one that cannot be read keeps its place
+        on = after + limit
         return Listing(
             lineage=view.lineage,
             rev=view.rev,

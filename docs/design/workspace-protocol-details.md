@@ -226,7 +226,7 @@ The operations that only set the view answer with an `effect`, and none of them 
 
 - **Pages.** `limit` is 100 unless asked, at most 1,000. `next` is what to send as `after` for the next page, and null on the last. `total` counts the whole list.
 - **Order.** Records come in their dataset's order, and `after` is a position, so a page can start anywhere. Datasets, experiments, artifacts and frozen selections come in the order they were made, and `after` is an ID, or for a selection its number in that order. Neither is ever another's, so what is written between two pages is on a later page or on none, and nothing comes twice. If `lineage` changes between two pages, the client starts again.
-- **Jobs listed** are those with a run record in the project, oldest first by their run's ID, without parameters and results. `after` is the number already listed.
+- **Jobs listed** are those with a run record in the project, oldest first by their run's ID, without parameters and results. `after` is how many come before the page. One whose record cannot be read just then keeps its place and is left out, so a page can be short.
 - **Within.** `kind=record` needs `dataset=<id>`; `kind=artifact` takes `experiment=<id>`.
 - A listed record has its length and not its sequence, which `resource` gives: a page of long records is not read out to be listed.
 

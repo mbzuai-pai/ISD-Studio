@@ -859,3 +859,91 @@ def test_many_records_to_read_are_not_taken_for_a_folder_that_is_stuck(
     monkeypatch.setattr(Runs, "read", slow)
     assert listed(lab, query="&limit=1")["total"] == 5
     assert refused == []
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+def test_a_record_that_cannot_be_read_just_then_brings_no_page_back(
+    limit: int, lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = [a_run(lab) for _ in range(3)]
+    assert listed_runs(lab) == runs  # each record is known now
+    bad = runs[1].rsplit("/", 1)[1]
+    really = Runs.read
+
+    def failing(self: Runs, run_id: str) -> Run:
+        if run_id == bad:
+            raise OSError("Input/output error")
+        return really(self, run_id)
+
+    monkeypatch.setattr(Runs, "read", failing)
+    given: list[str] = []
+    after: int | None = 0
+    for _ in runs:
+        said = listed(lab, query=f"&after={after}&limit={limit}")
+        given += [item["run"]["uri"] for item in said["items"]]
+        after = said["next"]
+        if after is None:
+            break
+    assert (given, after) == ([runs[0], runs[2]], None)
+
+
+def test_a_record_that_is_being_read_is_a_call_under_way_in_the_folder(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a_run(lab)
+    monkeypatch.setattr(answering, "STUCK", 0.1)
+    really = Runs.read
+    refused: list[bool] = []
+
+    def another() -> None:
+        try:
+            answering.folder_of(lab.project.folder).refuse()
+        except answering.Unanswered:
+            refused.append(True)
+        else:
+            refused.append(False)
+
+    def slow(self: Runs, run_id: str) -> Run:
+        time.sleep(0.3)
+        other = threading.Thread(target=another)  # as another request would ask
+        other.start()
+        other.join()
+        return really(self, run_id)
+
+    monkeypatch.setattr(Runs, "read", slow)
+    listed(lab)  # a listing reads the records before it takes the snapshot
+    assert refused[0]
+
+
+def test_no_record_is_read_from_a_folder_that_has_stopped_answering(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for _ in range(3):
+        a_run(lab)
+    monkeypatch.setattr(answering, "STUCK", 0.1)
+    really = Runs.read
+    read_records: list[str] = []
+    answers = threading.Event()
+
+    def stuck() -> None:
+        with answering.folder_of(lab.project.folder).call():
+            answers.wait(20)
+
+    other = threading.Thread(target=stuck)
+
+    def counted(self: Runs, run_id: str) -> Run:
+        read_records.append(run_id)
+        if len(read_records) == 1:  # the folder stops answering another request now
+            other.start()
+            time.sleep(0.3)
+        return really(self, run_id)
+
+    monkeypatch.setattr(Runs, "read", counted)
+    try:
+        status, _ = lab.window.ask(
+            DESKTOP, "GET", f"/workspace/projects/{lab.number}/resources?kind=job"
+        )
+    finally:
+        answers.set()
+        other.join()
+    assert (status, len(read_records)) == (503, 1)
