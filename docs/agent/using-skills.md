@@ -52,11 +52,13 @@ takes precedence.
 
 ## How Studio delivers them (planned)
 
-Not built yet. Studio writes nothing into `~/.codex`, `~/.claude` or the project.
+Not built yet. Studio writes nothing into `~/.codex`, `~/.claude` or the project for this;
+[ADR 0022](../adr/0022-studios-skills-reach-a-session-from-a-folder-of-its-own.md) proposes
+how.
 
-- At the start of a session's process, Studio writes the skills that are on into a folder of
-  its own, without `tests/`. A skill that is turned off in Studio is not written, which works
-  for both runtimes.
+- At each start, resume and fork of a session, Studio's service writes its skills, without
+  `tests/`, into a folder of its own in its data directory. All of them are on; a switch that
+  leaves a skill out comes later.
 - Codex: the app-server request `skills/extraRoots/set` names the folder. It lasts as long as
   the process. Studio does not call `skills/config/write`, which writes into the person's
   `config.toml`.
