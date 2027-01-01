@@ -7,9 +7,9 @@ begins, the number of its first line and its checksum: some thousands of numbers
 largest file, however many lines it has. :func:`page` and :func:`search` read pieces
 again, and :func:`shown_lines` says what a piece shows.
 
-A search keeps how many lines of each piece have the word, and of the numbers of the
-lines no more than a few answers name: :func:`around` and :func:`page_found` find others
-by the counts, and read only pieces that have some.
+A search keeps how many lines of each piece have the word and how often they have it, and
+of the numbers of the lines no more than a few answers name: :func:`around` and
+:func:`page_found` find others by the counts, and read only pieces that have some.
 
 A file that is not read is refused with a :class:`TextError`, whose sentence says what to
 do about it. As for a table, the work is done in a thread, and nothing here holds Python's
@@ -22,7 +22,7 @@ from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
-from itertools import islice, pairwise
+from itertools import pairwise
 from typing import Final, TypeAlias
 
 from isd_studio.workspace import remembered
@@ -33,6 +33,7 @@ __all__ = [
     "MAX_BYTES",
     "Found",
     "Index",
+    "Named",
     "TextError",
     "along",
     "around",
@@ -75,6 +76,9 @@ _TO_THE_START: Final = (b"\x1b[G", b"\x1b[0G", b"\x1b[1G")
 """The sequences that go to the beginning of the line, which a spinner writes as others
 write a CR."""
 _VISIBLE: Final = re.compile(rb"[^ \t\r]")
+_UNMARKED: Final = "\u0130"
+"""İ is two letters when it is small, so the window can mark no place in a line that has
+it (``hitsIn``). Such a line with the word counts as one place."""
 _Data: TypeAlias = "bytes | bytearray"
 
 
@@ -412,6 +416,18 @@ def _cut(line: _Data, encoding: str, whole: bool) -> tuple[str, bool]:
 # What has a word -------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class Named:
+    """The lines that an answer names of those that have a word."""
+
+    lines: "array[int]"
+    """Their numbers in the file."""
+    times: "array[int] | None"
+    """How often each of them has it; None where each has it once."""
+    earlier: int
+    """How often the lines before the first of them have it."""
+
+
 @dataclass
 class Found:
     """What is kept of a search: some tens of thousands of numbers at most, however many
@@ -419,9 +435,11 @@ class Found:
 
     before: "array[int]"
     """Of each piece, how many lines before it have the word, and all behind the last."""
-    numbers: "array[int] | None"
-    """Of each line that has it, where an answer can name them all."""
-    named: "dict[int, array[int]]" = field(default_factory=dict)
+    times: "array[int]"
+    """The same of how often the lines have it."""
+    every: Named | None
+    """All the lines that have it, where an answer can name them all."""
+    named: dict[int, Named] = field(default_factory=dict)
     """Where it cannot, what the last few answers named, by how many lines with the word
     stand before: the one asked longest ago first."""
 
@@ -432,35 +450,60 @@ class Found:
 
 def search(index: Index, read: Read, word: str) -> Found:
     """The lines that have ``word``, which is :func:`folded`."""
-    before, numbers = array("I", [0]), array("I")
+    before, times = array("I", [0]), array("I", [0])
+    numbers, each = array("I"), array("I")
     for number, lines in _pieces(index, read, 0):
-        having = _having(lines, index.encoding, word)
-        before.append(before[-1] + len(having))
         # the first that an answer can name, which the pass has anyway
-        numbers.extend(number + at for at in having[: MOST_FOUND - len(numbers)])
+        room = MOST_FOUND - len(numbers)
+        having, counts, together = _counted(lines, index.encoding, word, room)
+        before.append(before[-1] + len(having))
+        times.append(times[-1] + together)
+        numbers.extend(number + at for at in having[:room])
+        each.extend(counts)
+    first = _named_of(numbers, each, 0)
     if before[-1] <= MOST_FOUND:
-        return Found(before, numbers)
-    return Found(before, None, {0: numbers})
+        return Found(before, times, first)
+    return Found(before, times, None, {0: first})
+
+
+def _named_of(numbers: "array[int]", each: "array[int]", earlier: int) -> Named:
+    # none of them has it less than once
+    return Named(numbers, each if sum(each) > len(each) else None, earlier)
 
 
 def around(
     index: Index, read: Read, found: Found, word: str, near: int
-) -> tuple[list[int], int]:
-    """The numbers of the lines with ``word`` that an answer names, and how many lines
-    with it stand before the first of them. Where not all can be named: as many before
-    line ``near`` as from it on, and more on one side where the other has fewer."""
-    if found.numbers is not None:
-        return found.numbers.tolist(), 0
+) -> tuple[Named, int]:
+    """The lines with ``word`` that an answer names, and how many lines with it stand
+    before the first of them. Where not all can be named: as many before line ``near`` as
+    from it on, and more on one side where the other has fewer."""
+    if found.every is not None:
+        return found.every, 0
     first = _before(index, read, found, word, near) - MOST_FOUND // 2
     first = max(min(first, found.total - MOST_FOUND), 0)
     named = found.named.pop(first, None)
     if named is None:
-        lines = islice(_with_word(index, read, found, word, first), MOST_FOUND)
-        named = array("I", (number for number, _ in lines))
+        named = _window(index, read, found, word, first)
     found.named[first] = named  # the last asked now
     if len(found.named) > remembered.KEPT:
         del found.named[next(iter(found.named))]
-    return named.tolist(), first
+    return named, first
+
+
+def _window(index: Index, read: Read, found: Found, word: str, first: int) -> Named:
+    """The lines with ``word`` from the ``first`` of them on, as many as can be named."""
+    numbers, each = array("I"), array("I")
+    earlier = 0
+    for piece, lines, skipped in _pieces_with(index, read, found, first):
+        room = MOST_FOUND - len(numbers)
+        having, counts, _ = _counted(lines, index.encoding, word, skipped + room)
+        if not numbers:  # the first piece
+            earlier = found.times[piece] + sum(counts[:skipped])
+        numbers.extend(index.firsts[piece] + at for at in having[skipped:][:room])
+        each.extend(counts[skipped:])
+        if len(numbers) == MOST_FOUND:
+            break
+    return _named_of(numbers, each, earlier)
 
 
 def _before(index: Index, read: Read, found: Found, word: str, near: int) -> int:
@@ -476,11 +519,12 @@ def _before(index: Index, read: Read, found: Found, word: str, near: int) -> int
     return before
 
 
-def _with_word(
-    index: Index, read: Read, found: Found, word: str, first: int
-) -> Iterator[tuple[int, _Data]]:
-    """The lines that have ``word``, from the ``first`` of them on, each behind its
-    number in the file. No piece is read that has none."""
+def _pieces_with(
+    index: Index, read: Read, found: Found, first: int
+) -> Iterator[tuple[int, list[_Data], int]]:
+    """The pieces that have lines with the word, from the one that holds the ``first``
+    such line on: of each its number, its lines, and how many lines with the word stand
+    in it before the ``first``."""
     if first >= found.total:
         return
     # the piece that holds it is the last with no more than `first` before it
@@ -488,7 +532,15 @@ def _with_word(
         if found.before[piece] == found.before[piece + 1]:
             continue
         lines = shown_lines(_checked(index, read, piece), index.end)[0]
-        skipped = max(first - found.before[piece], 0)
+        yield piece, lines, max(first - found.before[piece], 0)
+
+
+def _with_word(
+    index: Index, read: Read, found: Found, word: str, first: int
+) -> Iterator[tuple[int, _Data]]:
+    """The lines that have ``word``, from the ``first`` of them on, each behind its
+    number in the file. No piece is read that has none."""
+    for piece, lines, skipped in _pieces_with(index, read, found, first):
         for at in _having(lines, index.encoding, word)[skipped:]:
             yield index.firsts[piece] + at, lines[at]
 
@@ -497,7 +549,7 @@ def along(index: Index, found: Found) -> list[tuple[int, int]] | None:
     """Where in the file lines have the word, as far as the pieces tell: stretches of
     line numbers ``[from, to)``, those that touch joined. None where an answer names
     every such line."""
-    if found.numbers is not None:
+    if found.every is not None:
         return None
     stretches: list[tuple[int, int]] = []
     for piece, (first, behind) in enumerate(pairwise(index.firsts)):
@@ -519,6 +571,56 @@ def _having(lines: list[_Data], encoding: str, word: str) -> list[int]:
     if word not in text:
         return []
     return [at for at, line in enumerate(text.split("\n")) if word in line]
+
+
+def _counted(
+    lines: list[_Data], encoding: str, word: str, each: int
+) -> tuple[list[int], list[int], int]:
+    """As :func:`_having`, with how often each of the first ``each`` of those lines has
+    the word, and how often the lines have it together. A place is one as the window marks
+    it: from the left, none over the one before."""
+    if len(lines) == 1:  # which can be the whole file
+        times = _times(lines[0], encoding, word)
+        return ([0], [times][:each], times) if times else ([], [], 0)
+    shown = b"\n".join(lines).decode(encoding, "replace")
+    text = folded(shown)
+    if word not in text:
+        return [], [], 0
+    apart = text.split("\n")
+    having = [at for at, line in enumerate(apart) if word in line]
+    if _UNMARKED in shown:
+        marked = shown.split("\n")
+        counts = [
+            1 if _UNMARKED in marked[at] else apart[at].count(word) for at in having
+        ]
+        return having, counts[:each], sum(counts)
+    # counted over all at once, which is far less work than line by line; a word with an
+    # end of a line in it is in no line
+    together = text.count(word) if having else 0
+    if together == len(having):
+        return having, [1] * min(each, together), together
+    return having, [apart[at].count(word) for at in having[:each]], together
+
+
+def _times(line: _Data, encoding: str, word: str) -> int:
+    """How often a line has ``word``, which can be the whole file: it is taken in parts."""
+    decoder = codecs.getincrementaldecoder(encoding)("replace")
+    times, left, unmarked = 0, "", False
+    for at in range(0, len(line), _PART):
+        part = decoder.decode(line[at : at + _PART], at + _PART >= len(line))
+        unmarked = unmarked or _UNMARKED in part
+        text = left + folded(part)
+        times += text.count(word)
+        # The next place can begin in what was read, but not over the last one: where
+        # that one ends matters only where a place begins so near the end.
+        last = 0
+        if text.find(word, max(len(text) - 2 * len(word) + 2, 0)) >= 0:
+            # which no look from the end tells of a word that can lie over itself; no
+            # file that is shown has a zero byte
+            behind = text.replace(word, "\0")
+            last = len(text) - (len(behind) - 1 - behind.rfind("\0"))
+        left = text[max(last, len(text) - len(word) + 1) :]
+    return min(times, 1) if unmarked else times
 
 
 def _has(line: _Data, encoding: str, word: str) -> bool:

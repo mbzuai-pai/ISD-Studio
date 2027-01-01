@@ -156,7 +156,8 @@ def _read(
 
         word = folded(page.find)
         search: textfiles.Found | None = None
-        found = before = total = stretches = None
+        named: textfiles.Named | None = None
+        before = total = stretches = None
         # two that ask for a file at once read it once
         with held.lock:
             if held.index is None:
@@ -168,7 +169,7 @@ def _read(
                 textfiles.check_end(index, read)
             if page.find:
                 search = held.keep(word, partial(textfiles.search, index, read, word))
-                found, before = textfiles.around(index, read, search, word, page.near)
+                named, before = textfiles.around(index, read, search, word, page.near)
                 total = search.total
                 stretches = textfiles.along(index, search)
         if search is not None and page.only:
@@ -181,12 +182,16 @@ def _read(
         # a file that has only grown still holds the version: its pieces were checked
         if now.st_size <= index.starts[-1] and remembered.identity(now) != opened:
             raise remembered.Changed
+    times = None if named is None else named.times
     shown: dict[str, object] = {
         "lines": lines,
-        "found": found,
+        "found": None if named is None else named.lines.tolist(),
+        "found_times": None if times is None else times.tolist(),
         "found_before": before,
         "found_total": total,
         "found_along": stretches,
+        "times_before": None if named is None else named.earlier,
+        "times_total": None if search is None else search.times[-1],
     }
     if now.st_size > index.starts[-1]:
         shown["more"] = True

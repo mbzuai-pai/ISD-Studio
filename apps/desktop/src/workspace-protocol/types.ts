@@ -850,6 +850,12 @@ export type TextFile = {
 	 * nothing was asked.
 	 */
 	found: number[] | null;
+	/**
+	 * For each line in `found`, how many places in it have what `find` asked for:
+	 * from the left, none over the one before, in the text as it is shown, whole. Null where
+	 * each has one, and where nothing was asked.
+	 */
+	found_times: number[] | null;
 	/** How many lines of the file have it before the first one in `found`. */
 	found_before: number | null;
 	/** How many lines of the file have it. */
@@ -861,6 +867,10 @@ export type TextFile = {
 	 * where nothing was asked.
 	 */
 	found_along: [number, number][] | null;
+	/** How many places have it in the lines before the first one in `found`. */
+	times_before: number | null;
+	/** How many places of the file have it. */
+	times_total: number | null;
 };
 
 export type TextLine = {

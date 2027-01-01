@@ -134,6 +134,9 @@ def test_the_whole_answer(lab: Lab) -> None:
         "found_before": None,
         "found_total": None,
         "found_along": None,
+        "found_times": None,
+        "times_before": None,
+        "times_total": None,
     }
 
 
@@ -619,8 +622,11 @@ def test_pieces_of_any_size_show_the_same_lines(
     for word in ("a", "x", MU, "word", "z ", "nowhere"):
         having = [n for n, line in enumerate(expected) if word in folded(line)]
         search = textfiles.search(index, read, word)
-        assert search.numbers is not None
-        assert (search.numbers.tolist(), search.total) == (having, len(having)), word
+        assert search.every is not None
+        assert (search.every.lines.tolist(), search.total) == (having, len(having)), (
+            word
+        )
+        assert search.times[-1] == sum(places(line, word) for line in expected), word
     # a piece is whole lines, and no more than its size unless it is one line
     assert list(index.firsts) == sorted(set(index.firsts))
     for at in range(len(index.checks)):
@@ -1088,6 +1094,104 @@ def test_the_size_of_the_text(lab: Lab, data: bytes, size: int) -> None:
     assert sum(len(line.text.encode()) for line in found.lines) == size
 
 
+def told(found: dict[str, Any]) -> tuple[Any, ...]:
+    keys = ("found", "found_times", "times_before", "times_total")
+    return tuple(found[key] for key in keys)
+
+
+def test_places_are_counted_and_not_only_lines(lab: Lab) -> None:
+    motif = b"GGAAUAAC" * 26
+    ref, _ = lab.add("transcript.fa", b">one\n" + motif + b"\n")
+    client = client_of(lab)
+    found = ask(lab, ref, client=client, find="aauaa").json()
+    assert (found["found_total"], *told(found)) == (1, [1], [26], 0, 26)
+    # from the left, none over the one before
+    found = ask(lab, ref, client=client, find="gg").json()
+    assert told(found) == ([1], [26], 0, 26)
+    assert told(ask(lab, ref, client=client, find="no such").json()) == ([], None, 0, 0)
+
+
+def test_a_word_once_in_each_line_has_no_list_of_times(lab: Lab) -> None:
+    ref, _ = lab.add("run.log", b"x one\nno\ntwo x\n")
+    found = ask(lab, ref, find="x").json()
+    assert told(found) == ([0, 2], None, 0, 2)
+
+
+@pytest.mark.parametrize(
+    ("data", "word", "times"),
+    [
+        (b"aaaaa\n", "aa", 2),
+        (b"x" + b" " * 3000 + b"x x\n", "x", 3),  # more than the answer shows of it
+        (b"x x x\r x\n", "x", 1),  # as the terminal would be left
+        (b"x\x1b[31m x\x1b[0m\n", "x x", 1),
+        (b"X x\n", "x", 2),
+        ("\u0130 x x\n".encode(), "x", 1),  # no place can be marked in it
+    ],
+)
+def test_places_are_of_the_text_as_it_is_shown(
+    lab: Lab, data: bytes, word: str, times: int
+) -> None:
+    ref, _ = lab.add("run.log", data)
+    found = ask(lab, ref, find=word).json()
+    assert told(found) == ([0], [times] if times > 1 else None, 0, times)
+
+
+@pytest.mark.parametrize(
+    ("near", "lines", "times", "before"),
+    [
+        (0, [0, 1, 2, 3], [1, 2, 3, 1], 0),
+        (6, [4, 5, 6, 7], [2, 3, 1, 2], 7),
+        (9, [6, 7, 8, 9], [1, 2, 3, 1], 12),
+    ],
+)
+def test_the_places_before_the_lines_that_are_named(
+    lab: Lab,
+    monkeypatch: pytest.MonkeyPatch,
+    near: int,
+    lines: list[int],
+    times: list[int],
+    before: int,
+) -> None:
+    monkeypatch.setattr(textfiles, "MOST_FOUND", 4)
+    monkeypatch.setattr(textfiles, "_PIECE", 16)
+    ref, _ = lab.add("run.log", b"".join(b"x" * (n % 3 + 1) + b"\n" for n in range(10)))
+    found = ask(lab, ref, find="x", near=near).json()
+    assert told(found) == (lines, times, before, 19)
+
+
+@pytest.mark.parametrize(
+    ("first", "asked", "piece"),
+    [
+        # the lines that have it alone
+        ({}, {"only": True, "from": 10}, 10),
+        # how many stand before the line that was named, where the answer is kept
+        ({"near": 19}, {"near": 21}, 10),
+        # the lines around it, where it is not
+        ({}, {"near": 21}, 11),
+    ],
+    ids=["only", "before a line", "around a line"],
+)
+def test_a_piece_that_changed_is_not_searched(
+    lab: Lab,
+    monkeypatch: pytest.MonkeyPatch,
+    first: dict[str, Any],
+    asked: dict[str, Any],
+    piece: int,
+) -> None:
+    monkeypatch.setattr(textfiles, "MOST_FOUND", 4)
+    monkeypatch.setattr(textfiles, "_PIECE", 9)
+    old = every_other(40)  # each piece of it is a line with an x and one without
+    ref, file = lab.add("run.log", old)
+    client = client_of(lab)
+    pinned = ask(lab, ref, client=client).json()["ref"]["uri"]
+    ask(lab, pinned, client=client, find="x", limit=1, **first)
+    # grown, and changed far from its two ends, which alone a page looks at
+    was = b"x %d\no\n" % (2 * piece)
+    file.write_bytes(old.replace(was, b"o\nx %d\n" % (2 * piece)) + b"o\n")
+    found = ask(lab, pinned, client=client, find="x", limit=1, **asked).json()
+    assert (found["state"], found["lines_in_file"]) == ("gone", 41)
+
+
 def test_an_older_version_is_searched_around_a_line_too(
     lab: Lab, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1114,7 +1218,35 @@ def test_an_older_version_is_searched_around_a_line_too(
     assert (found["found"], found["found_total"]) == ([52, 54, 56, 58], 30)
 
 
-WORDS = ["x", "ab", "\u00b5", "\u00e9", "step 1", "no such"]
+WORDS = ["x", "ab", "\u00b5", "\u00e9", "step 1", "no such", "aa", "abab", "y y"]
+
+
+def places(line: str, word: str) -> int:
+    """How often ``line`` has ``word``, as the window marks it (``hitsIn``), one place
+    after the other; 1 for a line that it can mark nothing in."""
+    text, times, at = folded(line), 0, 0
+    if "\u0130" in line:
+        return int(word in text)
+    while (at := text.find(word, at)) >= 0:
+        times, at = times + 1, at + len(word)
+    return times
+
+
+def test_places_in_a_long_line_taken_in_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Places that lie over the end of a part, and words that can overlap themselves.
+    pick = random.Random(5)
+    for trial in range(3000):
+        part = pick.choice([1, 2, 3, 5, 8, 100])
+        monkeypatch.setattr(textfiles, "_PART", part)
+        line = "".join(
+            pick.choice(
+                ["a", "A", "a", "b", "u", "\u00e9", "\u0130", " "][: trial % 8 + 1]
+            )
+            for _ in range(pick.randint(0, 60))
+        )
+        word = folded(pick.choice(["a", "aa", "aaa", "ab", "aba", "abab", "aauaa"]))
+        counted = textfiles._times(line.encode(), "utf-8", word)
+        assert counted == places(line, word), (line, word, part)
 
 
 def test_a_search_is_as_if_every_line_were_looked_at(
@@ -1124,14 +1256,15 @@ def test_a_search_is_as_if_every_line_were_looked_at(
     # worked out the slow way, and what is kept and read again of it has to agree.
     pick = random.Random(3)
     parts = [*WORDS[:5], "X", "AB", "no", " ", "y" * 40, "\r", "\x1b[1m", "\x1b[G"]
-    for trial in range(600):
+    parts += ["a", "a", "y ", "\u0130"]
+    for trial in range(900):
         most = pick.choice([1, 2, 5, 10_000])
         monkeypatch.setattr(textfiles, "MOST_FOUND", most)
         monkeypatch.setattr(textfiles, "_PIECE", pick.choice([1, 4, 16, 64, 1 << 16]))
         monkeypatch.setattr(textfiles, "_PART", pick.choice([1, 3, 16, 1 << 16]))
+        ends = [] if trial % 5 == 0 else ["\n", "\n", "\n", "\r\n"]  # or one line
         written = "".join(
-            pick.choice([*parts, "\n", "\n", "\n", "\r\n"])
-            for _ in range(pick.randint(0, 80))
+            pick.choice([*parts, *ends]) for _ in range(pick.randint(0, 80))
         )
         data = written.encode(pick.choice(["utf-8", "cp1252"]), "replace")
         index = textfiles.index(data)
@@ -1146,8 +1279,10 @@ def test_a_search_is_as_if_every_line_were_looked_at(
         word = folded(pick.choice(WORDS))
         having = [n for n, line in enumerate(every) if word in folded(line)]
         of = (trial, data, word, most)
+        times = [places(line, word) for line in every]
         search = textfiles.search(index, read, word)
         assert search.total == len(having), of
+        assert search.times[-1] == sum(times), of
         # where they are, by pieces
         stretches = textfiles.along(index, search)
         if len(having) <= most:
@@ -1166,8 +1301,14 @@ def test_a_search_is_as_if_every_line_were_looked_at(
         for near in (0, pick.randint(0, index.lines + 1), index.lines):
             behind = sum(n < near for n in having)
             first = max(min(behind - most // 2, len(having) - most), 0)
-            named = textfiles.around(index, read, search, word, near)
-            assert named == (having[first : first + most], first), (*of, near)
+            named, before = textfiles.around(index, read, search, word, near)
+            told = having[first : first + most]
+            assert (named.lines.tolist(), before) == (told, first), (*of, near)
+            each = [times[n] for n in told]
+            assert (None if named.times is None else named.times.tolist()) == (
+                each if any(one > 1 for one in each) else None
+            ), (*of, near)
+            assert named.earlier == sum(times[n] for n in having[:first]), (*of, near)
         first, limit = pick.randint(0, len(having) + 1), pick.choice([1, 2, 7, 100])
         found = textfiles.page_found(index, read, search, word, first, limit, True)
         assert [(line["at"], line["text"]) for line in found] == [
