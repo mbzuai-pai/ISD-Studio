@@ -1,6 +1,7 @@
 """``GET /workspace/projects/{project}/text``: some lines of a text file. Every file here
 is invented."""
 
+import itertools
 import os
 import random
 import subprocess
@@ -126,10 +127,17 @@ def test_the_whole_answer(lab: Lab) -> None:
         "notes": [],
         "lines_in_file": 2,
         "longest": 3,
+        "size": 6,
+        "read_as": "utf-8 lf",
         "from": 0,
         "lines": [{"text": "one"}, {"text": "two"}],
         "found": None,
+        "found_before": None,
         "found_total": None,
+        "found_along": None,
+        "found_times": None,
+        "times_before": None,
+        "times_total": None,
     }
 
 
@@ -614,8 +622,12 @@ def test_pieces_of_any_size_show_the_same_lines(
             assert [line["text"] for line in found] == expected[first : first + limit]
     for word in ("a", "x", MU, "word", "z ", "nowhere"):
         having = [n for n, line in enumerate(expected) if word in folded(line)]
-        numbers, total = textfiles.search(index, read, word)
-        assert (numbers.tolist(), total) == (having, len(having)), word
+        search = textfiles.search(index, read, word)
+        assert search.every is not None
+        assert (search.every.lines.tolist(), search.total) == (having, len(having)), (
+            word
+        )
+        assert search.times[-1] == sum(places(line, word) for line in expected), word
     # a piece is whole lines, and no more than its size unless it is one line
     assert list(index.firsts) == sorted(set(index.firsts))
     for at in range(len(index.checks)):
@@ -827,6 +839,503 @@ def test_a_file_of_one_long_line(lab: Lab) -> None:
     assert (found.found, found.lines_in_file, cut(found)) == ([0], 1, [True])
     assert found.ref.uri.endswith(sha256(data))
     assert text(lab, data, find="é end").found == [0]
+
+
+def test_one_line_that_is_the_whole_file_is_counted_in_parts(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Counted at once it would hold up every other request."""
+    counted: list[int] = []
+    in_parts = textfiles._times
+
+    def watched(line: Any, encoding: str, word: str) -> int:
+        counted.append(len(line))
+        return in_parts(line, encoding, word)
+
+    monkeypatch.setattr(textfiles, "_times", watched)
+    found = text(lab, b"GGA" * 20, find="gga")
+    assert (found.found_total, found.times_total, counted) == (1, 20, [60])
+
+
+def test_a_word_with_the_end_of_a_line_in_it_is_nowhere(lab: Lab) -> None:
+    found = text(lab, b"a\nb\na\nb\n", find="a\nb")
+    assert (found.found, found.found_total, found.times_total) == ([], 0, 0)
+
+
+def test_find_in_an_empty_file(lab: Lab) -> None:
+    found = text(lab, b"", find="x", only=True)
+    assert (found.found, found.found_total, found.lines, found.size) == ([], 0, [], 0)
+
+
+# The lines with a word around a place, and they alone --------------------------------
+
+
+def every_other(count: int) -> bytes:
+    """``count`` lines, of which those with an even number have an ``x``."""
+    return b"".join(b"x %d\n" % n if n % 2 == 0 else b"o\n" for n in range(count))
+
+
+@pytest.mark.parametrize(
+    ("near", "expected", "before"),
+    [
+        (0, [0, 2, 4, 6], 0),
+        (3, [0, 2, 4, 6], 0),  # two stand before it: all of one side
+        (4, [0, 2, 4, 6], 0),  # the line itself counts with those from it on
+        (5, [2, 4, 6, 8], 1),
+        (20, [16, 18, 20, 22], 8),
+        (21, [18, 20, 22, 24], 9),
+        (37, [32, 34, 36, 38], 16),  # one stands behind it: more before
+        (39, [32, 34, 36, 38], 16),
+        (10**30, [32, 34, 36, 38], 16),  # behind the end of the file
+    ],
+)
+@pytest.mark.parametrize("piece", [1, 9, 30, 1 << 16])
+def test_the_lines_that_are_named_stand_around_near(
+    lab: Lab,
+    monkeypatch: pytest.MonkeyPatch,
+    piece: int,
+    near: int,
+    expected: list[int],
+    before: int,
+) -> None:
+    monkeypatch.setattr(textfiles, "MOST_FOUND", 4)
+    monkeypatch.setattr(textfiles, "_PIECE", piece)
+    found = text(lab, every_other(40), find="x", near=near)
+    assert (found.found, found.found_before, found.found_total) == (
+        expected,
+        before,
+        20,
+    )
+    # the page is as it is without ``find``
+    assert lines(found) == every_other(40).decode().splitlines()
+
+
+def test_where_the_named_lines_stand_is_said_by_pieces(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(textfiles, "MOST_FOUND", 2)
+    monkeypatch.setattr(textfiles, "_PIECE", 10)  # five lines of two bytes each
+    data = b"".join(b"x\n" if n in (1, 7, 8, 22, 39) else b"o\n" for n in range(40))
+    ref, _ = lab.add("run.log", data)
+    client = client_of(lab)
+    found = ask(lab, ref, client=client, find="x").json()
+    # the first two pieces touch, and are one
+    assert found["found_along"] == [[0, 10], [20, 25], [35, 40]]
+    assert (found["found"], found["found_before"], found["found_total"]) == (
+        [1, 7],
+        0,
+        5,
+    )
+    # where all of them are named, there is nothing to say
+    monkeypatch.setattr(textfiles, "MOST_FOUND", 5)
+    ref, _ = lab.add("run.log", data)
+    found = ask(lab, ref, client=client, find="x").json()
+    assert (found["found"], found["found_before"], found["found_along"]) == (
+        [1, 7, 8, 22, 39],
+        0,
+        None,
+    )
+
+
+def test_ten_thousand_lines_are_named_of_more(lab: Lab) -> None:
+    ref, _ = lab.add("run.log", b"x\ny\n" * 30_000)
+    client = client_of(lab)
+    found = ask(lab, ref, client=client, find="x", near=40_001, limit=1).json()
+    assert (found["found_before"], found["found_total"]) == (15_001, 30_000)
+    assert found["found"] == list(range(30_002, 50_002, 2))
+    assert found["found_along"] == [[0, 60_000]]
+
+
+@pytest.mark.parametrize("most", [3, 10_000], ids=["counted", "kept"])
+def test_only_the_lines_with_the_word(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, most: int
+) -> None:
+    monkeypatch.setattr(textfiles, "MOST_FOUND", most)
+    monkeypatch.setattr(textfiles, "_PIECE", 12)
+    ref, _ = lab.add("run.log", every_other(40))
+    client = client_of(lab)
+
+    def only(**query: Any) -> list[tuple[int | None, str]]:
+        found = answer(lab, ref, client=client, find="x", only=True, **query)
+        assert (found.found_total, found.lines_in_file) == (20, 40)
+        assert found.from_ == query.get("from", 0)
+        return [(line.at, line.text) for line in found.lines]
+
+    all_of_them = [(n, f"x {n}") for n in range(0, 40, 2)]
+    assert only() == all_of_them
+    for first in (0, 1, 7, 19, 20, 100):
+        for limit in (1, 3, 100):
+            found = only(limit=limit, **{"from": first})
+            assert found == all_of_them[first : first + limit], (first, limit)
+    # where the lines are named from does not say which are shown
+    assert only(limit=2, near=30) == all_of_them[:2]
+    # without a word there is nothing to keep to
+    page = answer(lab, ref, client=client, only=True, limit=3)
+    assert lines(page) == ["x 0", "o", "x 2"]
+    assert all("at" not in line.model_fields_set for line in page.lines)
+    page = answer(lab, ref, client=client, find="x", limit=3)
+    assert all("at" not in line.model_fields_set for line in page.lines)
+
+
+def test_the_lines_with_a_word_are_a_page_like_any_other(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    long = b"x" + b"." * 2500
+    ref, _ = lab.add("run.log", b"no\n" + long + b"\nno\n" + long + b"\nx\n")
+    client = client_of(lab)
+
+    def only(**query: Any) -> TextFile:
+        return answer(lab, ref, client=client, find="x", only=True, **query)
+
+    assert [(line.at, len(line.text), line.cut) for line in only().lines] == [
+        (1, 2000, True),
+        (3, 2000, True),
+        (4, 1, False),
+    ]
+    assert [len(line.text) for line in only(whole=True).lines] == [2501, 2501, 1]
+    monkeypatch.setattr(textfiles, "MOST_TEXT", 3000)
+    # as many as an answer holds, and never none
+    assert [line.at for line in only(whole=True).lines] == [1]
+    assert [line.at for line in only(whole=True, **{"from": 1}).lines] == [3, 4]
+    assert [line.at for line in only(limit=2).lines] == [1]
+
+
+def test_no_piece_without_the_word_is_read_for_it(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(textfiles, "MOST_FOUND", 2)
+    monkeypatch.setattr(textfiles, "_PIECE", 100)  # fifty lines of two bytes each
+    data = b"".join(b"x\n" if n in (10, 510, 710, 910) else b"o\n" for n in range(1000))
+    ref, _ = lab.add("run.log", data)
+    client = client_of(lab)
+    read: list[int] = []
+    real = remembered.taken
+
+    def taken(stream: Any, at: int, size: int) -> Any:
+        read.append(at // 100)
+        return real(stream, at, size)
+
+    monkeypatch.setattr(remembered, "taken", taken)
+    assert ask(lab, ref, client=client, find="x", limit=1).status_code == 200
+    # the search, which has the first that can be named, and the page
+    assert read == [*range(20), 0]
+    read.clear()
+    query: dict[str, Any] = {
+        "find": "x",
+        "only": True,
+        "near": 701,
+        "from": 3,
+        "limit": 1,
+    }
+    found = ask(lab, ref, client=client, **query).json()
+    assert [line["at"] for line in found["lines"]] == [910]
+    assert found["found"] == [510, 710]
+    # the piece of ``near``, those of the two lines that are named, that of the page
+    assert read == [14, 10, 14, 18]
+    read.clear()
+    # what was named is remembered
+    ask(lab, ref, client=client, **query)
+    assert read == [14, 18]
+    read.clear()
+    # and the first that can be named are, since the search
+    ask(lab, ref, client=client, **(query | {"near": 0}))
+    assert read == [18]
+
+
+def test_what_the_last_few_answers_named_is_remembered(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(textfiles, "MOST_FOUND", 2)
+    monkeypatch.setattr(textfiles, "_PIECE", 2)  # a line each
+    monkeypatch.setattr(remembered, "KEPT", 2)
+    ref, _ = lab.add("run.log", b"x\n" * 10)
+    client = client_of(lab)
+    read: list[int] = []
+    real = remembered.taken
+
+    def taken(stream: Any, at: int, size: int) -> Any:
+        read.append(at // 2)
+        return real(stream, at, size)
+
+    monkeypatch.setattr(remembered, "taken", taken)
+
+    def named(near: int) -> list[int]:
+        """The lines that are read to name those around ``near``, without the page."""
+        read.clear()
+        found = ask(lab, ref, client=client, find="x", near=near, limit=1).json()
+        assert found["found"] == [near - 1, near]
+        assert read[-1] == 0  # the page
+        return read[:-1]
+
+    assert ask(lab, ref, client=client, find="x", limit=1).status_code == 200
+    assert named(3) == [2, 3]
+    assert named(5) == [4, 5]
+    assert named(3) == []  # kept, and now the last that was asked
+    assert named(7) == [6, 7]  # in the place of what was asked longest ago
+    assert named(7) == named(3) == []
+    assert named(5) == [4, 5]
+
+
+@pytest.mark.parametrize(
+    ("data", "size"),
+    [
+        (b"", 0),
+        (b"\n\n", 0),
+        (b"one\ntwo\n", 6),
+        (b"one\r\ntwo\r\n", 6),
+        (b"one\rtwo\r", 6),
+        (b"0%\r50%\r100%\ndone\n", 8),  # what is left of a line that was written over
+        (b"\x1b[31mred\x1b[0m\n\x1b]0;title\x07x\n", 4),
+        ("\ufeff5 \u00b5M \U0001d538\n".encode(), 10),
+        (b"5 \xb5M caf\xe9\n", 11),  # Windows-1252: two bytes each in an answer
+        (b"\x80 \x81 \x8c\n", 10),  # a euro sign, a byte that is no letter, OE
+        # half a letter at each end of a cut log shows as U+FFFD, three bytes
+        ("\u2500".encode()[1:] + "5 \u00b5M\n".encode() + "\u2500".encode()[:2], 14),
+        ("\u00b5".encode() * 100_000, 200_000),
+        (b"\xe9" * 100_000, 200_000),
+    ],
+    ids=[
+        "empty",
+        "empty lines",
+        "lines",
+        "crlf",
+        "cr",
+        "written over",
+        "sequences",
+        "utf-8",
+        "cp1252",
+        "cp1252 odd",
+        "halves",
+        "long",
+        "long cp1252",
+    ],
+)
+def test_the_size_of_the_text(lab: Lab, data: bytes, size: int) -> None:
+    found = text(lab, data, whole=True, limit=10_000)
+    assert found.size == size
+    assert sum(len(line.text.encode()) for line in found.lines) == size
+
+
+def told(found: dict[str, Any]) -> tuple[Any, ...]:
+    keys = ("found", "found_times", "times_before", "times_total")
+    return tuple(found[key] for key in keys)
+
+
+def test_places_are_counted_and_not_only_lines(lab: Lab) -> None:
+    motif = b"GGAAUAAC" * 26
+    ref, _ = lab.add("transcript.fa", b">one\n" + motif + b"\n")
+    client = client_of(lab)
+    found = ask(lab, ref, client=client, find="aauaa").json()
+    assert (found["found_total"], *told(found)) == (1, [1], [26], 0, 26)
+    # from the left, none over the one before
+    found = ask(lab, ref, client=client, find="gg").json()
+    assert told(found) == ([1], [26], 0, 26)
+    assert told(ask(lab, ref, client=client, find="no such").json()) == ([], None, 0, 0)
+
+
+def test_a_word_once_in_each_line_has_no_list_of_times(lab: Lab) -> None:
+    ref, _ = lab.add("run.log", b"x one\nno\ntwo x\n")
+    found = ask(lab, ref, find="x").json()
+    assert told(found) == ([0, 2], None, 0, 2)
+
+
+@pytest.mark.parametrize(
+    ("data", "word", "times"),
+    [
+        (b"aaaaa\n", "aa", 2),
+        (b"x" + b" " * 3000 + b"x x\n", "x", 3),  # more than the answer shows of it
+        (b"x x x\r x\n", "x", 1),  # as the terminal would be left
+        (b"x\x1b[31m x\x1b[0m\n", "x x", 1),
+        (b"X x\n", "x", 2),
+        ("\u0130 x x\n".encode(), "x", 1),  # no place can be marked in it
+    ],
+)
+def test_places_are_of_the_text_as_it_is_shown(
+    lab: Lab, data: bytes, word: str, times: int
+) -> None:
+    ref, _ = lab.add("run.log", data)
+    found = ask(lab, ref, find=word).json()
+    assert told(found) == ([0], [times] if times > 1 else None, 0, times)
+
+
+@pytest.mark.parametrize(
+    ("near", "lines", "times", "before"),
+    [
+        (0, [0, 1, 2, 3], [1, 2, 3, 1], 0),
+        (6, [4, 5, 6, 7], [2, 3, 1, 2], 7),
+        (9, [6, 7, 8, 9], [1, 2, 3, 1], 12),
+    ],
+)
+def test_the_places_before_the_lines_that_are_named(
+    lab: Lab,
+    monkeypatch: pytest.MonkeyPatch,
+    near: int,
+    lines: list[int],
+    times: list[int],
+    before: int,
+) -> None:
+    monkeypatch.setattr(textfiles, "MOST_FOUND", 4)
+    monkeypatch.setattr(textfiles, "_PIECE", 16)
+    ref, _ = lab.add("run.log", b"".join(b"x" * (n % 3 + 1) + b"\n" for n in range(10)))
+    found = ask(lab, ref, find="x", near=near).json()
+    assert told(found) == (lines, times, before, 19)
+
+
+@pytest.mark.parametrize(
+    ("first", "asked", "piece"),
+    [
+        # the lines that have it alone
+        ({}, {"only": True, "from": 10}, 10),
+        # how many stand before the line that was named, where the answer is kept
+        ({"near": 19}, {"near": 21}, 10),
+        # the lines around it, where it is not
+        ({}, {"near": 21}, 11),
+    ],
+    ids=["only", "before a line", "around a line"],
+)
+def test_a_piece_that_changed_is_not_searched(
+    lab: Lab,
+    monkeypatch: pytest.MonkeyPatch,
+    first: dict[str, Any],
+    asked: dict[str, Any],
+    piece: int,
+) -> None:
+    monkeypatch.setattr(textfiles, "MOST_FOUND", 4)
+    monkeypatch.setattr(textfiles, "_PIECE", 9)
+    old = every_other(40)  # each piece of it is a line with an x and one without
+    ref, file = lab.add("run.log", old)
+    client = client_of(lab)
+    pinned = ask(lab, ref, client=client).json()["ref"]["uri"]
+    ask(lab, pinned, client=client, find="x", limit=1, **first)
+    # grown, and changed far from its two ends, which alone a page looks at
+    was = b"x %d\no\n" % (2 * piece)
+    file.write_bytes(old.replace(was, b"o\nx %d\n" % (2 * piece)) + b"o\n")
+    found = ask(lab, pinned, client=client, find="x", limit=1, **asked).json()
+    assert (found["state"], found["lines_in_file"]) == ("gone", 41)
+
+
+def test_an_older_version_is_searched_around_a_line_too(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(textfiles, "MOST_FOUND", 4)
+    monkeypatch.setattr(textfiles, "_PIECE", 9)
+    ref, file = lab.add("run.log", every_other(40))
+    client = client_of(lab)
+    pinned = ask(lab, ref, client=client).json()["ref"]["uri"]
+    added_to(file, every_other(20))
+    # a word that was not asked of this version before
+    found = ask(
+        lab, pinned, client=client, find="x", near=21, only=True, limit=2
+    ).json()
+    assert (found["state"], found["more"]) == ("stale", True)
+    assert (found["found"], found["found_before"], found["found_total"]) == (
+        [18, 20, 22, 24],
+        9,
+        20,
+    )
+    assert [line["at"] for line in found["lines"]] == [0, 2]
+    assert found["size"] == sum(map(len, every_other(40).splitlines()))
+    # and the file as it is now
+    found = ask(lab, ref, client=client, find="x", near=59).json()
+    assert (found["found"], found["found_total"]) == ([52, 54, 56, 58], 30)
+
+
+WORDS = ["x", "ab", "\u00b5", "\u00e9", "step 1", "no such", "aa", "abab", "y y"]
+
+
+def places(line: str, word: str) -> int:
+    """How often ``line`` has ``word``, as the window marks it (``hitsIn``), one place
+    after the other; 1 for a line that it can mark nothing in."""
+    text, times, at = folded(line), 0, 0
+    if "\u0130" in line:
+        return int(word in text)
+    while (at := text.find(word, at)) >= 0:
+        times, at = times + 1, at + len(word)
+    return times
+
+
+def test_places_in_a_long_line_taken_in_parts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Places that lie over the end of a part, and words that can overlap themselves.
+    pick = random.Random(5)
+    for trial in range(3000):
+        part = pick.choice([1, 2, 3, 5, 8, 100])
+        monkeypatch.setattr(textfiles, "_PART", part)
+        line = "".join(
+            pick.choice(
+                ["a", "A", "a", "b", "u", "\u00e9", "\u0130", " "][: trial % 8 + 1]
+            )
+            for _ in range(pick.randint(0, 60))
+        )
+        word = folded(pick.choice(["a", "aa", "aaa", "ab", "aba", "abab", "aauaa"]))
+        counted = textfiles._times(line.encode(), "utf-8", word)
+        assert counted == places(line, word), (line, word, part)
+
+
+def test_a_search_is_as_if_every_line_were_looked_at(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Against all the lines of a file as a page shows them: which have the word is
+    # worked out the slow way, and what is kept and read again of it has to agree.
+    pick = random.Random(3)
+    parts = [*WORDS[:5], "X", "AB", "no", " ", "y" * 40, "\r", "\x1b[1m", "\x1b[G"]
+    parts += ["a", "a", "y ", "\u0130"]
+    for trial in range(900):
+        most = pick.choice([1, 2, 5, 10_000])
+        monkeypatch.setattr(textfiles, "MOST_FOUND", most)
+        monkeypatch.setattr(textfiles, "_PIECE", pick.choice([1, 4, 16, 64, 1 << 16]))
+        monkeypatch.setattr(textfiles, "_PART", pick.choice([1, 3, 16, 1 << 16]))
+        ends = [] if trial % 5 == 0 else ["\n", "\n", "\n", "\r\n"]  # or one line
+        written = "".join(
+            pick.choice([*parts, *ends]) for _ in range(pick.randint(0, 80))
+        )
+        data = written.encode(pick.choice(["utf-8", "cp1252"]), "replace")
+        index = textfiles.index(data)
+
+        def read(at: int, size: int, data: bytes = data) -> bytes:
+            return data[at : at + size]
+
+        shown = textfiles.page(index, read, 0, 10_000, True)
+        every = [str(line["text"]) for line in shown]
+        assert len(every) == index.lines
+        assert index.size == sum(len(line.encode()) for line in every), (trial, data)
+        word = folded(pick.choice(WORDS))
+        having = [n for n, line in enumerate(every) if word in folded(line)]
+        of = (trial, data, word, most)
+        times = [places(line, word) for line in every]
+        search = textfiles.search(index, read, word)
+        assert search.total == len(having), of
+        assert search.times[-1] == sum(times), of
+        # where they are, by pieces
+        stretches = textfiles.along(index, search)
+        if len(having) <= most:
+            assert stretches is None, of
+        else:
+            assert stretches is not None, of
+            covered = {
+                n
+                for start, end in itertools.pairwise(index.firsts)
+                if any(start <= at < end for at in having)
+                for n in range(start, end)
+            }
+            assert {n for a, b in stretches for n in range(a, b)} == covered, of
+            # those that touch are one
+            assert all(a[1] < b[0] for a, b in itertools.pairwise(stretches)), of
+        for near in (0, pick.randint(0, index.lines + 1), index.lines):
+            behind = sum(n < near for n in having)
+            first = max(min(behind - most // 2, len(having) - most), 0)
+            named, before = textfiles.around(index, read, search, word, near)
+            told = having[first : first + most]
+            assert (named.lines.tolist(), before) == (told, first), (*of, near)
+            each = [times[n] for n in told]
+            assert (None if named.times is None else named.times.tolist()) == (
+                each if any(one > 1 for one in each) else None
+            ), (*of, near)
+            assert named.earlier == sum(times[n] for n in having[:first]), (*of, near)
+        first, limit = pick.randint(0, len(having) + 1), pick.choice([1, 2, 7, 100])
+        found = textfiles.page_found(index, read, search, word, first, limit, True)
+        assert [(line["at"], line["text"]) for line in found] == [
+            (n, every[n]) for n in having[first : first + limit]
+        ], (*of, first, limit)
 
 
 # What is remembered, and a file that changes ---------------------------------------
@@ -1204,6 +1713,59 @@ def test_the_versions_of_a_growing_file_are_each_its_own(lab: Lab) -> None:
         found = ask(lab, pinned, client=client).json()
         assert (found["lines_in_file"], found["ref"]["uri"]) == (count, pinned)
         assert (found["state"], found["more"]) == ("stale", True)
+
+
+@pytest.mark.parametrize(
+    ("first", "added", "read_as", "shown"),
+    [
+        # a progress bar before the first line ends, and after it
+        (b"\r10%\r20%", b"\r99%\ndone\n", ("utf-8 cr", "utf-8 lf"), ["99%", "done"]),
+        # one byte, and every letter before it is another one
+        (
+            "5 \N{MICRO SIGN}M\n".encode(),
+            b"caf\xe9\n",
+            ("utf-8 lf", "cp1252 lf"),
+            ["5 \xc2\xb5M", "caf\xe9"],
+        ),
+        (b"1\n", b"2\r\n", ("utf-8 lf", "utf-8 lf"), ["1", "2"]),
+        # nothing was parted yet
+        (b"", b"1\n", ("utf-8 lf", "utf-8 lf"), ["1"]),
+        (b"Start", b"ing\n2\n", ("utf-8 lf", "utf-8 lf"), ["Starting", "2"]),
+        (b"10%\r", b"20%\r", ("utf-8 lf", "utf-8 cr"), ["10%", "20%"]),
+        # cut inside a letter, of which there was one before
+        (
+            "\N{MICRO SIGN}\n1 ".encode() + b"\xc2",
+            b"\xb5M\n",
+            ("utf-8 lf", "utf-8 lf"),
+            ["\N{MICRO SIGN}", "1 \N{MICRO SIGN}M"],
+        ),
+    ],
+    ids=[
+        "the first end of a line",
+        "another encoding",
+        "as before",
+        "empty",
+        "one line without an end",
+        "the first two that a CR has parted",
+        "cut inside a letter",
+    ],
+)
+def test_it_says_where_a_longer_version_is_read_in_another_way(
+    lab: Lab, first: bytes, added: bytes, read_as: tuple[str, str], shown: list[str]
+) -> None:
+    ref, file = lab.add("run.log", first)
+    client = client_of(lab)
+    found = ask(lab, ref, client=client).json()
+    assert found["read_as"] == read_as[0]
+    searched = ask(lab, ref, client=client, find="1").json()
+    assert searched["read_as"] == read_as[0]
+    added_to(file, added)
+    # the older version is answered as it was
+    again = ask(lab, found["ref"]["uri"], client=client).json()
+    assert (again["read_as"], again["lines"]) == (read_as[0], found["lines"])
+    new = ask(lab, ref, client=client)
+    assert new.json()["read_as"] == read_as[1]
+    assert [line["text"] for line in new.json()["lines"]] == shown
 
 
 def test_a_log_that_was_empty_is_read_on(lab: Lab) -> None:

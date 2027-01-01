@@ -14,10 +14,17 @@ import type { BarOf } from "./thumb";
 const FIRST = 350;
 const EACH = 60;
 
+/** So far beside a mark a press is still one of it, in pixels. */
+const BESIDE = 3;
+
+/** Something along a bar, how long that is there, and where it begins in the file. */
+export type Mark = { y: number; height: number; line: number };
 /** One of them, and where the middle of the pane is to be. */
 type Along = {
 	bar: BarOf | undefined;
 	onGoes: (to: number) => void;
+	marks?: readonly Mark[];
+	onMark?: (line: number) => void;
 };
 
 export const Bars = ({ across, along }: { across: Along; along: Along }) => (
@@ -31,10 +38,11 @@ function Bar({
 	bar,
 	isAcross = false,
 	onGoes,
-}: {
+	marks,
+	onMark,
+}: Along & {
 	bar: BarOf;
 	isAcross?: boolean;
-	onGoes: (to: number) => void;
 }) {
 	/** Where the thumb was taken, from its beginning. */
 	const held = useRef<number>(undefined);
@@ -59,6 +67,16 @@ function Bar({
 		const box = event.currentTarget.getBoundingClientRect();
 		return isAcross ? event.clientX - box.left : event.clientY - box.top;
 	};
+	/** The one under the pointer, or right beside it. The thumb lies over them. */
+	const markAt = (at: number) => {
+		const { from, length } = bar.thumb;
+		if (at >= from && at <= from + length) return undefined;
+		const farFrom = ({ y, height }: Mark) =>
+			Math.max(y - at, at - y - height, 0);
+		return marks
+			?.filter((mark) => farFrom(mark) <= BESIDE)
+			.sort((a, b) => farFrom(a) - farFrom(b))[0];
+	};
 	const lets = () => {
 		held.current = undefined;
 		setHeld(false);
@@ -79,8 +97,10 @@ function Bar({
 			onMouseDown={(event) => event.preventDefault()}
 			onPointerDown={(event) => {
 				if (event.button !== 0) return;
-				event.currentTarget.setPointerCapture(event.pointerId);
 				const at = placeOf(event);
+				const mark = markAt(at);
+				if (mark) return onMark?.(mark.line);
+				event.currentTarget.setPointerCapture(event.pointerId);
 				const { from, length } = bar.thumb;
 				if (at >= from && at <= from + length) {
 					held.current = at - from;
@@ -94,6 +114,10 @@ function Bar({
 			}}
 			onPointerMove={(event) => {
 				pointer.current = placeOf(event);
+				event.currentTarget.style.cursor =
+					held.current === undefined && markAt(pointer.current)
+						? "pointer"
+						: "";
 				if (held.current !== undefined)
 					onGoes(bar.middleAt(placeOf(event) - held.current));
 			}}

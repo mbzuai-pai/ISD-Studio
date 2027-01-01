@@ -137,8 +137,21 @@ export type TextQuery = {
 	from?: number;
 	/** 500 where left out, and at most 10,000. */
 	limit?: number;
-	/** The answer's `found` names the lines that have this; none is left out. */
+	/**
+	 * The answer's `found` names lines that have this, and `found_total` says how many do;
+	 * no line is left out of `lines` without `only`.
+	 */
 	find?: string;
+	/**
+	 * A line from 0. Where more than 10,000 lines have `find`, `found` names those around
+	 * it: `found_before` says how many stand before them, `found_along` where all stand.
+	 */
+	near?: number;
+	/**
+	 * Only the lines that have `find`, each with its number in the file, `at`; `from` and
+	 * `limit` count among them.
+	 */
+	only?: boolean;
 	/** No line is shortened, as a copy needs it; the answer can then hold fewer lines. */
 	whole?: boolean;
 };
@@ -149,10 +162,12 @@ export type TextQuery = {
  */
 export const readText = async (
 	projectId: number,
-	{ whole, ...query }: TextQuery,
+	{ only, whole, ...query }: TextQuery,
 	signal?: AbortSignal,
-) =>
-	wanted<TextFile>(signal, "text", projectId, { ...query, whole: one(whole) });
+) => {
+	const sent = { ...query, only: one(only), whole: one(whole) };
+	return wanted<TextFile>(signal, "text", projectId, sent);
+};
 
 export const readResource = (projectId: number, ref: string) =>
 	ask<Resource>("resource", projectId, { ref });

@@ -274,12 +274,14 @@ test("lines of a text file are asked as the route takes them, and dropped where 
 		async () => {
 			got.push(
 				await readText(3, { ref: "a" }),
-				await readText(3, { ref: "a", whole: false }),
+				await readText(3, { ref: "a", only: false, whole: false }),
 				await readText(3, {
 					ref: "a",
 					from: 7,
 					limit: 10_000,
 					find: "loss",
+					near: 2_000_000,
+					only: true,
 					whole: true,
 				}),
 			);
@@ -292,7 +294,15 @@ test("lines of a text file are asked as the route takes them, and dropped where 
 	expect(calls).toEqual([
 		call({ ref: "a" }),
 		call({ ref: "a" }),
-		call({ ref: "a", from: 7, limit: 10_000, find: "loss", whole: 1 }),
+		call({
+			ref: "a",
+			from: 7,
+			limit: 10_000,
+			find: "loss",
+			near: 2_000_000,
+			only: 1,
+			whole: 1,
+		}),
 	]);
 	expect(got).toEqual(Array(3).fill(answer));
 	const given = new AbortController();

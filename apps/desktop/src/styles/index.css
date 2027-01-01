@@ -169,6 +169,8 @@
 
 	--color-success: var(--success);
 	--color-warning: var(--warning);
+	--color-found: var(--found);
+	--color-found-on: var(--found-on);
 	--color-danger: var(--danger);
 	--color-danger-wash: var(--danger-wash);
 	--color-added: var(--added);

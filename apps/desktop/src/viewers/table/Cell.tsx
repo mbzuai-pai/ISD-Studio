@@ -75,7 +75,7 @@ export function Marked({
 	);
 }
 const Mark = ({ children }: { children: string }) => (
-	<mark className="rounded-xs bg-warning/35 text-inherit forced-colors:bg-[Mark] forced-colors:text-[MarkText] forced-colors:forced-color-adjust-none">
+	<mark className="rounded-xs bg-found text-chalk forced-colors:bg-[Mark] forced-colors:text-[MarkText] forced-colors:forced-color-adjust-none">
 		{children}
 	</mark>
 );

@@ -10,7 +10,6 @@ import {
 	useState,
 } from "react";
 import { Button } from "@/components/ui/button";
-import { isCut, Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 /** What is read sooner is not said to be read, in ms. */
@@ -132,6 +131,25 @@ export function Fails({
 	);
 }
 
+/** Over the viewer, where a part of the file did not come. */
+export const PartFails = ({
+	why,
+	onAgain,
+}: {
+	why: string;
+	onAgain: () => void;
+}) => (
+	// At the head of it: at the foot of the window stands what came of a button.
+	<div className="pointer-events-none absolute inset-x-0 top-2 z-40 flex justify-center px-2">
+		<p className="pointer-events-auto flex items-center gap-2 rounded-lg bg-ink-2 py-1 pr-1 pl-3 shadow-pop">
+			{why}
+			<Button size="sm" variant="ghost" onClick={onAgain}>
+				Read it again
+			</Button>
+		</p>
+	</div>
+);
+
 /** What a person has to know of the file that they see. */
 export const knownOf = ({
 	state,
@@ -147,21 +165,16 @@ export const knownOf = ({
 		...notes,
 	].join(" ");
 
-/** It stands over the viewer in one line, which is read as a whole where that is too short. Nothing, where there is nothing. */
+/** It stands over the viewer, on as many lines as it needs. Nothing, where there is nothing. */
 export const Known = ({ children }: { children: string }) =>
 	children && (
-		<Tooltip content={children} when={isCut}>
-			<p
-				// biome-ignore lint/a11y/noNoninteractiveTabindex: where it is cut short the keys read it too
-				tabIndex={0}
-				className="flex min-w-0 items-center gap-1.5 rounded-md px-1 text-quiet text-sm"
-			>
-				<TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
-				<span data-name className="truncate">
-					{children}
-				</span>
-			</p>
-		</Tooltip>
+		<p className="flex min-w-0 gap-1.5 text-pretty px-1 py-1 text-quiet text-sm">
+			<TriangleAlert
+				aria-hidden
+				className="mt-0.5 size-3.5 shrink-0 text-warning"
+			/>
+			{children}
+		</p>
 	);
 
 /** The pane of a viewer with one file: it waits for it, says why it was not read, or shows it. */

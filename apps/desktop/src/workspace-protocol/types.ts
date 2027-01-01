@@ -897,20 +897,53 @@ export type TextFile = {
 	 * an answer has unless `whole` was asked.
 	 */
 	longest: number;
-	/** The number, from 0, of the first line here. */
+	/**
+	 * The bytes in UTF-8 of the text of all lines of the file as they are shown, whole
+	 * and without the ends of the lines.
+	 */
+	size: number;
+	/**
+	 * How the bytes of the file were taken for lines: the encoding, and what ends a line.
+	 * Where a longer version has another one, its first lines can be other ones too.
+	 */
+	read_as: string;
+	/**
+	 * The number, from 0, of the first line here; with `only`, its place among the
+	 * lines that have what `find` asked for.
+	 */
 	from: number;
 	/**
 	 * Fewer than were asked for where the answer would be too large, and never none
-	 * while `from` is below `lines_in_file`.
+	 * while `from` is below `lines_in_file`, or with `only` below `found_total`.
 	 */
 	lines: TextLine[];
 	/**
-	 * The numbers, from 0, of the lines that have what `find` asked for, the first
-	 * 10,000 of them in the file; null where nothing was asked.
+	 * The numbers, from 0, of lines that have what `find` asked for: all of them where
+	 * they are 10,000 or fewer, and else 10,000 around the line `near`; null where
+	 * nothing was asked.
 	 */
 	found: number[] | null;
+	/**
+	 * For each line in `found`, how many places in it have what `find` asked for:
+	 * from the left, none over the one before, in the text as it is shown, whole. Null where
+	 * each has one, and where nothing was asked.
+	 */
+	found_times: number[] | null;
+	/** How many lines of the file have it before the first one in `found`. */
+	found_before: number | null;
 	/** How many lines of the file have it. */
 	found_total: number | null;
+	/**
+	 * Where `found` does not name all of them: the stretches of the file that have
+	 * any, each `[from, to)` in line numbers. A stretch is no finer than some tens of KiB
+	 * of the file, and those that touch are one. Null where `found` has them all, and
+	 * where nothing was asked.
+	 */
+	found_along: [number, number][] | null;
+	/** How many places have it in the lines before the first one in `found`. */
+	times_before: number | null;
+	/** How many places of the file have it. */
+	times_total: number | null;
 };
 
 export type TextLine = {
@@ -921,6 +954,11 @@ export type TextLine = {
 	text: string;
 	/** The line is longer than this; absent where it is not. */
 	cut?: boolean;
+	/**
+	 * The number, from 0, of the line in the file, where the lines of the answer are
+	 * only those with what `find` asked for (`only`); absent otherwise.
+	 */
+	at?: number;
 };
 
 export type TrainRequest = {

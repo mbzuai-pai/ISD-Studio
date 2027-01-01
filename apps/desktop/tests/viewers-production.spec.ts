@@ -24,7 +24,7 @@ test("no shipped screen imports a viewer; only the development pages in main.tsx
 	]);
 	const main = readFileSync(new URL("main.tsx", src), "utf8");
 	// Under import.meta.env.DEV and a dynamic import, so that the production build drops both.
-	const pages = ["structure", "figure", "table"];
+	const pages = ["structure", "figure", "table", "text"];
 	for (const page of pages)
 		expect(main).toMatch(
 			new RegExp(
@@ -41,13 +41,19 @@ test("the production bundle holds nothing of the viewers", () => {
 		.filter((name) => name.endsWith(".js"))
 		.map((name) => readFileSync(new URL(name, dist), "utf8"))
 		.join("\n");
+	const held = files(new URL("viewers/", src))
+		.map((file) => readFileSync(file, "utf8"))
+		.join("\n");
 	for (const text of [
 		"structure-drawing",
-		"takes the stem or loop",
+		"stem or loop",
 		"RNA-001-open",
 		"Hairpin loop",
 		"Copy the area",
 		"nothing is selected",
-	])
+		"The rest of this line did not come",
+	]) {
+		expect(held.includes(text), `a viewer still says: ${text}`).toBe(true);
 		expect(shipped.includes(text), text).toBe(false);
+	}
 });

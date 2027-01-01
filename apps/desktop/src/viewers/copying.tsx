@@ -100,14 +100,30 @@ export function CopyTool({
 	isCopied: boolean;
 	isCopying: boolean;
 } & Omit<ComponentProps<typeof Tool>, "children" | "size">) {
+	const beside = useRef<HTMLSpanElement>(null);
+	/** In a narrow pane the field needs the room: how much it is stands in the tip then. */
+	const [isNarrow, setNarrow] = useState(false);
+	const hasSize = size !== undefined;
+	useEffect(() => {
+		const at = hasSize && beside.current;
+		if (!at) return;
+		const watches = new ResizeObserver(() => setNarrow(at.offsetWidth === 0));
+		watches.observe(at);
+		return () => watches.disconnect();
+	}, [hasSize]);
 	return (
 		<Tool
 			label={isCopied ? "Copied" : isCopying ? "Copying…" : label}
+			isTold={hasSize && !isCopying && !isNarrow}
 			size={size ? "sm" : "icon-sm"}
 			className={cn(size && "px-1.5 font-normal tabular-nums", className)}
 			{...props}
 		>
-			{size}
+			{size && (
+				<span ref={beside} className="@max-md:hidden">
+					{size}
+				</span>
+			)}
 			{isCopied ? (
 				<Check aria-hidden />
 			) : isCopying ? (

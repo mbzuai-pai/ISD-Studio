@@ -41,6 +41,8 @@ const names = [
 	"--success",
 	"--warning",
 	"--danger",
+	"--found",
+	"--found-on",
 	"--agent",
 	"--agent-wash",
 	"--on-data-light",

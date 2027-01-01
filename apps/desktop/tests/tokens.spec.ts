@@ -65,6 +65,8 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--on-data-dark": "#000000",
 		"--success": "#6fbf8f",
 		"--warning": "#e8c547",
+		"--found": "#4a4020",
+		"--found-on": "#7d6620",
 		"--danger": "#f07a4f",
 		"--danger-wash": "#392926",
 		"--added": "#28412f",
@@ -122,6 +124,8 @@ const documented: Record<Theme, Record<string, string>> = {
 		"--on-data-dark": "#000000",
 		"--success": "#1b6f44",
 		"--warning": "#855600",
+		"--found": "#ffe894",
+		"--found-on": "#ffc53d",
 		"--danger": "#b0360f",
 		"--danger-wash": "#f7ebe7",
 		"--added": "#d7eddd",
@@ -384,6 +388,7 @@ for (const theme of themes) {
 				7,
 				"a line of code that comes or goes",
 			);
+			add("--chalk", ["--found", "--found-on"], 4.5, "what was found");
 			add(
 				"--on-action",
 				["--action", "--action-hover", "--action-press"],
