@@ -159,9 +159,11 @@ def index(data: bytes) -> Index:
         )
     if b"\0" in data:
         raise TextError("This file is not text.")
-    encoding, notes = encoding_of(data)
-    end = b"\n" if b"\n" in data else b"\r"
     at = len(_BOM) if data.startswith(_BOM) else 0
+    encoding, notes = encoding_of(data)
+    if encoding != "utf-8" and _cut_utf_8(data, at):
+        encoding, notes = "utf-8", []
+    end = b"\n" if b"\n" in data else b"\r"
     starts, firsts, checks = array("I"), array("I"), array("I")
     lines = longest = 0
     left_out = False
@@ -182,6 +184,26 @@ def index(data: bytes) -> Index:
         notes = [*notes, "Colours and overwritten progress are left out."]
     content = content_of(data)
     return Index(content, encoding, notes, end, lines, longest, starts, firsts, checks)
+
+
+def _cut_utf_8(data: bytes, at: int) -> bool:
+    """Whether ``data`` is UTF-8 from ``at`` on but for a letter cut in two at its
+    beginning or its end, as in a log that was cut by its bytes, or whose writer was
+    stopped. A whole letter that is not ASCII has to say that it is UTF-8:
+    ``caf\\xe9`` is Windows-1252."""
+    first = at
+    for byte in data[at : at + 3]:  # what can be left of a letter: its later bytes
+        if byte & 0xC0 != 0x80:
+            break
+        first += 1
+    decoder = codecs.getincrementaldecoder("utf-8")()  # which waits for a last one
+    told = False
+    try:
+        for begin in range(first, len(data), _PART):
+            told = not decoder.decode(data[begin : begin + _PART]).isascii() or told
+    except UnicodeDecodeError:
+        return False
+    return told
 
 
 def _end_of_piece(data: bytes, at: int, end: bytes) -> int:

@@ -181,6 +181,41 @@ def test_a_mark_before_text_that_is_not_utf_8(lab: Lab) -> None:
     assert lines(text(lab, b"\xef\xbb\xbfcaf\xe9")) == ["café"]
 
 
+@pytest.mark.parametrize(
+    ("head", "tail", "first", "last"),
+    [
+        (b"", "µ".encode()[:1], "step 5 µM", "\ufffd"),
+        ("\ufeff".encode(), "µ".encode()[:1], "step 5 µM", "\ufffd"),
+        (b"", "─".encode()[:2], "step 5 µM", "\ufffd"),
+        (b"", "𝔸".encode()[:3], "step 5 µM", "\ufffd"),
+        ("µ".encode()[1:], b"", "\ufffdstep 5 µM", "done"),
+        ("─".encode()[1:], b"", "\ufffd\ufffdstep 5 µM", "done"),
+        ("𝔸".encode()[1:], b"", "\ufffd\ufffd\ufffdstep 5 µM", "done"),
+        ("─".encode()[2:], "─".encode()[:1], "\ufffdstep 5 µM", "\ufffd"),
+    ],
+)
+def test_a_log_cut_inside_a_letter(
+    lab: Lab, head: bytes, tail: bytes, first: str, last: str
+) -> None:
+    found = text(lab, head + "step 5 µM\ndone\n".encode() + tail, find="5 µm")
+    assert (lines(found)[0], lines(found)[-1]) == (first, last)
+    assert (found.found, found.notes) == ([0], [])
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"caf\xe9",  # no whole letter says that it is UTF-8
+        b"\xb5 caf\xe9\n",
+        b"\xb5\xb5\xb5\xb5 step 5 \xc2\xb5M\n",  # more than is left of a letter
+        "5 µM\n".encode() + b"\xe9 and on\n",  # not at the end
+        "5 µM\n".encode() + b"\xe9\n",
+    ],
+)
+def test_half_a_letter_elsewhere_is_not_utf_8(lab: Lab, data: bytes) -> None:
+    assert text(lab, data).notes == [CP1252]
+
+
 @pytest.mark.parametrize("coding", ["utf-16-le", "utf-16-be"])
 def test_utf_16(lab: Lab, coding: str) -> None:
     mark = "\ufeff".encode(coding)
