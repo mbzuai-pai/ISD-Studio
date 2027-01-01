@@ -221,6 +221,15 @@ def test_the_ways_a_table_is_written(lab: Lab, name: str, data: bytes) -> None:
         ("t.csv", '"size\n(nm)";n;of,them', ["size\n(nm)", "n", "of,them"]),
         ("t.csv", 'a";b;c', ['a"', "b", "c"]),
         ("t.csv", "1,2;x,3", ["1", "2;x", "3"]),
+        # what stands in quotes does not count, whichever of them parts the cells
+        (
+            "t.csv",
+            'gene;"fold (treated, control)"',
+            ["gene", "fold (treated, control)"],
+        ),
+        ("t.csv", '"a";"mean, sd, n";b', ["a", "mean, sd, n", "b"]),
+        ("t.csv", 'gene,"GO (BP; MF; CC)"', ["gene", "GO (BP; MF; CC)"]),
+        ("t.csv", 'id\t"x, y"', ["id", "x, y"]),
         # a .tsv is parted by tabs, whatever its first line has
         ("t.tsv", "a;b;c,d", ["a;b;c,d"]),
     ],
@@ -353,6 +362,11 @@ def test_whether_the_first_line_names_the_columns(
         (b"#run\t7\nid\tn\nx\t1\n", ["id", "n"], ["x", "1"]),
         (b"#gene\tsymbol\nBRCA1\tx\nTP53\ty\n", ["gene", "symbol"], ["BRCA1", "x"]),
         (b"#a\tb\nx\ty\n", ["a", "b"], ["x", "y"]),
+        # but a row that lacks a value is no line of names, nor is one with a number
+        (b"#gene\tp\nBRCA1\tNA\nTP53\t0.5\n", ["gene", "p"], ["BRCA1", "NA"]),
+        (b"#gene\tp\nBRCA1\t\nTP53\t0.5\n", ["gene", "p"], ["BRCA1", ""]),
+        (b"#chrom\tstart\nchr1\t5\nchr2\t6\n", ["chrom", "start"], ["chr1", "5"]),
+        (b"# run a\tb\n\tn\nx\t1\n", ["", "n"], ["x", "1"]),
     ],
 )
 def test_comment_lines(
@@ -1074,6 +1088,12 @@ def test_the_answer_says_which_decimal_sign_the_file_has(
     lab: Lab, name: str, data: bytes, decimal: str
 ) -> None:
     assert table(lab, data, name).decimal == decimal
+
+
+def test_a_comma_makes_a_number_only_between_semicolons(lab: Lab) -> None:
+    for part, kind in [(";", "number"), ("|", "text"), ("\t", "text")]:
+        data = f"sep={part}\na{part}n\nx{part}1,5\n".encode()
+        assert kinds(table(lab, data)) == ["text", kind]
 
 
 @pytest.mark.parametrize(("cell", "shown"), EXAMPLES["shown"])
