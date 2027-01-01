@@ -177,7 +177,7 @@ def as_read(
         state = "current" if pin == content else "gone"
     notes = []
     if registered not in (None, content):
-        notes.append("The file has changed since it was registered.")
+        notes.append("The file has changed since it was added to the project.")
     read = ResourceRef(
         uri=str(artifact.ref.parsed().pinned(content)), label=artifact.ref.label
     )

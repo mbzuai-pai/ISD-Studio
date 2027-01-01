@@ -33,7 +33,7 @@ PERSON = Actor(kind="person")
 LOCAL = Actor(kind="local")
 AGENT = Actor(kind="agent", session="01JF0000000000000000000000")
 MISSING = {"detail": "The file is missing or cannot be read."}
-CHANGED = "The file has changed since it was registered."
+CHANGED = "The file has changed since it was added to the project."
 
 SEQUENCE = "GGGAAACCC"
 DOTS = "(((...)))"

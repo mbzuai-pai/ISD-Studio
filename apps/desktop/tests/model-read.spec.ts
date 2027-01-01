@@ -557,7 +557,7 @@ test("what the service says that has to be checked is marked as such", () => {
 			isDoubt ? [text] : [],
 		);
 	const those = [
-		"The file has changed since it was registered.",
+		"The file has changed since it was added to the project.",
 		'Chain "A" was not aligned to the record: aligning so much would take too long.',
 	];
 	expect(
@@ -571,7 +571,7 @@ test("what the service says that has to be checked is marked as such", () => {
 		"utf8",
 	);
 	for (const words of [
-		"has changed since it was registered",
+		"has changed since it was added to the project",
 		"only the length was compared",
 		"not aligned to the record",
 	])
