@@ -29,19 +29,21 @@ export const clamp = (value: number, least: number, most: number) =>
 export const textOf = (text: string, kind: Column["kind"]) =>
 	oneLine(kind === "number" ? shortened(text) : text);
 
-/** Names are heavier than what stands in a cell. */
-type Words = { text: string; isCode?: boolean; isCell?: boolean };
+/** As the words are drawn: where Studio's font has no such letters the system can have another one for each weight. */
+const DRAWN = {
+	name: "font-medium",
+	text: "font-normal",
+	number: "font-normal tabular-nums",
+	code: "font-mono font-normal",
+};
+type Words = { text: string; as: keyof typeof DRAWN };
 function widthsIn(grid: Element, all: readonly Words[]) {
 	const at = document.createElement("div");
 	at.className =
-		"invisible absolute top-0 left-0 size-0 overflow-clip whitespace-pre font-medium tabular-nums";
-	for (const { text, isCode, isCell } of all) {
+		"invisible absolute top-0 left-0 size-0 overflow-clip whitespace-pre";
+	for (const { text, as } of all) {
 		const one = document.createElement("span");
-		one.className = cn(
-			"absolute",
-			isCode && "font-mono",
-			(isCode || isCell) && "font-normal",
-		);
+		one.className = cn("absolute", DRAWN[as]);
 		one.textContent = text;
 		at.append(one);
 	}
@@ -65,8 +67,11 @@ const OTHER = 14;
 function lettersIn(grid: Element): WidthOf {
 	const [code, ...each] = widthsIn(grid, [
 		// Ten of them: one alone would be rounded.
-		{ text: "A".repeat(10), isCode: true },
-		...LETTERS.map((letter) => ({ text: letter.repeat(10), isCell: true })),
+		{ text: "A".repeat(10), as: "code" },
+		...LETTERS.map((letter) => ({
+			text: letter.repeat(10),
+			as: "number" as const,
+		})),
 	]);
 	const of = new Map(LETTERS.map((letter, i) => [letter, each[i] / 10]));
 	return (text, isCode) => {
@@ -136,11 +141,17 @@ export function fitted(
 	);
 	const names = widthsIn(
 		grid,
-		columns.map((_, column) => ({ text: oneLine(nameOf(columns, column)) })),
+		columns.map((_, column) => ({
+			text: oneLine(nameOf(columns, column)),
+			as: "name",
+		})),
 	);
 	const words = widthsIn(
 		grid,
-		shown.map(({ text }, column) => ({ text, isCode: codes.has(column) })),
+		shown.map(({ text }, column) => ({
+			text,
+			as: codes.has(column) ? "code" : columns[column].kind,
+		})),
 	);
 	const needed = shown.map(({ width: own, letters }, column) => {
 		const { kind, longest } = columns[column];
@@ -187,8 +198,8 @@ export function fits(
 		isCode,
 	);
 	const [words, of] = widthsIn(grid, [
-		{ text, isCode },
-		{ text: oneLine(name) },
+		{ text, as: isCode ? "code" : kind },
+		{ text: oneLine(name), as: "name" },
 	]);
 	const more = kind === "text" ? longest / letters : 1;
 	const wide =

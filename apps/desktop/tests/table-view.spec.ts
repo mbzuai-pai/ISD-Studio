@@ -657,8 +657,8 @@ test.describe("other files", () => {
 			});
 		// The letters of that alphabet can come later, and the column then follows them.
 		await expect.poll(spare).toBeGreaterThanOrEqual(0);
-		// The longest one in the file has one letter more than these.
-		expect(await spare()).toBeLessThan(12);
+		// Measured as the cell draws them, and not as heavy as a name: whole pixels are all that is left.
+		expect(await spare()).toBeLessThan(1);
 	});
 
 	test("a cell with lines of its own stands in one line, and is read and copied with all of them", async ({
