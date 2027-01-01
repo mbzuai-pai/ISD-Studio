@@ -2860,6 +2860,20 @@
           ],
           "description": "The numbers, from 0, of lines that have what ``find`` asked for: all of them where\nthey are 10,000 or fewer, and else 10,000 around the line ``near``; null where\nnothing was asked."
         },
+        "found_times": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For each line in ``found``, how many places in it have what ``find`` asked for:\nfrom the left, none over the one before, in the text as it is shown, whole. Null where\neach has one, and where nothing was asked."
+        },
         "found_before": {
           "anyOf": [
             {
@@ -2905,6 +2919,28 @@
             }
           ],
           "description": "Where ``found`` does not name all of them: the stretches of the file that have\nany, each ``[from, to)`` in line numbers. A stretch is no finer than some tens of KiB\nof the file, and those that touch are one. Null where ``found`` has them all, and\nwhere nothing was asked."
+        },
+        "times_before": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many places have it in the lines before the first one in ``found``."
+        },
+        "times_total": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many places of the file have it."
         }
       },
       "required": [
@@ -2919,9 +2955,12 @@
         "from",
         "lines",
         "found",
+        "found_times",
         "found_before",
         "found_total",
-        "found_along"
+        "found_along",
+        "times_before",
+        "times_total"
       ],
       "title": "TextFile",
       "type": "object"

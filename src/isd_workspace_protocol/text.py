@@ -54,6 +54,10 @@ class TextFile(ProtocolModel):
     """The numbers, from 0, of lines that have what ``find`` asked for: all of them where
     they are 10,000 or fewer, and else 10,000 around the line ``near``; null where
     nothing was asked."""
+    found_times: list[int] | None
+    """For each line in ``found``, how many places in it have what ``find`` asked for:
+    from the left, none over the one before, in the text as it is shown, whole. Null where
+    each has one, and where nothing was asked."""
     found_before: int | None
     """How many lines of the file have it before the first one in ``found``."""
     found_total: int | None
@@ -63,3 +67,7 @@ class TextFile(ProtocolModel):
     any, each ``[from, to)`` in line numbers. A stretch is no finer than some tens of KiB
     of the file, and those that touch are one. Null where ``found`` has them all, and
     where nothing was asked."""
+    times_before: int | None
+    """How many places have it in the lines before the first one in ``found``."""
+    times_total: int | None
+    """How many places of the file have it."""
