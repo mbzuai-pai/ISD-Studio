@@ -19,7 +19,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useDelayedFlag } from "@/design-system/components/useDelayedFlag";
 import { isMod } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
-import { Bars } from "../Bars";
+import { Bars, type Mark } from "../Bars";
 import { CopyTool, useCopying } from "../copying";
 import { Finder } from "../Finder";
 import { PAGE } from "../pages";
@@ -49,7 +49,7 @@ import {
 	START,
 	type Top,
 } from "./place";
-import { type DrawnRow, TextRow } from "./TextRow";
+import { type DrawnRow, MORE, TextRow } from "./TextRow";
 import {
 	END,
 	FIND,
@@ -60,6 +60,7 @@ import {
 	isNumber,
 	isWords,
 	joined,
+	lineHeld,
 	lineNamed,
 	linesOf,
 	linesText,
@@ -268,7 +269,9 @@ export function TextView({
 	};
 	const { top, last } = standsIn(room.height);
 	const { drawn, until } = room.height === pane.height ? loose : drawnFrom(top);
-	const mostLeft = isWrapped ? 0 : Math.max(widest + 2 * cell - room.width, 0);
+	const mostLeft = isWrapped
+		? 0
+		: Math.max(widest + 2 * cell + MORE - room.width, 0);
 	const left = clamp(ownLeft, 0, mostLeft);
 	useEffect(() => {
 		if (pane.height > 0) shown.wants(top.line - AHEAD, until + AHEAD);
@@ -362,7 +365,11 @@ export function TextView({
 				from: { line, at: 0 },
 				to: line < total - 1 ? { line: line + 1, at: 0 } : { line, at: END },
 			};
-		const [from, to] = wordAt(shown.itemAt(line)?.text ?? "", spot.at);
+		const [from, to] = wordAt(
+			shown.itemAt(line)?.text ?? "",
+			spot.at,
+			isWords(name),
+		);
 		return { from: { line, at: from }, to: { line, at: to } };
 	};
 	const pressed = useRef<{ unit: Unit; began: Stretch }>(undefined);
@@ -463,13 +470,14 @@ export function TextView({
 		tells(`${linesText(total)} selected`);
 	};
 	const all = { from: { line: 0, at: 0 }, to: { line: total - 1, at: END } };
+	/** All of it, where that is known to be too much before it is read. */
+	const isTooMuch =
+		!taken && !only && lines.size + lines.total > COPIED_AT_MOST;
 	/** What is selected, and where that is nothing the whole file. */
 	const copied = taken ?? all;
 	const copy = () => {
 		const { from, to } = sorted(copied);
-		// What is known to be too much is not read first.
-		if (!taken && !only && lines.size + lines.total > COPIED_AT_MOST)
-			return onSay(`Not copied: ${TOO_MUCH}`);
+		if (isTooMuch) return onSay(`Not copied: ${TOO_MUCH}`);
 		const makes = async () => {
 			const texts = await shown.textOf(from.line, to.line);
 			const end = texts.length - 1;
@@ -600,6 +608,11 @@ export function TextView({
 				: lands(next, next.lines[end === 0 ? 0 : next.lines.length - 1]),
 		);
 	};
+	/** The line where somebody is, and whether they see it. */
+	const here = held && lineHeld(held);
+	const isInSight =
+		here !== undefined &&
+		isShown(here === held?.to.line ? held.to : { line: here, at: 0 });
 	/** In the view as it is by then, and not as it was when it was asked for. */
 	const comesTo = useEffectEvent((found: Found, line: number) =>
 		goesToFound(found, line),
@@ -641,7 +654,7 @@ export function TextView({
 				takes(undefined);
 			} else if (only) {
 				// All lines are there again, and the one where somebody was is where it was.
-				const line = held && isShown(held.to) ? held.to.line : top.line;
+				const line = isInSight ? here : top.line;
 				const number = numberOf(line);
 				const { into } = placeOf({ line, at: 0 });
 				const down = belowTop(top, { line, into }, room.height, heightOf) ?? 0;
@@ -662,7 +675,6 @@ export function TextView({
 		const timer = setTimeout(() => looksNow(), words ? TYPES : 0);
 		return () => clearTimeout(timer);
 	}, [words]);
-	const here = held?.to.line;
 	/** Which one of what was found somebody is on. */
 	const nth = here === undefined || !found ? -1 : nthIn(found, here);
 	/** To the next line that has it, or the one before. */
@@ -684,6 +696,7 @@ export function TextView({
 		if (isNumber(words) || looks() || asked !== undefined || !found?.total)
 			return;
 		origin.current = undefined;
+		setWentOn(words);
 		if (!held) return void goesOnTo(top.line - way, way);
 		const { line, at: letter } = held.to;
 		// Another one in the same line comes first.
@@ -694,8 +707,13 @@ export function TextView({
 			return setAim({ line, find: found.find, pick });
 		void goesOnTo(line, way);
 	};
+	/** Whoever has gone on to what was found did not mean the line. */
+	const [wentOn, setWentOn] = useState("");
 	const offered =
-		/^\s*[\d,]+\s*$/.test(words) && found?.total && found.find === words
+		/^\s*[\d,]+\s*$/.test(words) &&
+		words !== wentOn &&
+		found?.total &&
+		found.find === words
 			? lineNamed(words, lines.total)
 			: undefined;
 	/** To a line by its number in the file, among all of them. */
@@ -724,7 +742,7 @@ export function TextView({
 	const switchesOnly = async () => {
 		if (!found) return;
 		origin.current = undefined;
-		const line = held && isShown(held.to) ? held.to.line : top.line;
+		const line = isInSight ? here : top.line;
 		if (only) {
 			setOnly(false);
 			return goesTo(numberOf(line), found.find);
@@ -1002,6 +1020,11 @@ export function TextView({
 		(row.nth === 0 && !(row.y < 0 && firstWhole?.line === row.line));
 	const marks =
 		along && found && !only ? marksOf(found, total, along.room) : [];
+	const goesToMark = (line: number) => {
+		if (!found) return;
+		origin.current = undefined;
+		void nextFrom(found, line - 1, 1, ({ find }, to) => goesTo(to, find));
+	};
 	/** Where somebody was before the lines were wrapped, or were not any more, and how far down that was. */
 	const kept = useRef<{ spot: Spot; down: number }>(undefined);
 	const wraps = () => {
@@ -1049,10 +1072,26 @@ export function TextView({
 				}}
 			>
 				{title && <div className="min-w-0 flex-1 basis-64">{title}</div>}
-				<div className="ml-auto flex min-w-0 items-center justify-end gap-2">
+				<div className="ml-auto flex min-w-0 shrink grow basis-100 items-center justify-end gap-1 @md:gap-2">
+					{/* It comes and goes, and nothing else moves. */}
+					{words.trim() !== "" && found !== undefined && found.total > 0 && (
+						<Tool
+							label="Only lines that have it"
+							aria-pressed={isOnly}
+							className={SWITCH}
+							onClick={() => void switchesOnly()}
+						>
+							<ListFilter aria-hidden />
+						</Tool>
+					)}
 					{total > 0 && (
 						<CopyTool
-							label={`Copy ${taken ? "" : "all "}${sizeOf(copied)}`}
+							label={
+								isTooMuch
+									? `All ${sizeOf(copied)}: ${TOO_MUCH}`
+									: `Copy ${taken ? "" : "all "}${sizeOf(copied)}`
+							}
+							aria-disabled={isTooMuch || undefined}
 							size={taken && sizeOf(taken)}
 							isCopied={isCopied}
 							isCopying={isCopying}
@@ -1067,16 +1106,6 @@ export function TextView({
 							onClick={wraps}
 						>
 							<WrapText aria-hidden />
-						</Tool>
-					)}
-					{words.trim() !== "" && found !== undefined && found.total > 0 && (
-						<Tool
-							label="Only lines that have it"
-							aria-pressed={isOnly}
-							className={SWITCH}
-							onClick={() => void switchesOnly()}
-						>
-							<ListFilter aria-hidden />
 						</Tool>
 					)}
 					{lines.total > 0 && (
@@ -1097,7 +1126,7 @@ export function TextView({
 								offered === undefined
 									? undefined
 									: {
-											label: `Line ${(offered + 1).toLocaleString("en-US")}`,
+											label: `Go to line ${(offered + 1).toLocaleString("en-US")}`,
 											onPress: () => goesToLine(offered),
 										}
 							}
@@ -1168,7 +1197,7 @@ export function TextView({
 					{left > 0 && (
 						<i
 							aria-hidden
-							className="pointer-events-none absolute inset-y-0 z-20 w-3 border-line-2 border-l bg-linear-to-r from-black/15 to-transparent"
+							className="pointer-events-none absolute inset-y-0 z-20 border-line-2 border-l"
 							style={{ left: gutter - 4 }}
 						/>
 					)}
@@ -1190,7 +1219,7 @@ export function TextView({
 					/>
 				)}
 				<div className="pointer-events-none absolute inset-0 [--bar:var(--outline)]">
-					{marks.map(([y, height]) => (
+					{marks.map(({ y, height }) => (
 						<i
 							key={y}
 							aria-hidden
@@ -1212,7 +1241,12 @@ export function TextView({
 										),
 								onGoes: (to) => pan(left - (to - room.width / 2), 0),
 							}}
-							along={{ bar: along, onGoes: goesAlong }}
+							along={{
+								bar: along,
+								onGoes: goesAlong,
+								marks,
+								onMark: goesToMark,
+							}}
 						/>
 					</div>
 				</div>
@@ -1245,22 +1279,26 @@ export function TextView({
 	);
 }
 
-/** Where along its bar something was found, each place once, and how long that is. What is nearly everywhere has no marks. */
+/** Where along its bar something was found, each place once, how long that is, and from which line on. What is nearly everywhere has no marks. */
 function marksOf(
 	{ lines, total: all, along }: Found,
 	total: number,
 	room: number,
 ) {
-	const placeOf = (line: number) => Math.round((line / total) * (room - 2));
-	const isSome = (marks: [number, number][]) =>
-		marks.reduce((sum, [, height]) => sum + height, 0) < room / 2 ? marks : [];
+	// None lies over another, or it would be brighter and mean nothing by it.
+	const placeOf = (line: number) =>
+		Math.round(((line / total) * (room - 2)) / 2) * 2;
+	const marks = new Map<number, Mark>();
 	if (along && lines.length < all)
-		return isSome(
-			along.map(([from, to]) => {
-				const y = placeOf(from);
-				return [y, Math.max(placeOf(to) - y, 2)];
-			}),
-		);
-	const places = new Set(lines.map((line) => placeOf(line + 0.5)));
-	return isSome([...places].map((y) => [y, 2]));
+		for (const [from, to] of along) {
+			const y = placeOf(from);
+			marks.set(y, { y, height: Math.max(placeOf(to) - y, 2), line: from });
+		}
+	else
+		for (const line of lines) {
+			const y = placeOf(line + 0.5);
+			if (!marks.has(y)) marks.set(y, { y, height: 2, line });
+		}
+	const own = [...marks.values()];
+	return own.reduce((sum, { height }) => sum + height, 0) < room / 2 ? own : [];
 }

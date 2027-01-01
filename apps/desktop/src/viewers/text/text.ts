@@ -155,6 +155,9 @@ export type Stretch = { from: Spot; to: Spot };
 export const sorted = ({ from, to }: Stretch): Stretch =>
 	compared(from, to) <= 0 ? { from, to } : { from: to, to: from };
 export const isNothing = ({ from, to }: Stretch) => compared(from, to) === 0;
+/** The line where somebody is who has this: behind whole lines it is the last of them, and not the next one. */
+export const lineHeld = ({ from, to }: Stretch) =>
+	to.at === 0 && to.line > from.line ? to.line - 1 : to.line;
 /** So many lines have something of it. */
 export function linesOf(stretch: Stretch) {
 	const { from, to } = sorted(stretch);
@@ -176,8 +179,34 @@ export const joined = (a: Stretch, b: Stretch): Stretch => ({
 	from: compared(a.from, b.from) < 0 ? a.from : b.from,
 	to: compared(a.to, b.to) > 0 ? a.to : b.to,
 });
+/** A number stands together with its sign of decimals and its exponent. */
+const NUMBER = /\d+(?:\.\d+)*(?:e[+-]?\d+)?/giu;
+/** And where a file is of words, so do a name, a date or a path: "RNA-7916", "loss.png". In code "-" and "." stand between two words. */
+const NAME = /[\p{L}\p{M}\p{N}_]+(?:[-.:/][\p{L}\p{M}\p{N}_]+)*/gu;
+/** So far on each side a word is looked for: a line can be very long. */
+const NEAR = 500;
 /** The word at a place, or the signs of one kind that stand together there. */
-export function wordAt(text: string, at: number): [number, number] {
+export function wordAt(
+	text: string,
+	at: number,
+	isOfWords = false,
+): [number, number] {
+	const begin = Math.max(at - NEAR, 0);
+	const near = text.slice(begin, at + NEAR);
+	for (const { index, 0: one } of near.matchAll(isOfWords ? NAME : NUMBER)) {
+		const from = begin + index;
+		const to = from + one.length;
+		// "RNA_012" and "12ab" are words.
+		const isPart =
+			!isOfWords &&
+			[text[from - 1], text[to]].some((beside) =>
+				/[\p{L}\p{M}_]/u.test(beside ?? ""),
+			);
+		if (at >= from && at <= to && !isPart) return [from, to];
+	}
+	return signsAt(text, at);
+}
+function signsAt(text: string, at: number): [number, number] {
 	const kindOf = (letter: string | undefined) =>
 		letter === undefined
 			? 0

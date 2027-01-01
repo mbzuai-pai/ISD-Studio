@@ -1,9 +1,12 @@
 // One row of a file: a line of it, or a part of one that is wrapped.
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { type Laid, letterAt, ROW, runsOf, xOf } from "./lay";
 import { partOf, type Spot, type Stretch } from "./text";
 import type { Tone, Toned } from "./tones";
 
+/** The button for the rest of a line that is cut takes so much at its end, in pixels. */
+export const MORE = 28;
 export type DrawnRow = {
 	line: number;
 	/** Undefined until the line is here. */
@@ -112,6 +115,13 @@ export function TextRow({
 		[begin, end]: readonly [number, number, ...Tone[]],
 	) => at >= begin && at < end;
 	const toned = tones.filter(([begin, end]) => end > from && begin < to);
+	const toneAt = (at: number) => {
+		const tone = toned.find((tone) => isIn(at, tone))?.[2] ?? "none";
+		// On the colour of a selection quiet letters would be hard to read.
+		return tone === "quiet" && taken && isIn(at, [taken.from, taken.to])
+			? "none"
+			: tone;
+	};
 	const borders = [
 		...marks.flatMap(({ of }) => of),
 		...(taken ? [taken.from, taken.to] : []),
@@ -156,7 +166,7 @@ export function TextRow({
 							"rounded-xs text-center shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:border",
 						marks.some(({ of }) => isIn(from, of))
 							? "forced-colors:bg-[Mark] forced-colors:text-[MarkText] forced-colors:forced-color-adjust-none"
-							: TONES[toned.find((tone) => isIn(from, tone))?.[2] ?? "none"],
+							: TONES[toneAt(from)],
 						marks.some(({ of, isOn }) => isOn && isIn(from, of)) &&
 							"forced-colors:outline-2",
 						taken &&
@@ -181,18 +191,20 @@ export function TextRow({
 				/>
 			)}
 			{isLast && laid.isShort && to === row.to && (
-				<button
-					type="button"
-					tabIndex={-1}
-					aria-label={`Show all of line ${line + 1}`}
-					data-slot="text-more"
-					className="absolute top-0.5 ml-1 h-3.5 rounded-sm bg-fill px-1.5 text-quiet leading-2.5 hover:text-chalk forced-colors:border"
-					style={{ left: xIn(row.to) }}
-					onPointerDown={(event) => event.stopPropagation()}
-					onClick={onOpens}
-				>
-					…
-				</button>
+				<Tooltip content="Show the rest of the line">
+					<button
+						type="button"
+						tabIndex={-1}
+						aria-label={`Show all of line ${line + 1}`}
+						data-slot="text-more"
+						className="absolute top-0.5 ml-1 h-3.5 rounded-sm bg-fill px-1.5 text-quiet leading-2.5 hover:text-chalk forced-colors:border"
+						style={{ left: xIn(row.to) }}
+						onPointerDown={(event) => event.stopPropagation()}
+						onClick={onOpens}
+					>
+						…
+					</button>
+				</Tooltip>
 			)}
 		</div>
 	);

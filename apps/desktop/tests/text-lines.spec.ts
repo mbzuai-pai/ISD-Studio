@@ -31,6 +31,7 @@ import {
 	isNumber,
 	isWords,
 	joined,
+	lineHeld,
 	lineNamed,
 	linesOf,
 	nthOf,
@@ -473,6 +474,32 @@ test.describe("words in it", () => {
 		expect(word(6)).toBe(" ");
 		expect(word(99)).toBe("µM");
 		expect(wordAt("", 3)).toEqual([0, 0]);
+		// A number is whole, and a name too where the file is of words.
+		const all = (text: string, isOfWords: boolean) => [
+			...new Set(
+				Array.from({ length: text.length }, (_, at) =>
+					text.slice(...wordAt(text, at, isOfWords)),
+				),
+			),
+		];
+		expect(
+			all("loss 1.1763, lr 3.0e-04.", true).filter((w) => /\d/.test(w)),
+		).toEqual(["1.1763", "3.0e-04"]);
+		expect(all("lr=3.0e-04", false)).toEqual(["lr", "3.0e-04"]);
+		expect(all("x-1.5*RNA_012+12ab", false)).toEqual([
+			"x",
+			"1.5",
+			"RNA_012",
+			"12ab",
+		]);
+		expect(
+			all("(RNA-7916) runs/a/loss.png 2026-07-04, done.", true).filter((w) =>
+				/\w/.test(w),
+			),
+		).toEqual(["RNA-7916", "runs/a/loss.png", "2026-07-04", "done"]);
+		const long = `${"ACGU ".repeat(20_000)}RNA-7 ${"ACGU ".repeat(20_000)}`;
+		const from = long.indexOf("RNA-7");
+		expect(wordAt(long, from + 1, true)).toEqual([from, from + 5]);
 		const goes = (from: number, way: 1 | -1) => {
 			const places = [];
 			for (let at = from; ; ) {
@@ -488,6 +515,18 @@ test.describe("words in it", () => {
 });
 
 test.describe("what is selected", () => {
+	test("whole lines are left at the last of them", () => {
+		const from = { line: 3, at: 0 };
+		const held = (line: number, at: number) =>
+			lineHeld({ from, to: { line, at } });
+		expect([
+			held(4, 0),
+			held(6, 0),
+			held(4, 1),
+			held(3, 0),
+			held(1, 0),
+		]).toEqual([3, 5, 4, 3, 1]);
+	});
 	const from = { line: 2, at: 4 };
 	const to = { line: 5, at: 3 };
 	test("is the same from whichever end it was drawn", () => {

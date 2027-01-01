@@ -1,5 +1,5 @@
 // The text viewer on its development page (docs/design/design-system.md, section 6, "Viewers").
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { TEXTS } from "../src/viewers/text/dev/made";
 import { DEV } from "./components-page";
 
@@ -588,7 +588,9 @@ test.describe("taking from it", () => {
 		await expect(button(page, "Copy 6 lines")).toBeVisible();
 		await opens(page, "=huge");
 		await inTest(page, { asked: [] });
-		await button(page, "Copy all 2,400,000 lines").click();
+		const copy = button(page, /^All 2,400,000 lines: that is more than/);
+		await expect(copy).toHaveAttribute("aria-disabled", "true");
+		await copy.press("Enter");
 		await expect(toast(page)).toContainText(
 			"Not copied: that is more than the clipboard takes.",
 		);
@@ -906,7 +908,7 @@ test.describe("finding in it", () => {
 		await expect(hits(page).first()).toBeVisible();
 		await keys(page, "Enter", "Enter");
 		const count = (nth: number) =>
-			expect(page.getByText(`${nth}/${WARNS.length} lines`)).toBeVisible();
+			expect(field(page).locator("..")).toContainText(`${nth}/${WARNS.length}`);
 		await count(3);
 		const isOnly = button(page, "Only lines that have it");
 		await expect(isOnly).toHaveAttribute("aria-pressed", "false");
@@ -940,9 +942,126 @@ test.describe("finding in it", () => {
 		await expect(text(page)).toBeFocused();
 		await expect(isOnly).toHaveCount(0);
 		await isInSight(page, WARNS[3] + 1);
-		const [from, to] = await sight(page);
-		expect(to - from).toBeGreaterThan(10);
-		expect(to - from).toBeLessThan(30);
+		const inSight = async () => {
+			const [from, to] = await sight(page);
+			return to - from;
+		};
+		await expect.poll(inSight).toBeLessThan(30);
+		expect(await inSight()).toBeGreaterThan(10);
+	});
+
+	test("a whole line that somebody took among them is the one where they are in the file", async ({
+		page,
+	}) => {
+		await opens(page);
+		await finds(page, "validation", "1/");
+		const isOnly = button(page, "Only lines that have it");
+		await isOnly.click();
+		await expect(isOnly).toHaveAttribute("aria-pressed", "true");
+		const fifth = numbers(page).nth(4);
+		await expect(fifth).toBeVisible();
+		const line = Number(await fifth.textContent());
+		expect(LOG.line(line - 1)).toContain("validation");
+		await fifth.click();
+		await expect(taken(page)).toHaveCount(1);
+		await expect(field(page).locator("..")).toContainText("5/");
+		await isOnly.click();
+		await expect(field(page).locator("..")).toContainText("5/");
+		await expect(text(page).locator("[data-on]")).toBeInViewport();
+		const on = text(page).locator("[data-slot=text-row]:has([data-on])");
+		await expect(on.locator("[data-slot=text-number]")).toHaveText(`${line}`);
+	});
+
+	test("nothing but the field grows or moves while somebody looks for something, and the steps have room in a narrow pane", async ({
+		page,
+	}) => {
+		await opens(page);
+		const copy = button(
+			page,
+			`Copy all ${LOG.count.toLocaleString("en-US")} lines`,
+		);
+		const was = await copy.boundingBox();
+		const room = await field(page).boundingBox();
+		await finds(page, "warn", `1/${WARNS.length}`);
+		await expect(button(page, "Only lines that have it")).toBeVisible();
+		expect(await copy.boundingBox()).toEqual(was);
+		expect(await field(page).boundingBox()).toEqual(room);
+		await page.setViewportSize({ width: 420, height: 420 });
+		await button(page, "Next").click();
+		await expect(field(page).locator("..")).toContainText(`2/${WARNS.length}`);
+		const [input, next] = [
+			await field(page).boundingBox(),
+			await button(page, "Next").boundingBox(),
+		];
+		// The words have room beside what stands in the field.
+		expect((next?.x ?? 0) - (input?.x ?? 0)).toBeGreaterThan(130);
+	});
+
+	test("at the end of a long line its button is whole, and quiet letters are as bright as the others where they are taken", async ({
+		page,
+	}) => {
+		await opens(page, "=long");
+		await text(page).hover();
+		await page.mouse.wheel(999_999, 0);
+		const more = text(page).locator("[data-slot=text-more]").first();
+		await expect(more).toBeVisible();
+		const end = async (of: Locator) => {
+			const box = await of.boundingBox();
+			return (box?.x ?? 0) + (box?.width ?? 0);
+		};
+		expect(await end(more)).toBeLessThan((await end(text(page))) - 10);
+		await opens(page);
+		const colour = (words: string) =>
+			rows(page)
+				.nth(2)
+				.getByText(words, { exact: false })
+				.first()
+				.evaluate((at) => getComputedStyle(at).color);
+		const [time, loss] = [await colour("2026-07-04"), await colour("loss")];
+		expect(time).not.toBe(loss);
+		await numbers(page).nth(2).click();
+		await expect.poll(() => colour("2026-07-04")).toBe(loss);
+	});
+
+	test("a press on a mark beside the bar leads to what it stands for", async ({
+		page,
+	}) => {
+		await opens(page);
+		await finds(page, "warn", `1/${WARNS.length}`);
+		const marks = page.locator("[data-slot=text-found]");
+		// Each has its own place: where two lay over each other one would look brighter.
+		const edges = await marks.evaluateAll((all) =>
+			all.map((mark) => {
+				const { top, bottom } = mark.getBoundingClientRect();
+				return [Math.round(top), Math.round(bottom)];
+			}),
+		);
+		for (const [i, [top]] of edges.entries())
+			expect(top).toBeGreaterThanOrEqual(edges[i - 1]?.[1] ?? 0);
+		const at = await marks.nth(12).boundingBox();
+		if (!at) throw new Error("no mark");
+		const part =
+			(at.y - ((await text(page).boundingBox())?.y ?? 0)) /
+			((await text(page).boundingBox())?.height ?? 1);
+		await page.mouse.click(at.x + 4, at.y + 1);
+		await expect(text(page).locator("[data-on]")).toBeInViewport();
+		const on = text(page).locator("[data-slot=text-row]:has([data-on])");
+		const line = Number(
+			await on.locator("[data-slot=text-number]").textContent(),
+		);
+		expect(WARNS).toContain(line - 1);
+		expect(Math.abs(line / LOG.count - part)).toBeLessThan(0.02);
+		// Beside them it is a bar as any other.
+		const [from] = await sight(page);
+		const tops = await marks.evaluateAll((all) =>
+			all.map((mark) => mark.getBoundingClientRect().top),
+		);
+		const free = tops.find(
+			(top, i) => top > at.y + 40 && (tops[i + 1] ?? 0) > top + 14,
+		);
+		await page.mouse.click(at.x + 4, (free ?? 0) + 8);
+		await expect.poll(async () => (await sight(page))[0]).toBeGreaterThan(from);
+		expect((await sight(page))[0]).toBeLessThan(from + 30);
 	});
 
 	test("a number that is also a word of the file leads to its line too", async ({
@@ -951,8 +1070,18 @@ test.describe("finding in it", () => {
 		await opens(page);
 		await field(page).fill("2000");
 		await expect(hits(page).first()).toBeVisible();
-		await button(page, "Line 2,000").click();
+		const line = button(page, "Go to line 2,000");
+		await line.click();
 		await isInSight(page, 2000);
+		// Whoever goes on to the next one of these did not mean it, and nothing of it lies over the text when somebody is there.
+		await field(page).fill("200");
+		await expect(button(page, "Go to line 200")).toBeVisible();
+		await field(page).press("Enter");
+		await expect(button(page, "Go to line 200")).toHaveCount(0);
+		await field(page).fill("2000");
+		await expect(line).toBeVisible();
+		await text(page).focus();
+		await expect(line).toBeHidden();
 		// On a Mac as in other editors.
 		if (process.platform === "darwin") {
 			await text(page).focus();

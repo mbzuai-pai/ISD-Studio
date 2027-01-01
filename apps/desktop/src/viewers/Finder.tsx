@@ -1,5 +1,5 @@
 // The field over a viewer that finds rows or lines by what is in them.
-import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -43,8 +43,8 @@ export function Finder({
 	return (
 		<div
 			className={cn(
-				"relative flex w-40 shrink-0 items-center",
-				onStep ? "@md:w-76" : "@md:w-60",
+				"group/finder @container/finder relative flex min-w-40 flex-1 items-center",
+				onStep ? "max-w-76" : "max-w-60",
 			)}
 		>
 			<Search
@@ -77,24 +77,15 @@ export function Finder({
 					"h-7 w-full min-w-0 text-ellipsis rounded-md bg-fill pr-2 pl-7 text-sm placeholder:text-quiet forced-colors:outline-1",
 					// As the message box has it: the caret says where one is, and a bright ring would be the loudest thing here.
 					"outline-none focus:shadow-[0_0_0_1.5px_var(--outline)] forced-colors:focus:outline-2",
-					words && (onStep ? "pr-17 @md:pr-36" : "pr-17"),
+					words &&
+						(onStep ? "pr-17 @[200px]/finder:pr-28 @xs/finder:pr-36" : "pr-17"),
 				)}
 			/>
 			{words && (
 				<span className="absolute right-0.5 flex items-center gap-1 text-quiet text-xs tabular-nums">
-					{offer && (
-						<Button
-							variant="ghost"
-							className="hidden h-6 rounded-sm px-1.5 font-normal text-xs @md:flex"
-							onMouseDown={(event) => event.preventDefault()}
-							onClick={offer.onPress}
-						>
-							{offer.label}
-						</Button>
-					)}
 					{count}
 					{onStep && (
-						<span className="hidden @md:flex">
+						<span className="hidden @[200px]/finder:flex">
 							<Step label="Previous" onPress={() => onStep(-1)}>
 								<ChevronUp aria-hidden className="size-3.5" />
 							</Step>
@@ -116,6 +107,20 @@ export function Finder({
 						<X aria-hidden className="size-3.5" />
 					</Button>
 				</span>
+			)}
+			{offer && (
+				<div className="floating absolute top-full right-0 z-30 mt-1 hidden rounded-lg p-1 shadow-card group-focus-within/finder:block">
+					<Button
+						variant="ghost"
+						size="sm"
+						className="font-normal"
+						onMouseDown={(event) => event.preventDefault()}
+						onClick={offer.onPress}
+					>
+						<ArrowRight aria-hidden />
+						{offer.label}
+					</Button>
+				</div>
 			)}
 		</div>
 	);
