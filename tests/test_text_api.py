@@ -232,7 +232,9 @@ def test_utf_16(lab: Lab, coding: str) -> None:
         b"one\ntwo\x00\n",
         "one\n".encode("utf-16-le"),
         b"\x89PNG\r\n\x1a\n\x00\x00",
+        b"a line\n" * 20_000 + b"\x00\n",  # far from the beginning
     ],
+    ids=["alone", "middle", "utf-16", "png", "late"],
 )
 def test_a_file_with_a_zero_byte_is_no_text(lab: Lab, data: bytes) -> None:
     assert refused(lab, data) == "This file is not text."
@@ -286,6 +288,9 @@ def test_line_ends(lab: Lab, data: bytes, expected: list[str]) -> None:
         (b"100%\r      \r", "100%", False),
         (b" \r \r", " ", False),
         (b"\r", "", False),
+        # a tab is a blank too
+        (b"100%\r\t\t", "100%", False),
+        (b"\t\r100%", "100%", False),
     ],
 )
 def test_what_a_progress_bar_overwrites(
@@ -672,6 +677,9 @@ def test_a_line_of_cp1252_that_is_too_long(lab: Lab) -> None:
     [
         (b"ab\nabcd\nabc", 4),
         (b"ab\n" + b"x" * 70_000 + b"\nabc", 2000),
+        # more bytes than a line of an answer has letters, and fewer letters
+        (b"ab\n" + ("\u00e9" * 1500).encode(), 1500),
+        (("\u20ac" * 700).encode(), 700),
         (b"abc\n" + (MU * 5).encode(), 5),  # ten bytes
         ((MU * 5).encode() + b"\n" + b"a" * 7, 7),  # fewer bytes, more letters
         (b"abc\n" + (MU * 5).encode() + b"\n" + b"a" * 70_000 + b"\n", 2000),
@@ -1217,6 +1225,40 @@ def test_the_version_of_another_file_is_not_taken_for_this_ones(lab: Lab) -> Non
     found = ask(lab, f"{other}?v={sha256(b'1' + chr(10).encode())}", client=client)
     assert [line["text"] for line in found.json()["lines"]] == ["1", "3"]
     assert found.json()["state"] == "gone"
+
+
+def test_no_more_than_two_files_are_read_at_once(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refs = [lab.add("run.log", LOG)[0] for _ in range(3)]
+    go = threading.Event()
+    begun: list[None] = []
+    real = textfiles.index
+
+    def slow(*args: Any) -> Any:
+        begun.append(None)
+        assert go.wait(20)
+        return real(*args)
+
+    monkeypatch.setattr(textfiles, "index", slow)
+    replies: list[int] = []
+    with client_of(lab) as client:
+
+        def one(ref: str) -> None:
+            replies.append(ask(lab, ref, client=client).status_code)
+
+        threads = [threading.Thread(target=one, args=(ref,)) for ref in refs]
+        for thread in threads:
+            thread.start()
+        try:
+            until(lambda: len(begun) == 2)
+            time.sleep(0.3)  # for the third to begin, if it could
+            assert len(begun) == 2
+        finally:
+            go.set()
+            for thread in threads:
+                thread.join(20)
+    assert replies == [200, 200, 200]
 
 
 # Limits, and who may read what -----------------------------------------------------
