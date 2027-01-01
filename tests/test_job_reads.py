@@ -5,11 +5,13 @@ The harness and the stand-in job are those of ``test_job_commands.py``.
 
 # ruff: noqa: F811 (the fixtures of that module are named again as parameters)
 
+import contextlib
 import json
 import os
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -32,6 +34,7 @@ from isd_studio import job_reads, runtime, safeguards, workspace
 from isd_studio.jobs import Commanded, JobContext, Jobs
 from isd_studio.paths import data_directory
 from isd_studio.workspace.runs import Run, RunError, Runs
+from isd_studio.workspace.store import ProjectStore
 from isd_studio.workspace.words import say
 from isd_workspace_protocol import Actor
 
@@ -525,6 +528,10 @@ def test_studios_folder_is_known_however_it_is_spelled(
         (r"\\host\Acme share\x.txt", "x.txt"),
         ("'/a/Acme/c' is not /x/Acme/y\nsaid /z/Acme", "'c' is not y\nsaid Acme"),
         ("see https://ada:pw@example.org/a/b", "see https://example.org/a/b"),
+        # a path inside a URL is one too
+        ("https://example.org/open?f=/Volumes/Acme/x", "https://example.org/open?f=x"),
+        # a quote before a letter is an apostrophe
+        ("'/Volumes/Ada's Disk/Client Acme/t.csv' (2)", "'t.csv' (2)"),
     ],
 )
 def test_what_is_and_is_not_taken_for_a_path(
@@ -765,3 +772,39 @@ def test_a_page_reads_its_own_records_and_the_changed_ones(
     listed(lab, query="&after=2&limit=1")
     assert set(read_records) == {run.rsplit("/", 1)[1] for run in (runs[2], runs[4])}
     assert listed(lab, query="&after=4")["items"][0]["status"] == "odd"
+
+
+def test_the_queue_is_asked_before_a_snapshot_of_the_project_is_held(
+    lab: Lab, worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job, run, number = started(lab)
+    lab.finished(number)
+    holding = threading.local()
+    snapshot, get = ProjectStore.read, Jobs.get
+    asked: list[bool] = []
+
+    @contextlib.contextmanager
+    def held(self: ProjectStore) -> Iterator[sqlite3.Connection]:
+        with snapshot(self) as db:
+            holding.now = True
+            try:
+                yield db
+            finally:
+                holding.now = False
+
+    def seen(self: Jobs, job_id: int) -> dict[str, Any]:
+        asked.append(getattr(holding, "now", False))
+        return get(self, job_id)
+
+    monkeypatch.setattr(ProjectStore, "read", held)
+    monkeypatch.setattr(Jobs, "get", seen)
+    for ask in (
+        lambda: info(lab, job),
+        lambda: info(lab, run),
+        lambda: listed(lab),
+        lambda: state_of(lab, job),
+        lambda: state_of(lab, run),
+    ):
+        asked.clear()
+        ask()
+        assert asked and not any(asked), asked

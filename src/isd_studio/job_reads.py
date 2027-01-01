@@ -54,8 +54,7 @@ _OVER: Final = frozenset({"succeeded", "failed", "cancelled"})
 _NUMBERS: Final = 10**15  # a job's number is below this, as a reference holds one
 _DEEPEST: Final = 100  # the most levels of a result or of parameters that are read
 
-# a URL, whose own slashes begin no path, and the name and password in one
-_URL: Final = re.compile(r"""[A-Za-z][A-Za-z0-9+.\-]*://[^\s'"<>]*""")
+# the name and password in a URL
 _USER: Final = re.compile(r"(?<=://)[^\s/?#]*@")
 # where a path begins; one from the root by a folder, so that "/help" is no path
 _PATH: Final = re.compile(
@@ -111,8 +110,6 @@ class _Hide:
     def __call__(self, value: Any) -> Any:
         if isinstance(value, str):
             return self.text(value)
-        if isinstance(value, float) and not math.isfinite(value):
-            return None  # JSON has no such number
         if isinstance(value, list):
             return [self(item) for item in value]
         if isinstance(value, dict):
@@ -129,12 +126,11 @@ class _Hide:
 def _cut(line: str) -> str:
     """``line`` with each path in it left as its last name. A folder's name may hold
     spaces, commas or brackets, so a path goes on to its closing quote or the line's end."""
-    urls = [found.span() for found in _URL.finditer(line)]
     kept: list[str] = []
     done = 0
     for found in _PATH.finditer(line):
         start = found.start()
-        if start < done or any(first <= start < end for first, end in urls):
+        if start < done:
             continue
         before = line[start - 1 : start]
         closing = None

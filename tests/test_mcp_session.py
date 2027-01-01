@@ -681,6 +681,22 @@ class Stub:
         raise StudioError(AWAY, sent=True)
 
 
+def test_a_submission_carries_the_device_that_was_asked_for() -> None:
+    sent: list[Any] = []
+
+    class Keeping(Stub):
+        def command(self, path: str, body: object) -> dict[str, Any]:
+            sent.append(body)
+            return {"status": "applied"}
+
+    async def run() -> None:
+        async with Client(build_server(Keeping(), "p", "s")) as client:  # type: ignore[arg-type]
+            await Agent(client)("jobs_submit", **predict())
+
+    asyncio.run(run())
+    assert sent[0]["args"]["device"] == "cpu"
+
+
 def test_a_failed_job_and_a_command_that_got_nowhere_say_what_to_know() -> None:
     async def run() -> None:
         async with Client(build_server(Stub(), "p", "s")) as client:  # type: ignore[arg-type]
