@@ -20,11 +20,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
-import {
-	Popover,
-	PopoverAnchor,
-	PopoverContent,
-} from "@/components/ui/popover";
+import { Popover, PopoverAnchor } from "@/components/ui/popover";
 import { useDelayedFlag } from "@/design-system/components/useDelayedFlag";
 import { detectPlatform, isMod } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
@@ -43,8 +39,9 @@ import {
 	takenOf,
 	without,
 } from "./blocks";
-import { Cell, Edge, Marked, Name } from "./Cell";
+import { Cell, Edge, Name } from "./Cell";
 import { Finder } from "./Finder";
+import { Opened } from "./Opened";
 import { PAGE, Pages } from "./pages";
 import { Round } from "./Round";
 import {
@@ -62,6 +59,7 @@ import {
 	type TableRow,
 	turned,
 } from "./table";
+import { Whole } from "./Whole";
 import {
 	BAR,
 	clamp,
@@ -1210,103 +1208,27 @@ export function TableView({
 					</div>
 				</div>
 				{opened && (
-					<PopoverContent
-						aria-label={nameOf(columns, opened.column)}
-						tabIndex={0}
-						collisionPadding={8}
-						onKeyDown={(event) => {
-							const at = event.currentTarget;
-							const does = (what: () => void) => {
-								event.preventDefault();
-								event.stopPropagation();
-								what();
-							};
-							const key = event.key.toLowerCase();
-							if (isMod(event) && !event.shiftKey && !event.altKey) {
-								if (key === "a")
-									does(() => getSelection()?.selectAllChildren(at));
-								// Words that are marked in it are copied as anywhere.
-								if (key === "c" && getSelection()?.isCollapsed !== false)
-									does(copy);
-							} else if (at.scrollHeight <= at.clientHeight) {
-								if (key === "arrowdown") does(() => reads(1));
-								if (key === "arrowup") does(() => reads(-1));
-							}
-						}}
-						onCloseAutoFocus={(event) => {
-							event.preventDefault();
+					<Opened
+						name={nameOf(columns, opened.column)}
+						isCode={fit.codes.has(opened.column)}
+						find={
+							columns[opened.column].kind === "text" ? query.find : undefined
+						}
+						text={openedText ?? ""}
+						isCut={
+							!opened.whole &&
+							!!pages.rowAt(opened.at)?.cut?.includes(opened.column)
+						}
+						onCopy={copy}
+						onGoes={reads}
+						onClosed={() => {
 							// Who has gone to the field for finding stays there.
 							if (document.activeElement !== field.current)
 								grid.current?.focus({ preventScroll: true });
 						}}
-						className={cn(
-							"wrap-anywhere max-h-60 max-w-md select-text overflow-y-auto whitespace-pre-wrap p-2.5 text-sm",
-							fit.codes.has(opened.column) && "font-mono",
-						)}
-					>
-						<Words
-							key={`${opened.at} ${openedText?.length}`}
-							find={columns[opened.column].kind === "text" ? query.find : ""}
-						>
-							{openedText ?? ""}
-						</Words>
-						{!opened.whole &&
-							pages.rowAt(opened.at)?.cut?.includes(opened.column) &&
-							"…"}
-					</PopoverContent>
+					/>
 				)}
 			</Popover>
 		</section>
-	);
-}
-
-/** The words of a cell, from where the first of what was looked for stands. */
-function Words({
-	find,
-	children,
-}: {
-	find: string | undefined;
-	children: string;
-}) {
-	const at = useRef<HTMLSpanElement>(null);
-	useEffect(() => {
-		at.current?.querySelector("mark")?.scrollIntoView({ block: "nearest" });
-	}, []);
-	return (
-		<span ref={at}>
-			<Marked shown={children} text={children} kind="text" find={find} />
-		</span>
-	);
-}
-
-/** All of the cell with the keys: in its place a number is rounded and a text cut short. A number that has no room here is not shown in part either. */
-function Whole({
-	kind,
-	isCode,
-	children,
-}: {
-	kind: "number" | "text";
-	isCode: boolean;
-	children: string | undefined;
-}) {
-	return (
-		<div
-			data-slot="table-whole"
-			className={cn(
-				"h-5 min-w-0 flex-1 select-text overflow-clip whitespace-pre text-sm",
-				kind === "number" && "flex flex-wrap tabular-nums",
-				isCode && "font-mono",
-			)}
-		>
-			{kind === "number" ? (
-				<>
-					{/* Behind it what has no room goes to a second line, which is not seen. */}
-					<i aria-hidden className="h-5 w-px" />
-					<span className="h-5">{children}</span>
-				</>
-			) : (
-				<p className="truncate">{children}</p>
-			)}
-		</div>
 	);
 }
