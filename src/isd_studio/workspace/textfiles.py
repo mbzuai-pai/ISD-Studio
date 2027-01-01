@@ -68,6 +68,7 @@ write a CR."""
 _VISIBLE: Final = re.compile(rb"[^ \t\r]")
 Found: TypeAlias = "tuple[array[int], int]"
 """What :func:`search` gives."""
+_Data: TypeAlias = "bytes | bytearray"
 
 
 class TextError(ValueError):
@@ -85,7 +86,7 @@ def too_large(size: int) -> str:
 # What is shown of a file -------------------------------------------------------------
 
 
-def shown_lines(piece: bytes, end: bytes) -> tuple[list[bytes], bool, bool]:
+def shown_lines(piece: _Data, end: bytes) -> tuple[list[_Data], bool, bool]:
     """The lines of ``piece``, whole lines that ``end`` ends, as they are shown; whether
     terminal sequences were left out of them; and whether states were, that a CR had
     the line written over."""
@@ -102,7 +103,8 @@ def shown_lines(piece: bytes, end: bytes) -> tuple[list[bytes], bool, bool]:
         # where a CR ends a line, none of these is made one
         piece = _plain(piece, as_cr=end == b"\n")
     written_over = False
-    lines = piece.split(end)
+    # a line that is still being written has no end, and is not copied
+    lines: list[_Data] = [*piece.split(end)] if end in piece else [piece]
     if ended:
         del lines[-1]  # behind the last end, no line begins
     if end == b"\n" and b"\r" in piece:
@@ -113,11 +115,11 @@ def shown_lines(piece: bytes, end: bytes) -> tuple[list[bytes], bool, bool]:
     return lines, sequences, written_over
 
 
-def _plain(data: bytes, as_cr: bool) -> bytes:
+def _plain(data: _Data, as_cr: bool) -> _Data:
     """``data`` without its terminal sequences, those of :data:`_TO_THE_START` made CRs
     with ``as_cr``. A long line is taken in parts: over millions of sequences one pass
     would hold every other request up for seconds."""
-    parts = []
+    parts: list[bytes] = []
     at = 0
     while at < len(data):
         end = at + _PART
@@ -133,10 +135,22 @@ def _plain(data: bytes, as_cr: bool) -> bytes:
                 part = part.replace(sequence, b"\r")
         parts.append(_SEQUENCE.sub(b"", part))
         at = end
-    return b"".join(parts)
+    if len(parts) == 1:
+        return parts[0]
+    return remembered.roomy(parts, sum(map(len, parts)))
 
 
-def _last_state(line: bytes) -> tuple[bytes, bool]:
+def _copy(data: _Data, at: int, stop: int) -> _Data:
+    """``data[at:stop]``: of more than a piece, in a block that the next read of a file
+    that grows can have (:func:`remembered.roomy`)."""
+    if at == 0 and stop == len(data):
+        return data
+    if stop - at <= _PIECE:
+        return data[at:stop]
+    return remembered.roomy([memoryview(data)[at:stop]], stop - at)
+
+
+def _last_state(line: _Data) -> tuple[_Data, bool]:
     """What a terminal is left showing of a line with CRs, as a progress bar writes one:
     its last state that is not empty, blanks alone counting as empty. And whether
     anything was written before it."""
@@ -149,7 +163,7 @@ def _last_state(line: bytes) -> tuple[bytes, bool]:
             break
     start = line.rfind(b"\r", 0, seen) + 1
     end = line.find(b"\r", seen)
-    state = line[start : len(line) if end < 0 else end]
+    state = _copy(line, start, len(line) if end < 0 else end)
     return state, any(
         _VISIBLE.search(line, at, min(at + _PART, start))
         for at in range(0, start, _PART)
@@ -179,7 +193,7 @@ class Index:
     checks: "array[int]"
 
 
-def index(data: bytes) -> Index:
+def index(data: _Data) -> Index:
     """Read the file ``data``."""
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         raise TextError(
@@ -198,7 +212,7 @@ def index(data: bytes) -> Index:
     sequences = written_over = False
     while at < len(data):
         stop = _end_of_piece(data, at, end)
-        piece = data[at:stop]
+        piece = _copy(data, at, stop)
         shown, coloured, dropped = shown_lines(piece, end)
         starts.append(at)
         firsts.append(lines)
@@ -221,7 +235,7 @@ def index(data: bytes) -> Index:
     return Index(content, encoding, notes, end, lines, longest, starts, firsts, checks)
 
 
-def _cut_utf_8(data: bytes, at: int) -> bool:
+def _cut_utf_8(data: _Data, at: int) -> bool:
     """Whether ``data`` is UTF-8 from ``at`` on but for a letter cut in two at its
     beginning or its end, as in a log that was cut by its bytes, or whose writer was
     stopped. A whole letter that is not ASCII has to say that it is UTF-8:
@@ -241,7 +255,7 @@ def _cut_utf_8(data: bytes, at: int) -> bool:
     return told
 
 
-def _end_of_piece(data: bytes, at: int, end: bytes) -> int:
+def _end_of_piece(data: _Data, at: int, end: bytes) -> int:
     """Behind the last end of a line within :data:`_PIECE` from ``at``; where the line
     at ``at`` is longer than that, behind its own."""
     if len(data) - at <= _PIECE:
@@ -250,7 +264,7 @@ def _end_of_piece(data: bytes, at: int, end: bytes) -> int:
     return stop or data.find(end, at + _PIECE) + 1 or len(data)
 
 
-def _longest(longest: int, lines: list[bytes], encoding: str) -> int:
+def _longest(longest: int, lines: list[_Data], encoding: str) -> int:
     """``longest``, or the letters of the longest of ``lines`` where that is more."""
     if longest == LONGEST_LINE:
         return longest
@@ -266,11 +280,11 @@ def _longest(longest: int, lines: list[bytes], encoding: str) -> int:
 
 # Reading it again --------------------------------------------------------------------
 
-Read = Callable[[int, int], bytes]
+Read = Callable[[int, int], _Data]
 """So many bytes of the file from a place in it."""
 
 
-def _pieces(index: Index, read: Read, number: int) -> Iterator[tuple[int, list[bytes]]]:
+def _pieces(index: Index, read: Read, number: int) -> Iterator[tuple[int, list[_Data]]]:
     """The pieces from the one that holds line ``number`` on: of each, the number of its
     first line and the lines it shows."""
     if number >= index.lines:
@@ -302,7 +316,7 @@ def page(
     return lines
 
 
-def _cut(line: bytes, encoding: str, whole: bool) -> tuple[str, bool]:
+def _cut(line: _Data, encoding: str, whole: bool) -> tuple[str, bool]:
     """The text of a line in an answer, and whether it is longer than that."""
     if not whole:
         # four bytes are the most that one letter takes
@@ -326,7 +340,7 @@ def search(index: Index, read: Read, word: str) -> Found:
     return found, total
 
 
-def _having(lines: list[bytes], encoding: str, word: str) -> list[int]:
+def _having(lines: list[_Data], encoding: str, word: str) -> list[int]:
     """Which of the lines of a piece have ``word``, by their places from 0."""
     if len(lines) == 1:  # which can be the whole file
         return [0] if _has(lines[0], encoding, word) else []
@@ -337,7 +351,7 @@ def _having(lines: list[bytes], encoding: str, word: str) -> list[int]:
     return [at for at, line in enumerate(text.split("\n")) if word in line]
 
 
-def _has(line: bytes, encoding: str, word: str) -> bool:
+def _has(line: _Data, encoding: str, word: str) -> bool:
     decoder = codecs.getincrementaldecoder(encoding)("replace")
     before = ""  # the end of the part before, where a word can begin
     for at in range(0, len(line), _PART):

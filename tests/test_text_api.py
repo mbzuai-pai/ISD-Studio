@@ -3,6 +3,8 @@ is invented."""
 
 import os
 import random
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -1259,6 +1261,106 @@ def test_no_more_than_two_files_are_read_at_once(
             for thread in threads:
                 thread.join(20)
     assert replies == [200, 200, 200]
+
+
+# What following a file costs -----------------------------------------------------
+
+BAR = b"\rEpoch 3:  45%|#####     | 45012/100000"
+
+
+@pytest.mark.parametrize(
+    ("begun", "added"),
+    [
+        (b"step 5 loss 0.1\n" * 20_000, b"step 5 loss 0.1\n" * 50),
+        # one line that grows, as a progress bar writes it, with sequences or not
+        (b"start\n" + BAR * 8_000, BAR * 50),
+        (b"start\n" + (BAR + b"\x1b[K") * 8_000, (BAR + b"\x1b[K") * 50),
+    ],
+    ids=["lines", "bar", "bar-with-sequences"],
+)
+def test_the_blocks_asked_for_while_a_log_grows_are_of_one_size(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, begun: bytes, added: bytes
+) -> None:
+    # macOS keeps a block that was freed for a request that fits in it. A log asked for
+    # a little more at every read, and each read left its size in the process. What is
+    # measured of that is the allocator's own, and another on Linux (the test below is
+    # for macOS): held to here is the rule that prevents it, wherever this runs.
+    monkeypatch.setattr(remembered, "_STEP", 1 << 14)
+    blocks: list[int] = []
+
+    def block(size: int) -> bytearray:
+        blocks.append(size)
+        return bytearray(size)
+
+    monkeypatch.setattr(remembered, "bytearray", block, raising=False)
+    reads: list[int] = []
+    rewriting(monkeypatch, lab.tmp / "unused", [], reads)
+    ref, file = lab.add("run.log", begun)
+    client = client_of(lab)
+    for _ in range(4):
+        added_to(file, added)
+        assert ask(lab, ref, client=client, find="epoch").status_code == 200
+    # nothing of the size of the file is asked of it in one call
+    assert max(reads) <= 1 << 16
+    assert set(blocks) == {1 << 19}
+
+
+def test_a_line_that_is_still_being_written_is_not_copied() -> None:
+    piece = bytearray(b"." * 100_000)
+    (line,), *_ = textfiles.shown_lines(piece, b"\n")
+    assert line is piece
+
+
+FOLLOWED = """
+import os, resource, sys
+from isd_studio.workspace import remembered, textfiles
+
+path, how = sys.argv[1], sys.argv[2]
+state = b"\\r 45%|" + b"#" * 90 + b"\\x1b[K"
+whole, more = {
+    "lines": (b"step 5 loss 0.1\\n" * 800_000, b"step 5 loss 0.1\\n" * 5_000),
+    "bar": (b"start\\n" + b"\\r 45%|#####" * 1_200_000, b"\\r 45%|#####" * 8_000),
+    "bar-with-sequences": (b"start\\n" + state * 130_000, state * 800),
+}["lines" if how == "table" else how]
+with open(path, "wb") as file:
+    file.write(whole)
+peaks = []
+for _ in range(20):
+    with open(path, "ab") as file:
+        file.write(more)
+    with open(path, "rb", buffering=0) as held:
+        status = os.fstat(held.fileno())
+        if how == "table":
+            remembered.whole(held.fileno(), status)
+        else:
+            index = textfiles.index(remembered.as_opened(held.fileno(), status))
+            with open(held.fileno(), "rb", closefd=False) as stream:
+                read = lambda at, size: remembered.taken(stream, at, size)
+                textfiles.page(index, read, index.lines - 1, 1, False)
+    peaks.append(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+os.unlink(path)
+print(peaks[-1] - peaks[3])
+"""
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="what macOS's allocator keeps")
+@pytest.mark.parametrize("how", ["lines", "bar", "bar-with-sequences", "table"])
+def test_reading_a_file_again_and_again_as_it_grows_keeps_no_memory(
+    tmp_path: Path, how: str
+) -> None:
+    # In a process of its own, whose peak is then of this alone. The file has some
+    # 13 MB, and so has what is shown of it: a smaller block than 8 MB is not kept in
+    # this way. Kept at each read, sixteen reads would be far over the bound.
+    source = str(Path(textfiles.__file__).parents[2])
+    done = subprocess.run(
+        [sys.executable, "-c", FOLLOWED, str(tmp_path / "run.log"), how],
+        env={**os.environ, "PYTHONPATH": source},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+    assert int(done.stdout) < 64 * 1024 * 1024
 
 
 # Limits, and who may read what -----------------------------------------------------

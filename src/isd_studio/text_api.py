@@ -142,10 +142,7 @@ def _read(
         files.of(opened, read_before) as held,
         open(descriptor, "rb", closefd=False) as stream,
     ):
-
-        def read(at: int, size: int) -> bytes:
-            stream.seek(at)
-            return stream.read(size)
+        read = partial(remembered.taken, stream)
 
         found = total = None
         # two that ask for a file at once read it once

@@ -131,7 +131,7 @@ def _too_wide() -> TableError:
     )
 
 
-def check_of(row: bytes) -> int:
+def check_of(row: bytes | bytearray) -> int:
     """The CRC-32 of a row, in pieces. Of more than 5 KiB at once ``zlib`` lets go of
     Python's lock for a moment, and a thread that does so for each row of a wide table
     takes it back before the others can: they stand still for the whole file."""
@@ -143,7 +143,7 @@ def check_of(row: bytes) -> int:
     return check
 
 
-def content_of(data: bytes) -> str:
+def content_of(data: bytes | bytearray) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
@@ -232,7 +232,7 @@ class Index:
         return cells
 
 
-def _encoding(data: bytes) -> tuple[str, list[str]]:
+def _encoding(data: bytes | bytearray) -> tuple[str, list[str]]:
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         raise TableError(
             "The file is UTF-16 text, which is not read. Save it as UTF-8 (in Excel, "
@@ -246,7 +246,7 @@ def _encoding(data: bytes) -> tuple[str, list[str]]:
     return encoding_of(data)
 
 
-def encoding_of(data: bytes) -> tuple[str, list[str]]:
+def encoding_of(data: bytes | bytearray) -> tuple[str, list[str]]:
     """UTF-8, or where ``data`` is none, Windows-1252 and the note that says so."""
     if data.isascii():
         return "utf-8", []
@@ -265,21 +265,22 @@ def encoding_of(data: bytes) -> tuple[str, list[str]]:
     return "utf-8", []
 
 
-def _separator(data: bytes) -> tuple[int, bytes | None]:
+def _separator(data: bytes | bytearray) -> tuple[int, bytes | None]:
     """Where to read from, behind a byte order mark and a first line such as ``sep=;``,
     and what that line names."""
     at = len(_BOM) if data.startswith(_BOM) else 0
     named = _SEPARATOR.match(data, at)
-    return (named.end(), named[1]) if named else (at, None)
+    # of a bytearray, what is matched is one too, and no key of a dict
+    return (named.end(), bytes(named[1])) if named else (at, None)
 
 
-def _after_comments(data: bytes, at: int) -> tuple[int, bytes | None]:
+def _after_comments(data: bytes | bytearray, at: int) -> tuple[int, bytes | None]:
     """Where the table begins, behind the empty lines and the comment lines from ``at``
     on, and the last of those lines."""
     comment = None
     while line := _LINE.match(data, at):
         if line[1].startswith(b"#"):
-            comment = line[1]
+            comment = bytes(line[1])
         elif line[1]:
             break
         if line.end() == at:  # the end of the file
@@ -302,9 +303,10 @@ def _delimiter(start: bytes, encoding: str) -> bytes:
     return max((b",", b";", b"\t"), key=row.count)
 
 
-def index(data: bytes, suffix: str) -> Index:
+def index(data: bytes | bytearray, suffix: str) -> Index:
     """Read the file ``data``, whose name ends in ``suffix``, one of :data:`SUFFIXES`."""
     encoding, notes = _encoding(data)
+    view = memoryview(data)  # of which a row is taken as bytes
     at, separator = _separator(data)
     at, comment = _after_comments(data, at)
     if separator:
@@ -312,7 +314,7 @@ def index(data: bytes, suffix: str) -> Index:
     elif suffix == ".tsv":
         delimiter = b"\t"
     else:
-        delimiter = _delimiter(data[at : at + _SNIFFED], encoding)
+        delimiter = _delimiter(bytes(view[at : at + _SNIFFED]), encoding)
     comma = delimiter == b";"
 
     def texts(row: bytes) -> list[str]:
@@ -326,7 +328,9 @@ def index(data: bytes, suffix: str) -> Index:
     spans = ((start, end) for start, end in found if start != end)  # no empty lines
     first, second = next(spans, None), next(spans, None)
     spans = chain([] if second is None else [second], spans)
-    row = b"" if first is None else data[first[0] : first[1]]  # the last one read
+    row = (
+        b"" if first is None else bytes(view[first[0] : first[1]])
+    )  # the last one read
     head = [] if first is None else texts(row)
     rows: Iterable[tuple[int, int]] = spans
     names, titled = head, True
@@ -341,7 +345,7 @@ def index(data: bytes, suffix: str) -> Index:
             and not any(numbers(head))
             # a name is not "NA"; the first one is often left out
             and _NOTHING.isdisjoint(cell.strip() for cell in head[1:])
-            and any(numbers(texts(data[second[0] : second[1]])))
+            and any(numbers(texts(bytes(view[second[0] : second[1]]))))
         )
         if named is not None and len(named) == len(head) > 1 and not titles:
             names, rows = named, chain([first], spans)
@@ -364,7 +368,7 @@ def index(data: bytes, suffix: str) -> Index:
                 "a table. Ask your agent to split it, or to keep only the rows that "
                 "you need."
             )
-        row = data[start:end]
+        row = bytes(view[start:end])
         starts.append(start)
         ends.append(end)
         checks.append(check_of(row))
@@ -423,7 +427,7 @@ def index(data: bytes, suffix: str) -> Index:
 
 
 def order(
-    table: Index, data: bytes, sort: int | None, down: bool, find: str
+    table: Index, data: bytes | bytearray, sort: int | None, down: bool, find: str
 ) -> "array[int]":
     """The rows, from 0, that hold ``find``, by column ``sort`` or in the order of the
     file. ``data`` is the file that ``table`` is of."""
@@ -439,8 +443,9 @@ def order(
     numbered, worded, nothing = array("I"), array("I"), array("I")
     values: list[float] = []
     words: list[str] = []
+    view = memoryview(data)
     for n in rows:
-        cells = _fields(data[table.starts[n] : table.ends[n]], delimiter)
+        cells = _fields(bytes(view[table.starts[n] : table.ends[n]]), delimiter)
         text = table.text(cells[sort]).strip() if sort < len(cells) else ""
         if text in _NOTHING:
             nothing.append(n)
@@ -492,11 +497,12 @@ def places(chosen: Sequence[int], rows: Sequence[int]) -> list[int | None]:
     return [stands.get(row) for row in rows]
 
 
-def _found(table: Index, data: bytes, find: str) -> Iterator[int]:
+def _found(table: Index, data: bytes | bytearray, find: str) -> Iterator[int]:
     """The rows, from 0, that ``find`` is found in (:func:`_matcher`)."""
     matches = _matcher(table, find)
+    view = memoryview(data)
     for n, (start, end) in enumerate(zip(table.starts, table.ends, strict=True)):
-        if matches(data[start:end]):
+        if matches(bytes(view[start:end])):
             yield n
 
 

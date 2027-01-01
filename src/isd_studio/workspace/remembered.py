@@ -10,10 +10,10 @@ text, a file that was only added to has not: what was read of it still stands
 import os
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Hashable, Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Final, Generic, TypeVar
+from typing import IO, Any, Final, Generic, TypeVar
 
 __all__ = [
     "FILES",
@@ -23,6 +23,8 @@ __all__ = [
     "Held",
     "as_opened",
     "identity",
+    "roomy",
+    "taken",
     "whole",
 ]
 
@@ -31,7 +33,9 @@ FILES: Final = 4
 KEPT: Final = 4
 """Orders or searches remembered of each of them."""
 _STEP: Final = 1 << 20
-"""Bytes that are compared at a time."""
+"""Bytes that are read or compared at a time."""
+_LEAST: Final = 1 << 16
+"""No block of :func:`roomy` is smaller, and no fewer bytes need one."""
 
 _Index = TypeVar("_Index")
 _Made = TypeVar("_Made")
@@ -51,35 +55,75 @@ def identity(status: os.stat_result) -> tuple[int, ...]:
     )
 
 
-def whole(descriptor: int, status: os.stat_result) -> bytes:
+def roomy(parts: "Iterable[bytes | bytearray | memoryview]", size: int) -> bytearray:
+    """``parts``, which are ``size`` bytes together or little less, in a block of the
+    next power of two.
+
+    macOS keeps blocks that were freed, up to 64 of them, for requests that fit in one.
+    A file that grows, asked for as large as it is, needed a little more at every read:
+    no block fitted, and each read left as much as the file's size behind in the
+    process. So its bytes, and any long copy of them, are put into a block of one of few
+    sizes, which the next read can have."""
+    block = bytearray(max(1 << (size - 1).bit_length(), _LEAST))
+    at = 0
+    # through a view: a bytearray makes a copy of what is put into it, of its size
+    with memoryview(block) as view:
+        for part in parts:
+            view[at : at + len(part)] = part
+            at += len(part)
+    del block[at:]  # which gives no room back while half of it or more is used
+    return block
+
+
+def _parts(stream: IO[bytes], size: int) -> Iterator[bytes]:
+    """The next ``size`` bytes of ``stream``, or as many as there are, a step at a time:
+    joined in one call, they would be asked for at their size."""
+    while size and (part := stream.read(min(size, _STEP))):
+        size -= len(part)
+        yield part
+
+
+def taken(stream: IO[bytes], at: int, size: int) -> "bytes | bytearray":
+    """``size`` bytes of ``stream`` from ``at``, in a block of :func:`roomy` where they
+    are many."""
+    stream.seek(at)
+    if size <= _LEAST:
+        return stream.read(size)
+    return roomy(_parts(stream, size), size)
+
+
+def whole(descriptor: int, status: os.stat_result) -> bytearray:
     """The whole file, unless it changed since ``status``, which is from its opening."""
     with open(descriptor, "rb", closefd=False) as stream:
         stream.seek(0)
-        # Ask for its size and no more. macOS keeps a freed block for the next request
-        # that fits in it: asked for the limit, each pass left another block of the
-        # file's size in the process.
-        data = stream.read(status.st_size + 1)
+        # one byte more than its size, which a file that grew has
+        data = roomy(_parts(stream, status.st_size + 1), status.st_size + 1)
     if identity(os.fstat(descriptor)) != identity(status):
         raise Changed
     return data
 
 
-def as_opened(descriptor: int, status: os.stat_result) -> bytes:
-    """The bytes that the file had at its opening, which ``status`` is from, also where
-    it was added to since, as the log of a run is that still writes: then they are read
-    a second time, and being the same, the file only grew. :class:`Changed` where it is
-    anything else."""
+def as_opened(descriptor: int, status: os.stat_result) -> bytearray:
+    """As many bytes from the beginning of the file as it had at its opening, which
+    ``status`` is from, also where it was added to since, as the log of a run is that
+    still writes: then they are read a second time, and being the same, the file is
+    taken to have only grown. :class:`Changed` where it is anything else.
+
+    They are the bytes as they were first read. Of a file that was written over with a
+    longer one between its opening and that read, they are the beginning of the new
+    one, which nothing here can tell from a file that was added to."""
+    size = status.st_size
     with open(descriptor, "rb", closefd=False) as stream:
         stream.seek(0)
-        data = stream.read(status.st_size)
+        data = roomy(_parts(stream, size), size)
     now = os.fstat(descriptor)
     if identity(now) == identity(status):
         return data
-    if len(data) == status.st_size < now.st_size:
+    if len(data) == size < now.st_size:
         # a stream of its own: the first can still hold what it read then
         with open(descriptor, "rb", closefd=False) as stream:
             stream.seek(0)
-            parts = (data[at : at + _STEP] for at in range(0, len(data), _STEP))
+            parts = (data[at : at + _STEP] for at in range(0, size, _STEP))
             if all(stream.read(len(part)) == part for part in parts):
                 return data
     raise Changed
