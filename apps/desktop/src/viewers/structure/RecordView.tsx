@@ -52,12 +52,8 @@ import {
 import type { Linked } from "../model/model";
 import { TOUCHING } from "../model/near";
 import { Divider } from "../tracks/Divider";
-import {
-	type Kept,
-	naturalHeight,
-	openedHeight,
-	TracksView,
-} from "../tracks/TracksView";
+import { naturalHeight, openedHeight } from "../tracks/heights";
+import { type Kept, TracksView } from "../tracks/TracksView";
 import {
 	elementsOf,
 	type Range,

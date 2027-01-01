@@ -18,6 +18,11 @@ import {
 	ticksOf,
 	zoomed,
 } from "../src/viewers/tracks/along";
+import {
+	naturalHeight,
+	openedHeight,
+	rowsOf,
+} from "../src/viewers/tracks/heights";
 import { DEV } from "./components-page";
 
 test.describe("along the line", () => {
@@ -82,13 +87,18 @@ test.describe("along the line", () => {
 					expect(columns[columns.length - 1].to).toBeGreaterThanOrEqual(
 						positionAt(view, room, room.width),
 					);
-					columns.slice(1).forEach((column, i) => {
-						expect(column.from).toBe(columns[i].to + 1);
-						expect(column.x).toBe(columns[i].next);
-						expect(columns[i].x + columns[i].width).toBeLessThanOrEqual(
-							column.x,
+					// All at once: there are thousands of them.
+					const isRight = columns.slice(1).every((column, i) => {
+						const before = columns[i];
+						return (
+							column.from === before.to + 1 &&
+							column.x === before.next &&
+							before.x + before.width <= column.x
 						);
 					});
+					expect(isRight, `${cell} from ${before} of ${room.length}`).toBe(
+						true,
+					);
 				}
 	});
 
@@ -168,6 +178,49 @@ test.describe("along the line", () => {
 		expect(leftOf(showing(view, long, [200, 200]), 201)).toBeCloseTo(
 			long.width - 48,
 		);
+	});
+});
+
+test.describe("one below the other", () => {
+	test("rows are whole, high enough and inside the pane at every height, and the button under them has its place", () => {
+		for (let height = 96; height < 1200; height += 23)
+			for (let count = 0; count <= 12; count++)
+				for (const withButton of [false, true]) {
+					const { room, values, all } = rowsOf(height, count, true, withButton);
+					const where = `${count} in ${height}`;
+					expect(values, where).toHaveLength(count);
+					const seen = values.filter(
+						({ top, height }) => top + height <= room.height,
+					);
+					// What is in the room ends with a row, or there is none.
+					const last = seen.at(-1);
+					expect(last ? last.top + last.height : 0, where).toBe(room.height);
+					const heights = values.map(({ height }) => height);
+					expect(Math.min(24, ...heights), where).toBe(24);
+					expect(Math.max(240, ...heights), where).toBe(240);
+					const isCut = seen.length < count;
+					expect(all > room.height, where).toBe(isCut);
+					if (room.height > 0)
+						expect(room.top + room.height, where).toBeLessThanOrEqual(
+							height - (isCut || withButton ? 28 : 0),
+						);
+					// Another one would have had no room.
+					if (isCut && !withButton)
+						expect(
+							room.top + (seen.length + 1) * 30 - 6,
+							where,
+						).toBeGreaterThan(height - 28);
+				}
+	});
+
+	test("as high as they open, each has room for its name in two lines", () => {
+		for (const count of [1, 2, 11]) {
+			const high = naturalHeight(count, true);
+			expect(rowsOf(high, count, true).values[0].height).toBe(32);
+			expect(
+				rowsOf(openedHeight(count, true), count, true, true).values[0].height,
+			).toBeGreaterThanOrEqual(32);
+		}
 	});
 });
 
