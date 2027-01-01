@@ -253,8 +253,17 @@ export function TableView({
 		setFailed(undefined);
 		// It lies over rows that go.
 		setOpened(undefined);
-		const isFirst = next.find && !query.find && !named;
-		if (isFirst) before.current = { query, top, left, place };
+		// Where a column was found by its name, all rows are there. It has led to that column, and not away from where somebody was.
+		const isFirst = next.find && !query.find;
+		if (isFirst) {
+			const was = named && before.current;
+			before.current = {
+				query,
+				top,
+				left: was?.left ?? left,
+				place: { at: place.at, column: was?.place.column ?? place.column },
+			};
+		}
 		// What is being drawn stays as far as it has come.
 		const { blocks } = latest.current;
 		becomes({
@@ -262,14 +271,11 @@ export function TableView({
 			...(isFirst && { before: blocks }),
 		});
 		// Whoever has gone to a row that was found, and looks at all of them again, stays with it.
-		const row =
-			query.find && !next.find && now.isAt
-				? pages.rowAt(place.at)?.row
-				: undefined;
+		const row = query.find && now.isAt ? pages.rowAt(place.at)?.row : undefined;
 		const isAll = taken?.of === "rows" && taken.rows === total;
 		let places: readonly number[] = [];
 		const gets = async (query: Query) => {
-			const from = row === undefined ? { from: 0 } : { row };
+			const from = row === undefined || query.find ? { from: 0 } : { row };
 			const wanted = places.length > 0 ? { places } : {};
 			const page = await read({ ...from, ...wanted, limit: PAGE, ...query });
 			if (page.ref.uri !== first.ref.uri) becomesOther.current();
@@ -297,7 +303,7 @@ export function TableView({
 			}
 			const was = before.current;
 			const isBack =
-				!next.find &&
+				!shown.find &&
 				was?.query.sort === next.sort &&
 				was?.query.down === next.down;
 			if (!next.find) before.current = undefined;
@@ -319,7 +325,7 @@ export function TableView({
 				name: isSameName ? undefined : names[0],
 				back: start ?? (isBack ? was : undefined),
 				isBack,
-				isLooking: next.find !== undefined,
+				isLooking: shown.find !== undefined,
 				rows: isSame
 					? blocks.filter(({ of }) => of !== "columns")
 					: rowsAt(
@@ -530,14 +536,17 @@ export function TableView({
 		// That an order could not be made is old news by then.
 		if (failed && !isOff) setFailed(undefined);
 	};
+	/** What is let go of among those that were found cannot be told from the many that wait. */
+	const tellsFewer = (was: chosen.Chosen, next: chosen.Chosen) => {
+		if (was.isShort && !next.isShort && next.anew) saysFew();
+	};
 	/** What somebody does to what is taken. */
 	const takes = (does: (now: chosen.Chosen) => chosen.Chosen) => {
 		const { current: was } = latest;
 		const next = does(was);
 		if (next === was) return;
 		becomes(next);
-		// What is let go of among those that were found cannot be told from the many that wait.
-		if (was.isShort && !next.isShort && next.anew) saysFew();
+		if (!next.held) tellsFewer(was, next);
 		forgets();
 		moves();
 		const size = takenOf(next.blocks, next.extent);
@@ -697,7 +706,10 @@ export function TableView({
 	const lets = () => {
 		drawer.current = undefined;
 		pressed.current = undefined;
-		if (latest.current.held) becomes(chosen.lets(latest.current));
+		const { current: now } = latest;
+		if (!now.held) return;
+		becomes(chosen.lets(now));
+		tellsFewer(now.held.was, now);
 	};
 	const takesAll = () => {
 		if (total > 0 && !isOff) takes(chosen.all);
@@ -834,7 +846,6 @@ export function TableView({
 			setNamed(undefined);
 			setFailed(undefined);
 			before.current = undefined;
-			becomes({ ...latest.current, before: undefined });
 			tells(rowsText(total));
 			return false;
 		}
@@ -885,7 +896,8 @@ export function TableView({
 	const goesToFirst = ({ find }: Query, names: readonly number[]) => {
 		goes.current = false;
 		if (total === 0) return;
-		if (names.length > 0) goesTo({ at: 0, column: names[0] });
+		const at = Math.max(latest.current.place.at, 0);
+		if (names.length > 0) goesTo({ at, column: names[0] });
 		else if (find) void goesToHit(0, find, 1);
 	};
 	/** The next one of what was found, or the one before; after the last one comes the first. */
@@ -943,6 +955,12 @@ export function TableView({
 	}, [pages, unseen]);
 
 	// ---- The keys ----
+	const endsAdding = () => {
+		if (!latest.current.isAdding) return false;
+		becomes({ ...latest.current, isAdding: false });
+		tells("The next block is not added");
+		return true;
+	};
 	const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
 		const { key, shiftKey, altKey } = event;
 		if (event.nativeEvent.isComposing) return;
@@ -1007,10 +1025,7 @@ export function TableView({
 		if (!isHere) return;
 		if (key === "Escape" && now.isAdding) {
 			event.stopPropagation();
-			return does(() => {
-				becomes({ ...latest.current, isAdding: false });
-				tells("The next block is not added");
-			});
+			return does(endsAdding);
 		}
 		if (key === "Escape" && (blocks.length > 0 || words)) {
 			event.stopPropagation();
@@ -1056,6 +1071,8 @@ export function TableView({
 				if (at >= 0) takes(chosen.nothing);
 				becomes(chosen.goes(latest.current, to));
 			});
+		const isPress = (key === "Enter" || key === " ") && !shiftKey && !isEnd;
+		if (isPress && at < 0) return does(() => sorts(column));
 		if (isOff) return;
 		if (key === " " && shiftKey && at >= 0) {
 			const row: Block = { from: place, to: place, of: "rows" };
@@ -1072,11 +1089,9 @@ export function TableView({
 			return does(() =>
 				takes((now) => chosen.toggles(now, { from: place, to: place })),
 			);
-		if (isFar) return;
-		if ((key === "Enter" || key === " ") && !shiftKey)
+		if (isPress)
 			return does(() => {
-				if (at < 0) sorts(column);
-				else if (!isPlaceShown) shows(place);
+				if (!isPlaceShown) shows(place);
 				else if (isOpenable(place)) opens(place);
 			});
 	};
@@ -1176,6 +1191,11 @@ export function TableView({
 							where={rowsText(first.rows_in_file)}
 							words={words}
 							onWords={setWords}
+							onEscape={() => {
+								if (endsAdding()) return true;
+								setWords("");
+								return words !== "";
+							}}
 							count={
 								words.trim() && !asked && !failed
 									? named

@@ -10,6 +10,7 @@ export function Finder({
 	words,
 	onWords,
 	count,
+	onEscape,
 	onEnter,
 	onDown,
 }: {
@@ -20,6 +21,8 @@ export function Finder({
 	onWords: (words: string) => void;
 	/** What was found, once that is known. */
 	count: string | undefined;
+	/** Whether it did something. */
+	onEscape: () => boolean;
 	/** To what was found, or to the one before. */
 	onEnter: (way: 1 | -1) => void;
 	/** Into the table. */
@@ -40,11 +43,10 @@ export function Finder({
 				value={words}
 				onChange={({ target }) => onWords(target.value)}
 				onKeyDown={(event) => {
-					if (event.key === "Escape" && words) {
-						event.stopPropagation();
-						onWords("");
-					} else if (event.nativeEvent.isComposing) {
-						// Enter takes what is being written then.
+					if (event.nativeEvent.isComposing) {
+						// Enter takes what is being written then, and Escape does not.
+					} else if (event.key === "Escape") {
+						if (onEscape()) event.stopPropagation();
 					} else if (event.key === "Enter") {
 						event.preventDefault();
 						onEnter(event.shiftKey ? -1 : 1);

@@ -269,6 +269,12 @@ test("more rows than can wait are known as long as what was taken before is", ()
 	});
 	// Where nothing was taken before, nothing is short.
 	expect(chosen.lands(start, looking).isShort).toBeUndefined();
+	// What a search that came to nothing has left behind does not keep them: in another order they are gone.
+	const gaveUp = { ...all, before: all.blocks };
+	const sorted = { ...anew, isTooMany: true };
+	expect(chosen.hasLost(gaveUp, chosen.lands(gaveUp, sorted), sorted)).toBe(
+		true,
+	);
 });
 
 test("with Shift+F8 somebody goes on, looks for other rows and goes to what they have found, and it is still on", () => {
@@ -291,6 +297,9 @@ test("with Shift from a name into the rows they are taken without the names, and
 	expect(size(chosen.takesColumn(columns, 4, true))).toBe("4 columns");
 	expect(size(chosen.takesColumn(columns, 6, true))).toBe("6 columns");
 	expect(size(chosen.takesColumn(start, 6, true))).toBe("1 column");
+	// To be added is never to be let go of.
+	const on = adds(chosen.goes(columns, { at: -1, column: 3 }));
+	expect(size(chosen.takesColumn(on, 4, true))).toBe("3 columns");
 });
 
 test("where everything is taken the keys stay where they are", () => {

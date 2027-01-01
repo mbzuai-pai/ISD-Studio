@@ -214,7 +214,7 @@ export const hasLost = (
 	now: Chosen,
 	{ isTooMany, isBack }: { isTooMany: boolean; isBack: boolean },
 ) =>
-	(isTooMany && was.blocks !== was.before) ||
+	(isTooMany && was.blocks !== now.before) ||
 	(was.isShort === true && !now.isShort && !isBack);
 
 /** Other rows are shown: others were looked for, or the order is another one. */
@@ -245,7 +245,7 @@ export function lands(
 		back: Place | undefined;
 		/** They have only looked for something: what was taken before is taken again. */
 		isBack: boolean;
-		/** Not all rows are shown, or something was found by its name. */
+		/** Not all rows are shown. */
 		isLooking: boolean;
 	},
 ): Chosen {
@@ -272,7 +272,7 @@ export function lands(
 		? [...before, ...kept.filter((one) => !isIn(one, before, extent))]
 		: kept;
 	if (at !== null) {
-		const to = { at, column: place.column };
+		const to = { at, column: name ?? place.column };
 		return {
 			...next,
 			place: to,
