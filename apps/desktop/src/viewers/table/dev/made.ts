@@ -115,6 +115,14 @@ export const TABLES = {
 			],
 		],
 	},
+	letters: {
+		columns: [text("Sample", 16), number("Reads")],
+		count: 3,
+		cells: (row: number) => [
+			["контроль, 37 °C", "обработка", "ill, ill, ill, i"][row],
+			`${row}`,
+		],
+	},
 	empty: {
 		columns: [text("Sample"), number("Reads")],
 		count: 0,

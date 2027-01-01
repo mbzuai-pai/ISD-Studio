@@ -82,13 +82,16 @@ function widestOf(
 	texts: readonly string[],
 	widthOf: WidthOf,
 	isCode: boolean,
-): { text: string; width: number } {
+): { text: string; width: number; letters: number } {
 	let widest = { text: "", width: 0 };
+	/** So many has the longest one, which can be another. */
+	let letters = 1;
 	for (const text of texts) {
 		const width = widthOf(text, isCode);
 		if (width > widest.width) widest = { text, width };
+		letters = Math.max(letters, text.length);
 	}
-	return widest;
+	return { ...widest, letters };
 }
 
 export type Fit = {
@@ -139,11 +142,13 @@ export function fitted(
 		grid,
 		shown.map(({ text }, column) => ({ text, isCode: codes.has(column) })),
 	);
-	const needed = shown.map(({ text, width: own }, column) => {
-		const width = Math.max(own, words[column]);
+	const needed = shown.map(({ width: own, letters }, column) => {
 		const { kind, longest } = columns[column];
+		// Only a number has to have the room that its cell reckons with: a text is shown as far as it goes.
+		const width =
+			kind === "text" ? words[column] : Math.max(own, words[column]);
 		// Rows that are not here yet can have longer cells. Of a number no more is shown than of these.
-		const more = kind === "text" ? longest / Math.max(text.length, 1) : 1;
+		const more = kind === "text" ? longest / letters : 1;
 		const wide = Math.max(names[column] + SIGN, width * Math.max(more, 1));
 		return Math.ceil(Math.max(wide + 2 * BESIDE, NARROWEST));
 	});
@@ -176,7 +181,7 @@ export function fits(
 	isCode: boolean,
 	widthOf: WidthOf,
 ) {
-	const { text, width } = widestOf(
+	const { text, width, letters } = widestOf(
 		cells.map((text) => textOf(text, kind)),
 		widthOf,
 		isCode,
@@ -185,7 +190,8 @@ export function fits(
 		{ text, isCode },
 		{ text: oneLine(name) },
 	]);
-	const more = kind === "text" ? longest / Math.max(text.length, 1) : 1;
-	const wide = Math.max(words, width) * Math.max(more, 1);
+	const more = kind === "text" ? longest / letters : 1;
+	const wide =
+		(kind === "text" ? words : Math.max(words, width)) * Math.max(more, 1);
 	return Math.ceil(Math.max(wide, of + SIGN) + 2 * BESIDE);
 }

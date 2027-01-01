@@ -642,6 +642,25 @@ test.describe("other files", () => {
 		await expect(column(page, "Column 3")).toHaveText("");
 	});
 
+	test("a column of names in another alphabet is as wide as they are, and no wider", async ({
+		page,
+	}) => {
+		await opens(page, "=letters");
+		const name = cells(page, 1).first();
+		await expect(name).toHaveText("контроль, 37 °C");
+		const { cell, words } = await name.evaluate((at) => {
+			const range = document.createRange();
+			range.selectNodeContents(at);
+			return {
+				cell: at.getBoundingClientRect().width,
+				words: range.getBoundingClientRect().width,
+			};
+		});
+		expect(cell - 20 - words).toBeGreaterThanOrEqual(0);
+		// The longest one in the file has one letter more than these.
+		expect(cell - 20 - words).toBeLessThan(12);
+	});
+
 	test("a cell with lines of its own stands in one line, and is read and copied with all of them", async ({
 		page,
 	}) => {
