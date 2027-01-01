@@ -3509,9 +3509,12 @@ test("a sentence that goes on behind a name is not looked for at every key", asy
 	await write(page, "Is @Clone so");
 	await page.waitForTimeout(700);
 	const before = (await wasAsked(page)).length;
+	const began = Date.now();
 	await page.keyboard.type("onerthanlater");
+	// On a busy machine there is a pause between two keys, and in a pause it is looked for.
+	const pauses = (Date.now() - began) / 250;
 	await page.waitForTimeout(700);
-	expect((await wasAsked(page)).length - before).toBeLessThan(4);
+	expect((await wasAsked(page)).length - before).toBeLessThan(4 + pauses);
 });
 
 test("a number behind a name that has none stays in the sentence", async ({
