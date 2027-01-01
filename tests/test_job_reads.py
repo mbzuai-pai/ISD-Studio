@@ -33,6 +33,7 @@ from test_workspace_preview import own_folders, previews  # noqa: F401
 from isd_studio import job_reads, runtime, safeguards, workspace
 from isd_studio.jobs import Commanded, JobContext, Jobs
 from isd_studio.paths import data_directory
+from isd_studio.workspace import answering
 from isd_studio.workspace.runs import Run, RunError, Runs
 from isd_studio.workspace.store import ProjectStore
 from isd_studio.workspace.words import say
@@ -808,3 +809,30 @@ def test_the_queue_is_asked_before_a_snapshot_of_the_project_is_held(
         asked.clear()
         ask()
         assert asked and not any(asked), asked
+
+
+def test_many_records_to_read_are_not_taken_for_a_folder_that_is_stuck(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for _ in range(5):
+        a_run(lab)
+    monkeypatch.setattr(answering, "STUCK", 0.6)
+    really = Runs.read
+    refused: list[Exception] = []
+
+    def another() -> None:
+        try:
+            answering.folder_of(lab.project.folder).refuse()
+        except answering.Unanswered as exc:
+            refused.append(exc)
+
+    def slow(self: Runs, run_id: str) -> Run:
+        time.sleep(0.2)
+        other = threading.Thread(target=another)  # as another request would ask
+        other.start()
+        other.join()
+        return really(self, run_id)
+
+    monkeypatch.setattr(Runs, "read", slow)
+    assert listed(lab, query="&limit=1")["total"] == 5
+    assert refused == []

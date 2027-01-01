@@ -285,14 +285,16 @@ class JobReads:
         seen: dict[str, _Seen] = {}
         try:
             with self._in_folder():
-                for run_id, stamp in self.runs.stamped():
-                    known = before.get(run_id)
-                    if known is None or known.stamp != stamp:
-                        record = self._load(run_id)
-                        if record is None:
-                            continue
-                        known = _Seen(stamp, record.kind == "job", record.job)
-                    seen[run_id] = known
+                stamped = self.runs.stamped()
+            # each record is a call of its own: many of them are no stuck folder
+            for run_id, stamp in stamped:
+                known = before.get(run_id)
+                if known is None or known.stamp != stamp:
+                    record = self._load(run_id)
+                    if record is None:
+                        continue
+                    known = _Seen(stamp, record.kind == "job", record.job)
+                seen[run_id] = known
         except (RunError, OSError):
             log.warning("The runs of a project could not be listed", exc_info=True)
         _SEEN[key] = seen
