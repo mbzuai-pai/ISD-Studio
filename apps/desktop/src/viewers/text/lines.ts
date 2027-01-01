@@ -1,45 +1,102 @@
 // The lines of a file that are here, in the version that is shown. A file that only grows is read on, and its lines stay.
 import { PAGE, Pages } from "../pages";
-import type { ReadText, TextLine, TextPage } from "./text";
+import type { Found, ReadText, TextLine, TextPage } from "./text";
 
 /** So many letters are copied at most: the system takes its time over more, and no program takes as much. */
 export const COPIED_AT_MOST = 64_000_000;
+export const TOO_MUCH = "that is more than the clipboard takes.";
 
 const linesOf = ({ from, lines }: TextPage) => ({ from, items: lines });
+type Asked = Omit<Parameters<ReadText>[0], "version">;
+const isWhole = ({ cut }: TextLine) => !cut;
 
-export class Lines extends Pages<TextLine> {
+/** Lines that are shown: those of a file, or some of them. */
+export class Texts extends Pages<TextLine> {
+	/** The text from here to there, each line as long as it is. */
+	textOf = async (from: number, to: number) => {
+		const texts: string[] = [];
+		let letters = 0;
+		await this.goesThrough(
+			from,
+			to,
+			isWhole,
+			({ text }) => {
+				letters += text.length + 1;
+				if (letters > COPIED_AT_MOST) throw new Error(TOO_MUCH);
+				texts.push(text);
+			},
+			"a line in it is too long.",
+		);
+		return texts;
+	};
+	/** The number of a line in the file, from 0; undefined until it is known. */
+	numberOf = (line: number): number | undefined => line;
+}
+
+/** The lines that have what somebody looks for, and no others. */
+export class Only extends Texts {
+	constructor(
+		readonly find: string,
+		total: number,
+		reads: Texts["reads"],
+	) {
+		super({ from: 0, items: [] }, total, reads, isWhole, "These lines");
+	}
+	numberOf = (line: number) => this.itemAt(line)?.at;
+	/** There are more of them by now. */
+	grows = async (total: number) => {
+		if (total === this.total) return;
+		// The last one that is here can have been written only in part before.
+		const more = await this.reads(Math.max(this.total - 1, 0), PAGE);
+		this.total = total;
+		this.takes(more);
+		this.tells();
+	};
+}
+
+export class Lines extends Texts {
 	#version: string;
+	#only?: Only;
 	longest: number;
+	/** The bytes of all of it. */
+	size: number;
 	/** The file goes on behind what is here. */
 	hasMore: boolean;
+	/** It has been read on since it was opened. */
+	hasGrown = false;
+	/** It is another file by now, and that one is being read. */
+	isOther = false;
 	constructor(
 		readonly read: ReadText,
 		first: TextPage,
-		/** The file is another one by now. */
-		readonly onOther: () => void,
+		/** The file is another one by now. It rejects where that cannot be read. */
+		readonly onOther: () => Promise<void>,
 	) {
 		super(
 			linesOf(first),
 			first.lines_in_file,
 			async (from, limit, whole) =>
 				linesOf(await this.#asks({ from, limit, whole })),
-			({ cut }) => !cut,
+			isWhole,
 			"These lines",
 		);
 		this.#version = first.ref.uri;
 		this.longest = first.longest;
+		this.size = first.size ?? 0;
 		this.hasMore = first.more ?? false;
 	}
-	#isOther = false;
-	async #asks(
-		asked: Omit<Parameters<ReadText>[0], "version">,
-	): Promise<TextPage> {
+	async #asks(asked: Asked): Promise<TextPage> {
 		const version = this.#version;
 		const page = await this.read({ ...asked, version });
 		if (page.ref.uri !== version) {
 			// Several answers can say so at the same time.
-			if (!this.#isOther) this.onOther();
-			this.#isOther = true;
+			if (!this.isOther) {
+				this.isOther = true;
+				this.onOther().catch(() => {
+					this.isOther = false;
+					this.tells();
+				});
+			}
 			throw new Error("The file has changed meanwhile.");
 		}
 		// It has been read on since: the last line of this version may be longer by now.
@@ -50,42 +107,47 @@ export class Lines extends Pages<TextLine> {
 		}
 		return page;
 	}
-	/** Which lines have it, and how many: the service names the first 10,000 of them. */
-	finds = async (find: string) => {
-		const page = await this.#asks({ from: 0, limit: 1, find });
-		return { find, lines: page.found ?? [], total: page.found_total ?? 0 };
+	/** Which lines have it, and how many: where they are too many, those around a line. */
+	finds = async (find: string, near = 0): Promise<Found> => {
+		const page = await this.#asks({ from: 0, limit: 1, find, near });
+		const lines = page.found ?? [];
+		const total = page.found_total ?? lines.length;
+		if (this.#only?.find === find) await this.#only.grows(total);
+		return {
+			find,
+			lines,
+			before: page.found_before ?? 0,
+			total,
+			along: page.found_along ?? undefined,
+		};
+	};
+	/** Only the lines that have it: the same ones as long as the same is looked for, so that they stay while the file grows. */
+	only = ({ find, total }: Found) => {
+		if (this.#only?.find !== find)
+			this.#only = new Only(find, total, async (from, limit, whole) =>
+				linesOf(await this.#asks({ from, limit, whole, find, only: true })),
+			);
+		return this.#only;
 	};
 	/** Reads on where the file goes on by now. Whether it did. */
-	readsOn = async () => {
+	readsOn = async (
+		/** Before anything of it is shown. */
+		begins: () => void,
+	) => {
 		const from = Math.max(this.total - 1, 0);
 		// The service looks whether what is here is still the beginning of the file.
 		const { more } = await this.#asks({ from, limit: 1 });
 		if (!more) return false;
 		const page = await this.read({ from, limit: PAGE });
+		begins();
 		this.#version = page.ref.uri;
 		this.total = page.lines_in_file;
 		this.longest = Math.max(this.longest, page.longest);
+		this.size = page.size ?? 0;
 		this.hasMore = page.more ?? false;
+		this.hasGrown = true;
 		this.takes(linesOf(page));
 		this.tells();
 		return true;
-	};
-	/** The text from here to there, each line as long as it is. */
-	textOf = async (from: number, to: number) => {
-		const texts: string[] = [];
-		let letters = 0;
-		await this.goesThrough(
-			from,
-			to,
-			({ cut }) => !cut,
-			({ text }) => {
-				letters += text.length + 1;
-				if (letters > COPIED_AT_MOST)
-					throw new Error("that is more than the clipboard takes.");
-				texts.push(text);
-			},
-			"a line in it is too long.",
-		);
-		return texts;
 	};
 }

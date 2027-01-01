@@ -2,6 +2,7 @@
 import { cn } from "@/lib/utils";
 import { type Laid, letterAt, ROW, runsOf, xOf } from "./lay";
 import { partOf, type Spot, type Stretch } from "./text";
+import type { Tone, Toned } from "./tones";
 
 export type DrawnRow = {
 	line: number;
@@ -13,34 +14,41 @@ export type DrawnRow = {
 	y: number;
 };
 
+const TONES: { [tone in Tone | "none"]: string } = {
+	none: "",
+	quiet: "text-quiet",
+	warning: "text-warning",
+	danger: "text-danger",
+};
 const within = (at: number, from: number, to: number) =>
 	Math.min(Math.max(at, from), to);
 
 export function TextRow({
 	row: { line, laid, nth, y },
-	isNumbered,
+	number: n,
 	gutter,
 	left,
 	room,
+	tones,
 	hits,
-	isOnHit,
 	stretch,
 	caret,
 	isBright,
 	onOpens,
 }: {
 	row: DrawnRow;
-	isNumbered: boolean;
+	/** Its number in the file, from 0, where that is known and stands in this row. */
+	number: number | undefined;
 	/** The width of the numbers. */
 	gutter: number;
 	/** So far the view was moved to the right. */
 	left: number;
 	/** The width for the text. */
 	room: number;
+	/** What is told by a colour. */
+	tones: readonly Toned[];
 	/** Where the line has what was looked for. */
 	hits: readonly (readonly [number, number])[];
-	/** And it is the line that somebody went to. */
-	isOnHit: boolean;
 	stretch: Stretch | undefined;
 	caret: Spot | undefined;
 	isBright: boolean;
@@ -49,7 +57,7 @@ export function TextRow({
 	const row = laid?.rows[nth];
 	const isLast = laid && nth === laid.rows.length - 1;
 	const place = { top: y, height: ROW };
-	const number = isNumbered && (
+	const number = n !== undefined && (
 		<span
 			data-slot="text-number"
 			className={cn(
@@ -58,13 +66,19 @@ export function TextRow({
 			)}
 			style={{ width: gutter, paddingRight: 14 }}
 		>
-			{line + 1}
+			{n + 1}
 		</span>
 	);
 	if (!laid || !row)
 		return (
 			<div className="absolute inset-x-0" style={place}>
 				{number}
+				<i
+					aria-hidden
+					data-slot="text-awaited"
+					className="absolute top-1.5 h-1.5 w-40 max-w-1/2 animate-late rounded-full bg-fill"
+					style={{ left: gutter }}
+				/>
 			</div>
 		);
 	const { line: letters } = laid;
@@ -77,9 +91,15 @@ export function TextRow({
 		row.to,
 		letterAt(letters, begins + left - row.indent + room) + 2,
 	);
+	/** Somebody is at this place, and has nothing selected there. */
+	const isOn = (begin: number) =>
+		!stretch && caret?.line === line && caret.at === begin;
 	const marks = hits
 		.filter(([begin, end]) => end > from && begin < to)
-		.map(([begin, end]) => [within(begin, from, to), within(end, from, to)]);
+		.map(([begin, end]) => ({
+			of: [within(begin, from, to), within(end, from, to)] as const,
+			isOn: isOn(begin),
+		}));
 	const part = stretch && partOf(stretch, line);
 	const taken = part && {
 		from: within(part.from, from, to),
@@ -87,9 +107,17 @@ export function TextRow({
 		// The end of the line is a letter too.
 		isOn: isLast && !laid.isShort && part.isOn,
 	};
-	const isIn = (at: number, [begin, end]: readonly number[]) =>
-		at >= begin && at < end;
-	const borders = [...marks.flat(), ...(taken ? [taken.from, taken.to] : [])];
+	const isIn = (
+		at: number,
+		[begin, end]: readonly [number, number, ...Tone[]],
+	) => at >= begin && at < end;
+	const toned = tones.filter(([begin, end]) => end > from && begin < to);
+	const borders = [
+		...marks.flatMap(({ of }) => of),
+		...(taken ? [taken.from, taken.to] : []),
+		...toned.map(([begin]) => begin),
+		...toned.map(([, end]) => end),
+	];
 	const box = (from: number, to: number, more = 0) => ({
 		left: xIn(from),
 		width: xIn(to) - xIn(from) + more,
@@ -105,14 +133,15 @@ export function TextRow({
 					style={box(taken.from, taken.to, taken.isOn ? letters.cell : 0)}
 				/>
 			)}
-			{marks.map(([begin, end]) => (
+			{marks.map(({ of: [begin, end], isOn }) => (
 				<i
 					key={begin}
 					aria-hidden
 					data-slot="text-hit"
+					data-on={isOn || undefined}
 					className={cn(
 						"absolute inset-y-px rounded-xs forced-colors:hidden",
-						isOnHit ? "bg-warning/60" : "bg-warning/25",
+						isOn ? "bg-warning/60" : "bg-warning/25",
 					)}
 					style={box(begin, end)}
 				/>
@@ -125,8 +154,11 @@ export function TextRow({
 						"absolute whitespace-pre",
 						sign &&
 							"rounded-xs text-center shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:border",
-						marks.some((mark) => isIn(from, mark)) &&
-							"forced-colors:bg-[Mark] forced-colors:text-[MarkText] forced-colors:forced-color-adjust-none",
+						marks.some(({ of }) => isIn(from, of))
+							? "forced-colors:bg-[Mark] forced-colors:text-[MarkText] forced-colors:forced-color-adjust-none"
+							: TONES[toned.find((tone) => isIn(from, tone))?.[2] ?? "none"],
+						marks.some(({ of, isOn }) => isOn && isIn(from, of)) &&
+							"forced-colors:outline-2",
 						taken &&
 							isIn(from, [taken.from, taken.to]) &&
 							"forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:forced-color-adjust-none",

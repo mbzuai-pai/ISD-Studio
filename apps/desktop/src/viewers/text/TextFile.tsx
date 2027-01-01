@@ -2,8 +2,8 @@
 import { useMemo, useState } from "react";
 import { PAGE } from "../pages";
 import { FilePane, Known, knownOf, useFile } from "../reading";
-import { type Look, TextView } from "./TextView";
-import type { ReadText } from "./text";
+import { TextView } from "./TextView";
+import type { ReadText, TextPage } from "./text";
 
 export function TextFile({
 	file,
@@ -20,8 +20,8 @@ export function TextFile({
 	onTell: (what: string) => void;
 	onSay: (why: string) => void;
 }) {
-	/** How somebody had the file before them as it was before. */
-	const [start, setStart] = useState<{ ref: string; look: Look }>();
+	/** What the file has become since it was opened. */
+	const [other, setOther] = useState<{ ref: string; page: TextPage }>();
 	const reads = useMemo(() => () => read({ from: 0, limit: PAGE }), [read]);
 	const { reading, tries, again } = useFile(file.ref, "", reads);
 	return (
@@ -33,23 +33,22 @@ export function TextFile({
 			known={knownOf}
 			onTell={onTell}
 		>
-			{(first, onAgain) => (
-				<TextView
-					name={file.name}
-					first={first}
-					start={start?.ref === file.ref ? start.look : undefined}
-					read={read}
-					title={knownOf(first) && <Known>{knownOf(first)}</Known>}
-					isLive={isLive}
-					onOther={(look) => {
-						setStart({ ref: file.ref, look });
-						onSay("The file has changed: this is its text now.");
-						onAgain();
-					}}
-					onTell={onTell}
-					onSay={onSay}
-				/>
-			)}
+			{(first) => {
+				const known = knownOf(other?.ref === file.ref ? other.page : first);
+				return (
+					<TextView
+						key={file.ref}
+						name={file.name}
+						first={first}
+						read={read}
+						title={known && <Known>{known}</Known>}
+						isLive={isLive}
+						onOther={(page) => setOther({ ref: file.ref, page })}
+						onTell={onTell}
+						onSay={onSay}
+					/>
+				);
+			}}
 		</FilePane>
 	);
 }

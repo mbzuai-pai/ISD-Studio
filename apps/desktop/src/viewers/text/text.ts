@@ -7,6 +7,8 @@ export type TextLine = {
 	text: string;
 	/** It is longer than this. */
 	cut?: boolean;
+	/** Its number in the file, where only some of its lines were asked for. */
+	at?: number;
 };
 /** What the service answers (`GET …/text`): some lines of a file. They count from 0. */
 export type TextPage = {
@@ -22,10 +24,16 @@ export type TextPage = {
 	from: number;
 	/** From there on, without a gap. They can be fewer than were asked for, and are never none as long as there are lines. */
 	lines: readonly TextLine[];
-	/** The lines that have what was looked for, the first 10,000 of them. */
+	/** The bytes of all the text, as it is shown. */
+	size?: number;
+	/** The lines that have what was looked for: all of them, or 10,000 around the line that was named. */
 	found?: readonly number[] | null;
+	/** So many of them come before these. */
+	found_before?: number | null;
 	/** So many have it. */
 	found_total?: number | null;
+	/** Where in the file they are, where not all of them are named: from one line to another, in the order of the file. */
+	found_along?: readonly (readonly [number, number])[] | null;
 };
 /** Asks Studio for lines. It rejects with an error whose message is a sentence for a person. */
 export type ReadText = (asked: {
@@ -35,6 +43,10 @@ export type ReadText = (asked: {
 	limit: number;
 	/** Up to `FIND` letters. */
 	find?: string;
+	/** Of the lines that have it those around this one are named. */
+	near?: number;
+	/** And only these lines are given: `from` counts among them. */
+	only?: boolean;
 	/** Lines as long as they are. */
 	whole?: boolean;
 }) => Promise<TextPage>;
@@ -46,6 +58,10 @@ export const linesText = (n: number) => count(n, "line");
 /** Files whose lines are sentences or messages: they are wrapped at first. In code and in data the columns say something. */
 const WORDS = /(^|\/)[^./]+$|\.(log|txt|text|md|markdown|rst|tex|out|err)$/i;
 export const isWords = (name: string) => WORDS.test(name);
+
+/** What programs write while they run: their words for what went wrong have a colour. */
+const LOGS = /(^|\/)[^./]+$|\.(log|out|err)$/i;
+export const isLogged = (name: string) => LOGS.test(name);
 
 /** As the service compares: capitals beside small letters, and the two signs for a millionth, which look the same. */
 const plain = (text: string) => text.toLowerCase().replaceAll("µ", "μ");
@@ -63,18 +79,66 @@ export function hitsIn(text: string, find: string) {
 		hits.push([at, at + word.length]);
 	return hits;
 }
-/** "line 120", ":120" and "120" name a line, where the file does not have these words. */
+/** What begins with a colon is never looked for: it names a line, as in other editors. */
+export const isNumber = (words: string) => /^\s*:/.test(words);
+/** ":120" names a line, or the last one where there are not so many. So do "line 120" and "120", where the file does not have these words. */
 export function lineNamed(words: string, lines: number) {
 	const [, digits] = /^\s*(?:l|line|:)?\s*([\d,]+)\s*$/i.exec(words) ?? [];
 	const number = Number(digits?.replaceAll(",", ""));
-	return number >= 1 && number <= lines ? number - 1 : undefined;
+	if (!(number >= 1)) return undefined;
+	if (number > lines) return isNumber(words) ? lines - 1 : undefined;
+	return number - 1;
 }
 
-/** Which of these lines comes after this one, or before it; after the last one comes the first again. They go up. */
-export function nextOf(lines: readonly number[], line: number, way: 1 | -1) {
-	const last = lastBefore(lines, way > 0 ? line : line - 1);
-	if (way < 0) return lines[last] < line ? last : lines.length - 1;
-	return lines[last] > line ? 0 : (last + 1) % lines.length;
+/** What was found: all lines that have it, or some of them around a place. */
+export type Found = {
+	find: string;
+	lines: readonly number[];
+	/** So many come before these. */
+	before: number;
+	total: number;
+	/** Where the lines that have it are, where not all of them are here. */
+	along?: readonly (readonly [number, number])[];
+};
+/** Which of them a line is, from 0; -1 where it is none of those that are here. */
+export function nthOf({ lines, before }: Found, line: number) {
+	const at = lastBefore(lines, line);
+	return lines[at] === line ? before + at : -1;
+}
+/**
+ * The line that comes after this one, or before it; after the last one comes the first again. Where that one is not here: around which
+ * line it is to be asked for, and whether it is an end of them.
+ */
+export function stepFrom(
+	{ lines, before, total }: Found,
+	line: number,
+	way: 1 | -1,
+	/** The last one of the file. */
+	last: number,
+): { to: number } | { near: number; end?: 0 | -1 } {
+	const isBegun = before === 0;
+	const isEnded = before + lines.length === total;
+	const at = lastBefore(lines, way > 0 ? line : line - 1);
+	if (way > 0) {
+		const next = lines[at] > line ? at : at + 1;
+		if (next < lines.length) return { to: lines[next] };
+		if (!isEnded) return { near: line + 1 };
+		return isBegun ? { to: lines[0] } : { near: 0, end: 0 };
+	}
+	if (lines[at] < line) return { to: lines[at] };
+	if (!isBegun) return { near: line - 1 };
+	return isEnded ? { to: lines[lines.length - 1] } : { near: last, end: -1 };
+}
+/** And which of the places in a line: the first one, the last one, or the one after or before a letter. */
+export type Which = "first" | "last" | { after: number } | { before: number };
+export function placeIn(
+	hits: readonly (readonly [number, number])[],
+	pick: Which,
+) {
+	if (pick === "first") return hits[0];
+	if (pick === "last") return hits[hits.length - 1];
+	if ("after" in pick) return hits.find(([from]) => from > pick.after);
+	return hits.filter(([from]) => from < pick.before).pop();
 }
 
 /** A place between two letters of a line. */

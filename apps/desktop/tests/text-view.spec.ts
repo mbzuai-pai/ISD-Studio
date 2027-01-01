@@ -215,7 +215,7 @@ test.describe("a file", () => {
 		await keys(page, "ControlOrMeta+End");
 		await more.click();
 		await expect(toast(page)).toContainText(
-			"Only the first 200,000 letters of a line are shown.",
+			"Only the first 200,000 characters of a line are shown.",
 		);
 	});
 });
@@ -252,6 +252,39 @@ test.describe("moving in it", () => {
 		await expect
 			.poll(async () => (await numbers(page).last().textContent()) ?? "")
 			.not.toBe("4207");
+	});
+
+	test("however slowly somebody scrolls, it goes as far as they do", async ({
+		page,
+	}) => {
+		await opens(page);
+		await text(page).hover();
+		const scrolls = async (by: number) => {
+			for (let i = 0; i < 40; i++) {
+				await page.mouse.wheel(0, by);
+				await page.evaluate(
+					() => new Promise((done) => requestAnimationFrame(done)),
+				);
+			}
+		};
+		await scrolls(5);
+		// Eleven rows and two pixels of one.
+		const y = async () =>
+			((await rows(page).first().boundingBox())?.y ?? 0) -
+			((await text(page).boundingBox())?.y ?? 0);
+		await expect.poll(y).toBe(-2);
+		expect((await numbers(page).first().textContent()) ?? "").toBe("12");
+		await scrolls(-5);
+		await expect.poll(y).toBe(0);
+		await begins(page, 1);
+		// As slowly goes who draws a selection just beyond the edge.
+		await page.mouse.move(...(await before(page, 3, 0)));
+		await page.mouse.down();
+		const area = await text(page).boundingBox();
+		if (!area) throw new Error("it is not there");
+		await page.mouse.move(area.x + 200, area.y + area.height + 2, { steps: 3 });
+		await expect.poll(async () => (await sight(page))[0]).toBeGreaterThan(8);
+		await page.mouse.up();
 	});
 
 	test("the bar leads to any place of millions of lines, and its ends are theirs", async ({
@@ -385,7 +418,7 @@ test.describe("taking from it", () => {
 		await page.mouse.click(...(await before(page, 9, 10)));
 		await page.keyboard.up("Shift");
 		expect(await copies(page)).toBe(line(9).slice(3, 10));
-		await expect(button(page, "Copy 7 letters")).toBeVisible();
+		await expect(button(page, "Copy 7 characters")).toBeVisible();
 		await keys(page, "Escape");
 		await expect(taken(page)).toHaveCount(0);
 	});
@@ -481,7 +514,7 @@ test.describe("taking from it", () => {
 		await keys(page, "Shift+ArrowRight");
 		expect(await copies(page)).toBe("✅");
 		await keys(page, "End", "Shift+Home");
-		await expect(spoken(page)).toContainText("46 letters selected");
+		await expect(spoken(page)).toContainText("46 characters selected");
 		expect(await copies(page)).toBe(TEXTS.letters.line(3));
 		await keys(page, "ArrowDown", "Home", "Shift+ArrowDown", "Shift+End");
 		expect(await copies(page)).toBe("a\ttab\tand\tcolumns\n1\t22\t333");
@@ -587,6 +620,174 @@ test.describe("finding in it", () => {
 		await expect(hits(page)).toBeInViewport();
 	});
 
+	test("the steps go through all that a line has of it, and the one where somebody is stands out", async ({
+		page,
+	}) => {
+		await opens(page, "=long");
+		await field(page).fill("RNA-00");
+		await expect(page.getByText("1/1 line")).toBeVisible();
+		/** Where it is that somebody is on, among those that are drawn. */
+		const on = () =>
+			hits(page).evaluateAll((all) =>
+				all
+					.filter((hit) => hit.matches("[data-on]"))
+					.map((hit) => all.indexOf(hit)),
+			);
+		await expect.poll(on).toEqual([0]);
+		const spot = () => caret(page).boundingBox();
+		const first = await spot();
+		await field(page).press("Enter");
+		await expect.poll(on).toEqual([1]);
+		// Nine of them: RNA-001 to RNA-009, and round.
+		for (let i = 0; i < 7; i++) await field(page).press("Enter");
+		const ninth = await text(page).evaluate(
+			(area) => area.querySelector("[data-on]")?.parentElement?.textContent,
+		);
+		expect(ninth).toContain("RNA-009");
+		await field(page).press("Enter");
+		await expect.poll(on).toEqual([0]);
+		expect(await spot()).toEqual(first);
+		await field(page).press("Shift+Enter");
+		await expect.poll(on).not.toEqual([0]);
+		await expect(rows(page).nth(1)).toContainText("RNA-009");
+		// Once more after the lines are wrapped it is still in sight.
+		await button(page, "Wrap long lines").click();
+		await expect(text(page).locator("[data-on]")).toBeInViewport();
+	});
+
+	test("in millions of lines it is found from where somebody is, and both ways round", async ({
+		page,
+	}) => {
+		test.slow();
+		await opens(page, "=huge");
+		await field(page).fill(":2000000");
+		await expect
+			.poll(async () => (await sight(page))[0])
+			.toBeGreaterThan(1_999_000);
+		await text(page).click({ position: { x: 300, y: 100 } });
+		await field(page).fill("WARN");
+		const nth = async () => {
+			const text = await page.getByText(/^[\d,]+\/23,459 lines$/).textContent();
+			return Number(text?.split("/")[0].replaceAll(",", ""));
+		};
+		await expect.poll(nth, { timeout: 20_000 }).toBeGreaterThan(19_000);
+		const near = await sight(page);
+		expect(near[0]).toBeGreaterThan(1_999_000);
+		const was = await nth();
+		await field(page).press("Enter");
+		await expect.poll(nth).toBe(was + 1);
+		// Marks say nothing where it is nearly everywhere.
+		await expect(page.locator("[data-slot=text-found]")).toHaveCount(0);
+		await field(page).fill(":1");
+		await begins(page, 1);
+		// Who has said so is there, and the field is free.
+		await field(page).press("Enter");
+		await expect(text(page)).toBeFocused();
+		await expect(field(page)).toHaveValue("");
+		await begins(page, 1);
+		await field(page).fill("WARN");
+		await expect.poll(nth, { timeout: 20_000 }).toBe(1);
+		await field(page).press("Shift+Enter");
+		await expect.poll(nth, { timeout: 20_000 }).toBe(23_459);
+		expect((await sight(page))[1]).toBeGreaterThan(2_399_900);
+		await field(page).press("Enter");
+		await expect.poll(nth, { timeout: 20_000 }).toBe(1);
+	});
+
+	test("only the lines that have it can be shown, with their numbers, and somebody stays at theirs", async ({
+		page,
+	}) => {
+		await opens(page);
+		await field(page).fill("warn");
+		await expect(hits(page).first()).toBeVisible();
+		await keys(page, "Enter", "Enter");
+		const count = (nth: number) =>
+			expect(page.getByText(`${nth}/${WARNS.length} lines`)).toBeVisible();
+		await count(3);
+		const isOnly = button(page, "Only lines that have it");
+		await expect(isOnly).toHaveAttribute("aria-pressed", "false");
+		await isOnly.click();
+		await expect(isOnly).toHaveAttribute("aria-pressed", "true");
+		await expect(numbers(page).first()).toHaveText(`${WARNS[0] + 1}`);
+		const shown = (await numbers(page).allTextContents()).map(Number);
+		expect(shown.length).toBeGreaterThan(5);
+		expect(shown).toEqual(WARNS.slice(0, shown.length).map((line) => line + 1));
+		await count(3);
+		await field(page).press("Enter");
+		await count(4);
+		// What is taken and copied are these.
+		await text(page).focus();
+		await keys(page, "ControlOrMeta+a", "ControlOrMeta+c");
+		await expect.poll(() => pasted(page)).toBe(WARNS.map(LOG.line).join("\n"));
+		await keys(page, "Escape");
+		await field(page).focus();
+		await keys(page, "Enter");
+		await count(1);
+		await keys(page, "Enter", "Enter", "Enter");
+		await count(4);
+		await isOnly.click();
+		await count(4);
+		await isInSight(page, WARNS[3] + 1);
+		await expect.poll(async () => (await sight(page))[0]).toBeGreaterThan(200);
+		// And without the word there are all of them, where somebody was.
+		await isOnly.click();
+		await expect(numbers(page).first()).toHaveText(`${WARNS[0] + 1}`);
+		await field(page).press("Escape");
+		await expect(text(page)).toBeFocused();
+		await expect(isOnly).toHaveCount(0);
+		await isInSight(page, WARNS[3] + 1);
+		const [from, to] = await sight(page);
+		expect(to - from).toBeGreaterThan(10);
+		expect(to - from).toBeLessThan(30);
+	});
+
+	test("a number that is also a word of the file leads to its line too", async ({
+		page,
+	}) => {
+		await opens(page);
+		await field(page).fill("2000");
+		await expect(hits(page).first()).toBeVisible();
+		await button(page, "Line 2,000").click();
+		await isInSight(page, 2000);
+		// On a Mac as in other editors.
+		if (process.platform === "darwin") {
+			await text(page).focus();
+			await keys(page, "Control+g");
+			await expect(field(page)).toBeFocused();
+			await page.keyboard.type("77");
+			await isInSight(page, 77);
+			await expect(caret(page)).toHaveCount(1);
+			// The log has ":1" in many lines: that is not what is meant.
+			await field(page).fill(":1");
+			await begins(page, 1);
+			await expect(hits(page)).toHaveCount(0);
+		}
+	});
+
+	test("what is selected is what is looked for next, and Escape leads back to the text", async ({
+		page,
+	}) => {
+		await opens(page, "=script");
+		await field(page).fill("path");
+		await expect(hits(page).first()).toBeVisible();
+		await page.mouse.dblclick(...(await before(page, 12, 6)));
+		await keys(page, "ControlOrMeta+f");
+		await expect(field(page)).toBeFocused();
+		await expect(field(page)).toHaveValue("read_profile");
+		// The next key takes its place, however soon it comes.
+		await keys(page, "Escape");
+		await page.mouse.dblclick(...(await before(page, 12, 6)));
+		await keys(page, "ControlOrMeta+f", "x");
+		await expect(field(page)).toHaveValue("x");
+		await keys(page, "Escape");
+		await expect(field(page)).toHaveValue("");
+		await expect(text(page)).toBeFocused();
+		// A button takes the keys from nobody.
+		await button(page, `Copy all ${SCRIPT.count} lines`).click();
+		await keys(page, "ControlOrMeta+f");
+		await expect(field(page)).toBeFocused();
+	});
+
 	test("where it cannot be looked for now it can be again", async ({
 		page,
 	}) => {
@@ -606,26 +807,98 @@ test.describe("finding in it", () => {
 });
 
 test.describe("a file that changes", () => {
-	test("where it has grown it is read on when somebody wants that", async ({
+	test("where it has grown it is read on by itself, and nobody is moved by that", async ({
 		page,
 	}) => {
 		await opens(page);
 		await text(page).focus();
-		await expect(button(page, "Read on")).toHaveCount(0);
-		await inTest(page, { added: 200 });
+		const toEnd = button(page, "To the end");
+		await expect(toEnd).toHaveCount(0);
 		const mac = process.platform === "darwin";
 		await keys(page, mac ? "Meta+ArrowDown" : "Control+End");
-		const more = button(page, "Read on");
-		await expect(more).toBeInViewport({ ratio: 1 });
 		await expect(numbers(page).last()).toHaveText("4207");
-		await more.click();
-		await expect(more).toHaveCount(0);
-		await expect(numbers(page).last()).toHaveText("4407");
-		await expect(text(page)).toBeFocused();
+		const was = await rows(page).first().boundingBox();
+		const grows = (added: number) =>
+			page.evaluate((added) => {
+				if (window.textDev) window.textDev.added = added;
+				// Whoever comes back to the window sees it as it is now.
+				window.dispatchEvent(new Event("focus"));
+			}, added);
+		await grows(200);
 		await expect(field(page)).toHaveAttribute(
 			"placeholder",
 			"Find in 4,407 lines",
 		);
+		// Nothing of what came is passed by.
+		expect(await rows(page).first().boundingBox()).toEqual(was);
+		await text(page).hover();
+		await page.mouse.wheel(0, ROW * 3);
+		await expect(numbers(page).last()).toHaveText(/^42(09|1\d)$/);
+		await toEnd.click();
+		await expect(toEnd).toHaveCount(0);
+		await expect(numbers(page).last()).toHaveText("4407");
+		await expect(text(page)).toBeFocused();
+		// Who went there wants to see what comes.
+		await grows(300);
+		await expect(numbers(page).last()).toHaveText("4507");
+		await expect(toEnd).toHaveCount(0);
+	});
+
+	test("it is looked at again without anybody who asks", async ({ page }) => {
+		test.slow();
+		await opens(page);
+		await inTest(page, { added: 50 });
+		await expect(field(page)).toHaveAttribute(
+			"placeholder",
+			"Find in 4,257 lines",
+			{ timeout: 20_000 },
+		);
+		// An answer that says that it goes on is reason enough.
+		await inTest(page, { added: 80 });
+		await field(page).fill("epoch");
+		await expect(hits(page).first()).toBeVisible();
+		await expect(field(page)).toHaveAttribute(
+			"placeholder",
+			"Find in 4,287 lines",
+			{ timeout: 3_000 },
+		);
+	});
+
+	test("what somebody looks at is not pushed away by what comes", async ({
+		page,
+	}) => {
+		await opens(page, "&file=live");
+		await field(page).fill("epoch");
+		const count = page.getByText(/^[\d,]+\/[\d,]+ lines$/);
+		await expect(count).toBeVisible();
+		const was = await sight(page);
+		const all = async () =>
+			Number((await count.textContent())?.replace(/^.*\/|\D/g, ""));
+		const many = await all();
+		await expect.poll(all, { timeout: 15_000 }).toBeGreaterThan(many);
+		expect(await sight(page)).toEqual(was);
+		await expect(button(page, "To the end")).toBeVisible();
+		// Nor do lines that have it go away while there are more of them.
+		await button(page, "Only lines that have it").click();
+		await expect(numbers(page).first()).not.toHaveText(`${was[0]}`);
+		const more = await all();
+		const isBlank = await page.evaluate(
+			() =>
+				new Promise((done) => {
+					let blank = 0;
+					const began = performance.now();
+					const looks = () => {
+						blank += document.querySelectorAll(
+							"[data-slot=text-awaited]",
+						).length;
+						if (performance.now() - began < 3500) requestAnimationFrame(looks);
+						else done(blank > 0);
+					};
+					looks();
+				}),
+		);
+		expect(isBlank).toBe(false);
+		expect(await all()).toBeGreaterThan(more);
 	});
 
 	test("while it is written it is followed at its end, and nowhere else", async ({
@@ -637,7 +910,7 @@ test.describe("a file that changes", () => {
 		const was = await last();
 		expect(was).toBeGreaterThan(4200);
 		await expect.poll(last, { timeout: 15_000 }).toBeGreaterThan(was + 3);
-		await expect(button(page, "Read on")).toHaveCount(0);
+		await expect(button(page, "To the end")).toHaveCount(0);
 		// What somebody takes stays under the pointer.
 		const now = await sight(page);
 		await page.mouse.click(...(await before(page, now[0] + 4, 5)));
@@ -670,6 +943,7 @@ test.describe("a file that changes", () => {
 			"The file has changed: this is its text now.",
 		);
 		await expect(field(page)).toHaveValue("step 100/5");
+		await expect(field(page)).toBeFocused();
 		await expect(hits(page).first()).toBeVisible();
 		expect(Math.abs((await sight(page))[0] - was[0])).toBeLessThan(120);
 	});

@@ -162,6 +162,20 @@ const LONGEST = 2000;
 const FOUND = 10_000;
 const plain = (text: string) => text.toLowerCase().replaceAll("µ", "μ");
 
+/** In pieces of a hundredth of the file. */
+const stretchesOf = (all: readonly number[], total: number) => {
+	const piece = Math.ceil(total / 100);
+	const stretches: [number, number][] = [];
+	for (const at of all) {
+		const from = at - (at % piece);
+		const before = stretches[stretches.length - 1];
+		if (before && from < before[1]) continue;
+		if (before?.[1] === from) before[1] = Math.min(from + piece, total);
+		else stretches.push([from, Math.min(from + piece, total)]);
+	}
+	return stretches;
+};
+
 export const readsOf = (
 	name: TextName,
 	how: {
@@ -182,27 +196,42 @@ export const readsOf = (
 			: { text: text.slice(0, LONGEST), cut: true };
 	};
 	const nameOf = (added: number) => `${name}?v=${how.version()}-${added}`;
-	return async ({ version, from, limit, find, whole }) => {
+	/** The lines that have what was looked for last. */
+	let last: { of: string; all: number[] } | undefined;
+	const having = (find: string, total: number) => {
+		const of = `${how.version()} ${total} ${find}`;
+		if (last?.of === of) return last.all;
+		const word = plain(find);
+		const all: number[] = [];
+		for (let at = 0; at < total; at++)
+			if (plain(given(at, true).text).includes(word)) all.push(at);
+		last = { of, all };
+		return all;
+	};
+	return async ({ version, from, limit, find, whole, near = 0, only }) => {
 		await new Promise((done) => setTimeout(done, how.wait));
 		const now = how.added();
 		const [, added] = /-(\d+)$/.exec(version ?? "") ?? [];
 		const isOurs = version === undefined || version === nameOf(Number(added));
 		const shown = version && isOurs ? Number(added) : now;
 		const total = count + shown;
+		const all = find ? having(find, total) : [];
+		const many = only ? all.length : total;
 		const lines = Array.from(
-			{ length: Math.max(Math.min(limit, 2000, total - from), 0) },
-			(_, i) => given(from + i, whole),
+			{ length: Math.max(Math.min(limit, 2000, many - from), 0) },
+			(_, i) =>
+				only
+					? { ...given(all[from + i], whole), at: all[from + i] }
+					: given(from + i, whole),
 		);
-		const found: number[] = [];
-		let all = 0;
-		if (find) {
-			const word = plain(find);
-			for (let at = 0; at < total; at++) {
-				if (!plain(given(at, true).text).includes(word)) continue;
-				all++;
-				if (found.length < FOUND) found.push(at);
-			}
-		}
+		// About as many before that line as from it on.
+		const before = Math.max(
+			Math.min(
+				all.filter((at) => at < near).length - FOUND / 2,
+				all.length - FOUND,
+			),
+			0,
+		);
 		return {
 			ref: { uri: nameOf(shown) },
 			state: how.state,
@@ -217,8 +246,17 @@ export const readsOf = (
 			),
 			from,
 			lines,
-			found: find ? found : null,
-			found_total: find ? all : null,
+			size:
+				total > 5000
+					? total * (given(0).text.length + 12)
+					: Array.from({ length: total }, (_, at) => at).reduce(
+							(sum, at) => sum + given(at, true).text.length,
+							0,
+						),
+			found: find ? all.slice(before, before + FOUND) : null,
+			found_before: find ? before : null,
+			found_total: find ? all.length : null,
+			found_along: all.length > FOUND ? stretchesOf(all, total) : null,
 		};
 	};
 };

@@ -10,6 +10,7 @@ export function Finder({
 	words,
 	onWords,
 	count,
+	offer,
 	most,
 	clears,
 	onStep,
@@ -23,7 +24,9 @@ export function Finder({
 	words: string;
 	onWords: (words: string) => void;
 	/** What was found, once that is known. */
-	count: string | undefined;
+	count: ReactNode;
+	/** Something else that the words can mean. */
+	offer?: { label: string; onPress: () => void };
 	/** So many letters can be looked for. */
 	most?: number;
 	/** What the button does that empties it. */
@@ -71,12 +74,24 @@ export function Finder({
 					}
 				}}
 				className={cn(
-					"h-7 w-full min-w-0 rounded-md bg-fill pr-2 pl-7 text-sm placeholder:text-quiet forced-colors:outline-1",
+					"h-7 w-full min-w-0 text-ellipsis rounded-md bg-fill pr-2 pl-7 text-sm placeholder:text-quiet forced-colors:outline-1",
+					// As the message box has it: the caret says where one is, and a bright ring would be the loudest thing here.
+					"outline-none focus:shadow-[0_0_0_1.5px_var(--outline)] forced-colors:focus:outline-2",
 					words && (onStep ? "pr-17 @md:pr-36" : "pr-17"),
 				)}
 			/>
 			{words && (
 				<span className="absolute right-0.5 flex items-center gap-1 text-quiet text-xs tabular-nums">
+					{offer && (
+						<Button
+							variant="ghost"
+							className="hidden h-6 rounded-sm px-1.5 font-normal text-xs @md:flex"
+							onMouseDown={(event) => event.preventDefault()}
+							onClick={offer.onPress}
+						>
+							{offer.label}
+						</Button>
+					)}
 					{count}
 					{onStep && (
 						<span className="hidden @md:flex">

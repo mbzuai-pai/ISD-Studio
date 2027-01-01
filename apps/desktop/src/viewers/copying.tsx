@@ -103,6 +103,7 @@ export function CopyTool({
 	return (
 		<Tool
 			label={isCopied ? "Copied" : isCopying ? "Copying…" : label}
+			isTold={size !== undefined && !isCopying}
 			size={size ? "sm" : "icon-sm"}
 			className={cn(size && "px-1.5 font-normal tabular-nums", className)}
 			{...props}

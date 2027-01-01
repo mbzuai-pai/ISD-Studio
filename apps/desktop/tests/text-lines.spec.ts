@@ -27,18 +27,23 @@ import {
 import {
 	END,
 	hitsIn,
+	isLogged,
+	isNumber,
 	isWords,
 	joined,
 	lineNamed,
 	linesOf,
-	nextOf,
+	nthOf,
 	partOf,
+	placeIn,
 	type ReadText,
 	sorted,
+	stepFrom,
 	type TextPage,
 	wordAt,
 	wordFrom,
 } from "../src/viewers/text/text";
+import { tonesOf } from "../src/viewers/text/tones";
 
 /** Ten pixels a letter, and sixteen for those that the font does not have. */
 const words: Letters = { cell: 10, widthOf: () => 16, isCode: false };
@@ -271,26 +276,118 @@ test.describe("words in it", () => {
 			119, 119, 119, 119, 119,
 		]);
 		expect(named("1,200")).toBe(1199);
-		for (const words of ["0", "1201", "line", "12a", "", "1.5", "lines 12"])
+		// What begins with a colon names a line in any case.
+		expect(named(":1201")).toBe(1199);
+		expect([":", " :12", ":x"].map(isNumber)).toEqual([true, true, true]);
+		expect(["12", "a:1", "line 3"].map(isNumber)).toEqual([
+			false,
+			false,
+			false,
+		]);
+		for (const words of [
+			":",
+			":0",
+			":a",
+			"0",
+			"1201",
+			"line",
+			"12a",
+			"",
+			"1.5",
+			"lines 12",
+		])
 			expect(named(words)).toBeUndefined();
 	});
 	test("from one to the next, and round", () => {
-		const lines = [3, 8, 20];
-		const next = (line: number, way: 1 | -1) => lines[nextOf(lines, line, way)];
-		expect([0, 3, 7, 8, 20, 30].map((line) => next(line, 1))).toEqual([
-			3, 8, 8, 20, 3, 3,
+		const found = { find: "x", lines: [3, 8, 20], before: 0, total: 3 };
+		const next = (line: number, way: 1 | -1) => stepFrom(found, line, way, 40);
+		const to = (...lines: number[]) => lines.map((to) => ({ to }));
+		expect([0, 3, 7, 8, 20, 30].map((line) => next(line, 1))).toEqual(
+			to(3, 8, 8, 20, 3, 3),
+		);
+		expect([0, 3, 7, 8, 20, 30].map((line) => next(line, -1))).toEqual(
+			to(20, 20, 3, 3, 8, 20),
+		);
+		const one = { ...found, lines: [5], total: 1 };
+		expect([1, -1].map((way) => stepFrom(one, 5, way as 1, 40))).toEqual(
+			to(5, 5),
+		);
+	});
+	test("where only some of what was found is here, the others are asked for", () => {
+		// The third to the fifth of nine, in a file of a hundred lines.
+		const found = { find: "x", lines: [30, 40, 50], before: 2, total: 9 };
+		const next = (line: number, way: 1 | -1) => stepFrom(found, line, way, 99);
+		expect([30, 50, 70].map((line) => next(line, 1))).toEqual([
+			{ to: 40 },
+			{ near: 51 },
+			{ near: 71 },
 		]);
-		expect([0, 3, 7, 8, 20, 30].map((line) => next(line, -1))).toEqual([
-			20, 20, 3, 3, 8, 20,
+		expect([50, 30, 10].map((line) => next(line, -1))).toEqual([
+			{ to: 40 },
+			{ near: 29 },
+			{ near: 9 },
 		]);
-		expect(nextOf([5], 5, 1)).toBe(0);
-		expect(nextOf([5], 5, -1)).toBe(0);
+		// Round the ends.
+		const ends = { ...found, lines: [80, 90], before: 7 };
+		expect(stepFrom(ends, 90, 1, 99)).toEqual({ near: 0, end: 0 });
+		const begins = { ...found, lines: [5, 6], before: 0 };
+		expect(stepFrom(begins, 5, -1, 99)).toEqual({ near: 99, end: -1 });
+		expect([30, 50, 45, 7].map((line) => nthOf(found, line))).toEqual([
+			2, 4, -1, -1,
+		]);
+	});
+	test("a line can have it many times", () => {
+		const hits = [
+			[2, 5],
+			[9, 12],
+			[20, 23],
+		] as const;
+		expect(placeIn(hits, "first")).toEqual([2, 5]);
+		expect(placeIn(hits, "last")).toEqual([20, 23]);
+		expect(placeIn(hits, { after: 2 })).toEqual([9, 12]);
+		expect(placeIn(hits, { after: 20 })).toBeUndefined();
+		expect(placeIn(hits, { before: 20 })).toEqual([9, 12]);
+		expect(placeIn(hits, { before: 2 })).toBeUndefined();
+		expect(placeIn([], "first")).toBeUndefined();
 	});
 	test("files of words are wrapped, and code and data are not", () => {
 		for (const name of ["train.log", "README", "a/b/report.MD", "slurm-12.out"])
 			expect(isWords(name), name).toBe(true);
 		for (const name of ["a.py", "results.json", "x.fasta", "notes.v2/run.sh"])
 			expect(isWords(name), name).toBe(false);
+	});
+	test("a log says by its colours when something went wrong, and nothing else has one", () => {
+		const tones = (text: string) =>
+			tonesOf(text).map(
+				([from, to, tone]) => `${text.slice(from, to)} ${tone}`,
+			);
+		expect(tones("2026-07-04 09:31:38 WARN  Record RNA-7")).toEqual([
+			"2026-07-04 09:31:38 quiet",
+			"WARN warning",
+		]);
+		expect(tones("[2026-07-04T09:31:38.120Z] ERROR: no space")).toEqual([
+			"[2026-07-04T09:31:38.120Z] quiet",
+			"ERROR danger",
+		]);
+		expect(tones("INFO epoch 3")).toEqual(["INFO quiet"]);
+		expect(tones("Traceback (most recent call last):")).toEqual([
+			"Traceback (most recent call last): danger",
+		]);
+		expect(tones("torch.cuda.OutOfMemoryError: CUDA out of memory")).toEqual([
+			"torch.cuda.OutOfMemoryError danger",
+		]);
+		expect(tones("KeyboardInterrupt")).toEqual(["KeyboardInterrupt danger"]);
+		for (const text of [
+			"epoch 3, the error is small, ErrorRate 0.2",
+			"wrote results/ERROR/log and a-WARN-b",
+			"2026-07-04x and 10:22",
+			"",
+			`${"x".repeat(300)} ERROR`,
+		])
+			expect(tones(text), text).toEqual([]);
+		expect(
+			["a.log", "slurm-12.out", "logs/stderr", "x.py", "a.csv"].map(isLogged),
+		).toEqual([true, true, true, false, false]);
 	});
 	test("a double press takes a word, and the keys go by words", () => {
 		const text = "loss = f(RNA_012), 5 µM";
@@ -368,7 +465,8 @@ test.describe("the lines that are here", () => {
 		asked.push(query);
 		return made(query);
 	};
-	const opens = async (onOther = () => {}) => {
+	const nothing = () => {};
+	const opens = async (onOther = async () => {}) => {
 		Object.assign(dev, { version: 1, added: 0 });
 		const first = await made({ from: 0, limit: PAGE });
 		asked = [];
@@ -391,13 +489,20 @@ test.describe("the lines that are here", () => {
 		let heard = 0;
 		lines.subscribe(() => heard++);
 		expect(lines.hasMore).toBe(false);
-		expect(await lines.readsOn()).toBe(false);
+		expect(await lines.readsOn(nothing)).toBe(false);
 		dev.added = 300;
 		const { total } = await lines.finds("epoch");
 		// Of what has come since nothing is told before it is here.
 		expect(total).toBe(0);
 		expect([lines.total, lines.hasMore, heard]).toEqual([6, true, 1]);
-		expect(await lines.readsOn()).toBe(true);
+		// Whoever shows it is told before it has changed.
+		let was = 0;
+		expect(
+			await lines.readsOn(() => {
+				was = lines.total;
+			}),
+		).toBe(true);
+		expect(was).toBe(6);
 		expect([lines.total, lines.hasMore]).toEqual([306, false]);
 		// The last one can have been written only in part before.
 		expect(asked.at(-1)).toMatchObject({ from: 5 });
@@ -407,14 +512,17 @@ test.describe("the lines that are here", () => {
 
 	test("another file is never read on, and says so once", async () => {
 		let others = 0;
-		const lines = await opens(() => others++);
+		const lines = await opens(async () => {
+			others++;
+		});
 		dev.version = 2;
 		await expect(lines.finds("a")).rejects.toThrow("changed meanwhile");
-		await expect(lines.readsOn()).rejects.toThrow("changed meanwhile");
+		await expect(lines.readsOn(nothing)).rejects.toThrow("changed meanwhile");
 		expect([others, lines.total]).toEqual([1, 6]);
 	});
 
 	test("an answer that was on its way while the file was read on is asked for again", async () => {
+		Object.assign(dev, { version: 1, added: 0 });
 		const first = await made({ from: 0, limit: PAGE });
 		const late: ((page: TextPage) => void)[] = [];
 		let isHeld = false;
@@ -424,7 +532,7 @@ test.describe("the lines that are here", () => {
 					? new Promise((done) => late.push(done))
 					: made(query),
 			first,
-			() => {},
+			async () => {},
 		);
 		isHeld = true;
 		const found = lines.finds("epoch");
@@ -435,7 +543,7 @@ test.describe("the lines that are here", () => {
 			find: "epoch",
 		});
 		dev.added = 50;
-		await lines.readsOn();
+		await lines.readsOn(nothing);
 		isHeld = false;
 		late[0](old);
 		expect((await found).total).toBe(50);
