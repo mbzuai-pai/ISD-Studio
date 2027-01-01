@@ -2,7 +2,16 @@
 // (`OneTurn` in `src/workspace/agent/AgentPanel.tsx`), and yet what a turn shows reaches it when it changes. Nor do they draw the
 // window round the panel: whoever makes the shell does not read the session (`useShownSession`).
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { card, composer, field, limits, panel, say, turns } from "./live-panel";
+import {
+	card,
+	composer,
+	field,
+	hears,
+	limits,
+	panel,
+	say,
+	turns,
+} from "./live-panel";
 import { comesBack, does, holds, open, row, stop } from "./sessions-page";
 import { DEV, type OpenOptions, openShell } from "./shell-page";
 
@@ -739,66 +748,76 @@ test.describe("and yet what a turn shows reaches it", () => {
 	});
 });
 
-test.describe("a menu whose button goes with the turns closes, though nobody draws the window", () => {
-	test.beforeEach(async ({ page }) => {
+test.describe("a menu whose button goes with the turns closes", () => {
+	const menu = (page: Page) => page.getByRole("menu");
+	/** A turn that asked to run a command is over, and the next one asks this. */
+	const asks = async (page: Page, text: string) => {
 		await open(page);
 		await say(page, "Run touch a.txt");
-		await expect(page.locator("[data-slot=request-card]")).toBeVisible();
-		await does(page, (service) => {
-			const [id] = [...service.services.keys()].slice(-1);
-			void service
-				.of(id)
-				.routes.replyToRequest(id, "approval-1", { option: "allow-once" });
+		await expect(card(page)).toBeVisible();
+		await does(page, (sessions) => {
+			void sessions
+				.of("session-1")
+				.routes.replyToRequest("session-1", "approval-1", {
+					option: "allow-once",
+				});
 		});
 		await expect(turn(page, 1).locator("[data-slot=turn-summary]")).toHaveCount(
 			1,
 			{ timeout: 15_000 },
 		);
-	});
-	/** And now it waits for an answer to this. */
-	const asks = async (page: Page, text: string) => {
 		await say(page, text);
-		await expect(page.locator("[data-slot=request-card]")).toBeVisible();
+		await expect(card(page)).toBeVisible();
 	};
-	const menu = (page: Page) => page.getByRole("menu");
 	const opens = async (page: Page) => {
 		await page.getByRole("button", { name: "Turn menu" }).first().click();
 		await expect(menu(page)).toBeVisible();
 	};
 
-	test("where another request takes the place of the one before", async ({
+	test("where another request takes the place of the one before, for which nobody draws the window", async ({
 		page,
 	}) => {
+		await countsDraws(page);
 		await asks(page, "Ask which");
-		await page.setViewportSize({ width: 1280, height: 400 });
-		await opens(page);
-		await does(page, (service) => {
-			const [id] = [...service.services.keys()].slice(-1);
-			const session = service.of(id);
-			const [first, had] = session.events.filter(
+		const spoken = await hears(page);
+		// A command waits behind the question, and its card is higher.
+		await does(page, (sessions) => {
+			const session = sessions.of("session-1");
+			const [command, question] = session.events.filter(
 				({ kind }) => kind === "approval.requested",
 			);
-			const of = { turn: had?.turn_id ?? "", item: "item-99" };
+			const turn = question?.turn_id ?? "";
 			session.emits(
 				"approval.requested",
 				{
-					...first?.data,
+					...command?.data,
 					approval_id: "approval-9",
-					turn_id: of.turn,
+					turn_id: turn,
 				} as never,
-				of,
+				{ turn, item: "item-99" },
+			);
+		});
+		await expect.poll(async () => (await spoken()).join()).toContain("touch");
+		await page.setViewportSize({ width: 1280, height: 400 });
+		await opens(page);
+		await forget(page);
+		await does(page, (sessions) => {
+			const session = sessions.of("session-1");
+			const [, question] = session.events.filter(
+				({ kind }) => kind === "approval.requested",
 			);
 			session.emits(
 				"approval.answered",
-				{ ...had?.data, option: "allow-once", source: "person" } as never,
-				of,
+				{ ...question?.data, option: "allow-once", source: "person" } as never,
+				{ turn: question?.turn_id ?? "", item: question?.item_id ?? "" },
 			);
 		});
 		await expect(page.locator("[role=log]")).toBeHidden();
 		await expect(menu(page)).toHaveCount(0);
-		await expect
-			.poll(() => page.evaluate(() => document.activeElement === document.body))
-			.toBe(false);
+		await expect(panel(page)).toBeFocused();
+		expect(await drawnOf(page, "titlerow", "sidebar", "canvas")).toEqual([
+			0, 0, 0,
+		]);
 	});
 
 	test("where the window gets lower", async ({ page }) => {
