@@ -296,7 +296,6 @@ export interface AgentSession {
 	/** The name of the limits that are chosen for the next turn, where they are tighter and end what is allowed until then. */
 	tighter: string;
 	choose: (what: Partial<Choice>) => void;
-	/** The same list for as long as it says the same: each turn is drawn again with a new one. */
 	approvals: readonly (Omit<Approval, "since"> & {
 		/** Why it does not count, or will not. */
 		mark?: string;

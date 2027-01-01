@@ -186,7 +186,7 @@ function incompleteText({ chains }: ModelStructure) {
 
 /** The notes of the service that have to be checked. It has no other word for these: they are known by what they say. */
 const DOUBTS =
-	/has changed since it was registered|only the length was compared|not aligned to the record/;
+	/has changed since it was added to the project|only the length was compared|not aligned to the record/;
 
 /** The record is an RNA: a chain of the same bases that is DNA has another shape. */
 function dnaText({ chains }: ModelStructure, chain: string) {

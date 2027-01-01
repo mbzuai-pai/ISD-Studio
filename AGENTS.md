@@ -21,10 +21,10 @@ ISD Studio is a local-first workspace for interpretable AI and scientific discov
 | --- | --- |
 | `apps/desktop/` | Desktop app: React and TypeScript in `src/` (`src/workspace-protocol/` holds the workspace protocol's generated types and its reference parser), the Tauri shell in `src-tauri/`, Playwright tests in `tests/` |
 | `src/isd_studio/` | Python package: the local service, providers, jobs, workspace, CLI and MCP server. `workspace/` is a package: version 1's module, and the project registry, folder, owner lock and store of [ADR 0003](docs/adr/0003-workspace-protocol.md) ([how they work](docs/development/project-store.md)) |
+| `src/isd_studio/skills/` | Studio's Agent Skills for Codex and Claude Code, one folder each ([conventions](docs/agent/skills.md)), checked by `packaging/check_skills.py`. A session gets them without their `tests/` ([ADR 0022](docs/adr/0022-studios-skills-reach-a-session-from-a-folder-of-its-own.md)) |
 | `src/isd_workspace_protocol/` | Python package: the workspace protocol's models, reference parser and JSON Schema ([ADR 0003](docs/adr/0003-workspace-protocol.md), [how it is built](docs/development/workspace-protocol.md)). It imports nothing from `isd_studio` and needs pydantic, which only the `runtime` and `mcp` extras bring |
 | `src/isd_agent_bridge/` | Python package: the agent bridge's interface models, the object the service passes in, a fake adapter, the process layer (runtime pipes, stop and the records of what runs), the Codex adapter (`codex/`: discovery, the app-server's JSON-RPC, sessions, events) and the models' JSON Schema ([ADR 0002](docs/adr/0002-agent-adapter-interface.md)). It imports `isd_workspace_protocol` and nothing from `isd_studio`, and needs pydantic, which only the `runtime` and `mcp` extras bring |
 | `tests/` | Python tests; `tests/scientific/` holds reference comparisons; `tests/fixtures/workspace-protocol/` holds the reference vectors that the Python and TypeScript parsers share |
-| `skills/` | Agent Skills for Codex and Claude Code, one folder each ([conventions](docs/agent/skills.md)), checked by `packaging/check_skills.py`. Not packaged yet |
 | `packaging/` | Sidecar build, package, release and offline checks, scientific validation scripts and bundled licence texts |
 | `prototypes/` | Throw-away prototypes that drive an agent runtime (`prototypes/agent/codex/` for Codex, and the next one beside it), each with a README. They are linted and tested by CI, not packaged, and `src/`, `apps/` and `packaging/` do not import them. Their findings go in `docs/agent/` and their scrubbed recordings in `tests/fixtures/agent/` |
 | `examples/` | Example projects and their checks |
@@ -33,7 +33,7 @@ ISD Studio is a local-first workspace for interpretable AI and scientific discov
 | `docs/adr/` | Architecture decision records |
 | `.github/` | CI workflows, the pull request template and issue templates |
 
-Version 2.0 adds further folders (plan, section 12), among them `workflows/`. Create each one in the issue that first needs it. The agent bridge and the workspace protocol are not `packages/` but import packages under `src/`, `isd_agent_bridge` and `isd_workspace_protocol`, shipped in the `isd-studio` wheel ([ADR 0002](docs/adr/0002-agent-adapter-interface.md), section 1).
+Version 2.0 adds further folders (plan, section 12), among them `workflows/`. Create each one in the issue that first needs it. The agent bridge and the workspace protocol are not `packages/` but import packages under `src/`, `isd_agent_bridge` and `isd_workspace_protocol`, shipped in the `isd-studio` wheel ([ADR 0002](docs/adr/0002-agent-adapter-interface.md), section 1). Studio's Agent Skills are likewise not a `skills/` folder at the top but part of the `isd_studio` package, so that a checkout, the wheel and the desktop service read them at one place ([ADR 0022](docs/adr/0022-studios-skills-reach-a-session-from-a-folder-of-its-own.md)).
 
 ## Checks
 

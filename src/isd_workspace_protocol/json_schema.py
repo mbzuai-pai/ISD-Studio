@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from pydantic.json_schema import models_json_schema
 
 from isd_workspace_protocol.commands import Command, CommandError, Result, Target
+from isd_workspace_protocol.figures import Figure
 from isd_workspace_protocol.jobs import (
     ApplyRequest,
     CompareRequest,
@@ -127,6 +128,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     ModelMapChain,
     ModelMap,
     ModelStructure,
+    Figure,
     Project,
     Dataset,
     DatasetRecord,

@@ -1865,6 +1865,14 @@ test("a model that was chosen while the agent worked and is lost as the service 
 	await expect(turns(page).last()).toContainText("sleep");
 	await chooseModel(page, "Large");
 	await expect(composer(page)).toContainText("From the next turn: Large");
+	// The button says it before the service has it.
+	await expect
+		.poll(() =>
+			page.evaluate(
+				() => window.shellDev?.sessions.of("session-1").events.at(-1)?.kind,
+			),
+		)
+		.toBe("session.configured");
 	await does(page, (sessions) => sessions.of("session-1").restart());
 	await expect(composer(page)).toContainText(
 		"Studio's service stopped and has started again. The next turn changes from Large to Small.",

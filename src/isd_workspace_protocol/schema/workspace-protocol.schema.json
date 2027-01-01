@@ -668,6 +668,95 @@
       "title": "ExperimentInfo",
       "type": "object"
     },
+    "Figure": {
+      "description": "A PNG, JPEG or SVG file.",
+      "properties": {
+        "lineage": {
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "The file, pinned to the hash of the bytes that were read for this answer."
+        },
+        "state": {
+          "description": "Of the reference asked: ``gone`` where it names another version than this one,\nwhich is the latest.",
+          "enum": [
+            "current",
+            "stale",
+            "gone",
+            "missing",
+            "unresolved"
+          ],
+          "type": "string"
+        },
+        "notes": {
+          "description": "Sentences for the person: what they must know about the file and the answer.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "media_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "image/png",
+                "image/jpeg",
+                "image/svg+xml"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "What the file is. A reader does not show one that it does not know."
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Of a PNG or JPEG, in its own pixels, the sides as a window shows them where an Exif\norientation turns the picture. Null for an SVG, which the window measures."
+        },
+        "height": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same."
+        },
+        "data": {
+          "description": "The file's bytes in base64, unchanged. Nothing in them is trusted: a reader shows\nthem as an image, and never makes an SVG part of its own page.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "ref",
+        "state",
+        "notes",
+        "media_type",
+        "width",
+        "height",
+        "data"
+      ],
+      "title": "Figure",
+      "type": "object"
+    },
     "InspectInput": {
       "additionalProperties": false,
       "properties": {

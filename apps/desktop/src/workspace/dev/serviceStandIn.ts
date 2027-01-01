@@ -276,6 +276,14 @@ export class ServiceStandIn {
 	losesMessage() {
 		this.#losesMessage = true;
 	}
+	/** It tells this now, of the turn and the item that are named: what comes piece by piece, or late. */
+	emits<Kind extends keyof BridgeEventData>(
+		kind: Kind,
+		data: BridgeEventData[Kind],
+		of: { turn?: string; item?: string },
+	) {
+		this.#tell(kind, data, of);
+	}
 	/** The record has a message that may have gone, and Studio has nothing to compare its words with. */
 	findsUnchecked(text: string) {
 		this.#tell("input.withdrawn", {

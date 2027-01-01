@@ -26,6 +26,7 @@ from isd_workspace_protocol.commands import (
     ResultStatus,
     Target,
 )
+from isd_workspace_protocol.figures import Figure
 from isd_workspace_protocol.jobs import (
     JOB_PARAMETERS,
     ApplyRequest,
@@ -144,6 +145,7 @@ __all__ = [
     "ErrorCode",
     "Experiment",
     "ExperimentInfo",
+    "Figure",
     "InspectInput",
     "Job",
     "JobInfo",

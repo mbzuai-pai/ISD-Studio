@@ -36,6 +36,7 @@ ADDED = {
     "/workspace/projects/{project}/commands/{command_id}",
     "/workspace/projects/{project}/commands/{command_id}/decision",
     "/workspace/projects/{project}/events",
+    "/workspace/projects/{project}/figure",
     "/workspace/projects/{project}/resolve",
     "/workspace/projects/{project}/resource",
     "/workspace/projects/{project}/resources",
@@ -156,14 +157,16 @@ def test_the_routes_are_added_for_a_preview_and_taken_out_again(desktop: None) -
     app.openapi_schema = None
     document = json.dumps(app.openapi(), sort_keys=True)
     routes = len(app.router.routes)
+    lifespan = app.router.lifespan_context
     assert not ADDED & paths_of(app)
     for _ in range(2):  # a second run adds them once, not twice
         with window():
             assert ADDED <= paths_of(app)
-            assert len(app.router.routes) == routes + 5
+            assert len(app.router.routes) == routes + 6
             assert app.state.sessions is not None
             assert app.state.permissions is not None
         assert len(app.router.routes) == routes
+        assert app.router.lifespan_context is lifespan
         assert json.dumps(app.openapi(), sort_keys=True) == document
         assert app.state.sessions is None and app.state.permissions is None
         assert app.state.sessions_changed is None
@@ -599,16 +602,3 @@ def test_a_project_that_is_no_longer_held_closes_its_token_files(
         status, _ = studio.ask(DESKTOP, "GET", f"/workspace/projects/{number}/state")
         assert status == 404  # which closes what was held
         until(lambda: read_token(file) == {"closed": True})
-
-
-def test_a_service_that_has_stopped_leaves_the_application_as_it_was(
-    desktop: None,
-) -> None:
-    # left wrapped once more at every start, an application stops starting in the end
-    before = runtime.app.router.lifespan_context
-    routes = len(runtime.app.router.routes)
-    for _ in range(2):
-        with window():
-            pass
-        assert runtime.app.router.lifespan_context is before
-        assert len(runtime.app.router.routes) == routes

@@ -35,6 +35,9 @@ Everything it needs comes from the environment of the process:
     ``method=seconds,...``: answer these requests late.
 ``FAKE_CODEX_NO_MCP_STATUS``
     Refuse ``mcpServerStatus/list``.
+``FAKE_CODEX_NO_SKILLS``
+    Not know ``skills/extraRoots/set``, as a Codex from before it: the error is the one
+    that 0.160.1 gives for a method it does not know.
 ``FAKE_CODEX_EPHEMERAL``
     Report each new thread as ephemeral: it is not stored and not resumed.
 ``FAKE_CODEX_MARKS``
@@ -408,6 +411,10 @@ class Server:
                 ],
                 "nextCursor": None,
             }
+        if method == "skills/extraRoots/set":
+            if os.environ.get("FAKE_CODEX_NO_SKILLS"):
+                raise RpcFailure(f"Invalid request: unknown variant `{method}`", -32600)
+            return {}
         if method == "thread/list":
             cwd = params.get("cwd")
             return {

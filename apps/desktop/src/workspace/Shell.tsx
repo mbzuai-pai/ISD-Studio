@@ -576,17 +576,35 @@ export function Shell({
 		};
 	}, [lookSoon, places]);
 	useEffect(() => {
-		// A menu is drawn outside the region that has its button. If the button is hidden with its region, the menu has no place
-		// to be: it closes as Escape closes it. (A button that is not there at all takes its menu with it.)
-		for (const trigger of document.querySelectorAll<HTMLElement>(
-			'[aria-haspopup="menu"][aria-expanded="true"]',
-		)) {
-			if (shows(trigger)) continue;
-			const menu = document.getElementById(
-				trigger.getAttribute("aria-controls") ?? "",
-			);
-			if (menu) closeMenu(menu);
-		}
+		// A menu is drawn outside the region that has its button. If the button is hidden with its region, or with a part of it that
+		// has no room any more, the menu has no place to be: it closes as Escape closes it. (A button that is not there at all
+		// takes its menu with it.)
+		const OPEN = '[aria-haspopup="menu"][aria-expanded="true"]';
+		const sizes = new ResizeObserver((changes) => {
+			for (const { target } of changes) {
+				if (!target.matches(OPEN)) sizes.unobserve(target);
+				else if (!shows(target)) {
+					const menu = document.getElementById(
+						target.getAttribute("aria-controls") ?? "",
+					);
+					if (menu) closeMenu(menu);
+				}
+			}
+		});
+		const opens = new MutationObserver((changes) => {
+			for (const { target } of changes)
+				if ((target as Element).matches(OPEN)) sizes.observe(target as Element);
+		});
+		opens.observe(document.body, {
+			attributeFilter: ["aria-expanded"],
+			subtree: true,
+		});
+		return () => {
+			opens.disconnect();
+			sizes.disconnect();
+		};
+	}, []);
+	useEffect(() => {
 		if (places.isLost()) lookSoon();
 	});
 

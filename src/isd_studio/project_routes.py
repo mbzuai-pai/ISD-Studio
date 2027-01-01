@@ -24,6 +24,7 @@ from fastapi import FastAPI
 from isd_studio import caller
 from isd_studio.changes_api import changes_router
 from isd_studio.commands_api import command_router
+from isd_studio.figures_api import figures_router
 from isd_studio.job_commands import ProjectJobs
 from isd_studio.job_reads import JobReads
 from isd_studio.policy.state import VIEW, SettingsStore
@@ -50,7 +51,8 @@ log = logging.getLogger(__name__)
 @contextmanager
 def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
     """Serve ``projects`` on ``app``, which is reached at ``url``. Leave only when the
-    requests have ended."""
+    requests have ended. Where two are under way on one ``app``, the later one ends
+    first: each puts the app's start-up back as it found it."""
     settings = SettingsStore(projects.registry)
     sessions = caller.Sessions.of(
         url,
@@ -71,7 +73,7 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
     jobs.commands = commands
     upkeep = _Upkeep(projects, settings, sessions, commands, jobs)
     routes = len(app.router.routes)
-    lifespan = app.router.lifespan_context  # which each include_router wraps once more
+    lifespan = app.router.lifespan_context  # which each router added wraps once more
     was = {
         name: getattr(app.state, name, None)
         for name in ("sessions", "permissions", "sessions_changed", "project_jobs")
@@ -84,6 +86,7 @@ def mounted(app: FastAPI, projects: Projects, url: str) -> Iterator[None]:
             reads_router(projects, caller.reader, partial(JobReads, app.state.jobs))
         )
         app.include_router(structures_router(projects, caller.reader))
+        app.include_router(figures_router(projects, caller.reader))
         app.include_router(caller.session_router())
         app.state.sessions, app.state.permissions = sessions, settings
         app.state.sessions_changed = upkeep.look

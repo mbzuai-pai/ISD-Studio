@@ -5,22 +5,22 @@ Claude Code both read the open [Agent Skills format](https://agentskills.io/spec
 and ISD skills follow it, with the rules below. A skill is optional help: it restricts no
 tool and prescribes no procedure. This page is for whoever writes one.
 
-Turning one off or replacing it, and how Studio will deliver them (planned):
+Turning one off or replacing it, and how Studio delivers them:
 [Using skills](using-skills.md).
 
-The skills of this repository are in `skills/`. Start a new one from
-[`skills/isd-find-project-data-and-results`](../../skills/isd-find-project-data-and-results/SKILL.md).
+The skills of this repository are in `src/isd_studio/skills/`. Start a new one from
+[`isd-find-project-data-and-results`](../../src/isd_studio/skills/isd-find-project-data-and-results/SKILL.md).
 
 ## The folder
 
 ```
-skills/<name>/
+src/isd_studio/skills/<name>/
   SKILL.md           front matter and instructions
   references/        more to read when it is needed
   scripts/           programs
   assets/            templates and other files that go into results
   tests/tasks.json   test tasks
-  LICENSE            if it is not the repository's
+  LICENSE            if it is not the repository's; not yet in a skill of Studio's
 ```
 
 Nothing else stands at the top: no `agents/openai.yaml`, which only Codex reads, and no
@@ -30,7 +30,9 @@ differ only in the case of letters or in how an accent is composed.
 Programs are in `scripts/` only. The check knows them by their suffix or by `#!` at the
 beginning, and lists what else is not plain data for you to judge. Paths in a skill are
 relative to its folder, as the format has it, but the agent works in the project's folder, so
-`SKILL.md` says that the path of a program or file is within the skill's folder.
+`SKILL.md` says that the path of a program or file is within the skill's folder. A skill's
+files reach a session without the permission to execute, so the text names what runs a
+program: `python scripts/x.py`, `bash scripts/x.sh`.
 
 ## Front matter
 
@@ -145,7 +147,7 @@ python packaging/check_skills.py             # the skills of this repository
 python packaging/check_skills.py <folder>    # a skill, or a folder of skills
 ```
 
-The test suite runs it over `skills/`. It reads files and runs none. It reports what breaks
-the rules above, and lists the addresses and the files to read or judge yourself: everything
-but Markdown, JSON, CSV and plain text, and every program. It checks form, not content:
-whether a skill is right, useful or safe is for its readers to judge.
+The test suite runs it over `src/isd_studio/skills/`. It reads files and runs none. It
+reports what breaks the rules above, and lists the addresses and the files to read or judge
+yourself: everything but Markdown, JSON, CSV and plain text, and every program. It checks
+form, not content: whether a skill is right, useful or safe is for its readers to judge.

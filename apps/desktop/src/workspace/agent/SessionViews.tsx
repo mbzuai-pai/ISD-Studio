@@ -22,7 +22,7 @@ import { NAME_KEY } from "../keys";
 import { NameField, type Naming } from "../NameField";
 import { COMMANDS, type PaletteEntry } from "../Palette";
 import { SidebarList } from "../SidebarList";
-import { AgentPanel } from "./AgentPanel";
+import { AgentPanel, AgentStrip } from "./AgentPanel";
 import { useShownSession } from "./AgentSessions";
 import { type SessionRow, sessionRows } from "./sessionRows";
 import type { Sessions, Unsaved } from "./sessions";
@@ -532,6 +532,18 @@ export function SessionsPanel({ sessions }: { sessions: Sessions }) {
 			</div>
 		</div>
 	);
+}
+
+/** The strip of the session that is shown, under the canvas below 868 px. */
+export function SessionsStrip({ sessions }: { sessions: Sessions }) {
+	const session = useShownSession(sessions);
+	// One that has just been opened is drawn a moment later, before anything is painted. The one before stays until then: the box
+	// is not made anew under whoever writes in it. Never one of another project: what is sent there would go to the wrong agent.
+	const last = useRef({ sessions, session });
+	if (session || last.current.sessions !== sessions)
+		last.current = { sessions, session };
+	const stays = last.current.session;
+	return stays && <AgentStrip session={stays} />;
 }
 
 /** The session's name in the panel's header, which opens the same list. */

@@ -5,6 +5,7 @@ import {
 	listResources,
 	meantBy,
 	ReadRefusal,
+	readFigure,
 	readResource,
 	readStructure,
 	resolveReference,
@@ -48,6 +49,7 @@ test("each function asks the shell for its own read and gives the answer", async
 			got.push(
 				await readStructure(3, "a"),
 				await readStructure(3, "a", "r"),
+				await readFigure(3, "a"),
 				await readResource(3, "a"),
 				await listResources(3, { kind: "record", dataset: 4, after: 100 }),
 				await resolveReference(3, "@x"),
@@ -61,11 +63,12 @@ test("each function asks the shell for its own read and gives the answer", async
 	expect(calls).toEqual([
 		call("structure", { ref: "a" }),
 		call("structure", { ref: "a", of: "r" }),
+		call("figure", { ref: "a" }),
 		call("resource", { ref: "a" }),
 		call("resources", { kind: "record", dataset: 4, after: 100 }),
 		call("resolve", { q: "@x" }),
 	]);
-	expect(got).toEqual(Array(5).fill(answer));
+	expect(got).toEqual(Array(6).fill(answer));
 });
 
 test("a mention that is typed is asked with its @ and how many to list", async () => {
