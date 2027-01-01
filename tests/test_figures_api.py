@@ -33,6 +33,7 @@ from test_workspace_changes_api import until
 from isd_studio import figures_api, reads_api, structures_api
 from isd_studio.changes_api import Reader
 from isd_studio.figures_api import figures_router
+from isd_studio.policy import v1
 from isd_studio.workspace import figurefiles, reads
 from isd_studio.workspace.content import Content
 from isd_studio.workspace.projects import Projects
@@ -187,6 +188,9 @@ def test_pins_and_a_file_that_changes(lab: Lab) -> None:
     )
     assert answer["ref"]["uri"] == f"{ref}?v={sha256(new)}"
     assert [state(sha256(png())), state(sha256(new))] == ["gone", "current"]
+    # The window says of a version that is gone that this is the file as it is now.
+    assert ask(lab, f"{ref}?v={sha256(png())}").json()["notes"] == []
+    assert ask(lab, f"{ref}?v={sha256(new)}").json()["notes"] == [CHANGED]
 
 
 # JPEG and PNG headers --------------------------------------------------------------
@@ -501,7 +505,16 @@ def test_a_hard_link_is_not_read(lab: Lab) -> None:
     ref, file = lab.add("f.png", png())
     os.link(file, lab.tmp / "another.png")
     reply = ask(lab, ref)
-    assert reply.status_code == 422 and "hard link" in reply.json()["detail"]
+    assert reply.status_code == 422
+    assert reply.json()["detail"] == (
+        "The file has another name on this disk (a hard link), so it is not read. "
+        "Make a copy of it and add that to the project."
+    )
+
+
+def test_the_policy_table_asks_what_a_read_of_one_artifact_asks() -> None:
+    path = "/workspace/projects/{project}/figure"
+    assert v1.PROJECT_ROUTES[("GET", path)] == "workspace.get"
 
 
 def test_who_may_ask(private_data_directory: Path) -> None:

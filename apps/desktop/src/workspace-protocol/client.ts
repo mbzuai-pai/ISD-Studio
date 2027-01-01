@@ -10,7 +10,8 @@ import type {
 
 // The workspace's reads, as the shell passes them on (src-tauri/src/reads.rs). Nothing here
 // keeps an answer or asks a second time: who no longer wants one drops it. That does not
-// cancel the request: a structure's holds one of the service's two places until it is answered.
+// cancel the request: that of a structure or a figure holds one of the service's two places
+// for its kind until it is answered.
 
 /** What every function here rejects with. `status` is null where the service said nothing. */
 export class ReadRefusal extends Error {
