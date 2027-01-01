@@ -533,8 +533,16 @@ def test_a_link_that_animation_changes(lab: Lab, body: str) -> None:
         '<use id="a" href="#a"/>',
         '<g id="a"><use href="#a"/></g>',
         '<g id="a"><use href="#b"/></g><g id="b"><g><use href="#a"/></g></g>',
-        '<marker id="a" marker-end="url(#a)"/>',
-        '<mask id="a"><rect mask="url(#a)"/></mask>',
+        '<marker id="a" marker-end="url(#b)"/><marker id="b" marker-end="url(#a)"/>',
+        (
+            '<mask id="a"><rect mask="url(#b)"/></mask>'
+            '<mask id="b"><rect mask="url(#a)"/></mask>'
+        ),
+        # two that share a name, but not all their ids
+        (
+            '<mask id="a" xml:id="b"><rect mask="url(#a)"/></mask>'
+            '<mask id="a"><rect mask="url(#a)"/></mask>'
+        ),
     ],
 )
 def test_what_leads_back_to_itself(lab: Lab, body: str) -> None:
@@ -603,6 +611,7 @@ def marker(name: str, content: str) -> str:
         marker("b", "") + marker("a", "<path style=\"marker: url('#b')\"/>"),
         marker("a", '<path style="ma\\72ker-mid: u\\72l(\\23 b)"/>') + marker("b", ""),
         marker("a", '<g marker="url(#b)"><path/></g>') + marker("b", ""),
+        marker("a", '<path marker-end="URL(#b)"/>') + marker("b", ""),
         # through a use, and from what stands around the marker, which it inherits
         marker("a", '<use href="#g"/>')
         + '<path id="g" marker-start="url(#b)"/>'
@@ -638,6 +647,7 @@ def masks(number: int, refers: str = 'mask="url(#m{})"') -> bytes:
         'mask="url(#m{})"',
         'style="mask:url(#m{})"',
         'style="-webkit-mask-image:url(#m{})"',
+        'style="MASK:URL(#m{})"',
     ],
 )
 def test_how_many_masks_may_lie_inside_one_another(lab: Lab, refers: str) -> None:
@@ -645,6 +655,12 @@ def test_how_many_masks_may_lie_inside_one_another(lab: Lab, refers: str) -> Non
     assert refused(lab, "b.svg", masks(4, refers)) == (
         "The SVG has more than 3 masks inside one another, so it is not drawn."
     )
+
+
+OPACITY_MASK = (
+    '<mask id="x"><mask id="x"/><path style="mask:url(#x)"/></mask>'
+    '<path style="mask:url(#x)"/>'
+)
 
 
 @pytest.mark.parametrize(
@@ -655,6 +671,24 @@ def test_how_many_masks_may_lie_inside_one_another(lab: Lab, refers: str) -> Non
         + marker("a", '<path style="marker:none;fill:url(#f)"/>')
         + '<g style="fill:url(#f)"><path marker-end="url(#a)"/></g>',
         marker("a", "<path/>") + '<g marker-end="url(#a)"><path/></g>',
+        # a marker or mask that names itself, and what stands in one that names it
+        '<marker id="a" marker-end="url(#a)"/>',
+        marker("a", '<path marker-end="url(#a)"/>') + '<path marker-end="url(#a)"/>',
+        '<mask id="a"><rect mask="url(#a)"/></mask><rect mask="url(#a)"/>',
+        # a mask that holds another of its name, as Illustrator writes one, and two such
+        OPACITY_MASK,
+        OPACITY_MASK * 2,
+        # markers defined inside what has them
+        '<g marker-end="url(#a)"><defs>' + marker("a", "<path/>") + "</defs></g>",
+        (
+            '<g style="fill:url(#f);marker-end:url(#a)"><marker id="a"><path/></marker>'
+            '</g><linearGradient id="f"/>'
+        ),
+        # a marker that stands in the one whose name it inherits
+        (
+            '<g marker-end="url(#a)"><marker id="a"><marker id="k"><path/></marker>'
+            "</marker></g>"
+        ),
         # a mask on a marker, and a marker in a mask
         marker("a", '<path mask="url(#m)"/>') + '<mask id="m"><rect/></mask>',
         '<mask id="m"><path marker-end="url(#a)"/></mask>' + marker("a", "<path/>"),
@@ -670,6 +704,89 @@ def test_how_many_masks_may_lie_inside_one_another(lab: Lab, refers: str) -> Non
 )
 def test_the_markers_and_masks_that_are_drawn(lab: Lab, body: str) -> None:
     assert shown(lab, "f.svg", uses(body)).media_type == "image/svg+xml"
+
+
+def test_the_others_of_a_name_are_still_counted(lab: Lab) -> None:
+    # The first mask names itself, and also another one, that has three inside it.
+    body = '<mask id="m0"><rect/></mask>'
+    body += '<mask id="m1"><rect mask="url(#m0)"/></mask>'
+    body += '<mask id="m2"><rect mask="url(#m1)"/></mask>'
+    body += '<mask id="a"><rect mask="url(#a)"/></mask>'
+    body += '<mask id="a" xml:id="b"><rect mask="url(#m2)"/></mask>'
+    assert refused(lab, "f.svg", uses(body)) == (
+        "The SVG has more than 3 masks inside one another, so it is not drawn."
+    )
+
+
+def test_links_to_an_own_name_are_compared_only_so_often(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(figurefiles, "_COMPARED", 0)
+    in_its_group = '<g marker-end="url(#a)"><marker id="a"><path/></marker></g>'
+    for body in (OPACITY_MASK, in_its_group):
+        with pytest.raises(figurefiles.FigureError, match="leads back to itself"):
+            figurefiles.read(uses(body), ".svg")
+    # what a marker inherits is counted for each marker, beside what is compared at the end
+    monkeypatch.setattr(figurefiles, "_COMPARED", 3)
+    named = '<g style="fill:url(#a) url(#b) url(#c) url(#d)"><marker id="a"/></g>'
+    with pytest.raises(figurefiles.FigureError, match="leads back to itself"):
+        figurefiles.read(uses(named), ".svg")
+
+
+def test_a_masked_shape_counts_as_more(lab: Lab) -> None:
+    # A masked rectangle in a group that is used n times: 27n + 29 drawn, of n + 5.
+    def used(times: int) -> bytes:
+        group = '<mask id="m"><rect/></mask><g id="a"><rect mask="url(#m)"/></g>'
+        return uses(group + '<use href="#a"/>' * times)
+
+    assert shown(lab, "a.svg", used(21_738)).media_type == "image/svg+xml"
+    assert refused(lab, "b.svg", used(21_739)) == (
+        TOO_OFTEN + "more than 586,976 elements, from the 21,744 in the file, a masked "
+        "shape counting as 25."
+    )
+    assert refused(lab, "c.svg", used(100_000)).startswith(TOO_OFTEN)
+
+
+def test_how_many_masked_shapes_a_plot_may_have(lab: Lab) -> None:
+    def plot(shapes: int) -> bytes:
+        return uses('<mask id="m"><rect/></mask>' + '<rect mask="url(#m)"/>' * shapes)
+
+    assert shown(lab, "a.svg", plot(3_000)).media_type == "image/svg+xml"
+    # what links to something else than a mask is not a masked shape
+    filled = '<rect style="fill:url(#g)"/>' * 30_000
+    gradient = uses('<linearGradient id="g"/><mask/>' + filled)
+    assert shown(lab, "c.svg", gradient).media_type == "image/svg+xml"
+    assert refused(lab, "b.svg", plot(24_000)) == (
+        "The SVG masks its shapes too often to be drawn: more than 596,012 elements, "
+        "from the 24,003 in the file, a masked shape counting as 25."
+    )
+
+
+def test_how_many_elements_may_lie_inside_one_another(lab: Lab) -> None:
+    def nested(levels: int, end: str = "</g>") -> bytes:
+        return uses("<use/>" + "<g>" * levels + end * levels)
+
+    assert shown(lab, "a.svg", nested(9_999)).media_type == "image/svg+xml"
+    for name, data in (("b.svg", nested(10_000)), ("c.svg", nested(10_000, ""))):
+        assert refused(lab, name, data) == (
+            "The SVG has more than 10,000 levels of elements inside one another, the "
+            "most that are read."
+        )
+
+
+def test_the_most_names_that_a_marker_may_stand_among(lab: Lab) -> None:
+    def among(names: int) -> bytes:
+        groups = "".join(f'<g style="fill:url(#f{i})">' for i in range(names))
+        return uses(groups + '<marker id="a"/>' + "</g>" * names)
+
+    assert shown(lab, "a.svg", among(64)).media_type == "image/svg+xml"
+    # one name, however often, is one
+    same = '<g style="fill:url(#f)">' * 100 + '<marker id="a"/>' + "</g>" * 100
+    assert shown(lab, "c.svg", uses(same)).media_type == "image/svg+xml"
+    assert refused(lab, "b.svg", among(65)) == (
+        "The SVG has a <marker> that, with the elements around it, links to more than "
+        "64 different names, the most that are read for one."
+    )
 
 
 @pytest.mark.parametrize(

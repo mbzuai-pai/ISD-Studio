@@ -9,6 +9,7 @@ A file that is not shown is refused with a :class:`FigureError`, one sentence.
 
 import re
 from collections.abc import Iterator
+from itertools import chain
 from typing import Final, Literal
 from urllib.parse import unquote
 from xml.parsers import expat
@@ -48,8 +49,8 @@ _LONG: Final = 1 << 17
 _ATTRIBUTES: Final = 10_000
 # What a start tag holds up to its ">", which a value in quotes may hold too.
 _TAG: Final = re.compile(rb"""(?:[^<>"']++|"[^<"]*+"|'[^<']*+')*+""")
-# ``<use>`` draws another element again, with that one's own uses: a few lines can ask for
-# millions. So many times its own elements an SVG may be drawn as, and so many more.
+# ``<use>`` draws another element again. So many times its own elements an SVG may be
+# drawn as, and so many more.
 # matplotlib's markers and letters are one element each, so a plot passes at any size.
 _TIMES: Final = 4
 _SPARE: Final = 500_000
@@ -57,6 +58,17 @@ _SPARE: Final = 500_000
 # and the most masks. Programs that draw figures nest two or three of either.
 _USES_DEEP: Final = 20
 _MASKS_DEEP: Final = 3
+# What a masked shape counts as: a window draws each through a picture of its own.
+_MASKED: Final = 25
+# The most elements inside one another in a file that is read to its end: no window draws
+# so many, and the parser holds each one that is open.
+_LEVELS: Final = 10_000
+# The most different names that a <marker> and the elements around it may link to,
+# which are few in a figure.
+_INHERITED: Final = 64
+# The most steps that are spent on the links by which masks and markers name their own:
+# a figure has few of them.
+_COMPARED: Final = 1_000_000
 # The longest id, link or style that is read, and the most different names that links
 # may give: far more than a figure has. A name is held while the elements are counted.
 _VALUE: Final = 1 << 20
@@ -325,6 +337,13 @@ def _refers(attributes: dict[str, str]) -> Iterator[str]:
                 yield url[url.lastindex or 0]
 
 
+def _leads_back() -> FigureError:
+    return FigureError(
+        "The SVG has a <use>, a marker or a mask that leads back to itself, so it is "
+        "not drawn."
+    )
+
+
 def _refuse_costly(data: bytes) -> None:
     """Refuses an SVG that would take far longer to draw than its elements say, or for
     ever: by ``<use>``, which draws an element again with what that one draws, by a
@@ -343,9 +362,18 @@ def _refuse_costly(data: bytes) -> None:
     holders: list[int] = []
     masks: set[int] = set()  # the elements that are masks, and those that are markers
     markers: set[int] = set()
-    # For each open element: its part, and the part that draws what it and those around
-    # it name, which a <marker> inside them inherits (0 for none).
-    inside = [(0, 0)]
+    written: dict[int, tuple[str, ...]] = {}  # the ids of each of the two, as they are
+    around: dict[str, list[tuple[str, ...]]] = {}  # those ids of the open ones, by name
+    # The part of a link that a mask or marker gives to its own name, and the ids that
+    # it leaves out.
+    inner: dict[tuple[tuple[str, ...], tuple[tuple[str, ...], ...]], int] = {}
+    # For each open element: its part; the links of it and of those around it, which a
+    # <marker> inside them inherits, and the part that draws them (0 for none); and the
+    # names of the mask or marker that it is.
+    inside: list[tuple[int, tuple[tuple[str, ...], ...], int, tuple[str, ...]]] = [
+        (0, (), 0, ())
+    ]
+    compared = 0
     used = animated = False
 
     def part(kind: str = "") -> int:
@@ -366,34 +394,68 @@ def _refuse_costly(data: bytes) -> None:
                 draws[links[kind, may]] = [link(kind, (one,)) for one in may]
         return links[kind, may]
 
+    def refer(may: tuple[str, ...]) -> int:
+        # A window leaves out a link by which a mask or marker, or what stands in it,
+        # names that one. Others with the very same ids are left out with it, as where
+        # two figures are put into one file: a window takes one of them for all these
+        # links and goes no further.
+        own = tuple(around[word][-1] for word in may if word in around)
+        if not own:
+            return link("ref", may)
+        if (may, own) not in inner:
+            inner[may, own] = part("ref")
+        return inner[may, own]
+
     def start(name: str, attributes: dict[str, str]) -> None:
-        nonlocal used, animated
-        owner, named = inside[-1]
+        nonlocal used, animated, compared
+        if len(inside) > _LEVELS:
+            raise FigureError(
+                f"The SVG has more than {_LEVELS:,} levels of elements inside one "
+                "another, the most that are read."
+            )
+        owner, named, carried, _ = inside[-1]
         tag = name.rpartition(":")[2]
         ids = [_short(attributes[k]) for k in ("id", "xml:id") if k in attributes]
+        opened: tuple[str, ...] = ()
         if ids:
             element = part()
             draws.setdefault(owner, []).append(element)
             owner = element
             texts.extend(ids)
             holders.extend([element] * len(ids))
-            if tag == "mask":
-                masks.add(element)
-            elif tag == "marker":
-                markers.add(element)
+            if tag in ("mask", "marker"):
+                (masks if tag == "mask" else markers).add(element)
+                written[element] = tuple(ids)
+                opened = tuple({word for text in ids for word in _names(text)})
+                for word in opened:
+                    around.setdefault(word, []).append(written[element])
         counts[owner] += 1
-        for text in _refers(attributes):
-            ref = link("ref", _names(text))
-            draws.setdefault(owner, []).append(ref)
-            if not named:
-                named = ref
-            elif named != ref:
+        given = dict.fromkeys(_names(text) for text in _refers(attributes))
+        for may in given:
+            if may not in named and len(named) <= _INHERITED:
+                named = (*named, may)
                 both = part()
-                draws[both] = [named, ref]
-                named = both
-        if tag == "marker" and named:
-            draws.setdefault(owner, []).append(named)
-        inside.append((owner, named))
+                draws[both] = [refer(may), carried] if carried else [refer(may)]
+                carried = both
+        if tag != "marker":
+            for may in given:
+                draws.setdefault(owner, []).append(refer(may))
+        elif len(named) > _INHERITED:
+            raise FigureError(
+                "The SVG has a <marker> that, with the elements around it, links to "
+                f"more than {_INHERITED} different names, the most that are read for "
+                "one."
+            )
+        elif len(around) > len(opened) or not set(opened).isdisjoint(
+            chain.from_iterable(named)
+        ):  # it may inherit its own name, which is left out
+            compared += len(named)
+            draws.setdefault(owner, []).extend([refer(may) for may in named])
+        elif carried:  # shared with every marker that inherits the same
+            draws.setdefault(owner, []).append(carried)
+        if compared > _COMPARED:
+            raise _leads_back()
+        inside.append((owner, named, carried, opened))
         if tag == "use":
             used = True
             hrefs = {v for k, v in attributes.items() if k.rpartition(":")[2] == "href"}
@@ -405,9 +467,15 @@ def _refuse_costly(data: bytes) -> None:
             changed = attributes.get("attributeName", "").strip()
             animated = animated or changed.rpartition(":")[2] == "href"
 
+    def end(name: str) -> None:
+        for word in inside.pop()[3]:
+            around[word].pop()
+            if not around[word]:
+                del around[word]
+
     parser = expat.ParserCreate()
     parser.StartElementHandler = start
-    parser.EndElementHandler = lambda name: inside.pop()
+    parser.EndElementHandler = end
     try:
         for at in range(0, len(data), _CHUNK):
             parser.Parse(data[at : at + _CHUNK], False)
@@ -424,6 +492,21 @@ def _refuse_costly(data: bytes) -> None:
             "told: it is not shown."
         )
 
+    if inner:
+        by: dict[str, list[int]] = {}  # the masks and markers, by each name
+        for element, ids in written.items():
+            for word in {word for text in ids for word in _names(text)}:
+                by.setdefault(word, []).append(element)
+        compared += sum(len(by.get(word, ())) for may, _ in inner for word in may)
+        if compared > _COMPARED:
+            raise _leads_back()
+        for (may, own), node in inner.items():
+            draws[node] = [
+                element
+                for word in may
+                for element in by.get(word, ())
+                if written[element] not in own
+            ]
     for text, element in zip(texts, holders, strict=True):
         for word in _names(text):
             if (name := links.get(("use", (word,)))) is not None:
@@ -454,18 +537,19 @@ def _refuse_costly(data: bytes) -> None:
         if first := {p for p in below if drawn[p] is None}:
             begun.add(one)
             if first & begun:
-                raise FigureError(
-                    "The SVG has a <use>, a marker or a mask that leads back to "
-                    "itself, so it is not drawn."
-                )
+                raise _leads_back()
             wanted.extend(first)
             continue
         kind = kinds.get(one, "")
+        mask = kind == "ref" and not masks.isdisjoint(below)
         if not kind:
             total = counts[one] + sum(drawn[p] or 0 for p in below)
-        else:  # a marker or mask adds nothing: its elements are counted where they are
-            total = max((drawn[p] or 0 for p in below), default=0) * (kind != "ref")
-        mask = kind == "ref" and not masks.isdisjoint(below)
+        elif (
+            kind == "ref"
+        ):  # the elements of a marker or mask are counted where they are
+            total = (_MASKED - 1) * mask
+        else:
+            total = max((drawn[p] or 0 for p in below), default=0)
         uses[one] = max((uses[p] for p in below), default=0) + (kind == "use")
         masked[one] = max((masked[p] for p in below), default=0) + mask
         if not marks.isdisjoint(below) or (
@@ -478,9 +562,11 @@ def _refuse_costly(data: bytes) -> None:
                 "drawn."
             )
         if total > allowed:
+            what = "repeats its parts with <use>" if used else "masks its shapes"
+            weighed = f", a masked shape counting as {_MASKED}" if masks else ""
             raise FigureError(
-                "The SVG repeats its parts with <use> too often to be drawn: more than "
-                f"{allowed:,} elements, from the {sum(counts):,} in the file."
+                f"The SVG {what} too often to be drawn: more than {allowed:,} "
+                f"elements, from the {sum(counts):,} in the file{weighed}."
             )
         if uses[one] > _USES_DEEP:
             raise FigureError(
