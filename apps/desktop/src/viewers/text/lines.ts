@@ -112,13 +112,17 @@ export class Lines extends Texts {
 		const page = await this.#asks({ from: 0, limit: 1, find, near });
 		const lines = page.found ?? [];
 		const total = page.found_total ?? lines.length;
+		const before = page.found_before ?? 0;
 		if (this.#only?.find === find) await this.#only.grows(total);
 		return {
 			find,
 			lines,
-			before: page.found_before ?? 0,
+			before,
 			total,
 			along: page.found_along ?? undefined,
+			times: page.found_times ?? undefined,
+			timesBefore: page.times_before ?? before,
+			timesTotal: page.times_total ?? total,
 		};
 	};
 	/** Only the lines that have it: the same ones as long as the same is looked for, so that they stay while the file grows. */

@@ -41,6 +41,7 @@ import {
 	sorted,
 	stepFrom,
 	type TextPage,
+	whichOf,
 	wordAt,
 	wordFrom,
 } from "../src/viewers/text/text";
@@ -368,6 +369,36 @@ test.describe("words in it", () => {
 		expect([30, 50, 45, 7].map((line) => nthOf(found, line))).toEqual([
 			2, 4, -1, -1,
 		]);
+	});
+	test("of several in a line each is counted, as the line has them", () => {
+		const hits = [
+			[4, 6],
+			[9, 11],
+			[20, 22],
+		] as const;
+		const found = {
+			find: "x",
+			lines: [3, 8, 12],
+			before: 10,
+			total: 40,
+			times: [1, 3, 2],
+			timesBefore: 15,
+			timesTotal: 90,
+		};
+		const at = (line: number, letter: number, all = hits.slice(0, 3)) =>
+			whichOf(found, line, letter, all);
+		expect([at(3, 0, []), at(8, 4), at(8, 9), at(8, 20)]).toEqual([
+			16, 17, 18, 19,
+		]);
+		// Between two it is the one before, and before the first of a line that one.
+		expect([at(8, 0), at(8, 8), at(8, 99), at(12, 4)]).toEqual([
+			17, 17, 19, 20,
+		]);
+		expect([at(4, 4), at(99, 4)]).toEqual([undefined, undefined]);
+		// Where each line has one the service does not say so.
+		expect(
+			whichOf({ ...found, times: undefined, timesBefore: 10 }, 12, 9, hits),
+		).toBe(14);
 	});
 	test("wherever somebody is, they come to the nearest one, and after two questions at most", () => {
 		const all = [3, 4, 9, 10, 11, 12, 30, 31, 55, 70, 71, 72, 73, 74, 90];

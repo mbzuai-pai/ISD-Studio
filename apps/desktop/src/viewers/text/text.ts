@@ -34,6 +34,11 @@ export type TextPage = {
 	found_total?: number | null;
 	/** Where in the file they are, where not all of them are named: from one line to another, in the order of the file. */
 	found_along?: readonly (readonly [number, number])[] | null;
+	/** How many places each of these lines has; null where each has one. */
+	found_times?: readonly number[] | null;
+	/** So many places come before these lines, and so many there are. */
+	times_before?: number | null;
+	times_total?: number | null;
 };
 /** Asks Studio for lines. It rejects with an error whose message is a sentence for a person. */
 export type ReadText = (asked: {
@@ -99,9 +104,30 @@ export type Found = {
 	total: number;
 	/** Where the lines that have it are, where not all of them are here. */
 	along?: readonly (readonly [number, number])[];
+	/** The places in them: a line can have several. Undefined where each of these has one. */
+	times?: readonly number[];
+	timesBefore: number;
+	timesTotal: number;
 };
+/** Which place of all of them somebody is on, from 1: in this line the last one that begins no later than they are. */
+export function whichOf(
+	found: Found,
+	line: number,
+	at: number,
+	hits: readonly (readonly [number, number])[],
+) {
+	const nth = nthOf(found, line) - found.before;
+	if (nth < 0) return undefined;
+	const earlier =
+		found.times?.slice(0, nth).reduce((sum, n) => sum + n, 0) ?? nth;
+	const inIt = hits.filter(([from]) => from <= at).length;
+	return found.timesBefore + earlier + Math.max(inIt, 1);
+}
 /** Which of them a line is, from 0; -1 where it is none of those that are here. */
-export function nthOf({ lines, before }: Found, line: number) {
+export function nthOf(
+	{ lines, before }: Pick<Found, "lines" | "before">,
+	line: number,
+) {
 	const at = lastBefore(lines, line);
 	return lines[at] === line ? before + at : -1;
 }
@@ -110,7 +136,7 @@ export function nthOf({ lines, before }: Found, line: number) {
  * line it is to be asked for, and whether it is an end of them.
  */
 export function stepFrom(
-	{ lines, before, total }: Found,
+	{ lines, before, total }: Pick<Found, "lines" | "before" | "total">,
 	line: number,
 	way: 1 | -1,
 	/** The last one of the file. */

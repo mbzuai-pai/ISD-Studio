@@ -1,6 +1,7 @@
 // The text viewer on its development page (docs/design/design-system.md, section 6, "Viewers").
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { TEXTS } from "../src/viewers/text/dev/made";
+import { hitsIn } from "../src/viewers/text/text";
 import { DEV } from "./components-page";
 
 test.use({
@@ -656,7 +657,7 @@ test.describe("finding in it", () => {
 		await finds(page, "warn", `2/${many}`);
 		await isInSight(page, WARNS[1] + 1);
 		await expect(spoken(page)).toContainText(
-			`2 of ${many} lines, Line ${WARNS[1] + 1}: `,
+			`2 of ${many}, Line ${WARNS[1] + 1}: `,
 		);
 		await keys(page, "Shift+Enter", "Shift+Enter");
 		await finds(page, "warn", `${many}/${many}`);
@@ -766,7 +767,7 @@ test.describe("finding in it", () => {
 	}) => {
 		await opens(page, "=long");
 		await field(page).fill("RNA-00");
-		await expect(page.getByText("1/1 line")).toBeVisible();
+		await expect(page.getByText("1/9", { exact: true })).toBeVisible();
 		/** Where it is that somebody is on, among those that are drawn. */
 		const on = () =>
 			hits(page).evaluateAll((all) =>
@@ -779,6 +780,7 @@ test.describe("finding in it", () => {
 		const first = await spot();
 		await field(page).press("Enter");
 		await expect.poll(on).toEqual([1]);
+		await expect(page.getByText("2/9", { exact: true })).toBeVisible();
 		const colours = await hits(page).evaluateAll((all) =>
 			all.map((hit) => getComputedStyle(hit).backgroundColor),
 		);
@@ -814,7 +816,7 @@ test.describe("finding in it", () => {
 		await text(page).click({ position: { x: 300, y: 100 } });
 		await field(page).fill("WARN");
 		const nth = async () => {
-			const text = await page.getByText(/^[\d,]+\/23,459 lines$/).textContent();
+			const text = await page.getByText(/^[\d,]+\/23,459$/).textContent();
 			return Number(text?.split("/")[0].replaceAll(",", ""));
 		};
 		await expect.poll(nth, { timeout: 20_000 }).toBeGreaterThan(19_000);
@@ -839,6 +841,10 @@ test.describe("finding in it", () => {
 		expect((await sight(page))[1]).toBeGreaterThan(2_399_900);
 		await field(page).press("Enter");
 		await expect.poll(nth, { timeout: 20_000 }).toBe(1);
+		// Among these one goes on by their order, also to one that was not named until then.
+		await button(page, "Only lines that have it").click();
+		await field(page).press("Shift+Enter");
+		await expect.poll(nth, { timeout: 20_000 }).toBe(23_459);
 	});
 
 	test("in millions of lines none is passed over from where somebody has gone meanwhile", async ({
@@ -846,7 +852,7 @@ test.describe("finding in it", () => {
 	}) => {
 		test.slow();
 		await opens(page, "=huge");
-		await finds(page, "WARN", "1/23,459 lines");
+		await finds(page, "WARN", "1/23,459");
 		// Far behind those that are named by now.
 		const bar = page.locator("[data-slot=bar-thumb]").last();
 		const box = await bar.boundingBox();
@@ -948,6 +954,37 @@ test.describe("finding in it", () => {
 		};
 		await expect.poll(inSight).toBeLessThan(30);
 		expect(await inSight()).toBeGreaterThan(10);
+	});
+
+	test("of several in one line each is counted, and gone to", async ({
+		page,
+	}) => {
+		const placesIn = ({ count, line }: (typeof TEXTS)["long"], find: string) =>
+			Array.from({ length: count }, (_, at) => hitsIn(line(at), find).length);
+		const sum = (of: readonly number[]) => of.reduce((sum, n) => sum + n, 0);
+		const at = (of: string) =>
+			expect(field(page).locator("..")).toContainText(of);
+		await opens(page, "=long");
+		const inLong = placesIn(TEXTS.long, "gga");
+		expect(Math.max(...inLong)).toBeGreaterThan(20);
+		const all = sum(inLong);
+		await finds(page, "gga", `1/${all}`);
+		await keys(page, "Enter", "Enter");
+		await at(`3/${all}`);
+		await keys(page, "Shift+Enter");
+		await at(`2/${all}`);
+		// Round, from the first to the last.
+		await keys(page, "Shift+Enter", "Shift+Enter");
+		await at(`${all}/${all}`);
+		// And those of the lines before count, each as often as it has them.
+		await opens(page, "=script");
+		const inLines = placesIn(TEXTS.script, "pa").filter((n) => n > 0);
+		const first = inLines.findIndex((n) => n > 1);
+		const before = sum(inLines.slice(0, first + 1));
+		expect(before).toBeGreaterThan(first + 1);
+		await finds(page, "pa", `1/${sum(inLines)}`);
+		for (let i = 0; i < before; i++) await keys(page, "Enter");
+		await at(`${before + 1}/${sum(inLines)}`);
 	});
 
 	test("a whole line that somebody took among them is the one where they are in the file", async ({
@@ -1221,7 +1258,7 @@ test.describe("a file that changes", () => {
 	}) => {
 		await opens(page, "&file=live");
 		await field(page).fill("epoch");
-		const count = page.getByText(/^[\d,]+\/[\d,]+ lines$/);
+		const count = page.getByText(/^[\d,]+\/[\d,]+$/);
 		await expect(count).toBeVisible();
 		const was = await sight(page);
 		const all = async () =>

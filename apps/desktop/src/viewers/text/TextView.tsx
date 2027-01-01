@@ -74,6 +74,7 @@ import {
 	stepFrom,
 	type TextPage,
 	type Which,
+	whichOf,
 	wordAt,
 	wordFrom,
 } from "./text";
@@ -537,12 +538,16 @@ export function TextView({
 			onSay(
 				`It stands behind the first ${SHOWN.toLocaleString("en-US")} characters of this line, which are all that is shown.`,
 			);
-		const nth = found ? nthIn(found, line) : -1;
+		// Of very many only those around a place are named: among these one goes on by their order alone.
+		if (isOnly && found && nthOf(found, numberOf(line)) < 0)
+			lines.finds(found.find, numberOf(line)).then(
+				(around) => isLast.current === around.find && setFound(around),
+				() => {},
+			);
+		const place = found && whichAt(found, spot);
 		tells(
 			[
-				nth >= 0 &&
-					found &&
-					`${(nth + 1).toLocaleString("en-US")} of ${linesText(found.total)}`,
+				place && found && `${said(place)} of ${said(found.timesTotal)}`,
 				toldOf(line, spot.at),
 			]
 				.filter(Boolean)
@@ -589,6 +594,14 @@ export function TextView({
 	/** Which of the lines that have it a line is that is shown. */
 	const nthIn = (found: Found, line: number) =>
 		isOnly ? line : nthOf(found, line);
+	/** Which place of all that have it is the one where somebody is, from 1. */
+	const whichAt = (found: Found, { line, at }: Spot) =>
+		whichOf(
+			found,
+			numberOf(line),
+			at,
+			hitsIn(shown.itemAt(line)?.text ?? "", found.find),
+		);
 	/** To a line of the file that has it. */
 	const goesToFound = (found: Found, line: number, pick: Which = "first") =>
 		goesTo(isOnly ? nthOf(found, line) : line, found.find, pick);
@@ -727,16 +740,15 @@ export function TextView({
 		if (asked !== undefined || !found) return isLate ? "…" : undefined;
 		if (found.total === 0)
 			return lineNamed(found.find, lines.total) === undefined ? "0" : "line";
-		const all = found.total.toLocaleString("en-US");
-		return (
-			<span>
-				{nth < 0 ? all : `${(nth + 1).toLocaleString("en-US")}/${all}`}
-				{/* One line can have it many times. */}
-				<span className="hidden @md:inline">
-					{found.total === 1 ? " line" : " lines"}
-				</span>
-			</span>
-		);
+		const place =
+			here === undefined || !held
+				? undefined
+				: whichAt(found, {
+						line: here,
+						at: here === held.to.line ? held.to.at : 0,
+					});
+		const all = said(found.timesTotal);
+		return <span>{place === undefined ? all : `${said(place)}/${all}`}</span>;
 	};
 	/** Between all lines and those that have it: the line where somebody is stays where it is, or the next one that has it. */
 	const switchesOnly = async () => {
@@ -1278,6 +1290,8 @@ export function TextView({
 		</section>
 	);
 }
+
+const said = (n: number) => n.toLocaleString("en-US");
 
 /** Where along its bar something was found, each place once, how long that is, and from which line on. What is nearly everywhere has no marks. */
 function marksOf(

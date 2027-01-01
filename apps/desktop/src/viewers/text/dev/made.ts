@@ -1,5 +1,5 @@
 // Files as scripts and programs write them, made here, and a stand-in that gives their lines as Studio's service does.
-import type { ReadText, TextLine } from "../text";
+import { hitsIn, type ReadText, type TextLine } from "../text";
 
 type Made = { name: string; count: number; line: (at: number) => string };
 
@@ -199,16 +199,21 @@ export const readsOf = (
 	};
 	const nameOf = (added: number) => `${name}?v=${how.version()}-${added}`;
 	/** The lines that have what was looked for last. */
-	let last: { of: string; all: number[] } | undefined;
+	let last: { of: string; all: number[]; times: number[] } | undefined;
 	const having = (find: string, total: number) => {
 		const of = `${how.version()} ${total} ${find}`;
-		if (last?.of === of) return last.all;
+		if (last?.of === of) return last;
 		const word = plain(find);
 		const all: number[] = [];
-		for (let at = 0; at < total; at++)
-			if (plain(given(at, true).text).includes(word)) all.push(at);
-		last = { of, all };
-		return all;
+		const times: number[] = [];
+		for (let at = 0; at < total; at++) {
+			const { text } = given(at, true);
+			if (!plain(text).includes(word)) continue;
+			all.push(at);
+			times.push(hitsIn(text, find).length);
+		}
+		last = { of, all, times };
+		return last;
 	};
 	return async ({ version, from, limit, find, whole, near = 0, only }) => {
 		await new Promise((done) => setTimeout(done, how.wait));
@@ -217,7 +222,9 @@ export const readsOf = (
 		const isOurs = version === undefined || version === nameOf(Number(added));
 		const shown = version && isOurs ? Number(added) : now;
 		const total = count + shown;
-		const all = find ? having(find, total) : [];
+		const { all, times } = find
+			? having(find, total)
+			: { all: [], times: [] as number[] };
 		const many = only ? all.length : total;
 		const lines = Array.from(
 			{ length: Math.max(Math.min(limit, 2000, many - from), 0) },
@@ -227,6 +234,7 @@ export const readsOf = (
 					: given(from + i, whole),
 		);
 		// About as many before that line as from it on.
+		const sum = (of: readonly number[]) => of.reduce((sum, n) => sum + n, 0);
 		const before = Math.max(
 			Math.min(
 				all.filter((at) => at < near).length - FOUND / 2,
@@ -259,6 +267,12 @@ export const readsOf = (
 			found_before: find ? before : null,
 			found_total: find ? all.length : null,
 			found_along: all.length > FOUND ? stretchesOf(all, total) : null,
+			found_times:
+				find && times.some((n) => n !== 1)
+					? times.slice(before, before + FOUND)
+					: null,
+			times_before: find ? sum(times.slice(0, before)) : null,
+			times_total: find ? sum(times) : null,
 		};
 	};
 };
