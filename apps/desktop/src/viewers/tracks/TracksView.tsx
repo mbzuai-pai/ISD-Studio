@@ -27,6 +27,7 @@ import {
 	valueText,
 } from "../structure/say";
 import {
+	countOf,
 	type Picked,
 	picked as pickedAlone,
 	stillSelected,
@@ -60,6 +61,7 @@ import {
 import {
 	APART,
 	broughtIn,
+	hiddenBy,
 	type Row,
 	rowAt,
 	rowsOf,
@@ -79,6 +81,9 @@ const leftFor = (pane: number) => (pane >= 480 ? 156 : 124);
 const RIGHT = 14;
 /** Each press of a button or a key. */
 const ZOOM = 1.5;
+/** A button that says how many tracks are not shown. */
+const MORE =
+	"absolute left-3 flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-quiet hover:bg-fill hover:text-chalk";
 const isMod = ({ metaKey, ctrlKey }: { metaKey: boolean; ctrlKey: boolean }) =>
 	metaKey || ctrlKey;
 
@@ -194,10 +199,7 @@ export function TracksView({
 		if (many === 1) setScrolled(undefined);
 	}
 	const shownRows = shownOf(first, many, tracks.length, painter);
-	/** What comes next. */
-	const below = tracks.flatMap((_, i) =>
-		i > first && !shownRows.includes(i) ? [i] : [],
-	);
+	const { above, below } = hiddenBy(shownRows, tracks.length, painter);
 	useEffect(() => {
 		kept.current = { view: own, first: scrolled, picked };
 	}, [kept, own, scrolled, picked]);
@@ -527,7 +529,7 @@ export function TracksView({
 	};
 
 	const describedBy = useId();
-	/** The button under them goes on to the next ones, and from the last one back. */
+	/** The button under them goes on to the next ones, and the one over them back again. */
 	const goesOn = () => {
 		const [next] = below;
 		if (next === undefined) {
@@ -539,6 +541,9 @@ export function TracksView({
 		const isBeside = many > 1 && painter >= 0 && painter < next;
 		setScrolled(Math.min(isBeside ? next - 1 : next, last));
 	};
+	const goesBack = () =>
+		// The one that is always there can have the place of one of them.
+		setScrolled(Math.max(0, first - Math.max(1, many - (painter < 0 ? 0 : 1))));
 	const marked =
 		pointed?.position ??
 		(under.part || !pointing.isPointing ? undefined : under.position);
@@ -547,15 +552,14 @@ export function TracksView({
 		marked === undefined
 			? (part?.ranges.map(([from, to]) => ({ from, to })) ?? [])
 			: [columnAt(marked)];
-	/** Pointed at in another view, and not in sight here. */
+	/** Pointed at, and not in sight in the rows. */
 	const away =
-		pointed?.position !== undefined &&
-		(leftOf(view, pointed.position + 1) <= 0 ||
-			leftOf(view, pointed.position) >= width)
-			? pointed.position
+		marked !== undefined &&
+		(leftOf(view, marked + 1) <= 0 || leftOf(view, marked) >= width)
+			? marked
 			: undefined;
-	// What is told beside the rows: of the base under the pointer, of what is selected, and of the base on which the keyboard is once
-	// it has gone on from there.
+	// What is told beside the rows: of the base, stem or loop under the pointer, of what is selected, and of the base on which the
+	// keyboard is once it has gone on from there.
 	const [chosen, setChosen] = useState(picked);
 	if (chosen.ranges !== picked.ranges) setChosen(picked);
 	const isOnBase =
@@ -563,18 +567,20 @@ export function TracksView({
 		(picked.ranges.length === 0 ||
 			picked.cursor[0] !== chosen.cursor[0] ||
 			picked.cursor[1] !== chosen.cursor[1]);
-	const on = marked ?? (isOnBase ? picked.cursor[0] : undefined);
 	const { ranges } = picked;
+	const on =
+		marked ?? (isOnBase && !part?.ranges.length ? picked.cursor[0] : undefined);
+	const meant = on === undefined ? (part?.ranges ?? ranges) : undefined;
 	const told = useMemo(
 		() =>
 			tracks.map((one) =>
 				on !== undefined
 					? { value: valueAt(one, on) }
-					: ranges.length > 0
-						? { value: meanOf(ranges, one).mean }
+					: meant?.length
+						? { value: meanOf(meant, one).mean }
 						: undefined,
 			),
-		[tracks, on, ranges],
+		[tracks, on, meant],
 	);
 	const top = rows.sequence.top - 3;
 	const bottom =
@@ -597,6 +603,8 @@ export function TracksView({
 	);
 	const inStrip = { top: 0, height: STRIP - 3 };
 	const profile = track ?? tracks[0];
+	/** Over the first track, beside the stems and loops: what there is to be said of the names and the values under it. */
+	const over = rows.parts ?? rows.sequence;
 	return (
 		<section
 			ref={stage}
@@ -764,7 +772,31 @@ export function TracksView({
 						onColour={() => onColour(tracks[at])}
 					/>
 				))}
+				{many > 0 && tracks.length > 0 && meant && countOf(meant) > 1 && (
+					<span
+						aria-hidden
+						data-slot="tracks-mean"
+						className="absolute right-0 leading-4"
+						style={{ top: over.top + over.height / 2 - 8 }}
+					>
+						mean
+					</span>
+				)}
 			</fieldset>
+			{/* Between two that do not follow each other in the list, as beside the one that is always there. */}
+			{shownRows.map(
+				(at, i) =>
+					i > 0 &&
+					at > shownRows[i - 1] + 1 && (
+						<i
+							key={at}
+							aria-hidden
+							data-slot="tracks-break"
+							className="pointer-events-none absolute right-3.5 left-4.5 border-outline border-t border-dashed"
+							style={{ top: rowAt(rows, i).top - APART / 2 }}
+						/>
+					),
+			)}
 			{isCut && (
 				<div className="absolute" style={{ top: rows.strip.top, left, width }}>
 					<Strip
@@ -775,6 +807,17 @@ export function TracksView({
 						pointed={away}
 						onView={setOwn}
 						onHeld={setInStrip}
+						onPoint={(at) => {
+							const column = strip.find(
+								({ from, to }) => at !== undefined && from <= at && at <= to,
+							);
+							const peak = column && profile && peakOf(profile, column);
+							hovers(
+								at === undefined
+									? {}
+									: { position: peak?.position ?? at, track: profile },
+							);
+						}}
 					>
 						{profile ? (
 							<Values
@@ -795,18 +838,28 @@ export function TracksView({
 					</Strip>
 				</div>
 			)}
-			{(last > 0 || withFewer) && (
+			{above > 0 && (
+				<button
+					type="button"
+					aria-label={`${above} more ${above === 1 ? "track" : "tracks"} above`}
+					onClick={goesBack}
+					className={MORE}
+					style={{ top: over.top + over.height / 2 - 12 }}
+				>
+					{above} more
+					<ChevronUp aria-hidden className="size-3.5" />
+				</button>
+			)}
+			{(below.length > 0 || withFewer) && (
 				<button
 					type="button"
 					aria-label={
 						below.length > 0
-							? `${below.length} more ${below.length === 1 ? "track" : "tracks"}`
-							: withFewer
-								? "Fewer tracks"
-								: "Back to the top"
+							? `${below.length} more ${below.length === 1 ? "track" : "tracks"} below`
+							: "Fewer tracks"
 					}
 					onClick={goesOn}
-					className="absolute bottom-1.5 left-3 flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-quiet hover:bg-fill hover:text-chalk"
+					className={cn(MORE, "bottom-1.5")}
 				>
 					{below.length > 0 ? (
 						<>

@@ -23,17 +23,20 @@ export function Strip({
 	pointed,
 	onView,
 	onHeld,
+	onPoint,
 	children,
 }: {
 	view: Along;
 	room: Room;
 	height: number;
 	selected: readonly Range[];
-	/** What the pointer is on in another view. */
+	/** The base that is pointed at, here or in another view. */
 	pointed?: number;
 	onView: (view: Along) => void;
 	/** The pointer has hold of it: it stays, also where all of the record is in sight meanwhile. */
 	onHeld: (isHeld: boolean) => void;
+	/** The pointer is over this base, and has hold of nothing. */
+	onPoint: (position?: number) => void;
 	/** The record as it is drawn here, from end to end. */
 	children: ReactNode;
 }) {
@@ -63,6 +66,7 @@ export function Strip({
 		if (now) was.current = view;
 		setHeld(now !== undefined);
 		onHeld(now !== undefined);
+		if (now) onPoint();
 	};
 	useEscape(isHeld, () => {
 		onView(was.current);
@@ -124,7 +128,9 @@ export function Strip({
 				if (held.current) return goes(x);
 				const place = placeAt(x);
 				setOn(place === "window" || !place ? place : "end");
+				onPoint(Math.min(Math.max(Math.floor(x / unit), 0), length - 1) + 1);
 			}}
+			onPointerLeave={() => onPoint()}
 			onPointerUp={() => holds(undefined)}
 			onPointerCancel={() => holds(undefined)}
 		>

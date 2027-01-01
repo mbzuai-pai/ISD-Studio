@@ -104,6 +104,21 @@ export function shownOf(
 	else if (always > out[out.length - 1]) out[out.length - 1] = always;
 	return out;
 }
+/** How many are not shown, before those that are and after them. The one that is always there counts for neither. */
+export function hiddenBy(
+	shown: readonly number[],
+	count: number,
+	always = -1,
+): { above: number; below: readonly number[] } {
+	const at = shown.find((i) => i !== always) ?? shown[0] ?? -1;
+	const hidden = Array.from({ length: count }, (_, i) => i).filter(
+		(i) => !shown.includes(i),
+	);
+	return {
+		above: hidden.filter((i) => i < at).length,
+		below: hidden.filter((i) => i > at),
+	};
+}
 /** From where on they are shown, moved as little as needed, so that this one is among them. */
 export function broughtIn(
 	first: number,

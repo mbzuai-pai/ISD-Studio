@@ -439,9 +439,7 @@ test("from a base in one copy to one in another there is one distance, with the 
 	const text = (await note(page).textContent()) ?? "";
 	const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
 	await button(page, "Copy").click();
-	await page
-		.getByRole("menuitem", { name: "Distances for a spreadsheet" })
-		.click();
+	await page.getByRole("menuitem", { name: "Distances" }).click();
 	await expect
 		.poll(clipboard)
 		.toMatch(/\tC45\tB\t145\t\S+\t[ACGU]62\tA\t162\t/);
@@ -587,7 +585,7 @@ test("the distances are copied for a spreadsheet", async ({
 	await expect.poll(clipboard).toBe("AC");
 	// Between two bases it is one more line of such a table.
 	await goesTo(page, "B:120, 45");
-	await copy("Distances for a spreadsheet");
+	await copy("Distances");
 	await expect
 		.poll(clipboard)
 		.toMatch(

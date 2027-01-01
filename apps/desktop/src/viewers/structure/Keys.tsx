@@ -24,7 +24,7 @@ const KEYS: readonly (readonly [string, string])[] = [
 	["Enter", "Select this base alone"],
 	["Space", "Add this base, or take it out"],
 	["Space, then Shift", "Select from here to there, beside what is selected"],
-	[`S, ${k("Shift+S")}`, "Select the stem or loop, or add it"],
+	[`S, ${k("Shift+S")}`, "Select the stem or loop; add it, or take it out"],
 	["P", "Add the bases that the selected ones are paired with"],
 	[`${k("Mod+Z")}, ${k("Mod+Shift+Z")}`, "The selection before, and on again"],
 	[k("Mod+C"), "Copy the selected sequence"],

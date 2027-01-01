@@ -13,6 +13,7 @@ import {
 	stretchedTo,
 	taken,
 	toggled,
+	toggledParts,
 } from "./selection";
 
 /** What the keys need to know of the record. */
@@ -76,10 +77,10 @@ export function pressed(
 		case "S": {
 			const part = partOf(from);
 			if (!part) return { why: `${baseAt(from)} is in no stem or loop` };
-			const all = joined(shiftKey ? [...now.ranges, ...part] : part);
-			return isSame(all, now.ranges)
+			if (shiftKey) return { now: toggledParts(now, part, now.cursor) };
+			return isSame(part, now.ranges)
 				? { why: "This stem or loop is selected already" }
-				: { now: taken(now, all) };
+				: { now: taken(now, part) };
 		}
 		case "n":
 		case "N": {

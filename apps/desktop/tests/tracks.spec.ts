@@ -2,7 +2,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { RECORDS, tracksOf } from "../src/viewers/structure/dev/records";
 import { valueAt } from "../src/viewers/structure/paint";
-import { valueText } from "../src/viewers/structure/say";
+import { meanOf, valueText } from "../src/viewers/structure/say";
 import {
 	allOf,
 	atSize,
@@ -22,6 +22,7 @@ import {
 import {
 	broughtIn,
 	firstHeight,
+	hiddenBy,
 	naturalHeight,
 	openedHeight,
 	rowAt,
@@ -271,6 +272,25 @@ test.describe("one below the other", () => {
 								`${where} is there already`,
 							).toEqual(shownOf(first, many, 9, always));
 					}
+	});
+
+	test("what is not shown is counted before and after what is, and the one that is always there does not say where that is", () => {
+		const hides = (first: number, many: number, always?: number) => {
+			const shown = shownOf(first, many, 9, always);
+			const { above, below } = hiddenBy(shown, 9, always);
+			expect(above + below.length + shown.length).toBe(9);
+			return [above, below];
+		};
+		expect(hides(0, 9)).toEqual([0, []]);
+		expect(hides(0, 4)).toEqual([0, [4, 5, 6, 7, 8]]);
+		expect(hides(3, 4)).toEqual([3, [7, 8]]);
+		expect(hides(5, 4)).toEqual([5, []]);
+		// Where none has room all of them are to come.
+		expect(hides(0, 0)).toEqual([0, [0, 1, 2, 3, 4, 5, 6, 7, 8]]);
+		// At the top, 1 to 3 are between it and those that follow; at the bottom, 3 to 7.
+		expect(hides(3, 4, 0)).toEqual([3, [7, 8]]);
+		expect(hides(0, 4, 8)).toEqual([0, [3, 4, 5, 6, 7]]);
+		expect(hides(4, 1, 4)).toEqual([4, [5, 6, 7, 8]]);
 	});
 });
 
@@ -632,7 +652,9 @@ test.describe("on the page", () => {
 			"SHAPE minus prediction",
 			...Array.from({ length: 9 }, (_, i) => `Feature ${731 * (i + 1)}`),
 		];
-		const more = pane(page).getByRole("button", { name: /^\d+ more tracks?$/ });
+		const more = pane(page).getByRole("button", {
+			name: /^\d+ more tracks? below$/,
+		});
 		const fewer = pane(page).getByRole("button", { name: "Fewer tracks" });
 		const few = (await seenNames(page)).length;
 		expect(few).toBeLessThan(11);
@@ -696,7 +718,9 @@ test.describe("on the page", () => {
 		await page.setViewportSize({ width: 1000, height: 420 });
 		await page.goto("/?structure=large&tracks=9");
 		await views(page).getByRole("button", { name: "Tracks" }).click();
-		const more = pane(page).getByRole("button", { name: /^\d+ more tracks?$/ });
+		const more = pane(page).getByRole("button", {
+			name: /^\d+ more tracks? below$/,
+		});
 		const before = Number(/\d+/.exec((await more.textContent()) ?? "")?.[0]);
 		const first = await seenNames(page);
 		expect(first.length).toBeGreaterThan(1);
@@ -708,9 +732,150 @@ test.describe("on the page", () => {
 			for (const name of others) if (!met.includes(name)) met.push(name);
 		}
 		expect(met).toHaveLength(first.length + before);
-		await pane(page).getByRole("button", { name: "Back to the top" }).click();
+		// At the end there is nothing more to come, and all of the others are above.
+		const above = pane(page).getByRole("button", {
+			name: /^\d+ more tracks? above$/,
+		});
+		await expect(above).toHaveText(`${before} more`);
+		const again = new Set<string>();
+		while (await above.isVisible()) {
+			const [now, later] = await Promise.all(
+				[above, more].map(async (one) =>
+					(await one.count())
+						? Number.parseInt((await one.textContent()) ?? "", 10)
+						: 0,
+				),
+			);
+			expect(now + later).toBe(before);
+			for (const name of await seenNames(page)) again.add(name);
+			await above.click();
+		}
+		for (const name of await seenNames(page)) again.add(name);
+		expect(again).toEqual(new Set(met));
 		expect(await seenNames(page)).toEqual(first);
 		await expect(more).toHaveText(`${before} more`);
+	});
+
+	test("where a track is always there, a line says that others are between it and the next one", async ({
+		page,
+	}) => {
+		await opens(page, "large&tracks=9");
+		const gap = pane(page).locator("[data-slot=tracks-break]");
+		await expect(names(page).first()).toBeVisible();
+		await expect(gap).toHaveCount(0);
+		const { x, y } = await boxOf(tracks(page));
+		await page.mouse.move(x + 300, y + 120);
+		await page.mouse.wheel(0, 900);
+		await expect(names(page).last()).toHaveAccessibleName("Feature 6579");
+		await expect(gap).toHaveCount(1);
+		const between = async (i: number) => {
+			const [line, over, under] = await Promise.all([
+				boxOf(gap),
+				boxOf(names(page).nth(i - 1)),
+				boxOf(names(page).nth(i)),
+			]);
+			expect(line.y).toBeGreaterThan(over.y + over.height);
+			expect(line.y).toBeLessThan(under.y);
+		};
+		await between(1);
+		await names(page).last().click();
+		await page.mouse.move(x + 300, y + 120);
+		await page.mouse.wheel(0, -900);
+		await expect(names(page).first()).toHaveAccessibleName("SHAPE");
+		await expect(gap).toHaveCount(1);
+		await between((await names(page).count()) - 1);
+	});
+
+	test("without room for a single track all of them are said to be there", async ({
+		page,
+	}) => {
+		await opens(page, "large&tracks=9");
+		const line = page.getByRole("separator", { name: "Height of the tracks" });
+		await line.focus();
+		await page.keyboard.press("Home");
+		await expect(names(page)).toHaveCount(0);
+		await expect(
+			pane(page).getByRole("button", { name: "11 more tracks below" }),
+		).toBeVisible();
+	});
+
+	test("pointing at a stem tells what is measured along it, whatever the keyboard is on", async ({
+		page,
+	}) => {
+		await opens(page);
+		const mean = pane(page).locator("[data-slot=tracks-mean]");
+		const here = tracksOf(RECORDS["RNA-001"]);
+		const over = (...ranges: [number, number][]) =>
+			here.map((track) => valueText(meanOf(ranges, track).mean ?? Number.NaN));
+		const { x, y } = await placeOf(page, 23);
+		await page.mouse.click(x, y);
+		await page.keyboard.press("Escape");
+		await page.keyboard.press("ArrowRight");
+		const values = here.map((track) => valueAt(track, 24));
+		await page.mouse.move(2, 2);
+		await expect(numbers(page)).toHaveText(
+			values.map((value) => (value === undefined ? "–" : valueText(value))),
+		);
+		await expect(mean).toHaveCount(0);
+		// Its name stands along its first strand.
+		const stem = await boxOf(
+			tracks(page).locator("[data-slot=parts-row]").getByText("Stem 1").first(),
+		);
+		await page.mouse.move(stem.x + 4, stem.y + stem.height / 2);
+		await expect(readout(page)).toContainText("Stem 1");
+		await expect(numbers(page)).toHaveText(over([1, 7], [66, 72]));
+		await expect(mean).toHaveText("mean");
+		// Of a base it is the value, and no mean.
+		await page.mouse.move(x, y);
+		await expect(numbers(page)).toHaveText(["0.891", "0.647"]);
+		await expect(mean).toHaveCount(0);
+	});
+
+	test("pointing at the whole record in the strip tells the base there, and marks it in the drawing", async ({
+		page,
+	}) => {
+		await opens(page, "large");
+		const strip = pane(page).locator("[data-slot=tracks-strip]");
+		const { x, y, width, height } = await boxOf(strip);
+		await page.mouse.move(x + width * 0.75, y + height / 2);
+		await expect(readout(page)).toHaveText(/^[ACGU]\d+ · /);
+		const base = Number(
+			/\d+/.exec((await readout(page).textContent()) ?? "")?.[0],
+		);
+		expect(Math.abs(base - 1190 * 0.75)).toBeLessThan(4);
+		const mark = await boxOf(strip.locator("[data-slot=strip-pointed]"));
+		expect(Math.abs(mark.x - (x + width * 0.75))).toBeLessThan(5);
+		const [shape] = tracksOf(RECORDS.large);
+		await expect(numbers(page).first()).toHaveText(
+			valueText(valueAt(shape, base) ?? Number.NaN),
+		);
+		// Where several bases share a place it is the one whose value is drawn there.
+		const beside: number[] = [];
+		for (let i = 0; i < 12; i++) {
+			const at = Math.floor(width * 0.3) + 7 * i;
+			const under = Math.floor((at / width) * 1190) + 1;
+			await page.mouse.move(x + at, y + height / 2);
+			await expect
+				.poll(async () =>
+					Math.abs(
+						Number(/\d+/.exec((await readout(page).textContent()) ?? "")?.[0]) -
+							under,
+					),
+				)
+				.toBeLessThan(3);
+			const told = (await readout(page).textContent()) ?? "";
+			beside.push(Number(/\d+/.exec(told)?.[0]) - under);
+		}
+		expect(beside.some((by) => by !== 0)).toBe(true);
+		// Straight out of the pane nothing is pointed at any more.
+		await page.mouse.move(x + width * 0.3, y - 30);
+		await expect(readout(page)).toHaveText("");
+		// Nor while it is held.
+		await page.mouse.move(x + width * 0.75, y + height / 2);
+		await expect(readout(page)).not.toHaveText("");
+		await page.mouse.down();
+		await expect(readout(page)).toHaveText("");
+		await page.mouse.up();
 	});
 
 	test("beside a row stand the ends of its scale, and the value of the bases that the person is on, in every view", async ({
@@ -764,10 +929,13 @@ test.describe("on the page", () => {
 		await page.mouse.click(x, y);
 		await page.mouse.move(2, 2);
 		await expect(numbers(page)).toHaveText(valuesAt(23));
+		const mean = pane(page).locator("[data-slot=tracks-mean]");
+		await expect(mean).toHaveCount(0);
 		const to = await placeOf(page, 26);
 		await drag(page, { x, y }, to);
 		await page.mouse.move(2, 2);
 		await expect(numbers(page)).toHaveText(valuesAt(23, 24, 25, 26));
+		await expect(mean).toHaveText("mean");
 		await expect(page.locator("[data-slot=mean]")).toHaveText(
 			`mean SHAPE ${valuesAt(23, 24, 25, 26)[0]}`,
 		);
@@ -794,6 +962,15 @@ test.describe("on the page", () => {
 		await opens(page, "large");
 		await pane(page).getByRole("button", { name: "Fit" }).click();
 		const [shape] = tracksOf(RECORDS.large);
+		// The mean has the colours of the scale, and the highest value behind it none.
+		const coloursOf = (slot: string) =>
+			row(page, "SHAPE")
+				.locator(`[data-slot=${slot}] path`)
+				.evaluateAll((all) => [
+					...new Set(all.map((one) => one.getAttribute("fill"))),
+				]);
+		expect(await coloursOf("peaks")).toEqual(["var(--outline)"]);
+		expect((await coloursOf("bars")).length).toBeGreaterThan(3);
 		const box = await boxOf(row(page, "SHAPE"));
 		const plot = await tracks(page).evaluate((at) => {
 			const line = at.querySelector("[data-slot=parts-row] line");

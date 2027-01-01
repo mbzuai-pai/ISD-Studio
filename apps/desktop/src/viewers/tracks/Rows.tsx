@@ -227,10 +227,11 @@ export const Values = memo(function Values({
 				{pathsBy(
 					all
 						.filter(({ from, to }) => to > from)
+						// In no colour: a faint one of the scale would be another value.
 						.map(({ x, width, peak }) => ({
 							x,
 							width,
-							fill: fillOf(peak),
+							fill: "var(--outline)",
 							...barOf(peak.value),
 						})),
 				)}

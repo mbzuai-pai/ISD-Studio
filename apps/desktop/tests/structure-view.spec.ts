@@ -711,7 +711,7 @@ test("what is selected is copied as sequence, as FASTA and with its pairs", asyn
 		.poll(clipboard)
 		.toBe(">RNA-001/1-7\nAGGCUCG\n>RNA-001/66-72\nCGAGCCU");
 	// One record, as other programs read two strands: alone, neither would be balanced.
-	await copies("With its pairs, dot-bracket");
+	await copies("Dot-bracket");
 	await expect
 		.poll(clipboard)
 		.toBe(">RNA-001/1-7,66-72\nAGGCUCG&CGAGCCU\n(((((((&)))))))");
@@ -719,7 +719,7 @@ test("what is selected is copied as sequence, as FASTA and with its pairs", asyn
 	// Pairs that leave the selection are missing from the copy, and it says so.
 	await base(page, 7).click();
 	await base(page, 11).click({ modifiers: ["Shift"] });
-	await copies("With its pairs, dot-bracket");
+	await copies("Dot-bracket");
 	await expect
 		.poll(clipboard)
 		.toBe(
@@ -742,7 +742,7 @@ test("what is selected is copied as sequence, as FASTA and with its pairs", asyn
 	await page.keyboard.press("Tab");
 	await drawing(page).focus();
 	await page.keyboard.press(`${MOD}+a`);
-	await copies("With its pairs, dot-bracket");
+	await copies("Dot-bracket");
 	await expect
 		.poll(clipboard)
 		.toBe(
@@ -768,6 +768,9 @@ test("whatever a key selects, the menu can select as well", async ({
 	await expect(selection(page)).toHaveText(
 		"25 nt of RNA-001: 1–7, 42–52 and 66–72",
 	);
+	await does(/^Take out Hairpin loop 2/);
+	await expect(selection(page)).toContainText("Stem 1 of RNA-001");
+	await does(/^Add Hairpin loop 2/);
 	// What the first one says it does is what it does, and what was there can come back.
 	await does(/^Select Hairpin loop 2/);
 	await expect(selection(page)).toContainText("Hairpin loop 2 of RNA-001");
@@ -776,7 +779,7 @@ test("whatever a key selects, the menu can select as well", async ({
 	await button(page, "More for the selection").click();
 	// What would change nothing is not offered.
 	await expect(page.getByRole("menuitem").first()).toBeVisible();
-	for (const name of [/^Select Stem 1/, /^Add Stem 1/, /^Add the partners/])
+	for (const name of [/^Select Stem/, /^(Add|Take out) Stem/, /^Add the/])
 		await expect(page.getByRole("menuitem", { name })).toHaveCount(0);
 	await page.keyboard.press("Escape");
 	await expect(selection(page)).toContainText("Stem 1 of RNA-001");

@@ -1426,9 +1426,9 @@ function Recorded({
 			shortcut: "S",
 			onSelect: () => does("s"),
 		},
-		!isPartIn && {
+		!isPart && {
 			id: "add-part",
-			label: `Add ${part?.name ?? "the stem or loop"}`,
+			label: `${isPartIn ? "Take out" : "Add"} ${part?.name ?? "the stem or loop"}`,
 			shortcut: "Shift+S",
 			onSelect: () => does("s", true),
 		},
@@ -1463,7 +1463,7 @@ function Recorded({
 		? [
 				{
 					id: "distances",
-					label: "Distances for a spreadsheet",
+					label: "Distances",
 					shortcut: site ? "Mod+C" : undefined,
 					onSelect: copiesDistances,
 				},
@@ -1489,14 +1489,14 @@ function Recorded({
 		},
 		{
 			id: "table",
-			label: "Table for a spreadsheet",
+			label: "Table",
 			onSelect: copiesTable,
 		},
 		...(pairs
 			? [
 					{
 						id: "dot-bracket",
-						label: "With its pairs, dot-bracket",
+						label: "Dot-bracket",
 						onSelect: () => {
 							const { text, cut } = dotBracketOf(structured, picked.ranges);
 							return copies(
