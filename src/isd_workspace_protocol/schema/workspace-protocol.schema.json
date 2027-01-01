@@ -3032,6 +3032,121 @@
       "title": "Target",
       "type": "object"
     },
+    "TextFile": {
+      "description": "Some lines of a file that is text.",
+      "properties": {
+        "lineage": {
+          "pattern": "^[0-9a-hjkmnp-tv-z]{8}$",
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "ref": {
+          "$ref": "#/$defs/ResourceRef",
+          "description": "The file, pinned to the hash of the bytes that the lines are from."
+        },
+        "state": {
+          "description": "Of the reference asked: ``stale`` where it names this version and the file has\nmore by now (``more``), ``gone`` where it names another version than this one.",
+          "enum": [
+            "current",
+            "stale",
+            "gone",
+            "missing",
+            "unresolved"
+          ],
+          "type": "string"
+        },
+        "notes": {
+          "description": "Sentences for the person: what they must know about the file and the answer.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "more": {
+          "default": false,
+          "description": "The file has more bytes than this version: it grew while it was read, or since.\nAbsent where it has not.",
+          "type": "boolean"
+        },
+        "lines_in_file": {
+          "type": "integer"
+        },
+        "longest": {
+          "description": "Letters of the longest line of the file as it is shown, and no more than a line of\nan answer has unless ``whole`` was asked.",
+          "type": "integer"
+        },
+        "from": {
+          "description": "The number, from 0, of the first line here.",
+          "type": "integer"
+        },
+        "lines": {
+          "description": "Fewer than were asked for where the answer would be too large, and never none\nwhile ``from`` is below ``lines_in_file``.",
+          "items": {
+            "$ref": "#/$defs/TextLine"
+          },
+          "type": "array"
+        },
+        "found": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The numbers, from 0, of the lines that have what ``find`` asked for, the first\n10,000 of them in the file; null where nothing was asked."
+        },
+        "found_total": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many lines of the file have it."
+        }
+      },
+      "required": [
+        "lineage",
+        "rev",
+        "ref",
+        "state",
+        "notes",
+        "lines_in_file",
+        "longest",
+        "from",
+        "lines",
+        "found",
+        "found_total"
+      ],
+      "title": "TextFile",
+      "type": "object"
+    },
+    "TextLine": {
+      "properties": {
+        "text": {
+          "description": "As a terminal would be left showing it: without colour codes, and of a line that\nCRs overwrote, its last state. Without the end of the line.",
+          "type": "string"
+        },
+        "cut": {
+          "default": false,
+          "description": "The line is longer than this; absent where it is not.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "TextLine",
+      "type": "object"
+    },
     "TrainRequest": {
       "additionalProperties": false,
       "properties": {

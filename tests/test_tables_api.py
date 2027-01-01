@@ -33,7 +33,7 @@ from test_workspace_changes_api import until
 from isd_studio import reads_api, structures_api, tables_api
 from isd_studio.changes_api import Reader
 from isd_studio.tables_api import tables_router
-from isd_studio.workspace import reads, tablefiles
+from isd_studio.workspace import reads, remembered, tablefiles
 from isd_studio.workspace.content import Content
 from isd_studio.workspace.projects import Projects
 from isd_studio.workspace.registry import DATABASE
@@ -1339,8 +1339,8 @@ def test_a_file_is_known_again_only_where_all_of_this_is_the_same(field: str) ->
         ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns"), 1
     )
     other = {**one, field: 2}
-    assert tables_api._identity(cast(os.stat_result, SimpleNamespace(**one))) != (
-        tables_api._identity(cast(os.stat_result, SimpleNamespace(**other)))
+    assert remembered.identity(cast(os.stat_result, SimpleNamespace(**one))) != (
+        remembered.identity(cast(os.stat_result, SimpleNamespace(**other)))
     )
 
 
@@ -1380,7 +1380,7 @@ def test_numbers_with_decimal_commas_and_no_names(lab: Lab) -> None:
 
 
 def test_a_refused_file_is_not_remembered(lab: Lab, passes: list[str]) -> None:
-    refs = [lab.add("t.csv", SCORES)[0] for _ in range(tables_api.FILES)]
+    refs = [lab.add("t.csv", SCORES)[0] for _ in range(remembered.FILES)]
     refused, _ = lab.add("t.csv", "n\n1\n".encode("utf-16"))
     client = client_of(lab)
     for ref in refs[:-1]:
@@ -1398,7 +1398,7 @@ def test_a_file_that_cannot_be_read(lab: Lab, monkeypatch: pytest.MonkeyPatch) -
     def fails(*args: Any) -> bytes:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(tables_api, "_whole", fails)
+    monkeypatch.setattr(remembered, "whole", fails)
     reply = ask(lab, ref)
     assert (reply.status_code, reply.json()) == (404, MISSING)
 
@@ -1625,7 +1625,7 @@ def passes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
         monkeypatch.setattr(owner, name, call)
 
-    noted(tables_api, "_whole")
+    noted(remembered, "whole")
     noted(tablefiles, "index")
     noted(tablefiles, "order")
     return made
@@ -1674,7 +1674,7 @@ def test_no_more_than_the_files_size_is_asked_for(
 
 
 def test_only_the_last_few_files(lab: Lab, passes: list[str]) -> None:
-    refs = [lab.add("t.csv", SCORES)[0] for _ in range(tables_api.FILES + 1)]
+    refs = [lab.add("t.csv", SCORES)[0] for _ in range(remembered.FILES + 1)]
     client = client_of(lab)
 
     def page(ref: str) -> int:
@@ -1682,7 +1682,7 @@ def test_only_the_last_few_files(lab: Lab, passes: list[str]) -> None:
         assert ask(lab, ref, client=client).status_code == 200
         return passes.count("index")
 
-    assert [page(ref) for ref in refs[:-1]] == [1] * tables_api.FILES
+    assert [page(ref) for ref in refs[:-1]] == [1] * remembered.FILES
     assert page(refs[0]) == 0
     assert page(refs[-1]) == 1
     assert page(refs[0]) == 0  # used of late
@@ -1720,7 +1720,7 @@ def test_a_change_that_the_files_times_do_not_tell(
     lab: Lab, monkeypatch: pytest.MonkeyPatch, query: dict[str, Any]
 ) -> None:
     # Some disks keep times to a second or two: the bytes themselves are looked at.
-    monkeypatch.setattr(tables_api, "_identity", lambda status: (status.st_ino,))
+    monkeypatch.setattr(remembered, "identity", lambda status: (status.st_ino,))
     ref, file = lab.add("t.csv", b"n\n1\n2\n")
     client = client_of(lab)
     assert ask(lab, ref, client=client).status_code == 200
@@ -1735,7 +1735,7 @@ def test_no_order_is_made_of_other_bytes_than_the_rows_were_found_in(
     lab: Lab, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The row of the page is as it was, and one that it is ordered against is not.
-    monkeypatch.setattr(tables_api, "_identity", lambda status: (status.st_ino,))
+    monkeypatch.setattr(remembered, "identity", lambda status: (status.st_ino,))
     ref, file = lab.add("t.csv", b"n\n5\n3\n")
     client = client_of(lab)
     assert ask(lab, ref, client=client).status_code == 200
@@ -1774,7 +1774,8 @@ def rewriting(
 
             yield Reading()
 
-    monkeypatch.setattr(tables_api, "open", opened, raising=False)
+    for module in (tables_api, remembered):  # the rows, and the whole file
+        monkeypatch.setattr(module, "open", opened, raising=False)
 
 
 def test_a_file_that_changes_while_it_is_read(

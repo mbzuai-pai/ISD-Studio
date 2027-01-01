@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from isd_studio.workspace.database_files import one_at_a_time
+from isd_studio.workspace.database_files import JOBS_FILE, one_at_a_time
 from isd_studio.workspace.store import _uri as read_only_uri
 
 __all__ = [
@@ -51,7 +51,6 @@ __all__ = [
 ]
 
 WORKSPACE: Final = "workspace.sqlite3"
-JOBS: Final = "jobs.sqlite3"
 ARTIFACTS: Final = "artifacts"
 _SQLITE_FULL: Final = 13  # the primary result code: the disk or the database is full
 _BUSY_SECONDS: Final = 10  # how long a read waits for a program that writes the file
@@ -185,7 +184,7 @@ class LegacyReader:
 
     @property
     def jobs_path(self) -> Path:
-        return self.data_dir / JOBS
+        return self.data_dir / JOBS_FILE
 
     def artifact_folder(self, project_id: int) -> Path:
         """Where version 1.0 kept the files it made for a project."""

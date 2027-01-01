@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 from isd_studio.workspace.answering import Unanswered, folder_of, looks
-from isd_studio.workspace.database_files import one_at_a_time
+from isd_studio.workspace.database_files import JOBS_FILE, one_at_a_time
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.store import STORE_FILE
 from isd_studio.workspace.v1 import SCHEMA as V1_SCHEMA
@@ -72,7 +72,7 @@ _BUSY: Final = frozenset({5, 6})  # SQLITE_BUSY and SQLITE_LOCKED: someone else 
 
 def is_studio_database(path: Path, data_dir: Path) -> bool:
     """Whether ``path`` names a database Studio keeps: a project's ``.isd/studio.sqlite3``, the
-    registry, or the ``-shm`` file beside either.
+    registry, the job queue, or the ``-shm`` file beside one of them.
 
     Nothing may open such a file by hand, to hash it or to copy it: closing any descriptor of a
     file drops every lock the process holds on it, and SQLite's are such locks. Without them
@@ -83,7 +83,7 @@ def is_studio_database(path: Path, data_dir: Path) -> bool:
         name = path.name.casefold().removesuffix("-shm")
         if name == STORE_FILE:
             return path.parent.name.casefold() == ISD_FOLDER
-        return name == DATABASE and os.path.samefile(path.parent, data_dir)
+        return name in (DATABASE, JOBS_FILE) and os.path.samefile(path.parent, data_dir)
     except (
         OSError,
         RuntimeError,
