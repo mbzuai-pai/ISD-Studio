@@ -205,6 +205,13 @@ def test_a_log_cut_inside_a_letter(
     assert (found.found, found.notes) == ([0], [])
 
 
+def test_a_letter_far_from_the_cut_end_says_that_a_log_is_utf_8(lab: Lab) -> None:
+    # more than _PART of ASCII behind the only letter that is not
+    data = "5 µM\n".encode() + b"step\n" * 20_000 + "µ".encode()[:1]
+    found = text(lab, data, limit=1)
+    assert (lines(found), found.notes) == (["5 µM"], [])
+
+
 @pytest.mark.parametrize(
     "data",
     [
@@ -398,6 +405,8 @@ def test_the_note_is_of_the_file_and_said_once(lab: Lab) -> None:
         (b"a\r\x1b[1mb\n", [SEQUENCES, OVERWRITTEN]),
         (b"a\rb\r", []),  # a file without LF: nothing is written over
         (b"a\r\r\n\t\rb\n", []),
+        # a later line of the same piece has a CR and nothing under it
+        (b"a\rb\n\rc\n", [OVERWRITTEN]),
     ],
 )
 def test_each_note_is_there_where_it_is_so(
