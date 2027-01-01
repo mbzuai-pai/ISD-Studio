@@ -174,7 +174,8 @@ test("a page of a table is asked as the route takes it, and dropped where given 
 		async () => {
 			got.push(
 				await readTable(3, { ref: "a" }),
-				await readTable(3, { ref: "a", down: false }),
+				await readTable(3, { ref: "a", down: false, whole: false }),
+				await readTable(3, { ref: "a", row: 7, whole: true }),
 				await readTable(3, {
 					ref: "a",
 					from: 400,
@@ -194,9 +195,10 @@ test("a page of a table is asked as the route takes it, and dropped where given 
 	expect(calls).toEqual([
 		call({ ref: "a" }),
 		call({ ref: "a" }),
-		call({ ...all, down: 1 }), // the shell takes a number, not a boolean
+		call({ ref: "a", row: 7, whole: 1 }), // the shell takes numbers, no booleans
+		call({ ...all, down: 1 }),
 	]);
-	expect(got).toEqual(Array(3).fill(answer));
+	expect(got).toEqual(Array(4).fill(answer));
 	const given = new AbortController();
 	let caught: unknown;
 	const during = await asked(

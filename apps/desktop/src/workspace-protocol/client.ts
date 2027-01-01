@@ -59,6 +59,10 @@ export type TableQuery = {
 	sort?: number;
 	down?: boolean;
 	find?: string;
+	/** A data row, given in place of `from`: the page in which it stands, and its `at`. */
+	row?: number;
+	/** No cell is shortened, as a copy needs it; the page can then hold fewer rows. */
+	whole?: boolean;
 };
 
 /**
@@ -68,11 +72,12 @@ export type TableQuery = {
  */
 export const readTable = async (
 	projectId: number,
-	{ down, ...query }: TableQuery,
+	{ down, whole, ...query }: TableQuery,
 	signal?: AbortSignal,
 ) => {
 	signal?.throwIfAborted();
-	const sent = { ...query, down: down ? 1 : undefined }; // the shell takes no boolean
+	const one = (is?: boolean) => (is ? 1 : undefined); // the shell takes no boolean
+	const sent = { ...query, down: one(down), whole: one(whole) };
 	return ask<Table>("table", projectId, sent).finally(() =>
 		signal?.throwIfAborted(),
 	);

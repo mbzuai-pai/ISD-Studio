@@ -20,7 +20,12 @@ const READS: [(&str, &[&str]); 6] = [
         &["kind", "after", "limit", "dataset", "experiment"],
     ),
     ("structure", &["ref", "of"]),
-    ("table", &["ref", "from", "limit", "sort", "down", "find"]),
+    (
+        "table",
+        &[
+            "ref", "from", "limit", "sort", "down", "find", "row", "whole",
+        ],
+    ),
 ];
 
 /// A structure's time, instead of the usual three minutes: the service reads two files at a
@@ -208,6 +213,11 @@ mod tests {
                 "table",
                 json!({"find": "RNA-200 &", "down": 1, "sort": 0, "limit": 500, "from": 400, "ref": "x"}),
                 "table?ref=x&from=400&limit=500&sort=0&down=1&find=RNA-200%20%26",
+            ),
+            (
+                "table",
+                json!({"whole": 1, "row": 7, "ref": "x"}),
+                "table?ref=x&row=7&whole=1",
             ),
             ("structure", json!({"ref": "x"}), "structure?ref=x"),
             (

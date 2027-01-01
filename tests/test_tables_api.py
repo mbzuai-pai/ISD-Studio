@@ -33,6 +33,7 @@ from isd_studio.tables_api import tables_router
 from isd_studio.workspace import reads, tablefiles
 from isd_studio.workspace.content import Content
 from isd_studio.workspace.projects import Projects
+from isd_studio.workspace.registry import DATABASE
 from isd_studio.workspace.words import say
 from isd_workspace_protocol.state import Actor
 from isd_workspace_protocol.tables import Table
@@ -129,6 +130,7 @@ def test_the_whole_answer(lab: Lab) -> None:
         "rows_in_file": 2,
         "total": 2,
         "from": 0,
+        "at": None,
         "rows": [
             {"row": 1, "cells": ["RNA-1", "0.5"]},
             {"row": 2, "cells": ["RNA-2", "12"]},
@@ -291,8 +293,8 @@ def test_utf_16(lab: Lab, coding: str) -> None:
         assert refused(lab, big) == said
     else:
         assert said == (
-            "The file holds NUL bytes, so it is not a text table. Save the table as "
-            "UTF-8 CSV or TSV and open that."
+            "The file is not a text table: it holds zero bytes, as the files of other "
+            "programs do. Save the table as UTF-8 CSV or TSV and open that."
         )
 
 
@@ -516,7 +518,8 @@ def test_an_order_of_rows_that_are_short(lab: Lab) -> None:
 
 def test_no_such_column(lab: Lab) -> None:
     assert refused(lab, SCORES, sort=2) == (
-        "There is no column 2: the table has 2, counted from 0."
+        "There is no column 3 to sort by: the table has 2. Sort by another one, or "
+        "not at all."
     )
 
 
@@ -581,6 +584,220 @@ def test_a_page_of_much_text(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
 # What is not read ------------------------------------------------------------------
 
 
+# As an agent's script writes them, and as the window shows them: six digits of each.
+MEASURES = csv(
+    "name,p,share,count",
+    "a,0.0000014943876805625557,0.8886016071938435,1234565",
+    "b,0.000001494396,0.888603,-1234565",
+    "c,0.00000149,2.0999,1500",
+    "d,NA,2.1049,1498",
+    "e,,2.1149,inf",
+    "f,1.5,2.1,0",
+)
+
+
+@pytest.mark.parametrize(
+    ("find", "rows"),
+    [
+        ("1.49439e-6", [1]),
+        ("1.49439E-6", [1]),
+        (" 1.49439e-06 ", [1]),
+        # and the second number has these very digits in it
+        ("0.00000149439", [1, 2]),
+        ("0.888602", [1]),
+        ("0.888603", [2]),
+        # three digits, the zero among them: 2.0999, 2.1049 and 2.1, and not 2.1149
+        ("2.10", [3, 4, 6]),
+        ("2.11", [5]),
+        # two digits, and no point or exponent: as text alone
+        ("2.1", [4, 5, 6]),
+        ("1500", [3]),
+        ("1.50e3", [3, 4]),
+        ("1.50e+3", [3, 4]),
+        # a half goes away from zero, as the window rounds
+        ("1.23457e+6", [1]),
+        ("-1.23457e+6", [2]),
+        ("1.23456e+6", []),
+        # no numbers, or none that a number of a cell could be rounded to
+        ("0.00", [1, 2, 3]),
+        ("inf", [5]),
+        ("1.00e999", []),
+        ("1.00e-999", []),
+        ("1.00e999999999999999999999", []),
+        ("1.4.9", []),
+    ],
+)
+def test_a_number_is_found_as_it_is_shown(lab: Lab, find: str, rows: list[int]) -> None:
+    assert numbers(table(lab, MEASURES, find=find)) == rows
+
+
+def test_a_whole_number_without_a_point_is_text_alone(lab: Lab) -> None:
+    ref, _ = lab.add("t.csv", csv("a", "1999.8", "2000"))
+    assert numbers(answer(lab, ref, find="2000")) == [2]
+    assert numbers(answer(lab, ref, find="2000.")) == [1, 2]
+
+
+def test_a_number_is_found_in_a_column_of_numbers_only(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the second column holds text, and the third is a number in its first rows only
+    data = csv("a,b,c", '1.4999999,x,"1.4999999"', "1,1.4999999,1_500", "2,y,3")
+    monkeypatch.setattr(tablefiles, "TYPED_ROWS", 1)
+    ref, _ = lab.add("t.csv", data)
+    assert numbers(answer(lab, ref, find="1.50")) == [1]
+    assert numbers(answer(lab, ref, find="1.50e3")) == []
+
+
+def test_a_number_is_found_in_rows_that_are_short_and_in_order(lab: Lab) -> None:
+    data = csv("a,b", "z", "y,0.33333333", "x,0.3333333", "w,0.4")
+    found = table(lab, data, find="0.333", sort=0)
+    assert (numbers(found), found.total) == ([3, 2], 2)
+
+
+@pytest.mark.parametrize("find", ["0,888602", "0.888602"])
+def test_a_number_of_a_file_with_decimal_commas(lab: Lab, find: str) -> None:
+    data = csv("a;b", "x;0,8886016071938435", "y;0,9")
+    assert numbers(table(lab, data, find=find)) == [1]
+
+
+# Staying with a row -------------------------------------------------------------
+
+
+NAMED = csv("n,group", *(f"{n},{'odd' if n % 2 else 'even'}" for n in range(1, 24)))
+
+
+@pytest.mark.parametrize("part", [4, 50_000])
+def test_the_page_in_which_a_row_stands(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, part: int
+) -> None:
+    monkeypatch.setattr(tablefiles, "_PART", part)
+    ref, _ = lab.add("t.csv", NAMED)
+    client = client_of(lab)
+
+    def page(row: int, **query: Any) -> tuple[int, int | None, list[int]]:
+        found = answer(lab, ref, client=client, row=row, limit=5, **query)
+        return found.from_, found.at, numbers(found)
+
+    assert page(1) == (0, 0, [1, 2, 3, 4, 5])
+    assert page(5) == (0, 4, [1, 2, 3, 4, 5])
+    assert page(6) == (5, 5, [6, 7, 8, 9, 10])
+    assert page(23) == (20, 22, [21, 22, 23])
+    # the place in the order and among what is found, and not the number of the row
+    assert page(6, sort=0, down=1) == (15, 17, [8, 7, 6, 5, 4])
+    assert page(13, find="odd") == (5, 6, [11, 13, 15, 17, 19])
+    assert page(13, find="odd", sort=0, down=1) == (5, 5, [13, 11, 9, 7, 5])
+    # not among them, and no such row: the first page
+    assert page(12, find="odd") == (0, None, [1, 3, 5, 7, 9])
+    for none in (0, 24, 10**30):
+        assert page(none) == (0, None, [1, 2, 3, 4, 5])
+        assert page(none, sort=0) == (0, None, [1, 2, 3, 4, 5])
+    assert answer(lab, ref, client=client).at is None
+
+
+def test_a_row_or_a_place_and_not_both(lab: Lab) -> None:
+    ref, _ = lab.add("t.csv", SCORES)
+    for start in (0, 1):
+        reply = ask(lab, ref, start=start, row=1)
+        assert (reply.status_code, reply.json()) == (
+            422,
+            {"detail": "Send “from” or “row”, not both."},
+        )
+    assert ask(lab, ref, row=-1).status_code == 422
+
+
+# Cells that are not shortened ------------------------------------------------------
+
+
+def test_whole_cells(lab: Lab) -> None:
+    long = "é" * 3000
+    ref, _ = lab.add("t.csv", csv("a,b", f"{long},x", "y,z"))
+    short = answer(lab, ref)
+    assert (cells(short)[0][0], short.rows[0].cut) == (long[:2000], [0])
+    found = answer(lab, ref, whole=1)
+    assert cells(found) == [[long, "x"], ["y", "z"]]
+    assert [row.cut for row in found.rows] == [[], []]
+
+
+def test_whole_cells_end_a_page_sooner(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tables_api, "MOST_TEXT", 5000)
+    long = "x" * 3000
+    ref, _ = lab.add("t.csv", csv("a", long, long, "y" * 9000, "z"))
+    assert cells(answer(lab, ref, whole=1)) == [[long]]
+    assert cells(answer(lab, ref, whole=1, start=1)) == [[long]]
+    alone = answer(lab, ref, whole=1, start=2)
+    assert (cells(alone), alone.rows[0].cut) == ([["y" * 5000]], [0])
+
+
+def test_a_row_that_is_more_than_a_page(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tables_api, "MOST_TEXT", 1000)
+    # the short ones stay, and the long ones are cut to the same size, that just fits
+    row = ["a" * 100, "b" * 2500, "c" * 10, "d" * 600, "é" * 900, "f" * 201]
+    ref, _ = lab.add("t.csv", csv("a,b,c,d,e,f", ",".join(row), "1,2,3,4,5,6"))
+    found = answer(lab, ref, whole=1)
+    (first,) = found.rows
+    assert first.cut == [1, 3, 4]
+    assert [len(cell.encode()) for cell in first.cells] == [100, 229, 10, 229, 228, 201]
+    assert first.cells[4] == "é" * 114  # half a character is left out
+    assert (first.cells[1], first.cells[3]) == ("b" * 229, "d" * 229)
+    # and one long cell alone, just over and just under
+    ref, _ = lab.add("one.csv", csv("a", "é" * 501))
+    assert answer(lab, ref, whole=1).rows[0].cells == ["é" * 500]
+    ref, _ = lab.add("fits.csv", csv("a", "é" * 500))
+    assert answer(lab, ref, whole=1).rows[0].cut == []
+
+
+# Work in parts -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("down", [0, 1])
+def test_an_order_in_parts_is_the_order(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, down: int
+) -> None:
+    data = csv(
+        "n,w",
+        *(f"{n % 7},RNA-{n % 5}" for n in range(60)),
+        "NA,",
+        "x,2",
+        "3,-",
+    )
+    ref, _ = lab.add("t.csv", data)
+    whole = [numbers(answer(lab, ref, sort=n, down=down)) for n in (0, 1)]
+    monkeypatch.setattr(tablefiles, "_PART", 4)
+    sizes: list[int] = []
+
+    def sorting(keys: range, **how: Any) -> list[int]:
+        sizes.append(len(keys))
+        return sorted(keys, **how)
+
+    monkeypatch.setattr(tablefiles, "sorted", sorting, raising=False)
+    assert [numbers(answer(lab, ref, sort=n, down=down)) for n in (0, 1)] == whole
+    assert max(sizes) == 4, "more than a part sorted in one step"
+
+
+@pytest.mark.parametrize("quote", ["", '"'])
+def test_a_long_cell_is_searched_in_pieces(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, quote: str
+) -> None:
+    monkeypatch.setattr(tablefiles, "_PIECE", 4)
+    data = csv("a,b", f"{quote}abcdefgHIJ{quote},k", "Straßenbahn,")
+    ref, _ = lab.add("t.csv", data)
+    for find, rows in (
+        ("defg", [1]),
+        ("ghij", [1]),
+        ("j", [1]),
+        ("abcdefghij", [1]),
+        ("jk", []),
+        ("k", [1]),
+        ("strassenbahn", [2]),
+        ("sseN", [2]),
+    ):
+        assert numbers(answer(lab, ref, find=find)) == rows, find
+
+
 def test_the_limit_of_bytes(lab: Lab) -> None:
     ref, file = lab.add("t.csv", SCORES)
     os.truncate(file, tablefiles.MAX_BYTES + 1)
@@ -589,7 +806,8 @@ def test_the_limit_of_bytes(lab: Lab) -> None:
         422,
         {
             "detail": "The file has 134,217,729 bytes, more than the 134,217,728 "
-            "(128 MiB) that are read as a table."
+            "(128 MiB) that are read as a table. Ask your agent for a smaller one: "
+            "with only the rows or columns that you need, or in parts."
         },
     )
 
@@ -600,14 +818,17 @@ def test_the_limits_of_rows_and_columns(
     assert (tablefiles.MAX_ROWS, tablefiles.MAX_COLUMNS) == (5_000_000, 5_000)
     assert len(table(lab, csv(",".join(["a"] * 5000))).columns) == 5000
     assert refused(lab, csv(",".join(["a"] * 5001))) == (
-        "The file has more than 5,000 columns, the most that is read as a table."
+        "The file has more than 5,000 columns, the most that is read as a table. Ask "
+        "your agent for a file with fewer columns, or with its rows and columns "
+        "swapped."
     )
     monkeypatch.setattr(tablefiles, "MAX_COLUMNS", 3)
     assert refused(lab, csv("a,b", "1,2,3,4")).startswith("The file has more than 3 ")
     monkeypatch.setattr(tablefiles, "MAX_ROWS", 3)
     assert table(lab, csv("a", "1", "2", "3")).rows_in_file == 3
     assert refused(lab, csv("a", "1", "2", "3", "4")) == (
-        "The file has more than 3 rows, the most that is read as a table."
+        "The file has more than 3 rows, the most that is read as a table. Ask your "
+        "agent to split it, or to keep only the rows that you need."
     )
 
 
@@ -649,11 +870,21 @@ def test_a_line_made_to_take_the_memory(data: bytes) -> None:
     assert peak < 12 * len(data)
 
 
+def test_a_row_is_matched_no_further_than_it_takes_to_refuse_it() -> None:
+    # A pattern that fails on a wider row would be tried again from each byte of it,
+    # which for one long line is hours.
+    line = b"," * (tablefiles.MAX_COLUMNS + 1000) + b"\n"
+    found = tablefiles._PATTERNS[b","][0].search(line)
+    assert found is not None
+    assert (found.start(), found[1].count(b",")) == (0, tablefiles.MAX_COLUMNS)
+
+
 @pytest.mark.parametrize("name", ["t.xlsx", "t.parquet", "t.txt", "t.csv.gz", "t"])
 def test_a_name_that_is_not_read(lab: Lab, name: str) -> None:
     assert refused(lab, SCORES, name) == (
-        "A table is read from a CSV or TSV file (.csv or .tsv); Excel and Parquet "
-        "files cannot be read yet."
+        "A table is shown from a CSV or TSV file (.csv or .tsv), not yet from Excel "
+        "or Parquet. Save the sheet as CSV, or ask your agent to write the table as "
+        "CSV, and open that file."
     )
 
 
@@ -670,7 +901,8 @@ def test_what_is_not_there_or_not_the_right_thing(lab: Lab) -> None:
         reply = ask(lab, asked)
         assert reply.status_code == status, (asked, reply.text)
     assert ask(lab, lab.record("hp")).json() == {
-        "detail": "Send the reference of a table file."
+        "detail": "This is not a file, so there is no table to show. Open a CSV or "
+        "TSV file instead."
     }
     assert ask(lab, f"isd://{lab.uuid}/artifact/99").json() == {
         "detail": say("target_not_there")
@@ -730,6 +962,21 @@ def test_a_hard_link_is_not_read(lab: Lab) -> None:
     os.link(file, lab.tmp / "another.csv")
     reply = ask(lab, ref)
     assert reply.status_code == 422 and "hard link" in reply.json()["detail"]
+
+
+def test_studios_registry_is_never_opened(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Closing it would drop the locks that SQLite holds on it: refused by its path.
+    ref, file = lab.add("t.csv", SCORES, outside=True)
+    database = lab.projects.data_dir / DATABASE
+    assert database.is_file()
+    file.unlink()
+    file.symlink_to(database)
+    opened: list[object] = []
+    monkeypatch.setattr(structures_api, "_opened", lambda *args: opened.append(args))
+    reply = ask(lab, ref)
+    assert (reply.status_code, reply.json(), opened) == (404, MISSING, [])
 
 
 def test_who_may_ask(private_data_directory: Path) -> None:
@@ -876,6 +1123,22 @@ def test_a_change_that_the_files_times_do_not_tell(
     found = ask(lab, ref, client=client, **query).json()
     assert found["ref"]["uri"] == f"{ref}?v={sha256(new)}"
     assert sorted(row["cells"][0] for row in found["rows"]) == ["4", "5"]
+
+
+def test_no_order_is_made_of_other_bytes_than_the_rows_were_found_in(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The row of the page is as it was, and one that it is ordered against is not.
+    monkeypatch.setattr(tables_api, "_identity", lambda status: (status.st_ino,))
+    ref, file = lab.add("t.csv", b"n\n5\n3\n")
+    client = client_of(lab)
+    assert ask(lab, ref, client=client).status_code == 200
+    new = b"n\n5\n9\n"
+    file.write_bytes(new)
+    # by the new numbers the first row is the one that has not changed
+    found = ask(lab, ref, client=client, sort=0, limit=1).json()
+    assert found["ref"]["uri"] == f"{ref}?v={sha256(new)}"
+    assert found["rows"] == [{"row": 1, "cells": ["5"]}]
 
 
 def rewriting(

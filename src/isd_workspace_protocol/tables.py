@@ -29,7 +29,8 @@ class TableRow(ProtocolModel):
     cells: list[str]
     """One for each column, as written in the file, without the quotes of its format."""
     cut: list[int] = Field(default_factory=list)
-    """The columns, from 0, whose cell was too long and is cut here; absent where none."""
+    """The columns, from 0, whose cell is longer than what is given here; absent where
+    none. With ``whole`` a cell is cut only where its row alone is more than a page."""
 
 
 class Table(ProtocolModel):
@@ -51,6 +52,10 @@ class Table(ProtocolModel):
     """Those that ``find`` left."""
     from_: int = Field(alias="from")
     """The place of the first row here among the ``total``, from 0."""
+    at: int | None
+    """The place among the ``total``, from 0, of the row that ``row`` asked for; null
+    where none was asked for, or it is not among them. ``from`` is then the largest
+    multiple of ``limit`` at or before it; a page that is cut short can end before it."""
     rows: list[TableRow]
     """Fewer than were asked for where the page would be too large, and never none
     while ``from`` is below ``total``."""

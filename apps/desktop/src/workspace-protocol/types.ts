@@ -738,6 +738,12 @@ export type Table = {
 	/** The place of the first row here among the `total`, from 0. */
 	from: number;
 	/**
+	 * The place among the `total`, from 0, of the row that `row` asked for; null
+	 * where none was asked for, or it is not among them. `from` is then the largest
+	 * multiple of `limit` at or before it; a page that is cut short can end before it.
+	 */
+	at: number | null;
+	/**
 	 * Fewer than were asked for where the page would be too large, and never none
 	 * while `from` is below `total`.
 	 */
@@ -764,7 +770,10 @@ export type TableRow = {
 	row: number;
 	/** One for each column, as written in the file, without the quotes of its format. */
 	cells: string[];
-	/** The columns, from 0, whose cell was too long and is cut here; absent where none. */
+	/**
+	 * The columns, from 0, whose cell is longer than what is given here; absent where
+	 * none. With `whole` a cell is cut only where its row alone is more than a page.
+	 */
 	cut?: number[];
 };
 
