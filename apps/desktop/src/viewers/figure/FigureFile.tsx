@@ -1,12 +1,13 @@
 // A figure that Studio reads from its file. What has to be known of the file stands over it, and nothing where there is nothing.
-import { type ComponentProps, useEffect, useMemo } from "react";
+import { type ComponentProps, useEffect, useMemo, useRef } from "react";
 import { FilePane, Known, knownOf, useFile } from "../reading";
+import { sized } from "./drawing";
 import { FigureView, type Picture } from "./FigureView";
 
 /** What the service answers of a figure (`GET …/figure`). */
 export type FigureAnswer = {
 	media_type: string;
-	/** Of an SVG they are left out: the window measures it. */
+	/** Of an SVG they are left out: the window measures it (`drawing.ts`). */
 	width: number | null;
 	height: number | null;
 	/** The bytes of the file, in base64. */
@@ -26,7 +27,10 @@ export async function pictureOf({
 	data,
 }: FigureAnswer): Promise<Picture> {
 	const bytes = Uint8Array.from(atob(data), (one) => one.charCodeAt(0));
-	const src = URL.createObjectURL(new Blob([bytes], { type }));
+	const isDrawn = type === "image/svg+xml";
+	const src = URL.createObjectURL(
+		new Blob([isDrawn ? sized(bytes) : bytes], { type }),
+	);
 	const image = new Image();
 	image.src = src;
 	try {
@@ -39,7 +43,7 @@ export async function pictureOf({
 		src,
 		width: width ?? image.naturalWidth,
 		height: height ?? image.naturalHeight,
-		isDrawn: type === "image/svg+xml",
+		isDrawn,
 	};
 }
 
@@ -51,16 +55,31 @@ export function FigureFile({
 	file: { ref: string; name: string };
 	read: ReadFigure;
 } & Omit<ComponentProps<typeof FigureView>, "name" | "picture" | "title">) {
-	const reads = useMemo(
-		() => async (ref: string) => {
-			const answer = await read(ref);
-			return { known: knownOf(answer), picture: await pictureOf(answer) };
-		},
-		[read],
-	);
+	/** The picture that was made last, and which reading is wanted: whatever else there is of them is let go, since it can be large. */
+	const made = useRef<string>(undefined);
+	const wanted = useRef(0);
+	const reads = useMemo(() => {
+		const lets = () => {
+			wanted.current++;
+			if (made.current) URL.revokeObjectURL(made.current);
+			made.current = undefined;
+		};
+		return Object.assign(
+			async (ref: string) => {
+				// It is read anew: none is shown any more.
+				lets();
+				const mine = wanted.current;
+				const answer = await read(ref);
+				const picture = await pictureOf(answer);
+				if (wanted.current === mine) made.current = picture.src;
+				else URL.revokeObjectURL(picture.src);
+				return { known: knownOf(answer), picture };
+			},
+			{ lets },
+		);
+	}, [read]);
+	useEffect(() => reads.lets, [reads]);
 	const { reading, tries, again } = useFile(file.ref, "", reads);
-	const src = reading.state === "read" ? reading.answer.picture.src : undefined;
-	useEffect(() => () => void (src && URL.revokeObjectURL(src)), [src]);
 	return (
 		<FilePane
 			name={file.name}

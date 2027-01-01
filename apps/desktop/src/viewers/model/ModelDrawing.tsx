@@ -35,7 +35,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { parseColour, type Rgb } from "@/design-system/colour";
 import { DropdownMenu, type MenuEntry } from "@/design-system/components";
 import { focusWithRing } from "@/design-system/focus";
-import { detectPlatform } from "@/design-system/shortcuts";
+import { isMod } from "@/design-system/shortcuts";
 import { useTheme } from "@/design-system/theme";
 import { cn } from "@/lib/utils";
 import type { Range, StructureElement } from "../structure/elements";
@@ -1243,8 +1243,6 @@ export function ModelDrawing({
 		);
 	};
 	const [isDragged, setDragged] = useState(false);
-	const isMod = (event: { metaKey: boolean; ctrlKey: boolean }) =>
-		detectPlatform() === "mac" ? event.metaKey : event.ctrlKey;
 	const pointOf = (event: { clientX: number; clientY: number }) => {
 		const box = pane.current?.getBoundingClientRect();
 		return {

@@ -72,6 +72,7 @@ export function useFile<Answer>(
 	};
 }
 
+/** While a file is read: nothing at first, or each quick answer would flash. */
 export function Waits({ name }: { name: string }) {
 	const [passed, setPassed] = useState<0 | 1 | 2>(0);
 	useEffect(() => {

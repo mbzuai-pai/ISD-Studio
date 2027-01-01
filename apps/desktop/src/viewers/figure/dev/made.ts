@@ -69,6 +69,17 @@ const volcano = (ground?: string) =>
 		}
 	});
 
+const drawing = (sides: string): Made => ({
+	blob: new Blob(
+		[
+			`<?xml version="1.0" encoding="utf-8"?><!-- an <svg> without a size --><svg xmlns="http://www.w3.org/2000/svg" ${sides}><rect x="-10" width="320" height="190" fill="#2f6db0"/></svg>`,
+		],
+		{ type: "image/svg+xml" },
+	),
+	width: null,
+	height: null,
+});
+
 export const FIGURES = {
 	volcano: () => volcano("#fff"),
 	clear: () => volcano(),
@@ -113,6 +124,9 @@ export const FIGURES = {
 			height: null,
 		};
 	},
+	/** One that says how large it is only by its view box, and one that does not say it at all. */
+	unsized: async () => drawing('viewBox="-10 0 620 380" width="100%"'),
+	bare: async () => drawing(""),
 	/** With what a page would run or fetch. */
 	hostile: async () => ({
 		blob: new Blob(

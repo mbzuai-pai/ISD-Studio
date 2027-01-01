@@ -335,7 +335,6 @@ const openedBy = (at: Element | null): Element | null => {
 const becameOf = (name: string, isRead: boolean, tries = 1) =>
 	`${name} ${isRead ? "is" : "was"} ${tries > 1 ? "still " : ""}not ${isRead ? "drawn" : "read"}`;
 
-/** While a file is read: nothing at first, or each quick answer would flash. */
 type Lead = InFile["onLead"];
 
 /** The file that a view is of; pressed it tells what is to be known of it, and has a sign where that has to be checked. */

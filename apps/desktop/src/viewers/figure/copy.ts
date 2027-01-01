@@ -1,10 +1,15 @@
 // A figure, or an area of it, as a picture for the clipboard: what a slide or a message takes.
+import type { Size } from "../structure/view";
 import type { Area } from "./view";
 
 /** A drawing of lines has no pixels of its own: it is copied this large, along its longer side. */
 const DRAWN = 3000;
 
-async function cut(src: string, area: Area, isDrawn: boolean): Promise<Blob> {
+/** Rejects with the end of the sentence "Not copied: …". */
+export async function cut(
+	{ src, width, height, isDrawn }: { src: string; isDrawn: boolean } & Size,
+	area: Area,
+): Promise<Blob> {
 	const image = new Image();
 	image.src = src;
 	await image.decode();
@@ -19,39 +24,24 @@ async function cut(src: string, area: Area, isDrawn: boolean): Promise<Blob> {
 		// On paper, as it is seen here: without it black axes are lost on a dark slide.
 		on.fillStyle = "#fff";
 		on.fillRect(0, 0, canvas.width, canvas.height);
+		// The whole figure, moved: a part of a drawing of lines cannot be asked for by its pixels everywhere.
+		on.drawImage(image, -area.x * by, -area.y * by, width * by, height * by);
 	}
-	// The whole figure, moved: a part of a drawing of lines cannot be asked for by its pixels everywhere.
-	on?.drawImage(
-		image,
-		-area.x * by,
-		-area.y * by,
-		image.naturalWidth * by,
-		image.naturalHeight * by,
-	);
-	const blob = await new Promise<Blob | null>((done) =>
-		canvas.toBlob(done, "image/png"),
-	);
-	if (!blob) throw new Error("no picture came of it");
-	return blob;
-}
-
-/** Rejects with an error whose message is a sentence for a person. */
-export async function copies(src: string, area: Area, isDrawn: boolean) {
-	let isCut = true;
-	const picture = cut(src, area, isDrawn).catch((error: unknown) => {
-		isCut = false;
-		throw error;
+	const blob = await new Promise<Blob | null>((done) => {
+		try {
+			canvas.toBlob(done, "image/png");
+		} catch {
+			// A drawing with a piece of a web page in it may be shown, and its pixels are kept from the window.
+			throw new Error(
+				"the browser does not let parts of this drawing be read.",
+			);
+		}
 	});
-	try {
-		// WebKit lets a page write only in the press itself, so the clipboard is given what is still to come.
-		await navigator.clipboard.write([
-			new ClipboardItem({ "image/png": picture }),
-		]);
-	} catch {
+	if (!blob)
 		throw new Error(
-			isCut
-				? "Not copied: the system did not take it."
-				: "Not copied: it is too large. An area of it can be copied.",
+			area.width < width || area.height < height
+				? "it is too large. A smaller area can be copied."
+				: "it is too large. An area of it can be copied.",
 		);
-	}
+	return blob;
 }

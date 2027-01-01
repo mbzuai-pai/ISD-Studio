@@ -18,7 +18,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu } from "@/design-system/components";
-import { detectPlatform } from "@/design-system/shortcuts";
+import { detectPlatform, isMod } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
 import { useWheel } from "../wheel";
 import { arcsOf, bendFor } from "./arcs";
@@ -773,8 +773,6 @@ export function StructureDrawing({
 		namedAt(at) ??
 		(baseNear(point) ? undefined : lineNear(point)) ??
 		partNear(point);
-	const isMod = (event: { metaKey: boolean; ctrlKey: boolean }) =>
-		detectPlatform() === "mac" ? event.metaKey : event.ctrlKey;
 	/** A whole stem or loop, beside what is selected already where `Mod` or Shift is down. */
 	const takes = (
 		index: number,
