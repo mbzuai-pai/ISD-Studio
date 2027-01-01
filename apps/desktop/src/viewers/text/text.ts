@@ -121,12 +121,16 @@ export function stepFrom(
 	const at = lastBefore(lines, way > 0 ? line : line - 1);
 	if (way > 0) {
 		const next = lines[at] > line ? at : at + 1;
-		if (next < lines.length) return { to: lines[next] };
-		if (!isEnded) return { near: line + 1 };
+		// Between a line before all of these and the first of them there can be others.
+		if (next < lines.length && (next > 0 || isBegun))
+			return { to: lines[next] };
+		if (line < last && !(isEnded && next === lines.length))
+			return { near: line + 1 };
 		return isBegun ? { to: lines[0] } : { near: 0, end: 0 };
 	}
-	if (lines[at] < line) return { to: lines[at] };
-	if (!isBegun) return { near: line - 1 };
+	const isBehind = at === lines.length - 1 && lines[at] < line - 1;
+	if (lines[at] < line && (!isBehind || isEnded)) return { to: lines[at] };
+	if (line > 0 && !(isBegun && lines[0] >= line)) return { near: line - 1 };
 	return isEnded ? { to: lines[lines.length - 1] } : { near: last, end: -1 };
 }
 /** And which of the places in a line: the first one, the last one, or the one after or before a letter. */

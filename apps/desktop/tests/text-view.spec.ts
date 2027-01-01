@@ -839,6 +839,65 @@ test.describe("finding in it", () => {
 		await expect.poll(nth, { timeout: 20_000 }).toBe(1);
 	});
 
+	test("in millions of lines none is passed over from where somebody has gone meanwhile", async ({
+		page,
+	}) => {
+		test.slow();
+		await opens(page, "=huge");
+		await finds(page, "WARN", "1/23,459 lines");
+		// Far behind those that are named by now.
+		const bar = page.locator("[data-slot=bar-thumb]").last();
+		const box = await bar.boundingBox();
+		const [x, y] = [(box?.x ?? 0) + 3, (box?.y ?? 0) + 5];
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		await page.mouse.move(x, y + 250, { steps: 5 });
+		await page.mouse.up();
+		await expect.poll(async () => (await sight(page))[0]).toBeGreaterThan(1e6);
+		await expect(rows(page).first()).toContainText("loss");
+		const [, last] = await sight(page);
+		await page.mouse.click(...(await before(page, last - 3, 5)));
+		/** The line that somebody has come to. */
+		const on = async () => {
+			const all = await hits(page).evaluateAll((all) =>
+				all.flatMap((hit) =>
+					hit.matches("[data-on]")
+						? hit
+								.closest("[data-slot=text-row]")
+								?.querySelector("[data-slot=text-number]")?.textContent
+						: [],
+				),
+			);
+			return Number(all[0] ?? 0);
+		};
+		const { line: given } = TEXTS.huge;
+		let next = last - 2;
+		while (!given(next).includes("WARN")) next++;
+		await field(page).press("Enter");
+		await expect.poll(on, { timeout: 20_000 }).toBe(next + 1);
+		let was = next - 1;
+		while (!given(was).includes("WARN")) was--;
+		await field(page).press("Shift+Enter");
+		await expect.poll(on, { timeout: 20_000 }).toBe(was + 1);
+	});
+
+	test("whoever is behind the last line that has it is at that one, where only those are shown", async ({
+		page,
+	}) => {
+		await opens(page);
+		await finds(page, "epoch 1 ", "1/");
+		await text(page).focus();
+		const mac = process.platform === "darwin";
+		await keys(page, mac ? "Meta+ArrowDown" : "Control+End");
+		const [end] = await sight(page);
+		await button(page, "Only lines that have it").click();
+		const all = Array.from({ length: LOG.count }, (_, at) => at + 1).filter(
+			(at) => LOG.line(at - 1).includes("epoch 1 "),
+		);
+		expect(all.at(-1)).toBeLessThan(end);
+		await expect.poll(async () => (await sight(page))[1]).toBe(all.at(-1));
+	});
+
 	test("only the lines that have it can be shown, with their numbers, and somebody stays at theirs", async ({
 		page,
 	}) => {

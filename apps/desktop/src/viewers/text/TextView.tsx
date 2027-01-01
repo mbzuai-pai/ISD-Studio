@@ -475,9 +475,9 @@ export function TextView({
 			const end = texts.length - 1;
 			texts[end] = texts[end].slice(0, to.at);
 			texts[0] = texts[0].slice(from.at);
-			return {
-				"text/plain": new Blob([texts.join("\n")], { type: "text/plain" }),
-			};
+			const text = new Blob([texts.join("\n")], { type: "text/plain" });
+			if (text.size > COPIED_AT_MOST) throw new Error(TOO_MUCH);
+			return { "text/plain": text };
 		};
 		copies(["text/plain"], makes).then(
 			(isCopied) => isCopied && tells(`${sizeOf(copied)} copied`),
@@ -557,7 +557,7 @@ export function TextView({
 	const asksFor = async (
 		find: string,
 		near: number,
-		lands: (found: Found) => void,
+		lands: (found: Found) => void | Promise<void>,
 	) => {
 		isLast.current = find;
 		searches.current++;
@@ -567,7 +567,8 @@ export function TextView({
 			const found = await lines.finds(find, near);
 			if (isLast.current !== find) return;
 			setFound(found);
-			lands(found);
+			await lands(found);
+			if (isLast.current !== find) return;
 		} catch (error) {
 			// Of another file it is looked for once that is here.
 			if (isLast.current !== find || lines.isOther) return;
@@ -583,12 +584,28 @@ export function TextView({
 	/** To a line of the file that has it. */
 	const goesToFound = (found: Found, line: number, pick: Which = "first") =>
 		goesTo(isOnly ? nthOf(found, line) : line, found.find, pick);
+	/** The next one from a line on, or the one before. Where that is not among those that are here, they are asked for first. */
+	const nextFrom = async (
+		found: Found,
+		line: number,
+		way: 1 | -1,
+		lands: (found: Found, line: number) => void,
+	) => {
+		const step = stepFrom(found, line, way, lines.total - 1);
+		if ("to" in step) return lands(found, step.to);
+		const { near, end } = step;
+		await asksFor(found.find, near, (next) =>
+			end === undefined
+				? nextFrom(next, line, way, lands)
+				: lands(next, next.lines[end === 0 ? 0 : next.lines.length - 1]),
+		);
+	};
 	/** In the view as it is by then, and not as it was when it was asked for. */
+	const comesTo = useEffectEvent((found: Found, line: number) =>
+		goesToFound(found, line),
+	);
 	const landed = useEffectEvent((found: Found, near: number) => {
-		if (found.total > 0) {
-			const step = stepFrom(found, near - 1, 1, lines.total - 1);
-			return goesToFound(found, "to" in step ? step.to : found.lines[0]);
-		}
+		if (found.total > 0) return nextFrom(found, near - 1, 1, comesTo);
 		const named = lineNamed(found.find, lines.total);
 		if (named !== undefined) return goesTo(named);
 		tells(`No line has ${found.find}`);
@@ -653,16 +670,7 @@ export function TextView({
 		if (!found) return;
 		const pick = way > 0 ? "first" : "last";
 		if (only) return goesTo((line + way + total) % total, found.find, pick);
-		const step = stepFrom(found, line, way, total - 1);
-		if ("to" in step) return goesTo(step.to, found.find, pick);
-		const { near, end } = step;
-		await asksFor(found.find, near, (found) => {
-			const next =
-				end === undefined
-					? stepFrom(found, line, way, total - 1)
-					: { to: found.lines[end === 0 ? 0 : found.lines.length - 1] };
-			if ("to" in next) goesTo(next.to, found.find, pick);
-		});
+		await nextFrom(found, line, way, ({ find }, to) => goesTo(to, find, pick));
 	};
 	const steps = (way: 1 | -1) => {
 		const isNamed = isNumber(words) || (found?.find === words && !found.total);
@@ -721,18 +729,11 @@ export function TextView({
 			setOnly(false);
 			return goesTo(numberOf(line), found.find);
 		}
-		const goes = (found: Found) => {
-			const step = stepFrom(found, line - 1, 1, total - 1);
+		await nextFrom(found, line - 1, 1, (found, to) => {
 			setOnly(true);
-			goesTo(nthOf(found, "to" in step ? step.to : found.lines[0]), found.find);
-		};
-		const { lines: named, before } = found;
-		const isHere =
-			named.length === found.total ||
-			(line >= named[0] && line <= named[named.length - 1]) ||
-			(before === 0 && line < named[0]);
-		if (isHere) goes(found);
-		else await asksFor(found.find, line, goes);
+			// Behind the last of them that one is the nearest.
+			goesTo(to < line ? found.total - 1 : nthOf(found, to), found.find);
+		});
 	};
 	/** Lines that have it somewhere behind what is here of them, and those that somebody wants to see whole. */
 	const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());

@@ -176,6 +176,8 @@ const stretchesOf = (all: readonly number[], total: number) => {
 	return stretches;
 };
 
+const bytesOf = (text: string) => new TextEncoder().encode(text).length;
+
 export const readsOf = (
 	name: TextName,
 	how: {
@@ -250,7 +252,7 @@ export const readsOf = (
 				total > 5000
 					? total * (given(0).text.length + 12)
 					: Array.from({ length: total }, (_, at) => at).reduce(
-							(sum, at) => sum + given(at, true).text.length,
+							(sum, at) => sum + bytesOf(given(at, true).text),
 							0,
 						),
 			found: find ? all.slice(before, before + FOUND) : null,

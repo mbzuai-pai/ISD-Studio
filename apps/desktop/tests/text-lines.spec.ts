@@ -342,14 +342,67 @@ test.describe("words in it", () => {
 			{ near: 29 },
 			{ near: 9 },
 		]);
+		// What lies between a line and those that are here may have others.
+		expect([0, 10, 25].map((line) => next(line, 1))).toEqual([
+			{ near: 1 },
+			{ near: 11 },
+			{ near: 26 },
+		]);
+		expect([51, 52, 99].map((line) => next(line, -1))).toEqual([
+			{ to: 50 },
+			{ near: 51 },
+			{ near: 98 },
+		]);
 		// Round the ends.
 		const ends = { ...found, lines: [80, 90], before: 7 };
 		expect(stepFrom(ends, 90, 1, 99)).toEqual({ near: 0, end: 0 });
 		const begins = { ...found, lines: [5, 6], before: 0 };
 		expect(stepFrom(begins, 5, -1, 99)).toEqual({ near: 99, end: -1 });
+		// From the first line there is none before, and from behind the last of them none after.
+		expect(stepFrom(found, 0, -1, 99)).toEqual({ near: 99, end: -1 });
+		expect(stepFrom(found, 99, 1, 99)).toEqual({ near: 0, end: 0 });
+		expect(stepFrom(ends, 0, -1, 99)).toEqual({ to: 90 });
+		expect(stepFrom(ends, 95, 1, 99)).toEqual({ near: 0, end: 0 });
+		expect(stepFrom(ends, 95, -1, 99)).toEqual({ to: 90 });
 		expect([30, 50, 45, 7].map((line) => nthOf(found, line))).toEqual([
 			2, 4, -1, -1,
 		]);
+	});
+	test("wherever somebody is, they come to the nearest one, and after two questions at most", () => {
+		const all = [3, 4, 9, 10, 11, 12, 30, 31, 55, 70, 71, 72, 73, 74, 90];
+		/** As the service answers, which names only six of them. */
+		const around = (near: number) => {
+			const before = Math.max(
+				Math.min(all.filter((at) => at < near).length - 3, all.length - 6),
+				0,
+			);
+			const lines = all.slice(before, before + 6);
+			return { find: "x", lines, before, total: all.length };
+		};
+		const wrong: string[] = [];
+		for (const from of [0, 20, 40, 99])
+			for (let line = -1; line <= 100; line++)
+				for (const way of [1, -1] as const) {
+					if (way > 0 ? line > 99 : line < 0) continue;
+					let found = around(from);
+					let step = stepFrom(found, line, way, 99);
+					let asked = 0;
+					for (; !("to" in step) && asked < 5; asked++) {
+						found = around(step.near);
+						const { end } = step;
+						step =
+							end === undefined
+								? stepFrom(found, line, way, 99)
+								: { to: found.lines.at(end) ?? -1 };
+					}
+					const next =
+						way > 0
+							? (all.find((at) => at > line) ?? all[0])
+							: (all.filter((at) => at < line).pop() ?? all.at(-1));
+					if (!("to" in step) || step.to !== next || asked > 2)
+						wrong.push(`${line} ${way} from ${from}: ${JSON.stringify(step)}`);
+				}
+		expect(wrong).toEqual([]);
 	});
 	test("a line can have it many times", () => {
 		const hits = [
@@ -543,6 +596,36 @@ test.describe("the lines that are here", () => {
 		await lines.readsOn(nothing);
 		await lines.finds("epoch");
 		expect([only.total, lines.only(found) === only]).toEqual([310, true]);
+	});
+
+	test("where only those that have it are shown, the last one is as it was written in the end", async () => {
+		let texts = ["epoch 1", "epoch 2, lo"];
+		const read: ReadText = async ({ from, limit }) => ({
+			...(await made({ from: 0, limit: 1 })),
+			ref: { uri: "a" },
+			more: false,
+			from,
+			lines: texts.map((text, at) => ({ text, at })).slice(from, from + limit),
+			lines_in_file: texts.length,
+			found: texts.map((_, at) => at),
+			found_before: 0,
+			found_total: texts.length,
+		});
+		const lines = new Lines(
+			read,
+			await read({ from: 0, limit: 9 }),
+			nothing as never,
+		);
+		const only = lines.only(await lines.finds("epoch"));
+		only.wants(0, 1);
+		await expect.poll(() => only.itemAt(1)?.text).toBe("epoch 2, lo");
+		texts = ["epoch 1", "epoch 2, loss 0.4"];
+		await lines.finds("epoch");
+		expect(only.itemAt(1)?.text).toBe("epoch 2, loss 0.4");
+		// And where there are more of them.
+		texts = ["epoch 1", "epoch 2, loss 0.4, done", "epoch 3"];
+		await lines.finds("epoch");
+		expect([1, 2].map((at) => only.itemAt(at)?.text)).toEqual(texts.slice(1));
 	});
 
 	test("another file is never read on, and says so once", async () => {

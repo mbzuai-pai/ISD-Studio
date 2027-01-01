@@ -2,7 +2,7 @@
 import { PAGE, Pages } from "../pages";
 import type { Found, ReadText, TextLine, TextPage } from "./text";
 
-/** So many letters are copied at most: the system takes its time over more, and no program takes as much. */
+/** So many bytes are copied at most: the system takes its time over more, and no program takes as much. */
 export const COPIED_AT_MOST = 64_000_000;
 export const TOO_MUCH = "that is more than the clipboard takes.";
 
@@ -21,6 +21,7 @@ export class Texts extends Pages<TextLine> {
 			to,
 			isWhole,
 			({ text }) => {
+				// No letter has less than a byte: what is more by then is too much in any case.
 				letters += text.length + 1;
 				if (letters > COPIED_AT_MOST) throw new Error(TOO_MUCH);
 				texts.push(text);
@@ -43,11 +44,10 @@ export class Only extends Texts {
 		super({ from: 0, items: [] }, total, reads, isWhole, "These lines");
 	}
 	numberOf = (line: number) => this.itemAt(line)?.at;
-	/** There are more of them by now. */
+	/** The file goes on by now: there can be more of them, and the last one that is here can have been written only in part before. */
 	grows = async (total: number) => {
-		if (total === this.total) return;
-		// The last one that is here can have been written only in part before.
-		const more = await this.reads(Math.max(this.total - 1, 0), PAGE);
+		const last = Math.max(Math.min(this.total, total) - 1, 0);
+		const more = await this.reads(last, total > this.total ? PAGE : 1);
 		this.total = total;
 		this.takes(more);
 		this.tells();
