@@ -661,6 +661,33 @@ test.describe("other files", () => {
 		expect(await spare()).toBeLessThan(1);
 	});
 
+	test("no name is cut that has as many letters as the others", async ({
+		page,
+	}) => {
+		await opens(page, "=names");
+		const least = () =>
+			cells(page, 1).evaluateAll((all) =>
+				Math.min(
+					...all.map((at) => {
+						const range = document.createRange();
+						range.selectNodeContents(at);
+						const words = range.getBoundingClientRect().width;
+						return at.getBoundingClientRect().width - 20 - words;
+					}),
+				),
+			);
+		await expect(cells(page, 1).nth(1)).toHaveText("ENSG00000444888");
+		await expect.poll(least).toBeGreaterThanOrEqual(0);
+		const edge = column(page, "Gene").locator("[data-slot=table-edge]");
+		await edge.dblclick();
+		expect(await least()).toBeGreaterThanOrEqual(0);
+		// One that came later, and is longer.
+		await cells(page, 1).first().click();
+		await page.keyboard.press("ControlOrMeta+ArrowDown");
+		await expect(cells(page, 1).last()).toHaveText("ENSG000004448880");
+		expect(await least()).toBeGreaterThanOrEqual(0);
+	});
+
 	test("a cell with lines of its own stands in one line, and is read and copied with all of them", async ({
 		page,
 	}) => {

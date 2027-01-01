@@ -56,8 +56,8 @@ function widthsIn(grid: Element, all: readonly Words[]) {
 	return widths;
 }
 
-/** What a text takes in a cell, in pixels, letter by letter: each digit is as wide as the next. */
-export type WidthOf = (text: string, isCode?: boolean) => number;
+/** What a text takes in a cell, in pixels, letter by letter: only in numbers is each digit as wide as the next. */
+export type WidthOf = (text: string, as: "text" | "number" | "code") => number;
 const LETTERS = [
 	...Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)),
 	..."…↵−µ∆αβ",
@@ -65,38 +65,55 @@ const LETTERS = [
 /** One that was not measured is as wide as it is high. */
 const OTHER = 14;
 function lettersIn(grid: Element): WidthOf {
-	const [code, ...each] = widthsIn(grid, [
-		// Ten of them: one alone would be rounded.
-		{ text: "A".repeat(10), as: "code" },
-		...LETTERS.map((letter) => ({
-			text: letter.repeat(10),
-			as: "number" as const,
-		})),
-	]);
-	const of = new Map(LETTERS.map((letter, i) => [letter, each[i] / 10]));
-	return (text, isCode) => {
-		if (isCode) return (text.length * code) / 10;
+	// Ten of them: one alone would be rounded.
+	const lettersAs = (as: "text" | "number") => {
+		const each = widthsIn(
+			grid,
+			LETTERS.map((letter) => ({ text: letter.repeat(10), as })),
+		);
+		return new Map(LETTERS.map((letter, i) => [letter, each[i] / 10]));
+	};
+	const of = { text: lettersAs("text"), number: lettersAs("number") };
+	const [code] = widthsIn(grid, [{ text: "A".repeat(10), as: "code" }]);
+	return (text, as) => {
+		if (as === "code") return (text.length * code) / 10;
 		let all = 0;
-		for (const letter of text) all += of.get(letter) ?? OTHER;
+		for (const letter of text) all += of[as].get(letter) ?? OTHER;
 		return all;
 	};
 }
 
-/** Of the texts in one column the widest, and what it takes: no less than a cell reckons with, or it would have no room for it. */
+/** Letter by letter is only near to a text as it is drawn, where some letters stand closer: so many are measured as a whole. */
+const NEAR = 10;
+/** The widest texts of one column, and what it needs for the longest one in the file. */
 function widestOf(
 	texts: readonly string[],
 	widthOf: WidthOf,
-	isCode: boolean,
-): { text: string; width: number; letters: number } {
-	let widest = { text: "", width: 0 };
-	/** So many has the longest one, which can be another. */
+	as: "text" | "number" | "code",
+	longest: number,
+) {
+	const all = new Map<string, number>();
+	/** So many has the longest one that is here. */
 	let letters = 1;
 	for (const text of texts) {
-		const width = widthOf(text, isCode);
-		if (width > widest.width) widest = { text, width };
+		all.set(text, widthOf(text, as));
 		letters = Math.max(letters, text.length);
 	}
-	return { ...widest, letters };
+	const widest = [...all]
+		.sort(([, a], [, b]) => b - a)
+		.slice(0, as === "text" ? NEAR : 1);
+	return {
+		words: widest.map(([text]) => ({ text, as })),
+		/** By what these take as they are drawn. */
+		needs: (drawn: readonly number[]) => {
+			const width = Math.max(0, ...drawn);
+			// No less than its cell reckons with, or it would have no room for it. And no more is shown of a number than of these.
+			if (as === "number") return Math.max(width, widest[0]?.[1] ?? 0);
+			// Rows that are not here yet can have longer cells, and what is longer in a name is often its number.
+			const each = Math.max(width / letters, widthOf("0", as));
+			return width + Math.max(longest - letters, 0) * each;
+		},
+	};
 }
 
 export type Fit = {
@@ -132,11 +149,12 @@ export function fitted(
 		),
 	);
 	const widthOf = lettersIn(grid);
-	const shown = columns.map(({ kind }, column) =>
+	const shown = columns.map(({ kind, longest }, column) =>
 		widestOf(
 			cells[column].map((text) => textOf(text, kind)),
 			widthOf,
-			codes.has(column),
+			codes.has(column) ? "code" : kind,
+			longest,
 		),
 	);
 	const names = widthsIn(
@@ -146,21 +164,16 @@ export function fitted(
 			as: "name",
 		})),
 	);
-	const words = widthsIn(
+	// All of them at once: the page is laid out once for it.
+	const drawn = widthsIn(
 		grid,
-		shown.map(({ text }, column) => ({
-			text,
-			as: codes.has(column) ? "code" : columns[column].kind,
-		})),
+		shown.flatMap(({ words }) => words),
 	);
-	const needed = shown.map(({ width: own, letters }, column) => {
-		const { kind, longest } = columns[column];
-		// Only a number has to have the room that its cell reckons with: a text is shown as far as it goes.
-		const width =
-			kind === "text" ? words[column] : Math.max(own, words[column]);
-		// Rows that are not here yet can have longer cells. Of a number no more is shown than of these.
-		const more = kind === "text" ? longest / letters : 1;
-		const wide = Math.max(names[column] + SIGN, width * Math.max(more, 1));
+	let from = 0;
+	const needed = shown.map(({ words, needs }, column) => {
+		const width = needs(drawn.slice(from, from + words.length));
+		from += words.length;
+		const wide = Math.max(names[column] + SIGN, width);
 		return Math.ceil(Math.max(wide + 2 * BESIDE, NARROWEST));
 	});
 	const widths = needed.map(
@@ -192,17 +205,15 @@ export function fits(
 	isCode: boolean,
 	widthOf: WidthOf,
 ) {
-	const { text, width, letters } = widestOf(
+	const { words, needs } = widestOf(
 		cells.map((text) => textOf(text, kind)),
 		widthOf,
-		isCode,
+		isCode ? "code" : kind,
+		longest,
 	);
-	const [words, of] = widthsIn(grid, [
-		{ text, as: isCode ? "code" : kind },
+	const [of, ...drawn] = widthsIn(grid, [
 		{ text: oneLine(name), as: "name" },
+		...words,
 	]);
-	const more = kind === "text" ? longest / letters : 1;
-	const wide =
-		(kind === "text" ? words : Math.max(words, width)) * Math.max(more, 1);
-	return Math.ceil(Math.max(wide, of + SIGN) + 2 * BESIDE);
+	return Math.ceil(Math.max(needs(drawn), of + SIGN) + 2 * BESIDE);
 }

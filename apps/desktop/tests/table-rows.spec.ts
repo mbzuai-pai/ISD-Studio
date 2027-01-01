@@ -474,6 +474,12 @@ test("a text that is cut short begins where the word is, and has all the room th
 	expect(near("x", 8)).toBe(text);
 	// A name that has room is never cut.
 	expect(near("1411", 9, "RNA-11411")).toBe("RNA-11411");
+	// Nor where the sign of a cut is wider than what stands behind the word.
+	const drawn = (text: string) =>
+		[...text].reduce((all, one) => all + (one === "…" ? 14 : 7), 0);
+	expect(nearTo("ENSG00000260632", "6063", 15 * 7, drawn)).toBe(
+		"ENSG00000260632",
+	);
 });
 
 test("columns are found by their names, and one without a name is still called something", () => {

@@ -174,6 +174,7 @@ export function nearTo(
 ) {
 	const at = find ? plain(text, find).indexOf(plain(find, find)) : -1;
 	if (!find || at < 1) return text;
+	if (text.length * LEAST < room && widthOf(text) <= room) return text;
 	const end = at + find.length;
 	const isSeen =
 		end * LEAST < room &&

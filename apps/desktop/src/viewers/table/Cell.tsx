@@ -135,10 +135,12 @@ export function Cell({
 	const whole = text && textOf(text, kind);
 	const room = width - 2 * BESIDE;
 	// Some of the digits would be another number.
-	const hasRoom = !isNumber || !whole || widthOf(whole) <= room;
+	const hasRoom = !isNumber || !whole || widthOf(whole, "number") <= room;
 	const shown =
 		whole && !isNumber
-			? nearTo(whole, find, room, (text) => widthOf(text, isCode))
+			? nearTo(whole, find, room, (text) =>
+					widthOf(text, isCode ? "code" : "text"),
+				)
 			: hasRoom
 				? whole
 				: "…";
