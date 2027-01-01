@@ -281,6 +281,29 @@ def test_a_job_whose_command_is_not_stored_is_not_there(
     queue.drop(held)
 
 
+def test_a_job_whose_command_still_waits_for_the_person_is_not_there(
+    lab: Lab, worker: Worker
+) -> None:
+    sent = submit()
+    assert lab.agent(sent)[1]["status"] == "pending_approval"
+    record = Run(
+        id="0" * 26,
+        actor={"kind": "person"},
+        operation="models.predict",
+        status="queued",
+    )
+    queue: Jobs = runtime.app.state.jobs
+    held = queue.hold(
+        "models.predict",
+        PREDICT,
+        "cpu",
+        lab.number,
+        commanded=Commanded(lab.uuid, sent["id"], "digest", record.model_dump_json()),
+    )
+    assert read(lab, f"isd://{lab.uuid}/job/{held}")[0] == 404
+    queue.drop(held)
+
+
 def test_a_run_that_the_queue_does_not_hold_is_read_from_the_project(
     lab: Lab, worker: Worker
 ) -> None:
