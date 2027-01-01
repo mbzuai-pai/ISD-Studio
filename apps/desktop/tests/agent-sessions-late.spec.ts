@@ -517,10 +517,11 @@ test("one that runs is not said to be removed because its name was not kept and 
 	await does(page, ({ routes }) => {
 		const { listSessions } = routes;
 		Object.assign(routes, {
-			listSessions: async (project: number) =>
-				(await listSessions(project)).filter(
-					({ session_id }) => session_id !== "session-1",
-				),
+			listSessions: async (project: number) => {
+				const listed = await listSessions(project);
+				document.body.dataset.listed = "without it";
+				return listed.filter(({ session_id }) => session_id !== "session-1");
+			},
 			renameSession: async () => {
 				throw {
 					status: 404,
@@ -534,8 +535,9 @@ test("one that runs is not said to be removed because its name was not kept and 
 	await page.keyboard.press("F2");
 	await page.keyboard.type("Stem");
 	await page.keyboard.press("Enter");
-	await expect(row(page, /Run touch/)).toHaveCount(0);
+	await expect(page.locator("body")).toHaveAttribute("data-listed", /./);
 	// What the window makes of the list comes right after it.
+	await expect(page.locator("[data-slot=name-field]")).toHaveCount(0);
 	await page.waitForTimeout(300);
 	await expect(card(page)).toContainText("Allow once");
 	await expect(composer(page)).not.toContainText("any more");
