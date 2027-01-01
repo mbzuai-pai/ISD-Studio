@@ -1,5 +1,5 @@
 // Tables as an agent's scripts write them, made here, and a stand-in that gives their rows as Studio's service does.
-import type { Column, ReadTable, TableRow } from "../table";
+import { type Column, isFound, type ReadTable, type TableRow } from "../table";
 
 type Made = {
 	columns: readonly Column[];
@@ -106,20 +106,6 @@ export type TableName = keyof typeof TABLES;
 
 /** So much of a cell is given, unless all of it is asked for. */
 const LONGEST = 2000;
-/** A number is found as it is shown too, which is rounded. */
-function isSameNumber(cell: string, find: string) {
-	if (!/^[-+]?\d*(?:\.\d*(?:e[-+]?\d+)?|e[-+]?\d+)$/.test(find)) return false;
-	const digits = find
-		.replace(/e.*/, "")
-		.replace(/[-+.]/g, "")
-		.replace(/^0+/, "").length;
-	return (
-		digits >= 3 &&
-		cell !== "" &&
-		Number(Number(cell).toPrecision(digits)) === Number(find)
-	);
-}
-
 const NOTHING = ["", "NA"];
 /** Numbers by value, words as a person puts them, and what is missing at the end, whichever way. */
 function inOrder(
@@ -164,11 +150,8 @@ export function readsOf(
 			rows = rows.filter((row) =>
 				made
 					.cells(row)
-					.some(
-						(cell, column) =>
-							cell.toLowerCase().includes(find) ||
-							(made.columns[column].kind === "number" &&
-								isSameNumber(cell, find)),
+					.some((cell, column) =>
+						isFound(cell, made.columns[column].kind, find),
 					),
 			);
 		if (sort !== undefined) rows = inOrder(rows, made, sort, down);

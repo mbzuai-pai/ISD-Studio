@@ -2,8 +2,8 @@
 import { useMemo, useState } from "react";
 import { FilePane, Known, knownOf, useFile } from "../reading";
 import { PAGE } from "./pages";
-import { TableView } from "./TableView";
-import type { Query, ReadTable, TablePage } from "./table";
+import { type Look, TableView } from "./TableView";
+import type { ReadTable, TablePage } from "./table";
 
 const known = (page: TablePage) =>
 	knownOf(page) && <Known>{knownOf(page)}</Known>;
@@ -20,10 +20,8 @@ export function TableFile({
 	onTell: (what: string) => void;
 	onSay: (why: string) => void;
 }) {
-	/** What was looked for, and in which order, in the file as it was before. */
-	const [start, setStart] = useState<{ ref?: string; query: Query }>({
-		query: {},
-	});
+	/** How somebody had the file before them as it was before. */
+	const [start, setStart] = useState<{ ref: string; look: Look }>();
 	const reads = useMemo(() => () => read({ from: 0, limit: PAGE }), [read]);
 	const { reading, tries, again } = useFile(file.ref, "", reads);
 	return (
@@ -39,11 +37,11 @@ export function TableFile({
 				<TableView
 					name={file.name}
 					first={first}
-					start={start.ref === file.ref ? start.query : {}}
+					start={start?.ref === file.ref ? start.look : undefined}
 					read={read}
 					title={known(first)}
-					onOther={(query) => {
-						setStart({ ref: file.ref, query });
+					onOther={(look) => {
+						setStart({ ref: file.ref, look });
 						onSay("The file has changed: these are its rows now.");
 						onAgain();
 					}}

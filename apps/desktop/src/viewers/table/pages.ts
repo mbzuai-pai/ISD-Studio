@@ -3,6 +3,8 @@ import type { Query, ReadTable, TablePage, TableRow } from "./table";
 
 /** So many rows are asked for at a time. The service can give fewer: then the rest is asked for next. */
 export const PAGE = 200;
+/** And so many to copy them: the answer holds as many of them as it has room for. */
+const COPIED = 10_000;
 /** So many requests at once: what was passed by in between is not asked for. */
 const AT_ONCE = 2;
 /** So many rows are kept. */
@@ -11,6 +13,8 @@ const KEPT = 10_000;
 export class Pages {
 	readonly #rows = new Map<number, TableRow>();
 	readonly #asked = new Set<number>();
+	readonly #wholes = new Set<number>();
+	#isOther = false;
 	#wanted: [number, number] = [0, 0];
 	#version = 0;
 	readonly #heard = new Set<() => void>();
@@ -56,7 +60,7 @@ export class Pages {
 				rows.push(here);
 				continue;
 			}
-			const page = await this.#page(at, true);
+			const page = await this.#page(at, COPIED, true);
 			if (page.rows.length === 0)
 				throw new Error("The file has changed meanwhile.");
 			for (const row of page.rows.slice(0, to - at + 1)) {
@@ -67,10 +71,25 @@ export class Pages {
 		return rows;
 	};
 
-	#page = async (from: number, whole?: boolean) => {
-		const page = await this.read({ from, limit: PAGE, ...this.query, whole });
+	/** A row of which only a part is here, as a whole. */
+	whole = async (at: number) => {
+		if (this.#wholes.has(at)) return;
+		this.#wholes.add(at);
+		try {
+			const [row] = await this.all(at, at, this.#rows.get(at)?.cut ?? []);
+			this.#rows.set(at, row);
+			this.#tells();
+		} catch {
+			// What is here of it stays.
+		}
+	};
+
+	#page = async (from: number, limit: number, whole?: boolean) => {
+		const page = await this.read({ from, limit, ...this.query, whole });
 		if (page.ref.uri !== this.first.ref.uri) {
-			this.onOther();
+			// Several answers can say so at the same time.
+			if (!this.#isOther) this.onOther();
+			this.#isOther = true;
 			throw new Error("The file has changed meanwhile.");
 		}
 		return page;
@@ -99,7 +118,7 @@ export class Pages {
 	async #asksFor(from: number) {
 		this.#asked.add(from);
 		try {
-			this.#takes(await this.#page(from));
+			this.#takes(await this.#page(from, PAGE));
 		} catch (error) {
 			this.failure = (error as Error).message;
 		}

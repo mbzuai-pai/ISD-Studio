@@ -12,6 +12,11 @@ import {
 export const BESIDE = 10;
 export const NARROWEST = 48;
 const WIDEST = 280;
+/** What the bar at the side takes: its room is kept, so that nothing moves when it comes. */
+export const BAR = 14;
+/** What the numbers of the rows take. */
+export const numbersOf = ({ rows_in_file }: TablePage) =>
+	2 * BESIDE + 8 * String(rows_in_file).length;
 /** The sign of the order, with its room. */
 const SIGN = 18;
 
@@ -71,8 +76,13 @@ export type Fit = {
 	codes: ReadonlySet<number>;
 	widthOf: WidthOf;
 };
-/** As wide as the words need, as far as they are known. */
-export function fitted(grid: Element, { columns, rows }: TablePage): Fit {
+/** As wide as the words need, as far as they are known, and as somebody has made them, by their names. */
+export function fitted(
+	grid: Element,
+	page: TablePage,
+	own: ReadonlyMap<string, number>,
+): Fit {
+	const { columns, rows } = page;
 	const cells = columns.map((_, column) =>
 		rows.map(({ cells }) => cells[column] ?? ""),
 	);
@@ -92,14 +102,32 @@ export function fitted(grid: Element, { columns, rows }: TablePage): Fit {
 		grid,
 		shown.map((text, column) => ({ text, isCode: codes.has(column) })),
 	);
-	const widths = words.map((width, column) => {
+	const needed = words.map((width, column) => {
 		const { kind, longest } = columns[column];
 		// Rows that are not here yet can have longer cells. Of a number no more is shown than of these.
 		const more =
 			kind === "text" ? longest / Math.max(shown[column].length, 1) : 1;
-		const needed = Math.max(names[column] + SIGN, width * Math.max(more, 1));
-		return Math.ceil(clamp(needed + 2 * BESIDE, NARROWEST, WIDEST));
+		const wide = Math.max(names[column] + SIGN, width * Math.max(more, 1));
+		return Math.ceil(Math.max(wide + 2 * BESIDE, NARROWEST));
 	});
+	const widths = needed.map(
+		(width, column) => own.get(columns[column].name) ?? Math.min(width, WIDEST),
+	);
+	// Long texts have the room that nothing else needs.
+	const free =
+		grid.clientWidth -
+		numbersOf(page) -
+		BAR -
+		widths.reduce((all, one) => all + one, 0);
+	const cut = needed.flatMap((width, column) =>
+		width > WIDEST && !own.has(columns[column].name) ? [column] : [],
+	);
+	for (const column of cut)
+		if (free > 0)
+			widths[column] = Math.min(
+				needed[column],
+				WIDEST + Math.floor(free / cut.length),
+			);
 	return { widths, codes, widthOf: numbersIn(grid) };
 }
 

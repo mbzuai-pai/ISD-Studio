@@ -43,95 +43,10 @@ export type ReadTable = (
 	} & Query,
 ) => Promise<TablePage>;
 
-/** A cell, by its place in the order that is shown. -1 is the line of names. */
-export type Place = { at: number; column: number };
-/** From the cell where it was begun to the one where it ends, and all between; or whole rows, or whole columns. */
-export type Block = { from: Place; to: Place; of?: "rows" | "columns" };
-export type Span = { top: number; foot: number; left: number; right: number };
-
-export const spanOf = (
-	{ from, to, of }: Block,
-	total: number,
-	columns: number,
-): Span => ({
-	top: of === "columns" ? 0 : Math.min(from.at, to.at),
-	foot: of === "columns" ? total - 1 : Math.max(from.at, to.at),
-	left: of === "rows" ? 0 : Math.min(from.column, to.column),
-	right: of === "rows" ? columns - 1 : Math.max(from.column, to.column),
-});
-
-/** Some rows that lie together, and the columns that are taken in each of them. */
-export type Part = { top: number; foot: number; columns: readonly number[] };
-/** All that was taken, each cell once: from the top down, and the columns from the left. */
-export type Taken = {
-	parts: readonly Part[];
-	columns: readonly number[];
-	rows: number;
-	cells: number;
-	/** Of what it is made: that is how it is counted, and rows and columns are copied with the names. */
-	of: "rows" | "columns" | "cells";
-};
-export function takenOf(
-	blocks: readonly Block[],
-	total: number,
-	columns: number,
-): Taken | undefined {
-	const spans = blocks.map((block) => spanOf(block, total, columns));
-	if (spans.length === 0) return undefined;
-	const cuts = [...new Set(spans.flatMap(({ top, foot }) => [top, foot + 1]))];
-	cuts.sort((a, b) => a - b);
-	const among = (spans: readonly Span[]) =>
-		Array.from({ length: columns }, (_, column) => column).filter((column) =>
-			spans.some(({ left, right }) => column >= left && column <= right),
-		);
-	const parts = cuts
-		.slice(0, -1)
-		.map((top, i) => ({
-			top,
-			foot: cuts[i + 1] - 1,
-			columns: among(
-				spans.filter((one) => one.top <= top && one.foot >= cuts[i + 1] - 1),
-			),
-		}))
-		.filter(({ columns }) => columns.length > 0);
-	const rows = parts.reduce((all, { top, foot }) => all + foot - top + 1, 0);
-	// Of a table with one column each cell is a row: then it is a cell that somebody has taken.
-	const isRows = ({ of }: Block, i: number) =>
-		of === "rows" ||
-		(columns > 1 && spans[i].left === 0 && spans[i].right === columns - 1);
-	return {
-		parts,
-		columns: among(spans),
-		rows,
-		cells: parts.reduce(
-			(all, { top, foot, columns }) => all + (foot - top + 1) * columns.length,
-			0,
-		),
-		of: blocks.every(isRows)
-			? "rows"
-			: blocks.every(({ of }) => of === "columns")
-				? "columns"
-				: "cells",
-	};
-}
-export const isIn = (
-	{ top, foot, left, right }: Span,
-	at: number,
-	column: number,
-) => at >= top && at <= foot && column >= left && column <= right;
-
-const count = (n: number, one: string) =>
+export const count = (n: number, one: string) =>
 	`${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
 export const rowsText = (n: number) => count(n, "row");
 export const columnsText = (n: number) => count(n, "column");
-/** "3 rows", "2 columns", "24 cells". */
-export const sizeText = ({ of, rows, columns, cells }: Taken) =>
-	of === "rows"
-		? rowsText(rows)
-		: of === "columns"
-			? columnsText(columns.length)
-			: count(cells, "cell");
-
 /** So many digits of a number are shown. A script writes sixteen, and nobody reads a column of those. */
 const DIGITS = 6;
 const DIGITS_AT_MOST = 15;
@@ -172,41 +87,64 @@ export const namedSo = (columns: readonly Column[], find: string) =>
 		name.toLowerCase().includes(find.toLowerCase()) ? [column] : [],
 	);
 
+/** A motif: then T and U are the same, as somebody types it who has the gene in mind. */
+const MOTIF = /^[acgtun]{3,}$/i;
+/** As it is compared, letter for letter. */
+const plain = (text: string, find: string) =>
+	MOTIF.test(find)
+		? text.toLowerCase().replaceAll("t", "u")
+		: text.toLowerCase();
+
+const NUMBER = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i;
+/** Whether the number of a cell, rounded to as many digits as somebody typed, is what they typed. */
+function isRounded(text: string, find: string) {
+	if (!text || !NUMBER.test(find)) return false;
+	const digits = find
+		.replace(/e.*$/i, "")
+		.replace(/[-+.]/g, "")
+		.replace(/^0+/, "").length;
+	// "12" can be the beginning of anything.
+	if (digits === 0 || digits > 100 || (digits < 3 && !/[.e]/i.test(find)))
+		return false;
+	return Number(Number(text).toPrecision(digits)) === Number(find);
+}
+/**
+ * Whether a cell has the word in it. A number has it where that is seen: with digits that are not shown it would be found by mistake. The
+ * service finds rows by the same rules.
+ */
+export const isFound = (text: string, kind: Column["kind"], find: string) =>
+	kind === "number"
+		? plain(shortened(text), "").includes(find.toLowerCase()) ||
+			isRounded(text, find)
+		: plain(text, find).includes(plain(find, find));
+
 /** A text of which only so many letters have room: from a little before what was looked for, where that would not be seen. */
 export function nearTo(text: string, find: string | undefined, room: number) {
-	const at = find ? text.toLowerCase().indexOf(find.toLowerCase()) : -1;
+	const at = find ? plain(text, find).indexOf(plain(find, find)) : -1;
 	const from = at - 4;
 	return from > 0 && at + (find?.length ?? 0) > room - 1
 		? `…${text.slice(from)}`
 		: text;
 }
 
-/** The pieces of a cell that are what was looked for, and those between. */
-export function pieces(text: string, find: string | undefined) {
-	const [all, one] = [text.toLowerCase(), find?.toLowerCase() ?? ""];
-	// Of some letters the small one is longer: then the places would not be the same.
-	if (!one || all.length !== text.length)
-		return [{ from: 0, text, isFound: false }];
-	const found = [];
-	let at = 0;
-	for (let next = all.indexOf(one); next >= 0; next = all.indexOf(one, at)) {
-		if (next > at)
-			found.push({ from: at, text: text.slice(at, next), isFound: false });
-		at = next + one.length;
-		found.push({ from: next, text: text.slice(next, at), isFound: true });
+/** What is shown, in pieces: what was looked for, and what lies between. */
+export function pieces(shown: string, find: string) {
+	const [all, word] = [plain(shown, find), plain(find, find)];
+	// A letter that is two when it is small: no place could be told.
+	if (all.length !== shown.length)
+		return [{ from: 0, text: shown, isFound: false }];
+	const found: { from: number; text: string; isFound: boolean }[] = [];
+	let from = 0;
+	while (from < shown.length) {
+		const at = word ? all.indexOf(word, from) : -1;
+		const until = at < 0 ? shown.length : at;
+		if (until > from)
+			found.push({ from, text: shown.slice(from, until), isFound: false });
+		if (at < 0) break;
+		from = at + word.length;
+		found.push({ from: at, text: shown.slice(at, from), isFound: true });
 	}
-	if (at < text.length || found.length === 0)
-		found.push({ from: at, text: text.slice(at), isFound: false });
 	return found;
-}
-
-/** The same for a cell that shows less than stands in the file: all of it is found where it shows nothing of what was looked for. */
-export function foundIn(shown: string, whole: string, find: string) {
-	const found = pieces(shown, find);
-	const isThere = found.some(({ isFound }) => isFound);
-	return !isThere && whole.toLowerCase().includes(find.toLowerCase())
-		? [{ from: 0, text: shown, isFound: true }]
-		: found;
 }
 
 const escaped = (text: string) =>

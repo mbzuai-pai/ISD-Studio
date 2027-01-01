@@ -2,7 +2,7 @@
 // biome-ignore-all lint/a11y/useFocusableInteractive: the grid has the keyboard, and says which cell it is on
 // biome-ignore-all lint/a11y/useKeyWithClickEvents: as above
 // A cell of the table, and the name of a column. Each is drawn in the part of it that is in sight: what the edge of the pane would cut
-// is shortened there like anything else, so that nobody takes the end of a number for the number.
+// is shortened there like anything else, so that nobody takes the beginning of a number for the number.
 import { ArrowDown, ArrowUp } from "lucide-react";
 import {
 	type MouseEvent,
@@ -13,71 +13,61 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { isCut, Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { type Column, foundIn, nearTo } from "./table";
+import { type Column, isFound, nearTo, pieces } from "./table";
 import { BESIDE, NARROWEST, textOf, type WidthOf } from "./widths";
 
-/** From where to where it lies in the pane, and what of that is in sight. */
-export type Sides = { left: number; width: number; isCut: boolean };
+/** From where to where it lies in the pane, as far as that is in sight. */
+export type Sides = { left: number; width: number };
 
 /** About what a letter takes, in pixels. */
 const LETTER = 8;
 /** Less than this of a column is no place for words. */
 const SEEN = 2 * BESIDE + 8;
 
-const Found = ({
+/** What is shown of a cell, with what was looked for marked. */
+export function Marked({
 	shown,
 	text,
+	kind,
 	find,
 }: {
 	shown: string;
+	/** As in the file. */
 	text: string;
+	kind: Column["kind"];
 	find: string | undefined;
-}): ReactNode =>
-	find
-		? foundIn(shown, text, find).map(({ from, text, isFound }) =>
-				isFound ? (
-					<mark key={from} className="rounded-xs bg-warning/35 text-inherit">
-						{text}
-					</mark>
-				) : (
-					text
-				),
-			)
-		: shown;
-
-/**
- * A place for more than a cell holds, over those on its left and then over those on its right. It covers them as a whole: what would be
- * left of a number could be taken for another one.
- */
-export function over(
-	{ left, width }: { left: number; width: number },
-	needs: number,
-	[least, most]: readonly [number, number],
-	edges: readonly number[],
-) {
-	const end = left + width;
-	const before = edges.filter((edge) => edge <= Math.min(end - needs, left));
-	const from = Math.max(least, ...before);
-	const until =
-		end - from >= needs
-			? end
-			: Math.min(most, ...edges.filter((edge) => edge >= from + needs));
-	return { left: from, width: until - from };
+}): ReactNode {
+	if (!find) return shown;
+	const all = pieces(shown, find);
+	// A number can be what somebody typed, rounded, and show other digits.
+	if (
+		kind === "number" &&
+		!all.some(({ isFound }) => isFound) &&
+		isFound(text, kind, find)
+	)
+		return <Mark>{shown}</Mark>;
+	return all.map(({ from, text, isFound }) =>
+		isFound ? <Mark key={from}>{text}</Mark> : text,
+	);
 }
+const Mark = ({ children }: { children: string }) => (
+	<mark className="rounded-xs bg-warning/35 text-inherit">{children}</mark>
+);
+
+const TAKEN =
+	"bg-select-wash forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:forced-color-adjust-none";
 
 export function Cell({
 	id,
 	index,
-	sides,
-	pane,
-	edges,
+	sides: { left, width },
 	kind,
 	isCode,
 	isStill,
 	isTaken,
 	isHere,
-	isAlone,
 	find,
 	text,
 	widthOf,
@@ -85,10 +75,6 @@ export function Cell({
 	id: string;
 	index: number;
 	sides: Sides;
-	/** From where to where it can go. */
-	pane: readonly [number, number];
-	/** Where the columns that are in sight begin in the pane. */
-	edges: readonly number[];
 	kind: Column["kind"];
 	isCode: boolean;
 	/** It stays in its place while the others go by under it. */
@@ -96,31 +82,22 @@ export function Cell({
 	isTaken: boolean;
 	/** The keyboard is on it. */
 	isHere: boolean;
-	/** It is all that is taken. */
-	isAlone: boolean;
 	find: string | undefined;
 	/** As in the file, and undefined while it is on its way. */
 	text: string | undefined;
 	widthOf: WidthOf;
 }) {
 	const isNumber = kind === "number";
-	const { left, width } = sides;
-	let shown = text && textOf(text, kind);
+	const whole = text && textOf(text, kind);
 	const room = width - 2 * BESIDE;
-	let at = { left, width };
-	let isOver = false;
-	if (shown && isNumber) {
-		const needs = isAlone && text ? widthOf(text) : 0;
-		if (isAlone && text && (shown !== text || needs > room)) {
-			// The one that somebody has taken shows all of its digits, over those beside it.
-			at = over({ left, width }, widthOf(text) + 2 * BESIDE + 2, pane, edges);
-			shown = text;
-			isOver = true;
-		}
-		// Some of the digits would be another number.
-		else if (widthOf(shown) > room) shown = "…";
-	} else if (shown && width > SEEN)
-		shown = nearTo(shown, find, Math.floor(room / LETTER));
+	// Some of the digits would be another number.
+	const hasRoom = !isNumber || !whole || widthOf(whole) <= room;
+	const shown =
+		whole && !isNumber
+			? nearTo(whole, find, Math.floor(room / LETTER))
+			: hasRoom
+				? whole
+				: "…";
 	return (
 		<div
 			id={id}
@@ -128,27 +105,38 @@ export function Cell({
 			aria-colindex={index}
 			aria-selected={isTaken}
 			aria-busy={text === undefined || undefined}
+			// Who listens has no edge of the pane that cuts it.
+			aria-label={hasRoom ? undefined : whole}
 			className={cn(
 				"absolute flex h-full items-center px-2.5",
 				isNumber && "justify-end tabular-nums",
 				isCode && "font-mono",
 				isStill && "z-10 bg-ink",
-				isOver && (isStill ? "z-20" : "z-5"),
-				isOver && "bg-ink",
-				isTaken &&
-					"bg-select-wash forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:forced-color-adjust-none",
+				isTaken && TAKEN,
 				isHere &&
 					(isTaken
 						? "outline-1 outline-quiet -outline-offset-1 group-focus/table:outline-2 group-focus/table:outline-chalk group-focus/table:-outline-offset-2"
 						: "group-focus-visible/table:outline-2 group-focus-visible/table:outline-ring group-focus-visible/table:-outline-offset-2"),
 			)}
-			style={at}
+			style={{ left, width }}
 		>
-			{width > SEEN && (
-				<span className="truncate whitespace-pre">
-					{shown && <Found shown={shown} text={text ?? ""} find={find} />}
-				</span>
-			)}
+			{width > SEEN &&
+				(text === undefined ? (
+					<i
+						aria-hidden
+						data-slot="table-late"
+						className={cn(
+							"h-2 max-w-full animate-late rounded-full bg-fill",
+							isNumber ? "w-10" : "w-2/3",
+						)}
+					/>
+				) : (
+					<span className="truncate whitespace-pre">
+						{shown && (
+							<Marked shown={shown} text={text} kind={kind} find={find} />
+						)}
+					</span>
+				))}
 		</div>
 	);
 }
@@ -165,6 +153,7 @@ export function Name({
 	isHere,
 	isTaken,
 	order,
+	isAsked,
 	onPress,
 	children,
 }: {
@@ -179,52 +168,61 @@ export function Name({
 	isNumber: boolean;
 	isStill: boolean;
 	isHere: boolean;
-	/** All of the column is taken. */
+	/** It is copied with what is taken. */
 	isTaken: boolean;
 	/** The rows are in the order of this column. */
 	order: "up" | "down" | undefined;
+	/** Or they will be, once they are here. */
+	isAsked: boolean;
 	onPress: (event: MouseEvent) => void;
 	children: ReactNode;
 }) {
 	const Arrow = order === "down" ? ArrowDown : ArrowUp;
+	const isSorted = order && !isAsked;
 	return (
-		<div
-			id={id}
-			role="columnheader"
-			aria-label={label}
-			aria-colindex={index}
-			aria-sort={
-				order === "up" ? "ascending" : order === "down" ? "descending" : "none"
-			}
-			onClick={onPress}
-			className={cn(
-				"group/name absolute flex h-full cursor-default items-center gap-1 bg-ink px-2.5 font-medium text-quiet hover:text-chalk",
-				isNumber && "flex-row-reverse",
-				(order || isTaken) && "text-chalk",
-				isTaken && "bg-select-wash",
-				isStill && "z-10",
-				isHere &&
-					"group-focus-visible/table:outline-2 group-focus-visible/table:outline-ring group-focus-visible/table:-outline-offset-2",
-			)}
-			style={{ left: sides.left, width: sides.width }}
-		>
-			{sides.width > SEEN && (
-				<>
-					<span className="truncate">
-						<Found shown={name} text={name} find={find} />
-					</span>
-					{/* Under the pointer it says what a press does. */}
-					<Arrow
-						aria-hidden
-						className={cn(
-							"size-3.5 shrink-0",
-							!order && "opacity-0 group-hover/name:opacity-40",
-						)}
-					/>
-				</>
-			)}
-			{children}
-		</div>
+		<Tooltip content={name} when={isCut}>
+			<div
+				id={id}
+				role="columnheader"
+				aria-label={label}
+				aria-colindex={index}
+				// It is called what it is, also where its tip says so.
+				aria-describedby={undefined}
+				aria-sort={
+					!isSorted ? "none" : order === "up" ? "ascending" : "descending"
+				}
+				aria-selected={isTaken || undefined}
+				onClick={onPress}
+				className={cn(
+					"group/name absolute flex h-full cursor-default items-center gap-1 bg-ink px-2.5 font-medium text-quiet hover:text-chalk",
+					isNumber && "flex-row-reverse",
+					(isSorted || isTaken) && "text-chalk",
+					isStill && "z-10",
+					isTaken && TAKEN,
+					isHere &&
+						"group-focus-visible/table:outline-2 group-focus-visible/table:outline-ring group-focus-visible/table:-outline-offset-2",
+				)}
+				style={sides}
+			>
+				{sides.width > SEEN && (
+					<>
+						<span data-name className="truncate">
+							<Marked shown={name} text={name} kind="text" find={find} />
+						</span>
+						{/* Under the pointer it says what a press does. */}
+						<Arrow
+							aria-hidden
+							className={cn(
+								"size-3.5 shrink-0",
+								!isSorted && "opacity-0 group-hover/name:opacity-40",
+								order && isAsked && "opacity-40",
+							)}
+						/>
+					</>
+				)}
+				{children}
+			</div>
+		</Tooltip>
 	);
 }
 
@@ -245,38 +243,56 @@ export function Edge({
 	onWidth: (width: number) => void;
 	onFits: () => void;
 }) {
-	const held = useRef<{ x: number; width: number; now: number }>(undefined);
+	const held = useRef<{ x: number; was: number; more: number; now: number }>(
+		undefined,
+	);
 	const [isHeld, setHeld] = useState(false);
 	const goes = () => {
 		const { current: at } = held;
-		if (at) onWidth(Math.max(NARROWEST, Math.round(at.width + at.now - at.x)));
+		if (at)
+			onWidth(
+				Math.max(NARROWEST, Math.round(at.was + at.more + at.now - at.x)),
+			);
 	};
 	const goesOn = useEffectEvent(() => {
 		const { current: at } = held;
 		if (!at || at.now < until() - 3) return;
-		at.width += FURTHER;
+		at.more += FURTHER;
 		goes();
 	});
-	useEffect(() => {
-		if (!isHeld) return;
-		const timer = setInterval(() => goesOn(), HELD);
-		return () => clearInterval(timer);
-	}, [isHeld]);
 	const lets = () => {
 		held.current = undefined;
 		setHeld(false);
 	};
+	const givesUp = useEffectEvent((event: KeyboardEvent) => {
+		if (event.key !== "Escape" || !held.current) return;
+		event.stopPropagation();
+		event.preventDefault();
+		onWidth(held.current.was);
+		lets();
+	});
+	useEffect(() => {
+		if (!isHeld) return;
+		const timer = setInterval(() => goesOn(), HELD);
+		const onKey = (event: KeyboardEvent) => givesUp(event);
+		window.addEventListener("keydown", onKey, true);
+		return () => {
+			clearInterval(timer);
+			window.removeEventListener("keydown", onKey, true);
+		};
+	}, [isHeld]);
 	return (
 		<i
 			aria-hidden
 			data-slot="table-edge"
-			className="group/edge absolute inset-y-0 right-0 z-10 w-2 cursor-col-resize"
+			className="group/edge absolute inset-y-0 -right-1 z-10 flex w-2.5 cursor-col-resize justify-center"
 			onClick={(event) => event.stopPropagation()}
 			onDoubleClick={onFits}
 			onPointerDown={(event: PointerEvent) => {
 				if (event.button !== 0) return;
 				event.currentTarget.setPointerCapture(event.pointerId);
-				held.current = { x: event.clientX, width, now: event.clientX };
+				const { clientX: x } = event;
+				held.current = { x, was: width, more: 0, now: x };
 				setHeld(true);
 			}}
 			onPointerMove={({ clientX }) => {
@@ -289,7 +305,7 @@ export function Edge({
 		>
 			<b
 				className={cn(
-					"absolute inset-y-1.5 right-0 w-0.5 rounded-full bg-quiet opacity-0 group-hover/edge:opacity-100",
+					"my-1.5 w-0.5 rounded-full bg-quiet opacity-0 group-hover/edge:opacity-100",
 					isHeld && "opacity-100",
 				)}
 			/>

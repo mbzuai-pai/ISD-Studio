@@ -1,11 +1,18 @@
 // What the table viewer makes of the rows that it gets (`src/viewers/table/table.ts` and `pages.ts`), without a page.
 import { expect, test } from "@playwright/test";
-import { over } from "../src/viewers/table/Cell";
-import { PAGE, Pages } from "../src/viewers/table/pages";
 import {
 	type Block,
+	isWithin,
+	type Span,
+	sizeText,
+	spanOf,
+	takenOf,
+	without,
+} from "../src/viewers/table/blocks";
+import { PAGE, Pages } from "../src/viewers/table/pages";
+import {
 	copyOf,
-	foundIn,
+	isFound,
 	isSequence,
 	lastBefore,
 	namedSo,
@@ -14,10 +21,7 @@ import {
 	pieces,
 	type ReadTable,
 	shortened,
-	sizeText,
-	spanOf,
 	type TablePage,
-	takenOf,
 	turned,
 } from "../src/viewers/table/table";
 
@@ -25,24 +29,24 @@ const cells = (top: number, left: number, foot = top, right = left): Block => ({
 	from: { at: top, column: left },
 	to: { at: foot, column: right },
 });
+const many = { total: 99, columns: 9 };
 
 test("a block is the same from whichever corner it was drawn", () => {
 	const span = { top: 3, foot: 7, left: 1, right: 4 };
-	expect(spanOf(cells(7, 1, 3, 4), 99, 9)).toEqual(span);
-	expect(spanOf(cells(3, 4, 7, 1), 99, 9)).toEqual(span);
+	expect(spanOf(cells(7, 1, 3, 4), many)).toEqual(span);
+	expect(spanOf(cells(3, 4, 7, 1), many)).toEqual(span);
 	const rows = { ...cells(7, 1, 3, 4), of: "rows" } as const;
-	expect(spanOf(rows, 99, 9)).toEqual({ ...span, left: 0, right: 8 });
+	expect(spanOf(rows, many)).toEqual({ ...span, left: 0, right: 8 });
 	const columns = { ...rows, of: "columns" } as const;
-	expect(spanOf(columns, 99, 9)).toEqual({ ...span, top: 0, foot: 98 });
+	expect(spanOf(columns, many)).toEqual({ ...span, top: 0, foot: 98 });
 });
 
 test("several blocks are taken as one, each cell once, and only what was taken", () => {
-	expect(takenOf([], 99, 9)).toBeUndefined();
+	expect(takenOf([], many)).toBeUndefined();
 	// Two that lie over each other, and one apart.
 	const taken = takenOf(
 		[cells(2, 0, 5, 1), cells(4, 1, 7, 3), cells(20, 8)],
-		99,
-		9,
+		many,
 	);
 	expect(taken).toEqual({
 		parts: [
@@ -60,7 +64,7 @@ test("several blocks are taken as one, each cell once, and only what was taken",
 
 test("how much is taken is said in rows, in columns or in cells", () => {
 	const said = (blocks: Block[], columns = 9) => {
-		const taken = takenOf(blocks, 12_480, columns);
+		const taken = takenOf(blocks, { total: 12_480, columns });
 		return taken && sizeText(taken);
 	};
 	expect(said([cells(0, 0)])).toBe("1 cell");
@@ -72,9 +76,99 @@ test("how much is taken is said in rows, in columns or in cells", () => {
 	expect(said(both.map((one) => ({ ...one, of: "columns" })))).toBe(
 		"2 columns",
 	);
-	// All cells of a row are a row, unless there is only one.
-	expect(said([cells(3, 0, 4, 8)])).toBe("2 rows");
-	expect(said([cells(3, 0, 4, 0)], 1)).toBe("2 cells");
+});
+
+test("whether the names go with what is copied depends on its shape alone", () => {
+	const of = (blocks: Block[], extent = many) => takenOf(blocks, extent)?.of;
+	const row = { ...cells(3, 4), of: "rows" } as const;
+	const column = { ...cells(0, 2), of: "columns" } as const;
+	expect(of([row, { ...row, from: { at: 9, column: 0 } }])).toBe("rows");
+	// However it was taken: with the keys from one end to the other it is the same.
+	expect(of([cells(3, 0, 4, 8)])).toBe("rows");
+	expect(of([cells(3, 8, 4, 0)])).toBe("rows");
+	expect(of([cells(3, 1, 4, 8)])).toBe("cells");
+	expect(of([cells(98, 1, 0, 3)])).toBe("columns");
+	expect(of([cells(0, 1, 97, 3)])).toBe("cells");
+	// Two halves of a row are not taken as one.
+	expect(of([cells(3, 0, 3, 4), cells(3, 5, 3, 8)])).toBe("cells");
+	// Of different kinds the names would stand over something else.
+	expect(of([column, cells(5, 2)])).toBe("cells");
+	expect(of([column, row])).toBe("cells");
+	expect(of([{ ...column, of: undefined }])).toBe("cells");
+	// One cell of a single column is no row, unless somebody took it as one; and likewise in a single row.
+	const thin = { total: 99, columns: 1 };
+	expect(of([cells(3, 0)], thin)).toBe("cells");
+	expect(of([row], thin)).toBe("rows");
+	const flat = { total: 1, columns: 9 };
+	expect(of([cells(0, 3)], flat)).toBe("cells");
+	expect(of([column], flat)).toBe("columns");
+	expect(of([cells(0, 0, 0, 8)], flat)).toBe("rows");
+});
+
+test("what is taken out of blocks leaves all the rest of them", () => {
+	const extent = { total: 12, columns: 7 };
+	const isIn = ({ top, foot, left, right }: Span, at: number, column: number) =>
+		at >= top && at <= foot && column >= left && column <= right;
+	const places = Array.from({ length: 12 * 7 }, (_, i) => ({
+		at: Math.floor(i / 7),
+		column: i % 7,
+	}));
+	const blocks: Block[] = [
+		cells(2, 1, 8, 5),
+		cells(6, 4, 10, 6),
+		{ ...cells(4, 0), of: "rows" },
+		{ ...cells(0, 2, 0, 4), of: "columns" },
+	];
+	for (const hole of [
+		cells(4, 3),
+		cells(5, 4, 7, 5),
+		cells(0, 0),
+		cells(11, 6),
+		cells(0, 0, 11, 6),
+		{ ...cells(6, 0), of: "rows" } as const,
+		{ ...cells(0, 4), of: "columns" } as const,
+	]) {
+		const out = spanOf(hole, extent);
+		const left = without(blocks, out, extent).map((one) => spanOf(one, extent));
+		for (const { at, column } of places) {
+			const was = blocks.some((one) => isIn(spanOf(one, extent), at, column));
+			const is = left.some((one) => isIn(one, at, column));
+			expect(is, `${JSON.stringify(hole)} ${at} ${column}`).toBe(
+				was && !isIn(out, at, column),
+			);
+		}
+	}
+	// One of several whole columns leaves whole columns, and a row out of rows leaves rows.
+	const columns = { ...cells(0, 2, 0, 5), of: "columns" } as const;
+	const one = spanOf({ ...cells(0, 3), of: "columns" }, extent);
+	expect(takenOf(without([columns], one, extent), extent)).toMatchObject({
+		of: "columns",
+		columns: [2, 4, 5],
+	});
+	const rows = { ...cells(2, 0, 5, 0), of: "rows" } as const;
+	const row = spanOf({ ...cells(3, 0), of: "rows" }, extent);
+	expect(takenOf(without([rows], row, extent), extent)).toMatchObject({
+		of: "rows",
+		rows: 3,
+	});
+	// A cell out of a column leaves cells, which are copied without the name.
+	const cell = spanOf(cells(4, 3), extent);
+	const rest = without([columns], cell, extent);
+	expect(takenOf(rest, extent)?.of).toBe("cells");
+	expect(rest.map(({ of }) => of)).toEqual(rest.map(() => undefined));
+});
+
+test("a block lies within another one with all of its edges", () => {
+	const within = spanOf(cells(2, 2, 5, 5), many);
+	expect(isWithin(within, within)).toBe(true);
+	expect(isWithin(spanOf(cells(3, 3), many), within)).toBe(true);
+	for (const one of [
+		cells(1, 2, 5, 5),
+		cells(2, 2, 6, 5),
+		cells(2, 1, 5, 5),
+		cells(2, 2, 5, 6),
+	])
+		expect(isWithin(spanOf(one, many), within)).toBe(false);
 });
 
 test("a name pressed again turns the order, and then leaves it to the file", () => {
@@ -129,25 +223,46 @@ test("what was looked for is found in a cell, in capitals or not", () => {
 	expect(found("tRNA rna", "RNA")).toEqual(["t", "[RNA]", " ", "[rna]"]);
 	expect(found("aaa", "aa")).toEqual(["[aa]", "a"]);
 	expect(found("RNA", "x")).toEqual(["RNA"]);
-	expect(found("", "x")).toEqual([""]);
+	expect(found("", "x")).toEqual([]);
 	// A letter that is two when it is small: no place could be told.
 	expect(found("İx", "x")).toEqual(["İx"]);
 	expect(pieces("abab", "b").map(({ from }) => from)).toEqual([0, 1, 2, 3]);
 });
 
-test("a cell in which only what is not shown was found is marked as a whole", () => {
-	const isFound = (shown: string, whole: string, find: string) =>
-		foundIn(shown, whole, find).map(({ text, isFound }) => [text, isFound]);
-	expect(isFound("0.888602", "0.88860160719", "60160")).toEqual([
-		["0.888602", true],
-	]);
-	expect(isFound("0.888602", "0.88860160719", "0.88")).toEqual([
-		["0.88", true],
-		["8602", false],
-	]);
-	expect(isFound("0.888602", "0.88860160719", "7.7")).toEqual([
-		["0.888602", false],
-	]);
+test("a motif is found in DNA and in RNA", () => {
+	const found = (text: string, find: string) =>
+		pieces(text, find)
+			.filter(({ isFound }) => isFound)
+			.map(({ text }) => text);
+	expect(found("ggGATTACAgg", "gauuaca")).toEqual(["GATTACA"]);
+	expect(found("GGGAUUACAGG", "GATTACA")).toEqual(["GAUUACA"]);
+	expect(isFound("GGGAUUACAGG", "text", "GATTACA")).toBe(true);
+	expect(nearTo("ACGUACGUACGUGAUUACAGG", "GATTACA", 8)).toBe("…ACGUGAUUACAGG");
+	// In words they are two letters.
+	expect(isFound("unit 2", "text", "tnit")).toBe(false);
+	expect(isFound("tRNA", "text", "uRNA")).toBe(false);
+	expect(isFound("AUG", "text", "at")).toBe(false);
+});
+
+test("a number is found by what is seen of it, or by the digits that somebody has typed", () => {
+	const number = "0.8886016071938435";
+	for (const find of ["0.888602", "0.88", "8860", "0.8886", "0.889", "8.89e-1"])
+		expect(isFound(number, "number", find), find).toBe(true);
+	// With digits that are not shown it would be found by mistake, and nobody would see why.
+	for (const find of ["60160", "8435", "0.887", "888e", "-0.889", "x"])
+		expect(isFound(number, "number", find), find).toBe(false);
+	expect(isFound("21751.3204", "number", "21751.3")).toBe(true);
+	expect(isFound("21751.3204", "number", "21750")).toBe(false);
+	expect(isFound("21751.3204", "number", "2.18e4")).toBe(true);
+	expect(isFound("1.4675737124985498e-38", "number", "1.47E-38")).toBe(true);
+	// Two digits without a point are the beginning of anything.
+	expect(isFound("11.6", "number", "12")).toBe(false);
+	expect(isFound("1199.7", "number", "1200")).toBe(true);
+	expect(isFound("", "number", "0.0")).toBe(false);
+	expect(isFound("NA", "number", "na")).toBe(true);
+	// In words nothing is rounded.
+	expect(isFound("0.88860160", "text", "0.889")).toBe(false);
+	expect(isFound("0.88860160", "text", "60160")).toBe(true);
 });
 
 test("cells are copied as the file has them, and none of them becomes a formula", () => {
@@ -204,19 +319,6 @@ test("columns are found by their names, and one without a name is still called s
 	expect(nameOf(columns, 1)).toBe("Column 2");
 });
 
-test("what is larger than its cell covers others as a whole, on the left and then on the right", () => {
-	const edges = [50, 150, 200, 260, 400];
-	const pane = [50, 500] as const;
-	const at = { left: 200, width: 60 };
-	expect(over(at, 60, pane, edges)).toEqual(at);
-	expect(over(at, 61, pane, edges)).toEqual({ left: 150, width: 110 });
-	expect(over(at, 111, pane, edges)).toEqual({ left: 50, width: 210 });
-	// On the left there is no more room, and in the end there is none at all.
-	expect(over(at, 211, pane, edges)).toEqual({ left: 50, width: 350 });
-	expect(over(at, 999, pane, edges)).toEqual({ left: 50, width: 450 });
-	expect(over(at, 100, [200, 500], edges)).toEqual({ left: 200, width: 200 });
-});
-
 test("sequences and pairs are told from words", () => {
 	expect(isSequence(["ACGUACGUA", "", "nnacguacgu"])).toBe(true);
 	expect(isSequence(["((((....))))"])).toBe(true);
@@ -247,6 +349,7 @@ test("the column at a place is the last that begins before it", () => {
 function file(total: number, { most = PAGE, cutAt = -1, isLong = false } = {}) {
 	const asked: {
 		from: number;
+		limit: number;
 		whole?: boolean;
 		gives: (version?: number) => void;
 		fails: () => void;
@@ -278,6 +381,7 @@ function file(total: number, { most = PAGE, cutAt = -1, isLong = false } = {}) {
 		new Promise((done, fails) => {
 			asked.push({
 				from,
+				limit,
 				whole,
 				gives: (version) => done(page(from, limit, version, whole)),
 				fails: () => fails(new Error("The file cannot be read.")),
@@ -369,17 +473,45 @@ test("rows far from what is seen are let go", async () => {
 	expect(pages.rowAt(10_800)?.row).toBe(10_801);
 });
 
-test("a stretch is read as a whole, with the rows that are here already", async () => {
-	const { pages, asked, froms } = file(450);
-	const all = pages.all(150, 449, [0]);
-	await settle();
-	expect(froms()).toEqual([200]);
+test("a stretch is read as a whole, with the rows that are here already, and with as few questions as it can be", async () => {
+	const { pages, asked } = file(25_000, { most: 10_000 });
+	const all = pages.all(150, 24_999, [0]);
+	for (let i = 0; i < 3; i++) {
+		await settle();
+		asked[i].gives();
+	}
+	expect((await all).map(({ row }) => row)).toEqual(
+		Array.from({ length: 24_850 }, (_, i) => i + 151),
+	);
+	expect(asked.map(({ from, limit }) => [from, limit])).toEqual([
+		[200, 10_000],
+		[10_200, 10_000],
+		[20_200, 10_000],
+	]);
+	// For what is only looked at they stay small.
+	pages.wants(600, 630);
+	expect(asked.at(-1)?.limit).toBe(PAGE);
+});
+
+test("a row of which a part is here can be had as a whole, and is asked for once", async () => {
+	const { pages, asked } = file(450, { cutAt: 3 });
+	void pages.whole(3);
+	void pages.whole(3);
+	expect(asked.map(({ from, whole }) => [from, whole])).toEqual([[3, true]]);
+	const before = pages.version();
 	asked[0].gives();
 	await settle();
-	asked[1].gives();
-	expect((await all).map(({ row }) => row)).toEqual(
-		Array.from({ length: 300 }, (_, i) => i + 151),
-	);
+	expect(pages.rowAt(3)).toEqual({ row: 4, cells: ["3", "all of it"] });
+	expect(pages.version()).toBe(before + 1);
+	void pages.whole(3);
+	expect(asked).toHaveLength(1);
+	// Where that fails the part stays, and nothing is said.
+	const other = file(450, { cutAt: 3 });
+	void other.pages.whole(3);
+	other.asked[0].fails();
+	await settle();
+	expect(other.pages.rowAt(3)?.cells[1]).toBe("some");
+	expect(other.pages.failure).toBeUndefined();
 });
 
 test("a cell that was given only in part is read as a whole before it is copied, and only where it is wanted", async () => {
@@ -408,9 +540,11 @@ test("a cell that was given only in part is read as a whole before it is copied,
 
 test("rows of another version of the file are never mixed with these", async () => {
 	const { pages, asked, others } = file(5000);
-	pages.wants(600, 630);
+	pages.wants(590, 630);
 	asked[0].gives(2);
+	asked[1].gives(2);
 	await settle();
+	// It is told once.
 	expect(others()).toBe(1);
 	expect(pages.rowAt(600)).toBeUndefined();
 });
