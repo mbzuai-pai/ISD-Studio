@@ -1,6 +1,6 @@
-//! The reads of a project (`reads_api.py`, `structures_api.py`, `figures_api.py`), which the
-//! window names from the list here: it gives the project's number and the query's values, and
-//! the path is made in the shell. Nothing is written or asked twice. An answer is handed on as
+//! The reads of a project (`reads_api.py`, `structures_api.py`, `figures_api.py`,
+//! `tables_api.py`), which the window names from the list here: it gives the project's number
+//! and the query's values, and the path is made in the shell. Nothing is written or asked twice. An answer is handed on as
 //! the service wrote it, and a refusal reaches the window as data, as the agent's does.
 
 use crate::agent::{failure, percent_encoded};
@@ -11,7 +11,7 @@ use std::time::Duration;
 use tauri::{ipc::Response, AppHandle};
 
 /// Each read, which is also the last part of its path, and what its query may hold.
-const READS: [(&str, &[&str]); 5] = [
+const READS: [(&str, &[&str]); 6] = [
     ("figure", &["ref"]),
     ("resolve", &["q", "complete", "near"]),
     ("resource", &["ref"]),
@@ -20,6 +20,12 @@ const READS: [(&str, &[&str]); 5] = [
         &["kind", "after", "limit", "dataset", "experiment"],
     ),
     ("structure", &["ref", "of"]),
+    (
+        "table",
+        &[
+            "ref", "from", "limit", "sort", "down", "find", "row", "whole", "places",
+        ],
+    ),
 ];
 
 /// A structure's time, instead of the usual three minutes: the service reads two files at a
@@ -202,6 +208,22 @@ mod tests {
                 "resources?kind=record&after=2&limit=3&dataset=4&experiment=5",
             ),
             ("figure", json!({"ref": "x"}), "figure?ref=x"),
+            ("table", json!({"ref": "x"}), "table?ref=x"),
+            (
+                "table",
+                json!({"find": "RNA-200 &", "down": 1, "sort": 0, "limit": 500, "from": 400, "ref": "x"}),
+                "table?ref=x&from=400&limit=500&sort=0&down=1&find=RNA-200%20%26",
+            ),
+            (
+                "table",
+                json!({"whole": 1, "row": 7, "ref": "x"}),
+                "table?ref=x&row=7&whole=1",
+            ),
+            (
+                "table",
+                json!({"places": "17,121,64", "ref": "x"}),
+                "table?ref=x&places=17%2C121%2C64",
+            ),
             ("structure", json!({"ref": "x"}), "structure?ref=x"),
             (
                 "structure",
@@ -264,6 +286,14 @@ mod tests {
             assert!(asked("resource", query.clone()).is_err(), "{query}");
         }
         assert!(asked("figure", json!({"ref": "x", "of": "y"})).is_err()); // a structure's
+        for query in [
+            json!({"ref": "x", "down": true}), // a number is what is sent
+            json!({"ref": "x", "sort": -1}),
+            json!({"ref": "x", "sort": 1.5}),
+            json!({"ref": "x", "of": "y"}),
+        ] {
+            assert!(asked("table", query.clone()).is_err(), "{query}");
+        }
     }
 
     #[test]

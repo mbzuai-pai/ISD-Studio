@@ -28,6 +28,10 @@ export function detectPlatform(): Platform {
 		: "other";
 }
 
+/** ⌘ on a Mac and Ctrl elsewhere. */
+export const isMod = (event: { metaKey: boolean; ctrlKey: boolean }) =>
+	detectPlatform() === "mac" ? event.metaKey : event.ctrlKey;
+
 /** A key that types one printable character that is not a letter or a space: `+`, `=`, `0`, `,`. */
 function isCharacterKey(key: string): boolean {
 	return [...key].length === 1 && key !== " " && !/\p{L}/u.test(key);

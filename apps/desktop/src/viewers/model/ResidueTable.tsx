@@ -15,7 +15,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { detectPlatform } from "@/design-system/shortcuts";
+import { isMod } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
 import type { Range } from "../structure/elements";
 import { type Track, valueAt } from "../structure/paint";
@@ -336,8 +336,6 @@ export function ResidueTable({
 	};
 
 	const id = useId();
-	const isMod = (event: { metaKey: boolean; ctrlKey: boolean }) =>
-		detectPlatform() === "mac" ? event.metaKey : event.ctrlKey;
 	/** What is selected is so in every copy; in the others than the one that it is meant in it is marked with less weight. */
 	const main = file.mainOf(picked.ranges, meant);
 	const takes = (event: MouseEvent, at: number) => {

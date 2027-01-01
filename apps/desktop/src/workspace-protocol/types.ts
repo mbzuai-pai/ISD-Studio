@@ -775,6 +775,76 @@ export type Substitution = {
 	alt: string;
 };
 
+/** One page of a CSV or TSV file. */
+export type Table = {
+	lineage: string;
+	rev: number;
+	/** The file, pinned to the hash of the bytes that the rows are from. */
+	ref: ResourceRef;
+	/**
+	 * Of the reference asked: `gone` where it names another version than this one,
+	 * which is the latest.
+	 */
+	state: "current" | "stale" | "gone" | "missing" | "unresolved";
+	/** Sentences for the person: what they must know about the file and the answer. */
+	notes: string[];
+	columns: TableColumn[];
+	/** All data rows. */
+	rows_in_file: number;
+	/**
+	 * The sign before a number's fraction: `,` where the file may write `1,5` as a
+	 * number, as one that is parted by semicolons does.
+	 */
+	decimal: "." | ",";
+	/** Those that `find` left. */
+	total: number;
+	/** The place of the first row here among the `total`, from 0. */
+	from: number;
+	/**
+	 * The place among the `total`, from 0, of the row that `row` asked for; null
+	 * where none was asked for, or it is not among them. `from` is then the largest
+	 * multiple of `limit` at or before it; a page that is cut short can end before it.
+	 */
+	at: number | null;
+	/**
+	 * Where each row that `places` asked for stands among the `total`, from 0, in
+	 * the order asked; null for one that is not among them. Null where none were asked.
+	 */
+	places: (number | null)[] | null;
+	/**
+	 * Fewer than were asked for where the page would be too large, and never none
+	 * while `from` is below `total`.
+	 */
+	rows: TableRow[];
+};
+
+export type TableColumn = {
+	/** As the file names it: empty where it does not, and two can have the same name. */
+	name: string;
+	/**
+	 * `number` where every cell of the first 10,000 rows that is not a word for
+	 * nothing reads as one. A value that a reader does not know is treated as `text`.
+	 */
+	kind: "number" | "text" | (string & Record<never, never>);
+	/**
+	 * The characters of the longest cell of the column in the whole file, the name not
+	 * counted; 0 where there is none, and no more than a cell of an answer has.
+	 */
+	longest: number;
+};
+
+export type TableRow = {
+	/** The data row of the file, from 1, whatever order the rows are shown in. */
+	row: number;
+	/** One for each column, as written in the file, without the quotes of its format. */
+	cells: string[];
+	/**
+	 * The columns, from 0, whose cell is longer than what is given here; absent where
+	 * none. With `whole` a cell is cut only where its row alone is more than a page.
+	 */
+	cut?: number[];
+};
+
 /**
  * A reference in a command: it is being created, so it is checked in full.
  *
