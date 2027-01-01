@@ -1,0 +1,288 @@
+// What the table viewer makes of the rows that it gets (`src/viewers/table/table.ts` and `pages.ts`), without a page.
+import { expect, test } from "@playwright/test";
+import { PAGE, Pages } from "../src/viewers/table/pages";
+import {
+	copyOf,
+	foundIn,
+	lastBefore,
+	pieces,
+	type ReadTable,
+	shortened,
+	sizeText,
+	spanOf,
+	type TablePage,
+	turned,
+} from "../src/viewers/table/table";
+
+test("a block is the same from whichever corner it was drawn", () => {
+	const [a, b] = [
+		{ at: 7, column: 1 },
+		{ at: 3, column: 4 },
+	];
+	const span = { top: 3, foot: 7, left: 1, right: 4 };
+	expect(spanOf({ from: a, to: b }, 9)).toEqual(span);
+	expect(spanOf({ from: b, to: a }, 9)).toEqual(span);
+	expect(spanOf({ from: a, to: b, isRows: true }, 9)).toEqual({
+		...span,
+		left: 0,
+		right: 8,
+	});
+});
+
+test("how much is taken is said in rows or in cells", () => {
+	const said = (rows: number, columns: number, isRows?: boolean) => {
+		const block = {
+			from: { at: 0, column: 0 },
+			to: { at: rows - 1, column: columns - 1 },
+			isRows,
+		};
+		return sizeText(block, spanOf(block, 9));
+	};
+	expect(said(1, 1)).toBe("1 cell");
+	expect(said(6, 4)).toBe("24 cells");
+	expect(said(1, 1, true)).toBe("1 row");
+	expect(said(12_480, 1, true)).toBe("12,480 rows");
+});
+
+test("a name pressed again turns the order, and then leaves it to the file", () => {
+	const up = turned({ find: "x" }, 2);
+	expect(up).toEqual({ sort: 2, find: "x" });
+	const down = turned(up, 2);
+	expect(down).toEqual({ sort: 2, down: true, find: "x" });
+	expect(turned(down, 2)).toEqual({ find: "x" });
+	expect(turned(down, 3)).toEqual({ sort: 3, find: "x" });
+});
+
+test("a measure is shown with six digits, and nothing else is changed", () => {
+	for (const [text, shown] of [
+		["21751.3204", "21751.3"],
+		["0.8886016071938435", "0.888602"],
+		["3.352703", "3.35270"],
+		["-2.359101", "-2.35910"],
+		["0.00012345678", "0.000123457"],
+		["0.000001494387680562", "1.49439e-6"],
+		["1.4675737124985498e-38", "1.46757e-38"],
+		["1.23456789e+10", "1.23457e+10"],
+		// What stands before the point is somebody's count.
+		["1234567.891", "1234567.9"],
+	])
+		expect(shortened(text), text).toBe(shown);
+	for (const text of [
+		"",
+		"NA",
+		"1200",
+		"2999999",
+		"12345678901",
+		"2.446",
+		"0.011506",
+		"0.000000",
+		"0.00000000",
+		"1.5e-7",
+		"1.2345678e-400",
+		"1.2345678e400",
+		"1234567890123456.25",
+		"1.2345678 nM",
+		"2027.01.01",
+	])
+		expect(shortened(text), text).toBe(text);
+});
+
+test("what was looked for is found in a cell, in capitals or not", () => {
+	const found = (text: string, find: string) =>
+		pieces(text, find).map(({ text, isFound }) =>
+			isFound ? `[${text}]` : text,
+		);
+	expect(found("RNA-2002", "20")).toEqual(["RNA-", "[20]", "02"]);
+	expect(found("tRNA rna", "RNA")).toEqual(["t", "[RNA]", " ", "[rna]"]);
+	expect(found("aaa", "aa")).toEqual(["[aa]", "a"]);
+	expect(found("RNA", "x")).toEqual(["RNA"]);
+	expect(found("", "x")).toEqual([""]);
+	// A letter that is two when it is small: no place could be told.
+	expect(found("İx", "x")).toEqual(["İx"]);
+	expect(pieces("abab", "b").map(({ from }) => from)).toEqual([0, 1, 2, 3]);
+});
+
+test("a cell in which only what is not shown was found is marked as a whole", () => {
+	const isFound = (shown: string, whole: string, find: string) =>
+		foundIn(shown, whole, find).map(({ text, isFound }) => [text, isFound]);
+	expect(isFound("0.888602", "0.88860160719", "60160")).toEqual([
+		["0.888602", true],
+	]);
+	expect(isFound("0.888602", "0.88860160719", "0.88")).toEqual([
+		["0.88", true],
+		["8602", false],
+	]);
+	expect(isFound("0.888602", "0.88860160719", "7.7")).toEqual([
+		["0.888602", false],
+	]);
+});
+
+test("cells are copied as the file has them, and none of them becomes a formula", () => {
+	const { text, html } = copyOf(
+		["rna_id", "p <adj>"],
+		[
+			["RNA-001", "0.8886016071938435"],
+			["=SUM(A1)", "-4"],
+			["two\nlines\tand", ""],
+		],
+	);
+	expect(text).toBe(
+		"rna_id\tp <adj>\nRNA-001\t0.8886016071938435\n'=SUM(A1)\t-4\ntwo lines and\t",
+	);
+	expect(html).toContain("<thead>");
+	expect(html).toContain(">p &lt;adj&gt;</th>");
+	expect(html).toContain(">'=SUM(A1)</td>");
+	expect(html).not.toContain("<adj>");
+	const plain = copyOf(undefined, [["a", "b"]]);
+	expect(plain.text).toBe("a\tb");
+	expect(plain.html).not.toContain("<thead>");
+});
+
+test("the column at a place is the last that begins before it", () => {
+	const begins = [0, 100, 180, 400];
+	for (const [at, column] of [
+		[-5, 0],
+		[0, 0],
+		[99, 0],
+		[100, 1],
+		[399, 2],
+		[9000, 3],
+	])
+		expect(lastBefore(begins, at), String(at)).toBe(column);
+});
+
+/** A file of so many rows, whose answers come when they are told to. */
+function file(total: number, { most = PAGE } = {}) {
+	const asked: {
+		from: number;
+		gives: (version?: number) => void;
+		fails: () => void;
+	}[] = [];
+	const page = (from: number, limit: number, version = 1): TablePage => ({
+		ref: { uri: `isd://studio/artifact/5?v=${version}` },
+		state: "current",
+		notes: [],
+		columns: [{ name: "n", kind: "number", longest: 5 }],
+		rows_in_file: total,
+		total,
+		from,
+		rows: Array.from(
+			{ length: Math.max(0, Math.min(limit, most, total - from)) },
+			(_, i) => ({ row: from + i + 1, cells: [String(from + i)] }),
+		),
+	});
+	const read: ReadTable = ({ from, limit }) =>
+		new Promise((done, fails) => {
+			asked.push({
+				from,
+				gives: (version) => done(page(from, limit, version)),
+				fails: () => fails(new Error("The file cannot be read.")),
+			});
+		});
+	let others = 0;
+	const pages = new Pages(read, {}, page(0, PAGE), () => {
+		others++;
+	});
+	return {
+		pages,
+		asked,
+		froms: () => asked.map(({ from }) => from),
+		others: () => others,
+	};
+}
+const settle = () => new Promise((done) => setTimeout(done));
+
+test("rows are asked for once, a page at a time, when they are wanted", async () => {
+	const { pages, asked, froms } = file(5000);
+	expect(pages.rowAt(0)?.row).toBe(1);
+	pages.wants(0, 30);
+	expect(froms()).toEqual([]);
+	let heard = 0;
+	const leaves = pages.subscribe(() => heard++);
+	pages.wants(190, 220);
+	pages.wants(191, 221);
+	expect(froms()).toEqual([200]);
+	expect(pages.rowAt(220)).toBeUndefined();
+	asked[0].gives();
+	await settle();
+	expect(pages.rowAt(220)?.cells).toEqual(["220"]);
+	expect(heard).toBe(1);
+	expect(pages.version()).toBe(1);
+	leaves();
+	pages.again();
+	expect(heard).toBe(1);
+	expect(froms()).toEqual([200]);
+});
+
+test("what was only passed by is not asked for", async () => {
+	const { pages, asked, froms } = file(100_000);
+	for (let at = 400; at <= 40_000; at += 400) pages.wants(at, at + 30);
+	expect(froms()).toEqual([400, 800]);
+	asked[0].gives();
+	await settle();
+	expect(froms()).toEqual([400, 800, 40_000]);
+});
+
+test("where a page comes with fewer rows, the rest is asked for next", async () => {
+	const { pages, asked, froms } = file(5000, { most: 50 });
+	pages.wants(200, 290);
+	asked[0].gives();
+	await settle();
+	expect(froms()).toEqual([200, 250]);
+	asked[1].gives();
+	await settle();
+	expect(pages.rowAt(290)?.row).toBe(291);
+	expect(froms()).toEqual([200, 250]);
+});
+
+test("rows that do not come say why, and are not asked for again until somebody wants it", async () => {
+	const { pages, asked, froms } = file(5000);
+	pages.wants(600, 630);
+	asked[0].fails();
+	await settle();
+	expect(pages.failure).toBe("The file cannot be read.");
+	pages.wants(600, 630);
+	expect(froms()).toEqual([600]);
+	pages.again();
+	expect(pages.failure).toBeUndefined();
+	expect(froms()).toEqual([600, 600]);
+	asked[1].fails();
+	await settle();
+	// Elsewhere it is tried without being told to.
+	pages.wants(1000, 1030);
+	expect(pages.failure).toBeUndefined();
+	expect(froms()).toEqual([600, 600, 1000]);
+});
+
+test("rows far from what is seen are let go", async () => {
+	const { pages, asked } = file(100_000);
+	for (let at = 200; at < 11_000; at += 200) {
+		pages.wants(at, at + 20);
+		asked.at(-1)?.gives();
+		await settle();
+	}
+	expect(pages.rowAt(0)).toBeUndefined();
+	expect(pages.rowAt(10_800)?.row).toBe(10_801);
+});
+
+test("a stretch is read as a whole, with the rows that are here already", async () => {
+	const { pages, asked, froms } = file(450);
+	const all = pages.all(150, 449);
+	await settle();
+	expect(froms()).toEqual([200]);
+	asked[0].gives();
+	await settle();
+	asked[1].gives();
+	expect((await all).map(({ row }) => row)).toEqual(
+		Array.from({ length: 300 }, (_, i) => i + 151),
+	);
+});
+
+test("rows of another version of the file are never mixed with these", async () => {
+	const { pages, asked, others } = file(5000);
+	pages.wants(600, 630);
+	asked[0].gives(2);
+	await settle();
+	expect(others()).toBe(1);
+	expect(pages.rowAt(600)).toBeUndefined();
+});

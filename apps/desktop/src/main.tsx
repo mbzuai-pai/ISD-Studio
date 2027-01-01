@@ -49,6 +49,9 @@ if (import.meta.env.DEV && dev.has("kit")) {
 } else if (import.meta.env.DEV && dev.has("figure")) {
 	const { FigurePage } = await import("./viewers/figure/dev/FigurePage");
 	createRoot(root).render(<FigurePage />);
+} else if (import.meta.env.DEV && dev.has("table")) {
+	const { TablePage } = await import("./viewers/table/dev/TablePage");
+	createRoot(root).render(<TablePage />);
 } else if (import.meta.env.DEV && dev.has("tokens")) {
 	const { TokenGallery } = await import("./design-system/TokenGallery");
 	createRoot(root).render(<TokenGallery />);
