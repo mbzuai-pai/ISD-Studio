@@ -1906,6 +1906,23 @@ test.describe("several blocks, and whole columns", () => {
 		await expect(button(page, "Copy 2 columns")).toBeVisible();
 	});
 
+	test("a column that is let go of during a search stays away, also where all columns were taken by their names", async ({
+		page,
+	}) => {
+		await opens(page, "=notes");
+		await column(page, "Sample").click({ modifiers: ["ControlOrMeta"] });
+		await column(page, "Kd").click({ modifiers: ["Shift"] });
+		await expect(button(page, "Copy 30 rows")).toBeVisible();
+		const all = await table(page).getAttribute("aria-rowcount");
+		await field(page).fill("WT 1");
+		await expect(table(page)).not.toHaveAttribute("aria-rowcount", all ?? "");
+		await column(page, "Kd").click({ modifiers: ["ControlOrMeta"] });
+		await expect(button(page, "Copy 2 columns")).toBeVisible();
+		await field(page).fill("");
+		await expect(table(page)).toHaveAttribute("aria-rowcount", all ?? "");
+		await expect(button(page, "Copy 2 columns")).toBeVisible();
+	});
+
 	test("who takes a cell out of a whole column among the rows that were found is told that the rest of it goes", async ({
 		page,
 	}) => {

@@ -302,6 +302,8 @@ test("where other rows are shown, the rows that were taken are, and the rest of 
 		],
 		[lone, [], [cell(2, 1)]],
 		[chosen.adds(lone, cell(1, 3)), [], [cell(2, 1)]],
+		// Nor where somebody was on another one in between.
+		[chosen.adds(chosen.comes(lone), row(1)), rowsAt([30], 2), rowsAt([30], 2)],
 		[
 			chosen.adds(several, row(1)),
 			rowsAt([30], 2),
@@ -385,10 +387,16 @@ test("a row that is added among those that were found, and let go of again, has 
 	const cut = chosen.toggles(chosen.adds(both, row(1)), cell(1, 4));
 	expect(cut.isCut).toBe(true);
 	expect(chosen.toggles(chosen.adds(cut, row(0)), row(0)).isCut).toBe(true);
+	// Also where one row was found, in which a cell is as high as its column.
+	const single = { ...looks, extent: { total: 1, columns: 9 } };
+	const gone = chosen.toggles(chosen.lands(two, single), cell(0, 4));
+	expect(gone.isCut).toBe(true);
+	expect(backs(gone)).toEqual([name]);
 	expect(chosen.lands(cut, looks).isCut).toBeUndefined();
 	expect(chosen.only(cut, row(0)).isCut).toBeUndefined();
 	for (const now of [
 		addsAndNot(both),
+		addsAndNot(chosen.adds(found, cell(1, 5))),
 		chosen.toggles(chosen.adds(both, row(1)), name),
 		chosen.toggles(two, cell(1, 4)),
 		chosen.toggles(
@@ -409,15 +417,19 @@ test("a row that is added among those that were found, and let go of again, has 
 		(now) => chosen.takesColumn(now, 0, false),
 		(now) => chosen.takesColumn(now, 8, true),
 	);
-	const without = chosen.toggles(
-		chosen.lands(all, { ...looks, isTooMany: true }),
-		row(1),
-	);
+	const without = chosen.toggles(chosen.lands(all, looks), row(1));
 	expect(size(without)).toBe("4 rows");
-	expect(without.isShort).toBeUndefined();
-	// That is said at once, and not again.
-	const short = chosen.lands(all, { ...looks, isTooMany: true });
-	expect(chosen.toggles(short, cell(1, 2)).isCut).toBeFalsy();
+	expect(without.isCut).toBe(true);
+	// One of them goes as it came.
+	const less = chosen.toggles(chosen.lands(all, looks), name);
+	expect(size(less)).toBe("8 columns");
+	expect(less.isCut).toBeFalsy();
+	expect(size({ ...start, blocks: backs(less) })).toBe("8 columns");
+	// Of more rows than can wait it is said at once, and not again.
+	const many = after(...press(row(0)), ...press(row(80), "further"));
+	const short = chosen.lands(many, { ...looks, isTooMany: true });
+	const again = chosen.adds(short, row(1));
+	expect(chosen.toggles(again, cell(1, 2)).isCut).toBeFalsy();
 	expect(backs(without)).toEqual([]);
 });
 
@@ -594,7 +606,9 @@ test("rows and columns that are taken and let go of at random are the same ones 
 		let shown: readonly number[] = all;
 		/** As the view does it: by the numbers of the rows. */
 		const shows = (next: readonly number[]) => {
-			const own = now.blocks.filter((one) => isRows(one, now.extent));
+			const own = now.blocks.filter(
+				(one) => one.of !== "columns" && isRows(one, now.extent),
+			);
 			const taken = [
 				...now.away,
 				...(takenOf(own, now.extent)?.parts ?? []).flatMap(({ top, foot }) =>

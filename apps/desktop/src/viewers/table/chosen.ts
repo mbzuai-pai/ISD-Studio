@@ -65,7 +65,8 @@ function takes(now: Chosen, blocks: readonly Block[], to = now.place): Chosen {
 	const isLeft =
 		before !== undefined &&
 		blocks.some(({ of }) => of) &&
-		now.blocks.length + now.away.length === 0 &&
+		now.away.length === 0 &&
+		(now.blocks.length === 0 || isLone(now)) &&
 		isLone({ ...now, blocks: before });
 	return {
 		...now,
@@ -164,7 +165,8 @@ export function takesColumn(
 const letsGo = (now: Chosen, from: readonly Block[], hole: Block): Chosen => {
 	const { extent, before } = now;
 	const isLooking = before !== undefined;
-	const kindOf = (one: Block) => (isRows(one, extent) ? "rows" : one.of);
+	const kindOf = (one: Block) =>
+		one.of ?? (isRows(one, extent) ? "rows" : undefined);
 	const begins = spanOf({ ...hole, to: hole.from }, extent);
 	// Among the rows that were found a whole row or column is kept as one. So one that was added over others goes alone, and they stay.
 	const isOver =
@@ -179,8 +181,12 @@ const letsGo = (now: Chosen, from: readonly Block[], hole: Block): Chosen => {
 		without(blocks, spanOf(hole, extent), extent);
 	const isCut =
 		isLooking &&
-		cut(from.filter((one) => kindOf(one) && !stays(one))).some(
-			(one) => !kindOf(one),
+		from.some(
+			(one) =>
+				!stays(one) &&
+				kindOf(one) !== undefined &&
+				kindOf(one) !== kindOf(hole) &&
+				cut([one])[0] !== one,
 		);
 	return {
 		...takes(

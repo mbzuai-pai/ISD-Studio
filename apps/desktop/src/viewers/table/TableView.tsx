@@ -238,7 +238,9 @@ export function TableView({
 	/** The rows that are taken, by their numbers in the file; undefined where they are too many to be kept. */
 	const rowsTaken = async () => {
 		const { blocks, away, extent } = now;
-		const own = blocks.filter((block) => isRows(block, extent));
+		const own = blocks.filter(
+			(block) => block.of !== "columns" && isRows(block, extent),
+		);
 		const all = takenOf(own, extent);
 		if (!all) return away;
 		if (all.rows + away.length > KEPT_AT_MOST) return undefined;
