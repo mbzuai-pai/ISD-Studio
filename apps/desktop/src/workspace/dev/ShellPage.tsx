@@ -29,7 +29,7 @@ import {
 } from "@/design-system/components";
 import { setThemePreference } from "@/design-system/theme";
 import { AgentStrip } from "../agent/AgentPanel";
-import { newSessionIn } from "../agent/SessionViews";
+import { newSessionIn, SessionsStrip } from "../agent/SessionViews";
 import { CanvasTitleRow } from "../context";
 import { Shell } from "../Shell";
 import { createViewRegistry, type ViewRegion } from "../views";
@@ -249,7 +249,11 @@ export function ShellPage() {
 	const looks = query.has("refers") ? lookFor : undefined;
 	const several = useSessionsStandIn(
 		served === "sessions"
-			? { offers: query.get("offers"), has: Number(query.get("has") ?? 0) }
+			? {
+					project: project === "beta" ? 2 : 1,
+					offers: query.get("offers"),
+					has: Number(query.get("has") ?? 0),
+				}
 			: null,
 		say,
 		looks,
@@ -264,7 +268,6 @@ export function ShellPage() {
 		...session,
 		...(served && { refers: undefined }),
 		...(takes && followed.session),
-		...several.session,
 	};
 	serves.current = several.service;
 	const attention =
@@ -379,7 +382,13 @@ export function ShellPage() {
 								<CanvasStandIn />
 							)
 						}
-						composerStrip={<AgentStrip session={shown} />}
+						composerStrip={
+							several.sessions ? (
+								<SessionsStrip sessions={several.sessions} />
+							) : (
+								<AgentStrip session={shown} />
+							)
+						}
 						agentStatus={
 							several.sessions
 								? several.status

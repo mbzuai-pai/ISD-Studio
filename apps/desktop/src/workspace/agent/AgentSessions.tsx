@@ -226,7 +226,10 @@ const Host = memo(function Host({
 	return null;
 });
 
-/** The session that the panel shows, as it draws it; nothing until its host has been there once. */
+/**
+ * The session that the panel shows, as it draws it; nothing until its host has been there once. Whoever makes the shell does not
+ * read it: a letter would draw the whole window.
+ */
 export function useShownSession(sessions: Sessions): AgentSession | undefined {
 	return useSyncExternalStore(sessions.subscribe, () =>
 		sessions.drawn(sessions.get().shown),
