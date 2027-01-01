@@ -270,8 +270,7 @@ def _separator(data: bytes | bytearray) -> tuple[int, bytes | None]:
     and what that line names."""
     at = len(_BOM) if data.startswith(_BOM) else 0
     named = _SEPARATOR.match(data, at)
-    # of a bytearray, what is matched is one too, and no key of a dict
-    return (named.end(), bytes(named[1])) if named else (at, None)
+    return (named.end(), named[1]) if named else (at, None)
 
 
 def _after_comments(data: bytes | bytearray, at: int) -> tuple[int, bytes | None]:
@@ -280,7 +279,7 @@ def _after_comments(data: bytes | bytearray, at: int) -> tuple[int, bytes | None
     comment = None
     while line := _LINE.match(data, at):
         if line[1].startswith(b"#"):
-            comment = bytes(line[1])
+            comment = line[1]
         elif line[1]:
             break
         if line.end() == at:  # the end of the file
