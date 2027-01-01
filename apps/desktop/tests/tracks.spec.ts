@@ -807,7 +807,13 @@ test.describe("on the page", () => {
 		expect(columns[0].to).toBeGreaterThan(1);
 		// It is not always the one that lies under the pointer.
 		const others = columns.filter(
-			(column) => (peakOf(shape, column)?.position ?? 0) > column.from,
+			(column) =>
+				peakOf(shape, column)?.position !==
+				positionAt(
+					{ cell: plot.width / 1190, before: 0 },
+					{ length: 1190, width: plot.width },
+					column.x + 0.5,
+				),
 		);
 		for (const column of [columns[40], others[20], others[90]]) {
 			const peak = peakOf(shape, column);
@@ -944,7 +950,10 @@ test.describe("on the page", () => {
 		await page.keyboard.press("g");
 		await page.keyboard.type("324-490");
 		await page.keyboard.press("Enter");
-		await expect(selection(page)).toContainText("167 nt");
+		await expect(tracks(page)).toBeFocused();
+		// The keyboard is on one end of it then, and not on all of it.
+		await page.keyboard.press("Shift+ArrowLeft");
+		await expect(selection(page)).toContainText("168 nt");
 		const drawing = page.locator("[data-slot=structure-drawing]");
 		await page
 			.locator("[data-view='2D']")
@@ -1005,19 +1014,13 @@ test.describe("on the page", () => {
 		for (let i = 0; i < 8; i++) await larger.click();
 		await expect.poll(first).toBeGreaterThan(500);
 		await expect(fit).not.toHaveAttribute("aria-disabled");
-		const place = await boxOf(letters(page).nth(4));
+		await opens(page, "large");
+		const place = await boxOf(letters(page).nth(19));
 		await page.mouse.click(place.x + 3, place.y + 5);
-		const on = Number(
-			/\d+/.exec((await selection(page).textContent()) ?? "")?.[0],
-		);
+		await expect(selection(page)).toContainText("20 of lncRNA-7");
 		await fit.click();
 		for (let i = 0; i < 8; i++) await larger.click();
-		await expect
-			.poll(async () => {
-				const from = await first();
-				return on >= from && on <= from + 60;
-			})
-			.toBe(true);
+		await expect.poll(async () => (await first()) < 21).toBe(true);
 	});
 
 	test("where the window of the strip is thin it is moved all the same, and its ends are beside it", async ({
@@ -1299,13 +1302,13 @@ test.describe("on the page", () => {
 		await drag(
 			page,
 			{ x: last.x + 300, y: last.y + 4 },
-			{ x: last.x + 300, y: last.y + 900 },
+			{ x: last.x + 300, y: 790 },
 		);
 		const most = await heightOf();
+		expect((await boxOf(page.locator("[data-view='2D']"))).height).toBe(160);
 		await page.setViewportSize({ width: 1000, height: 1000 });
-		await expect
-			.poll(async () => (await boxOf(page.locator("[data-view='2D']"))).height)
-			.toBeGreaterThan(300);
+		// The view under them has the room at once, and the line its new end a moment later.
+		await expect(line).toHaveAttribute("aria-valuemax", `${most + 200}`);
 		expect(await heightOf()).toBe(most);
 	});
 
