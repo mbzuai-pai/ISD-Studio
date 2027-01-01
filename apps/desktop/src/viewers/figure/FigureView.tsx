@@ -1,6 +1,6 @@
 // A figure in its pane (docs/design/design-system.md, section 6, "Viewers"): it opens as all of it, the wheel moves it and a pinch
 // zooms, and a drag takes an area of it. The rest of it dims, and the area's corners show that it can be changed.
-import { ArrowRight, Check, Copy, Minus, Plus } from "lucide-react";
+import { ArrowRight, Minus, Plus } from "lucide-react";
 import {
 	type KeyboardEvent,
 	type PointerEvent,
@@ -15,8 +15,10 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
+import { detectPlatform, isMod } from "@/design-system/shortcuts";
 import { cn } from "@/lib/utils";
 import { Bars } from "../Bars";
+import { CopyTool, useCopying } from "../copying";
 import { PAN, STEP } from "../structure/Moves";
 import { Tool } from "../structure/Tool";
 import {
@@ -28,7 +30,7 @@ import {
 } from "../structure/view";
 import { barOf } from "../thumb";
 import { useWheel } from "../wheel";
-import { copies } from "./copy";
+import { cut } from "./copy";
 import {
 	type Area,
 	between,
@@ -61,8 +63,6 @@ export type Picture = {
 const STILL = 6;
 /** With something taken hold of it goes sooner: it is seen what moves. */
 const STILL_HELD = 3;
-/** How long the button says that it has copied. */
-const COPIED = 2000;
 /** So often the view goes on while an area is drawn beyond the edge of the pane, in ms, and so far each time, in pixels. */
 const HELD = 30;
 const FURTHER = 12;
@@ -100,13 +100,19 @@ const cursorOf = ({ right, down }: Hold) =>
 					? "cursor-nwse-resize"
 					: "cursor-nesw-resize";
 
+const isSame = (one: Area | undefined, other: Area | undefined) =>
+	one?.x === other?.x &&
+	one?.y === other?.y &&
+	one?.width === other?.width &&
+	one?.height === other?.height;
+
 const inWords = ({ x, y, width, height }: Area) =>
 	`Area of ${width} by ${height} pixels, ${x} from the left and ${y} from the top`;
 
 export function FigureView({
 	name,
 	picture,
-	area,
+	area: given,
 	onArea,
 	onTell,
 	onSay,
@@ -124,10 +130,18 @@ export function FigureView({
 	title?: ReactNode;
 }) {
 	const { src, isDrawn } = picture;
+	const { copies, forgets, isCopied, isCopying } = useCopying();
 	const figure = useMemo(
 		() => ({ width: picture.width, height: picture.height }),
 		[picture.width, picture.height],
 	);
+	/** One of a larger file that stood here before is none of this. */
+	const area =
+		given &&
+		given.x + given.width <= figure.width &&
+		given.y + given.height <= figure.height
+			? given
+			: undefined;
 	const place = useRef<HTMLDivElement>(null);
 	const stage = useRef<HTMLDivElement>(null);
 	/** All that there is, with the room that the bars take once it is larger than that. */
@@ -168,7 +182,11 @@ export function FigureView({
 		setOwn((now) => {
 			// Where the bars come what is seen stays in its place.
 			const shift = BAR / 2 / fit.unit;
-			const from = now ?? { ...fit, x: fit.x - shift, y: fit.y - shift };
+			// What is no larger than all of it is not seen any more: the pane has grown since.
+			const from =
+				now && now.unit > fit.unit
+					? now
+					: { ...fit, x: fit.x - shift, y: fit.y - shift };
 			const next = held(to(from, room), figure, room);
 			return next.unit > fit.unit * SAME ? next : undefined;
 		});
@@ -270,6 +288,8 @@ export function FigureView({
 	const [hold, setHold] = useState<Hold>();
 	/** While the space bar is down, a drag moves the figure, as in other programs that draw. */
 	const [isHand, setHand] = useState(false);
+	/** Where somebody last pressed in the figure, in its pixels. */
+	const pressed = useRef<Point>(undefined);
 	const shown = drawn ?? area;
 	const box = shown && view && pane && inPane(shown, view, pane);
 	/** Nothing of the area is in sight. */
@@ -289,17 +309,24 @@ export function FigureView({
 	const holds = (next: Hold | undefined) => {
 		if (next?.right !== hold?.right || next?.down !== hold?.down) setHold(next);
 	};
+	/** The area as it is with the pointer where it is now. */
+	const drawnNow = () => {
+		const from = drag.current;
+		if (!from?.isMoved || from.hold === "view" || !view || !pane) return;
+		const to = toLayout(view, pane, pointer.current);
+		if (!from.hold || !from.was) return between(from.from, to, figure);
+		const by = { x: to.x - from.from.x, y: to.y - from.from.y };
+		return changed(from.was, from.hold, by, figure);
+	};
 	const draws = useEffectEvent(() => {
 		const from = drag.current;
 		if (!from)
 			return holds(isOver.current ? holdOf(pointer.current) : undefined);
 		if (!from.isMoved || from.hold === "view" || !view || !pane) return;
-		const to = toLayout(view, pane, pointer.current);
-		const by = { x: to.x - from.from.x, y: to.y - from.from.y };
-		if (!from.hold || !from.was)
-			return setDrawn(between(from.from, to, figure));
-		const next = changed(from.was, from.hold, by, figure);
+		const next = drawnNow();
 		setDrawn(next);
+		if (!from.hold || !from.was || !next) return;
+		const to = toLayout(view, pane, pointer.current);
 		// A side that has passed the other one is the other one.
 		holds({
 			right: from.hold.right && (to.x < next.x + next.width / 2 ? -1 : 1),
@@ -330,32 +357,39 @@ export function FigureView({
 	/** The areas before this one, and those that were taken back: one that somebody drew with care is never lost to a stray press. */
 	const before = useRef<(Area | undefined)[]>([]);
 	const after = useRef<(Area | undefined)[]>([]);
-	const isHeld = useRef<ReturnType<typeof setTimeout>>(undefined);
+	/** When a key last changed it, where nothing else has done so since. */
+	const keyed = useRef<number>(undefined);
 	const keeps = () => {
 		before.current = [...before.current.slice(1 - KEPT), area];
 		after.current = [];
 	};
 	const takes = (next: Area | undefined) => {
 		clearTimeout(rests.current);
-		keeps();
-		onArea(next);
+		keyed.current = undefined;
+		forgets();
+		if (!isSame(next, area)) {
+			keeps();
+			onArea(next);
+		}
 		onTell(next ? inWords(next) : "No area");
 	};
-	/** With a key that may be held: all that it did is one step back. */
-	const goesTo = (next: Area) => {
-		if (!isHeld.current) keeps();
-		clearTimeout(isHeld.current);
-		isHeld.current = setTimeout(() => {
-			isHeld.current = undefined;
-		}, REST);
-		onArea(next);
+	/** With a key that is held, or pressed again at once: all that it did is one step back. */
+	const goesTo = (next: Area, { repeat, timeStamp }: KeyboardEvent) => {
 		tellsLater(inWords(next));
+		if (isSame(next, area)) return;
+		const since = keyed.current;
+		if (since === undefined || !(repeat || timeStamp - since < REST)) keeps();
+		keyed.current = timeStamp;
+		forgets();
+		onArea(next);
 	};
 	const goesBack = (from: typeof before, to: typeof after) => {
 		if (from.current.length === 0) return;
 		const next = from.current.at(-1);
 		from.current = from.current.slice(0, -1);
 		to.current = [...to.current, area];
+		keyed.current = undefined;
+		forgets();
 		onArea(next);
 		if (next) change((view, pane) => showing(next, view, pane));
 		tellsLater(next ? inWords(next) : "No area");
@@ -376,28 +410,34 @@ export function FigureView({
 		const isMiddle = event.button === 1;
 		if ((event.button !== 0 && !isMiddle) || drag.current || !view || !pane)
 			return;
+		// On a Mac that is the other button, and its menu may keep the release.
+		if (event.ctrlKey && detectPlatform() === "mac") return;
 		if (isMiddle) event.preventDefault();
 		const at = pointOf(event);
 		pointer.current = at;
 		event.currentTarget.setPointerCapture(event.pointerId);
+		const from = toLayout(view, pane, at);
+		const hold = isMiddle || isHand ? "view" : holdOf(at);
+		// As in a text: a press, and one with Shift, take what lies between them. So nobody has to drag.
+		const isFurther = event.shiftKey && hold !== "view" && pressed.current;
+		if (!hold && !isFurther) pressed.current = from;
 		drag.current = {
 			pointer: event.pointerId,
 			at,
-			from: toLayout(view, pane, at),
-			hold: isMiddle || isHand ? "view" : holdOf(at),
+			from: isFurther || from,
+			hold: isFurther ? undefined : hold,
 			was: area,
-			isMoved: false,
+			isMoved: Boolean(isFurther),
 		};
+		if (!isFurther) return;
+		setDragged("area");
+		draws();
 	};
-	const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+	/** What is held goes with the pointer. */
+	const goesWith = (event: PointerEvent) => {
 		const at = pointOf(event);
 		const from = drag.current;
-		isOver.current = true;
-		if (!from) {
-			pointer.current = at;
-			return draws();
-		}
-		if (event.pointerId !== from.pointer) return;
+		if (!from) return;
 		const before = pointer.current;
 		pointer.current = at;
 		if (!from.isMoved) {
@@ -412,36 +452,44 @@ export function FigureView({
 		if (from.hold === "view") pan(at.x - before.x, at.y - before.y);
 		else draws();
 	};
-	const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+	const lets = () => {
 		const from = drag.current;
-		if (event.pointerId !== from?.pointer) return;
-		const isOver = from.isMoved && from.hold !== "view";
-		if (isOver && drawn) takes(drawn);
+		if (!from) return;
+		// Not what was last drawn: the pointer may have gone on since.
+		const next = drawnNow();
+		if (next) takes(next);
 		// A press beside the area lets it go, as long as somebody sees that.
 		else if (!from.isMoved && !from.hold && area && !lost) takes(undefined);
 		givesUp();
 	};
+	const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+		isOver.current = true;
+		if (!drag.current) {
+			pointer.current = pointOf(event);
+			return draws();
+		}
+		if (event.pointerId !== drag.current.pointer) return;
+		// The button was let go where nobody was told of it.
+		if (event.buttons === 0) return lets();
+		goesWith(event);
+	};
+	const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+		if (event.pointerId !== drag.current?.pointer) return;
+		goesWith(event);
+		lets();
+	};
 
-	const [copied, setCopied] = useState(0);
-	useEffect(() => {
-		if (!copied) return;
-		const timer = setTimeout(() => setCopied(0), COPIED);
-		return () => clearTimeout(timer);
-	}, [copied]);
-	const copy = () => {
-		const whole = { x: 0, y: 0, ...figure };
-		copies(src, area ?? whole, isDrawn).then(
-			() => {
-				setCopied((times) => times + 1);
-				onTell(area ? "Area copied" : "Figure copied");
-			},
+	const copy = () =>
+		copies(["image/png"], async () => ({
+			"image/png": await cut(picture, area ?? { x: 0, y: 0, ...figure }),
+		})).then(
+			(isCopied) => isCopied && onTell(area ? "Area copied" : "Figure copied"),
 			(error: Error) => onSay(error.message),
 		);
-	};
 
 	// ---- The keys ----
 	const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-		const { key, altKey, ctrlKey, metaKey, shiftKey } = event;
+		const { key, altKey, shiftKey } = event;
 		if (event.nativeEvent.isComposing) return;
 		const does = (what: () => void) => {
 			event.preventDefault();
@@ -456,16 +504,19 @@ export function FigureView({
 				});
 			return;
 		}
-		if (ctrlKey || metaKey) {
-			if (altKey) return;
+		if (event.ctrlKey || event.metaKey) {
+			if (altKey || !isMod(event)) return;
 			if (key.toLowerCase() === "z")
 				return does(() =>
 					shiftKey ? goesBack(after, before) : goesBack(before, after),
 				);
 			if (shiftKey) return;
+			const marked = getSelection();
 			// Words that stand over the figure can be marked and copied too.
-			if (key.toLowerCase() === "c" && getSelection()?.isCollapsed !== false)
-				does(copy);
+			const isOfWords =
+				marked?.isCollapsed === false &&
+				event.currentTarget.contains(marked.anchorNode);
+			if (key.toLowerCase() === "c") !isOfWords && does(copy);
 			else if (key.toLowerCase() === "a")
 				does(() => takes({ x: 0, y: 0, ...figure }));
 			return;
@@ -501,7 +552,7 @@ export function FigureView({
 						down: down && (shiftKey ? 1 : down < 0 ? 1 : -1),
 					}),
 				);
-				goesTo(next);
+				goesTo(next, event);
 			});
 		}
 		if (altKey) return;
@@ -584,12 +635,12 @@ export function FigureView({
 		>
 			<div className="flex min-h-11 items-center gap-0.5 px-2 py-1">
 				<div className="mr-auto min-w-0">{title}</div>
-				<Tool
-					label={copied ? "Copied" : area ? "Copy the area" : "Copy"}
+				<CopyTool
+					label={area ? "Copy the area" : "Copy"}
+					isCopied={isCopied}
+					isCopying={isCopying}
 					onClick={copy}
-				>
-					{copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-				</Tool>
+				/>
 				<Tool
 					label="Zoom out"
 					aria-disabled={!isPartly || undefined}
@@ -630,7 +681,7 @@ export function FigureView({
 						if (!drag.current) setHold(undefined);
 					}}
 					onDoubleClick={(event) => {
-						if (!isHand) goesCloser(pointOf(event));
+						if (!isHand && !event.shiftKey) goesCloser(pointOf(event));
 					}}
 					onBlur={() => setHand(false)}
 					className={cn(
@@ -649,7 +700,8 @@ export function FigureView({
 				>
 					{view && whole && (
 						<div
-							className="absolute overflow-clip bg-paper shadow-[0_0_0_1px_rgb(0_0_0/0.07)] forced-colors:outline-1"
+							// Black axes need the paper under them, whatever the colours of the system are.
+							className="absolute overflow-clip bg-paper shadow-[0_0_0_1px_rgb(0_0_0/0.07)] forced-color-adjust-none forced-colors:outline-1 forced-colors:outline-[CanvasText]"
 							style={placed(whole)}
 						>
 							<img
@@ -678,7 +730,14 @@ export function FigureView({
 					data-focus-over=""
 					className="pointer-events-none absolute inset-0 rounded-b-2xl forced-color-adjust-none"
 				/>
-				{lost && pane && <Back to={lost} pane={pane} onGoes={shows} />}
+				{lost && pane && (
+					<Back
+						to={lost}
+						pane={pane}
+						onGoes={shows}
+						onFocusLost={() => stage.current?.focus({ preventScroll: true })}
+					/>
+				)}
 				{isPartly && view && pane && (
 					<Bars
 						across={{
@@ -797,11 +856,22 @@ function Back({
 	to,
 	pane,
 	onGoes,
+	onFocusLost,
 }: {
 	to: Area;
 	pane: Size;
 	onGoes: () => void;
+	/** It goes while somebody is on it with the keys. */
+	onFocusLost: () => void;
 }) {
+	const button = useRef<HTMLButtonElement>(null);
+	const goes = useEffectEvent(() => onFocusLost());
+	useLayoutEffect(() => {
+		const at = button.current;
+		return () => {
+			if (at && document.activeElement === at) goes();
+		};
+	}, []);
 	const [x, y] = [to.x + to.width / 2, to.y + to.height / 2];
 	const along = (at: number, all: number) =>
 		Math.min(Math.max(at, INSET), all - INSET);
@@ -809,6 +879,7 @@ function Back({
 	return (
 		<Tooltip content="Show the area">
 			<Button
+				ref={button}
 				variant="ghost"
 				size="icon-sm"
 				aria-label="Show the area"

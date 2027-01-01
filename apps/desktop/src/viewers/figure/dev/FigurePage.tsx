@@ -13,7 +13,13 @@ import { FIGURES, type FigureName } from "./made";
 const query = new URLSearchParams(location.search);
 const theme = query.get("theme");
 if (theme === "dark" || theme === "light") setThemePreference(theme);
-const name = (query.get("figure") || "volcano") as FigureName;
+const first = (query.get("figure") || "volcano") as FigureName;
+declare global {
+	interface Window {
+		/** Another figure in its place, or none. */
+		figureDev?: { shows: (name: FigureName | undefined) => void };
+	}
+}
 const cases = (query.get("file") ?? "").split(",");
 
 const base64 = async (blob: Blob) => {
@@ -23,13 +29,14 @@ const base64 = async (blob: Blob) => {
 	return btoa(text);
 };
 let isAgain = false;
-async function read(): Promise<FigureAnswer> {
+async function read(ref: string): Promise<FigureAnswer> {
 	if (cases.includes("slow"))
 		await new Promise((done) => setTimeout(done, 1500));
 	if (cases.includes("never") || (cases.includes("refused") && !isAgain)) {
 		isAgain = true;
 		throw new Error("The file is missing or cannot be read.");
 	}
+	const name = ref.split("/").at(-1) as FigureName;
 	const { blob, width, height } = await (FIGURES[name] ?? FIGURES.volcano)();
 	return {
 		media_type: blob.type,
@@ -45,6 +52,8 @@ async function read(): Promise<FigureAnswer> {
 
 export function FigurePage() {
 	const [area, setArea] = useState<Area>();
+	const [name, shows] = useState<FigureName | undefined>(first);
+	window.figureDev = { shows };
 	const [announcer, say] = useAnnouncer();
 	const sizeOf = (side: string) => {
 		const size = Number(query.get(side));
@@ -59,15 +68,17 @@ export function FigurePage() {
 					height: sizeOf("height") ?? "100vh",
 				}}
 			>
-				<FigureFile
-					file={{ ref: "isd://studio/figure", name: "volcano.png" }}
-					read={read}
-					area={area}
-					onArea={setArea}
-					onTell={say}
-					// A message of this kind is heard too.
-					onSay={toast}
-				/>
+				{name && (
+					<FigureFile
+						file={{ ref: `isd://studio/figure/${name}`, name: "volcano.png" }}
+						read={read}
+						area={area}
+						onArea={setArea}
+						onTell={say}
+						// A message of this kind is heard too.
+						onSay={toast}
+					/>
+				)}
 			</main>
 			{announcer}
 			<Toaster />
