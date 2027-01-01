@@ -17,7 +17,6 @@ export type BarOf = {
 	middleAt: (from: number) => number;
 	/** And one look further. */
 	next: (way: -1 | 1) => number;
-	markOf: (from: number, length: number) => { from: number; length: number };
 };
 /** None where all of that side is in view. */
 export function barOf(
@@ -43,9 +42,5 @@ export function barOf(
 		thumb: { from: ((room - length) * before) / hidden, length },
 		middleAt: (from) => middleOf((from * hidden) / Math.max(room - length, 1)),
 		next: (way) => middleOf(before + way * pane * 0.9),
-		markOf: (from, length) => ({
-			from: ((from * unit + round) / long) * room,
-			length: Math.max(2, ((length * unit) / long) * room),
-		}),
 	};
 }

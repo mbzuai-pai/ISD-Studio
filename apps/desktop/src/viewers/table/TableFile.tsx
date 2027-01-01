@@ -1,15 +1,9 @@
 // A table that Studio reads from its file, some rows at a time.
 import { useMemo } from "react";
-import { FilePane, Known, useFile } from "../reading";
+import { FilePane, Known, knownOf, useFile } from "../reading";
 import { PAGE } from "./pages";
 import { TableView } from "./TableView";
-import type { ReadTable, TablePage } from "./table";
-
-const knownOf = ({ state, notes }: TablePage) =>
-	[
-		...(state === "gone" ? ["Newer than the version asked for."] : []),
-		...notes,
-	].join(" ");
+import type { ReadTable } from "./table";
 
 export function TableFile({
 	file,

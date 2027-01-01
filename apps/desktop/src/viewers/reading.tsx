@@ -10,6 +10,7 @@ import {
 	useState,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { isCut, Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 /** What is read sooner is not said to be read, in ms. */
@@ -130,13 +131,36 @@ export function Fails({
 	);
 }
 
-/** What stands over a viewer: what has to be known of its file, and nothing where there is nothing. */
+/** What a person has to know of the file that they see. */
+export const knownOf = ({
+	state,
+	notes,
+}: {
+	state: string;
+	notes: readonly string[];
+}) =>
+	[
+		...(state === "gone"
+			? ["The version you opened is gone: this is the file as it is now."]
+			: []),
+		...notes,
+	].join(" ");
+
+/** It stands over the viewer in one line, which is read as a whole where that is too short. Nothing, where there is nothing. */
 export const Known = ({ children }: { children: string }) =>
 	children && (
-		<p className="flex items-center gap-1.5 px-1 text-quiet text-sm">
-			<TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
-			{children}
-		</p>
+		<Tooltip content={children} when={isCut}>
+			<p
+				// biome-ignore lint/a11y/noNoninteractiveTabindex: where it is cut short the keys read it too
+				tabIndex={0}
+				className="flex min-w-0 items-center gap-1.5 rounded-md px-1 text-quiet text-sm"
+			>
+				<TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
+				<span data-name className="truncate">
+					{children}
+				</span>
+			</p>
+		</Tooltip>
 	);
 
 /** The pane of a viewer with one file: it waits for it, says why it was not read, or shows it. */

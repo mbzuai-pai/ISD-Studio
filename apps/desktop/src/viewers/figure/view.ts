@@ -179,18 +179,31 @@ export function middleOf(view: View, figure: Size, pane: Size): Area {
 	);
 }
 
-/** Moved as little as needed until the area is in sight. */
-export function showing(area: Area, view: View, pane: Size): View {
+/** Moved as little as needed until the area is in sight, or what of it somebody changes. */
+export function showing(
+	area: Area,
+	view: View,
+	pane: Size,
+	/** The sides that go on, where there are any. */
+	side?: { right: number; down: number },
+): View {
 	const at = inPane(area, view, pane);
-	const along = (from: number, length: number, all: number) => {
-		const end = all - ROUND - from - length;
-		return from < ROUND || length > all - 2 * ROUND
+	const along = (from: number, length: number, all: number, side?: number) => {
+		const to = from + length;
+		const isLarge = length > all - 2 * ROUND;
+		if (isLarge && side !== undefined) {
+			const one = side > 0 ? to : from;
+			if (side !== 0) return Math.min(Math.max(one, ROUND), all - ROUND) - one;
+			// Nothing changes along this way, and something of it is seen.
+			if (from < all - ROUND && to > ROUND) return 0;
+		}
+		return from < ROUND || isLarge
 			? ROUND - from
-			: Math.min(end, 0);
+			: Math.min(all - ROUND - to, 0);
 	};
 	return moved(
 		view,
-		along(at.x, at.width, pane.width),
-		along(at.y, at.height, pane.height),
+		along(at.x, at.width, pane.width, side?.right),
+		along(at.y, at.height, pane.height, side?.down),
 	);
 }

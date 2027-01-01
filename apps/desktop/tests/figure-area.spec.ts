@@ -144,12 +144,23 @@ test("with the keyboard it begins in the middle of what is seen, and the view fo
 		width: 100,
 		height: 50,
 	});
-	// One that is larger than the pane is seen from its beginning.
+	// One that is larger than the pane is seen from its beginning, or where somebody changes it.
 	const large = { x: 50, y: 60, width: 700, height: 500 };
 	expect(inPane(large, showing(large, view, PANE), PANE)).toMatchObject({
 		x: 16,
 		y: 16,
 	});
+	const goes = (right: number, down: number, from = view) => {
+		const { x, y } = showing(large, from, PANE, { right, down });
+		return [x - from.x, y - from.y];
+	};
+	const [left, top] = [-134, -74];
+	expect(inPane(large, view, PANE)).toMatchObject({ x: left, y: top });
+	expect(goes(0, 0)).toEqual([0, 0]);
+	// Its right side is beyond the pane, and its left one is too.
+	expect(goes(1, 0)).toEqual([left + 700 - (432 - 16), 0]);
+	expect(goes(-1, 0)).toEqual([left - 16, 0]);
+	expect(goes(0, 1)).toEqual([0, top + 500 - (332 - 16)]);
 });
 
 test("a step stops where a pixel of the figure is one of the screen", () => {

@@ -1,13 +1,22 @@
-// The bars at the edges of what is larger than its pane: they say where one is, and move it for who has no wheel. Something that is out
-// of sight can be marked in them, so that it is found again. The keys do the same as these, so they are for the pointer alone.
-import { type PointerEvent, useRef, useState } from "react";
+// The bars at the edges of what is larger than its pane: they say where one is, and move it for who has no wheel. The keys do the same
+// as these, so they are for the pointer alone.
+import {
+	type PointerEvent,
+	useEffect,
+	useEffectEvent,
+	useRef,
+	useState,
+} from "react";
 import { cn } from "@/lib/utils";
 import type { BarOf } from "./thumb";
 
-/** One of them: what it marks, from where on and how long, and where the middle of the pane is to be. */
+/** When a press that is held goes on for the first time, and then each time, in ms. */
+const FIRST = 350;
+const EACH = 60;
+
+/** One of them, and where the middle of the pane is to be. */
 type Along = {
 	bar: BarOf | undefined;
-	marked?: [number, number];
 	onGoes: (to: number) => void;
 };
 
@@ -21,17 +30,31 @@ export const Bars = ({ across, along }: { across: Along; along: Along }) => (
 function Bar({
 	bar,
 	isAcross = false,
-	marked,
 	onGoes,
 }: {
 	bar: BarOf;
 	isAcross?: boolean;
-	marked?: [number, number];
 	onGoes: (to: number) => void;
 }) {
 	/** Where the thumb was taken, from its beginning. */
 	const held = useRef<number>(undefined);
 	const [isHeld, setHeld] = useState(false);
+	/** Held beside the thumb it goes on, page by page, until the thumb is under the pointer. */
+	const [isPaged, setPaged] = useState<-1 | 1>();
+	const pointer = useRef(0);
+	const pages = useEffectEvent(() => {
+		const { from, length } = bar.thumb;
+		if (isPaged === -1 && pointer.current < from) onGoes(bar.next(-1));
+		if (isPaged === 1 && pointer.current > from + length) onGoes(bar.next(1));
+	});
+	useEffect(() => {
+		if (!isPaged) return;
+		let timer = setTimeout(function goesOn() {
+			pages();
+			timer = setTimeout(goesOn, EACH);
+		}, FIRST);
+		return () => clearTimeout(timer);
+	}, [isPaged]);
 	const placeOf = (event: PointerEvent<HTMLDivElement>) => {
 		const box = event.currentTarget.getBoundingClientRect();
 		return isAcross ? event.clientX - box.left : event.clientY - box.top;
@@ -39,10 +62,10 @@ function Bar({
 	const lets = () => {
 		held.current = undefined;
 		setHeld(false);
+		setPaged(undefined);
 	};
 	const lies = (from: number, length: number) =>
 		isAcross ? { left: from, width: length } : { top: from, height: length };
-	const mark = marked && bar.markOf(...marked);
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: for the pointer alone, since the keys of the viewer do the same
 		<div
@@ -62,25 +85,21 @@ function Bar({
 				if (at >= from && at <= from + length) {
 					held.current = at - from;
 					setHeld(true);
-				} else onGoes(bar.next(at < from ? -1 : 1));
+				} else {
+					const way = at < from ? -1 : 1;
+					pointer.current = at;
+					setPaged(way);
+					onGoes(bar.next(way));
+				}
 			}}
 			onPointerMove={(event) => {
+				pointer.current = placeOf(event);
 				if (held.current !== undefined)
 					onGoes(bar.middleAt(placeOf(event) - held.current));
 			}}
 			onPointerUp={lets}
 			onPointerCancel={lets}
 		>
-			{mark && (
-				<i
-					data-slot="bar-mark"
-					className={cn(
-						"absolute bg-white outline-1 outline-black forced-color-adjust-none",
-						isAcross ? "bottom-1 h-1.5" : "right-1 w-1.5",
-					)}
-					style={lies(mark.from, mark.length)}
-				/>
-			)}
 			<i
 				data-slot="bar-thumb"
 				className={cn(

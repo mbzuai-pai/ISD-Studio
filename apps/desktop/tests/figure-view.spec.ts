@@ -1,4 +1,5 @@
 // The figure viewer on its development page (docs/design/design-system.md, section 6, "Viewers").
+import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { DEV } from "./components-page";
 
@@ -148,8 +149,11 @@ test.describe("with the pointer", () => {
 		await isTaken(page, [0, 0, 2400, 1600]);
 		expect(await boxOf(page, area)).toEqual([16, 16, 600, 400]);
 		await button(page, "Zoom in").click();
-		// The line stays in sight where the area goes on beyond the pane.
-		expect(await boxOf(page, area)).toEqual([1, 1, 630, 430]);
+		// Where the area goes on beyond the pane no side of it is seen.
+		const [x, y, width, height] = await boxOf(page, area);
+		expect(Math.max(x, y)).toBeLessThan(-4);
+		expect(x + width).toBeGreaterThan(624);
+		expect(y + height).toBeGreaterThan(424);
 		await button(page, "Fit").click();
 		await drags(page, [116, 66], [216, 166]);
 		await page.mouse.up();
@@ -181,7 +185,8 @@ test.describe("with the pointer", () => {
 		await drags(page, [116, 66], [216, 166]);
 		await page.mouse.up();
 		await twice(160, 110);
-		expect(await boxOf(page, area)).toEqual([116, 16, 400, 400]);
+		// Beside it and under it is the room of the bars.
+		expect(await boxOf(page, area)).toEqual([116, 16, 388, 388]);
 		await expect(button(page, "Fit")).not.toHaveAttribute("aria-disabled");
 		await twice(300, 200);
 		expect(await boxOf(page)).toEqual([16, 16, 600, 400]);
@@ -196,8 +201,8 @@ test.describe("with the pointer", () => {
 		await page.mouse.up();
 		for (let i = 0; i < 6; i++) await button(page, "Zoom in").click();
 		const [x, y, width, height] = await boxOf(page, area);
-		expect(Math.abs(x + width / 2 - 316)).toBeLessThan(2);
-		expect(Math.abs(y + height / 2 - 216)).toBeLessThan(2);
+		expect(Math.abs(x + width / 2 - 310)).toBeLessThan(2);
+		expect(Math.abs(y + height / 2 - 210)).toBeLessThan(2);
 		await expect(spoken(page)).toContainText("95 %");
 		await button(page, "Zoom in").click();
 		await expect(spoken(page)).toContainText("100 %");
@@ -228,62 +233,119 @@ test.describe("with the pointer", () => {
 		await expect(area(page)).toHaveCount(0);
 	});
 
-	test("the bars say where one is and take one elsewhere, and where an area is that is out of sight", async ({
-		page,
-	}) => {
+	test("the bars say where one is and take one elsewhere", async ({ page }) => {
 		const bar = (way: string) => page.locator(`[data-slot=bar-${way}]`);
 		const thumb = (way: string) =>
 			bar(way).locator("[data-slot=bar-thumb]").boundingBox();
-		const marks = page.locator("[data-slot=bar-mark]");
 		await expect(bar("across")).toHaveCount(0);
 		await drags(page, [36, 36], [76, 76]);
 		await page.mouse.up();
 		await page.mouse.dblclick(...(await at(page, 316, 216)));
 		await page.mouse.click(...(await at(page, 300, 200)));
 		await page.keyboard.press("ControlOrMeta+a");
-		await expect(marks).toHaveCount(0);
 		const box = await thumb("across");
 		const frame = await bar("across").boundingBox();
 		if (!box || !frame) throw new Error("no bar");
 		// In the middle, and a third of it.
-		expect(box.width / frame.width).toBeCloseTo(632 / 1832, 2);
+		expect(box.width / frame.width).toBeCloseTo(620 / 1832, 2);
 		const middle = box.x + box.width / 2;
 		await page.mouse.move(middle, box.y + 3);
 		await page.mouse.down();
 		await page.mouse.move(middle + 900, box.y + 3, { steps: 4 });
 		const [x, , width] = await boxOf(page);
-		expect(x + width).toBe(632 - 16);
+		expect(x + width).toBe(620 - 16);
+		// The figure keeps clear of them: whatever is at the edge can be taken.
+		const [, , seen] = await boxOf(page, figure);
+		expect(seen).toBe(620);
 		// Back to where it was taken.
 		await page.mouse.move(middle, box.y + 3, { steps: 4 });
 		await page.mouse.up();
 		expect((await boxOf(page))[0]).toBe(-584);
 		// Beside the thumb it goes one look further, and no area comes of it.
-		await page.mouse.click(frame.x + 8, box.y + 3);
-		expect((await boxOf(page))[0]).toBe(16 - 31);
+		await page.mouse.move(frame.x + 8, box.y + 3);
+		await page.mouse.down();
+		expect((await boxOf(page))[0]).toBe(-584 + 558);
+		// Held it goes on until the thumb is there.
+		await expect.poll(async () => (await boxOf(page))[0]).toBe(16);
+		await page.mouse.up();
+		// And no further than to the pointer.
+		await button(page, "Zoom in").click();
+		await button(page, "Zoom in").click();
+		await page.keyboard.press("Home");
+		await page.mouse.move(frame.x + 300, box.y + 3);
+		await page.mouse.down();
+		const held = async () => {
+			const now = await thumb("across");
+			return (
+				now && now.x <= frame.x + 300 && now.x + now.width >= frame.x + 300
+			);
+		};
+		await expect.poll(held).toBe(true);
+		await page.waitForTimeout(300);
+		expect(await held()).toBe(true);
+		await page.mouse.up();
 		await isTaken(page, [0, 0, 2400, 1600]);
 		await expect(figure(page)).toBeFocused();
 	});
 
-	test("an area out of sight is marked in the bars", async ({ page }) => {
-		const marks = page.locator("[data-slot=bar-mark]");
-		await drags(page, [36, 36], [76, 76]);
-		await page.mouse.up();
-		await page.mouse.dblclick(...(await at(page, 500, 300)));
-		// The first of the two presses let it go.
-		await expect(area(page)).toHaveCount(0);
-		await button(page, "Fit").click();
+	test("an area out of sight dims nothing and is not lost to a press, and a button at the edge shows it", async ({
+		page,
+	}) => {
+		const back = button(page, "Show the area");
 		await drags(page, [36, 36], [76, 76]);
 		await page.mouse.up();
 		for (let i = 0; i < 5; i++) await button(page, "Zoom in").click();
-		await expect(marks).toHaveCount(0);
+		await expect(back).toHaveCount(0);
 		await page.mouse.move(...(await at(page, 300, 200)));
 		await page.mouse.wheel(900, 900);
 		await expect(area(page)).toHaveCount(0);
-		await expect(marks).toHaveCount(2);
-		// The rest is dim all the same.
-		expect(
-			await boxOf(page, (p) => p.locator("[data-slot=area-rest]")),
-		).toEqual([0, 0, 632, 416]);
+		await expect(page.locator("[data-slot=area-rest]")).toHaveCount(0);
+		await page.mouse.click(...(await at(page, 300, 200)));
+		await isTaken(page, [80, 80, 160, 160]);
+		// It is in the corner towards the area.
+		expect(await boxOf(page, () => back)).toEqual([10, 10, 28, 28]);
+		await back.click();
+		await expect(area(page)).toBeVisible();
+		await expect(back).toHaveCount(0);
+		await expect(figure(page)).toBeFocused();
+		await isTaken(page, [80, 80, 160, 160]);
+	});
+
+	test("a side goes with the pointer at once, and the cursor says which one is held", async ({
+		page,
+	}) => {
+		await drags(page, [116, 66], [216, 166]);
+		await page.mouse.up();
+		await page.mouse.move(...(await at(page, 216, 110)));
+		await expect(figure(page)).toHaveCSS("cursor", "ew-resize");
+		await page.mouse.down();
+		await page.mouse.move(...(await at(page, 218, 110)));
+		await page.mouse.up();
+		await isTaken(page, [400, 200, 408, 400]);
+		await page.mouse.move(...(await at(page, 218, 166)));
+		await expect(figure(page)).toHaveCSS("cursor", "nwse-resize");
+		await page.mouse.down();
+		// Past the left side, and not past the upper one.
+		await page.mouse.move(...(await at(page, 66, 166)), { steps: 3 });
+		await expect(figure(page)).toHaveCSS("cursor", "nesw-resize");
+		await page.mouse.up();
+		// Let go of with a key it is not under the pointer any more.
+		await page.keyboard.press("Escape");
+		await expect(figure(page)).toHaveCSS("cursor", "crosshair");
+	});
+
+	test("plus and then minus is all of it again", async ({ page }) => {
+		for (const times of [1, 3, 6]) {
+			for (let i = 0; i < times; i++) await button(page, "Zoom in").click();
+			await expect(button(page, "Fit")).not.toHaveAttribute("aria-disabled");
+			for (let i = 0; i < times; i++) await button(page, "Zoom out").click();
+			await expect(button(page, "Fit")).toHaveAttribute(
+				"aria-disabled",
+				"true",
+			);
+			expect(await boxOf(page)).toEqual([16, 16, 600, 400]);
+		}
+		await expect(spoken(page)).toContainText("All of it is in view");
 	});
 
 	test("a pinch zooms at the pointer, and the wheel moves what is larger than the pane", async ({
@@ -351,6 +413,37 @@ test.describe("with the pointer", () => {
 		await drags(page, [300, 200], [340, 180]);
 		await page.mouse.up();
 		await expect(area(page)).toBeVisible();
+	});
+
+	test("the space bar does that too where nobody has pressed in the figure, and nowhere else", async ({
+		page,
+	}) => {
+		// With all of it in view there is nothing to move.
+		await page.mouse.move(...(await at(page, 300, 200)));
+		await page.keyboard.down(" ");
+		await expect(figure(page)).toHaveCSS("cursor", "default");
+		await page.keyboard.up(" ");
+		await expect(figure(page)).toHaveCSS("cursor", "crosshair");
+		await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+		await page.keyboard.down("Control");
+		await page.mouse.wheel(0, -200);
+		await page.keyboard.up("Control");
+		const [x, y] = await boxOf(page);
+		expect(x).toBeLessThan(0);
+		await page.keyboard.down(" ");
+		await expect(figure(page)).toHaveCSS("cursor", "grab");
+		await drags(page, [300, 200], [340, 180]);
+		await expect(figure(page)).toHaveCSS("cursor", "grabbing");
+		// Let go of first, the drag goes on as it was.
+		await page.keyboard.up(" ");
+		await page.mouse.move(...(await at(page, 350, 180)));
+		await page.mouse.up();
+		expect((await boxOf(page)).slice(0, 2)).toEqual([x + 50, y - 20]);
+		await expect(area(page)).toHaveCount(0);
+		// On a button it presses that.
+		await button(page, "Fit").focus();
+		await page.keyboard.press(" ");
+		expect(await boxOf(page)).toEqual([16, 16, 600, 400]);
 	});
 
 	test("an area goes on beyond the edge of the pane", async ({ page }) => {
@@ -433,7 +526,7 @@ test.describe("with the keyboard", () => {
 		expect((await boxOf(page))[2]).toBe(750);
 		// Without an area the arrows move the figure.
 		await page.keyboard.press("ArrowRight");
-		expect((await boxOf(page))[0]).toBe(-59 - 40);
+		expect((await boxOf(page))[0]).toBe(-57 - 40);
 		await page.keyboard.press("0");
 		expect(await boxOf(page)).toEqual([16, 16, 600, 400]);
 		for (let i = 0; i < 24; i++) await page.keyboard.press("+");
@@ -447,7 +540,92 @@ test.describe("with the keyboard", () => {
 		await page.keyboard.press("Enter");
 		for (let i = 0; i < 40; i++) await page.keyboard.down("ArrowRight");
 		const [x, , width] = await boxOf(page, area);
-		expect(x + width).toBe(632 - 16);
+		expect(x + width).toBe(620 - 16);
+	});
+
+	test("of an area that is larger than the pane the side that is changed stays in sight", async ({
+		page,
+	}) => {
+		await drags(page, [116, 66], [516, 366]);
+		await page.mouse.up();
+		for (let i = 0; i < 6; i++) await page.keyboard.press("+");
+		await page.mouse.move(...(await at(page, 300, 200)));
+		await page.mouse.wheel(3000, 3000);
+		const [x, y, width, height] = await boxOf(page);
+		const corner = [x + (width * 2000) / 2400, y + (height * 1400) / 1600];
+		expect(Math.abs(corner[0] - 300)).toBeLessThan(310);
+		expect(Math.abs(corner[1] - 200)).toBeLessThan(200);
+		await page.keyboard.press("Shift+ArrowRight");
+		await page.keyboard.press("Shift+ArrowDown");
+		await isTaken(page, [400, 200, 1601, 1201]);
+		expect((await boxOf(page)).slice(0, 2)).toEqual([x, y]);
+		// Moved to the left, it is its left side that one wants to see.
+		await page.keyboard.press("ArrowLeft");
+		expect((await boxOf(page, area))[0]).toBe(16);
+	});
+
+	test("Enter shows an area from near, wherever it is, and then all of it again", async ({
+		page,
+	}) => {
+		await drags(page, [116, 66], [216, 166]);
+		await page.mouse.up();
+		await page.keyboard.press("Enter");
+		const near = [116, 16, 388, 388];
+		expect(await boxOf(page, area)).toEqual(near);
+		await page.keyboard.press("End");
+		await expect(area(page)).toHaveCount(0);
+		await page.keyboard.press("Enter");
+		expect(await boxOf(page, area)).toEqual(near);
+		await page.keyboard.press("Enter");
+		expect(await boxOf(page)).toEqual([16, 16, 600, 400]);
+		await isTaken(page, [400, 200, 400, 400]);
+	});
+
+	test("what was done to an area is undone and done again, a held key as one step", async ({
+		page,
+	}) => {
+		await drags(page, [116, 66], [216, 166]);
+		await page.mouse.up();
+		for (let i = 0; i < 9; i++) await page.keyboard.down("ArrowRight");
+		await page.keyboard.up("ArrowRight");
+		await expect(spoken(page)).toContainText("Area of 400 by 400 pixels, 6");
+		await page.mouse.click(...(await at(page, 500, 380)));
+		await expect(area(page)).toHaveCount(0);
+		await page.keyboard.press("ControlOrMeta+z");
+		await isTaken(page, [660, 200, 400, 400]);
+		await page.keyboard.press("ControlOrMeta+z");
+		await isTaken(page, [400, 200, 400, 400]);
+		await page.keyboard.press("ControlOrMeta+z");
+		await expect(area(page)).toHaveCount(0);
+		await page.keyboard.press("ControlOrMeta+z");
+		await expect(area(page)).toHaveCount(0);
+		await page.keyboard.press("Shift+ControlOrMeta+z");
+		await isTaken(page, [400, 200, 400, 400]);
+		await page.keyboard.press("Shift+ControlOrMeta+z");
+		await isTaken(page, [660, 200, 400, 400]);
+		// Another area ends what could be done again.
+		await drags(page, [316, 266], [416, 366]);
+		await page.mouse.up();
+		await page.keyboard.press("Shift+ControlOrMeta+z");
+		await isTaken(page, [1200, 1000, 400, 400]);
+		await page.keyboard.press("ControlOrMeta+z");
+		await isTaken(page, [660, 200, 400, 400]);
+	});
+
+	test("a page, the beginning and the end are a key away", async ({ page }) => {
+		for (let i = 0; i < 4; i++) await page.keyboard.press("+");
+		const [x, y] = await boxOf(page);
+		await page.keyboard.press("PageDown");
+		const down = await boxOf(page);
+		expect(down[0]).toBe(x);
+		expect(down[1]).toBeLessThan(y - 200);
+		await page.keyboard.press("PageUp");
+		expect((await boxOf(page))[1]).toBeGreaterThan(down[1] + 200);
+		await page.keyboard.press("End");
+		const [left, top, width, height] = await boxOf(page);
+		expect([left + width, top + height]).toEqual([604, 404]);
+		await page.keyboard.press("Home");
+		expect((await boxOf(page)).slice(0, 2)).toEqual([16, 16]);
 	});
 });
 
@@ -549,12 +727,24 @@ test.describe("read from its file", () => {
 		await expect(figure(page)).toBeFocused();
 	});
 
-	test("one that is no picture is not drawn as a broken one", async ({
+	test("whoever asks for it again in vain can ask once more", async ({
+		page,
+	}) => {
+		await page.goto("/?figure&file=never");
+		const again = button(page, "Read it again");
+		await expect(again).toBeVisible({ timeout: 30_000 });
+		await again.focus();
+		await page.keyboard.press("Enter");
+		await expect(page.getByText("Tried 2 times")).toBeVisible();
+		await expect(again).toBeFocused();
+	});
+
+	test("one that is not a picture is not drawn as a broken one", async ({
 		page,
 	}) => {
 		await page.goto("/?figure&file=broken");
 		await expect(
-			page.getByText("The file is damaged, or it is no picture."),
+			page.getByText("The file is damaged, or it is not a picture."),
 		).toBeVisible({ timeout: 30_000 });
 		await expect(picture(page)).toHaveCount(0);
 	});
@@ -563,13 +753,44 @@ test.describe("read from its file", () => {
 		page,
 	}) => {
 		await opens(page, "&file=changed");
-		const changed = "The file has changed since it was registered.";
+		const changed = "The file has changed since it was added to the project.";
 		await expect(page.locator("main").getByText(changed)).toBeVisible();
 		await expect(spoken(page)).toHaveText(changed);
 		await opens(page, "&file=gone");
 		await expect(
-			page.locator("main").getByText("Newer than the version asked for."),
+			page
+				.locator("main")
+				.getByText(
+					"The version you opened is gone: this is the file as it is now.",
+				),
 		).toBeVisible();
+	});
+
+	test("it is shown under the policy that the app's window has for pictures", async ({
+		page,
+	}) => {
+		const policy: string = JSON.parse(
+			await readFile(
+				new URL("../src-tauri/tauri.conf.json", import.meta.url),
+				"utf8",
+			),
+		).app.security.csp;
+		const of = (what: string) =>
+			policy.split("; ").find((one) => one.startsWith(what));
+		// The page of the tests needs more for its scripts than the app's has, so this is the part for pictures alone.
+		const pictures =
+			of("img-src") ?? of("default-src")?.replace("default-src", "img-src");
+		await page.route("**/?figure", async (route) => {
+			const response = await route.fetch();
+			await route.fulfill({
+				response,
+				headers: {
+					...response.headers(),
+					"content-security-policy": pictures ?? "img-src 'none'",
+				},
+			});
+		});
+		await opens(page);
 	});
 
 	test("nothing in an SVG runs, and it fetches nothing", async ({ page }) => {

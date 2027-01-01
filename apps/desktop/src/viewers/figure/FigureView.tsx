@@ -1,6 +1,6 @@
 // A figure in its pane (docs/design/design-system.md, section 6, "Viewers"): it opens as all of it, the wheel moves it and a pinch
 // zooms, and a drag takes an area of it. The rest of it dims, and the area's corners show that it can be changed.
-import { Check, Copy, Minus, Plus } from "lucide-react";
+import { ArrowRight, Check, Copy, Minus, Plus } from "lucide-react";
 import {
 	type KeyboardEvent,
 	type PointerEvent,
@@ -13,6 +13,8 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { Bars } from "../Bars";
 import { PAN, STEP } from "../structure/Moves";
@@ -57,11 +59,27 @@ export type Picture = {
 
 /** A press that moves no further than this is none, in pixels. */
 const STILL = 6;
+/** With something taken hold of it goes sooner: it is seen what moves. */
+const STILL_HELD = 3;
 /** How long the button says that it has copied. */
 const COPIED = 2000;
 /** So often the view goes on while an area is drawn beyond the edge of the pane, in ms, and so far each time, in pixels. */
 const HELD = 30;
 const FURTHER = 12;
+/** The edge itself counts as beyond it: there may be no way further for the pointer. */
+const EDGE = 3;
+/** How far from the edge the way back to the area stands. */
+const INSET = 24;
+/** What the bars take at the sides of what is larger than its pane. */
+const BAR = 12;
+/** What is no more than this larger than all of it is all of it. */
+const SAME = 1.001;
+/** So much of the pane a page is. */
+const PAGE = 0.9;
+/** So many areas somebody can go back. */
+const KEPT = 50;
+/** The line round an area ends so far beyond the pane. */
+const BEYOND = 8;
 /** A key that is held goes on in steps of so many pixels, and a press of it goes one. */
 const HELD_STEP = 8;
 /** Once the keys have been still for so long, it is told what came of them, in ms. */
@@ -112,12 +130,13 @@ export function FigureView({
 	);
 	const place = useRef<HTMLDivElement>(null);
 	const stage = useRef<HTMLDivElement>(null);
-	const [pane, setPane] = useState<Size>();
+	/** All that there is, with the room that the bars take once it is larger than that. */
+	const [all, setAll] = useState<Size>();
 	useLayoutEffect(() => {
-		const at = stage.current;
+		const at = place.current;
 		if (!at) return;
 		const measure = () =>
-			setPane({ width: at.clientWidth, height: at.clientHeight });
+			setAll({ width: at.clientWidth, height: at.clientHeight });
 		measure();
 		const watches = new ResizeObserver(measure);
 		watches.observe(at);
@@ -126,25 +145,32 @@ export function FigureView({
 
 	const fit = useMemo(
 		() =>
-			pane && pane.width > 0 && pane.height > 0
-				? fitted(figure, pane, isDrawn)
+			all && all.width > 0 && all.height > 0
+				? fitted(figure, all, isDrawn)
 				: undefined,
-		[figure, pane, isDrawn],
+		[figure, all, isDrawn],
+	);
+	const room = useMemo(
+		() => all && { width: all.width - BAR, height: all.height - BAR },
+		[all],
 	);
 	/** Left out while all of it is shown: it stays so in a pane that changes its size. */
 	const [own, setOwn] = useState<View>();
+	// In a pane that has grown all of it may be larger than this by now.
+	const isPartly = Boolean(own && fit && own.unit > fit.unit);
+	const pane = isPartly ? room : all;
 	const view = useMemo(
-		// In a pane that has grown all of it may be larger than this by now.
-		() =>
-			own && pane && fit && own.unit > fit.unit ? held(own, figure, pane) : fit,
-		[own, figure, pane, fit],
+		() => (own && room && isPartly ? held(own, figure, room) : fit),
+		[own, figure, room, isPartly, fit],
 	);
-	const isPartly = Boolean(view && fit && view.unit > fit.unit);
 	const change = (to: (view: View, pane: Size) => View) => {
-		if (!fit || !pane) return;
+		if (!fit || !room) return;
 		setOwn((now) => {
-			const next = held(to(now ?? fit, pane), figure, pane);
-			return next.unit > fit.unit ? next : undefined;
+			// Where the bars come what is seen stays in its place.
+			const shift = BAR / 2 / fit.unit;
+			const from = now ?? { ...fit, x: fit.x - shift, y: fit.y - shift };
+			const next = held(to(from, room), figure, room);
+			return next.unit > fit.unit * SAME ? next : undefined;
 		});
 	};
 	const pan = (right: number, down: number) =>
@@ -158,16 +184,24 @@ export function FigureView({
 				fit &&
 				zoomed(view, pane, factor, fit.unit).unit === view.unit,
 		);
-	const tellsSize = (unit: number) => onTell(`${Math.round(unit * 100)} %`);
+	const rests = useRef<ReturnType<typeof setTimeout>>(undefined);
+	useEffect(() => () => clearTimeout(rests.current), []);
+	/** What came of a key that may be held: it is told once, at the end. */
+	const tellsLater = (what: string) => {
+		clearTimeout(rests.current);
+		rests.current = setTimeout(() => onTell(what), REST);
+	};
+	const tellsSize = (unit: number) => tellsLater(`${Math.round(unit * 100)} %`);
 	const zoomsBy = (way: number) => {
 		if (!view || !pane || !fit) return;
 		const factor = stepped(view.unit, way);
 		if (isAtEnd(factor))
 			// Its button is dim, which says it to who looks.
-			return onTell(
+			return tellsLater(
 				factor > 1 ? "It does not get any larger" : "All of it is in view",
 			);
-		const next = zoomed(view, pane, factor, fit.unit);
+		const { unit } = zoomed(view, pane, factor, fit.unit);
+		if (unit <= fit.unit * SAME) return fits();
 		const middle = area && {
 			x: area.x + area.width / 2,
 			y: area.y + area.height / 2,
@@ -175,33 +209,31 @@ export function FigureView({
 		// Whoever has taken an area wants a closer look at that, as long as they have not gone elsewhere.
 		const isMeant =
 			factor > 1 && middle && isIn(toPane(view, pane, middle), pane);
-		change(() => (isMeant ? { ...next, ...middle } : next));
-		tellsSize(next.unit);
+		change((view, pane) => ({
+			...zoomed(view, pane, factor, fit.unit),
+			...(isMeant && middle),
+		}));
+		tellsSize(unit);
 	};
 	const fits = () => {
 		setOwn(undefined);
-		onTell("All of it is in view");
+		tellsLater("All of it is in view");
 	};
 	/** Closer, where somebody pressed twice, and back again. */
 	const goesCloser = (at: Point) => {
 		if (!view || !pane || !fit) return;
-		if (area && box && holdAt(box, at)) {
-			const next = filled(area, pane);
-			if (Math.abs(next.unit / view.unit - 1) > 0.01 && next.unit > fit.unit) {
+		if (area && room && box && holdAt(box, at)) {
+			const next = filled(area, room);
+			const isAnother = lost || Math.abs(next.unit / view.unit - 1) > 0.01;
+			if (isAnother && next.unit > fit.unit) {
 				change(() => next);
 				return tellsSize(next.unit);
 			}
 		}
 		if (isPartly) return fits();
-		const next = zoomed(
-			view,
-			pane,
-			closerBy(figure, pane, fit.unit),
-			fit.unit,
-			at,
-		);
-		change(() => next);
-		tellsSize(next.unit);
+		const closer = closerBy(figure, pane, fit.unit);
+		change((view, pane) => zoomed(view, pane, closer, fit.unit, at));
+		tellsSize(fit.unit * closer);
 	};
 	const pointOf = ({
 		clientX,
@@ -234,12 +266,14 @@ export function FigureView({
 	}>(undefined);
 	/** The area while it is drawn or changed, which nobody is told of yet. */
 	const [drawn, setDrawn] = useState<Area>();
-	const [isDragged, setDragged] = useState(false);
+	const [isDragged, setDragged] = useState<"area" | "view">();
 	const [hold, setHold] = useState<Hold>();
 	/** While the space bar is down, a drag moves the figure, as in other programs that draw. */
 	const [isHand, setHand] = useState(false);
 	const shown = drawn ?? area;
 	const box = shown && view && pane && inPane(shown, view, pane);
+	/** Nothing of the area is in sight. */
+	const lost = box && pane && !inSight(box, pane) ? box : undefined;
 	const isWhole = (one: Area) =>
 		one.width === figure.width && one.height === figure.height;
 	const holdOf = (at: Point) => {
@@ -251,24 +285,34 @@ export function FigureView({
 	};
 	/** Where the pointer is, in the pane: it lies still there while the view moves under it. */
 	const pointer = useRef<Point>({ x: 0, y: 0 });
+	const isOver = useRef(false);
+	const holds = (next: Hold | undefined) => {
+		if (next?.right !== hold?.right || next?.down !== hold?.down) setHold(next);
+	};
 	const draws = useEffectEvent(() => {
 		const from = drag.current;
-		if (!from?.isMoved || from.hold === "view" || !view || !pane) return;
+		if (!from)
+			return holds(isOver.current ? holdOf(pointer.current) : undefined);
+		if (!from.isMoved || from.hold === "view" || !view || !pane) return;
 		const to = toLayout(view, pane, pointer.current);
 		const by = { x: to.x - from.from.x, y: to.y - from.from.y };
-		setDrawn(
-			from.hold && from.was
-				? changed(from.was, from.hold, by, figure)
-				: between(from.from, to, figure),
-		);
+		if (!from.hold || !from.was)
+			return setDrawn(between(from.from, to, figure));
+		const next = changed(from.was, from.hold, by, figure);
+		setDrawn(next);
+		// A side that has passed the other one is the other one.
+		holds({
+			right: from.hold.right && (to.x < next.x + next.width / 2 ? -1 : 1),
+			down: from.hold.down && (to.y < next.y + next.height / 2 ? -1 : 1),
+		});
 	});
-	// biome-ignore lint/correctness/useExhaustiveDependencies: whenever the view has moved under the pointer
-	useEffect(() => draws(), [view]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: whenever something else has come under the pointer
+	useEffect(() => draws(), [view, area]);
 	const goesOn = useEffectEvent(() => {
 		if (!pane || drag.current?.hold === "view") return;
 		const { x, y } = pointer.current;
 		const along = (at: number, all: number) =>
-			at < 0 ? FURTHER : at > all ? -FURTHER : 0;
+			at < EDGE ? FURTHER : at > all - EDGE ? -FURTHER : 0;
 		const [right, down] = [along(x, pane.width), along(y, pane.height)];
 		if (right || down) pan(right, down);
 	});
@@ -279,21 +323,54 @@ export function FigureView({
 	}, [isDragged]);
 	const givesUp = () => {
 		drag.current = undefined;
-		setDragged(false);
+		setDragged(undefined);
 		setDrawn(undefined);
+		draws();
 	};
-	const rests = useRef<ReturnType<typeof setTimeout>>(undefined);
-	useEffect(() => () => clearTimeout(rests.current), []);
+	/** The areas before this one, and those that were taken back: one that somebody drew with care is never lost to a stray press. */
+	const before = useRef<(Area | undefined)[]>([]);
+	const after = useRef<(Area | undefined)[]>([]);
+	const isHeld = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const keeps = () => {
+		before.current = [...before.current.slice(1 - KEPT), area];
+		after.current = [];
+	};
 	const takes = (next: Area | undefined) => {
 		clearTimeout(rests.current);
+		keeps();
 		onArea(next);
 		onTell(next ? inWords(next) : "No area");
 	};
-	/** With a key that may be held: it is told once, at the end. */
+	/** With a key that may be held: all that it did is one step back. */
 	const goesTo = (next: Area) => {
+		if (!isHeld.current) keeps();
+		clearTimeout(isHeld.current);
+		isHeld.current = setTimeout(() => {
+			isHeld.current = undefined;
+		}, REST);
 		onArea(next);
-		clearTimeout(rests.current);
-		rests.current = setTimeout(() => onTell(inWords(next)), REST);
+		tellsLater(inWords(next));
+	};
+	const goesBack = (from: typeof before, to: typeof after) => {
+		if (from.current.length === 0) return;
+		const next = from.current.at(-1);
+		from.current = from.current.slice(0, -1);
+		to.current = [...to.current, area];
+		onArea(next);
+		if (next) change((view, pane) => showing(next, view, pane));
+		tellsLater(next ? inWords(next) : "No area");
+	};
+	/** Brings the area back into sight. */
+	const shows = () => {
+		const at = area;
+		if (!at) return;
+		change((view, pane) => {
+			const { width, height } = inPane(at, view, pane);
+			return width > pane.width || height > pane.height
+				? filled(at, pane)
+				: showing(at, view, pane);
+		});
+		stage.current?.focus({ preventScroll: true });
 	};
 	const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
 		const isMiddle = event.button === 1;
@@ -315,19 +392,22 @@ export function FigureView({
 	const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
 		const at = pointOf(event);
 		const from = drag.current;
+		isOver.current = true;
 		if (!from) {
-			const next = holdOf(at);
-			if (next?.right !== hold?.right || next?.down !== hold?.down)
-				setHold(next);
-			return;
+			pointer.current = at;
+			return draws();
 		}
 		if (event.pointerId !== from.pointer) return;
 		const before = pointer.current;
 		pointer.current = at;
 		if (!from.isMoved) {
-			if (Math.hypot(at.x - from.at.x, at.y - from.at.y) < STILL) return;
+			const { hold } = from;
+			const isSide = hold && hold !== "view" && (hold.right || hold.down);
+			const way = Math.hypot(at.x - from.at.x, at.y - from.at.y);
+			// A side that somebody has taken hold of goes with the pointer at once.
+			if (way < (isSide ? 1 : hold ? STILL_HELD : STILL)) return;
 			from.isMoved = true;
-			setDragged(true);
+			setDragged(hold === "view" ? "view" : "area");
 		}
 		if (from.hold === "view") pan(at.x - before.x, at.y - before.y);
 		else draws();
@@ -337,8 +417,8 @@ export function FigureView({
 		if (event.pointerId !== from?.pointer) return;
 		const isOver = from.isMoved && from.hold !== "view";
 		if (isOver && drawn) takes(drawn);
-		// A press beside the area lets it go.
-		else if (!from.isMoved && !from.hold && area) takes(undefined);
+		// A press beside the area lets it go, as long as somebody sees that.
+		else if (!from.isMoved && !from.hold && area && !lost) takes(undefined);
 		givesUp();
 	};
 
@@ -377,7 +457,12 @@ export function FigureView({
 			return;
 		}
 		if (ctrlKey || metaKey) {
-			if (altKey || shiftKey) return;
+			if (altKey) return;
+			if (key.toLowerCase() === "z")
+				return does(() =>
+					shiftKey ? goesBack(after, before) : goesBack(before, after),
+				);
+			if (shiftKey) return;
 			// Words that stand over the figure can be marked and copied too.
 			if (key.toLowerCase() === "c" && getSelection()?.isCollapsed !== false)
 				does(copy);
@@ -410,17 +495,22 @@ export function FigureView({
 					)
 				: changed(area, { right: 0, down: 0 }, by, figure);
 			return does(() => {
-				change((view, pane) => showing(next, view, pane));
+				change((view, pane) =>
+					showing(next, view, pane, {
+						right: right && (shiftKey ? 1 : right < 0 ? 1 : -1),
+						down: down && (shiftKey ? 1 : down < 0 ? 1 : -1),
+					}),
+				);
 				goesTo(next);
 			});
 		}
 		if (altKey) return;
 		if (key === " " && isHere) {
-			// Held, it is for the pointer; what it does by itself is told when it is let go.
 			event.preventDefault();
 			if (!event.repeat) setHand(true);
 			return;
 		}
+		const page = pane && { x: pane.width * PAGE, y: pane.height * PAGE };
 		if (key === "Escape" || key === "Delete" || key === "Backspace") {
 			if (!area) return;
 			event.stopPropagation();
@@ -433,19 +523,52 @@ export function FigureView({
 			"0": fits,
 			...(isHere && {
 				Enter: () => {
-					if (!area && view && pane && !event.repeat)
-						takes(middleOf(view, figure, pane));
+					if (event.repeat || !view || !pane) return;
+					if (!area) return takes(middleOf(view, figure, pane));
+					goesCloser(
+						toPane(view, pane, {
+							x: area.x + area.width / 2,
+							y: area.y + area.height / 2,
+						}),
+					);
 				},
+				PageUp: () => page && pan(0, page.y),
+				PageDown: () => page && pan(0, -page.y),
+				Home: () => change((view) => ({ ...view, x: 0, y: 0 })),
+				End: () =>
+					change((view) => ({ ...view, x: figure.width, y: figure.height })),
 			}),
 		};
 		const other = others[key];
 		if (other) does(other);
 	};
 
+	// Space is for the pointer, also where nobody has pressed in the figure yet.
+	const onSpace = useEffectEvent((event: globalThis.KeyboardEvent) => {
+		if (event.key !== " " || event.defaultPrevented || !isOver.current) return;
+		if (document.activeElement && document.activeElement !== document.body)
+			return;
+		event.preventDefault();
+		if (!event.repeat) setHand(true);
+	});
+	useEffect(() => {
+		const down = (event: globalThis.KeyboardEvent) => onSpace(event);
+		const up = ({ key }: globalThis.KeyboardEvent) => {
+			if (key === " ") setHand(false);
+		};
+		const away = () => setHand(false);
+		window.addEventListener("keydown", down);
+		window.addEventListener("keyup", up);
+		window.addEventListener("blur", away);
+		return () => {
+			window.removeEventListener("keydown", down);
+			window.removeEventListener("keyup", up);
+			window.removeEventListener("blur", away);
+		};
+	}, []);
+
 	const describedBy = useId();
 	const whole = view && pane && inPane({ x: 0, y: 0, ...figure }, view, pane);
-	/** The area while nothing of it is in sight. */
-	const lost = box && pane && !inSight(box, pane) ? shown : undefined;
 	return (
 		<section
 			aria-label="Figure"
@@ -503,29 +626,30 @@ export function FigureView({
 						if (pointerId === drag.current?.pointer) givesUp();
 					}}
 					onPointerLeave={() => {
+						isOver.current = false;
 						if (!drag.current) setHold(undefined);
 					}}
 					onDoubleClick={(event) => {
 						if (!isHand) goesCloser(pointOf(event));
 					}}
-					onKeyUp={({ key }) => {
-						if (key === " ") setHand(false);
-					}}
 					onBlur={() => setHand(false)}
 					className={cn(
-						"focus-over absolute inset-0 touch-none select-none overflow-clip",
-						isHand
-							? isDragged
-								? "cursor-grabbing"
-								: "cursor-grab"
-							: hold
-								? cursorOf(hold)
-								: "cursor-crosshair",
+						"focus-over absolute top-0 left-0 touch-none select-none overflow-clip",
+						isDragged === "view"
+							? "cursor-grabbing"
+							: isHand && !isDragged
+								? isPartly
+									? "cursor-grab"
+									: "cursor-default"
+								: hold
+									? cursorOf(hold)
+									: "cursor-crosshair",
 					)}
+					style={pane}
 				>
 					{view && whole && (
 						<div
-							className="absolute overflow-clip bg-paper shadow-[0_0_0_1px_rgb(0_0_0/0.07)]"
+							className="absolute overflow-clip bg-paper shadow-[0_0_0_1px_rgb(0_0_0/0.07)] forced-colors:outline-1"
 							style={placed(whole)}
 						>
 							<img
@@ -541,24 +665,28 @@ export function FigureView({
 						</div>
 					)}
 					{box && pane && whole && (
-						<Taken box={box} whole={whole} pane={pane} isDragged={isDragged} />
+						<Taken
+							box={box}
+							whole={whole}
+							pane={pane}
+							isDragged={Boolean(isDragged)}
+						/>
 					)}
 				</div>
 				<div
 					aria-hidden
 					data-focus-over=""
-					className="pointer-events-none absolute inset-0 rounded-b-2xl"
+					className="pointer-events-none absolute inset-0 rounded-b-2xl forced-color-adjust-none"
 				/>
+				{lost && pane && <Back to={lost} pane={pane} onGoes={shows} />}
 				{isPartly && view && pane && (
 					<Bars
 						across={{
 							bar: barOf(view.x, view.unit, figure.width, pane.width, ROUND),
-							marked: lost && [lost.x, lost.width],
 							onGoes: (x) => change((view) => ({ ...view, x })),
 						}}
 						along={{
 							bar: barOf(view.y, view.unit, figure.height, pane.height, ROUND),
-							marked: lost && [lost.y, lost.height],
 							onGoes: (y) => change((view) => ({ ...view, y })),
 						}}
 					/>
@@ -566,8 +694,9 @@ export function FigureView({
 			</div>
 			<p id={describedBy} className="sr-only">
 				{area && `${inWords(area)}. `}
-				Enter takes an area. The arrows move it, and with Shift they change its
-				size. Escape lets it go. Plus and minus zoom, and 0 shows all of it.
+				Enter takes an area, and shows it from near. The arrows move it, and
+				with Shift they change its size. Escape lets it go. Plus and minus zoom,
+				and 0 shows all of it.
 			</p>
 		</section>
 	);
@@ -607,9 +736,10 @@ function Taken({
 	isDragged: boolean;
 }) {
 	const { x, y, width, height } = box;
-	const rest = inSight(whole, pane);
-	// The line stays in sight where the area goes on beyond the pane.
-	const line = inSight(box, pane, 1);
+	// Far from the area its colours are those of the figure.
+	const rest = inSight(box, pane) && inSight(whole, pane);
+	// Where the area goes on beyond the pane it has no side there.
+	const line = rest && inSight(box, pane, -BEYOND);
 	const ring = (one: Area) =>
 		[
 			[0, 0],
@@ -632,7 +762,7 @@ function Taken({
 			{rest && (
 				<div
 					data-slot="area-rest"
-					className="absolute bg-black/28"
+					className="absolute bg-black/20"
 					style={{
 						...placed(rest),
 						clipPath: `polygon(evenodd, ${ring(rest)}, ${ring(box)})`,
@@ -659,5 +789,36 @@ function Taken({
 					)),
 				)}
 		</div>
+	);
+}
+
+/** At the edge towards the area: a press brings that back into sight. */
+function Back({
+	to,
+	pane,
+	onGoes,
+}: {
+	to: Area;
+	pane: Size;
+	onGoes: () => void;
+}) {
+	const [x, y] = [to.x + to.width / 2, to.y + to.height / 2];
+	const along = (at: number, all: number) =>
+		Math.min(Math.max(at, INSET), all - INSET);
+	const way = Math.atan2(y - pane.height / 2, x - pane.width / 2);
+	return (
+		<Tooltip content="Show the area">
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				aria-label="Show the area"
+				aria-describedby={undefined}
+				className="-translate-1/2 absolute rounded-full bg-ink-2 text-chalk shadow-pop hover:bg-ink-2 forced-colors:border"
+				style={{ left: along(x, pane.width), top: along(y, pane.height) }}
+				onClick={onGoes}
+			>
+				<ArrowRight aria-hidden style={{ rotate: `${way}rad` }} />
+			</Button>
+		</Tooltip>
 	);
 }

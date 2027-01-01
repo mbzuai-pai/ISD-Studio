@@ -1,6 +1,6 @@
 // A figure that Studio reads from its file. What has to be known of the file stands over it, and nothing where there is nothing.
 import { type ComponentProps, useEffect, useMemo } from "react";
-import { FilePane, Known, useFile } from "../reading";
+import { FilePane, Known, knownOf, useFile } from "../reading";
 import { FigureView, type Picture } from "./FigureView";
 
 /** What the service answers of a figure (`GET …/figure`). */
@@ -33,7 +33,7 @@ export async function pictureOf({
 		await image.decode();
 	} catch {
 		URL.revokeObjectURL(src);
-		throw new Error("The file is damaged, or it is no picture.");
+		throw new Error("The file is damaged, or it is not a picture.");
 	}
 	return {
 		src,
@@ -42,12 +42,6 @@ export async function pictureOf({
 		isDrawn: type === "image/svg+xml",
 	};
 }
-
-/** What a person has to know of what they see. */
-const toldOf = ({ state, notes }: FigureAnswer) => [
-	...(state === "gone" ? ["Newer than the version asked for."] : []),
-	...notes,
-];
 
 export function FigureFile({
 	file,
@@ -60,7 +54,7 @@ export function FigureFile({
 	const reads = useMemo(
 		() => async (ref: string) => {
 			const answer = await read(ref);
-			return { told: toldOf(answer), picture: await pictureOf(answer) };
+			return { known: knownOf(answer), picture: await pictureOf(answer) };
 		},
 		[read],
 	);
@@ -73,15 +67,15 @@ export function FigureFile({
 			reading={reading}
 			tries={tries}
 			onAgain={again}
-			known={({ told }) => told.join(" ")}
+			known={({ known }) => known}
 			onTell={props.onTell}
 		>
-			{({ picture, told }) => (
+			{({ picture, known }) => (
 				<FigureView
 					{...props}
 					name={file.name}
 					picture={picture}
-					title={<Known>{told.join(" ")}</Known>}
+					title={<Known>{known}</Known>}
 				/>
 			)}
 		</FilePane>

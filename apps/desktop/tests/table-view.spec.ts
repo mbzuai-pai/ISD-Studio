@@ -523,10 +523,14 @@ test.describe("other files", () => {
 	test("what has to be known of the file stands over it", async ({ page }) => {
 		await opens(page, "&file=gone");
 		await expect(
-			page.getByText("Newer than the version asked for.").first(),
+			page
+				.getByText(
+					"The version you opened is gone: this is the file as it is now.",
+				)
+				.first(),
 		).toBeVisible();
 		await expect(spoken(page)).toContainText(
-			"Newer than the version asked for.",
+			"The version you opened is gone: this is the file as it is now.",
 		);
 	});
 

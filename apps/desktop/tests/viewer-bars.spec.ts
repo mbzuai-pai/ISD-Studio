@@ -15,9 +15,5 @@ test("a bar says what is in view, and takes it elsewhere", () => {
 	expect(barOf(300, 1, 800, 432, 16)?.next(-1)).toBe(200);
 	expect(barOf(5000, 1, 10_000, 432, 16)?.next(1)).toBeCloseTo(5388.8, 9);
 	expect(barOf(5000, 1, 10_000, 432, 16)?.thumb.length).toBe(24);
-	const mark = bar.markOf(0, 800);
-	expect(mark.from).toBeCloseTo(8, 9);
-	expect(mark.length).toBeCloseTo(400, 9);
-	expect(bar.markOf(10, 1).length).toBe(2);
 	expect(barOf(400, 0.5, 800, 432, 16)).toBeUndefined();
 });
