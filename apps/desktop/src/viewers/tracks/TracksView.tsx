@@ -221,7 +221,12 @@ export function TracksView({
 
 	const goesTo = (next: Along) => setOwn(keptOf(next, room));
 	const change = (to: (view: Along) => Along) =>
-		setOwn((now) => keptOf(to(now ? atSize(now, room) : begun(room)), room));
+		setOwn((now) => {
+			const was = now ? atSize(now, room) : begun(room);
+			const next = to(was);
+			// Nothing has moved: a view that nobody has changed still begins as its pane allows.
+			return next === was ? now : keptOf(next, room);
+		});
 	const isAll = view.cell === allOf(room).cell;
 	const isAtEnd = (factor: number) =>
 		zoomed(view, room, factor).cell === view.cell;
@@ -272,8 +277,11 @@ export function TracksView({
 		const was = shown.current;
 		shown.current = picked;
 		if (was === picked || picked === pointers.current) return;
-		// That nothing is selected any more leads nowhere.
-		const isCleared = picked.ranges.length === 0 && was.ranges.length > 0;
+		// That nothing is selected any more leads nowhere, but where the person has gone somewhere else with it, as to a ligand.
+		const isCleared =
+			picked.ranges.length === 0 &&
+			was.ranges.length > 0 &&
+			picked.cursor === was.cursor;
 		if (isCleared && picked !== keyed.current) return;
 		const isSelected =
 			picked !== keyed.current &&

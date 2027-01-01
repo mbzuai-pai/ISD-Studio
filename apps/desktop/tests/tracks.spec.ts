@@ -900,6 +900,27 @@ test.describe("on the page", () => {
 		}
 	});
 
+	test("who has the keys on a short record sees as much of it in less room as anybody", async ({
+		page,
+	}) => {
+		const narrows = async (isFocused: boolean) => {
+			await page.setViewportSize({ width: 1000, height: 800 });
+			await opens(page);
+			if (isFocused) await tracks(page).focus();
+			await page.setViewportSize({ width: 620, height: 800 });
+			await expect
+				.poll(async () => (await boxOf(tracks(page))).width)
+				.toBeLessThan(600);
+			await expect(
+				pane(page).locator("[data-slot=tracks-strip]"),
+			).toBeVisible();
+			return (await inView(page)).join("");
+		};
+		const letters = await narrows(false);
+		expect(letters.length).toBeGreaterThan(30);
+		expect(await narrows(true)).toBe(letters);
+	});
+
 	test("held beyond the edge, a hand that shakes goes no faster than one that is still", async ({
 		page,
 	}) => {
@@ -964,6 +985,70 @@ test.describe("on the page", () => {
 			.toBeGreaterThan(was + each - 3);
 		expect((await inView(page)).length).toBeLessThan(was + each + 3);
 		await page.mouse.up();
+	});
+
+	test("a pinch over the names keeps the beginning in its place, and one over the strip the middle", async ({
+		page,
+	}) => {
+		await opens(page, "large");
+		const strip = await boxOf(pane(page).locator("[data-slot=tracks-strip]"));
+		await page.mouse.click(strip.x + strip.width / 2, strip.y + 8);
+		const all = RECORDS.large.sequence;
+		const ends = async () => {
+			const seen = (await inView(page)).join("");
+			const from = all.indexOf(seen.slice(0, 30));
+			return [from, from + seen.length];
+		};
+		const pinches = async (x: number, y: number) => {
+			await page.mouse.move(x, y);
+			const was = await ends();
+			await page.keyboard.down("Control");
+			for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -60);
+			await page.keyboard.up("Control");
+			await expect
+				.poll(async () => (await inView(page)).length)
+				.toBeLessThan(was[1] - was[0] - 20);
+			return { was, now: await ends() };
+		};
+		const name = await boxOf(names(page).first());
+		const over = await pinches(name.x + 4, name.y + 4);
+		expect(Math.abs(over.now[0] - over.was[0])).toBeLessThan(2);
+		await pane(page).getByRole("button", { name: "Zoom out" }).click();
+		const at = await pinches(strip.x + 20, strip.y + 8);
+		const middle = ([from, to]: number[]) => (from + to) / 2;
+		expect(Math.abs(middle(at.now) - middle(at.was))).toBeLessThan(2);
+	});
+
+	test("an end of the strip's window is taken where the pointer is, and does not jump to it", async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width: 480, height: 700 });
+		await opens(page, "huge");
+		for (let i = 0; i < 3; i++)
+			await pane(page).getByRole("button", { name: "Zoom in" }).click();
+		const strip = await boxOf(pane(page).locator("[data-slot=tracks-strip]"));
+		await page.mouse.click(strip.x + strip.width / 2, strip.y + 8);
+		const was = (await inView(page)).length;
+		const at = await boxOf(pane(page).locator("[data-slot=tracks-window]"));
+		const y = at.y + at.height / 2;
+		const each = 2982 / strip.width;
+		for (const [from, by] of [
+			[at.x - 4, -1],
+			[at.x + at.width + 4, 1],
+		]) {
+			await page.mouse.move(from, y);
+			await page.mouse.down();
+			await page.mouse.move(from + by, y);
+			await expect
+				.poll(async () => (await inView(page)).length)
+				.toBeGreaterThan(was + each - 3);
+			expect((await inView(page)).length).toBeLessThan(was + each + 3);
+			await page.mouse.move(from, y);
+			await page.mouse.up();
+			await expect
+				.poll(async () => Math.abs((await inView(page)).length - was))
+				.toBeLessThan(3);
+		}
 	});
 
 	test("a drag that the system takes away is given up, a click moves nothing, and the rows are found again where they were", async ({
@@ -1270,6 +1355,36 @@ test.describe("on the page", () => {
 		);
 	};
 
+	test("gone to a part of the model that is no base, the tracks show the base nearest to it, also where something was selected", async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width: 620, height: 800 });
+		const goes = async (...places: string[]) => {
+			await opens(page, "RNA-001&model=bound");
+			for (const place of places) {
+				await tracks(page).focus();
+				await page.keyboard.press("g");
+				await page.keyboard.type(place);
+				await page.keyboard.press("Enter");
+				await expect(page.getByPlaceholder(/35-52/)).toHaveCount(0);
+			}
+			return (await inView(page)).join("");
+		};
+		const end = await goes("70");
+		const there = await goes("70", "BNZ");
+		await expect(selection(page)).toContainText("BNZ");
+		// The next key goes on from that base, and nothing has to move for it.
+		await page.keyboard.press("ArrowRight");
+		await expect(readout(page)).toHaveText(/^[ACGU]\d+ /);
+		const [, at] =
+			/^.(\d+)/.exec((await readout(page).textContent()) ?? "") ?? [];
+		const from = RECORDS["RNA-001"].sequence.indexOf(there);
+		expect(Number(at)).toBeGreaterThan(from);
+		expect(Number(at)).toBeLessThan(from + there.length);
+		expect(there).not.toBe(end);
+		expect(there).not.toBe(end);
+	});
+
 	test("more tracks than there is room for: they keep their order, what paints the bases is always there, and the others are a press away", async ({
 		page,
 	}) => {
@@ -1450,6 +1565,15 @@ test.describe("on the page", () => {
 		);
 		await page.mouse.move(stem.x + 4, stem.y + stem.height / 2);
 		await expect(readout(page)).toContainText("Stem 1");
+		await expect(numbers(page)).toHaveText(over([1, 7], [66, 72]));
+		await expect(mean).toHaveText("mean");
+		// And where it is pointed at in the drawing.
+		await page.mouse.move(2, 2);
+		await expect(mean).toHaveCount(0);
+		await page
+			.locator("[data-view='2D']")
+			.getByText("Stem 1", { exact: true })
+			.hover();
 		await expect(numbers(page)).toHaveText(over([1, 7], [66, 72]));
 		await expect(mean).toHaveText("mean");
 		// Of a base it is the value, and no mean.
