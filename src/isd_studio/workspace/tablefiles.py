@@ -22,7 +22,7 @@ from array import array
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Context, Decimal
-from itertools import chain
+from itertools import chain, compress
 from typing import Final, TypeVar
 
 __all__ = [
@@ -36,7 +36,8 @@ __all__ = [
     "content_of",
     "index",
     "order",
-    "place",
+    "places",
+    "shown",
     "too_large",
 ]
 
@@ -64,6 +65,11 @@ _PART: Final = 50_000
 _PIECE: Final = 1 << 20
 """Characters of a cell that are folded to small letters in one step."""
 _Key = TypeVar("_Key", float, str)
+_MOTIF: Final = re.compile(r"[acgtun]{3,}")
+"""A word of so many letters of a sequence takes T and U for the same in text."""
+_NUMERAL: Final = re.compile(r"[0-9.e+-]+")
+"""A word of what a number is made of, which a shortened number can show."""
+_DECIMAL: Final = re.compile(rb"[-+]?([0-9]*)\.([0-9]+)(?:[eE][-+]?[0-9]+)?")
 _BOM: Final = b"\xef\xbb\xbf"
 # One line and its end, where quotes count for nothing: of a comment.
 _LINE: Final = re.compile(rb"([^\r\n]*+)(?:\r\n|\r|\n|\Z)")
@@ -181,6 +187,12 @@ class Index:
     checks: "array[int]"
     """The CRC-32 of its bytes, which tells that the file still has them there."""
     notes: list[str]
+
+    @property
+    def decimal(self) -> str:
+        """What the file may write before a number's fraction: a comma where its cells
+        are parted by semicolons, and then a point as well."""
+        return "," if self.delimiter == b";" else "."
 
     def text(self, cell: bytes) -> str:
         return cell.decode(self.encoding, "replace")
@@ -357,7 +369,7 @@ def order(
     if sort is None:
         return array("I", rows)
     numeric = table.kinds[sort] == "number"
-    comma = delimiter == b";"
+    comma = table.decimal == ","
     # numbers, then text, then cells with nothing, in both directions
     numbered, worded, nothing = array("I"), array("I"), array("I")
     values: list[float] = []
@@ -397,89 +409,336 @@ def _sorted(keys: list[_Key], down: bool) -> Iterator[int]:
     return heapq.merge(*parts, key=key, reverse=down)
 
 
-def place(chosen: Sequence[int], row: int) -> int | None:
-    """Where ``row``, from 0, stands among the ``chosen`` rows, if it does."""
+def places(chosen: Sequence[int], rows: Sequence[int]) -> list[int | None]:
+    """Where each of ``rows``, from 0, stands among the ``chosen`` rows, if it does:
+    one pass over them, however many are asked for."""
     if isinstance(chosen, range):  # every row, in the order of the file
-        return row if row in chosen else None
+        return [row if row in chosen else None for row in rows]
+    wanted = set(rows)
+    stands: dict[int, int] = {}
     for at in range(0, len(chosen), _PART):
         part = chosen[at : at + _PART]
-        if row in part:
-            return at + part.index(row)
-    return None
+        if wanted.isdisjoint(part):  # most parts, where few rows are asked for
+            continue
+        for n in compress(range(len(part)), map(wanted.__contains__, part)):
+            stands[part[n]] = at + n
+        if len(stands) == len(wanted):
+            break
+    return [stands.get(row) for row in rows]
 
 
 def _found(table: Index, data: bytes, find: str) -> Iterator[int]:
-    """The rows, from 0, that hold the text ``find``, or a number that it says
-    rounded."""
-    needle = find.casefold()
-    rounded = _rounded(table, needle.strip())
+    """The rows, from 0, that ``find`` is found in (:func:`_matcher`)."""
+    matches = _matcher(table, find)
     for n, (start, end) in enumerate(zip(table.starts, table.ends, strict=True)):
-        row = data[start:end]
-        if _holds(table, row, needle) or (rounded is not None and rounded(row)):
+        if matches(data[start:end]):
             yield n
 
 
-def _rounded(table: Index, find: str) -> Callable[[bytes], bool] | None:
-    """A person types a number as they see it, and they see it rounded. Where ``find``
-    is a number with a point or an exponent and at least three significant digits, this
-    tells whether a row has it in a column of numbers, rounded to as many digits."""
-    comma = table.delimiter == b";"
+def _half_way(value: float, digits: int) -> bool:
+    """Whether ``value`` lies half-way between two numbers of so many digits."""
+    longer = b"%.*e" % (digits, value)  # one digit more
+    five = longer.partition(b"e")[0].endswith(b"5")
+    return five and Decimal(value) == Decimal(longer.decode())
+
+
+def shown(cell: bytes) -> bytes:
+    """What the window shows of a cell in a column of numbers, as its ``shortened``
+    (``viewers/table/table.ts``) has it: a decimal of more than six digits is rounded
+    as by JavaScript's ``toPrecision``, and all else stands as it is written."""
+    match = _DECIMAL.fullmatch(cell)
+    if match is None:
+        return cell
+    whole, part = match.groups()
+    if len((whole + part).lstrip(b"0")) <= 6:
+        return cell
+    value = float(cell)
+    if value == 0 or not math.isfinite(value) or len(whole) > 15:
+        return cell
+    small = abs(value) < 1e-4  # from here on down it is shown with an exponent
+    # what stands before the point is never rounded
+    digits = 6 if small else max(6, len(whole.lstrip(b"0")) + 1)
+    # JavaScript takes a half away from zero, and Python to the even digit. Only a
+    # number with few binary places can lie half-way.
+    if (value * 2**24).is_integer() and _half_way(value, digits):
+        context = Context(prec=digits, rounding=ROUND_HALF_UP)
+        rounded = context.create_decimal_from_float(value)
+        exponential = small or rounded.adjusted() >= digits
+        return format(rounded, ".5e" if exponential else "f").encode()
+    made = b"%.5e" % value if small else b"%#.*g" % (digits, value)
+    mantissa, e, exponent = made.partition(b"e")
+    mantissa = mantissa.removesuffix(b".")
+    return b"%se%+d" % (mantissa, int(exponent)) if e else mantissa
+
+
+@dataclass(frozen=True)
+class _Value:
+    """A word that is a number, against the numbers of cells: a cell's number that is
+    rounded to as many digits as were typed is that number."""
+
+    typed: Decimal
+    digits: int
+    low: float
+    high: float
+    """Only numbers between these are near enough to be rounded one by one."""
+
+    def finds(self, cell: bytes) -> bool:
+        try:
+            number = float(cell)
+        except ValueError:
+            return False
+        if not self.low <= number <= self.high:
+            return False
+        # float() reads more than a table's numbers are, such as 1_000
+        text = cell.decode().strip()
+        if not _NUMBER.fullmatch(text):
+            return False
+        # a half goes away from zero, as in the window
+        context = Context(prec=self.digits, rounding=ROUND_HALF_UP)
+        # a number of more digits than a computer holds is also the one it is written as
+        rounded = context.create_decimal_from_float(number)
+        return rounded == self.typed or Decimal(text) == self.typed
+
+
+def _value(word: str, comma: bool) -> _Value | None:
+    """``word`` as such a number: where it has a point or an exponent, or three
+    digits. A zero has no digits to round to."""
     if comma:
-        find = find.replace(",", ".", 1)
-    value = _number(find, False)
+        word = word.replace(",", ".", 1)
+    value = _number(word, False)
     if value is None or not math.isfinite(value):
         return None
-    mantissa, _, exponent = find.lstrip("+-").partition("e")
+    mantissa, e, _ = word.lstrip("+-").partition("e")
     digits = len(mantissa.replace(".", "").lstrip("0"))
-    if digits < 3 or not ("." in mantissa or exponent):
+    if not ("." in mantissa or e or digits >= 3):
         return None
-    shown = Decimal(find)
-    # a half goes away from zero, as in the window's toPrecision
-    context = Context(prec=digits, rounding=ROUND_HALF_UP)
-    step = float(Decimal(1).scaleb(shown.adjusted() - digits + 1))
-    low, high = value - step, value + step  # few numbers are near enough to be rounded
-    columns = [n for n, kind in enumerate(table.kinds) if kind == "number"]
+    # nor one too small to be a number here, such as 1e-999999999
+    if not 0 < digits <= 100 or value == 0:  # 100 is the most the window rounds to
+        return None
+    typed = Decimal(word)
+    half = float(Decimal(5).scaleb(typed.adjusted() - digits))
+    reach = max(half * 1.001, abs(value) * 1e-15)
+    return _Value(typed, digits, value - reach, value + reach)
+
+
+def _before_rounding(text: str) -> list[str]:
+    """For ``text`` of a number that was rounded: what stands at the same place in the
+    number as it was, where it was rounded up. That has the last digit of ``text`` that
+    is not 0 one less, and nines for the zeros behind it."""
+    match = re.fullmatch(r"(.*?)([1-9])([^1-9]*)", text)
+    if match is None:
+        return [text.replace("0", "9")] if "0" in text else []
+    before, last, behind = match.groups()
+    behind = behind.replace("0", "9")
+    less = [before + str(int(last) - 1) + behind]
+    if last == "1" and before in ("", "-"):
+        # A 1 that stands first can be new: 9.99999999 is shown as 10.0000.
+        less.append(before + (behind if "9" in behind else "9" + behind))
+    return less
+
+
+def _starting(value: _Value, delimiter: bytes, comma: bool) -> str:
+    """A pattern for a cell, with the delimiter before it, whose number can be ``value``
+    written without an exponent: told by how its digits begin, and where its point then
+    stands."""
+    point = "[.,]" if comma else "[.]"
+    # a cell can have spaces before its number; a tab that parts cells is none of them
+    spaces = re.escape(" \t\r\n\f\v".replace(delimiter.decode(), ""))
+    start = f"{re.escape(delimiter.decode())}[{spaces}]*+[-+]?+"
+    digits = "".join(map(str, value.typed.as_tuple().digits))
+    place = value.typed.adjusted()  # of the first of them: 10 to this power
+
+    def written(digits: str, place: int) -> str:
+        if place < 0:
+            return point + "0" * (-place - 1) + digits
+        before = place + 1
+        if len(digits) <= before:
+            return f"{digits}[0-9]{{{before - len(digits)}}}(?![0-9])"
+        return digits[:before] + point + digits[before:]
+
+    # Rounded to as many digits as were typed, a number has these digits first, or one
+    # less in the last of them and then nines, which of a 1 with zeros stand one place
+    # lower. One of fewer digits is the number itself.
+    head = digits.rstrip("0")
+    if len(head) > place + 1:  # it has digits behind its point
+        itself = written(head, place) + "0*+(?![1-9])"
+    else:
+        itself = written(head.ljust(place + 1, "0"), place) + f"(?!{point}0*+[1-9])"
+    ways = [itself, written(digits, place)]
+    for less in _before_rounding(digits):
+        if not less.startswith("0"):
+            ways.append(written(less, place - 1 if head == "1" else place))
+    return f"{start}0*+(?:{'|'.join(ways)})"
+
+
+def _where(
+    word: str, value: _Value | None, delimiter: bytes
+) -> tuple[re.Pattern[bytes], re.Pattern[bytes]]:
+    """Where, in a row with a delimiter before it, a cell may be shown with ``word`` or
+    have its value: a pattern for a row without an "e", and one for a row with. Most
+    cells match neither, and so are not rounded to be looked at."""
+    cell = re.escape(delimiter.decode())
+    comma = delimiter == b";"
+    mantissa, e, exponent = word.partition("e")
+    # Shortened without an exponent, a number differs from its text only where it was
+    # rounded up: then a half or more of the last digit followed, or, in a number of
+    # more digits than a computer holds, what it takes for one.
+    ways = [re.escape(word)]
+    if not e:
+        follows = "[.]?+(?:[5-9]|4(?:[.]?9){6})"
+        ways += [re.escape(piece) + follows for piece in _before_rounding(mantissa)]
+    # It is shown with a 0 before its point, and without the zeros behind its sign.
+    ways.append(cell + "[-+]?+[.]")
+    if word.startswith("-"):
+        ways.append(cell + "-0")
+    # With nine digits or more before its point, it is rounded where what a computer
+    # holds of it is no longer what is written.
+    ways.append(cell + "[-+]?+0*+[1-9][0-9]{8}[0-9]*+[.]")
+    if value is not None:
+        ways.append(_starting(value, delimiter, comma))
+
+    # A number written with one digit before its point is shown with the same exponent,
+    # unless it was rounded up to the next one, or without any, from -4 to 5. Others are
+    # looked at in any case, as are those too small for a computer to hold them well.
+    point = "[.,]" if comma else "[.]"
+    spaces = re.escape(" \t\r\n\f\v".replace(delimiter.decode(), ""))
+    one = f"[1-9](?:{point}[0-9]*+)?+e"
+    figures = "[0-9.,]" if comma else "[0-9.]"  # never the delimiter: it ends a cell
+    scaled = [
+        f"{cell}[{spaces}]*+[-+]?+(?!{one}){figures}*+e",
+        f"9{point}?+99999",
+        "e-3[0-9]{2}",
+    ]
+
+    # Shown without an exponent, such a number has its point elsewhere and its digits
+    # as written, or rounded up: after zeros, where the word has no others.
+    if not e:
+        unscaled = "(?:-0*+[0-4]|[+]?+0*+[0-5])(?![0-9])"
+        digits = re.sub("[^0-9]", "", mantissa).lstrip("0")
+        if digits:
+            ahead = f"(?=[0-9.]*+e{unscaled})"
+            for piece in [digits, *_before_rounding(digits)]:
+                scaled.append("[.]?+".join(piece) + ahead)
+        else:
+            scaled.append("e" + unscaled)
+
+    def power(sign: str, digits: str) -> str:
+        return ("e-0*+" if sign == "-" else "e[+]?+0*+") + digits
+
+    if value is not None:
+        place = value.typed.adjusted()
+        below = [place - 1] if abs(value.typed) == Decimal(1).scaleb(place) else []
+        for at in [place, *below]:
+            scaled.append(power("-" if at < 0 else "+", str(abs(at))) + "(?![0-9])")
+    # A number that is shown with an exponent has one digit before its point, not a 0.
+    before, dot, _ = mantissa.lstrip("+-").partition(".")
+    if e or not dot or (len(before) < 2 and before != "0"):
+        ways.append("[.]0000")  # written without one, and shown with one
+        if e:
+            sign = exponent[:1] if exponent[:1] in ("+", "-") else ""
+            digits = exponent[len(sign) :]
+            if sign and digits:
+                scaled.append(power(sign, re.escape(digits)))
+            elif not digits:
+                scaled.append("e")
+        elif word == "+":  # "e12" is shown as "e+12", and "e-12" has none
+            scaled.append("e[+0-9]")
+        elif re.fullmatch("[+-]?[0-9]{1,3}", word):  # the 7 of "e-7", say
+            digits = word.lstrip("+-")
+            if word == digits:
+                scaled.append("e[+-]?+[0-9]*?" + digits)
+            else:
+                scaled.append(power(word[0], digits))
+    return (
+        re.compile("|".join(ways).encode()),
+        re.compile("|".join(ways + scaled).encode()),
+    )
+
+
+def _matcher(table: Index, find: str) -> Callable[[bytes], bool]:
+    """Whether a row has ``find`` in a cell, capitals or not. A column of numbers is
+    searched by what the window shows of it (:func:`shown`), by how the file writes it
+    from its beginning, and by the value where ``find`` is a number: never by digits in
+    its middle that are not shown. In a column of text a motif takes T and U for the
+    same."""
+    word = find.casefold()
+    motif = _MOTIF.fullmatch(word) is not None
+    in_text = word.replace("t", "u") if motif else word
+    delimiter = table.delimiter
+    comma = table.decimal == ","
+    value = _value(word.strip(), comma)
+    where = None  # stays so where no shortened number is shown with the word
+    if value is not None or _NUMERAL.fullmatch(word):
+        where = _where(word, value, delimiter)
+    parted = delimiter.decode() in word
+    numbers = [kind == "number" for kind in table.kinds]
+    every = range(len(numbers))
+    sought = word.encode()
+
+    def found(column: int, cell: bytes) -> bool:
+        # a cell too long to be anybody's number is searched as it is written
+        if not numbers[column] or len(cell) > LONGEST_CELL:
+            return _contains(table.text(cell), in_text, motif)
+        if value is not None and value.finds(
+            cell.replace(b",", b".", 1) if comma else cell
+        ):
+            return True
+        if where is None:
+            return word in table.text(cell).casefold()
+        # what stands in the file counts from its beginning, its sign or not
+        low = cell.lower()
+        if low.startswith(sought) or (low[:1] in b"+-" and low.startswith(sought, 1)):
+            return True
+        return word in table.text(shown(cell)).casefold()
 
     def matches(row: bytes) -> bool:
-        cells = _fields(row, table.delimiter)
-        for column in columns:
-            if column >= len(cells):
-                break
-            cell = cells[column].replace(b",", b".", 1) if comma else cells[column]
-            try:
-                number = float(cell)
-            except ValueError:
-                continue
-            if (
-                low <= number <= high
-                and context.create_decimal_from_float(number) == shown
-                # float() reads more than a table's numbers are, such as 1_000
-                and _NUMBER.fullmatch(cell.decode().strip())
-            ):
+        # with quotes, or very long, the row says nothing until it is parted
+        quoted = b'"' in row
+        if len(row) > _PIECE or (quoted and where is None):
+            return any(map(found, every, _fields(row, delimiter)))
+        if where is None:
+            if parted or in_text not in _folded(table.text(row), motif):
+                return False
+            if not motif:
+                return True  # it stands as it is written, in every kind of column
+            return any(map(found, every, row.split(delimiter)))
+        cells = None
+        if quoted:
+            cells = _fields(row, delimiter)
+            row = delimiter.join(cells)
+            if row.count(delimiter) >= len(cells):  # a cell has the delimiter in it
+                row = delimiter.join(c.replace(delimiter, b" ") for c in cells)
+        # only the cells that can have the word are looked at
+        low = delimiter + row.lower()
+        pattern = where[b"e" in low]
+        column, counted, at = -1, 0, 0
+        while match := pattern.search(low, at):
+            column += low.count(delimiter, counted, match.start() + 1)
+            counted = match.start() + 1
+            cells = cells or row.split(delimiter)
+            if found(column, cells[column]):
                 return True
+            at = low.find(delimiter, counted)  # each cell once
+            if at < 0:
+                break
         return False
 
     return matches
 
 
-def _holds(table: Index, row: bytes, needle: str) -> bool:
-    """Whether a cell of the row contains ``needle``, which is casefolded."""
-    # without quotes the cells are what the delimiter parts
-    if b'"' not in row and len(row) <= _PIECE:
-        return (
-            table.delimiter.decode() not in needle
-            and needle in table.text(row).casefold()
-        )
-    return any(
-        _contains(table.text(cell), needle) for cell in _fields(row, table.delimiter)
-    )
+def _folded(text: str, motif: bool) -> str:
+    """``text`` as it is searched: in small letters, and for a motif with U for T."""
+    text = text.casefold()
+    return text.replace("t", "u") if motif else text
 
 
-def _contains(text: str, needle: str) -> bool:
-    """Whether ``text`` contains the casefolded ``needle``, a long one taken in
+def _contains(text: str, word: str, motif: bool) -> bool:
+    """Whether ``text``, as it is searched, contains ``word``. A long one is taken in
     pieces."""
-    # what is found spans no more characters of the text than the needle has
+    if len(text) <= _PIECE:
+        return word in _folded(text, motif)
+    # what is found spans no more characters of the text than the word has
     return any(
-        needle in text[at : at + _PIECE + len(needle)].casefold()
-        for at in range(0, max(len(text), 1), _PIECE)
+        word in _folded(text[at : at + _PIECE + len(word)], motif)
+        for at in range(0, len(text), _PIECE)
     )

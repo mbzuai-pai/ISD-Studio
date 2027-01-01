@@ -1,6 +1,6 @@
 """A page of a table file (``docs/design/workspace-protocol-details.md``, "Tables").
 
-``GET /workspace/projects/{project}/table?ref=<reference>&from=&limit=&sort=&down=&find=``
+``GET /workspace/projects/{project}/table?ref=<reference>&from=&limit=&sort=&down=&find=&row=&whole=&places=``
 answers with some rows of the CSV or TSV file of an artifact. It is a read like the figure
 route (``figures_api``), with its way to the file and two places of its own.
 
@@ -12,6 +12,7 @@ and orders are kept, of the last few files, which are known again by what was op
 
 import asyncio
 import os
+import re
 import threading
 import zlib
 from array import array
@@ -47,11 +48,14 @@ ORDERS: Final = 4
 """Orders and searches remembered of each of them."""
 PAGE: Final = 200
 """Rows of a page that no ``limit`` was asked of."""
-LONGEST_PAGE: Final = 500
+LONGEST_PAGE: Final = 10_000
 MOST_CELLS: Final = 200_000
 MOST_TEXT: Final = 8 * 1024 * 1024
 """Cells, and bytes of their text, that end a page before its ``limit``."""
 LONGEST_FIND: Final = 200
+MOST_PLACES: Final = 500
+"""Rows that one request can ask the places of."""
+_ROW_NUMBER = re.compile("[0-9]{1,18}")
 _TRIES: Final = 3
 
 
@@ -65,6 +69,8 @@ class _Page:
     row: int | None
     """A data row from 1: the page in which it stands is the one asked for."""
     whole: bool
+    places: list[int] | None
+    """Data rows from 1, of which the places are asked."""
 
 
 @dataclass
@@ -122,14 +128,30 @@ def tables_router(projects: Projects, reader: Callable[..., Reader]) -> APIRoute
         find: Annotated[str, Query(max_length=LONGEST_FIND)] = "",
         row: Annotated[int | None, Query(ge=0)] = None,
         whole: bool = False,
+        places: str | None = None,
     ) -> Response:
         if first is not None and row is not None:
             raise HTTPException(422, "Send “from” or “row”, not both.")
-        page = _Page(first or 0, limit, sort, down, find, row, whole)
+        asked = None if places is None else _row_numbers(places)
+        page = _Page(first or 0, limit, sort, down, find, row, whole, asked)
         answer = partial(_answer, projects, files, project, reading, ref, page)
         return await in_turn(turns, request, answer)
 
     return router
+
+
+def _row_numbers(places: str) -> list[int]:
+    """The rows that ``places`` names, as "17,121,64" does."""
+    numbers = [
+        int(one) if _ROW_NUMBER.fullmatch(one) else 0 for one in places.split(",")
+    ]
+    if len(numbers) > MOST_PLACES or 0 in numbers:
+        raise HTTPException(
+            422,
+            f"“places” takes the numbers of at most {MOST_PLACES} rows, each from 1 "
+            "on, with commas between them.",
+        )
+    return numbers
 
 
 def _answer(
@@ -190,6 +212,7 @@ def _answer(
                         )
                     ],
                     "rows_in_file": len(table.starts),
+                    "decimal": table.decimal,
                     **shown,
                 }
             ),
@@ -252,8 +275,11 @@ def _read(
                 chosen = found
         first, at = page.first, None
         if page.row is not None:
-            at = tablefiles.place(chosen, page.row - 1)
+            [at] = tablefiles.places(chosen, [page.row - 1])
             first = 0 if at is None else at - at % page.limit
+        stands = None
+        if page.places is not None:
+            stands = tablefiles.places(chosen, [row - 1 for row in page.places])
         part = chosen[first : first + page.limit]
         rows = _rows(table, descriptor, part, page.whole)
         if _identity(os.fstat(descriptor)) != identity:
@@ -265,7 +291,8 @@ def _read(
         if held.index is None:
             files.drop(key)
         raise
-    return table, {"total": len(chosen), "from": first, "at": at, "rows": rows}
+    part_of = {"total": len(chosen), "from": first, "at": at, "places": stands}
+    return table, {**part_of, "rows": rows}
 
 
 def _whole(descriptor: int, status: os.stat_result) -> bytes:

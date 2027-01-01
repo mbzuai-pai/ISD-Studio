@@ -184,6 +184,7 @@ test("a page of a table is asked as the route takes it, and dropped where given 
 					down: true,
 					find: "RNA-200",
 				}),
+				await readTable(3, { ref: "a", places: [17, 121, 64] }),
 			);
 		},
 	);
@@ -197,8 +198,9 @@ test("a page of a table is asked as the route takes it, and dropped where given 
 		call({ ref: "a" }),
 		call({ ref: "a", row: 7, whole: 1 }), // the shell takes numbers, no booleans
 		call({ ...all, down: 1 }),
+		call({ ref: "a", places: "17,121,64" }),
 	]);
-	expect(got).toEqual(Array(4).fill(answer));
+	expect(got).toEqual(Array(5).fill(answer));
 	const given = new AbortController();
 	let caught: unknown;
 	const during = await asked(

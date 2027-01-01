@@ -48,6 +48,9 @@ class Table(ProtocolModel):
     columns: list[TableColumn]
     rows_in_file: int
     """All data rows."""
+    decimal: Literal[".", ","]
+    """The sign before a number's fraction: ``,`` where the file may write ``1,5`` as a
+    number, as one that is parted by semicolons does."""
     total: int
     """Those that ``find`` left."""
     from_: int = Field(alias="from")
@@ -56,6 +59,9 @@ class Table(ProtocolModel):
     """The place among the ``total``, from 0, of the row that ``row`` asked for; null
     where none was asked for, or it is not among them. ``from`` is then the largest
     multiple of ``limit`` at or before it; a page that is cut short can end before it."""
+    places: list[int | None] | None
+    """Where each row that ``places`` asked for stands among the ``total``, from 0, in
+    the order asked; null for one that is not among them. Null where none were asked."""
     rows: list[TableRow]
     """Fewer than were asked for where the page would be too large, and never none
     while ``from`` is below ``total``."""

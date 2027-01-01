@@ -55,14 +55,22 @@ export const readFigure = (projectId: number, ref: string) =>
 export type TableQuery = {
 	ref: string;
 	from?: number;
+	/** 200 where left out, and at most 10,000. */
 	limit?: number;
 	sort?: number;
 	down?: boolean;
+	/**
+	 * The rows with a cell that has this. A column of numbers is searched by what is shown
+	 * of it, by how the file writes it from its beginning and by the number's value, a
+	 * column of text takes T and U for the same in a motif.
+	 */
 	find?: string;
 	/** A data row, given in place of `from`: the page in which it stands, and its `at`. */
 	row?: number;
 	/** No cell is shortened, as a copy needs it; the page can then hold fewer rows. */
 	whole?: boolean;
+	/** Data rows, 1 to 500 of them: the answer's `places` says where each one stands. */
+	places?: readonly number[];
 };
 
 /**
@@ -72,12 +80,17 @@ export type TableQuery = {
  */
 export const readTable = async (
 	projectId: number,
-	{ down, whole, ...query }: TableQuery,
+	{ down, whole, places, ...query }: TableQuery,
 	signal?: AbortSignal,
 ) => {
 	signal?.throwIfAborted();
 	const one = (is?: boolean) => (is ? 1 : undefined); // the shell takes no boolean
-	const sent = { ...query, down: one(down), whole: one(whole) };
+	const sent = {
+		...query,
+		down: one(down),
+		whole: one(whole),
+		places: places?.join(","),
+	};
 	return ask<Table>("table", projectId, sent).finally(() =>
 		signal?.throwIfAborted(),
 	);

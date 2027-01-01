@@ -2624,6 +2624,14 @@
           "description": "All data rows.",
           "type": "integer"
         },
+        "decimal": {
+          "description": "The sign before a number's fraction: ``,`` where the file may write ``1,5`` as a\nnumber, as one that is parted by semicolons does.",
+          "enum": [
+            ".",
+            ","
+          ],
+          "type": "string"
+        },
         "total": {
           "description": "Those that ``find`` left.",
           "type": "integer"
@@ -2643,6 +2651,27 @@
           ],
           "description": "The place among the ``total``, from 0, of the row that ``row`` asked for; null\nwhere none was asked for, or it is not among them. ``from`` is then the largest\nmultiple of ``limit`` at or before it; a page that is cut short can end before it."
         },
+        "places": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where each row that ``places`` asked for stands among the ``total``, from 0, in\nthe order asked; null for one that is not among them. Null where none were asked."
+        },
         "rows": {
           "description": "Fewer than were asked for where the page would be too large, and never none\nwhile ``from`` is below ``total``.",
           "items": {
@@ -2659,9 +2688,11 @@
         "notes",
         "columns",
         "rows_in_file",
+        "decimal",
         "total",
         "from",
         "at",
+        "places",
         "rows"
       ],
       "title": "Table",

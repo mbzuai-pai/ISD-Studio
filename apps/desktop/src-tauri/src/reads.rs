@@ -23,7 +23,7 @@ const READS: [(&str, &[&str]); 6] = [
     (
         "table",
         &[
-            "ref", "from", "limit", "sort", "down", "find", "row", "whole",
+            "ref", "from", "limit", "sort", "down", "find", "row", "whole", "places",
         ],
     ),
 ];
@@ -218,6 +218,11 @@ mod tests {
                 "table",
                 json!({"whole": 1, "row": 7, "ref": "x"}),
                 "table?ref=x&row=7&whole=1",
+            ),
+            (
+                "table",
+                json!({"places": "17,121,64", "ref": "x"}),
+                "table?ref=x&places=17%2C121%2C64",
             ),
             ("structure", json!({"ref": "x"}), "structure?ref=x"),
             (

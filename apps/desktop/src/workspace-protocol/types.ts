@@ -733,6 +733,11 @@ export type Table = {
 	columns: TableColumn[];
 	/** All data rows. */
 	rows_in_file: number;
+	/**
+	 * The sign before a number's fraction: `,` where the file may write `1,5` as a
+	 * number, as one that is parted by semicolons does.
+	 */
+	decimal: "." | ",";
 	/** Those that `find` left. */
 	total: number;
 	/** The place of the first row here among the `total`, from 0. */
@@ -743,6 +748,11 @@ export type Table = {
 	 * multiple of `limit` at or before it; a page that is cut short can end before it.
 	 */
 	at: number | null;
+	/**
+	 * Where each row that `places` asked for stands among the `total`, from 0, in
+	 * the order asked; null for one that is not among them. Null where none were asked.
+	 */
+	places: (number | null)[] | null;
 	/**
 	 * Fewer than were asked for where the page would be too large, and never none
 	 * while `from` is below `total`.

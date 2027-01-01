@@ -1,6 +1,7 @@
 """``GET /workspace/projects/{project}/table``: one page of a CSV or TSV file. Every
 table here is invented."""
 
+import json
 import os
 import threading
 import time
@@ -42,6 +43,10 @@ lab = test_structures_api.lab  # the fixture: a project with records
 
 SCORES = b"id,score\nRNA-1,0.5\nRNA-2,12\n"
 CHANGING = "The file changes while it is read. Try again once it is written."
+# the examples that the window's tests read too
+EXAMPLES = json.loads(
+    (Path(__file__).parent / "fixtures" / "tables" / "found.json").read_bytes()
+)
 
 
 def client_of(lab: Lab, actor: Actor = PERSON) -> TestClient:
@@ -128,9 +133,11 @@ def test_the_whole_answer(lab: Lab) -> None:
             {"name": "score", "kind": "number", "longest": 3},
         ],
         "rows_in_file": 2,
+        "decimal": ".",
         "total": 2,
         "from": 0,
         "at": None,
+        "places": None,
         "rows": [
             {"row": 1, "cells": ["RNA-1", "0.5"]},
             {"row": 2, "cells": ["RNA-2", "12"]},
@@ -167,7 +174,7 @@ def test_pages(lab: Lab) -> None:
         assert (found.rows, found.total, found.from_) == ([], 1000, start)
     for wrong in (
         {"limit": 0},
-        {"limit": 501},
+        {"limit": 10_001},
         {"from": -1},
         {"sort": -1},
         {"find": "x" * 201},
@@ -561,6 +568,11 @@ def test_find(lab: Lab) -> None:
     assert (numbers(page), page.total) == ([3, 2], 4)
 
 
+def test_a_page_of_ten_thousand_rows(lab: Lab) -> None:
+    found = table(lab, csv("n", *["1"] * 10_001), limit=10_000)
+    assert (len(found.rows), found.total) == (10_000, 10_001)
+
+
 # A page that would be too large ----------------------------------------------------
 
 
@@ -602,15 +614,17 @@ MEASURES = csv(
         ("1.49439e-6", [1]),
         ("1.49439E-6", [1]),
         (" 1.49439e-06 ", [1]),
-        # and the second number has these very digits in it
+        # both numbers are written so from their beginnings, whatever is shown
         ("0.00000149439", [1, 2]),
         ("0.888602", [1]),
         ("0.888603", [2]),
         # three digits, the zero among them: 2.0999, 2.1049 and 2.1, and not 2.1149
         ("2.10", [3, 4, 6]),
         ("2.11", [5]),
-        # two digits, and no point or exponent: as text alone
-        ("2.1", [4, 5, 6]),
+        # two digits with a point: 2.1149 rounds to them too
+        ("2.1", [3, 4, 5, 6]),
+        # two digits without one: as text alone
+        ("21", []),
         ("1500", [3]),
         ("1.50e3", [3, 4]),
         ("1.50e+3", [3, 4]),
@@ -618,8 +632,10 @@ MEASURES = csv(
         ("1.23457e+6", [1]),
         ("-1.23457e+6", [2]),
         ("1.23456e+6", []),
-        # no numbers, or none that a number of a cell could be rounded to
+        # written so or shown so; the zero of the last row is not: a zero typed has no
+        # digits to round to
         ("0.00", [1, 2, 3]),
+        # no numbers, or none that a number of a cell could be rounded to
         ("inf", [5]),
         ("1.00e999", []),
         ("1.00e-999", []),
@@ -631,10 +647,257 @@ def test_a_number_is_found_as_it_is_shown(lab: Lab, find: str, rows: list[int]) 
     assert numbers(table(lab, MEASURES, find=find)) == rows
 
 
-def test_a_whole_number_without_a_point_is_text_alone(lab: Lab) -> None:
-    ref, _ = lab.add("t.csv", csv("a", "1999.8", "2000"))
-    assert numbers(answer(lab, ref, find="2000")) == [2]
-    assert numbers(answer(lab, ref, find="2000.")) == [1, 2]
+def test_a_whole_number_of_three_digits_is_a_number(lab: Lab) -> None:
+    ref, _ = lab.add("t.csv", csv("a", "1999.8", "2000", "19.8", "20", "199.8"))
+
+    def found(find: str) -> list[int]:
+        return numbers(answer(lab, ref, find=find))
+
+    assert found("2000") == [1, 2]
+    assert found("20") == [2, 4]  # two digits: as text alone
+    assert found("20.") == [3, 4]
+    assert found("200") == [2, 5]  # three digits: the value of the last
+
+
+@pytest.mark.parametrize(
+    ("cell", "shown"),
+    [
+        # the window's own cases (table-rows.spec.ts)
+        ("21751.3204", "21751.3"),
+        ("0.8886016071938435", "0.888602"),
+        ("3.352703", "3.35270"),
+        ("-2.359101", "-2.35910"),
+        ("0.00012345678", "0.000123457"),
+        ("0.000001494387680562", "1.49439e-6"),
+        ("1.4675737124985498e-38", "1.46757e-38"),
+        ("1.23456789e+10", "1.23457e+10"),
+        ("1234567.891", "1234567.9"),
+        *(
+            (same, same)
+            for same in (
+                "",
+                "NA",
+                "1200",
+                "2999999",
+                "12345678901",
+                "2.446",
+                "0.011506",
+                "0.000000",
+                "0.00000000",
+                "1.5e-7",
+                "1.2345678e-400",
+                "1.2345678e400",
+                "1234567890123456.25",
+                "1.2345678 nM",
+                "2027.01.01",
+            )
+        ),
+        # what its ``toPrecision`` and ``toExponential`` make of a half
+        ("1.953125", "1.95313"),
+        ("-1.953125", "-1.95313"),
+        ("1.2345650e6", "1.23457e+6"),
+        ("623126422063259.75", "623126422063259.8"),
+        # and of forms that files have
+        ("99.999999999", "100.000"),
+        ("99999.999999", "100000"),
+        ("1234567.8e-12", "1.23457e-6"),
+        ("-0000000123.483427", "-123.483"),
+        (".1234567", "0.123457"),
+        ("1.5000000e10", "1.50000e+10"),
+        ("1234567.0", "1234567.0"),
+    ],
+)
+def test_a_number_as_the_window_shows_it(cell: str, shown: str) -> None:
+    assert tablefiles.shown(cell.encode()) == shown.encode()
+
+
+# Each is a number whose shown form has a word that the file's text of it lacks, or
+# has elsewhere: a search that looks only at likely cells must not pass them by.
+@pytest.mark.parametrize(
+    ("cell", "find"),
+    [
+        ("9.9999999999", "10.0000"),
+        ("99.999999999", "100.000"),
+        ("0.0999999999", "0.100"),
+        ("12345.67", "45.7"),
+        ("1.2999996", "1.30000"),
+        ("-.0000088332086", "1e-6"),
+        (".1234567", "0.12"),
+        ("-0000123.483427", "-12"),
+        ("123.4567890e-5", "0.0012"),
+        ("12.34567890e3", "45.7"),
+        ("0.00000012345678", "e-7"),
+        ("6.79684848e-323", "6.9169"),
+        ("240545548148874.24148831238387286", "874.3"),
+        ("99999.049999999999999999999", "99999.1"),
+        ("1.9999999999", "00000"),
+        # written with an exponent and shown without one, or with another form of it
+        ("9.765625000000000e-4", ".00"),
+        ("1.578125000000000e+1", "5.7813"),
+        ("9.09755972068e12", "+"),
+        ("9.09755972068e12", "756e+1"),
+        ("9.9999999999e11", "+12"),
+        ("1.2345678e07", "+7"),
+        ("-.1234567", "0."),
+        # rounded up from a half, and from what a computer takes for one
+        ("12.34375", "438"),
+        ("99999.049999999999999999999", "999.1"),
+    ],
+)
+def test_what_is_shown_of_a_number_is_found(lab: Lab, cell: str, find: str) -> None:
+    assert find.encode() in tablefiles.shown(cell.encode())
+    for data in (csv("a,b", f"{cell},x"), csv("a,b", f'x,"{cell}"')):
+        assert numbers(table(lab, data, find=find)) == [1]
+
+
+@pytest.mark.parametrize(
+    ("cell", "find"),
+    [
+        ("12.4394712", "43947"),
+        ("0.123456789", "789"),
+        ("1.2345678e-9", "45678"),
+        ("0.0999999999", "999"),
+        ("99.999999999", "9.999"),
+        ("-30.12345678", "12345678"),
+        ("-0000123.483427", "0123.4"),
+    ],
+)
+def test_a_digit_that_is_not_shown_is_not_found(lab: Lab, cell: str, find: str) -> None:
+    assert table(lab, csv("a", cell), find=find).total == 0
+
+
+def test_a_tie_is_rounded_as_in_the_window(lab: Lab) -> None:
+    data = csv("p", "1.25e-5", "1.349e-5", "1.35e-5", "-1.25e-5", "1.41e-5", "0.125")
+    ref, _ = lab.add("t.csv", data)
+
+    def found(find: str) -> list[int]:
+        return numbers(answer(lab, ref, find=find))
+
+    # 1.35e-5 is held a little under what is written, and so goes down
+    assert found("1.3e-5") == [1, 2, 3]
+    assert found("1.4e-5") == [5]
+    assert found("1.2e-5") == []
+    assert found("-1.3e-5") == [4]
+    assert found("0.13") == [6]  # a true half goes away from zero
+
+
+# 50964.963 is shown as 50965.0, and found by what stands in the file all the same
+@pytest.mark.parametrize(
+    ("cell", "find", "found"),
+    [
+        ("50964.963", "50964", True),
+        ("50964.963", "50964.9", True),
+        ("50964.963", "50964.96", True),
+        ("50964.963", "50964.963", True),
+        ("50964.963", "0964.9", False),  # from its beginning alone
+        ("-50964.963", "50964.9", True),  # its sign or not
+        ("-50964.963", "-50964.9", True),
+        ("+50964.963", "50964.9", True),
+        ("50964.963", "-50964.9", False),
+        ("50964.963", "+50964.9", False),
+        ("1.2345678E-9", "1.2345678e", True),  # capitals or not
+        ("12.4394712", "12.4394", True),
+        ("-0.000012345678", "0.0000123", True),
+    ],
+)
+def test_a_number_is_found_by_how_it_is_written_from_its_beginning(
+    lab: Lab, cell: str, find: str, found: bool
+) -> None:
+    for data in (csv("a,b", f"{cell},x"), csv("a,b", f'x,"{cell}"')):
+        assert table(lab, data, find=find).total == int(found)
+
+
+def test_a_number_of_more_digits_than_a_computer_holds(lab: Lab) -> None:
+    # written another way than typed, so that only the value can tell
+    data = csv("a", "1.00000000000000000e-1", "0.1000001")
+    assert numbers(table(lab, data, find="0.100000000000000000")) == [1]
+
+
+@pytest.mark.parametrize("find", ["1e-999999999", "1.5e-999999999999999999999"])
+def test_a_number_too_small_to_be_one_is_text_alone(lab: Lab, find: str) -> None:
+    assert table(lab, csv("a", "0.5", find), find=find).total == 1
+
+
+def test_negative_numbers(lab: Lab) -> None:
+    data = csv("n", "-30.4999999", "-30.5000001", "30.5", "-0.00012345678", "-7")
+    ref, _ = lab.add("t.csv", data)
+
+    def found(find: str) -> list[int]:
+        return numbers(answer(lab, ref, find=find))
+
+    assert found("-30.5") == [1, 2]
+    assert found("30.5") == [1, 2, 3]  # the first two are shown with it
+    assert found("-30") == [1, 2]
+    assert found("-1.2346e-4") == [4]
+    assert found("-123457") == []
+
+
+# 98.7 is 1e2 when rounded to one digit, and its exponent is one less
+@pytest.mark.parametrize(
+    ("find", "rows"), [("1e2", [1, 3]), ("-1e2", [2]), ("1.00e2", [3])]
+)
+def test_a_value_just_below_a_power_of_ten(
+    lab: Lab, find: str, rows: list[int]
+) -> None:
+    data = csv("n", "9.870703125e+1", "-9.870703125e+1", "99.96")
+    assert numbers(table(lab, data, find=find)) == rows
+
+
+def test_a_word_for_nothing_in_a_column_of_numbers(lab: Lab) -> None:
+    data = csv("a,b", "NA,-", "-3,NaN", "nan,0.0000001234567", ",5")
+    ref, _ = lab.add("t.csv", data)
+    assert kinds(answer(lab, ref)) == ["number", "number"]
+
+    def found(find: str) -> list[int]:
+        return numbers(answer(lab, ref, find=find))
+
+    assert found("NA") == [1, 2, 3]
+    assert found("nan") == [2, 3]
+    assert found("-") == [1, 2, 3]  # the last of these shows 1.23457e-7
+    assert found("-3") == [2]
+
+
+def test_numbers_in_a_row_with_quotes(lab: Lab) -> None:
+    data = csv("a,b", '"x, y","0.33333333"', '"1,2",3.1999999')
+    ref, _ = lab.add("t.csv", data)
+
+    def found(find: str) -> list[int]:
+        return numbers(answer(lab, ref, find=find))
+
+    assert found("0.333333") == [1]
+    assert found("0.333334") == []
+    assert found("3.20000") == [2]
+    assert found("1,2") == [2]
+
+
+def test_a_number_too_long_to_be_one_is_searched_as_written(lab: Lab) -> None:
+    long = "1." + "0" * tablefiles.LONGEST_CELL + "123456789"
+    found = table(lab, csv("a", long), find="123456789")
+    assert kinds(found) == ["number"] and found.total == 1
+
+
+def test_t_and_u_are_the_same_in_a_motif(lab: Lab) -> None:
+    data = csv(
+        "name,seq,note",
+        "a,CCGGACUCC,factor",
+        "b,CCGGACTCC,facuor",
+        "c,ggacu,ACU here",
+        "d,GGAGT,CU",
+        "e,AAAA,ACT",
+    )
+    ref, _ = lab.add("t.csv", data)
+
+    def found(find: str) -> list[int]:
+        return numbers(answer(lab, ref, find=find))
+
+    assert found("GGACT") == found("ggacu") == [1, 2, 3]
+    assert found("ACT") == found("acu") == [1, 2, 3, 5]
+    assert found("factor") == [1]  # not a motif: it has other letters
+    assert found("CT") == [1, 2, 5]  # nor is one of two letters
+    assert found("CU") == [1, 2, 3, 4]
+    assert found("GGNCU") == []  # N stands for itself
+    # and in a row with quotes
+    assert table(lab, csv("a", '"x, GGACU"'), find="ggact").total == 1
 
 
 def test_a_number_is_found_in_a_column_of_numbers_only(
@@ -692,6 +955,125 @@ def test_the_page_in_which_a_row_stands(
         assert page(none) == (0, None, [1, 2, 3, 4, 5])
         assert page(none, sort=0) == (0, None, [1, 2, 3, 4, 5])
     assert answer(lab, ref, client=client).at is None
+
+
+@pytest.mark.parametrize("part", [2, 50_000])
+def test_where_many_rows_stand(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, part: int
+) -> None:
+    monkeypatch.setattr(tablefiles, "_PART", part)
+    ref, _ = lab.add("t.csv", NAMED)
+
+    def places(*rows: int, **query: Any) -> list[int | None] | None:
+        asked = ",".join(map(str, rows))
+        found = answer(lab, ref, places=asked, **query)
+        plain = answer(lab, ref, **query)
+        # nothing else changes
+        assert found.model_copy(update={"places": None}) == plain
+        return found.places
+
+    everything = numbers(answer(lab, ref))
+    for query in (
+        {},
+        {"sort": 0},
+        {"sort": 0, "down": 1},
+        {"find": "1"},
+        {"find": "1", "sort": 0, "down": 1},
+        {"find": "no such text"},
+        {"sort": 1, "limit": 2, "from": 2},
+    ):
+        whole = {k: v for k, v in query.items() if k not in ("limit", "from")}
+        order = numbers(answer(lab, ref, **whole))
+        stand = [order.index(n) if n in order else None for n in everything]
+        assert places(*everything, **query) == stand
+        # in the order asked, each as often as asked, and no such row
+        last = len(everything)
+        assert places(last, 1, last + 1, 1, 10**17, **query) == [
+            stand[-1],
+            stand[0],
+            None,
+            stand[0],
+            None,
+        ]
+    assert answer(lab, ref).places is None
+    # beside "row", which moves the page
+    found = answer(lab, ref, places="1,2", row=2, limit=1, sort=0)
+    assert found.places is not None
+    assert (found.places[1], numbers(found)) == (found.at, [2])
+
+
+def test_the_places_of_a_changed_file_are_of_its_new_order(lab: Lab) -> None:
+    ref, path = lab.add("t.csv", csv("a", "1", "2", "3"))
+    assert answer(lab, ref, sort=0, places="1,3").places == [0, 2]
+    path.write_bytes(csv("a", "3", "2", "1"))
+    found = answer(lab, ref, sort=0, places="1,3")
+    assert (found.places, numbers(found)) == ([2, 0], [3, 2, 1])
+
+
+@pytest.mark.parametrize(
+    "places",
+    ["", "0", "-1", "+1", "1.5", "a", "1,,2", "1,2,", " 1", "1;2", "1" * 19]
+    + [",".join(["1"] * 501)],
+)
+def test_what_are_no_row_numbers_is_refused(lab: Lab, places: str) -> None:
+    ref, _ = lab.add("t.csv", SCORES)
+    reply = ask(lab, ref, places=places)
+    assert reply.status_code == 422
+    assert reply.json()["detail"] == (
+        "“places” takes the numbers of at most 500 rows, each from 1 on, with "
+        "commas between them."
+    )
+
+
+def test_five_hundred_rows_can_be_asked_at_once(lab: Lab) -> None:
+    ref, _ = lab.add("t.csv", SCORES)
+    found = answer(lab, ref, places=",".join(["1"] * 500))
+    assert found.places == [0] * 500
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "decimal"),
+    [
+        ("t.csv", b"a,b\n1,2\n", "."),
+        ("t.tsv", b"a\tb;c\n1\t2\n", "."),
+        ("t.csv", b"a\tb\n1\t2\n", "."),
+        ("t.csv", b"a;b\n1,5;2\n", ","),
+    ],
+)
+def test_the_answer_says_which_decimal_sign_the_file_has(
+    lab: Lab, name: str, data: bytes, decimal: str
+) -> None:
+    assert table(lab, data, name).decimal == decimal
+
+
+@pytest.mark.parametrize(("cell", "shown"), EXAMPLES["shown"])
+def test_a_shared_example_of_what_is_shown(cell: str, shown: str) -> None:
+    assert tablefiles.shown(cell.encode()) == shown.encode()
+
+
+@pytest.mark.parametrize(
+    ("cell", "kind", "find", "decimal", "found"), EXAMPLES["found"]
+)
+def test_a_shared_example_of_what_is_found(
+    monkeypatch: pytest.MonkeyPatch,
+    cell: str,
+    kind: str,
+    find: str,
+    decimal: str,
+    found: bool,
+) -> None:
+    # three plain rows say what the column holds, and the cell stands below them
+    monkeypatch.setattr(tablefiles, "TYPED_ROWS", 3)
+    part = ";" if decimal == "," else ","
+    plain = ["1", "2", "3"] if kind == "number" else ["a", "b", "c"]
+    quoted = '"' + cell.replace('"', '""') + '"'
+    bare = [] if part in cell or "\n" in cell else [cell]
+    for written in [quoted, *bare]:
+        data = csv(f"c{part}d", *(f"{one}{part}" for one in plain), f"{written}{part}")
+        index = tablefiles.index(data, ".csv")
+        assert (index.kinds[0], index.decimal) == (kind, decimal)
+        row = data[index.starts[3] : index.ends[3]]
+        assert tablefiles._matcher(index, find)(row) is found, written
 
 
 def test_a_row_or_a_place_and_not_both(lab: Lab) -> None:
@@ -802,6 +1184,7 @@ def test_the_limit_of_bytes(lab: Lab) -> None:
     ref, file = lab.add("t.csv", SCORES)
     os.truncate(file, tablefiles.MAX_BYTES + 1)
     reply = ask(lab, ref)
+    file.unlink()  # pytest keeps what a test leaves
     assert (reply.status_code, reply.json()) == (
         422,
         {
