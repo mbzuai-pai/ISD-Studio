@@ -46,6 +46,13 @@ UNRECORDED = (
     "not listed. Ask again later: this does not mean that it made nothing."
 )
 
+ASKED = (
+    "The person is being asked and nothing runs until they say yes: workspace_command "
+    "with this command's ID tells what came of it, so do not send it again. The "
+    "question waits for them, so you may go on with other work or end your turn; there "
+    "is no need to look again and again."
+)
+
 
 class SessionClient(StudioClient):
     """The service as the holder of a session's token reaches it.
@@ -124,10 +131,14 @@ def _short(info: dict[str, Any]) -> dict[str, Any]:
         info["note"] = UNRECORDED
     if result is not None:
         info["result_length"] = len(json.dumps(result, ensure_ascii=False))
-    length = len(json.dumps(info["parameters"], ensure_ascii=False))
-    if length > PAGE:
-        info["parameters"], info["parameters_length"] = None, length
+    _leave_out_long_parameters(info)
     return info
+
+
+def _leave_out_long_parameters(holder: dict[str, Any]) -> None:
+    length = len(json.dumps(holder["parameters"], ensure_ascii=False))
+    if length > PAGE:
+        holder["parameters"], holder["parameters_length"] = None, length
 
 
 def build_server(client: SessionClient, project: str, session: str) -> MCPServer:
@@ -188,7 +199,10 @@ def build_server(client: SessionClient, project: str, session: str) -> MCPServer
             "args": args,
         }
         try:
-            return client.command(f"{root}/commands", body)
+            said = client.command(f"{root}/commands", body)
+            if said["status"] == "pending_approval":
+                said["note"] = ASKED
+            return said
         except StudioError as exc:
             if not exc.sent:
                 raise ToolError(str(exc)) from exc
@@ -281,7 +295,13 @@ def build_server(client: SessionClient, project: str, session: str) -> MCPServer
     def workspace_command(command_id: Ulid) -> dict[str, Any]:
         """What came of a command sent earlier, such as one that waits for the person."""
         with asking():
-            return client.get(f"{root}/commands/{command_id}")
+            said: dict[str, Any] = client.get(f"{root}/commands/{command_id}")
+        args = said.get("request", {}).get("args", {})
+        if "parameters" in args:  # what the caller sent, and need not read again
+            _leave_out_long_parameters(args)
+        if said["status"] == "pending_approval":
+            said["note"] = ASKED
+        return said
 
     @server.tool()
     def jobs_submit(
@@ -296,7 +316,9 @@ def build_server(client: SessionClient, project: str, session: str) -> MCPServer
         """Submit a scientific job. 'parameters' follow the operation's schema from
         workspace_describe. 'targets' are the pinned references, as workspace_list gives
         them, of each dataset, probe or job that the parameters use, and of nothing else.
-        The answer's 'refs' name the job and its run once its status is 'applied'."""
+        The answer's 'refs' name the job and its run once its status is 'applied'.
+        A status of 'pending_approval' means that the person is being asked and nothing
+        runs until they say yes: see workspace_command, and do not send it again."""
         args = {"operation": operation, "parameters": parameters, "device": device}
         return send("jobs.submit", command_id, targets or [], args)
 
@@ -337,8 +359,9 @@ def build_server(client: SessionClient, project: str, session: str) -> MCPServer
 
     @server.tool()
     def jobs_cancel(job_ref: str, command_id: Ulid | None = None) -> dict[str, Any]:
-        """Cancel a job that this session submitted. Name the job (its job/ reference),
-        not its run."""
+        """Cancel a job, named by its job/ reference and not its run. A status of
+        'pending_approval' means that the person is being asked and the job goes on
+        until they say yes: see workspace_command, and do not send it again."""
         return send("jobs.cancel", command_id, [job_ref], {})
 
     return server

@@ -45,7 +45,7 @@ from isd_workspace_protocol import Actor
 from isd_workspace_protocol.reads import JobInfo, ListedJob
 from isd_workspace_protocol.refs import ParsedRef, ResourceRef
 
-__all__ = ["JobReads"]
+__all__ = ["JobReads", "read_time"]
 
 log = logging.getLogger(__name__)
 
@@ -90,7 +90,7 @@ class _Seen(NamedTuple):
 _SEEN: dict[str, dict[str, _Seen]] = {}  # by project folder, then by run
 
 
-class _Hide:
+class Hide:
     """Takes out of a value what an answer must not hold."""
 
     def __init__(self, project: Path) -> None:
@@ -142,7 +142,7 @@ def _cut(line: str) -> str:
     return "".join(kept) + line[done:]
 
 
-def _time(value: str | None) -> str | None:
+def read_time(value: str | None) -> str | None:
     """A time as it stands, or nothing: a record is a file that others can write."""
     if value is not None:
         with contextlib.suppress(ValueError):
@@ -365,8 +365,8 @@ class JobReads:
     # The answers -----------------------------------------------------------------------
 
     @cached_property
-    def _hide(self) -> _Hide:
-        return _Hide(self.project.folder)
+    def _hide(self) -> Hide:
+        return Hide(self.project.folder)
 
     def _info(
         self,
@@ -414,9 +414,9 @@ class JobReads:
             message=hide.text(message),
             error=None if error is None else hide.text(error),
             actor=self._actor(job, record),
-            queued=None if asked is None else _time(asked.queued),
-            started=None if record is None else _time(record.started),
-            finished=None if record is None else _time(record.finished),
+            queued=None if asked is None else read_time(asked.queued),
+            started=None if record is None else read_time(record.started),
+            finished=None if record is None else read_time(record.finished),
             device=hide.text(device) if isinstance(device, str) else None,
             inputs=[] if asked is None else _refs(asked.inputs),
             models=[] if asked is None else _refs(asked.models),
@@ -449,7 +449,7 @@ class JobReads:
             operation=self._hide.text(record.operation),
             status=self._hide.text(record.status if job is None else job.row["status"]),
             actor=self._actor(job, record),
-            queued=_time(asked.queued),
+            queued=read_time(asked.queued),
         )
 
     def _actor(self, job: _Queued | None, record: Run | None) -> Actor:

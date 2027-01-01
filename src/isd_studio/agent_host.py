@@ -1,14 +1,17 @@
 """The service's side of the agent sessions: what it hands the bridge (ADR 0002, section
 1), and the bridge's core and the launcher built on that.
 
-Nothing mounts it yet. A session has none of ISD's tools, which is refused in words until
-the service can do it. A message may carry references to things of the project
+Nothing mounts it yet. A session that is started is given Studio's tool server, which
+reaches the service with the session's token; ``authorize`` is not the bridge's to call,
+and refuses in words. A message may carry references to things of the project
 (``agent_references``).
 """
 
 import logging
 import re
+import sys
 from collections.abc import Callable, Mapping, Sequence
+from importlib.util import find_spec
 from pathlib import Path
 from typing import NamedTuple
 
@@ -18,8 +21,9 @@ from isd_agent_bridge.errors import AdapterError
 from isd_agent_bridge.eventlog import file_logs
 from isd_agent_bridge.host import BridgeHost, SessionTokens
 from isd_agent_bridge.index import SessionIndex
-from isd_agent_bridge.interface import ApprovalReply, Json
+from isd_agent_bridge.interface import ApprovalReply, Json, McpServer
 from isd_studio import agent_skills, safeguards
+from isd_studio.agent_asks import SessionQuestions
 from isd_studio.agent_folders import AgentFolders
 from isd_studio.agent_launcher import AgentLauncher
 from isd_studio.agent_records import AgentRunRecords
@@ -27,6 +31,7 @@ from isd_studio.agent_references import MessageReferences
 from isd_studio.external import external_env
 from isd_studio.paths import data_directory
 from isd_studio.policy.state import SettingsStore
+from isd_studio.workspace.commands import Commands
 from isd_studio.workspace.projects import Projects
 from isd_workspace_protocol import Actor, Command
 
@@ -58,11 +63,16 @@ def agent_parts(
     tokens: SessionTokens,
     *,
     secrets: Sequence[str],
+    commands: Commands | None = None,
+    tools: Callable[[], tuple[str, ...]] | None = None,
     environment: Callable[[], dict[str, str]] = external_env,
     codex: Callable[[BridgeHost], CodexAdapter] = CodexAdapter,
 ) -> AgentParts:
     """``secrets`` are the service's own, and ``environment`` gives what the service was
-    started with, as a program it starts gets it."""
+    started with, as a program it starts gets it. ``commands`` are the service's: a
+    session's command that waits is then put to the person in the session, and this is
+    to be called on the service's event loop. ``tools`` says how Studio's tool server
+    is started (``tool_server``)."""
 
     def inherited() -> dict[str, str]:
         return child_environment(environment())
@@ -75,14 +85,16 @@ def agent_parts(
     references = MessageReferences(projects)
     data = data_directory()
     files = _studios_skills()
+    questions = None if commands is None else SessionQuestions(commands, projects)
+    served = (tools or tool_server)()
     host = BridgeHost(
         data_dir=data,
         tokens=tokens,
         authorize=_no_tools,
-        workspace_approvals=_NoWorkspaceApprovals(),
+        workspace_approvals=questions or _NoWorkspaceApprovals(),
         references=references,
         runs=records,
-        mcp_command=(),  # no session has ISD's server yet
+        mcp_command=served,
         child_environment=inherited,
     )
     runtime = codex(host)
@@ -96,15 +108,55 @@ def agent_parts(
         render=references.render,
         folders=AgentFolders(projects),
     )
+    if questions is not None:
+        questions.core = core
     launcher = AgentLauncher(
         core,
         projects,
         settings,
         tokens,
         records,
+        servers=_studios_server(served),
         skills=lambda: [agent_skills.prepare(data, files)],
     )
     return AgentParts(launcher, runtime)
+
+
+def tool_server() -> tuple[str, ...]:
+    """The program that serves Studio's tools from this installation, and its first
+    arguments (ADR 0002, section 6); nothing where it has no server."""
+    if find_spec("mcp") is None:  # an extra of the package, which a build may leave out
+        return ()
+    if getattr(sys, "frozen", False):
+        return (sys.executable, "mcp")
+    # -P: the folder that the server is started in, a project's, adds no code to it
+    return (sys.executable, "-P", "-m", "isd_studio.mcp")
+
+
+def _studios_server(
+    command: tuple[str, ...],
+) -> Callable[[str, str, Path], list[McpServer] | None]:
+    def servers(
+        project: str, session_id: str, token_file: Path
+    ) -> list[McpServer] | None:
+        """Studio's own server for one session, where there is one. The token reaches it
+        by its file alone: its path is no secret, and nothing else of the token is here
+        (ADR 0002, section 3)."""
+        if not command:  # a build without the 'mcp' extra
+            return None
+        program, *first = command
+        return [
+            McpServer(
+                name="isd",
+                origin="studio",
+                transport="stdio",
+                command=program,
+                args=[*first, "--project-id", project, "--agent-session", session_id],
+                env={"ISD_STUDIO_SESSION_TOKEN_FILE": str(token_file)},
+            )
+        ]
+
+    return servers
 
 
 def _studios_skills() -> dict[str, bytes]:
@@ -147,3 +199,9 @@ class _NoWorkspaceApprovals:
 
     async def expire(self, approval_id: str) -> None:
         """No request of the workspace is made, so none is left to expire."""
+
+    def mark(self) -> int:
+        return 0
+
+    def stopped(self, session_id: str, since: int) -> None:
+        """Nothing was asked, so a Stop voids nothing."""

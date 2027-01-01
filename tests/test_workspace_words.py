@@ -56,6 +56,12 @@ FIELDS = {
     "sae": "Alpha-pairing",
     "jobs": "3, 4",
     "limit": 1000,
+    "command": "01JZ8XK4M2T9Q7R3V5W6Y8A0BC",
+    "words": '"Use the other dataset"',
+    "sequences": "1 sequence",
+    "records": "120 records",
+    "does": "train a probe on dataset 7 (120 records) with 10M-Alpha",
+    "place": "this computer's CPU",
 }
 
 

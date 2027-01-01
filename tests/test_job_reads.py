@@ -521,7 +521,7 @@ def test_studios_folder_is_known_however_it_is_spelled(
     except OSError:
         pytest.skip("no symbolic links here")
     monkeypatch.setattr(job_reads, "data_directory", lambda: link)
-    hide = job_reads._Hide(tmp_path / "project")
+    hide = job_reads.Hide(tmp_path / "project")
     said = f"see {os.path.realpath(real)}{os.sep}a.csv or {link}{os.sep}b.csv now"
     assert hide.text(said) == f"see <studio>{os.sep}a.csv or <studio>{os.sep}b.csv now"
 
@@ -561,7 +561,7 @@ def test_studios_folder_is_known_however_it_is_spelled(
 def test_what_is_and_is_not_taken_for_a_path(
     said: str, told: str | None, tmp_path: Path
 ) -> None:
-    assert job_reads._Hide(tmp_path).text(said) == (told or said)
+    assert job_reads.Hide(tmp_path).text(said) == (told or said)
 
 
 def record_of(lab: Lab, run: str) -> Path:

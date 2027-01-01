@@ -241,7 +241,8 @@ async def test_studio_configuration_only_switches_the_users_servers_off(
 async def test_a_user_server_with_the_name_of_studios_own_is_not_switched_off(
     tmp_path: Path,
 ) -> None:
-    # The two entries are merged by name: a user's `isd` switched off would switch Studio's off.
+    # The two entries are merged by name: a user's `isd` switched off would switch Studio's
+    # off, so Studio's entry says that it is on.
     one = spec(tmp_path).model_copy(
         update={"use_runtime_config": False, "mcp_servers": [studio_server()]}
     )
@@ -251,7 +252,7 @@ async def test_a_user_server_with_the_name_of_studios_own_is_not_switched_off(
     try:
         servers = fake.received("thread/start")[0]["config"]["mcp_servers"]
         assert servers["docs"] == {"enabled": False}
-        assert "enabled" not in servers["isd"]
+        assert servers["isd"]["enabled"] is True
         assert servers["isd"]["command"] == "isd-runtime"
     finally:
         await adapter.close(info.session_id)

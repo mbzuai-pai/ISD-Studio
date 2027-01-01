@@ -715,3 +715,62 @@ def test_a_failed_job_and_a_command_that_got_nowhere_say_what_to_know() -> None:
             assert f"command_id '{own}'" in said_of_it.replace("\\", "")
 
     asyncio.run(run())
+
+
+class Waiting(Stub):
+    """The service's answers, made up: what is sent waits for the person, or not."""
+
+    def __init__(self, status: str) -> None:
+        self.status = status
+
+    def command(self, path: str, body: object) -> dict[str, Any]:
+        assert isinstance(body, dict)
+        return {"command": body["id"], "status": self.status}
+
+
+@pytest.mark.parametrize("status", ["pending_approval", "applied", "rejected"])
+def test_what_waits_for_the_person_says_so_and_not_to_send_it_again(
+    status: str,
+) -> None:
+    async def run() -> None:
+        server = build_server(Waiting(status), "p", "s")  # type: ignore[arg-type]
+        async with Client(server) as client:
+            agent = Agent(client)
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            for name in ("jobs_submit", "jobs_cancel"):
+                said = " ".join(str(tools[name].description).split())
+                assert "'pending_approval' means that the person is being asked" in said
+                assert "see workspace_command, and do not send it again" in said
+            sent = await agent("jobs_cancel", job_ref="isd://p/job/1")
+            if status == "pending_approval":
+                assert "nothing runs until they say yes" in sent["note"]
+                assert "workspace_command" in sent["note"]
+                assert "do not send it again" in sent["note"]
+            else:
+                assert "note" not in sent
+
+    asyncio.run(run())
+
+
+class Asked(Stub):
+    """A command that waits, as the service answers with it: what was asked is kept."""
+
+    def get(self, path: str, **query: object) -> dict[str, Any]:
+        if path == "/session":
+            return super().get(path)
+        args = {"operation": "models.embed", "parameters": {"records": ["A" * 300000]}}
+        status = "pending_approval"
+        return {"command": "c", "status": status, "request": {"args": args}}
+
+
+def test_what_a_waiting_command_asks_is_not_sent_back_whole() -> None:
+    async def run() -> None:
+        server = build_server(Asked(), "p", "s")  # type: ignore[arg-type]
+        async with Client(server) as client:
+            said = await Agent(client)("workspace_command", command_id=new_ulid())
+        args = said["request"]["args"]
+        assert args["parameters"] is None and args["parameters_length"] > 300000
+        assert "end your turn" in said["note"]
+        assert "no need to look again" in said["note"]
+
+    asyncio.run(run())

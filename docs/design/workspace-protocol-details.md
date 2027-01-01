@@ -149,6 +149,8 @@ What stays behind: the data-directory copies of probes and reports remain, and v
 | `expired` | a pending command voided because the person stopped the turn that asked, its session ended, or the service restarted | reported on the stream and by `workspace_command` |
 | `unavailable` | the service cannot act now (shutting down, unreadable files) | 503 |
 
+An addition: `conflict` is also what a session is answered when it sends again, under another ID, a command that still waits for the person. The message names the one that waits, and nothing is asked twice.
+
 ## Reading changes (section 4)
 
 `GET /workspace/projects/{project}/changes?after=<rev>&lineage=<lineage>&wait=<seconds>` answers with `{protocol, lineage, rev, revisions, reset, state}`.

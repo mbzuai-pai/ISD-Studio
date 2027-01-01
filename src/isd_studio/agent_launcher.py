@@ -95,6 +95,9 @@ _WITHDRAWN = "This start was withdrawn."
 _NO_SKILLS: Final = (
     "Studio could not make its skills ready, so this session goes on without them."
 )
+_NO_SERVERS: Final = (
+    "Studio could not give this session its tools, so it goes on without them."
+)
 
 
 def _nobody(project: str, session_id: str) -> None:
@@ -125,7 +128,7 @@ class AgentLauncher:
         tokens: SessionTokens,
         records: RunRecords,
         *,
-        servers: Callable[[str, str, Path], list[McpServer]] = _no_servers,
+        servers: Callable[[str, str, Path], list[McpServer] | None] = _no_servers,
         skills: Callable[[], list[Path]] = _no_skills,
         ended: Callable[[str, str], None] = _nobody,
         renew_every: float = RENEW_EVERY,
@@ -134,7 +137,8 @@ class AgentLauncher:
         (``SessionIndex``), so that a run ends when its session closes.
 
         ``servers(project, session_id, token_file)`` says which MCP servers a session
-        has. ``ended(project, session_id)`` is told of a session that is over, however
+        has, or None where there are none to give: the session starts without them and
+        says so. ``ended(project, session_id)`` is told of a session that is over, however
         it ended, for whoever follows it or holds what it asked; it may block, and is
         called in a thread. Both take the project's UUID.
 
@@ -760,13 +764,14 @@ class AgentLauncher:
             )
         undo.add(revoke)
         skills = await self._skill_folders()
+        servers = self._servers(uuid, session_id, minted.file)
         spec = SessionSpec(
             project=project,
             working_directory=self._folder(uuid),
             model=model,
             reasoning_effort=reasoning_effort,
             policy=policy,
-            mcp_servers=self._servers(uuid, session_id, minted.file),
+            mcp_servers=servers or [],
             skill_folders=skills or [],
         )
         info = await begin(spec, SessionSecrets(session_token=minted.token))
@@ -778,6 +783,8 @@ class AgentLauncher:
         self._keep(uuid, session_id, policy.network)
         if skills is None:
             self._core.notice(session_id, "skills-not-loaded", _NO_SKILLS)
+        if servers is None:
+            self._core.notice(session_id, "tools-not-loaded", _NO_SERVERS)
         return info
 
     async def _skill_folders(self) -> list[Path] | None:

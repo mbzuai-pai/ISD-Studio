@@ -286,6 +286,7 @@ def test_an_http_server_and_a_stdio_server_become_codex_entries() -> None:
     )
     assert withheld == []
     assert entries["isd"]["tool_timeout_sec"] == 99
+    assert entries["isd"]["enabled"] is True
     assert entries["isd"]["default_tools_approval_mode"] == "approve"
     # a user's server keeps Codex's own approval rules
     assert entries["web"] == {"required": False, "url": "https://example.invalid/mcp"}

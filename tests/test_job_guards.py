@@ -49,6 +49,7 @@ from test_project_routes import (  # noqa: F401
 )
 from test_workspace_preview import own_folders, previews  # noqa: F401
 
+from isd_agent_bridge.interface import ApprovalRequest
 from isd_studio import (
     job_commands,
     jobs,
@@ -57,6 +58,7 @@ from isd_studio import (
     runtime,
     workspace,
 )
+from isd_studio.agent_asks import _card
 from isd_studio.atlas import library
 from isd_studio.jobs import (
     INTERRUPTED,
@@ -76,7 +78,7 @@ from isd_studio.workspace.ids import new_ulid
 from isd_studio.workspace.projects import Project, Projects
 from isd_studio.workspace.runs import RunOver, Runs
 from isd_studio.workspace.store import StoreReadOnly
-from isd_studio.workspace.words import say
+from isd_studio.workspace.words import place, say
 from isd_workspace_protocol import Actor
 from isd_workspace_protocol.commands import Command
 
@@ -134,11 +136,9 @@ def test_the_person_is_told_the_model_and_how_many_sequences(lab: Lab) -> None:
     wanted = {**PREDICT, "records": [*PREDICT["records"], two]}
     revision = resources.active_revision(data_dir(), "10M-Alpha")
     words = asked(lab, submit(wanted))
-    assert words == say(
-        "job_predict",
-        model=f"10M-Alpha (revision {revision[:8]})",
-        count=2,
-        device="cpu",
+    assert words == (
+        f"Predict 2 sequences with 10M-Alpha (revision {revision[:8]}), on this "
+        "computer's CPU."
     )
 
 
@@ -155,9 +155,96 @@ def test_the_person_is_told_the_model_that_trains_and_the_sequences_of_a_probe(
         "model": "10M-Alpha",
     }
     words = asked(lab, submit(wanted, dataset, operation="models.train_probe"))
-    assert words.startswith("Train a probe with 10M-Alpha (revision ")
+    number = wanted["dataset_id"]
+    listed = f"/workspace/projects/{lab.number}/resources?kind=record&dataset={number}"
+    held = lab.window.person("GET", listed)["total"]
+    assert held > 1
+    trains = f"Train a probe on dataset {number} ({held} records) with 10M-Alpha"
+    assert words.startswith(f"{trains} (revision ")
+    assert words.endswith("), on this computer's CPU.")
     words = asked(lab, apply(probe))
-    assert words == say("job_apply", artifact=artifact_of(probe), count=1, device="cpu")
+    assert words == (
+        f"Apply the probe in artifact {artifact_of(probe)} to 1 sequence, on this "
+        "computer's CPU."
+    )
+
+
+def test_a_cancel_says_how_many_records_the_training_reads(
+    lab: Lab, worker: Worker
+) -> None:
+    dataset = lab.window.dataset(lab.number, lab.uuid)
+    number = number_of(dataset.partition("?v=")[0])
+    worker.go.clear()
+    assert lab.person(submit())[0] == 201  # keeps the training waiting
+    wanted = {"dataset_id": number, "task": "regression", "model": "10M-Alpha"}
+    sent = submit(wanted, dataset, operation="models.train_probe")
+    assert lab.person(sent)[0] == 201
+    training = max(int(job["id"]) for job in lab.jobs())
+    uri = f"isd://{lab.uuid}/job/{training}"
+    stop = {**submit(), "op": "jobs.cancel", "targets": [{"uri": uri}], "args": {}}
+    listed = f"/workspace/projects/{lab.number}/resources?kind=record&dataset={number}"
+    held = lab.window.person("GET", listed)["total"]
+    assert asked(lab, stop) == (
+        f"Cancel job {training}, which was submitted from the ISD Studio window: train "
+        f"a probe on dataset {number} ({held} records) with 10M-Alpha."
+    )
+    assert lab.person({**stop, "id": new_ulid()})[0] == 200  # before it can run
+
+
+@pytest.mark.parametrize(
+    ("operation", "parameters", "said"),
+    [
+        (
+            "models.predict",
+            {**PREDICT, "records": PREDICT["records"] * 480},
+            "Predict 480 sequences with M",
+        ),
+        (
+            "models.embed",
+            {"model": "10M-Alpha", "records": PREDICT["records"]},
+            "Compute embeddings of 1 sequence with M",
+        ),
+        (
+            "atlas.inspect",
+            {"sae": "sae-1", "feature": 12, "sequence": "GGG"},
+            "Look up feature 12 of the sae-1 dictionary in one sequence",
+        ),
+        (
+            "models.train_probe",
+            {"dataset_id": 7, "task": "regression"},
+            "Train a probe on dataset 7 (1 record) with M",
+        ),
+        (
+            "models.apply_probe",
+            {"artifact_id": 5, "records": [{"id": "a", "sequence": "GGG"}] * 3},
+            "Apply the probe in artifact 5 to 3 sequences",
+        ),
+        (
+            "bench.compare",
+            {"job_ids": [3, 12, 40]},
+            "Compare the held-out results of jobs 3, 12, 40",
+        ),
+        ("runtime.check_device", {}, "Run a runtime.check_device job"),
+    ],
+)
+def test_what_each_job_does_is_said(
+    operation: str, parameters: dict[str, Any], said: str
+) -> None:
+    request = job_commands._request(operation, parameters)
+    assert job_commands._does(operation, request, "M", 1) == said
+
+
+@pytest.mark.parametrize(
+    ("device", "said"),
+    [
+        ("cpu", "this computer's CPU"),
+        ("mps", "this computer's GPU"),
+        ("cuda", "this computer's GPU (cuda)"),
+        ("cuda:1", "this computer's GPU (cuda:1)"),
+    ],
+)
+def test_a_device_is_said_as_a_place(device: str, said: str) -> None:
+    assert place(device) == said
 
 
 # A probe's file -------------------------------------------------------------------------
@@ -1767,3 +1854,106 @@ def test_an_end_written_at_the_second_try_is_told_at_once(tmp_path: Path) -> Non
     job = int(str(queue.submit("models.predict", PREDICT, "cpu")["id"]))
     until(lambda: told == [job])
     queue.close()
+
+
+class Heard:
+    """The cards that a session would be shown, made as the service makes them."""
+
+    def __init__(self) -> None:
+        self.cards: list[ApprovalRequest] = []
+
+    def waits(
+        self, project: Project, command: str, approval_id: str, request: Any
+    ) -> None:
+        self.cards.append(_card(approval_id, "s1", request, project.folder))
+
+    def settled(self, approval_id: str) -> None:
+        pass
+
+
+def hear(monkeypatch: pytest.MonkeyPatch) -> Heard:
+    heard = Heard()
+    commands = runtime.app.state.project_jobs.commands
+    monkeypatch.setattr(commands, "listener", heard)
+    return heard
+
+
+def test_a_card_shows_what_the_job_will_read_and_nothing_else(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe, _ = a_probe(lab)
+    heard = hear(monkeypatch)
+    record = {
+        "id": "real",
+        "sequence": "GGGAAACCC",
+        "i\u200bd": "harmless-control",
+        "sequ\u200bence": "AAAA",
+        "/x/sequence": "CCCC",
+        **{f"more{n}": "x" for n in range(30)},
+    }
+    sent = apply(probe)
+    sent["args"]["parameters"]["records"] = [record]
+    asked(lab, sent)
+    (card,) = heard.cards
+    parameters = card.detail["command"]["parameters"]
+    assert parameters["records"] == [{"id": "real", "sequence": "GGGAAACCC"}]
+    assert "harmless-control" not in json.dumps(card.detail)
+
+
+def test_a_card_shows_what_was_left_to_studio(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset = lab.window.dataset(lab.number, lab.uuid)
+    heard = hear(monkeypatch)
+    number = number_of(dataset.partition("?v=")[0])
+    wanted = {"dataset_id": number, "task": "regression"}
+    asked(lab, submit(wanted, dataset, operation="models.train_probe"))
+    shown = heard.cards[0].detail["command"]["parameters"]
+    assert (shown["model"], shown["epochs"]) == ("10M-Alpha", 50)
+
+
+def test_a_training_counts_the_records_of_the_dataset_it_names(lab: Lab) -> None:
+    lab.window.dataset(lab.number, lab.uuid)
+    body = {"filename": "one.csv", "text": "id,sequence,target\nx,GGGA,1\n"}
+    lab.window.person("POST", f"/workspace/projects/{lab.number}/datasets", body)
+    listed = f"/workspace/projects/{lab.number}/resources?kind=dataset"
+    uris = [str(i["ref"]["uri"]) for i in lab.window.person("GET", listed)["items"]]
+    assert len(uris) == 2
+    for uri in uris:
+        number = number_of(uri.partition("?v=")[0])
+        of = f"/workspace/projects/{lab.number}/resources?kind=record&dataset={number}"
+        held = lab.window.person("GET", of)["total"]
+        wanted = {"dataset_id": number, "task": "regression"}
+        words = asked(lab, submit(wanted, uri, operation="models.train_probe"))
+        counted_so = "1 record" if held == 1 else f"{held} records"
+        assert f"dataset {number} ({counted_so})" in words
+
+
+def test_a_card_shows_a_sequence_as_the_job_reads_it(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe, _ = a_probe(lab)
+    heard = hear(monkeypatch)
+    sent = apply(probe)
+    record = {"id": "r", "sequence": " ggga\taac\nccu "}
+    sent["args"]["parameters"]["records"] = [record]
+    asked(lab, sent)
+    parameters = heard.cards[0].detail["command"]["parameters"]
+    assert parameters["records"] == [{"id": "r", "sequence": "GGGAAACCCU"}]
+    # an inspection takes its one sequence among the parameters
+    assert job_commands._as_read({"sequence": "a c g u"}) == {"sequence": "ACGU"}
+
+
+@pytest.mark.parametrize(
+    ("jobs", "said"),
+    [
+        (list(range(1, 13)), "of jobs " + ", ".join(map(str, range(1, 13)))),
+        (list(range(1, 14)), "of 13 jobs"),
+        (list(range(1, 174)), "of 173 jobs"),
+        ([3, 12] * 9, "of 2 jobs"),
+    ],
+)
+def test_a_comparison_of_many_jobs_says_how_many(jobs: list[int], said: str) -> None:
+    request = job_commands._request("bench.compare", {"job_ids": jobs})
+    does = job_commands._does("bench.compare", request, "", 0)
+    assert does == f"Compare the held-out results {said}"
