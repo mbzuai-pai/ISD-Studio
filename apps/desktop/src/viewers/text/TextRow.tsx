@@ -1,7 +1,7 @@
 // One row of a file: a line of it, or a part of one that is wrapped.
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { type Laid, letterAt, ROW, runsOf, xOf } from "./lay";
+import { type Laid, letterAt, ROW, rowAt, runsOf, xOf } from "./lay";
 import { partOf, type Spot, type Stretch } from "./text";
 import type { Tone, Toned } from "./tones";
 
@@ -29,6 +29,7 @@ const within = (at: number, from: number, to: number) =>
 export function TextRow({
 	row: { line, laid, nth, y },
 	number: n,
+	inFile,
 	gutter,
 	left,
 	room,
@@ -37,11 +38,14 @@ export function TextRow({
 	stretch,
 	caret,
 	isBright,
+	isHere,
 	onOpens,
 }: {
 	row: DrawnRow;
 	/** Its number in the file, from 0, where that is known and stands in this row. */
 	number: number | undefined;
+	/** The number of its line in the file, from 0. */
+	inFile: number;
 	/** The width of the numbers. */
 	gutter: number;
 	/** So far the view was moved to the right. */
@@ -55,6 +59,8 @@ export function TextRow({
 	stretch: Stretch | undefined;
 	caret: Spot | undefined;
 	isBright: boolean;
+	/** Somebody is in this line, and has nothing selected. */
+	isHere: boolean;
 	onOpens: () => void;
 }) {
 	const row = laid?.rows[nth];
@@ -134,6 +140,14 @@ export function TextRow({
 	});
 	return (
 		<div data-slot="text-row" className="absolute inset-x-0" style={place}>
+			{isHere && (
+				<i
+					aria-hidden
+					data-slot="text-here"
+					className="absolute inset-y-0 bg-fill/70"
+					style={{ left: gutter - 6, right: 0 }}
+				/>
+			)}
 			{number}
 			{taken && (taken.to > taken.from || taken.isOn) && (
 				<i
@@ -151,7 +165,7 @@ export function TextRow({
 					data-on={isOn || undefined}
 					className={cn(
 						"absolute inset-y-px rounded-xs forced-colors:hidden",
-						isOn ? "bg-warning/60" : "bg-warning/25",
+						isOn ? "bg-found-on" : "bg-found",
 					)}
 					style={box(begin, end)}
 				/>
@@ -163,7 +177,7 @@ export function TextRow({
 					className={cn(
 						"absolute whitespace-pre",
 						sign &&
-							"rounded-xs text-center shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:border",
+							"top-0.5 h-3.5 rounded-xs text-center leading-3.5 shadow-[inset_0_0_0_1px_var(--outline)] forced-colors:border",
 						marks.some(({ of }) => isIn(from, of))
 							? "forced-colors:bg-[Mark] forced-colors:text-[MarkText] forced-colors:forced-color-adjust-none"
 							: TONES[toneAt(from)],
@@ -182,7 +196,7 @@ export function TextRow({
 					{sign ?? letters.text.slice(from, to)}
 				</span>
 			))}
-			{caret?.line === line && (
+			{caret?.line === line && nth === rowAt(laid.rows, caret.at) && (
 				<i
 					aria-hidden
 					data-slot="text-caret"
@@ -195,7 +209,7 @@ export function TextRow({
 					<button
 						type="button"
 						tabIndex={-1}
-						aria-label={`Show all of line ${line + 1}`}
+						aria-label={`Show all of line ${inFile + 1}`}
 						data-slot="text-more"
 						className="absolute top-0.5 ml-1 h-3.5 rounded-sm bg-fill px-1.5 text-quiet leading-2.5 hover:text-chalk forced-colors:border"
 						style={{ left: xIn(row.to) }}

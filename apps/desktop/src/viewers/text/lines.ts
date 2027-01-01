@@ -32,6 +32,8 @@ export class Texts extends Pages<TextLine> {
 	};
 	/** The number of a line in the file, from 0; undefined until it is known. */
 	numberOf = (line: number): number | undefined => line;
+	/** The same, once it is known. */
+	numberWhen = async (line: number): Promise<number> => line;
 }
 
 /** The lines that have what somebody looks for, and no others. */
@@ -44,6 +46,10 @@ export class Only extends Texts {
 		super({ from: 0, items: [] }, total, reads, isWhole, "These lines");
 	}
 	numberOf = (line: number) => this.itemAt(line)?.at;
+	numberWhen = async (line: number) => {
+		const { items } = await this.reads(line, 1);
+		return items[0]?.at ?? 0;
+	};
 	/** The file goes on by now: there can be more of them, and the last one that is here can have been written only in part before. */
 	grows = async (total: number) => {
 		const last = Math.max(Math.min(this.total, total) - 1, 0);
@@ -56,6 +62,7 @@ export class Only extends Texts {
 
 export class Lines extends Texts {
 	#version: string;
+	readonly #readAs: string;
 	#only?: Only;
 	longest: number;
 	/** The bytes of all of it. */
@@ -69,8 +76,8 @@ export class Lines extends Texts {
 	constructor(
 		readonly read: ReadText,
 		first: TextPage,
-		/** The file is another one by now. It rejects where that cannot be read. */
-		readonly onOther: () => Promise<void>,
+		/** The file is another one by now, or only its lines are. It rejects where they cannot be read. */
+		readonly onOther: (isFile: boolean) => Promise<void>,
 	) {
 		super(
 			linesOf(first),
@@ -81,6 +88,7 @@ export class Lines extends Texts {
 			"These lines",
 		);
 		this.#version = first.ref.uri;
+		this.#readAs = first.read_as;
 		this.longest = first.longest;
 		this.size = first.size ?? 0;
 		this.hasMore = first.more ?? false;
@@ -89,14 +97,7 @@ export class Lines extends Texts {
 		const version = this.#version;
 		const page = await this.read({ ...asked, version });
 		if (page.ref.uri !== version) {
-			// Several answers can say so at the same time.
-			if (!this.isOther) {
-				this.isOther = true;
-				this.onOther().catch(() => {
-					this.isOther = false;
-					this.tells();
-				});
-			}
+			this.#isOtherNow(true);
 			throw new Error("The file has changed meanwhile.");
 		}
 		// It has been read on since: the last line of this version may be longer by now.
@@ -106,6 +107,15 @@ export class Lines extends Texts {
 			this.tells();
 		}
 		return page;
+	}
+	#isOtherNow(isFile: boolean) {
+		// Several answers can say so at the same time.
+		if (this.isOther) return;
+		this.isOther = true;
+		this.onOther(isFile).catch(() => {
+			this.isOther = false;
+			this.tells();
+		});
 	}
 	/** Which lines have it, and how many: where they are too many, those around a line. */
 	finds = async (find: string, near = 0): Promise<Found> => {
@@ -133,7 +143,7 @@ export class Lines extends Texts {
 			);
 		return this.#only;
 	};
-	/** Reads on where the file goes on by now. Whether it did. */
+	/** Reads on where the file goes on by now, and gives what came of it. */
 	readsOn = async (
 		/** Before anything of it is shown. */
 		begins: () => void,
@@ -141,8 +151,12 @@ export class Lines extends Texts {
 		const from = Math.max(this.total - 1, 0);
 		// The service looks whether what is here is still the beginning of the file.
 		const { more } = await this.#asks({ from, limit: 1 });
-		if (!more) return false;
+		if (!more) return undefined;
 		const page = await this.read({ from, limit: PAGE });
+		// Another file can have come between the two: then this version is not its beginning.
+		await this.#asks({ from, limit: 1 });
+		// The first end of a line, or one letter, can make others of all that were before.
+		if (page.read_as !== this.#readAs) return void this.#isOtherNow(false);
 		begins();
 		this.#version = page.ref.uri;
 		this.total = page.lines_in_file;
@@ -152,6 +166,6 @@ export class Lines extends Texts {
 		this.hasGrown = true;
 		this.takes(linesOf(page));
 		this.tells();
-		return true;
+		return page;
 	};
 }

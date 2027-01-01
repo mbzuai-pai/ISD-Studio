@@ -7,6 +7,7 @@ import {
 	Layout,
 	type Letters,
 	letterAt,
+	lettersIn,
 	lineOf,
 	nearest,
 	rowAt,
@@ -107,8 +108,31 @@ test.describe("one line", () => {
 		// Behind a letter that needs no such thing.
 		expect(shown("admin\u200d=1")).toEqual(["0 admin", "50 U+200D", "120 =1"]);
 		expect(shown("\u0007")).toEqual(["0 U+0007"]);
-		for (const text of ["👩🏽‍🔬", "⚠️", "©️", "1️⃣", "क्षि", "e\u0301", "한국어"])
-			expect(shown(text).map((one) => one.slice(2))).toEqual([text]);
+		expect(shown("5\u03b2\u200d1")[1]).toMatch(/ U\+200D$/);
+		expect(shown("样\u{e0061}")[1]).toMatch(/ U\+E0061$/);
+		for (const text of [
+			"👩🏽‍🔬",
+			"⚠️",
+			"©️",
+			"1️⃣",
+			"\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+			"क्षि",
+			"می\u200cخواهم",
+			"e\u0301",
+			"한국어",
+		])
+			expect(
+				shown(text)
+					.map((one) => one.replace(/^\d+ /, ""))
+					.join(""),
+			).toBe(text);
+		// Nor is anything hidden behind a picture, or in a flag.
+		for (const text of [
+			"✅\u{e0041}\u{e0042}",
+			"😀\u200d",
+			"\u{1f3f4}\u{e0067}\u{e0067}\u{e0067}\u{e0067}\u{e0067}\u{e0067}\u{e0067}\u{e007f}",
+		])
+			expect(shown(text).join(" "), text).toMatch(/U\+(E00|200D)/);
 		// A space that is none breaks a script, and nothing else.
 		expect(shown("a\u00a0b")).toEqual(["0 a\u00a0b"]);
 		expect(shown("a\u00a0b", code)).toEqual(["0 a", "10 U+00A0", "80 b"]);
@@ -125,6 +149,13 @@ test.describe("one line", () => {
 		expect(runsOf(line, 3, 3)).toEqual([]);
 		expect(shown("a\tb\u200bc", words, 1, 3)).toEqual(["80 b"]);
 	});
+});
+
+test("letters are counted as they are seen", () => {
+	const line = lineOf("✅ a👩🏽‍🔬 µ", words);
+	expect(lettersIn(line, 0, line.text.length)).toBe(6);
+	expect(lettersIn(line, 3, 10)).toBe(1);
+	expect(lettersIn(lineOf("plain", words), 1, 4)).toBe(3);
 });
 
 test.describe("in rows", () => {
@@ -505,6 +536,19 @@ test.describe("words in it", () => {
 		expect(word(6)).toBe(" ");
 		expect(word(99)).toBe("µM");
 		expect(wordAt("", 3)).toEqual([0, 0]);
+		// However long it is.
+		const sequence = `id ${"ACGU".repeat(5000)} end`;
+		for (const isOfWords of [true, false])
+			expect(wordAt(sequence, 9000, isOfWords)).toEqual([3, 20_003]);
+		// A path begins with its root, and an address is none.
+		const path = (text: string, at: number) =>
+			text.slice(...wordAt(text, at, true));
+		expect(path('File "/opt/conda/a_b.py", line', 9)).toBe("/opt/conda/a_b.py");
+		expect(path("wrote ~/runs/3/loss.png.", 20)).toBe("~/runs/3/loss.png");
+		expect(path("see ../data/a.csv", 12)).toBe("../data/a.csv");
+		expect(path("https://a.org/b", 10)).toBe("a.org/b");
+		expect(path("w/o and 3 / 4", 2)).toBe("w/o");
+		expect(path("3 / 4", 2)).toBe("/");
 		// A number is whole, and a name too where the file is of words.
 		const all = (text: string, isOfWords: boolean) => [
 			...new Set(
@@ -591,11 +635,12 @@ test.describe("what is selected", () => {
 });
 
 test.describe("the lines that are here", () => {
-	const dev = { version: 1, added: 0 };
+	const dev = { version: 1, added: 0, readAs: "utf-8 lf" };
 	const made = readsOf("long", {
 		wait: 0,
 		state: "current",
-		notes: [],
+		notes: () => [],
+		readAs: () => dev.readAs,
 		version: () => dev.version,
 		added: () => dev.added,
 	});
@@ -605,8 +650,8 @@ test.describe("the lines that are here", () => {
 		return made(query);
 	};
 	const nothing = () => {};
-	const opens = async (onOther = async () => {}) => {
-		Object.assign(dev, { version: 1, added: 0 });
+	const opens = async (onOther = async (_isFile: boolean) => {}) => {
+		Object.assign(dev, { version: 1, added: 0, readAs: "utf-8 lf" });
 		const first = await made({ from: 0, limit: PAGE });
 		asked = [];
 		return new Lines(read, first, onOther);
@@ -635,12 +680,44 @@ test.describe("the lines that are here", () => {
 		await expect(lines.textOf(0, 1)).rejects.toThrow(TOO_MUCH);
 	});
 
+	test("those far from what is seen go again, and come back when they are needed", async () => {
+		const first = await readsOf("huge", {
+			wait: 0,
+			state: "current",
+			notes: () => [],
+			readAs: () => "utf-8 lf",
+			version: () => 1,
+			added: () => 0,
+		})({ from: 0, limit: PAGE });
+		const lines = new Lines(
+			async ({ from, limit }) => ({
+				...first,
+				from,
+				lines: Array.from({ length: limit }, (_, i) => ({
+					text: `${from + i}`,
+				})),
+			}),
+			first,
+			async () => {},
+		);
+		for (let at = 0; at < 30_000; at += PAGE) {
+			lines.wants(at, at + PAGE - 1);
+			await new Promise((done) => setTimeout(done));
+			expect(lines.itemAt(at)).toBeDefined();
+		}
+		expect(lines.here().length).toBeLessThan(10_001);
+		expect(lines.itemAt(0)).toBeUndefined();
+		expect(lines.itemAt(29_900)?.text).toBe("29900");
+		lines.wants(0, 10);
+		await expect.poll(() => lines.itemAt(0)?.text).toBe("0");
+	});
+
 	test("it is read on in the version that is shown, and says when the file goes on", async () => {
 		const lines = await opens();
 		let heard = 0;
 		lines.subscribe(() => heard++);
 		expect(lines.hasMore).toBe(false);
-		expect(await lines.readsOn(nothing)).toBe(false);
+		expect(await lines.readsOn(nothing)).toBeUndefined();
 		dev.added = 300;
 		const { total } = await lines.finds("epoch");
 		// Of what has come since nothing is told before it is here.
@@ -652,7 +729,7 @@ test.describe("the lines that are here", () => {
 			await lines.readsOn(() => {
 				was = lines.total;
 			}),
-		).toBe(true);
+		).toMatchObject({ lines_in_file: 306 });
 		expect(was).toBe(6);
 		expect([lines.total, lines.hasMore]).toEqual([306, false]);
 		// The last one can have been written only in part before.
@@ -707,6 +784,104 @@ test.describe("the lines that are here", () => {
 		await expect(lines.finds("a")).rejects.toThrow("changed meanwhile");
 		await expect(lines.readsOn(nothing)).rejects.toThrow("changed meanwhile");
 		expect([others, lines.total]).toEqual([1, 6]);
+	});
+
+	test("one that is read in another way by now has none of its lines left, and is no other file", async () => {
+		const others: boolean[] = [];
+		const lines = await opens(async (isFile) => void others.push(isFile));
+		// As with the first end of a line behind a progress bar, or the first letter that is not in UTF-8.
+		Object.assign(dev, { added: 2, readAs: "cp1252 lf" });
+		expect(await lines.readsOn(nothing)).toBeUndefined();
+		expect([others, lines.total]).toEqual([[false], 6]);
+	});
+
+	test("lines of two files never stand together, also where one comes between two reads", async () => {
+		let others = 0;
+		const file = { of: "old", next: [] as string[] };
+		const texts: { [of: string]: readonly string[] } = {
+			old: ["run 1", "a", "b"],
+			grown: ["run 1", "a", "b", "c"],
+			other: ["run 2", "x", "y", "z", "w"],
+		};
+		const read: ReadText = async ({ version, from, limit }) => {
+			const isOlder = version === "old" && file.of === "grown";
+			const of = isOlder ? version : file.of;
+			// The run is started again over its log as soon as it has been said that this one goes on.
+			file.of = file.next.shift() ?? file.of;
+			return {
+				...(await made({ from: 0, limit: 1 })),
+				ref: { uri: of },
+				...(isOlder && { more: true }),
+				from,
+				lines: texts[of].slice(from, from + limit).map((text) => ({ text })),
+				lines_in_file: texts[of].length,
+			};
+		};
+		const lines = new Lines(
+			read,
+			await read({ from: 0, limit: PAGE }),
+			async () => void others++,
+		);
+		Object.assign(file, { of: "grown", next: ["other"] });
+		await expect(lines.readsOn(nothing)).rejects.toThrow("changed meanwhile");
+		expect(others).toBe(1);
+		expect([0, 1, 2].map((at) => lines.itemAt(at)?.text)).toEqual(texts.old);
+	});
+
+	test("the last line is whole again once it is longer", async () => {
+		let text = "x".repeat(3000);
+		const read: ReadText = async ({ version, from, whole }) => {
+			const isOlder = version !== undefined && version !== `${text.length}`;
+			return {
+				...(await made({ from: 0, limit: 1 })),
+				ref: { uri: isOlder ? version : `${text.length}` },
+				...(isOlder && { more: true }),
+				from,
+				lines: [whole ? { text } : { text: text.slice(0, 2000), cut: true }],
+				lines_in_file: 1,
+				longest: isOlder ? 1900 : 2000,
+				size: text.length,
+			};
+		};
+		const first = await read({ from: 0, limit: PAGE });
+		const lines = new Lines(read, { ...first, longest: 1900 }, async () => {});
+		lines.wantsWhole([0]);
+		await expect.poll(() => lines.itemAt(0)?.text.length).toBe(3000);
+		text = "x".repeat(3500);
+		await lines.readsOn(nothing);
+		// Nobody asks again for what they have opened.
+		await expect.poll(() => lines.itemAt(0)?.text.length).toBe(3500);
+		// Nor is there less room for it, or to copy than there is.
+		expect([lines.longest, lines.size]).toEqual([2000, 3500]);
+	});
+
+	test("a line that is longer than is given is as whole as it can be, once all was asked for", async () => {
+		const made = { text: "x".repeat(2000), cut: true };
+		const first: TextPage = {
+			ref: { uri: "a" },
+			state: "current",
+			notes: [],
+			read_as: "utf-8 lf",
+			lines_in_file: 1,
+			longest: 2000,
+			from: 0,
+			lines: [made],
+		};
+		let asks = 0;
+		const lines = new Lines(
+			async () => {
+				asks++;
+				return first;
+			},
+			first,
+			async () => {},
+		);
+		expect(lines.isAll(0)).toBe(false);
+		lines.wantsWhole([0]);
+		await expect.poll(() => lines.isAll(0)).toBe(true);
+		lines.wantsWhole([0]);
+		await new Promise((done) => setTimeout(done, 50));
+		expect(asks).toBe(1);
 	});
 
 	test("an answer that was on its way while the file was read on is asked for again", async () => {

@@ -93,6 +93,17 @@ export class Pages<Item> {
 		this.#parts = places;
 		void this.#asksWhole();
 	};
+	/** Somebody asks for all of it now, and is told where it does not come. */
+	asksNow = async (at: number) => {
+		this.takes(await this.#page(at, 1, true));
+		this.#tried.add(at);
+		this.tells();
+	};
+	/** All of it is here that can be had. */
+	isAll = (at: number) => {
+		const item = this.#items.get(at);
+		return item !== undefined && (this.isWhole(item) || this.#tried.has(at));
+	};
 	async #asksWhole() {
 		const at = this.#parts.find((at) => {
 			const item = this.#items.get(at);
@@ -105,13 +116,13 @@ export class Pages<Item> {
 		this.#isReading = true;
 		try {
 			this.takes(await this.#page(at, to - at + 1, true));
-			this.tells();
 		} catch {
 			// What is here of it stays.
 		}
 		// Also where it is still not all.
 		this.#tried.add(at);
 		this.#isReading = false;
+		this.tells();
 		void this.#asksWhole();
 	}
 
@@ -124,7 +135,10 @@ export class Pages<Item> {
 	protected takes({ from, items }: Stretch<Item>) {
 		items.forEach((item, i) => {
 			this.#items.set(from + i, item);
+			// The last line of a file that grows can be longer than when all of it was asked for.
+			this.#tried.delete(from + i);
 		});
+		void this.#asksWhole();
 		if (this.#items.size <= KEPT) return;
 		const middle = (this.#wanted[0] + this.#wanted[1]) / 2;
 		for (const at of this.#items.keys())

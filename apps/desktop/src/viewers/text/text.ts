@@ -19,6 +19,8 @@ export type TextPage = {
 	/** The file goes on behind this version: it grew since. */
 	more?: boolean;
 	lines_in_file: number;
+	/** How its bytes were taken for lines. Where that is another way by now, its first lines are other ones too. */
+	read_as: string;
 	/** The letters of its longest line, as far as one is given. */
 	longest: number;
 	from: number;
@@ -207,9 +209,24 @@ export const joined = (a: Stretch, b: Stretch): Stretch => ({
 });
 /** A number stands together with its sign of decimals and its exponent. */
 const NUMBER = /\d+(?:\.\d+)*(?:e[+-]?\d+)?/giu;
-/** And where a file is of words, so do a name, a date or a path: "RNA-7916", "loss.png". In code "-" and "." stand between two words. */
-const NAME = /[\p{L}\p{M}\p{N}_]+(?:[-.:/][\p{L}\p{M}\p{N}_]+)*/gu;
-/** So far on each side a word is looked for: a line can be very long. */
+const LETTER = /[\p{L}\p{M}\p{N}_]/u;
+/** And where a file is of words, so do a name, a date or a path: "RNA-7916", "/data/loss.png". In code "-" and "." stand between two words. */
+function nameAt(text: string, at: number): [number, number] | undefined {
+	const isLetter = (i: number) => LETTER.test(text[i] ?? "");
+	const isIn = (i: number) =>
+		isLetter(i) ||
+		(/[-.:/]/.test(text[i] ?? "") && isLetter(i - 1) && isLetter(i + 1));
+	const on = [at, at - 1].find(isIn);
+	if (on === undefined) return undefined;
+	let [from, to] = [on, on + 1];
+	while (isIn(from - 1)) from--;
+	while (isIn(to)) to++;
+	const [root] = /(?<![^\s"'`(<[=,:])(?:~|\.{1,2})?\/$/.exec(
+		text.slice(Math.max(from - 4, 0), from),
+	) ?? [""];
+	return [from - root.length, to];
+}
+/** So far on each side a number is looked for: a line can be very long. */
 const NEAR = 500;
 /** The word at a place, or the signs of one kind that stand together there. */
 export function wordAt(
@@ -217,17 +234,16 @@ export function wordAt(
 	at: number,
 	isOfWords = false,
 ): [number, number] {
+	if (isOfWords) return nameAt(text, at) ?? signsAt(text, at);
 	const begin = Math.max(at - NEAR, 0);
 	const near = text.slice(begin, at + NEAR);
-	for (const { index, 0: one } of near.matchAll(isOfWords ? NAME : NUMBER)) {
+	for (const { index, 0: one } of near.matchAll(NUMBER)) {
 		const from = begin + index;
 		const to = from + one.length;
 		// "RNA_012" and "12ab" are words.
-		const isPart =
-			!isOfWords &&
-			[text[from - 1], text[to]].some((beside) =>
-				/[\p{L}\p{M}_]/u.test(beside ?? ""),
-			);
+		const isPart = [text[from - 1], text[to]].some((beside) =>
+			/[\p{L}\p{M}_]/u.test(beside ?? ""),
+		);
 		if (at >= from && at <= to && !isPart) return [from, to];
 	}
 	return signsAt(text, at);
@@ -236,7 +252,7 @@ function signsAt(text: string, at: number): [number, number] {
 	const kindOf = (letter: string | undefined) =>
 		letter === undefined
 			? 0
-			: /[\p{L}\p{M}\p{N}_]/u.test(letter)
+			: LETTER.test(letter)
 				? 1
 				: /\s/.test(letter)
 					? 2
@@ -255,7 +271,7 @@ function signsAt(text: string, at: number): [number, number] {
 }
 /** Where the next word begins, or where the one before did. */
 export function wordFrom(text: string, at: number, way: 1 | -1) {
-	const isWord = (i: number) => /[\p{L}\p{M}\p{N}_]/u.test(text[i] ?? "");
+	const isWord = (i: number) => LETTER.test(text[i] ?? "");
 	let to = Math.min(at, text.length);
 	if (way > 0) {
 		while (to < text.length && !isWord(to)) to++;

@@ -183,19 +183,24 @@ export const readsOf = (
 	how: {
 		wait: number;
 		state: string;
-		notes: readonly string[];
+		notes: () => readonly string[];
+		readAs: () => string;
 		/** Another number is another file, and not a longer one. */
 		version: () => number;
 		/** So many lines were written since. */
 		added: () => number;
+		/** No line is given longer than this, whatever is asked. */
+		most?: () => number | undefined;
 	},
 ): ReadText => {
 	const { count, line } = TEXTS[name] as Made;
+	const textOf = (at: number) => (at < count ? line(at) : trains(at));
 	const given = (at: number, isWhole?: boolean): TextLine => {
-		const text = at < count ? line(at) : trains(at);
-		return isWhole || text.length <= LONGEST
+		const text = textOf(at);
+		const most = isWhole ? (how.most?.() ?? text.length) : LONGEST;
+		return text.length <= most
 			? { text }
-			: { text: text.slice(0, LONGEST), cut: true };
+			: { text: text.slice(0, most), cut: true };
 	};
 	const nameOf = (added: number) => `${name}?v=${how.version()}-${added}`;
 	/** The lines that have what was looked for last. */
@@ -207,7 +212,7 @@ export const readsOf = (
 		const all: number[] = [];
 		const times: number[] = [];
 		for (let at = 0; at < total; at++) {
-			const { text } = given(at, true);
+			const text = textOf(at);
 			if (!plain(text).includes(word)) continue;
 			all.push(at);
 			times.push(hitsIn(text, find).length);
@@ -245,7 +250,8 @@ export const readsOf = (
 		return {
 			ref: { uri: nameOf(shown) },
 			state: how.state,
-			notes: how.notes,
+			notes: how.notes(),
+			read_as: how.readAs(),
 			...(shown < now && { more: true }),
 			lines_in_file: total,
 			longest: Math.max(
@@ -260,7 +266,7 @@ export const readsOf = (
 				total > 5000
 					? total * (given(0).text.length + 12)
 					: Array.from({ length: total }, (_, at) => at).reduce(
-							(sum, at) => sum + bytesOf(given(at, true).text),
+							(sum, at) => sum + bytesOf(textOf(at)),
 							0,
 						),
 			found: find ? all.slice(before, before + FOUND) : null,

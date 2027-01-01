@@ -1,6 +1,6 @@
 // How a line is laid out: where each of its letters stands, and in which rows it is wrapped. All letters have one width, but for those
 // that the font of the code does not have. Pure: it is told how wide they are.
-import { HIDDEN, LIKE_A_SPACE, nameOf, PICTURE } from "@/design-system/hidden";
+import { HIDDEN, LIKE_A_SPACE, nameOf } from "@/design-system/hidden";
 
 /** The height of a row, in pixels. */
 export const ROW = 18;
@@ -24,8 +24,12 @@ export type Line = {
 };
 
 const PLAIN = /^[\x20-\x7e]*$/;
-/** A letter of these with something that is not seen in it: nothing that is written needs that. */
-const LATIN = /^[ -\u024f]/;
+/** Nothing that is written with these letters has something in one that is not seen. Others need it, as the joiners of Persian or Hindi. */
+const NEEDS_NONE =
+	/^[\p{Script=Common}\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+/** But for a picture that is made of several: joined ones, a digit in its box, and the flag of a part of a country. */
+const PICTURES =
+	/^(?:\p{Extended_Pictographic}\ufe0f?\p{Emoji_Modifier}?(?:\u200d\p{Extended_Pictographic}\ufe0f?\p{Emoji_Modifier}?)*|[\d#*]\ufe0f?\u20e3|\u{1f3f4}[\u{e0061}-\u{e007a}]{5,6}\u{e007f})$/u;
 const parts = new Intl.Segmenter("en", { granularity: "grapheme" });
 /** From one stop of a tab to the next, in letters. */
 const tabOf = ({ isCode }: Letters) => (isCode ? 4 : 8);
@@ -56,8 +60,8 @@ export function lineOf(text: string, letters: Letters): Line {
 		const isParted =
 			segment.length > 1 &&
 			HIDDEN.test(segment) &&
-			LATIN.test(segment) &&
-			!PICTURE.test(segment.replace(/\ufe0f/g, ""));
+			NEEDS_NONE.test(segment) &&
+			!PICTURES.test(segment);
 		if (!isParted) {
 			adds(index, segment);
 			continue;
@@ -109,6 +113,10 @@ export function beside({ text, units }: Line, at: number, way: 1 | -1) {
 		? units[on].from
 		: (units[on + 1]?.from ?? text.length);
 }
+/** How many letters stand between two places. */
+export const lettersIn = ({ units }: Line, from: number, to: number) =>
+	units?.filter((unit) => unit.from >= from && unit.from < to).length ??
+	to - from;
 /** The place between two letters that is nearest. */
 export function nearest(line: Line, x: number) {
 	const at = letterAt(line, x);
@@ -135,7 +143,8 @@ export function rowsOf(line: Line, room?: number): readonly Row[] {
 		let to = Math.max(end, beside(line, from, 1));
 		if (to < text.length) {
 			// After a word, where that leaves no more than half of the row empty.
-			const space = text.lastIndexOf(" ", to);
+			// Only in this row: a line without a space would be gone through once for each of them.
+			const space = from + text.slice(from, to + 1).lastIndexOf(" ");
 			if (space > from && xOf(line, space) - xOf(line, from) > room / 2)
 				to = space + 1;
 			while (text[to] === " ") to++;
@@ -195,9 +204,13 @@ export type Laid = {
 	/** The line goes on behind what is shown of it. */
 	isShort: boolean;
 };
+/** So many lines are kept as they are laid out, and as many that were before them: each letter of some takes room. */
+const KEPT = 300;
 /** How the lines that have been seen are laid out in so much room, or each in one row. */
 export class Layout {
-	readonly #known = new WeakMap<object, Laid>();
+	#known = new WeakMap<object, Laid>();
+	#before = new WeakMap<object, Laid>();
+	#count = 0;
 	/** The width of the widest one so far, in pixels. */
 	widest = 0;
 	constructor(
@@ -207,14 +220,25 @@ export class Layout {
 	of(item: { text: string; cut?: boolean }): Laid {
 		const known = this.#known.get(item);
 		if (known) return known;
+		const before = this.#before.get(item);
+		if (before) return this.#keeps(item, before);
 		const line = lineOf(item.text.slice(0, SHOWN), this.letters);
 		const laid = {
 			line,
 			rows: rowsOf(line, this.room),
 			isShort: item.cut === true || item.text.length > SHOWN,
 		};
-		this.#known.set(item, laid);
 		this.widest = Math.max(this.widest, line.width);
+		return this.#keeps(item, laid);
+	}
+	#keeps(item: object, laid: Laid) {
+		if (this.#count >= KEPT) {
+			this.#before = this.#known;
+			this.#known = new WeakMap();
+			this.#count = 0;
+		}
+		this.#count++;
+		this.#known.set(item, laid);
 		return laid;
 	}
 }

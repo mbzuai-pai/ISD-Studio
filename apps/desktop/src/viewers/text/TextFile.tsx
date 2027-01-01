@@ -21,7 +21,10 @@ export function TextFile({
 	onSay: (why: string) => void;
 }) {
 	/** What the file has become since it was opened. */
-	const [other, setOther] = useState<{ ref: string; page: TextPage }>();
+	const [other, setOther] = useState<{
+		ref: string;
+		page: Pick<TextPage, "state" | "notes">;
+	}>();
 	const reads = useMemo(() => () => read({ from: 0, limit: PAGE }), [read]);
 	const { reading, tries, again } = useFile(file.ref, "", reads);
 	return (
@@ -34,7 +37,8 @@ export function TextFile({
 			onTell={onTell}
 		>
 			{(first) => {
-				const known = knownOf(other?.ref === file.ref ? other.page : first);
+				const { state, notes } = other?.ref === file.ref ? other.page : first;
+				const known = knownOf({ state, notes });
 				return (
 					<TextView
 						key={file.ref}
@@ -44,6 +48,9 @@ export function TextFile({
 						title={known && <Known>{known}</Known>}
 						isLive={isLive}
 						onOther={(page) => setOther({ ref: file.ref, page })}
+						onMore={({ notes }) =>
+							setOther({ ref: file.ref, page: { state, notes } })
+						}
 						onTell={onTell}
 						onSay={onSay}
 					/>

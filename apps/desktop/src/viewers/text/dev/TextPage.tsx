@@ -17,6 +17,11 @@ declare global {
 			version: number;
 			added: number;
 			fails: boolean;
+			notes: readonly string[];
+			/** How its bytes are taken for lines. */
+			readAs: string;
+			/** So many letters of a line are given at most. */
+			most?: number;
 			asked: Parameters<ReadText>[0][];
 			/** What is looked for only after a second and a half. */
 			late?: string;
@@ -37,6 +42,10 @@ const dev: NonNullable<Window["textDev"]> = {
 	version: 1,
 	added: 0,
 	fails: cases.includes("refused"),
+	notes: cases.includes("changed")
+		? ["The file has changed since it was added to the project."]
+		: [],
+	readAs: "utf-8 lf",
 	asked: [],
 };
 window.textDev = dev;
@@ -48,11 +57,11 @@ const writes = isLive
 const lines = readsOf(name, {
 	wait: cases.includes("slow") ? 1200 : 30,
 	state: cases.includes("gone") ? "gone" : "current",
-	notes: cases.includes("changed")
-		? ["The file has changed since it was added to the project."]
-		: [],
+	notes: () => dev.notes,
+	readAs: () => dev.readAs,
 	version: () => dev.version,
 	added: () => dev.added,
+	most: () => dev.most,
 });
 const read: ReadText = async (asked) => {
 	dev.asked.push(asked);

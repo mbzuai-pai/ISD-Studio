@@ -10,6 +10,7 @@ export function Finder({
 	words,
 	onWords,
 	count,
+	more,
 	offer,
 	most,
 	clears,
@@ -25,6 +26,8 @@ export function Finder({
 	onWords: (words: string) => void;
 	/** What was found, once that is known. */
 	count: ReactNode;
+	/** What else can be done with what was found: it stands behind the steps. */
+	more?: ReactNode;
 	/** Something else that the words can mean. */
 	offer?: { label: string; onPress: () => void };
 	/** So many letters can be looked for. */
@@ -44,7 +47,7 @@ export function Finder({
 		<div
 			className={cn(
 				"group/finder @container/finder relative flex min-w-40 flex-1 items-center",
-				onStep ? "max-w-76" : "max-w-60",
+				onStep ? "max-w-80" : "max-w-60",
 			)}
 		>
 			<Search
@@ -74,11 +77,11 @@ export function Finder({
 					}
 				}}
 				className={cn(
-					"h-7 w-full min-w-0 text-ellipsis rounded-md bg-fill pr-2 pl-7 text-sm placeholder:text-quiet forced-colors:outline-1",
+					"h-7 w-full min-w-0 text-ellipsis rounded-md bg-fill pr-2 pl-7 text-sm placeholder:text-quiet forced-colors:border",
 					// As the message box has it: the caret says where one is, and a bright ring would be the loudest thing here.
-					"outline-none focus:shadow-[0_0_0_1.5px_var(--outline)] forced-colors:focus:outline-2",
+					"outline-none focus:shadow-[0_0_0_1.5px_var(--outline)] forced-colors:focus:border-2 forced-colors:focus:border-[Highlight]",
 					words &&
-						(onStep ? "pr-17 @[200px]/finder:pr-28 @xs/finder:pr-36" : "pr-17"),
+						(onStep ? "pr-17 @[200px]/finder:pr-34 @xs/finder:pr-42" : "pr-17"),
 				)}
 			/>
 			{words && (
@@ -92,6 +95,7 @@ export function Finder({
 							<Step label="Next" onPress={() => onStep(1)}>
 								<ChevronDown aria-hidden className="size-3.5" />
 							</Step>
+							{more}
 						</span>
 					)}
 					<Button

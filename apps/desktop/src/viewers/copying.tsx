@@ -108,7 +108,8 @@ export function CopyTool({
 			className={cn(size && "px-1.5 font-normal tabular-nums", className)}
 			{...props}
 		>
-			{size}
+			{/* In a narrow pane the field needs the room: how much it is stands in the tip then. */}
+			{size && <span className="@max-md:hidden">{size}</span>}
 			{isCopied ? (
 				<Check aria-hidden />
 			) : isCopying ? (

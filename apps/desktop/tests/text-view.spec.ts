@@ -208,15 +208,16 @@ test.describe("a file", () => {
 		await page.keyboard.type("everything");
 		await isInSight(page, 5);
 		await text(page).hover();
-		await page.mouse.wheel(0, 450);
+		await page.mouse.wheel(0, 900);
+		// It came whole when somebody came to it.
+		await expect(more).toHaveCount(0);
+		await expect(rows(page).last()).toContainText("0123456789");
+		await text(page).focus();
+		await keys(page, "ControlOrMeta+End");
 		await expect(more).toHaveAccessibleName("Show all of line 5");
 		await more.click();
-		await expect(rows(page).last()).toContainText("0123456789");
-		await expect(toast(page)).toHaveCount(0);
-		await keys(page, "ControlOrMeta+End");
-		await more.click();
 		await expect(toast(page)).toContainText(
-			"Only the first 200,000 characters of a line are shown.",
+			"No more than 200,000 characters of a line are shown. A press on its number takes all of it.",
 		);
 	});
 });
@@ -425,16 +426,44 @@ test.describe("what is not here yet", () => {
 		await expect(spoken(page)).not.toContainText("empty");
 	});
 
-	test("the keys go on in a line that is cut, and not over its end", async ({
+	test("the end of a line that is here in part is its end all the same", async ({
+		page,
+	}) => {
+		const [records, sequence] = [1, 2].map(TEXTS.long.line);
+		const letters = /[ACGU]{99,}/.exec(sequence)?.[0] ?? "";
+		const all = `Copy ${letters.length.toLocaleString("en-US")} characters`;
+		for (const file of ["", "&file=slow"]) {
+			await opens(page, `=long${file}`);
+			await text(page).focus();
+			await keys(page, "ArrowDown", "End", "Shift+Home");
+			expect(await copies(page)).toBe(records);
+			await keys(page, "End", "Shift+ArrowLeft");
+			expect(await copies(page)).toBe(records.slice(-1));
+			// A word does not end where what is here of it does, however soon it is copied.
+			await page.mouse.dblclick(...(await before(page, 3, 30)));
+			expect(await copies(page)).toBe(letters);
+			await expect(button(page, all)).toBeVisible();
+			await keys(page, "ControlOrMeta+a", "Escape");
+		}
+	});
+
+	test("of a line that is never shown whole its end is its end too", async ({
 		page,
 	}) => {
 		await opens(page, "=long");
-		await text(page).focus();
-		await keys(page, "ArrowDown", "End", "ArrowRight");
-		const more = button(page, "Show all of line 2");
-		await expect(more).toHaveCount(0);
-		await keys(page, "Shift+ArrowRight");
-		expect(await copies(page)).toBe(TEXTS.long.line(1)[2000]);
+		const line = TEXTS.long.line(4);
+		expect(line.length).toBeGreaterThan(200_000);
+		await page.mouse.click(...(await before(page, 5, 20)));
+		await keys(page, "Shift+End");
+		expect(await copies(page)).toBe(line.slice(20));
+		await expect(
+			button(
+				page,
+				`Copy ${(line.length - 20).toLocaleString("en-US")} characters`,
+			),
+		).toBeVisible();
+		await keys(page, "Shift+Home");
+		expect(await copies(page)).toBe(line.slice(0, 20));
 	});
 });
 
@@ -626,7 +655,7 @@ test.describe("taking from it", () => {
 		await keys(page, "Shift+ArrowRight");
 		expect(await copies(page)).toBe("✅");
 		await keys(page, "End", "Shift+Home");
-		await expect(spoken(page)).toContainText("46 characters selected");
+		await expect(spoken(page)).toContainText("39 characters selected");
 		expect(await copies(page)).toBe(TEXTS.letters.line(3));
 		await keys(page, "ArrowDown", "Home", "Shift+ArrowDown", "Shift+End");
 		expect(await copies(page)).toBe("a\ttab\tand\tcolumns\n1\t22\t333");
@@ -690,6 +719,15 @@ test.describe("finding in it", () => {
 		await keys(page, "Escape");
 		await expect.poll(() => sight(page)).toEqual(was);
 		await expect(hits(page)).toHaveCount(0);
+		// Who has scrolled from there went on too.
+		await finds(page, "epoch 3 step 0/", "1/1");
+		await text(page).hover();
+		await page.mouse.wheel(0, ROW * 9);
+		const on = await sight(page);
+		expect(on[0]).toBeGreaterThan(95);
+		await field(page).fill("");
+		await expect(hits(page)).toHaveCount(0);
+		expect(await sight(page)).toEqual(on);
 		await finds(page, "OutOfMemory", "1/1");
 		await keys(page, "Enter");
 		await button(page, "Clear").click();
@@ -710,7 +748,7 @@ test.describe("finding in it", () => {
 		// Here the file has these words itself.
 		await finds(page, "line 212", "1/1");
 		await isInSight(page, 4201);
-		await finds(page, "nowhere", "0");
+		await finds(page, "nowhere", "None");
 		await expect(spoken(page)).toContainText("No line has nowhere");
 		await keys(page, "Enter");
 		await expect(hits(page)).toHaveCount(0);
@@ -842,7 +880,7 @@ test.describe("finding in it", () => {
 		await field(page).press("Enter");
 		await expect.poll(nth, { timeout: 20_000 }).toBe(1);
 		// Among these one goes on by their order, also to one that was not named until then.
-		await button(page, "Only lines that have it").click();
+		await button(page, "Only matching lines").click();
 		await field(page).press("Shift+Enter");
 		await expect.poll(nth, { timeout: 20_000 }).toBe(23_459);
 	});
@@ -898,7 +936,7 @@ test.describe("finding in it", () => {
 		const mac = process.platform === "darwin";
 		await keys(page, mac ? "Meta+ArrowDown" : "Control+End");
 		const [end] = await sight(page);
-		await button(page, "Only lines that have it").click();
+		await button(page, "Only matching lines").click();
 		const all = Array.from({ length: LOG.count }, (_, at) => at + 1).filter(
 			(at) => LOG.line(at - 1).includes("epoch 1 "),
 		);
@@ -916,7 +954,7 @@ test.describe("finding in it", () => {
 		const count = (nth: number) =>
 			expect(field(page).locator("..")).toContainText(`${nth}/${WARNS.length}`);
 		await count(3);
-		const isOnly = button(page, "Only lines that have it");
+		const isOnly = button(page, "Only matching lines");
 		await expect(isOnly).toHaveAttribute("aria-pressed", "false");
 		await isOnly.click();
 		await expect(isOnly).toHaveAttribute("aria-pressed", "true");
@@ -987,7 +1025,7 @@ test.describe("finding in it", () => {
 		await at(`${before + 1}/${sum(inLines)}`);
 		// Nobody is brought to another one of the line by seeing only these lines, or all of them again.
 		await keys(page, "Shift+Enter");
-		const isOnly = button(page, "Only lines that have it");
+		const isOnly = button(page, "Only matching lines");
 		for (const pressed of ["true", "false"]) {
 			await isOnly.click();
 			await expect(isOnly).toHaveAttribute("aria-pressed", pressed);
@@ -1001,7 +1039,7 @@ test.describe("finding in it", () => {
 	}) => {
 		await opens(page);
 		await finds(page, "validation", "1/");
-		const isOnly = button(page, "Only lines that have it");
+		const isOnly = button(page, "Only matching lines");
 		await isOnly.click();
 		await expect(isOnly).toHaveAttribute("aria-pressed", "true");
 		const fifth = numbers(page).nth(4);
@@ -1029,7 +1067,7 @@ test.describe("finding in it", () => {
 		const was = await copy.boundingBox();
 		const room = await field(page).boundingBox();
 		await finds(page, "warn", `1/${WARNS.length}`);
-		await expect(button(page, "Only lines that have it")).toBeVisible();
+		await expect(button(page, "Only matching lines")).toBeVisible();
 		expect(await copy.boundingBox()).toEqual(was);
 		expect(await field(page).boundingBox()).toEqual(room);
 		await page.setViewportSize({ width: 420, height: 420 });
@@ -1211,7 +1249,8 @@ test.describe("a file that changes", () => {
 		await opens(page);
 		await text(page).focus();
 		const toEnd = button(page, "To the end");
-		await expect(toEnd).toHaveCount(0);
+		// How a run ended is at the end of its log.
+		await expect(toEnd).toBeVisible();
 		const mac = process.platform === "darwin";
 		await keys(page, mac ? "Meta+ArrowDown" : "Control+End");
 		await expect(numbers(page).last()).toHaveText("4207");
@@ -1277,7 +1316,7 @@ test.describe("a file that changes", () => {
 		expect(await sight(page)).toEqual(was);
 		await expect(button(page, "To the end")).toBeVisible();
 		// Nor do lines that have it go away while there are more of them.
-		await button(page, "Only lines that have it").click();
+		await button(page, "Only matching lines").click();
 		await expect(numbers(page).first()).not.toHaveText(`${was[0]}`);
 		const more = await all();
 		const isBlank = await page.evaluate(

@@ -25,29 +25,33 @@ export function useGrowing(
 	const looks = useEffectEvent(readsOn);
 	const isMore = useEffectEvent(() => hasMore);
 	const wasLive = useRef(false);
+	/** One look at a time, and so long none after it. */
+	const look = useRef({ isOn: false, rests: 0 });
 	useEffect(() => {
 		let timer: ReturnType<typeof setTimeout>;
 		let isOver = false;
-		const waits = (ms: number) => {
+		const waits = (ms: number, isAsked = false) => {
 			clearTimeout(timer);
-			timer = setTimeout(async () => {
-				const began = performance.now();
-				const grew = !document.hidden && (await looks());
-				if (isOver) return;
-				const took = performance.now() - began;
-				waits(
-					Math.max(
-						isMore() ? AT_ONCE : isLive || grew ? SOON : LATER,
-						took * SPARES,
-					),
-				);
-			}, ms);
+			const rests = isAsked ? 0 : look.current.rests - performance.now();
+			timer = setTimeout(
+				async () => {
+					if (look.current.isOn) return waits(AT_ONCE);
+					const began = performance.now();
+					look.current.isOn = true;
+					const grew = !document.hidden && (await looks());
+					const now = performance.now();
+					look.current = { isOn: false, rests: now + (now - began) * SPARES };
+					if (!isOver)
+						waits(isMore() ? AT_ONCE : isLive || grew ? SOON : LATER);
+				},
+				Math.max(ms, rests),
+			);
 		};
 		// What was written last came after the last look.
 		waits(hasMore || wasLive.current ? AT_ONCE : isLive ? SOON : LATER);
 		wasLive.current = isLive;
 		/** Whoever comes back to the window wants to see it as it is now. */
-		const comes = () => !document.hidden && waits(AT_ONCE);
+		const comes = () => !document.hidden && waits(AT_ONCE, true);
 		window.addEventListener("focus", comes);
 		document.addEventListener("visibilitychange", comes);
 		return () => {
