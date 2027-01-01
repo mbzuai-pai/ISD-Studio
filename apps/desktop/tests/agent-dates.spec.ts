@@ -72,11 +72,7 @@ test("a date that cannot be read is said to be that, and nothing is thrown", () 
 	expect(sinceThen(Number.NaN, Date.now())).toBe("Invalid Date");
 });
 
-test("a form has one formatter, until the computer is in another time zone", () => {
-	const at = "2026-12-27T12:00:00Z";
-	// Nothing of another test is left: no other has this zone.
-	process.env.TZ = "Pacific/Chatham";
-	clock(at);
+test("no formatter is made for a date, and the words are right after a journey", () => {
 	const Real = Intl.DateTimeFormat;
 	let made = 0;
 	Intl.DateTimeFormat = new Proxy(Real, {
@@ -85,23 +81,25 @@ test("a form has one formatter, until the computer is in another time zone", () 
 			return Reflect.construct(target, of);
 		},
 	});
+	const inZone = (name: string, at: string) => {
+		process.env.TZ = name;
+		return clock(at);
+	};
 	try {
-		process.env.TZ = "Asia/Tokyo";
-		expect([clock(at), clock(at), clock(at), made]).toEqual([
-			"21:00",
-			"21:00",
-			"21:00",
-			1,
-		]);
-		// As a laptop finds it after a journey.
-		process.env.TZ = "America/New_York";
-		expect([clock(at), clock(at), made]).toEqual(["07:00", "07:00", 2]);
-		// Also where the two agree today and not in summer.
-		process.env.TZ = "UTC";
-		expect(clock(at)).toBe("12:00");
-		process.env.TZ = "Europe/London";
-		expect(clock("2026-07-04T12:00:00Z")).toBe("13:00");
-		expect(made).toBe(4);
+		const winter = "2026-12-27T12:00:00Z";
+		expect(inZone("Asia/Tokyo", winter)).toBe("21:00");
+		expect(inZone("America/New_York", winter)).toBe("07:00");
+		// Two that agree in winter and not in summer, and two that agree in both and not in the month of Ramadan.
+		const summer = "2026-07-04T12:00:00Z";
+		expect(inZone("UTC", winter)).toBe("12:00");
+		expect(inZone("Europe/London", winter)).toBe("12:00");
+		expect(inZone("Europe/London", summer)).toBe("13:00");
+		expect(inZone("UTC", summer)).toBe("12:00");
+		const march = "2026-03-01T12:00:00Z";
+		expect(inZone("Africa/Casablanca", summer)).toBe("13:00");
+		expect(inZone("Africa/Algiers", march)).toBe("13:00");
+		expect(inZone("Africa/Casablanca", march)).toBe("12:00");
+		expect(made).toBe(0);
 	} finally {
 		Intl.DateTimeFormat = Real;
 	}

@@ -738,3 +738,74 @@ test.describe("and yet what a turn shows reaches it", () => {
 		});
 	});
 });
+
+test.describe("a menu whose button goes with the turns closes, though nobody draws the window", () => {
+	test.beforeEach(async ({ page }) => {
+		await open(page);
+		await say(page, "Run touch a.txt");
+		await expect(page.locator("[data-slot=request-card]")).toBeVisible();
+		await does(page, (service) => {
+			const [id] = [...service.services.keys()].slice(-1);
+			void service
+				.of(id)
+				.routes.replyToRequest(id, "approval-1", { option: "allow-once" });
+		});
+		await expect(turn(page, 1).locator("[data-slot=turn-summary]")).toHaveCount(
+			1,
+			{ timeout: 15_000 },
+		);
+	});
+	/** And now it waits for an answer to this. */
+	const asks = async (page: Page, text: string) => {
+		await say(page, text);
+		await expect(page.locator("[data-slot=request-card]")).toBeVisible();
+	};
+	const menu = (page: Page) => page.getByRole("menu");
+	const opens = async (page: Page) => {
+		await page.getByRole("button", { name: "Turn menu" }).first().click();
+		await expect(menu(page)).toBeVisible();
+	};
+
+	test("where another request takes the place of the one before", async ({
+		page,
+	}) => {
+		await asks(page, "Ask which");
+		await page.setViewportSize({ width: 1280, height: 400 });
+		await opens(page);
+		await does(page, (service) => {
+			const [id] = [...service.services.keys()].slice(-1);
+			const session = service.of(id);
+			const [first, had] = session.events.filter(
+				({ kind }) => kind === "approval.requested",
+			);
+			const of = { turn: had?.turn_id ?? "", item: "item-99" };
+			session.emits(
+				"approval.requested",
+				{
+					...first?.data,
+					approval_id: "approval-9",
+					turn_id: of.turn,
+				} as never,
+				of,
+			);
+			session.emits(
+				"approval.answered",
+				{ ...had?.data, option: "allow-once", source: "person" } as never,
+				of,
+			);
+		});
+		await expect(page.locator("[role=log]")).toBeHidden();
+		await expect(menu(page)).toHaveCount(0);
+		await expect
+			.poll(() => page.evaluate(() => document.activeElement === document.body))
+			.toBe(false);
+	});
+
+	test("where the window gets lower", async ({ page }) => {
+		await asks(page, "Run touch b.txt");
+		await opens(page);
+		await page.setViewportSize({ width: 1280, height: 400 });
+		await expect(page.locator("[role=log]")).toBeHidden();
+		await expect(menu(page)).toHaveCount(0);
+	});
+});

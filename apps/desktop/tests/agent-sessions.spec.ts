@@ -744,7 +744,7 @@ test.describe("several sessions", () => {
 			/^Is this stem conserved\?/,
 		]);
 		await expect(row(page, /Fold rna-7/)).toHaveAccessibleDescription(
-			/^Agent 2\. Last used on /,
+			/^Agent 2\. Last used on \d+ (January|February|March|April|May|June|July|August|September|October|November|December) \d{4} at \d\d:\d\d/,
 		);
 		await head(page).click();
 		const items = page.getByRole("menuitemradio");
