@@ -23,7 +23,8 @@ from isd_studio.workspace.registry import Registry
 from isd_workspace_protocol import Actor
 
 ROOT = Path(__file__).resolve().parents[1]
-TOUR = ROOT / "skills" / "isd-find-project-data-and-results"
+SKILLS = ROOT / "src" / "isd_studio" / "skills"
+TOUR = SKILLS / "isd-find-project-data-and-results"
 
 
 def _load() -> Any:
@@ -95,7 +96,7 @@ def assert_found(folder: Path, expected: str) -> None:
 
 
 def test_the_skills_of_the_repository_meet_the_conventions() -> None:
-    reports = checker.check(ROOT / "skills")
+    reports = checker.check(SKILLS)
     names = [report.name for report in reports]
     assert TOUR.name in names
     assert all(name.startswith("isd-") for name in names)  # Studio's own
@@ -286,6 +287,16 @@ def test_a_file_that_is_refused(
     tmp_path: Path, text: str | bytes, expected: str
 ) -> None:
     assert_found(make(tmp_path / "demo", text), expected)
+
+
+def test_a_skill_of_studios_has_no_licence_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files: dict[str, str | bytes] = {"LICENSE": "Words.\n"}
+    folder = make(tmp_path / "demo", files=files)
+    assert problems(folder) == []  # another's skill may have one
+    monkeypatch.setattr(checker, "SKILLS", tmp_path)
+    assert_found(folder, "LICENSE: a skill of Studio's has no licence of its own")
 
 
 def test_skill_md_has_fewer_than_500_lines(tmp_path: Path) -> None:

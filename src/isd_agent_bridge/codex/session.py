@@ -121,6 +121,7 @@ CLAIM_WINDOW = 1.0
 # answer lists every tool of every server (1.8 million characters for five servers in A04's
 # recording, in about a second): it is read for the names and statuses only.
 MCP_STATUS_TIMEOUT = 5.0
+SKILLS_TIMEOUT = 5.0
 # Events that came before anyone listened are kept for the first listener, up to this many;
 # past that the deltas (text, reasoning and command output as they stream) are left out
 # and a notice says how many.
@@ -288,6 +289,7 @@ class CodexSession:
         self.info: SessionInfo | None = None
         self.closing = False
         self.closed = False
+        self._told_no_skills = False  # once for the session, not at each restart
         # the process
         self._link: _Link | None = None
         self._generation = itertools.count(1)
@@ -486,6 +488,8 @@ class CodexSession:
             self._not_closing()
             await server.initialize(self.ctx.version)
             self._not_closing()
+            no_skills = await self._name_skill_folders(server)
+            self._not_closing()
             config_read = await server.request(
                 "config/read", {"cwd": str(self.root), "includeLayers": True}
             )
@@ -609,6 +613,39 @@ class CodexSession:
             if again is not None:
                 self._thread_started_again(again, nothing_lost)
             self._settle_state(self._marker("resumed", thread=self.native_id))
+        if no_skills is not None and not self._told_no_skills:
+            self._told_no_skills = True
+            self._emit(
+                "notice",
+                raw=self._marker("skills-not-loaded", why=no_skills),
+                data={
+                    "code": "skills-not-loaded",
+                    "message": (
+                        "Codex did not take Studio's skills, so this session goes on "
+                        "without them."
+                    ),
+                },
+            )
+
+    async def _name_skill_folders(self, server: AppServer) -> str | None:
+        """Name the spec's folders of skills to this process of Codex, which keeps them
+        for as long as it runs (ADR 0022). None where it took them, or there are none;
+        else why not. A Codex that does not know the method, as an earlier one, answers
+        with an error: the session starts without the skills."""
+        folders = self.spec.skill_folders
+        if not folders:
+            return None
+        try:
+            await server.request(
+                "skills/extraRoots/set",
+                {"extraRoots": [str(folder) for folder in folders]},
+                timeout=SKILLS_TIMEOUT,
+            )
+        except RpcError as error:
+            return f"error {error.code}"
+        except TimeoutError:
+            return "no answer"
+        return None
 
     async def _keep_mark(
         self, mode: str, replaced: str | None, *, ephemeral: bool

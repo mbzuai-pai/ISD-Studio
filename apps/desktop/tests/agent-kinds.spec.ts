@@ -800,11 +800,16 @@ test("choice: a press while the list still moves gives no answer, and one after 
 	});
 	await expect(slot(page, "answers-say")).toContainText("Too early");
 	await expect(answers(page)).toHaveCount(4);
-	await live(page);
-	await answers(page).nth(2).click();
-	await expect(slot(page, "answer-record").last()).toContainText(
-		"You answered “Keep all of them”",
-	);
+	// To press the third one it is brought into view, which moves the list once more: who was too early presses again.
+	await expect(async () => {
+		await live(page);
+		const third = answers(page).nth(2);
+		if (await third.count()) await third.click({ timeout: 1000 });
+		await expect(slot(page, "answer-record").last()).toContainText(
+			"You answered “Keep all of them”",
+			{ timeout: 1000 },
+		);
+	}).toPass();
 });
 
 test("choice: another size of the window leaves the list where the person had scrolled it", async ({

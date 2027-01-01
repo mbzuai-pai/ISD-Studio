@@ -1,10 +1,10 @@
 """The bridge's models match the interface block of ADR 0002, field for field.
 
 The ADR is accepted and is not edited, so its code block is the specification, with the
-method that ADR 0016 adds to the protocol and the types that ADR 0017 and ADR 0020 add
-or change: this test reads them all, and fails when a model gains, loses, reorders, retypes or re-defaults
-a field, when an alias such as ``EventKind`` changes, or when a method of
-``AgentAdapter`` changes its parameters or its result.
+method that ADR 0016 adds to the protocol and the types that ADR 0017, ADR 0020 and ADR 0022
+add or change: this test reads them all, and fails when a model gains, loses, reorders,
+retypes or re-defaults a field, when an alias such as ``EventKind`` changes, or when a method
+of ``AgentAdapter`` changes its parameters or its result.
 """
 
 import ast
@@ -19,6 +19,9 @@ ADR = ROOT / "docs" / "adr" / "0002-agent-adapter-interface.md"
 ADDS = ROOT / "docs" / "adr" / "0016-a-sessions-log-and-run.md"
 CHANGES = ROOT / "docs" / "adr" / "0017-answers-and-approvals-for-a-session.md"
 NOTED = ROOT / "docs" / "adr" / "0020-a-message-is-noted-before-it-is-handed-over.md"
+SKILLS = (
+    ROOT / "docs/adr/0022-studios-skills-reach-a-session-from-a-folder-of-its-own.md"
+)
 
 # What this module defines that the ADR's block does not.
 NOT_IN_ADR = {"BridgeModel"}  # the shared base of every model; see its docstring
@@ -96,10 +99,11 @@ def added_methods() -> dict[str, Method]:
 
 
 def changed_types() -> tuple[dict[str, list[Field]], dict[str, str]]:
-    """The classes and aliases that ADR 0017 and then ADR 0020 add or write anew."""
+    """The classes and aliases that ADR 0017, ADR 0020 and then ADR 0022 add or write
+    anew."""
     classes: dict[str, list[Field]] = {}
     aliases: dict[str, str] = {}
-    for adr in (CHANGES, NOTED):
+    for adr in (CHANGES, NOTED, SKILLS):
         text = adr.read_text(encoding="utf-8")
         block = re.search(r"```python\n(.*?)```", text, re.DOTALL)
         assert block is not None, f"{adr.name} holds its types as Python"

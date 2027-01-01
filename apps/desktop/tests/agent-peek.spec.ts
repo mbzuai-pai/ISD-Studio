@@ -17,13 +17,20 @@ const agents = (page: Page) =>
 /** Writes a message with a reference in it, and sends it. */
 async function refersAgain(page: Page) {
 	const said = await persons(page).count();
-	await field(page).pressSequentially("Compare these with @RNA-003:3-9");
+	// Only the name is typed: each letter takes its time on a slow machine, and the name is what the list opens for.
+	await field(page).fill("With ");
+	await field(page).press("End");
+	await field(page).pressSequentially("@RNA-003:3-9");
 	// The name is picked from the list.
 	await expect(page.getByRole("option", { name: /RNA-003/ })).toBeVisible();
 	await field(page).press("Enter");
 	await expect(panel(page).locator("[data-slot=mention]")).toHaveCount(1);
 	await field(page).press("Enter");
 	await expect(persons(page)).toHaveCount(said + 1);
+	// Its turn is over: until then the next message is not taken.
+	await expect(panel(page).locator("[data-slot=turn-summary]")).toHaveCount(
+		said + 1,
+	);
 }
 /** The first such message, in a project with another session beside this one. */
 async function refers(page: Page) {
@@ -88,7 +95,7 @@ test("the card of a chip makes way for a request that grows to where it is", asy
 	await refers(page);
 	await say(page, "Run touch a.txt");
 	await expect(request(page)).toBeVisible();
-	// While a request waits the service is asked now and then whether it is there, and its answer draws every turn.
+	// Nothing more is read of the session meanwhile, so that nothing but the request's growth can move the card.
 	await holds(page, "readSession", "session-3");
 	await persons(page).click();
 	await expect(peek(page)).toBeVisible();

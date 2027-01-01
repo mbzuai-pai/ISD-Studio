@@ -2306,6 +2306,10 @@ class Core:
     def info(self, session_id: str) -> SessionInfo:
         return self._session(session_id).info
 
+    def notice(self, session_id: str, code: str, message: str) -> None:
+        """Say in a session what the service knows and its runtime does not."""
+        self._session(session_id).publish("notice", {"code": code, "message": message})
+
     async def capabilities(self, session_id: str) -> Capabilities:
         """What the session's runtime can do."""
         return await self._session(session_id).adapter.capabilities()
