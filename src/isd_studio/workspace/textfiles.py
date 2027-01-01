@@ -62,6 +62,9 @@ _SEQUENCE: Final = re.compile(
 _LONGEST_SEQUENCE: Final = 4_100
 """No sequence is longer; only a run of ESC is a longer match of :data:`_SEQUENCE`, and
 a part can end anywhere in it."""
+_TO_THE_START: Final = (b"\x1b[G", b"\x1b[0G", b"\x1b[1G")
+"""The sequences that go to the beginning of the line, which a spinner writes as others
+write a CR."""
 _VISIBLE: Final = re.compile(rb"[^ \t\r]")
 Found: TypeAlias = "tuple[array[int], int]"
 """What :func:`search` gives."""
@@ -96,7 +99,8 @@ def shown_lines(piece: bytes, end: bytes) -> tuple[list[bytes], bool, bool]:
     ended = piece.endswith(end)  # asked before: a last line can be a sequence alone
     sequences = b"\x1b" in piece
     if sequences:
-        piece = _plain(piece)
+        # where a CR ends a line, none of these is made one
+        piece = _plain(piece, as_cr=end == b"\n")
     written_over = False
     lines = piece.split(end)
     if ended:
@@ -109,9 +113,10 @@ def shown_lines(piece: bytes, end: bytes) -> tuple[list[bytes], bool, bool]:
     return lines, sequences, written_over
 
 
-def _plain(data: bytes) -> bytes:
-    """``data`` without its terminal sequences. A long line is taken in parts: over
-    millions of sequences one pass would hold every other request up for seconds."""
+def _plain(data: bytes, as_cr: bool) -> bytes:
+    """``data`` without its terminal sequences, those of :data:`_TO_THE_START` made CRs
+    with ``as_cr``. A long line is taken in parts: over millions of sequences one pass
+    would hold every other request up for seconds."""
     parts = []
     at = 0
     while at < len(data):
@@ -122,7 +127,11 @@ def _plain(data: bytes) -> bytes:
                 if found.start() >= end:
                     break
                 end = max(end, found.end())
-        parts.append(_SEQUENCE.sub(b"", data[at:end]))
+        part = data[at:end]
+        if as_cr:
+            for sequence in _TO_THE_START:
+                part = part.replace(sequence, b"\r")
+        parts.append(_SEQUENCE.sub(b"", part))
         at = end
     return b"".join(parts)
 

@@ -323,6 +323,40 @@ def test_terminal_sequences_are_left_out(line: bytes, expected: str) -> None:
     assert shown(line + b"\nnext\n") == ([expected, "next"], line != expected.encode())
 
 
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (b"fetching\x1b[1Gdone", "done"),
+        (b"fetching\x1b[0Gdone", "done"),
+        (b"fetching\x1b[Gdone", "done"),
+        (b"fetching\x1b[2K\x1b[1G", "fetching"),  # nothing was written after
+        (b"fetching\x1b\x1b[1Gdone", "done"),
+    ],
+)
+def test_going_to_the_beginning_of_the_line_is_a_cr(line: bytes, expected: str) -> None:
+    found = textfiles.shown_lines(line + b"\n", b"\n")
+    assert found == ([expected.encode()], True, line.endswith(b"done"))
+
+
+@pytest.mark.parametrize(
+    ("line", "expected", "left_out"),
+    [
+        # other places in the line
+        (b"12\x1b[2G34\x1b[10G5\x1b[11G", "12345", True),
+        (b"ab\x1b[1;1Gc\x1b[01Gd", "abcd", True),
+        (b"a\x08b\x08", "a\x08b\x08", False),
+    ],
+)
+def test_what_does_not_go_to_the_beginning_of_the_line(
+    line: bytes, expected: str, left_out: bool
+) -> None:
+    assert shown(line + b"\n") == ([expected], left_out)
+
+
+def test_in_a_file_without_lf_no_sequence_ends_a_line(lab: Lab) -> None:
+    assert lines(text(lab, b"a\x1b[1Gb\rc\x1b[G\r")) == ["ab", "c"]
+
+
 def test_no_sequence_goes_over_the_end_of_a_line() -> None:
     data = b"a\x1b]0;title\nb\x07\n\x1b[1\n2m\n"
     assert shown(data) == (["a0;title", "b\x07", "", "2m"], True)
@@ -388,7 +422,7 @@ def test_a_sequence_that_the_end_of_a_part_cuts(
     )
     for size in range(1, len(data) + 2):
         monkeypatch.setattr(textfiles, "_PART", size)
-        assert textfiles._plain(data) == b"abcdefghij", size
+        assert textfiles._plain(data, True) == b"abcdefghij", size
 
 
 def test_a_run_of_escapes_that_the_end_of_a_part_cuts(
@@ -399,7 +433,7 @@ def test_a_run_of_escapes_that_the_end_of_a_part_cuts(
     reach = len(data) - textfiles._LONGEST_SEQUENCE
     for size in [1, 100, *range(reach - 12, reach + 2)]:
         monkeypatch.setattr(textfiles, "_PART", size)
-        assert textfiles._plain(data) == b"ab", size
+        assert textfiles._plain(data, True) == b"ab", size
 
 
 def test_a_run_of_escapes_goes_at_once() -> None:
@@ -438,7 +472,7 @@ def test_a_long_line_is_taken_in_parts(monkeypatch: pytest.MonkeyPatch) -> None:
     noted = SimpleNamespace(sub=sub, finditer=real.finditer)
     monkeypatch.setattr(textfiles, "_SEQUENCE", noted)
     data = b"x\x1b[0m" * 700_000
-    assert textfiles._plain(data) == b"x" * 700_000
+    assert textfiles._plain(data, True) == b"x" * 700_000
     assert len(passed) > 2
     assert max(passed) <= textfiles._PART + textfiles._LONGEST_SEQUENCE
 
