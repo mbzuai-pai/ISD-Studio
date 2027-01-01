@@ -167,6 +167,13 @@ class Computations(Protocol):
     """The jobs and runs of a project, which are not in its database (ADR 0003, section
     6). ``db`` is the snapshot that the rest of the answer is read from."""
 
+    def ready(self, ref: ParsedRef) -> None:
+        """Ask what ``find`` will need that a snapshot must not wait for, before one is
+        taken."""
+
+    def ready_page(self, after: int, limit: int) -> None:
+        """The same for ``listed``."""
+
     def find(
         self, db: sqlite3.Connection, kind: str, name: str
     ) -> tuple[str, Callable[[], JobInfo]] | None:

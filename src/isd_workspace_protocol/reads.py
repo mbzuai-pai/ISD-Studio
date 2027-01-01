@@ -178,8 +178,8 @@ class SelectionInfo(ProtocolModel):
 
 class JobInfo(ProtocolModel):
     """A job of the project, or its run, which are one computation (ADR 0003, section 6).
-    No value in it names a place on a computer beyond a file's name, and what is shaped
-    like a secret is left out."""
+    As far as Studio can tell them, places on a computer are cut to their last name and
+    what is shaped like a secret is left out; this is best effort."""
 
     kind: Literal["job", "run"]
     job: ResourceRef | None
@@ -208,6 +208,9 @@ class JobInfo(ProtocolModel):
     """The experiments and artifacts that it made in the project."""
     result: dict[str, Any] | None
     """What it answered, whole; null where it has answered nothing."""
+    unrecorded: bool = False
+    """The job has ended and the project has not recorded the end yet, so ``outputs`` and
+    ``finished`` are not there yet: it does not say that the job made nothing."""
 
 
 class ResourceMark(Mark):

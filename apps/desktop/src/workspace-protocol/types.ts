@@ -207,8 +207,8 @@ export type Job = {
 
 /**
  * A job of the project, or its run, which are one computation (ADR 0003, section 6).
- * No value in it names a place on a computer beyond a file's name, and what is shaped
- * like a secret is left out.
+ * As far as Studio can tell them, places on a computer are cut to their last name and
+ * what is shaped like a secret is left out; this is best effort.
  */
 export type JobInfo = {
 	kind: "job" | "run";
@@ -240,6 +240,11 @@ export type JobInfo = {
 	outputs: ResourceRef[];
 	/** What it answered, whole; null where it has answered nothing. */
 	result: { [key: string]: unknown } | null;
+	/**
+	 * The job has ended and the project has not recorded the end yet, so `outputs` and
+	 * `finished` are not there yet: it does not say that the job made nothing.
+	 */
+	unrecorded?: boolean;
 };
 
 export type Label = {

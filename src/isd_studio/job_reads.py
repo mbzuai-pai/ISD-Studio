@@ -1,23 +1,34 @@
 """A project's jobs and runs, as a read answers them (ADR 0003, sections 1 and 6; ADR 0023).
 
-Two places hold them: the queue, in the data folder, which knows how a job stands now, and
-the run record, in the project folder, which keeps what was read and made and goes with a
-copy of the project. ``job/<n>`` is the job of that number in the queue where it is this
-project's, and otherwise the newest run that names it. Another computer numbers its jobs
-too, so a run that came with a copy names its job only where ``job/<n>`` reads that run
-back. A session's run is not read here: what it holds is the session's log.
+Two places hold them: the queue, in the data folder, which knows how a job stands now and
+keeps what its command said it reads, and the run record, in the project folder, which keeps
+what was read and made and goes with a copy of the project. ``job/<n>`` is the job of that
+number in the queue where it is this project's, and otherwise the newest run that names it.
+Another computer numbers its jobs too, so a run that came with a copy names its job only
+where ``job/<n>`` reads that run back. A session's run is not read here: what it holds is the
+session's log.
 
-No log is served, since no job writes one yet. Why a job failed is its error, which keeps
-the end of a failed worker's output. Nothing in an answer names a place on a computer
-beyond a file's name (Studio's own folder and the project's are marked instead), and what
-is shaped like a secret is left out.
+The queue is asked before a snapshot of the project is taken, and not for long: a busy queue
+holds up nothing else. No log is served, since no job writes one yet. Why a job failed is its
+error, which keeps the end of a failed worker's output.
+
+An answer leaves out, as far as it can tell them, places on a computer and what is shaped
+like a secret: Studio's own folder and the project's are marked, and any other path is cut
+from where it begins to the end of its line or to its closing quote, and only its last name
+is left. This is best effort. It does not find a path that does not begin as one (a relative
+one, or one written in percent signs or another code), a host or a user's name outside a
+path, or a key of a shape that ``isd_agent_bridge.redact`` does not know.
 """
 
+import contextlib
 import logging
+import math
 import os
 import re
 import sqlite3
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 
@@ -25,33 +36,59 @@ from pydantic import ValidationError
 
 from isd_agent_bridge.eventlog import LogScrubber
 from isd_studio import safeguards
-from isd_studio.jobs import Jobs
+from isd_studio.jobs import WAIT, Jobs
 from isd_studio.paths import data_directory
+from isd_studio.workspace.answering import Unanswered, folder_of
 from isd_studio.workspace.projects import Project
 from isd_studio.workspace.runs import Pin, Run, RunError, Runs, UnknownRun
 from isd_workspace_protocol import Actor
 from isd_workspace_protocol.reads import JobInfo, ListedJob
-from isd_workspace_protocol.refs import ResourceRef
+from isd_workspace_protocol.refs import ParsedRef, ResourceRef
 
 __all__ = ["JobReads"]
 
 log = logging.getLogger(__name__)
 
-_ROOT: Final = r"(?:~?/|[A-Za-z]:[\\/]|\\\\)"
-_PART: Final = r"""[^\s'"/\\:,;()\[\]{}<>|]"""
-# a text that is a path and nothing else, which may have spaces in it
-_WHOLE: Final = re.compile(rf"""{_ROOT}[^\n:'"]*""")
-_QUOTED: Final = re.compile(rf"""(['"])({_ROOT}[^'"\n]*)\1""")
-# a path in a sentence, of two parts or more; not what follows a mark such as <studio>,
-# and not the part of a URL after its host
-_WITHIN: Final = re.compile(rf"(?<![\w.~/\\:>-]){_ROOT}(?:{_PART}+[/\\])+{_PART}*")
+_SOON: Final = 2.0  # how long a read waits for the queue's database
+_OVER: Final = frozenset({"succeeded", "failed", "cancelled"})
+_NUMBERS: Final = 10**15  # a job's number is below this, as a reference holds one
+_DEEPEST: Final = 100  # the most levels of a result or of parameters that are read
+
+# a URL, whose own slashes begin no path, and the name and password in one
+_URL: Final = re.compile(r"""[A-Za-z][A-Za-z0-9+.\-]*://[^\s'"<>]*""")
+_USER: Final = re.compile(r"(?<=://)[^\s/?#]*@")
+# where a path begins; one from the root by a folder, so that "/help" is no path
+_PATH: Final = re.compile(
+    r"""(?<![\w./~<>+\\-])/(?=[^\s'"/\\:,;()\[\]{}<>|]+/)   # /a/
+    | (?<=-[A-Za-z])/(?=[^\s/'"]+/)             # -L/a/
+    | (?<![\w.])~[\w.\-]*/(?=[^\s/'"])          # ~/a, ~ada/a
+    | \$\{?\w+\}?/(?=[^\s/'"])                  # $HOME/a
+    | (?<![A-Za-z0-9])[A-Za-z]:[\\/]            # C:\a
+    | \\\\(?=[^\s\\])                           # \\host\a
+    """,
+    re.VERBOSE,
+)
 
 
 class _Queued(NamedTuple):
     """A job of the project in the queue."""
 
     row: Mapping[str, Any]
-    run: str | None  # the run of the command that asked for it
+    command: str | None  # the command that asked for it
+    asked: Run | None  # its run as that command wrote it: what it reads, and when
+    recorded: bool  # whether the project has its end
+    actor: Actor | None
+
+
+class _Seen(NamedTuple):
+    """What was read of a run's record, while its file stays as it was."""
+
+    stamp: tuple[int, ...]
+    of_job: bool
+    number: int | None
+
+
+_SEEN: dict[str, dict[str, _Seen]] = {}  # by project folder, then by run
 
 
 class _Hide:
@@ -64,40 +101,104 @@ class _Hide:
         self._data = sorted(spelled, key=len, reverse=True)
 
     def text(self, value: str) -> str:
+        value = value.encode("utf-8", "replace").decode()  # half a character is none
         value = safeguards.SECRETS.text(value).replace("file://", "")
         for folder in self._data:
             value = value.replace(folder, "<studio>")
         value = self._log.text(value)  # the shapes of tokens, the project, the home
-        if _WHOLE.fullmatch(value):
-            return _name(value)
-        value = _QUOTED.sub(lambda m: m[1] + _name(m[2]) + m[1], value)
-        return _WITHIN.sub(lambda m: _name(m[0]), value)
+        return "\n".join(map(_cut, _USER.sub("", value).split("\n")))
 
     def __call__(self, value: Any) -> Any:
         if isinstance(value, str):
             return self.text(value)
+        if isinstance(value, float) and not math.isfinite(value):
+            return None  # JSON has no such number
         if isinstance(value, list):
             return [self(item) for item in value]
         if isinstance(value, dict):
-            return {self.text(key): self(item) for key, item in value.items()}
+            kept: dict[str, Any] = {}
+            for key, item in value.items():
+                name = self.text(key)
+                while name in kept:  # two names that were cut to one: keep both
+                    name = f"{name} (again)"
+                kept[name] = self(item)
+            return kept
         return value
 
 
-def _name(path: str) -> str:
-    return re.split(r"[/\\]+", path.rstrip("/\\"))[-1]
+def _cut(line: str) -> str:
+    """``line`` with each path in it left as its last name. A folder's name may hold
+    spaces, commas or brackets, so a path goes on to its closing quote or the line's end."""
+    urls = [found.span() for found in _URL.finditer(line)]
+    kept: list[str] = []
+    done = 0
+    for found in _PATH.finditer(line):
+        start = found.start()
+        if start < done or any(first <= start < end for first, end in urls):
+            continue
+        before = line[start - 1 : start]
+        closing = None
+        if before in ("'", '"'):  # a quote before a letter is an apostrophe
+            closing = re.compile(rf"{before}(?!\w)").search(line, start)
+        kept.append(line[done:start])
+        done = len(line) if closing is None else closing.start()
+        kept.append(re.split(r"[/\\]+", line[start:done].rstrip("/\\"))[-1])
+    return "".join(kept) + line[done:]
+
+
+def _time(value: str | None) -> str | None:
+    """A time as it stands, or nothing: a record is a file that others can write."""
+    if value is not None:
+        with contextlib.suppress(ValueError):
+            datetime.fromisoformat(value)
+            return value
+    return None
+
+
+def _shallow(value: Any) -> bool:
+    """Whether a value is nested no deeper than an answer can carry."""
+    level = [value]
+    for _ in range(_DEEPEST):
+        level = [
+            item
+            for held in level
+            if isinstance(held, (dict, list))
+            for item in (held.values() if isinstance(held, dict) else held)
+        ]
+        if not level:
+            return True
+    return False
 
 
 class JobReads:
-    """The jobs and runs of one project (``isd_studio.workspace.reads.Computations``).
+    """The jobs and runs of one project (``isd_studio.workspace.reads.Computations``), for
+    one request.
 
-    A run record is a file in the project, which something else than Studio can write:
-    what of it is not what Studio writes is left out, not trusted.
+    A run record is a file in the project, which something else than Studio can write: a
+    record that is not what Studio writes is left out, and only that one.
     """
 
     def __init__(self, queue: Jobs, project: Project) -> None:
         self.queue = queue
         self.project = project
         self.runs = Runs(project)
+        self._asked: dict[int, _Queued | None] = {}  # what the queue said, by number
+
+    def ready(self, ref: ParsedRef) -> None:
+        if len(ref.path) != 1:
+            return
+        segment = ref.path[0]
+        if segment.kind == "job" and segment.id.isdecimal():
+            self._ask(int(segment.id))
+        elif segment.kind == "run":
+            record = self._run(segment.id)
+            if record is not None and record.job is not None:
+                self._ask(record.job)
+
+    def ready_page(self, after: int, limit: int) -> None:
+        for _, number in self._index[after : after + limit]:
+            if number is not None:
+                self._ask(number)
 
     def find(
         self, db: sqlite3.Connection, kind: str, name: str
@@ -110,8 +211,8 @@ class JobReads:
         else:
             number = int(name)
             job = self._queued(db, number)
-            if job is not None and job.run is not None:
-                record = self._run(job.run)
+            if job is not None and job.asked is not None:
+                record = self._run(job.asked.id)
             else:
                 record = self._newest(number, job)
             if job is None and record is None:
@@ -122,14 +223,28 @@ class JobReads:
     def listed(
         self, db: sqlite3.Connection, after: int, limit: int
     ) -> tuple[list[ListedJob], int]:
-        records = [run for run in map(self._run, self._ids()) if run is not None]
-        newest = {run.job: run.id for run in records if run.job is not None}
-        page = records[after : after + limit]
-        return [self._listed(db, run, newest.get) for run in page], len(records)
+        runs = self._index
+        page = [self._run(run_id) for run_id, _ in runs[after : after + limit]]
+        newest = {number: run_id for run_id, number in runs if number is not None}
+        items = [self._listed(db, run, newest.get) for run in page if run is not None]
+        return items, len(runs)
 
-    # What the two places hold ----------------------------------------------------------
+    # What the queue holds --------------------------------------------------------------
 
-    def _queued(self, db: sqlite3.Connection, number: int) -> _Queued | None:
+    def _ask(self, number: int) -> _Queued | None:
+        """The queue's job of a number, where it is this project's."""
+        if number not in self._asked:
+            token = WAIT.set(_SOON)
+            try:
+                self._asked[number] = self._job(number)
+            except (sqlite3.Error, OSError) as exc:
+                log.warning("The list of jobs could not be had", exc_info=True)
+                raise Unanswered("job_list_busy", self.project.folder, 5) from exc
+            finally:
+                WAIT.reset(token)
+        return self._asked[number]
+
+    def _job(self, number: int) -> _Queued | None:
         try:
             row = self.queue.get(number)
         except KeyError:
@@ -137,48 +252,92 @@ class JobReads:
         if row["project_id"] != self.project.project_id:
             return None
         kept = self.queue.commanded(number)
-        if kept is None:
-            return _Queued(row, None)
-        if kept.project != self.project.uuid:
+        if kept is not None and kept.project != self.project.uuid:
             return None  # another folder has had the integer since
+        actor = self.queue.submitter(number)
+        if kept is None:
+            return _Queued(row, None, None, True, actor)
+        asked = Run.model_validate_json(kept.run)
+        return _Queued(row, kept.command, asked, kept.recorded, actor)
+
+    def _queued(self, db: sqlite3.Connection, number: int) -> _Queued | None:
+        job = self._ask(number)
+        if job is None or job.command is None:
+            return job
         stored = db.execute(
-            "SELECT status FROM commands WHERE id = ?", (kept.command,)
+            "SELECT status FROM commands WHERE id = ?", (job.command,)
         ).fetchone()
         if stored is None or stored[0] != "applied":
             return None  # held, or never stored: the project does not have it
-        return _Queued(row, Run.model_validate_json(kept.run).id)
+        return job
 
-    def _ids(self) -> list[str]:
+    # What the project's folder holds ---------------------------------------------------
+
+    @contextlib.contextmanager
+    def _in_folder(self) -> Iterator[None]:
+        calls = folder_of(self.project.folder)
+        calls.refuse()
+        with calls.call():
+            yield
+
+    @cached_property
+    def _index(self) -> list[tuple[str, int | None]]:
+        """The runs of the project's jobs, oldest first, each with the number it names. A
+        record is read again only where its file has changed."""
+        key = str(self.project.folder)
+        before = _SEEN.get(key, {})
+        seen: dict[str, _Seen] = {}
         try:
-            return self.runs.ids()
-        except RunError:
+            with self._in_folder():
+                for run_id, stamp in self.runs.stamped():
+                    known = before.get(run_id)
+                    if known is None or known.stamp != stamp:
+                        record = self._load(run_id)
+                        if record is None:
+                            continue
+                        known = _Seen(stamp, record.kind == "job", record.job)
+                    seen[run_id] = known
+        except (RunError, OSError):
             log.warning("The runs of a project could not be listed", exc_info=True)
-            return []
+        _SEEN[key] = seen
+        return [(run_id, run.number) for run_id, run in seen.items() if run.of_job]
+
+    def _load(self, run_id: str) -> Run | None:
+        """A run as its record has it, or None where there is none that can be read."""
+        try:
+            with self._in_folder():
+                record = self.runs.read(run_id)
+        except UnknownRun:
+            return None
+        except (RunError, OSError, RecursionError):
+            log.warning("A run could not be read", exc_info=True)
+            return None
+        number = record.job
+        if number is not None and not 0 < number < _NUMBERS:
+            log.warning("Run %s names what is no job's number", record.id)
+            return None
+        if not math.isfinite(record.progress):
+            log.warning("Run %s has a progress that is no number", record.id)
+            return None
+        return record
 
     def _run(self, run_id: str) -> Run | None:
         """The run of a job, or None where the project has none that can be read."""
-        try:
-            record = self.runs.read(run_id)
-        except UnknownRun:
-            return None
-        except RunError:
-            log.warning("A run could not be read", exc_info=True)
-            return None
-        return record if record.kind == "job" else None
+        record = self._load(run_id)
+        return record if record is not None and record.kind == "job" else None
 
     def _newest(self, number: int, job: _Queued | None = None) -> Run | None:
         """The newest run that names a number; of ``job`` where the queue has one."""
-        for run_id in reversed(self._ids()):
-            record = self._run(run_id)
-            if record is not None and record.job == number:
-                if job is not None and not _is_of(job, record):
-                    continue
-                return record
+        for run_id, named in reversed(self._index):
+            if named == number:
+                record = self._run(run_id)
+                if record is not None and (job is None or _is_of(job, record)):
+                    return record
         return None
 
     def _newest_id(self, number: int) -> str | None:
-        record = self._newest(number)
-        return None if record is None else record.id
+        runs = reversed(self._index)
+        return next((run_id for run_id, named in runs if named == number), None)
 
     def _job_of(
         self,
@@ -199,12 +358,17 @@ class JobReads:
     def _kept(self, record: Run) -> Any:
         """What the run kept beside its record, or None."""
         try:
-            return self.runs.result(record.id)
-        except RunError:
+            with self._in_folder():
+                return self.runs.result(record.id)
+        except (RunError, OSError, RecursionError):
             log.warning("A run's result could not be read", exc_info=True)
             return None
 
     # The answers -----------------------------------------------------------------------
+
+    @cached_property
+    def _hide(self) -> _Hide:
+        return _Hide(self.project.folder)
 
     def _info(
         self,
@@ -232,7 +396,15 @@ class JobReads:
             elif status == "failed":
                 said = kept.get("error") if isinstance(kept, dict) else None
                 error = said if isinstance(said, str) else message or None
-        hide = _Hide(self.project.folder)
+        # what it reads, and when it was asked: as the queue kept it, where it has it
+        asked = record if job is None or job.asked is None else job.asked
+        unrecorded = (
+            job is not None
+            and not job.recorded
+            and job.row["status"] in _OVER
+            and (record is None or record.status in ("queued", "running"))
+        )
+        hide = self._hide
         uri = f"isd://{self.project.uuid}"
         return JobInfo(
             kind="run" if kind == "run" else "job",
@@ -244,15 +416,20 @@ class JobReads:
             message=hide.text(message),
             error=None if error is None else hide.text(error),
             actor=self._actor(job, record),
-            queued=None if record is None else record.queued,
-            started=None if record is None else record.started,
-            finished=None if record is None else record.finished,
+            queued=None if asked is None else _time(asked.queued),
+            started=None if record is None else _time(record.started),
+            finished=None if record is None else _time(record.finished),
             device=hide.text(device) if isinstance(device, str) else None,
-            inputs=[] if record is None else _refs(record.inputs),
-            models=[] if record is None else _refs(record.models),
-            parameters=hide(parameters) if isinstance(parameters, dict) else {},
+            inputs=[] if asked is None else _refs(asked.inputs),
+            models=[] if asked is None else _refs(asked.models),
+            parameters=hide(parameters)
+            if isinstance(parameters, dict) and _shallow(parameters)
+            else {},
             outputs=[] if record is None else _refs(record.outputs),
-            result=hide(result) if isinstance(result, dict) else None,
+            result=hide(result)
+            if isinstance(result, dict) and _shallow(result)
+            else None,
+            unrecorded=unrecorded,
         )
 
     def _listed(
@@ -264,25 +441,23 @@ class JobReads:
         number, job = self._job_of(db, record, newest)
         uri = f"isd://{self.project.uuid}"
         run = ResourceRef(uri=f"{uri}/run/{record.id}")
-        hide = _Hide(self.project.folder)
+        asked = record if job is None or job.asked is None else job.asked
         return ListedJob(
             kind="job",
             ref=run
             if number is None
             else ResourceRef(uri=f"{uri}/job/{number}", label=f"Job-{number}"),
             run=run,
-            operation=hide.text(record.operation),
-            status=hide.text(record.status if job is None else job.row["status"]),
+            operation=self._hide.text(record.operation),
+            status=self._hide.text(record.status if job is None else job.row["status"]),
             actor=self._actor(job, record),
-            queued=record.queued,
+            queued=_time(asked.queued),
         )
 
     def _actor(self, job: _Queued | None, record: Run | None) -> Actor:
         """Who asked, as the queue recorded it, else as the run says."""
-        if job is not None:
-            who = self.queue.submitter(job.row["id"])
-            if who is not None:
-                return who
+        if job is not None and job.actor is not None:
+            return job.actor
         if record is not None:
             try:
                 return Actor.model_validate(record.actor)
@@ -293,8 +468,8 @@ class JobReads:
 
 def _is_of(job: _Queued, record: Run) -> bool:
     """Whether a run is that of a job of the queue."""
-    if job.run is not None:
-        return job.run == record.id
+    if job.asked is not None:
+        return job.asked.id == record.id
     # no command asked for it, so it has a run only where migration made it one
     return (job.row["operation"], job.row["parameters"]) == (
         record.operation,

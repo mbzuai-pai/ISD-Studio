@@ -33,9 +33,14 @@ def _proves(raw: bytes, expected: str) -> bool:
 class StudioError(RuntimeError):
     """The local service could not complete the requested operation."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(
+        self, message: str, status: int | None = None, *, sent: bool = False
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.sent = sent
+        """Whether a request had gone out when it failed, so that it may have been
+        taken."""
 
 
 class StudioClient:
@@ -172,7 +177,9 @@ class StudioClient:
             response = conn.getresponse()
             status, reason, raw = response.status, response.reason, response.read()
         except (OSError, http.client.HTTPException) as exc:
-            raise self._unreachable(exc) from exc
+            failed = self._unreachable(exc)
+            failed.sent = True
+            raise failed from exc
         finally:
             conn.close()
         return status, reason, raw

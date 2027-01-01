@@ -805,7 +805,7 @@
       "type": "object"
     },
     "JobInfo": {
-      "description": "A job of the project, or its run, which are one computation (ADR 0003, section 6).\nNo value in it names a place on a computer beyond a file's name, and what is shaped\nlike a secret is left out.",
+      "description": "A job of the project, or its run, which are one computation (ADR 0003, section 6).\nAs far as Studio can tell them, places on a computer are cut to their last name and\nwhat is shaped like a secret is left out; this is best effort.",
       "properties": {
         "kind": {
           "enum": [
@@ -953,6 +953,11 @@
             }
           ],
           "description": "What it answered, whole; null where it has answered nothing."
+        },
+        "unrecorded": {
+          "default": false,
+          "description": "The job has ended and the project has not recorded the end yet, so ``outputs`` and\n``finished`` are not there yet: it does not say that the job made nothing.",
+          "type": "boolean"
         }
       },
       "required": [

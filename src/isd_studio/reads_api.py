@@ -19,6 +19,7 @@ them only in a preview (``project_routes.py``).
 
 import contextlib
 from collections.abc import Callable, Iterator
+from operator import methodcaller
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -105,7 +106,8 @@ def reads_router(
             )
         asked = None if mention else asked_for(q)
         typed = q[1:].rstrip(" ")  # a space at the end of a mention counts for nothing
-        with view_of(projects, project, reading, computations) as view:
+        ahead = None if asked is None else _ready(asked)
+        with view_of(projects, project, reading, computations, ahead) as view:
             more = False
             meant: list[Resolved] = []
             if asked is not None:
@@ -127,7 +129,8 @@ def reads_router(
     @router.get("/resource")
     def resource(project: str, reading: Reading, ref: _Query) -> Resource:
         asked = asked_for(ref)
-        with view_of(projects, project, reading, computations) as view:
+        ahead = _ready(asked)
+        with view_of(projects, project, reading, computations, ahead) as view:
             found = get(view, asked.parsed())
         if found is None:
             raise HTTPException(404, say("target_not_there"))
@@ -147,7 +150,10 @@ def reads_router(
             raise HTTPException(422, "Send 'dataset' with kind=record, and only then.")
         if experiment is not None and kind != "artifact":
             raise HTTPException(422, "Send 'experiment' only with kind=artifact.")
-        with view_of(projects, project, reading, computations) as view:
+        ahead = None
+        if kind == "job":
+            ahead = methodcaller("ready_page", after, limit)
+        with view_of(projects, project, reading, computations, ahead) as view:
             page = listing(
                 view, kind, within=dataset or experiment, after=after, limit=limit
             )
@@ -165,24 +171,34 @@ def asked_for(text: str) -> ResourceRef:
         raise HTTPException(422, say("reference_unreadable")) from exc
 
 
+def _ready(asked: ResourceRef) -> Callable[[Computations], None]:
+    return methodcaller("ready", asked.parsed())
+
+
 @contextlib.contextmanager
 def view_of(
     projects: Projects,
     name: str,
     reader: Reader,
     computations: Callable[[Project], Computations] | None = None,
+    ahead: Callable[[Computations], None] | None = None,
 ) -> Iterator[View]:
-    """One snapshot of the project that the path names, as ``reader`` reads it."""
+    """One snapshot of the project that the path names, as ``reader`` reads it. ``ahead``
+    does first what of its jobs must not be waited for with the snapshot held."""
     found = open_to_read(projects, name)  # a read: nothing migrates
-    with readable(found), found.store.read() as db:
-        lineage, rev = head(db)
-        yield View(
-            db,
-            lineage,
-            rev,
-            found.uuid,
-            found.folder,
-            reader.actor,
-            reader.sees_view,
-            None if computations is None else computations(found),
-        )
+    with readable(found):
+        computed = None if computations is None else computations(found)
+        if computed is not None and ahead is not None:
+            ahead(computed)
+        with found.store.read() as db:
+            lineage, rev = head(db)
+            yield View(
+                db,
+                lineage,
+                rev,
+                found.uuid,
+                found.folder,
+                reader.actor,
+                reader.sees_view,
+                computed,
+            )

@@ -263,12 +263,17 @@ def test_a_comparison_names_the_jobs_that_it_reads(
     wanted = {"job_ids": [number_of(ref) for ref in refs]}
     said = lab.agent(submit(wanted, refs[0], operation="bench.compare"))[1]
     assert said["error"]["message"] == say("job_inputs")
+    queue: Jobs = runtime.app.state.jobs
+    runs = [queue.commanded(number_of(ref)) for ref in refs]
     said = lab.agent(submit(wanted, *refs, operation="bench.compare"))[1]
     assert said["status"] == "applied"
     job_id = number_of(said["refs"][0]["uri"])
     lab.finished(job_id)
     run = Runs(lab.project).read(said["refs"][1]["uri"].rsplit("/", 1)[1])
-    assert [pin.uri for pin in run.inputs] == refs
+    # each job by its run, which is the same run wherever the project is
+    assert [pin.uri for pin in run.inputs] == [
+        f"isd://{lab.uuid}/run/{json.loads(kept.run)['id']}" for kept in runs if kept
+    ]
 
 
 def test_a_grant_is_for_one_operation(lab: Lab, worker: Worker) -> None:
@@ -892,3 +897,31 @@ def test_a_new_command_id_is_a_new_job(
         assert bench.send(project, submit()).result.status == "applied"
     assert len(bench.queue.list()) == 2
     bench.close()
+
+
+def test_a_probe_is_pinned_as_a_list_pins_it(lab: Lab) -> None:
+    probe, _ = a_probe(lab)
+    bare = probe.partition("?v=")[0]
+    path = f"/workspace/projects/{lab.number}/resources?kind=artifact"
+    listed = lab.window.person("GET", path)["items"][0]["ref"]["uri"]
+    assert listed.startswith(f"{bare}?v=r")
+    parameters = {
+        "artifact_id": number_of(bare),
+        "records": [{"id": "r1", "sequence": "GGGAAACCC"}],
+    }
+    older = f"{bare}?v=r1.{listed.rsplit('.', 1)[1]}"
+    assert older != listed
+    said = lab.person(submit(parameters, older, operation="models.apply_probe"))[1]
+    assert said["error"]["code"] == "stale"
+    assert said["error"]["current"] == {older: listed.partition("?v=")[2]}
+    said = lab.person(submit(parameters, listed, operation="models.apply_probe"))[1]
+    assert said["status"] == "applied", said
+    # the run names the probe by the hash, which is what the job checks
+    run = Runs(lab.project).read(said["refs"][1]["uri"].rsplit("/", 1)[1])
+    assert [pin.uri for pin in run.inputs] == [probe]
+
+
+def test_a_cancel_by_a_run_says_to_name_the_job(lab: Lab) -> None:
+    run = lab.person(submit())[1]["refs"][1]["uri"]
+    said = lab.person(command("jobs.cancel", run))[1]
+    assert said["error"]["message"] == say("target_run")

@@ -3,6 +3,7 @@ its own process, a token file that it wrote, and an MCP client."""
 
 import asyncio
 import json
+import logging
 import os
 import secrets
 import sys
@@ -15,15 +16,24 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from leaks import Canary, assert_absent
 from legacy_data import CSV
 from mcp import Client, StdioServerParameters
 from test_project_routes import read_token
 from test_service_secret import bearer, call, sidecar
 from test_workspace_preview import previews  # noqa: F401
 
-from isd_studio.client import StudioError
-from isd_studio.mcp.session import PAGE, VARIABLE, SessionClient, build_server
-from isd_studio.session_tokens import TOKEN_ID_HEADER
+from isd_studio import service_secret
+from isd_studio.client import StudioClient, StudioError
+from isd_studio.mcp.session import (
+    AWAY,
+    PAGE,
+    UNRECORDED,
+    VARIABLE,
+    SessionClient,
+    build_server,
+)
+from isd_studio.session_tokens import TOKEN_ID_HEADER, holder_proof
 from isd_studio.workspace.ids import new_ulid
 from isd_workspace_protocol.jobs import JOB_PARAMETERS
 
@@ -41,6 +51,24 @@ CODE = (
     "for name in ('models.predict', 'models.train_probe'):\n"
     "    runtime.JOB_HANDLERS[name] = answer\n"
     "    runtime.JOB_CHECKS.pop(name, None)\n"
+    # training saves a probe, as the real one does, which applying then reads
+    "def train(parameters, context):\n"
+    "    import json\n"
+    "    from isd_studio import workspace\n"
+    "    from isd_studio.paths import data_directory\n"
+    "    from isd_workspace_protocol import Actor\n"
+    "    folder = data_directory() / 'artifacts' / str(context.project_id)\n"
+    "    folder.mkdir(parents=True, exist_ok=True)\n"
+    "    head = {'model': '10M-Alpha', 'depth': 12}\n"
+    "    head |= {'model_revision': 'a1', 'runtime_revision': 'b2'}\n"
+    "    (folder / 'probe.json').write_text(json.dumps(head))\n"
+    "    workspace.save_experiment(context.project_id, parameters['dataset_id'],\n"
+    "        'Probe', [('Probe', 'probe', folder / 'probe.json')],\n"
+    "        actor=Actor(kind='studio'))\n"
+    "    return answer(parameters, context)\n"
+    "runtime.JOB_HANDLERS['models.train_probe'] = train\n"
+    "runtime.JOB_HANDLERS['models.apply_probe'] = answer\n"
+    "runtime.JOB_CHECKS.pop('models.apply_probe', None)\n"
 )
 TOOLS = {
     "workspace_describe",
@@ -103,7 +131,11 @@ def outside(previews: None, tmp_path: Path) -> Iterator[Outside]:  # noqa: F811
         session = made["made"]
         grants = [
             {"operation": "jobs.submit", "scope": name}
-            for name in ("models.predict", "models.train_probe")
+            for name in (
+                "models.predict",
+                "models.train_probe",
+                "models.apply_probe",
+            )
         ]
         person("PATCH", f"{permissions}/sessions/{session}", {"grants": grants})
         file = Path(made["sessions"][0]["token_file"])
@@ -267,6 +299,149 @@ def test_a_session_submits_follows_and_reads_its_jobs(outside: Outside) -> None:
     asyncio.run(run())
 
 
+def test_a_probe_that_the_list_names_is_applied_and_pages_are_as_asked(
+    outside: Outside,
+) -> None:
+    async def run() -> None:
+        server = build_server(
+            SessionClient(outside.file), outside.project, outside.session
+        )
+        async with Client(server) as client:
+            agent = Agent(client)
+            listed = await agent("workspace_list", kind="dataset")
+            dataset = listed["items"][0]["ref"]["uri"]
+            number = int(dataset.split("/dataset/")[1].split("?")[0])
+            trained = await agent(
+                "jobs_submit",
+                operation="models.train_probe",
+                parameters={"dataset_id": number, "task": "classification"},
+                device="cpu",
+                targets=[dataset],
+            )
+            job = trained["refs"][0]["uri"]
+            read = await agent.ended(job, "succeeded")
+            assert read["device"] == "cpu"  # as asked, not as Studio would choose
+            end = time.monotonic() + 20
+            while (await agent("jobs_status", job_ref=job))["unrecorded"]:
+                assert time.monotonic() < end
+                await asyncio.sleep(0.05)
+
+            artifacts = await agent("workspace_list", kind="artifact")
+            probe = artifacts["items"][0]["ref"]["uri"]
+            assert "?v=r" in probe
+            got = await agent("workspace_get", ref=probe)
+            artifact = int(probe.split("/artifact/")[1].split("?")[0])
+            applied = await agent(
+                "jobs_submit",
+                operation="models.apply_probe",
+                parameters={
+                    "artifact_id": artifact,
+                    "records": predict()["parameters"]["records"],
+                },
+                device="cpu",
+                targets=[probe],  # unchanged
+            )
+            assert applied["status"] == "applied", applied
+            done = await agent.ended(applied["refs"][0]["uri"], "succeeded")
+            pinned = f"{probe.partition('?')[0]}?v={got['info']['content']}"
+            assert [ref["uri"] for ref in done["inputs"]] == [pinned]
+
+            page = await agent("jobs_list", limit=1)
+            assert (len(page["items"]), page["total"], page["next"]) == (1, 2, 1)
+            experiment = got["info"]["experiment"]["uri"]
+            number = int(experiment.split("/experiment/")[1].split("?")[0])
+            there = await agent("workspace_list", kind="artifact", experiment=number)
+            assert there["total"] > 0
+            await agent.refused(
+                "workspace_list", kind="artifact", experiment=number + 99
+            )
+            changes = await agent("workspace_changes")
+            lineage = changes["lineage"]
+            assert not changes["reset"]
+            for asked in (
+                {"after": 0, "lineage": "abcdefgh"},
+                {"state_after": 10**9, "lineage": lineage},
+            ):
+                assert (await agent("workspace_changes", **asked))["reset"], asked
+
+    asyncio.run(run())
+
+
+def test_the_token_reaches_no_answer_error_or_log(
+    outside: Outside,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    token = outside.token
+    kept = outside.file.read_text()
+
+    async def run() -> list[str]:
+        server = build_server(
+            SessionClient(outside.file), outside.project, outside.session
+        )
+        async with Client(server) as client:
+            agent = Agent(client)
+            await agent("workspace_describe")
+            await agent("jobs_submit", **predict())
+            await agent("jobs_list")
+            # calls that the service refuses with an error of its own
+            await agent.refused("workspace_get", ref="no reference")
+            await agent.refused("jobs_submit", **predict(), targets=["no reference"])
+            await agent.refused("jobs_cancel", job_ref="no reference")
+            await agent.refused("workspace_command", command_id=new_ulid())
+            outside.file.write_text(kept.replace(token[-8:], "0" * 8))
+            assert AWAY in await agent.refused("jobs_list")  # it cannot be proven
+            outside.file.write_text('1\n{"closed": true}\n')
+            assert AWAY in await agent.refused("jobs_list")
+            outside.file.write_text(kept)
+            await agent("jobs_list")
+            return agent.heard
+
+    heard = asyncio.run(run())
+    said = capsys.readouterr()
+    assert_absent(
+        [Canary("token", token), Canary("secret", token.rsplit(".", 1)[1])],
+        heard=heard,
+        log=caplog.records,
+        out=said.out,
+        err=said.err,
+    )
+    assert caplog.records  # something was logged to look in
+
+
+@pytest.mark.parametrize("refusal", ["unanswered", "refused"])
+def test_a_request_is_made_again_only_where_the_file_has_changed(
+    refusal: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tmp_path / "external-s.token"
+    token_file(file, 1111, "a")
+    asked: list[str] = []
+    changed, sent = True, False
+
+    def once(self: object, method: str, path: str, payload: object = None) -> Any:
+        asked.append(path)
+        if len(asked) > 1 and changed:
+            return 200, "OK", b'{"a": 1}'
+        if changed:
+            token_file(file, 2222, "c")
+        if refusal == "refused":
+            return 401, "Unauthorized", b"{}"
+        raise StudioError("Cannot reach Studio.", sent=sent)
+
+    monkeypatch.setattr(StudioClient, "_exchange", once)
+    client = SessionClient(file)
+    assert client.get("/x") == {"a": 1} and len(asked) == 2
+    for changed, sent in ((False, False), (True, True)):
+        if sent and refusal == "refused":
+            continue
+        asked.clear()
+        token_file(file, 1111, "a")
+        with pytest.raises(StudioError) as said:
+            client.get("/x")
+        assert (str(said.value), said.value.sent, len(asked)) == (AWAY, sent, 1)
+
+
 def test_the_token_is_for_one_project_and_session(outside: Outside) -> None:
     client = SessionClient(outside.file)
     for project, session in (
@@ -278,25 +453,66 @@ def test_the_token_is_for_one_project_and_session(outside: Outside) -> None:
 
 
 @pytest.mark.parametrize(
-    ("written", "reason"),
+    "written",
     [
-        ('1\n{"closed": true}\n', "no longer serves"),
-        ("2\n{}\n", "cannot read"),
-        ('1\n{"url": "http://127.0.0.1:1"}\n', "cannot read"),
-        ('1\n{"url": "http://127.0.0.1:1", "token": "short"}\n', "cannot read"),
-        ("1\n[]\n", "cannot read"),
-        ('2\n{"url": "http://127.0.0.1:1", "token": "ist1.a.b"}\n', "cannot read"),
-        (None, "cannot read"),
+        '1\n{"closed": true}\n',
+        "2\n{}\n",
+        '1\n{"url": "http://127.0.0.1:1"}\n',
+        '1\n{"url": "http://127.0.0.1:1", "token": "short"}\n',
+        "1\n[]\n",
+        '2\n{"url": "http://127.0.0.1:1", "token": "ist1.a.b"}\n',
+        '1\n{"url": "http://example.org", "token": "ist1.a.b"}\n',  # not loopback
+        '1\n{"url": "http://127.0.0.1:1", "token": "ist1.a.b"}\n',  # nothing listens
+        None,
     ],
 )
-def test_a_token_file_that_gives_no_token_is_refused(
-    tmp_path: Path, written: str | None, reason: str
+def test_a_server_with_no_studio_to_reach_stays_up_and_says_so(
+    tmp_path: Path, written: str | None
 ) -> None:
     file = tmp_path / "external-s.token"
     if written is not None:
         file.write_text(written)
-    with pytest.raises(StudioError, match=reason):
-        SessionClient(file)
+
+    async def run() -> None:
+        server = build_server(SessionClient(file), "p", "s")
+        async with Client(server) as client:
+            agent = Agent(client)
+            assert {tool.name for tool in (await client.list_tools()).tools} == TOOLS
+            for name, arguments in (
+                ("workspace_describe", {}),
+                ("workspace_resolve", {"q": "@a"}),
+                ("workspace_get", {"ref": "isd://p/job/1"}),
+                ("workspace_list", {"kind": "job"}),
+                ("workspace_state", {}),
+                ("workspace_changes", {}),
+                ("workspace_command", {"command_id": new_ulid()}),
+                ("jobs_submit", predict()),
+                ("jobs_status", {"job_ref": "isd://p/job/1"}),
+                ("jobs_result", {"job_ref": "isd://p/job/1"}),
+                ("jobs_list", {}),
+                ("jobs_cancel", {"job_ref": "isd://p/job/1"}),
+            ):
+                said = await agent.refused(name, **arguments)
+                assert AWAY in said, (name, said)
+                assert "command_id" not in said  # nothing was sent
+
+    asyncio.run(run())
+
+
+def test_an_empty_name_of_a_token_file_is_still_a_sessions_server(
+    tmp_path: Path,
+) -> None:
+    server = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "isd_studio.mcp", "--project-id", "p", "--agent-session", "s"],
+        env={VARIABLE: "", "PYTHONPATH": os.environ.get("PYTHONPATH", "")},
+    )
+
+    async def run() -> None:
+        async with Client(server) as client:
+            assert AWAY in await Agent(client).refused("jobs_list")
+
+    asyncio.run(run())
 
 
 def test_the_token_is_not_sent_to_a_program_that_cannot_prove_it_knows_it(
@@ -324,11 +540,72 @@ def test_the_token_is_not_sent_to_a_program_that_cannot_prove_it_knows_it(
         file = tmp_path / "external-s.token"
         url = f"http://127.0.0.1:{other.server_port}"
         file.write_text(f"1\n{json.dumps({'url': url, 'token': token})}\n")
-        with pytest.raises(StudioError, match="nothing was sent to it"):
+        with pytest.raises(StudioError) as refused:
             SessionClient(file).get("/session")
+        assert str(refused.value) == AWAY and not refused.value.sent
         other.shutdown()
     assert len(heard) == 1 and heard[0].startswith("/health ")
     assert "b" * 64 not in heard[0] and "Authorization" not in heard[0]
+
+
+def test_a_command_that_went_out_and_got_no_answer_says_how_to_ask_again(
+    tmp_path: Path,
+) -> None:
+    token = f"ist1.{'a' * 16}.{'b' * 64}"
+
+    class Leaving(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def answer(self, said: dict[str, Any]) -> None:
+            body = json.dumps(said).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            if self.path == "/health":
+                challenge = self.headers[service_secret.CHALLENGE_HEADER]
+                self.answer({"proof": holder_proof(token, challenge)})
+            else:
+                self.answer({"project": "p", "session": "s", "project_id": 1})
+
+        def do_POST(self) -> None:
+            self.close_connection = True  # it was taken, or not: nothing says
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Leaving) as other:
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        file = tmp_path / "external-s.token"
+        url = f"http://127.0.0.1:{other.server_port}"
+        file.write_text(f"1\n{json.dumps({'url': url, 'token': token})}\n")
+
+        async def run() -> None:
+            async with Client(build_server(SessionClient(file), "p", "s")) as client:
+                own = new_ulid()
+                said = await Agent(client).refused(
+                    "jobs_cancel", job_ref="isd://p/job/1", command_id=own
+                )
+                assert AWAY in said and f"command_id '{own}'" in said.replace("\\", "")
+
+        asyncio.run(run())
+        other.shutdown()
+
+
+def test_the_session_is_asked_for_when_studio_comes_back(outside: Outside) -> None:
+    kept = outside.file.read_text()
+    outside.file.write_text('1\n{"closed": true}\n')
+
+    async def run() -> None:
+        server = build_server(SessionClient(outside.file), outside.project, "ext-other")
+        outside.file.write_text(kept)
+        async with Client(server) as client:
+            said = await Agent(client).refused("jobs_list")
+            assert "not for this project and session" in said
+
+    asyncio.run(run())
 
 
 def test_the_installed_command_serves_a_session_without_the_service_record(
@@ -397,10 +674,11 @@ class Stub:
         if path == "/session":
             return {"project": "p", "session": "s", "project_id": 1}
         info = {"kind": "job", "status": "failed", "error": "Why it failed."}
+        info["unrecorded"] = str(query["ref"]).endswith("/2")  # type: ignore[assignment]
         return {"info": {**info, "result": None, "parameters": {}}}
 
     def command(self, path: str, body: object) -> dict[str, Any]:
-        raise StudioError("Cannot reach Studio.")
+        raise StudioError(AWAY, sent=True)
 
 
 def test_a_failed_job_and_a_command_that_got_nowhere_say_what_to_know() -> None:
@@ -409,6 +687,11 @@ def test_a_failed_job_and_a_command_that_got_nowhere_say_what_to_know() -> None:
             agent = Agent(client)
             said = await agent("jobs_result", job_ref="isd://p/job/1")
             assert (said["status"], said["error"]) == ("failed", "Why it failed.")
+            assert "note" not in said
+            for tool in ("jobs_status", "jobs_result", "workspace_get"):
+                name = "ref" if tool == "workspace_get" else "job_ref"
+                said = await agent(tool, **{name: "isd://p/job/2"})
+                assert (said.get("info") or said)["note"] == UNRECORDED
             own = new_ulid()
             said_of_it = await agent.refused(
                 "jobs_cancel", job_ref="isd://p/job/1", command_id=own
