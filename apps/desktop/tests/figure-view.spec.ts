@@ -137,6 +137,19 @@ test.describe("with the pointer", () => {
 		await isTaken(page, [1200, 204, 400, 400]);
 		await further(266, 266);
 		await isTaken(page, [1000, 204, 600, 796]);
+		// Its corner stays where it is then, as of one that was drawn.
+		await further(391, 91);
+		await isTaken(page, [1500, 204, 100, 96]);
+		// After a step back it is not known any more where it was begun.
+		await page.keyboard.press("Escape");
+		await drags(page, [116, 66], [216, 166]);
+		await page.mouse.up();
+		await drags(page, [316, 166], [416, 266]);
+		await page.mouse.up();
+		await page.keyboard.press("ControlOrMeta+z");
+		await isTaken(page, [400, 200, 400, 400]);
+		await further(66, 266);
+		await isTaken(page, [200, 200, 600, 800]);
 		// And so does one that was taken with the keys.
 		await page.keyboard.press("Escape");
 		await page.keyboard.press("Enter");
@@ -1121,6 +1134,60 @@ test.describe("copied", () => {
 		await expect(spoken(page)).not.toContainText("Figure copied");
 	});
 
+	test("what is copied in another viewer, or as words, comes after what was still under way", async ({
+		page,
+	}) => {
+		await opens(page);
+		await page.evaluate(() => {
+			const made = HTMLCanvasElement.prototype.toBlob;
+			HTMLCanvasElement.prototype.toBlob = function (done, type) {
+				if (this.width < 1000) return made.call(this, done, type);
+				addEventListener("large", () => made.call(this, done, type), {
+					once: true,
+				});
+			};
+			navigator.clipboard.write = async ([item]) => {
+				const image = await createImageBitmap(await item.getType("image/png"));
+				document.title = `${document.title} ${image.width}`;
+			};
+		});
+		const was = await page.title();
+		await button(page, "Copy").click();
+		await expect(button(page, "Copying…")).toBeVisible();
+		await page.evaluate(() => window.figureDev?.shows("small"));
+		await expect(figure(page)).not.toHaveAccessibleName(/2400 by 1600/);
+		await button(page, "Copy").click();
+		await expect(button(page, "Copied")).toBeVisible();
+		await page.evaluate(() => dispatchEvent(new Event("large")));
+		await page.waitForTimeout(300);
+		const now = await page.title();
+		expect(now).toMatch(new RegExp(`^${was} \\d+$`));
+		// Words that somebody has marked anywhere.
+		await page.evaluate(() => {
+			window.figureDev?.shows("volcano");
+			// The figure itself is made in the same way here.
+			const makes = setInterval(() => dispatchEvent(new Event("large")), 20);
+			Object.assign(window, { makes });
+		});
+		await expect(figure(page)).toHaveAccessibleName(/2400 by 1600/);
+		await page.evaluate(() =>
+			clearInterval((window as unknown as { makes: number }).makes),
+		);
+		await button(page, "Copy").click();
+		await expect(button(page, "Copying…")).toBeVisible();
+		await page.evaluate(() => {
+			document.body.insertAdjacentHTML("beforeend", "<p id=other>A word</p>");
+			const at = document.querySelector("#other");
+			if (at) getSelection()?.selectAllChildren(at);
+			document.execCommand("copy");
+			dispatchEvent(new Event("large"));
+		});
+		await expect(button(page, "Copy")).toBeVisible();
+		await page.waitForTimeout(200);
+		expect(await page.title()).toBe(now);
+		expect(await page.locator("[data-sonner-toast]").count()).toBe(0);
+	});
+
 	test("one that is there at once does not say that it is under way", async ({
 		page,
 	}) => {
@@ -1484,6 +1551,25 @@ test.describe("read from its file", () => {
 			timeout: 30_000,
 		});
 		await expect.poll(live).toBe(0);
+	});
+
+	test("whoever is given another way to read keeps the picture, and reads the next one with that", async ({
+		page,
+	}) => {
+		await opens(page);
+		await page.evaluate(() => window.figureDev?.turns());
+		await page.evaluate(() => {
+			navigator.clipboard.write = async ([item]) =>
+				void (await item.getType("image/png"));
+		});
+		await button(page, "Copy").click();
+		await expect(button(page, "Copied")).toBeVisible();
+		await page.evaluate(() => window.figureDev?.shows("small"));
+		await expect(figure(page)).not.toHaveAccessibleName(/2400 by 1600/);
+		const asked = await page.evaluate(() => window.figureDev?.asked);
+		// React's strict mode reads twice at the beginning.
+		expect(new Set(asked?.slice(0, -1))).toEqual(new Set([0]));
+		expect(asked?.at(-1)).toBe(1);
 	});
 
 	test("its pixels are those that Studio counted, whatever the browser does", async ({
