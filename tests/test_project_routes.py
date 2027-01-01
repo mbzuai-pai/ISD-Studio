@@ -599,3 +599,16 @@ def test_a_project_that_is_no_longer_held_closes_its_token_files(
         status, _ = studio.ask(DESKTOP, "GET", f"/workspace/projects/{number}/state")
         assert status == 404  # which closes what was held
         until(lambda: read_token(file) == {"closed": True})
+
+
+def test_a_service_that_has_stopped_leaves_the_application_as_it_was(
+    desktop: None,
+) -> None:
+    # left wrapped once more at every start, an application stops starting in the end
+    before = runtime.app.router.lifespan_context
+    routes = len(runtime.app.router.routes)
+    for _ in range(2):
+        with window():
+            pass
+        assert runtime.app.router.lifespan_context is before
+        assert len(runtime.app.router.routes) == routes
