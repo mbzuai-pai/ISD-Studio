@@ -1,7 +1,14 @@
 // A figure that Studio reads from its file. What has to be known of the file stands over it, and nothing where there is nothing.
 import { TriangleAlert } from "lucide-react";
-import { type ComponentProps, useEffect, useMemo } from "react";
-import { Fails, useFile, Waits } from "../reading";
+import {
+	type ComponentProps,
+	useEffect,
+	useEffectEvent,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+} from "react";
+import { Fails, SOON, useFile, Waits } from "../reading";
 import { FigureView, type Picture } from "./FigureView";
 
 /** What the service answers of a figure (`GET …/figure`). */
@@ -46,11 +53,7 @@ export async function pictureOf({
 
 /** What a person has to know of what they see. */
 const toldOf = ({ state, notes }: FigureAnswer) => [
-	...(state === "gone"
-		? [
-				"This is the figure as it is now: the version that was asked for is no longer there.",
-			]
-		: []),
+	...(state === "gone" ? ["Newer than the version asked for."] : []),
 	...notes,
 ];
 
@@ -72,38 +75,68 @@ export function FigureFile({
 	const { reading, tries, again } = useFile(file.ref, "", reads);
 	const src = reading.state === "read" ? reading.answer.picture.src : undefined;
 	useEffect(() => () => void (src && URL.revokeObjectURL(src)), [src]);
-	if (reading.state !== "read")
-		return (
-			<div className="flex h-full min-h-0 flex-col rounded-2xl bg-ink">
-				{reading.state === "reading" ? (
-					<Waits name={file.name} />
-				) : (
-					<Fails
-						isRead={false}
-						tries={tries}
-						why={reading.why}
-						onAgain={again}
-					/>
-				)}
-			</div>
-		);
-	const { picture, told } = reading.answer;
+	const why = reading.state === "failed" ? reading.why : undefined;
+	const known = reading.state === "read" ? reading.answer.told.join(" ") : "";
+	/** Whoever heard that it is being read hears that it has been. */
+	const isHeard = useRef(false);
+	const tells = useEffectEvent(() => {
+		const became =
+			why ?? (isHeard.current ? `${file.name} is shown. ${known}` : known);
+		const isRead = reading.state !== "reading";
+		isHeard.current = !isRead;
+		const said = isRead ? became : `${file.name} is being read`;
+		if (said) props.onTell(said.trim());
+	});
+	// biome-ignore lint/correctness/useExhaustiveDependencies: whenever something has become of the file
+	useEffect(() => {
+		const timer = setTimeout(() => tells(), SOON);
+		return () => clearTimeout(timer);
+	}, [reading.state, why, known, tries]);
+
+	// Whoever had the focus on what stood here before has it on what stands here now.
+	const place = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		if (reading.state === "read" && document.activeElement === place.current)
+			place.current
+				?.querySelector<HTMLElement>("[data-slot=figure]")
+				?.focus({ preventScroll: true });
+	}, [reading.state]);
 	return (
-		<FigureView
-			{...props}
-			name={file.name}
-			picture={picture}
-			title={
-				told.length > 0 && (
-					<p className="flex items-center gap-1.5 px-1 text-quiet text-sm">
-						<TriangleAlert
-							aria-hidden
-							className="size-3.5 shrink-0 text-warning"
-						/>
-						{told.join(" ")}
-					</p>
-				)
-			}
-		/>
+		<div
+			ref={place}
+			tabIndex={-1}
+			className="flex h-full min-h-0 flex-col rounded-2xl bg-ink outline-none"
+		>
+			{reading.state === "reading" && <Waits name={file.name} />}
+			{reading.state === "failed" && (
+				<Fails
+					isRead={false}
+					tries={tries}
+					why={reading.why}
+					onAgain={() => {
+						place.current?.focus({ preventScroll: true });
+						again();
+					}}
+				/>
+			)}
+			{reading.state === "read" && (
+				<FigureView
+					{...props}
+					name={file.name}
+					picture={reading.answer.picture}
+					title={
+						known && (
+							<p className="flex items-center gap-1.5 px-1 text-quiet text-sm">
+								<TriangleAlert
+									aria-hidden
+									className="size-3.5 shrink-0 text-warning"
+								/>
+								{known}
+							</p>
+						)
+					}
+				/>
+			)}
+		</div>
 	);
 }

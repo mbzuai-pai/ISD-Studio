@@ -6,7 +6,6 @@ import {
 	ArrowRight,
 	ArrowUp,
 	ChevronDown,
-	Maximize,
 	Minus,
 	Plus,
 	Tag,
@@ -2182,7 +2181,7 @@ export function ModelDrawing({
 							<Plus aria-hidden />
 						</Tool>
 						<Tool label="Fit" onClick={showsAll}>
-							<Maximize aria-hidden />
+							Fit
 						</Tool>
 						<Tool
 							label="Labels"

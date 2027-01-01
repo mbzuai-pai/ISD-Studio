@@ -18,7 +18,10 @@ export function useWheel(
 		const lines = event.deltaMode === 1 ? 16 : 1;
 		// A pinch on a trackpad comes as the wheel with Ctrl, in every system.
 		if (!event.ctrlKey && !event.metaKey) {
-			const [right, down] = [event.deltaX * lines, event.deltaY * lines];
+			const turned = [event.deltaX * lines, event.deltaY * lines];
+			// A wheel of a mouse turns one way: with Shift it goes sideways, where the system has not done that itself.
+			const [right, down] =
+				event.shiftKey && !event.deltaX ? turned.reverse() : turned;
 			if (pans(-right, -down, event.timeStamp)) event.preventDefault();
 			return;
 		}

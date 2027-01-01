@@ -61,18 +61,43 @@ export function zoomed(
 	};
 }
 
+/** How much larger or smaller a step makes it. None goes past the size in which a pixel of the figure is one of the screen. */
+export const stepped = (unit: number, factor: number) => {
+	const isPast =
+		factor > 1 ? unit < 1 && unit * factor > 1 : unit > 1 && unit * factor < 1;
+	return isPast ? 1 / unit : factor;
+};
+
+/** An area as large as the pane has room for. */
+export function filled(area: Area, pane: Size): View {
+	const { unit } = fitted(area, pane, true);
+	return { unit, x: area.x + area.width / 2, y: area.y + area.height / 2 };
+}
+
+/** So much closer than all of it a figure is looked at: it fills the pane, and a tall one can be read along its width. */
+const CLOSER = 3;
+export const closerBy = (figure: Size, pane: Size, unit: number) =>
+	Math.max(
+		CLOSER,
+		Math.min(1 / unit, (pane.width - 2 * ROUND) / (figure.width * unit)),
+		Math.min(1 / unit, (pane.height - 2 * ROUND) / (figure.height * unit)),
+	);
+
 const within = (value: number, least: number, most: number) =>
 	Math.min(Math.max(value, least), most);
 
-/** The area between two points of the figure: each pixel that it touches, and none beside the figure. */
-export function between(a: Point, b: Point, figure: Size): Area {
-	const along = (from: number, to: number, all: number) => {
-		const first = within(Math.floor(Math.min(from, to)), 0, all - 1);
-		const end = within(Math.ceil(Math.max(from, to)), first + 1, all);
-		return [first, end - first];
+/** The area between two points: each pixel of the figure that it touches. None where both lie on one side beside it. */
+export function between(a: Point, b: Point, figure: Size): Area | undefined {
+	const along = (one: number, other: number, all: number) => {
+		const [from, to] = one < other ? [one, other] : [other, one];
+		if (to <= 0 || from >= all) return undefined;
+		const first = within(Math.floor(from), 0, all - 1);
+		return [first, within(Math.ceil(to), first + 1, all) - first] as const;
 	};
-	const [x, width] = along(a.x, b.x, Math.round(figure.width));
-	const [y, height] = along(a.y, b.y, Math.round(figure.height));
+	const across = along(a.x, b.x, Math.round(figure.width));
+	const down = along(a.y, b.y, Math.round(figure.height));
+	if (!across || !down) return undefined;
+	const [[x, width], [y, height]] = [across, down];
 	return { x, y, width, height };
 }
 
@@ -115,9 +140,12 @@ export function changed(
 	) => {
 		const way = Math.round(by);
 		if (side === 0) return [within(from + way, 0, all - length), length];
-		if (side === 1) return [from, within(length + way, 1, all - from)];
-		const first = within(from + way, 0, from + length - 1);
-		return [first, from + length - first];
+		const [stays, goes] =
+			side === 1 ? [from, from + length] : [from + length, from];
+		const to = within(goes + way, 0, all);
+		// It can pass the one that stays, and then the area lies on the other side of that.
+		if (to !== stays) return [Math.min(stays, to), Math.abs(to - stays)];
+		return [side === 1 ? stays : stays - 1, 1];
 	};
 	const isAll = right === 0 && down === 0;
 	const [x, width] =
@@ -146,7 +174,9 @@ export function inPane({ x, y, width, height }: Area, view: View, pane: Size) {
 export function middleOf(view: View, figure: Size, pane: Size): Area {
 	const corner = (part: number) =>
 		toLayout(view, pane, { x: pane.width * part, y: pane.height * part });
-	return between(corner(1 / 4), corner(3 / 4), figure);
+	return (
+		between(corner(1 / 4), corner(3 / 4), figure) ?? { x: 0, y: 0, ...figure }
+	);
 }
 
 /** Moved as little as needed until the area is in sight. */
@@ -163,4 +193,49 @@ export function showing(area: Area, view: View, pane: Size): View {
 		along(at.x, at.width, pane.width),
 		along(at.y, at.height, pane.height),
 	);
+}
+
+/** From the edges of the pane to the ends of a bar, and the corner that two of them leave free. */
+const ENDS = 4;
+const CORNER = 8;
+/** So long a thumb is at least, in pixels. */
+const THUMB = 24;
+
+/** A bar at the edge of the pane, along one side of the figure. */
+export type BarOf = {
+	/** The length of all of it, in pixels. */
+	room: number;
+	thumb: { from: number; length: number };
+	/** Where the middle of the pane is on that side of the figure, with the thumb moved there. */
+	middleAt: (from: number) => number;
+	/** And one look further. */
+	next: (way: -1 | 1) => number;
+	markOf: (from: number, length: number) => { from: number; length: number };
+};
+/** None where all of that side is in view. */
+export function barOf(
+	/** What of it is in the middle of the pane. */
+	at: number,
+	unit: number,
+	all: number,
+	pane: number,
+): BarOf | undefined {
+	const long = all * unit + 2 * ROUND;
+	const hidden = long - pane;
+	if (hidden < 1) return undefined;
+	const room = pane - 2 * ENDS - CORNER;
+	const length = Math.min(Math.max(THUMB, (room * pane) / long), room);
+	const before = within(at * unit + ROUND - pane / 2, 0, hidden);
+	const middleOf = (before: number) =>
+		(within(before, 0, hidden) + pane / 2 - ROUND) / unit;
+	return {
+		room,
+		thumb: { from: ((room - length) * before) / hidden, length },
+		middleAt: (from) => middleOf((from * hidden) / Math.max(room - length, 1)),
+		next: (way) => middleOf(before + way * pane * 0.9),
+		markOf: (from, length) => ({
+			from: ((from * unit + ROUND) / long) * room,
+			length: Math.max(2, ((length * unit) / long) * room),
+		}),
+	};
 }

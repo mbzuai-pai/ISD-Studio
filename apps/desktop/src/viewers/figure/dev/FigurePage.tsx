@@ -65,10 +65,8 @@ export function FigurePage() {
 					area={area}
 					onArea={setArea}
 					onTell={say}
-					onSay={(why) => {
-						say(why);
-						toast(why);
-					}}
+					// A message of this kind is heard too.
+					onSay={toast}
 				/>
 			</main>
 			{announcer}

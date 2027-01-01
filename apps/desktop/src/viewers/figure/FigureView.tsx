@@ -1,6 +1,6 @@
 // A figure in its pane (docs/design/design-system.md, section 6, "Viewers"): it opens as all of it, the wheel moves it and a pinch
-// zooms, and a drag takes an area of it. The area's size stands at the area, and its corners show that it can be changed.
-import { Check, Copy, Maximize, Minus, Plus } from "lucide-react";
+// zooms, and a drag takes an area of it. The rest of it dims, and the area's corners show that it can be changed.
+import { Check, Copy, Minus, Plus } from "lucide-react";
 import {
 	type KeyboardEvent,
 	type PointerEvent,
@@ -14,16 +14,24 @@ import {
 	useState,
 } from "react";
 import { cn } from "@/lib/utils";
-import { Moves, PAN, STEP } from "../structure/Moves";
-import { usePointing } from "../structure/pointing";
+import { PAN, STEP } from "../structure/Moves";
 import { Tool } from "../structure/Tool";
-import { moved, type Size, toLayout, type View } from "../structure/view";
+import {
+	moved,
+	type Size,
+	toLayout,
+	toPane,
+	type View,
+} from "../structure/view";
 import { useWheel } from "../wheel";
+import { Bars } from "./Bars";
 import { copies } from "./copy";
 import {
 	type Area,
 	between,
 	changed,
+	closerBy,
+	filled,
 	fitted,
 	type Hold,
 	held,
@@ -32,6 +40,7 @@ import {
 	middleOf,
 	type Point,
 	showing,
+	stepped,
 	zoomed,
 } from "./view";
 
@@ -45,12 +54,18 @@ export type Picture = {
 };
 
 /** A press that moves no further than this is none, in pixels. */
-const STILL = 4;
+const STILL = 6;
 /** How long the button says that it has copied. */
 const COPIED = 2000;
 /** So often the view goes on while an area is drawn beyond the edge of the pane, in ms, and so far each time, in pixels. */
 const HELD = 30;
 const FURTHER = 12;
+/** A key that is held goes on in steps of so many pixels, and a press of it goes one. */
+const HELD_STEP = 8;
+/** Once the keys have been still for so long, it is told what came of them, in ms. */
+const REST = 400;
+/** An area that is smaller than this on the screen has no corners drawn: they would hide what is in it. */
+const CORNERS = 24;
 /** From here on its pixels are seen as squares, as they are in the file. */
 const SQUARES = 3;
 
@@ -65,7 +80,8 @@ const cursorOf = ({ right, down }: Hold) =>
 					? "cursor-nwse-resize"
 					: "cursor-nesw-resize";
 
-const sizeOf = ({ width, height }: Size) => `${width} × ${height}`;
+const inWords = ({ x, y, width, height }: Area) =>
+	`Area of ${width} by ${height} pixels, ${x} from the left and ${y} from the top`;
 
 export function FigureView({
 	name,
@@ -92,6 +108,7 @@ export function FigureView({
 		() => ({ width: picture.width, height: picture.height }),
 		[picture.width, picture.height],
 	);
+	const place = useRef<HTMLDivElement>(null);
 	const stage = useRef<HTMLDivElement>(null);
 	const [pane, setPane] = useState<Size>();
 	useLayoutEffect(() => {
@@ -115,7 +132,9 @@ export function FigureView({
 	/** Left out while all of it is shown: it stays so in a pane that changes its size. */
 	const [own, setOwn] = useState<View>();
 	const view = useMemo(
-		() => (own && pane ? held(own, figure, pane) : fit),
+		// In a pane that has grown all of it may be larger than this by now.
+		() =>
+			own && pane && fit && own.unit > fit.unit ? held(own, figure, pane) : fit,
 		[own, figure, pane, fit],
 	);
 	const isPartly = Boolean(view && fit && view.unit > fit.unit);
@@ -137,32 +156,50 @@ export function FigureView({
 				fit &&
 				zoomed(view, pane, factor, fit.unit).unit === view.unit,
 		);
-	const zoomsBy = (factor: number) => {
+	const tellsSize = (unit: number) => onTell(`${Math.round(unit * 100)} %`);
+	const zoomsBy = (way: number) => {
 		if (!view || !pane || !fit) return;
+		const factor = stepped(view.unit, way);
 		if (isAtEnd(factor))
 			// Its button is dim, which says it to who looks.
 			return onTell(
 				factor > 1 ? "It does not get any larger" : "All of it is in view",
 			);
-		// What is taken stays in sight.
-		const at = area && inPane(area, view, pane);
-		const middle = at && {
-			x: at.x + at.width / 2,
-			y: at.y + at.height / 2,
+		const next = zoomed(view, pane, factor, fit.unit);
+		const middle = area && {
+			x: area.x + area.width / 2,
+			y: area.y + area.height / 2,
 		};
-		const isSeen =
-			middle &&
-			middle.x > 0 &&
-			middle.x < pane.width &&
-			middle.y > 0 &&
-			middle.y < pane.height;
-		zoom(factor, isSeen ? middle : undefined);
-		const next = zoomed(view, pane, factor, fit.unit).unit;
-		onTell(`${Math.round(next * 100)} %`);
+		// Whoever has taken an area wants a closer look at that, as long as they have not gone elsewhere.
+		const isMeant =
+			factor > 1 && middle && isIn(toPane(view, pane, middle), pane);
+		change(() => (isMeant ? { ...next, ...middle } : next));
+		tellsSize(next.unit);
 	};
 	const fits = () => {
 		setOwn(undefined);
 		onTell("All of it is in view");
+	};
+	/** Closer, where somebody pressed twice, and back again. */
+	const goesCloser = (at: Point) => {
+		if (!view || !pane || !fit) return;
+		if (area && box && holdAt(box, at)) {
+			const next = filled(area, pane);
+			if (Math.abs(next.unit / view.unit - 1) > 0.01 && next.unit > fit.unit) {
+				change(() => next);
+				return tellsSize(next.unit);
+			}
+		}
+		if (isPartly) return fits();
+		const next = zoomed(
+			view,
+			pane,
+			closerBy(figure, pane, fit.unit),
+			fit.unit,
+			at,
+		);
+		change(() => next);
+		tellsSize(next.unit);
 	};
 	const pointOf = ({
 		clientX,
@@ -174,7 +211,7 @@ export function FigureView({
 		const box = stage.current?.getBoundingClientRect();
 		return { x: clientX - (box?.left ?? 0), y: clientY - (box?.top ?? 0) };
 	};
-	useWheel(stage, {
+	useWheel(place, {
 		pans: (right, down) => {
 			if (isPartly) pan(right, down);
 			return isPartly;
@@ -201,6 +238,15 @@ export function FigureView({
 	const [isHand, setHand] = useState(false);
 	const shown = drawn ?? area;
 	const box = shown && view && pane && inPane(shown, view, pane);
+	const isWhole = (one: Area) =>
+		one.width === figure.width && one.height === figure.height;
+	const holdOf = (at: Point) => {
+		const next = box && shown && holdAt(box, at);
+		// All of it cannot be moved: a drag in it takes another area.
+		return next && isWhole(shown) && !next.right && !next.down
+			? undefined
+			: next;
+	};
 	/** Where the pointer is, in the pane: it lies still there while the view moves under it. */
 	const pointer = useRef<Point>({ x: 0, y: 0 });
 	const draws = useEffectEvent(() => {
@@ -234,13 +280,18 @@ export function FigureView({
 		setDragged(false);
 		setDrawn(undefined);
 	};
+	const rests = useRef<ReturnType<typeof setTimeout>>(undefined);
+	useEffect(() => () => clearTimeout(rests.current), []);
 	const takes = (next: Area | undefined) => {
+		clearTimeout(rests.current);
 		onArea(next);
-		onTell(
-			next
-				? `Area of ${next.width} by ${next.height} pixels, ${next.x} from the left and ${next.y} from the top`
-				: "No area",
-		);
+		onTell(next ? inWords(next) : "No area");
+	};
+	/** With a key that may be held: it is told once, at the end. */
+	const goesTo = (next: Area) => {
+		onArea(next);
+		clearTimeout(rests.current);
+		rests.current = setTimeout(() => onTell(inWords(next)), REST);
 	};
 	const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
 		const isMiddle = event.button === 1;
@@ -254,12 +305,7 @@ export function FigureView({
 			pointer: event.pointerId,
 			at,
 			from: toLayout(view, pane, at),
-			hold:
-				isMiddle || isHand
-					? "view"
-					: box && !event.shiftKey
-						? holdAt(box, at)
-						: undefined,
+			hold: isMiddle || isHand ? "view" : holdOf(at),
 			was: area,
 			isMoved: false,
 		};
@@ -268,7 +314,7 @@ export function FigureView({
 		const at = pointOf(event);
 		const from = drag.current;
 		if (!from) {
-			const next = box && holdAt(box, at);
+			const next = holdOf(at);
 			if (next?.right !== hold?.right || next?.down !== hold?.down)
 				setHold(next);
 			return;
@@ -307,15 +353,12 @@ export function FigureView({
 				setCopied((times) => times + 1);
 				onTell(area ? "Area copied" : "Figure copied");
 			},
-			(error: unknown) =>
-				onSay(
-					`Not copied: ${error instanceof Error && error.message ? error.message : "the clipboard took nothing."}`,
-				),
+			(error: Error) => onSay(error.message),
 		);
 	};
 
 	// ---- The keys ----
-	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+	const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
 		const { key, altKey, ctrlKey, metaKey, shiftKey } = event;
 		if (event.nativeEvent.isComposing) return;
 		const does = (what: () => void) => {
@@ -333,38 +376,50 @@ export function FigureView({
 		}
 		if (ctrlKey || metaKey) {
 			if (altKey || shiftKey) return;
-			if (key.toLowerCase() === "c") does(copy);
+			// Words that stand over the figure can be marked and copied too.
+			if (key.toLowerCase() === "c" && getSelection()?.isCollapsed !== false)
+				does(copy);
 			else if (key.toLowerCase() === "a")
 				does(() => takes({ x: 0, y: 0, ...figure }));
 			return;
 		}
-		const way = PAN[key as keyof typeof PAN];
+		// The buttons over it have keys of their own.
+		const isHere = event.target === stage.current;
+		const way = isHere && PAN[key as keyof typeof PAN];
 		if (way && view && pane) {
 			const [right, down] = way;
 			if (altKey || !area) return does(() => pan(right * STEP, down * STEP));
 			// One pixel of the figure at least, and a step that is seen on the screen.
-			const step = Math.max(1, Math.round(8 / view.unit));
-			const next = changed(
-				area,
-				shiftKey
-					? { right: right ? 1 : 0, down: down ? 1 : 0 }
-					: { right: 0, down: 0 },
-				{ x: -right * step, y: -down * step },
-				figure,
+			const step = Math.max(
+				1,
+				Math.round((event.repeat ? HELD_STEP : 1) / view.unit),
 			);
+			const by = { x: -right * step, y: -down * step };
+			const next = shiftKey
+				? changed(
+						area,
+						{ right: right ? 1 : 0, down: down ? 1 : 0 },
+						// With a key it does not pass the side that stays.
+						{
+							x: Math.max(by.x, 1 - area.width),
+							y: Math.max(by.y, 1 - area.height),
+						},
+						figure,
+					)
+				: changed(area, { right: 0, down: 0 }, by, figure);
 			return does(() => {
 				change((view, pane) => showing(next, view, pane));
-				takes(next);
+				goesTo(next);
 			});
 		}
 		if (altKey) return;
-		if (key === " ") {
+		if (key === " " && isHere) {
 			// Held, it is for the pointer; what it does by itself is told when it is let go.
 			event.preventDefault();
 			if (!event.repeat) setHand(true);
 			return;
 		}
-		if (key === "Escape") {
+		if (key === "Escape" || key === "Delete" || key === "Backspace") {
 			if (!area) return;
 			event.stopPropagation();
 			return does(() => takes(undefined));
@@ -374,22 +429,31 @@ export function FigureView({
 			"=": () => zoomsBy(1.25),
 			"-": () => zoomsBy(0.8),
 			"0": fits,
-			Enter: () => {
-				if (!area && view && pane && !event.repeat)
-					takes(middleOf(view, figure, pane));
-			},
+			...(isHere && {
+				Enter: () => {
+					if (!area && view && pane && !event.repeat)
+						takes(middleOf(view, figure, pane));
+				},
+			}),
 		};
 		const other = others[key];
 		if (other) does(other);
 	};
 
-	const pointing = usePointing();
 	const describedBy = useId();
+	const whole = view && pane && inPane({ x: 0, y: 0, ...figure }, view, pane);
 	return (
 		<section
 			aria-label="Figure"
-			{...pointing.handlers}
-			className="group/pane relative flex h-full min-h-0 min-w-0 flex-col overflow-clip rounded-2xl bg-ink"
+			onKeyDown={onKeyDown}
+			// A press of a button or of a bar leaves the keys with the figure.
+			onMouseDown={(event) => {
+				if (!(event.target as Element).closest("button, [data-slot^=bar]"))
+					return;
+				event.preventDefault();
+				stage.current?.focus({ preventScroll: true });
+			}}
+			className="flex h-full min-h-0 min-w-0 flex-col overflow-clip rounded-2xl bg-ink"
 		>
 			<div className="flex min-h-11 items-center gap-0.5 px-2 py-1">
 				<div className="mr-auto min-w-0">{title}</div>
@@ -401,7 +465,7 @@ export function FigureView({
 				</Tool>
 				<Tool
 					label="Zoom out"
-					aria-disabled={isAtEnd(0.8) || undefined}
+					aria-disabled={!isPartly || undefined}
 					onClick={() => zoomsBy(0.8)}
 				>
 					<Minus aria-hidden />
@@ -413,81 +477,86 @@ export function FigureView({
 				>
 					<Plus aria-hidden />
 				</Tool>
-				<Tool label="Fit" onClick={fits}>
-					<Maximize aria-hidden />
+				<Tool label="Fit" aria-disabled={!isPartly || undefined} onClick={fits}>
+					Fit
 				</Tool>
 			</div>
-			<div
-				ref={stage}
-				data-slot="figure"
-				role="application"
-				aria-roledescription="figure"
-				aria-label={`${name}, ${picture.width} by ${picture.height} pixels`}
-				aria-describedby={describedBy}
-				// biome-ignore lint/a11y/noNoninteractiveTabindex: the keys move it and take an area
-				tabIndex={0}
-				onPointerDown={onPointerDown}
-				onPointerMove={onPointerMove}
-				onPointerUp={onPointerUp}
-				onPointerCancel={({ pointerId }) => {
-					if (pointerId === drag.current?.pointer) givesUp();
-				}}
-				onPointerLeave={() => {
-					if (!drag.current) setHold(undefined);
-				}}
-				onKeyDown={onKeyDown}
-				onKeyUp={({ key }) => {
-					if (key === " ") setHand(false);
-				}}
-				onBlur={() => setHand(false)}
-				className={cn(
-					"focus-line relative min-h-0 flex-1 touch-none select-none overflow-clip rounded-xl",
-					isHand
-						? isDragged
-							? "cursor-grabbing"
-							: "cursor-grab"
-						: hold
-							? cursorOf(hold)
-							: "cursor-crosshair",
-				)}
-			>
-				{view && pane && (
-					<div
-						className="absolute overflow-clip bg-paper"
-						style={placed(inPane({ x: 0, y: 0, ...figure }, view, pane))}
-					>
-						<img
-							src={src}
-							alt=""
-							draggable={false}
-							className="size-full"
-							style={{
-								imageRendering:
-									!isDrawn && view.unit >= SQUARES ? "pixelated" : undefined,
-							}}
-						/>
-						{shown && (
-							<div
-								data-slot="area"
-								className="absolute shadow-[0_0_0_100vmax_rgb(0_0_0/0.28)] outline-1 outline-black ring-1 ring-white ring-inset forced-colors:outline-2 forced-colors:outline-[Highlight]"
-								style={placed(
-									inPane(shown, view, pane),
-									inPane({ x: 0, y: 0, ...figure }, view, pane),
-								)}
+			<div ref={place} className="relative min-h-0 flex-1 overflow-clip">
+				<div
+					ref={stage}
+					data-slot="figure"
+					role="application"
+					aria-roledescription="figure"
+					aria-label={`${name}, ${picture.width} by ${picture.height} pixels`}
+					aria-describedby={describedBy}
+					// biome-ignore lint/a11y/noNoninteractiveTabindex: the keys move it and take an area
+					tabIndex={0}
+					onPointerDown={onPointerDown}
+					onPointerMove={onPointerMove}
+					onPointerUp={onPointerUp}
+					onPointerCancel={({ pointerId }) => {
+						if (pointerId === drag.current?.pointer) givesUp();
+					}}
+					onPointerLeave={() => {
+						if (!drag.current) setHold(undefined);
+					}}
+					onDoubleClick={(event) => {
+						if (!isHand) goesCloser(pointOf(event));
+					}}
+					onKeyUp={({ key }) => {
+						if (key === " ") setHand(false);
+					}}
+					onBlur={() => setHand(false)}
+					className={cn(
+						"focus-over absolute inset-0 touch-none select-none overflow-clip",
+						isHand
+							? isDragged
+								? "cursor-grabbing"
+								: "cursor-grab"
+							: hold
+								? cursorOf(hold)
+								: "cursor-crosshair",
+					)}
+				>
+					{view && whole && (
+						<div
+							className="absolute overflow-clip bg-paper shadow-[0_0_0_1px_rgb(0_0_0/0.07)]"
+							style={placed(whole)}
+						>
+							<img
+								src={src}
+								alt=""
+								draggable={false}
+								className="size-full"
+								style={{
+									imageRendering:
+										!isDrawn && view.unit >= SQUARES ? "pixelated" : undefined,
+								}}
 							/>
-						)}
-					</div>
-				)}
-				{box && shown && pane && (
-					<Held box={box} pane={pane} isDragged={isDragged}>
-						{sizeOf(shown)}
-					</Held>
-				)}
-				{isPartly && (
-					<Moves className={cn(pointing.className, "bottom-2")} onMove={pan} />
+						</div>
+					)}
+					{box && pane && whole && (
+						<Taken box={box} whole={whole} pane={pane} isDragged={isDragged} />
+					)}
+				</div>
+				<div
+					aria-hidden
+					data-focus-over=""
+					className="pointer-events-none absolute inset-0 rounded-b-2xl"
+				/>
+				{isPartly && view && pane && (
+					<Bars
+						view={view}
+						figure={figure}
+						pane={pane}
+						// What is in sight needs no mark.
+						area={box && pane && inSight(box, pane) ? undefined : shown}
+						onGoes={(to) => change((view) => ({ ...view, ...to }))}
+					/>
 				)}
 			</div>
 			<p id={describedBy} className="sr-only">
+				{area && `${inWords(area)}. `}
 				Enter takes an area. The arrows move it, and with Shift they change its
 				size. Escape lets it go. Plus and minus zoom, and 0 shows all of it.
 			</p>
@@ -495,52 +564,91 @@ export function FigureView({
 	);
 }
 
+const isIn = ({ x, y }: Point, { width, height }: Size) =>
+	x > 0 && x < width && y > 0 && y < height;
+
 /** In pixels from the corner of what it lies in. */
 const placed = (
 	{ x, y, width, height }: Area,
 	within: Point = { x: 0, y: 0 },
 ) => ({ left: x - within.x, top: y - within.y, width, height });
 
-/** The corners of the area, and its size under it, where there is room. */
-function Held({
-	box: { x, y, width, height },
+/** What of it is in the pane. */
+const inSight = ({ x, y, width, height }: Area, pane: Size, edge = 0) => {
+	const [left, top] = [Math.max(x, edge), Math.max(y, edge)];
+	const [right, foot] = [
+		Math.min(x + width, pane.width - edge),
+		Math.min(y + height, pane.height - edge),
+	];
+	return right > left && foot > top
+		? { x: left, y: top, width: right - left, height: foot - top }
+		: undefined;
+};
+
+/** The figure dims but for the area. Round that is a line, black and white, since one of them is seen on any figure, and its corners. */
+function Taken({
+	box,
+	whole,
 	pane,
 	isDragged,
-	children,
 }: {
 	box: Area;
+	whole: Area;
 	pane: Size;
 	isDragged: boolean;
-	children: ReactNode;
 }) {
-	const [end, foot] = [x + width, y + height];
-	/** With the corner that it stands at it goes out of sight. */
-	const isSeen =
-		end > 0 && end < pane.width + 1 && foot > 0 && foot < pane.height + 1;
+	const { x, y, width, height } = box;
+	const rest = inSight(whole, pane);
+	// The line stays in sight where the area goes on beyond the pane.
+	const line = inSight(box, pane, 1);
+	const ring = (one: Area) =>
+		[
+			[0, 0],
+			[one.width, 0],
+			[one.width, one.height],
+			[0, one.height],
+			[0, 0],
+		]
+			.map(
+				([right, down]) =>
+					`${one.x + right - (rest?.x ?? 0)}px ${one.y + down - (rest?.y ?? 0)}px`,
+			)
+			.join(", ");
 	return (
-		<div aria-hidden className="pointer-events-none absolute inset-0">
+		<div
+			aria-hidden
+			data-slot="area"
+			className="pointer-events-none absolute inset-0 forced-color-adjust-none"
+		>
+			{rest && (
+				<div
+					data-slot="area-rest"
+					className="absolute bg-black/28"
+					style={{
+						...placed(rest),
+						clipPath: `polygon(evenodd, ${ring(rest)}, ${ring(box)})`,
+					}}
+				/>
+			)}
+			{line && (
+				<div
+					data-slot="area-line"
+					className="absolute outline-1 outline-black ring-1 ring-white ring-inset"
+					style={placed(line)}
+				/>
+			)}
 			{!isDragged &&
+				Math.min(width, height) >= CORNERS &&
 				[x, x + width].flatMap((left) =>
 					[y, y + height].map((top) => (
 						<i
 							key={`${left} ${top}`}
-							className="-translate-1/2 absolute size-2 rounded-[2px] border border-black bg-white forced-colors:bg-[Highlight]"
+							data-slot="area-corner"
+							className="-translate-1/2 absolute size-2 rounded-[2px] border border-black bg-white"
 							style={{ left, top }}
 						/>
 					)),
 				)}
-			{isSeen && (
-				<span
-					data-slot="area-size"
-					className="-translate-x-full absolute whitespace-nowrap rounded-md bg-ink-2 px-1.5 text-chalk text-xs tabular-nums leading-5 shadow-card"
-					style={{
-						left: Math.max(end, 72),
-						top: foot + 28 < pane.height ? foot + 8 : foot - 28,
-					}}
-				>
-					{children}
-				</span>
-			)}
 		</div>
 	);
 }

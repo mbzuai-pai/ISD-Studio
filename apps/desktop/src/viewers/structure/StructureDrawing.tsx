@@ -1,7 +1,7 @@
 // The drawing of a secondary structure, planar or as arcs over a line (docs/design/workspace-interaction.md, section 13; design system, section 5.3). A
 // click takes the nearest base and a double click the stem or loop that is outlined under the pointer; dragging moves the
 // drawing, and `Mod` with the wheel, a pinch and the buttons make it larger and smaller. The keys are those of every view of a record.
-import { ChevronDown, Maximize, Minus, Plus, Tag } from "lucide-react";
+import { ChevronDown, Minus, Plus, Tag } from "lucide-react";
 import {
 	type CSSProperties,
 	type KeyboardEvent,
@@ -1052,7 +1052,7 @@ export function StructureDrawing({
 					<Plus aria-hidden />
 				</Tool>
 				<Tool label="Fit" onClick={fits}>
-					<Maximize aria-hidden />
+					Fit
 				</Tool>
 				<Tool
 					label="Labels"
