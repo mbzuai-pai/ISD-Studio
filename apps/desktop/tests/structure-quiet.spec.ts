@@ -360,11 +360,17 @@ test("a chain's name tells how much of the record it has, and a modified base ha
 }) => {
 	await opens(page, "ok");
 	await expect(model(page)).toBeVisible({ timeout: 30_000 });
-	const { x, y } = await middleOf(
-		page.locator("[data-label]", { hasText: /^Chain A/ }),
-	);
-	await page.mouse.move(x, y);
-	await expect(readout(page)).toContainText("Chain A · 12 of 14 nt of HP-001");
+	// A name still finds its place while the model comes.
+	await expect(async () => {
+		const { x, y } = await middleOf(
+			page.locator("[data-label]", { hasText: /^Chain A/ }),
+		);
+		await page.mouse.move(x, y);
+		await expect(readout(page)).toContainText(
+			"Chain A · 12 of 14 nt of HP-001",
+			{ timeout: 1000 },
+		);
+	}).toPass();
 	await expect(page.locator("[data-label]", { hasText: "Ψ11" })).toHaveCount(2);
 });
 

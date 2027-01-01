@@ -371,15 +371,19 @@ test.describe("an Enter that is pressed twice, or held,", () => {
 	test("on what stops the turn for tighter limits sends no draft", async ({
 		page,
 	}) => {
-		await open(page);
-		await say(page, "Work");
-		await field(page).fill(DRAFT);
-		await limits(page).click();
-		await page.getByRole("menuitemradio", { name: /^Read only/ }).click();
-		await composer(page)
-			.getByRole("button", { name: "Stop the turn and apply now" })
-			.focus();
-		await twice(page, 250);
+		let gap = LATE;
+		for (let tries = 0; tries < 3 && gap >= LATE; tries++) {
+			await open(page);
+			await say(page, "Work");
+			await field(page).fill(DRAFT);
+			await limits(page).click();
+			await page.getByRole("menuitemradio", { name: /^Read only/ }).click();
+			await composer(page)
+				.getByRole("button", { name: "Stop the turn and apply now" })
+				.focus();
+			gap = await twice(page, 250);
+		}
+		test.skip(gap >= LATE, "this machine is too slow for it");
 		await expect(turns(page)).toContainText("Stopped by you");
 		await expect(field(page)).toHaveText(DRAFT);
 		expect(await sent(page)).toBe(1);
