@@ -27,6 +27,7 @@ import {
 	type TablePage,
 	turned,
 } from "../src/viewers/table/table";
+import { keysOf } from "../src/viewers/table/widths";
 
 const cells = (top: number, left: number, foot = top, right = left): Block => ({
 	from: { at: top, column: left },
@@ -118,7 +119,28 @@ test("the names go with whole rows and whole columns, and with a block that hold
 	);
 	const top = blockOf(from, { at: 0, column: 5 });
 	expect(without([top], first, many)).toEqual([]);
+	// Nor do they go over to what is taken beside it.
+	const other = cells(7, 7);
+	expect(without([top, other], first, many)).toEqual([other]);
+	// A row without one of its cells, and a column, still have theirs.
+	const column = { ...cells(0, 2), of: "columns" } as const;
+	for (const one of [row, column]) {
+		const left = without([one], spanOf(cells(3, 2), many), many);
+		expect(takenOf(left, many)).toMatchObject({ of: "cells", isNamed: true });
+	}
+	expect(
+		takenOf(without([cells(3, 0, 5, 7)], first, many), many),
+	).toMatchObject({ isNamed: false });
 	expect(takenOf([{ from, to: from }], many)).toBeUndefined();
+});
+
+test("of columns with the same name each has its own width", () => {
+	const named = (...names: string[]) =>
+		keysOf(names.map((name) => ({ name, kind: "text", longest: 1 })));
+	const [a, b, c, d] = named("count", "p", "count", "count");
+	expect(new Set([a, b, c, d]).size).toBe(4);
+	// With another column before them they are still the same.
+	expect(named("new", "count", "p", "count").slice(1)).toEqual([a, b, c]);
 });
 
 test("rows at their places are as few blocks as it can be", () => {
@@ -344,6 +366,7 @@ test("a number is looked for as a number, as papers write it too", () => {
 	expect(meant("3 x 10^4")).toBe("3e4");
 	// It can be how large something is, or a word.
 	expect(meant("10 x 10")).toBe("10 x 10");
+	expect(meant("3 x 104")).toBe("3 x 104");
 	expect(meant(" 5–10 nt")).toBe("5–10 nt");
 	expect(meant("RNA−7")).toBe("RNA−7");
 });

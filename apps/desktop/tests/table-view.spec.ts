@@ -739,9 +739,12 @@ test.describe("other files", () => {
 		await expect(why).toBeVisible();
 		await expect(cells(page, 1).first()).toHaveText("RNA-001");
 		// Going on does not hide that these are other rows than those that were asked for.
+		await page.mouse.move(...(await middle(page, 2, 2)));
 		await page.mouse.wheel(0, 300);
-		await page.waitForTimeout(100);
+		await expect(cells(page, 1).first()).not.toHaveText("RNA-001");
 		await expect(why).toBeVisible();
+		await page.mouse.wheel(0, -300);
+		await expect(cells(page, 1).first()).toHaveText("RNA-001");
 		// What was typed is still there.
 		await expect(field(page)).toHaveValue("ribo");
 		// And the rows are not those that were asked for.
@@ -1265,8 +1268,19 @@ test.describe("several blocks, and whole columns", () => {
 		expect(await pasted(page)).toBe(
 			"class\tbaseMean\nmiRNA\t21751.32\nlncRNA\t22361.586",
 		);
-		// Nothing was put in order by it.
+		// Nothing was put in order by it, also where a browser gives the name its press.
+		await column(page, "class").dispatchEvent("click");
+		await page.waitForTimeout(150);
 		await expect(table(page).locator("[aria-sort$=ending]")).toHaveCount(0);
+		// At the foot of a name a hand can stray into the row under it: that is still a press.
+		const box = await column(page, "stat").boundingBox();
+		if (!box) throw new Error("no such name");
+		await page.mouse.move(box.x + 30, box.y + box.height - 1);
+		await page.mouse.down();
+		await page.mouse.move(box.x + 31, box.y + box.height + 2);
+		await page.waitForTimeout(50);
+		await expect(named(page)).toHaveText(["class", "baseMean"]);
+		await page.mouse.up();
 		await page.mouse.move(...(await at("lfcSE")));
 		await page.mouse.down();
 		await page.mouse.move(...(await at("baseMean")), { steps: 4 });
@@ -1312,6 +1326,12 @@ test.describe("several blocks, and whole columns", () => {
 		await expect
 			.poll(() => lines(page))
 			.toEqual(["tl", "tr", "rl", "r", "bl", "rb"]);
+		// Where the pane ends the block goes on.
+		await keys(page, "Escape");
+		await drags(page, [8, 1], [9, 2]);
+		await page.mouse.up();
+		await expect(button(page, "Copy 4 cells")).toBeVisible();
+		await expect.poll(() => lines(page)).toEqual(["tl", "t", "bl", "b"]);
 		// Two blocks side by side are one.
 		await keys(page, "Escape");
 		await page.mouse.wheel(-150, 0);
@@ -1385,6 +1405,14 @@ test.describe("several blocks, and whole columns", () => {
 		await expect(table(page)).toHaveAttribute("aria-rowcount", "12481");
 		await expect(taken(page)).toHaveCount(9);
 		await expect(taken(page).first()).toHaveText("lncRNA");
+		// Unless they have let go of it meanwhile.
+		await field(page).fill("rna-4711");
+		await expect(table(page)).toHaveAttribute("aria-rowcount", "2");
+		await page.mouse.click(400, 300);
+		await field(page).fill("");
+		await expect(table(page)).toHaveAttribute("aria-rowcount", "12481");
+		await expect(cells(page, 1).first()).toHaveText("RNA-001");
+		await expect(taken(page)).toHaveCount(0);
 		// All rows are all rows in any order.
 		await page.locator("[data-slot=table-corner]").click();
 		await column(page, "stat").click();
@@ -1490,8 +1518,8 @@ test.describe("finding", () => {
 		await expect(cells(page, 1)).toHaveText(["RNA-11411"]);
 		// Where it has none, as much of it is seen as there is room for.
 		await field(page).fill("GUAUGAGCGCC");
-		await expect(numbers(page)).toHaveText(["3"]);
-		const cell = cells(page, 9).locator("span");
+		await expect(numbers(page).first()).toHaveText("3");
+		const cell = cells(page, 9).first().locator("span");
 		await expect(cell).toHaveText(/^….*GUAUGAGCGCC$/);
 		const [room, width] = await cell.evaluate((at) => [
 			at.parentElement?.clientWidth ?? 0,

@@ -515,6 +515,7 @@ export function TableView({
 		column: number;
 		isMore: boolean;
 	}>(undefined);
+	/** A browser can give the name its press all the same. */
 	const wasDrawn = useRef(false);
 	const [isDragged, setDragged] = useState(false);
 	const pointer = useRef({ x: 0, y: 0 });
@@ -531,7 +532,6 @@ export function TableView({
 		setBlocks(next);
 		forgets();
 		moves();
-		setOpened(undefined);
 		isAnew.current = false;
 		if (before.current) before.current.blocks = undefined;
 		if (to) {
@@ -564,10 +564,7 @@ export function TableView({
 		adds.current = false;
 	};
 	const letsGo = (from: readonly Block[], hole: Block) => {
-		const span = spanOf(hole, extent);
-		// A whole column goes with its name.
-		const top = hole.of === "columns" ? -1 : span.top;
-		takes(without(from, { ...span, top }, extent), hole.to);
+		takes(without(from, spanOf(hole, extent), extent), hole.to);
 		isAnew.current = true;
 	};
 	/** Another block beside those there are; or, where all of it is taken already, those without it. Whether it was added. */
