@@ -9,6 +9,7 @@ export function Divider({
 	now,
 	least,
 	most,
+	skips,
 	onMoved,
 	onReset,
 }: {
@@ -17,6 +18,8 @@ export function Divider({
 	now: number;
 	least: number;
 	most: number;
+	/** Between these two it does not rest: there would be room that nothing fills. */
+	skips?: readonly [number, number];
 	onMoved: (to: number) => void;
 	/** As it was at first. */
 	onReset: () => void;
@@ -27,7 +30,13 @@ export function Divider({
 		held.current = undefined;
 		setHeld(false);
 	};
-	const goes = (to: number) => onMoved(Math.min(Math.max(to, least), most));
+	const goes = (to: number, isStep = false) => {
+		const at = Math.min(Math.max(to, least), most);
+		const [from, until] = skips ?? [at, at];
+		if (at <= from || at >= until) return onMoved(at);
+		const isOver = isStep ? at > now : at > (from + until) / 2;
+		onMoved(isOver ? until : from);
+	};
 	useEscape(isHeld, () => {
 		if (held.current) onMoved(held.current.was);
 		lets();
@@ -70,7 +79,7 @@ export function Divider({
 				if (to === undefined && event.key !== "Enter") return;
 				event.preventDefault();
 				if (to === undefined) onReset();
-				else goes(to);
+				else goes(to, true);
 			}}
 		>
 			<i

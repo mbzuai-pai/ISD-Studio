@@ -10,12 +10,17 @@ import { useEscape } from "./held";
 const END = 5;
 /** A window of a long record would be too thin to be seen. */
 const LEAST = 6;
+/** So much of it there is to move it by, however thin it is: then its ends are taken beside it. */
+const MIDDLE = 12;
+/** What is selected is seen, however short it is. */
+const SELECTED = 4;
 
 export function Strip({
 	view,
 	room,
 	height,
 	selected,
+	pointed,
 	onView,
 	onHeld,
 	children,
@@ -24,6 +29,8 @@ export function Strip({
 	room: Room;
 	height: number;
 	selected: readonly Range[];
+	/** What the pointer is on in another view. */
+	pointed?: number;
 	onView: (view: Along) => void;
 	/** The pointer has hold of it: it stays, also where all of the record is in sight meanwhile. */
 	onHeld: (isHeld: boolean) => void;
@@ -38,12 +45,13 @@ export function Strip({
 	const left = hidden > 0 ? (view.before / hidden) * (width - wide) : 0;
 	const placeOf = (event: PointerEvent<HTMLDivElement>) =>
 		event.clientX - event.currentTarget.getBoundingClientRect().left;
-	const endAt = (x: number) =>
-		Math.abs(x - left) <= END && x < left + wide / 2
-			? "from"
-			: Math.abs(x - left - wide) <= END
-				? "to"
-				: undefined;
+	const placeAt = (x: number): "from" | "window" | "to" | undefined => {
+		const from = x - left - wide / 2;
+		const half = Math.max(wide / 2 - END, MIDDLE / 2);
+		if (Math.abs(from) <= half) return "window";
+		if (Math.abs(from) > Math.max(wide / 2, half) + END) return;
+		return from < 0 ? "from" : "to";
+	};
 	/** From where the window is moved, or the base at which its other end stays. */
 	const held = useRef<{ from: number } | { stays: number }>(undefined);
 	const was = useRef(view);
@@ -102,39 +110,63 @@ export function Strip({
 				if (event.button !== 0) return;
 				event.currentTarget.setPointerCapture(event.pointerId);
 				const x = placeOf(event);
-				const end = endAt(x);
-				if (end)
-					return holds({
-						stays:
-							end === "from" ? view.before + width / view.cell : view.before,
-					});
-				const isIn = x >= left && x <= left + wide;
-				holds({ from: isIn ? x - left : wide / 2 });
-				if (isIn) return;
+				const place = placeAt(x);
+				if (place === "from")
+					return holds({ stays: view.before + width / view.cell });
+				if (place === "to") return holds({ stays: view.before });
+				holds({ from: place ? x - left : wide / 2 });
+				if (place) return;
 				setOn("window");
 				goes(x);
 			}}
 			onPointerMove={(event) => {
 				const x = placeOf(event);
-				if (held.current) goes(x);
-				else if (endAt(x)) setOn("end");
-				else setOn(x >= left && x <= left + wide ? "window" : undefined);
+				if (held.current) return goes(x);
+				const place = placeAt(x);
+				setOn(place === "window" || !place ? place : "end");
 			}}
 			onPointerUp={() => holds(undefined)}
 			onPointerCancel={() => holds(undefined)}
 		>
 			<svg aria-hidden className="absolute inset-0 size-full">
 				{children}
-				{selected.map(([from, to]) => (
+				{/* What is not shown below is the quieter part of it. */}
+				{[
+					[0, left],
+					[left + wide, width],
+				].map(([from, to]) => (
 					<rect
 						key={from}
-						x={(from - 1) * unit}
-						y={height - 2}
-						width={Math.max(2, (to - from + 1) * unit)}
-						height={2}
-						fill="var(--chalk)"
+						x={from}
+						width={Math.max(0, to - from)}
+						height={height}
+						fill="var(--ground)"
+						fillOpacity={0.45}
 					/>
 				))}
+				{selected.map(([from, to]) => {
+					const long = Math.max(SELECTED, (to - from + 1) * unit);
+					const middle = ((from - 1 + to) / 2) * unit;
+					return (
+						<rect
+							key={from}
+							x={Math.min(Math.max(middle - long / 2, 0), width - long)}
+							y={height - 2}
+							width={long}
+							height={2}
+							fill="var(--chalk)"
+						/>
+					);
+				})}
+				{pointed !== undefined && (
+					<rect
+						data-slot="strip-pointed"
+						x={Math.min((pointed - 1) * unit, width - 2)}
+						width={2}
+						height={height}
+						fill="var(--chalk)"
+					/>
+				)}
 			</svg>
 			<i
 				data-slot="tracks-window"

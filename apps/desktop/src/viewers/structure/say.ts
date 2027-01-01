@@ -190,17 +190,31 @@ export function selectionText(
 		: `${nt} nt of ${name}: ${rangesText(ranges)}`;
 }
 
+/** Of those of these bases that were measured; none where none of them was. */
+export function meanOf(
+	ranges: readonly Range[],
+	track: Track,
+): { mean?: number; missing: number } {
+	let [sum, many, missing] = [0, 0, 0];
+	for (const [from, to] of ranges)
+		for (let at = from; at <= to; at++) {
+			const value = valueAt(track, at);
+			if (value === undefined) missing++;
+			else {
+				sum += value;
+				many++;
+			}
+		}
+	return { mean: many > 0 ? sum / many : undefined, missing };
+}
 /** "mean SHAPE 0.12, 2 not measured": of several bases, of those of them that were measured. */
 export function meanText(
 	ranges: readonly Range[],
 	track: Track | undefined,
 ): string {
 	if (!track || countOf(ranges) < 2) return "";
-	const all = positionsIn(ranges);
-	const values = all.flatMap((at) => valueAt(track, at) ?? []);
-	if (values.length === 0) return `${track.name} not measured`;
-	const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
-	const missing = all.length - values.length;
+	const { mean, missing } = meanOf(ranges, track);
+	if (mean === undefined) return `${track.name} not measured`;
 	return `mean ${track.name} ${valueText(mean)}${missing > 0 ? `, ${missing} not measured` : ""}`;
 }
 

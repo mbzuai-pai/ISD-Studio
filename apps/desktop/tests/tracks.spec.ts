@@ -9,6 +9,7 @@ import {
 	begun,
 	columnsOf,
 	goneTo,
+	hurried,
 	isPartly,
 	leftOf,
 	moved,
@@ -19,9 +20,13 @@ import {
 	zoomed,
 } from "../src/viewers/tracks/along";
 import {
+	broughtIn,
+	firstHeight,
 	naturalHeight,
 	openedHeight,
+	rowAt,
 	rowsOf,
+	shownOf,
 } from "../src/viewers/tracks/heights";
 import { DEV } from "./components-page";
 
@@ -34,6 +39,10 @@ test.describe("along the line", () => {
 		expect(allOf(short).cell).toBeCloseTo(760 / 72);
 		expect(allOf({ length: 4, width: 760 }).cell).toBe(16);
 		expect(begun(long)).toEqual({ cell: 10, before: 0 });
+		// Whole as long as it has its letters.
+		const wide = { length: 90, width: 760 };
+		expect(begun(wide)).toEqual(allOf(wide));
+		expect(begun({ length: 96, width: 760 }).cell).toBe(10);
 		expect(isPartly(begun(long), long)).toBe(true);
 		expect(isPartly(allOf(long), long)).toBe(false);
 	});
@@ -124,11 +133,13 @@ test.describe("along the line", () => {
 		expect(peakOf(track([0.1, null, 0.9, 0.2], 0), four)).toEqual({
 			value: 0.9,
 			position: 3,
+			mean: expect.closeTo(0.4),
 			isWhole: false,
 		});
 		expect(peakOf(track([0.1, -0.8, 0.5, 0.2], -1), four)).toEqual({
 			value: -0.8,
 			position: 2,
+			mean: expect.closeTo(0),
 			isWhole: true,
 		});
 		expect(peakOf(track([-0.1, -0.8], 0), { from: 1, to: 2 })?.value).toBe(
@@ -137,6 +148,13 @@ test.describe("along the line", () => {
 		expect(peakOf(track([null, Number.NaN, 1], 0), { from: 1, to: 2 })).toBe(
 			undefined,
 		);
+	});
+
+	test("a drag goes on beyond the edge, the faster the further away", () => {
+		expect(hurried(0)).toBe(0);
+		expect(hurried(1)).toBeLessThan(-10);
+		expect(hurried(40)).toBeLessThan(2 * hurried(5));
+		expect(hurried(-40)).toBe(-hurried(40));
 	});
 
 	test("the numbers stand on round positions, and none is cut by the edge or touches the next", () => {
@@ -175,8 +193,18 @@ test.describe("along the line", () => {
 		const view = begun(long);
 		expect(goneTo(view, long, [20, 30])).toBe(view);
 		expect(showing(view, long, [20, 30])).toBe(view);
-		expect(leftOf(showing(view, long, [200, 200]), 201)).toBeCloseTo(
+		// Just beyond the edge it comes clear of that, and from far away to the middle.
+		expect(leftOf(showing(view, long, [80, 80]), 81)).toBeCloseTo(
 			long.width - 48,
+		);
+		const middle = (to: typeof view, at: number) =>
+			(leftOf(to, at) + leftOf(to, at + 1)) / 2;
+		expect(middle(showing(view, long, [200, 200]), 200)).toBeCloseTo(
+			long.width / 2,
+		);
+		const end = moved(view, long, -1e9);
+		expect(middle(showing(end, long, [500, 500]), 500)).toBeCloseTo(
+			long.width / 2,
 		);
 	});
 });
@@ -186,41 +214,63 @@ test.describe("one below the other", () => {
 		for (let height = 96; height < 1200; height += 23)
 			for (let count = 0; count <= 12; count++)
 				for (const withButton of [false, true]) {
-					const { room, values, all } = rowsOf(height, count, true, withButton);
+					const rows = rowsOf(height, count, true, withButton);
+					const { room, many, high } = rows;
 					const where = `${count} in ${height}`;
-					expect(values, where).toHaveLength(count);
-					const seen = values.filter(
-						({ top, height }) => top + height <= room.height,
-					);
-					// What is in the room ends with a row, or there is none.
-					const last = seen.at(-1);
-					expect(last ? last.top + last.height : 0, where).toBe(room.height);
-					const heights = values.map(({ height }) => height);
-					expect(Math.min(24, ...heights), where).toBe(24);
-					expect(Math.max(240, ...heights), where).toBe(240);
-					const isCut = seen.length < count;
-					expect(all > room.height, where).toBe(isCut);
-					if (room.height > 0)
+					const isCut = many < count;
+					expect(many, where).toBeLessThanOrEqual(count);
+					expect(high, where).toBeGreaterThanOrEqual(24);
+					expect(high, where).toBeLessThanOrEqual(240);
+					expect(room.height, where).toBe(Math.max(0, many * (high + 12) - 12));
+					if (many > 0) {
+						const last = rowAt(rows, many - 1);
+						expect(last.top + last.height, where).toBe(room.top + room.height);
 						expect(room.top + room.height, where).toBeLessThanOrEqual(
 							height - (isCut || withButton ? 28 : 0),
 						);
+					}
 					// Another one would have had no room.
 					if (isCut && !withButton)
-						expect(
-							room.top + (seen.length + 1) * 30 - 6,
-							where,
-						).toBeGreaterThan(height - 28);
+						expect(room.top + (many + 1) * 36 - 12, where).toBeGreaterThan(
+							height - 28,
+						);
 				}
 	});
 
-	test("as high as they open, each has room for its name in two lines", () => {
+	test("as high as they open, each has room for its name in two lines, and from one height on there is a first one", () => {
 		for (const count of [1, 2, 11]) {
-			const high = naturalHeight(count, true);
-			expect(rowsOf(high, count, true).values[0].height).toBe(32);
+			expect(rowsOf(naturalHeight(count, true), count, true).high).toBe(32);
 			expect(
-				rowsOf(openedHeight(count, true), count, true, true).values[0].height,
+				rowsOf(openedHeight(count, true), count, true, true).high,
 			).toBeGreaterThanOrEqual(32);
+			const first = firstHeight(count, true);
+			expect(rowsOf(first, count, true).many).toBe(1);
+			expect(rowsOf(first - 1, count, true).many).toBe(0);
 		}
+	});
+
+	test("they keep their order, each is reached, and the one that paints the bases is always among them", () => {
+		expect(shownOf(0, 4, 9, 0)).toEqual([0, 1, 2, 3]);
+		expect(shownOf(3, 4, 9, 0)).toEqual([0, 4, 5, 6]);
+		expect(shownOf(3, 4, 9, 5)).toEqual([3, 4, 5, 6]);
+		expect(shownOf(3, 4, 9, 8)).toEqual([3, 4, 5, 8]);
+		expect(shownOf(99, 4, 9, 2)).toEqual([2, 6, 7, 8]);
+		// One alone is the one that the person went to.
+		expect(shownOf(3, 1, 9, 0)).toEqual([3]);
+		expect(shownOf(3, 0, 9, 0)).toEqual([]);
+		for (const many of [1, 2, 5, 9, 12])
+			for (const always of [-1, 0, 4, 8])
+				for (let first = 0; first < 9; first++)
+					for (let one = 0; one < 9; one++) {
+						const to = broughtIn(first, many, 9, always, one);
+						const where = `${one} from ${first}, ${many} of 9, ${always}`;
+						expect(shownOf(to, many, 9, always), where).toContain(one);
+						if (shownOf(first, many, 9, always).includes(one))
+							expect(
+								shownOf(to, many, 9, always),
+								`${where} is there already`,
+							).toEqual(shownOf(first, many, 9, always));
+					}
 	});
 });
 
@@ -289,7 +339,7 @@ test.describe("on the page", () => {
 								/M([\d.]+) ([\d.]+)h([\d.]+)v([\d.]+)/g,
 							),
 						].map((one) => ({
-							fill: path.getAttribute("fill"),
+							slot: path.parentElement?.dataset.slot,
 							x: Number(one[1]),
 							y: Number(one[2]),
 							height: Number(one[4]),
@@ -301,35 +351,38 @@ test.describe("on the page", () => {
 				.split("")
 				.map((_, i) => valueAt(track, i + 1))
 				.filter((value) => value !== undefined);
-		const bars = await barsOf("SHAPE");
-		const lines = bars.filter(({ fill }) => fill === "var(--outline)");
+		const all = await barsOf("SHAPE");
+		const sorted = (slot: string) =>
+			all.filter((one) => one.slot === slot).sort((a, b) => a.x - b.x);
+		const [bars, lines] = [sorted("bars"), sorted("lines")];
 		const ground = Math.max(...lines.map(({ y }) => y));
 		const measured = valuesOf(shape);
-		// A line under every base that was measured, and none under the others.
+		// A line under every base that was measured, over its bar, and none under the others.
 		expect(lines.filter(({ y }) => y === ground)).toHaveLength(measured.length);
 		expect(measured.length).toBeLessThan(record.sequence.length);
-		const heights = bars
-			.filter(({ fill }) => fill !== "var(--outline)")
-			.sort((a, b) => a.x - b.x);
-		expect(heights).toHaveLength(measured.length);
-		heights.forEach(({ x, y, height }, i) => {
-			expect(height / 32).toBeCloseTo(measured[i], 1);
-			expect(y + height).toBeCloseTo(ground + 1, 3);
-			// Its upper edge is seen also where its colour is hardly another one than the ground.
+		expect(bars).toHaveLength(measured.length);
+		expect(measured).toContain(0);
+		const least = Math.min(...measured.filter((value) => value > 0));
+		expect(least * 31).toBeLessThan(1);
+		bars.forEach(({ x, y, height }, i) => {
+			expect(y + height).toBeCloseTo(ground, 3);
 			const edge = lines.find((one) => one.x === x && one.y !== ground);
-			if (height >= 2) expect(edge?.y).toBeCloseTo(y - 1, 3);
-			else expect(edge).toBe(undefined);
+			const value = measured[i];
+			// Its upper edge is seen also where its colour is hardly another one than the ground, and however low it is.
+			expect(height).toBeCloseTo(value && Math.max(1, value * 31), 1);
+			if (value === 0) expect(edge).toBe(undefined);
+			else expect(edge?.y).toBeCloseTo(y - 1, 3);
 		});
 		// What is below zero hangs from the line.
 		const both = await barsOf("SHAPE minus prediction");
-		const zero = both.find(({ fill }) => fill === "var(--outline)")?.y ?? 0;
+		const zero = both.find(({ slot }) => slot === "lines")?.y ?? 0;
 		const signed = both
-			.filter(({ fill }) => fill !== "var(--outline)")
+			.filter(({ slot }) => slot === "bars")
 			.sort((a, b) => a.x - b.x);
 		valuesOf(difference).forEach((value, i) => {
 			const { y, height } = signed[i];
-			expect(height / 16).toBeCloseTo(Math.abs(value), 1);
-			expect(value < 0 ? y : y + height).toBeCloseTo(zero, 3);
+			expect(Math.abs(height / 15.5 - Math.abs(value))).toBeLessThan(0.07);
+			expect(value < 0 ? y - 1 : y + height).toBeCloseTo(zero, 3);
 		});
 	});
 
@@ -376,10 +429,14 @@ test.describe("on the page", () => {
 		await expect(selection(page)).toHaveText(
 			"5 nt of RNA-001: 10, 42–43 and 45–46",
 		);
-		// One outline round each run of them, in two lines.
-		await expect(
-			tracks(page).locator("[data-slot=tracks-selection] rect"),
-		).toHaveCount(6);
+		// One outline round each run of them, which covers none of the letters beside it.
+		const outlines = tracks(page).locator("[data-slot=tracks-selection] rect");
+		await expect(outlines).toHaveCount(3);
+		const [one, next] = [
+			await boxOf(outlines.first()),
+			await boxOf(letters(page).nth(10)),
+		];
+		expect(one.x + one.width).toBeLessThan(next.x + 1);
 	});
 
 	test("a click on a stem takes both strands of it, and a double click on a base its stem or loop", async ({
@@ -422,7 +479,7 @@ test.describe("on the page", () => {
 		// And the other way round.
 		await page.locator('circle[data-position="20"]').hover();
 		await expect(readout(page)).toContainText("A20");
-		const mark = tracks(page).locator("rect[class*='fill-chalk']");
+		const mark = tracks(page).locator("[data-slot=tracks-pointed]");
 		await expect(mark).toHaveCount(1);
 		const box = await boxOf(mark);
 		const middle = box.x + box.width / 2;
@@ -552,63 +609,85 @@ test.describe("on the page", () => {
 		expect(Number(/^(\d+) nt/.exec(text)?.[1])).toBeGreaterThan(30);
 	});
 
-	test("more tracks than there is room for: what paints the bases is the first, and the others are a press away", async ({
+	/** The names that are seen: of rows that are whole and inside the pane. */
+	const seenNames = async (page: Page) => {
+		const room = await boxOf(pane(page));
+		const all = await names(page).all();
+		for (const one of all) {
+			const { y, height } = await boxOf(one);
+			expect(y).toBeGreaterThan(room.y);
+			expect(y + height).toBeLessThanOrEqual(room.y + room.height);
+		}
+		return names(page).evaluateAll((all) =>
+			all.map((one) => one.getAttribute("aria-label") ?? ""),
+		);
+	};
+
+	test("more tracks than there is room for: they keep their order, what paints the bases is always there, and the others are a press away", async ({
 		page,
 	}) => {
 		await opens(page, "large&tracks=9");
+		const all = [
+			"SHAPE",
+			"SHAPE minus prediction",
+			...Array.from({ length: 9 }, (_, i) => `Feature ${731 * (i + 1)}`),
+		];
 		const more = pane(page).getByRole("button", { name: /^\d+ more tracks?$/ });
 		const fewer = pane(page).getByRole("button", { name: "Fewer tracks" });
-		const isSeen = async (at: Locator) => {
-			const [one, room] = [
-				await boxOf(at),
-				await boxOf(pane(page).getByRole("group", { name: "Colour by" })),
-			];
-			return (
-				one.y >= room.y - 9 && one.y + one.height <= room.y + room.height + 9
-			);
-		};
-		const seen = async () => {
-			const all = await names(page).all();
-			const are = await Promise.all(all.map(isSeen));
-			return are.filter(Boolean).length;
-		};
-		await expect(names(page)).toHaveCount(11);
-		await expect(names(page).first()).toHaveText("SHAPE");
-		// What the button says and what is seen are all of them, and none is cut in two.
-		const few = await seen();
+		const few = (await seenNames(page)).length;
+		expect(few).toBeLessThan(11);
+		expect(await seenNames(page)).toEqual(all.slice(0, few));
+		// What the button says and what is seen are all of them.
 		await expect(more).toHaveText(`${11 - few} more`);
-		await names(page)
-			.nth(10)
-			.evaluate((at: HTMLElement) => at.click());
-		await expect(names(page).first()).toHaveText("Feature 6579");
-		await expect(names(page).first()).toHaveAttribute("aria-pressed", "true");
+		// One that is pressed stays under the pointer.
+		const third = names(page).nth(2);
+		const at = await boxOf(third);
+		await third.click();
+		await expect(third).toHaveAttribute("aria-pressed", "true");
+		await expect(third).toHaveAccessibleName(all[2]);
+		expect(await boxOf(third)).toEqual(at);
+		expect(await seenNames(page)).toEqual(all.slice(0, few));
+		// Passed by, it stays at the top.
+		const { x, y } = await boxOf(tracks(page));
+		await page.mouse.move(x + 300, y + 120);
+		await page.mouse.wheel(0, 900);
+		await expect
+			.poll(() => seenNames(page))
+			.toEqual([all[2], ...all.slice(12 - few)]);
+		// And where it is still to come, at the bottom.
+		await names(page).last().click();
+		await page.mouse.move(x + 300, y + 120);
+		await page.mouse.wheel(0, -900);
+		await expect
+			.poll(() => seenNames(page))
+			.toEqual([...all.slice(0, few - 1), all[10]]);
 		const before = await boxOf(pane(page));
 		await more.click();
 		const after = await boxOf(pane(page));
 		expect(after.height).toBeGreaterThan(before.height + 100);
 		// Where they do not all fit even so, the next press leads on, and says so until the last one is there.
+		const met = new Set(await seenNames(page));
 		while (await more.isVisible()) {
 			const count = Number(/\d+/.exec((await more.textContent()) ?? "")?.[0]);
 			expect(count).toBeLessThan(11 - few);
 			await more.click();
+			for (const name of await seenNames(page)) met.add(name);
 		}
-		expect(await isSeen(names(page).last())).toBe(true);
+		expect(met).toEqual(new Set(all));
+		await expect(fewer).toHaveText("");
 		await fewer.click();
 		expect((await boxOf(pane(page))).height).toBe(before.height);
-		expect(await isSeen(names(page).first())).toBe(true);
 		await expect(more).toHaveText(`${11 - few} more`);
-		// The wheel goes down through them, and so do the keys.
-		const { x, y } = await boxOf(tracks(page));
-		await page.mouse.move(x + 300, y + 120);
-		await page.mouse.wheel(0, 900);
-		await expect.poll(() => isSeen(names(page).last())).toBe(true);
-		const back = pane(page).getByRole("button", { name: "Back to the top" });
-		await back.click();
-		await expect.poll(() => isSeen(names(page).first())).toBe(true);
+		// The keys go through all of them in their order.
 		await tracks(page).focus();
-		for (let i = 0; i < 11; i++) await page.keyboard.press("ArrowDown");
-		await expect(readout(page)).toContainText("Feature 5848");
-		expect(await isSeen(names(page).last())).toBe(true);
+		for (const name of all) {
+			await page.keyboard.press("ArrowDown");
+			await expect(said(page)).toContainText(`${name} `);
+			expect(await seenNames(page)).toContain(name);
+			await expect(
+				tracks(page).locator("[data-slot=tracks-cursor]"),
+			).toHaveCount(1);
+		}
 	});
 
 	test("where the tracks cannot have more room the button leads through them", async ({
@@ -619,32 +698,94 @@ test.describe("on the page", () => {
 		await views(page).getByRole("button", { name: "Tracks" }).click();
 		const more = pane(page).getByRole("button", { name: /^\d+ more tracks?$/ });
 		const before = Number(/\d+/.exec((await more.textContent()) ?? "")?.[0]);
-		await more.click();
-		await expect(pane(page).getByText(/^\d+ more$|^Back/)).not.toHaveText(
-			`${before} more`,
-		);
-		while (await more.isVisible()) await more.click();
+		const first = await seenNames(page);
+		expect(first.length).toBeGreaterThan(1);
+		const met = [...first];
+		while (await more.isVisible()) {
+			await more.click();
+			const [painter, ...others] = await seenNames(page);
+			expect(painter).toBe("SHAPE");
+			for (const name of others) if (!met.includes(name)) met.push(name);
+		}
+		expect(met).toHaveLength(first.length + before);
 		await pane(page).getByRole("button", { name: "Back to the top" }).click();
+		expect(await seenNames(page)).toEqual(first);
 		await expect(more).toHaveText(`${before} more`);
 	});
 
-	test("beside a row stand the ends of its scale, and the value of the base that the person is on, in every view", async ({
+	test("beside a row stand the ends of its scale, and the value of the bases that the person is on, in every view", async ({
 		page,
 	}) => {
 		await opens(page);
-		await expect(numbers(page)).toHaveText(["10", "1−1"]);
+		const tracksHere = tracksOf(RECORDS["RNA-001"]);
+		const valuesAt = (...positions: number[]) =>
+			tracksHere.map((track) => {
+				const values = positions.flatMap((at) => valueAt(track, at) ?? []);
+				return valueText(
+					values.reduce((sum, value) => sum + value, 0) / values.length,
+				);
+			});
+		// Each at its own end: that the other one is nothing the line says.
+		await expect(numbers(page)).toHaveText(["1", "1−1"]);
+		const at = await boxOf(numbers(page).first().locator("span"));
+		const bars = await boxOf(
+			row(page, "SHAPE").locator("[data-slot=bars]").first(),
+		);
+		expect(
+			Math.abs(at.y + at.height / 2 - (bars.y + bars.height - 32)),
+		).toBeLessThan(2);
 		const { x, y } = await placeOf(page, 23);
 		await page.mouse.move(x, y);
 		await expect(numbers(page)).toHaveText(["0.891", "0.647"]);
+		const bright = (i: number) =>
+			numbers(page)
+				.nth(i)
+				.locator("b")
+				.evaluate((b) => getComputedStyle(b).color);
+		expect(await bright(0)).toBe(await bright(1));
+		const { y: low, height } = await boxOf(row(page, "SHAPE minus prediction"));
+		await page.mouse.move(x, low + height / 2);
+		await expect
+			.poll(async () => (await bright(0)) === (await bright(1)))
+			.toBe(false);
 		await page.locator('circle[data-position="12"]').hover();
 		await expect(numbers(page)).toHaveText(["–", "–"]);
 		await page.mouse.move(2, 2);
-		await expect(numbers(page)).toHaveText(["10", "1−1"]);
+		await expect(numbers(page)).toHaveText(["1", "1−1"]);
 		await tracks(page).focus();
 		await page.keyboard.press("ArrowRight");
-		await expect(numbers(page).first()).toHaveText(
-			valueText(valueAt(tracksOf(RECORDS["RNA-001"])[0], 2) ?? Number.NaN),
+		await expect(numbers(page)).toHaveText(valuesAt(2));
+		// Of what is selected the mean stays there when the pointer goes.
+		await page.keyboard.press("Shift+ArrowRight");
+		await expect(numbers(page)).toHaveText(valuesAt(2, 3));
+		// Who goes on from there with the keys is on one base again.
+		await page.keyboard.press("ArrowRight");
+		await expect(numbers(page)).toHaveText(valuesAt(4));
+		await page.mouse.click(x, y);
+		await page.mouse.move(2, 2);
+		await expect(numbers(page)).toHaveText(valuesAt(23));
+		const to = await placeOf(page, 26);
+		await drag(page, { x, y }, to);
+		await page.mouse.move(2, 2);
+		await expect(numbers(page)).toHaveText(valuesAt(23, 24, 25, 26));
+		await expect(page.locator("[data-slot=mean]")).toHaveText(
+			`mean SHAPE ${valuesAt(23, 24, 25, 26)[0]}`,
 		);
+	});
+
+	test("what stands beside the rows is not seen a second time at the foot", async ({
+		page,
+	}) => {
+		await opens(page);
+		const { x, y } = await placeOf(page, 23);
+		await page.mouse.move(x, y);
+		await expect(readout(page)).toHaveText(/^G23 · .* · SHAPE 0\.891$/);
+		const value = readout(page).getByText("SHAPE 0.891");
+		expect((await boxOf(value)).width).toBeLessThan(2);
+		await views(page).getByRole("button", { name: "Tracks" }).click();
+		await page.locator('circle[data-position="23"]').hover();
+		await expect(readout(page)).toHaveText(/^G23 · .* · SHAPE 0\.891$/);
+		expect((await boxOf(value)).width).toBeGreaterThan(50);
 	});
 
 	test("where several bases share a column, the value that is told is the one that is drawn there", async ({
@@ -664,7 +805,11 @@ test.describe("on the page", () => {
 			{ length: 1190, width: plot.width },
 		);
 		expect(columns[0].to).toBeGreaterThan(1);
-		for (const column of [columns[40], columns[111], columns[322]]) {
+		// It is not always the one that lies under the pointer.
+		const others = columns.filter(
+			(column) => (peakOf(shape, column)?.position ?? 0) > column.from,
+		);
+		for (const column of [columns[40], others[20], others[90]]) {
 			const peak = peakOf(shape, column);
 			await page.mouse.move(plot.left + column.x + 0.5, box.y + box.height / 2);
 			await expect(readout(page)).toContainText(`${peak?.position} `);
@@ -673,6 +818,23 @@ test.describe("on the page", () => {
 			);
 		}
 		await expect(page.locator("[data-slot=tracks-pointed]")).toHaveCount(1);
+		// A bar is as high as their mean, and the highest of them a fainter one behind it.
+		const heights = async (slot: string) => {
+			const all = await row(page, "SHAPE")
+				.locator(`[data-slot=${slot}] path`)
+				.evaluateAll((all) => all.map((path) => path.getAttribute("d") ?? ""));
+			return new Map(
+				all
+					.flatMap((d) => [...d.matchAll(/M([\d.]+) [\d.]+h[\d.]+v([\d.]+)/g)])
+					.map((one) => [Number(one[1]), Number(one[2])]),
+			);
+		};
+		const [bars, peaks] = [await heights("bars"), await heights("peaks")];
+		const column = others[20];
+		const peak = peakOf(shape, column);
+		expect(peaks.get(column.x)).toBeCloseTo((peak?.value ?? 0) * 31, 1);
+		expect(bars.get(column.x)).toBeCloseTo((peak?.mean ?? 0) * 31, 1);
+		expect(bars.get(column.x)).toBeLessThan(peaks.get(column.x) ?? 0);
 	});
 
 	test("the name of a track colours by it, and the keys stay where they are", async ({
@@ -701,8 +863,8 @@ test.describe("on the page", () => {
 		await expect.poll(() => colours("SHAPE")).toBe(0);
 		expect(await colours("SHAPE minus prediction")).toBeGreaterThan(5);
 		// Dragged over, they are no text that would be copied in the place of the sequence.
-		const { x, y } = await boxOf(names(page).first());
-		await drag(page, { x: x + 4, y: y + 4 }, { x: x + 60, y: y + 60 });
+		const { x, y } = await boxOf(numbers(page).first());
+		await drag(page, { x, y: y + 4 }, { x: x - 60, y: y + 60 });
 		expect(await page.evaluate(() => `${getSelection()}`)).toBe("");
 	});
 
@@ -774,6 +936,134 @@ test.describe("on the page", () => {
 		await shows(20, 32);
 	});
 
+	test("Go to selection leads to all of it, in the drawing too", async ({
+		page,
+	}) => {
+		await opens(page, "large");
+		await tracks(page).focus();
+		await page.keyboard.press("g");
+		await page.keyboard.type("324-490");
+		await page.keyboard.press("Enter");
+		await expect(selection(page)).toContainText("167 nt");
+		const drawing = page.locator("[data-slot=structure-drawing]");
+		await page
+			.locator("[data-view='2D']")
+			.getByRole("button", { name: "Zoom in" })
+			.click({ clickCount: 3 });
+		await tracks(page).focus();
+		await page.keyboard.press("t");
+		const isIn = async () => {
+			const [all, room] = [
+				await boxOf(page.locator("[data-slot=drawing-selection]")),
+				await boxOf(drawing),
+			];
+			return (
+				all.x >= room.x &&
+				all.y >= room.y &&
+				all.x + all.width <= room.x + room.width &&
+				all.y + all.height <= room.y + room.height
+			);
+		};
+		await expect.poll(isIn).toBe(true);
+	});
+
+	test("a base far away is marked in the strip, and comes to the middle when it is taken", async ({
+		page,
+	}) => {
+		await opens(page, "large");
+		const mark = pane(page).locator("[data-slot=strip-pointed]");
+		const strip = await boxOf(pane(page).locator("[data-slot=tracks-strip]"));
+		await expect(mark).toHaveCount(0);
+		const far = page.locator('circle[data-position="652"]');
+		await far.hover();
+		await expect(mark).toHaveCount(1);
+		const { x } = await boxOf(mark);
+		expect(Math.abs((x - strip.x) / strip.width - 651 / 1190)).toBeLessThan(
+			0.002,
+		);
+		await far.click();
+		await expect
+			.poll(async () => (await inView(page)).join(""))
+			.toContain(RECORDS.large.sequence.slice(640, 664));
+		await expect(mark).toHaveCount(0);
+		const all = await inView(page);
+		const at = all.join("").indexOf(RECORDS.large.sequence.slice(640, 664));
+		expect(Math.abs(at + 11 - all.length / 2)).toBeLessThan(3);
+	});
+
+	test("with the buttons it gets larger round what is selected, and else round the middle", async ({
+		page,
+	}) => {
+		await opens(page, "large");
+		const larger = pane(page).getByRole("button", { name: "Zoom in" });
+		const fit = pane(page).getByRole("button", { name: "Fit" });
+		const sequence = RECORDS.large.sequence;
+		const first = async () =>
+			sequence.indexOf((await inView(page)).slice(1, 30).join("")) + 1;
+		await fit.click();
+		await expect(fit).toHaveAttribute("aria-disabled", "true");
+		for (let i = 0; i < 8; i++) await larger.click();
+		await expect.poll(first).toBeGreaterThan(500);
+		await expect(fit).not.toHaveAttribute("aria-disabled");
+		const place = await boxOf(letters(page).nth(4));
+		await page.mouse.click(place.x + 3, place.y + 5);
+		const on = Number(
+			/\d+/.exec((await selection(page).textContent()) ?? "")?.[0],
+		);
+		await fit.click();
+		for (let i = 0; i < 8; i++) await larger.click();
+		await expect
+			.poll(async () => {
+				const from = await first();
+				return on >= from && on <= from + 60;
+			})
+			.toBe(true);
+	});
+
+	test("where the window of the strip is thin it is moved all the same, and its ends are beside it", async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width: 480, height: 700 });
+		await opens(page, "large");
+		const window = pane(page).locator("[data-slot=tracks-window]");
+		const strip = pane(page).locator("[data-slot=tracks-strip]");
+		const at = await boxOf(window);
+		expect(at.width).toBeLessThan(13);
+		const y = at.y + at.height / 2;
+		const [begin] = [(await inView(page)).length];
+		for (const beside of [3, at.width - 3]) {
+			const now = await boxOf(window);
+			await page.mouse.move(now.x + beside, y);
+			await expect(strip).toHaveCSS("cursor", "grab");
+			await drag(page, { x: now.x + beside, y }, { x: now.x + beside + 60, y });
+			const next = await boxOf(window);
+			expect(next.x - now.x).toBeCloseTo(60, 0);
+			expect(next.width).toBeCloseTo(at.width, 0);
+			expect(Math.abs((await inView(page)).length - begin)).toBeLessThan(2);
+		}
+		const now = await boxOf(window);
+		await page.mouse.move(now.x + now.width + 4, y);
+		await expect(strip).toHaveCSS("cursor", "ew-resize");
+	});
+
+	test("where there is little room a name keeps its number", async ({
+		page,
+	}) => {
+		await page.setViewportSize({ width: 480, height: 420 });
+		await page.goto("/?structure=large&tracks=9");
+		await views(page).getByRole("button", { name: "Tracks" }).click();
+		const { x, y } = await placeOf(page, 12);
+		await page.mouse.move(x, y);
+		const name = names(page).nth(2);
+		await expect(name).toHaveAccessibleName(/^Feature \d+$/);
+		const number = name.locator("span").last();
+		await expect(number).toHaveText(/^\d+$/);
+		const [inner, outer] = [await boxOf(number), await boxOf(name)];
+		expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x + outer.width);
+		const box = await boxOf(numbers(page).nth(2));
+		expect(outer.x + outer.width).toBeLessThan(box.x + 1);
+	});
+
 	test("with Shift a stem is the end of a run, and Mod takes it out again", async ({
 		page,
 	}) => {
@@ -797,6 +1087,12 @@ test.describe("on the page", () => {
 		);
 		await clicks(MOD);
 		await expect(selection(page)).toHaveText(/^.20 of RNA-001$/);
+		// What was taken out is not where the next run begins.
+		const end = await placeOf(page, 25);
+		await page.keyboard.down("Shift");
+		await page.mouse.click(end.x, end.y);
+		await page.keyboard.up("Shift");
+		await expect(selection(page)).toHaveText("6 nt of RNA-001 (20–25)");
 	});
 
 	test("a drag may begin beside the line, and a press that slips means what it was on", async ({
@@ -844,8 +1140,8 @@ test.describe("on the page", () => {
 		await page.keyboard.press("ArrowRight");
 		for (let i = 0; i < 3; i++) await page.keyboard.press("+");
 		await expect
-			.poll(async () => (await inView(page)).slice(0, 2).join(""))
-			.toBe(all.slice(0, 2));
+			.poll(async () => (await inView(page)).slice(0, 15).join(""))
+			.toBe(all.slice(0, 15));
 		// Who was led away with the pointer and comes back with the keyboard sees where they are.
 		const strip = await boxOf(pane(page).locator("[data-slot=tracks-strip]"));
 		await page.mouse.click(strip.x + strip.width / 2, strip.y + 8);
@@ -855,8 +1151,8 @@ test.describe("on the page", () => {
 		await page.keyboard.press("Shift+Tab");
 		await expect(tracks(page)).toBeFocused();
 		await expect
-			.poll(async () => (await inView(page)).slice(0, 2).join(""))
-			.toBe(all.slice(0, 2));
+			.poll(async () => (await inView(page)).slice(0, 15).join(""))
+			.toBe(all.slice(0, 15));
 	});
 
 	test("Escape takes back what is dragged, and nothing else; a place is kept while the tracks are closed", async ({
@@ -968,6 +1264,24 @@ test.describe("on the page", () => {
 		await page.keyboard.press("Home");
 		await page.keyboard.press("ArrowUp");
 		expect(await heightOf()).toBe(96);
+		await expect(names(page)).toHaveCount(0);
+		// It rests where a track has its place, and not where there would be empty room.
+		await page.keyboard.press("ArrowDown");
+		await expect(names(page)).toHaveCount(1);
+		const one = await heightOf();
+		expect(one).toBeGreaterThan(120);
+		await page.keyboard.press("ArrowUp");
+		expect(await heightOf()).toBe(96);
+		const low = await boxOf(line);
+		await page.mouse.move(low.x + 300, low.y + 4);
+		await page.mouse.down();
+		await page.mouse.move(low.x + 300, low.y + 4 + (one - 96) * 0.3);
+		expect(await heightOf()).toBe(96);
+		await page.mouse.move(low.x + 300, low.y + 4 + (one - 96) * 0.7);
+		expect(await heightOf()).toBe(one);
+		await page.mouse.move(low.x + 300, low.y - 300);
+		expect(await heightOf()).toBe(96);
+		await page.mouse.up();
 		// It can be taken a little above it and below it, where there is nothing else.
 		for (const beside of [-6, 12]) {
 			const at = await boxOf(line);
@@ -980,6 +1294,19 @@ test.describe("on the page", () => {
 		}
 		await page.keyboard.press("Home");
 		await expect(line).toHaveAttribute("aria-valuenow", "96");
+		// Dragged beyond the last place they have no more than that, also once there would be room.
+		const last = await boxOf(line);
+		await drag(
+			page,
+			{ x: last.x + 300, y: last.y + 4 },
+			{ x: last.x + 300, y: last.y + 900 },
+		);
+		const most = await heightOf();
+		await page.setViewportSize({ width: 1000, height: 1000 });
+		await expect
+			.poll(async () => (await boxOf(page.locator("[data-view='2D']"))).height)
+			.toBeGreaterThan(300);
+		expect(await heightOf()).toBe(most);
 	});
 
 	test("where there is no height for both, one of them is shown and the buttons lead to the others", async ({

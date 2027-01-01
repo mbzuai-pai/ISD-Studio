@@ -23,7 +23,7 @@ export const allOf = ({ length, width }: Room): Along => ({
 	before: 0,
 });
 export const begun = (room: Room): Along => ({
-	cell: Math.max(allOf(room).cell, READABLE),
+	cell: allOf(room).cell >= LETTERS ? allOf(room).cell : READABLE,
 	before: 0,
 });
 export const isPartly = ({ cell }: Along, { length, width }: Room) =>
@@ -62,7 +62,7 @@ export const positionAt = (
 	x: number,
 ) => within(Math.floor(x / cell + before) + 1, 1, length);
 
-/** Moved as little as needed until this run is in sight, and what comes next to it; where it is too long for that, its beginning. */
+/** Moved as little as needed until this run is in sight, and what comes next to it; where it is too long for that, its beginning. What was far away comes to the middle. */
 export function showing(
 	view: Along,
 	room: Room,
@@ -70,11 +70,23 @@ export function showing(
 ): Along {
 	const margin = Math.min(48, room.width / 5);
 	const [left, right] = [leftOf(view, from), leftOf(view, to + 1)];
-	if (left < margin || right - left > room.width - 2 * margin)
-		return moved(view, room, margin - left);
+	const isLong = right - left > room.width - 2 * margin;
 	const over = right - (room.width - margin);
-	return over > 0 ? moved(view, room, -over) : view;
+	if (left >= margin && over <= 0) return view;
+	const by = left < margin || isLong ? margin - left : -over;
+	return isLong || Math.abs(by) < room.width / 2
+		? moved(view, room, by)
+		: inMiddle(view, room, [from, to]);
 }
+const inMiddle = (
+	view: Along,
+	room: Room,
+	[from, to]: readonly [number, number],
+) =>
+	held(
+		{ ...view, before: (from - 1 + to) / 2 - room.width / 2 / view.cell },
+		room,
+	);
 /** Where the person asked to go: all of it, and large enough to be read where it is short enough for that. */
 export function goneTo(
 	view: Along,
@@ -85,10 +97,11 @@ export function goneTo(
 	const largest = (room.width * 0.8) / many;
 	const cell = Math.min(Math.max(view.cell, READABLE), largest);
 	if (Math.abs(cell - view.cell) < 0.01) return showing(view, room, run);
-	const middle = (run[0] - 1 + run[1]) / 2;
-	const next = held({ cell, before: 0 }, room);
-	return held({ ...next, before: middle - room.width / 2 / next.cell }, room);
+	return inMiddle(held({ cell, before: 0 }, room), room, run);
 }
+/** So many pixels further in the time between two steps, where a drag is held so far beyond an edge: the further away, the faster. */
+export const hurried = (over: number) =>
+	over === 0 ? 0 : -Math.sign(over) * 12 - 2 * over;
 
 const STEPS = [10, 20, 50];
 /** So far beyond the first and the last pixel of the line there is still room, as for the number of the first base. */
@@ -139,21 +152,22 @@ export function columnsOf(view: Along, room: Room): readonly Column[] {
 	return out;
 }
 
-/** What a column shows of its bases: the value that is furthest from nothing, so that a narrow peak is not lost. None where none was measured, and `isWhole` where each of them was. */
+/** What a column shows of its bases: the value that is furthest from nothing, so that a narrow peak is not lost, and their mean, so that not every place looks high. None where none was measured, and `isWhole` where each of them was. */
 export function peakOf(
 	track: Track,
 	{ from, to }: Pick<Column, "from" | "to">,
-): { value: number; position: number; isWhole: boolean } | undefined {
+):
+	| { value: number; position: number; mean: number; isWhole: boolean }
+	| undefined {
 	const far = isSigned(track) ? Math.abs : (value: number) => value;
 	let peak: { value: number; position: number } | undefined;
-	let isWhole = true;
+	let [sum, many] = [0, 0];
 	for (let position = from; position <= to; position++) {
 		const value = valueAt(track, position);
-		if (value === undefined) {
-			isWhole = false;
-			continue;
-		}
+		if (value === undefined) continue;
+		sum += value;
+		many++;
 		if (!peak || far(value) > far(peak.value)) peak = { value, position };
 	}
-	return peak && { ...peak, isWhole };
+	return peak && { ...peak, mean: sum / many, isWhole: many === to - from + 1 };
 }

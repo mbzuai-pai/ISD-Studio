@@ -46,6 +46,7 @@ import {
 	type Picked,
 	picked as pickedAlone,
 	positionsIn,
+	stillSelected,
 	stretchedTo,
 	taken,
 	toggled,
@@ -610,7 +611,9 @@ export function StructureDrawing({
 		// Nothing is out of sight while all of it is shown.
 		if (!own && picked !== went) return;
 		const isSelected =
-			!by && picked.ranges !== was.ranges && picked.ranges.length > 0;
+			!by &&
+			(picked === went || picked.ranges !== was.ranges) &&
+			picked.ranges.length > 0;
 		const points = (isSelected ? picked.ranges : [picked.cursor]).flatMap(
 			([from, to]) => bases.slice(from - 1, to),
 		);
@@ -925,7 +928,8 @@ export function StructureDrawing({
 		if (part !== undefined) return takes(part, event);
 		if (!position) return;
 		if (isMod(event)) click(toggled(picked, [position, position]));
-		else if (event.shiftKey) click(stretchedTo(picked, position));
+		else if (event.shiftKey)
+			click(stretchedTo(stillSelected(picked), position));
 		else click(pickedAlone([position, position]));
 	};
 
@@ -1052,7 +1056,7 @@ export function StructureDrawing({
 				>
 					<Plus aria-hidden />
 				</Tool>
-				<Tool label="Fit" onClick={fits}>
+				<Tool label="Fit" aria-disabled={!own || undefined} onClick={fits}>
 					Fit
 				</Tool>
 				<Tool

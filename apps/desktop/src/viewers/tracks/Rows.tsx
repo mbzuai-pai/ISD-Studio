@@ -1,8 +1,8 @@
 // What is drawn in the rows of the tracks' view: numbers, letters, stems and loops, bars, and what stands at their left.
 import { memo } from "react";
 import { cn } from "@/lib/utils";
-import type { StructureElement } from "../structure/elements";
-import { endsOf, type Painted, type Track, valueAt } from "../structure/paint";
+import type { Range, StructureElement } from "../structure/elements";
+import { endsOf, type Painted, type Track } from "../structure/paint";
 import { valueText } from "../structure/say";
 import {
 	type Along,
@@ -92,6 +92,8 @@ export const Letters = memo(function Letters({
 	);
 });
 
+/** Narrower than this a stem has no outline: many of them would be a fence. */
+const OUTLINED = 12;
 /** A stem is a bar at each of its strands, and a loop the line between them. */
 export const Parts = memo(function Parts({
 	list,
@@ -106,7 +108,7 @@ export const Parts = memo(function Parts({
 	room: Room;
 	row: Row;
 	under?: StructureElement;
-	/** Without names. */
+	/** Without outlines and names. */
 	isSmall?: boolean;
 }) {
 	const middle = row.top + row.height / 2;
@@ -115,37 +117,52 @@ export const Parts = memo(function Parts({
 			<line
 				x1={Math.max(0, leftOf(view, 1))}
 				x2={Math.min(room.width, leftOf(view, room.length + 1) - 1)}
-				y1={middle}
-				y2={middle}
+				y1={middle + 0.5}
+				y2={middle + 0.5}
 				className="stroke-outline"
 			/>
 			{list.flatMap((element) =>
 				"pairs" in element
 					? element.ranges.map(([from, to]) => {
-							const x = leftOf(view, from);
-							const width = (to - from + 1) * view.cell - 1;
-							if (x + width < 0 || x > room.width) return null;
+							const x = Math.round(leftOf(view, from));
+							const end = Math.round(leftOf(view, to + 1)) - 1;
+							if (end < 0 || x > room.width) return null;
+							const key = `${element.name} ${from}`;
+							if (isSmall || end - x < OUTLINED)
+								return (
+									<rect
+										key={key}
+										x={x}
+										y={row.top + 1}
+										width={Math.max(end - x, 1)}
+										height={row.height - 2}
+										// Over the line, which would be seen through it.
+										className={
+											element === under
+												? "fill-outline"
+												: "fill-[color-mix(in_srgb,var(--outline)_45%,var(--ground))]"
+										}
+									/>
+								);
 							const isCrossing = element.kind === "pseudoknot";
 							/** The middle of what is seen of it. */
-							const [left, right] = [
-								Math.max(x, 0),
-								Math.min(x + width, room.width),
-							];
+							const [left, right] = [Math.max(x, 0), Math.min(end, room.width)];
 							return (
-								<g key={`${element.name} ${from}`}>
+								<g key={key}>
 									<rect
-										x={x}
-										y={row.top}
-										width={Math.max(width, 1)}
-										height={row.height}
-										rx={Math.min(3, width / 2)}
+										// On the middle of a pixel a line is as thin as it can be.
+										x={x + 0.5}
+										y={row.top + 0.5}
+										width={end - x - 1}
+										height={row.height - 1}
+										rx={3}
 										className={cn(
 											element === under ? "fill-fill-hover" : "fill-fill",
 											isCrossing ? "stroke-quiet" : "stroke-outline",
 										)}
 										strokeDasharray={isCrossing ? "3 2" : undefined}
 									/>
-									{!isSmall && right - left > element.name.length * 6.5 + 6 && (
+									{right - left > element.name.length * 6.5 + 6 && (
 										<text
 											x={(left + right) / 2}
 											y={middle + 4}
@@ -164,7 +181,10 @@ export const Parts = memo(function Parts({
 	);
 });
 
-/** Bars that stand on zero. The line there is drawn where every base was measured: where it is broken, a value is missing. */
+/**
+ * Bars that stand on zero. The line there is over them, and is drawn where every base was measured: where it is broken, a value is
+ * missing. Where several bases share a column it is as high as their mean, and the highest of them is a fainter one behind it.
+ */
 export const Values = memo(function Values({
 	track,
 	columns,
@@ -178,123 +198,225 @@ export const Values = memo(function Values({
 	row: Row;
 }) {
 	const [least, most] = endsOf(track);
-	const shareOf = (value: number) => (value - least) / (most - least || 1);
-	const yOf = (share: number) =>
-		row.top + row.height * (1 - Math.min(1, Math.max(0, share)));
-	const zero = yOf(shareOf(Math.max(least, 0)));
+	const zero = Math.max(least, 0);
+	const bottom = row.top + row.height;
+	/** The line is a pixel high. */
+	const ground = Math.round(
+		row.top + ((most - zero) / (most - least || 1)) * (row.height - 1),
+	);
+	const barOf = (value: number) => {
+		if (value === zero || value < least) return { y: ground, height: 0 };
+		const isUp = value > zero;
+		const share = isUp
+			? (value - zero) / (most - zero || 1)
+			: (zero - value) / (zero - least || 1);
+		const room = isUp ? ground - row.top : bottom - ground - 1;
+		// What is not nothing is seen, however little it is.
+		const height = Math.max(1, Math.min(1, share) * room);
+		return { y: isUp ? ground - height : ground + 1, height };
+	};
+	const all = columns.flatMap((column) => {
+		const peak = peakOf(track, column);
+		return peak ? [{ ...column, peak }] : [];
+	});
+	const fillOf = ({ position }: { position: number }) =>
+		painted?.[position - 1]?.fill ?? "var(--outline)";
 	return (
 		<g data-slot="values-row" data-track={track.name}>
-			{pathsBy(
-				columns.flatMap(({ from, to, x, width, next }) => {
-					const peak = peakOf(track, { from, to });
-					if (!peak) return [];
-					const share = shareOf(peak.value);
-					const y = yOf(share);
-					const fill = painted?.[peak.position - 1]?.fill ?? "var(--quiet)";
-					const line = { x, width, height: 1 };
-					return [
-						...(peak.isWhole
-							? [
-									{
-										...line,
-										y: Math.min(zero, row.top + row.height - 1),
-										// Without a gap where the next one has a value too.
-										width: next - x,
-										fill: "var(--outline)",
-									},
-								]
-							: []),
-						{
+			<g data-slot="peaks" fillOpacity={0.45}>
+				{pathsBy(
+					all
+						.filter(({ from, to }) => to > from)
+						.map(({ x, width, peak }) => ({
 							x,
 							width,
-							fill,
-							y: Math.min(y, zero),
-							height: Math.abs(zero - y),
-						},
-						// A low value is faint in most scales: how high it is can be seen all the same.
-						...(painted && width > 3 && Math.abs(zero - y) >= 2
-							? [
-									{
-										...line,
-										y: y > zero ? y : y - 1,
-										fill: "var(--outline)",
-									},
-								]
-							: []),
-						// It goes on beyond the end of the scale.
-						...(share > 1 ? [{ ...line, y: row.top - 3, fill }] : []),
-						...(share < 0
-							? [{ ...line, y: row.top + row.height + 2, fill }]
-							: []),
-					];
-				}),
-			)}
+							fill: fillOf(peak),
+							...barOf(peak.value),
+						})),
+				)}
+			</g>
+			<g data-slot="bars">
+				{pathsBy(
+					all.map(({ x, width, peak }) => ({
+						x,
+						width,
+						fill: fillOf(peak),
+						...barOf(peak.mean),
+					})),
+				)}
+			</g>
+			<g data-slot="lines">
+				{pathsBy(
+					all.flatMap(({ x, width, next, peak }) => {
+						const { y, height } = barOf(peak.value);
+						const line = { x, width, height: 1, fill: "var(--outline)" };
+						return [
+							// Without a gap where the next one has a value too.
+							...(peak.isWhole
+								? [{ ...line, y: ground, width: next - x }]
+								: []),
+							// A low value is faint in most scales: how high it is can be seen all the same.
+							...(painted && width > 3 && height > 0
+								? [{ ...line, y: y > ground ? y + height : y - 1 }]
+								: []),
+							// It goes on beyond the end of the scale.
+							...(peak.value > most
+								? [{ ...line, y: row.top - 3, fill: fillOf(peak) }]
+								: []),
+							...(peak.value < least ? [{ ...line, y: bottom + 2 }] : []),
+						];
+					}),
+				)}
+			</g>
 		</g>
 	);
 });
 
+/** So many characters there is room for beside a row. */
+const LONG = 6;
 /** As much of a value as there is room for beside its row; the line at the foot has all of it. */
 function shortText(value: number) {
 	const text = valueText(value);
-	if (text.length <= 6) return text;
+	if (text.length <= LONG) return text;
 	const short = valueText(Number(value.toPrecision(3)));
-	return short.length <= 6
+	return short.length <= LONG
 		? short
 		: value.toExponential(0).replace(/-/g, "−").replace("+", "");
 }
-/** Left of its bars: the name of a track, and the ends of its scale. Of the base that the person is on its value is there. */
+/** Whether the row has all of it. */
+export const isShort = (value: number | undefined) =>
+	value === undefined || valueText(value).length <= LONG;
+/** Of "Feature 1462" the end is what tells it from the others. */
+const NUMBERED = /^(.*\s)(\S*\d\S*)$/;
+/** Left of its bars: the name of a track, and the ends of its scale, each where it is; that a scale begins with nothing its line says. Of the bases that the person is on their value is there. */
 export function Name({
 	track,
 	isColour,
-	position,
+	told,
+	isOn,
 	style,
 	onColour,
 }: {
 	track: Track;
 	isColour: boolean;
-	/** The base that the person is on. */
-	position?: number;
+	/** Of the base that the person is on, or the mean of those that are selected. */
+	told?: { value?: number };
+	/** The person is in this row. */
+	isOn: boolean;
 	style: Row;
 	onColour: () => void;
 }) {
 	const [least, most] = endsOf(track);
-	const value = position && valueAt(track, position);
+	const [, name, number] =
+		(style.height < TWO_LINES && NUMBERED.exec(track.name)) || [];
 	return (
-		<div className="absolute inset-x-0 flex items-center gap-2" style={style}>
+		<div
+			className="absolute inset-x-0 flex items-center justify-between gap-1.5"
+			style={style}
+		>
 			<button
 				type="button"
 				// The keys have the menu of the colours.
 				tabIndex={-1}
+				aria-label={track.name}
 				aria-pressed={isColour}
 				title={track.name}
 				// They stay with whoever has them.
 				onMouseDown={(event) => event.preventDefault()}
 				onClick={onColour}
-				className="min-w-0 flex-1 text-left leading-4 hover:text-chalk aria-pressed:text-chalk"
+				className="-mx-1 flex min-w-0 rounded-md px-1 text-left leading-4 hover:bg-fill aria-pressed:text-chalk"
 			>
-				<span
-					className={style.height < TWO_LINES ? "line-clamp-1" : "line-clamp-2"}
-				>
-					{track.name}
-				</span>
+				{number ? (
+					<>
+						<span className="truncate whitespace-pre">{name}</span>
+						<span className="shrink-0">{number}</span>
+					</>
+				) : (
+					<span
+						className={
+							style.height < TWO_LINES ? "line-clamp-1" : "line-clamp-2"
+						}
+					>
+						{track.name}
+					</span>
+				)}
 			</button>
 			<p
 				data-slot="track-values"
 				aria-hidden
-				className="flex h-full min-w-11 shrink-0 flex-col items-end justify-between leading-none tabular-nums"
+				className="flex h-full shrink-0 flex-col items-end justify-between leading-none tabular-nums"
 			>
-				{position ? (
-					<b className="my-auto font-normal text-chalk">
-						{value === undefined ? "–" : shortText(value)}
+				{told ? (
+					<b className={cn("my-auto font-normal", isOn && "text-chalk")}>
+						{told.value === undefined ? "–" : shortText(told.value)}
 					</b>
 				) : (
 					<>
-						<span>{shortText(most)}</span>
-						<span>{shortText(least)}</span>
+						<span className="-mt-1.5">{shortText(most)}</span>
+						{least !== 0 && <span className="-mb-1.5">{shortText(least)}</span>}
 					</>
 				)}
 			</p>
 		</div>
+	);
+}
+
+/** A run that is selected, round all rows. */
+export function Run({
+	range: [from, to],
+	view,
+	top,
+	height,
+}: {
+	range: Range;
+	view: Along;
+	top: number;
+	height: number;
+}) {
+	const x = leftOf(view, from);
+	const width = (to - from + 1) * view.cell;
+	// Too narrow for an outline it is a band, with a mark over it.
+	if (width < 6)
+		return (
+			<g>
+				<rect
+					x={x}
+					y={top}
+					width={Math.max(width, 2)}
+					height={height}
+					className="fill-chalk/25"
+				/>
+				<rect
+					x={x - 1}
+					y={top}
+					width={Math.max(width, 2) + 2}
+					height={2}
+					className="fill-chalk"
+				/>
+			</g>
+		);
+	const isClose = view.cell < 14;
+	const box = { y: top, height, rx: isClose ? 3 : 4 };
+	return (
+		<g fill="none">
+			{/* Where the letters stand close to each other it would cover some of the next one. */}
+			{!isClose && (
+				<rect
+					{...box}
+					x={x - 1.5}
+					width={width + 2}
+					stroke="var(--ground)"
+					strokeWidth={4}
+				/>
+			)}
+			<rect
+				{...box}
+				x={isClose ? x - 0.5 : x - 1.5}
+				width={isClose ? width : width + 2}
+				stroke="var(--chalk)"
+				strokeWidth={isClose ? 1.5 : 2}
+			/>
+		</g>
 	);
 }
 

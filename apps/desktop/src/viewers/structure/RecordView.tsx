@@ -52,7 +52,8 @@ import {
 import type { Linked } from "../model/model";
 import { TOUCHING } from "../model/near";
 import { Divider } from "../tracks/Divider";
-import { naturalHeight, openedHeight } from "../tracks/heights";
+import { firstHeight, naturalHeight, openedHeight } from "../tracks/heights";
+import { isShort } from "../tracks/Rows";
 import { type Kept, TracksView } from "../tracks/TracksView";
 import {
 	elementsOf,
@@ -1211,6 +1212,12 @@ function Recorded({
 		.map(({ name }) => readout.indexOf(` · ${name} `))
 		.filter((at) => at > 0)
 		.reduce((first, at) => Math.min(first, at), readout.length);
+	/** They stand beside the rows too, where one looks for them: here they are for who cannot see those. */
+	const isBesideRows =
+		withTracks &&
+		tracks.every((one) =>
+			isShort(valueAt(one, hovered.position ?? picked.cursor[0])),
+		);
 	/** The line tells of the one thing that is selected already, and more than its name. */
 	const isToldThere = site
 		? // "MG 20" is another one than "MG 2".
@@ -1736,7 +1743,15 @@ function Recorded({
 					)}
 					{/* At the edge, where they stay whatever the colours need. */}
 					{views.length > 0 && (
-						<fieldset className="flex shrink-0 gap-1">
+						<fieldset
+							className={cn(
+								"flex shrink-0",
+								// One of them, and not each for itself.
+								only
+									? "rounded-lg shadow-[inset_0_0_0_1px_var(--line-2)]"
+									: "gap-1",
+							)}
+						>
 							<legend className="sr-only">Views</legend>
 							{(["Tracks", ...views] as const).map((one) => (
 								<Button
@@ -1819,6 +1834,11 @@ function Recorded({
 						now={tracksAre}
 						least={TRACKS}
 						most={mostHigh}
+						skips={
+							tracks.length > 0
+								? [TRACKS, firstHeight(tracks.length, paired !== undefined)]
+								: undefined
+						}
 						onMoved={setTracksHigh}
 						onReset={() => setTracksHigh(undefined)}
 					/>
@@ -2078,7 +2098,13 @@ function Recorded({
 									{readout.slice(0, valuesAt)}
 								</span>
 								{valuesAt < readout.length && (
-									<span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">
+									<span
+										className={
+											isBesideRows
+												? "sr-only"
+												: "min-w-0 overflow-hidden text-ellipsis whitespace-pre"
+										}
+									>
 										{readout.slice(valuesAt)}
 									</span>
 								)}

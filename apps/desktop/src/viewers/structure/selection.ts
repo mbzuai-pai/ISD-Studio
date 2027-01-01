@@ -84,6 +84,14 @@ export function stretchedTo(now: Picked, position: number): Picked {
 	};
 }
 
+/** What a press with Shift goes on from: where the run that it changes was taken out, from what is still selected. */
+export const stillSelected = (now: Picked): Picked =>
+	now.anchor !== undefined &&
+	now.ranges.length > 0 &&
+	!has(now.ranges, now.anchor)
+		? { ...now, anchor: now.ranges[0][0] }
+		: now;
+
 /** This base or run is added, or taken out where all of it was selected. */
 export function toggled(now: Picked, run: Range): Picked {
 	const [from, to] = run;
