@@ -2802,7 +2802,7 @@
           "description": "The file, pinned to the hash of the bytes that the lines are from."
         },
         "state": {
-          "description": "Of the reference asked: ``gone`` where it names another version than this one,\nwhich is the latest.",
+          "description": "Of the reference asked: ``gone`` where it names another version than this one.",
           "enum": [
             "current",
             "stale",
@@ -2818,6 +2818,11 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "more": {
+          "default": false,
+          "description": "The file has more bytes than this version: it grew while it was read, or since.\nAbsent where it has not.",
+          "type": "boolean"
         },
         "lines_in_file": {
           "type": "integer"

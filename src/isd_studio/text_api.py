@@ -6,7 +6,8 @@ run, a report, or a sequence or structure file that no other viewer reads. It is
 like the table route (``tables_api``).
 
 The file is read whole once, for where its lines stand (``workspace.textfiles``), and
-piece by piece for a new search; a page reads the pieces that hold its lines.
+piece by piece for a new search; a page reads the pieces that hold its lines. A file that
+is still being written is answered as it was when it was opened.
 """
 
 import asyncio
@@ -101,7 +102,7 @@ def _answer(
         textfiles.MAX_BYTES,
         projects.data_dir,
         textfiles.too_large,
-        partial(_read, files, page),
+        partial(_read, files, page, asked.parsed().version),
         textfiles.TextError,
     )
     common, notes = as_content(asked, artifact, info.content, index.content)
@@ -121,11 +122,26 @@ def _answer(
 
 
 def _read(
-    files: _Files, page: _Page, descriptor: int, status: os.stat_result
+    files: _Files,
+    page: _Page,
+    version: str | None,
+    descriptor: int,
+    status: os.stat_result,
 ) -> tuple[textfiles.Index, dict[str, object]]:
     """What the opened file holds, and what the answer says of the lines of the page."""
-    identity = remembered.identity(status)
-    with files.of(identity) as held, open(descriptor, "rb", closefd=False) as stream:
+    opened = remembered.identity(status)
+
+    def read_before(identity: tuple[int, ...], index: textfiles.Index) -> bool:
+        """Whether this was made of the ``version`` that the reference names, of the
+        same file, which has only grown since: the person reads on in it."""
+        same = identity[:2] == opened[:2]  # the device and the inode
+        longer = index.starts[-1] < status.st_size
+        return same and longer and index.content == version
+
+    with (
+        files.of(opened, read_before) as held,
+        open(descriptor, "rb", closefd=False) as stream,
+    ):
 
         def read(at: int, size: int) -> bytes:
             stream.seek(at)
@@ -135,7 +151,7 @@ def _read(
         # two that ask for a file at once read it once
         with held.lock:
             if held.index is None:
-                held.index = textfiles.index(remembered.whole(descriptor, status))
+                held.index = textfiles.index(remembered.as_opened(descriptor, status))
             index = held.index
             if page.find:
                 word = folded(page.find)
@@ -144,6 +160,11 @@ def _read(
                 )
                 found = numbers.tolist()
         lines = textfiles.page(index, read, page.first, page.limit, page.whole)
-        if remembered.identity(os.fstat(descriptor)) != identity:
+        now = os.fstat(descriptor)
+        # a file that has only grown still holds the version: its pieces were checked
+        if now.st_size <= index.starts[-1] and remembered.identity(now) != opened:
             raise remembered.Changed
-    return index, {"lines": lines, "found": found, "found_total": total}
+    shown: dict[str, object] = {"lines": lines, "found": found, "found_total": total}
+    if now.st_size > index.starts[-1]:
+        shown["more"] = True
+    return index, shown

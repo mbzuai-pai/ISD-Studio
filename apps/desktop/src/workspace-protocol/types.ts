@@ -807,13 +807,15 @@ export type TextFile = {
 	rev: number;
 	/** The file, pinned to the hash of the bytes that the lines are from. */
 	ref: ResourceRef;
-	/**
-	 * Of the reference asked: `gone` where it names another version than this one,
-	 * which is the latest.
-	 */
+	/** Of the reference asked: `gone` where it names another version than this one. */
 	state: "current" | "stale" | "gone" | "missing" | "unresolved";
 	/** Sentences for the person: what they must know about the file and the answer. */
 	notes: string[];
+	/**
+	 * The file has more bytes than this version: it grew while it was read, or since.
+	 * Absent where it has not.
+	 */
+	more?: boolean;
 	lines_in_file: number;
 	/**
 	 * Letters of the longest line of the file as it is shown, and no more than a line of

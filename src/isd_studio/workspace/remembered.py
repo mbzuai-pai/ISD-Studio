@@ -2,7 +2,9 @@
 so that a page of one does not cost a pass over it: what was made of the last few, each
 known again by what was opened. None of their text is kept.
 
-Nothing is answered from a file that changed: :class:`Changed` says that one did.
+Nothing is answered from a file that changed: :class:`Changed` says that one did. For
+text, a file that was only added to has not: what was read of it still stands
+(:func:`as_opened`).
 """
 
 import os
@@ -11,14 +13,25 @@ from collections import OrderedDict
 from collections.abc import Callable, Hashable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Final, Generic, TypeVar
+from typing import Any, Final, Generic, TypeVar
 
-__all__ = ["FILES", "KEPT", "Changed", "Files", "Held", "identity", "whole"]
+__all__ = [
+    "FILES",
+    "KEPT",
+    "Changed",
+    "Files",
+    "Held",
+    "as_opened",
+    "identity",
+    "whole",
+]
 
 FILES: Final = 4
 """Files that are remembered, for one route in one service."""
 KEPT: Final = 4
 """Orders or searches remembered of each of them."""
+_STEP: Final = 1 << 20
+"""Bytes that are compared at a time."""
 
 _Index = TypeVar("_Index")
 _Made = TypeVar("_Made")
@@ -51,6 +64,27 @@ def whole(descriptor: int, status: os.stat_result) -> bytes:
     return data
 
 
+def as_opened(descriptor: int, status: os.stat_result) -> bytes:
+    """The bytes that the file had at its opening, which ``status`` is from, also where
+    it was added to since, as the log of a run is that still writes: then they are read
+    a second time, and being the same, the file only grew. :class:`Changed` where it is
+    anything else."""
+    with open(descriptor, "rb", closefd=False) as stream:
+        stream.seek(0)
+        data = stream.read(status.st_size)
+    now = os.fstat(descriptor)
+    if identity(now) == identity(status):
+        return data
+    if len(data) == status.st_size < now.st_size:
+        # a stream of its own: the first can still hold what it read then
+        with open(descriptor, "rb", closefd=False) as stream:
+            stream.seek(0)
+            parts = (data[at : at + _STEP] for at in range(0, len(data), _STEP))
+            if all(stream.read(len(part)) == part for part in parts):
+                return data
+    raise Changed
+
+
 @dataclass
 class Held(Generic[_Index, _Made]):
     """What is remembered of one file, made while ``lock`` is held."""
@@ -79,10 +113,22 @@ class Files(Generic[_Index, _Made]):
         self._held: OrderedDict[Hashable, Held[_Index, _Made]] = OrderedDict()
 
     @contextmanager
-    def of(self, key: Hashable) -> Iterator[Held[_Index, _Made]]:
-        """What is remembered of the file of ``key``. It is forgotten where the file
-        changed, and where it was refused before anything was made of it."""
+    def of(
+        self, key: Hashable, instead: Callable[[Any, _Index], bool] | None = None
+    ) -> Iterator[Held[_Index, _Made]]:
+        """What is remembered of the file of ``key``, or of one that ``instead`` says yes
+        to, by its key and what was made of it. It is forgotten where the file changed,
+        and where it was refused before anything was made of it."""
         with self._lock:
+            if instead is not None:
+                key = next(
+                    (
+                        known
+                        for known, held in self._held.items()
+                        if held.index is not None and instead(known, held.index)
+                    ),
+                    key,
+                )
             held = self._held.setdefault(key, Held())
             self._held.move_to_end(key)
             while len(self._held) > FILES:

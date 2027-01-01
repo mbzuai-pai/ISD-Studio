@@ -5,7 +5,7 @@ import os
 import random
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -147,7 +147,7 @@ def test_pins_and_a_file_that_changes(lab: Lab) -> None:
 
     assert [state(sha256(LOG)), state(revision)] == ["current", "current"]
     assert state("sha256:" + "0" * 64) == "gone"
-    new = LOG + b"three\n"
+    new = b"zero\n" + LOG  # not only added to
     file.write_bytes(new)
     found = ask(lab, ref, client=client).json()
     assert (found["notes"], found["lines_in_file"], found["state"]) == (
@@ -773,7 +773,7 @@ def passes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
         monkeypatch.setattr(owner, name, call)
 
-    noted(remembered, "whole")
+    noted(remembered, "as_opened")
     noted(textfiles, "index")
     noted(textfiles, "search")
     return made
@@ -788,7 +788,7 @@ def test_a_file_is_read_whole_once(lab: Lab, passes: list[str]) -> None:
         assert ask(lab, ref, client=client, **query).status_code == 200
         return list(passes)
 
-    assert page() == ["whole", "index"]
+    assert page() == ["as_opened", "index"]
     assert page(start=600) == []
     assert page(find="a") == ["search"]
     assert page(find="A", start=600) == []
@@ -879,7 +879,7 @@ def test_a_file_that_changes_while_it_is_read(
     found = answer(lab, ref)
     assert lines(found) == ["2", "3"] and found.ref.uri.endswith(sha256(new))
     # what was read as it changed was never taken for a content
-    assert passes == ["whole", "whole", "index"]
+    assert passes == ["as_opened", "as_opened", "index"]
 
 
 @pytest.mark.parametrize("query", [{}, {"find": "9"}])
@@ -916,7 +916,7 @@ def test_a_file_that_is_changed_all_the_time(
     lab: Lab, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ref, file = lab.add("run.log", b"1\n")
-    rewriting(monkeypatch, file, [b"1" * n for n in range(2, 12)])
+    rewriting(monkeypatch, file, [bytes([48 + n]) * n for n in range(2, 10)])
     reply = ask(lab, ref)
     assert (reply.status_code, reply.json()) == (503, {"detail": CHANGING})
 
@@ -966,6 +966,205 @@ def test_two_who_ask_for_a_new_file_at_once_have_it_read_once(
     assert replies == [200, 200] and len(begun) == 1
 
 
+# A file that is being written ---------------------------------------------------------
+
+
+def added_to(file: Path, data: bytes) -> None:
+    with open(file, "ab") as stream:
+        stream.write(data)
+
+
+def test_a_file_that_is_added_to_all_the_time_is_answered_as_it_was(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, passes: list[str]
+) -> None:
+    old = b"1\n2\n"
+    ref, file = lab.add("run.log", old)
+    # written to after every read of the service
+    rewriting(monkeypatch, file, [old + b"3\n" * n for n in range(1, 12)])
+    reply = ask(lab, ref)
+    assert reply.status_code == 200, reply.text
+    found = reply.json()
+    assert [line["text"] for line in found["lines"]] == ["1", "2"]
+    assert (found["lines_in_file"], found["more"]) == (2, True)
+    assert found["ref"]["uri"] == f"{ref}?v={sha256(old)}"
+    assert passes == ["as_opened", "index"]
+
+
+def test_a_file_that_is_added_to_while_its_lines_are_read(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, passes: list[str]
+) -> None:
+    ref, file = lab.add("run.log", b"1\n2\n")
+    client = client_of(lab)
+    assert "more" not in ask(lab, ref, client=client).json()
+    passes.clear()
+    rewriting(monkeypatch, file, [b"1\n2\n3\n"])
+    found = ask(lab, ref, client=client).json()
+    assert [line["text"] for line in found["lines"]] == ["1", "2"]
+    assert (found["more"], passes) == (True, [])
+
+
+@pytest.mark.parametrize(
+    "new",
+    [b"1\n9\n3\n", b"9\n2\n", b"1\n"],
+    ids=["changed-and-longer", "changed", "shorter"],
+)
+def test_a_file_that_is_not_only_added_to_while_it_is_read(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, passes: list[str], new: bytes
+) -> None:
+    ref, file = lab.add("run.log", b"1\n2\n")
+    rewriting(monkeypatch, file, [new])
+    found = ask(lab, ref).json()
+    assert found["ref"]["uri"] == f"{ref}?v={sha256(new)}"
+    assert "more" not in found
+    assert passes == ["as_opened", "as_opened", "index"]
+
+
+@pytest.mark.parametrize("step", [3, 1 << 20])
+def test_all_that_was_read_is_compared(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, step: int
+) -> None:
+    # the page reads the first line alone, which stays as it was
+    monkeypatch.setattr(textfiles, "_PIECE", 5)
+    monkeypatch.setattr(remembered, "_STEP", step)
+    ref, file = lab.add("run.log", b"aaaa\nbbbb\n")
+    new = b"aaaa\nbbXb\nc\n"
+    rewriting(monkeypatch, file, [new])
+    found = ask(lab, ref, limit=1).json()
+    assert (found["ref"]["uri"], found["lines_in_file"]) == (
+        f"{ref}?v={sha256(new)}",
+        3,
+    )
+
+
+def around_the_first_read(
+    monkeypatch: pytest.MonkeyPatch,
+    before: Callable[[], object],
+    after: Callable[[], object],
+) -> None:
+    """The file is written to just before the service reads it whole, and just after."""
+    left = [True]
+
+    @contextmanager
+    def opened(*args: Any, **kwargs: Any) -> Iterator[Any]:
+        with open(*args, **kwargs) as stream:
+
+            def read(size: int = -1) -> bytes:
+                first = bool(left) and left.pop()
+                if first:
+                    before()
+                data: bytes = stream.read(size)
+                if first:
+                    after()
+                return data
+
+            yield SimpleNamespace(seek=stream.seek, read=read)
+
+    monkeypatch.setattr(remembered, "open", opened, raising=False)
+
+
+def test_a_file_that_was_emptied_and_written_anew_is_not_only_added_to(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref, file = lab.add("run.log", b"1\n2\n")
+    new = b"9\n8\n7\n"
+    # nothing was read, which is how the new file begins
+    around_the_first_read(
+        monkeypatch, lambda: os.truncate(file, 0), lambda: file.write_bytes(new)
+    )
+    assert answer(lab, ref).ref.uri.endswith(sha256(new))
+
+
+def test_the_second_read_is_of_the_file_and_not_of_what_the_first_held(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(textfiles, "_PIECE", 5)
+    ref, file = lab.add("run.log", b"aaaa\nbbbb\n")
+    new = b"aaaa\nbbXb\nc\n"
+    # longer before the read, which may take more of it than it was asked for
+    around_the_first_read(
+        monkeypatch,
+        lambda: added_to(file, b"c\n"),
+        lambda: file.write_bytes(new),
+    )
+    found = ask(lab, ref, limit=1).json()
+    assert (found["ref"]["uri"], found["lines_in_file"]) == (
+        f"{ref}?v={sha256(new)}",
+        3,
+    )
+
+
+@pytest.mark.parametrize("query", [{}, {"find": "2"}], ids=["page", "search"])
+def test_a_person_reads_on_in_the_version_that_was_opened(
+    lab: Lab, passes: list[str], query: dict[str, Any]
+) -> None:
+    old = b"1\n2\n"
+    ref, file = lab.add("run.log", old)
+    client = client_of(lab)
+    pinned = ask(lab, ref, client=client).json()["ref"]["uri"]
+    added_to(file, b"22\n")
+    passes.clear()
+    found = ask(lab, pinned, client=client, start=1, **query).json()
+    assert [line["text"] for line in found["lines"]] == ["2"]
+    assert (found["lines_in_file"], found["more"]) == (2, True)
+    assert (found["ref"]["uri"], found["state"]) == (pinned, "current")
+    assert found["found"] == ([1] if query else None)
+    assert passes == (["search"] if query else [])
+    # and it is read on, by asking for no version
+    found = ask(lab, ref, client=client).json()
+    assert found["ref"]["uri"] == f"{ref}?v={sha256(old + b'22' + chr(10).encode())}"
+    assert found["lines_in_file"] == 3 and "more" not in found
+    # the version before is still there for the one who reads it
+    assert ask(lab, pinned, client=client).json()["lines_in_file"] == 2
+
+
+def test_the_versions_of_a_growing_file_are_each_its_own(lab: Lab) -> None:
+    ref, file = lab.add("run.log", b"1\n")
+    client = client_of(lab)
+    pins = []
+    for line in (b"2\n", b"3\n", b"4\n"):
+        pins.append(ask(lab, ref, client=client).json()["ref"]["uri"])
+        added_to(file, line)
+    for count, pinned in enumerate(pins, 1):
+        found = ask(lab, pinned, client=client).json()
+        assert (found["lines_in_file"], found["ref"]["uri"]) == (count, pinned)
+
+
+@pytest.mark.parametrize("query", [{}, {"find": "9"}], ids=["page", "search"])
+def test_a_version_of_a_file_that_was_changed_is_not_read_on(
+    lab: Lab, query: dict[str, Any]
+) -> None:
+    ref, file = lab.add("run.log", b"1\n2\n")
+    client = client_of(lab)
+    pinned = ask(lab, ref, client=client).json()["ref"]["uri"]
+    new = b"1\n9\n3\n"  # longer, and not only by what was added
+    file.write_bytes(new)
+    found = ask(lab, pinned, client=client, **query).json()
+    assert found["ref"]["uri"] == f"{ref}?v={sha256(new)}"
+    assert (found["lines_in_file"], found["state"]) == (3, "gone")
+    assert "more" not in found
+
+
+@pytest.mark.parametrize("new", [b"8\n9\n", b"8\n"], ids=["as long", "shorter"])
+def test_a_version_of_a_file_that_is_no_longer_has_gone(lab: Lab, new: bytes) -> None:
+    ref, file = lab.add("run.log", b"1\n2\n")
+    client = client_of(lab)
+    pinned = ask(lab, ref, client=client).json()["ref"]["uri"]
+    file.write_bytes(new)
+    # a page that would stand as it was, if only the pieces were looked at
+    found = ask(lab, pinned, client=client, start=5).json()
+    assert (found["lines_in_file"], found["state"]) == (new.count(b"\n"), "gone")
+
+
+def test_the_version_of_another_file_is_not_taken_for_this_ones(lab: Lab) -> None:
+    ref, _ = lab.add("run.log", b"1\n")
+    other, _ = lab.add("run.log", b"1\n3\n")  # which begins the same
+    client = client_of(lab)
+    assert ask(lab, ref, client=client).status_code == 200
+    found = ask(lab, f"{other}?v={sha256(b'1' + chr(10).encode())}", client=client)
+    assert [line["text"] for line in found.json()["lines"]] == ["1", "3"]
+    assert found.json()["state"] == "gone"
+
+
 # Limits, and who may read what -----------------------------------------------------
 
 
@@ -990,7 +1189,7 @@ def test_a_file_that_cannot_be_read(lab: Lab, monkeypatch: pytest.MonkeyPatch) -
     def fails(*args: Any) -> bytes:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(remembered, "whole", fails)
+    monkeypatch.setattr(remembered, "as_opened", fails)
     reply = ask(lab, ref)
     assert (reply.status_code, reply.json()) == (404, MISSING)
 
