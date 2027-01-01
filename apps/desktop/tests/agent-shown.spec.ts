@@ -330,13 +330,19 @@ test("files, tools, permissions and questions are not called commands", () => {
 		"You allowed this once: isd: workspace_command",
 		"Used 1 tool · 4 s > isd: workspace_command, done",
 	]);
-	// What a tool does to files, only the tool knows.
-	expect(summary(tool)).toContainEqual(
+	// Studio's own one only reads. What another server's tool does to files, only the tool knows.
+	expect(summary(tool)[0]).toBe(UNCHANGED);
+	const [lab] = turns(
+		recorded("mcp-tool-approval").map((event) =>
+			JSON.parse(JSON.stringify(event).replaceAll('"isd"', '"lab"')),
+		),
+	);
+	expect(summary(lab)).toContainEqual(
 		expect.stringMatching(
 			/^Used .*Studio cannot tell what that tool changed or sent\.$/,
 		),
 	);
-	expect(summary(tool)).not.toContain(UNCHANGED);
+	expect(summary(lab)).not.toContain(UNCHANGED);
 	const [question] = turns(recorded("question"));
 	// With what there was to choose from.
 	expect(read(question)[0]).toBe(
@@ -1098,6 +1104,18 @@ test("nothing that a request says is lost on the way to its card", () => {
 			agent_signs: signs(["meta", "tool_params", "id"]),
 		}).own,
 	).toBe(2);
+	const job = (title: string, parameters?: object) => {
+		const [name, data, ...at] = wants("p", "workspace", {
+			command: { op: "jobs.submit", parameters },
+			agent_signs: signs(["command", "parameters"]),
+		});
+		return about([name, { ...data, title }, ...at] as Told).own;
+	};
+	expect(job("Run a job.")).toBe(2);
+	// Its sentence is Studio's, in which nobody counted.
+	expect(job("Predict with <secret>.")).toBeUndefined();
+	// Nor did anybody count in what is left out of a list.
+	expect(job("Run.", { records: ["a", "… 9 more …"] })).toBeUndefined();
 });
 
 test("what the person let it type, and what nobody knows, is counted in the turn", () => {
@@ -1192,6 +1210,404 @@ test("two requests are the same only where all of what they ask is", () => {
 		"next",
 		false,
 	]);
+});
+
+/** Each with the sentence that the service has for it (`workspace/words.py`). */
+test("a job's card has all that the job gets, and nothing twice", () => {
+	const PROJECT = "isd://3f6c1a52-0d6b-4b53-9a5e-1c2f7d3b8a90";
+	const given = (
+		title: string,
+		command: object,
+		targets: readonly unknown[] = [],
+	) => {
+		const [name, data, ...at] = wants("p", "workspace", { command, targets });
+		const [one] = waitingOf(
+			all(events(...begin, [name, { ...data, title }, ...at] as Told)),
+			PLACE,
+		);
+		if (one.about?.kind !== "job") throw new Error("no job");
+		return [one.about.does, ...(one.about.given?.split("\n") ?? [])];
+	};
+	const submits = (operation: string, parameters: object, device = "cpu") => ({
+		op: "jobs.submit",
+		operation,
+		parameters,
+		device,
+	});
+	const records = [
+		{ id: "r1", sequence: "GGGAAACCC" },
+		{ id: "r 2: x", sequence: "ACGU" },
+	];
+	const PREDICT =
+		"Predict 2 sequences with 10M-Alpha (revision 1f0c2d94), on this computer's CPU.";
+	const predict = { model: "10M-Alpha", workflow: "rna_class", records };
+	expect(given(PREDICT, submits("models.predict", predict))).toEqual([
+		"run",
+		"workflow: rna_class",
+		"r1: GGGAAACCC",
+		'"r 2: x": ACGU',
+	]);
+	// Another device or model than the sentence has is told.
+	expect(
+		given(PREDICT, submits("models.predict", { model: "10M" }, "cuda")),
+	).toEqual(["run", "model: 10M", "device: cuda"]);
+	expect(given(PREDICT, submits("models.predict", { device: "mps" }))).toEqual([
+		"run",
+		"device: mps",
+	]);
+	expect(given(PREDICT.replace("CPU", "GPU"), submits("", {}, "mps"))).toEqual([
+		"run",
+	]);
+	expect(
+		given(PREDICT.replace("CPU", "GPU (cuda:1)"), submits("", {}, "cuda:1")),
+	).toEqual(["run"]);
+	// Of a long list the service gives the first and the last, and between them how many more there are. Three of them stand for it,
+	// and those that the service did give are counted too.
+	const some = (n: number) =>
+		Array.from({ length: n }, (_, i) => ({ id: `s${i}`, sequence: "ACGU" }));
+	const list = (...records: unknown[]) =>
+		given(PREDICT, submits("models.predict", { records }));
+	expect(list(...some(17), "… 461 more …", ...some(2))).toEqual([
+		"run",
+		"s0: ACGU",
+		"s1: ACGU",
+		"s2: ACGU",
+		"… 477 more, not shown here …",
+	]);
+	expect(list(...some(1), "… 9 more …")).toEqual([
+		"run",
+		"s0: ACGU",
+		"… 9 more, not shown here …",
+	]);
+	// One that is whole is shown whole.
+	expect(list(...some(19))).toHaveLength(20);
+	// Any other word among them is shown as it came.
+	expect(list(...some(1), "and more").join()).toContain("and more");
+	// A record with more than its sequence is shown whole.
+	expect(
+		given(
+			PREDICT,
+			submits("models.predict", { records: [{ ...records[0], group: "a" }] }),
+		).join("\n"),
+	).toContain("group: a");
+	const TRAIN =
+		"Train a probe on dataset 7 (120 records) with 10M-Alpha (revision 1f0c2d94), on this computer's CPU.";
+	const train = {
+		dataset_id: 7,
+		model: "10M-Alpha",
+		epochs: 50,
+		split: { strategy: "random", seed: 42 },
+	};
+	const DATASET = `${PROJECT}/dataset/7?v=12-0011223344`;
+	expect(
+		given(TRAIN, submits("probes.train", train), [DATASET]).join("\n"),
+	).toBe("run\nepochs: 50\nsplit:\n  strategy: random\n  seed: 42");
+	// What it reads besides is told, with the version that it is pinned at.
+	expect(
+		given(TRAIN, submits("probes.train", train), [
+			DATASET,
+			`${PROJECT}/dataset/70`,
+			`${PROJECT}/artifact/7`,
+		]).slice(-3),
+	).toEqual([
+		"uses:",
+		`  - ${PROJECT}/dataset/70`,
+		`  - ${PROJECT}/artifact/7`,
+	]);
+	const COMPARE =
+		"Compare the held-out results of jobs 3, 12, 40, on this computer's CPU.";
+	const jobs = [3, 12, 40].map((id) => `${PROJECT}/job/${id}`);
+	expect(
+		given(COMPARE, submits("bench.compare", { job_ids: [3, 12, 40] }), jobs),
+	).toEqual(["run"]);
+	expect(
+		given(COMPARE, submits("bench.compare", { job_ids: [3, 12] }), [
+			...jobs,
+			`${PROJECT}/job/4`,
+		]),
+	).toEqual(["run", "job_ids: 3, 12", "uses:", `  - ${PROJECT}/job/4`]);
+	const CANCEL =
+		"Cancel job 12, which another agent session submitted: train a probe on dataset 7 (120 records) with 10M-Alpha.";
+	expect(given(CANCEL, { op: "jobs.cancel" }, [jobs[1]])).toEqual(["cancel"]);
+	expect(given(CANCEL, { op: "jobs.cancel" }, [jobs[0]])).toEqual([
+		"cancel",
+		`uses:`,
+		`  - ${jobs[0]}`,
+	]);
+	// Of many jobs the sentence says how many, and the block which, as far as the service gives them.
+	const many = Array.from({ length: 200 }, (_, i) => i + 1);
+	const LONG =
+		"Compare the held-out results of 200 jobs, on this computer's CPU.";
+	const cut = (list: readonly unknown[]) => [
+		...list.slice(0, 17),
+		"… 181 more …",
+		...list.slice(-2),
+	];
+	const these = cut(many.map((id) => `${PROJECT}/job/${id}`));
+	const compares = (job_ids: unknown, title = LONG) =>
+		given(title, submits("bench.compare", { job_ids }, "auto"), these);
+	expect(compares(cut(many))).toEqual([
+		"run",
+		"job_ids: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, … 181 more …, 199, 200",
+	]);
+	expect(compares(cut(many.map((id) => ({ id })))).join()).toContain("id: 17");
+	// The sentence counts each of them once.
+	expect(compares([7, 8, 7, 7]).slice(0, 3)).toEqual([
+		"run",
+		"job_ids: 7, 8",
+		"uses:",
+	]);
+	// Where they stand nowhere else, what the job reads has them.
+	const OTHER = "Run a job, on this computer's CPU.";
+	expect(compares(undefined, OTHER).slice(0, 3)).toEqual([
+		"run",
+		"uses:",
+		`  - ${PROJECT}/job/1`,
+	]);
+	expect(compares(undefined, OTHER)).toContain("  - … 181 more …");
+	// Whatever else there is stands there too, under any name.
+	expect(
+		given(CANCEL, {
+			op: "jobs.cancel",
+			name: "other",
+			state: "odd",
+			started_at: "then",
+			constructor: "a",
+		}),
+	).toEqual([
+		"cancel",
+		"name: other",
+		"constructor: a",
+		"state: odd",
+		"started_at: then",
+	]);
+	expect(given(CANCEL, { op: "jobs.cancel" }, null as never)).toEqual([
+		"cancel",
+	]);
+	// How far it is the card says, and not as a thing that it is given.
+	const started_at = "2026-07-04T09:30:00Z";
+	const [is] = waitingOf(
+		all(
+			events(
+				...begin,
+				wants("p", "workspace", {
+					command: { op: "jobs.cancel", state: "running", started_at },
+				}),
+			),
+		),
+		PLACE,
+	);
+	expect(is.about).toEqual({
+		kind: "job",
+		does: "cancel",
+		state: "running",
+		started: Date.parse(started_at),
+	});
+});
+
+test("a job that was asked for and never ran is counted as that", () => {
+	const told = (op: string, ...then: Told[]) => {
+		const [turn] = turns(
+			events(
+				...begin,
+				wants("p1", "workspace", { command: { op } }, "turn-1"),
+				...then,
+				ends(),
+			),
+		);
+		return turn;
+	};
+	const denied = told(
+		"jobs.submit",
+		answers("p1", "deny"),
+		over("p1", "answered"),
+	);
+	expect(summary(denied).join()).toContain("1 job denied");
+	// Of a job that the person did not let it cancel nothing has changed.
+	const kept = told(
+		"jobs.cancel",
+		answers("p1", "deny"),
+		over("p1", "answered"),
+	);
+	expect(summary(kept).join()).toContain("1 request denied");
+	expect(
+		summary(told("jobs.submit", over("p1", "stopped", "void"))).join(),
+	).toContain("1 job not started");
+	// Another window can have said yes: nothing is claimed of it.
+	for (const op of ["jobs.submit", "jobs.cancel"]) {
+		const gone = told(op, over("p1", "withdrawn", "studio"));
+		expect(read(gone)[0]).toBe(
+			"Closed: it no longer waits for an answer: workspace",
+		);
+		expect(summary(gone).join()).not.toMatch(/job|request|changed nothing/);
+	}
+});
+
+test("Studio's own tools for jobs are named where no record says what came of them", () => {
+	const uses = (tool: string, id = tool, server = "isd"): Told[] => [
+		["tool.started", { tool, server }, id],
+		["tool.ended", { tool, server, status: "completed" }, id],
+	];
+	const told = (...then: Told[]) =>
+		summary(shown(...begin, ...then, ends())).join();
+	const asks = (op: string, id = "p1") => [
+		wants(id, "workspace", { command: { op } }),
+		...once(id),
+	];
+	// Each asked, and the record has it.
+	expect(told(...uses("jobs_submit"), ...asks("jobs.submit"))).not.toContain(
+		"isd",
+	);
+	expect(told(...uses("jobs_cancel"), ...asks("jobs.cancel"))).not.toContain(
+		"isd",
+	);
+	// With a grant a session submits without a question, and its own job it cancels without one. That is not nothing.
+	for (const tool of ["jobs_submit", "jobs_cancel"]) {
+		const unasked = told(...uses(tool));
+		expect(unasked).toContain(`Used isd: ${tool}.`);
+		expect(unasked).not.toContain(UNCHANGED);
+	}
+	// One of two was asked about; and what was asked about one of them says nothing of the other.
+	expect(
+		told(
+			...uses("jobs_submit"),
+			...asks("jobs.submit"),
+			...uses("jobs_submit", "u2"),
+		),
+	).toContain("Used isd: jobs_submit.");
+	expect(told(...uses("jobs_submit"), ...asks("jobs.cancel"))).toContain(
+		"Used isd: jobs_submit.",
+	);
+	// Those that only read have changed nothing, and another server's of the same name could have done anything.
+	for (const tool of ["jobs_status", "jobs_result", "jobs_logs", "jobs_list"]) {
+		expect(told(...uses(tool))).not.toContain("Used isd");
+		expect(told(...uses(tool, tool, "lab"))).toContain(`Used lab: ${tool}.`);
+	}
+	expect(told(...uses("jobs_erase"))).toContain("Used isd: jobs_erase.");
+	// What an agent reads before it submits a job, and after it.
+	for (const tool of [
+		"describe",
+		"command",
+		"changes",
+		"state",
+		"get",
+		"list",
+		"resolve",
+	])
+		expect(told(...uses(`workspace_${tool}`))).not.toContain("Used isd");
+	// A question that still waits when the turn is over is on its card, and speaks for its own job alone.
+	const waiting = (op: string) => wants("p1", "workspace", { command: { op } });
+	expect(told(...uses("jobs_submit"), waiting("jobs.submit"))).not.toContain(
+		"isd",
+	);
+	expect(told(...uses("jobs_cancel"), waiting("jobs.submit"))).toContain(
+		"Used isd: jobs_cancel.",
+	);
+});
+
+test("a job that was allowed is counted, unless it could not be done", () => {
+	const told = (op: string, ...then: Told[]) =>
+		shown(
+			...begin,
+			wants("p1", "workspace", { command: { op } }),
+			...once("p1"),
+			...then,
+			ends(),
+		);
+	const notes = (code: string, more: object = {}): Told => [
+		"notice",
+		{ code, message: "The dataset is gone.", approval_id: "p1", ...more },
+	];
+	const record = (turn: Turn) =>
+		turn.parts.find((part) => part.kind === "record");
+	const submitted = told("jobs.submit");
+	expect(summary(submitted)).toContain("Submitted 1 job");
+	expect(summary(submitted)).not.toContain(UNCHANGED);
+	expect(summary(told("jobs.cancel"))).toContain("Cancelled 1 job");
+	// Nor has a turn changed nothing that could write no file, and started or ended a job.
+	for (const op of ["jobs.submit", "jobs.cancel"]) {
+		const only = shown(
+			begin[0],
+			["turn.started", { preset: "read-only" }],
+			wants("p1", "workspace", { command: { op } }),
+			...[...once("p1"), ends()],
+		);
+		expect(summary(only)[0]).toMatch(/^(Submitted|Cancelled) 1 job$/);
+		expect(summary(only)).not.toContain(UNSEEN);
+	}
+	// The record says why, and no line of its own says it again.
+	const not = told("jobs.submit", notes("command-not-applied"));
+	expect(record(not)).toMatchObject({ note: "The dataset is gone." });
+	expect(not.parts.filter(({ kind }) => kind === "note")).toEqual([]);
+	expect(summary(not).join()).toContain("1 job not started");
+	expect(summary(not).join()).not.toContain("Submitted");
+	// That a job goes on is not "1 request cancelled": that would pass for the job.
+	const kept = told("jobs.cancel", notes("command-not-applied"));
+	expect(summary(kept).join()).toContain("1 job not cancelled");
+	const ended = told("jobs.cancel", notes("nothing-to-cancel"));
+	expect(record(ended)).toMatchObject({ note: "The dataset is gone." });
+	expect(summary(ended).join()).not.toMatch(/ancelled/);
+	// A Stop that did not reach the turn is told at the answer that asked for it.
+	const goesOn = shown(
+		...begin,
+		wants("p1", "workspace", { command: { op: "jobs.submit" } }),
+		...[answers("p1", "deny-and-stop"), over("p1", "answered")],
+		notes("stop-failed", { message: "Press Stop again." }),
+		ends(),
+	);
+	expect(record(goesOn)).toMatchObject({
+		note: "Press Stop again.",
+		became: "denied",
+	});
+	// Also where the "no" could not be kept, and beside what became of the reason.
+	const neither = (...more: Told[]) =>
+		shown(
+			...begin,
+			wants("p1", "workspace", { command: { op: "jobs.submit" } }),
+			...[answers("p1", "deny-and-stop"), over("p1", "stopped", "void")],
+			notes("stop-failed", { message: "Press Stop again." }),
+			...more,
+			ends(),
+		);
+	expect(record(neither())).toMatchObject({ note: "Press Stop again." });
+	expect(record(neither(notes("reason-not-delivered")))).toMatchObject({
+		note: "Press Stop again. Your reason did not reach the agent.",
+	});
+	// So is a reason that went to nobody, where another window was first.
+	const late = shown(
+		...begin,
+		wants("p1", "workspace", { command: { op: "jobs.submit" } }),
+		over("p1", "withdrawn", "studio"),
+		notes("reason-not-delivered"),
+		ends(),
+	);
+	expect(record(late)).toMatchObject({
+		note: "Your reason did not reach the agent.",
+	});
+	// One that does not say what it is about stands by itself.
+	const loose = told(
+		"jobs.submit",
+		notes("command-not-applied", { approval_id: undefined }),
+	);
+	expect(loose.parts.filter(({ kind }) => kind === "note")).toHaveLength(1);
+});
+
+test("of a yes that may not have counted it is said what can have come of it", () => {
+	const told = (op: string) =>
+		shown(
+			...begin,
+			wants("p1", "workspace", { command: { op } }),
+			answers("p1", "allow-once"),
+			over("p1", "service-restarted"),
+			ends("interrupted"),
+		).parts.find((part) => part.kind === "record");
+	expect(told("jobs.submit")).toMatchObject({
+		doubt:
+			"It is not known whether this answer counted: Studio's service stopped. The job may have been started: ask the agent to check.",
+	});
+	expect(told("jobs.cancel")).toMatchObject({
+		doubt: expect.stringContaining("The job may have been cancelled"),
+	});
 });
 
 test("Studio's own request holds nobody up, and stays when its turn is over", () => {
@@ -2630,10 +3046,10 @@ test("that a turn changed nothing is said only where nothing in it leaves that o
 			stop,
 		),
 	).toBe(UNCHANGED);
-	// Nor does a change of Studio's own that was taken back, a question, or one that was denied.
-	for (const [kind, detail] of [
-		["workspace", { command: { name: "artifacts.create" } }],
-		["user-input", { questions: [{ id: "q", question: "Which?" }] }],
+	// Nor does a question, or one that was denied. To a change of Studio's own another window can have said yes.
+	for (const [kind, detail, said] of [
+		["workspace", { command: { name: "artifacts.create" } }, UNSEEN],
+		["user-input", { questions: [{ id: "q", question: "Which?" }] }, UNCHANGED],
 	] as const)
 		expect(
 			files(
@@ -2643,7 +3059,7 @@ test("that a turn changed nothing is said only where nothing in it leaves that o
 				stop,
 			),
 			kind,
-		).toBe(UNCHANGED);
+		).toBe(said);
 	expect(
 		files(
 			under("ask"),

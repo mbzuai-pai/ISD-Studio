@@ -103,6 +103,7 @@ export function signsBy(
 
 /** What would be allowed, and how many of the `<secret>`s in each text the agent wrote itself (`RequestCard`). */
 type Allowed = {
+	says?: string;
 	subject?: string;
 	subjectName?: string;
 	changes?: readonly { path: string; difference?: string }[];
@@ -121,12 +122,14 @@ type Allowed = {
  * knows nothing, and what is said of the signs (`signsSay`) names what it is about.
  */
 export function signsOfRequest({
-	subject = "",
+	says = "",
+	subject: given = "",
 	subjectName = "Command",
 	changes = [],
 	facts,
 	agentSigns = {},
 }: Allowed) {
+	const subject = says ? `${says}\n${given}` : given;
 	const rest = [
 		{
 			shown: changes

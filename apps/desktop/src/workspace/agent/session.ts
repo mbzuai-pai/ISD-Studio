@@ -89,7 +89,15 @@ export type Part =
 			of: Pick<Request, "command" | "about" | "says" | "under" | "own"> & {
 				reason?: string;
 			};
-			became: "allowed" | "unknown" | "denied" | "cancelled" | "revoked";
+			became:
+				| "allowed"
+				| "unknown"
+				| "denied"
+				/** It was allowed as well, and could not be done. */
+				| "cancelled"
+				/** Nothing is known of what was asked, or there was nothing to do. */
+				| "closed"
+				| "revoked";
 			/** It went on without the answer: its own row is what the summary counts. */
 			ranAnyway?: boolean;
 			/** What they answered to a question in their own words, where that is more than a name. */
@@ -190,6 +198,8 @@ export type Turn = {
 	reached?: readonly string[];
 	/** What the person did after it had ended. */
 	after?: Part[];
+	/** What is still asked about jobs: Studio knows of them, and no record says so yet. */
+	asks?: readonly ("run" | "cancel")[];
 };
 
 /** The limits and the model of a turn. */

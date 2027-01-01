@@ -40,6 +40,7 @@ export type AnswerRecordProps = {
 	/** What had been asked for, as the card had it. */
 	asked: Pick<
 		RequestCardProps,
+		| "says"
 		| "subject"
 		| "subjectName"
 		| "headed"
@@ -82,6 +83,7 @@ export function AnswerRecord({
 	said,
 	saidAfter,
 	asked: {
+		says,
 		subject,
 		subjectName,
 		prose,
@@ -107,9 +109,11 @@ export function AnswerRecord({
 	const noteId = useId();
 	const more = doubt || note;
 	const what = subject ?? changes?.map(({ path }) => path).join(", ") ?? "";
+	const line = inLine ?? says ?? what;
 	const name = subjectName ?? (subject === undefined ? "Change" : "Command");
 	/** What the card said of hidden parts stays on record, by the texts as they stand here. */
 	const signs = signsOfRequest({
+		says,
 		subject,
 		subjectName: name,
 		changes,
@@ -124,8 +128,8 @@ export function AnswerRecord({
 			aria-describedby={more && noteId}
 			aria-label={
 				saidAfter
-					? `${said} ${firstLine(inLine ?? what)} ${saidAfter}`
-					: `${said}: ${firstLine(inLine ?? what)}`
+					? `${said} ${firstLine(line)} ${saidAfter}`
+					: `${said}: ${firstLine(line)}`
 			}
 			data-slot="answer-record"
 			data-agent-spot={last ? "answer" : undefined}
@@ -157,10 +161,10 @@ export function AnswerRecord({
 								className={cn(
 									"min-w-0",
 									inLine ? "line-clamp-3 break-words" : "truncate",
-									!prose && "font-mono text-xs",
+									!prose && !says && "font-mono text-xs",
 								)}
 							>
-								<AgentLine>{inLine ?? what}</AgentLine>
+								<AgentLine>{line}</AgentLine>
 							</span>
 							{saidAfter && <span className="shrink-0">{saidAfter}</span>}
 							<ChevronRight
@@ -191,15 +195,22 @@ export function AnswerRecord({
 					)}
 					<CollapsibleContent>
 						<div className="mt-0.5 mb-2 ml-2.5 grid gap-1.5 border-line-2 border-l pl-3.5">
-							<CommandAgain name={name} lines={12}>
-								{changes ? (
-									<Differences changes={changes} />
-								) : (
-									<Subject headed={headed} prose={prose}>
-										{what}
-									</Subject>
-								)}
-							</CommandAgain>
+							{says && (
+								<p className="text-chalk">
+									<AgentText prose>{says}</AgentText>
+								</p>
+							)}
+							{(what || !says) && (
+								<CommandAgain name={name} lines={12}>
+									{changes ? (
+										<Differences changes={changes} />
+									) : (
+										<Subject headed={headed} prose={prose}>
+											{what}
+										</Subject>
+									)}
+								</CommandAgain>
+							)}
 							{signs.any && (
 								<p data-slot="hidden-parts">{signsSay(signs, true)}</p>
 							)}

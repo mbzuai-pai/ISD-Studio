@@ -37,6 +37,7 @@ export const small =
 type Text = { line: number; least: number; above: boolean };
 const COMMAND: Text = { line: 18, least: 5, above: true };
 const REASON: Text = { line: 20, least: 1, above: false };
+const SENTENCE: Text = { line: 20, least: 1, above: false };
 /** So long, in ms, a line stands in sight before it has been shown: one that flies past on the way to the end has not. */
 const GLIMPSE = 150;
 /** So close together, in px, it is looked whether something lies over a line. */
@@ -338,23 +339,13 @@ export function CommandAgain({
 	);
 }
 
-/** The command, the path or the change that a request asks for. */
-export function CommandText({
-	id,
-	name,
-	ref,
-	beside,
-	plain,
-	children,
-}: {
-	id?: string;
-	name: string;
-	ref: Ref<CommandHandle>;
-	beside?: ReactNode;
-	plain?: boolean;
-	children: ReactNode;
-}) {
-	const box = useRef<HTMLDivElement>(null);
+/** Which lines of a text the person has had in sight: of one in a box of its own, or of one that goes along with the card. */
+function useShown(
+	ref: Ref<CommandHandle>,
+	box: RefObject<HTMLDivElement | null>,
+	text: Text,
+	goesAlong = false,
+) {
 	/** Which lines have been in sight, for the width at which they are broken now; and that all of them have. */
 	const shown = useRef({ width: 0, lines: [] as boolean[], all: false });
 	/** Since when each line that is in sight has been there. */
@@ -364,7 +355,7 @@ export function CommandText({
 		const now = () => {
 			const el = box.current;
 			if (!el) return null;
-			const m = measure(el, COMMAND);
+			const m = measure(el, text);
 			const was = shown.current;
 			// At another width the lines are other lines.
 			if (
@@ -391,18 +382,22 @@ export function CommandText({
 			);
 		};
 		/**
-		 * Whether nothing from outside the card lies over a line, as a toast can. What the card itself lays there, its buttons, is
-		 * counted by where it stands.
+		 * Whether nothing from outside the card lies over a line, as a toast can, nor another text of the card. What else the card
+		 * itself lays there, its buttons, is counted by where it stands.
 		 */
 		const clear = (
 			{ el, above }: NonNullable<ReturnType<typeof now>>,
 			line: number,
 		) => {
 			const box = el.getBoundingClientRect();
-			const y = box.top - el.scrollTop + above + (line + 0.5) * COMMAND.line;
+			const y = box.top - el.scrollTop + above + (line + 0.5) * text.line;
 			const card = el.closest("[data-card]");
-			for (let x = box.left + HIT / 2; x < box.right; x += HIT)
-				if (!card?.contains(document.elementFromPoint(x, y))) return false;
+			for (let x = box.left + HIT / 2; x < box.right; x += HIT) {
+				const on = document.elementFromPoint(x, y);
+				if (!on || !card?.contains(on)) return false;
+				const part = on.closest("[data-part], [data-slot=request-says]");
+				if (part && !part.contains(el)) return false;
+			}
 			return true;
 		};
 		const view = () => {
@@ -434,11 +429,29 @@ export function CommandText({
 				const first = shown.current.lines.indexOf(false);
 				if (!at || shown.current.all || first < 0)
 					return { left: 0, covered: false };
+				const { el } = at;
 				// Clear of the row that says how many are above.
-				at.el.scrollTop = (first - 1) * COMMAND.line;
+				if (!goesAlong) el.scrollTop = (first - 1) * text.line;
+				const look = () => {
+					const then = { el, ...measure(el, text) };
+					return { then, part: inSight(then) };
+				};
+				const last = goesAlong ? shown.current.lines.lastIndexOf(false) : first;
+				const card = el.closest("[data-card-body]");
+				const { part } = look();
+				// In a low window the card is cut as well.
+				if (card && !(first >= part[0] && last < part[1]))
+					card.scrollTop +=
+						el.getBoundingClientRect().top -
+						card.getBoundingClientRect().top +
+						at.above -
+						el.scrollTop +
+						first * text.line;
 				// They count once they have stood there, as every line does: the answers wait for a second now.
-				const then = { el: at.el, ...measure(at.el, COMMAND) };
-				const [from, to] = inSight(then);
+				const {
+					then,
+					part: [from, to],
+				} = look();
 				let left = 0;
 				let covered = false;
 				for (const [i, seen] of shown.current.lines.entries()) {
@@ -454,7 +467,52 @@ export function CommandText({
 				if (box.current) box.current.scrollTop = 0;
 			},
 		};
-	}, []);
+	}, [box, text, goesAlong]);
+}
+
+/** Studio's own sentence on what is asked, which counts as the command does: nobody allows what they have not seen. */
+export function AskedText({
+	id,
+	ref,
+	children,
+}: {
+	id: string;
+	ref: Ref<CommandHandle>;
+	children: ReactNode;
+}) {
+	const box = useRef<HTMLDivElement>(null);
+	useShown(ref, box, SENTENCE, true);
+	return (
+		<div
+			ref={box}
+			className="mt-1 [--above:0px] [--under:0px]"
+			data-slot="request-says"
+		>
+			<p id={id} data-text className="text-sm/5">
+				{children}
+			</p>
+		</div>
+	);
+}
+
+/** The command, the path or the change that a request asks for. */
+export function CommandText({
+	id,
+	name,
+	ref,
+	beside,
+	plain,
+	children,
+}: {
+	id?: string;
+	name: string;
+	ref: Ref<CommandHandle>;
+	beside?: ReactNode;
+	plain?: boolean;
+	children: ReactNode;
+}) {
+	const box = useRef<HTMLDivElement>(null);
+	useShown(ref, box, COMMAND);
 	return (
 		<CommandBox
 			name={name}

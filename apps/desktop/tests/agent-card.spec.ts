@@ -507,6 +507,66 @@ test("Studio's own question says who asks", () => {
 	expect(takes(own)).toEqual(["once", "deny", "stop"]);
 });
 
+test("a job is asked for by the agent, and goes on without its turn", () => {
+	const asks = "Predict 3 sequences with 10M-Alpha (revision 1f0c2d94).";
+	const run = card(
+		{ kind: "job", does: "run", given: "workflow: rna_classification" },
+		{ command: asks, answers: ["once", "deny", "stop"] },
+	);
+	expect(run).toMatchObject({
+		title: "Codex asks to run a job",
+		// Studio's sentence, and apart from it what the agent gives.
+		says: asks,
+		subject: "workflow: rna_classification",
+		subjectName: "Job",
+		facts: [
+			{
+				name: "Runs",
+				value: "until it is done, even if you stop the agent",
+				isNow: true,
+			},
+		],
+		// The job could be meant as well.
+		labels: { stop: "Deny and stop agent" },
+	});
+	// The service runs one after the other.
+	expect(run.does?.once).toBe("It starts once the jobs before it are done.");
+	expect(takes(run)).toEqual(["once", "deny", "stop"]);
+	expect(run.without.session).toBe("");
+	const cancels = (more: object = {}) =>
+		card({ kind: "job", does: "cancel", ...more }, { command: "Cancel 1" });
+	const cancel = cancels();
+	expect(cancel.title).toBe("Codex asks to cancel a job");
+	expect(cancel.says).toBe("Cancel 1");
+	expect(cancel.subject).toBeUndefined();
+	expect(cancel.labels?.stop).toBe("Deny and stop agent");
+	// What it costs is there without anybody who points at an answer, in any case.
+	const facts = (more: object = {}) =>
+		cancels(more).facts.map(({ name, value, isNow }) => {
+			expect(isNow).toBe(true);
+			return `${name} ${value}`;
+		});
+	const lost = "What it has computed is lost.";
+	expect(facts()).toEqual(["If it runs what it has computed is lost"]);
+	// How far it is, and a day where that is not today.
+	const now = new Date();
+	now.setHours(14, 2);
+	const today = now.getTime();
+	expect(facts({ state: "running", started: today })).toEqual([
+		`Running since 14:02. ${lost}`,
+	]);
+	const before = new Date(2026, 6, 4, 9, 30).getTime();
+	expect(facts({ state: "running", started: before })).toEqual([
+		`Running since 09:30 on 4 Jul. ${lost}`,
+	]);
+	expect(facts({ state: "running" })).toEqual([`Running now. ${lost}`]);
+	expect(cancel.does?.once).toBe("");
+	// It can have begun since, and a yes counts all the same.
+	expect(facts({ state: "queued" })).toEqual([
+		"Waiting when this was asked. What it may have computed since is lost.",
+	]);
+});
+
 test("a hidden part in what is asked leaves only an answer for this once", () => {
 	const hidden = (about: About | undefined, command: string, own?: number) =>
 		card(about, { command, own });

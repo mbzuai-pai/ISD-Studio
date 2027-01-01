@@ -855,7 +855,7 @@ const OneTurn = memo(function OneTurn({
 											).covers,
 										},
 									]
-								: words.facts,
+								: words.facts.filter(({ isNow }) => !isNow),
 							reason: part.of.reason,
 						}}
 						answer={part.answer}

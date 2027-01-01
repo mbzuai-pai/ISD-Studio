@@ -19,6 +19,7 @@ import {
 	asName,
 	callsOf,
 	changesOf,
+	hasCut,
 	nameOfChange,
 	reasonOf,
 	signsAt,
@@ -258,6 +259,9 @@ const DENIED_BUT: Record<string, string> = {
 	[REASON_UNSURE]:
 		", and Studio does not know whether your reason reached the agent",
 };
+/** A "Deny and stop" whose stop did not come through, whatever became of the denial. */
+const stopFailed = (notices: FollowedRequest["notices"]) =>
+	notices.find(({ code }) => code === "stop-failed")?.message;
 /** What is wrong with the reason for a denial, where the agent was to get it by itself. */
 function reasonDoubt(notices: FollowedRequest["notices"]) {
 	const lost = notices.find(({ code }) => code === "reason-not-delivered");
@@ -274,7 +278,7 @@ function inTheirName(notices: FollowedRequest["notices"], reason = "") {
  * How many of the signs of a hidden part in what its card shows the agent wrote itself. It is not known of what was looked up
  * elsewhere, as the difference of a change is.
  */
-function signsOf({ asked: { kind, detail } }: FollowedRequest) {
+function signsOf({ asked: { kind, title, detail } }: FollowedRequest) {
 	const signs = detail.agent_signs;
 	if (!signs) return undefined;
 	const within = (...path: string[]) =>
@@ -296,6 +300,11 @@ function signsOf({ asked: { kind, detail } }: FollowedRequest) {
 				?.tool_params == null
 				? undefined
 				: within("tool") + within("server") + within("meta", "tool_params");
+		case "workspace":
+			// Where the sentence over it has one nobody counted there, and not in what is left out of a list either.
+			return title.includes("<secret>") || hasCut(detail.command)
+				? undefined
+				: within("command");
 		default:
 			return undefined;
 	}
@@ -434,9 +443,16 @@ function turnOf(
 			);
 			return one ? answerOf(one, item, whole) : [];
 		});
+	// Nobody waits for these, and they go on waiting when the turn is over.
+	const asks = requests.flatMap((one) => {
+		if (stateOf(one) !== "waiting") return [];
+		const about = aboutOf(one, turn);
+		return about.kind === "job" ? [about.does] : [];
+	});
 	return {
 		n,
 		at: clock(turn.at),
+		asks: asks.length > 0 ? asks : undefined,
 		words: turn.sent ? wordsOf(turn.sent) : { text: "", chips: [] },
 		parts: once(parts),
 		state: how ?? (waits.length > 0 ? "waiting" : "running"),
@@ -576,8 +592,14 @@ function answerOf(one: FollowedRequest, item: Item, whole: Whole): Part[] {
 				kind: "record",
 				said: `${closedAs(one, of.about)} · ${clock(over?.at ?? item.at)}`,
 				of,
-				became: "cancelled",
-				note: revoked ? ONLY_REVOKED : undefined,
+				// Another window can have said yes to what Studio asked.
+				became:
+					over?.reason === "withdrawn" && isOwn(one) ? "closed" : "cancelled",
+				note: revoked
+					? ONLY_REVOKED
+					: [stopFailed(notices), reasonDoubt(notices)]
+							.filter(Boolean)
+							.join(" ") || undefined,
 				ranAnyway: letRun(one, session) || undefined,
 			},
 		];
@@ -605,6 +627,9 @@ function answerOf(one: FollowedRequest, item: Item, whole: Whole): Part[] {
 				? chosenAs(own)
 				: ANSWERED_THIS);
 	const why = answered.message ?? undefined;
+	const came = notices.find(({ code }) =>
+		["command-not-applied", "nothing-to-cancel", "stop-failed"].includes(code),
+	);
 	const reasonIs = reasonDoubt(notices);
 	return [
 		{
@@ -622,7 +647,15 @@ function answerOf(one: FollowedRequest, item: Item, whole: Whole): Part[] {
 						: (says ?? `You answered “${optionOf(one)}”`)
 			} · ${clock(answered.at)}`,
 			of,
-			became: denied ? "denied" : lost ? "unknown" : "allowed",
+			became: denied
+				? "denied"
+				: lost
+					? "unknown"
+					: !came
+						? "allowed"
+						: came.code === "command-not-applied"
+							? "cancelled"
+							: "closed",
 			answer: own !== undefined && !isName(own) ? own : undefined,
 			// A turn that it stops cannot take the reason along.
 			...(answer === "stop"
@@ -645,7 +678,7 @@ function answerOf(one: FollowedRequest, item: Item, whole: Whole): Part[] {
 					: REVOKED_BEFORE
 				: notices.some(({ code }) => code === "approval-unrecorded")
 					? UNRECORDED
-					: undefined,
+					: (came?.message ?? undefined),
 			ranAnyway: (lost && !denied && letRun(one, session)) || undefined,
 			approval: place.approvals.find(
 				({ from_approval }) => from_approval === asked.approval_id,
@@ -689,8 +722,7 @@ const isUnheard = (
 	requests.some((one) => {
 		const { answered, over } = one;
 		// A rule of its own may have allowed what the runtime does not ask about any more.
-		if (!allows(one) && (over?.reason !== "withdrawn" || isOwn(one)))
-			return false;
+		if (!allows(one) && over?.reason !== "withdrawn") return false;
 		const about = aboutOf(one, turn);
 		// An answer changes nothing, and an address is reached by a command that has a row.
 		if (
@@ -711,6 +743,7 @@ const isUnheard = (
 				(answered?.source !== "session-approval" &&
 					(about.kind === "permissions" ||
 						about.kind === "other" ||
+						about.kind === "job" ||
 						(about.kind === "command" && about.how === "input"))))
 		)
 			return false;
@@ -760,8 +793,8 @@ const optionOf = ({ asked, answered }: FollowedRequest) =>
 	asked.options.find(({ id }) => id === answered?.option)?.label ??
 	answered?.option;
 
-function closedAs({ over }: FollowedRequest, about?: About) {
-	switch (over?.reason) {
+function closedAs(one: FollowedRequest, about?: About) {
+	switch (one.over?.reason) {
 		case "stopped":
 			// The turn waited for nothing else: whoever stopped it did so at the question.
 			return about?.kind === "question"
@@ -774,7 +807,10 @@ function closedAs({ over }: FollowedRequest, about?: About) {
 		case "session-closed":
 			return `Cancelled: ${SESSION_CLOSED.toLowerCase()}`;
 		case "withdrawn":
-			return WITHDRAWN;
+			// Studio asked it, and not the agent.
+			return isOwn(one)
+				? "Closed: it no longer waits for an answer"
+				: WITHDRAWN;
 		default:
 			return "Closed without your answer";
 	}

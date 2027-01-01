@@ -60,6 +60,8 @@ const ON_ITS_WAY = 500;
 const CLEAR = 22;
 /** Three lines of what the agent says, with the room above and below them. */
 const FEW_LINES = 100;
+/** A row of Studio's own sentence over a command: of a long one as many stand there as have room. */
+const SAYS = 20;
 /** A group of the agent's actions, and what a person can be reading: the first of these in view keeps its place. */
 const GROUP = "[data-slot=activity-group]";
 const READ = [
@@ -106,7 +108,14 @@ function endOnALine(card: HTMLElement) {
 			"[data-slot=hidden-parts], [data-slot=hidden-characters], dd, [data-answer]",
 		);
 		if (whole > room - FOOT_ROW && (!after || below(after) > fold + 1)) {
-			const has = Math.min(room, whole - line);
+			// There can be next to no room for it. A line of it stands between the rows that say what is above it and below it all the
+			// same, and the card scrolls to it.
+			const style = getComputedStyle(command);
+			const rows = ["--above", "--under"].reduce(
+				(px, name) => px + Number.parseFloat(style.getPropertyValue(name)),
+				3 * line,
+			);
+			const has = Math.max(Math.min(room, whole - line), Math.min(rows, whole));
 			give(has - least);
 			leave(room - has);
 			return;
@@ -121,6 +130,14 @@ function endOnALine(card: HTMLElement) {
 			),
 		]
 			.map(below)
+			.concat(
+				[...body.querySelectorAll("[data-slot=request-says]")].flatMap((says) =>
+					Array.from(
+						{ length: Math.round((says as HTMLElement).offsetHeight / SAYS) },
+						(_, row) => below(says) - row * SAYS,
+					),
+				),
+			)
 			.filter((end) => end <= fold + 1);
 		return ends.length > 0 ? Math.max(0, fold - Math.max(...ends)) : fold;
 	};

@@ -4,7 +4,8 @@
 // What the runtime does is in the message. "Run touch one.txt" asks for that command, and "Both a and b" for
 // two at once. "Ask which colour" asks the person, "Choose which colour" with two answers to choose from, and "Quiz which colour" two
 // questions at once, and "Whisper which colour" for a secret.
-// "Work" runs until `finish()` or a stop. "Use BLAST" uses a tool that it was given. "Fail" fails. Anything else is answered with a few words.
+// "Work" runs until `finish()` or a stop. "Use BLAST" uses a tool that it was given. "Job", "Job many" and "Job cancel" ask
+// for one of Studio's jobs. "Fail" fails. Anything else is answered with a few words.
 import type { AgentFailure, AgentStreamEvent } from "@/agent-bridge/client";
 import type {
 	ApprovalRequest,
@@ -69,6 +70,12 @@ const movedBy = (
 	);
 };
 type Fault = { route: keyof AgentRoutes; as: AgentFailure; done: boolean };
+
+/** What stands in the name of a job's model: nothing that is seen, or what Studio hid. */
+const NAMES: Partial<Record<string, string>> = {
+	odd: "\u200b",
+	secret: "-<secret>",
+};
 
 export class ServiceStandIn {
 	readonly events: BridgeEvent[] = [];
@@ -199,7 +206,7 @@ export class ServiceStandIn {
 	};
 	/** The command that "Work" runs ends, and with it the turn. */
 	finish() {
-		this.#ended("completed");
+		if (this.#isRunning) this.#ended("completed");
 		this.#says("Done.");
 		this.#endTurn("completed");
 	}
@@ -664,6 +671,16 @@ export class ServiceStandIn {
 		} else if (first === "Own") {
 			for (const one of rest.split(" and ")) this.#asksForItself(one);
 			this.#starts("sleep 60");
+		} else if (first === "Job") {
+			// The tool has answered at once that the person is asked, and the agent goes on.
+			const of = { turn, item: `item-${++this.#count.item}` };
+			const its = {
+				tool: rest === "cancel" ? "jobs_cancel" : "jobs_submit",
+				server: "isd",
+			};
+			this.#tell("tool.started", its, of);
+			this.#asksForAJob(rest);
+			this.#tell("tool.ended", { ...its, status: "completed" }, of);
 		} else if (first === "Fail")
 			this.#endTurn("failed", { error: "The model is overloaded." });
 		else {
@@ -762,6 +779,56 @@ export class ServiceStandIn {
 			detail: { command: { name: "delete" }, targets: [target] },
 		});
 	}
+	/** An agent's job, as the service asks about it: "Job", "Job cancel", "Job many" with a long list that was shortened, and "Job odd" of a model in whose name is a letter that nobody sees. */
+	#asksForAJob(which: string) {
+		const record = (n: number) => ({
+			id: `RNA-${String(n).padStart(3, "0")}`,
+			sequence: "GGCUAGCGUAACGCUUCGGCGUUACGCUAGCC".slice(n % 7),
+		});
+		const isMany = which === "many";
+		const project = "isd://3f6c1a52-0d6b-4b53-9a5e-1c2f7d3b8a90";
+		this.#requests({
+			kind: "workspace",
+			title:
+				which === "cancel"
+					? "Cancel job 12, which another agent session submitted: train a probe on dataset 7 (120 records) with 10M-Alpha."
+					: `Predict ${isMany ? 480 : 3} sequences with 10M${NAMES[which] ?? ""}-Alpha (revision 1f0c2d94), on this computer's GPU.`,
+			item_id: null,
+			options: OPTIONS.filter(({ id }) => id !== "allow-session"),
+			detail:
+				which === "cancel"
+					? {
+							command: {
+								op: "jobs.cancel",
+								state: "running",
+								started_at: new Date(Date.now() - 42 * 60_000).toISOString(),
+							},
+							targets: [`${project}/job/12`],
+							agent_signs: [],
+						}
+					: {
+							command: {
+								op: "jobs.submit",
+								operation: "models.predict",
+								parameters: {
+									model: `10M${NAMES[which] ?? ""}-Alpha`,
+									workflow: "rna_classification",
+									records: isMany
+										? [
+												...Array.from({ length: 17 }, (_, i) => record(i + 1)),
+												"… 461 more …",
+												record(479),
+												record(480),
+											]
+										: [record(1), record(2), record(3)],
+								},
+								device: "mps",
+							},
+							targets: [],
+							agent_signs: [],
+						},
+		});
+	}
 	#requests(what: object) {
 		const request = {
 			approval_id: `approval-${++this.#count.approval}`,
@@ -790,10 +857,10 @@ export class ServiceStandIn {
 			{ turn: this.#turn, item: item_id ?? undefined },
 		);
 	}
-	/** Studio's own wait on. None of the others does any more, and nobody has answered. */
+	/** Nobody has answered. Only Studio's own about an earlier turn waits on where this one is stopped. */
 	#void(reason: "stopped" | "service-restarted" | "session-closed") {
 		const goesOn = (request: ApprovalRequest) =>
-			reason !== "session-closed" && isOwn(request);
+			reason === "stopped" && isOwn(request) && request.turn_id !== this.#turn;
 		const all = this.#waits;
 		this.#waits = all.filter(goesOn);
 		for (const request of all)
@@ -844,6 +911,7 @@ export class ServiceStandIn {
 		if (isOwn(request)) {
 			this.#waits = this.#waits.filter((one) => one !== request);
 			this.#resolved(request, { ...how, reason: "answered" });
+			if (option === "deny-and-stop") this.#stop();
 		} else if (option.startsWith("allow")) this.#allowed(request, how);
 		else {
 			this.#isOver(request, how, "declined");
