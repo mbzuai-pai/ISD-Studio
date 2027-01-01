@@ -2171,7 +2171,10 @@ class ProjectStore:
 
     @contextmanager
     def _writing(
-        self, committed: Callable[[], None] | None = None
+        self,
+        committed: Callable[[], None] | None = None,
+        *,
+        wait: float | None = None,
     ) -> Iterator[sqlite3.Connection]:
         """The write connection inside ``BEGIN IMMEDIATE``, after the checks.
         ``committed`` is called once the write is kept, whatever follows.
@@ -2181,7 +2184,7 @@ class ProjectStore:
         between a check and the lock cannot be built upon.
         """
         self._answering.refuse()
-        with self._answering.waited(self._lock):
+        with self._answering.waited(self._lock, wait):
             db = self._the_writers_connection()
             with self._for_the_writer(), self._answering.call():
                 db.execute("BEGIN IMMEDIATE")
@@ -2212,6 +2215,7 @@ class ProjectStore:
         *,
         command: str | None = None,
         observed_actor: dict[str, Any] | None = None,
+        wait: float | None = None,
     ) -> Iterator[Transaction]:
         """One write transaction that appends one revision when the block ends.
 
@@ -2223,6 +2227,10 @@ class ProjectStore:
         released: with two writing threads, the callbacks can arrive out of order. A
         subscriber keeps the highest revision it has seen (``Registry.note_revision`` never
         lowers) and does not assume an order.
+
+        ``wait`` is how long the writes before this one are waited for, after which
+        :class:`~isd_studio.workspace.answering.Unanswered` is raised; None waits for as
+        long as they go on answering.
         """
         actor = _caller(actor)
         if observed_actor is not None:
@@ -2235,7 +2243,7 @@ class ProjectStore:
         tx: Transaction | None = None
         kept: list[bool] = []
         try:
-            with self._writing(lambda: kept.append(True)) as db:
+            with self._writing(lambda: kept.append(True), wait=wait) as db:
                 tx = Transaction(db)
                 yield tx
                 waiting = tx._command is not None and _is_waiting(db, *tx._command[:2])
@@ -2345,11 +2353,18 @@ class ProjectStore:
                 raise KeyError(command_id)
 
     def record_command(
-        self, command_id: str, digest: str, status: str, result: dict[str, Any]
+        self,
+        command_id: str,
+        digest: str,
+        status: str,
+        result: dict[str, Any],
+        *,
+        wait: float | None = None,
     ) -> None:
         """Store a result that made no revision: a rejection, or a command awaiting
-        approval. A known ID raises :class:`CommandExists`."""
-        with self._writing() as db:
+        approval. A known ID raises :class:`CommandExists`. ``wait`` is as in
+        :meth:`transaction`."""
+        with self._writing(wait=wait) as db:
             _insert_command(db, command_id, digest, status, result)
 
     def set_lineage(self, lineage: str) -> None:

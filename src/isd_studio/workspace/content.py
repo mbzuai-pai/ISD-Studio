@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
+from isd_studio import probe_files
 from isd_studio.workspace.datafiles import (
     dataset_file,
     fingerprint,
@@ -483,6 +484,24 @@ class Content:
             }
 
         return self._read(project_id, read, unknown=missing)
+
+    def probe_bytes(self, project_id: int, artifact_id: int) -> bytes:
+        """The file of an artifact that is a probe, read as one is
+        (:mod:`~isd_studio.probe_files`)."""
+        missing = f"Artifact {artifact_id} does not exist in project {project_id}"
+
+        def read(project: Project, db: sqlite3.Connection) -> tuple[Path, str, str]:
+            row = db.execute(
+                "SELECT path, storage FROM artifacts WHERE id = ?", (artifact_id,)
+            ).fetchone()
+            if row is None:
+                raise NotFound(missing)
+            return project.folder, row["storage"], row["path"]
+
+        folder, storage, path = self._read(project_id, read, unknown=missing)
+        return probe_files.probe_bytes(
+            folder, self.projects.data_dir, artifact_id, storage, path
+        )
 
 
 # Helpers -----------------------------------------------------------------------------

@@ -227,7 +227,6 @@ class _Upkeep:
             self._failed.discard(project.uuid)
 
     def _keep(self, project: Project) -> None:
-        self._jobs.keep(project)
         followed = project.store.snapshot().state.get("follow_agent")
         if followed and self._sessions.ended(project.uuid, followed):
             end_follow(project, followed)
@@ -237,3 +236,5 @@ class _Upkeep:
                 with self._lock:
                     if self._projects.live(project.project_id) is project:
                         self._sessions.tokens.serve_external(session_id, project.uuid)
+        # last, so that a queue that cannot be had stops nothing of the above
+        self._jobs.keep(project)

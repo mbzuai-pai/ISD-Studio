@@ -736,6 +736,8 @@ def test_a_run_that_cannot_be_written_starts_no_job(
     def full(*args: object) -> None:
         raise OSError("No space left on device")
 
+    now = [0.0]
+    bench.jobs.clock = lambda: now[0]
     with monkeypatch.context() as patched:
         patched.setattr(Runs, "put", full)
         assert bench.send(project, submit()).result.status == "applied"
@@ -744,6 +746,9 @@ def test_a_run_that_cannot_be_written_starts_no_job(
     assert job["status"] == "failed" and worker.ran == []
     assert str(job["error"]).endswith("No space left on device")
     assert _revisions(project) == ["jobs.submit"]
+    bench.jobs.keep(project)  # not yet: the pause is not over
+    assert _revisions(project) == ["jobs.submit"]
+    now[0] += 2
     bench.jobs.keep(project)
     assert _revisions(project) == ["jobs.submit", "jobs.finish"]
     (run,) = Runs(project).ids()
