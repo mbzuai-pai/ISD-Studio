@@ -4,6 +4,7 @@ import {
 	type Block,
 	blockOf,
 	type Extent,
+	isRows,
 	isWithin,
 	type Place,
 	spanOf,
@@ -20,7 +21,7 @@ export type Chosen = {
 	blocks: readonly Block[];
 	/** Rows that are taken and are not among those that are shown, by their numbers in the file. */
 	away: readonly number[];
-	/** What was taken before somebody looked for something, until something else is taken instead of it. */
+	/** While somebody looks for something: what was taken before, and nothing once something else is taken instead of it. */
 	before?: readonly Block[];
 	/** More rows were taken by then than can wait by their numbers: they are known from `before` alone. */
 	isShort?: boolean;
@@ -68,7 +69,7 @@ function takes(now: Chosen, blocks: readonly Block[], to = now.place): Chosen {
 const alone = (now: Chosen): Chosen => ({
 	...now,
 	away: [],
-	before: undefined,
+	before: now.before && [],
 	isShort: undefined,
 });
 /** This alone. */
@@ -111,13 +112,13 @@ export function reaches(now: Chosen, to: Place, isOnNumbers = false): Chosen {
 	const { blocks, place, isAdding, anew } = now;
 	const last = isAdding || anew ? undefined : blocks.at(-1);
 	const from = last?.from ?? (place.at < 0 && to.at >= 0 ? to : place);
-	const isRows =
+	const isOfRows =
 		isOnNumbers || last?.of === "rows" || (!isAdding && anew === "rows");
 	return takes(
 		now,
 		[
 			...(last ? blocks.slice(0, -1) : blocks),
-			isRows ? rowsOf(from, to) : blockOf(from, to),
+			isOfRows ? rowsOf(from, to) : blockOf(from, to),
 		],
 		to,
 	);
@@ -147,11 +148,21 @@ export function takesColumn(
 }
 
 const letsGo = (now: Chosen, from: readonly Block[], hole: Block): Chosen => {
-	// Cells from before are not among the rows that were found: nobody means them here. Rows are, and can wait by their numbers.
-	const cells = now.before?.filter(({ of }) => !of) ?? [];
+	const { extent, before } = now;
+	const at = spanOf(hole, extent);
+	// Of what there was before, rows wait by their numbers. Cells are not among the rows that were found, so that nobody means them here;
+	// and a row that is let go of lay over the whole columns.
+	const isMeant = (one: Block) => {
+		if (one.of !== "columns") return isRows(one, extent);
+		const { left, right } = spanOf(one, extent);
+		return !isRows(hole, extent) && right >= at.left && left <= at.right;
+	};
+	const columns = from.filter(({ of }) => of === "columns");
 	return {
-		...takes(now, without(from, spanOf(hole, now.extent), now.extent), hole.to),
-		before: cells.length > 0 ? cells : undefined,
+		...takes(now, without(from, at, extent), hole.to),
+		before:
+			before &&
+			[...new Set([...before, ...columns])].filter((one) => !isMeant(one)),
 		isShort: undefined,
 		anew: hole.of === "rows" ? "rows" : "cells",
 	};

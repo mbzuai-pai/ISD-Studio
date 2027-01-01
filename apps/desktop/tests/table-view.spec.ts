@@ -1836,6 +1836,42 @@ test.describe("several blocks, and whole columns", () => {
 		await expect(button(page, "Copy 9 cells")).toBeVisible();
 	});
 
+	test("what was let go of among the rows that were found does not come back, and whole columns do", async ({
+		page,
+	}) => {
+		const lets = async (find: string, count: string, nth: number) => {
+			await field(page).fill(find);
+			await expect(table(page)).toHaveAttribute("aria-rowcount", count);
+			await numbers(page)
+				.nth(nth)
+				.click({ modifiers: ["ControlOrMeta"] });
+		};
+		const empties = async () => {
+			await field(page).fill("");
+			await expect(table(page)).toHaveAttribute("aria-rowcount", "12481");
+		};
+		// Rows that were taken as cells, from the first one to the last.
+		await page.mouse.click(...(await middle(page, 1, 1)));
+		await keys(page, "Shift+End", "Shift+ArrowDown", "Shift+ArrowDown");
+		await expect(button(page, "Copy 3 rows")).toBeVisible();
+		await lets("rna-00", "10", 2);
+		await expect(button(page, "Copy 2 rows")).toBeVisible();
+		await empties();
+		await expect(button(page, "Copy 2 rows")).toBeVisible();
+		// Whole columns, and a row that is added and let go of again.
+		await table(page).focus();
+		await keys(page, "Escape");
+		for (const name of ["pvalue", "padj"])
+			await column(page, name).click({ modifiers: ["ControlOrMeta"] });
+		await expect(button(page, "Copy 2 columns")).toBeVisible();
+		await lets("rna-20", "111", 2);
+		await numbers(page)
+			.nth(2)
+			.click({ modifiers: ["ControlOrMeta"] });
+		await empties();
+		await expect(button(page, "Copy 2 columns")).toBeVisible();
+	});
+
 	test("one cell alone goes along to a column that is found, so that what is copied is what somebody is on", async ({
 		page,
 	}) => {

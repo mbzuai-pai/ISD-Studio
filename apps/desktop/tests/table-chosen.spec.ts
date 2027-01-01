@@ -2,6 +2,7 @@
 import { expect, test } from "@playwright/test";
 import {
 	type Block,
+	blockOf,
 	type Place,
 	rowsAt,
 	sizeText,
@@ -123,7 +124,7 @@ test("a drag that is given up leaves everything as it was before the press", () 
 				chosen.presses(before, next, how),
 			);
 			// What was taken before is let go of by who takes something instead of it.
-			expect(drawn.before === undefined).toBe(how === "only");
+			expect(drawn.before).toEqual(how === "only" ? [] : before.before);
 			expect(chosen.gaveUp(drawn)).toBe(before);
 		}
 });
@@ -279,9 +280,7 @@ test("where other rows are shown, the rows that were taken are, and the rest of 
 	expect(again.blocks).toEqual([cell(1, 1), cell(2, 2), ...rowsAt([7], 2)]);
 	// Where only rows were taken they wait by their numbers alone.
 	const rows = { ...found, before: [row(2), row(3)] };
-	expect(chosen.toggles(chosen.adds(rows, row(1)), row(1)).before).toBe(
-		undefined,
-	);
+	expect(chosen.toggles(chosen.adds(rows, row(1)), row(1)).before).toEqual([]);
 	// One cell alone does not count beside them, as where nobody has looked for anything; beside nothing it does.
 	const lone = { ...found, before: [cell(5, 1)] };
 	for (const [now, rows, blocks] of [
@@ -303,6 +302,37 @@ test("where other rows are shown, the rows that were taken are, and the rest of 
 		isBack: true,
 	});
 	expect(rowsOf(other)).toEqual([2]);
+});
+
+test("a row that is added among those that were found, and let go of again, has changed nothing", () => {
+	const looks = { ...anew, extent: { total: 5, columns: 9 }, isLooking: true };
+	const [name, other] = [1, 4].map((column) =>
+		blockOf({ at: -1, column }, { at: -1, column }),
+	);
+	const addsAndNot = (now: Chosen) =>
+		chosen.toggles(chosen.adds(now, row(1)), row(1));
+	const backs = (now: Chosen, rows: readonly Block[] = []) =>
+		chosen.lands(now, { ...anew, rows, isBack: true }).blocks;
+	// Whole columns, over which it lay.
+	const taken = { ...after(...press(name)), before: [name] };
+	expect(backs(addsAndNot(chosen.lands(taken, looks)))).toEqual([name]);
+	// Also where they were taken while somebody looked, after something else.
+	const there = chosen.at(chosen.lands(taken, looks), { at: 2, column: 2 });
+	expect(backs(addsAndNot(chosen.adds(there, name)))).toEqual([name]);
+	// But who lets go of a cell of one of them means that one.
+	const two = { ...after(...press(name), ...press(other, "more")) };
+	const found = chosen.lands({ ...two, before: two.blocks }, looks);
+	expect(backs(chosen.toggles(found, cell(1, 4)))).toEqual([name]);
+	expect(backs(chosen.toggles(addsAndNot(found), cell(0, 4)))).toEqual([name]);
+	// Rows that were drawn as cells are rows: what was let go of does not come back.
+	const drawn = blockOf({ at: 2, column: 0 }, { at: 4, column: 8 });
+	const rows = chosen.lands(
+		{ ...after(...press(drawn)), before: [drawn] },
+		{ ...looks, rows: rowsAt([0, 1, 2], 0) },
+	);
+	expect(backs(chosen.toggles(rows, row(1)), rowsAt([2, 4], 0))).toEqual(
+		rowsAt([2, 4], 0),
+	);
 });
 
 test("more rows than can wait are known as long as what was taken before is", () => {
