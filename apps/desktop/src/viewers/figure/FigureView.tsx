@@ -427,7 +427,8 @@ export function FigureView({
 			event.shiftKey &&
 			hold !== "view" &&
 			(pressed.current ?? (area && cornerAcross(area, from)));
-		if (!hold && !isFurther) pressed.current = from;
+		if (isFurther) pressed.current = isFurther;
+		else if (!hold) pressed.current = from;
 		drag.current = {
 			pointer: event.pointerId,
 			at,

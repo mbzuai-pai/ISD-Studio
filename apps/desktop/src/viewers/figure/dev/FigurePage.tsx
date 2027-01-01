@@ -16,8 +16,14 @@ if (theme === "dark" || theme === "light") setThemePreference(theme);
 const first = (query.get("figure") || "volcano") as FigureName;
 declare global {
 	interface Window {
-		/** Another figure in its place, or none. */
-		figureDev?: { shows: (name: FigureName | undefined) => void };
+		figureDev?: {
+			/** Another figure in its place, or none. */
+			shows: (name: FigureName | undefined) => void;
+			/** Whoever shows the viewer gives it another function to read with. */
+			turns: () => void;
+			/** Which of these was asked, each time. */
+			asked: number[];
+		};
 	}
 }
 const cases = (query.get("file") ?? "").split(",");
@@ -28,6 +34,7 @@ const base64 = async (blob: Blob) => {
 		text += String.fromCharCode(one);
 	return btoa(text);
 };
+const asked: number[] = [];
 let isAgain = false;
 async function read(ref: string): Promise<FigureAnswer> {
 	if (cases.includes("slow"))
@@ -53,7 +60,8 @@ async function read(ref: string): Promise<FigureAnswer> {
 export function FigurePage() {
 	const [area, setArea] = useState<Area>();
 	const [name, shows] = useState<FigureName | undefined>(first);
-	window.figureDev = { shows };
+	const [turn, setTurn] = useState(0);
+	window.figureDev = { shows, turns: () => setTurn((turn) => turn + 1), asked };
 	const [announcer, say] = useAnnouncer();
 	const sizeOf = (side: string) => {
 		const size = Number(query.get(side));
@@ -71,7 +79,10 @@ export function FigurePage() {
 				{name && (
 					<FigureFile
 						file={{ ref: `isd://studio/figure/${name}`, name: "volcano.png" }}
-						read={read}
+						read={(ref) => {
+							asked.push(turn);
+							return read(ref);
+						}}
 						area={area}
 						onArea={setArea}
 						onTell={say}

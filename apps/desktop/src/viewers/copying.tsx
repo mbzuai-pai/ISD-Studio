@@ -9,12 +9,19 @@ import { Tool } from "./structure/Tool";
 /** How long the button says that it has copied, in ms. */
 const COPIED = 2000;
 
+/** There is one clipboard for all viewers: which copy came last, and until when the one before is being written. */
+let last = 0;
+let writing: Promise<void> | undefined;
+/** Words that are copied as anywhere count too. Once it listens it stays. */
+const counts = () => {
+	last++;
+};
+
 export function useCopying() {
 	const [times, setTimes] = useState(0);
 	const [isBusy, setBusy] = useState(false);
-	const last = useRef(0);
-	/** Until what was copied before is in the clipboard. */
-	const writing = useRef<Promise<void>>(undefined);
+	/** The last one of this viewer. */
+	const own = useRef(0);
 	useEffect(() => {
 		if (!times) return;
 		const timer = setTimeout(() => setTimes(0), COPIED);
@@ -28,17 +35,19 @@ export function useCopying() {
 		types: readonly string[],
 		makes: () => Promise<{ readonly [type: string]: Blob }>,
 	) => {
-		last.current++;
-		const mine = last.current;
-		const isLast = () => last.current === mine;
+		last++;
+		const mine = last;
+		own.current = mine;
+		const isLast = () => last === mine;
+		document.addEventListener("copy", counts);
 		setTimes(0);
 		setBusy(true);
 		let write: Promise<void> | undefined;
 		const made = makes().then(async (all) => {
 			// What is being written already would come after this one otherwise.
-			await writing.current;
+			await writing;
 			if (!isLast()) throw new Error("something else was copied.");
-			writing.current = write?.catch(() => {});
+			writing = write?.catch(() => {});
 			return all;
 		});
 		const why = made.then(
@@ -64,7 +73,7 @@ export function useCopying() {
 			if (!isLast()) return false;
 			throw new Error(`Not copied: ${reason}`);
 		} finally {
-			if (isLast()) setBusy(false);
+			if (own.current === mine) setBusy(false);
 		}
 	};
 	return {

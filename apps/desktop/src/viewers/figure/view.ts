@@ -101,7 +101,6 @@ export function between(a: Point, b: Point, figure: Size): Area | undefined {
 	return { x, y, width, height };
 }
 
-/** What of an area is taken hold of: its sides, one or two of them, or all of it. */
 /** The corner of an area that is furthest from a point: from there on it is drawn to that point. */
 export const cornerAcross = (
 	{ x, y, width, height }: Area,
@@ -121,6 +120,7 @@ export function inFigure(area: Area, figure: Size): Area | undefined {
 	return { ...area, width, height };
 }
 
+/** What of an area is taken hold of: its sides, one or two of them, or all of it. */
 export type Hold = { right: -1 | 0 | 1; down: -1 | 0 | 1 };
 /** Within so many pixels of the screen a side is taken. */
 const NEAR = 6;
