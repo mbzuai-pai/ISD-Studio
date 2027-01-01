@@ -3,6 +3,14 @@ import { expect, type Page, test } from "@playwright/test";
 import { TEXTS } from "../src/viewers/text/dev/made";
 import { DEV } from "./components-page";
 
+/** It is being looked for, and there is no answer yet. */
+const asks = async (page: Page, word: string) => {
+	await field(page).fill(word);
+	await expect
+		.poll(() => page.evaluate(() => window.textDev?.asked.at(-1)?.find))
+		.toBe(word);
+};
+
 test.use({
 	baseURL: DEV,
 	viewport: { width: 820, height: 420 },
@@ -103,6 +111,14 @@ test.describe("what somebody takes", () => {
 		);
 	});
 
+	test("is counted whole before it is copied", async ({ page }) => {
+		await opens(page, "=long&file=slow");
+		await text(page).dblclick({ position: { x: 300, y: ROW * 2.5 } });
+		await expect(button(page, /^Copy (29|30),\d{3} characters$/)).toBeVisible({
+			timeout: 9000,
+		});
+	});
+
 	test("is not dropped when what they looked for is found", async ({
 		page,
 	}) => {
@@ -126,13 +142,7 @@ test.describe("what somebody takes", () => {
 		page,
 	}) => {
 		await opens(page, "&file=slow");
-		const asks = async (word: string) => {
-			await field(page).fill(word);
-			await expect
-				.poll(() => page.evaluate(() => window.textDev?.asked.at(-1)?.find))
-				.toBe(word);
-		};
-		await asks("OutOfMemory");
+		await asks(page, "OutOfMemory");
 		await numbers(page).nth(3).click();
 		await field(page).press("Enter");
 		await expect(hits(page)).toBeVisible({ timeout: 9000 });
@@ -144,7 +154,7 @@ test.describe("what somebody takes", () => {
 		await page.waitForTimeout(300);
 		expect(await first(page)).toBe(there);
 		// Who goes elsewhere after that Enter stays there.
-		await asks("epoch 3 step 0/");
+		await asks(page, "epoch 3 step 0/");
 		await field(page).press("Enter");
 		await numbers(page).nth(3).click();
 		await expect(count(page)).toHaveText("1", { timeout: 9000 });
@@ -182,12 +192,7 @@ test.describe("steps from one place to the next", () => {
 		page,
 	}) => {
 		await opens(page, "&file=slow");
-		const isAsked = (word: string) =>
-			expect
-				.poll(() => page.evaluate(() => window.textDev?.asked.at(-1)?.find))
-				.toBe(word);
-		await field(page).fill("OutOfMemory");
-		await isAsked("OutOfMemory");
+		await asks(page, "OutOfMemory");
 		await field(page).press("Enter");
 		await expect(hits(page)).toBeVisible({ timeout: 9000 });
 		const there = await first(page);
@@ -330,6 +335,17 @@ test.describe("a file is looked at again", () => {
 		expect(await looks(page)).toBeLessThan(5);
 	});
 
+	test("and as soon where it grows again after it stood still", async ({
+		page,
+	}) => {
+		await opens(page);
+		await inTest(page, { busy: true, asked: [] });
+		await comesBack(page);
+		await page.waitForTimeout(7000);
+		expect(await looks(page)).toBeGreaterThan(2);
+		expect(await looks(page)).toBeLessThan(6);
+	});
+
 	test("but not while nobody sees the window", async ({ page }) => {
 		await opens(page, "&file=live");
 		await page.evaluate(() =>
@@ -339,5 +355,124 @@ test.describe("a file is looked at again", () => {
 		const were = await looks(page);
 		await page.waitForTimeout(5000);
 		expect(await looks(page)).toBe(were);
+	});
+});
+
+test.describe("who goes elsewhere before the answer", () => {
+	test("of the matching lines alone, one that was taken is not another one when the next word is found", async ({
+		page,
+	}) => {
+		test.slow();
+		await opens(page, "&file=slow");
+		await field(page).fill("epoch");
+		await expect(count(page)).toContainText("/4,198", { timeout: 9000 });
+		await button(page, "Only matching lines").click();
+		await page.waitForTimeout(2500);
+		await asks(page, "warn");
+		const number = numbers(page).nth(4);
+		const line = Number(await number.textContent());
+		await number.click();
+		await expect(button(page, "Copy 1 line")).toBeVisible();
+		await expect(count(page)).toContainText("46", { timeout: 9000 });
+		await page.waitForTimeout(2000);
+		await page.evaluate(() => navigator.clipboard.writeText("nothing"));
+		await text(page).focus();
+		await page.keyboard.press("ControlOrMeta+c");
+		await page.waitForTimeout(1500);
+		// Either it is still that line, or nothing is taken any more.
+		expect([TEXTS.log.line(line - 1), "nothing"]).toContain(
+			(await page.evaluate(() => navigator.clipboard.readText())).trimEnd(),
+		);
+	});
+	test("of the matching lines alone, whoever scrolls while the next word is looked for stays near", async ({
+		page,
+	}) => {
+		test.slow();
+		await opens(page, "&file=slow");
+		await field(page).fill("epoch");
+		await expect(count(page)).toContainText("/4,198", { timeout: 9000 });
+		await button(page, "Only matching lines").click();
+		await page.waitForTimeout(2500);
+		await text(page).hover();
+		await page.mouse.wheel(0, 18 * 1000);
+		await page.waitForTimeout(2500);
+		const was = await first(page);
+		await asks(page, "warn");
+		await page.mouse.wheel(0, 18 * 3);
+		await expect(count(page)).toContainText("46", { timeout: 9000 });
+		await page.waitForTimeout(2500);
+		const all = (await numbers(page).allTextContents()).map(Number);
+		expect(Math.min(...all.map((n) => Math.abs(n - was)))).toBeLessThan(200);
+	});
+	test("steps that waited do not go on from a mark that somebody pressed", async ({
+		page,
+	}) => {
+		await opens(page, "&file=slow");
+		await field(page).fill("warn");
+		await expect(count(page)).toContainText("1/46", { timeout: 9000 });
+		await page.waitForTimeout(1500);
+		const marks = page.locator("[data-slot=text-found]");
+		const box = await marks.nth(24).boundingBox();
+		if (!box) throw new Error("there is no mark");
+		for (let i = 0; i < 20; i++) await field(page).press("Enter");
+		await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+		await page.waitForTimeout(2000);
+		const was = await count(page).textContent();
+		await page.waitForTimeout(6000);
+		expect(await count(page).textContent()).toBe(was);
+	});
+	test("nor from the end of the file, where somebody went meanwhile", async ({
+		page,
+	}) => {
+		await opens(page, "&file=slow");
+		await field(page).fill("warn");
+		await expect(count(page)).toContainText("1/46", { timeout: 9000 });
+		for (let i = 0; i < 20; i++) await field(page).press("Enter");
+		await button(page, "To the end").click();
+		await expect.poll(() => first(page)).toBeGreaterThan(4150);
+		await page.waitForTimeout(6000);
+		expect(await first(page)).toBeGreaterThan(4150);
+	});
+	test("nor in what is looked for next", async ({ page }) => {
+		test.slow();
+		await opens(page, "=huge&file=slow");
+		await field(page).fill("of the");
+		await expect(count(page)).toContainText("1/70,377", { timeout: 15_000 });
+		for (let i = 0; i < 10; i++) await field(page).press("Enter");
+		await button(page, "Clear").click();
+		await page.waitForTimeout(3000);
+		const from = await first(page);
+		await field(page).fill("validation");
+		// Every fiftieth line has it, and the next one is where they are brought.
+		const next = Math.ceil(from / 50);
+		await expect(count(page)).toContainText("/48,000", { timeout: 15_000 });
+		await page.waitForTimeout(9000);
+		await expect(count(page)).toContainText(`${next}/48,000`);
+	});
+	test("Enter before the answer is meant, also on the number of a line", async ({
+		page,
+	}) => {
+		await opens(page, "&file=slow");
+		await asks(page, "1,999");
+		await field(page).press("Enter");
+		await expect
+			.poll(() => first(page), { timeout: 9000 })
+			.toBeGreaterThan(1900);
+		// Its line is here, and nothing is on its way any more.
+		await page.waitForTimeout(2500);
+		const there = await first(page);
+		await button(page, "Clear").click();
+		await page.waitForTimeout(600);
+		expect(await first(page)).toBe(there);
+	});
+	test("where the file is another one, that is said and nothing else", async ({
+		page,
+	}) => {
+		await opens(page, "=long");
+		await inTest(page, { version: 2 });
+		await text(page).click({ position: { x: 300, y: 27 } });
+		await expect(said(page)).toContainText(["The file has changed"]);
+		await page.waitForTimeout(800);
+		expect(await said(page).count()).toBe(1);
 	});
 });

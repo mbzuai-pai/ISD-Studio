@@ -561,11 +561,14 @@ test.describe("in a pane that gets wider or narrower", () => {
 			);
 		await expect.poll(head).toBeGreaterThan(200);
 		const was = await head();
-		for (const width of [700, 560, 500, 640, 900, 610, 820]) {
+		const widths = [700, 560, 500, 640, 900, 610, 820];
+		for (const width of [...widths, ...widths, ...widths]) {
 			await page.setViewportSize({ width, height: 420 });
 			await expect
 				.poll(async () => Math.abs((await head()) - was))
 				.toBeLessThan(5);
+			// At the width where it began nothing has moved, however often that was.
+			if (width === 820) await expect.poll(head).toBe(was);
 		}
 	});
 });

@@ -733,9 +733,11 @@ export function TextView({
 	const isInSight =
 		here !== undefined &&
 		isShown(here === held?.to.line ? held.to : { line: here, at: 0 });
-	/** In the view as it is by then, and not as it was when it was asked for. */
 	/** Whoever has gone elsewhere, or has selected something, since they began to look is not taken from there. */
-	const hasLeft = () => origin.current === undefined && !isMeant.current;
+	const hasLeft = () =>
+		// Where only the lines that have it are shown, others take their places now, and nobody can stay where they are.
+		!only && origin.current === undefined && !isMeant.current;
+	/** In the view as it is by then, and not as it was when it was asked for. */
 	const comesTo = useEffectEvent((found: Found, line: number) => {
 		if (hasLeft()) return;
 		goesToFound(found, line);
@@ -746,7 +748,12 @@ export function TextView({
 			return hasLeft() ? undefined : nextFrom(found, near - 1, 1, comesTo);
 		showsAll();
 		const named = lineNamed(found.find, lines.total);
-		if (named !== undefined) return hasLeft() ? undefined : goesTo(named);
+		if (named !== undefined) {
+			if (hasLeft()) return;
+			goesTo(named);
+			if (isMeant.current) origin.current = undefined;
+			return;
+		}
 		tells(`No line has ${found.find}`);
 	});
 	/** Where somebody is who begins to look for something. */
@@ -763,6 +770,8 @@ export function TextView({
 		const find = words.trim() && !isNumber(words) ? words : undefined;
 		if (find && find === (asked ?? found?.find)) return false;
 		isMeant.current = false;
+		// Steps that still wait went through what was looked for before.
+		waiting.current = [];
 		if (!find) {
 			isLast.current = undefined;
 			searches.current++;
@@ -858,7 +867,7 @@ export function TextView({
 			: undefined;
 	/** To a line by its number in the file, among all of them. */
 	const goesToLine = (line: number) => {
-		setWentOn(words);
+		leaves();
 		origin.current = undefined;
 		setOnly(false);
 		goesTo(line);
@@ -913,9 +922,8 @@ export function TextView({
 	const unseen = [...new Set(drawn.map(({ line }) => line))].filter((line) => {
 		const item = shown.itemAt(line);
 		if (!item?.cut) return false;
-		// Also those in which somebody is: what they take there does not end where what is here does.
-		const isHeld = held?.from.line === line || held?.to.line === line;
-		if (isHeld || opened.has(numberOf(line))) return true;
+		// Also the one in which somebody is: what they take there does not end where what is here does.
+		if (held?.to.line === line || opened.has(numberOf(line))) return true;
 		return (
 			found &&
 			nthIn(found, line) >= 0 &&
@@ -936,9 +944,10 @@ export function TextView({
 	}, [shown, wanted]);
 	// What somebody came to can stand in what did not come, and then there is nothing to see of it.
 	const missed = held && shown.missedOf(held.to.line);
-	const saysMissed = useEffectEvent((why: string) =>
-		onSay(`The rest of this line did not come. ${why}`),
-	);
+	const saysMissed = useEffectEvent((why: string) => {
+		// That it is another file by now is said by itself.
+		if (!lines.isOther) onSay(`The rest of this line did not come. ${why}`);
+	});
 	useEffect(() => {
 		if (missed) saysMissed(missed);
 	}, [missed]);
@@ -1219,6 +1228,7 @@ export function TextView({
 	const goesToMark = (line: number) => {
 		if (!found) return;
 		origin.current = undefined;
+		leaves();
 		void nextFrom(found, line - 1, 1, ({ find }, to) => goesTo(to, find));
 	};
 	/** Where somebody was before the lines were wrapped, or were not any more, and how far down that was. */

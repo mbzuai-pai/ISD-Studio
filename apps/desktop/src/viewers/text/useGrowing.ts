@@ -23,7 +23,6 @@ export function useGrowing(
 	},
 ) {
 	const looks = useEffectEvent(readsOn);
-	const isMore = useEffectEvent(() => hasMore);
 	const wasLive = useRef(false);
 	/** One look at a time, and so long none after it. */
 	const look = useRef({ isOn: false, rests: 0 });
@@ -44,7 +43,7 @@ export function useGrowing(
 					const now = performance.now();
 					look.current = { isOn: false, rests: now + (now - began) * SPARES };
 					// A file that is written without a pause has always grown by the end of a look.
-					if (!isOver) waits(isLive || grew || isMore() ? SOON : LATER);
+					if (!isOver) waits(isLive || grew ? SOON : LATER);
 				},
 				Math.max(ms, rests()),
 			);
