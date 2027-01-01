@@ -6,6 +6,7 @@ import type {
 	Resolution,
 	Resource,
 	SecondaryStructure,
+	Table,
 } from "./types";
 
 // The workspace's reads, as the shell passes them on (src-tauri/src/reads.rs). Nothing here
@@ -50,6 +51,51 @@ export const readStructure = (projectId: number, ref: string, of?: string) =>
 /** The PNG, JPEG or SVG file of an artifact, with its bytes. */
 export const readFigure = (projectId: number, ref: string) =>
 	ask<Figure>("figure", projectId, { ref });
+
+/** Which rows of a table: from which place, in the order of which column, holding what. */
+export type TableQuery = {
+	ref: string;
+	from?: number;
+	/** 200 where left out, and at most 10,000. */
+	limit?: number;
+	sort?: number;
+	down?: boolean;
+	/**
+	 * The rows with a cell that has this. A column of numbers is searched by what is shown
+	 * of it, by how the file writes it from its beginning and by the number's value, a
+	 * column of text takes T and U for the same in a motif.
+	 */
+	find?: string;
+	/** A data row, given in place of `from`: the page in which it stands, and its `at`. */
+	row?: number;
+	/** No cell is shortened, as a copy needs it; the page can then hold fewer rows. */
+	whole?: boolean;
+	/** Data rows, 1 to 500 of them: the answer's `places` says where each one stands. */
+	places?: readonly number[];
+};
+
+/**
+ * A page of the CSV or TSV file of an artifact. A `signal` that has aborted by the answer
+ * turns it into the signal's rejection, as in `completeMention`; the request itself is not
+ * cancelled, and a new `find` or `sort` reads the whole file.
+ */
+export const readTable = async (
+	projectId: number,
+	{ down, whole, places, ...query }: TableQuery,
+	signal?: AbortSignal,
+) => {
+	signal?.throwIfAborted();
+	const one = (is?: boolean) => (is ? 1 : undefined); // the shell takes no boolean
+	const sent = {
+		...query,
+		down: one(down),
+		whole: one(whole),
+		places: places?.join(","),
+	};
+	return ask<Table>("table", projectId, sent).finally(() =>
+		signal?.throwIfAborted(),
+	);
+};
 
 export const readResource = (projectId: number, ref: string) =>
 	ask<Resource>("resource", projectId, { ref });

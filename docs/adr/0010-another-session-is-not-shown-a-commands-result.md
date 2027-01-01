@@ -1,6 +1,6 @@
 # ADR 0010: Another session is not shown a command's stored result
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by 0023 (2027-01-01)
 - **Date:** 2026-12-26
 - **Issue:** F02 (#140)
 - **Supersedes:** three texts of one accepted record. Everything not quoted stands.

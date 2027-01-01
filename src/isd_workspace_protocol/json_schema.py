@@ -68,6 +68,7 @@ from isd_workspace_protocol.structures import (
     ModelStructure,
     SecondaryStructure,
 )
+from isd_workspace_protocol.tables import Table, TableColumn, TableRow
 from isd_workspace_protocol.v1 import (
     Artifact,
     Dataset,
@@ -125,6 +126,9 @@ MODELS: tuple[type[BaseModel], ...] = (
     ModelMap,
     ModelStructure,
     Figure,
+    TableColumn,
+    TableRow,
+    Table,
     Project,
     Dataset,
     DatasetRecord,

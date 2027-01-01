@@ -50,6 +50,12 @@ FIELDS = {
     "cap": 8,
     "items": 1000,
     "ranges": 5000,
+    "model": "10M-Alpha (revision f45fbee7)",
+    "device": "cpu",
+    "feature": 7,
+    "sae": "Alpha-pairing",
+    "jobs": "3, 4",
+    "limit": 1000,
 }
 
 

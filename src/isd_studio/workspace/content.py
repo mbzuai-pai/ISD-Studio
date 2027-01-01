@@ -36,12 +36,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
+from isd_studio import probe_files
 from isd_studio.workspace.datafiles import (
     dataset_file,
     fingerprint,
     hash_file,
     stage_csv,
 )
+from isd_studio.workspace.jobscope import CURRENT as JOB
 from isd_studio.workspace.lock import NotOwner
 from isd_studio.workspace.projectfile import ISD_FOLDER
 from isd_studio.workspace.projects import (
@@ -134,11 +136,15 @@ class Content:
         exist" elsewhere. ``unknown`` is the first kind of message.
         """
         try:
-            return self.projects.use(project_id)
+            project = self.projects.use(project_id)
         except UnknownProject as exc:
             raise NotFound(unknown or f"Project {project_id} does not exist") from exc
         except ProjectMissing as exc:
             raise NotFound(str(exc)) from exc
+        job = JOB.get()
+        if job is not None and project.uuid != job.project:
+            raise ProjectError("job_other_project", name=project.entry.name)
+        return project
 
     def _read(
         self,
@@ -417,6 +423,11 @@ class Content:
         prepared = [_prepare(project, given, data_dir) for _, _, given in artifacts]
         with project.store.transaction(_written(actor), op) as tx:
             _require_dataset(tx.db, project_id, dataset_id)
+            job = JOB.get()
+            if job is not None and op == JOBS_FINISH:
+                # This revision is the job's one: it says that the job made it.
+                for uri in job.refs:
+                    tx.changed(uri)
             now = timestamp()
             key = tx.db.execute(
                 "INSERT INTO experiments(dataset_id, name, created) VALUES (?, ?, ?)",
@@ -473,6 +484,24 @@ class Content:
             }
 
         return self._read(project_id, read, unknown=missing)
+
+    def probe_bytes(self, project_id: int, artifact_id: int) -> bytes:
+        """The file of an artifact that is a probe, read as one is
+        (:mod:`~isd_studio.probe_files`)."""
+        missing = f"Artifact {artifact_id} does not exist in project {project_id}"
+
+        def read(project: Project, db: sqlite3.Connection) -> tuple[Path, str, str]:
+            row = db.execute(
+                "SELECT path, storage FROM artifacts WHERE id = ?", (artifact_id,)
+            ).fetchone()
+            if row is None:
+                raise NotFound(missing)
+            return project.folder, row["storage"], row["path"]
+
+        folder, storage, path = self._read(project_id, read, unknown=missing)
+        return probe_files.probe_bytes(
+            folder, self.projects.data_dir, artifact_id, storage, path
+        )
 
 
 # Helpers -----------------------------------------------------------------------------
