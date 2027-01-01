@@ -6,19 +6,16 @@ route (``figures_api``), with its way to the file and two places of its own.
 
 A page does not cost a pass over the file. The file is read whole for where each row
 stands, and again only for an order or a search that was not asked before. Those places
-and orders are kept, of the last few files, which are known again by what was opened
-(device, inode, size and times), and of no more rows together than one file may have. No
-text of the rows is kept.
+and orders are kept, of the last few files (``workspace.remembered``), and of no more
+rows together than one file may have.
 """
 
 import asyncio
 import os
 import re
-import threading
 from array import array
-from collections import OrderedDict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import partial
 from pathlib import PurePath
 from typing import Annotated, Final
@@ -34,18 +31,14 @@ from isd_studio.structures_api import (
     as_content,
     found_in,
     in_turn,
-    opened_file,
+    read_unchanged,
 )
-from isd_studio.workspace import tablefiles
+from isd_studio.workspace import remembered, tablefiles
 from isd_studio.workspace.projects import Projects
 from isd_workspace_protocol.tables import Table
 
 __all__ = ["tables_router"]
 
-FILES: Final = 4
-"""Files whose rows are remembered, for one route in one service."""
-ORDERS: Final = 4
-"""Orders and searches remembered of each of them."""
 PAGE: Final = 200
 """Rows of a page that no ``limit`` was asked of."""
 LONGEST_PAGE: Final = 10_000
@@ -56,7 +49,7 @@ LONGEST_FIND: Final = 200
 MOST_PLACES: Final = 500
 """Rows that one request can ask the places of."""
 _ROW_NUMBER = re.compile("[0-9]{1,18}")
-_TRIES: Final = 3
+_Files = remembered.Files[tablefiles.Index, "array[int]"]
 
 
 @dataclass(frozen=True)
@@ -71,50 +64,6 @@ class _Page:
     whole: bool
     places: list[int] | None
     """Data rows from 1, of which the places are asked."""
-
-
-@dataclass
-class _Held:
-    """What is remembered of one file, made while ``lock`` is held."""
-
-    lock: threading.Lock = field(default_factory=threading.Lock)
-    index: tablefiles.Index | None = None
-    orders: "OrderedDict[tuple[int | None, bool, str], array[int]]" = field(
-        default_factory=OrderedDict
-    )
-
-
-class _Files:
-    """The last files that were asked for."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._held: OrderedDict[tuple[object, ...], _Held] = OrderedDict()
-
-    def held(self, key: tuple[object, ...]) -> _Held:
-        with self._lock:
-            found = self._held.setdefault(key, _Held())
-            self._held.move_to_end(key)
-            while len(self._held) > FILES:
-                self._held.popitem(last=False)
-            return found
-
-    def drop(self, key: tuple[object, ...]) -> None:
-        with self._lock:
-            self._held.pop(key, None)
-
-    def trim(self) -> None:
-        """Forget the files asked for longest ago while those that are remembered have
-        more rows together than one file may: a row takes up to some 30 bytes."""
-        with self._lock:
-            while len(self._held) > 1 and tablefiles.MAX_ROWS < sum(
-                len(held.index.starts) for held in self._held.values() if held.index
-            ):
-                self._held.popitem(last=False)
-
-
-class _Changed(Exception):
-    """The file is no longer what it was when it was opened, or when it was read."""
 
 
 def tables_router(projects: Projects, reader: Callable[..., Reader]) -> APIRouter:
@@ -191,76 +140,55 @@ def _answer(
             "Excel or Parquet. Save the sheet as CSV, or ask your agent to write the "
             "table as CSV, and open that file.",
         )
-    for _ in range(_TRIES):
-        with opened_file(
-            view,
-            info.storage,
-            info.path,
-            tablefiles.MAX_BYTES,
-            projects.data_dir,
-            tablefiles.too_large,
-        ) as (descriptor, status):
-            try:
-                table, shown = _read(files, descriptor, status, suffix, page)
-            except _Changed:
-                continue
-            except tablefiles.TableError as exc:
-                raise HTTPException(422, str(exc)) from exc
-            except OSError as exc:
-                raise HTTPException(404, MISSING) from exc
-        common, notes = as_content(asked, artifact, info.content, table.content)
-        return answered(
-            Table.model_validate(
-                {
-                    **common,
-                    "notes": notes + table.notes,
-                    "columns": [
-                        {"name": name, "kind": kind, "longest": longest}
-                        for name, kind, longest in zip(
-                            table.names, table.kinds, table.longest, strict=True
-                        )
-                    ],
-                    "rows_in_file": len(table.starts),
-                    "decimal": table.decimal,
-                    **shown,
-                }
-            ),
-            exclude_unset=True,  # a row that is not cut has no "cut"
-        )
-    raise HTTPException(
-        503, "The file changes while it is read. Try again once it is written."
+    table, shown = read_unchanged(
+        view,
+        info.storage,
+        info.path,
+        tablefiles.MAX_BYTES,
+        projects.data_dir,
+        tablefiles.too_large,
+        partial(_read, files, suffix, page),
+        tablefiles.TableError,
     )
-
-
-def _identity(status: os.stat_result) -> tuple[int, ...]:
-    return (
-        status.st_dev,
-        status.st_ino,
-        status.st_size,
-        status.st_mtime_ns,
-        status.st_ctime_ns,
+    common, notes = as_content(asked, artifact, info.content, table.content)
+    return answered(
+        Table.model_validate(
+            {
+                **common,
+                "notes": notes + table.notes,
+                "columns": [
+                    {"name": name, "kind": kind, "longest": longest}
+                    for name, kind, longest in zip(
+                        table.names, table.kinds, table.longest, strict=True
+                    )
+                ],
+                "rows_in_file": len(table.starts),
+                "decimal": table.decimal,
+                **shown,
+            }
+        ),
+        exclude_unset=True,  # a row that is not cut has no "cut"
     )
 
 
 def _read(
     files: _Files,
-    descriptor: int,
-    status: os.stat_result,
     suffix: str,
     page: _Page,
+    descriptor: int,
+    status: os.stat_result,
 ) -> tuple[tablefiles.Index, dict[str, object]]:
     """What the opened file holds, and what the answer says of the rows of the page."""
-    identity = _identity(status)
-    key = (suffix, *identity)  # the suffix says how the bytes are read
-    held = files.held(key)
-    try:
+    identity = remembered.identity(status)
+    # the suffix says how the bytes are read
+    with files.of((suffix, *identity)) as held:
         # two that ask for a file at once read it once
         with held.lock:
             data = None
             if held.index is None:
-                data = _whole(descriptor, status)
+                data = remembered.whole(descriptor, status)
                 held.index = tablefiles.index(data, suffix)
-                files.trim()
+                files.trim(lambda one: len(one.starts), tablefiles.MAX_ROWS)
             table = held.index
             if page.sort is not None and page.sort >= len(table.names):
                 raise tablefiles.TableError(
@@ -271,18 +199,16 @@ def _read(
             if page.sort is not None or page.find:
                 down = page.down and page.sort is not None
                 wanted = (page.sort, down, tablefiles.folded(page.find))
-                found = held.orders.get(wanted)
-                if found is None:
-                    if data is None:
-                        data = _whole(descriptor, status)
-                        if tablefiles.content_of(data) != table.content:
-                            raise _Changed
-                    found = tablefiles.order(table, data, *wanted)
-                    held.orders[wanted] = found
-                    while len(held.orders) > ORDERS:
-                        held.orders.popitem(last=False)
-                held.orders.move_to_end(wanted)
-                chosen = found
+
+                def ordered() -> "array[int]":
+                    again = data
+                    if again is None:
+                        again = remembered.whole(descriptor, status)
+                        if tablefiles.content_of(again) != table.content:
+                            raise remembered.Changed
+                    return tablefiles.order(table, again, *wanted)
+
+                chosen = held.keep(wanted, ordered)
         first, at = page.first, None
         if page.row is not None:
             [at] = tablefiles.places(chosen, [page.row - 1])
@@ -292,30 +218,10 @@ def _read(
             stands = tablefiles.places(chosen, [row - 1 for row in page.places])
         part = chosen[first : first + page.limit]
         rows = _rows(table, descriptor, part, page.whole)
-        if _identity(os.fstat(descriptor)) != identity:
-            raise _Changed
-    except _Changed:
-        files.drop(key)
-        raise
-    except tablefiles.TableError:
-        if held.index is None:
-            files.drop(key)
-        raise
+        if remembered.identity(os.fstat(descriptor)) != identity:
+            raise remembered.Changed
     part_of = {"total": len(chosen), "from": first, "at": at, "places": stands}
     return table, {**part_of, "rows": rows}
-
-
-def _whole(descriptor: int, status: os.stat_result) -> bytes:
-    """The whole file, unless it changed since ``status``, which is from its opening."""
-    with open(descriptor, "rb", closefd=False) as stream:
-        stream.seek(0)
-        # Ask for its size and no more. macOS keeps a freed block for the next request
-        # that fits in it: asked for the limit, each pass left another block of the
-        # file's size in the process.
-        data = stream.read(status.st_size + 1)
-    if _identity(os.fstat(descriptor)) != _identity(status):
-        raise _Changed
-    return data
 
 
 def _rows(
@@ -331,7 +237,7 @@ def _rows(
             row = stream.read(table.ends[number] - table.starts[number])
             # times can be too coarse to tell of a change: the bytes themselves do
             if tablefiles.check_of(row) != table.checks[number]:
-                raise _Changed
+                raise remembered.Changed
             cells = table.cells(row)
             cut: list[int] = []
             if not whole:

@@ -35,6 +35,7 @@ __all__ = [
     "TableError",
     "check_of",
     "content_of",
+    "encoding_of",
     "folded",
     "index",
     "order",
@@ -239,6 +240,11 @@ def _encoding(data: bytes) -> tuple[str, list[str]]:
             "The file is not a text table: it holds zero bytes, as the files of other "
             "programs do. Save the table as UTF-8 CSV or TSV and open that."
         )
+    return encoding_of(data)
+
+
+def encoding_of(data: bytes) -> tuple[str, list[str]]:
+    """UTF-8, or where ``data`` is none, Windows-1252 and the note that says so."""
     if data.isascii():
         return "utf-8", []
     decoder = codecs.getincrementaldecoder("utf-8")()
