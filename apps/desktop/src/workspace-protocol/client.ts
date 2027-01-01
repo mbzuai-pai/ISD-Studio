@@ -3,6 +3,7 @@ import type {
 	Figure,
 	Listing,
 	ModelStructure,
+	Picture,
 	Resolution,
 	Resource,
 	SecondaryStructure,
@@ -12,8 +13,8 @@ import type {
 
 // The workspace's reads, as the shell passes them on (src-tauri/src/reads.rs). Nothing here
 // keeps an answer or asks a second time: who no longer wants one drops it. That does not
-// cancel the request: that of a structure or a figure holds one of the service's two places
-// for its kind until it is answered.
+// cancel the request: the service has two places for structures, two for figures and two
+// for pictures, and a request holds one of its kind's until it is answered.
 
 /** What every function here rejects with. `status` is null where the service said nothing. */
 export class ReadRefusal extends Error {
@@ -52,6 +53,24 @@ export const readStructure = (projectId: number, ref: string, of?: string) =>
 /** The PNG, JPEG or SVG file of an artifact, with its bytes. */
 export const readFigure = (projectId: number, ref: string) =>
 	ask<Figure>("figure", projectId, { ref });
+
+/**
+ * A picture that a document names: `ref` is the document's artifact, and `path` is what it
+ * writes, relative to that file's folder or absolute, with the %-signs undone and without
+ * `?…` and `#…`. It need not be an artifact, but it has to lie in the project's folder. A
+ * `signal` that has aborted by the answer turns it into the signal's rejection; the request
+ * itself is not cancelled.
+ */
+export const readPicture = async (
+	projectId: number,
+	{ ref, path }: { ref: string; path: string },
+	signal?: AbortSignal,
+) => {
+	signal?.throwIfAborted();
+	return ask<Picture>("picture", projectId, { ref, path }).finally(() =>
+		signal?.throwIfAborted(),
+	);
+};
 
 /** Which rows of a table: from which place, in the order of which column, holding what. */
 export type TableQuery = {

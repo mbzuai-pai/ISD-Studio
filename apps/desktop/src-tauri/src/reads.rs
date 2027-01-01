@@ -12,8 +12,9 @@ use std::time::Duration;
 use tauri::{ipc::Response, AppHandle};
 
 /// Each read, which is also the last part of its path, and what its query may hold.
-const READS: [(&str, &[&str]); 7] = [
+const READS: [(&str, &[&str]); 8] = [
     ("figure", &["ref"]),
+    ("picture", &["ref", "path"]),
     ("resolve", &["q", "complete", "near"]),
     ("resource", &["ref"]),
     (
@@ -210,6 +211,11 @@ mod tests {
                 "resources?kind=record&after=2&limit=3&dataset=4&experiment=5",
             ),
             ("figure", json!({"ref": "x"}), "figure?ref=x"),
+            (
+                "picture",
+                json!({"path": "a b/Loss #1?.png", "ref": "x"}),
+                "picture?ref=x&path=a%20b%2FLoss%20%231%3F.png",
+            ),
             ("table", json!({"ref": "x"}), "table?ref=x"),
             (
                 "table",
@@ -294,6 +300,8 @@ mod tests {
             assert!(asked("resource", query.clone()).is_err(), "{query}");
         }
         assert!(asked("figure", json!({"ref": "x", "of": "y"})).is_err()); // a structure's
+        assert!(asked("figure", json!({"ref": "x", "path": "y"})).is_err()); // a picture's
+        assert!(asked("picture", json!({"ref": "x", "path": 1.5})).is_err());
         for query in [
             json!({"ref": "x", "down": true}), // a number is what is sent
             json!({"ref": "x", "sort": -1}),

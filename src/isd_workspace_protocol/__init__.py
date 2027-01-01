@@ -26,7 +26,7 @@ from isd_workspace_protocol.commands import (
     ResultStatus,
     Target,
 )
-from isd_workspace_protocol.figures import Figure
+from isd_workspace_protocol.figures import Figure, Picture
 from isd_workspace_protocol.jobs import (
     JOB_PARAMETERS,
     ApplyRequest,
@@ -172,6 +172,7 @@ __all__ = [
     "ModelStructure",
     "OpenTab",
     "ParsedRef",
+    "Picture",
     "PredictionRecord",
     "PredictionRequest",
     "Project",

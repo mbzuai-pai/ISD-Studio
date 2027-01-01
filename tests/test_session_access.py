@@ -514,6 +514,7 @@ CLOSED = frozenset(
         ("POST", "/agent/sessions/{session_id}/fork"),
         ("POST", "/agent/sessions/{session_id}/close"),
         ("GET", "/workspace/projects/{project}/figure"),
+        ("GET", "/workspace/projects/{project}/picture"),
         ("GET", "/workspace/projects/{project}/structure"),
         ("GET", "/workspace/projects/{project}/table"),
         ("GET", "/workspace/projects/{project}/text"),

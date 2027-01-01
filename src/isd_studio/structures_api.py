@@ -67,6 +67,7 @@ takes some hundreds of megabytes meanwhile."""
 _SECONDARY: Final = frozenset({".dbn", ".ct", ".bpseq"})
 _MODELS: Final = frozenset({".pdb", ".ent", ".cif", ".mmcif"})
 MISSING: Final = "The file is missing or cannot be read."
+_ADD_A_COPY: Final = "Make a copy of it and add that to the project."
 _NAMED: Final = 3
 """So many residues are named in one note."""
 _KINDS: Final = {"rna": "nucleotide", "dna": "nucleotide", "protein": "amino"}
@@ -213,10 +214,14 @@ def file_bytes(
     longest: int,
     data_dir: Path,
     too_large: Callable[[int], str],
+    keep_out: Callable[[Path], None] | None = None,
+    linked: str = _ADD_A_COPY,
 ) -> bytes:
     """The file that :func:`opened_file` opens, or its first ``longest`` bytes and one
     more where it grew while it was read, which its reader refuses."""
-    with opened_file(view, storage, path, longest, data_dir, too_large) as (fd, _):
+    with opened_file(
+        view, storage, path, longest, data_dir, too_large, keep_out, linked
+    ) as (fd, _):
         try:
             with open(fd, "rb", closefd=False) as stream:
                 return stream.read(longest + 1)
@@ -232,11 +237,15 @@ def opened_file(
     longest: int,
     data_dir: Path,
     too_large: Callable[[int], str],
+    keep_out: Callable[[Path], None] | None = None,
+    linked: str = _ADD_A_COPY,
 ) -> Iterator[tuple[int, os.stat_result]]:
     """A descriptor of the file of an artifact, to read it with, and what was opened.
     ``too_large`` words the refusal of a file of more than ``longest`` bytes, from its
     size. The file can be exchanged for a link at any moment, so it is opened once, what
-    was opened is checked, and that is what is read.
+    was opened is checked, and that is what is read. ``keep_out`` refuses more files, by
+    where they really lie, before anything is opened. ``linked`` says what to do about a
+    file that has a hard link.
 
     Closing any descriptor of a file drops the locks that this process holds on it,
     SQLite's and the owner's included, so what may be such a file is refused unopened."""
@@ -250,16 +259,21 @@ def opened_file(
                 or is_studio_database(file, data_dir)
             ):
                 raise HTTPException(404, MISSING)
-            _refuse_hard_link(os.lstat(file))  # it could be a database by another name
+            if keep_out is not None:
+                keep_out(file)
+            # it could be a database by another name
+            _refuse_hard_link(os.lstat(file), linked)
             descriptor = _opened(view, storage, file)
             opened = os.fstat(descriptor)
             if not stat.S_ISREG(opened.st_mode):
                 raise HTTPException(404, MISSING)
-            _refuse_hard_link(opened)
+            _refuse_hard_link(opened, linked)
             if storage == "project" and not _WALKS:  # ask again what the path names
                 now = located(view, storage, path)
                 if now is None or not os.path.samestat(opened, os.lstat(now)):
                     raise HTTPException(404, MISSING)
+                if keep_out is not None:
+                    keep_out(now)
             if opened.st_size > longest:
                 raise HTTPException(422, too_large(opened.st_size))
         except (OSError, ValueError, RuntimeError) as exc:
@@ -298,12 +312,12 @@ def read_unchanged(
     )
 
 
-def _refuse_hard_link(status: os.stat_result) -> None:
+def _refuse_hard_link(status: os.stat_result, advice: str) -> None:
     if stat.S_ISREG(status.st_mode) and status.st_nlink > 1:
         raise HTTPException(
             422,
             "The file has another name on this disk (a hard link), so it is not read. "
-            "Make a copy of it and add that to the project.",
+            + advice,
         )
 
 
